@@ -43,7 +43,8 @@ function setInput(id, value) {
 
 const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: v => String(v), space: true },
-  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Fighter tickets', min: 50, max: 1000, step: 10, show: v => String(v), space: true },
+  { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Warships per side', min: 0, max: 20, step: 1, show: v => (v > 0 ? String(v) : 'Off'), space: true },
+  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Space tickets', min: 50, max: 1000, step: 10, show: v => String(v), space: true },
   { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },

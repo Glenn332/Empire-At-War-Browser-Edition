@@ -11,9 +11,9 @@ import { SpaceDirector } from './spacefleet.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const RAPID = 2;
+const RAPID = 3;
 const DOGFIGHT = 4;
-const ENERGY = { secs: 5, fill: 0.24, wait: 0.35 };
+const ENERGY = { secs: 4.5, fill: 0.3, wait: 1.25 };
 const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
@@ -432,6 +432,8 @@ export class SpaceShooter {
     this.engine = null;
     this.endEl = null;
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
+    this.userSlow = false;
+    this.stepAt = 0;
     this.atk = new WeakMap();
     this.attackers = new Set();
     this.typeCount = new Map();
@@ -1438,6 +1440,7 @@ export class SpaceShooter {
     this.director.claim(e);
     e.setOrder({ kind: 'idle' });
     this.prevNoAI = e.noAI;
+    this.userSlow = false;
     e.noAI = true;
     e.pilot = this;
     if (u !== e) u.pilot = this;
@@ -1925,6 +1928,7 @@ export class SpaceShooter {
     const def = st.def,
       w = this.world;
     let r;
+    if (def.toggle && (def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1) this.userSlow = !st.active;
     if (st.active && def.toggle) r = w.useAbility(e, def.kind, false);
     else if (def.target === 'unit') r = w.useAbility(e, def.kind, true, this.target && !this.target.dead ? this.target : null);
     else if (def.target === 'point') {
@@ -2226,6 +2230,7 @@ export class SpaceShooter {
       F = w.flight(u),
       c = this.ctl;
     this.qPrev.copy(this.q);
+    this.stepAt = performance.now();
     if (c.drift && !this.drifting && this.boost > DRIFT.min && u.speed > u.maxSpeed * 0.6) {
       this.drifting = true;
       this.sound('Unit_Turbo_Boost');
@@ -2237,11 +2242,11 @@ export class SpaceShooter {
     const sweet = 1.12 - 0.5 * Math.abs(this.throttle - 0.45);
     const m = sweet * (this.drifting ? DRIFT.turn : this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
     const yawR = u.turnRate * m,
-      pitchR = (F.lift > 0 ? Math.max(F.lift, u.turnRate) : u.turnRate * 1.25) * m,
-      rollR = Math.max(F.roll, 110 * DEG) * (u.ionUntil > w.time ? 0.35 : 1);
+      pitchR = (F.lift > 0 ? Math.max(F.lift * 0.72, u.turnRate) : u.turnRate * 1.25) * m,
+      rollR = clamp(F.roll * 0.5, 70 * DEG, 105 * DEG) * (u.ionUntil > w.time ? 0.35 : 1);
     const agil = clamp(u.turnRate * 3.2, 2.5, 9);
     const ka = Math.min(1, dt * agil),
-      kr = Math.min(1, dt * agil * 1.6);
+      kr = Math.min(1, dt * agil * 0.9);
     this.av.p += (c.pitch * pitchR - this.av.p) * ka;
     this.av.y += (c.yaw * yawR - this.av.y) * ka;
     this.av.r += (c.roll * rollR - this.av.r) * kr;
@@ -2823,23 +2828,29 @@ export class SpaceShooter {
     return { ours, theirs };
   }
 
-  drawTickets(g, W) {
+  drawTickets(g) {
     const tk = this.tickets();
     if (!tk) return;
-    const y = 22;
-    g.textBaseline = 'middle';
-    g.font = `600 13px ${FONT}`;
-    g.textAlign = 'right';
-    g.fillStyle = COL.ally;
-    g.fillText(`${tk.ours}`, W / 2 - 14, y);
     g.textAlign = 'left';
-    g.fillStyle = COL.foe;
-    g.fillText(`${tk.theirs}`, W / 2 + 14, y);
-    g.textAlign = 'center';
-    g.font = `500 9px ${FONT}`;
+    g.font = `500 11px ${FONT}`;
     g.fillStyle = COL.dim;
-    g.fillText('TICKETS', W / 2, y + 14);
-    g.textBaseline = 'alphabetic';
+    g.fillText('TICKETS', 20, 66);
+    g.font = `600 12px ${FONT}`;
+    g.fillStyle = COL.ally;
+    g.fillText(String(tk.ours), 80, 66);
+    const w0 = g.measureText(String(tk.ours)).width;
+    g.fillStyle = COL.dim;
+    g.fillText('/', 86 + w0, 66);
+    g.fillStyle = COL.foe;
+    g.fillText(String(tk.theirs), 96 + w0, 66);
+  }
+
+  keepFast() {
+    const e = this.ent,
+      w = this.world;
+    if (!e || this.userSlow) return;
+    for (const st of e.abilities || [])
+      if (st.active && st.def.toggle && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1) w.useAbility(e, st.def.kind, false);
   }
 
   frame(real) {
@@ -2966,7 +2977,7 @@ export class SpaceShooter {
     if (u.shield > u.maxShield * 0.3) this.shieldGoneSaid = false;
     this.missileWatch(u, now);
     if (this.kind === 'fighter') {
-      const k = clamp((g.owed || 0) * LOGIC_FPS, 0, 1);
+      const k = clamp(((now - (this.stepAt || now)) / 1000) * LOGIC_FPS * (g.speed || 1), 0, 1);
       this.qShow.slerpQuaternions(this.qPrev, this.q, k);
       const o = u.obj;
       if (o) {
@@ -2982,7 +2993,10 @@ export class SpaceShooter {
       if (this.showArcs) (this.arcView ||= new ArcView(this.r.scene)).update(this.world.directArcs(u, (this.arcList ||= [])));
       else this.arcView?.update([]);
     }
-    if (this.kind === 'fighter') this.nearby(u, now);
+    if (this.kind === 'fighter') {
+      this.nearby(u, now);
+      this.keepFast();
+    }
     const rig = this.r.rig;
     rig.x = u.x;
     rig.y = u.y;
@@ -3304,7 +3318,7 @@ export class SpaceShooter {
     this.drawFeed(g, W, H);
     this.drawWarnings(g, W, H);
     this.drawPain(g, W, H);
-    this.drawTickets(g, W);
+    this.drawTickets(g);
     g.restore();
     return true;
   }

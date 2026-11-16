@@ -1,9 +1,23 @@
+import { db } from '../gamedata.js';
+import { isSquadronType, isCompanyType, isUpgradeType, buildListFor } from './sim.js';
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.72 };
 const FILL = { every: 0.6, out: 260 };
 const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
 const SHIPS = new Set(['CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER']);
+const COST = { CORVETTE: 3, FRIGATE: 6, CAPITAL: 12, SUPER: 25 };
+const NAVY = { every: 4, refresh: 30, ahead: 2 };
+let BASES = null;
+const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
+const shipType = t => {
+  if (isSquadronType(t) || isCompanyType(t) || isUpgradeType(t) || t.bool('Is_Named_Hero')) return false;
+  const b = t.behaviors();
+  return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
+};
+const SEND = { idle: 7, again: 25, reach: 1500 };
+const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached']);
 const SLOTS = [
   [-55, 50, 10],
   [-55, -50, -10],
@@ -12,6 +26,7 @@ const SLOTS = [
 
 export const fleetCfg = () => ({
   cap: Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150)),
+  ships: Math.round(clamp(globalThis.spaceShooterShips ?? 6, 0, 20)),
   tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 300, 50, 1000))
 });
 
@@ -22,6 +37,8 @@ export class SpaceDirector {
     this.w = shooter.world;
     const C = fleetCfg();
     this.cap = C.cap;
+    this.shipCap = C.ships;
+    this.navyAt = 0;
     this.ticketStart = C.tickets;
     this.sides = null;
     this.paced = new WeakSet();
@@ -42,7 +59,7 @@ export class SpaceDirector {
     for (const p of w.players) {
       if (p.id < 0 || p.team.mapSide) continue;
       let S = sides.get(p.team);
-      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.ticketStart, types: [], next: 0, sent: 0, field: 0, full: false }));
+      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.ticketStart, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, navyFull: false }));
       S.players.push(p);
     }
     const add = (S, t, n = 1) => {
@@ -57,6 +74,10 @@ export class SpaceDirector {
     for (const q of w.squads) {
       const S = !q.dead && sides.get(q.player.team);
       if (S && !S.types.includes(q.type)) add(S, q.type, q.isBomber ? 1 : 2);
+    }
+    for (const u of w.units) {
+      const S = !u.dead && sides.get(u.player.team);
+      if (S && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass) && u.hasWeapons && !S.seen.includes(u.type)) S.seen.push(u.type);
     }
     this.sides = sides;
   }
@@ -79,6 +100,10 @@ export class SpaceDirector {
     if (w.time - this.flightAt >= FLIGHT.every) {
       this.flightAt = w.time;
       this.organize();
+    }
+    if (w.time - this.navyAt >= NAVY.every) {
+      this.navyAt = w.time;
+      this.navy();
     }
     if (w.time - this.forceAt >= FORCE.every) {
       this.forceAt = w.time;
@@ -170,6 +195,105 @@ export class SpaceDirector {
         S.field += n;
       }
     }
+  }
+
+  shipTypes(S) {
+    const w = this.w,
+      out = new Set();
+    for (const u of w.units) {
+      if (u.dead || u.player.team !== S.team || !u.buildList || !u.buildList.length) continue;
+      for (const p of S.players) {
+        if (p.id < 0) continue;
+        for (const t of w.buildOptions(u, p)) {
+          if (out.has(t) || isSquadronType(t) || isCompanyType(t) || isUpgradeType(t)) continue;
+          const b = t.behaviors();
+          if (b.has('FIGHTER_LOCOMOTOR') || !(b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'))) continue;
+          if (!OK_WHY.has(w.cantBuild(u, t, p))) continue;
+          out.add(t);
+        }
+      }
+    }
+    for (const u of w.units) {
+      if (u.dead || !u.isStation || u.player.team !== S.team) continue;
+      const pre = u.type.name.replace(/\d+$/, ''),
+        lvl = +u.type.str('Base_Level') || 1,
+        p = S.players.includes(u.player) ? u.player : S.players[0];
+      for (const b of basesOf()) {
+        const bl = +b.str('Base_Level') || 1;
+        if (b.name.replace(/\d+$/, '') !== pre || bl > lvl + NAVY.ahead) continue;
+        for (const t of buildListFor(b, p.factionName)) if (shipType(t)) out.add(t);
+      }
+    }
+    for (const t of S.seen) out.add(t);
+    return [...out];
+  }
+
+  navy() {
+    if (!this.shipCap) return;
+    const w = this.w,
+      human = this.game.human;
+    for (const S of this.sides.values()) {
+      let n = 0;
+      for (const u of w.units) if (!u.dead && u.player.team === S.team && u.player.id >= 0 && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass)) n++;
+      if (n >= this.shipCap) S.navyFull = true;
+      if (n >= this.shipCap || S.tickets <= 0) continue;
+      if (w.time - S.shipsAt > NAVY.refresh) {
+        S.shipsAt = w.time;
+        S.ships = this.shipTypes(S);
+      }
+      if (!S.ships.length) continue;
+      const weight = t => 1 / Math.sqrt(Math.max(200, t.num('Build_Cost_Credits', 1000))),
+        total = S.ships.reduce((a, t) => a + weight(t), 0);
+      let r = Math.random() * total,
+        type = S.ships[0];
+      for (const t of S.ships) if ((r -= weight(t)) <= 0) {
+        type = t;
+        break;
+      }
+      const player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
+        at = this.entry(S);
+      if (!at) continue;
+      const u = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
+      if (u) S.tickets = Math.max(0, S.tickets - (COST[u.sizeClass] || 4));
+    }
+  }
+
+  dispatch(F) {
+    const L = F.lead,
+      lu = L.fighters[0],
+      w = this.w;
+    if (!lu || L.pilot) return;
+    if (L.mode === 'combat') {
+      F.calm = w.time;
+      return;
+    }
+    F.calm ??= w.time;
+    if (w.time - F.calm < SEND.idle || w.time - (F.sent ?? -1e9) < SEND.again) return;
+    let best = null,
+      bd = Infinity;
+    for (const o of w.units) {
+      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit) continue;
+      if (F.bomber ? o.isFighter : !o.isFighter && !o.isMobile) continue;
+      const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = o;
+      }
+    }
+    if (!best && !F.bomber)
+      for (const o of w.units) {
+        if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit) continue;
+        const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = o;
+        }
+      }
+    if (!best) return;
+    F.sent = w.time;
+    F.calm = w.time;
+    if (F.bomber) L.setOrder({ kind: 'attack', target: best.isFighter && best.squad ? best.squad : best });
+    else L.setOrder({ kind: 'attackmove', x: best.x, y: best.y });
   }
 
   entry(S) {
@@ -322,7 +446,10 @@ export class SpaceDirector {
         this.flightOf.set(q, F);
       }
     }
-    for (const F of Fs) this.sync(F);
+    for (const F of Fs) {
+      this.dispatch(F);
+      this.sync(F);
+    }
   }
 
   sync(F) {
