@@ -29,6 +29,44 @@ const INTRO = { ms: 8500 };
 const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
 const BIG = new Set(['FRIGATE', 'CAPITAL', 'SUPER']);
 const VO_GAP = 7;
+const PADC = { dead: 0.14, trigger: 0.35, slow: 0.55, cone: 5 * DEG, reach: 1600, look: 2.6, lift: 1.7, assist: 1.7, tap: 350, step: 0.6, rearm: 0.3 };
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const PAD_HELP = {
+  fighter: [
+    ['Right stick', 'Pitch and yaw (slows near enemies)'],
+    ['Left stick', 'Throttle and roll'],
+    ['RT / LT', 'Lasers / missile, torpedo or bomb'],
+    ['A (hold)', 'Boost'],
+    ['B (hold)', 'Drift'],
+    ['X', 'Countermeasures'],
+    ['Y', 'Target at the reticle'],
+    ['RB / LB', 'Next enemy / your attacker'],
+    ['R3', 'Next subsystem'],
+    ['L3', 'Wingmen: cover me / attack my target'],
+    ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
+    ['View + D-pad', 'Abilities 1 - 4'],
+    ['View', 'Show or hide these controls'],
+    ['Menu', 'Change ship']
+  ],
+  ship: [
+    ['Left stick', 'Turn; push up or down to change throttle step'],
+    ['Right stick', 'Orbit the camera'],
+    ['RT', 'Target the ship or subsystem at the reticle'],
+    ['LT', 'Volley'],
+    ['RB / LB', 'Next enemy ship / next subsystem'],
+    ['A', 'Focus fire on or off'],
+    ['B', 'Helm: bring the strongest side to bear'],
+    ['X', 'Fire at will on or off'],
+    ['Y', 'Fleet: engage my target'],
+    ['L3 / View + Y', 'Fleet: form up on me / back to the AI'],
+    ['R3', 'Camera follows the target'],
+    ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
+    ['View + D-pad', 'Abilities 1 - 4'],
+    ['View + LB', 'Target your attacker'],
+    ['View', 'Show or hide these controls'],
+    ['Menu', 'Change ship']
+  ]
+};
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const ZLIM = 3200;
 const EDGE = 350;
@@ -385,6 +423,7 @@ export class SpaceShooter {
     this.engine = null;
     this.endEl = null;
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
+    this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
     this.handlers = [];
     this.hook();
     this.buildDom();
@@ -674,6 +713,7 @@ export class SpaceShooter {
 
   mouseMove(e) {
     if (!this.flying || !this.locks) return;
+    if (this.pad.active && Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) this.pad.active = false;
     this.mouse.dx += e.movementX || 0;
     this.mouse.dy += e.movementY || 0;
   }
@@ -1865,8 +1905,161 @@ export class SpaceShooter {
     this.card.classList.toggle('hidden', !this.help);
   }
 
+  padStep(real) {
+    const P = this.pad,
+      pads = navigator.getGamepads ? navigator.getGamepads() : [],
+      gp = [...pads].find(q => q && q.connected && q.mapping === 'standard') || [...pads].find(q => q && q.connected) || null;
+    P.gp = gp;
+    if (!gp) {
+      P.lx = P.ly = P.rx = P.ry = 0;
+      P.rt = false;
+      P.held.length = 0;
+      return;
+    }
+    const g = this.game,
+      dz = v => (Math.abs(v) < PADC.dead ? 0 : Math.sign(v) * (Math.abs(v) - PADC.dead) / (1 - PADC.dead)),
+      B = i => !!gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > PADC.trigger),
+      was = P.was;
+    for (let i = 0; i < gp.buttons.length; i++) P.held[i] = B(i);
+    const down = i => P.held[i] && !was[i],
+      up = i => !P.held[i] && was[i];
+    P.lx = dz(gp.axes[0] || 0);
+    P.ly = dz(gp.axes[1] || 0);
+    P.rx = dz(gp.axes[2] || 0);
+    P.ry = dz(gp.axes[3] || 0);
+    const any = P.lx || P.ly || P.rx || P.ry || P.held.some(Boolean);
+    if (any && !P.active) {
+      P.active = true;
+      if (!P.on) {
+        P.on = true;
+        if (this.state === 'fly') this.say('Controller active', COL.dim, 1.4);
+      }
+      if (this.help) this.renderHelp();
+      this.resume.classList.add('hidden');
+      this.launchBtn.textContent = 'Launch (A)';
+    }
+    const menu = !!(g.menus && g.menus.open);
+    if (!menu) {
+      if (this.state === 'intro') {
+        if (this.introAt && (down(BTN.A) || down(BTN.MENU) || down(BTN.B))) this.endIntro();
+      } else if (this.state === 'over') {
+        if (this.endEl && this.endEl.isConnected && down(BTN.A)) this.endEl.querySelector('button')?.click();
+      } else if (this.state === 'deploy') {
+        if (down(BTN.UP) || down(BTN.DOWN)) {
+          const L = this.cands;
+          if (L.length) {
+            const i = Math.max(0, L.indexOf(this.pick));
+            this.choose(L[(i + (down(BTN.DOWN) ? 1 : L.length - 1)) % L.length]);
+          }
+        }
+        if (down(BTN.A)) this.launch();
+      } else if (this.state === 'fly') this.padFly(down, up);
+    }
+    for (let i = 0; i < gp.buttons.length; i++) was[i] = P.held[i];
+  }
+
+  padFly(down, up) {
+    const P = this.pad,
+      fighter = this.kind === 'fighter',
+      view = P.held[BTN.VIEW];
+    if (down(BTN.VIEW)) P.combo = false;
+    const dirs = [
+      [BTN.LEFT, 'ArrowLeft', 0],
+      [BTN.UP, 'ArrowUp', 1],
+      [BTN.RIGHT, 'ArrowRight', 2],
+      [BTN.DOWN, 'ArrowDown', 3]
+    ];
+    for (const [b, code, i] of dirs) {
+      if (!down(b)) continue;
+      if (view) {
+        P.combo = true;
+        this.ability(i);
+        continue;
+      }
+      const now = performance.now(),
+        twice = now - P.tapAt[i] < PADC.tap && i !== 3;
+      P.tapAt[i] = twice ? 0 : now;
+      this.press(code, twice);
+    }
+    if (up(BTN.VIEW) && !P.combo) this.toggleHelp();
+    if (down(BTN.MENU)) return this.leave();
+    if (fighter) {
+      P.rt = P.held[BTN.RT];
+      if (down(BTN.LT)) this.mouse.rDown = true;
+      if (down(BTN.A) && this.boost > 0.15) this.sound('Unit_Turbo_Boost');
+      if (down(BTN.X)) this.countermeasure();
+      if (down(BTN.Y)) this.targetAtReticle(false);
+      if (down(BTN.RB)) this.cycleTarget(true);
+      if (down(BTN.LB)) this.targetAttacker();
+      if (down(BTN.RS)) this.cycleSub(1);
+      if (down(BTN.LS)) this.toggleWing();
+      return;
+    }
+    P.rt = false;
+    if (down(BTN.RT)) {
+      const before = this.target;
+      this.targetAtReticle(true);
+      if (this.target === before && this.under && this.under !== before && this.under.player.team !== this.me.player.team) this.setTarget(this.under);
+    }
+    if (down(BTN.LT)) this.volley();
+    if (down(BTN.RB)) this.cycleTarget(false);
+    if (down(BTN.LB)) {
+      if (view) {
+        P.combo = true;
+        this.targetAttacker();
+      } else this.cycleSub(1);
+    }
+    if (down(BTN.A)) this.press('Space');
+    if (down(BTN.B)) this.press('KeyB');
+    if (down(BTN.X)) this.press('KeyF');
+    if (down(BTN.Y)) {
+      if (view) {
+        P.combo = true;
+        this.fleetOrder('free');
+      } else this.fleetOrder('attack');
+    }
+    if (down(BTN.LS)) this.fleetOrder('follow');
+    if (down(BTN.RS)) this.press('KeyC');
+    if (Math.abs(P.ly) < PADC.rearm) P.step = false;
+    else if (!P.step && Math.abs(P.ly) > PADC.step) {
+      P.step = true;
+      this.setStep(this.step + (P.ly < 0 ? 1 : -1));
+    }
+  }
+
+  aimSlow(u) {
+    const team = u.player.team,
+      R = PADC.reach,
+      c = Math.cos(PADC.cone);
+    _f.copy(X).applyQuaternion(this.q);
+    const near = o => {
+      const dx = o.x - u.x,
+        dy = o.y - u.y,
+        dz = (o.z || 0) - u.z,
+        d = Math.hypot(dx, dy, dz);
+      return d > 1 && d < R + sizeOf(o) && (dx * _f.x + dy * _f.y + dz * _f.z) / d > c;
+    };
+    const T = this.target;
+    if (T && !T.dead && T.player.team !== team && near(T)) return true;
+    for (const o of this.world.units) {
+      if (o.dead || !o.isFighter || o.hyper || o.player.id < 0 || o.player.team === team) continue;
+      if (Math.abs(o.x - u.x) > R || Math.abs(o.y - u.y) > R) continue;
+      if (near(o)) return true;
+    }
+    return false;
+  }
+
+  rumble(strong, weak, ms) {
+    const a = this.pad.active && this.pad.gp && this.pad.gp.vibrationActuator;
+    if (!a || !a.playEffect) return;
+    try {
+      const r = a.playEffect('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) });
+      if (r && r.catch) r.catch(() => {});
+    } catch {}
+  }
+
   renderHelp() {
-    const rows = HELP[this.kind || 'fighter'];
+    const rows = (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
     this.card.innerHTML = `<h2>${this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
@@ -1895,6 +2088,7 @@ export class SpaceShooter {
       this.av.r += (Math.random() - 0.5) * j * 1.5;
     }
     this.cam.shake = Math.min(1, this.cam.shake + 0.25 + k * 4);
+    this.rumble(0.12 + k * 2.5, 0.3 + k * 2, 110 + Math.min(240, k * 1200));
     const sx = (o && o.x) ?? (from && from.x),
       sy = (o && o.y) ?? (from && from.y),
       sz = (o && o.z) ?? (from && from.z) ?? me.z;
@@ -1926,6 +2120,7 @@ export class SpaceShooter {
       this.release();
       this.state = 'dead';
       this.r.cameraOverride = dt => this.deadCamera(dt);
+      this.rumble(1, 1, 450);
       this.feedAdd(this.crashed ? `You crashed into ${this.crashed.name}` : `You were shot down${by ? ' by ' + by.name : ''}`, COL.foe);
       return;
     }
@@ -1959,6 +2154,7 @@ export class SpaceShooter {
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
         this.tone('kill');
+        this.rumble(0.2, 0.6, 140);
         this.killMarks.push({ x: u.x, y: u.y, z: u.z || 0, at: performance.now() });
         if (this.killMarks.length > 3) this.killMarks.shift();
         this.cam.shake = Math.max(this.cam.shake, 0.2);
@@ -2222,7 +2418,7 @@ export class SpaceShooter {
             ly = L.y - u.y,
             lz = L.z - u.z,
             ld = Math.hypot(lx, ly, lz) || 1;
-          if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(ASSIST)) spot = spotAt(L.x, L.y, L.z);
+          if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(this.pad.active ? ASSIST * PADC.assist : ASSIST)) spot = spotAt(L.x, L.y, L.z);
         }
         spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
         const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, damage: g.damage, mult: 1 / RAPID });
@@ -2339,6 +2535,7 @@ export class SpaceShooter {
     const a = Math.max(u.accel, top * 0.15) * dt;
     this.sv += clamp(want - this.sv, -a * 1.6, a);
     let turnIn = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    if (!turnIn && this.pad.active && Math.abs(this.pad.lx) > 0.2) turnIn = this.pad.lx;
     const T0 = this.target && !this.target.dead ? this.target : null;
     if (turnIn) this.helm = false;
     else if (this.helm && T0) {
@@ -2579,6 +2776,7 @@ export class SpaceShooter {
 
   frame(real) {
     const g = this.game;
+    this.padStep(real);
     if (this.state === 'over') return;
     if (g.over || g.endScreen) {
       this.finish();
@@ -2631,6 +2829,16 @@ export class SpaceShooter {
       const back = Math.exp(-real * STICK.back * CFG.ret);
       this.stick.x *= back;
       this.stick.y *= back;
+      const P = this.pad;
+      if (P.active && !free) {
+        const k = CFG.assist && (P.rx || P.ry) && this.aimSlow(u) ? PADC.slow : 1,
+          sens = Math.min(1.4, CFG.sens);
+        this.stick.x = clamp(P.rx * k * sens, -1, 1);
+        this.stick.y = clamp(P.ry * k * sens * (CFG.invert ? -1 : 1), -1, 1);
+      } else if (P.active && free) {
+        this.cam.lookYaw = clamp(this.cam.lookYaw - P.rx * real * PADC.look, -2.6, 2.6);
+        this.cam.lookPitch = clamp(this.cam.lookPitch - P.ry * real * PADC.lift, -1.2, 1.2);
+      }
       const dz = v => (Math.abs(v) < STICK.dead ? 0 : (v - Math.sign(v) * STICK.dead) / (1 - STICK.dead));
       const shape = v => Math.sign(v) * Math.pow(Math.abs(v), 1.25);
       const kAD = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0),
@@ -2644,13 +2852,19 @@ export class SpaceShooter {
         c.yaw = clamp(sx + kQE, -1, 1);
         c.roll = kAD;
       }
-      c.drift = this.keys.has('Space');
+      const ph = P.active ? P.held : [];
+      if (P.active && P.lx) {
+        if (CFG.mouseRoll) c.yaw = clamp(c.yaw + P.lx, -1, 1);
+        else c.roll = clamp(c.roll + P.lx, -1, 1);
+      }
+      c.drift = this.keys.has('Space') || !!ph[BTN.B];
       if (!paused) {
         if (this.keys.has('KeyW')) this.throttle = Math.min(1, this.throttle + real * 0.7);
         if (this.keys.has('KeyS')) this.throttle = Math.max(0, this.throttle - real * 0.7);
+        if (P.active && P.ly) this.throttle = clamp(this.throttle - P.ly * real * 0.9, 0, 1);
       }
-      c.boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-      c.fire = this.mouse.l && this.locks;
+      c.boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!ph[BTN.A];
+      c.fire = (this.mouse.l && this.locks) || (P.active && P.rt);
       if (this.mouse.rDown) {
         this.mouse.rDown = false;
         c.fire2 = true;
@@ -2659,6 +2873,12 @@ export class SpaceShooter {
       if (this.mouse.dx || this.mouse.dy) this.lookAt = now;
       this.cam.yaw -= this.mouse.dx * 0.0032 * CFG.sens;
       this.cam.pitch = clamp(this.cam.pitch + this.mouse.dy * 0.0032 * CFG.sens * (CFG.invert ? -1 : 1), -0.6, 1.35);
+      const P = this.pad;
+      if (P.active && (P.rx || P.ry)) {
+        this.lookAt = now;
+        this.cam.yaw -= P.rx * real * PADC.look * CFG.sens;
+        this.cam.pitch = clamp(this.cam.pitch + P.ry * real * PADC.lift * CFG.sens * (CFG.invert ? -1 : 1), -0.6, 1.35);
+      }
       if (this.mouse.rDown) this.mouse.rDown = false;
       const T = this.target && !this.target.dead ? this.target : null;
       let aim = null;
