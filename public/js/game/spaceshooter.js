@@ -17,7 +17,7 @@ const ENERGY = { secs: 4.5, fill: 0.3, wait: 1.25 };
 const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
-const EVADE = { reach: 1100, cone: 0.36, every: 1.35, side: 280, ahead: 220 };
+const EVADE = { reach: 1100, cone: 0.36, every: 3, side: 170, ahead: 260 };
 const ASSIST = 2.6 * DEG;
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
@@ -2270,10 +2270,11 @@ export class SpaceShooter {
     }
     const sweet = 1.12 - 0.5 * Math.abs(this.throttle - 0.45);
     const m = sweet * (this.drifting ? DRIFT.turn : this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
-    const yawR = u.turnRate * m,
-      pitchR = (F.lift > 0 ? Math.max(F.lift * 0.72, u.turnRate) : u.turnRate * 1.25) * m,
+    const turn = this.director.pilotTurn(u),
+      yawR = turn * m,
+      pitchR = (F.lift > 0 ? Math.max(F.lift * 0.72, turn) : turn * 1.25) * m,
       rollR = clamp(F.roll * 0.5, 70 * DEG, 105 * DEG) * (u.ionUntil > w.time ? 0.35 : 1);
-    const agil = clamp(u.turnRate * 3.2, 2.5, 9);
+    const agil = clamp(turn * 3.2, 2.5, 9);
     const ka = Math.min(1, dt * agil),
       kr = Math.min(1, dt * agil * 0.9);
     this.av.p += (c.pitch * pitchR - this.av.p) * ka;

@@ -6054,8 +6054,9 @@ export class World {
     tx = clamp(tx, this.min.x, this.max.x);
     ty = clamp(ty, this.min.y, this.max.y);
     let err = wrapAngle(Math.atan2(ty - u.y, tx - u.x) - u.heading);
+    const lift = F.lift * (this.liftScale || 1);
     if (st.loop && Math.abs(err) < LOOP_KEEP) st.loop = undefined;
-    if (!st.loop && over && F.lift > 0 && Math.abs(err) > LOOP_OVER) {
+    if (!st.loop && over && !this.noLoops && F.lift > 0 && Math.abs(err) > LOOP_OVER) {
       st.loop = Math.atan2(tz - u.z, Math.hypot(tx - u.x, ty - u.y)) - (u.pitch || 0) > 0 ? 1 : -1;
     }
     if (st.loop) {
@@ -6070,8 +6071,9 @@ export class World {
       }
     } else {
       if (Math.abs((u.turnRate * wrapAngle(u.roll)) / F.roll + err) > Math.PI) err -= Math.sign(err) * 2 * Math.PI;
-      const bank = -clamp(err, -F.bank, F.bank);
-      u.roll += clamp(bank - u.roll, -F.roll * dt, F.roll * dt);
+      const bank = -clamp(err, -F.bank, F.bank),
+        rr = F.roll * (this.rollScale || 1);
+      u.roll += clamp(bank - u.roll, -rr * dt, rr * dt);
       if (!(u.roll * bank < 0) || Math.abs(u.roll) < 0.02)
         u.heading = wrapAngle(u.heading + clamp(err, -u.turnRate * dt * k, u.turnRate * dt * k));
     }
@@ -6080,9 +6082,9 @@ export class World {
     if (!st.loop && F.lift > 0) {
       const h = Math.max(Math.hypot(tx - u.x, ty - u.y), u.speed / Math.max(0.1, u.turnRate)),
         p = u.pitch || 0;
-      const level = (Math.abs(p) / F.lift) * u.speed;
+      const level = (Math.abs(p) / lift) * u.speed;
       const dz = (tz - u.z) * (h < level ? h / level : 1);
-      u.pitch = p + clamp(Math.atan2(dz, h) - p, -F.lift * dt * k, F.lift * dt * k);
+      u.pitch = p + clamp(Math.atan2(dz, h) - p, -lift * dt * k, lift * dt * k);
     }
     const flat = Math.cos(u.pitch || 0);
     u.x = clamp(u.x + Math.cos(u.heading) * u.speed * flat * dt, this.min.x, this.max.x);

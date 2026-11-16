@@ -2,7 +2,7 @@ import { db } from '../gamedata.js';
 import { isSquadronType, isCompanyType, isUpgradeType, buildListFor } from './sim.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const PACE = { speed: 0.6, turn: 0.72 };
+const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
 const FILL = { every: 0.6, out: 260 };
 const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
@@ -54,6 +54,7 @@ export class SpaceDirector {
     this.ticketStart = C.tickets;
     this.sides = null;
     this.paced = new WeakSet();
+    this.baseTurn = new WeakMap();
     this.flights = [];
     this.forces = [];
     this.flightOf = new WeakMap();
@@ -63,6 +64,9 @@ export class SpaceDirector {
     this.forceAt = 0;
     this.fillAt = 0;
     this.w.flightWing = (u, s, top, low) => this.flightWing(u, s, top, low);
+    this.w.noLoops = true;
+    this.w.rollScale = PACE.roll;
+    this.w.liftScale = PACE.lift;
   }
 
   init() {
@@ -131,6 +135,7 @@ export class SpaceDirector {
         if (u.targetableUnit && !u.dead && isDecor(u)) u.targetableUnit = false;
         continue;
       }
+      this.baseTurn.set(u, u.turnRate);
       u.maxSpeed *= PACE.speed;
       u.minSpeed *= PACE.speed;
       u.turnRate *= PACE.turn;
@@ -138,6 +143,11 @@ export class SpaceDirector {
       const q = u.squad;
       if (q) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
     }
+  }
+
+  pilotTurn(u) {
+    const b = this.baseTurn.get(u);
+    return b === undefined ? u.turnRate : b * PACE.pilot;
   }
 
   split() {
@@ -660,5 +670,8 @@ export class SpaceDirector {
     this.flights = [];
     this.forces = [];
     if (this.w.flightWing) this.w.flightWing = null;
+    this.w.noLoops = false;
+    this.w.rollScale = 1;
+    this.w.liftScale = 1;
   }
 }
