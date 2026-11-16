@@ -7,6 +7,7 @@ import { iconUrl } from '../icons.js';
 import { ArcView } from './directview.js';
 import { modeAllows } from './firemodes.js';
 import { activeLoadScreen } from './loadscreen.js';
+import { SpaceDirector } from './spacefleet.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -14,7 +15,7 @@ const RAPID = 2;
 const DOGFIGHT = 4;
 const ENERGY = { secs: 5, fill: 0.24, wait: 0.35 };
 const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
-const LOCK = { cone: 0.3, time: 1.1, keep: 0.45 };
+const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 1.35, side: 280, ahead: 220 };
 const ASSIST = 2.6 * DEG;
@@ -29,6 +30,14 @@ const INTRO = { ms: 8500 };
 const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
 const BIG = new Set(['FRIGATE', 'CAPITAL', 'SUPER']);
 const VO_GAP = 7;
+const ATK = { max: 2, time: 3.6, close: 110, extend: 3.2, gap: 1.4, ring: 950, reach: 2400 };
+const AIM = { base: 2.4 * DEG, move: 4.5 * DEG, boost: 1.5 * DEG, far: 1.5 * DEG, cone: 14 * DEG };
+const WSLOT = [
+  [-1.5, 6, 1.6],
+  [-1.5, -6, -1.6],
+  [-8, 0, 4.5],
+  [-3, 11, 3]
+];
 const PADC = { dead: 0.14, trigger: 0.35, slow: 0.55, cone: 5 * DEG, reach: 1600, look: 2.6, lift: 1.7, assist: 1.7, tap: 350, step: 0.6, rearm: 0.3 };
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const PAD_HELP = {
@@ -423,9 +432,13 @@ export class SpaceShooter {
     this.engine = null;
     this.endEl = null;
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
+    this.atk = new WeakMap();
+    this.attackers = new Set();
+    this.typeCount = new Map();
     this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
     this.handlers = [];
     this.hook();
+    this.director = new SpaceDirector(this);
     this.buildDom();
     this.bind();
     document.body.classList.add('space-shooter-on');
@@ -475,6 +488,14 @@ export class SpaceShooter {
       return r;
     };
     w.evade = (u, top) => this.evade(u, top);
+    const launch = w.launch;
+    this.ownLaunch = own.call(w, 'launch') ? launch : null;
+    w.launch = (proj, shooter, target, ...rest) => {
+      const r = launch.call(w, proj, shooter, target, ...rest);
+      const me = this.me;
+      if (r && me && target === me && shooter && shooter.isFighter && shooter !== me && shooter.player.team !== me.player.team) return this.enemyShot(shooter, me);
+      return r;
+    };
     const loops = w.loopEmitters;
     this.ownLoops = own.call(w, 'loopEmitters') ? loops : null;
     w.loopEmitters = out => {
@@ -502,6 +523,8 @@ export class SpaceShooter {
     else delete w.kill;
     if (this.ownLoops) w.loopEmitters = this.ownLoops;
     else delete w.loopEmitters;
+    if (this.ownLaunch) w.launch = this.ownLaunch;
+    else delete w.launch;
     w.evade = null;
   }
 
@@ -869,13 +892,24 @@ export class SpaceShooter {
   candidates() {
     const w = this.world,
       me = this.game.human,
-      out = [];
+      out = [],
+      best = new Map(),
+      TC = this.typeCount;
+    TC.clear();
     if (!me) return out;
     for (const s of w.squads) {
       const f = s.fighters[0];
       if (s.dead || s.player !== me || !f || f.dead || s.hyper || f.hyper || f.suspended || f.scriptHidden) continue;
-      out.push(s);
+      if (s.fighters.length > 1) {
+        out.push(s);
+        continue;
+      }
+      TC.set(s.type, (TC.get(s.type) || 0) + 1);
+      const b = best.get(s.type),
+        v = f.healthFrac * 2 + (s === this.pick ? 5 : 0) - (s.flight && s.flight.lead !== s ? 0.5 : 0);
+      if (!b || v > b[1]) best.set(s.type, [s, v]);
     }
+    for (const [s] of best.values()) out.push(s);
     for (const u of w.units) {
       if (u.dead || u.player !== me || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon) continue;
       if (u.noAI && u.pilot !== this) continue;
@@ -1329,7 +1363,8 @@ export class SpaceShooter {
         if (u.player.team === me.team) ours++;
         else theirs++;
       }
-    this.subEl.textContent = `Battlefront mode — ${ours} allied ships, ${theirs} enemy ships`;
+    const tk = this.tickets();
+    this.subEl.textContent = `${ours} allied craft, ${theirs} enemy craft${tk ? `  \u00b7  tickets ${tk.ours} / ${tk.theirs}` : ''}`;
     const S = this.score;
     this.scoreEl.textContent = `Score ${S.points}  ·  ${S.kills} kills  ·  ${S.assists} assists  ·  ${S.deaths} times shot down`;
     if (sig === this.listSig) return;
@@ -1348,7 +1383,7 @@ export class SpaceShooter {
         const L = leadOf(e),
           icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
           hp = this.healthOf(e),
-          n = e.isSquad ? `${e.fighters.length} craft` : '';
+          n = e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${this.typeCount.get(e.type) || 1} ready`) : '';
         html += `<div class="ss-item${e === this.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noicon"></div>'}<div class="ss-meta"><div class="ss-name">${esc(e.name)}</div><div class="ss-tag">${L.isFighter ? 'Pilot' : 'Captain'}${n ? ' · ' + n : ''}</div><div class="ss-bar"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? COL.hullLow : COL.hull}"></i></div></div></div>`;
       }
     }
@@ -1400,6 +1435,7 @@ export class SpaceShooter {
     const w = this.world,
       u = leadOf(e);
     if (!u || u.dead) return;
+    this.director.claim(e);
     e.setOrder({ kind: 'idle' });
     this.prevNoAI = e.noAI;
     e.noAI = true;
@@ -1480,6 +1516,7 @@ export class SpaceShooter {
     } else if (this.help) this.renderHelp();
     const sel = u.type.str('SFXEvent_Select') || e.type.str('SFXEvent_Select');
     if (sel) this.sound(sel);
+    if (e.isSquad) this.director.wingmen(3);
   }
 
   release() {
@@ -1834,7 +1871,10 @@ export class SpaceShooter {
   }
 
   toggleWing() {
-    if (!this.sq || this.sq.fighters.length < 2) {
+    const F = this.director.playerFlight();
+    if (!F || !F.members.length) this.director.wingmen(3);
+    const G = this.director.playerFlight();
+    if (!G || !G.members.length) {
       this.say('No wingmen', COL.dim, 1);
       this.tone('empty');
       return;
@@ -1845,6 +1885,7 @@ export class SpaceShooter {
       return;
     }
     this.wingMode = this.wingMode === 'form' ? 'attack' : 'form';
+    this.director.sync(G);
     this.say(this.wingMode === 'attack' ? 'Wingmen: attack my target' : 'Wingmen: cover me', COL.own);
     this.sound('GUI_Button_Press_2_SFX');
   }
@@ -2330,7 +2371,7 @@ export class SpaceShooter {
       dz = (T.z || 0) - u.z,
       d = Math.hypot(dx, dy, dz) || 1,
       cos = (dx * _f.x + dy * _f.y + dz * _f.z) / d,
-      ok = cos > Math.cos(LOCK.cone) && d < g.range * 1.1;
+      ok = cos > Math.cos(LOCK.cone) && d < g.range * LOCK.reach;
     if (ok) {
       const was = this.lockT;
       this.lockT = Math.min(LOCK.time, this.lockT + dt);
@@ -2468,7 +2509,7 @@ export class SpaceShooter {
     }
   }
 
-  wing(u, lead, top, low) {
+  wing(u, lead, top, low, slot = -1) {
     const out = this.wingOut,
       T = this.target && !this.target.dead ? this.target : null;
     if (this.wingMode === 'attack' && T) {
@@ -2483,13 +2524,9 @@ export class SpaceShooter {
       return out;
     }
     if (this.wingMode === 'attack') this.wingMode = 'form';
-    const sl = u.slot || { x: -30, y: 30, z: 0 },
-      ls = lead.slot || { x: 0, y: 0, z: 0 };
-    let ox = (sl.x - ls.x) * 1.15,
-      oy = (sl.y - ls.y) * 1.15,
-      oz = (sl.z - ls.z) * 1.15;
-    if (!oz) oz = u.member % 2 ? 10 : -10;
-    _v.set(ox, oy, oz).applyQuaternion(this.q);
+    const S = Math.max(sizeOf(lead), 14),
+      ws = WSLOT[(slot >= 0 ? slot : Math.max(0, (u.member || 1) - 1)) % WSLOT.length];
+    _v.set(ws[0] * S - 20, ws[1] * S + Math.sign(ws[1]) * 40, ws[2] * S).applyQuaternion(this.q);
     _f.copy(X).applyQuaternion(this.q);
     const px = lead.x + _v.x,
       py = lead.y + _v.y,
@@ -2774,10 +2811,42 @@ export class SpaceShooter {
     return this.fireAtWill ? undefined : null;
   }
 
+  tickets() {
+    const D = this.director;
+    if (!D || !D.sides) return null;
+    const team = this.game.human.team;
+    let ours = 0,
+      theirs = 0;
+    for (const S of D.sides.values())
+      if (S.team === team) ours += S.tickets;
+      else theirs += S.tickets;
+    return { ours, theirs };
+  }
+
+  drawTickets(g, W) {
+    const tk = this.tickets();
+    if (!tk) return;
+    const y = 22;
+    g.textBaseline = 'middle';
+    g.font = `600 13px ${FONT}`;
+    g.textAlign = 'right';
+    g.fillStyle = COL.ally;
+    g.fillText(`${tk.ours}`, W / 2 - 14, y);
+    g.textAlign = 'left';
+    g.fillStyle = COL.foe;
+    g.fillText(`${tk.theirs}`, W / 2 + 14, y);
+    g.textAlign = 'center';
+    g.font = `500 9px ${FONT}`;
+    g.fillStyle = COL.dim;
+    g.fillText('TICKETS', W / 2, y + 14);
+    g.textBaseline = 'alphabetic';
+  }
+
   frame(real) {
     const g = this.game;
     this.padStep(real);
     if (this.state === 'over') return;
+    if (!g.over && !g.endScreen && !g.paused) this.director.step(real);
     if (g.over || g.endScreen) {
       this.finish();
       return;
@@ -2954,12 +3023,103 @@ export class SpaceShooter {
     this.warnings.six = six;
   }
 
+  enemyShot(o, me) {
+    const w = this.world,
+      P = w.projectiles[w.projectiles.length - 1];
+    if (!P || P.target !== me || P.homing) return true;
+    const dx = me.x - o.x,
+      dy = me.y - o.y,
+      dz = me.z - (o.z || 0),
+      d = Math.hypot(dx, dy, dz) || 1,
+      p = o.pitch || 0,
+      fx = Math.cos(o.heading) * Math.cos(p),
+      fy = Math.sin(o.heading) * Math.cos(p),
+      fz = Math.sin(p);
+    if ((dx * fx + dy * fy + dz * fz) / d < Math.cos(AIM.cone)) {
+      w.projectiles.pop();
+      return false;
+    }
+    const turn = clamp(Math.hypot(this.av.p, this.av.y) / Math.max(0.5, (me.turnRate || 1) * 1.2), 0, 1),
+      spread = AIM.base + AIM.move * turn + (this.boosting ? AIM.boost : 0) + AIM.far * clamp(d / 800, 0, 1),
+      sp = Math.hypot(P.vx, P.vy, P.vz) || 1;
+    _f.set(P.vx / sp, P.vy / sp, P.vz / sp);
+    _l.crossVectors(_f, Z);
+    if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
+    _l.normalize();
+    _u.crossVectors(_l, _f).normalize();
+    const a = Math.random() * Math.PI * 2,
+      r = Math.tan(spread) * Math.sqrt(Math.random()) * 1.4;
+    _f.addScaledVector(_l, Math.cos(a) * r).addScaledVector(_u, Math.sin(a) * r).normalize();
+    P.vx = _f.x * sp;
+    P.vy = _f.y * sp;
+    P.vz = _f.z * sp;
+    return true;
+  }
+
+  pass(u, top, d) {
+    const w = this.world,
+      me = this.me,
+      now = w.time;
+    let A = this.atk.get(u);
+    if (!A) this.atk.set(u, (A = { phase: 'wait', until: now + Math.random() * ATK.gap, dir: Math.random() < 0.5 ? -1 : 1, out: { x: 0, y: 0, z: 0, v: 0 } }));
+    for (const o of this.attackers) if (o.dead || this.atk.get(o)?.phase !== 'attack') this.attackers.delete(o);
+    const max = ATK.max;
+    if (A.phase === 'attack') {
+      if (now < A.until && d > ATK.close) return null;
+      A.phase = 'extend';
+      A.until = now + ATK.extend;
+      A.dir = Math.random() < 0.5 ? -1 : 1;
+      this.attackers.delete(u);
+    }
+    const E = A.out,
+      st = u.fstate;
+    if (A.phase === 'extend') {
+      if (now < A.until) {
+        st.mode = 'break';
+        const p = u.pitch || 0,
+          c = Math.cos(p),
+          fx = Math.cos(u.heading) * c,
+          fy = Math.sin(u.heading) * c;
+        E.x = u.x + fx * 700 - fy * 320 * A.dir;
+        E.y = u.y + fy * 700 + fx * 320 * A.dir;
+        E.z = (u.z || 0) + Math.sin(p) * 700 + 120 * A.dir;
+        E.v = top;
+        return E;
+      }
+      A.phase = 'wait';
+      A.until = now + ATK.gap;
+    }
+    if (now >= A.until && this.attackers.size < max) {
+      A.phase = 'attack';
+      A.until = now + ATK.time * (0.8 + Math.random() * 0.4);
+      this.attackers.add(u);
+      return null;
+    }
+    st.mode = 'break';
+    const ang = (u.id % 12) * 0.52 + now * 0.25 * A.dir;
+    E.x = me.x + Math.cos(ang) * ATK.ring;
+    E.y = me.y + Math.sin(ang) * ATK.ring;
+    E.z = me.z + ((u.id % 5) - 2) * 90;
+    E.v = top * 0.85;
+    return E;
+  }
+
   evade(u, top) {
     const me = this.me;
     if (!me || this.kind !== 'fighter' || this.state !== 'fly' || u.player.team === me.player.team || u.player.id < 0) return null;
     const dx = u.x - me.x,
       dy = u.y - me.y,
       dz = (u.z || 0) - me.z;
+    if (Math.abs(dx) < ATK.reach && Math.abs(dy) < ATK.reach) {
+      const st = u.fstate,
+        q = u.squad,
+        on = st.partner === me || (q && q.target && (q.target === this.ent || q.target === me));
+      if (on) {
+        const R = this.pass(u, top, Math.hypot(dx, dy, dz));
+        if (R) return R;
+        return null;
+      }
+    }
     if (Math.abs(dx) > EVADE.reach || Math.abs(dy) > EVADE.reach) return null;
     const d = Math.hypot(dx, dy, dz) || 1;
     if (d > EVADE.reach) return null;
@@ -3144,6 +3304,7 @@ export class SpaceShooter {
     this.drawFeed(g, W, H);
     this.drawWarnings(g, W, H);
     this.drawPain(g, W, H);
+    this.drawTickets(g, W);
     g.restore();
     return true;
   }
@@ -4085,6 +4246,7 @@ export class SpaceShooter {
 
   dispose() {
     this.finish();
+    this.director.dispose();
     this.unhook();
     for (const off of this.handlers) off();
     this.handlers = [];

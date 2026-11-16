@@ -42,6 +42,8 @@ function setInput(id, value) {
 }
 
 const TWEAK_SLIDERS = [
+  { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: v => String(v), space: true },
+  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Fighter tickets', min: 50, max: 1000, step: 10, show: v => String(v), space: true },
   { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
@@ -644,9 +646,10 @@ export class Menus {
       ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
       { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
+      ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
-      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: true })),
-      ...TWEAK_SLIDERS.map(t => ({ ctls: sliderCtl(t.id, indent), sub: true }))
+      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
+      ...TWEAK_SLIDERS.filter(t => !t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -685,10 +688,9 @@ export class Menus {
     inner.appendChild(rule);
     for (const r of rows) for (const c of r.ctls) if (dlg.ctl(c.id)) inner.appendChild(dlg.ctl(c.id));
     const layout = () => {
-      const on = !!$(BATTLEFRONT.input)?.checked;
       let y = 0;
       for (const r of rows) {
-        const shown = !r.sub || on;
+        const shown = !r.sub || !!$(r.sub)?.checked;
         if (r.gap) {
           y += gap;
           rule.style.top = y - gap / 2 - 2 + 'px';
@@ -710,7 +712,7 @@ export class Menus {
       if (input?.parentElement?.title && c) c.title = input.parentElement.title;
       dlg.check(t.id, !!input?.checked, on => {
         setInput(t.input, on);
-        if (t === BATTLEFRONT) layout();
+        if (t === BATTLEFRONT || t === SPACE_BATTLEFRONT) layout();
       });
     }
     layout();

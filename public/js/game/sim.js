@@ -628,6 +628,8 @@ export class Unit {
     this.direct = undefined;
     this.pilot = undefined;
     this.held = undefined;
+    this.aiWas = undefined;
+    this.tfHeld = undefined;
     this.hitA = undefined;
     this.hitB = undefined;
     this.hitC = undefined;
@@ -1532,7 +1534,7 @@ function createdTeam(type) {
 }
 
 export class Squad {
-  constructor(world, type, player, x, y, heading) {
+  constructor(world, type, player, x, y, heading, empty = false) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
@@ -1596,6 +1598,10 @@ export class Squad {
     this.noAI = undefined;
     this.pilot = undefined;
     this.held = undefined;
+    this.aiWas = undefined;
+    this.split = undefined;
+    this.wingLead = undefined;
+    this.flight = undefined;
     this.spotted = undefined;
     this.spotLine = undefined;
     this.aiPower = undefined;
@@ -1606,7 +1612,7 @@ export class Squad {
     this.isTypes = undefined;
     this._lists = undefined;
     this.idleFrom = undefined;
-    const members = type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
+    const members = empty ? [] : type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
     const offsets = type.tuples('Squadron_Offsets').map(t => t.map(parseFloat));
     this.stacked = offsets.some(o => o[2]);
     this.launch = (name, i, px, py, h) => {
@@ -1763,6 +1769,42 @@ export class World {
   addPlayer(p) {
     this.players.push(p);
     return p;
+  }
+
+  splitSquad(s) {
+    const out = [];
+    if (s.dead || s.fighters.length < 2) return out;
+    const pop = s.pop / s.fighters.length;
+    while (s.fighters.length > 1) {
+      const f = s.fighters.pop(),
+        q = new Squad(this, s.type, s.player, f.x, f.y, f.heading, true);
+      q.fighters.push(f);
+      f.squad = q;
+      f.member = 0;
+      f.slot = { x: 0, y: 0, z: f.slot ? f.slot.z : 0 };
+      q.stacked = s.stacked;
+      q.size = 1;
+      q.pop = pop;
+      q.speed = f.maxSpeed;
+      q.sizeClass = f.sizeClass;
+      q.carrier = s.carrier;
+      q.noAI = s.noAI;
+      this.squads.push(q);
+      out.push(q);
+    }
+    const f0 = s.fighters[0];
+    if (f0) {
+      f0.member = 0;
+      f0.slot = { x: 0, y: 0, z: f0.slot ? f0.slot.z : 0 };
+      s.speed = f0.maxSpeed;
+    }
+    s.size = 1;
+    s.pop = pop;
+    s.replenish = undefined;
+    s.split = out;
+    for (const q of out) if (s.order && s.order.kind !== 'idle') q.setOrder({ ...s.order });
+    this.recountPop();
+    return out;
   }
 
   spawn(type, player, x, y, heading = 0, opts = {}) {
@@ -3321,7 +3363,7 @@ export class World {
         n = live.length,
         was = n >= g.want;
       let k = 0;
-      for (let j = 0; j < n; j++) if (!live[j].dead) live[k++] = live[j];
+      for (let j = 0; j < n; j++) if (!live[j].dead || (live[j].split && live[j].split.some(q => !q.dead))) live[k++] = live[j];
       if (k < n) {
         live.length = k;
         if (full && was) u.spawnTimer = u.spawnDelay;
@@ -6265,6 +6307,16 @@ export class World {
       want = P.v;
       k = P.k;
       fireAt = P.fire;
+    } else if (s && s.wingLead && this.flightWing && !tgt) {
+      const P = this.flightWing(u, s, top, low);
+      if (P) {
+        gx = P.x;
+        gy = P.y;
+        gz = P.z;
+        want = P.v;
+        k = P.k;
+        if (P.fire) fireAt = P.fire;
+      }
     }
     st.mode = tgt ? 'attack' : 'form';
     const away = this.probe(u, st, lead === u, dt);
