@@ -16,7 +16,7 @@ const shipType = t => {
   const b = t.behaviors();
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
-const SEND = { idle: 3, again: 10, reach: 1500 };
+const SEND = { idle: 3, again: 10, reach: 1500, ship: 6, shipAgain: 20 };
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached']);
 const SLOTS = [
   [-55, 50, 10],
@@ -319,8 +319,10 @@ export class SpaceDirector {
     }
     const cx = (w.min.x + w.max.x) / 2,
       cy = (w.min.y + w.max.y) / 2;
-    const ox = n ? x / n : cx,
-      oy = n ? y / n : cy,
+    let home = null;
+    for (const u of w.units) if (!u.dead && u.isStation && u.player.team === S.team) home = u;
+    const ox = home ? home.x : n ? x / n : cx,
+      oy = home ? home.y : n ? y / n : cy,
       tx = en ? ex / en : cx,
       ty = en ? ey / en : cy,
       h = Math.atan2(ty - oy, tx - ox),
@@ -574,6 +576,7 @@ export class SpaceDirector {
         this.forceOf.set(u, F);
       }
     }
+    for (const F of Fs) this.sendForce(F);
     for (const F of Fs) {
       const L = F.lead;
       let T = L.order && L.order.kind === 'attack' && L.order.target && !L.order.target.dead ? L.order.target : null;
@@ -600,6 +603,34 @@ export class SpaceDirector {
       this.forceOf.delete(e);
       this.forces.splice(this.forces.indexOf(F), 1);
     } else this.freeShip(e);
+  }
+
+  sendForce(F) {
+    const L = F.lead,
+      w = this.w,
+      O = L.order,
+      busy = O && O.kind === 'attack' && O.target && !O.target.dead && !O.target.isFighter && !O.target.isSquad;
+    if (busy) {
+      F.calm = w.time;
+      return;
+    }
+    F.calm ??= w.time;
+    if (w.time - F.calm < SEND.ship || w.time - (F.sent ?? -1e9) < SEND.shipAgain) return;
+    let best = null,
+      bd = Infinity;
+    for (const o of w.units) {
+      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || o.isFighter || o.isPad) continue;
+      if (!o.isMobile && !o.isStation && !o.hasWeapons) continue;
+      const d = (o.x - L.x) ** 2 + (o.y - L.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = o;
+      }
+    }
+    if (!best) return;
+    F.sent = w.time;
+    F.calm = w.time;
+    L.setOrder({ kind: 'attack', target: best });
   }
 
   forceSize(u) {
