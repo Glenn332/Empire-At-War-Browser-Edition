@@ -13,6 +13,8 @@ let BASES = null;
 const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
 const shipType = t => {
   if (isSquadronType(t) || isCompanyType(t) || isUpgradeType(t) || t.bool('Is_Named_Hero')) return false;
+  const c = t.categories ? t.categories() : null;
+  if (c && (c.has('SPACEHERO') || c.has('HERO'))) return false;
   const b = t.behaviors();
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
