@@ -351,6 +351,7 @@ export class SpaceShooter {
       const sh = t.shield || 0,
         before = (t.health || 0) + sh;
       if (from === me) this.dealing = t;
+      if (t === me && from && !from.dead && from !== me) this.hurtBy = from;
       let r;
       try {
         r = hit(t, amount, o);
@@ -1346,6 +1347,7 @@ export class SpaceShooter {
   hurt(lost, shield, o) {
     const me = this.me,
       from = o && o.from;
+    if (!me || me.dead) return;
     if (from && !from.dead && from !== me) this.hurtBy = from;
     const k = lost / Math.max(1, me.maxHealth + me.maxShield);
     this.pain = Math.min(1, this.pain + 0.15 + k * 3);
