@@ -78,7 +78,10 @@ const PAD_HELP = {
 };
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const ZLIM = 3200;
-const EDGE = 350;
+const EDGE = 700;
+const BOUND = { secs: 10 };
+const TAKEN = { fighter: 0.45, ship: 0.7, dogfight: 2 };
+const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
 const SCORE = { FIGHTER: 100, BOMBER: 120, TRANSPORT: 150, CORVETTE: 300, FRIGATE: 600, CAPITAL: 1200, SUPER: 3000, STRUCTURE: 800 };
 const GROUPS = [
   ['HERO', 'Heroes'],
@@ -278,8 +281,9 @@ const velOf = (u, out) => {
   out.set(Math.cos(h) * Math.cos(p) * s, Math.sin(h) * Math.cos(p) * s, u.isFighter ? Math.sin(p) * s : 0);
   return out;
 };
-const intercept = (px, py, pz, T, speed, out) => {
-  velOf(T, _v2);
+const intercept = (px, py, pz, T, speed, out, vel = null) => {
+  if (vel) _v2.copy(vel);
+  else velOf(T, _v2);
   const dx = T.x - px,
     dy = T.y - py,
     dz = (T.z || 0) - pz;
@@ -434,6 +438,14 @@ export class SpaceShooter {
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
     this.userSlow = false;
     this.stepAt = 0;
+    this.tVel = new THREE.Vector3();
+    this.tTrack = { u: null, x: 0, y: 0, z: 0 };
+    this.pip = { x: 0, y: 0, ok: false, at: 0 };
+    this.calmed = new Map();
+    this.oobAt = 0;
+    this.oobBeep = 0;
+    this.oobKill = false;
+    this.pcol = new Map();
     this.atk = new WeakMap();
     this.attackers = new Set();
     this.typeCount = new Map();
@@ -465,7 +477,7 @@ export class SpaceShooter {
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
       try {
-        return dmg.call(w, t, amount * DOGFIGHT, o);
+        return dmg.call(w, t, amount * (t === this.me ? TAKEN.dogfight : DOGFIGHT), o);
       } finally {
         if (flip) from.mods.diminish = true;
       }
@@ -478,6 +490,7 @@ export class SpaceShooter {
         before = (t.health || 0) + sh;
       if (from === me) this.dealing = t;
       if (t === me && from && !from.dead && from !== me) this.hurtBy = from;
+      if (t === me && from !== me) amount *= this.kind === 'fighter' ? TAKEN.fighter : TAKEN.ship;
       let r;
       try {
         r = hit(t, amount, o);
@@ -1745,9 +1758,24 @@ export class SpaceShooter {
     return out;
   }
 
+  calm(t) {
+    for (const [u, turn] of this.calmed) {
+      if (u === t) continue;
+      if (!u.dead) u.turnRate = turn;
+      this.calmed.delete(u);
+    }
+    if (t && t.isFighter && !t.dead && !this.calmed.has(t) && this.me && t.player.team !== this.me.player.team) {
+      this.calmed.set(t, t.turnRate);
+      t.turnRate *= CALM.turn;
+    }
+  }
+
   setTarget(t, quiet = false) {
     if (t === this.target) return;
     this.target = t;
+    this.calm(t);
+    this.tTrack.u = null;
+    this.pip.ok = false;
     this.sub = -1;
     this.lockT = 0;
     this.locked = false;
@@ -2158,7 +2186,7 @@ export class SpaceShooter {
       this.score.deaths++;
       this.stats.streak = 0;
       const by = this.hurtBy;
-      this.killer = this.crashed ? `Collision with ${this.crashed.name}` : by ? `by ${by.name}` : '';
+      this.killer = this.oobKill ? 'Left the battle area' : this.crashed ? `Collision with ${this.crashed.name}` : by ? `by ${by.name}` : '';
       this.deathAt = performance.now();
       this.lastPos = { x: u.x, y: u.y };
       this.deathPos = new THREE.Vector3(u.x, u.y, u.z);
@@ -2200,6 +2228,7 @@ export class SpaceShooter {
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
         this.tone('kill');
         this.rumble(0.2, 0.6, 140);
+        this.marks.push({ at: performance.now(), kill: true });
         this.killMarks.push({ x: u.x, y: u.y, z: u.z || 0, at: performance.now() });
         if (this.killMarks.length > 3) this.killMarks.shift();
         this.cam.shake = Math.max(this.cam.shake, 0.2);
@@ -2459,7 +2488,7 @@ export class SpaceShooter {
         let spot = null;
         const T = this.target;
         if (CFG.assist && T && !T.dead && T.player.team !== u.player.team) {
-          const L = intercept(P.x, P.y, P.z, T, g.speed, _v2),
+          const L = intercept(P.x, P.y, P.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
             lx = L.x - u.x,
             ly = L.y - u.y,
             lz = L.z - u.z,
@@ -2997,10 +3026,76 @@ export class SpaceShooter {
       this.nearby(u, now);
       this.keepFast();
     }
+    this.track(real);
+    this.bounds(u, now);
     const rig = this.r.rig;
     rig.x = u.x;
     rig.y = u.y;
     rig.dist = 320;
+  }
+
+  track(real) {
+    const T = this.target,
+      K = this.tTrack,
+      sp = this.game.speed || 1;
+    if (!T || T.dead || real <= 0 || this.game.paused) {
+      if (!T || T.dead) K.u = null;
+      return;
+    }
+    if (K.u !== T) {
+      K.u = T;
+      velOf(T, this.tVel);
+    } else {
+      const k = 1 - Math.exp(-real / 0.3),
+        dt = real * sp;
+      this.tVel.x += ((T.x - K.x) / dt - this.tVel.x) * k;
+      this.tVel.y += ((T.y - K.y) / dt - this.tVel.y) * k;
+      this.tVel.z += (((T.z || 0) - K.z) / dt - this.tVel.z) * k;
+    }
+    K.x = T.x;
+    K.y = T.y;
+    K.z = T.z || 0;
+  }
+
+  bounds(u, now) {
+    const w = this.world;
+    if (!this.warnings.edge) {
+      this.oobAt = 0;
+      return;
+    }
+    if (!this.oobAt) {
+      this.oobAt = w.time;
+      this.oobBeep = 0;
+    }
+    const left = BOUND.secs - (w.time - this.oobAt);
+    if (Math.ceil(left) !== this.oobBeep) {
+      this.oobBeep = Math.ceil(left);
+      this.tone('warn');
+    }
+    if (left <= 0) {
+      this.oobAt = 0;
+      this.oobKill = true;
+      w.kill(u);
+      this.oobKill = false;
+    }
+  }
+
+  drawBounds(g, W, H) {
+    if (!this.oobAt) return;
+    const left = Math.max(0, BOUND.secs - (this.world.time - this.oobAt)),
+      pulse = 0.65 + 0.35 * Math.sin(performance.now() / 120);
+    g.textAlign = 'center';
+    g.globalAlpha = pulse;
+    g.font = `600 ${Math.round(H * 0.026)}px ${FONT}`;
+    g.fillStyle = COL.warn;
+    g.fillText('LEAVING THE BATTLE AREA', W / 2, H * 0.3);
+    g.globalAlpha = 1;
+    g.font = `300 ${Math.round(H * 0.07)}px ${FONT}`;
+    g.fillStyle = left < 4 ? COL.foe : '#ffffff';
+    g.fillText(String(Math.ceil(left)), W / 2, H * 0.3 + H * 0.08);
+    g.font = `500 ${Math.round(H * 0.016)}px ${FONT}`;
+    g.fillStyle = COL.dim;
+    g.fillText('Turn back or your craft is lost', W / 2, H * 0.3 + H * 0.11);
   }
 
   nearby(u, now) {
@@ -3140,7 +3235,8 @@ export class SpaceShooter {
     _f.copy(X).applyQuaternion(this.q);
     if ((dx * _f.x + dy * _f.y + dz * _f.z) / d < Math.cos(EVADE.cone)) return null;
     const w = this.world,
-      phase = Math.floor((w.time + (u.id % 7) * 0.31) / EVADE.every),
+      calm = u === this.target,
+      phase = Math.floor((w.time + (u.id % 7) * 0.31) / (calm ? CALM.every : EVADE.every)),
       h = Math.sin(phase * 12.9898 + u.id * 78.233) * 43758.5453,
       a = (h - Math.floor(h)) * Math.PI * 2;
     velOf(u, _v);
@@ -3152,8 +3248,9 @@ export class SpaceShooter {
     _l.normalize();
     _u.crossVectors(_l, _v).normalize();
     const E = this.evadeOut,
-      cs = Math.cos(a) * EVADE.side,
-      sn = Math.sin(a) * EVADE.side * 0.7;
+      side = EVADE.side * (calm ? CALM.side : 1),
+      cs = Math.cos(a) * side,
+      sn = Math.sin(a) * side * 0.7;
     E.x = u.x + _v.x * EVADE.ahead + _l.x * cs + _u.x * sn;
     E.y = u.y + _v.y * EVADE.ahead + _l.y * cs + _u.y * sn;
     E.z = (u.z || 0) + _v.z * EVADE.ahead + _l.z * cs + _u.z * sn;
@@ -3307,7 +3404,11 @@ export class SpaceShooter {
     this.drawDust(g, W, H);
     this.drawMarkers(g, W, H);
     if (this.kind === 'fighter') this.drawFighterHud(g, W, H);
-    else this.drawShipHud(g, W, H);
+    else {
+      this.drawShipHud(g, W, H);
+      this.drawHitMarks(g, W / 2, H / 2);
+    }
+    this.drawBounds(g, W, H);
     this.drawTargetPanel(g, W, H);
     this.drawRadar(g, W, H);
     this.drawPower(g, W, H);
@@ -3416,6 +3517,41 @@ export class SpaceShooter {
     return (sizeOf(o) / Math.max(1, d)) * (H / 2) / Math.tan((this.r.camera.fov * DEG) / 2);
   }
 
+  drawHitMarks(g, x, y) {
+    const now = performance.now();
+    for (const m of this.marks) {
+      const life = m.kill ? 650 : 360,
+        t = (now - m.at) / life;
+      if (t > 1 || t < 0) continue;
+      const pop = t < 0.15 ? 1 + (0.15 - t) * 2.4 : 1,
+        a = (14 + t * 4) * pop,
+        b = a + (m.kill ? 15 : m.big ? 12 : 9) * pop;
+      g.globalAlpha = t < 0.6 ? 1 : (1 - t) / 0.4;
+      for (const pass of [0, 1]) {
+        g.strokeStyle = pass ? (m.kill ? COL.foe : m.shield ? COL.shield : '#ffffff') : 'rgba(0,0,0,0.65)';
+        g.lineWidth = (m.kill ? 3.4 : m.big ? 3 : 2.4) + (pass ? 0 : 2.4);
+        g.beginPath();
+        for (const [dx, dy] of [
+          [1, 1],
+          [-1, 1],
+          [1, -1],
+          [-1, -1]
+        ]) {
+          g.moveTo(x + dx * a * 0.7071, y + dy * a * 0.7071);
+          g.lineTo(x + dx * b * 0.7071, y + dy * b * 0.7071);
+        }
+        g.stroke();
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
+  colorOf(p) {
+    let c = this.pcol.get(p);
+    if (!c) this.pcol.set(p, (c = p.color && p.color.getHexString ? '#' + p.color.getHexString() : COL.foe));
+    return c;
+  }
+
   drawMarkers(g, W, H) {
     const u = this.me,
       w = this.world,
@@ -3435,35 +3571,31 @@ export class SpaceShooter {
       this.r.project(o.x, o.y, o.z || 0, _s);
       if (_s.behind || _s.x < -20 || _s.y < -20 || _s.x > W + 20 || _s.y > H + 20) continue;
       const foe = o.player.team !== team;
-      const a = clamp(1.2 - d / (fighter ? reach * 0.55 : reach), 0.25, 1);
+      const a = clamp(1.2 - d / (fighter ? reach * 0.55 : reach), 0.35, 1);
       g.globalAlpha = a;
-      g.strokeStyle = foe ? COL.foe : COL.ally;
-      const r = Math.max(fighter ? 5 : 8, Math.min(this.screenRadius(o, d) * 0.6, 60));
-      if (fighter) {
-        g.beginPath();
+      const r = fighter ? 4 : o.isMobile ? 6 : 7,
+        col = this.colorOf(o.player);
+      g.fillStyle = col;
+      g.strokeStyle = 'rgba(0,0,0,0.7)';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      if (foe) {
+        g.moveTo(_s.x, _s.y + r);
+        g.lineTo(_s.x + r, _s.y - r * 0.6);
+        g.lineTo(_s.x - r, _s.y - r * 0.6);
+      } else {
         g.moveTo(_s.x, _s.y - r);
         g.lineTo(_s.x + r, _s.y);
         g.lineTo(_s.x, _s.y + r);
         g.lineTo(_s.x - r, _s.y);
-        g.closePath();
-        g.stroke();
-      } else {
-        const B = this.screenBox(o, d, 8, Math.max(W, H));
-        this.corners(g, B);
-        if (d < reach * 0.6) {
-          g.fillStyle = foe ? COL.foe : COL.ally;
-          g.font = `500 11px ${FONT}`;
-          g.textAlign = 'center';
-          g.fillText(o.name, B.x, B.y - B.ry - 6);
-          const hf = clamp(o.healthFrac, 0, 1),
-            bw = Math.min(B.rx * 2, 160);
-          g.fillStyle = 'rgba(0,0,0,0.45)';
-          g.fillRect(B.x - bw / 2, B.y + B.ry + 4, bw, 3);
-          g.fillStyle = foe ? COL.foe : COL.ally;
-          g.fillRect(B.x - bw / 2, B.y + B.ry + 4, bw * hf, 3);
-        }
-        _s.x = B.x;
-        _s.y = B.y - B.ry + 5;
+      }
+      g.closePath();
+      g.stroke();
+      g.fill();
+      if (!fighter && d < reach * 0.35) {
+        g.font = `500 10px ${FONT}`;
+        g.textAlign = 'center';
+        g.fillText(o.name, _s.x, _s.y - r - 5);
       }
       if (foe && o.squad && o.squad.target === this.ent) {
         g.fillStyle = COL.foe;
@@ -3580,8 +3712,19 @@ export class SpaceShooter {
     if (this.kind === 'fighter' && this.guns.length) {
       const gun = this.guns[0],
         M = this.muzzleOf(u, gun, _v, false);
-      const P = intercept(M.x, M.y, M.z, T, gun.speed, _v);
+      const P = intercept(M.x, M.y, M.z, T, gun.speed, _v, T === this.tTrack.u ? this.tVel : null);
       this.r.project(P.x, P.y, P.z, _s2);
+      const pp = this.pip,
+        tn = performance.now(),
+        kk = pp.ok ? 1 - Math.exp(-((tn - pp.at) / 1000) * 12) : 1;
+      pp.at = tn;
+      if (!_s2.behind) {
+        pp.x += (_s2.x - pp.x) * kk;
+        pp.y += (_s2.y - pp.y) * kk;
+        pp.ok = true;
+        _s2.x = pp.x;
+        _s2.y = pp.y;
+      } else pp.ok = false;
       if (!_s2.behind) {
         const A = this.aimScreen,
           close = A && Math.hypot(A.x - _s2.x, A.y - _s2.y) < 12;
@@ -3636,27 +3779,7 @@ export class SpaceShooter {
     g.arc(A.x, A.y, 1.6, 0, Math.PI * 2);
     g.fill();
     const now = performance.now();
-    for (const m of this.marks) {
-      const t = (now - m.at) / 260;
-      if (t > 1) continue;
-      g.globalAlpha = 1 - t;
-      g.strokeStyle = m.shield ? COL.shield : '#ffffff';
-      g.lineWidth = m.big ? 2.6 : 1.8;
-      const a = 8 + t * 4,
-        b = a + (m.big ? 9 : 6);
-      g.beginPath();
-      for (const [dx, dy] of [
-        [1, 1],
-        [-1, 1],
-        [1, -1],
-        [-1, -1]
-      ]) {
-        g.moveTo(A.x + dx * a, A.y + dy * a);
-        g.lineTo(A.x + dx * b, A.y + dy * b);
-      }
-      g.stroke();
-    }
-    g.globalAlpha = 1;
+    this.drawHitMarks(g, A.x, A.y);
     const sr = Math.min(W, H) * 0.09;
     g.strokeStyle = COL.faint;
     g.lineWidth = 1;
@@ -4222,7 +4345,7 @@ export class SpaceShooter {
     if (this.warnings.six && !this.warnings.missile) lines.push([`ENEMY ON YOUR SIX \u2014 ${Math.round(this.warnings.six)} m`, COL.foe, false]);
     if (this.drifting) lines.push(['DRIFT', COL.warn, false]);
     if (this.warnings.missile) lines.push([`MISSILE LOCK — ${Math.round(this.warnings.missile)} m  [X]`, COL.foe, true]);
-    if (this.warnings.edge) lines.push(['RETURN TO THE BATTLE AREA', COL.warn, true]);
+    if (this.warnings.edge && !this.oobAt) lines.push(['RETURN TO THE BATTLE AREA', COL.warn, true]);
     if (u.healthFrac < 0.25) lines.push(['HULL CRITICAL', COL.foe, true]);
     if (this.kind === 'fighter' && this.energy < this.shotCost) lines.push(['WEAPONS DEPLETED', COL.warn, false]);
     if (u.ionUntil > this.world.time) lines.push(['SYSTEMS IONIZED', COL.shield, true]);
@@ -4260,6 +4383,7 @@ export class SpaceShooter {
 
   dispose() {
     this.finish();
+    this.calm(null);
     this.director.dispose();
     this.unhook();
     for (const off of this.handlers) off();

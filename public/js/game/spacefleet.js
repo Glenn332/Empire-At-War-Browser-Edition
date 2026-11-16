@@ -125,8 +125,12 @@ export class SpaceDirector {
 
   pace() {
     for (const u of this.w.units) {
-      if (!u.isFighter || this.paced.has(u)) continue;
+      if (this.paced.has(u)) continue;
       this.paced.add(u);
+      if (!u.isFighter) {
+        if (u.targetableUnit && !u.dead && isDecor(u)) u.targetableUnit = false;
+        continue;
+      }
       u.maxSpeed *= PACE.speed;
       u.minSpeed *= PACE.speed;
       u.turnRate *= PACE.turn;
