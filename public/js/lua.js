@@ -102,7 +102,7 @@ function getfenv() return _G end
 function __where(msg) return debug.traceback(tostring(msg), 2) end
 `;
 
-const RUN_LIMIT = 1e9,
+const RUN_LIMIT = 5e7,
   RUN_EVERY = 100e3;
 
 export class LuaVM {

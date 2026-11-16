@@ -2370,7 +2370,8 @@ export class ScriptHost {
       const ms = performance.now() - t0;
       if (ms > 200) {
         const w = this.world,
-          e = { script: inst.name, ms: Math.round(ms), time: Math.round(w.time), units: w.units.length, squads: w.squads ? w.squads.length : 0 };
+          err = this.errors.get(inst.name) || this.errors.get(inst.name + ' (thread)'),
+          e = { script: inst.name, ms: Math.round(ms), time: Math.round(w.time), units: w.units.length, squads: w.squads ? w.squads.length : 0, error: err ? String(err).slice(0, 1500) : null };
         this.slow.push(e);
         if (this.slow.length > 20) this.slow.shift();
         console.warn('Slow script step', JSON.stringify(e));
