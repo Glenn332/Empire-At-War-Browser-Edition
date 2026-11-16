@@ -17,7 +17,8 @@ const ENERGY = { secs: 4.5, fill: 0.3, wait: 1.25 };
 const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
-const EVADE = { reach: 1100, cone: 0.36, every: 3, side: 170, ahead: 260 };
+const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
+const VERT = { speed: 0.8, min: 60, range: 1000, ease: 2.2 };
 const ASSIST = 2.6 * DEG;
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
@@ -59,6 +60,7 @@ const PAD_HELP = {
   ],
   ship: [
     ['Left stick', 'Turn; push up or down to change throttle step'],
+    ['View + left stick', 'Climb / dive'],
     ['Right stick', 'Orbit the camera'],
     ['RT', 'Target the ship or subsystem at the reticle'],
     ['LT', 'Volley'],
@@ -214,6 +216,7 @@ const HELP = {
   ],
   ship: [
     ['W / S', 'Throttle step up / down'],
+    ['Shift + W / S (hold)', 'Climb / dive'],
     ['A / D', 'Turn'],
     ['Mouse / wheel', 'Orbit and zoom the camera'],
     ['Left button', 'Target the ship or subsystem at the reticle'],
@@ -447,6 +450,9 @@ export class SpaceShooter {
     this.oobKill = false;
     this.pcol = new Map();
     this.atk = new WeakMap();
+    this.jinks = new WeakMap();
+    this.vz = 0;
+    this.zBase = 0;
     this.attackers = new Set();
     this.typeCount = new Map();
     this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
@@ -798,6 +804,7 @@ export class SpaceShooter {
       }
       return;
     }
+    if ((k === 'W' || k === 'S') && shift) return;
     if (k === 'W') return this.setStep(this.step + 1);
     if (k === 'S') return this.setStep(this.step - 1);
     if (k === 'B') {
@@ -1503,6 +1510,8 @@ export class SpaceShooter {
     this.cam.lookYaw = this.cam.lookPitch = 0;
     this.dust.length = 0;
     this.inside.clear();
+    this.vz = 0;
+    this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
     if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
     this.state = 'fly';
     this.deploy.classList.add('hidden');
@@ -2093,7 +2102,8 @@ export class SpaceShooter {
     }
     if (down(BTN.LS)) this.fleetOrder('follow');
     if (down(BTN.RS)) this.press('KeyC');
-    if (Math.abs(P.ly) < PADC.rearm) P.step = false;
+    if (view) P.step = true;
+    else if (Math.abs(P.ly) < PADC.rearm) P.step = false;
     else if (!P.step && Math.abs(P.ly) > PADC.step) {
       P.step = true;
       this.setStep(this.step + (P.ly < 0 ? 1 : -1));
@@ -2627,6 +2637,17 @@ export class SpaceShooter {
     if (u.heading > Math.PI) u.heading -= Math.PI * 2;
     else if (u.heading < -Math.PI) u.heading += Math.PI * 2;
     u.roll += (this.tv * u.bankAngle - u.roll) * Math.min(1, dt * 1.5);
+    const sh = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      P = this.pad,
+      climb =
+        (sh && this.keys.has('KeyW') ? 1 : 0) - (sh && this.keys.has('KeyS') ? 1 : 0) || (P.active && P.held[BTN.VIEW] ? -P.ly : 0),
+      vmax = Math.max(VERT.min, top * VERT.speed);
+    this.vz += (climb * vmax - this.vz) * Math.min(1, dt * VERT.ease);
+    if (Math.abs(this.vz) > 0.01) {
+      const z = clamp(u.z + this.vz * dt, this.zBase - VERT.range, this.zBase + VERT.range);
+      if (z === u.z) this.vz = 0;
+      u.z = z;
+    }
     u.speed = Math.abs(this.sv);
     u.going = u.speed > 1;
     const nx = clamp(u.x + Math.cos(u.heading) * this.sv * dt, w.min.x, w.max.x),
@@ -3237,24 +3258,32 @@ export class SpaceShooter {
     if ((dx * _f.x + dy * _f.y + dz * _f.z) / d < Math.cos(EVADE.cone)) return null;
     const w = this.world,
       calm = u === this.target,
-      phase = Math.floor((w.time + (u.id % 7) * 0.31) / (calm ? CALM.every : EVADE.every)),
-      h = Math.sin(phase * 12.9898 + u.id * 78.233) * 43758.5453,
-      a = (h - Math.floor(h)) * Math.PI * 2;
-    velOf(u, _v);
-    const fl = _v.length();
-    if (fl > 1) _v.divideScalar(fl);
-    else _v.set(Math.cos(u.heading), Math.sin(u.heading), 0);
-    _l.crossVectors(_v, Z);
-    if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
-    _l.normalize();
-    _u.crossVectors(_l, _v).normalize();
-    const E = this.evadeOut,
-      side = EVADE.side * (calm ? CALM.side : 1),
-      cs = Math.cos(a) * side,
-      sn = Math.sin(a) * side * 0.7;
-    E.x = u.x + _v.x * EVADE.ahead + _l.x * cs + _u.x * sn;
-    E.y = u.y + _v.y * EVADE.ahead + _l.y * cs + _u.y * sn;
-    E.z = (u.z || 0) + _v.z * EVADE.ahead + _l.z * cs + _u.z * sn;
+      phase = Math.floor((w.time + (u.id % 7) * 0.31) / (calm ? CALM.every : EVADE.every));
+    let J = this.jinks.get(u);
+    if (!J) this.jinks.set(u, (J = { phase: -1, x: 0, y: 0, z: 0 }));
+    if (J.phase !== phase || (J.x - u.x) ** 2 + (J.y - u.y) ** 2 + (J.z - (u.z || 0)) ** 2 < EVADE.near * EVADE.near) {
+      J.phase = phase;
+      const h = Math.sin(phase * 12.9898 + u.id * 78.233) * 43758.5453,
+        a = (h - Math.floor(h)) * Math.PI * 2;
+      velOf(u, _v);
+      const fl = _v.length();
+      if (fl > 1) _v.divideScalar(fl);
+      else _v.set(Math.cos(u.heading), Math.sin(u.heading), 0);
+      _l.crossVectors(_v, Z);
+      if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
+      _l.normalize();
+      _u.crossVectors(_l, _v).normalize();
+      const side = EVADE.side * (calm ? CALM.side : 1),
+        cs = Math.cos(a) * side,
+        sn = Math.sin(a) * side * 0.6;
+      J.x = u.x + _v.x * EVADE.ahead + _l.x * cs + _u.x * sn;
+      J.y = u.y + _v.y * EVADE.ahead + _l.y * cs + _u.y * sn;
+      J.z = (u.z || 0) + _v.z * EVADE.ahead + _l.z * cs + _u.z * sn;
+    }
+    const E = this.evadeOut;
+    E.x = J.x;
+    E.y = J.y;
+    E.z = J.z;
     E.v = top;
     return E;
   }
