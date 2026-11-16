@@ -26,6 +26,16 @@ const SLOTS = [
   [-110, 0, 18]
 ];
 
+export const isDecor = u => {
+  if (u.isMobile || u.isStation || u.hasWeapons || u.isPad || u.income) return false;
+  const t = u.type;
+  if (t._decor === undefined) {
+    const b = t.behaviors();
+    t._decor = !t.bool('Victory_Relevant', true) && !b.has('CAPTURE_POINT') && !b.has('TACTICAL_BUILD_OBJECTS') && !t.has('Spawned_Squadron_Location_Flyout_Distances');
+  }
+  return t._decor && !(u.garrison && u.garrison.length) && !(u.buildList && u.buildList.length);
+};
+
 export const fleetCfg = () => ({
   cap: Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150)),
   ships: Math.round(clamp(globalThis.spaceShooterShips ?? 6, 0, 20)),
@@ -274,7 +284,7 @@ export class SpaceDirector {
     let best = null,
       bd = Infinity;
     for (const o of w.units) {
-      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit) continue;
+      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || isDecor(o)) continue;
       if (F.bomber ? o.isFighter : !o.isFighter && !o.isMobile) continue;
       const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
       if (d < bd) {
@@ -284,7 +294,7 @@ export class SpaceDirector {
     }
     if (!best && !F.bomber)
       for (const o of w.units) {
-        if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit) continue;
+        if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || isDecor(o)) continue;
         const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
         if (d < bd) {
           bd = d;

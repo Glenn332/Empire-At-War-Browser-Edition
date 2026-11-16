@@ -7,7 +7,7 @@ import { iconUrl } from '../icons.js';
 import { ArcView } from './directview.js';
 import { modeAllows } from './firemodes.js';
 import { activeLoadScreen } from './loadscreen.js';
-import { SpaceDirector } from './spacefleet.js';
+import { SpaceDirector, isDecor } from './spacefleet.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -1740,7 +1740,7 @@ export class SpaceShooter {
     out.length = 0;
     if (!me) return out;
     for (const o of w.units)
-      if (!o.dead && !o.hyper && o.player.id >= 0 && o.player.team !== me.player.team && o.targetableUnit && !o.isPad && !(o.cloaked && !o.revealed))
+      if (!o.dead && !o.hyper && o.player.id >= 0 && o.player.team !== me.player.team && o.targetableUnit && !o.isPad && !(o.cloaked && !o.revealed) && !isDecor(o))
         out.push(o);
     return out;
   }
@@ -2789,7 +2789,7 @@ export class SpaceShooter {
     let best = null,
       bd = Infinity;
     for (const o of this.world.units) {
-      if (o.dead || o === me || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit) continue;
+      if (o.dead || o === me || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit || isDecor(o)) continue;
       if (o.cloaked && o.player.team !== me.player.team) continue;
       this.r.project(o.x, o.y, o.z || 0, _s);
       if (_s.behind) continue;
@@ -3423,7 +3423,7 @@ export class SpaceShooter {
       reach = this.kind === 'fighter' ? 7000 : 12000;
     g.lineWidth = 1.5;
     for (const o of w.units) {
-      if (o.dead || o === u || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit) continue;
+      if (o.dead || o === u || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit || isDecor(o)) continue;
       if (o.cloaked && o.player.team !== team) continue;
       const dx = o.x - u.x,
         dy = o.y - u.y,
@@ -4030,7 +4030,7 @@ export class SpaceShooter {
       c = Math.cos(-h + Math.PI / 2),
       s = Math.sin(-h + Math.PI / 2);
     for (const o of this.world.units) {
-      if (o.dead || o === u || o.hyper || o.player.id < 0 || o.isPad) continue;
+      if (o.dead || o === u || o.hyper || o.player.id < 0 || o.isPad || isDecor(o)) continue;
       if (o.cloaked && o.player.team !== team) continue;
       const dx = o.x - u.x,
         dy = o.y - u.y,
