@@ -6,6 +6,7 @@ import { fireSound } from './weaponswap.js';
 import { iconUrl } from '../icons.js';
 import { ArcView } from './directview.js';
 import { modeAllows } from './firemodes.js';
+import { activeLoadScreen } from './loadscreen.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -24,6 +25,10 @@ const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
 const VOLLEY = { every: 22, settle: 1.5 };
 const FLEET = { reach: 4000, hold: 60 };
+const INTRO = { ms: 8500 };
+const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
+const BIG = new Set(['FRIGATE', 'CAPITAL', 'SUPER']);
+const VO_GAP = 7;
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const ZLIM = 3200;
 const EDGE = 350;
@@ -96,6 +101,41 @@ const CSS = `
 .ss-card table { width: 100%; border-collapse: collapse; }
 .ss-card td { padding: 2px 0; vertical-align: top; }
 .ss-card td:first-child { width: 120px; color: #ffc23c; font-weight: 600; }
+.ss-intro { position: fixed; inset: 0; z-index: 63; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 13vh; pointer-events: none; font-family: ${FONT}; color: #e8f4ff; background: linear-gradient(180deg, #000 0, #000 7%, rgba(0,0,0,0) 16%, rgba(0,0,0,0) 74%, rgba(0,0,0,.7) 86%, #000 93%, #000 100%); }
+.ss-intro.hidden, .ss-ann.hidden, .ss-end.hidden { display: none; }
+.ss-intro-k { font: 600 12px ${FONT}; letter-spacing: .5em; color: rgba(143,220,255,.8); text-transform: uppercase; }
+.ss-intro-t { margin-top: 6px; font: 300 46px ${FONT}; letter-spacing: .18em; text-transform: uppercase; text-shadow: 0 0 24px rgba(80,170,255,.45); animation: ss-in 1.6s ease-out; }
+.ss-intro-v { margin-top: 10px; font: 600 15px ${FONT}; letter-spacing: .3em; text-transform: uppercase; }
+.ss-intro-v b { color: #5fb8ff; font-weight: 600; } .ss-intro-v i { color: #ff5a3c; font-style: normal; } .ss-intro-v span { margin: 0 14px; color: rgba(232,244,255,.5); font-weight: 400; }
+.ss-intro-s { margin-top: 14px; min-height: 18px; font: 400 14px ${FONT}; letter-spacing: .12em; color: rgba(232,244,255,.85); animation: ss-in .8s ease-out; }
+.ss-intro-x { margin-top: 18px; font: 400 11px ${FONT}; letter-spacing: .2em; color: rgba(232,244,255,.45); text-transform: uppercase; }
+@keyframes ss-in { from { opacity: 0; letter-spacing: .4em; } to { opacity: 1; } }
+.ss-ann { position: fixed; left: 50%; top: 9%; transform: translateX(-50%); z-index: 62; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.ss-ann > div { padding: 6px 48px 7px; text-align: center; white-space: nowrap; font: 600 20px ${FONT}; letter-spacing: .26em; text-transform: uppercase; background: linear-gradient(90deg, rgba(4,12,22,0), rgba(4,12,22,.82) 22%, rgba(4,12,22,.82) 78%, rgba(4,12,22,0)); animation: ss-ann ${4.2}s ease forwards; }
+.ss-ann > div small { display: block; margin-top: 2px; font: 400 11px ${FONT}; letter-spacing: .18em; color: rgba(232,244,255,.7); }
+.ss-ann .good { color: #7dffb0; } .ss-ann .bad { color: #ff5a3c; } .ss-ann .info { color: #8fdcff; } .ss-ann .ace { color: #ffc23c; text-shadow: 0 0 14px rgba(255,194,60,.5); }
+@keyframes ss-ann { 0% { opacity: 0; transform: scale(1.15); } 7% { opacity: 1; transform: scale(1); } 86% { opacity: 1; } 100% { opacity: 0; } }
+.ss-end { position: fixed; inset: 0; z-index: 64; display: flex; align-items: center; justify-content: center; font: 13px ${FONT}; color: #cfeeff; background: radial-gradient(ellipse at center, rgba(0,0,0,.35), rgba(0,0,0,.8)); animation: ss-in .6s ease-out; }
+.ss-end-box { width: min(780px, 92vw); max-height: 90vh; overflow-y: auto; padding: 22px 26px 18px; background: linear-gradient(180deg, rgba(6,16,28,.95), rgba(4,10,18,.94)); border: 1px solid rgba(143,220,255,.35); box-shadow: 0 0 40px rgba(0,0,0,.7), inset 0 0 60px rgba(60,140,200,.08); }
+.ss-end h1 { margin: 0; font: 300 40px ${FONT}; letter-spacing: .3em; text-transform: uppercase; text-align: center; }
+.ss-end h1.won { color: #7dffb0; text-shadow: 0 0 22px rgba(125,255,176,.35); } .ss-end h1.lost { color: #ff5a3c; text-shadow: 0 0 22px rgba(255,90,60,.35); }
+.ss-end-sub { margin: 4px 0 18px; text-align: center; font-size: 12px; letter-spacing: .14em; color: rgba(207,238,255,.6); text-transform: uppercase; }
+.ss-end h2 { margin: 16px 0 8px; font: 600 11px ${FONT}; letter-spacing: .24em; color: rgba(143,220,255,.75); text-transform: uppercase; }
+.ss-end-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ss-stat { padding: 10px 12px; background: rgba(143,220,255,.06); border: 1px solid rgba(143,220,255,.14); }
+.ss-stat b { display: block; font: 300 26px ${FONT}; color: #e8f4ff; }
+.ss-stat span { font-size: 10px; letter-spacing: .18em; color: rgba(207,238,255,.55); text-transform: uppercase; }
+.ss-stat.big b { color: #ffc23c; }
+.ss-end-line { margin: 4px 0; color: rgba(207,238,255,.8); }
+.ss-end-line em { font-style: normal; color: rgba(143,220,255,.7); letter-spacing: .08em; }
+.ss-end-aw { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ss-award { padding: 8px 12px; border-left: 3px solid #ffc23c; background: rgba(255,194,60,.07); }
+.ss-award b { display: block; font: 600 13px ${FONT}; letter-spacing: .14em; color: #ffc23c; text-transform: uppercase; }
+.ss-award span { font-size: 12px; color: rgba(207,238,255,.75); }
+.ss-none { color: rgba(207,238,255,.5); }
+.ss-end-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
+.ss-end-foot button { padding: 10px 34px; font: 600 14px ${FONT}; letter-spacing: .3em; color: #04121e; background: #8fdcff; border: 0; cursor: pointer; text-transform: uppercase; }
+.ss-end-foot button:hover { background: #c4efff; }
 .ss-resume { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 62; padding: 10px 22px; font: 600 14px ${FONT}; letter-spacing: .2em; color: #8fdcff; background: rgba(4,12,22,.85); border: 1px solid rgba(143,220,255,.5); pointer-events: none; text-transform: uppercase; }
 `;
 
@@ -331,12 +371,26 @@ export class SpaceShooter {
     this.flash = { text: '', until: 0, color: COL.warn };
     this.help = false;
     this.locks = false;
+    this.introAt = 0;
+    this.introUntil = 0;
+    this.introShots = null;
+    this.introLine = -1;
+    this.annSeen = new WeakSet();
+    this.annInit = false;
+    this.annAt = 0;
+    this.reinforceAt = { ours: -1e9, theirs: -1e9 };
+    this.force = { ours: 0, theirs: 0, oursSaid: false, theirsSaid: false };
+    this.shieldWas = new WeakMap();
+    this.voAt = -1e9;
+    this.engine = null;
+    this.endEl = null;
+    this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
     this.handlers = [];
     this.hook();
     this.buildDom();
     this.bind();
     document.body.classList.add('space-shooter-on');
-    this.openDeploy();
+    this.startIntro();
   }
 
   get flying() {
@@ -382,6 +436,17 @@ export class SpaceShooter {
       return r;
     };
     w.evade = (u, top) => this.evade(u, top);
+    const loops = w.loopEmitters;
+    this.ownLoops = own.call(w, 'loopEmitters') ? loops : null;
+    w.loopEmitters = out => {
+      const r = loops.call(w, out),
+        me = this.me;
+      if (me && this.engine) {
+        const i = r.findIndex(e => e.id === me.id);
+        if (i >= 0) r.splice(i, 1);
+      }
+      return r;
+    };
     w.kill = (u, a) => {
       const was = !u.dead,
         r = kill.call(w, u, a);
@@ -396,6 +461,8 @@ export class SpaceShooter {
     else delete w.damage;
     if (this.ownKill) w.kill = this.ownKill;
     else delete w.kill;
+    if (this.ownLoops) w.loopEmitters = this.ownLoops;
+    else delete w.loopEmitters;
     w.evade = null;
   }
 
@@ -470,6 +537,13 @@ export class SpaceShooter {
     res.className = 'ss-resume hidden';
     res.textContent = 'Click to take the controls';
     document.body.appendChild(res);
+    const intro = (this.introEl = document.createElement('div'));
+    intro.className = 'ss-intro hidden';
+    intro.innerHTML = '<div class="ss-intro-k"></div><div class="ss-intro-t"></div><div class="ss-intro-v"></div><div class="ss-intro-s"></div><div class="ss-intro-x">Press any key to skip</div>';
+    document.body.appendChild(intro);
+    const ann = (this.annEl = document.createElement('div'));
+    ann.className = 'ss-ann';
+    document.body.appendChild(ann);
   }
 
   bind() {
@@ -510,6 +584,13 @@ export class SpaceShooter {
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
+    if (this.state === 'intro') {
+      if (!this.introAt) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.endIntro();
+      return;
+    }
     if (this.state === 'deploy') {
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
@@ -537,6 +618,13 @@ export class SpaceShooter {
     if (this.state === 'over') return;
     const g = this.game;
     if (g.menus && g.menus.open) return;
+    if (this.state === 'intro') {
+      if (!this.introAt || !this.inView(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.endIntro();
+      return;
+    }
     if (this.state === 'deploy') {
       if (!this.inView(e) || e.button === 1) return;
       e.preventDefault();
@@ -723,6 +811,17 @@ export class SpaceShooter {
       beep(2400, 0.08, 'sine', 0.08);
       beep(2400, 0.08, 'sine', 0.08, 0.1);
     } else if (kind === 'warn') beep(980, 0.07, 'square', 0.05, 0, 760);
+    else if (kind === 'ann') {
+      beep(660, 0.09, 'sine', 0.045);
+      beep(990, 0.14, 'sine', 0.045, 0.08);
+    } else if (kind === 'annBad') {
+      beep(520, 0.12, 'triangle', 0.05);
+      beep(390, 0.18, 'triangle', 0.05, 0.1);
+    } else if (kind === 'ace') {
+      beep(880, 0.08, 'sine', 0.05);
+      beep(1175, 0.08, 'sine', 0.05, 0.08);
+      beep(1480, 0.2, 'sine', 0.05, 0.16);
+    }
     else if (kind === 'empty') beep(260, 0.05, 'square', 0.05);
     else if (kind === 'pip') beep(1500, 0.03, 'sine', 0.05);
   }
@@ -751,6 +850,396 @@ export class SpaceShooter {
     if (heroOf(e)) return 'HERO';
     const c = e.sizeClass || leadOf(e).sizeClass;
     return c === 'STRUCTURE' ? 'CAPITAL' : c;
+  }
+
+  sides() {
+    const g = this.game,
+      w = this.world,
+      team = g.human.team,
+      name = p => {
+        const f = p.faction;
+        return (f && db.t(f.str('Text_ID'))) || pretty(p.factionName || 'Unknown');
+      },
+      ours = [],
+      theirs = [];
+    for (const p of w.players) {
+      if (p.id < 0 || p.team.mapSide) continue;
+      const n = name(p),
+        L = p.team === team ? ours : theirs;
+      if (!L.includes(n)) L.push(n);
+    }
+    return { ours, theirs };
+  }
+
+  mapName() {
+    const m = this.game.map;
+    return (m && (db.t(m.textId) || m.planet)) || 'Space battle';
+  }
+
+  biggest(mine) {
+    const team = this.game.human.team;
+    let best = null,
+      bv = -1;
+    for (const u of this.world.units) {
+      if (u.dead || u.hyper || u.player.id < 0 || u.isFighter || (u.player.team === team) !== mine) continue;
+      if (!u.isMobile && !u.isStation) continue;
+      const v = (SCORE[u.sizeClass] || 100) + (u.isStation ? 2500 : 0) + (u.maxHealth || 0) * 0.01;
+      if (v > bv) {
+        bv = v;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  center(mine) {
+    const team = this.game.human.team;
+    let x = 0,
+      y = 0,
+      z = 0,
+      n = 0;
+    for (const u of this.world.units) {
+      if (u.dead || u.hyper || u.player.id < 0 || (u.player.team === team) !== mine || (!u.isMobile && !u.isStation)) continue;
+      x += u.x;
+      y += u.y;
+      z += u.z || 0;
+      n++;
+    }
+    return n ? { x: x / n, y: y / n, z: z / n } : null;
+  }
+
+  startIntro() {
+    this.state = 'intro';
+    this.deploy.classList.add('hidden');
+  }
+
+  introStep(real) {
+    const g = this.game,
+      now = performance.now();
+    if (!this.introAt) {
+      if (activeLoadScreen() || this.world.time < 0.3) return;
+      const E = this.biggest(false),
+        A = this.biggest(true);
+      if (!E && !A) {
+        this.endIntro();
+        return;
+      }
+      this.introAt = now;
+      this.introUntil = now + INTRO.ms;
+      const ec = this.center(false),
+        ac = this.center(true);
+      this.introShots = {
+        E,
+        A,
+        ec: ec || (E ? { x: E.x, y: E.y, z: E.z || 0 } : { x: 0, y: 0, z: 0 }),
+        ac: ac || (A ? { x: A.x, y: A.y, z: A.z || 0 } : { x: 0, y: 0, z: 0 }),
+        a0: Math.random() * Math.PI * 2
+      };
+      const S = this.sides(),
+        el = this.introEl;
+      el.querySelector('.ss-intro-k').textContent = 'Battlefront';
+      el.querySelector('.ss-intro-t').textContent = this.mapName();
+      el.querySelector('.ss-intro-v').innerHTML = `<b>${esc(S.ours.join(' + ') || 'Allies')}</b><span>vs</span><i>${esc(S.theirs.join(' + ') || 'Enemy')}</i>`;
+      el.classList.remove('hidden');
+      this.introLine = -1;
+      this.r.cameraOverride = dt => this.introCamera(dt);
+    }
+    if (g.paused || (g.menus && g.menus.open)) {
+      this.introAt += real * 1000;
+      this.introUntil += real * 1000;
+    }
+    if (now >= this.introUntil) {
+      this.endIntro();
+      return;
+    }
+    const k = (now - this.introAt) / INTRO.ms,
+      line = k < 0.5 ? 0 : 1;
+    if (line !== this.introLine) {
+      this.introLine = line;
+      const sEl = this.introEl.querySelector('.ss-intro-s'),
+        sh = this.introShots,
+        team = g.human.team;
+      let enemies = 0,
+        station = null;
+      for (const u of this.world.units)
+        if (!u.dead && u.player.id >= 0 && u.player.team !== team) {
+          if (u.isMobile && !u.isFighter) enemies++;
+          if (u.isStation) station = u;
+        }
+      sEl.textContent =
+        line === 0
+          ? sh.E
+            ? `Enemy ${sh.E.isStation ? 'station' : 'flagship'}: ${sh.E.name}${enemies ? ` \u00b7 ${enemies} warships` : ''}`
+            : 'Enemy forces inbound'
+          : `Objective: destroy the enemy fleet${station ? ' and its space station' : ''}`;
+      sEl.style.animation = 'none';
+      void sEl.offsetWidth;
+      sEl.style.animation = '';
+    }
+  }
+
+  introCamera() {
+    const S = this.introShots,
+      cam = this.r.camera;
+    if (!S) return;
+    const now = performance.now(),
+      k = clamp((now - this.introAt) / INTRO.ms, 0, 1),
+      ease = t => t * t * (3 - 2 * t);
+    if (k < 0.5 && (S.E || !S.A)) {
+      const t = ease(k / 0.5),
+        E = S.E && !S.E.dead ? S.E : null,
+        c = E ? { x: E.x, y: E.y, z: E.z || 0 } : S.ec,
+        R = E ? Math.max(sizeOf(E), 120) : 400,
+        a = S.a0 + t * 0.8,
+        r = R * (2.8 - 0.9 * t);
+      cam.position.set(c.x + Math.cos(a) * r, c.y + Math.sin(a) * r, c.z + R * (0.7 - 0.45 * t));
+      cam.up.set(0, 0, 1);
+      cam.lookAt(c.x, c.y, c.z + R * 0.1);
+    } else {
+      const t = ease(S.E ? (k - 0.5) / 0.5 : k),
+        A = S.A && !S.A.dead ? S.A : null,
+        c = A ? { x: A.x, y: A.y, z: A.z || 0 } : S.ac,
+        R = A ? Math.max(sizeOf(A), 120) : 400;
+      let dx = S.ec.x - c.x,
+        dy = S.ec.y - c.y;
+      const d = Math.hypot(dx, dy) || 1;
+      dx /= d;
+      dy /= d;
+      const back = R * (3.4 - 1.6 * t),
+        side = R * 0.9 * (1 - t);
+      cam.position.set(c.x - dx * back - dy * side, c.y - dy * back + dx * side, c.z + R * (1.1 - 0.65 * t));
+      cam.up.set(0, 0, 1);
+      const f = 0.25 + 0.35 * t;
+      cam.lookAt(c.x + (S.ec.x - c.x) * f, c.y + (S.ec.y - c.y) * f, c.z + ((S.ec.z || 0) - c.z) * f);
+    }
+    if (cam.fov !== 50) {
+      cam.fov = 50;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  endIntro() {
+    if (this.state !== 'intro') return;
+    this.introEl.classList.add('hidden');
+    this.introUntil = 0;
+    this.openDeploy();
+    const f = this.game.human.faction,
+      ev = f && f.str('Reinforcements_Selection_SFXEvent');
+    if (ev) this.sound(ev);
+  }
+
+  announce(text, tone = 'info', sub = '') {
+    const el = this.annEl;
+    if (!el) return;
+    const d = document.createElement('div');
+    d.className = tone;
+    d.textContent = text;
+    if (sub) {
+      const s = document.createElement('small');
+      s.textContent = sub;
+      d.appendChild(s);
+    }
+    el.appendChild(d);
+    while (el.children.length > 3) el.firstChild.remove();
+    setTimeout(() => d.remove(), ANN.ms);
+    this.tone(tone === 'bad' ? 'annBad' : tone === 'ace' ? 'ace' : 'ann');
+  }
+
+  voice(name) {
+    const w = this.world;
+    if (!name || w.time - this.voAt < VO_GAP) return;
+    this.voAt = w.time;
+    this.sound(name);
+  }
+
+  watch() {
+    const w = this.world,
+      team = this.game.human.team;
+    if (w.time - this.annAt < ANN.every) return;
+    this.annAt = w.time;
+    let ours = 0,
+      theirs = 0;
+    const came = { ours: [], theirs: [] };
+    for (const u of w.units) {
+      if (u.dead || u.player.id < 0) continue;
+      const mine = u.player.team === team;
+      if (u.isMobile && !u.hyper) {
+        const v = SCORE[u.sizeClass] || 100;
+        if (mine) ours += v;
+        else theirs += v;
+      }
+      if (!this.annSeen.has(u)) {
+        this.annSeen.add(u);
+        if (this.annInit && u.isMobile && !u.isFighter && BIG.has(u.sizeClass)) (mine ? came.ours : came.theirs).push(u.name);
+      }
+      if (u.isStation && u.maxShield > 0) {
+        const was = this.shieldWas.get(u) ?? u.shield;
+        if (was > 0 && u.shield <= 0) this.announce(mine ? 'Our station shields are down' : 'Enemy station shields down', mine ? 'bad' : 'good', u.name);
+        this.shieldWas.set(u, u.shield);
+      }
+    }
+    this.annInit = true;
+    for (const [key, list, text, tone] of [
+      ['theirs', came.theirs, 'Enemy reinforcements', 'bad'],
+      ['ours', came.ours, 'Reinforcements arriving', 'good']
+    ])
+      if (list.length && w.time - this.reinforceAt[key] > ANN.reinforce) {
+        this.reinforceAt[key] = w.time;
+        this.announce(text, tone, [...new Set(list)].slice(0, 3).join(', '));
+      }
+    const F = this.force;
+    F.ours = Math.max(F.ours, ours);
+    F.theirs = Math.max(F.theirs, theirs);
+    if (!F.theirsSaid && F.theirs >= ANN.floor && theirs <= F.theirs * ANN.broken) {
+      F.theirsSaid = true;
+      this.announce('The enemy fleet is breaking', 'good', 'Finish them');
+    }
+    if (!F.oursSaid && F.ours >= ANN.floor && ours <= F.ours * ANN.broken) {
+      F.oursSaid = true;
+      this.announce('Our fleet is taking heavy losses', 'bad', 'Hold the line');
+    }
+  }
+
+  announceDeath(u, mine) {
+    if (u.player.id < 0) return;
+    const hero = heroOf(u),
+      big = u.isStation || (u.isMobile && !u.isFighter && BIG.has(u.sizeClass));
+    if (!big && !hero) return;
+    const ally = u.player.team === this.game.human.team,
+      what = u.isStation ? 'station' : hero ? 'hero' : 'ship';
+    this.announce(
+      ally ? `${u.name} lost` : `${u.name} destroyed`,
+      ally ? 'bad' : mine ? 'ace' : 'good',
+      mine ? 'Your kill' : ally ? `Allied ${what} down` : `Enemy ${what} down`
+    );
+  }
+
+  engineStep() {
+    const A = this.game.audio,
+      ctx = A && A.ctx;
+    if (!ctx || !A.master) return;
+    const u = this.me,
+      g = this.game,
+      want =
+        u && !u.dead && this.state === 'fly' && !A.menuOnly && !g.paused && !(g.menus && g.menus.open)
+          ? u.type.str('SFXEvent_Engine_Cinematic_Focus_Loop') || u.type.str('SFXEvent_Engine_Moving_Loop') || u.type.str('SFXEvent_Engine_Idle_Loop')
+          : '';
+    let E = this.engine;
+    if (E && E.event !== want) {
+      this.stopEngine();
+      E = null;
+    }
+    if (want && !E) {
+      const ev = db.sfx.get(want.trim().toUpperCase()),
+        samples = ev ? ev.list('Samples') : [];
+      if (!samples.length) return;
+      E = this.engine = { event: want, src: null, gain: null, base: ev.num('Max_Volume', 80) / 100 };
+      A.buffer(samples[Math.floor(Math.random() * samples.length)]).then(buf => {
+        if (!buf || this.engine !== E) return;
+        const src = ctx.createBufferSource();
+        src.buffer = A.loopable(buf);
+        src.loop = true;
+        const gn = ctx.createGain();
+        gn.gain.value = 0;
+        src.connect(gn);
+        gn.connect(A.master);
+        src.start(0, Math.random() * buf.duration);
+        E.src = src;
+        E.gain = gn;
+      });
+    }
+    if (!E || !E.src) return;
+    const top = Math.max(1, u.maxSpeed || 1),
+      fighter = this.kind === 'fighter',
+      thr = clamp((fighter ? u.speed || 0 : Math.abs(this.sv)) / top, 0, 1),
+      boost = fighter && this.boosting ? 1 : 0,
+      gain = A.ducked(E.base * A.sfxVolume) * (fighter ? 0.22 + 0.4 * thr + 0.22 * boost : 0.18 + 0.32 * thr),
+      rate = fighter ? 0.78 + 0.34 * thr + 0.2 * boost : 0.85 + 0.2 * thr,
+      t = ctx.currentTime;
+    E.gain.gain.setTargetAtTime(gain, t, 0.12);
+    E.src.playbackRate.setTargetAtTime(rate, t, 0.18);
+  }
+
+  stopEngine() {
+    const E = this.engine,
+      A = this.game.audio;
+    this.engine = null;
+    if (!E || !E.src || !A || !A.ctx) return;
+    const t = A.ctx.currentTime;
+    E.gain.gain.cancelScheduledValues(t);
+    E.gain.gain.setTargetAtTime(0, t, 0.1);
+    E.src.stop(t + 0.5);
+    E.src.onended = () => E.gain.disconnect();
+  }
+
+  ended(won, next) {
+    if (this.endEl) return;
+    this.finish();
+    setTimeout(() => this.showEnd(won, next), 2600);
+  }
+
+  showEnd(won, next) {
+    if (this.endEl) return;
+    const g = this.game,
+      w = this.world,
+      S = this.score,
+      st = this.stats,
+      el = (this.endEl = document.createElement('div')),
+      mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`,
+      sd = this.sides(),
+      team = g.human.team;
+    let foe = 0,
+      own = 0;
+    const scored = g.scripts && g.scripts.losses ? g.scripts.losses() : null,
+      losses = scored && [...scored.values()].some(m => m.size) ? scored : g.losses;
+    for (const [t, m] of losses || []) {
+      let n = 0;
+      for (const v of m.values()) n += v;
+      if (t === team || t === team.id || t === g.human.team?.id) own += n;
+      else foe += n;
+    }
+    const acc = st.shots ? Math.min(100, Math.round((st.hits / st.shots) * 100)) : null,
+      aw = [];
+    if (S.kills >= 5) aw.push(['Ace', `${S.kills} kills in one battle`]);
+    if (st.capital) aw.push(['Capital killer', `Final blow on ${st.capital}`]);
+    if (st.stations) aw.push(['Station breaker', 'Final blow on a space station']);
+    if (!S.deaths && S.kills >= 3) aw.push(['Untouchable', 'Never shot down']);
+    if (st.shots >= 60 && acc >= 35) aw.push(['Marksman', `${acc}% of shots on target`]);
+    if (S.assists >= 5) aw.push(['Wingman', `${S.assists} assists`]);
+    if (st.bestStreak >= 8) aw.push(['Unstoppable', `${st.bestStreak} kills in one life`]);
+    if (st.fighters >= 10) aw.push(['Fighter screen', `${st.fighters} fighters and bombers downed`]);
+    const stat = (v, label, big) => `<div class="ss-stat${big ? ' big' : ''}"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
+    el.className = 'ss-end';
+    el.innerHTML = `<div class="ss-end-box"><h1 class="${won ? 'won' : 'lost'}"></h1><div class="ss-end-sub"></div>
+      <h2>Your battle</h2><div class="ss-end-grid">${stat(S.points, 'Score', true)}${stat(S.kills, 'Kills')}${stat(S.assists, 'Assists')}${stat(S.deaths, 'Shot down')}${stat(acc === null ? '-' : acc + '%', 'Accuracy')}${stat(st.dealt >= 10000 ? (st.dealt / 1000).toFixed(1) + 'k' : Math.round(st.dealt), 'Damage dealt')}${stat(st.bestStreak, 'Best streak')}${stat(mmss(st.flyT), 'Time at the controls')}</div>
+      <div class="ss-end-line ss-best"></div><div class="ss-end-line ss-flown"></div><div class="ss-end-line ss-losses"></div>
+      <h2>Awards</h2><div class="ss-end-aw"></div>
+      <div class="ss-end-foot"><button>Continue</button></div></div>`;
+    el.querySelector('h1').textContent = won ? 'Victory' : 'Defeat';
+    el.querySelector('.ss-end-sub').textContent = `${this.mapName()}  \u00b7  ${sd.ours.join(' + ')} vs ${sd.theirs.join(' + ')}  \u00b7  ${mmss(w.time)}`;
+    const line = (cls, label, text) => {
+      const d = el.querySelector(cls),
+        e = document.createElement('em');
+      e.textContent = label + '  ';
+      d.append(e, text);
+    };
+    line('.ss-best', 'Biggest kill', st.best ? `${st.best} (+${st.bestPts})` : 'none');
+    line('.ss-flown', 'Flown', st.flown.length ? st.flown.join(', ') : 'none');
+    if (foe || own) line('.ss-losses', 'Battle', `${foe} enemy losses \u00b7 ${own} allied losses`);
+    const box = el.querySelector('.ss-end-aw');
+    if (!aw.length) box.innerHTML = '<div class="ss-none">No awards this battle</div>';
+    for (const [t, d] of aw) {
+      const a = document.createElement('div');
+      a.className = 'ss-award';
+      a.innerHTML = `<b>${esc(t)}</b><span>${esc(d)}</span>`;
+      box.appendChild(a);
+    }
+    el.querySelector('button').onclick = () => {
+      el.remove();
+      next && next();
+    };
+    document.body.appendChild(el);
+    if (document.pointerLockElement) document.exitPointerLock?.();
   }
 
   openDeploy() {
@@ -922,6 +1411,7 @@ export class SpaceShooter {
     this.cam.lookYaw = this.cam.lookPitch = 0;
     this.dust.length = 0;
     this.inside.clear();
+    if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
     this.state = 'fly';
     this.deploy.classList.add('hidden');
     document.body.classList.add('ss-fly');
@@ -965,6 +1455,7 @@ export class SpaceShooter {
       this.status = null;
       refreshMods(u);
     }
+    this.stopEngine();
     e.pilot = null;
     u.pilot = null;
     e.noAI = this.prevNoAI;
@@ -1180,7 +1671,11 @@ export class SpaceShooter {
     this.sub = -1;
     this.lockT = 0;
     this.locked = false;
-    if (t && !quiet) this.sound('GUI_Unit_Scroll_SFX');
+    if (t && !quiet) {
+      this.sound('GUI_Unit_Scroll_SFX');
+      const me = this.me;
+      if (me && t.player.team !== me.player.team && t.player.id >= 0) this.voice(me.type.str('SFXEvent_Attack') || (this.ent && this.ent.type.str('SFXEvent_Attack')));
+    }
   }
 
   targetAtReticle(subs) {
@@ -1377,6 +1872,8 @@ export class SpaceShooter {
 
   landed(t, lost, shield, o) {
     this.hits.set(t, this.world.time);
+    this.stats.dealt += lost;
+    if (this.kind === 'fighter') this.stats.hits++;
     if (this.kind === 'fighter' || t === this.target) {
       this.marks.push({ at: performance.now(), shield: shield && (t.shield || 0) > 0, big: lost > (t.maxHealth || 1) * 0.15 });
       if (this.marks.length > 6) this.marks.shift();
@@ -1420,6 +1917,7 @@ export class SpaceShooter {
       w = this.world;
     if (u === me) {
       this.score.deaths++;
+      this.stats.streak = 0;
       const by = this.hurtBy;
       this.killer = this.crashed ? `Collision with ${this.crashed.name}` : by ? `by ${by.name}` : '';
       this.deathAt = performance.now();
@@ -1431,15 +1929,33 @@ export class SpaceShooter {
       this.feedAdd(this.crashed ? `You crashed into ${this.crashed.name}` : `You were shot down${by ? ' by ' + by.name : ''}`, COL.foe);
       return;
     }
-    if (!me && this.state !== 'dead') return;
-    const hit = this.hits.get(u);
-    const human = this.game.human;
-    const final = this.dealing === u || (!!me && this.lastBy.get(u) === me) || (!me && hit !== undefined && w.time - hit < 1.5);
-    if ((final || (hit !== undefined && w.time - hit < 5)) && u.player.team !== human.team && u.player.id >= 0) {
+    const live = !!me || this.state === 'dead',
+      hit = this.hits.get(u),
+      human = this.game.human,
+      foe = u.player.team !== human.team && u.player.id >= 0,
+      final = live && (this.dealing === u || (!!me && this.lastBy.get(u) === me) || (!me && hit !== undefined && w.time - hit < 1.5));
+    if (this.state !== 'intro' && this.state !== 'over') this.announceDeath(u, final && foe);
+    if (!live) return;
+    if ((final || (hit !== undefined && w.time - hit < 5)) && foe) {
       const pts = SCORE[u.sizeClass] || 100;
       if (final) {
+        const st = this.stats;
         this.score.kills++;
         this.score.points += pts;
+        st.streak++;
+        st.bestStreak = Math.max(st.bestStreak, st.streak);
+        if (u.isFighter) st.fighters++;
+        else if (u.isStation) st.stations++;
+        else st.ships++;
+        if (!u.isFighter && !u.isStation && BIG.has(u.sizeClass) && !st.capital) st.capital = u.name;
+        if (pts > st.bestPts) {
+          st.bestPts = pts;
+          st.best = u.name;
+        }
+        if (this.score.kills % 5 === 0) {
+          const n = this.score.kills / 5;
+          this.announce(n === 1 ? 'Ace' : `Ace \u00d7${n}`, 'ace', `${this.score.kills} kills`);
+        }
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
         this.tone('kill');
@@ -1711,6 +2227,7 @@ export class SpaceShooter {
         spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
         const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, damage: g.damage, mult: 1 / RAPID });
         if (ok !== false) {
+          this.stats.shots++;
           if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
           const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
             S = sizeOf(u);
@@ -1748,6 +2265,7 @@ export class SpaceShooter {
         return;
       }
       g.cd = g.every * u.mods.weaponDelay;
+      this.stats.shots++;
       this.ammo--;
       this.ammoT = 0;
       if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
@@ -1982,6 +2500,9 @@ export class SpaceShooter {
     }
     this.fleetKind = kind;
     this.fleetUntil = w.time + FLEET.hold;
+    const lead = list.find(e => !e.isSquad) || list[0],
+      lt = lead && (lead.isSquad ? lead.type || (lead.fighters[0] && lead.fighters[0].type) : lead.type);
+    if (lt) this.voice(kind === 'attack' ? lt.str('SFXEvent_Attack') : lt.str('SFXEvent_Guard') || lt.str('SFXEvent_Move'));
     this.say(kind === 'attack' ? `Fleet: ${list.length} ships engaging ${T.name}` : `Fleet: ${list.length} ships forming up`, COL.own, 1.6);
     this.sound('GUI_Button_Press_2_SFX');
   }
@@ -2063,6 +2584,13 @@ export class SpaceShooter {
       this.finish();
       return;
     }
+    if (this.state === 'intro') {
+      this.introStep(real);
+      return;
+    }
+    this.watch();
+    this.engineStep();
+    if (this.flying && !g.paused) this.stats.flyT += real;
     const now = performance.now();
     if (this.helpUntil && now > this.helpUntil && this.help) this.toggleHelp();
     if (this.state === 'deploy') {
@@ -2259,7 +2787,10 @@ export class SpaceShooter {
 
   finish() {
     this.release();
+    this.stopEngine();
     this.state = 'over';
+    this.introEl.classList.add('hidden');
+    this.annEl.replaceChildren();
     this.r.cameraOverride = null;
     this.setNear(this.camNear);
     this.r.camera.fov = this.camFov;
@@ -2352,6 +2883,7 @@ export class SpaceShooter {
   }
 
   overlay(g) {
+    if (this.state === 'intro') return !!this.introAt;
     if (this.state !== 'fly' && this.state !== 'dead') return false;
     const W = this.r.width,
       H = this.r.height;
@@ -3339,6 +3871,9 @@ export class SpaceShooter {
     this.deploy.remove();
     this.card.remove();
     this.resume.remove();
+    this.introEl.remove();
+    this.annEl.remove();
+    this.endEl?.remove();
     this.style.remove();
     if (this.arcView) this.arcView.update([]);
     document.body.classList.remove('space-shooter-on', 'ss-fly');

@@ -1801,6 +1801,14 @@ class Game {
       Built ${s.built} · Destroyed ${s.killed} · Lost ${s.lost}</p>`;
     $('resumeBtn').textContent = 'Keep watching';
     if (!this.victoryNotified) this.tacticalVictoryNotice(winner);
+    if (this.spaceShooter) {
+      this.spaceShooter.ended(won, () =>
+        this.showSummary(won).then(shown => {
+          if (!shown) this.toggleMenu();
+        })
+      );
+      return;
+    }
     setTimeout(
       () =>
         this.showSummary(won).then(shown => {
