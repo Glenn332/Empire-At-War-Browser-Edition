@@ -85,6 +85,7 @@ export class ScriptHost {
     this.fetching = 0;
     this.missing = new Map();
     this.errors = new Map();
+    this.slow = [];
     this.inert = new Set();
     this.instances = [];
     this.values = new Map();
@@ -2362,6 +2363,22 @@ export class ScriptHost {
   }
 
   service(inst) {
+    const t0 = performance.now();
+    try {
+      this.serviceStep(inst);
+    } finally {
+      const ms = performance.now() - t0;
+      if (ms > 200) {
+        const w = this.world,
+          e = { script: inst.name, ms: Math.round(ms), time: Math.round(w.time), units: w.units.length, squads: w.squads ? w.squads.length : 0 };
+        this.slow.push(e);
+        if (this.slow.length > 20) this.slow.shift();
+        console.warn('Slow script step', JSON.stringify(e));
+      }
+    }
+  }
+
+  serviceStep(inst) {
     const vm = this.vm,
       w = this.world,
       e = inst.e;
