@@ -16,7 +16,7 @@ const shipType = t => {
   const b = t.behaviors();
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
-const SEND = { idle: 7, again: 25, reach: 1500 };
+const SEND = { idle: 3, again: 10, reach: 1500 };
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached']);
 const SLOTS = [
   [-55, 50, 10],
@@ -263,9 +263,9 @@ export class SpaceDirector {
       lu = L.fighters[0],
       w = this.w;
     if (!lu || L.pilot) return;
-    if (L.mode === 'combat') {
-      F.calm = w.time;
-      return;
+    if (L.mode === 'combat' || (F.prey && !F.prey.dead && L.order && L.order.kind === 'attack' && L.order.target === F.prey)) {
+      if (L.mode === 'combat') F.calm = w.time;
+      if (L.mode === 'combat' || w.time - (F.sent ?? -1e9) < SEND.again * 3) return;
     }
     F.calm ??= w.time;
     if (w.time - F.calm < SEND.idle || w.time - (F.sent ?? -1e9) < SEND.again) return;
@@ -292,8 +292,9 @@ export class SpaceDirector {
     if (!best) return;
     F.sent = w.time;
     F.calm = w.time;
-    if (F.bomber) L.setOrder({ kind: 'attack', target: best.isFighter && best.squad ? best.squad : best });
-    else L.setOrder({ kind: 'attackmove', x: best.x, y: best.y });
+    const T = best.isFighter && best.squad ? best.squad : best;
+    F.prey = T;
+    L.setOrder({ kind: 'attack', target: T });
   }
 
   entry(S) {
