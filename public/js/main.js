@@ -48,6 +48,7 @@ import { isDynamic, dynamicMaps, warmDynamicMaps } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress } from './game/loadscreen.js';
 import { LandGame } from './game/landgame.js';
+import { SpaceShooter, spaceShooterWanted } from './game/spaceshooter.js';
 import { GalacticGame } from './game/galactic.js';
 import { startServiceWorker, assetsAvailable } from './pack.js';
 import { ensureCurrentBuild } from './update.js';
@@ -145,7 +146,7 @@ function resetPage() {
   });
   $('view').replaceChildren();
   for (const id of ['menu', 'lobby']) $(id).classList.add('hidden');
-  document.body.classList.remove('attract', 'cinematic', 'commandbar-hidden', 'hud-hidden', 'shooter-on', 'letterboxed', 'original-hud', 'track-cam');
+  document.body.classList.remove('attract', 'cinematic', 'commandbar-hidden', 'hud-hidden', 'shooter-on', 'space-shooter-on', 'ss-fly', 'letterboxed', 'original-hud', 'track-cam');
   document.documentElement.style.removeProperty('--letterbox');
 }
 function endGame(next) {
@@ -484,6 +485,8 @@ class Game {
       resetEntityIds();
       seedSim(this.setup.seed >>> 0);
     }
+    const spaceShooter = spaceShooterWanted(this.setup);
+    if (spaceShooter) this.setup.fog = false;
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
     world.colorize = colorizes(this.setup);
     world.bring = type => {
@@ -493,7 +496,8 @@ class Game {
       (this.setup.spaceWorker !== undefined ? !!this.setup.spaceWorker : !new URLSearchParams(location.search).has('nospaceworker')) &&
       !this.setup.campaign &&
       !this.setup.linkedTactical &&
-      !this.setup.attract;
+      !this.setup.attract &&
+      !spaceShooter;
     if (!this.workerMode && !new URLSearchParams(location.search).has('noscripts'))
       this.scriptsReady = ScriptHost.create(this)
         .then(h => {
@@ -536,9 +540,9 @@ class Game {
     }
     await Promise.all(
       world.players
-        .filter(p => !p.human)
+        .filter(p => !p.human || (spaceShooter && !p.team.mapSide))
         .map(async p => {
-          p.adjust = await difficultyAdjustment(p.factionName, p.difficulty).catch(() => null);
+          p.adjust = await difficultyAdjustment(p.factionName, p.difficulty || 'medium').catch(() => null);
         })
     );
     const human = this.human;
@@ -623,7 +627,7 @@ class Game {
     this.ais =
       this.setup.benchmark || this.setup.attract || this.workerMode
         ? []
-        : world.players.filter(p => !p.human && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
+        : world.players.filter(p => (!p.human || spaceShooter) && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
     world.goals = this.workerMode || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
     this.freeStores = [];
     if (!new URLSearchParams(location.search).has('nofreestore'))
@@ -760,6 +764,7 @@ class Game {
     } else if (this.campaignBook && (this.setup.campaign?.linked?.cinematic ?? 1) === 1) campaignIntro(this);
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
+    if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
     this.last = performance.now();
     requestAnimationFrame(this.frame);
     window.game = this;
@@ -798,6 +803,8 @@ class Game {
     this.front?.dispose();
     this.cine?.stop();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
+    this.spaceShooter?.dispose();
+    this.spaceShooter = null;
     this.ui?.destroy();
     this.spectatorView?.destroy();
     this.spectatorView = null;
@@ -2448,6 +2455,7 @@ class Game {
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
     this.ui.update(real);
+    this.spaceShooter?.frame(real);
     this.superweaponHUD?.update(real);
     diag.lap('hud');
     const rig = this.renderer.rig;
@@ -2478,7 +2486,7 @@ class Game {
       audio.setLoops(em);
     }
     diag.lap('sound');
-    this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.ui.drawOverlay(g));
+    this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.ui.drawOverlay(g));
     diag.end();
   }
 }
@@ -3122,6 +3130,23 @@ async function boot() {
       window.shooterMode = box.checked;
       try {
         localStorage.setItem('swr-shooter', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
+    const box = $('optSpaceShooter');
+    let on = false;
+    try {
+      on = localStorage.getItem('swr-space-shooter') === '1';
+    } catch {}
+    box.checked = on;
+    window.spaceShooterMode = on;
+    box.parentElement.title =
+      'Battlefront mode in space: skirmish space battles are played from one ship of your fleet while the AI runs both fleets. Fly a fighter or bomber yourself from a chase view, or captain a corvette, frigate or capital ship with fire at will, focus fire on a target and its subsystems, and route power between engines, weapons and shields. No fog of war. Takes effect from the next space battle. Not in multiplayer or the campaign.';
+    box.onchange = () => {
+      window.spaceShooterMode = box.checked;
+      try {
+        localStorage.setItem('swr-space-shooter', box.checked ? '1' : '0');
       } catch {}
     };
   }

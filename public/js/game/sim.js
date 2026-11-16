@@ -626,6 +626,7 @@ export class Unit {
     this.mapIndex = undefined;
     this.gridAt = undefined;
     this.direct = undefined;
+    this.pilot = undefined;
     this.hitA = undefined;
     this.hitB = undefined;
     this.hitC = undefined;
@@ -1370,6 +1371,7 @@ export class Unit {
   }
 
   setOrder(order, keepQueue = false) {
+    if (this.pilot) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;
@@ -1591,6 +1593,7 @@ export class Squad {
     this._iconFrame = undefined;
     this.scripted = undefined;
     this.noAI = undefined;
+    this.pilot = undefined;
     this.spotted = undefined;
     this.spotLine = undefined;
     this.aiPower = undefined;
@@ -1691,6 +1694,7 @@ export class Squad {
     return 70;
   }
   setOrder(order, keepQueue = false) {
+    if (this.pilot) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;
@@ -3814,6 +3818,7 @@ export class World {
   }
 
   updateShip(u, dt) {
+    if (u.pilot) return u.pilot.shipStep(u, dt);
     if (u.direct) return this.steerShip(u, dt);
     this.updateHunt(u, dt);
     const ord = u.order;
@@ -4459,6 +4464,10 @@ export class World {
       const m = hp.manual;
       if (m && m.dead) hp.manual = hp.manualBy = null;
       return m && !m.dead && this.canBear(u, hp, m) ? m : null;
+    }
+    if (u.pilot) {
+      const t = u.pilot.hpTarget(u, hp);
+      if (t !== undefined) return t;
     }
     if (u.direct) {
       const a = u.direct.firing && u.direct.target;
@@ -5666,6 +5675,10 @@ export class World {
         this.recountPop();
       }
     } else if (rp) rp.timer = rp.every;
+    if (s.pilot) {
+      s.pilot.squadStep(s);
+      return;
+    }
     if (s.direct) {
       s.mode = 'idle';
       s.target = null;
@@ -6097,6 +6110,7 @@ export class World {
   }
 
   updateFighter(u, dt) {
+    if (u.pilot) return u.pilot.fighterStep(u, dt);
     const s = u.squad,
       st = u.fstate,
       F = this.flight(u);
@@ -6240,6 +6254,15 @@ export class World {
       fireAt = D.firing && D.target && !D.target.dead ? D.target : null;
     } else if (!fireAt && s && s.fireTarget && !s.fireTarget.dead) {
       if (s.mode !== 'idle' || s.order.kind !== 'idle' || (u.fireIdle ??= u.type.bool('Can_Fighter_Fire_When_Idle'))) fireAt = s.fireTarget;
+    }
+    if (s && s.pilot && lead !== u) {
+      const P = s.pilot.wing(u, lead, top, low);
+      gx = P.x;
+      gy = P.y;
+      gz = P.z;
+      want = P.v;
+      k = P.k;
+      fireAt = P.fire;
     }
     st.mode = tgt ? 'attack' : 'form';
     const away = this.probe(u, st, lead === u, dt);
