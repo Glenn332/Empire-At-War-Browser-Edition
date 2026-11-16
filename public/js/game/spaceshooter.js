@@ -215,14 +215,14 @@ const HELP = {
     ['H', 'Show or hide these controls']
   ],
   ship: [
-    ['W / S', 'Throttle step up / down'],
-    ['Shift + W / S (hold)', 'Climb / dive'],
+    ['E / Q', 'Throttle step up / down'],
+    ['S / W (hold)', 'Climb / dive'],
     ['A / D', 'Turn'],
     ['Mouse / wheel', 'Orbit and zoom the camera'],
     ['Left button', 'Target the ship or subsystem at the reticle'],
     ['Tab / Shift + Tab', 'Next enemy ship / next enemy including fighters'],
     ['R', 'Target your attacker'],
-    ['Q / E', 'Previous / next subsystem'],
+    ['X / Shift + X', 'Next / previous subsystem'],
     ['B', 'Helm: turn to bring the strongest side to bear (A / D takes back the helm)'],
     ['V', 'Volley: every weapon that bears fires now, then catches up on its recharge'],
     ['G', 'Fleet: nearby ships of yours engage your target'],
@@ -804,9 +804,9 @@ export class SpaceShooter {
       }
       return;
     }
-    if ((k === 'W' || k === 'S') && shift) return;
-    if (k === 'W') return this.setStep(this.step + 1);
-    if (k === 'S') return this.setStep(this.step - 1);
+    if (k === 'W' || k === 'S') return;
+    if (k === 'E') return this.setStep(this.step + 1);
+    if (k === 'Q') return this.setStep(this.step - 1);
     if (k === 'B') {
       this.helm = !this.helm;
       this.say(this.helm ? 'Helm: bringing guns to bear' : 'Helm: manual', this.helm ? COL.own : COL.dim);
@@ -820,8 +820,7 @@ export class SpaceShooter {
       this.say(this.camTarget ? 'Camera on target' : 'Camera free', COL.dim, 1);
       return;
     }
-    if (k === 'Q') return this.cycleSub(-1);
-    if (k === 'E') return this.cycleSub(1);
+    if (k === 'X') return this.cycleSub(shift ? -1 : 1);
     if (k === 'F') {
       this.fireAtWill = !this.fireAtWill;
       this.say(this.fireAtWill ? 'Fire at will' : 'Hold fire', this.fireAtWill ? COL.own : COL.warn);
@@ -2637,10 +2636,9 @@ export class SpaceShooter {
     if (u.heading > Math.PI) u.heading -= Math.PI * 2;
     else if (u.heading < -Math.PI) u.heading += Math.PI * 2;
     u.roll += (this.tv * u.bankAngle - u.roll) * Math.min(1, dt * 1.5);
-    const sh = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-      P = this.pad,
+    const P = this.pad,
       climb =
-        (sh && this.keys.has('KeyW') ? 1 : 0) - (sh && this.keys.has('KeyS') ? 1 : 0) || (P.active && P.held[BTN.VIEW] ? -P.ly : 0),
+        (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (P.active && P.held[BTN.VIEW] ? -P.ly : 0),
       vmax = Math.max(VERT.min, top * VERT.speed);
     this.vz += (climb * vmax - this.vz) * Math.min(1, dt * VERT.ease);
     if (Math.abs(this.vz) > 0.01) {
