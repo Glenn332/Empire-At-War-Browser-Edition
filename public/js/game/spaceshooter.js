@@ -67,7 +67,7 @@ const FONT = '"Segoe UI", "Bahnschrift", sans-serif';
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
-.ss-fly #messages { top: 72px; }
+.ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy { position: fixed; left: 18px; top: 18px; bottom: 18px; width: 340px; z-index: 60; display: flex; flex-direction: column; font: 13px ${FONT}; color: #cfeeff; background: linear-gradient(180deg, rgba(6,16,28,.92), rgba(4,10,18,.9)); border: 1px solid rgba(143,220,255,.35); box-shadow: 0 0 24px rgba(0,0,0,.6), inset 0 0 40px rgba(60,140,200,.08); }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
 .ss-deploy h1 { margin: 0; padding: 14px 16px 4px; font: 600 18px ${FONT}; letter-spacing: .22em; color: #8fdcff; text-transform: uppercase; }
@@ -2431,6 +2431,59 @@ export class SpaceShooter {
     }
   }
 
+  screenBox(o, d, min, max) {
+    const B = (this._box ||= { x: 0, y: 0, rx: 0, ry: 0 }),
+      box = o.model && o.model.box,
+      M = o.obj && o.obj.matrix;
+    if (box && M && isFinite(box.min.x) && isFinite(box.max.x)) {
+      let x0 = Infinity,
+        y0 = Infinity,
+        x1 = -Infinity,
+        y1 = -Infinity,
+        ok = true;
+      for (let i = 0; i < 8 && ok; i++) {
+        _v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(M);
+        this.r.project(_v.x, _v.y, _v.z, _s2);
+        if (_s2.behind) ok = false;
+        else {
+          if (_s2.x < x0) x0 = _s2.x;
+          if (_s2.x > x1) x1 = _s2.x;
+          if (_s2.y < y0) y0 = _s2.y;
+          if (_s2.y > y1) y1 = _s2.y;
+        }
+      }
+      if (ok) {
+        B.x = (x0 + x1) / 2;
+        B.y = (y0 + y1) / 2;
+        B.rx = clamp((x1 - x0) / 2 + 4, min, max);
+        B.ry = clamp((y1 - y0) / 2 + 4, min, max);
+        return B;
+      }
+    }
+    this.r.project(o.x, o.y, o.z || 0, _s2);
+    B.x = _s2.x;
+    B.y = _s2.y;
+    B.rx = B.ry = clamp(this.screenRadius(o, d) * 0.7, min, max);
+    return B;
+  }
+
+  corners(g, B) {
+    const kx = Math.min(B.rx * 0.35, 18),
+      ky = Math.min(B.ry * 0.35, 18);
+    g.beginPath();
+    for (const [sx, sy] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1]
+    ]) {
+      g.moveTo(B.x + sx * B.rx, B.y + sy * (B.ry - ky));
+      g.lineTo(B.x + sx * B.rx, B.y + sy * B.ry);
+      g.lineTo(B.x + sx * (B.rx - kx), B.y + sy * B.ry);
+    }
+    g.stroke();
+  }
+
   screenRadius(o, d) {
     const H = this.r.height;
     return (sizeOf(o) / Math.max(1, d)) * (H / 2) / Math.tan((this.r.camera.fov * DEG) / 2);
@@ -2468,32 +2521,22 @@ export class SpaceShooter {
         g.closePath();
         g.stroke();
       } else {
-        const k = r * 0.35;
-        g.beginPath();
-        g.moveTo(_s.x - r, _s.y - r + k);
-        g.lineTo(_s.x - r, _s.y - r);
-        g.lineTo(_s.x - r + k, _s.y - r);
-        g.moveTo(_s.x + r - k, _s.y - r);
-        g.lineTo(_s.x + r, _s.y - r);
-        g.lineTo(_s.x + r, _s.y - r + k);
-        g.moveTo(_s.x + r, _s.y + r - k);
-        g.lineTo(_s.x + r, _s.y + r);
-        g.lineTo(_s.x + r - k, _s.y + r);
-        g.moveTo(_s.x - r + k, _s.y + r);
-        g.lineTo(_s.x - r, _s.y + r);
-        g.lineTo(_s.x - r, _s.y + r - k);
-        g.stroke();
+        const B = this.screenBox(o, d, 8, Math.max(W, H));
+        this.corners(g, B);
         if (d < reach * 0.6) {
           g.fillStyle = foe ? COL.foe : COL.ally;
           g.font = `500 11px ${FONT}`;
           g.textAlign = 'center';
-          g.fillText(o.name, _s.x, _s.y - r - 6);
-          const hf = clamp(o.healthFrac, 0, 1);
+          g.fillText(o.name, B.x, B.y - B.ry - 6);
+          const hf = clamp(o.healthFrac, 0, 1),
+            bw = Math.min(B.rx * 2, 160);
           g.fillStyle = 'rgba(0,0,0,0.45)';
-          g.fillRect(_s.x - r, _s.y + r + 4, r * 2, 3);
+          g.fillRect(B.x - bw / 2, B.y + B.ry + 4, bw, 3);
           g.fillStyle = foe ? COL.foe : COL.ally;
-          g.fillRect(_s.x - r, _s.y + r + 4, r * 2 * hf, 3);
+          g.fillRect(B.x - bw / 2, B.y + B.ry + 4, bw * hf, 3);
         }
+        _s.x = B.x;
+        _s.y = B.y - B.ry + 5;
       }
       if (foe && o.squad && o.squad.target === this.ent) {
         g.fillStyle = COL.foe;
@@ -2554,22 +2597,13 @@ export class SpaceShooter {
       g.fillText(`${Math.round(d)}`, px, py + 22);
       return;
     }
-    const r = clamp(this.screenRadius(T, d) * 0.7, 14, Math.min(W, H) * 0.4),
-      k = Math.max(6, r * 0.3);
+    const B = this.screenBox(T, d, 14, Math.max(W, H)),
+      r = Math.max(B.rx, B.ry);
+    _s.x = B.x;
+    _s.y = B.y;
     g.strokeStyle = col;
     g.lineWidth = 2;
-    g.beginPath();
-    for (const [sx, sy] of [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1]
-    ]) {
-      g.moveTo(_s.x + sx * r, _s.y + sy * (r - k));
-      g.lineTo(_s.x + sx * r, _s.y + sy * r);
-      g.lineTo(_s.x + sx * (r - k), _s.y + sy * r);
-    }
-    g.stroke();
+    this.corners(g, B);
     if (this.kind === 'fighter' && this.locked) {
       g.strokeStyle = COL.warn;
       g.lineWidth = 2;
@@ -2586,7 +2620,7 @@ export class SpaceShooter {
     g.fillStyle = col;
     g.font = `600 11px ${FONT}`;
     g.textAlign = 'left';
-    g.fillText(`${Math.round(d)} m`, _s.x + r + 6, _s.y + r);
+    g.fillText(`${Math.round(d)} m`, B.x + B.rx + 6, B.y + B.ry);
     const sx = _s.x,
       sy = _s.y;
     if (T.hardpoints.length && (this.kind === 'ship' || this.sub >= 0 || d < 3000)) {
