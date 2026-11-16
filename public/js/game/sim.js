@@ -627,6 +627,7 @@ export class Unit {
     this.gridAt = undefined;
     this.direct = undefined;
     this.pilot = undefined;
+    this.held = undefined;
     this.hitA = undefined;
     this.hitB = undefined;
     this.hitC = undefined;
@@ -1371,7 +1372,7 @@ export class Unit {
   }
 
   setOrder(order, keepQueue = false) {
-    if (this.pilot) return;
+    if (this.pilot || (this.held && !order.held)) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;
@@ -1594,6 +1595,7 @@ export class Squad {
     this.scripted = undefined;
     this.noAI = undefined;
     this.pilot = undefined;
+    this.held = undefined;
     this.spotted = undefined;
     this.spotLine = undefined;
     this.aiPower = undefined;
@@ -1694,7 +1696,7 @@ export class Squad {
     return 70;
   }
   setOrder(order, keepQueue = false) {
-    if (this.pilot) return;
+    if (this.pilot || (this.held && !order.held)) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;

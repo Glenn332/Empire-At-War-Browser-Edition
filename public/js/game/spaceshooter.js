@@ -22,6 +22,8 @@ const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
 const CM = { every: 16, reach: 2200 };
 const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
+const VOLLEY = { every: 22, settle: 1.5 };
+const FLEET = { reach: 4000, hold: 60 };
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const ZLIM = 3200;
 const EDGE = 350;
@@ -125,8 +127,15 @@ const HELP = {
     ['A / D', 'Turn'],
     ['Mouse / wheel', 'Orbit and zoom the camera'],
     ['Left button', 'Target the ship or subsystem at the reticle'],
-    ['Tab / R', 'Next enemy / your attacker'],
+    ['Tab / Shift + Tab', 'Next enemy ship / next enemy including fighters'],
+    ['R', 'Target your attacker'],
     ['Q / E', 'Previous / next subsystem'],
+    ['B', 'Helm: turn to bring the strongest side to bear (A / D takes back the helm)'],
+    ['V', 'Volley: every weapon that bears fires now, then catches up on its recharge'],
+    ['G', 'Fleet: nearby ships of yours engage your target'],
+    ['Shift + G', 'Fleet: nearby ships form up on you'],
+    ['Ctrl + G', 'Fleet: hand the ships back to the AI'],
+    ['C', 'Camera follows the target'],
     ['Space', 'Focus fire on the target on or off'],
     ['F', 'Fire at will on or off'],
     ['Z', 'Show weapon arcs'],
@@ -271,6 +280,15 @@ export class SpaceShooter {
     this.step = 4;
     this.sv = 0;
     this.tv = 0;
+    this.helm = false;
+    this.volleyAt = -1e9;
+    this.volleyOwed = [];
+    this.fleet = new Map();
+    this.fleetKind = '';
+    this.fleetUntil = 0;
+    this.lookAt = 0;
+    this.camTarget = false;
+    this.under = null;
     this.cam = {
       q: new THREE.Quaternion(),
       pos: new THREE.Vector3(),
@@ -545,7 +563,11 @@ export class SpaceShooter {
     if (this.state !== 'fly') return;
     if (e.button === 0) {
       this.mouse.l = true;
-      if (this.kind === 'ship') this.targetAtReticle(true);
+      if (this.kind === 'ship') {
+        const before = this.target;
+        this.targetAtReticle(true);
+        if (this.target === before && this.under && this.under !== before && this.under.player.team !== this.me.player.team) this.setTarget(this.under);
+      }
     } else if (e.button === 2) {
       this.mouse.r = true;
       this.mouse.rDown = true;
@@ -593,7 +615,7 @@ export class SpaceShooter {
     if (code === 'ArrowUp') return this.power(1, shift);
     if (code === 'ArrowRight') return this.power(2, shift);
     if (code === 'ArrowDown') return this.power(-1, shift);
-    if (code === 'Tab') return this.cycleTarget();
+    if (code === 'Tab') return this.cycleTarget(fighter || shift);
     if (k === 'R') return this.targetAttacker();
     if (/^[1-6]$/.test(k)) return this.ability(+k - 1);
     if (fighter) {
@@ -612,6 +634,19 @@ export class SpaceShooter {
     }
     if (k === 'W') return this.setStep(this.step + 1);
     if (k === 'S') return this.setStep(this.step - 1);
+    if (k === 'B') {
+      this.helm = !this.helm;
+      this.say(this.helm ? 'Helm: bringing guns to bear' : 'Helm: manual', this.helm ? COL.own : COL.dim);
+      this.sound('GUI_Toggle_Generic');
+      return;
+    }
+    if (k === 'V') return this.volley();
+    if (k === 'G') return this.fleetOrder(this.keys.has('ControlLeft') || this.keys.has('ControlRight') ? 'free' : shift ? 'follow' : 'attack');
+    if (k === 'C') {
+      this.camTarget = !this.camTarget;
+      this.say(this.camTarget ? 'Camera on target' : 'Camera free', COL.dim, 1);
+      return;
+    }
     if (k === 'Q') return this.cycleSub(-1);
     if (k === 'E') return this.cycleSub(1);
     if (k === 'F') {
@@ -921,6 +956,9 @@ export class SpaceShooter {
     const u = this.me,
       e = this.ent;
     if (!u || !e) return;
+    this.freeFleet();
+    this.volleyOwed.length = 0;
+    this.helm = false;
     if (this.status) {
       const i = u.statuses.indexOf(this.status);
       if (i >= 0) u.statuses.splice(i, 1);
@@ -1195,11 +1233,13 @@ export class SpaceShooter {
     else if (!subs) this.cycleTarget();
   }
 
-  cycleTarget() {
+  cycleTarget(small = true) {
     const me = this.me;
     if (!me) return;
-    _f.copy(X).applyQuaternion(this.q);
-    const list = this.enemies()
+    _f.copy(X).applyQuaternion(this.kind === 'ship' ? this.qShow : this.q);
+    let all = this.enemies();
+    if (!small && all.some(o => !o.isFighter)) all = all.filter(o => !o.isFighter);
+    const list = all
       .map(o => {
         const dx = o.x - me.x,
           dy = o.y - me.y,
@@ -1780,7 +1820,18 @@ export class SpaceShooter {
     const want = top * STEPS[this.step];
     const a = Math.max(u.accel, top * 0.15) * dt;
     this.sv += clamp(want - this.sv, -a * 1.6, a);
-    const turnIn = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    let turnIn = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const T0 = this.target && !this.target.dead ? this.target : null;
+    if (turnIn) this.helm = false;
+    else if (this.helm && T0) {
+      const want = Math.atan2(T0.y - u.y, T0.x - u.x),
+        e0 = want - u.heading,
+        e = Math.atan2(Math.sin(e0), Math.cos(e0)),
+        off = w.facingOffset(u, e),
+        err = Math.atan2(Math.sin(e - off), Math.cos(e - off));
+      turnIn = clamp(-err * 2.5, -1, 1);
+      if (Math.abs(err) < 0.03) turnIn = 0;
+    }
     this.tv += (turnIn - this.tv) * Math.min(1, dt * 2.2);
     const slow = w.turnSlowdown(u),
       moving = clamp(Math.abs(this.sv) / Math.max(1, top * 0.5), 0, 1),
@@ -1791,8 +1842,24 @@ export class SpaceShooter {
     u.roll += (this.tv * u.bankAngle - u.roll) * Math.min(1, dt * 1.5);
     u.speed = Math.abs(this.sv);
     u.going = u.speed > 1;
-    u.x = clamp(u.x + Math.cos(u.heading) * this.sv * dt, w.min.x, w.max.x);
-    u.y = clamp(u.y + Math.sin(u.heading) * this.sv * dt, w.min.y, w.max.y);
+    const nx = clamp(u.x + Math.cos(u.heading) * this.sv * dt, w.min.x, w.max.x),
+      ny = clamp(u.y + Math.sin(u.heading) * this.sv * dt, w.min.y, w.max.y);
+    const block = this.blocked(u, nx, ny);
+    if (block) {
+      this.sv *= 0.2;
+      if (this.warnings.crash <= w.time) {
+        this.warnings.crash = w.time + 2;
+        this.say(`Collision alert \u2014 ${block.name}`, COL.foe, 1.5);
+        this.tone('warn');
+      }
+    } else {
+      u.x = nx;
+      u.y = ny;
+    }
+    if (this.volleyOwed.length && w.time >= this.volleyAt + VOLLEY.settle) {
+      for (const [hp, owed] of this.volleyOwed) if (hp.alive) hp.cooldown += owed;
+      this.volleyOwed.length = 0;
+    }
     this.warnings.edge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE;
     const T = this.target;
     if (T && !T.dead) {
@@ -1803,6 +1870,180 @@ export class SpaceShooter {
       if (this.target && this.target.dead) this.target = null;
     }
     u.syncObj();
+  }
+
+  blocked(u, nx, ny) {
+    const w = this.world,
+      G = w.obstacleGrid;
+    if (!G) return null;
+    const near = G.get(Math.floor(nx / 1024) * 65536 + Math.floor(ny / 1024));
+    if (!near) return null;
+    const foot = (o, x, y) => {
+      if (!(o.halfLen > 0)) return o.lookBox ? w.lookStep(o, x, y, u.z, x, y, u.z + 0.01) === -2 : false;
+      const c = Math.cos(-o.heading),
+        sn = Math.sin(-o.heading),
+        dx = x - o.x,
+        dy = y - o.y,
+        lx = dx * c - dy * sn,
+        ly = dx * sn + dy * c,
+        dir = Math.atan2(o.y - y, o.x - x) - u.heading,
+        m = ((u.halfWid || 0) + ((u.halfLen || 0) - (u.halfWid || 0)) * Math.abs(Math.cos(dir))) * 0.8;
+      return Math.abs(lx) < o.halfLen + m && Math.abs(ly) < o.halfWid + m;
+    };
+    for (const o of near) {
+      if (o === u || o.dead || o.isFighter || o.hyper) continue;
+      if (foot(o, nx, ny) && !foot(o, u.x, u.y)) return o;
+    }
+    return null;
+  }
+
+  volley() {
+    const u = this.me,
+      w = this.world,
+      T = this.target && !this.target.dead ? this.target : null;
+    const left = this.volleyAt + VOLLEY.every - w.time;
+    if (left > 0) {
+      this.say(`Volley recharging \u2014 ${Math.ceil(left)} s`, COL.dim, 1);
+      this.tone('empty');
+      return;
+    }
+    if (!T) {
+      this.say('No target', COL.warn, 1);
+      this.tone('empty');
+      return;
+    }
+    let n = 0;
+    this.volleyOwed.length = 0;
+    for (const hp of u.hardpoints) {
+      if (!hp.isWeapon || !hp.alive || hp.pulsesLeft > 0 || !(hp.cooldown > 0) || !modeAllows(hp.modes, u.abilities)) continue;
+      if (!w.canBear(u, hp, T) || w.restricted(hp, T)) continue;
+      this.volleyOwed.push([hp, hp.cooldown]);
+      hp.cooldown = 0;
+      n++;
+    }
+    if (!n) {
+      this.say('No weapons bear on the target', COL.warn, 1.2);
+      this.tone('empty');
+      return;
+    }
+    this.volleyAt = w.time;
+    this.focus = true;
+    this.say(`Volley \u2014 ${n} weapons`, COL.own, 1.2);
+    this.sound('GUI_Weapon_Boost_SFX');
+    this.cam.shake = Math.max(this.cam.shake, 0.35);
+  }
+
+  fleetOrder(kind) {
+    const u = this.me,
+      w = this.world,
+      T = this.target && !this.target.dead ? this.target : null;
+    if (kind === 'free') {
+      const n = this.fleet.size;
+      this.freeFleet();
+      this.say(n ? 'Fleet back under AI command' : 'No fleet', COL.dim, 1.2);
+      return;
+    }
+    if (kind === 'attack' && !T) {
+      this.say('Select a target first', COL.warn, 1.2);
+      this.tone('empty');
+      return;
+    }
+    const me = this.game.human,
+      R = FLEET.reach * FLEET.reach;
+    const list = [];
+    for (const s of w.squads) {
+      const f = s.fighters[0];
+      if (s.dead || s === this.ent || s.player !== me || !f || s.hyper || f.hyper || (f.x - u.x) ** 2 + (f.y - u.y) ** 2 > R) continue;
+      list.push(s);
+    }
+    for (const o of w.units) {
+      if (o.dead || o === u || o.squad || o.player !== me || !o.isMobile || o.hyper || o.suspended || o.isSpecialWeapon || !o.hasWeapons) continue;
+      if ((o.x - u.x) ** 2 + (o.y - u.y) ** 2 > R) continue;
+      list.push(o);
+    }
+    for (const e of this.fleet.keys()) if (!list.includes(e) && !e.dead) list.push(e);
+    if (!list.length) {
+      this.say('No ships of yours nearby', COL.warn, 1.2);
+      this.tone('empty');
+      return;
+    }
+    for (const e of list) {
+      if (!this.fleet.has(e)) {
+        this.fleet.set(e, e.noAI);
+        e.noAI = true;
+        e.aiPlan = null;
+        e.held = true;
+      }
+      if (kind === 'attack') {
+        const sub = this.subHp();
+        e.setOrder({ kind: 'attack', target: T, held: true, ...(sub && e.isSquad ? { hp: sub } : {}) });
+        if (!e.isSquad && sub) e.targetHp = sub;
+      } else e.setOrder({ kind: 'guard', target: this.ent, held: true });
+    }
+    this.fleetKind = kind;
+    this.fleetUntil = w.time + FLEET.hold;
+    this.say(kind === 'attack' ? `Fleet: ${list.length} ships engaging ${T.name}` : `Fleet: ${list.length} ships forming up`, COL.own, 1.6);
+    this.sound('GUI_Button_Press_2_SFX');
+  }
+
+  freeFleet() {
+    for (const [e, was] of this.fleet) {
+      e.held = undefined;
+      e.noAI = was;
+      if (!e.dead) e.setOrder({ kind: 'idle' });
+    }
+    this.fleet.clear();
+    this.fleetKind = '';
+  }
+
+  fleetStep() {
+    if (!this.fleet.size) return;
+    const w = this.world;
+    for (const e of [...this.fleet.keys()])
+      if (e.dead || (e.isSquad && !e.fighters.length)) {
+        e.held = undefined;
+        this.fleet.delete(e);
+      }
+    if (!this.fleet.size) {
+      this.fleetKind = '';
+      return;
+    }
+    if (w.time > this.fleetUntil || !this.me) {
+      this.freeFleet();
+      return;
+    }
+    if (this.fleetKind === 'attack') {
+      let hold = false;
+      for (const e of this.fleet.keys()) if (e.order.kind === 'attack' && e.order.target && !e.order.target.dead) hold = true;
+      if (!hold) {
+        for (const e of this.fleet.keys()) e.setOrder({ kind: 'guard', target: this.ent, held: true });
+        this.fleetKind = 'follow';
+        this.say('Fleet: target destroyed, forming up', COL.own, 1.6);
+      }
+    }
+  }
+
+  pickReticle(cx, cy) {
+    const me = this.me,
+      H = this.r.height;
+    let best = null,
+      bd = Infinity;
+    for (const o of this.world.units) {
+      if (o.dead || o === me || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit) continue;
+      if (o.cloaked && o.player.team !== me.player.team) continue;
+      this.r.project(o.x, o.y, o.z || 0, _s);
+      if (_s.behind) continue;
+      const dist = Math.hypot(o.x - me.x, o.y - me.y, (o.z || 0) - me.z) || 1;
+      const rad = Math.max(14, (sizeOf(o) / dist) * (H / 2) / Math.tan((this.r.camera.fov * DEG) / 2));
+      const d = Math.hypot(_s.x - cx, _s.y - cy);
+      if (d > rad) continue;
+      const score = d / rad + dist / 40000;
+      if (score < bd) {
+        bd = score;
+        best = o;
+      }
+    }
+    return best;
   }
 
   hpTarget(u, hp) {
@@ -1887,9 +2128,20 @@ export class SpaceShooter {
         c.fire2 = true;
       }
     } else {
+      if (this.mouse.dx || this.mouse.dy) this.lookAt = now;
       this.cam.yaw -= this.mouse.dx * 0.0032 * CFG.sens;
       this.cam.pitch = clamp(this.cam.pitch + this.mouse.dy * 0.0032 * CFG.sens * (CFG.invert ? -1 : 1), -0.6, 1.35);
       if (this.mouse.rDown) this.mouse.rDown = false;
+      const T = this.target && !this.target.dead ? this.target : null;
+      let aim = null;
+      if (this.camTarget && T) aim = Math.atan2(T.y - u.y, T.x - u.x);
+      else if (now - this.lookAt > 2500 && Math.abs(this.sv) > 1) aim = u.heading;
+      if (aim !== null) {
+        const e = Math.atan2(Math.sin(aim - this.cam.yaw), Math.cos(aim - this.cam.yaw));
+        this.cam.yaw += e * Math.min(1, real * (this.camTarget ? 3 : 0.8));
+      }
+      this.fleetStep();
+      this.under = this.pickReticle(this.r.width / 2, this.r.height / 2);
     }
     this.mouse.dx = this.mouse.dy = 0;
     if (this.target && this.target.dead) this.setTarget(null, true);
@@ -2548,10 +2800,33 @@ export class SpaceShooter {
     g.moveTo(cx, cy + 5);
     g.lineTo(cx, cy + 14);
     g.stroke();
+    const O = this.under;
+    if (O && !O.dead) {
+      const foe = O.player.team !== u.player.team;
+      g.textAlign = 'center';
+      g.font = `600 11px ${FONT}`;
+      g.fillStyle = foe ? COL.foe : COL.ally;
+      g.fillText(`${O.name}${O === this.target ? '' : foe ? '  \u00b7  click to target' : ''}`, cx, cy + 30);
+    }
     const bw = Math.min(460, W * 0.36),
       bx = cx - bw / 2,
-      by = H - 118;
-    this.panel(g, bx - 12, by - 26, bw + 24, 104);
+      by = H - 136;
+    this.panel(g, bx - 12, by - 26, bw + 24, 124);
+    {
+      const w = this.world,
+        vl = this.volleyAt + VOLLEY.every - w.time,
+        hdg = Math.round((((90 - u.heading / DEG) % 360) + 360) % 360),
+        bits = [`SPD ${Math.round(this.sv)}`, `HDG ${String(hdg).padStart(3, '0')}\u00b0`, this.helm ? 'HELM: GUNS TO BEAR' : 'HELM: MANUAL', vl > 0 ? `VOLLEY ${Math.ceil(vl)}s` : 'VOLLEY READY'];
+      if (this.fleet.size) bits.push(`FLEET ${this.fleet.size} \u00b7 ${this.fleetKind === 'attack' ? 'ENGAGING' : 'ESCORTING'} ${Math.ceil(this.fleetUntil - w.time)}s`);
+      g.textAlign = 'left';
+      g.font = `600 11px ${FONT}`;
+      let x = bx;
+      bits.forEach((t, i) => {
+        g.fillStyle = i === 2 && this.helm ? COL.own : i === 3 && vl <= 0 ? COL.own : i === 4 ? COL.ally : COL.dim;
+        g.fillText(t, x, by + 90);
+        x += g.measureText(t).width + 16;
+      });
+    }
     g.textAlign = 'left';
     g.font = `600 13px ${FONT}`;
     g.fillStyle = COL.hud;
@@ -2582,8 +2857,85 @@ export class SpaceShooter {
     if (u.weapon) all++;
     g.fillStyle = T && this.focus ? COL.warn : COL.dim;
     g.textAlign = 'right';
-    g.fillText(T ? (this.focus ? `FOCUS FIRE · ${bear}/${all} WEAPONS BEAR` : `TARGET · ${bear}/${all} WEAPONS BEAR`) : `${all} WEAPONS`, bx + bw, by + 72);
+    g.fillText(T ? (this.focus ? `FOCUS FIRE \u00b7 ${bear}/${all} WEAPONS BEAR` : `TARGET \u00b7 ${bear}/${all} WEAPONS BEAR`) : `${all} WEAPONS`, bx + bw, by + 72);
     this.drawOwnSystems(g, W, H);
+    this.drawSchematic(g, W, H, T);
+  }
+
+  drawSchematic(g, W, H, T) {
+    const u = this.me,
+      hps = u.hardpoints;
+    if (!hps.length) return;
+    const bw = 170,
+      bh = 190,
+      x0 = W - bw - 24,
+      y0 = H - 420;
+    this.panel(g, x0, y0, bw, bh);
+    g.font = `600 11px ${FONT}`;
+    g.fillStyle = COL.hud;
+    g.textAlign = 'left';
+    g.fillText('BATTERIES', x0 + 10, y0 + 16);
+    let ext = 1;
+    for (const hp of hps) ext = Math.max(ext, Math.abs(hp.local.x), Math.abs(hp.local.y) * 1.6);
+    const cx = x0 + bw / 2,
+      cy = y0 + bh / 2 + 8,
+      k = (bh * 0.4) / ext;
+    let lw = 0,
+      lf = 0,
+      lb = 0;
+    for (const hp of hps) {
+      lw = Math.max(lw, Math.abs(hp.local.y));
+      lf = Math.max(lf, hp.local.x);
+      lb = Math.min(lb, hp.local.x);
+    }
+    lw = Math.max(lw * k + 8, 14);
+    const nose = cy - Math.max(lf * k + 12, 30),
+      tail = cy - Math.min(lb * k - 10, -30);
+    g.strokeStyle = COL.faint;
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.moveTo(cx, nose);
+    g.lineTo(cx + lw, tail - (tail - nose) * 0.12);
+    g.lineTo(cx + lw * 0.6, tail);
+    g.lineTo(cx - lw * 0.6, tail);
+    g.lineTo(cx - lw, tail - (tail - nose) * 0.12);
+    g.closePath();
+    g.stroke();
+    if (T) {
+      const a = Math.atan2(T.y - u.y, T.x - u.x) - u.heading,
+        r = bh * 0.46;
+      g.strokeStyle = COL.foe;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(cx, cy, r, -Math.PI / 2 - a - 0.12, -Math.PI / 2 - a + 0.12);
+      g.stroke();
+    }
+    for (const hp of hps) {
+      const px = cx - hp.local.y * k,
+        py = cy - hp.local.x * k;
+      if (!hp.alive) {
+        g.strokeStyle = COL.foe;
+        g.lineWidth = 1.4;
+        g.beginPath();
+        g.moveTo(px - 3, py - 3);
+        g.lineTo(px + 3, py + 3);
+        g.moveTo(px + 3, py - 3);
+        g.lineTo(px - 3, py + 3);
+        g.stroke();
+        continue;
+      }
+      if (hp.isWeapon) {
+        const bears = T && this.world.canBear(u, hp, T);
+        g.fillStyle = bears ? COL.own : hp.cooldown > 0 || hp.pulsesLeft > 0 ? COL.dim : COL.hud;
+        g.beginPath();
+        g.arc(px, py, bears ? 3.6 : 2.8, 0, Math.PI * 2);
+        g.fill();
+      } else if (hp.destroyable) {
+        g.strokeStyle = 'rgba(255,255,255,0.6)';
+        g.lineWidth = 1;
+        g.strokeRect(px - 2.5, py - 2.5, 5, 5);
+      }
+    }
   }
 
   drawOwnSystems(g, W, H) {
