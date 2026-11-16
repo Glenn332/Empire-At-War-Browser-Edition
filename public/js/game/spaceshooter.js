@@ -14,6 +14,11 @@ const DOGFIGHT = 4;
 const ENERGY = { secs: 5, fill: 0.24, wait: 0.35 };
 const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.3, time: 1.1, keep: 0.45 };
+const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
+const EVADE = { reach: 1100, cone: 0.36, every: 1.35, side: 280, ahead: 220 };
+const ASSIST = 2.6 * DEG;
+const SIX = { reach: 750, cone: 0.92 };
+const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
 const CM = { every: 16, reach: 2200 };
 const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
@@ -33,7 +38,7 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1 };
 try {
   Object.assign(CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}'));
 } catch {}
@@ -99,6 +104,7 @@ const HELP = {
     ['Q / E', 'Fine yaw'],
     ['W / S', 'Throttle'],
     ['Shift', 'Boost'],
+    ['Space (hold)', 'Drift: cut the engines and slide while turning hard'],
     ['Left button', 'Fire lasers'],
     ['Right button', 'Missile, torpedo or bomb'],
     ['T / middle button', 'Target at the reticle'],
@@ -226,7 +232,14 @@ export class SpaceShooter {
     this.kind = null;
     this.keys = new Set();
     this.mouse = { dx: 0, dy: 0, l: false, r: false, rDown: false, m: false };
-    this.ctl = { pitch: 0, yaw: 0, roll: 0, fire: false, fire2: false, boost: false };
+    this.ctl = { pitch: 0, yaw: 0, roll: 0, fire: false, fire2: false, boost: false, drift: false };
+    this.drifting = false;
+    this.bank = 0;
+    this.pull = 0;
+    this.killMarks = [];
+    this.flybys = new WeakMap();
+    this.flybyAt = 0;
+    this.evadeOut = { x: 0, y: 0, z: 0, v: 0 };
     this.stick = { x: 0, y: 0 };
     this.throttle = 0.6;
     this.boost = 1;
@@ -349,6 +362,7 @@ export class SpaceShooter {
       if (lost > 0 && t === me) this.hurt(lost, sh > 0, o);
       return r;
     };
+    w.evade = (u, top) => this.evade(u, top);
     w.kill = (u, a) => {
       const was = !u.dead,
         r = kill.call(w, u, a);
@@ -363,6 +377,7 @@ export class SpaceShooter {
     else delete w.damage;
     if (this.ownKill) w.kill = this.ownKill;
     else delete w.kill;
+    w.evade = null;
   }
 
   buildDom() {
@@ -371,7 +386,7 @@ export class SpaceShooter {
     document.head.appendChild(st);
     const d = (this.deploy = document.createElement('div'));
     d.className = 'ss-deploy hidden';
-    d.innerHTML = `<h1>Choose your ship</h1><div class="ss-sub"></div><div class="ss-list"></div><div class="ss-foot"><button class="ss-launch" disabled>Launch</button><div class="ss-opts"><label>Mouse sensitivity</label><input class="ss-sens" type="range" min="0.3" max="2.5" step="0.05"><label>Invert mouse</label><input class="ss-inv" type="checkbox"><label>Camera distance</label><input class="ss-camd" type="range" min="0.6" max="2" step="0.05"></div><div class="ss-score"></div></div>`;
+    d.innerHTML = `<h1>Choose your ship</h1><div class="ss-sub"></div><div class="ss-list"></div><div class="ss-foot"><button class="ss-launch" disabled>Launch</button><div class="ss-opts"><label>Mouse sensitivity</label><input class="ss-sens" type="range" min="0.3" max="2.5" step="0.05"><label>Invert mouse</label><input class="ss-inv" type="checkbox"><label>Camera distance</label><input class="ss-camd" type="range" min="0.6" max="2" step="0.05"><label>Mouse left and right rolls</label><input class="ss-mroll" type="checkbox"><label>Stick centring</label><input class="ss-ret" type="range" min="0" max="3" step="0.1"><label>Aim assist</label><input class="ss-assist" type="checkbox"></div><div class="ss-score"></div></div>`;
     document.body.appendChild(d);
     this.listEl = d.querySelector('.ss-list');
     this.subEl = d.querySelector('.ss-sub');
@@ -394,6 +409,24 @@ export class SpaceShooter {
     };
     camd.oninput = () => {
       CFG.cam = +camd.value;
+      saveCfg();
+    };
+    const mroll = d.querySelector('.ss-mroll'),
+      ret = d.querySelector('.ss-ret'),
+      assist = d.querySelector('.ss-assist');
+    mroll.checked = !!CFG.mouseRoll;
+    ret.value = CFG.ret;
+    assist.checked = !!CFG.assist;
+    mroll.onchange = () => {
+      CFG.mouseRoll = mroll.checked;
+      saveCfg();
+    };
+    ret.oninput = () => {
+      CFG.ret = +ret.value;
+      saveCfg();
+    };
+    assist.onchange = () => {
+      CFG.assist = assist.checked;
       saveCfg();
     };
     this.listEl.addEventListener('click', e => {
@@ -1316,6 +1349,12 @@ export class SpaceShooter {
     if (from && !from.dead && from !== me) this.hurtBy = from;
     const k = lost / Math.max(1, me.maxHealth + me.maxShield);
     this.pain = Math.min(1, this.pain + 0.15 + k * 3);
+    if (this.kind === 'fighter') {
+      const j = Math.min(1.6, 0.35 + k * 6);
+      this.av.p += (Math.random() - 0.5) * j;
+      this.av.y += (Math.random() - 0.5) * j;
+      this.av.r += (Math.random() - 0.5) * j * 1.5;
+    }
     this.cam.shake = Math.min(1, this.cam.shake + 0.25 + k * 4);
     const sx = (o && o.x) ?? (from && from.x),
       sy = (o && o.y) ?? (from && from.y),
@@ -1362,6 +1401,9 @@ export class SpaceShooter {
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
         this.tone('kill');
+        this.killMarks.push({ x: u.x, y: u.y, z: u.z || 0, at: performance.now() });
+        if (this.killMarks.length > 3) this.killMarks.shift();
+        this.cam.shake = Math.max(this.cam.shake, 0.2);
       } else {
         this.score.assists++;
         this.score.points += pts >> 1;
@@ -1389,8 +1431,16 @@ export class SpaceShooter {
       F = w.flight(u),
       c = this.ctl;
     this.qPrev.copy(this.q);
+    if (c.drift && !this.drifting && this.boost > DRIFT.min && u.speed > u.maxSpeed * 0.6) {
+      this.drifting = true;
+      this.sound('Unit_Turbo_Boost');
+    }
+    if (this.drifting && (!c.drift || this.boost <= 0.01)) {
+      this.drifting = false;
+      if (c.boost && this.boost > 0.05) this.boosting = true;
+    }
     const sweet = 1.12 - 0.5 * Math.abs(this.throttle - 0.45);
-    const m = sweet * (this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
+    const m = sweet * (this.drifting ? DRIFT.turn : this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
     const yawR = u.turnRate * m,
       pitchR = (F.lift > 0 ? Math.max(F.lift, u.turnRate) : u.turnRate * 1.25) * m,
       rollR = Math.max(F.roll, 110 * DEG) * (u.ionUntil > w.time ? 0.35 : 1);
@@ -1418,14 +1468,18 @@ export class SpaceShooter {
     if (c.boost && this.boost > 0.02 && !this.boosting && this.boost > 0.15) this.boosting = true;
     if (!c.boost || this.boost <= 0.02) this.boosting = false;
     let want = lo + (top - lo) * this.throttle;
-    if (this.boosting) {
+    if (this.drifting) {
+      this.boosting = false;
+      want = u.speed;
+      this.boost = Math.max(0, this.boost - DRIFT.drain * dt);
+    } else if (this.boosting) {
       want = top * BOOST.mult;
       this.boost = Math.max(0, this.boost - BOOST.drain * dt);
     } else this.boost = Math.min(1, this.boost + BOOST.fill * dt * (0.5 + 0.5 * this.kE));
     const acc = Math.max(F.thrust || u.accel, top * 0.9);
     u.speed += clamp(want - u.speed, -acc * dt * 1.6, acc * dt * (this.boosting ? 2.2 : 1));
     if (u.speed < 0) u.speed = 0;
-    this.vel.lerp(_v.copy(_f).multiplyScalar(u.speed), Math.min(1, dt * 5));
+    this.vel.lerp(_v.copy(_f).multiplyScalar(u.speed), Math.min(1, dt * (this.drifting ? DRIFT.grip : 5)));
     let nx = u.x + this.vel.x * dt,
       ny = u.y + this.vel.y * dt,
       nz = u.z + this.vel.z * dt;
@@ -1602,9 +1656,25 @@ export class SpaceShooter {
         const P = this.muzzleOf(u, g, _v),
           D = this.aimDistance(g);
         _f.copy(X).applyQuaternion(this.q);
-        const spot = spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
+        let spot = null;
+        const T = this.target;
+        if (CFG.assist && T && !T.dead && T.player.team !== u.player.team) {
+          const L = intercept(P.x, P.y, P.z, T, g.speed, _v2),
+            lx = L.x - u.x,
+            ly = L.y - u.y,
+            lz = L.z - u.z,
+            ld = Math.hypot(lx, ly, lz) || 1;
+          if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(ASSIST)) spot = spotAt(L.x, L.y, L.z);
+        }
+        spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
         const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, damage: g.damage, mult: 1 / RAPID });
-        if (ok !== false && g.sfx) w.audio.play(g.sfx, P.x, P.y);
+        if (ok !== false) {
+          if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
+          const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
+            S = sizeOf(u);
+          this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
+          this.cam.shake = Math.max(this.cam.shake, 0.06);
+        }
       }
     }
     if (c.fire2) {
@@ -1787,14 +1857,23 @@ export class SpaceShooter {
         this.stick.x = clamp(this.stick.x + dx * STICK.gain * CFG.sens, -1, 1);
         this.stick.y = clamp(this.stick.y + dy * STICK.gain * CFG.sens, -1, 1);
       }
-      const back = Math.exp(-real * STICK.back);
+      const back = Math.exp(-real * STICK.back * CFG.ret);
       this.stick.x *= back;
       this.stick.y *= back;
       const dz = v => (Math.abs(v) < STICK.dead ? 0 : (v - Math.sign(v) * STICK.dead) / (1 - STICK.dead));
       const shape = v => Math.sign(v) * Math.pow(Math.abs(v), 1.25);
-      c.yaw = clamp(shape(dz(this.stick.x)) + ((this.keys.has('KeyE') ? 0.5 : 0) - (this.keys.has('KeyQ') ? 0.5 : 0)), -1, 1);
+      const kAD = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0),
+        kQE = (this.keys.has('KeyE') ? 0.5 : 0) - (this.keys.has('KeyQ') ? 0.5 : 0),
+        sx = shape(dz(this.stick.x));
       c.pitch = -shape(dz(this.stick.y));
-      c.roll = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+      if (CFG.mouseRoll) {
+        c.roll = clamp(sx, -1, 1);
+        c.yaw = clamp(kAD * 0.7 + kQE, -1, 1);
+      } else {
+        c.yaw = clamp(sx + kQE, -1, 1);
+        c.roll = kAD;
+      }
+      c.drift = this.keys.has('Space');
       if (!paused) {
         if (this.keys.has('KeyW')) this.throttle = Math.min(1, this.throttle + real * 0.7);
         if (this.keys.has('KeyS')) this.throttle = Math.max(0, this.throttle - real * 0.7);
@@ -1821,7 +1900,10 @@ export class SpaceShooter {
       const o = u.obj;
       if (o) {
         o.position.set(u.x, u.y, u.z);
-        o.quaternion.copy(this.qShow).multiply(MODEL_TURN);
+        const bank = clamp(this.av.y * 0.32 - this.av.r * 0.04, -0.55, 0.55);
+        this.bank += (bank - this.bank) * Math.min(1, real * 6);
+        _q2.setFromAxisAngle(X, this.bank);
+        o.quaternion.copy(this.qShow).multiply(_q2).multiply(MODEL_TURN);
         o.updateMatrix();
       }
     } else {
@@ -1829,10 +1911,78 @@ export class SpaceShooter {
       if (this.showArcs) (this.arcView ||= new ArcView(this.r.scene)).update(this.world.directArcs(u, (this.arcList ||= [])));
       else this.arcView?.update([]);
     }
+    if (this.kind === 'fighter') this.nearby(u, now);
     const rig = this.r.rig;
     rig.x = u.x;
     rig.y = u.y;
     rig.dist = 320;
+  }
+
+  nearby(u, now) {
+    const w = this.world,
+      team = u.player.team;
+    _f.copy(X).applyQuaternion(this.q);
+    let six = 0;
+    const rv = this.vel;
+    for (const o of w.units) {
+      if (!o.isFighter || o.dead || o === u || o.hyper || o.player.id < 0) continue;
+      const dx = o.x - u.x,
+        dy = o.y - u.y,
+        dz = (o.z || 0) - u.z,
+        d = Math.hypot(dx, dy, dz);
+      if (d > SIX.reach) continue;
+      if (o.player.team !== team && (dx * _f.x + dy * _f.y + dz * _f.z) / (d || 1) < -0.3) {
+        velOf(o, _v);
+        const s = _v.length() || 1;
+        if ((-dx * _v.x - dy * _v.y - dz * _v.z) / (s * (d || 1)) > SIX.cone && (!six || d < six)) six = d;
+      }
+      if (d < FLYBY.reach && now > this.flybyAt) {
+        velOf(o, _v);
+        const rel = Math.hypot(_v.x - rv.x, _v.y - rv.y, _v.z - rv.z);
+        if (rel > FLYBY.speed && !(this.flybys.get(o) > now)) {
+          const sfx = o.type.str('SFXEvent_Ambient_Moving');
+          if (sfx) {
+            this.flybys.set(o, now + FLYBY.again * 1000);
+            this.flybyAt = now + FLYBY.gap * 1000;
+            this.sound(sfx, o.x, o.y);
+          }
+        }
+      }
+    }
+    this.warnings.six = six;
+  }
+
+  evade(u, top) {
+    const me = this.me;
+    if (!me || this.kind !== 'fighter' || this.state !== 'fly' || u.player.team === me.player.team || u.player.id < 0) return null;
+    const dx = u.x - me.x,
+      dy = u.y - me.y,
+      dz = (u.z || 0) - me.z;
+    if (Math.abs(dx) > EVADE.reach || Math.abs(dy) > EVADE.reach) return null;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    if (d > EVADE.reach) return null;
+    _f.copy(X).applyQuaternion(this.q);
+    if ((dx * _f.x + dy * _f.y + dz * _f.z) / d < Math.cos(EVADE.cone)) return null;
+    const w = this.world,
+      phase = Math.floor((w.time + (u.id % 7) * 0.31) / EVADE.every),
+      h = Math.sin(phase * 12.9898 + u.id * 78.233) * 43758.5453,
+      a = (h - Math.floor(h)) * Math.PI * 2;
+    velOf(u, _v);
+    const fl = _v.length();
+    if (fl > 1) _v.divideScalar(fl);
+    else _v.set(Math.cos(u.heading), Math.sin(u.heading), 0);
+    _l.crossVectors(_v, Z);
+    if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
+    _l.normalize();
+    _u.crossVectors(_l, _v).normalize();
+    const E = this.evadeOut,
+      cs = Math.cos(a) * EVADE.side,
+      sn = Math.sin(a) * EVADE.side * 0.7;
+    E.x = u.x + _v.x * EVADE.ahead + _l.x * cs + _u.x * sn;
+    E.y = u.y + _v.y * EVADE.ahead + _l.y * cs + _u.y * sn;
+    E.z = (u.z || 0) + _v.z * EVADE.ahead + _l.z * cs + _u.z * sn;
+    E.v = top;
+    return E;
   }
 
   missileWatch(u, now) {
@@ -1886,8 +2036,9 @@ export class SpaceShooter {
       if (!this.cam.ready) {
         this.cam.q.copy(_q);
         this.cam.ready = true;
-      } else this.cam.q.slerp(_q, 1 - Math.exp(-dt * 9));
-      const D = S * 4.3 * this.cam.dist,
+      } else this.cam.q.slerp(_q, 1 - Math.exp(-dt * (this.drifting ? 5 : 9)));
+      this.pull += ((this.boosting ? 1 : this.drifting ? 0.5 : 0) - this.pull) * Math.min(1, dt * 3);
+      const D = S * 4.3 * this.cam.dist * (1 + 0.28 * this.pull),
         Hh = S * 1.15 * Math.sqrt(this.cam.dist);
       _f.copy(X).applyQuaternion(this.cam.q);
       _u.copy(Z).applyQuaternion(this.cam.q);
@@ -1902,7 +2053,7 @@ export class SpaceShooter {
       _v.set(u.x, u.y, u.z).addScaledVector(_f, S * 18).addScaledVector(_u, Hh * 0.62);
       cam.lookAt(_v);
       const top = u.maxSpeed || 1;
-      fov = 68 + (this.boosting ? 12 : 0) + clamp(u.speed / top, 0, 1.8) * 3;
+      fov = 68 + this.pull * 12 + clamp(u.speed / top, 0, 1.8) * 3;
     } else {
       const D = S * 2.2 * this.cam.dist + 60,
         Hh = Math.max(u.height || 0, S * 0.25);
@@ -1982,6 +2133,7 @@ export class SpaceShooter {
     this.drawPower(g, W, H);
     this.drawAbilities(g, W, H);
     this.drawHurtArcs(g, W, H);
+    this.drawKillMarks(g, W, H);
     this.drawPopups(g, W, H);
     this.drawFeed(g, W, H);
     this.drawWarnings(g, W, H);
@@ -2679,6 +2831,31 @@ export class SpaceShooter {
     g.globalAlpha = 1;
   }
 
+  drawKillMarks(g, W, H) {
+    const now = performance.now();
+    for (const k of this.killMarks) {
+      const t = (now - k.at) / 700;
+      if (t > 1) continue;
+      this.r.project(k.x, k.y, k.z, _s);
+      if (_s.behind) continue;
+      const a = 10 + t * 18;
+      g.globalAlpha = 1 - t;
+      g.strokeStyle = COL.foe;
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(_s.x - a, _s.y - a);
+      g.lineTo(_s.x + a, _s.y + a);
+      g.moveTo(_s.x + a, _s.y - a);
+      g.lineTo(_s.x - a, _s.y + a);
+      g.stroke();
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(_s.x, _s.y, a * 1.6, 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+
   drawPopups(g, W, H) {
     const now = performance.now();
     let y = H / 2 + Math.min(W, H) * 0.09;
@@ -2727,6 +2904,8 @@ export class SpaceShooter {
       blink = Math.floor(now / 250) % 2 === 0,
       u = this.me;
     const lines = [];
+    if (this.warnings.six && !this.warnings.missile) lines.push([`ENEMY ON YOUR SIX \u2014 ${Math.round(this.warnings.six)} m`, COL.foe, false]);
+    if (this.drifting) lines.push(['DRIFT', COL.warn, false]);
     if (this.warnings.missile) lines.push([`MISSILE LOCK — ${Math.round(this.warnings.missile)} m  [X]`, COL.foe, true]);
     if (this.warnings.edge) lines.push(['RETURN TO THE BATTLE AREA', COL.warn, true]);
     if (u.healthFrac < 0.25) lines.push(['HULL CRITICAL', COL.foe, true]);

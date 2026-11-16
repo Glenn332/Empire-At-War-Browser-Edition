@@ -6275,6 +6275,14 @@ export class World {
         const o = s && s.order;
         want = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
       }
+    } else if (this.evade) {
+      const E = this.evade(u, top);
+      if (E) {
+        gx = E.x;
+        gy = E.y;
+        gz = E.z;
+        want = E.v;
+      }
     }
     this.fly(u, gx, gy, gz, want, dt, k, !(mode === 'idle' && !tgt));
     u.syncObj();
