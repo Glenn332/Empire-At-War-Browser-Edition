@@ -44,7 +44,11 @@ function setInput(id, value) {
 const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: v => String(v), space: true },
   { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Warships per side', min: 0, max: 20, step: 1, show: v => (v > 0 ? String(v) : 'Off'), space: true },
-  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Space tickets', min: 50, max: 1000, step: 10, show: v => String(v), space: true },
+  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Tickets', min: 100, max: 4000, step: 50, show: v => String(v), space: true },
+  { id: 'IDC_TWEAK_SPACE_SENS', input: 'optSpaceSens', label: 'Mouse sensitivity', min: 30, max: 250, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
+  { id: 'IDC_TWEAK_SPACE_CENTRE', input: 'optSpaceCentre', label: 'Stick centring', min: 0, max: 30, step: 1, show: v => (v ? (v / 10).toFixed(1) : 'Off'), space: true },
+  { id: 'IDC_TWEAK_SPACE_CAM', input: 'optSpaceCam', label: 'Camera distance', min: 60, max: 200, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
+  { id: 'IDC_TWEAK_SPACE_STICKY', input: 'optSpaceSticky', label: 'Sticky aim strength', min: 0, max: 200, step: 10, show: v => (v ? `${v}%` : 'Off'), space: true },
   { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
@@ -59,6 +63,11 @@ const TWEAK_EXTRA = [
 ];
 const SPACE_BATTLEFRONT = { id: 'IDC_TWEAK_SPACE_SHOOTER', input: 'optSpaceShooter', label: 'Battlefront mode (space battles)' };
 const BATTLEFRONT = { id: 'IDC_TWEAK_SHOOTER', input: 'optShooter', label: 'Battlefront mode (land battles)' };
+const SPACE_CHECKS = [
+  { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
+  { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Mouse left and right rolls' },
+  { id: 'IDC_TWEAK_SPACE_ASSIST', input: 'optSpaceAssist', label: 'Aim assist' }
+];
 const BATTLEFRONT_CHECKS = [{ id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }];
 const TWEAKS = [
   { id: 'IDC_TWEAK_CAPTURE_BARS', input: 'optCaptureBars', label: 'Show capture progress bars' },
@@ -636,7 +645,7 @@ export class Menus {
       panelH = VISIBLE * row + 8,
       back = top + panelH + 18,
       shift = (W - 321) / 2;
-    const checks = [...TWEAKS, SPACE_BATTLEFRONT, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
+    const checks = [...TWEAKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
     const checkCtl = (t, x) => ({ kind: 'CONTROL', text: '', id: t.id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y: 0, w: W - 64 - x, h: 23 });
     const sliderCtl = (id, x) => [
       { kind: 'LTEXT', text: '', id: id + '_LABEL', x: 4 + x, y: 0, w: 250 - x, h: 20, style: '' },
@@ -648,6 +657,7 @@ export class Menus {
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
       { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
       ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
+      ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
       ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
       ...TWEAK_SLIDERS.filter(t => !t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))

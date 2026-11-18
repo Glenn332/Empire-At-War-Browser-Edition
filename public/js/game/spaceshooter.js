@@ -8,6 +8,7 @@ import { ArcView } from './directview.js';
 import { modeAllows } from './firemodes.js';
 import { activeLoadScreen } from './loadscreen.js';
 import { SpaceDirector, isDecor } from './spacefleet.js';
+import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -98,7 +99,7 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1 };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 1 };
 try {
   Object.assign(CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}'));
 } catch {}
@@ -107,6 +108,8 @@ const saveCfg = () => {
     localStorage.setItem(CFG_KEY, JSON.stringify(CFG));
   } catch {}
 };
+export const spaceCfg = CFG;
+export const saveSpaceCfg = () => saveCfg();
 const COL = {
   hud: '#8fdcff',
   dim: 'rgba(143,220,255,0.45)',
@@ -126,29 +129,7 @@ const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
 .ss-fly #messages { top: auto; bottom: 190px; }
-.ss-deploy { position: fixed; left: 18px; top: 18px; bottom: 18px; width: 340px; z-index: 60; display: flex; flex-direction: column; font: 13px ${FONT}; color: #cfeeff; background: linear-gradient(180deg, rgba(6,16,28,.92), rgba(4,10,18,.9)); border: 1px solid rgba(143,220,255,.35); box-shadow: 0 0 24px rgba(0,0,0,.6), inset 0 0 40px rgba(60,140,200,.08); }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
-.ss-deploy h1 { margin: 0; padding: 14px 16px 4px; font: 600 18px ${FONT}; letter-spacing: .22em; color: #8fdcff; text-transform: uppercase; }
-.ss-deploy .ss-sub { padding: 0 16px 10px; font-size: 12px; letter-spacing: .08em; color: rgba(207,238,255,.6); border-bottom: 1px solid rgba(143,220,255,.2); }
-.ss-list { flex: 1; overflow-y: auto; padding: 6px 8px; scrollbar-width: thin; scrollbar-color: rgba(143,220,255,.4) transparent; }
-.ss-group { margin: 10px 6px 4px; font: 600 11px ${FONT}; letter-spacing: .2em; color: rgba(143,220,255,.7); text-transform: uppercase; }
-.ss-item { display: flex; align-items: center; gap: 10px; padding: 5px 8px; margin: 2px 0; cursor: pointer; border: 1px solid transparent; background: rgba(143,220,255,.04); }
-.ss-item:hover { background: rgba(143,220,255,.1); border-color: rgba(143,220,255,.25); }
-.ss-item.on { background: rgba(143,220,255,.18); border-color: rgba(143,220,255,.7); }
-.ss-item img, .ss-item .ss-noicon { width: 36px; height: 36px; flex: none; object-fit: contain; background: rgba(0,0,0,.35); }
-.ss-item .ss-meta { flex: 1; min-width: 0; }
-.ss-item .ss-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.ss-item .ss-bar { height: 4px; margin-top: 4px; background: rgba(255,255,255,.1); }
-.ss-item .ss-bar i { display: block; height: 100%; background: #7dffb0; }
-.ss-item .ss-tag { font-size: 11px; color: rgba(207,238,255,.55); }
-.ss-empty { padding: 20px 12px; color: rgba(207,238,255,.6); text-align: center; line-height: 1.5; }
-.ss-foot { padding: 10px 12px 12px; border-top: 1px solid rgba(143,220,255,.2); }
-.ss-launch { width: 100%; padding: 10px; font: 600 15px ${FONT}; letter-spacing: .3em; color: #04121e; background: #8fdcff; border: 0; cursor: pointer; text-transform: uppercase; }
-.ss-launch:disabled { background: rgba(143,220,255,.25); color: rgba(4,18,30,.7); cursor: default; }
-.ss-launch:not(:disabled):hover { background: #c4efff; }
-.ss-opts { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; margin-top: 10px; font-size: 12px; color: rgba(207,238,255,.75); }
-.ss-opts input[type=range] { width: 130px; }
-.ss-score { margin-top: 8px; font-size: 12px; letter-spacing: .06em; color: rgba(207,238,255,.6); }
 .ss-card { position: fixed; right: 18px; top: 18px; width: 330px; z-index: 61; padding: 12px 14px; font: 12px ${FONT}; color: #cfeeff; background: rgba(4,12,22,.86); border: 1px solid rgba(143,220,255,.35); pointer-events: none; }
 .ss-card h2 { margin: 0 0 8px; font: 600 13px ${FONT}; letter-spacing: .2em; color: #8fdcff; text-transform: uppercase; }
 .ss-card table { width: 100%; border-collapse: collapse; }
@@ -168,27 +149,7 @@ const CSS = `
 .ss-ann > div small { display: block; margin-top: 2px; font: 400 11px ${FONT}; letter-spacing: .18em; color: rgba(232,244,255,.7); }
 .ss-ann .good { color: #7dffb0; } .ss-ann .bad { color: #ff5a3c; } .ss-ann .info { color: #8fdcff; } .ss-ann .ace { color: #ffc23c; text-shadow: 0 0 14px rgba(255,194,60,.5); }
 @keyframes ss-ann { 0% { opacity: 0; transform: scale(1.15); } 7% { opacity: 1; transform: scale(1); } 86% { opacity: 1; } 100% { opacity: 0; } }
-.ss-end { position: fixed; inset: 0; z-index: 64; display: flex; align-items: center; justify-content: center; font: 13px ${FONT}; color: #cfeeff; background: radial-gradient(ellipse at center, rgba(0,0,0,.35), rgba(0,0,0,.8)); animation: ss-in .6s ease-out; }
-.ss-end-box { width: min(780px, 92vw); max-height: 90vh; overflow-y: auto; padding: 22px 26px 18px; background: linear-gradient(180deg, rgba(6,16,28,.95), rgba(4,10,18,.94)); border: 1px solid rgba(143,220,255,.35); box-shadow: 0 0 40px rgba(0,0,0,.7), inset 0 0 60px rgba(60,140,200,.08); }
-.ss-end h1 { margin: 0; font: 300 40px ${FONT}; letter-spacing: .3em; text-transform: uppercase; text-align: center; }
-.ss-end h1.won { color: #7dffb0; text-shadow: 0 0 22px rgba(125,255,176,.35); } .ss-end h1.lost { color: #ff5a3c; text-shadow: 0 0 22px rgba(255,90,60,.35); }
-.ss-end-sub { margin: 4px 0 18px; text-align: center; font-size: 12px; letter-spacing: .14em; color: rgba(207,238,255,.6); text-transform: uppercase; }
-.ss-end h2 { margin: 16px 0 8px; font: 600 11px ${FONT}; letter-spacing: .24em; color: rgba(143,220,255,.75); text-transform: uppercase; }
-.ss-end-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.ss-stat { padding: 10px 12px; background: rgba(143,220,255,.06); border: 1px solid rgba(143,220,255,.14); }
-.ss-stat b { display: block; font: 300 26px ${FONT}; color: #e8f4ff; }
-.ss-stat span { font-size: 10px; letter-spacing: .18em; color: rgba(207,238,255,.55); text-transform: uppercase; }
-.ss-stat.big b { color: #ffc23c; }
-.ss-end-line { margin: 4px 0; color: rgba(207,238,255,.8); }
-.ss-end-line em { font-style: normal; color: rgba(143,220,255,.7); letter-spacing: .08em; }
-.ss-end-aw { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.ss-award { padding: 8px 12px; border-left: 3px solid #ffc23c; background: rgba(255,194,60,.07); }
-.ss-award b { display: block; font: 600 13px ${FONT}; letter-spacing: .14em; color: #ffc23c; text-transform: uppercase; }
-.ss-award span { font-size: 12px; color: rgba(207,238,255,.75); }
-.ss-none { color: rgba(207,238,255,.5); }
-.ss-end-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
-.ss-end-foot button { padding: 10px 34px; font: 600 14px ${FONT}; letter-spacing: .3em; color: #04121e; background: #8fdcff; border: 0; cursor: pointer; text-transform: uppercase; }
-.ss-end-foot button:hover { background: #c4efff; }
+${MENU_CSS}
 .ss-resume { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 62; padding: 10px 22px; font: 600 14px ${FONT}; letter-spacing: .2em; color: #8fdcff; background: rgba(4,12,22,.85); border: 1px solid rgba(143,220,255,.5); pointer-events: none; text-transform: uppercase; }
 `;
 
@@ -451,6 +412,11 @@ export class SpaceShooter {
     this.oobBeep = 0;
     this.oobKill = false;
     this.pcol = new Map();
+    this.ledger = new Map();
+    this.tkHist = [];
+    this.tkAt = -1e9;
+    this.mapAt = 0;
+    this.setEl = null;
     this.atk = new WeakMap();
     this.jinks = new WeakMap();
     this.zBase = 0;
@@ -556,66 +522,7 @@ export class SpaceShooter {
     const st = (this.style = document.createElement('style'));
     st.textContent = CSS;
     document.head.appendChild(st);
-    const d = (this.deploy = document.createElement('div'));
-    d.className = 'ss-deploy hidden';
-    d.innerHTML = `<h1>Choose your ship</h1><div class="ss-sub"></div><div class="ss-list"></div><div class="ss-foot"><button class="ss-launch" disabled>Launch</button><div class="ss-opts"><label>Mouse sensitivity</label><input class="ss-sens" type="range" min="0.3" max="2.5" step="0.05"><label>Invert mouse</label><input class="ss-inv" type="checkbox"><label>Camera distance</label><input class="ss-camd" type="range" min="0.6" max="2" step="0.05"><label>Mouse left and right rolls</label><input class="ss-mroll" type="checkbox"><label>Stick centring</label><input class="ss-ret" type="range" min="0" max="3" step="0.1"><label>Aim assist</label><input class="ss-assist" type="checkbox"></div><div class="ss-score"></div></div>`;
-    document.body.appendChild(d);
-    this.listEl = d.querySelector('.ss-list');
-    this.subEl = d.querySelector('.ss-sub');
-    this.scoreEl = d.querySelector('.ss-score');
-    this.launchBtn = d.querySelector('.ss-launch');
-    this.launchBtn.onclick = () => this.launch();
-    const sens = d.querySelector('.ss-sens'),
-      inv = d.querySelector('.ss-inv'),
-      camd = d.querySelector('.ss-camd');
-    sens.value = CFG.sens;
-    inv.checked = !!CFG.invert;
-    camd.value = CFG.cam;
-    sens.oninput = () => {
-      CFG.sens = +sens.value;
-      saveCfg();
-    };
-    inv.onchange = () => {
-      CFG.invert = inv.checked;
-      saveCfg();
-    };
-    camd.oninput = () => {
-      CFG.cam = +camd.value;
-      saveCfg();
-    };
-    const mroll = d.querySelector('.ss-mroll'),
-      ret = d.querySelector('.ss-ret'),
-      assist = d.querySelector('.ss-assist');
-    mroll.checked = !!CFG.mouseRoll;
-    ret.value = CFG.ret;
-    assist.checked = !!CFG.assist;
-    mroll.onchange = () => {
-      CFG.mouseRoll = mroll.checked;
-      saveCfg();
-    };
-    ret.oninput = () => {
-      CFG.ret = +ret.value;
-      saveCfg();
-    };
-    assist.onchange = () => {
-      CFG.assist = assist.checked;
-      saveCfg();
-    };
-    this.listEl.addEventListener('click', e => {
-      const it = e.target.closest('.ss-item');
-      if (!it) return;
-      const c = this.cands[+it.dataset.i];
-      if (c) this.choose(c);
-    });
-    this.listEl.addEventListener('dblclick', e => {
-      const it = e.target.closest('.ss-item');
-      if (!it) return;
-      const c = this.cands[+it.dataset.i];
-      if (c) {
-        this.choose(c);
-        this.launch();
-      }
-    });
+    buildDeploy(this);
     const card = (this.card = document.createElement('div'));
     card.className = 'ss-card hidden';
     document.body.appendChild(card);
@@ -666,7 +573,7 @@ export class SpaceShooter {
   }
 
   keyDown(e) {
-    if (this.typing(e) || this.state === 'over') return;
+    if (this.typing(e) || this.state === 'over' || (this.setEl && !this.setEl.classList.contains('hidden'))) return;
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
@@ -1177,6 +1084,11 @@ export class SpaceShooter {
       }
     }
     this.annInit = true;
+    if (w.time - this.tkAt >= 5) {
+      this.tkAt = w.time;
+      const tk = this.tickets();
+      if (tk) this.tkHist.push([w.time, tk.ours, tk.theirs]);
+    }
     for (const [key, list, text, tone] of [
       ['theirs', came.theirs, 'Enemy reinforcements', 'bad'],
       ['ours', came.ours, 'Reinforcements arriving', 'good']
@@ -1278,66 +1190,19 @@ export class SpaceShooter {
 
   showEnd(won, next) {
     if (this.endEl) return;
-    const g = this.game,
-      w = this.world,
-      S = this.score,
-      st = this.stats,
-      el = (this.endEl = document.createElement('div')),
-      mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`,
-      sd = this.sides(),
-      team = g.human.team;
-    let foe = 0,
-      own = 0;
-    const scored = g.scripts && g.scripts.losses ? g.scripts.losses() : null,
-      losses = scored && [...scored.values()].some(m => m.size) ? scored : g.losses;
-    for (const [t, m] of losses || []) {
-      let n = 0;
-      for (const v of m.values()) n += v;
-      if (t === team || t === team.id || t === g.human.team?.id) own += n;
-      else foe += n;
-    }
-    const acc = st.shots ? Math.min(100, Math.round((st.hits / st.shots) * 100)) : null,
-      aw = [];
-    if (S.kills >= 5) aw.push(['Ace', `${S.kills} kills in one battle`]);
-    if (st.capital) aw.push(['Capital killer', `Final blow on ${st.capital}`]);
-    if (st.stations) aw.push(['Station breaker', 'Final blow on a space station']);
-    if (!S.deaths && S.kills >= 3) aw.push(['Untouchable', 'Never shot down']);
-    if (st.shots >= 60 && acc >= 35) aw.push(['Marksman', `${acc}% of shots on target`]);
-    if (S.assists >= 5) aw.push(['Wingman', `${S.assists} assists`]);
-    if (st.bestStreak >= 8) aw.push(['Unstoppable', `${st.bestStreak} kills in one life`]);
-    if (st.fighters >= 10) aw.push(['Fighter screen', `${st.fighters} fighters and bombers downed`]);
-    const stat = (v, label, big) => `<div class="ss-stat${big ? ' big' : ''}"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
-    el.className = 'ss-end';
-    el.innerHTML = `<div class="ss-end-box"><h1 class="${won ? 'won' : 'lost'}"></h1><div class="ss-end-sub"></div>
-      <h2>Your battle</h2><div class="ss-end-grid">${stat(S.points, 'Score', true)}${stat(S.kills, 'Kills')}${stat(S.assists, 'Assists')}${stat(S.deaths, 'Shot down')}${stat(acc === null ? '-' : acc + '%', 'Accuracy')}${stat(st.dealt >= 10000 ? (st.dealt / 1000).toFixed(1) + 'k' : Math.round(st.dealt), 'Damage dealt')}${stat(st.bestStreak, 'Best streak')}${stat(mmss(st.flyT), 'Time at the controls')}</div>
-      <div class="ss-end-line ss-best"></div><div class="ss-end-line ss-flown"></div><div class="ss-end-line ss-losses"></div>
-      <h2>Awards</h2><div class="ss-end-aw"></div>
-      <div class="ss-end-foot"><button>Continue</button></div></div>`;
-    el.querySelector('h1').textContent = won ? 'Victory' : 'Defeat';
-    el.querySelector('.ss-end-sub').textContent = `${this.mapName()}  \u00b7  ${sd.ours.join(' + ')} vs ${sd.theirs.join(' + ')}  \u00b7  ${mmss(w.time)}`;
-    const line = (cls, label, text) => {
-      const d = el.querySelector(cls),
-        e = document.createElement('em');
-      e.textContent = label + '  ';
-      d.append(e, text);
-    };
-    line('.ss-best', 'Biggest kill', st.best ? `${st.best} (+${st.bestPts})` : 'none');
-    line('.ss-flown', 'Flown', st.flown.length ? st.flown.join(', ') : 'none');
-    if (foe || own) line('.ss-losses', 'Battle', `${foe} enemy losses \u00b7 ${own} allied losses`);
-    const box = el.querySelector('.ss-end-aw');
-    if (!aw.length) box.innerHTML = '<div class="ss-none">No awards this battle</div>';
-    for (const [t, d] of aw) {
-      const a = document.createElement('div');
-      a.className = 'ss-award';
-      a.innerHTML = `<b>${esc(t)}</b><span>${esc(d)}</span>`;
-      box.appendChild(a);
-    }
-    el.querySelector('button').onclick = () => {
-      el.remove();
-      next && next();
-    };
-    document.body.appendChild(el);
-    if (document.pointerLockElement) document.exitPointerLock?.();
+    endScreen(this, won, next);
+  }
+
+  get cfg() {
+    return CFG;
+  }
+
+  saveCfg() {
+    saveCfg();
+  }
+
+  groups() {
+    return GROUPS;
   }
 
   openDeploy() {
@@ -1377,42 +1242,7 @@ export class SpaceShooter {
       })[0];
       this.choose(best, false);
     }
-    const sig = all.map(e => e.id + ':' + Math.round(this.healthOf(e) * 20)).join(',') + '|' + (this.pick ? this.pick.id : '');
-    const w = this.world,
-      me = this.game.human;
-    let ours = 0,
-      theirs = 0;
-    for (const u of w.units)
-      if (!u.dead && u.player.id >= 0 && u.isMobile) {
-        if (u.player.team === me.team) ours++;
-        else theirs++;
-      }
-    const tk = this.tickets();
-    this.subEl.textContent = `${ours} allied craft, ${theirs} enemy craft${tk ? `  \u00b7  tickets ${tk.ours} / ${tk.theirs}` : ''}`;
-    const S = this.score;
-    this.scoreEl.textContent = `Score ${S.points}  ·  ${S.kills} kills  ·  ${S.assists} assists  ·  ${S.deaths} times shot down`;
-    if (sig === this.listSig) return;
-    this.listSig = sig;
-    if (!all.length) {
-      this.listEl.innerHTML = `<div class="ss-empty">None of your ships is ready.<br>Your fleet builds and launches more — one will be ready soon.</div>`;
-      this.launchBtn.disabled = true;
-      return;
-    }
-    let html = '';
-    for (const [key, label] of GROUPS) {
-      const list = all.map((e, i) => [e, i]).filter(([e]) => this.groupOf(e) === key);
-      if (!list.length) continue;
-      html += `<div class="ss-group">${label}</div>`;
-      for (const [e, i] of list) {
-        const L = leadOf(e),
-          icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
-          hp = this.healthOf(e),
-          n = e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${this.typeCount.get(e.type) || 1} ready`) : '';
-        html += `<div class="ss-item${e === this.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noicon"></div>'}<div class="ss-meta"><div class="ss-name">${esc(e.name)}</div><div class="ss-tag">${L.isFighter ? 'Pilot' : 'Captain'}${n ? ' · ' + n : ''}</div><div class="ss-bar"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? COL.hullLow : COL.hull}"></i></div></div></div>`;
-      }
-    }
-    this.listEl.innerHTML = html;
-    this.launchBtn.disabled = !this.pick;
+    refreshDeploy(this, all);
   }
 
   healthOf(e) {
@@ -2214,6 +2044,7 @@ export class SpaceShooter {
       this.feedAdd(this.crashed ? `You crashed into ${this.crashed.name}` : `You were shot down${by ? ' by ' + by.name : ''}`, COL.foe);
       return;
     }
+    this.credit(u);
     const live = !!me || this.state === 'dead',
       hit = this.hits.get(u),
       human = this.game.human,
@@ -2263,6 +2094,18 @@ export class SpaceShooter {
       const ally = u.player.team === human.team;
       this.feedAdd(`${ally ? 'Allied' : 'Enemy'} ${u.name} destroyed`, ally ? COL.foe : COL.ally);
     }
+  }
+
+  credit(u) {
+    const k = this.lastBy.get(u);
+    if (!k || k === u || k.player.id < 0 || k.player.team === u.player.team) return;
+    const mine = k === this.me || !!(this.ent && k.squad === this.ent),
+      key = mine ? 'me' : k,
+      L = this.ledger;
+    let r = L.get(key);
+    if (!r) L.set(key, (r = { name: mine ? 'You' : `${k.name} ${(k.id % 89) + 10}`, team: k.player.team, kills: 0, ships: 0, me: mine }));
+    if (u.isFighter) r.kills++;
+    else r.ships++;
   }
 
   feedAdd(text, color) {
@@ -2378,7 +2221,8 @@ export class SpaceShooter {
   sticky(u, dt) {
     const T = this.target,
       g = this.guns[0];
-    if (!CFG.assist || !T || T.dead || !g || T.player.team === u.player.team) return;
+    const str = CFG.sticky ?? 1;
+    if (!CFG.assist || !(str > 0) || !T || T.dead || !g || T.player.team === u.player.team) return;
     const L = intercept(u.x, u.y, u.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
       dx = L.x - u.x,
       dy = L.y - u.y,
@@ -2387,10 +2231,10 @@ export class SpaceShooter {
     if (d < 1 || d > g.range * STICKY.reach) return;
     _f.copy(X).applyQuaternion(this.q);
     _l.set(dx / d, dy / d, dz / d);
-    const cone = STICKY.cone * (this.pad.active ? STICKY.pad : 1),
+    const cone = STICKY.cone * (this.pad.active ? STICKY.pad : 1) * (0.5 + 0.5 * Math.min(str, 2)),
       ang = Math.acos(clamp(_f.dot(_l), -1, 1));
     if (ang < 1e-4 || ang > cone) return;
-    const step = Math.min(ang, STICKY.rate * dt * (STICKY.floor + (1 - STICKY.floor) * (1 - ang / cone)));
+    const step = Math.min(ang, STICKY.rate * str * dt * (STICKY.floor + (1 - STICKY.floor) * (1 - ang / cone)));
     _q2.setFromUnitVectors(_f, _l);
     _q.identity().slerp(_q2, step / ang);
     this.q.premultiply(_q).normalize();
@@ -2961,6 +2805,10 @@ export class SpaceShooter {
     if (this.helpUntil && now > this.helpUntil && this.help) this.toggleHelp();
     if (this.state === 'deploy') {
       this.refreshList();
+      if (now - this.mapAt > 100) {
+        this.mapAt = now;
+        drawMap(this);
+      }
       if (this.pick) {
         const L = leadOf(this.pick),
           rig = this.r.rig;
@@ -4466,6 +4314,7 @@ export class SpaceShooter {
     this.card.remove();
     this.resume.remove();
     this.introEl.remove();
+    this.setEl?.remove();
     this.annEl.remove();
     this.endEl?.remove();
     this.style.remove();

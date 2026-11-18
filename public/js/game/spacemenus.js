@@ -1,0 +1,463 @@
+import { iconUrl } from '../icons.js';
+
+const FONT = '"Segoe UI", "Bahnschrift", sans-serif';
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
+const OWN = '#5fb8ff',
+  FOE = '#ff5a3c',
+  HUD = '#8fdcff';
+const TIPS = [
+  'Tip: target an enemy with T or Tab, then follow the lead pip - the aim pulls onto it for the last bit.',
+  'Tip: hold Space in a fighter to drift and swing the nose round without losing speed.',
+  'Tip: the arrow keys route power between engines, weapons and shields; tap twice for all.',
+  'Tip: as a captain, Shift with A or D rolls the ship to bring other batteries to bear.',
+  'Tip: as a captain, V fires every weapon that bears at once.',
+  'Tip: G sends your wingmen or nearby ships after your target.',
+  'Tip: leaving the battle area starts a 10 second countdown.'
+];
+
+export const MENU_CSS = `
+.ss-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; font: 13px ${FONT}; color: #cfeeff; }
+.ss-frame { pointer-events: auto; display: flex; flex-direction: column; max-height: 94vh; padding: 14px 16px 12px; box-sizing: border-box; background: linear-gradient(180deg, rgba(8,22,38,.95), rgba(4,10,20,.95)); border: 2px solid rgba(110,190,240,.8); border-radius: 3px; box-shadow: 0 0 0 1px rgba(0,0,0,.85), 0 0 26px rgba(70,160,240,.35), inset 0 0 0 1px rgba(143,220,255,.18), inset 0 0 40px rgba(60,140,200,.12); }
+.ss-frame.ss-dep { width: min(1120px, 96vw); }
+.ss-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 0 4px 10px; }
+.ss-title { font: 600 22px ${FONT}; letter-spacing: .14em; color: ${HUD}; text-transform: uppercase; text-shadow: 0 0 14px rgba(80,170,255,.35); }
+.ss-subt { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: rgba(207,238,255,.75); text-align: right; }
+.ss-body { display: flex; gap: 16px; min-height: 0; }
+.ss-mapbox { flex: 0 0 auto; width: min(440px, 40vw); }
+.ss-map { display: block; width: 100%; height: auto; aspect-ratio: 1; border: 1px solid rgba(143,220,255,.4); background: rgba(0,6,14,.85); cursor: crosshair; }
+.ss-hint { margin-top: 6px; font-size: 11px; letter-spacing: .06em; color: rgba(207,238,255,.55); }
+.ss-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.ss-label { font: 600 12px ${FONT}; letter-spacing: .18em; color: ${HUD}; text-transform: uppercase; margin: 2px 0 6px; }
+.ss-list { max-height: 330px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(143,220,255,.4) transparent; }
+.ss-ships { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.ss-ship { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px 5px; cursor: pointer; text-align: center; font-size: 11px; letter-spacing: .04em; background: rgba(143,220,255,.06); border: 1px solid rgba(143,220,255,.22); }
+.ss-ship:hover { background: rgba(143,220,255,.13); }
+.ss-ship.on { border-color: ${HUD}; background: rgba(143,220,255,.2); box-shadow: inset 0 0 14px rgba(143,220,255,.25); }
+.ss-ship img, .ss-ship .ss-noimg { width: 48px; height: 48px; object-fit: contain; background: rgba(0,0,0,.35); }
+.ss-ship .ss-nm { font-weight: 600; line-height: 1.2; }
+.ss-ship .ss-tg { font-size: 10px; color: rgba(207,238,255,.6); }
+.ss-ship .ss-hb { align-self: stretch; height: 3px; background: rgba(255,255,255,.1); }
+.ss-ship .ss-hb i { display: block; height: 100%; }
+.ss-empty { padding: 22px 12px; color: rgba(207,238,255,.65); text-align: center; line-height: 1.5; }
+.ss-info { display: flex; gap: 12px; padding: 8px 10px; border: 1px solid rgba(143,220,255,.3); background: rgba(0,0,0,.28); }
+.ss-info img, .ss-info .ss-noimg { width: 72px; height: 72px; flex: none; object-fit: contain; background: rgba(0,0,0,.35); }
+.ss-info .ss-iname { font: 600 15px ${FONT}; letter-spacing: .08em; color: ${HUD}; text-transform: uppercase; }
+.ss-info .ss-irole { font-size: 11px; letter-spacing: .08em; color: rgba(207,238,255,.65); margin: 1px 0 6px; }
+.ss-stats { display: grid; grid-template-columns: 82px 1fr; gap: 4px 8px; align-items: center; font-size: 12px; }
+.ss-sb { height: 7px; background: rgba(255,255,255,.08); }
+.ss-sb i { display: block; height: 100%; background: linear-gradient(90deg, #3f97d8, ${HUD}); }
+.ss-tip { font-size: 11px; letter-spacing: .05em; color: rgba(207,238,255,.6); }
+.ss-bar2 { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.ss-keys { flex: 1; font-size: 12px; letter-spacing: .06em; color: rgba(207,238,255,.6); }
+.ss-btn { min-width: 130px; padding: 8px 18px; font: 600 13px ${FONT}; letter-spacing: .2em; text-transform: uppercase; color: #cfeeff; background: linear-gradient(180deg, rgba(60,110,150,.95), rgba(18,42,66,.95)); border: 1px solid rgba(143,220,255,.65); box-shadow: inset 0 1px 0 rgba(255,255,255,.18); cursor: pointer; }
+.ss-btn:hover:not(:disabled) { filter: brightness(1.25); }
+.ss-btn.go { color: #04121e; background: linear-gradient(180deg, #c8eeff, #6cc2ee); }
+.ss-btn:disabled { opacity: .45; cursor: default; }
+.ss-set { position: fixed; inset: 0; z-index: 66; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); font: 13px ${FONT}; color: #cfeeff; }
+.ss-set.hidden { display: none; }
+.ss-frame.ss-setbox { width: min(560px, 94vw); }
+.ss-setbody { overflow-y: auto; padding: 0 4px; scrollbar-width: thin; }
+.ss-setgrp { margin: 10px 0 4px; font: 600 11px ${FONT}; letter-spacing: .2em; color: ${HUD}; text-transform: uppercase; }
+.ss-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 2px; border-bottom: 1px solid rgba(143,220,255,.08); }
+.ss-row span { color: rgba(207,238,255,.85); }
+.ss-row .ss-rng { display: flex; align-items: center; gap: 8px; }
+.ss-row input[type=range] { width: 190px; accent-color: #6cc2ee; }
+.ss-row input[type=checkbox] { width: 16px; height: 16px; accent-color: #6cc2ee; }
+.ss-row b { min-width: 64px; text-align: right; font-weight: 600; color: ${HUD}; }
+.ss-note { margin-top: 8px; font-size: 11px; color: rgba(207,238,255,.5); }
+.ss-end { position: fixed; inset: 0; z-index: 64; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); font: 13px ${FONT}; color: #cfeeff; animation: ss-in .6s ease-out; }
+.ss-frame.ss-endbox { width: min(1000px, 96vw); }
+.ss-endbody { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 6px 4px 10px; overflow-y: auto; }
+.ss-endbody canvas { width: 100%; height: auto; display: block; border: 1px solid rgba(143,220,255,.3); }
+.ss-title.won { color: #7dffb0; text-shadow: 0 0 16px rgba(125,255,176,.35); } .ss-title.lost { color: ${FOE}; text-shadow: 0 0 16px rgba(255,90,60,.35); }
+.ss-you { margin-top: 10px; font-size: 12px; letter-spacing: .05em; line-height: 1.6; color: #e8f4ff; }
+.ss-you em { font-style: normal; color: rgba(143,220,255,.75); }
+.ss-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ss-tbl th { text-align: left; font-weight: 600; letter-spacing: .1em; color: ${HUD}; padding: 3px 6px; border-bottom: 1px solid rgba(143,220,255,.45); text-transform: uppercase; font-size: 11px; }
+.ss-tbl td { padding: 3px 6px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.ss-tbl td:not(:first-child), .ss-tbl th:not(:first-child) { text-align: right; }
+.ss-tbl tr.me td { background: rgba(143,220,255,.16); }
+.ss-aw div { margin: 4px 0; font-size: 12px; letter-spacing: .04em; }
+.ss-aw b { color: #ffc23c; letter-spacing: .1em; text-transform: uppercase; font-size: 11px; margin-right: 6px; }
+`;
+
+const tag = (cls, html = '') => {
+  const d = document.createElement('div');
+  d.className = cls;
+  if (html) d.innerHTML = html;
+  return d;
+};
+
+export function buildDeploy(ss) {
+  const d = (ss.deploy = tag('ss-deploy hidden'));
+  d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">Deploy</div><div class="ss-subt"></div></div>
+    <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint">Click one of your ships on the map, or pick a craft on the right</div></div>
+    <div class="ss-side"><div class="ss-list"></div><div class="ss-info"></div><div class="ss-tip"></div></div></div>
+    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
+  document.body.appendChild(d);
+  ss.listEl = d.querySelector('.ss-list');
+  ss.subEl = d.querySelector('.ss-subt');
+  ss.scoreEl = d.querySelector('.ss-keys');
+  ss.infoEl = d.querySelector('.ss-info');
+  ss.tipEl = d.querySelector('.ss-tip');
+  ss.mapEl = d.querySelector('.ss-map');
+  ss.launchBtn = d.querySelector('.ss-launch');
+  ss.launchBtn.onclick = () => ss.launch();
+  d.querySelector('.ss-setb').onclick = () => openSettings(ss);
+  ss.tipEl.textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
+  ss.listEl.addEventListener('click', e => {
+    const it = e.target.closest('.ss-ship');
+    const c = it && ss.cands[+it.dataset.i];
+    if (c) ss.choose(c);
+  });
+  ss.listEl.addEventListener('dblclick', e => {
+    const it = e.target.closest('.ss-ship');
+    const c = it && ss.cands[+it.dataset.i];
+    if (c) {
+      ss.choose(c);
+      ss.launch();
+    }
+  });
+  ss.mapEl.addEventListener('mousedown', e => {
+    e.stopPropagation();
+    const R = ss.mapEl.getBoundingClientRect(),
+      k = ss.mapEl.width / R.width,
+      x = (e.clientX - R.left) * k,
+      y = (e.clientY - R.top) * k,
+      M = (ss.mapView ||= {});
+    let best = null,
+      bd = 16 * 16;
+    for (const c of ss.cands) {
+      const L = leadOf(c);
+      if (!L || !M.to) continue;
+      const p = M.to(L.x, L.y),
+        dd = (p[0] - x) ** 2 + (p[1] - y) ** 2;
+      if (dd < bd) {
+        bd = dd;
+        best = c;
+      }
+    }
+    if (best) {
+      if (best === ss.pick && performance.now() - (ss.mapClick || 0) < 400) ss.launch();
+      else ss.choose(best, false);
+      ss.mapClick = performance.now();
+    }
+  });
+  d.addEventListener('mousedown', e => {
+    if (e.target.closest('.ss-frame')) e.stopPropagation();
+  });
+}
+
+const statsOf = e => {
+  const L = leadOf(e);
+  let guns = 0;
+  for (const h of L.hardpoints || []) if (h.isWeapon) guns++;
+  if (L.weapon) guns += 2;
+  return { hull: L.maxHealth || 0, shield: L.maxShield || 0, guns, speed: L.maxSpeed || 0 };
+};
+
+export function refreshDeploy(ss, all) {
+  const tk = ss.tickets(),
+    sd = ss.sides();
+  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${tk.ours} tickets` : ''}`;
+  const S = ss.score;
+  ss.scoreEl.textContent = `Press Enter or Launch  ·  score ${S.points}, ${S.kills} kills, ${S.assists} assists`;
+  drawMap(ss);
+  const sig = all.map(e => e.id + ':' + Math.round(ss.healthOf(e) * 20) + ':' + (ss.typeCount.get(e.type) || 0)).join(',') + '|' + (ss.pick ? ss.pick.id : '');
+  if (sig === ss.listSig) return;
+  ss.listSig = sig;
+  if (!all.length) {
+    ss.listEl.innerHTML = '<div class="ss-empty">None of your ships is ready.<br>More launch from your station and arrive by hyperspace - one will be ready soon.</div>';
+    ss.infoEl.innerHTML = '';
+    ss.launchBtn.disabled = true;
+    return;
+  }
+  let html = '';
+  for (const [key, label] of ss.groups()) {
+    const list = all.map((e, i) => [e, i]).filter(([e]) => ss.groupOf(e) === key);
+    if (!list.length) continue;
+    html += `<div class="ss-label">${esc(label)}</div><div class="ss-ships">`;
+    for (const [e, i] of list) {
+      const L = leadOf(e),
+        icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
+        hp = ss.healthOf(e),
+        n = e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
+      html += `<div class="ss-ship${e === ss.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div class="ss-nm">${esc(e.name)}</div><div class="ss-tg">${esc(n)}</div><div class="ss-hb"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? FOE : '#7dffb0'}"></i></div></div>`;
+    }
+    html += '</div>';
+  }
+  ss.listEl.innerHTML = html;
+  ss.launchBtn.disabled = !ss.pick;
+  const e = ss.pick;
+  if (!e) {
+    ss.infoEl.innerHTML = '';
+    return;
+  }
+  const L = leadOf(e),
+    icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
+    mine = statsOf(e),
+    top = { hull: 1, shield: 1, guns: 1, speed: 1 };
+  for (const c of all) {
+    const s = statsOf(c);
+    for (const k in top) top[k] = Math.max(top[k], s[k]);
+  }
+  const bar = (label, v) => `<span>${label}</span><div class="ss-sb"><i style="width:${Math.round(clamp(v, 0.04, 1) * 100)}%"></i></div>`;
+  const cls = ss.groupOf(e).toLowerCase();
+  ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${L.isFighter ? 'Pilot' : 'Captain'} · ${esc(cls)}</div><div class="ss-stats">${bar('Hull', mine.hull / top.hull)}${bar('Shields', mine.shield / top.shield)}${bar('Firepower', mine.guns / top.guns)}${bar('Speed', mine.speed / top.speed)}</div></div>`;
+}
+
+export function drawMap(ss) {
+  const cv = ss.mapEl;
+  if (!cv) return;
+  const x = cv.getContext('2d'),
+    w = ss.world,
+    W = cv.width,
+    pad = 10,
+    sx = w.max.x - w.min.x,
+    sy = w.max.y - w.min.y,
+    s = (W - pad * 2) / Math.max(sx, sy),
+    team = ss.game.human.team,
+    to = (px, py) => [pad + (px - w.min.x) * s, W - pad - (py - w.min.y) * s];
+  (ss.mapView ||= {}).to = to;
+  x.clearRect(0, 0, W, W);
+  x.fillStyle = 'rgba(0,8,18,0.9)';
+  x.fillRect(0, 0, W, W);
+  x.strokeStyle = 'rgba(143,220,255,0.08)';
+  x.lineWidth = 1;
+  for (let i = 1; i < 8; i++) {
+    const v = pad + ((W - pad * 2) * i) / 8;
+    x.beginPath();
+    x.moveTo(v, pad);
+    x.lineTo(v, W - pad);
+    x.moveTo(pad, v);
+    x.lineTo(W - pad, v);
+    x.stroke();
+  }
+  x.strokeStyle = 'rgba(255,194,60,0.35)';
+  x.setLineDash([4, 4]);
+  const e0 = to(w.min.x + 700, w.max.y - 700),
+    e1 = to(w.max.x - 700, w.min.y + 700);
+  x.strokeRect(e0[0], e0[1], e1[0] - e0[0], e1[1] - e0[1]);
+  x.setLineDash([]);
+  const cands = new Set(ss.cands.map(leadOf));
+  for (const u of w.units) {
+    if (u.dead || u.hyper || u.player.id < 0 || !u.targetableUnit) continue;
+    const [px, py] = to(u.x, u.y),
+      mine = u.player.team === team;
+    x.fillStyle = mine ? OWN : FOE;
+    if (u.isStation) {
+      x.fillRect(px - 6, py - 6, 12, 12);
+      x.strokeStyle = 'rgba(0,0,0,0.7)';
+      x.strokeRect(px - 6, py - 6, 12, 12);
+    } else if (u.isFighter) {
+      x.globalAlpha = cands.has(u) ? 1 : 0.55;
+      x.fillRect(px - 1.5, py - 1.5, 3, 3);
+      x.globalAlpha = 1;
+    } else if (u.isMobile) {
+      x.beginPath();
+      x.arc(px, py, cands.has(u) ? 5 : 4, 0, Math.PI * 2);
+      x.fill();
+    } else {
+      x.globalAlpha = 0.7;
+      x.fillRect(px - 2.5, py - 2.5, 5, 5);
+      x.globalAlpha = 1;
+    }
+  }
+  const P = leadOf(ss.pick);
+  if (P && !P.dead) {
+    const [px, py] = to(P.x, P.y),
+      t = (performance.now() / 600) % 1;
+    x.strokeStyle = '#ffffff';
+    x.lineWidth = 2;
+    x.beginPath();
+    x.arc(px, py, 9, 0, Math.PI * 2);
+    x.stroke();
+    x.globalAlpha = 1 - t;
+    x.beginPath();
+    x.arc(px, py, 9 + t * 14, 0, Math.PI * 2);
+    x.stroke();
+    x.globalAlpha = 1;
+  }
+}
+
+const syncPage = (id, value) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (el.type === 'checkbox') el.checked = !!value;
+  else el.value = value;
+};
+
+export function openSettings(ss) {
+  if (!ss.setEl) buildSettings(ss);
+  ss.setEl.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock?.();
+}
+
+function buildSettings(ss) {
+  const E = (ss.setEl = tag('ss-set hidden'));
+  E.innerHTML = '<div class="ss-frame ss-setbox"><div class="ss-head"><div class="ss-title">Space Battlefront Settings</div></div><div class="ss-setbody"></div><div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn go">Done</button></div></div>';
+  document.body.appendChild(E);
+  const body = E.querySelector('.ss-setbody'),
+    C = ss.cfg;
+  const group = t => body.appendChild(tag('ss-setgrp')).append(t);
+  const row = (label, input) => {
+    const r = document.createElement('label');
+    r.className = 'ss-row';
+    const t = document.createElement('span');
+    t.textContent = label;
+    r.append(t, input);
+    body.appendChild(r);
+  };
+  const range = (label, min, max, step, get, set, fmt) => {
+    const box = document.createElement('div'),
+      i = document.createElement('input'),
+      v = document.createElement('b');
+    box.className = 'ss-rng';
+    i.type = 'range';
+    i.min = min;
+    i.max = max;
+    i.step = step;
+    i.value = get();
+    v.textContent = fmt(+i.value);
+    i.oninput = () => {
+      set(+i.value);
+      v.textContent = fmt(+i.value);
+    };
+    box.append(i, v);
+    row(label, box);
+  };
+  const check = (label, get, set) => {
+    const i = document.createElement('input');
+    i.type = 'checkbox';
+    i.checked = !!get();
+    i.onchange = () => set(i.checked);
+    row(label, i);
+  };
+  const cfg = (key, page, scale = 1) => v => {
+    C[key] = typeof v === 'boolean' ? v : v / scale;
+    ss.saveCfg();
+    syncPage(page, typeof v === 'boolean' ? v : v);
+  };
+  const global = (name, store, page) => v => {
+    globalThis[name] = v;
+    try {
+      localStorage.setItem(store, String(v));
+    } catch {}
+    syncPage(page, v);
+  };
+  group('Flight');
+  range('Mouse sensitivity', 30, 250, 5, () => Math.round(C.sens * 100), cfg('sens', 'optSpaceSens', 100), v => `${(v / 100).toFixed(2)}x`);
+  check('Invert mouse', () => C.invert, cfg('invert', 'optSpaceInvert'));
+  check('Mouse left and right rolls', () => C.mouseRoll, cfg('mouseRoll', 'optSpaceRoll'));
+  range('Stick centring', 0, 30, 1, () => Math.round(C.ret * 10), cfg('ret', 'optSpaceCentre', 10), v => (v ? `${(v / 10).toFixed(1)}` : 'Off'));
+  range('Camera distance', 60, 200, 5, () => Math.round(C.cam * 100), cfg('cam', 'optSpaceCam', 100), v => `${(v / 100).toFixed(2)}x`);
+  group('Aim');
+  check('Aim assist', () => C.assist, cfg('assist', 'optSpaceAssist'));
+  range('Sticky aim strength', 0, 200, 10, () => Math.round((C.sticky ?? 1) * 100), cfg('sticky', 'optSpaceSticky', 100), v => (v ? `${v}%` : 'Off'));
+  group('Battle');
+  range('Fighters per side', 10, 150, 5, () => Math.round(+globalThis.spaceShooterCap || 50), global('spaceShooterCap', 'swr-space-cap', 'optSpaceCap'), v => String(v));
+  range('Warships per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 6), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));
+  range('Tickets', 100, 4000, 50, () => Math.round(+globalThis.spaceShooterTickets || 1200), global('spaceShooterTickets', 'swr-space-tickets', 'optSpaceTickets'), v => String(v));
+  body.appendChild(tag('ss-note')).append('Fighters and warships per side change the battle at once; tickets apply from the next battle. The same settings are in Options, Tweaks.');
+  E.querySelector('.ss-btn').onclick = () => E.classList.add('hidden');
+  for (const ev of ['mousedown', 'keydown', 'wheel']) E.addEventListener(ev, e => e.stopPropagation());
+}
+
+export function showEnd(ss, won, next) {
+  const g = ss.game,
+    w = ss.world,
+    S = ss.score,
+    st = ss.stats,
+    el = (ss.endEl = tag('ss-end')),
+    mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`,
+    sd = ss.sides(),
+    tk = ss.tickets(),
+    acc = st.shots ? Math.min(100, Math.round((st.hits / st.shots) * 100)) : null,
+    aw = [];
+  if (S.kills >= 5) aw.push(['Ace', `${S.kills} kills in one battle`]);
+  if (st.capital) aw.push(['Capital killer', `final blow on ${st.capital}`]);
+  if (st.stations) aw.push(['Station breaker', 'final blow on a space station']);
+  if (!S.deaths && S.kills >= 3) aw.push(['Untouchable', 'never shot down']);
+  if (st.shots >= 60 && acc >= 35) aw.push(['Marksman', `${acc}% of shots on target`]);
+  if (S.assists >= 5) aw.push(['Wingman', `${S.assists} assists`]);
+  if (st.bestStreak >= 8) aw.push(['Unstoppable', `${st.bestStreak} kills in one life`]);
+  if (st.fighters >= 10) aw.push(['Fighter screen', `${st.fighters} fighters and bombers downed`]);
+  el.innerHTML = `<div class="ss-frame ss-endbox"><div class="ss-head"><div class="ss-title"></div><div class="ss-subt"></div></div>
+    <div class="ss-endbody"><div><div class="ss-label">Tickets</div><canvas width="440" height="200"></canvas><div class="ss-you"></div></div>
+    <div><div class="ss-label">Top pilots and captains</div><table class="ss-tbl"></table><div class="ss-label" style="margin-top:12px">Awards</div><div class="ss-aw"></div></div></div>
+    <div class="ss-bar2"><div class="ss-keys">Press A on a controller or Continue</div><button class="ss-btn go">Continue</button></div></div>`;
+  const T = el.querySelector('.ss-title');
+  T.textContent = won ? 'Victory' : 'Defeat';
+  T.classList.add(won ? 'won' : 'lost');
+  el.querySelector('.ss-subt').textContent = `${ss.mapName()}  ·  ${sd.ours.join(' + ')}${tk ? ` ${tk.ours}` : ''}  vs  ${sd.theirs.join(' + ')}${tk ? ` ${tk.theirs}` : ''}  ·  ${mmss(w.time)}`;
+  const you = el.querySelector('.ss-you'),
+    line = (label, text) => {
+      const d = document.createElement('div'),
+        e = document.createElement('em');
+      e.textContent = label + '  ';
+      d.append(e, text);
+      you.appendChild(d);
+    };
+  line('You', `${S.kills} kills, ${S.assists} assists, ${S.deaths} times shot down, score ${S.points}`);
+  line('Gunnery', `${acc === null ? '-' : acc + '%'} accuracy, ${st.dealt >= 10000 ? (st.dealt / 1000).toFixed(1) + 'k' : Math.round(st.dealt)} damage, best streak ${st.bestStreak}`);
+  line('Flown', `${st.flown.length ? st.flown.join(', ') : 'none'}  (${mmss(st.flyT)} at the controls)`);
+  if (st.best) line('Biggest kill', `${st.best} (+${st.bestPts})`);
+  const t = el.querySelector('.ss-tbl'),
+    rows = [...ss.ledger.values()].sort((a, b) => b.kills + b.ships * 3 - (a.kills + a.ships * 3)).slice(0, 8),
+    team = g.human.team;
+  t.innerHTML = '<tr><th>Name</th><th>Kills</th><th>Ships</th></tr>';
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    if (r.me) tr.className = 'me';
+    for (const v of [r.name, r.kills, r.ships]) {
+      const td = document.createElement('td');
+      td.textContent = String(v);
+      tr.appendChild(td);
+    }
+    tr.firstChild.style.color = r.team === team ? OWN : FOE;
+    t.appendChild(tr);
+  }
+  if (!rows.length) t.insertAdjacentHTML('beforeend', '<tr><td colspan="3">No kills recorded</td></tr>');
+  const box = el.querySelector('.ss-aw');
+  if (!aw.length) box.textContent = 'No awards this battle';
+  for (const [title, d] of aw) {
+    const a = document.createElement('div'),
+      b = document.createElement('b');
+    b.textContent = title;
+    a.append(b, d);
+    box.appendChild(a);
+  }
+  const cv = el.querySelector('canvas'),
+    x = cv.getContext('2d'),
+    H = ss.tkHist.concat(tk ? [[w.time, tk.ours, tk.theirs]] : []);
+  x.fillStyle = 'rgba(0,8,18,0.9)';
+  x.fillRect(0, 0, cv.width, cv.height);
+  if (H.length > 1) {
+    const t0 = H[0][0],
+      t1 = H[H.length - 1][0],
+      top = Math.max(1, ...H.flatMap(r => [r[1], r[2]]));
+    for (const [i, col] of [
+      [1, OWN],
+      [2, FOE]
+    ]) {
+      x.strokeStyle = col;
+      x.lineWidth = 2.5;
+      x.beginPath();
+      H.forEach((r, k) => {
+        const px = 10 + ((r[0] - t0) / Math.max(1e-3, t1 - t0)) * (cv.width - 20),
+          py = cv.height - 10 - (r[i] / top) * (cv.height - 20);
+        if (k) x.lineTo(px, py);
+        else x.moveTo(px, py);
+      });
+      x.stroke();
+    }
+  }
+  el.querySelector('.ss-btn').onclick = () => {
+    el.remove();
+    next && next();
+  };
+  document.body.appendChild(el);
+  if (document.pointerLockElement) document.exitPointerLock?.();
+}

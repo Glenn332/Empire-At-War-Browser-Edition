@@ -40,7 +40,7 @@ export const isDecor = u => {
 export const fleetCfg = () => ({
   cap: Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150)),
   ships: Math.round(clamp(globalThis.spaceShooterShips ?? 6, 0, 20)),
-  tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 300, 50, 1000))
+  tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 1200, 100, 4000))
 });
 
 export class SpaceDirector {
@@ -189,6 +189,7 @@ export class SpaceDirector {
     const w = this.w,
       human = this.game.human;
     for (const S of this.sides.values()) {
+      this.cap = fleetCfg().cap;
       S.field = this.count(S);
       if (S.field >= this.cap) S.full = true;
       if (S.field >= this.cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
@@ -259,6 +260,7 @@ export class SpaceDirector {
   }
 
   navy() {
+    this.shipCap = fleetCfg().ships;
     if (!this.shipCap) return;
     const w = this.w,
       human = this.game.human;
