@@ -8,7 +8,7 @@ const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
 const SHIPS = new Set(['CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER']);
 const COST = { CORVETTE: 3, FRIGATE: 6, CAPITAL: 12, SUPER: 25 };
-const NAVY = { every: 4, refresh: 30, ahead: 2 };
+const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85 };
 let BASES = null;
 const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
 const shipType = t => {
@@ -241,10 +241,12 @@ export class SpaceDirector {
         }
       }
     }
+    let top = 1;
+    for (const u of w.units) if (!u.dead && u.isStation) top = Math.max(top, +u.type.str('Base_Level') || 1);
     for (const u of w.units) {
       if (u.dead || !u.isStation || u.player.team !== S.team) continue;
       const pre = u.type.name.replace(/\d+$/, ''),
-        lvl = +u.type.str('Base_Level') || 1,
+        lvl = top,
         p = S.players.includes(u.player) ? u.player : S.players[0];
       for (const b of basesOf()) {
         const bl = +b.str('Base_Level') || 1;
@@ -270,20 +272,35 @@ export class SpaceDirector {
         S.ships = this.shipTypes(S);
       }
       if (!S.ships.length) continue;
-      const weight = t => 1 / Math.sqrt(Math.max(200, t.num('Build_Cost_Credits', 1000))),
-        total = S.ships.reduce((a, t) => a + weight(t), 0);
+      const cost = t => Math.max(200, t.num('Build_Cost_Credits', 1000)),
+        ours = this.fleetValue(S.team);
+      let theirs = 0;
+      for (const O of this.sides.values()) if (O !== S) theirs = Math.max(theirs, this.fleetValue(O.team));
+      const behind = ours < theirs * NAVY.even,
+        sorted = [...S.ships].sort((a, b) => cost(a) - cost(b)),
+        pool = behind && sorted.length > 1 ? sorted.slice(Math.floor(sorted.length / 2)) : sorted,
+        weight = t => (behind ? Math.sqrt(cost(t)) : 1 / Math.sqrt(cost(t))),
+        total = pool.reduce((a, t) => a + weight(t), 0);
       let r = Math.random() * total,
-        type = S.ships[0];
-      for (const t of S.ships) if ((r -= weight(t)) <= 0) {
-        type = t;
-        break;
-      }
+        type = pool[0];
+      for (const t of pool)
+        if ((r -= weight(t)) <= 0) {
+          type = t;
+          break;
+        }
       const player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
         at = this.entry(S);
       if (!at) continue;
       const u = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
       if (u) S.tickets = Math.max(0, S.tickets - (COST[u.sizeClass] || 4));
     }
+  }
+
+  fleetValue(team) {
+    let v = 0;
+    for (const u of this.w.units)
+      if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass)) v += Math.max(200, u.type.num('Build_Cost_Credits', 1000));
+    return v;
   }
 
   dispatch(F) {

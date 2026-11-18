@@ -20,6 +20,7 @@ const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
 const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 const ASSIST = 2.6 * DEG;
+const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
 const CM = { every: 16, reach: 2200 };
@@ -2302,6 +2303,7 @@ export class SpaceShooter {
       _q.setFromAxisAngle(_v.divideScalar(ang), ang);
       this.q.multiply(_q).normalize();
     }
+    this.sticky(u, dt);
     _f.copy(X).applyQuaternion(this.q);
     if (Math.abs(u.z + _f.z * 50) > ZLIM && Math.sign(_f.z) === Math.sign(u.z)) {
       _v.copy(Y).applyQuaternion(this.q);
@@ -2371,6 +2373,27 @@ export class SpaceShooter {
     } else this.ammoT = 0;
     this.lockStep(u, dt);
     this.fighterGuns(u, dt);
+  }
+
+  sticky(u, dt) {
+    const T = this.target,
+      g = this.guns[0];
+    if (!CFG.assist || !T || T.dead || !g || T.player.team === u.player.team) return;
+    const L = intercept(u.x, u.y, u.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
+      dx = L.x - u.x,
+      dy = L.y - u.y,
+      dz = L.z - u.z,
+      d = Math.hypot(dx, dy, dz);
+    if (d < 1 || d > g.range * STICKY.reach) return;
+    _f.copy(X).applyQuaternion(this.q);
+    _l.set(dx / d, dy / d, dz / d);
+    const cone = STICKY.cone * (this.pad.active ? STICKY.pad : 1),
+      ang = Math.acos(clamp(_f.dot(_l), -1, 1));
+    if (ang < 1e-4 || ang > cone) return;
+    const step = Math.min(ang, STICKY.rate * dt * (STICKY.floor + (1 - STICKY.floor) * (1 - ang / cone)));
+    _q2.setFromUnitVectors(_f, _l);
+    _q.identity().slerp(_q2, step / ang);
+    this.q.premultiply(_q).normalize();
   }
 
   crash(u, nx, ny, nz) {
