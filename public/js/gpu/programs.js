@@ -600,9 +600,10 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   if (i.slot >= 0.0) {
     let row = clamp(i32(i.slot + 0.5), 0, i32(textureDimensions(framesT).y) - 1);
     let fa = textureLoad(framesT, vec2i(0, row), 0); let fb = textureLoad(framesT, vec2i(1, row), 0);
-    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x);
-    let lx = at.x * co + at.z * so; let lz = at.z * co - at.x * so;
-    at = vec3f(fa.x + cr * lx - sr * at.y, fa.y + sr * lx + cr * at.y, fa.z + lz);
+    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x); let cq = cos(fb.y); let sq = sin(fb.y);
+    let lx = at.x * co + at.z * so; let rz = at.z * co - at.x * so;
+    let ly = at.y * cq + rz * sq; let lz = rz * cq - at.y * sq;
+    at = vec3f(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
   }
   var mv = P.view * vec4f(at, 1.0);
   if (i.dir.w > 0.0) {

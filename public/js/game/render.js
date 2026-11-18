@@ -1421,6 +1421,7 @@ export class Renderer {
         f.z = u.z + lz;
         f.rot = u.heading + Math.PI / 2;
         f.roll = ro;
+        f.pitch = pi;
         f.scale = 1;
         f.vx = c * u.speed * cp;
         f.vy = s * u.speed * cp;
@@ -1843,14 +1844,19 @@ export class Renderer {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const ro = u.roll || 0,
             cro = Math.cos(ro),
-            sro = Math.sin(ro);
+            sro = Math.sin(ro),
+            pit = u.pitch || 0,
+            cpi = Math.cos(pit),
+            spi = Math.sin(pit);
           for (const g of u.engineGlows) {
             if (g.hp && !g.hp.alive) continue;
             const l = g.local,
               size = Math.max(6, u.visualRadius * 0.16) * g.size * thrust;
             const ly = l.y * cro + l.z * sro,
-              lz = l.z * cro - l.y * sro;
-            sp.add(u.x + c * l.x - s * ly, u.y + s * l.x + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
+              rz = l.z * cro - l.y * sro,
+              lx = pit ? l.x * cpi - rz * spi : l.x,
+              lz = pit ? l.x * spi + rz * cpi : rz;
+            sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
         for (const hp of u.hardpoints) {

@@ -411,9 +411,10 @@ class Batch {
           vec3 at = center.xyz;
           if (slot >= 0.0) {
             vec4 fa = texelFetch(frames, ivec2(0, int(slot + 0.5)), 0), fb = texelFetch(frames, ivec2(1, int(slot + 0.5)), 0);
-            float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x);
-            float lx = at.x * co + at.z * so, lz = at.z * co - at.x * so;
-            at = vec3(fa.x + cr * lx - sr * at.y, fa.y + sr * lx + cr * at.y, fa.z + lz);
+            float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x), cq = cos(fb.y), sq = sin(fb.y);
+            float lx = at.x * co + at.z * so, rz = at.z * co - at.x * so;
+            float ly = at.y * cq + rz * sq, lz = rz * cq - at.y * sq;
+            at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
           }
           vec4 mv = viewMatrix * vec4(at, 1.0);
           if (dir.w > 0.0) {
@@ -662,6 +663,7 @@ export class ParticleManager {
     d[i + 2] = f.z;
     d[i + 3] = f.rot;
     d[i + 4] = f.roll || 0;
+    d[i + 5] = f.pitch || 0;
   }
 
   burst(name, x, y, z, scale = 1, maxEmit = 2.5) {
@@ -731,6 +733,7 @@ export class ParticleManager {
         frames[k + 20] = f.vz || 0;
         frames[k + 21] = !camera || _frustum.intersectsSphere(_near.set(_nearAt.set(f.x, f.y, f.z), 400)) ? 1 : 0;
         frames[k + 22] = f.energy ?? 1;
+        frames[k + 23] = f.pitch || 0;
         k += FRAME;
       }
       list[n++] = h;

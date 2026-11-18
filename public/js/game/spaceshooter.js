@@ -18,7 +18,7 @@ const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
-const VERT = { speed: 0.8, min: 60, range: 1000, ease: 2.2 };
+const VERT = { pitch: 25 * DEG, rate: 14 * DEG, range: 1000 };
 const ASSIST = 2.6 * DEG;
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
@@ -451,7 +451,6 @@ export class SpaceShooter {
     this.pcol = new Map();
     this.atk = new WeakMap();
     this.jinks = new WeakMap();
-    this.vz = 0;
     this.zBase = 0;
     this.attackers = new Set();
     this.typeCount = new Map();
@@ -1509,7 +1508,6 @@ export class SpaceShooter {
     this.cam.lookYaw = this.cam.lookPitch = 0;
     this.dust.length = 0;
     this.inside.clear();
-    this.vz = 0;
     this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
     if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
     this.state = 'fly';
@@ -1559,6 +1557,10 @@ export class SpaceShooter {
     this.stopEngine();
     e.pilot = null;
     u.pilot = null;
+    if (!u.isFighter && u.pitch) {
+      u.pitch = 0;
+      u.syncObj();
+    }
     e.noAI = this.prevNoAI;
     if (!u.dead) {
       if (u.fstate) {
@@ -2639,17 +2641,20 @@ export class SpaceShooter {
     const P = this.pad,
       climb =
         (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (P.active && P.held[BTN.VIEW] ? -P.ly : 0),
-      vmax = Math.max(VERT.min, top * VERT.speed);
-    this.vz += (climb * vmax - this.vz) * Math.min(1, dt * VERT.ease);
-    if (Math.abs(this.vz) > 0.01) {
-      const z = clamp(u.z + this.vz * dt, this.zBase - VERT.range, this.zBase + VERT.range);
-      if (z === u.z) this.vz = 0;
-      u.z = z;
-    }
+      lo = this.zBase - VERT.range,
+      hi = this.zBase + VERT.range,
+      edge = (climb > 0 && u.z >= hi - 40) || (climb < 0 && u.z <= lo + 40),
+      aim = edge ? 0 : clamp(climb, -1, 1) * VERT.pitch,
+      pr = VERT.rate * (0.6 + 0.4 * clamp(u.turnRate / (20 * DEG), 0, 2)),
+      p0 = u.pitch || 0;
+    u.pitch = p0 + clamp(aim - p0, -pr * dt, pr * dt);
+    if (!climb && Math.abs(u.pitch) < 0.002) u.pitch = 0;
+    const flat = Math.cos(u.pitch);
+    u.z = clamp(u.z + Math.sin(u.pitch) * this.sv * dt, lo, hi);
     u.speed = Math.abs(this.sv);
     u.going = u.speed > 1;
-    const nx = clamp(u.x + Math.cos(u.heading) * this.sv * dt, w.min.x, w.max.x),
-      ny = clamp(u.y + Math.sin(u.heading) * this.sv * dt, w.min.y, w.max.y);
+    const nx = clamp(u.x + Math.cos(u.heading) * this.sv * flat * dt, w.min.x, w.max.x),
+      ny = clamp(u.y + Math.sin(u.heading) * this.sv * flat * dt, w.min.y, w.max.y);
     const block = this.blocked(u, nx, ny);
     if (block) {
       this.sv *= 0.2;
@@ -3038,7 +3043,8 @@ export class SpaceShooter {
         o.updateMatrix();
       }
     } else {
-      this.qShow.copy(this.fromEuler(u.heading || 0, 0, u.roll || 0, _q2));
+      this.qShow.copy(this.fromEuler(u.heading || 0, u.pitch || 0, u.roll || 0, _q2));
+      if (u.pitch) u.syncObj();
       if (this.showArcs) (this.arcView ||= new ArcView(this.r.scene)).update(this.world.directArcs(u, (this.arcList ||= [])));
       else this.arcView?.update([]);
     }

@@ -470,9 +470,17 @@ class Hardpoint {
       c = Math.cos(u.heading),
       s = Math.sin(u.heading),
       l = this.local;
-    out.x = u.x + c * l.x - s * l.y;
-    out.y = u.y + s * l.x + c * l.y;
-    out.z = u.z + l.z;
+    let lx = l.x,
+      lz = l.z;
+    if (u.pitch) {
+      const cp = Math.cos(u.pitch),
+        sp = Math.sin(u.pitch);
+      lx = l.x * cp - l.z * sp;
+      lz = l.x * sp + l.z * cp;
+    }
+    out.x = u.x + c * lx - s * l.y;
+    out.y = u.y + s * lx + c * l.y;
+    out.z = u.z + lz;
     return out;
   }
 }
