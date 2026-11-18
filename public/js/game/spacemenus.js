@@ -355,7 +355,7 @@ function buildSettings(ss) {
   range('Camera distance', 60, 200, 5, () => Math.round(C.cam * 100), cfg('cam', 'optSpaceCam', 100), v => `${(v / 100).toFixed(2)}x`);
   group('Aim');
   check('Aim assist', () => C.assist, cfg('assist', 'optSpaceAssist'));
-  range('Sticky aim strength', 0, 200, 10, () => Math.round((C.sticky ?? 1) * 100), cfg('sticky', 'optSpaceSticky', 100), v => (v ? `${v}%` : 'Off'));
+  range('Sticky aim strength', 0, 200, 10, () => Math.round((C.sticky ?? 0.5) * 100), cfg('sticky', 'optSpaceSticky', 100), v => (v ? `${v}%` : 'Off'));
   group('Battle');
   range('Fighters per side', 10, 150, 5, () => Math.round(+globalThis.spaceShooterCap || 50), global('spaceShooterCap', 'swr-space-cap', 'optSpaceCap'), v => String(v));
   range('Warships per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 6), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));

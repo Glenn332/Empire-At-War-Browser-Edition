@@ -99,9 +99,14 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 1 };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.5, v: 2 };
 try {
-  Object.assign(CFG, JSON.parse(localStorage.getItem(CFG_KEY) || '{}'));
+  const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+  if (!(saved.v >= 2)) {
+    delete saved.sticky;
+    saved.v = 2;
+  }
+  Object.assign(CFG, saved);
 } catch {}
 const saveCfg = () => {
   try {
@@ -2221,7 +2226,7 @@ export class SpaceShooter {
   sticky(u, dt) {
     const T = this.target,
       g = this.guns[0];
-    const str = CFG.sticky ?? 1;
+    const str = CFG.sticky ?? 0.5;
     if (!CFG.assist || !(str > 0) || !T || T.dead || !g || T.player.team === u.player.team) return;
     const L = intercept(u.x, u.y, u.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
       dx = L.x - u.x,

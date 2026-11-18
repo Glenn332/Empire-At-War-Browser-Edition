@@ -3190,7 +3190,7 @@ async function boot() {
     const box = $(id);
     if (!box) continue;
     if (kind === 'check') box.checked = !!spaceCfg[key];
-    else box.value = Math.round((spaceCfg[key] ?? 1) * scale);
+    else box.value = Math.round((spaceCfg[key] ?? (key === 'sticky' ? 0.5 : 1)) * scale);
     box.parentElement.title = tip;
     const save = () => {
       spaceCfg[key] = kind === 'check' ? box.checked : +box.value / scale;
