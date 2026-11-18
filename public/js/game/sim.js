@@ -467,23 +467,70 @@ class Hardpoint {
   }
   worldPos(out) {
     const u = this.unit,
-      c = Math.cos(u.heading),
-      s = Math.sin(u.heading),
       l = this.local;
-    let lx = l.x,
-      lz = l.z;
-    if (u.pitch) {
-      const cp = Math.cos(u.pitch),
-        sp = Math.sin(u.pitch);
-      lx = l.x * cp - l.z * sp;
-      lz = l.x * sp + l.z * cp;
-    }
-    out.x = u.x + c * lx - s * l.y;
-    out.y = u.y + s * lx + c * l.y;
-    out.z = u.z + lz;
+    unitOut(u, l.x, l.y, l.z || 0, _uo);
+    out.x = u.x + _uo.x;
+    out.y = u.y + _uo.y;
+    out.z = u.z + _uo.z;
     return out;
   }
 }
+
+export const unitOut = (u, lx, ly, lz, out) => {
+  const r = u.roll || 0,
+    p = u.pitch || 0;
+  if (r) {
+    const cr = Math.cos(r),
+      sr = Math.sin(r),
+      y = ly * cr + lz * sr;
+    lz = lz * cr - ly * sr;
+    ly = y;
+  }
+  if (p) {
+    const cp = Math.cos(p),
+      sp = Math.sin(p),
+      x = lx * cp - lz * sp;
+    lz = lx * sp + lz * cp;
+    lx = x;
+  }
+  const c = Math.cos(u.heading),
+    s = Math.sin(u.heading);
+  out.x = c * lx - s * ly;
+  out.y = s * lx + c * ly;
+  out.z = lz;
+  return out;
+};
+
+export const unitIn = (u, dx, dy, dz, out) => {
+  const c = Math.cos(u.heading),
+    s = Math.sin(u.heading),
+    p = u.pitch || 0,
+    r = u.roll || 0;
+  let ax = c * dx + s * dy,
+    ay = c * dy - s * dx,
+    az = dz;
+  if (p) {
+    const cp = Math.cos(p),
+      sp = Math.sin(p),
+      f = ax * cp + az * sp;
+    az = az * cp - ax * sp;
+    ax = f;
+  }
+  if (r) {
+    const cr = Math.cos(r),
+      sr = Math.sin(r),
+      y = ay * cr - az * sr;
+    az = ay * sr + az * cr;
+    ay = y;
+  }
+  out.x = ax;
+  out.y = ay;
+  out.z = az;
+  return out;
+};
+
+const _uo = { x: 0, y: 0, z: 0 },
+  _ui = { x: 0, y: 0, z: 0 };
 
 let nextId = 1;
 let shotIds = 0;
@@ -3871,6 +3918,7 @@ export class World {
 
   updateShip(u, dt) {
     if (u.pilot) return u.pilot.shipStep(u, dt);
+    if (this.altitude) this.altitude(u, dt);
     if (u.direct) return this.steerShip(u, dt);
     this.updateHunt(u, dt);
     const ord = u.order;
@@ -4459,19 +4507,17 @@ export class World {
   }
 
   hpInCone(u, hp, x, y, z) {
-    const c = Math.cos(u.heading),
-      s = Math.sin(u.heading),
-      turret = hp.turret >= 0,
+    const turret = hp.turret >= 0,
       F = turret ? hp.attach : hp.frame,
       o = F ? null : hp.fireLocal[0] || hp.local;
     const ox = F ? F.ox : o.x,
       oy = F ? F.oy : o.y,
       oz = F ? F.oz : o.z || 0;
-    const dx = x - (u.x + c * ox - s * oy),
-      dy = y - (u.y + s * ox + c * oy),
-      dz = z - ((u.z || 0) + oz);
-    const ax = c * dx + s * dy,
-      ay = c * dy - s * dx;
+    unitOut(u, ox, oy, oz, _uo);
+    unitIn(u, x - (u.x + _uo.x), y - (u.y + _uo.y), z - ((u.z || 0) + _uo.z), _ui);
+    const ax = _ui.x,
+      ay = _ui.y,
+      dz = _ui.z;
     let lx, ly, lz;
     if (F) {
       lx = ax * F.xx + ay * F.xy + dz * F.xz;
@@ -4578,11 +4624,10 @@ export class World {
       f.z = a0.z + (b0.z - a0.z) * r();
       fl = f;
     }
-    const c = Math.cos(u.heading),
-      s = Math.sin(u.heading);
-    const x = u.x + c * fl.x - s * fl.y,
-      y = u.y + s * fl.x + c * fl.y,
-      z = u.z + fl.z;
+    unitOut(u, fl.x, fl.y, fl.z || 0, _uo);
+    const x = u.x + _uo.x,
+      y = u.y + _uo.y,
+      z = u.z + _uo.z;
     const T = hp.target,
       th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
     const ok = this.launch(

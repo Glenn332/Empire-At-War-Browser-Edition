@@ -18,7 +18,7 @@ const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
-const VERT = { pitch: 25 * DEG, rate: 14 * DEG, range: 1000 };
+const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 const ASSIST = 2.6 * DEG;
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
@@ -60,7 +60,7 @@ const PAD_HELP = {
   ],
   ship: [
     ['Left stick', 'Turn; push up or down to change throttle step'],
-    ['View + left stick', 'Climb / dive'],
+    ['View + left stick', 'Pitch and roll'],
     ['Right stick', 'Orbit the camera'],
     ['RT', 'Target the ship or subsystem at the reticle'],
     ['LT', 'Volley'],
@@ -216,7 +216,8 @@ const HELP = {
   ],
   ship: [
     ['E / Q', 'Throttle step up / down'],
-    ['S / W (hold)', 'Climb / dive'],
+    ['S / W (hold)', 'Pitch the nose up / down (the ship holds its attitude)'],
+    ['Shift + A / D (hold)', 'Roll left / right to bring other batteries to bear'],
     ['A / D', 'Turn'],
     ['Mouse / wheel', 'Orbit and zoom the camera'],
     ['Left button', 'Target the ship or subsystem at the reticle'],
@@ -452,6 +453,8 @@ export class SpaceShooter {
     this.atk = new WeakMap();
     this.jinks = new WeakMap();
     this.zBase = 0;
+    this.pv = 0;
+    this.rv = 0;
     this.attackers = new Set();
     this.typeCount = new Map();
     this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
@@ -1508,6 +1511,7 @@ export class SpaceShooter {
     this.cam.lookYaw = this.cam.lookPitch = 0;
     this.dust.length = 0;
     this.inside.clear();
+    this.pv = this.rv = 0;
     this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
     if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
     this.state = 'fly';
@@ -1557,8 +1561,9 @@ export class SpaceShooter {
     this.stopEngine();
     e.pilot = null;
     u.pilot = null;
-    if (!u.isFighter && u.pitch) {
+    if (!u.isFighter && (u.pitch || u.roll)) {
       u.pitch = 0;
+      u.roll = 0;
       u.syncObj();
     }
     e.noAI = this.prevNoAI;
@@ -2611,14 +2616,22 @@ export class SpaceShooter {
   shipStep(u, dt) {
     if (u !== this.me) return;
     const w = this.world;
+    this.qPrev.copy(this.q);
+    this.stepAt = performance.now();
     u.tip = undefined;
     const engine = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed * engine;
     const want = top * STEPS[this.step];
     const a = Math.max(u.accel, top * 0.15) * dt;
     this.sv += clamp(want - this.sv, -a * 1.6, a);
-    let turnIn = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    if (!turnIn && this.pad.active && Math.abs(this.pad.lx) > 0.2) turnIn = this.pad.lx;
+    const P = this.pad,
+      view = P.active && !!P.held[BTN.VIEW],
+      shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      ad = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    let turnIn = shift ? 0 : ad;
+    if (!turnIn && !view && P.active && Math.abs(P.lx) > 0.2) turnIn = P.lx;
+    const rollIn = shift ? ad : view && Math.abs(P.lx) > 0.2 ? P.lx : 0,
+      pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : 0);
     const T0 = this.target && !this.target.dead ? this.target : null;
     if (turnIn) this.helm = false;
     else if (this.helm && T0) {
@@ -2634,27 +2647,25 @@ export class SpaceShooter {
     const slow = w.turnSlowdown(u),
       moving = clamp(Math.abs(this.sv) / Math.max(1, top * 0.5), 0, 1),
       rate = (u.turnRate / (1 + (slow - 1) * (1 - moving))) * (u.ionUntil > w.time ? 0.3 : 1) * (0.85 + 0.15 * this.kE);
-    u.heading -= this.tv * rate * dt;
-    if (u.heading > Math.PI) u.heading -= Math.PI * 2;
-    else if (u.heading < -Math.PI) u.heading += Math.PI * 2;
-    u.roll += (this.tv * u.bankAngle - u.roll) * Math.min(1, dt * 1.5);
-    const P = this.pad,
-      climb =
-        (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (P.active && P.held[BTN.VIEW] ? -P.ly : 0),
-      lo = this.zBase - VERT.range,
-      hi = this.zBase + VERT.range,
-      edge = (climb > 0 && u.z >= hi - 40) || (climb < 0 && u.z <= lo + 40),
-      aim = edge ? 0 : clamp(climb, -1, 1) * VERT.pitch,
-      pr = VERT.rate * (0.6 + 0.4 * clamp(u.turnRate / (20 * DEG), 0, 2)),
-      p0 = u.pitch || 0;
-    u.pitch = p0 + clamp(aim - p0, -pr * dt, pr * dt);
-    if (!climb && Math.abs(u.pitch) < 0.002) u.pitch = 0;
-    const flat = Math.cos(u.pitch);
-    u.z = clamp(u.z + Math.sin(u.pitch) * this.sv * dt, lo, hi);
+    const pr = VERT.rate * (0.6 + 0.4 * clamp(u.turnRate / (20 * DEG), 0, 2)) * (u.ionUntil > w.time ? 0.3 : 1),
+      ke = Math.min(1, dt * VERT.ease);
+    this.pv += (clamp(pitchIn, -1, 1) - this.pv) * ke;
+    this.rv += (clamp(rollIn, -1, 1) - this.rv) * ke;
+    _v.set(this.rv * pr * VERT.roll * dt, -this.pv * pr * dt, -this.tv * rate * dt);
+    const ang = _v.length();
+    if (ang > 1e-7) {
+      _q.setFromAxisAngle(_v.divideScalar(ang), ang);
+      this.q.multiply(_q).normalize();
+    }
+    this.toEuler(u, this.q);
+    _f.copy(X).applyQuaternion(this.q);
+    const lo = this.zBase - VERT.range,
+      hi = this.zBase + VERT.range;
+    u.z = clamp(u.z + _f.z * this.sv * dt, lo, hi);
     u.speed = Math.abs(this.sv);
     u.going = u.speed > 1;
-    const nx = clamp(u.x + Math.cos(u.heading) * this.sv * flat * dt, w.min.x, w.max.x),
-      ny = clamp(u.y + Math.sin(u.heading) * this.sv * flat * dt, w.min.y, w.max.y);
+    const nx = clamp(u.x + _f.x * this.sv * dt, w.min.x, w.max.x),
+      ny = clamp(u.y + _f.y * this.sv * dt, w.min.y, w.max.y);
     const block = this.blocked(u, nx, ny);
     if (block) {
       this.sv *= 0.2;
@@ -3043,8 +3054,14 @@ export class SpaceShooter {
         o.updateMatrix();
       }
     } else {
-      this.qShow.copy(this.fromEuler(u.heading || 0, u.pitch || 0, u.roll || 0, _q2));
-      if (u.pitch) u.syncObj();
+      const k = clamp(((now - (this.stepAt || now)) / 1000) * LOGIC_FPS * (g.speed || 1), 0, 1);
+      this.qShow.slerpQuaternions(this.qPrev, this.q, k);
+      const o = u.obj;
+      if (o) {
+        o.position.set(u.x, u.y, u.z);
+        o.quaternion.copy(this.qShow).multiply(MODEL_TURN);
+        o.updateMatrix();
+      }
       if (this.showArcs) (this.arcView ||= new ArcView(this.r.scene)).update(this.world.directArcs(u, (this.arcList ||= [])));
       else this.arcView?.update([]);
     }

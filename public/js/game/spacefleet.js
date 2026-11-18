@@ -18,6 +18,7 @@ const shipType = t => {
   const b = t.behaviors();
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
+const ALT = { pitch: (15 * Math.PI) / 180, rate: (6 * Math.PI) / 180, look: 800, deck: 140, range: 1000, near: 25 };
 const SEND = { idle: 3, again: 10, reach: 1500, ship: 6, shipAgain: 20 };
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached']);
 const SLOTS = [
@@ -64,6 +65,7 @@ export class SpaceDirector {
     this.forceAt = 0;
     this.fillAt = 0;
     this.w.flightWing = (u, s, top, low) => this.flightWing(u, s, top, low);
+    this.w.altitude = (u, dt) => this.altitude(u, dt);
     this.w.noLoops = true;
     this.w.rollScale = PACE.roll;
     this.w.liftScale = PACE.lift;
@@ -659,6 +661,22 @@ export class SpaceDirector {
     L.setOrder({ kind: 'attack', target: best });
   }
 
+  altitude(u, dt) {
+    if (u.isFighter || !u.isMobile || u.hyper || !SHIPS.has(u.sizeClass)) return;
+    const base = u.type.num('Layer_Z_Adjust', 0),
+      o = u.order,
+      T = u.target && !u.target.dead ? u.target : o && o.target && !o.target.dead ? o.target : null,
+      deck = ((u.id * 7919) % 5) - 2;
+    let want = T && !T.isFighter && !T.isSquad ? T.z || 0 : base + deck * ALT.deck;
+    want = clamp(want, base - ALT.range, base + ALT.range);
+    const dz = want - u.z,
+      aim = Math.abs(dz) < ALT.near || !(u.speed > 1) ? 0 : clamp(Math.atan2(dz, ALT.look), -ALT.pitch, ALT.pitch),
+      p0 = u.pitch || 0;
+    u.pitch = p0 + clamp(aim - p0, -ALT.rate * dt, ALT.rate * dt);
+    if (!aim && Math.abs(u.pitch) < 1e-3) u.pitch = 0;
+    if (u.pitch) u.z = clamp(u.z + Math.sin(u.pitch) * (u.speed || 0) * dt, base - ALT.range, base + ALT.range);
+  }
+
   forceSize(u) {
     const F = this.forceOf.get(u);
     return F ? F.members.length + 1 : 1;
@@ -670,6 +688,7 @@ export class SpaceDirector {
     this.flights = [];
     this.forces = [];
     if (this.w.flightWing) this.w.flightWing = null;
+    this.w.altitude = null;
     this.w.noLoops = false;
     this.w.rollScale = 1;
     this.w.liftScale = 1;

@@ -16,6 +16,7 @@ import { ShotModels } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
+import { unitOut, unitIn } from './sim.js';
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -1550,9 +1551,17 @@ export class Renderer {
           ? u.target
           : null;
       if (tg) {
-        want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
-        const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
-        lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        if (t.hp && (u.pitch || Math.abs(u.roll || 0) > 0.05)) {
+          const l = t.hp.local;
+          unitOut(u, l.x, l.y, l.z || 0, _tl);
+          unitIn(u, tg.x - (u.x + _tl.x), tg.y - (u.y + _tl.y), (tg.z || 0) - (u.z + _tl.z), _tl);
+          want = Math.atan2(_tl.y, _tl.x) - t.hp.facing;
+          lift = Math.atan2(_tl.z, Math.max(1, Math.hypot(_tl.x, _tl.y)));
+        } else {
+          want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
+          const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
+          lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        }
       }
       want = ((((want + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
       if (t.yawLimit < Math.PI) want = Math.max(-t.yawLimit, Math.min(t.yawLimit, want));
@@ -2133,7 +2142,8 @@ const _frustum = new THREE.Frustum(),
   _pm = new THREE.Matrix4(),
   _sphere = new THREE.Sphere();
 const _tq = new THREE.Quaternion(),
-  _up = new THREE.Vector3(0, 0, 1);
+  _up = new THREE.Vector3(0, 0, 1),
+  _tl = { x: 0, y: 0, z: 0 };
 const _sq = new THREE.Quaternion(),
   _sr = new THREE.Quaternion(),
   _sX = new THREE.Vector3(1, 0, 0),

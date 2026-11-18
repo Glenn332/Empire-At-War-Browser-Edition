@@ -2141,7 +2141,7 @@ class Game {
       u.cz = u.z;
       u.ch = u.heading;
       u.cr = roll;
-      if (u.isFighter) {
+      if (u.isFighter || u.pitch || u.cp) {
         const pitch = u.pitch || 0;
         u.pp = u.cp ?? pitch;
         u.cp = pitch;
@@ -2232,11 +2232,14 @@ class Game {
       let dh = ch - ph;
       if (dh > Math.PI) dh -= 2 * Math.PI;
       else if (dh < -Math.PI) dh += 2 * Math.PI;
+      let dr = cr - pr;
+      if (dr > Math.PI) dr -= 2 * Math.PI;
+      else if (dr < -Math.PI) dr += 2 * Math.PI;
       const x = (u.x = u.ix = px + (cx - px) * k),
         y = (u.y = u.iy = py + (cy - py) * k),
         z = (u.z = u.iz = pz + (cz - pz) * k);
       const h = (u.heading = u.ih = ph + dh * k),
-        roll = (u.roll = u.ir = pr + (cr - pr) * k);
+        roll = (u.roll = u.ir = pr + dr * k);
       const o = u.obj,
         e = o.matrix.elements,
         s = o.scale.x,
