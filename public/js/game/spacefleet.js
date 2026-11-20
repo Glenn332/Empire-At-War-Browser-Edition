@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { isSquadronType, isCompanyType, isUpgradeType, buildListFor } from './sim.js';
+import { Hangar, unitTypeOf } from './hangar.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -98,6 +99,37 @@ export class SpaceDirector {
       if (S && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass) && u.hasWeapons && !S.seen.includes(u.type)) S.seen.push(u.type);
     }
     this.sides = sides;
+    this.hangars = new Map();
+    for (const S of sides.values()) this.openHangar(S);
+  }
+
+  openHangar(S) {
+    const w = this.w,
+      st = w.units.find(u => !u.dead && u.isStation && u.player.team === S.team && u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY'));
+    if (!st || !S.types.length) return null;
+    let F = 0;
+    for (const u of w.units)
+      if (!u.dead && u.isFighter && u.player.team === S.team && u.model && u.model.box) {
+        const b = u.model.box;
+        F = Math.max(F, b.max.x - b.min.x, b.max.y - b.min.y);
+      }
+    const crafts = [...new Set(S.types)].map(unitTypeOf),
+      H = new Hangar(w, st, crafts, F || 30);
+    H.order = S.types.map(unitTypeOf);
+    H.next = 0;
+    for (let i = 0; i < H.slots.length; i++) H.stock(i, H.order[H.next++ % H.order.length]);
+    this.hangars.set(S.team, H);
+    return H;
+  }
+
+  hangarOf(team) {
+    const H = this.hangars && this.hangars.get(team);
+    if (H && (H.gone || H.station.dead)) {
+      H.dispose();
+      this.hangars.delete(team);
+      return null;
+    }
+    return H || null;
   }
 
   step(real) {
@@ -702,6 +734,7 @@ export class SpaceDirector {
   }
 
   dispose() {
+    if (this.hangars) for (const H of this.hangars.values()) H.dispose();
     for (const F of this.flights) for (const q of F.members.slice()) this.release(q);
     for (const F of this.forces) for (const u of F.members.slice()) this.freeShip(u);
     this.flights = [];

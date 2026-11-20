@@ -183,7 +183,7 @@ export function refreshDeploy(ss, all) {
       const L = leadOf(e),
         icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
         hp = ss.healthOf(e),
-        n = e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
+        n = e.isHangar ? `${e.ready} craft ready` : e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
       html += `<div class="ss-ship${e === ss.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div class="ss-nm">${esc(e.name)}</div><div class="ss-tg">${esc(n)}</div><div class="ss-hb"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? FOE : '#7dffb0'}"></i></div></div>`;
     }
     html += '</div>';
@@ -193,6 +193,12 @@ export function refreshDeploy(ss, all) {
   const e = ss.pick;
   if (!e) {
     ss.infoEl.innerHTML = '';
+    return;
+  }
+  if (e.isHangar) {
+    const types = [...new Set(e.H.slots.filter(x => x.type).map(x => x.type))],
+      icon = e.type && iconUrl(e.type.str('Icon_Name'));
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">Hangar</div><div class="ss-irole">Pilot · ${e.ready} of ${e.H.slots.length} pads ready</div><div class="ss-tip">You start on foot at the crew door. Walk to any parked fighter or bomber and press E to take off.<br>Parked here: ${esc(types.map(t => t.name.replace(/_/g, ' ')).join(', ') || 'none')}</div></div>`;
     return;
   }
   const L = leadOf(e),
@@ -242,6 +248,26 @@ export function drawMap(ss) {
   x.strokeRect(e0[0], e0[1], e1[0] - e0[0], e1[1] - e0[1]);
   x.setLineDash([]);
   const cands = new Set(ss.cands.map(leadOf));
+  if (ss.director && ss.director.hangars)
+    for (const Hg of ss.director.hangars.values()) {
+      if (Hg.gone) continue;
+      const pts = [
+        [-Hg.D / 2, -Hg.W / 2],
+        [Hg.D / 2, -Hg.W / 2],
+        [Hg.D / 2, Hg.W / 2],
+        [-Hg.D / 2, Hg.W / 2]
+      ].map(([a, b]) => Hg.toWorld(a, b, 0));
+      x.strokeStyle = Hg.team === team ? OWN : FOE;
+      x.lineWidth = Hg.team === team && ss.pick && ss.pick.isHangar ? 2.5 : 1.2;
+      x.beginPath();
+      pts.forEach((p, i) => {
+        const [qx, qy] = to(p.x, p.y);
+        if (i) x.lineTo(qx, qy);
+        else x.moveTo(qx, qy);
+      });
+      x.closePath();
+      x.stroke();
+    }
   for (const u of w.units) {
     if (u.dead || u.hyper || u.player.id < 0 || !u.targetableUnit) continue;
     const [px, py] = to(u.x, u.y),

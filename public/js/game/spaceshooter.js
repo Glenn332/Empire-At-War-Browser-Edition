@@ -9,6 +9,7 @@ import { modeAllows } from './firemodes.js';
 import { activeLoadScreen } from './loadscreen.js';
 import { SpaceDirector, isDecor } from './spacefleet.js';
 import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
+import { Walker, crewOf } from './hangar.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -33,6 +34,8 @@ const INTRO = { ms: 8500 };
 const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
 const BIG = new Set(['FRIGATE', 'CAPITAL', 'SUPER']);
 const VO_GAP = 7;
+const FOOT = { tall: 0.15, walk: 1.5, run: 3.4, reach: 0.8, back: 2.2, lift: 0.75, side: 0.3, pad: 0.3, aim: 0.55, every: 0.22, bolt: 70, far: 600 };
+const LAUNCH = { lift: 1.6, hover: 0.8, accel: 0.7, blend: 1.8, clear: 3, top: 0.85 };
 const ATK = { max: 2, time: 3.6, close: 110, extend: 3.2, gap: 1.4, ring: 950, reach: 2400 };
 const AIM = { base: 2.4 * DEG, move: 4.5 * DEG, boost: 1.5 * DEG, far: 1.5 * DEG, cone: 14 * DEG };
 const WSLOT = [
@@ -88,6 +91,7 @@ const TAKEN = { fighter: 0.45, ship: 0.7, dogfight: 2 };
 const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
 const SCORE = { FIGHTER: 100, BOMBER: 120, TRANSPORT: 150, CORVETTE: 300, FRIGATE: 600, CAPITAL: 1200, SUPER: 3000, STRUCTURE: 800 };
 const GROUPS = [
+  ['HANGAR', 'Hangar'],
   ['HERO', 'Heroes'],
   ['FIGHTER', 'Fighters'],
   ['BOMBER', 'Bombers'],
@@ -208,6 +212,14 @@ const HELP = {
   ]
 };
 
+const _fv = new THREE.Vector3(),
+  _fw = new THREE.Vector3(),
+  _fu = new THREE.Vector3(),
+  _fx = new THREE.Vector3(),
+  _fy = new THREE.Vector3();
+const _fa = { x: 0, y: 0, z: 0 },
+  _fb = { x: 0, y: 0, z: 0 },
+  _fq = new THREE.Quaternion();
 const _v = new THREE.Vector3(),
   _v2 = new THREE.Vector3(),
   _f = new THREE.Vector3(),
@@ -409,6 +421,9 @@ export class SpaceShooter {
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
     this.userSlow = false;
     this.stepAt = 0;
+    this.foot = null;
+    this.lift = null;
+    this.hangarPick = null;
     this.tVel = new THREE.Vector3();
     this.tTrack = { u: null, x: 0, y: 0, z: 0 };
     this.pip = { x: 0, y: 0, ok: false, at: 0 };
@@ -556,7 +571,7 @@ export class SpaceShooter {
     on(window, 'mousemove', e => this.mouseMove(e), true);
     on(window, 'wheel', e => this.wheel(e), { capture: true, passive: false });
     on(window, 'contextmenu', e => {
-      if (this.flying) e.preventDefault();
+      if (this.flying || this.state === 'foot') e.preventDefault();
     }, true);
     on(window, 'blur', () => {
       this.keys.clear();
@@ -597,13 +612,14 @@ export class SpaceShooter {
       }
       return;
     }
-    if (this.state !== 'fly' && this.state !== 'dead') return;
+    if (this.state !== 'fly' && this.state !== 'dead' && this.state !== 'foot') return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (this.state !== 'fly') return;
+    if (this.state !== 'fly' && this.state !== 'foot') return;
     const first = !this.keys.has(e.code);
     this.keys.add(e.code);
     if (!first || e.repeat) return;
+    if (this.state === 'foot') return this.footPress(e.code);
     this.press(e.code, e.shiftKey);
   }
 
@@ -638,12 +654,17 @@ export class SpaceShooter {
       }
       return;
     }
-    if (!this.flying && this.state !== 'dead') return;
+    if (!this.flying && this.state !== 'dead' && this.state !== 'foot') return;
     if (!this.inView(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!this.locks) {
       this.lockPointer();
+      return;
+    }
+    if (this.state === 'foot') {
+      if (e.button === 0) this.mouse.l = true;
+      else if (e.button === 2) this.mouse.r = true;
       return;
     }
     if (this.state !== 'fly') return;
@@ -671,14 +692,14 @@ export class SpaceShooter {
   }
 
   mouseMove(e) {
-    if (!this.flying || !this.locks) return;
+    if (!(this.flying || this.state === 'foot') || !this.locks) return;
     if (this.pad.active && Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) this.pad.active = false;
     this.mouse.dx += e.movementX || 0;
     this.mouse.dy += e.movementY || 0;
   }
 
   wheel(e) {
-    if (!this.flying && this.state !== 'dead') return;
+    if (!this.flying && this.state !== 'dead' && this.state !== 'foot') return;
     if (!this.inView(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -846,6 +867,20 @@ export class SpaceShooter {
       if (!b || v > b[1]) best.set(s.type, [s, v]);
     }
     for (const [s] of best.values()) out.push(s);
+    const H = this.director.hangarOf(me.team);
+    if (H) {
+      for (let i = out.length - 1; i >= 0; i--) if (out[i].isSquad) out.splice(i, 1);
+      const n = H.slots.filter((_, i) => H.ready(i)).length,
+        first = H.slots.find(x => x.type);
+      const E = (this.hangarPick ||= { isHangar: true, id: 'hangar', name: 'Hangar', H, type: null, x: 0, y: 0, sizeClass: 'HANGAR', healthFrac: 1, ready: 0 });
+      E.H = H;
+      E.type = first ? first.type : null;
+      E.x = H.x;
+      E.y = H.y;
+      E.ready = n;
+      E.healthFrac = H.slots.length ? n / H.slots.length : 0;
+      if (E.type) out.unshift(E);
+    }
     for (const u of w.units) {
       if (u.dead || u.player !== me || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon) continue;
       if (u.noAI && u.pilot !== this) continue;
@@ -857,6 +892,7 @@ export class SpaceShooter {
   }
 
   groupOf(e) {
+    if (e.isHangar) return 'HANGAR';
     if (heroOf(e)) return 'HERO';
     const c = e.sizeClass || leadOf(e).sizeClass;
     return c === 'STRUCTURE' ? 'CAPITAL' : c;
@@ -1287,6 +1323,7 @@ export class SpaceShooter {
       this.tone('empty');
       return;
     }
+    if (e.isHangar) return this.startFoot(e.H);
     this.take(e);
   }
 
@@ -1422,9 +1459,320 @@ export class SpaceShooter {
   }
 
   leave() {
+    if (this.state === 'foot') {
+      this.endFoot();
+      this.openDeploy();
+      return;
+    }
     if (!this.me) return;
+    this.lift = null;
     this.release();
     this.openDeploy();
+  }
+
+  startFoot(H) {
+    const g = this.game,
+      me = g.human,
+      P = H.F * FOOT.tall;
+    this.endFoot();
+    this.foot = { H, x: H.door.x + P * 3, y: 0, yaw: 0, pitch: 0.18, P, face: 0, near: -1, moving: false, boom: 1, aiming: false, aimK: 0, cool: 0, walker: new Walker(H.group, crewOf(me.factionName), P, me.color) };
+    this.state = 'foot';
+    this.deploy.classList.add('hidden');
+    this.card.classList.add('hidden');
+    document.body.classList.add('ss-fly');
+    try {
+      g.ui.select([]);
+    } catch {}
+    this.r.cameraOverride = dt => this.footCamera(dt);
+    this.setNear(Math.max(0.1, P * 0.06));
+    this.lockPointer();
+    this.say('Walk to any fighter or bomber and press E', COL.hud, 3);
+  }
+
+  endFoot() {
+    if (!this.foot) return;
+    this.foot.walker.dispose();
+    this.foot = null;
+  }
+
+  footStep(real) {
+    const F = this.foot,
+      H = F.H;
+    if (H.gone) {
+      this.endFoot();
+      this.openDeploy();
+      return;
+    }
+    const g = this.game,
+      P = F.P,
+      paused = !!g.paused || !!(g.menus && g.menus.open);
+    F.yaw -= this.mouse.dx * 0.0032 * CFG.sens;
+    F.pitch = clamp(F.pitch + this.mouse.dy * 0.0028 * CFG.sens * (CFG.invert ? -1 : 1), -0.7, 1);
+    this.mouse.dx = this.mouse.dy = 0;
+    const pad = this.pad;
+    if (pad.active) {
+      F.yaw -= pad.rx * real * PADC.look * CFG.sens;
+      F.pitch = clamp(F.pitch + pad.ry * real * PADC.lift * CFG.sens, -0.7, 1);
+    }
+    let fw = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0),
+      st = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    if (pad.active && (pad.lx || pad.ly)) {
+      fw = -pad.ly;
+      st = pad.lx;
+    }
+    const run = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (pad.active && pad.held[BTN.LS]),
+      len = Math.hypot(fw, st),
+      moving = !paused && len > 0.05;
+    F.moving = moving;
+    if (moving) {
+      const sp = P * (run ? FOOT.run : FOOT.walk) * real,
+        cy = Math.cos(F.yaw),
+        sy = Math.sin(F.yaw),
+        mx = (cy * fw + sy * st) / Math.max(1, len),
+        my = (sy * fw - cy * st) / Math.max(1, len);
+      let nx = F.x + mx * sp,
+        ny = F.y + my * sp;
+      nx = clamp(nx, -H.D / 2 + P * 0.6, H.D / 2 - P * 1.5);
+      ny = clamp(ny, -H.W / 2 + P * 0.6, H.W / 2 - P * 0.6);
+      for (const sl of H.slots) {
+        if (!sl.holder) continue;
+        const dx = nx - sl.x,
+          dy = ny - sl.y,
+          d = Math.hypot(dx, dy),
+          R = H.F * 0.42;
+        if (d < R && d > 1e-3) {
+          nx = sl.x + (dx / d) * R;
+          ny = sl.y + (dy / d) * R;
+        }
+      }
+      F.x = nx;
+      F.y = ny;
+      const want = Math.atan2(my, mx),
+        e = Math.atan2(Math.sin(want - F.face), Math.cos(want - F.face));
+      F.face += e * Math.min(1, real * 10);
+    }
+    const aiming = !paused && (this.mouse.r || this.mouse.l || (pad.active && (pad.held[BTN.LT] || pad.held[BTN.RT])));
+    F.aiming = aiming;
+    F.aimK += ((aiming ? 1 : 0) - F.aimK) * Math.min(1, real * 10);
+    if (aiming) F.face = F.yaw;
+    F.walker.set(F.x, F.y, 0, F.face);
+    F.walker.play(moving ? 'MOVE' : aiming ? 'ATTACKIDLE' : 'IDLE');
+    F.walker.step(real, moving ? (run ? 1.25 : 0.75) : 1);
+    F.cool -= real;
+    if (!paused && (this.mouse.l || (pad.active && pad.held[BTN.RT])) && F.cool <= 0) {
+      F.cool = FOOT.every;
+      this.footFire();
+    }
+    this.stepBolts(real);
+    let near = -1,
+      bd = (H.F * FOOT.reach) ** 2;
+    H.slots.forEach((sl, i) => {
+      if (!H.ready(i)) return;
+      const d = (sl.x - F.x) ** 2 + (sl.y - F.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        near = i;
+      }
+    });
+    F.near = near;
+  }
+
+  footFire() {
+    const F = this.foot,
+      H = F.H,
+      cam = this.r.camera,
+      w = this.world;
+    _fv.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const o = cam.position,
+      L = H.toLocal(o.x, o.y, o.z, _fa),
+      d = [H.cos * _fv.x + H.sin * _fv.y, H.cos * _fv.y - H.sin * _fv.x, _fv.z],
+      lo = [-H.D / 2, -H.W / 2, 0],
+      hi = [H.D / 2, H.W / 2, H.H],
+      p = [L.x, L.y, L.z];
+    let best = FOOT.far;
+    for (let k = 0; k < 3; k++) {
+      if (k === 0 && d[k] > 0) continue;
+      const t = d[k] > 1e-6 ? (hi[k] - p[k]) / d[k] : d[k] < -1e-6 ? (lo[k] - p[k]) / d[k] : Infinity;
+      if (t > 0) best = Math.min(best, t);
+    }
+    for (const sl of H.slots) {
+      if (!sl.holder) continue;
+      const cx = sl.x - L.x,
+        cy = sl.y - L.y,
+        cz = sl.rest - L.z,
+        tc = cx * d[0] + cy * d[1] + cz * d[2],
+        r = H.F * 0.45;
+      if (tc <= 0) continue;
+      const m2 = cx * cx + cy * cy + cz * cz - tc * tc;
+      if (m2 < r * r) best = Math.min(best, tc - Math.sqrt(r * r - m2));
+    }
+    const hit = _fw.copy(o).addScaledVector(_fv, best),
+      from = F.walker.muzzleWorld(_fu),
+      crew = crewOf(this.game.human.factionName),
+      type = crew && crew.type,
+      projName = type ? (type.str('Projectile_Types').split(',')[0] || '').trim() : '',
+      proj = projName ? db.type(projName) : null,
+      col = proj ? proj.vec('Projectile_Laser_Color', [255, 90, 70, 255]) : [255, 90, 70, 255],
+      len = F.P * 1.1,
+      mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(col[0] / 255, col[1] / 255, col[2] / 255), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }),
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(F.P * 0.05, F.P * 0.05, len, 6), mat),
+      dir = _fx.copy(hit).sub(from),
+      dist = dir.length() || 1;
+    dir.divideScalar(dist);
+    mesh.position.copy(from);
+    mesh.quaternion.setFromUnitVectors(_fy.set(0, 1, 0), dir);
+    this.r.scene.add(mesh);
+    (this.bolts ||= []).push({ mesh, dir: dir.clone(), left: dist, speed: F.P * FOOT.bolt, col });
+    this.r.spawnParticle?.(from.x, from.y, from.z, 0, 0, 0, F.P * 0.25, F.P * 0.4, 0.06, col[0] / 255, col[1] / 255, col[2] / 255, 1);
+    const sfx = type && proj ? fireSound(type, proj) : '';
+    if (sfx) w.audio.play(sfx, from.x, from.y);
+  }
+
+  stepBolts(dt) {
+    const B = this.bolts;
+    if (!B || !B.length) return;
+    for (let i = B.length - 1; i >= 0; i--) {
+      const b = B[i],
+        step = Math.min(b.left, b.speed * dt);
+      b.mesh.position.addScaledVector(b.dir, step);
+      b.left -= step;
+      if (b.left > 1e-3) continue;
+      const p = b.mesh.position,
+        c = b.col,
+        sz = this.foot ? this.foot.P : 4;
+      this.r.spawnParticle?.(p.x, p.y, p.z, 0, 0, 0, sz * 0.3, sz * 0.6, 0.18, c[0] / 255, c[1] / 255, c[2] / 255, 1);
+      this.r.scene.remove(b.mesh);
+      b.mesh.geometry.dispose();
+      b.mesh.material.dispose();
+      B.splice(i, 1);
+    }
+  }
+
+  footCamera() {
+    const F = this.foot,
+      cam = this.r.camera;
+    if (!F) return;
+    const H = F.H,
+      P = F.P,
+      cy = Math.cos(F.yaw),
+      sy = Math.sin(F.yaw),
+      cp = Math.cos(F.pitch),
+      sp = Math.sin(F.pitch),
+      hx = F.x,
+      hy = F.y,
+      hz = P * 0.92,
+      side = P * FOOT.side,
+      bk = P * FOOT.back * (1 - (1 - FOOT.aim) * (F.aimK || 0)),
+      bx = -cy * cp * bk + sy * side,
+      by = -sy * cp * bk - cy * side,
+      bz = sp * bk + P * FOOT.lift * 0.3,
+      m = P * FOOT.pad,
+      lo = [-H.D / 2 + m, -H.W / 2 + m, m],
+      hi = [H.D / 2 + H.F * 3, H.W / 2 - m, H.H - m],
+      hv = [hx, hy, hz],
+      bv = [bx, by, bz];
+    let t = 1;
+    for (let k = 0; k < 3; k++) {
+      if (bv[k] > 1e-6) t = Math.min(t, (hi[k] - hv[k]) / bv[k]);
+      else if (bv[k] < -1e-6) t = Math.min(t, (lo[k] - hv[k]) / bv[k]);
+    }
+    t = clamp(t, 0.12, 1);
+    F.boom = t < F.boom ? t : F.boom + (t - F.boom) * 0.15;
+    const k = clamp(F.boom, 0.12, 1),
+      cx = hx + bx * k,
+      cyy = hy + by * k,
+      cz = hz + bz * k;
+    const a = H.toWorld(cx, cyy, cz, _fa),
+      b = H.toWorld(hx + cy * cp * P * 8 + sy * side, hy + sy * cp * P * 8 - cy * side, hz - sp * P * 8, _fb);
+    cam.position.set(a.x, a.y, a.z);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(b.x, b.y, b.z);
+    if (cam.fov !== 70) {
+      cam.fov = 70;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  footPress(code) {
+    const F = this.foot;
+    if (!F) return;
+    if (code === 'KeyE') return this.board(F.near);
+    if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
+    if (code === 'KeyH') return this.toggleHelp();
+  }
+
+  board(i) {
+    const F = this.foot;
+    if (!F || i < 0) {
+      this.tone('empty');
+      return;
+    }
+    const H = F.H,
+      sl = H.slots[i];
+    if (!H.ready(i)) return;
+    const type = sl.type,
+      w = this.world,
+      me = this.game.human,
+      at = H.padWorld(i),
+      cam = this.r.camera,
+      cam0 = { p: cam.position.clone(), q: cam.quaternion.clone() },
+      lx = sl.x,
+      ly = sl.y,
+      lz = sl.rest || H.F * 0.2;
+    const q = w.spawn(type, me, at.x, at.y, H.yaw);
+    if (!q || !q.isSquad || !q.fighters[0]) return;
+    for (const f of q.fighters) {
+      f.z = at.z;
+      f.speed = 0;
+      f.pitch = 0;
+      f.roll = 0;
+    }
+    H.clear(i);
+    this.endFoot();
+    this.take(q);
+    this.lift = { H, i, t: 0, lx, ly, lz, z0: lz, v: 0, cam0 };
+    this.say(`${q.name}: lifting off`, COL.hud, 1.6);
+  }
+
+  liftStep(u, dt) {
+    const L = this.lift,
+      H = L.H,
+      F = H.F;
+    this.qPrev.copy(this.q);
+    this.stepAt = performance.now();
+    L.t += dt;
+    const top = u.maxSpeed * u.bonus.speed * u.mods.speed,
+      hover = L.z0 + F * LAUNCH.hover;
+    let pitch = 0;
+    if (L.t < LAUNCH.lift) {
+      const k = L.t / LAUNCH.lift,
+        e = k * k * (3 - 2 * k);
+      L.lz = L.z0 + (hover - L.z0) * e;
+      L.v = 0;
+      pitch = 0.05 * Math.sin(k * Math.PI);
+    } else {
+      L.v = Math.min(top * LAUNCH.top, L.v + top * LAUNCH.accel * dt);
+      L.lx += L.v * dt;
+      L.lz += (Math.max(hover, H.H * 0.45) - L.lz) * Math.min(1, dt * 1.2);
+    }
+    if (H.gone) L.lx = H.D / 2 + F * LAUNCH.clear + 1;
+    const P = H.toWorld(L.lx, L.ly, L.lz, _fa);
+    u.x = P.x;
+    u.y = P.y;
+    u.z = P.z;
+    u.speed = L.v;
+    this.fromEuler(H.yaw, pitch, 0, this.q);
+    _f.copy(X).applyQuaternion(this.q);
+    this.vel.copy(_f).multiplyScalar(L.v);
+    this.av.p = this.av.y = this.av.r = 0;
+    this.stick.x = this.stick.y = 0;
+    this.toEuler(u, this.q);
+    u.syncObj();
+    if (L.lx > H.D / 2 + F * LAUNCH.clear) {
+      this.lift = null;
+      this.throttle = clamp(L.v / Math.max(1, top), 0.35, 1);
+      this.say('Clear of the hangar - you have control', COL.own, 2);
+    }
   }
 
   setNear(n) {
@@ -2120,6 +2468,7 @@ export class SpaceShooter {
 
   fighterStep(u, dt) {
     if (u !== this.me) return;
+    if (this.lift) return this.liftStep(u, dt);
     const w = this.world,
       F = w.flight(u),
       c = this.ctl;
@@ -2246,6 +2595,13 @@ export class SpaceShooter {
   }
 
   crash(u, nx, ny, nz) {
+    const hs = this.director.hangars;
+    if (hs)
+      for (const H of hs.values()) {
+        if (H.gone) continue;
+        const r = Math.max(2, (u.hitRadius || 6) * 0.5);
+        if (H.solid(nx, ny, nz, r) && !H.solid(u.x, u.y, u.z, r)) return H.hitFrom(u.x, u.y, u.z);
+      }
     const w = this.world,
       G = w.obstacleGrid;
     if (!G) return null;
@@ -2824,6 +3180,10 @@ export class SpaceShooter {
       }
       return;
     }
+    if (this.state === 'foot') {
+      this.footStep(real);
+      return;
+    }
     if (this.state === 'dead') {
       this.pain = Math.max(0, this.pain - real * 0.6);
       if (now - this.deathAt > 3800) this.openDeploy();
@@ -3257,6 +3617,14 @@ export class SpaceShooter {
       cam.lookAt(_v);
       const top = u.maxSpeed || 1;
       fov = 68 + this.pull * 12 + clamp(u.speed / top, 0, 1.8) * 3;
+      const L = this.lift;
+      if (L && L.cam0 && L.t < LAUNCH.blend) {
+        const k = L.t / LAUNCH.blend,
+          e = k * k * (3 - 2 * k);
+        _fq.copy(cam.quaternion);
+        cam.position.lerpVectors(L.cam0.p, cam.position, e);
+        cam.quaternion.slerpQuaternions(L.cam0.q, _fq, e);
+      }
     } else {
       const D = S * 2.2 * this.cam.dist + 60,
         Hh = Math.max(u.height || 0, S * 0.25);
@@ -3302,6 +3670,10 @@ export class SpaceShooter {
 
   overlay(g) {
     if (this.state === 'intro') return !!this.introAt;
+    if (this.state === 'foot') {
+      this.drawFoot(g, this.r.width, this.r.height);
+      return true;
+    }
     if (this.state !== 'fly' && this.state !== 'dead') return false;
     const W = this.r.width,
       H = this.r.height;
@@ -3442,6 +3814,30 @@ export class SpaceShooter {
   screenRadius(o, d) {
     const H = this.r.height;
     return (sizeOf(o) / Math.max(1, d)) * (H / 2) / Math.tan((this.r.camera.fov * DEG) / 2);
+  }
+
+  drawFoot(g, W, H) {
+    const F = this.foot;
+    if (!F) return;
+    g.save();
+    g.fillStyle = 'rgba(232,244,255,0.8)';
+    g.beginPath();
+    g.arc(W / 2, H / 2, 2, 0, Math.PI * 2);
+    g.fill();
+    g.textAlign = 'center';
+    if (F.near >= 0) {
+      const sl = F.H.slots[F.near],
+        t = sl.type;
+      g.font = `600 ${Math.round(H * 0.024)}px ${FONT}`;
+      g.fillStyle = COL.hud;
+      g.fillText(`E   Board ${t ? (db.t(t.str('Text_ID')) || t.name) : 'craft'}`, W / 2, H * 0.64);
+    } else {
+      g.font = `500 ${Math.round(H * 0.018)}px ${FONT}`;
+      g.fillStyle = COL.dim;
+      g.fillText('Walk to a fighter or bomber  \u00b7  Shift to run  \u00b7  Enter for the ship list', W / 2, H * 0.92);
+    }
+    this.drawTickets(g);
+    g.restore();
   }
 
   drawHitMarks(g, x, y) {
@@ -4318,6 +4714,7 @@ export class SpaceShooter {
     this.deploy.remove();
     this.card.remove();
     this.resume.remove();
+    this.endFoot();
     this.introEl.remove();
     this.setEl?.remove();
     this.annEl.remove();
