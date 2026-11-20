@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { isSquadronType, isCompanyType, isUpgradeType, buildListFor } from './sim.js';
-import { Hangar, unitTypeOf } from './hangar.js';
+import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -20,6 +20,7 @@ const shipType = t => {
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
 const ALT = { pitch: (15 * Math.PI) / 180, rate: (6 * Math.PI) / 180, look: 800, deck: 140, range: 1000, near: 25 };
+const WAVE = { every: 15, first: 3, gap: 0.35, run: 5.5, tall: 0.15, keep: 2 };
 const SEND = { idle: 3, again: 10, reach: 1500, ship: 6, shipAgain: 20 };
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached']);
 const SLOTS = [
@@ -116,14 +117,133 @@ export class SpaceDirector {
     const crafts = [...new Set(S.types)].map(unitTypeOf),
       H = new Hangar(w, st, crafts, F || 30);
     H.order = S.types.map(unitTypeOf);
+    H.squads = S.types;
     H.next = 0;
+    H.nextWave = w.time + WAVE.first;
+    H.crew = [];
+    H.side = S;
     for (let i = 0; i < H.slots.length; i++) H.stock(i, H.order[H.next++ % H.order.length]);
     this.hangars.set(S.team, H);
     return H;
   }
 
+  waves(real) {
+    if (!this.hangars) return;
+    const w = this.w,
+      dt = real * (this.game.speed || 1);
+    for (const team of [...this.hangars.keys()]) {
+      const H = this.hangarOf(team);
+      if (!H) continue;
+      if (w.time >= H.nextWave && !this.game.paused) {
+        H.nextWave += WAVE.every;
+        if (H.nextWave < w.time) H.nextWave = w.time + WAVE.every;
+        this.wave(H.side, H);
+      }
+      if (!this.game.paused) this.walkCrew(H, dt);
+    }
+  }
+
+  wave(S, H) {
+    for (let i = 0; i < H.slots.length; i++) {
+      const sl = H.slots[i];
+      if (!sl.type && !sl.busy && !sl.loading) H.stock(i, H.order[H.next++ % H.order.length]);
+    }
+    if (this.s && this.s.onWave) this.s.onWave(H);
+    let need = this.cap - this.count(S) - H.crew.length;
+    if (S.full && S.tickets <= 0) need = 0;
+    if (!S.full) need = Math.max(need, 2);
+    if (need <= 0) return;
+    const P = H.F * WAVE.tall,
+      color = H.player && H.player.id >= 0 ? H.player.color : null,
+      crew = crewOf(H.player.factionName),
+      door = H.door,
+      free = H.slots
+        .map((sl, i) => [sl, i])
+        .filter(([, i]) => H.ready(i))
+        .sort((a, b) => (a[0].x - door.x) ** 2 + (a[0].y - door.y) ** 2 - ((b[0].x - door.x) ** 2 + (b[0].y - door.y) ** 2));
+    const keep = this.s && this.s.wantsPad && this.s.wantsPad(H) ? WAVE.keep : 0;
+    free.slice(keep, keep + need).forEach(([sl, i], k) => {
+      const c = { i, sl, walker: new Walker(H.group, crew, P, color), x: door.x, y: door.y + (k % 3 - 1) * P * 0.8, tx: sl.x - H.F * 0.55, ty: sl.y, delay: k * WAVE.gap, P, face: 0 };
+      c.walker.holder.visible = false;
+      sl.busy = c;
+      H.crew.push(c);
+    });
+  }
+
+  walkCrew(H, dt) {
+    for (let k = H.crew.length - 1; k >= 0; k--) {
+      const c = H.crew[k];
+      if (c.delay > 0) {
+        c.delay -= dt;
+        continue;
+      }
+      if (c.walker.inst) c.walker.holder.visible = true;
+      const dx = c.tx - c.x,
+        dy = c.ty - c.y,
+        d = Math.hypot(dx, dy),
+        step = c.P * WAVE.run * dt;
+      if (d <= step) {
+        c.walker.dispose();
+        H.crew.splice(k, 1);
+        this.launchAI(H, c);
+        continue;
+      }
+      c.x += (dx / d) * step;
+      c.y += (dy / d) * step;
+      c.face = Math.atan2(dy, dx);
+      c.walker.set(c.x, c.y, 0, c.face);
+      c.walker.play('MOVE');
+      c.walker.step(dt, 1.25);
+    }
+  }
+
+  launchAI(H, c) {
+    const w = this.w,
+      S = H.side,
+      sl = c.sl,
+      i = c.i,
+      type = sl.type;
+    if (!type || H.gone) {
+      sl.busy = null;
+      return;
+    }
+    const at = H.padWorld(i),
+      player = S.players.includes(this.game.human) ? this.game.human : H.player,
+      q = w.spawn(type, player, at.x, at.y, H.yaw);
+    const slot = { x: sl.x, y: sl.y, rest: sl.rest };
+    H.clear(i);
+    if (!q || !q.isSquad || !q.fighters[0]) return;
+    for (const f of q.fighters) {
+      f.z = at.z;
+      f.speed = 0;
+    }
+    if (S.full) S.tickets = Math.max(0, S.tickets - 1);
+    S.sent++;
+    new Launcher(H, slot, q, (sq, u) => {
+      const m = H.mouthWorld(),
+        dx = Math.cos(H.yaw),
+        dy = Math.sin(H.yaw);
+      u.speed = Math.max(u.speed, u.maxSpeed * 0.6);
+      sq.setOrder({ kind: 'attackmove', x: clamp(m.x + dx * 2500, w.min.x, w.max.x), y: clamp(m.y + dy * 2500, w.min.y, w.max.y) });
+    });
+  }
+
+  waveIn(team) {
+    const H = this.hangarOf(team);
+    return H ? Math.max(0, H.nextWave - this.w.time) : null;
+  }
+
   hangarOf(team) {
     const H = this.hangars && this.hangars.get(team);
+    if (H && !H.gone && H.station.dead) {
+      const old = H.station,
+        next = this.w.units.find(u => !u.dead && u.isStation && u.player.team === team && Math.hypot(u.x - old.x, u.y - old.y) < (old.radius || 300) + 200);
+      if (next) {
+        H.station = next;
+        H.player = next.player;
+        H.place();
+      }
+    }
     if (H && (H.gone || H.station.dead)) {
       H.dispose();
       this.hangars.delete(team);
@@ -143,6 +263,7 @@ export class SpaceDirector {
       this.splitAt = w.time;
       this.split();
     }
+    this.waves(real);
     if (w.time - this.fillAt >= FILL.every) {
       this.fillAt = w.time;
       this.fill();
@@ -224,6 +345,7 @@ export class SpaceDirector {
       this.cap = fleetCfg().cap;
       S.field = this.count(S);
       if (S.field >= this.cap) S.full = true;
+      if (S.full && this.hangarOf(S.team)) continue;
       if (S.field >= this.cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
       const type = S.types[S.next++ % S.types.length],
         player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
@@ -734,7 +856,11 @@ export class SpaceDirector {
   }
 
   dispose() {
-    if (this.hangars) for (const H of this.hangars.values()) H.dispose();
+    if (this.hangars)
+      for (const H of this.hangars.values()) {
+        for (const c of H.crew || []) c.walker.dispose();
+        H.dispose();
+      }
     for (const F of this.flights) for (const q of F.members.slice()) this.release(q);
     for (const F of this.forces) for (const u of F.members.slice()) this.freeShip(u);
     this.flights = [];

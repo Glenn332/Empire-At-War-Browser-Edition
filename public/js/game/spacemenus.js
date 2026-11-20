@@ -162,6 +162,8 @@ export function refreshDeploy(ss, all) {
   const tk = ss.tickets(),
     sd = ss.sides();
   ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${tk.ours} tickets` : ''}`;
+  const ww = ss.waitWave && ss.director.waveIn(ss.game.human.team);
+  ss.launchBtn.textContent = ss.waitWave ? `Next wave ${Math.ceil(ww || 0)}s` : 'Launch';
   const S = ss.score;
   ss.scoreEl.textContent = `Press Enter or Launch  ·  score ${S.points}, ${S.kills} kills, ${S.assists} assists`;
   drawMap(ss);

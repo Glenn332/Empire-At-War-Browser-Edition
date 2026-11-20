@@ -335,7 +335,7 @@ export class Walker {
       this.holder.visible = true;
       this.play(this.kind || 'IDLE', true);
     });
-    for (const k of ['IDLE', 'MOVE', 'ATTACKIDLE']) loadALA(animName(crew.anim, k)).then(a => {
+    for (const k of ['IDLE', 'MOVE', 'ATTACKIDLE']) Promise.resolve(loadALA(animName(crew.anim, k))).then(a => {
       if (a) this.clips[k] = a;
       if (this.inst && k === this.kind) this.play(k, true);
     });
@@ -370,6 +370,75 @@ export class Walker {
   dispose() {
     this.gone = true;
     this.parent.remove(this.holder);
+  }
+}
+
+export const LIFT = { lift: 1.6, hover: 0.8, accel: 0.7, clear: 3, top: 0.85 };
+
+export class Launcher {
+  constructor(H, slot, q, done) {
+    const u = q.fighters[0];
+    this.H = H;
+    this.q = q;
+    this.u = u;
+    this.t = 0;
+    this.lx = slot.x;
+    this.ly = slot.y;
+    this.z0 = slot.rest || H.F * 0.2;
+    this.lz = this.z0;
+    this.v = 0;
+    this.done = done;
+    q.pilot = this;
+    u.pilot = this;
+  }
+
+  fighterStep(u, dt) {
+    const H = this.H,
+      F = H.F,
+      top = u.maxSpeed * u.bonus.speed * u.mods.speed,
+      hover = this.z0 + F * LIFT.hover;
+    this.t += dt;
+    let pitch = 0;
+    if (this.t < LIFT.lift) {
+      const k = this.t / LIFT.lift,
+        e = k * k * (3 - 2 * k);
+      this.lz = this.z0 + (hover - this.z0) * e;
+      pitch = 0.05 * Math.sin(k * Math.PI);
+    } else {
+      this.v = Math.min(top * LIFT.top, this.v + top * LIFT.accel * dt);
+      this.lx += this.v * dt;
+      this.lz += (Math.max(hover, H.H * 0.45) - this.lz) * Math.min(1, dt * 1.2);
+    }
+    if (H.gone) this.lx = H.D / 2 + F * LIFT.clear + 1;
+    const p = H.toWorld(this.lx, this.ly, this.lz, _p);
+    u.x = p.x;
+    u.y = p.y;
+    u.z = p.z;
+    u.heading = H.yaw;
+    u.pitch = pitch;
+    u.roll = 0;
+    u.speed = this.v;
+    u.syncObj();
+    if (this.lx > H.D / 2 + F * LIFT.clear) this.free();
+  }
+
+  squadStep(s) {
+    const L = s.fighters[0];
+    if (!L) return;
+    s.x = L.x;
+    s.y = L.y;
+    s.heading = L.heading;
+    s.mode = 'move';
+    s.target = null;
+    s.fireTarget = null;
+  }
+
+  free() {
+    const q = this.q,
+      u = this.u;
+    if (q.pilot === this) q.pilot = null;
+    if (u.pilot === this) u.pilot = null;
+    if (this.done) this.done(q, u);
   }
 }
 

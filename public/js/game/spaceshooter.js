@@ -36,6 +36,7 @@ const BIG = new Set(['FRIGATE', 'CAPITAL', 'SUPER']);
 const VO_GAP = 7;
 const FOOT = { tall: 0.15, walk: 1.5, run: 3.4, reach: 0.8, back: 2.2, lift: 0.75, side: 0.3, pad: 0.3, aim: 0.55, every: 0.22, bolt: 70, far: 600 };
 const LAUNCH = { lift: 1.6, hover: 0.8, accel: 0.7, blend: 1.8, clear: 3, top: 0.85 };
+const DOCK = { speed: 0.55, glide: 1.8, settle: 1.2 };
 const ATK = { max: 2, time: 3.6, close: 110, extend: 3.2, gap: 1.4, ring: 950, reach: 2400 };
 const AIM = { base: 2.4 * DEG, move: 4.5 * DEG, boost: 1.5 * DEG, far: 1.5 * DEG, cone: 14 * DEG };
 const WSLOT = [
@@ -162,6 +163,24 @@ ${MENU_CSS}
 .ss-resume { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 62; padding: 10px 22px; font: 600 14px ${FONT}; letter-spacing: .2em; color: #8fdcff; background: rgba(4,12,22,.85); border: 1px solid rgba(143,220,255,.5); pointer-events: none; text-transform: uppercase; }
 `;
 
+const FOOT_HELP = [
+  ['W A S D', 'Walk'],
+  ['Shift', 'Run'],
+  ['Mouse', 'Look'],
+  ['Right button', 'Aim your blaster'],
+  ['Left button', 'Fire'],
+  ['E', 'Board the fighter or bomber in front of you'],
+  ['Enter', 'Back to the ship list'],
+  ['H', 'Show or hide these controls']
+];
+const FOOT_PAD_HELP = [
+  ['Left stick', 'Walk (L3 to run)'],
+  ['Right stick', 'Look'],
+  ['LT / RT', 'Aim / fire your blaster'],
+  ['A', 'Board the fighter or bomber in front of you'],
+  ['Menu', 'Back to the ship list'],
+  ['View', 'Show or hide these controls']
+];
 const HELP = {
   fighter: [
     ['Mouse', 'Pitch and yaw'],
@@ -182,6 +201,7 @@ const HELP = {
     ['Shift + arrow', 'All power to that system'],
     ['C (hold)', 'Look around'],
     ['B / wheel', 'Camera distance'],
+    ['E (slow, in your hangar)', 'Land on a free pad'],
     ['Enter', 'Change ship'],
     ['H', 'Show or hide these controls']
   ],
@@ -423,6 +443,8 @@ export class SpaceShooter {
     this.stepAt = 0;
     this.foot = null;
     this.lift = null;
+    this.waitWave = null;
+    this.home = null;
     this.hangarPick = null;
     this.tVel = new THREE.Vector3();
     this.tTrack = { u: null, x: 0, y: 0, z: 0 };
@@ -727,6 +749,7 @@ export class SpaceShooter {
     if (k === 'R') return this.targetAttacker();
     if (/^[1-6]$/.test(k)) return this.ability(+k - 1);
     if (fighter) {
+      if (k === 'E' && this.landPad(this.me)) return this.land();
       if (k === 'T') return this.targetAtReticle(false);
       if (k === 'V') return this.cycleSub(1);
       if (k === 'X') return this.countermeasure();
@@ -874,12 +897,12 @@ export class SpaceShooter {
         first = H.slots.find(x => x.type);
       const E = (this.hangarPick ||= { isHangar: true, id: 'hangar', name: 'Hangar', H, type: null, x: 0, y: 0, sizeClass: 'HANGAR', healthFrac: 1, ready: 0 });
       E.H = H;
-      E.type = first ? first.type : null;
+      E.type = first ? first.type : H.order && H.order[0] ? H.order[0] : null;
       E.x = H.x;
       E.y = H.y;
       E.ready = n;
       E.healthFrac = H.slots.length ? n / H.slots.length : 0;
-      if (E.type) out.unshift(E);
+      out.unshift(E);
     }
     for (const u of w.units) {
       if (u.dead || u.player !== me || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon) continue;
@@ -1294,6 +1317,7 @@ export class SpaceShooter {
   }
 
   choose(e, move = true) {
+    if (!e || !e.isHangar) this.waitWave = null;
     this.pick = e;
     this.launchBtn.disabled = !e;
     const ui = this.game.ui;
@@ -1323,7 +1347,11 @@ export class SpaceShooter {
       this.tone('empty');
       return;
     }
-    if (e.isHangar) return this.startFoot(e.H);
+    if (e.isHangar) {
+      this.waitWave = e.H;
+      this.say('Joining the next wave', COL.hud, 1.5);
+      return;
+    }
     this.take(e);
   }
 
@@ -1466,16 +1494,123 @@ export class SpaceShooter {
     }
     if (!this.me) return;
     this.lift = null;
+    this.freeHome();
     this.release();
     this.openDeploy();
   }
 
-  startFoot(H) {
+  wantsPad(H) {
+    return this.waitWave === H || (this.state === 'foot' && !!this.foot && this.foot.H === H);
+  }
+
+  onWave(H) {
+    if (this.waitWave === H && this.state === 'deploy') {
+      this.waitWave = null;
+      this.startFoot(H);
+    }
+  }
+
+  landPad(u) {
+    const H = this.director.hangarOf(this.game.human.team);
+    if (!H || this.kind !== 'fighter' || this.lift || !u || u.dead) return null;
+    const top = u.maxSpeed * u.bonus.speed * u.mods.speed;
+    if (!H.inside(u.x, u.y, u.z, -H.F * 0.2) || u.speed > top * DOCK.speed) return null;
+    const p = H.toLocal(u.x, u.y, u.z, _fa);
+    let best = -1,
+      bd = Infinity;
+    H.slots.forEach((sl, i) => {
+      if (sl.loading || (sl.busy && sl.busy !== 'home') || (sl.type && sl.busy !== 'home')) return;
+      const d = (sl.x - p.x) ** 2 + (sl.y - p.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    });
+    return best >= 0 ? { H, i: best } : null;
+  }
+
+  freeHome() {
+    const h = this.home;
+    this.home = null;
+    if (!h) return;
+    const sl = h.H.slots[h.i];
+    if (sl && sl.busy === 'home') sl.busy = null;
+  }
+
+  land() {
+    const u = this.me,
+      P = this.landPad(u);
+    if (!P) {
+      this.tone('empty');
+      return;
+    }
+    const { H, i } = P,
+      sl = H.slots[i],
+      p = H.toLocal(u.x, u.y, u.z, _fa);
+    if (this.home && (this.home.H !== H || this.home.i !== i)) this.freeHome();
+    this.home = null;
+    sl.busy = 'me';
+    this.lift = { H, i, mode: 'land', t: 0, fx: p.x, fy: p.y, fz: p.z, q0: this.q.clone(), rest: H.F * 0.35 };
+    this.say('Landing', COL.hud, 1.2);
+  }
+
+  landStep(u, dt) {
+    const L = this.lift,
+      H = L.H,
+      F = H.F,
+      sl = H.slots[L.i];
+    this.qPrev.copy(this.q);
+    this.stepAt = performance.now();
+    L.t += dt;
+    const above = { x: sl.x, y: sl.y, z: L.rest + F * 0.8 },
+      ease = k => k * k * (3 - 2 * k);
+    let lx, ly, lz;
+    if (L.t < DOCK.glide) {
+      const k = ease(L.t / DOCK.glide);
+      lx = L.fx + (above.x - L.fx) * k;
+      ly = L.fy + (above.y - L.fy) * k;
+      lz = L.fz + (above.z - L.fz) * k;
+      this.q.slerpQuaternions(L.q0, this.fromEuler(H.yaw, 0, 0, _fq), k);
+    } else {
+      const k = ease(Math.min(1, (L.t - DOCK.glide) / DOCK.settle));
+      lx = above.x;
+      ly = above.y;
+      lz = above.z + (L.rest - above.z) * k;
+      this.fromEuler(H.yaw, 0, 0, this.q);
+    }
+    const P = H.toWorld(lx, ly, lz, _fb);
+    u.x = P.x;
+    u.y = P.y;
+    u.z = P.z;
+    u.speed = 0;
+    this.vel.set(0, 0, 0);
+    this.av.p = this.av.y = this.av.r = 0;
+    this.toEuler(u, this.q);
+    u.syncObj();
+    if (L.t >= DOCK.glide + DOCK.settle) this.dismount(u, H, L.i);
+  }
+
+  dismount(u, H, i) {
+    const type = u.type,
+      sl = H.slots[i],
+      w = this.world,
+      e = this.ent;
+    this.lift = null;
+    sl.busy = null;
+    H.stock(i, type);
+    this.release();
+    for (const f of e && e.isSquad ? e.fighters.slice() : [u]) if (!f.dead) w.removeUnit(f);
+    if (e && e.isSquad) e.fighters.length = 0;
+    this.startFoot(H, { x: sl.x - H.F * 0.6, y: sl.y + H.F * 0.15, yaw: 0 });
+    this.say('Landed - pick any craft to fly again', COL.own, 2.2);
+  }
+
+  startFoot(H, at = null) {
     const g = this.game,
       me = g.human,
       P = H.F * FOOT.tall;
     this.endFoot();
-    this.foot = { H, x: H.door.x + P * 3, y: 0, yaw: 0, pitch: 0.18, P, face: 0, near: -1, moving: false, boom: 1, aiming: false, aimK: 0, cool: 0, walker: new Walker(H.group, crewOf(me.factionName), P, me.color) };
+    this.foot = { H, x: at ? at.x : H.door.x + P * 3, y: at ? at.y : 0, yaw: at ? at.yaw : 0, pitch: 0.18, P, face: 0, near: -1, moving: false, boom: 1, aiming: false, aimK: 0, cool: 0, walker: new Walker(H.group, crewOf(me.factionName), P, me.color) };
     this.state = 'foot';
     this.deploy.classList.add('hidden');
     this.card.classList.add('hidden');
@@ -1728,6 +1863,9 @@ export class SpaceShooter {
       f.roll = 0;
     }
     H.clear(i);
+    this.freeHome();
+    sl.busy = 'home';
+    this.home = { H, i };
     this.endFoot();
     this.take(q);
     this.lift = { H, i, t: 0, lx, ly, lz, z0: lz, v: 0, cam0 };
@@ -2225,7 +2363,14 @@ export class SpaceShooter {
           }
         }
         if (down(BTN.A)) this.launch();
-      } else if (this.state === 'fly') this.padFly(down, up);
+      } else if (this.state === 'foot') {
+        if (down(BTN.A)) this.board(this.foot ? this.foot.near : -1);
+        if (down(BTN.MENU)) this.leave();
+        if (down(BTN.VIEW)) this.toggleHelp();
+      } else if (this.state === 'fly') {
+        if (down(BTN.A) && this.kind === 'fighter' && this.landPad(this.me)) this.land();
+        this.padFly(down, up);
+      }
     }
     for (let i = 0; i < gp.buttons.length; i++) was[i] = P.held[i];
   }
@@ -2332,8 +2477,9 @@ export class SpaceShooter {
   }
 
   renderHelp() {
-    const rows = (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
-    this.card.innerHTML = `<h2>${this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    const foot = this.state === 'foot',
+      rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
+    this.card.innerHTML = `<h2>${foot ? 'On foot in the hangar' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
   landed(t, lost, shield, o) {
@@ -2383,6 +2529,7 @@ export class SpaceShooter {
     const me = this.me,
       w = this.world;
     if (u === me) {
+      this.freeHome();
       this.score.deaths++;
       this.stats.streak = 0;
       const by = this.hurtBy;
@@ -2468,7 +2615,7 @@ export class SpaceShooter {
 
   fighterStep(u, dt) {
     if (u !== this.me) return;
-    if (this.lift) return this.liftStep(u, dt);
+    if (this.lift) return this.lift.mode === 'land' ? this.landStep(u, dt) : this.liftStep(u, dt);
     const w = this.world,
       F = w.flight(u),
       c = this.ctl;
@@ -2509,7 +2656,8 @@ export class SpaceShooter {
       _f.copy(X).applyQuaternion(this.q);
     }
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed * (u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1));
-    const lo = u.minSpeed > 0 ? Math.min(u.minSpeed * u.mods.speed, top * 0.6) : top * 0.12;
+    const dock = this.director.hangarOf(u.player.team),
+      lo = dock && dock.inside(u.x, u.y, u.z, dock.F * 2) ? 0 : u.minSpeed > 0 ? Math.min(u.minSpeed * u.mods.speed, top * 0.6) : top * 0.12;
     if (c.boost && this.boost > 0.02 && !this.boosting && this.boost > 0.15) this.boosting = true;
     if (!c.boost || this.boost <= 0.02) this.boosting = false;
     let want = lo + (top - lo) * this.throttle;
@@ -3708,6 +3856,7 @@ export class SpaceShooter {
       this.drawHitMarks(g, W / 2, H / 2);
     }
     this.drawBounds(g, W, H);
+    this.drawDock(g, W, H);
     this.drawTargetPanel(g, W, H);
     this.drawRadar(g, W, H);
     this.drawPower(g, W, H);
@@ -3814,6 +3963,26 @@ export class SpaceShooter {
   screenRadius(o, d) {
     const H = this.r.height;
     return (sizeOf(o) / Math.max(1, d)) * (H / 2) / Math.tan((this.r.camera.fov * DEG) / 2);
+  }
+
+  drawDock(g, W, H) {
+    const u = this.me;
+    if (!u || this.kind !== 'fighter') return;
+    const L = this.lift;
+    let text = '';
+    if (L && L.mode === 'land') text = 'Landing';
+    else if (!L) {
+      const Hg = this.director.hangarOf(this.game.human.team);
+      if (Hg && Hg.inside(u.x, u.y, u.z, Hg.F * 2))
+        text = this.landPad(u) ? 'E   Land on a pad' : u.speed > u.maxSpeed * DOCK.speed ? 'Slow down to land' : 'No free pad';
+    }
+    if (!text) return;
+    g.save();
+    g.textAlign = 'center';
+    g.font = `600 ${Math.round(H * 0.024)}px ${FONT}`;
+    g.fillStyle = COL.hud;
+    g.fillText(text, W / 2, H * 0.68);
+    g.restore();
   }
 
   drawFoot(g, W, H) {
