@@ -134,6 +134,7 @@ export class SpaceDirector {
     for (const team of [...this.hangars.keys()]) {
       const H = this.hangarOf(team);
       if (!H) continue;
+      H.tick(dt);
       if (w.time >= H.nextWave && !this.game.paused) {
         H.nextWave += WAVE.every;
         if (H.nextWave < w.time) H.nextWave = w.time + WAVE.every;
@@ -164,7 +165,7 @@ export class SpaceDirector {
     const keep = this.s && this.s.wantsPad && this.s.wantsPad(H) ? WAVE.keep : 0;
     free.slice(keep, keep + need).forEach(([sl, i], k) => {
       const c = { i, sl, walker: new Walker(H.group, crew, P, color), x: door.x, y: door.y + (k % 3 - 1) * P * 0.8, tx: sl.x - H.F * 0.55, ty: sl.y, delay: k * WAVE.gap, P, face: 0 };
-      c.walker.holder.visible = false;
+      c.walker.show(false);
       sl.busy = c;
       H.crew.push(c);
     });
@@ -177,7 +178,6 @@ export class SpaceDirector {
         c.delay -= dt;
         continue;
       }
-      if (c.walker.inst) c.walker.holder.visible = true;
       const dx = c.tx - c.x,
         dy = c.ty - c.y,
         d = Math.hypot(dx, dy),
@@ -194,6 +194,7 @@ export class SpaceDirector {
       c.walker.set(c.x, c.y, 0, c.face);
       c.walker.play('MOVE');
       c.walker.step(dt, 1.25);
+      if (!c.walker.want) c.walker.show(true);
     }
   }
 
@@ -211,7 +212,7 @@ export class SpaceDirector {
       player = S.players.includes(this.game.human) ? this.game.human : H.player,
       q = w.spawn(type, player, at.x, at.y, H.yaw);
     const slot = { x: sl.x, y: sl.y, rest: sl.rest };
-    H.clear(i);
+    H.handoff(i, q && q.isSquad ? q.fighters : []);
     if (!q || !q.isSquad || !q.fighters[0]) return;
     for (const f of q.fighters) {
       f.z = at.z;

@@ -1619,7 +1619,7 @@ export class SpaceShooter {
       g.ui.select([]);
     } catch {}
     this.r.cameraOverride = dt => this.footCamera(dt);
-    this.setNear(Math.max(0.1, P * 0.06));
+    this.setNear(Math.max(0.3, P * 0.2));
     this.lockPointer();
     this.say('Walk to any fighter or bomber and press E', COL.hud, 3);
   }
@@ -1862,7 +1862,7 @@ export class SpaceShooter {
       f.pitch = 0;
       f.roll = 0;
     }
-    H.clear(i);
+    H.handoff(i, q.fighters);
     this.freeHome();
     sl.busy = 'home';
     this.home = { H, i };

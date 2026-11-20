@@ -4,8 +4,9 @@ import { loadModel } from '../model.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { bayMaterial, gameTexture, fitUV, lookFor, lookOf, shadedTube } from './baylook.js';
 
-const SIZE = { depth: 7, width: 10, height: 2.6, wall: 0.25, gap: 0.6, min: 18, max: 60 };
+const SIZE = { depth: 7, width: 10, height: 2.6, wall: 0.25, gap: 0.6, min: 18, max: 60, skin: 0.03 };
 const PADS = { rows: [-0.24, 0.1], cols: [-0.36, -0.12, 0.12, 0.36] };
+const HAND = { show: 0.25, overlap: 0.2 };
 const FIELD = { color: 0x5fb8ff, opacity: 0.08 };
 
 const quad = (w, h, tex, tint, tile) => {
@@ -43,6 +44,7 @@ export class Hangar {
     this.group = new THREE.Group();
     this.group.userData.casts = true;
     this.slots = [];
+    this.handing = [];
     this.gone = false;
     this.place();
     this.build();
@@ -127,20 +129,22 @@ export class Hangar {
     const bq = quad(W, H, L.back.tex, 0.72, wallTile),
       back = new THREE.Mesh(bq.geo.rotateX(Math.PI / 2).rotateZ(Math.PI / 2), bq.mat);
     this.add(back, -D / 2, 0, H / 2);
-    const outer = L.trim || L.wall.tex;
-    this.add(shell(D + t * 2, W + t * 2, t, outer, 0.6, F * 3), 0, 0, -t / 2);
-    this.add(shell(D + t * 2, W + t * 2, t, outer, 0.6, F * 3), 0, 0, H + t / 2);
-    this.add(shell(D + t * 2, t, H, outer, 0.6, F * 3), 0, -W / 2 - t / 2, H / 2);
-    this.add(shell(D + t * 2, t, H, outer, 0.6, F * 3), 0, W / 2 + t / 2, H / 2);
-    this.add(shell(t, W + t * 2, H + t * 2, outer, 0.6, F * 3), -D / 2 - t / 2, 0, H / 2);
+    const outer = L.trim || L.wall.tex,
+      e = F * SIZE.skin,
+      st = t - e;
+    this.add(shell(D + t * 2, W + t * 2, st, outer, 0.6, F * 3), 0, 0, -e - st / 2);
+    this.add(shell(D + t * 2, W + t * 2, st, outer, 0.6, F * 3), 0, 0, H + e + st / 2);
+    this.add(shell(D + t * 1.9, st, H, outer, 0.6, F * 3), -t * 0.05, -W / 2 - e - st / 2, H / 2);
+    this.add(shell(D + t * 1.9, st, H, outer, 0.6, F * 3), -t * 0.05, W / 2 + e + st / 2, H / 2);
+    this.add(shell(st, W + t * 1.9, H + t * 1.9, outer, 0.6, F * 3), -D / 2 - e - st / 2, 0, H / 2);
     const lip = t * 1.6;
     this.add(shell(lip, W + t * 4, lip, outer, 0.7, F * 2), D / 2 + lip / 2 - t, 0, H + lip / 2 - t / 2);
     this.add(shell(lip, W + t * 4, lip, outer, 0.7, F * 2), D / 2 + lip / 2 - t, 0, -lip / 2 + t / 2);
-    for (const side of [-1, 1]) this.add(shell(lip, lip, H + lip, outer, 0.7, F * 2), D / 2 + lip / 2 - t, side * (W / 2 + t), H / 2);
+    for (const side of [-1, 1]) this.add(shell(lip, lip * 0.98, H + lip * 0.97, outer, 0.7, F * 2), D / 2 + lip / 2 - t * 1.01, side * (W / 2 + t * 1.03), H / 2);
     const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(...(L.lamp || [1, 0.95, 0.85])), fog: false });
-    for (const ly of [-W * 0.28, 0, W * 0.28]) this.add(new THREE.Mesh(new THREE.BoxGeometry(D * 0.86, F * 0.12, F * 0.05), lampMat), 0, ly, H - F * 0.03);
+    for (const ly of [-W * 0.28, 0, W * 0.28]) this.add(new THREE.Mesh(new THREE.BoxGeometry(D * 0.86, F * 0.12, F * 0.05), lampMat), 0, ly, H - F * 0.06);
     const edge = new THREE.MeshBasicMaterial({ color: 0xffc23c, fog: false });
-    for (const side of [-1, 1]) this.add(new THREE.Mesh(new THREE.BoxGeometry(F * 0.06, W * 0.98, F * 0.04), edge), D / 2 - F * 0.1, 0, side > 0 ? H - F * 0.06 : F * 0.02);
+    for (const side of [-1, 1]) this.add(new THREE.Mesh(new THREE.BoxGeometry(F * 0.06, W * 0.98, F * 0.04), edge), D / 2 - F * 0.1, 0, side > 0 ? H - F * 0.08 : F * 0.045);
     const field = new THREE.Mesh(
       new THREE.PlaneGeometry(W, H).rotateX(Math.PI / 2).rotateZ(Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: FIELD.color, transparent: true, opacity: FIELD.opacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })
@@ -148,7 +152,7 @@ export class Hangar {
     this.add(field, D / 2 - F * 0.05, 0, H / 2);
     this.door = { x: -D / 2 + F * 0.3, y: 0 };
     const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(F * 0.08, F * 0.55, F * 0.36), new THREE.MeshBasicMaterial({ color: 0x0a1220, fog: false }));
-    this.add(doorFrame, -D / 2 + F * 0.03, 0, F * 0.18);
+    this.add(doorFrame, -D / 2 + F * 0.03, 0, F * 0.205);
     const doorLight = new THREE.Mesh(new THREE.BoxGeometry(F * 0.03, F * 0.5, F * 0.02), new THREE.MeshBasicMaterial({ color: 0x7dffb0, fog: false }));
     this.add(doorLight, -D / 2 + F * 0.08, 0, F * 0.38);
     const ring = new THREE.MeshBasicMaterial({ color: 0xffc23c, transparent: true, opacity: 0.55, depthWrite: false, fog: false });
@@ -157,7 +161,7 @@ export class Hangar {
         const x = rx * D,
           y = ry * W,
           r = new THREE.Mesh(new THREE.RingGeometry(F * 0.62, F * 0.68, 40), ring);
-        this.add(r, x, y, F * 0.01);
+        this.add(r, x, y, F * 0.03);
         this.slots.push({ x, y, type: null, holder: null, inst: null, rest: 0, busy: null, loading: false });
       }
     const S = this.station,
@@ -208,6 +212,41 @@ export class Hangar {
     s.inst = null;
     s.type = null;
     s.busy = null;
+  }
+
+  handoff(i, units) {
+    const s = this.slots[i];
+    if (!s) return;
+    if (s.holder && units.length) {
+      for (const f of units) if (f.obj) f.obj.scale.setScalar(1e-4);
+      this.handing.push({ holder: s.holder, units, t: 0, shown: false });
+      s.holder = null;
+    }
+    this.clear(i);
+  }
+
+  tick(dt) {
+    for (let k = this.handing.length - 1; k >= 0; k--) {
+      const h = this.handing[k],
+        u = h.units[0];
+      h.t += dt;
+      const ok = h.units.every(f => f.dead || f.model);
+      if (!h.shown && (this.gone || h.t > 4 || (ok && h.t >= HAND.show))) {
+        h.shown = h.t;
+        for (const f of h.units) if (f.obj && !f.hyper) f.obj.scale.setScalar(f.scale || 1);
+      }
+      if (this.gone || (h.shown && h.t - h.shown >= HAND.overlap)) {
+        this.group.remove(h.holder);
+        this.handing.splice(k, 1);
+        continue;
+      }
+      if (u && !u.dead) {
+        const p = this.toLocal(u.x, u.y, u.z, _p);
+        h.holder.position.set(p.x, p.y, p.z);
+        h.holder.rotation.set(0, 0, 0);
+        h.holder.rotation.z = Math.PI / 2 + (u.heading - this.yaw);
+      }
+    }
   }
 
   ready(i) {
@@ -287,10 +326,16 @@ export const crewOf = factionName => {
     score = -1;
   for (const t of db.types.values()) {
     const model = t.str('Land_Model_Name');
-    if (!model || !/infantry/i.test(t.str('CategoryMask') + ' ' + t.tag)) continue;
+    if (!model || !String(t.str('CategoryMask')).split('|').some(c => c.trim().toUpperCase() === 'INFANTRY')) continue;
+    if (/structure|vehicle|turret/i.test(t.tag) || /death_clone|converted|dialogue/i.test(t.name)) continue;
     if (String(t.str('Affiliation')).split(',')[0].trim().toUpperCase() !== key) continue;
     if (t.bool('Is_Named_Hero')) continue;
-    const v = (/pilot/i.test(t.name) ? 4 : 0) + (/crew|navy|tech/i.test(t.name + model) ? 2 : 0) + (/trooper|soldier|infantry/i.test(t.name) ? 1 : 0);
+    const v =
+      (/pilot/i.test(t.name) ? 4 : 0) +
+      (/crew|navy|tech/i.test(t.name + model) ? 2 : 0) +
+      (/trooper|soldier|infantry/i.test(t.name) ? 1 : 0) +
+      (/infantry/i.test(t.tag) ? 1 : 0) -
+      (/scout|bike|guard|civ/i.test(t.name + model) ? 1 : 0);
     if (v > score) {
       score = v;
       best = t;
@@ -314,6 +359,8 @@ export class Walker {
     this.kind = '';
     this.muzzle = null;
     this.gone = false;
+    this.want = true;
+    this.waiting = 4;
     if (!crew) return;
     loadModel(crew.model, { teamColor: color }).then(inst => {
       if (!inst || this.gone) return;
@@ -332,13 +379,26 @@ export class Walker {
           this.muzzle = b;
           break;
         }
-      this.holder.visible = true;
-      this.play(this.kind || 'IDLE', true);
+      this.loaded();
     });
-    for (const k of ['IDLE', 'MOVE', 'ATTACKIDLE']) Promise.resolve(loadALA(animName(crew.anim, k))).then(a => {
-      if (a) this.clips[k] = a;
-      if (this.inst && k === this.kind) this.play(k, true);
-    });
+    for (const k of ['IDLE', 'MOVE', 'ATTACKIDLE'])
+      Promise.resolve(loadALA(animName(crew.anim, k)))
+        .catch(() => null)
+        .then(a => {
+          if (a) this.clips[k] = a;
+          this.loaded();
+        });
+  }
+
+  loaded() {
+    this.waiting--;
+    if (this.inst && (this.waiting <= 0 || this.clips[this.kind || 'IDLE'])) this.play(this.kind || 'IDLE', true);
+    this.show(this.want);
+  }
+
+  show(v) {
+    this.want = v;
+    this.holder.visible = !!(v && this.inst && (this.anim || this.waiting <= 0));
   }
 
   play(kind, force = false) {
@@ -347,6 +407,8 @@ export class Walker {
     const a = this.clips[kind] || (kind === 'ATTACKIDLE' ? this.clips.IDLE : null);
     if (!this.inst || !a) return;
     this.anim = new AnimState(this.inst, a, { loop: true, time: Math.random() * a.duration });
+    this.anim.step(0);
+    if (this.want && !this.holder.visible) this.show(true);
   }
 
   set(x, y, z, yaw) {
