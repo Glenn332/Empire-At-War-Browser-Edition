@@ -68,6 +68,8 @@ export class SpaceDirector {
     this.fillAt = 0;
     this.w.flightWing = (u, s, top, low) => this.flightWing(u, s, top, low);
     this.w.altitude = (u, dt) => this.altitude(u, dt);
+    this.w.keepOut = (u, dt) => this.keepOut(u, dt);
+    this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
     this.w.rollScale = PACE.roll;
     this.w.liftScale = PACE.lift;
@@ -835,6 +837,22 @@ export class SpaceDirector {
     L.setOrder({ kind: 'attack', target: best });
   }
 
+  keepOut(u, dt) {
+    if (!this.hangars || u.hyper || u.pilot || (u.squad && u.squad.pilot && u.squad.pilot !== this.s)) return;
+    if (this.s && this.s.me === u) return;
+    for (const H of this.hangars.values()) if (!H.gone && H.keepOut(u, dt)) return;
+  }
+
+  detour(u, gx, gy, gz) {
+    if (!this.hangars || u.pilot || (u.squad && u.squad.pilot && u.squad.pilot !== this.s)) return null;
+    for (const H of this.hangars.values()) {
+      if (H.gone) continue;
+      const D = H.detour(u, gx, gy, gz);
+      if (D) return D;
+    }
+    return null;
+  }
+
   altitude(u, dt) {
     if (u.isFighter || !u.isMobile || u.hyper || !SHIPS.has(u.sizeClass)) return;
     const base = u.type.num('Layer_Z_Adjust', 0),
@@ -868,6 +886,8 @@ export class SpaceDirector {
     this.forces = [];
     if (this.w.flightWing) this.w.flightWing = null;
     this.w.altitude = null;
+    this.w.keepOut = null;
+    this.w.detour = null;
     this.w.noLoops = false;
     this.w.rollScale = 1;
     this.w.liftScale = 1;

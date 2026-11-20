@@ -3283,6 +3283,7 @@ export class World {
       this.updateWeapons(u, dt);
       if (u.weapon) this.updateTurret(u, dt);
     }
+    if (this.keepOut && u.isMobile && !u.suspended && !u.dead) this.keepOut(u, dt);
   }
 
   finishConstruction(u) {
@@ -6374,7 +6375,8 @@ export class World {
       }
     }
     st.mode = tgt ? 'attack' : 'form';
-    const away = this.probe(u, st, lead === u, dt);
+    let away = this.probe(u, st, lead === u, dt);
+    if (!away && this.detour) away = this.detour(u, gx, gy, gz);
     if (gz !== gz) gz = u.type.num('Layer_Z_Adjust', 0) + 35 + (u.squad && u.squad.stacked && u.slot ? u.slot.z : (u.id * 37) % 50);
     if (away) {
       gx = away.x;

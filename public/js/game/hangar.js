@@ -7,6 +7,7 @@ import { bayMaterial, gameTexture, fitUV, lookFor, lookOf, shadedTube } from './
 const SIZE = { depth: 7, width: 10, height: 2.6, wall: 0.25, gap: 0.6, min: 18, max: 60, skin: 0.03 };
 const PADS = { rows: [-0.24, 0.1], cols: [-0.36, -0.12, 0.12, 0.36] };
 const HAND = { show: 0.25, overlap: 0.2 };
+const KEEP = { pad: 4, ahead: 1.5, clear: 12, over: 30 };
 const FIELD = { color: 0x5fb8ff, opacity: 0.08 };
 
 const quad = (w, h, tex, tint, tile) => {
@@ -249,6 +250,83 @@ export class Hangar {
     }
   }
 
+  bounds() {
+    if (this.box) return this.box;
+    const { D, W, H, t } = this,
+      lip = t * 1.6,
+      x0 = -D / 2 - t,
+      x1 = D / 2 + lip - t,
+      z0 = -t,
+      z1 = H + t;
+    this.box = { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: W / 2 + t, hz: (z1 - z0) / 2 };
+    this.box.reach = Math.hypot(this.box.hx + Math.abs(this.box.cx), this.box.hy, this.box.hz + Math.abs(this.box.cz));
+    return this.box;
+  }
+
+  keepOut(u, dt) {
+    const B = this.bounds(),
+      long = u.halfLen || u.radius || 10,
+      wide = u.halfWid || u.radius || 10,
+      tall = Math.max(wide * 0.5, (u.height || wide) * 0.5),
+      dx0 = u.x - this.x,
+      dy0 = u.y - this.y;
+    if (dx0 * dx0 + dy0 * dy0 > (B.reach + long + KEEP.pad) ** 2) return false;
+    const rel = (u.heading || 0) - this.yaw,
+      c = Math.abs(Math.cos(rel)),
+      s = Math.abs(Math.sin(rel)),
+      ex = c * long + s * wide + KEEP.pad,
+      ey = s * long + c * wide + KEEP.pad,
+      ez = tall + KEEP.pad,
+      p = this.toLocal(u.x, u.y, u.z || 0, _k);
+    const dx = p.x - B.cx,
+      dy = p.y,
+      dz = p.z - B.cz,
+      ox = B.hx + ex - Math.abs(dx),
+      oy = B.hy + ey - Math.abs(dy),
+      oz = B.hz + ez - Math.abs(dz);
+    if (ox <= 0 || oy <= 0 || oz <= 0) return false;
+    if (ox <= oy && ox <= oz) p.x += dx >= 0 ? ox : -ox;
+    else if (oy <= oz) p.y += dy >= 0 ? oy : -oy;
+    else p.z += dz >= 0 ? oz : -oz;
+    const w = this.toWorld(p.x, p.y, p.z, _k);
+    u.x = w.x;
+    u.y = w.y;
+    u.z = w.z;
+    u.syncObj();
+    return true;
+  }
+
+  detour(u, gx, gy, gz) {
+    const B = this.bounds(),
+      r = (u.radius || 10) + KEEP.clear,
+      look = (u.speed || 0) * KEEP.ahead,
+      dx0 = u.x - this.x,
+      dy0 = u.y - this.y;
+    if (dx0 * dx0 + dy0 * dy0 > (B.reach + r + look) ** 2) return null;
+    const p = this.toLocal(u.x, u.y, u.z || 0, _k),
+      px = p.x,
+      py = p.y,
+      pz = p.z,
+      tz = gz === gz ? gz : u.z || 0,
+      g = this.toLocal(gx, gy, tz, _g),
+      hx = Math.cos((u.heading || 0) - this.yaw),
+      hy = Math.sin((u.heading || 0) - this.yaw),
+      gd = Math.hypot(g.x - px, g.y - py, g.z - pz) || 1,
+      reach = Math.min(gd, look + r),
+      hit = (x, y, z) => Math.abs(x - B.cx) < B.hx + r && Math.abs(y) < B.hy + r && Math.abs(z - B.cz) < B.hz + r;
+    let blocked = hit(px, py, pz) || hit(g.x, g.y, g.z);
+    for (let k = 1; k <= 4 && !blocked; k++) {
+      const f = k / 4;
+      blocked = hit(px + ((g.x - px) / gd) * reach * f, py + ((g.y - py) / gd) * reach * f, pz + ((g.z - pz) / gd) * reach * f) || hit(px + hx * look * f, py + hy * look * f, pz);
+    }
+    if (!blocked) return null;
+    const over = pz >= B.cz,
+      z = over ? B.cz + B.hz + r + KEEP.over : B.cz - B.hz - r - KEEP.over,
+      gzW = this.z + z,
+      w = this.toWorld(g.x, g.y, z, _g);
+    return { x: w.x, y: w.y, z: gzW, hit: false };
+  }
+
   ready(i) {
     const s = this.slots[i];
     return !!(s && s.type && s.holder && !s.busy);
@@ -316,6 +394,8 @@ export class Hangar {
 }
 
 const _p = { x: 0, y: 0, z: 0 };
+const _k = { x: 0, y: 0, z: 0 };
+const _g = { x: 0, y: 0, z: 0 };
 
 const crews = new Map();
 
