@@ -13,6 +13,7 @@ const wrap = a => {
   return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a;
 };
 
+const _fieldExtent = { ax: 0, sd: 0 };
 const reachToward = (e, dx, dy, ux, uy) => {
   const c = ux * dx + uy * dy,
     c2 = c * c;
@@ -144,6 +145,26 @@ export function routeOf(NX, NY, NS, NT, NH, NOP, NP, end, now, F) {
 
 export { MOVING, STILL, FIELD, SCELL, touch };
 
+const SOFT_HAZARD_TRY = 4;
+const LOOSE_START = 600;
+const DETOUR_CELLS = 128;
+const DETOUR_MIN_CELL = 100;
+const DETOUR_PADDED = 1;
+const DETOUR_HARD = 2;
+const DETOUR_PADDED_COST = 4;
+
+const nextTryStates = (K, tryNumber, states) => (tryNumber >= 1 ? Math.floor(states * K.expGrow) : states);
+
+export function searchBudget(K) {
+  let states = 0,
+    tryStates = K.maxExp;
+  for (let k = 0; k < K.tries; k++) {
+    states += tryStates + 1;
+    tryStates = nextTryStates(K, k, tryStates);
+  }
+  return states;
+}
+
 export async function loadPathWasm(url) {
   try {
     const env = { now: () => performance.now(), cos: Math.cos, sin: Math.sin, atan2: Math.atan2, acos: Math.acos };
@@ -159,6 +180,8 @@ export async function loadPathWasm(url) {
   }
 }
 const WASM_BASE = 1 << 20;
+const STILL_CELLS = 48;
+const STILL_CELL_MIN = 400;
 
 export class PathCore {
   constructor(world, K, ringStep) {
@@ -172,6 +195,10 @@ export class PathCore {
     this.searchMs = Infinity;
     this.expBudget = Infinity;
     this.statesUsed = 0;
+    this.detourStates = 0;
+    this.detourSearchBuffers = null;
+    this.avoidedFields = null;
+    this.avoidedFor = null;
     this.irun = 0;
   }
 
@@ -220,16 +247,14 @@ export class PathCore {
     const Y = (this.iy = this.iy && this.iy.length >= n * S ? this.iy : new Float32Array(Math.max(n * S, 1024)));
     const DX = (this.idx = this.idx && this.idx.length >= n * S ? this.idx : new Float32Array(Math.max(n * S, 1024)));
     const DY = (this.idy = this.idy && this.idy.length >= n * S ? this.idy : new Float32Array(Math.max(n * S, 1024)));
-    const p = {};
-    for (let k = 0; k < n; k++)
-      for (let j = 0; j < S; j++) {
-        this.at(cand[k], now + j * TS, p);
-        const o = k * S + j;
-        X[o] = p.x;
-        Y[o] = p.y;
-        DX[o] = p.dx;
-        DY[o] = p.dy;
-      }
+    for (let k = 0; k < n; k++) {
+      const c = this.samples(cand[k], now, S),
+        o = k * S;
+      X.set(c.X.subarray(0, S), o);
+      Y.set(c.Y.subarray(0, S), o);
+      DX.set(c.DX.subarray(0, S), o);
+      DY.set(c.DY.subarray(0, S), o);
+    }
     const gw = Math.max(1, Math.ceil((w.max.x - w.min.x) / TCELL) + 2),
       gh = Math.max(1, Math.ceil((w.max.y - w.min.y) / TCELL) + 2),
       B = Math.ceil(H / TB) + 1;
@@ -237,7 +262,8 @@ export class PathCore {
       per = Math.round(TB / TS);
     const head = (this.ihead = this.ihead && this.ihead.length >= cells + 1 ? this.ihead : new Int32Array(cells + 1));
     head.fill(0, 0, cells + 1);
-    const cellsOf = (k, b, fn) => {
+    const spans = (this.ispans = this.ispans && this.ispans.length >= n * B * 4 ? this.ispans : new Int32Array(Math.max(n * B * 4, 1024)));
+    const spanOf = (k, b) => {
       let x0 = Infinity,
         y0 = Infinity,
         x1 = -Infinity,
@@ -254,8 +280,21 @@ export class PathCore {
         c1 = Math.min(gw - 1, Math.floor((x1 + r - w.min.x) / TCELL) + 1);
       const r0 = Math.max(0, Math.floor((y0 - r - w.min.y) / TCELL) + 1),
         r1 = Math.min(gh - 1, Math.floor((y1 + r - w.min.y) / TCELL) + 1);
+      const at = (k * B + b) * 4;
+      spans[at] = c0;
+      spans[at + 1] = c1;
+      spans[at + 2] = r0;
+      spans[at + 3] = r1;
+    };
+    const cellsOf = (k, b, fn) => {
+      const at = (k * B + b) * 4,
+        c0 = spans[at],
+        c1 = spans[at + 1],
+        r0 = spans[at + 2],
+        r1 = spans[at + 3];
       for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) fn((b * gh + cy) * gw + cx);
     };
+    for (let k = 0; k < n; k++) for (let b = 0; b < B; b++) spanOf(k, b);
     for (let k = 0; k < n; k++) for (let b = 0; b < B; b++) cellsOf(k, b, c => head[c + 1]++);
     for (let c = 0; c < cells; c++) head[c + 1] += head[c];
     const list = (this.ilist = this.ilist && this.ilist.length >= head[cells] ? this.ilist : new Int32Array(Math.max(head[cells], 1024)));
@@ -272,6 +311,24 @@ export class PathCore {
     this.iB = B;
     this.iN = n;
     this.istamp = this.istamp && this.istamp.length >= n ? this.istamp : new Int32Array(Math.max(n, 256));
+  }
+
+  samples(tr, now, S) {
+    const cache = (this.sampleCache ||= new WeakMap()),
+      had = cache.get(tr);
+    if (had && had.now === now && had.S >= S) return had;
+    const n = Math.max(S, Math.ceil(this.K.horizon / TS) + 1),
+      c = { now, S: n, X: new Float32Array(n), Y: new Float32Array(n), DX: new Float32Array(n), DY: new Float32Array(n) },
+      p = {};
+    for (let j = 0; j < n; j++) {
+      this.at(tr, now + j * TS, p);
+      c.X[j] = p.x;
+      c.Y[j] = p.y;
+      c.DX[j] = p.dx;
+      c.DY[j] = p.dy;
+    }
+    cache.set(tr, c);
+    return c;
   }
 
   at(tr, T, out) {
@@ -317,7 +374,9 @@ export class PathCore {
     return B > 0 ? q.st || (q.st = { ax: q.ax, sd: q.sd + B, r: Math.max(q.ax, q.sd + B) }) : q;
   }
 
-  sweep(u, q, ax, ay, bx, by, t0, t1) {
+  // Which of STILL, FIELD and MOVING the step from a to b runs into. With stillOnly the moving ships are not
+  // checked: callers that only ask about stations, structures and fields skip a test against every track.
+  sweep(u, q, ax, ay, bx, by, t0, t1, stillOnly = false) {
     let bits = 0;
     let qdx = bx - ax,
       qdy = by - ay;
@@ -359,7 +418,7 @@ export class PathCore {
           bits |= e.field ? FIELD : STILL;
         if (bits & STILL) break;
       }
-      return bits | this.sweepIndexed(q, qdx, qdy, ax, ay, bx, by, t0, t1, minx, miny, maxx, maxy);
+      return stillOnly ? bits : bits | this.sweepIndexed(q, qdx, qdy, ax, ay, bx, by, t0, t1, minx, miny, maxx, maxy);
     }
     const seen = (this.seenRun = (this.seenRun || 0) + 1);
     for (let ix = Math.floor(minx / SCELL), x1 = Math.floor(maxx / SCELL); ix <= x1 && !(bits & STILL); ix++)
@@ -377,14 +436,31 @@ export class PathCore {
         }
         if (bits & STILL) break;
       }
-    for (const f of this.world.fields) {
-      if (!this.world.hazardous(f, u)) continue;
-      const fe = { ax: f.r, sd: f.r };
+    const avoided = this.avoidedFor === u ? this.avoidedFields : null,
+      fe = _fieldExtent,
+      qReach = Math.max(q.ax, q.sd),
+      vx = bx - ax,
+      vy = by - ay,
+      vv = vx * vx + vy * vy;
+    for (const f of avoided || this.world.fields) {
+      if (!avoided && !this.world.hazardous(f, u)) continue;
+      // touch cannot reach a field whose centre stays farther from the step than its radius plus the ship's
+      // widest reach, so those are skipped without changing the answer.
+      const px = f.x - ax,
+        py = f.y - ay;
+      let along = vv > 1e-9 ? (px * vx + py * vy) / vv : 0;
+      along = along < 0 ? 0 : along > 1 ? 1 : along;
+      const cx = px - vx * along,
+        cy = py - vy * along,
+        clear = f.r + qReach + 1e-6;
+      if (cx * cx + cy * cy > clear * clear) continue;
+      fe.ax = fe.sd = f.r;
       if (touch(q, qdx, qdy, ax, ay, bx, by, fe, 1, 0, f.x, f.y, f.x, f.y)) {
         bits |= FIELD;
         break;
       }
     }
+    if (stillOnly) return bits;
     const now = this.world.time,
       p0 = this._p0 || (this._p0 = {}),
       p1 = this._p1 || (this._p1 = {});
@@ -476,11 +552,42 @@ export class PathCore {
     return 0;
   }
 
+  fieldsAvoidedOn(u, gx, gy) {
+    const reach = this.ext(u).r,
+      touches = (x, y, field) => (x - field.x) ** 2 + (y - field.y) ** 2 < (field.r + reach) ** 2,
+      kindOf = field => (field.asteroid ? 1 : 0) | (field.ion ? 2 : 0) | (field.nebula ? 4 : 0),
+      hazards = this.hazardsFor(u);
+    let touchedKinds = 0;
+    for (const field of hazards) if (touches(u.x, u.y, field) || touches(gx, gy, field)) touchedKinds |= kindOf(field);
+    this.avoidedFor = u;
+    return (this.avoidedFields = touchedKinds ? hazards.filter(field => !(kindOf(field) & touchedKinds)) : hazards);
+  }
+
+  // The fields that are hazards to the unit, in field order. Without a fly-through order they depend only on
+  // whether it takes asteroid damage and has shields, so those lists are kept until a field is added.
+  hazardsFor(u) {
+    const w = this.world,
+      lead = u.isSquad ? u.fighters[0] : u,
+      o = (u.squad || u).order;
+    if (!lead || (o && o.through)) return w.fields.filter(field => w.hazardous(field, u));
+    const key = (lead.asteroidDamage ? 1 : 0) | (lead.maxShield > 0 ? 2 : 0),
+      kept = (this.hazardLists ||= { fields: null, count: -1, lists: [] });
+    if (kept.fields !== w.fields || kept.count !== w.fields.length) {
+      kept.fields = w.fields;
+      kept.count = w.fields.length;
+      kept.lists = [];
+    }
+    return (kept.lists[key] ||= w.fields.filter(field => (field.asteroid && key & 1) || (field.ion && key & 2)));
+  }
+
   slot(u, x, y) {
     const q = this.ext(u);
-    const free = (px, py) => !(this.sweep(u, q, px, py, px, py, 0, 0) & STILL);
-    if (free(x, y)) return null;
     const w = this.world,
+      avoid = this.fieldsAvoidedOn(u, x, y);
+    const free = (px, py) =>
+      !(this.sweep(u, q, px, py, px, py, 0, 0, true) & STILL) && !avoid.some(f => (f.x - px) ** 2 + (f.y - py) ** 2 < (f.r + q.r) ** 2);
+    if (free(x, y)) return null;
+    const
       back = Math.atan2(u.y - y, u.x - x);
     for (let ring = 1; ring <= 40; ring++) {
       const r = ring * this.ringStep,
@@ -497,21 +604,322 @@ export class PathCore {
   }
 
   find(u, gx, gy, face) {
-    const pts = this.findOnce(u, gx, gy, 0, face);
+    const pts = this.engineFind(u, gx, gy, face);
     if (!pts || pts.length) return pts;
+    const engineStates = this.statesUsed || 0,
+      detour = this.detour(u, gx, gy, face);
+    this.statesUsed = engineStates + this.detourStates;
+    return detour || pts;
+  }
+
+  engineFind(u, gx, gy, face) {
+    const pts = this.findOnce(u, gx, gy, 0, face);
+    if (!pts || pts.length || !this.looseStartFreesMore(u)) return pts;
     const used = this.statesUsed || 0,
-      again = this.findOnce(u, gx, gy, 600, face);
+      again = this.findOnce(u, gx, gy, LOOSE_START, face);
     this.statesUsed = used + (this.statesUsed || 0);
     return again;
   }
 
-  findOnce(u, gx, gy, loose, face) {
-    if (this.note) this.note('path search');
+  detour(u, gx, gy, face) {
+    this.detourStates = 0;
     const free = this.slot(u, gx, gy);
     if (free) {
       gx = free.x;
       gy = free.y;
     }
+    const obstacles = this.detourObstacles(u, gx, gy),
+      grid = this.detourGrid(u, obstacles),
+      way = this.coarseWay(grid, u.x, u.y, gx, gy);
+    if (!way) return null;
+    const waypoints = this.pulledWay(way.points, obstacles);
+    return this.flyDetour(u, waypoints, obstacles, way.reached ? face : undefined, !way.reached);
+  }
+
+  detourObstacles(u, gx, gy) {
+    const q = this.ext(u),
+      shipStill = this.stillQ(q),
+      obstacles = [],
+      holds = (x, y, ox, oy, reach) => (x - ox) ** 2 + (y - oy) ** 2 < reach * reach;
+    for (const e of this.still) {
+      if (e.o === u || !this.sees(u, e.o)) continue;
+      const reach = (e.ext?.r || 0) + q.r;
+      if (holds(u.x, u.y, e.x, e.y, reach) || holds(gx, gy, e.x, e.y, reach)) continue;
+      obstacles.push({ x: e.x, y: e.y, hard: (e.ext?.r || 0) + shipStill.r, padded: 0 });
+    }
+    const fieldKind = field => (field.asteroid ? 1 : 0) | (field.ion ? 2 : 0),
+      hazards = this.hazardsFor(u);
+    let droppedKinds = 0;
+    for (const field of hazards)
+      if (holds(u.x, u.y, field.x, field.y, field.r) || holds(gx, gy, field.x, field.y, field.r)) droppedKinds |= fieldKind(field);
+    for (const field of hazards)
+      if (!(fieldKind(field) & droppedKinds)) obstacles.push({ x: field.x, y: field.y, hard: field.r + q.r, padded: 0 });
+    return obstacles;
+  }
+
+  detourGrid(u, obstacles) {
+    const w = this.world,
+      width = Math.max(1, w.max.x - w.min.x),
+      height = Math.max(1, w.max.y - w.min.y),
+      cell = Math.max(DETOUR_MIN_CELL, Math.max(width, height) / DETOUR_CELLS),
+      columns = Math.max(1, Math.ceil(width / cell)),
+      rows = Math.max(1, Math.ceil(height / cell)),
+      pad = Math.max(cell, Math.min(Math.max(60, (u.radius || 0) * 0.7), 250)),
+      blocked = new Uint8Array(columns * rows);
+    for (const obstacle of obstacles) {
+      obstacle.padded = obstacle.hard + pad;
+      const outer = obstacle.padded,
+        column0 = Math.max(0, Math.floor((obstacle.x - outer - w.min.x) / cell)),
+        column1 = Math.min(columns - 1, Math.floor((obstacle.x + outer - w.min.x) / cell)),
+        row0 = Math.max(0, Math.floor((obstacle.y - outer - w.min.y) / cell)),
+        row1 = Math.min(rows - 1, Math.floor((obstacle.y + outer - w.min.y) / cell));
+      for (let row = row0; row <= row1; row++)
+        for (let column = column0; column <= column1; column++) {
+          const dx = w.min.x + (column + 0.5) * cell - obstacle.x,
+            dy = w.min.y + (row + 0.5) * cell - obstacle.y,
+            distanceSquared = dx * dx + dy * dy,
+            index = row * columns + column;
+          if (distanceSquared < obstacle.hard * obstacle.hard) blocked[index] = DETOUR_HARD;
+          else if (distanceSquared < outer * outer && blocked[index] < DETOUR_PADDED) blocked[index] = DETOUR_PADDED;
+        }
+    }
+    return { cell, columns, rows, minX: w.min.x, minY: w.min.y, blocked };
+  }
+
+  coarseWay(grid, sx, sy, gx, gy) {
+    const { cell, columns, rows, minX, minY, blocked } = grid,
+      count = columns * rows,
+      cellOf = (x, y) =>
+        Math.min(rows - 1, Math.max(0, Math.floor((y - minY) / cell))) * columns + Math.min(columns - 1, Math.max(0, Math.floor((x - minX) / cell))),
+      start = cellOf(sx, sy),
+      goal = cellOf(gx, gy),
+      goalColumn = goal % columns,
+      goalRow = (goal / columns) | 0,
+      passable = index => blocked[index] !== DETOUR_HARD || index === start || index === goal,
+      { costTo, estimate, parent, closed, heap } = this.detourBuffers(count),
+      octile = index => {
+        const dx = Math.abs((index % columns) - goalColumn),
+          dy = Math.abs(((index / columns) | 0) - goalRow);
+        return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+      };
+    let heapSize = 0;
+    const push = index => {
+      let i = heapSize++;
+      const value = estimate[index];
+      while (i > 0) {
+        const up = (i - 1) >> 1;
+        if (estimate[heap[up]] <= value) break;
+        heap[i] = heap[up];
+        i = up;
+      }
+      heap[i] = index;
+    };
+    const pop = () => {
+      const top = heap[0],
+        last = heap[--heapSize];
+      if (heapSize) {
+        const value = estimate[last];
+        let i = 0;
+        for (;;) {
+          let child = i * 2 + 1;
+          if (child >= heapSize) break;
+          if (child + 1 < heapSize && estimate[heap[child + 1]] < estimate[heap[child]]) child++;
+          if (estimate[heap[child]] >= value) break;
+          heap[i] = heap[child];
+          i = child;
+        }
+        heap[i] = last;
+      }
+      return top;
+    };
+    costTo[start] = 0;
+    estimate[start] = octile(start);
+    push(start);
+    let closest = start,
+      closestEstimate = octile(start);
+    while (heapSize) {
+      const index = pop();
+      if (closed[index]) continue;
+      closed[index] = 1;
+      const remaining = octile(index);
+      if (remaining < closestEstimate) {
+        closest = index;
+        closestEstimate = remaining;
+      }
+      if (index === goal) break;
+      const column = index % columns,
+        row = (index / columns) | 0;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nextColumn = column + dx,
+            nextRow = row + dy;
+          if (nextColumn < 0 || nextRow < 0 || nextColumn >= columns || nextRow >= rows) continue;
+          const next = nextRow * columns + nextColumn;
+          if (closed[next] || !passable(next)) continue;
+          if (dx && dy && (!passable(row * columns + nextColumn) || !passable(nextRow * columns + column))) continue;
+          const cost = costTo[index] + (dx && dy ? Math.SQRT2 : 1) * (blocked[next] === DETOUR_PADDED ? DETOUR_PADDED_COST : 1);
+          if (cost >= costTo[next] || heapSize >= heap.length) continue;
+          costTo[next] = cost;
+          parent[next] = index;
+          estimate[next] = cost + octile(next);
+          push(next);
+        }
+    }
+    const reached = closed[goal] === 1,
+      end = reached ? goal : closest;
+    if (end === start) return null;
+    const points = [];
+    for (let index = end; index !== start; index = parent[index])
+      points.push({ x: minX + ((index % columns) + 0.5) * cell, y: minY + (((index / columns) | 0) + 0.5) * cell });
+    points.reverse();
+    if (reached) points[points.length - 1] = { x: gx, y: gy };
+    points.unshift({ x: sx, y: sy });
+    return { points, reached };
+  }
+
+  detourBuffers(count) {
+    let buffers = this.detourSearchBuffers;
+    if (!buffers || buffers.count !== count)
+      buffers = this.detourSearchBuffers = {
+        count,
+        costTo: new Float64Array(count),
+        estimate: new Float64Array(count),
+        parent: new Int32Array(count),
+        closed: new Uint8Array(count),
+        heap: new Int32Array(count * 8 + 1)
+      };
+    buffers.costTo.fill(Infinity);
+    buffers.parent.fill(-1);
+    buffers.closed.fill(0);
+    return buffers;
+  }
+
+  detourClear(obstacles, ax, ay, bx, by, padded) {
+    const vx = bx - ax,
+      vy = by - ay,
+      lengthSquared = vx * vx + vy * vy;
+    for (const obstacle of obstacles) {
+      let reach = padded ? obstacle.padded : obstacle.hard;
+      if (padded && ((ax - obstacle.x) ** 2 + (ay - obstacle.y) ** 2 < reach * reach || (bx - obstacle.x) ** 2 + (by - obstacle.y) ** 2 < reach * reach))
+        reach = obstacle.hard;
+      const px = obstacle.x - ax,
+        py = obstacle.y - ay;
+      let along = lengthSquared > 1e-9 ? (px * vx + py * vy) / lengthSquared : 0;
+      along = along < 0 ? 0 : along > 1 ? 1 : along;
+      const cx = px - vx * along,
+        cy = py - vy * along;
+      if (cx * cx + cy * cy < reach * reach) return false;
+    }
+    return true;
+  }
+
+  pulledWay(points, obstacles) {
+    const pulled = [points[0]];
+    let anchor = 0;
+    while (anchor < points.length - 1) {
+      let reach = anchor + 1;
+      while (reach + 1 < points.length && this.detourClear(obstacles, points[anchor].x, points[anchor].y, points[reach + 1].x, points[reach + 1].y, true)) reach++;
+      pulled.push(points[reach]);
+      anchor = reach;
+    }
+    return pulled;
+  }
+
+  flyDetour(u, waypoints, obstacles, face, partial) {
+    const savedX = u.x,
+      savedY = u.y,
+      savedHeading = u.heading,
+      savedSpeed = u.speed,
+      savedBudget = this.expBudget,
+      budget = Math.min(searchBudget(this.K), savedBudget),
+      v = Math.max(1, u.maxSpeed || 40),
+      now = this.world.time,
+      route = [];
+    let states = 0,
+      elapsed = 0,
+      x = u.x,
+      y = u.y,
+      heading = u.heading,
+      speed = u.speed,
+      complete = true;
+    try {
+      for (let k = 1; k < waypoints.length; k++) {
+        const to = waypoints[k],
+          legFace = k === waypoints.length - 1 ? face : undefined;
+        let leg = null;
+        if (k === 1 || legFace !== undefined || !this.detourClear(obstacles, x, y, to.x, to.y, false)) {
+          if (states >= budget) {
+            complete = false;
+            break;
+          }
+          u.x = x;
+          u.y = y;
+          u.heading = heading;
+          u.speed = speed;
+          this.expBudget = budget - states;
+          leg = this.findOnce(u, to.x, to.y, 0, legFace);
+          states += this.statesUsed || 0;
+          if (leg && !leg.length) {
+            complete = false;
+            break;
+          }
+        }
+        if (leg) {
+          for (const point of leg) {
+            point.t += elapsed;
+            route.push(point);
+          }
+          const end = leg[leg.length - 1];
+          elapsed = end.t - now;
+          x = end.x;
+          y = end.y;
+          heading = end.h;
+          speed = end.speed;
+        } else {
+          const direction = Math.atan2(to.y - y, to.x - x);
+          elapsed += len(to.x - x, to.y - y) / v;
+          route.push({ x: to.x, y: to.y, speed: v, t: now + elapsed, h: direction, turn: false });
+          x = to.x;
+          y = to.y;
+          heading = direction;
+          speed = v;
+        }
+      }
+    } finally {
+      u.x = savedX;
+      u.y = savedY;
+      u.heading = savedHeading;
+      u.speed = savedSpeed;
+      this.expBudget = savedBudget;
+      this.detourStates = states;
+    }
+    if (!route.length) return null;
+    const last = route[route.length - 1];
+    last.detour = true;
+    last.partial = partial || !complete;
+    return route;
+  }
+
+  looseStartFreesMore(u) {
+    const q = this.ext(u);
+    return this.still.some(e => {
+      if (e.o === u || !this.sees(u, e.o)) return false;
+      const reach = (e.ext?.r || 0) + q.r,
+        distanceSquared = (e.x - u.x) ** 2 + (e.y - u.y) ** 2;
+      return distanceSquared >= reach * reach && distanceSquared < (reach + LOOSE_START) ** 2;
+    });
+  }
+
+  findOnce(u, gx, gy, loose, face) {
+    if (this.note) this.note('path search');
+    this.statesUsed = 0;
+    const free = this.slot(u, gx, gy);
+    if (free) {
+      gx = free.x;
+      gy = free.y;
+    }
+    this.fieldsAvoidedOn(u, gx, gy);
     const q = this.ext(u),
       v = Math.max(1, u.maxSpeed || 40),
       d = len(gx - u.x, gy - u.y);
@@ -525,8 +933,7 @@ export class PathCore {
     this.sStill = this.still
       .filter(e => e.o !== u && this.sees(u, e.o) && !inside(e))
       .concat(
-        this.world.fields
-          .filter(f => this.world.hazardous(f, u))
+        this.avoidedFields
           .map(f => ({ field: true, x: f.x, y: f.y, ext: { ax: f.r, sd: f.r, r: f.r } }))
       );
     if (this.wasm) this.wasmScene(q);
@@ -534,9 +941,8 @@ export class PathCore {
       const faced = Number.isFinite(face) && d >= 40;
       if (!faced && !this.sweep(u, q, u.x, u.y, gx, gy, 0, d / v)) return null;
       const K = this.K,
-        inField = this.world.fields.some(
-          f =>
-            this.world.hazardous(f, u) && ((u.x - f.x) ** 2 + (u.y - f.y) ** 2 < f.r * f.r || (gx - f.x) ** 2 + (gy - f.y) ** 2 < f.r * f.r)
+        inField = this.avoidedFields.some(
+          f => (u.x - f.x) ** 2 + (u.y - f.y) ** 2 < f.r * f.r || (gx - f.x) ** 2 + (gy - f.y) ** 2 < f.r * f.r
         );
       let rotMult = 1,
         fwdMult = 1,
@@ -547,20 +953,8 @@ export class PathCore {
         wMult = 1,
         progress = 0;
       const until = performance.now() + this.searchMs;
-      this.statesUsed = 0;
       for (let k = 0; k < K.tries; k++) {
-        if (k >= 1) {
-          rotMult += K.rotInc;
-          fwdMult += K.fwdInc;
-          maxExp *= K.expGrow;
-        }
         if (this.statesUsed >= this.expBudget) break;
-        if (k >= 2) {
-          cutoff = Math.max(cutoff + K.cutK * d, progress);
-          wMult *= K.coef;
-        }
-        if (k >= 3) soft = true;
-        if (k >= 4) speed *= 0.5;
         const pts = this.search(u, q, gx, gy, {
           rotMult,
           fwdMult,
@@ -574,8 +968,18 @@ export class PathCore {
         });
         this.statesUsed += this.dbg.pushed || 0;
         if (pts) return pts;
-        progress = Math.max(progress, d - this.dbg.best);
+        progress = Math.max(progress, this.dbg.farthestTravelled);
         if (performance.now() > until) break;
+        maxExp = nextTryStates(K, k, maxExp);
+        if (k < 1) continue;
+        rotMult += K.rotInc;
+        fwdMult += K.fwdInc;
+        if (k < 2) continue;
+        cutoff = Math.max(cutoff + K.cutK * d, progress);
+        wMult *= K.coef;
+        if (k < SOFT_HAZARD_TRY - 1) continue;
+        soft = true;
+        if (k >= SOFT_HAZARD_TRY) speed *= 0.5;
       }
       return [];
     } finally {
@@ -618,6 +1022,30 @@ export class PathCore {
     for (const k of ['NOP', 'NP', 'NK', 'HEAP']) L[k] = take(cap, 4);
     for (const k of ['HKEY', 'HGEN', 'HSHUT']) L[k] = take(hs, 4);
     L.HVAL = take(hs, 8);
+    const sw = this.world,
+      sminx = sw.min.x,
+      sminy = sw.min.y,
+      sCell = Math.max(STILL_CELL_MIN, Math.max(sw.max.x - sminx, sw.max.y - sminy) / STILL_CELLS),
+      sgw = ns ? Math.max(1, Math.ceil((sw.max.x - sminx) / sCell)) : 0,
+      sgh = ns ? Math.max(1, Math.ceil((sw.max.y - sminy) / sCell)) : 0,
+      clampCell = (v, n) => (v < 0 ? 0 : v > n - 1 ? n - 1 : v),
+      spans = [];
+    let sTotal = 0;
+    for (let i = 0; i < ns && sgw; i++) {
+      const e = ss[i],
+        r = e.ext.r,
+        c0 = clampCell(Math.floor((e.x - r - sminx) / sCell), sgw),
+        c1 = clampCell(Math.floor((e.x + r - sminx) / sCell), sgw),
+        r0 = clampCell(Math.floor((e.y - r - sminy) / sCell), sgh),
+        r1 = clampCell(Math.floor((e.y + r - sminy) / sCell), sgh);
+      spans.push(c0, c1, r0, r1);
+      sTotal += (c1 - c0 + 1) * (r1 - r0 + 1);
+    }
+    const sCells = sgw * sgh;
+    L.SHEAD = take(sCells + 1, 4);
+    L.SLIST = take(sTotal, 4);
+    L.SSTAMP = take(ns, 4);
+    L.SCAND = take(ns, 4);
     const need = Math.ceil(at / 65536) - mem.buffer.byteLength / 65536;
     if (need > 0) mem.grow(need);
     const buf = mem.buffer,
@@ -658,7 +1086,11 @@ export class PathCore {
       'HKEY',
       'HGEN',
       'HSHUT',
-      'HVAL'
+      'HVAL',
+      'SHEAD',
+      'SLIST',
+      'SSTAMP',
+      'SCAND'
     ];
     I(L.table, 40).set(order.map(k => L[k]));
     ex.setup(L.table, hs - 1, cap);
@@ -699,7 +1131,21 @@ export class PathCore {
       TR[k] = cand[k].ext.r;
     }
     I(L.HGEN, hs).fill(0);
-    this.wl = { L, cap, ns, nT, S, cells };
+    if (sgw) {
+      const head = I(L.SHEAD, sCells + 1),
+        list = I(L.SLIST, sTotal);
+      head.fill(0);
+      for (let i = 0; i < ns; i++)
+        for (let r = spans[i * 4 + 2]; r <= spans[i * 4 + 3]; r++)
+          for (let c = spans[i * 4]; c <= spans[i * 4 + 1]; c++) head[r * sgw + c + 1]++;
+      for (let k = 0; k < sCells; k++) head[k + 1] += head[k];
+      const fill = head.slice(0, sCells);
+      for (let i = 0; i < ns; i++)
+        for (let r = spans[i * 4 + 2]; r <= spans[i * 4 + 3]; r++)
+          for (let c = spans[i * 4]; c <= spans[i * 4 + 1]; c++) list[fill[r * sgw + c]++] = i;
+      I(L.SSTAMP, ns).fill(0);
+    }
+    this.wl = { L, cap, ns, nT, S, cells, still: [sgw, sgh, sCell, sminx, sminy] };
   }
 
   wasmSearch(u, q, gx, gy, o) {
@@ -741,7 +1187,7 @@ export class PathCore {
         const h = u.heading + (side * k * 10 * Math.PI) / 180,
           bx = u.x + Math.cos(h) * run,
           by = u.y + Math.sin(h) * run;
-        if (!(this.sweep(u, q, u.x, u.y, bx, by, 0, run / v) & (STILL | FIELD))) {
+        if (!(this.sweep(u, q, u.x, u.y, bx, by, 0, run / v, true) & (STILL | FIELD))) {
           turns.push(h);
           break;
         }
@@ -811,9 +1257,10 @@ export class PathCore {
       K.matchFace ?? (10 * Math.PI) / 180,
       K.pen180 ?? 1.5
     ]);
+    P.set(this.wl.still, 70);
     const found = ex.search();
     const R = new Float64Array(mem.buffer, L.P, 80);
-    this.dbg = { pops: R[60], pushed: R[61], best: R[62], op4: R[64], op4hard: R[65], N, D: step };
+    this.dbg = { pops: R[60], pushed: R[61], best: R[62], op4: R[64], op4hard: R[65], farthestTravelled: R[67], N, D: step };
     const buf = mem.buffer,
       NX = new Float64Array(buf, L.NX, cap),
       NY = new Float64Array(buf, L.NY, cap),
@@ -963,7 +1410,7 @@ export class PathCore {
       }
       return top;
     };
-    const dbg = (this.dbg = { pops: 0, op4: 0, op4hard: 0, best: Infinity, N: 0, D: 0 });
+    const dbg = (this.dbg = { pops: 0, op4: 0, op4hard: 0, best: Infinity, farthestTravelled: 0, N: 0, D: 0 });
     const startS = u.speed >= v * 0.95 ? v : Math.min(u.speed, v),
       nearOff = near + (v - startS) ** 2 / (2 * dec) + 100;
     NX[0] = ux;
@@ -985,7 +1432,7 @@ export class PathCore {
         const h = u.heading + (side * k * 10 * Math.PI) / 180,
           bx = ux + Math.cos(h) * run,
           by = uy + Math.sin(h) * run;
-        if (!(this.sweep(u, q, ux, uy, bx, by, 0, run / v) & (STILL | FIELD))) {
+        if (!(this.sweep(u, q, ux, uy, bx, by, 0, run / v, true) & (STILL | FIELD))) {
           turns.push(h);
           break;
         }
@@ -1033,7 +1480,9 @@ export class PathCore {
       pushed++;
       const id = count++,
         t = t0 + dt,
-        wh = ow > 1 && t * v < cutoff ? ow : 1;
+        travelled = t * v,
+        wh = ow > 1 && travelled < cutoff ? ow : 1;
+      if (travelled > dbg.farthestTravelled) dbg.farthestTravelled = travelled;
       NX[id] = x;
       NY[id] = y;
       NH[id] = h;

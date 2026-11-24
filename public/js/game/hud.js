@@ -182,10 +182,13 @@ export function meshShade(mesh) {
     additive = /additive/.test(mesh.shader || '');
   const scroll = rate && (rate[0] || rate[1]) && (/scroll/.test(mesh.shader || '') || additive) ? [rate[0] || 0, rate[1] || 0] : null;
   let mult = [1, 1, 1];
-  if (additive && p.Color) mult = p.Color.slice(0, 3);
-  else if (!additive && (p.Emissive || p.Diffuse)) {
-    const e = p.Emissive || [0, 0, 0],
-      d = p.Diffuse || [0, 0, 0];
+  if (mesh.shader === 'meshadditiveemissive.fx') {
+    const level = Math.min(1, Math.max(0, 1 + (Number(p.Emissive) || 0)));
+    mult = [level, level, level];
+  } else if (additive && Array.isArray(p.Color)) mult = p.Color.slice(0, 3);
+  else if (!additive && (Array.isArray(p.Emissive) || Array.isArray(p.Diffuse))) {
+    const e = Array.isArray(p.Emissive) ? p.Emissive : [0, 0, 0],
+      d = Array.isArray(p.Diffuse) ? p.Diffuse : [0, 0, 0];
     mult = [0, 1, 2].map(i => Math.min(1, 2 * e[i] + d[i]));
   }
   return { mult, additive, scroll };
@@ -304,10 +307,12 @@ async function tacticalShell(model, comps) {
   const ds = !shell.has('DEATHSTAR_SWITCH') && dsName ? await loadALO(dsName).catch(() => null) : null;
   const matrices = uiBoneTransforms(model),
     timer = model.bones.findIndex(b => b.name.toUpperCase() === 'DS_COUNTDOWN_TIMER'),
-    movieBone = model.bones.findIndex(b => b.name.toUpperCase() === 'MOVIE_TACTICAL');
+    movieBone = model.bones.findIndex(b => b.name.toUpperCase() === 'MOVIE_TACTICAL'),
+    helpBone = model.bones.findIndex(b => b.name.toUpperCase() === 'TEXT_TACTICAL_HELP');
   return {
     shell,
     movieAt: movieBone < 0 ? null : { x: matrices[movieBone][3], y: matrices[movieBone][7] },
+    helpAt: helpBone < 0 ? null : { x: matrices[helpBone][3], y: matrices[helpBone][7] },
     superweapon: {
       shell: ds ? uiMeshes(ds) : shell,
       centered: !!ds,
@@ -400,6 +405,8 @@ async function buildBaseHud() {
   ]);
   if (!shell || !reinforce || !comps.size) return null;
   assets = { comps, reinforce: uiMeshes(reinforce), ...(await tacticalShell(shell, comps)) };
+  const padShell = await loadShellModel(comps, 'I_BUILD_BUTTONS', 'i_build_buttons.alo').catch(() => null);
+  if (padShell) assets.padMenu = uiMeshes(padShell);
   if (evil && good && evilTex && goodTex)
     assets.heroes = { evil: { meshes: uiMeshes(evil), tex: evilTex }, good: { meshes: uiMeshes(good), tex: goodTex } };
   const names = [];
@@ -439,8 +446,11 @@ export class CommandBar {
     this.player = game.human;
     this.comps = data.comps;
     this.shell = data.shell;
+    this.helpAt = data.helpAt || { x: 65, y: 310 };
+    this.movieAt = data.movieAt || null;
     this.movieAt = data.movieAt || null;
     this.rshell = data.reinforce;
+    this.padShell = data.padMenu || null;
     this.heroShells = data.heroes || null;
     this.skin = data.skins?.get(String(this.player?.factionName || '').toUpperCase()) || null;
     this.root = document.getElementById('cmdbar');
@@ -465,6 +475,7 @@ export class CommandBar {
     this.reinforceOpen = false;
     this.scale = Math.min(innerHeight / 768, innerWidth / 1024);
     this.build();
+    this.makePadMenu();
     this.resize();
     this.onResize = () => this.resize();
     addEventListener('resize', this.onResize);
@@ -481,6 +492,7 @@ export class CommandBar {
       delete mm.dataset.component;
     }
     this.offKeys?.();
+    this.padMenu?.root.remove();
     removeEventListener('resize', this.onResize);
     for (const ev of ['pointermove', 'pointerdown']) removeEventListener(ev, this.onPoint, true);
   }
@@ -530,11 +542,12 @@ export class CommandBar {
     win.style.transform = side.style.transform = `scale(${s})`;
     win.style.left = 7 * s + 'px';
     win.style.top = 106 * s + 'px';
-    const info = document.getElementById('encyc');
+    const info = document.getElementById('encyc'),
+      help = this.helpAt;
     info.style.transform = `scale(${s})`;
-    info.style.left = 65 * s + 'px';
-    info.style.bottom = 310 * s + 'px';
-    info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - 310 - 4) + 'px');
+    info.style.left = help.x * s + 'px';
+    info.style.bottom = help.y * s + 'px';
+    info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - help.y - 4) + 'px');
     side.style.right = 2 * s + 'px';
     side.style.top = 61 * s + 'px';
     for (const b of Object.values(this.heroBars)) b.el.style.transform = `scale(${s})`;
@@ -686,7 +699,8 @@ export class CommandBar {
     const kinds = this.abilityKinds();
     for (const r of this.abilityButtons || []) {
       const n = kinds.indexOf(r.def.kind) + 1;
-      r.b.title = (n && n <= 5 ? withKey(r.def.label, 'ABILITY_' + n) : r.def.label) + r.rest;
+      r.hint = (n && n <= 5 ? withKey(r.def.label, 'ABILITY_' + n) : r.def.label) + r.rest;
+      r.b.setAttribute('aria-label', r.hint);
       keyBadge(r.b, n && n <= 5 ? 'ABILITY_' + n : null);
     }
   }
@@ -1372,6 +1386,25 @@ export class CommandBar {
     box.classList.remove('hidden');
   }
 
+  showAbility(rec) {
+    const box = this.info,
+      def = rec.def;
+    this.infoKey = 'ability|' + def.kind + '|' + rec.hint;
+    this.infoPinned = false;
+    box.classList.remove('hint');
+    box.innerHTML = `<div class="etop"><i class="eicon"></i><b></b></div>
+      <div class="ebody"><div class="eclass"><span></span></div><div class="eline"></div><p class="etext"></p></div>`;
+    const q = sel => box.querySelector(sel);
+    q('.etop').style.backgroundImage = css(iconUrl('e_topbar2.tga'));
+    q('.eicon').style.backgroundImage = css(abilityIcon(def.kind, def.icon));
+    q('.etop b').textContent = def.label;
+    q('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
+    q('.eclass span').textContent = rec.hint.slice(def.label.length).replace(/^\s*/, '');
+    q('.eline').style.backgroundImage = css(iconUrl('e_line.tga'));
+    q('.etext').textContent = def.description || '';
+    box.classList.remove('hidden');
+  }
+
   infoWhy(type, builder) {
     const why = this.world.cantBuild(builder, type, this.player);
     const w = this.info.querySelector('.ewhy');
@@ -1385,7 +1418,7 @@ export class CommandBar {
   lightLoop() {
     const box = this.info,
       want = !!box && !box.classList.contains('hidden'),
-      at = assets?.movieAt;
+      at = this.movieAt;
     if (!at) return;
     let L = this.light;
     if (want && !L) {
@@ -1478,19 +1511,98 @@ export class CommandBar {
     return playerSpecial(this.world, this.player);
   }
 
+  makePadMenu() {
+    document.getElementById('padmenu')?.remove();
+    const root = document.createElement('div');
+    root.id = 'padmenu';
+    root.hidden = true;
+    this.root.parentNode.appendChild(root);
+    const M = (this.padMenu = { root, pad: null, sig: '', buttons: [] });
+    for (let i = 0; i < 6; i++) {
+      const name = 'Build_0' + i,
+        m = this.padShell?.get(name.toUpperCase()),
+        x = m ? m.origin.x : ((i % 3) - 1) * 53,
+        y = m ? m.origin.y : -(67 + Math.floor(i / 3) * 53),
+        c = this.comp(name);
+      const b = el('hslot padb', root);
+      b.style.left = x - 26 + 'px';
+      b.style.top = -y - 26 + 'px';
+      b.style.backgroundImage = css(this.tex(name, 'Blank_Texture_Name'));
+      b.style.setProperty('--over', css(this.tex(name, 'Mouse_Over_Texture_Name')));
+      b.innerHTML = '<i class="ic"></i><i class="dark"></i><span class="cost"></span>';
+      const slot = { el: b, type: null };
+      b.onmouseenter = () => {
+        if (slot.type && M.pad) this.tipOn('pad' + i, slot.type, M.pad);
+        this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
+      };
+      b.onmouseleave = () => this.hideInfo();
+      b.onclick = ev => {
+        if (!slot.type || !M.pad) return;
+        if (b.classList.contains('off')) {
+          this.game.audio.play('GUI_Bad_Sound');
+          return;
+        }
+        const r = this.game.command({ c: 'build', b: M.pad.id, type: slot.type.name, n: ev.shiftKey && c && /^(true|yes)$/i.test(c.val('Click_Shift')) ? 5 : 1 });
+        if (!(r && r.why)) this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
+        this.hideInfo();
+        this.ui.hudTimer = 0;
+      };
+      M.buttons.push(slot);
+    }
+  }
+
+  updatePadMenu() {
+    const M = this.padMenu;
+    if (!M) return;
+    const ui = this.ui,
+      w = this.world,
+      p = this.player,
+      sel = ui.selection.length === 1 ? ui.selection[0] : null,
+      pad = sel && sel.isPad && !sel.dead && !sel.padChild && sel.padOwner === p ? sel : null,
+      opts = pad ? w.buildOptions(pad, p).filter(t => !/^Requires /.test(w.cantBuild(pad, t, p) || '')).slice(0, 6) : [];
+    const at = opts.length ? ui.screenOf(pad) : null;
+    if (!at || at.behind) {
+      if (!M.root.hidden) {
+        M.root.hidden = true;
+        M.pad = null;
+        M.sig = '';
+      }
+      return;
+    }
+    M.root.hidden = false;
+    M.pad = pad;
+    M.root.style.transform = `translate(${at.x}px, ${at.y}px) scale(${this.scale})`;
+    const sig = pad.id + '|' + opts.map(t => t.name).join();
+    if (sig !== M.sig) {
+      M.sig = sig;
+      M.buttons.forEach((b, i) => {
+        const t = opts[i] || null;
+        b.type = t;
+        b.el.classList.toggle('on', !!t);
+        b.el.querySelector('.ic').style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
+        b.el.querySelector('.cost').textContent = t ? buildCost(t) : '';
+      });
+    }
+    for (const b of M.buttons) if (b.type) b.el.classList.toggle('off', !!w.cantBuild(pad, b.type, p));
+  }
+
+  refreshCredits() {
+    const credits = Math.floor(this.player.credits).toLocaleString('en-US');
+    if (credits === this.creditText) return;
+    this.creditText = this.tCredits.textContent = credits;
+    if (!this.measure) this.measure = document.createElement('canvas').getContext('2d');
+    const style = getComputedStyle(this.tCredits);
+    this.measure.font = `${style.fontSize} ${style.fontFamily}`;
+    this.tCreditIcon.style.left = this.creditRight - this.measure.measureText(credits).width - 9 - 9 + 'px';
+  }
+
   refresh() {
+    this.updatePadMenu();
     const p = this.player,
       w = this.world,
       ui = this.ui,
       game = this.game;
-    const credits = Math.floor(p.credits).toLocaleString('en-US');
-    if (credits !== this.creditText) {
-      this.creditText = this.tCredits.textContent = credits;
-      if (!this.measure) this.measure = document.createElement('canvas').getContext('2d');
-      const cs = getComputedStyle(this.tCredits);
-      this.measure.font = `${cs.fontSize} ${cs.fontFamily}`;
-      this.tCreditIcon.style.left = this.creditRight - this.measure.measureText(credits).width - 9 - 9 + 'px';
-    }
+    this.refreshCredits();
     const st = p.team && p.team.station,
       lv = st && !st.dead ? /(\d)\s*$/.exec(st.type.name) : null;
     const shown =
@@ -1637,6 +1749,9 @@ export class CommandBar {
               this.game.audio.play('GUI_Button_Press_2_SFX');
               ui.useAbility(def.kind, rec.units);
             };
+            b.onmouseenter = () =>
+              (this.tipTarget = { id: 'ability|' + def.kind, key: 'ability|' + def.kind + '|' + rec.hint, show: () => this.showAbility(rec) });
+            b.onmouseleave = () => this.hideInfo();
             b.oncontextmenu = ev => {
               ev.preventDefault();
               ev.stopPropagation();
@@ -1666,7 +1781,7 @@ export class CommandBar {
         s.hp.firstChild.style.backgroundImage = css(iconUrl(`i_bar_health_small${Math.max(0, Math.min(10, Math.round(f * 10)))}.tga`));
         const hasShield = !u.isSquad && u.maxShield > 0;
         s.sh.style.display = hasShield ? '' : 'none';
-        if (hasShield) s.sh.firstChild.style.width = (100 * u.shield) / u.maxShield + '%';
+        if (hasShield) s.sh.firstChild.style.width = (u.shieldBarDown ? 0 : (100 * u.shield) / u.maxShield) + '%';
       } else {
         const why = w.cantBuild(it.builder, it.build, p);
         s.el.classList.toggle('off', !!why);

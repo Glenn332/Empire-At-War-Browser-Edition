@@ -132,9 +132,15 @@ function tex(dlgId, ctlId, key) {
 }
 
 const designAspect = new Map();
-const textHeight = dialogId => Math.min(innerHeight, Math.floor(innerWidth / (designAspect.get(dialogId) || 4 / 3)));
+// Full-screen dialogs are stretched to the screen. Text sizes follow the screen height as in the engine, so on a
+// wide screen every line fills less of its stretched box. Wrapped text lists have the height to spare and follow
+// the stretched width instead, so they fill their boxes as they do at 4:3 (ours). Labels keep the engine size: they
+// often sit close together and their text is taller than their boxes.
+const stretchedDialogs = new Set();
+const widthTextHeight = dialogId => Math.floor(innerWidth / (designAspect.get(dialogId) || 4 / 3));
+const textHeight = (dialogId, grow = false) => (grow ? widthTextHeight(dialogId) : Math.min(innerHeight, widthTextHeight(dialogId)));
 
-function font(ctlId, kind, nativeSize = false, dialogId = null) {
+function font(ctlId, kind, nativeSize = false, dialogId = null, grow = false) {
   const F = nativeSize ? data.fonts : data.legacyFonts,
     own = ctlId && F.get(ctlId.toUpperCase()),
     def = F.get('DEFAULT');
@@ -153,7 +159,7 @@ function font(ctlId, kind, nativeSize = false, dialogId = null) {
   const family = fontFamily(f.Name || 'Arial');
   const scale = nativeSize ? innerHeight / 768 : Math.min(innerHeight / 768, innerWidth / 1024),
     widthScale = nativeSize ? innerWidth / 1024 : scale;
-  const basePixels = dialogFontPixels(textHeight(dialogId), parseInt(f.Size, 10) || 7),
+  const basePixels = dialogFontPixels(textHeight(dialogId, grow), parseInt(f.Size, 10) || 7),
     stretch = parseFloat(f.Stretch_Factor) || 1;
   const physical = stretchedFontHeight(basePixels, stretch);
   const face = f.Name || 'Arial',
@@ -163,6 +169,7 @@ function font(ctlId, kind, nativeSize = false, dialogId = null) {
     controlId: ctlId,
     kind,
     dialogId,
+    grow,
     face,
     basePixels,
     bitmap,
@@ -222,7 +229,7 @@ function nativeLabel(el, text, f, options = {}) {
     bottom: f.bottom,
     outline: f.outline,
     emboss: f.emboss,
-    screenHeight: textHeight(f.dialogId),
+    screenHeight: textHeight(f.dialogId, f.grow),
     ...options
   });
 }
@@ -361,7 +368,7 @@ async function gadgetInsets(id, cid) {
 
 async function nativeList(parent, id, c) {
   const inset = await gadgetInsets(id, c.id),
-    f = font(c.id, 'List_Box', true, id);
+    f = font(c.id, 'List_Box', true, id, stretchedDialogs.has(id));
   f.bitmap ||= await loadNativeFont(f.face, f.basePixels, f.wide);
   const ctx = document.createElement('canvas').getContext('2d');
   ctx.font = `${f.bold ? 'bold ' : ''}${f.px * f.metricScale}px ${f.family || 'Arial'}`;
@@ -837,7 +844,8 @@ export async function openDialog(
     nativeFrame = nativeFonts,
     stretch = nativeFonts,
     extra = null,
-    size = null
+    size = null,
+    scroll = null
   } = {}
 ) {
   if (!data) await loadDialogs();
@@ -847,10 +855,12 @@ export async function openDialog(
   anchor ??= at ? 0 : (ENGINE_ANCHOR[id] ?? 0);
   if (anchor === 9 && !stretch) anchor = 0;
   if (anchor >= 1 && anchor <= 8) at = await anchorAt(id, anchor, resource.w, resource.h);
+  if (anchor !== 9) stretchedDialogs.delete(id);
   if (anchor === 9) {
     const back = await image(tex(id, null, 'Frame_Background'));
     if (back?.w && back?.h && back.w / back.h > 4 / 3) designAspect.set(id, back.w / back.h);
     else designAspect.delete(id);
+    stretchedDialogs.add(id);
   }
   const centered = (size, reference) => Math.trunc(Math.fround(Math.fround(1 - Math.fround(size / reference)) * (reference / 2)));
   const dx = anchor === 9 ? centered(resource.w, 1024) : 0,
@@ -858,11 +868,12 @@ export async function openDialog(
   const dlg =
     anchor === 9 ? { ...resource, w: 1024, h: 768, controls: resource.controls.map(c => ({ ...c, x: c.x + dx, y: c.y + dy })) } : resource;
   if (nativeFonts) {
-    const descriptors = dlg.controls.flatMap(c =>
-      ['Push_Button', 'Radio_Button', 'Check_Box', 'L_Text', 'C_Text', 'R_Text', 'List_Box', 'Overlay_Caption_Text'].map(kind =>
+    const descriptors = dlg.controls.flatMap(c => [
+      ...['Push_Button', 'Radio_Button', 'Check_Box', 'L_Text', 'C_Text', 'R_Text', 'List_Box', 'Overlay_Caption_Text'].map(kind =>
         font(c.id, kind, true, id)
-      )
-    );
+      ),
+      ...(stretchedDialogs.has(id) ? [font(c.id, 'List_Box', true, id, true)] : [])
+    ]);
     await Promise.all(
       [...new Map(descriptors.map(f => [rasterKey(f), f])).values()].map(async f =>
         rasterFonts.set(rasterKey(f), await loadNativeFont(f.face, f.basePixels, f.wide))
@@ -919,7 +930,8 @@ export async function openDialog(
   const ctls = new Map(),
     sources = new Map(),
     refreshers = new Set(),
-    controlFont = (cid, kind) => font(resource.controls.find(c => c.id === cid)?.fontOf || cid, kind, nativeFonts, id);
+    controlFont = (cid, kind, grow = false) => font(resource.controls.find(c => c.id === cid)?.fontOf || cid, kind, nativeFonts, id, grow);
+  const firstControl = el.children.length;
   for (const c0 of dlg.controls) {
     const c = (adjust && adjust(c0)) || c0;
     const text = /^TEXT_/.test(c.text) ? db.t(c.text) || '' : '';
@@ -928,7 +940,7 @@ export async function openDialog(
       d = box(el, 'dlg-btn', c.x, c.y, c.w, c.h);
       const caps = {};
       for (const st of ['', '_Mouse_Over', '_Pressed', '_Disabled'])
-        for (const part of ['Left', 'Middle', 'Right']) caps[part + st] = await image(tex(id, c.id, 'Button_' + part + st));
+        for (const part of ['Left', 'Middle', 'Right']) caps[part + st] = await image(tex(id, c.skin || c.id, 'Button_' + part + st));
       await Promise.all(
         Object.values(caps)
           .filter(Boolean)
@@ -965,7 +977,7 @@ export async function openDialog(
       const t = document.createElement('span');
       t.textContent = text;
       d.appendChild(t);
-      const f = controlFont(c.id, 'Push_Button');
+      const f = controlFont(c.skin || c.id, 'Push_Button');
       styleText(t, f);
       if (nativeFonts) {
         t.style.position = 'relative';
@@ -1020,7 +1032,7 @@ export async function openDialog(
               return;
             }
             d._staticTextRequest = null;
-            const effect = Math.trunc(Math.fround(textHeight(f.dialogId) / 600) + 0.5),
+            const effect = Math.trunc(Math.fround(textHeight(f.dialogId, f.grow) / 600) + 0.5),
               lines = wrapStaticText(value, c.w * f.widthScale, t => f.bitmap.measure(t, f.padding) + (f.outline ? effect : 0)),
               pitch = ((f.bitmap.height + (f.outline || f.emboss ? effect : 0)) * 1.05) / f.metricScale;
             d.replaceChildren();
@@ -1114,7 +1126,7 @@ export async function openDialog(
       d.style.setProperty('--on', await u('Radio_On'));
       d.style.setProperty('--off', await u('Radio_Off'));
       d.style.setProperty('--over', await u('Radio_Mouse_Over'));
-      const off = nativeFonts ? await image(tex(id, c.id, 'Radio_Off')) : null;
+      const off = nativeFonts ? await image(tex(id, c.skin || c.id, 'Radio_Off')) : null;
       if (off) {
         d._nativeReflow = () => {
           d.style.width = off.w + 'px';
@@ -1125,12 +1137,13 @@ export async function openDialog(
       const t = document.createElement('span');
       t.textContent = text;
       d.appendChild(t);
-      const f = controlFont(c.id, nativeFonts ? 'Radio_Button' : 'Push_Button');
+      const f = controlFont(c.skin || c.id, nativeFonts ? 'Radio_Button' : 'Push_Button');
       styleText(t, f);
       if (nativeFonts && !/BS_PUSHLIKE/.test(c.style)) {
         t.style.position = 'absolute';
         t.style.left = (off?.w || 0) + 14 + 'px';
         t.style.pointerEvents = 'none';
+        t.style.transformOrigin = 'left center';
       }
       if (nativeFonts) {
         nativeLabel(t, text, f);
@@ -1150,11 +1163,10 @@ export async function openDialog(
       t.textContent = text;
       d.appendChild(t);
       const f = controlFont(c.id, nativeFonts ? 'Check_Box' : 'L_Text');
-      styleText(d, f);
+      styleText(nativeFonts ? t : d, f);
       if (nativeFonts) {
+        t.style.transformOrigin = 'left center';
         nativeLabel(t, text, f);
-        d.style.filter = '';
-        d.style.textShadow = '';
         d._textEl = t;
         d._textFont = f;
         d._setText = (value, color) => nativeLabel(t, value, f, color ? { top: color, bottom: color } : {});
@@ -1174,7 +1186,7 @@ export async function openDialog(
       );
       if (c.kind === 'LISTBOX') {
         d._rows = box(d, 'dlg-rows', 3, 3, c.w - 6, c.h - 6);
-        styleText(d._rows, controlFont(c.id, 'List_Box'));
+        styleText(d._rows, controlFont(c.id, 'List_Box', stretchedDialogs.has(id)));
       }
       if (c.kind === 'EDITTEXT') {
         const inp = document.createElement('input');
@@ -1236,6 +1248,18 @@ export async function openDialog(
     if (!ctls.has(c.id)) ctls.set(c.id, d);
     if (/^TEXT_/.test(c.text) && !sources.has(c.id)) sources.set(c.id, () => api._paintText(c.id, db.t(c.text)));
   }
+  if (scroll) {
+    const pane = box(el, 'dlg-pane', 0, scroll.top, dlg.w, scroll.bottom - scroll.top);
+    pane._top = scroll.top;
+    for (const n of [...el.children].slice(firstControl, -1)) {
+      const y = parseFloat(n.style.top);
+      if (y >= scroll.top && y < scroll.bottom) {
+        n.style.top = y - scroll.top + 'px';
+        pane.appendChild(n);
+      }
+    }
+    box(pane, 'dlg-pane-end', 0, Math.max(0, ...[...pane.children].map(n => parseFloat(n.style.top) + parseFloat(n.style.height) || 0)) + 6, 1, 1);
+  }
   parent.appendChild(veil);
   const api = {
     el,
@@ -1258,7 +1282,7 @@ export async function openDialog(
       if (d.classList.contains('dlg-btn'))
         d.addEventListener('mouseenter', () => window.game && window.game.audio.play('GUI_Highlight_Mouse_Over'));
       if (x != null) d.style.left = x + 'px';
-      if (y != null) d.style.top = y + 'px';
+      if (y != null) d.style.top = y - (c.parentNode._top || 0) + 'px';
       c.parentNode.appendChild(d);
       ctls.set(as, d);
       return d;

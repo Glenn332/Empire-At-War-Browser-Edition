@@ -9,6 +9,13 @@ let categoryMasks = null;
 export function categoryMask(name) {
   return categoryMasks?.get(String(name).trim().toUpperCase()) ?? 0n;
 }
+
+// A task force line such as "Corvette | Frigate = 0,3" names categories when every part is in the
+// GameObjectCategoryType enum; only otherwise are the parts read as object type names. The engine
+// reads the line this way round, so a mod object called Corvette does not hide the category.
+export function isCategoryList(names) {
+  return !!categoryMasks?.size && names.length > 0 && names.every(name => categoryMask(name) !== 0n);
+}
 const typeNames = new Map(),
   factionNames = new Map();
 function sealedLookup(names, map, name) {
@@ -209,6 +216,11 @@ const pairs = rows =>
     for (let i = 0; i + 1 < row.length; i += 2) out.push([row[i], parseInt(row[i + 1], 10)]);
     return out;
   });
+export function particleFile(typeName) {
+  const type = db.type(String(typeName || '').trim());
+  return type ? type.str('Space_Model_Name') || type.str('Land_Model_Name') : '';
+}
+
 export function spawnList(type, tech) {
   const reserves = pairs(tierRows(type, 'Reserve_Spawned_Units_Tech_', tech)),
     out = [];
@@ -252,9 +264,9 @@ export function autoColors(players, teamFactions, palette) {
 
 export function skirmishFactions() {
   const marked = !!db.type('Team_00_Space_Station');
-  return [...db.factions.values()]
-    .filter(f => /^(yes|true)$/i.test(f.str('Is_Playable')) && (!marked || skirmishStation(f.name)))
-    .map(f => f.name);
+  const playable = [...db.factions.values()].filter(f => /^(yes|true)$/i.test(f.str('Is_Playable')));
+  const stationed = marked ? playable.filter(f => skirmishStation(f.name)) : playable;
+  return (stationed.length ? stationed : playable).map(f => f.name);
 }
 
 export const db = {

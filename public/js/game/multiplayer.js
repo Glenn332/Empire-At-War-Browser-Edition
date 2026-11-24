@@ -2,12 +2,15 @@ import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog } from './dialogs.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
-import { NetSession, Hall, listGames, newGameId } from '../net.js';
+import { NetSession, Hall, listGames, newGameId, lobbyUrl } from '../net.js';
+import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM } from './lobby.js';
 import { openInstantBattle } from './instantmenu.js';
-import { dynamicMaps, isDynamic, seedBar, dockSeedBar } from './dynamicmap.js';
+import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar } from './dynamicmap.js';
+import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackSave } from './savegame.js';
+import { inApp } from '../platform.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);
@@ -48,11 +51,95 @@ export function dataFingerprint() {
 }
 
 export function inviteLink(gameId, kind = 'internet') {
-  const u = new URL(location.pathname, location.origin);
+  const u = inApp() ? new URL('play.html', SITE + '/') : new URL(location.pathname, location.origin);
   u.search = (kind === 'lan' ? 'multiplayer=lan' : 'multiplayer') + '&join=' + gameId;
-  const lobby = new URLSearchParams(location.search).get('lobby');
+  const lobby = inApp() ? (lobbyUrl() !== LOBBY ? lobbyUrl() : null) : new URLSearchParams(location.search).get('lobby');
   if (lobby) u.search += '&lobby=' + encodeURIComponent(lobby);
   return u.href;
+}
+
+export function inviteLines(gameId, kind = 'internet') {
+  const lines = [];
+  lines.push({
+    text: 'Invite link (click to copy, send it to whoever you want to play): ' + inviteLink(gameId, kind),
+    copy: inviteLink(gameId, kind)
+  });
+  lines.push({
+    text: `Join code (click to copy, players enter it at Join by Code in the ${kind === 'lan' ? 'LAN' : 'internet'} lobby): ${gameId}`,
+    copy: gameId
+  });
+  return lines;
+}
+
+const CODE_RE = /^[A-Za-z0-9_-]{6,32}$/;
+export function parseJoinCode(text) {
+  text = String(text || '').trim();
+  if (CODE_RE.test(text)) return text;
+  try {
+    const id = new URL(text).searchParams.get('join');
+    if (id && CODE_RE.test(id)) return id;
+  } catch {}
+  const m = /[?&]join=([A-Za-z0-9_-]{6,32})/.exec(text);
+  return m ? m[1] : null;
+}
+
+async function askJoinCode() {
+  const dlg = await openDialog('IDD_ENTER_GAME_PASSWORD_DIALOG', SCREEN);
+  if (!dlg) {
+    const p = prompt('Enter the join code or invite link:');
+    return p === null ? null : p;
+  }
+  const labels = [...dlg.el.querySelectorAll('[data-id="IDC_STATIC"]')];
+  const paint = (el, text) => {
+    if (!el) return;
+    if (el._setText) el._setText(text);
+    else el.textContent = text;
+  };
+  paint(labels[0], 'Join by Code');
+  paint(labels[1], 'Code');
+  const box = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
+  if (box) {
+    box.maxLength = 300;
+    box.placeholder = 'qzbw4yqhd';
+    box.spellcheck = false;
+    box.focus();
+  }
+  dlg.setText('IDC_OK', 'Join');
+  const cancel = dlg.def.controls.find(c => c.id === 'IDC_CANCEL_BUTTON'),
+    ok = dlg.def.controls.find(c => c.id === 'IDC_OK');
+  const paste = cancel && ok && dlg.clone('IDC_CANCEL_BUTTON', 'IDC_SWR_PASTE_CODE', parseFloat(dlg.ctl('IDC_CANCEL_BUTTON').style.left) + (parseFloat(dlg.ctl('IDC_OK').style.left) - parseFloat(dlg.ctl('IDC_CANCEL_BUTTON').style.left)) / 2, null);
+  if (paste) {
+    paste.classList.remove('off');
+    dlg.setText('IDC_SWR_PASTE_CODE', 'Paste');
+  }
+  return new Promise(done => {
+    const finish = v => {
+      dlg.close();
+      done(v);
+    };
+    const hint = () => {
+      if (!box) return;
+      box.value = '';
+      box.placeholder = 'Press Ctrl+V to paste';
+      box.focus();
+    };
+    dlg.on('IDC_SWR_PASTE_CODE', () => {
+      if (!navigator.clipboard?.readText) return hint();
+      navigator.clipboard.readText().then(text => {
+        if (!box) return;
+        box.value = parseJoinCode(text) || text.trim();
+        box.focus();
+      }, hint);
+    });
+    dlg.on('IDC_OK', () => finish(box?.value || ''));
+    box?.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') finish(box.value || '');
+      if (e.key === 'Escape') finish(null);
+    });
+    dlg.on('IDC_CANCEL_BUTTON', () => finish(null));
+    dlg.on('IDC_DIALOG_CLOSE_BUTTON', () => finish(null));
+  });
 }
 
 function resizeFramed(box, w0, h0, w1, h1) {
@@ -414,8 +501,8 @@ export async function openMultiplayer({
     if (priv) {
       dlg.list('IDC_GAME_LIST', [
         { key: 'a', label: 'Games hosted here are private: they are not listed anywhere.' },
-        { key: 'b', label: "Host Game, then send the invite link from the game's chat to your friends." },
-        { key: 'c', label: "To join a friend's game, open their invite link or paste it at Join Game." }
+        { key: 'b', label: "Host Game, then send the join code from the game's chat to your friends." },
+        { key: 'c', label: "To join a friend's game, enter their join code at Join by Code." }
       ]);
       return;
     }
@@ -508,21 +595,20 @@ export async function openMultiplayer({
       back();
     }
   };
-  const join = () => {
-    if (priv) {
-      const text = (prompt('Paste the invite link to the game:') || '').trim();
-      if (!text) return;
-      let id = text;
-      try {
-        id = new URL(text).searchParams.get('join') || '';
-      } catch {}
-      if (!/^[A-Za-z0-9_-]{6,32}$/.test(id)) {
-        say('That is not an invite link.');
-        return;
-      }
-      enter(id, false);
+  const byCode = async () => {
+    if (busy) return;
+    const text = await askJoinCode();
+    if (text === null || !text.trim()) return;
+    const id = parseJoinCode(text);
+    if (!id) {
+      say('That is not a join code.');
       return;
     }
+    say('Joining game ' + id + '…');
+    enter(id, false);
+  };
+  const join = () => {
+    if (priv) return byCode();
     if (!picked) {
       say(T('TEXT_LAN_SELECT_GAME', 'Pick a game from the list first.'));
       return;
@@ -564,6 +650,43 @@ export async function openMultiplayer({
     enter(invited, false);
   }
   dlg.on(K.join, join);
+  {
+    const px = (el, k) => parseFloat(el.style[k]) || 0;
+    const anchor = dlg.ctl(K.join),
+      f = dlg.ctl('IDC_SET_FILTER_BUTTON');
+    const rowOf = (top, skip) =>
+      anchor ? [...anchor.parentNode.querySelectorAll('.dlg-btn')].filter(e => !skip.includes(e) && !e.hidden && Math.abs(px(e, 'top') - top) < 8) : [];
+    let b = null;
+    if (f && dlg.clone('IDC_SET_FILTER_BUTTON', 'IDC_SWR_JOIN_BY_CODE')) {
+      f.hidden = true;
+      b = dlg.ctl('IDC_SWR_JOIN_BY_CODE');
+    } else if (anchor) {
+      const row = rowOf(px(anchor, 'top'), []).sort((a, c) => px(a, 'left') - px(c, 'left'));
+      let slot = null;
+      for (let i = 1; i < row.length; i++) {
+        const l = px(row[i - 1], 'left') + px(row[i - 1], 'width'),
+          r = px(row[i], 'left');
+        if (r - l >= 120 && (!slot || r - l > slot.r - slot.l)) slot = { l, r };
+      }
+      if (slot && dlg.clone(K.join, 'IDC_SWR_JOIN_BY_CODE', slot.l + 10, null)) {
+        b = dlg.ctl('IDC_SWR_JOIN_BY_CODE');
+        b.style.width = slot.r - slot.l - 20 + 'px';
+      }
+    }
+    if (b) {
+      b.classList.remove('off');
+      b.hidden = false;
+      const left = px(b, 'left');
+      const row = rowOf(px(b, 'top'), [b, f]);
+      const prev = Math.max(...row.map(e => px(e, 'left') + px(e, 'width')).filter(x => x <= left)),
+        next = Math.min(...row.map(e => px(e, 'left')).filter(x => x >= left + px(b, 'width')));
+      const gap = Number.isFinite(prev) ? left - prev : 10,
+        want = Math.max(...row.map(e => px(e, 'width')));
+      if (Number.isFinite(next) && Number.isFinite(want)) b.style.width = Math.max(px(b, 'width'), Math.min(want, next - gap - left)) + 'px';
+      dlg.setText('IDC_SWR_JOIN_BY_CODE', 'Join by Code');
+      dlg.on('IDC_SWR_JOIN_BY_CODE', byCode);
+    }
+  }
   dlg.on(K.exit, () => {
     stop();
     back();
@@ -834,7 +957,7 @@ async function openStaging(args) {
         data,
         kind,
         password: host ? options?.password || '' : '',
-        invite: host ? inviteLink(net.gameId, kind) : null,
+        invites: host ? inviteLines(net.gameId, kind) : null,
         initial,
         resume: resumed,
         started: ib => {
@@ -933,9 +1056,9 @@ async function openStaging(args) {
           ok = document.execCommand('copy');
         } catch {}
         t.remove();
-        addChat('', ok ? 'Invite link copied.' : 'Copy the link by hand: ' + row.link);
+        addChat('', ok ? 'Copied: ' + row.link : 'Copy it by hand: ' + row.link);
       };
-      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(row.link).then(() => addChat('', 'Invite link copied.'), fallback);
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(row.link).then(() => addChat('', 'Copied: ' + row.link), fallback);
       else fallback();
     });
     dlg.ctl(K.stagingChat)?.querySelector('.dlg-row:last-child')?.scrollIntoView({ block: 'nearest' });
@@ -1169,12 +1292,15 @@ async function openStaging(args) {
         autoResolve: o.autoResolve ?? st.autoResolve
       });
     } else {
-      if (![maps, landMaps, customMaps.space, customMaps.land].some(l => l.includes(base.mapFile))) {
+      const knownMap = isDynamic(base.mapFile)
+        ? !!parseDynamic(base.mapFile)
+        : [maps, landMaps, customMaps.space, customMaps.land].some(list => list.includes(base.mapFile));
+      if (!knownMap) {
         addChat('', 'The map of that save is not in this game data.');
         return;
       }
       Object.assign(st, {
-        mapFile: base.mapFile,
+        mapFile: isDynamic(base.mapFile) ? adoptDynamic(base.mapFile) : base.mapFile,
         teamFactions: base.teamFactions.slice(),
         credits: base.credits,
         popCap: base.popCap,
@@ -1256,6 +1382,7 @@ async function openStaging(args) {
     compact: true
   });
   dockSeedBar(dlg, seeds);
+  const starts = startMarks(dlg, team => `${T('TEXT_TEAM', 'Team')} ${team + 1}`);
   const preview = async m => {
     seeds.update();
     const teams = Math.max(2, usedTeams().length),
@@ -1268,7 +1395,10 @@ async function openStaging(args) {
           .catch(() => '')
       );
     const url = await previews.get(key);
-    if (st.mapFile === m) dlg.setImage('IDC_IMAGE', url);
+    if (st.mapFile !== m) return;
+    dlg.setImage('IDC_IMAGE', url);
+    const used = usedTeams();
+    starts.show(m, key, { teams }, team => st.teamFactions?.[isDynamic(m) ? (used[team] ?? team) : team]);
   };
   dlg.enable('IDC_LOAD_GAME', host);
   for (const id of ['IDC_STAGING_MAP_LIST', 'IDC_SELECT_OFFICIAL_MAPS', 'IDC_SELECT_CUSTOM_MAPS']) dlg.show(id, host);
@@ -1499,6 +1629,7 @@ async function openStaging(args) {
     }
     if (!campaign()) preview(st.mapFile);
     else {
+      starts.clear();
       dlg.setImage('IDC_IMAGE', '');
       seeds.update();
     }
@@ -1506,9 +1637,9 @@ async function openStaging(args) {
     const hint = !single()
       ? ''
       : menuEntry()
-        ? "Each player may take a side with the menu's faction buttons, else plays with the host. Only the host's side gets the story: briefings, objectives and the mod's player features."
+        ? "Each player may take a side with the menu's faction buttons, else plays with the host. Each side gets the story of its own single-player version of this conquest, where the data has one, and its own run of story scripts written for a single local player."
         : slots.some(s => s.kind === 'human' && s.faction !== lead())
-          ? "Only the host's side gets the story: briefings, objectives and the mod's player features. Players on the host's side play it in co-op."
+          ? "Each side gets the story of its own single-player version of this conquest, where the data has one, and its own run of story scripts written for a single local player. Players on the host's side play it in co-op."
           : '';
     if (hint && hint !== told) addChat('', hint);
     told = hint;
@@ -1694,11 +1825,10 @@ async function openStaging(args) {
   if (host && st.type === 'campaign' && !campaigns.some(c => !c.variants))
     addChat(
       '',
-      'This game data has no multiplayer campaign: its single-player conquests are offered. Players on the host side play in co-op; other sides play without the story.'
+      'This game data has no multiplayer campaign: its single-player conquests are offered. Players on the host side play in co-op; other sides get the story of their own faction where the conquest has one.'
     );
   if (host) {
-    const link = inviteLink(net.gameId, kind);
-    addChat('', 'Invite link (click to copy, send it to whoever you want to play): ' + link, link);
+    for (const line of inviteLines(net.gameId, kind)) addChat('', line.text, line.copy);
   }
   return true;
 }

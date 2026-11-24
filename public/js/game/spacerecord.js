@@ -3,6 +3,34 @@ export const UNIT = 16,
   POINT = 5,
   ABILITY = 5;
 
+export const beamMessage = beam => [
+  beam.a.id,
+  beam.b.id !== undefined ? beam.b.id : [beam.b.x, beam.b.y, beam.b.z || 0],
+  beam.color,
+  beam.width,
+  beam.bone,
+  beam.kind
+];
+
+export function beamFromMessage(unitById, [from, to, color, width, bone, kind]) {
+  const source = unitById.get(from),
+    target = Array.isArray(to) ? { x: to[0], y: to[1], z: to[2] } : unitById.get(to);
+  return source && target ? { a: source, b: target, color, width, bone, kind, until: Infinity } : null;
+}
+
+// Deep equality for the plain values the props channel carries (numbers, strings, null and arrays
+// of them). Compared element by element instead of through JSON text, which cost several
+// milliseconds a step once thousands of units were recorded. NaN equals NaN, as it did as JSON.
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false;
+    return true;
+  }
+  return typeof a === 'number' && typeof b === 'number' && a !== a && b !== b;
+}
+
 export class SpaceRecorder {
   constructor(world) {
     this.world = world;
@@ -25,21 +53,90 @@ export class SpaceRecorder {
   }
 
   changed(id, v) {
-    const k = JSON.stringify(v);
-    if (this.sent.get(id) === k) return;
-    this.sent.set(id, k);
+    if (sameValue(this.sent.get(id), v)) return;
+    this.sent.set(id, v);
     this.props.push([id, v]);
   }
 
+  // True when a unit's slow state is what was last sent, checked field by field without building the list
+  // writeProps would compare. Most units change none of these in a step.
+  unitPropsUnchanged(u) {
+    const prev = this.sent.get(u.id);
+    if (!prev) return false;
+    const c = u.capture,
+      th = u.targetHp,
+      o = u.order,
+      q = u.queue,
+      sentOrder = prev[9];
+    if (
+      prev[0] !== (u.player ? u.player.id : -1) ||
+      prev[1] !== (c ? c.progress : 0) ||
+      prev[2] !== (c && c.by ? c.by.id : -1) ||
+      prev[3] !== (u.lastHitTime ?? -100) ||
+      prev[4] !== (u.inNebula ? 1 : 0) ||
+      prev[5] !== (u.ionUntil || 0) ||
+      prev[6] !== (u.scriptHidden ? 1 : 0) ||
+      prev[7] !== (u.maxHealth || 0) ||
+      prev[8] !== (u.maxShield || 0) ||
+      (q && q.length) ||
+      prev[10].length ||
+      (th && th.unit && th.unit.hardpoints && th.alive) ||
+      prev[11] !== null
+    )
+      return false;
+    if (!(o && o.kind && o.kind !== 'idle')) return sentOrder === null;
+    return (
+      !!sentOrder &&
+      sentOrder[0] === o.kind &&
+      sentOrder[1] === (o.x ?? null) &&
+      sentOrder[2] === (o.y ?? null) &&
+      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1)
+    );
+  }
+
+  // The same check for a squadron: true only when every field matches what was last sent.
+  squadPropsUnchanged(q) {
+    const prev = this.sent.get(q.id);
+    if (!prev) return false;
+    const ids = prev[1],
+      fs = q.fighters,
+      about = q.about,
+      sentAbout = prev[5],
+      o = q.order,
+      sentOrder = prev[2];
+    if (
+      prev[0] !== (q.player ? q.player.id : -1) ||
+      ids.length !== fs.length ||
+      (q.queue && q.queue.length) ||
+      prev[3].length ||
+      prev[4] !== (q.mode || null) ||
+      prev[6] !== (q.target && !q.target.dead ? q.target.id : -1) ||
+      prev[7] !== q.dogKey
+    )
+      return false;
+    for (let i = 0; i < fs.length; i++) if (ids[i] !== fs[i].id) return false;
+    if (about ? !sentAbout || sentAbout[0] !== about.x || sentAbout[1] !== about.y || sentAbout[2] !== (about.cell ? 1 : 0) : sentAbout !== null)
+      return false;
+    if (!(o && o.kind && o.kind !== 'idle')) return sentOrder === null;
+    return (
+      !!sentOrder &&
+      sentOrder[0] === o.kind &&
+      sentOrder[1] === (o.x ?? null) &&
+      sentOrder[2] === (o.y ?? null) &&
+      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1)
+    );
+  }
+
   writeProps() {
-    const w = this.world,
-      seen = new Set();
+    const w = this.world;
+    let live = 0;
     this.props = [];
     const order = o =>
       o && o.kind && o.kind !== 'idle' ? [o.kind, o.x ?? null, o.y ?? null, o.target && !o.target.dead ? o.target.id : -1] : null;
     for (const u of w.units) {
       if (u.dead) continue;
-      seen.add(u.id);
+      live++;
+      if (this.unitPropsUnchanged(u)) continue;
       const c = u.capture,
         th = u.targetHp,
         hs = th && th.unit && th.unit.hardpoints;
@@ -60,7 +157,8 @@ export class SpaceRecorder {
     }
     for (const q of w.squads) {
       if (q.dead) continue;
-      seen.add(q.id);
+      live++;
+      if (this.squadPropsUnchanged(q)) continue;
       this.changed(q.id, [
         q.player ? q.player.id : -1,
         q.fighters.map(f => f.id),
@@ -72,7 +170,12 @@ export class SpaceRecorder {
         q.dogKey
       ]);
     }
-    if (this.sent.size > seen.size * 2 + 256) for (const id of this.sent.keys()) if (!seen.has(id)) this.sent.delete(id);
+    if (this.sent.size > live * 2 + 256) {
+      const seen = new Set();
+      for (const u of w.units) if (!u.dead) seen.add(u.id);
+      for (const q of w.squads) if (!q.dead) seen.add(q.id);
+      for (const id of this.sent.keys()) if (!seen.has(id)) this.sent.delete(id);
+    }
     this.teams = w.teams.map(t => (t.station && !t.station.dead ? t.station.id : -1));
     this.world_ = [
       w.lastViewerCombat ?? null,
@@ -81,7 +184,10 @@ export class SpaceRecorder {
       w.fogLifted || 0,
       (w.specialWeapons || []).map(sw => [sw.firedAt, sw.readyAt, sw.left]),
       w.dogs ? [...w.dogs.cells].filter(c => c[1].length).map(([k, l]) => [k, l.map(q => q.id)]) : [],
-      w.players.map(p => [p.id, p.manualStart, p.manualSpan])
+      w.players.map(p => [p.id, p.manualStart, p.manualSpan]),
+      w.storyBlips?.size
+        ? [...w.storyBlips].map(([name, b]) => [name, b.obj && !b.obj.dead ? b.obj.id : -1, b.x ?? null, b.y ?? null, b.until ?? null])
+        : null
     ];
   }
 
@@ -105,7 +211,8 @@ export class SpaceRecorder {
         (u.hyper ? 4 : 0) |
         (u.cloaked ? 8 : 0) |
         (u.flip ? 32 : 0) |
-        (u.hyper && !u.hyper.shown ? 64 : 0);
+        (u.hyper && !u.hyper.shown ? 64 : 0) |
+        (u.shieldBarDown ? 128 : 0);
       u.flip = false;
       U[o + 2] = u.x;
       U[o + 3] = u.y;

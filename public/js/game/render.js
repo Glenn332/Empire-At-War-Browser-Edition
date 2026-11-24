@@ -10,8 +10,9 @@ import { getALA, animName, AnimState } from '../ala.js';
 import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
-import { gfx, pixelRatio, shadowSize, gammaOn } from '../gfx.js';
+import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
 import { Instances } from './instances.js';
+import { fitShadowToView } from './shadowfit.js';
 import { ShotModels } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
@@ -464,6 +465,47 @@ const boneLocal = (u, name, bone) => {
 const _sun = new THREE.Vector3(),
   _sunDir = new THREE.Vector3();
 const NO_TINT = new THREE.Vector4(1, 1, 1, 0);
+const ABILITY_FX_GRACE_MS = 500;
+const shadowHalfExtent = cameraDistance => Math.max(500, Math.min(4500, cameraDistance * 0.85)) * shadowReach();
+// The shadow camera looks down on a square of twice the half extent around the camera target; its
+// corners reach about 1.42 half extents away, and a ship a little outside can still throw its shadow in.
+const SHADOW_CASTER_REACH = 1.5;
+const flashTint = (flash, now) => {
+  if (now >= flash.until) {
+    flash.tint.w = 0;
+    return false;
+  }
+  const progress = (now - flash.from) / (flash.until - flash.from),
+    pulse = 1 - Math.abs(((progress * flash.pulses) % 1) * 2 - 1);
+  flash.tint.set(flash.color[0], flash.color[1], flash.color[2], 0.15 + 0.5 * pulse);
+  return true;
+};
+const ABILITY_FX_RETRY_MS = 250;
+const attachmentLocal = (unit, boneNames) => {
+  if (!boneNames || !boneNames.length || !unit.model || !unit.model.bone || !unit.localOf) return null;
+  for (const name of boneNames) {
+    const bone = unit.model.bone(name);
+    if (bone) return boneLocal(unit, name, bone);
+  }
+  return null;
+};
+const placeAttached = (frame, unit, local) => {
+  const heading = unit.heading || 0;
+  if (local) {
+    const cos = Math.cos(heading),
+      sin = Math.sin(heading);
+    frame.x = unit.x + cos * local.x - sin * local.y;
+    frame.y = unit.y + sin * local.x + cos * local.y;
+    frame.z = (unit.z || 0) + local.z;
+  } else {
+    frame.x = unit.x;
+    frame.y = unit.y;
+    frame.z = unit.z || 0;
+  }
+  frame.rot = local ? heading + Math.PI / 2 : 0;
+  frame.scale = 1;
+  frame.vx = frame.vy = 0;
+};
 const _ringM = new THREE.Matrix4(),
   _ringQ = new THREE.Quaternion(),
   _ringP = new THREE.Vector3(),
@@ -805,6 +847,50 @@ export class Renderer {
     u.fadeDone = false;
   }
 
+  coverShadowedUnits(world, light, cx, cy, cap) {
+    const view = this.camera;
+    _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
+    _shadowCentre.set(cx, cy, 0).applyMatrix4(light.matrixWorldInverse);
+    let left = light.left,
+      right = light.right,
+      bottom = light.bottom,
+      top = light.top;
+    const near = this.rig.dist * 1.5;
+    for (const u of world.units) {
+      if (u.dead || !u.obj.visible || u.isFighter) continue;
+      const reach = near + (u.visualRadius || 0);
+      if ((u.x - cx) ** 2 + (u.y - cy) ** 2 > reach * reach) continue;
+      _sphere.center.set(u.x, u.y, u.z || 0);
+      _sphere.radius = u.visualRadius || 0;
+      if (!_frustum.intersectsSphere(_sphere)) continue;
+      _shadowPoint.copy(_sphere.center).applyMatrix4(light.matrixWorldInverse);
+      left = Math.min(left, _shadowPoint.x - _sphere.radius);
+      right = Math.max(right, _shadowPoint.x + _sphere.radius);
+      bottom = Math.min(bottom, _shadowPoint.y - _sphere.radius);
+      top = Math.max(top, _shadowPoint.y + _sphere.radius);
+    }
+    left = Math.max(left, _shadowCentre.x - cap);
+    right = Math.min(right, _shadowCentre.x + cap);
+    bottom = Math.max(bottom, _shadowCentre.y - cap);
+    top = Math.min(top, _shadowCentre.y + cap);
+    if (left === light.left && right === light.right && bottom === light.bottom && top === light.top) return;
+    light.left = left;
+    light.right = right;
+    light.bottom = bottom;
+    light.top = top;
+    light.updateProjectionMatrix();
+  }
+
+  // A ship off screen still has to be posed and drawn into the shadow map when its shadow can land
+  // inside the shadow camera's square; ships farther away cast nothing that can be seen.
+  // Squadron fighters cast no shadow: they are small, many and move every step.
+  castsShadowInView(unit) {
+    if (!unit.casters || !this.shadowsOn || unit.squad) return false;
+    const rig = this.rig,
+      reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
+    return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
+  }
+
   updateShadows(world, r = this.renderer) {
     if (!this.shadowsOn) {
       lighting.shadowOn.value = 0;
@@ -837,34 +923,34 @@ export class Renderer {
         batches: new Map(),
         stamp: 0,
         depth: new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }),
-        frame: 0,
         bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       };
       lighting.shadowMap.value = target.depthTexture;
       lighting.shadowTexel.value = 1 / size;
     }
     lighting.shadowOn.value = 1;
-    if (sh.frame++ % 3) return;
     const rig = this.rig,
       cam = sh.camera,
-      half = Math.max(500, Math.min(4500, rig.dist * 0.85)),
+      half = shadowHalfExtent(rig.dist),
       far = half * 4;
     const dir = lighting.sunDir.value;
     cam.left = cam.bottom = -half;
     cam.right = cam.top = half;
-    cam.near = 1;
-    cam.far = far * 2;
+    cam.near = Math.max(1, far - half * 1.5);
+    cam.far = far + half * 1.5;
     cam.position.set(rig.x + dir.x * far, rig.y + dir.y * far, dir.z * far);
     cam.up.set(0, 0, 1);
     cam.lookAt(rig.x, rig.y, 0);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
+    fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
+    if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
     lighting.shadowMatrix.value.copy(sh.bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     const batches = sh.batches;
     for (const b of batches.values()) b.n = 0;
     if (world)
       for (const u of world.units) {
-        if (u.dead || !u.casters || !u.obj.visible) continue;
+        if (u.dead || !u.casters || !u.obj.visible || !this.castsShadowInView(u)) continue;
         for (const m of u.casters) {
           let b = batches.get(m.geometry);
           if (!b) batches.set(m.geometry, (b = { n: 0, im: null }));
@@ -945,6 +1031,7 @@ export class Renderer {
     lighting.fillColor2.value.setRGB(...f2.color.map(c => c * 2));
     lighting.fillWrap.value = 1;
     lighting.ambient.value.setRGB(...env.ambient.map(c => c * 2));
+    lighting.shadowTint.value.setRGB(...(env.shadow || [0.5, 0.5, 0.5]));
     for (const t of env.skydomes) {
       const data = getModelData(t.str('Space_Model_Name'));
       if (!data) continue;
@@ -1007,6 +1094,7 @@ export class Renderer {
         transparent: false,
         depthWrite: false,
         depthTest: false,
+        side: THREE.DoubleSide,
         blending: THREE.CustomBlending,
         blendSrc: THREE.SrcAlphaFactor,
         blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -1085,8 +1173,12 @@ export class Renderer {
           .catch(() => {});
       });
     }
-    f.mesh.visible = !this.cameraOverride;
-    f.material.uniforms.placing.value = this.fogPlacing ? 1 : 0;
+    // The grid is a HUD visual: cinematic camera and H (hide HUD) hide it while fog keeps updating.
+    const cl = document.body.classList;
+    f.mesh.visible = !this.cameraOverride && !cl.contains('cinematic') && !cl.contains('hud-hidden');
+    const placing = !!this.fogPlacing;
+    f.material.uniforms.placing.value = placing ? 1 : 0;
+    if (placing !== f.placing) (f.placing = placing), (f.timer = 0);
     if ((f.timer -= dt) > 0) return;
     const step = 0.1 - f.timer;
     f.timer = 0.1;
@@ -1127,13 +1219,37 @@ export class Renderer {
         }
       }
     };
-    for (const u of world.units) if (!u.dead && !u.hyper && u.player.team === team) clear(u.x, u.y, u.revealRange);
+    for (const u of world.units) if (!u.dead && u.player.team === team) clear(u.x, u.y, u.revealRange);
     for (const r of world.reveals) if (r.team === team) clear(r.x, r.y, r.r);
     const bytes = f.bytes,
       img = f.image.data;
+    let barred = null;
+    if (placing) {
+      barred = f.barred && f.barred.length === state.length ? f.barred.fill(0) : (f.barred = new Uint8Array(state.length));
+      for (const u of world.units) {
+        if (u.dead || u.player.team === team) continue;
+        const r = u.type.num('Reinforcement_Prevention_Radius', 0);
+        if (!(r > 0)) continue;
+        const cx = (u.x - world.min.x) * sx,
+          cy = (u.y - world.min.y) * sy,
+          rx = r * sx,
+          ry = r * sy;
+        const y0 = Math.max(0, Math.floor(cy - ry)),
+          y1 = Math.min(ny - 1, Math.ceil(cy + ry));
+        for (let j = y0; j <= y1; j++) {
+          const dy = (j + 0.5 - cy) / ry,
+            w = 1 - dy * dy;
+          if (w <= 0) continue;
+          const hw = Math.sqrt(w) * rx,
+            x0 = Math.max(0, Math.ceil(cx - hw - 0.5)),
+            x1 = Math.min(nx - 1, Math.floor(cx + hw - 0.5));
+          barred.fill(1, j * nx + x0, j * nx + x1 + 1);
+        }
+      }
+    }
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++) {
-        const v = Math.round(state[j * nx + i] * 255),
+        const v = barred && barred[j * nx + i] && state[j * nx + i] < 0.75 ? 255 : Math.round(state[j * nx + i] * 255),
           o = (j * nx + i) * 4;
         bytes[o] = bytes[o + 1] = bytes[o + 2] = bytes[o + 3] = v;
         const q = ((ny - 1 - j) * nx + i) * 4;
@@ -1225,8 +1341,9 @@ export class Renderer {
         boom,
         size
       };
+      u.wreck = { x: u.x, y: u.y, gone: false };
     }
-    this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, end: end ? this.particleOf(end) : '', size: size || 40 });
+    this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, wreck: u.wreck || null, end: end ? this.particleOf(end) : '', size: size || 40 });
   }
 
   particleOf(name) {
@@ -1387,7 +1504,7 @@ export class Renderer {
         f.vy = p.vy;
         f.vz = p.vz;
         return !p.hidden;
-      });
+      }, { basis: px.basis });
       if (h) hs.push(h);
     }
     if (hs.length) this.shotFx.push(p);
@@ -1432,6 +1549,8 @@ export class Renderer {
           !u.hyper &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
+          (!px.plain || !u.turboOn()) &&
+          (!px.mode || u.modeOn(px.mode)) &&
           (!px.byBone || boneShown(px.bone, u.model.root)) &&
           (!px.ion || u.ionUntil > u.world.time)
         );
@@ -1491,23 +1610,79 @@ export class Renderer {
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') this.fxParticles.burst(file, x, y, z);
   }
 
-  attachFx(u, file, seconds) {
+  attachFx(u, file, seconds, boneNames = null) {
     const fx = this.fxParticles;
     if (!u || !file || fx.systems.length >= 450 || fx.state(file) !== 'ready') return;
-    const until = performance.now() + seconds * 1000;
+    const until = performance.now() + seconds * 1000,
+      local = attachmentLocal(u, boneNames);
     fx.spawn(
       file,
       f => {
-        f.x = u.x;
-        f.y = u.y;
-        f.z = u.z || 0;
-        f.rot = 0;
-        f.scale = 1;
-        f.vx = f.vy = 0;
+        placeAttached(f, u, local);
         return !u.dead && performance.now() < until;
       },
       { maxEmit: 4 }
     );
+  }
+
+  abilityFx(u, abilityIndex, file, boneNames = null, requestedAt = performance.now()) {
+    const fx = this.fxParticles,
+      ability = u && !u.dead && u.abilities ? u.abilities[abilityIndex] : null;
+    if (!ability || !file || fx.systems.length >= 450) return;
+    const wanted = () => ability.active || performance.now() - requestedAt < ABILITY_FX_GRACE_MS,
+      state = fx.state(file);
+    if (state === 'missing') return;
+    if (state !== 'ready') {
+      setTimeout(() => {
+        if (wanted()) this.abilityFx(u, abilityIndex, file, boneNames, performance.now());
+      }, ABILITY_FX_RETRY_MS);
+      return;
+    }
+    const local = attachmentLocal(u, boneNames);
+    let handle = null;
+    handle = fx.spawn(file, f => {
+      if (u.dead || !wanted()) {
+        if (handle) handle.release();
+        return false;
+      }
+      placeAttached(f, u, local);
+      return !u.hyper && (!u.obj || u.obj.visible !== false);
+    });
+  }
+
+  unitFlash(u, color, seconds, pulses = 1) {
+    if (!u || u.dead || !u.obj || !(seconds > 0) || !color || color.length < 3) return;
+    const flash = (u.lightFlash ||= { tint: new THREE.Vector4(1, 1, 1, 0), color: [1, 1, 1], from: 0, until: 0, pulses: 1, hooked: false }),
+      brightest = Math.max(1, color[0], color[1], color[2]),
+      now = performance.now();
+    flash.color[0] = color[0] / brightest;
+    flash.color[1] = color[1] / brightest;
+    flash.color[2] = color[2] / brightest;
+    flash.from = now;
+    flash.until = now + seconds * 1000;
+    flash.pulses = Math.max(1, pulses);
+    if (flash.hooked) return;
+    flash.hooked = true;
+    u.obj.traverse(o => {
+      const m = o.material;
+      if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint) return;
+      const before = o.onBeforeRender,
+        after = o.onAfterRender;
+      o.onBeforeRender = function (...a) {
+        before.apply(this, a);
+        if (flashTint(flash, performance.now())) {
+          this.material.uniforms.tint.value = flash.tint;
+          this.material.uniformsNeedUpdate = true;
+        }
+      };
+      o.onAfterRender = function (...a) {
+        after.apply(this, a);
+        if (flash.tint.w !== 0) {
+          this.material.uniforms.tint.value = NO_TINT;
+          this.material.uniformsNeedUpdate = true;
+        }
+      };
+    });
   }
 
   hit(x, y, z, size, file = '') {
@@ -1597,6 +1772,10 @@ export class Renderer {
       c.age += dt;
       if (c.state) c.state.step(dt);
       const flying = !c.path || this.spinStep(c, dt);
+      if (c.wreck) {
+        c.wreck.x = c.holder.position.x;
+        c.wreck.y = c.holder.position.y;
+      }
       for (const p of c.proxies) {
         let on = true;
         for (let b = p.bone; b && b !== c.inst.root; b = b.parent)
@@ -1636,6 +1815,7 @@ export class Renderer {
         const h = c.holder.position;
         if (c.path) this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
         if (c.end) this.explosion(h.x, h.y, h.z, c.size, false, c.end);
+        if (c.wreck) c.wreck.gone = true;
         for (const p of c.proxies) if (p.sys) p.sys.release();
         this.scene.remove(c.holder);
         continue;
@@ -1823,10 +2003,16 @@ export class Renderer {
         if (u.obj.visible !== seen && !(u.isPad && u.padChild)) u.obj.visible = seen;
         if (!seen) continue;
         if (u.inNebula || u.haze) this.updateHaze(u, dt);
+        if (u.modeProxies)
+          for (const px of u.modeProxies)
+            if (!px.on && u.modeOn(px.mode)) {
+              px.on = true;
+              u.pendingProxies.push(px);
+            }
         if (u.pendingProxies.length) u.pendingProxies = u.pendingProxies.filter(px => !this.attachProxy(u, px));
         _sphere.center.set(u.x, u.y, u.z || 0);
         _sphere.radius = Math.max((u.visualRadius || 50) * 2.5, u.fxReach);
-        const inView = !!u.casters || _frustum.intersectsSphere(_sphere);
+        const inView = _frustum.intersectsSphere(_sphere) || this.castsShadowInView(u);
         if (u.buildAnim && u.construction) {
           if (inView) u.buildAnim.seek(1 - u.construction.left / u.construction.total);
         } else if (u.anim) {
@@ -1994,7 +2180,7 @@ export class Renderer {
       this.instances.gpu = r === this.gpu ? r : null;
       this.instances.renderer = r;
       this.instances.camera = cam;
-      this.instances.collect(world.units, cam);
+      this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
       this.instances.hidden = this.instances.put.length;
       this.scene.matrixWorldAutoUpdate = false;
       r.render(this.scene, cam);
@@ -2140,7 +2326,9 @@ const SPACE_BOLT = { radius: 220, missile: 150, beam: 260, power: 1.4, blastMin:
   _boltAt = new THREE.Vector3();
 const _frustum = new THREE.Frustum(),
   _pm = new THREE.Matrix4(),
-  _sphere = new THREE.Sphere();
+  _sphere = new THREE.Sphere(),
+  _shadowCentre = new THREE.Vector3(),
+  _shadowPoint = new THREE.Vector3();
 const _tq = new THREE.Quaternion(),
   _up = new THREE.Vector3(0, 0, 1),
   _tl = { x: 0, y: 0, z: 0 };

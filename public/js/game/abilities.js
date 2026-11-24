@@ -1,13 +1,14 @@
-import { db } from '../gamedata.js';
+import { db, particleFile } from '../gamedata.js';
 import { abilityLocked } from './blackmarket.js';
 import { swapped } from './weaponswap.js';
 import { simRandom } from './simrandom.js';
 import { MOD } from './combatmods.js';
+import { abilityText } from './abilitytext.js';
 
 const sound = (world, u, name) => {
   const a = world.audio,
     e = u && u.isSquad ? u.fighters[0] || u : u;
-  if (a.playAt && e && e.player) a.playAt(e.player, name, u.x, u.y);
+  if (a.playAt && e && e.player) a.playAt(e.player, name, u.x, u.y, e);
   else a.play(name, u.x, u.y);
 };
 
@@ -62,6 +63,93 @@ const SELF = new Set([
 ]);
 const TOGGLE = new Set(['HUNT', 'SPOILER_LOCK', 'INTERDICT', 'LURE', 'MISSILE_SHIELD', 'SWAP_WEAPONS']);
 
+const LASER_DEFENSE_DEFAULT_COLOR = [0.3, 0.3, 1];
+const ENGINE_FRAMES_PER_SECOND = 30;
+
+const specList = (spec, tag) =>
+  spec
+    ? spec
+        .val(tag)
+        .split(/[\s,|]+/)
+        .filter(Boolean)
+    : [];
+
+function laserDefenseLook(def) {
+  if (def.laserLook) return def.laserLook;
+  const spec = def.spec,
+    rgb = specList(spec, 'Laser_Color').map(Number);
+  return (def.laserLook = {
+    color: rgb.length >= 3 && rgb.slice(0, 3).every(Number.isFinite) ? rgb.slice(0, 3).map(c => c / 255) : LASER_DEFENSE_DEFAULT_COLOR,
+    width: spec ? spec.num('Laser_Beam_Width', 4) : 4,
+    seconds: Math.max(1, spec ? spec.num('Laser_Beam_Frames', 2) : 2) / ENGINE_FRAMES_PER_SECOND,
+    boneNames: specList(spec, 'Bone_Names'),
+    zapSound: spec ? spec.val('Zap_SFXEvent') : ''
+  });
+}
+
+const laserDefenseBones = new WeakMap();
+
+function laserDefenseBoneLocals(unit, boneNames) {
+  const model = unit.model;
+  if (!model || !model.bone || !unit.localOf || !boneNames.length) return null;
+  let byNames = laserDefenseBones.get(model);
+  if (!byNames) laserDefenseBones.set(model, (byNames = new Map()));
+  const key = boneNames.join();
+  let locals = byNames.get(key);
+  if (!locals) {
+    locals = [];
+    for (const name of boneNames) {
+      const bone = model.bone(name);
+      if (bone) locals.push({ name, local: unit.localOf(bone) });
+    }
+    byNames.set(key, locals);
+  }
+  return locals;
+}
+
+function nearestLaserBone(unit, boneNames, point) {
+  const locals = laserDefenseBoneLocals(unit, boneNames);
+  if (!locals || !locals.length) return null;
+  const cos = Math.cos(unit.heading || 0),
+    sin = Math.sin(unit.heading || 0);
+  let nearest = null,
+    nearestDistance = Infinity;
+  for (const { name, local } of locals) {
+    const dx = unit.x + cos * local.x - sin * local.y - point.x,
+      dy = unit.y + sin * local.x + cos * local.y - point.y,
+      dz = (unit.z || 0) + local.z - point.z,
+      distance = dx * dx + dy * dy + dz * dz;
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearest = name;
+    }
+  }
+  return nearest;
+}
+
+function laserDefenseZap(world, unit, def, projectile) {
+  const look = laserDefenseLook(def),
+    point = { x: projectile.x, y: projectile.y, z: projectile.z || 0 };
+  if (look.zapSound) sound(world, unit, look.zapSound);
+  world.beams.push({
+    a: unit,
+    b: point,
+    color: look.color,
+    until: world.time + look.seconds,
+    width: look.width,
+    bone: nearestLaserBone(unit, look.boneNames, point),
+    kind: ''
+  });
+}
+
+function showOwnerParticle(world, unit, abilityState) {
+  const def = abilityState.def,
+    index = unit.abilities.indexOf(abilityState);
+  if (!def.ownerParticle || index < 0) return;
+  const shown = unit.isSquad ? unit.fighters[0] : unit;
+  if (shown && (!world.viewerSees || world.viewerSees(shown))) world.fx.abilityFx?.(unit, index, def.ownerParticle, def.ownerParticleBones);
+}
+
 function namedSpec(type, name) {
   if (!name) return null;
   for (let t = type; t; t = t.parent) {
@@ -97,7 +185,7 @@ export function parseAbilities(type) {
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
       else if (kind === 'SUPER_LASER') duration = sn('Fire_Frame', 60) / 30 + (duration || 2);
       const shot = kind === 'LUCKY_SHOT' ? db.type(ab.val('Projectile_Types_Override')) : null;
-      const label = LABELS[kind] || kind.toLowerCase().replace(/_/g, ' ');
+      const { label, description } = abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
       out.push({
         kind,
         mods,
@@ -127,15 +215,58 @@ export function parseAbilities(type) {
         sfxOff: ab.val('SFXEvent_GUI_Unit_Ability_Deactivated'),
         sfxTarget: ab.val('SFXEvent_Target_Ability').trim(),
         autofire: /^(yes|true)$/i.test(ab.val('Supports_Autofire')),
-        label: label.charAt(0).toUpperCase() + label.slice(1)
+        ownerParticle: target === 'none' ? particleFile(ab.val('Particle_Effect')) : '',
+        ownerParticleBones: specList(ab, 'Owner_Attachment_Bone'),
+        label,
+        description
       });
     }
   }
   return out;
 }
 
-export function attachAbilities(unit, defs) {
+const AUTO_STYLE = /^(global|combat|space|skirmish)_automatic$/i;
+export function autoSpecials(type) {
+  const out = [],
+    named = new Set();
+  for (const block of type.sub('Unit_Abilities_Data'))
+    for (const ab of block.all('Unit_Ability')) named.add(ab.val('GUI_Activated_Ability_Name').trim());
+  for (const block of type.sub('Abilities'))
+    for (const spec of block.all('Laser_Defense_Ability')) {
+      if (!AUTO_STYLE.test(spec.val('Activation_Style').trim()) || named.has((spec.attrs.Name || '').trim())) continue;
+      out.push({
+        kind: 'LASER_DEFENSE',
+        mods: new Map(),
+        noDiminish: false,
+        node: spec,
+        spec,
+        target: 'none',
+        duration: spec.num('Defense_Duration_In_Secs', 30),
+        mustBuy: false,
+        gui: '',
+        recharge: 0,
+        byDefault: true,
+        toggle: false,
+        range: 0,
+        immobile: false,
+        icon: '',
+        sfxOn: '',
+        sfxOff: '',
+        sfxTarget: '',
+        autofire: false,
+        ownerParticle: '',
+        ownerParticleBones: [],
+        passive: true,
+        ...abilityText(null, 'LASER_DEFENSE', 'Laser defense')
+      });
+      break;
+    }
+  return out;
+}
+
+export function attachAbilities(unit, defs, passive = []) {
   const auto = !!(unit.player && unit.player.human && (unit.player.autofire ?? (unit.world && unit.world.autofire)));
+  unit.passives = passive.map(def => ({ def, active: false, timer: 0, cooldown: 0, data: null, acc: 0, auto: false, pend: true }));
   unit.abilities = defs.map(def => ({
     def,
     active: false,
@@ -304,6 +435,7 @@ function start(world, u, st, target) {
   if (timed) {
     st.active = true;
     st.timer = def.duration;
+    showOwnerParticle(world, u, st);
   } else recharge(u, st);
   if (kind === 'INTERDICT') world.onEvent('interdict', { unit: u, on: true });
   if (kind !== 'STEALTH' && def.target !== 'none') {
@@ -470,10 +602,16 @@ export function tickAbilities(world, u, dt) {
     }
     if (changed) refreshMods(u);
   }
-  for (const st of u.abilities) {
+  for (const st of u.passives?.length ? u.abilities.concat(u.passives) : u.abilities) {
     if (st.pend && !u.hyper) {
       st.pend = false;
-      useAbility(world, u, st.def.kind, true);
+      if (st.def.passive) {
+        st.active = true;
+        st.timer = st.def.duration;
+        st.acc = 0;
+        st.data = { t: 0 };
+        showOwnerParticle(world, u, st);
+      } else useAbility(world, u, st.def.kind, true);
     }
     if (!st.active) {
       if (st.cooldown > 0) st.cooldown -= dt;
@@ -557,7 +695,7 @@ export function tickAbilities(world, u, dt) {
         if (d.t < fireAt) break;
         if (!d.fired) {
           d.fired = true;
-          world.audio.play(def.node.val('SFXEvent_Special_Ability_Loop').trim(), u.x, u.y);
+          world.audio.playFrom(u.isSquad ? u.fighters[0] || u : u, def.node.val('SFXEvent_Special_Ability_Loop').trim(), u.x, u.y);
         }
         const c = sp
           ? sp
@@ -596,17 +734,25 @@ export function tickAbilities(world, u, dt) {
       case 'LASER_DEFENSE': {
         const r = def.spec ? def.spec.num('Protection_Radius', 500) : 500;
         const every = def.spec ? def.spec.num('Recharge_Time_In_Secs', 0.5) : 0.5;
+        const kinds = (def.kinds ??= def.spec
+            ? def.spec
+                .val('Projectile_Types_Targeted')
+                .split(/[,|\s]+/)
+                .filter(Boolean)
+                .map(c => c.toUpperCase())
+            : []),
+          gone = def.spec ? def.spec.num('Projectile_Dist_Travelled', 0) : 0;
         if ((st.acc += dt) < every) break;
         st.acc = 0;
         for (const p of world.projectiles) {
-          if (!p.missile || p.dead || !p.owner || p.owner.team === u.player.team) continue;
-          if ((p.x - u.x) ** 2 + (p.y - u.y) ** 2 > r * r) continue;
+          if (p.dead || !p.owner || p.owner.team === u.player.team) continue;
+          if (kinds.length ? !(p.def && kinds.includes(p.def.str('Projectile_Category').trim().toUpperCase())) : !p.missile) continue;
+          if ((p.flown || 0) <= gone) continue;
+          if ((p.x - u.x) ** 2 + (p.y - u.y) ** 2 + ((p.z || 0) - (u.z || 0)) ** 2 > r * r) continue;
           p.dead = true;
           world.fx.hit(p.x, p.y, p.z, 10);
-          if (def.kind === 'LASER_DEFENSE') {
-            world.beams.push({ a: u, b: { x: p.x, y: p.y, z: p.z }, color: [0.3, 0.3, 1], until: world.time + 0.12, width: 4 });
-            break;
-          }
+          laserDefenseZap(world, u, def, p);
+          break;
         }
         break;
       }

@@ -33,6 +33,9 @@ async function tx(mode, fn) {
 export const supported = () => typeof window !== 'undefined' && 'showDirectoryPicker' in window && 'indexedDB' in window;
 export const archivesSupported = () =>
   typeof window !== 'undefined' && 'indexedDB' in window && !!(navigator.storage && navigator.storage.getDirectory);
+const NO_ANSWER = 'no answer';
+const answer = (p, ms) => Promise.race([Promise.resolve(p).catch(() => 'denied'), new Promise(r => setTimeout(() => r(NO_ANSWER), ms))]);
+const canRead = h => answer(h.queryPermission({ mode: 'read' }), 4000);
 const modDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('mods', { create: true });
 
 export async function listMods() {
@@ -235,7 +238,7 @@ async function megEntries(file) {
 }
 
 async function scanRoot(acc, root, prefix, more, progress) {
-  const { megs, files, gone } = acc;
+  const { megs, files, gone, stamps, loose: sigs } = acc;
   const data = await child(root, 'Data', 'directory');
   if (!data) return false;
   const names = [];
@@ -246,17 +249,23 @@ async function scanRoot(acc, root, prefix, more, progress) {
     const hit = await walk(root, rel);
     if (!hit || hit.handle.kind !== 'file' || megs.includes(prefix + hit.path)) continue;
     progress('Reading ' + hit.handle.name);
-    const at = megs.push(prefix + hit.path) - 1;
-    for (const [key, off, size] of await megEntries(await hit.handle.getFile())) {
+    const at = megs.push(prefix + hit.path) - 1,
+      file = await hit.handle.getFile();
+    stamps[at] = stampOf(file);
+    for (const [key, off, size] of await megEntries(file)) {
       files[key] = [at, off, size];
       gone.delete(key);
     }
   }
+  const seen = [];
   const loose = async (dir, rel) => {
     const here = [];
     for await (const [name, h] of dir.entries()) {
       if (h.kind === 'directory') await loose(h, rel + '/' + name);
-      else if (!/\.meg$/i.test(name)) here.push([rel + '/' + name, h]);
+      else if (!/\.meg$/i.test(name)) {
+        here.push([rel + '/' + name, h]);
+        seen.push((rel + '/' + name).toLowerCase());
+      }
     }
     for (let i = 0; i < here.length; i += 64) {
       const part = here.slice(i, i + 64),
@@ -276,10 +285,57 @@ async function scanRoot(acc, root, prefix, more, progress) {
     }
   };
   await loose(data, data.name);
+  sigs.push([prefix, looseSig(seen)]);
   return true;
 }
-const fresh = () => ({ megs: [], files: {}, gone: new Set(), n: 0 });
-const done = acc => ({ megs: acc.megs, files: acc.files, gone: [...acc.gone], count: Object.keys(acc.files).length });
+function looseSig(paths) {
+  let h = 0x811c9dc5;
+  for (const p of paths.sort()) {
+    for (let i = 0; i < p.length; i++) h = Math.imul(h ^ p.charCodeAt(i), 0x01000193);
+    h = Math.imul(h ^ 10, 0x01000193);
+  }
+  return paths.length + ':' + (h >>> 0).toString(16);
+}
+async function listLoose(dir, rel, out) {
+  const subs = [];
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === 'directory') subs.push(listLoose(h, rel + '/' + name, out));
+    else if (!/\.meg$/i.test(name)) out.push((rel + '/' + name).toLowerCase());
+  }
+  await Promise.all(subs);
+  return out;
+}
+async function looseChanged(m) {
+  if (!Array.isArray(m.loose)) return true;
+  for (const [prefix, sig] of m.loose) {
+    const root = prefix ? (await walk(m.handle, prefix))?.handle : m.handle,
+      data = root && root.kind === 'directory' ? await child(root, 'Data', 'directory') : null;
+    if (!data || looseSig(await listLoose(data, data.name, [])) !== sig) return true;
+  }
+  return false;
+}
+const changedSince = async m => (await megsChanged(m)) || (await looseChanged(m));
+const fresh = () => ({ megs: [], stamps: [], files: {}, gone: new Set(), loose: [], n: 0 });
+const done = acc => ({
+  megs: acc.megs,
+  stamps: acc.stamps,
+  loose: acc.loose,
+  files: acc.files,
+  gone: [...acc.gone],
+  count: Object.keys(acc.files).length
+});
+const stampOf = f => [f.size, f.lastModified];
+async function megsChanged(m) {
+  if (!m.megs.length) return false;
+  if (!Array.isArray(m.stamps) || m.stamps.length !== m.megs.length) return true;
+  for (let i = 0; i < m.megs.length; i++) {
+    const hit = await walk(m.handle, m.megs[i]).catch(() => null),
+      f = hit && hit.handle.kind === 'file' ? await hit.handle.getFile().catch(() => null) : null,
+      was = m.stamps[i];
+    if (!f || !was || f.size !== was[0] || f.lastModified !== was[1]) return true;
+  }
+  return false;
+}
 
 export async function scan(handle, progress = () => {}) {
   const acc = fresh();
@@ -287,6 +343,9 @@ export async function scan(handle, progress = () => {}) {
     throw new Error("This folder has no Data folder in it: choose the mod's own folder.");
   return done(acc);
 }
+
+const EXPANSION_DIRS = ['corruption', 'EAWX'],
+  GAME_EXES = ['StarWarsG.exe', 'swfoc.exe', 'sweaw.exe'];
 
 export async function scanGame(handle, progress = () => {}, language = 0, { expansion = true } = {}) {
   const acc = fresh();
@@ -297,18 +356,22 @@ export async function scanGame(handle, progress = () => {}, language = 0, { expa
     ...['sfx2d_non_localized', 'sfx3d_non_localized', 'sfx2d_' + languageName(language).toLowerCase()].map(f => `Data/Audio/SFX/${f}.meg`)
   ];
   let any = false;
-  for (const name of expansion ? ['GameData', 'corruption'] : ['GameData']) {
+  for (const name of expansion ? ['GameData', ...EXPANSION_DIRS] : ['GameData']) {
     const root = await child(handle, name, 'directory');
     if (root && (await child((await child(root, 'Data', 'directory')) || root, 'megafiles.xml', 'file')))
       any = (await scanRoot(acc, root, root.name + '/', patches, progress)) || any;
   }
   if (!any)
-    throw new Error("This is not the game's folder: choose the one that holds GameData and corruption (“Star Wars Empire at War”).");
-  for (const name of expansion ? ['corruption', 'GameData'] : ['GameData']) {
-    const exe = await walk(handle, name + '/StarWarsG.exe');
+    throw new Error(
+      "This is not the game's folder: choose the one that holds GameData and corruption (“Star Wars Empire at War”), or GameData and EAWX for the GOG release."
+    );
+  for (const name of expansion ? [...EXPANSION_DIRS, 'GameData'] : ['GameData']) {
+    let exe = null;
+    for (const file of GAME_EXES) if (!exe) exe = await walk(handle, name + '/' + file);
     if (!exe) continue;
     progress('Reading the typefaces');
-    const d = new Uint8Array(await (await exe.handle.getFile()).arrayBuffer()),
+    const exeFile = await exe.handle.getFile(),
+      d = new Uint8Array(await exeFile.arrayBuffer()),
       dv = new DataView(d.buffer);
     const at = acc.megs.push(exe.path) - 1,
       latin = (o, n) => {
@@ -316,6 +379,7 @@ export async function scanGame(handle, progress = () => {}, language = 0, { expa
         for (let i = 0; i < n; i++) t += String.fromCharCode(d[o + i]);
         return t;
       };
+    acc.stamps[at] = stampOf(exeFile);
     for (let i = 0; i + 12 < d.length; i++) {
       if (d[i] !== 0 || d[i + 1] !== 1 || d[i + 2] !== 0 || d[i + 3] !== 0) continue;
       const n = dv.getUint16(i + 4);
@@ -580,8 +644,7 @@ export async function nameMods() {
     changed = true;
   };
   for (const m of left) {
-    if (!m.handle || !m.handle.queryPermission || (await m.handle.queryPermission({ mode: 'read' }).catch(() => 'denied')) !== 'granted')
-      continue;
+    if (!m.handle || !m.handle.queryPermission || (await canRead(m.handle)) !== 'granted') continue;
     const name = await infoName(m.handle);
     if (name) await keep(m, name);
   }
@@ -637,7 +700,7 @@ function askAgain(mods) {
     (document.body || document.documentElement).append(box);
     yes.onclick = async () => {
       const ok = [];
-      for (const m of mods) if ((await m.handle.requestPermission({ mode: 'read' }).catch(() => 'denied')) === 'granted') ok.push(m);
+      for (const m of mods) if ((await answer(m.handle.requestPermission({ mode: 'read' }), 60000)) === 'granted') ok.push(m);
       box.remove();
       res(ok);
     };
@@ -648,7 +711,7 @@ function askAgain(mods) {
   });
 }
 
-function pickAgain(mods) {
+function pickAgain(mods, stuck = false) {
   return new Promise(res => {
     const box = document.createElement('div');
     box.style.cssText =
@@ -659,10 +722,14 @@ function pickAgain(mods) {
       p = document.createElement('p'),
       note = document.createElement('p'),
       say = document.createElement('p');
-    const why = supported()
-      ? `${one ? 'This folder is' : 'These folders are'} installed in a place your browser protects (such as Program Files), so ${one ? 'it is' : 'they are'} opened in compatibility mode`
-      : `This browser cannot keep access to a folder, so ${one ? 'this one is' : 'these are'} opened in compatibility mode`;
-    p.textContent = `${why}, and the browser does not remember ${one ? 'it' : 'them'} after the page reloads. Choose ${one ? 'it' : 'them'} again to play:`;
+    const why = stuck
+      ? `Your browser did not answer when this page asked whether it may still read ${one ? 'this folder' : 'these folders'}`
+      : supported()
+        ? `${one ? 'This folder is' : 'These folders are'} installed in a place your browser protects (such as Program Files), so ${one ? 'it is' : 'they are'} opened in compatibility mode`
+        : `This browser cannot keep access to a folder, so ${one ? 'this one is' : 'these are'} opened in compatibility mode`;
+    p.textContent = stuck
+      ? `${why}. Choose ${one ? 'it' : 'them'} again to play:`
+      : `${why}, and the browser does not remember ${one ? 'it' : 'them'} after the page reloads. Choose ${one ? 'it' : 'them'} again to play:`;
     note.textContent = 'If the browser asks whether to “upload” the files: nothing leaves your computer, this page only reads them.';
     note.style.cssText = 'font-size:13px;opacity:.75';
     say.style.cssText = 'color:#ff9c8a;min-height:1.5em;margin:8px 0 0';
@@ -679,13 +746,17 @@ function pickAgain(mods) {
       b.textContent = `Choose ${shown}…`;
       b.style.cssText = style;
       b.onclick = async () => {
-        const tree = await pickFolder();
+        const fresh = !m.compat && supported();
+        const tree = fresh
+          ? await window.showDirectoryPicker({ id: m.game ? 'swr-game' : 'swr-mod', mode: 'read' }).catch(() => null)
+          : await pickFolder();
         if (!tree) return;
         if (!(await sameFolder(m, tree))) {
           say.textContent = `“${tree.name}” is not the folder ${shown} was read from.`;
           return;
         }
         m.handle = tree;
+        if (fresh) await tx('readwrite', s => s.put(m)).catch(() => {});
         ok.push(m);
         say.textContent = '';
         b.disabled = true;
@@ -700,20 +771,24 @@ function pickAgain(mods) {
     no.textContent = 'Continue without';
     no.style.cssText = style.replace('display:block;width:100%;', '') + ';margin-top:14px;background:#0d1f31';
     no.onclick = finish;
-    inner.append(p, ...picks, say, note, no);
+    inner.append(p, ...picks, say, ...(stuck && supported() ? [] : [note]), no);
     box.append(inner);
     (document.body || document.documentElement).append(box);
   });
 }
 
+export let openStep = '';
 export async function openOverlay() {
   if (!foldersSupported() && !archivesSupported()) return null;
+  openStep = 'reading the saved game folder';
   const game = foldersSupported() ? await getGame() : null;
+  openStep = 'reading the saved mod list';
   const usable = m => (m.local ? true : m.compat ? compatSupported() : m.handle && supported());
   let mods = [
     ...(game && usable(game) ? [game] : []),
     ...(await listMods()).filter(m => m.on && (m.archive ? archivesSupported() : usable(m)))
   ];
+  openStep = 'opening the mod archives';
   for (const m of mods)
     if (m.archive)
       m.tar = await (await modDir()).getFileHandle(m.archive.file).then(
@@ -732,22 +807,53 @@ export async function openOverlay() {
   if (!mods.length) return null;
   const repick = mods.filter(m => m.compat);
   if (repick.length) {
+    openStep = 'waiting for the folders to be chosen again';
     const ok = await pickAgain(repick);
     mods = mods.filter(m => !m.compat || ok.includes(m));
   }
   if (!mods.length) return null;
-  const state = await Promise.all(
-    mods.map(m => (m.archive || m.compat || m.local ? 'granted' : m.handle.queryPermission({ mode: 'read' }).catch(() => 'denied')))
-  );
-  const asked = mods.filter((m, i) => state[i] !== 'granted');
+  openStep = 'checking folder permission';
+  const state = await Promise.all(mods.map(m => (m.archive || m.compat || m.local ? 'granted' : canRead(m.handle))));
+  const said = new Map(mods.map((m, i) => [m, state[i]]));
+  const stuck = mods.filter(m => said.get(m) === NO_ANSWER);
+  if (stuck.length) {
+    console.warn(
+      'The browser did not answer the folder permission check for',
+      stuck.map(m => m.name)
+    );
+    openStep = 'waiting for the folders to be chosen again';
+    const ok = await pickAgain(stuck, true);
+    mods = mods.filter(m => !stuck.includes(m) || ok.includes(m));
+  }
+  const asked = mods.filter(m => !stuck.includes(m) && said.get(m) !== 'granted');
   if (asked.length) {
+    openStep = 'waiting for the go-ahead to read the folders';
     const ok = await askAgain(asked);
     mods = mods.filter(m => !asked.includes(m) || ok.includes(m));
   }
   if (!mods.length) return null;
+  openStep = 'checking the folders for changed files';
+  const saved = m => {
+    const { handle, tar, ...rest } = m;
+    return m.compat || m.local ? rest : { ...rest, handle };
+  };
+  for (const m of mods) {
+    if (m.archive || !(await changedSince(m).catch(() => true))) continue;
+    console.warn('Files changed since', m.name, 'was read: reading it again');
+    openStep = 'reading ' + m.name + ' again';
+    try {
+      Object.assign(m, m.game ? await scanGame(m.handle) : await scan(m.handle), { scanned: Date.now() });
+      if (m.game) delete m.eaw;
+      await tx('readwrite', s => s.put(saved(m))).catch(() => {});
+    } catch (e) {
+      console.warn('could not read', m.name, 'again', e);
+    }
+  }
+  if (game && game.eaw && mods.includes(game) && (await changedSince({ ...game, ...game.eaw }).catch(() => true))) delete game.eaw;
   const eaw = !expansion();
   if (eaw && game && mods.includes(game)) {
     if (!game.eaw) {
+      openStep = 'scanning the Empire at War files';
       game.eaw = await scanGame(game.handle, () => {}, 0, { expansion: false });
       const { handle, ...rest } = game;
       await tx('readwrite', s => s.put(game.compat ? rest : game)).catch(() => {});
@@ -805,6 +911,12 @@ export async function openOverlay() {
     const meg = await (m.megFiles[e[0]] ||= fileOf(m, m.megs[e[0]]));
     return meg.slice(e[1], e[1] + Math.min(e[2], head)).arrayBuffer();
   };
+  const partOf = async (layer, entry, from, length) => {
+    if (typeof entry === 'string') return (await fileOf(layer, entry)).slice(from, from + length).arrayBuffer();
+    const [megIndex, offset, size] = entry,
+      meg = await (layer.megFiles[megIndex] ||= fileOf(layer, layer.megs[megIndex]));
+    return meg.slice(offset + Math.min(from, size), offset + Math.min(size, from + length)).arrayBuffer();
+  };
   const where = (key, layers = top) => {
     for (const m of layers) {
       if (m.files[key] !== undefined) return [m, m.files[key]];
@@ -816,6 +928,9 @@ export async function openOverlay() {
     generated = key => key.startsWith('DATA\\FONTS\\RASTER\\');
   return {
     names: mods.filter(m => !m.game).map(m => m.name),
+    layers: mods
+      .filter(m => !m.game)
+      .map(m => ({ name: m.label || m.name, workshop: m.workshop, version: m.version, files: Object.keys(m.files || {}).length })),
     whole,
     async read(key, language, head) {
       const layers = language === undefined ? top : await mediaView(language);
@@ -824,6 +939,16 @@ export async function openOverlay() {
       if (!hit) return whole && !generated(key) ? null : hit;
       try {
         return await bytes(hit[0], hit[1], head);
+      } catch (e) {
+        console.warn('file from disk', key, e);
+        return whole ? null : undefined;
+      }
+    },
+    async readPart(key, from, length) {
+      const hit = where(key);
+      if (!hit) return whole && !generated(key) ? null : hit;
+      try {
+        return await partOf(hit[0], hit[1], from, length);
       } catch (e) {
         console.warn('file from disk', key, e);
         return whole ? null : undefined;

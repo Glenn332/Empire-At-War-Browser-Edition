@@ -61,7 +61,9 @@ const _tilt = new THREE.Quaternion(),
 const _paint = new THREE.Color();
 const _ms0 = new THREE.Vector3(),
   _ms1 = new THREE.Vector3(),
-  _msM = new THREE.Matrix4();
+  _msM = new THREE.Matrix4(),
+  _msP = new THREE.Vector3(),
+  _msQ = new THREE.Quaternion();
 const _ropeAt = new THREE.Vector3();
 const _q = new THREE.Quaternion(),
   _X = new THREE.Vector3(1, 0, 0),
@@ -543,6 +545,7 @@ class LandUnit {
     this.hurtBy = undefined;
     this.died = undefined;
     this.deathClone = undefined;
+    this.wreck = undefined;
     this.endFx = undefined;
     this.endSfx = undefined;
     this.lieFor = undefined;
@@ -1202,9 +1205,9 @@ export class LandWorld {
       cur = type === MOD.HEALTH ? 'health' : 'shield';
     if (now === was || !(u[max] > 0)) return;
     const next = (u[max] / was) * now;
-    if (adding) u[cur] = Math.max(type === MOD.HEALTH ? Math.min(u[cur], 1) : 0, u[cur] + next - u[max]);
+    if (adding && !u.restoring) u[cur] = Math.max(type === MOD.HEALTH ? Math.min(u[cur], 1) : 0, u[cur] + next - u[max]);
     u[max] = next;
-    if (u[cur] > next) u[cur] = next;
+    if (u[cur] > next && !u.restoring) u[cur] = next;
   }
   wxSpread(w) {
     const name = this.wxNow();
@@ -3714,7 +3717,7 @@ export class LandWorld {
         if (worst) {
           worst.health = Math.min(worst.maxHealth, worst.health + h.amount + worst.maxHealth * h.percent);
           if (this.onFx) this.onFx(h.fx, worst.x, worst.y, worst.z + worst.aimZ);
-          if (this.onSound) this.onSound(h.sfx, worst.x, worst.y, u.side);
+          if (this.onSound) this.onSound(h.sfx, worst.x, worst.y, u.side, worst);
         }
       }
     }
@@ -4097,6 +4100,7 @@ export class LandWorld {
           dead: false,
           gone: false,
           target: null,
+          untargetable: !t.bool('Is_Valid_Target', true) || undefined,
           repath: 0,
           maxHealth: landHealth(t, 50),
           health: landHealth(t, 50),
@@ -4218,6 +4222,7 @@ export class LandWorld {
               cone: h.num('Fire_Cone_Width', 360) * DEG,
               facing: hardpointFacing(inst, h),
               hp: name,
+              fireSfx: h.str('Fire_SFXEvent').trim(),
               turret: h.bool('Is_Turret')
                 ? {
                     name: h.str('Turret_Bone_Name'),
@@ -4359,25 +4364,30 @@ export class LandWorld {
           u.x = o.x;
           u.y = o.y;
         }
-        const sv = saved && saved[n];
+        const sv = saved && saved[n],
+          kept = !!sv && Number.isFinite(sv.hp);
         if (sv) {
           u.x = sv.x;
           u.y = sv.y;
           u.heading = sv.h;
-          u.health = Math.min(u.maxHealth, sv.hp);
-          u.shield = Math.min(u.maxShield, sv.sh || 0);
+          u.health = kept ? Math.max(0, sv.hp) : u.maxHealth;
+          u.shield = kept ? Math.max(0, sv.sh || 0) : Math.min(u.maxShield, sv.sh || 0);
           if (sv.o) u.off = { x: sv.o[0], y: sv.o[1] };
+          if (kept) {
+            u.restoring = true;
+            (this.restored ||= { units: [], ready: false }).units.push(u);
+          }
         }
         if (u.flies) u.captures = false;
         {
           const dm = this.mods[side];
           if (dm && dm.health !== 1) {
             u.maxHealth *= dm.health;
-            u.health *= dm.health;
+            if (!kept) u.health *= dm.health;
           }
           if (dm && dm.shield !== undefined && dm.shield !== 1 && u.maxShield > 0) {
             u.maxShield *= dm.shield;
-            u.shield *= dm.shield;
+            if (!kept) u.shield *= dm.shield;
           }
         }
         this.setAnim(u, 'idle');
@@ -5388,7 +5398,7 @@ export class LandWorld {
       while (stage + 1 < W.at.length && f <= W.at[stage + 1]) stage++;
       if (stage > W.stage) {
         const s = W.sfx[stage];
-        if (s && !/^null$/i.test(s) && this.onSound) this.onSound(s, u.x, u.y);
+        if (s && !/^null$/i.test(s) && this.onSound) this.onSound(s, u.x, u.y, undefined, u);
       }
       W.stage = stage;
     }
@@ -5412,7 +5422,8 @@ export class LandWorld {
     if (u.health <= 0) {
       if (u.flies && u.type.bool('Spin_Away_On_Death') && simRandom() <= u.type.num('Spin_Away_On_Death_Chance', 0)) {
         u.spin = this.spinAway(u);
-        if (this.onSound) this.onSound(u.type.str('Spin_Away_On_Death_SFXEvent_Start_Die'), u.x, u.y);
+        u.wreck = u;
+        if (this.onSound) this.onSound(u.type.str('Spin_Away_On_Death_SFXEvent_Start_Die'), u.x, u.y, undefined, u);
         const ex = u.type.list('Spin_Away_On_Death_Explosion');
         if (ex.length && this.onFx) this.onFx(ex[Math.floor(Math.random() * ex.length)], u.x, u.y, u.z);
       }
@@ -5527,7 +5538,7 @@ export class LandWorld {
     let fx = dx / d,
       fy = dy / d,
       fz = dz / d;
-    if ((cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET) && M && u.inst) {
+    if ((cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET) && M && u.inst && !this.fixed) {
       const late = (u.poseDt || 0) + (u.lagDt || 0);
       if (late > 0 && !this.interp) {
         u.poseDt = 0;
@@ -5795,7 +5806,7 @@ export class LandWorld {
     const [D, back] = pick;
     if (!t.path.length && !(t.cast > this.time) && !(t.pilot && t.once === 'attack' && t.onceEnd > this.time))
       this.cast(t, back ? 'REDIRECT_BLASTER' : 'BLOCK_BLASTER');
-    if (this.onSound) this.onSound(D.sfx, t.x, t.y, t.side);
+    if (this.onSound) this.onSound(D.sfx, t.x, t.y, t.side, t);
     if (back) {
       this.fire(t, s.from, { ...s.w, muzzles: null, quiet: true });
       this.shots[this.shots.length - 1].turned = true;
@@ -5816,7 +5827,7 @@ export class LandWorld {
   absorbs(t, s) {
     const A = t.absorb;
     if (!A || !/LASER/i.test(s.w.proj.str('Projectile_Category')) || simRandom() >= A.chance) return 1;
-    if (this.onSound) this.onSound(A.sfx, t.x, t.y, t.side);
+    if (this.onSound) this.onSound(A.sfx, t.x, t.y, t.side, t);
     if (A.color.length >= 3) this.glow(t, A.color, A.secs, 1);
     return 1 - A.part;
   }
@@ -5917,7 +5928,8 @@ export class LandWorld {
           h = Math.max(r, o.aimZ * 0.6),
           reach = Math.max(r, o.collBall || 0) + step;
         if ((o.x - s.x) ** 2 + (o.y - s.y) ** 2 > reach * reach) continue;
-        if (C && (Math.max(z0, s.z) < o.holder.position.z + o.collLo - r || Math.min(z0, s.z) > o.holder.position.z + o.collHi + r)) continue;
+        const oz = this.fixed && !o.structure ? o.z : o.holder.position.z;
+        if (C && (Math.max(z0, s.z) < oz + o.collLo - r || Math.min(z0, s.z) > oz + o.collHi + r)) continue;
         const tall = !C && this.shooter && o.kind === 'INFANTRY' ? this.shooter.heightOf(o) : 0;
         let tt = C
           ? this.meshStrike(o, x0, y0, z0, s.x, s.y, s.z)
@@ -6017,7 +6029,13 @@ export class LandWorld {
         r = o.inst.root;
       o.collT = this.time;
       o.collInv ??= new THREE.Matrix4();
-      o.collInv.compose(h.position, h.quaternion, h.scale);
+      if (this.fixed)
+        o.collInv.compose(
+          _msP.set(o.x, o.y, o.z),
+          _msQ.setFromAxisAngle(_Z, (o.loco?.sec && o.face !== undefined ? o.face : o.heading) + Math.PI / 2),
+          h.scale
+        );
+      else o.collInv.compose(h.position, h.quaternion, h.scale);
       if (r !== h) o.collInv.multiply(_msM.compose(r.position, r.quaternion, r.scale));
       o.collInv.invert();
     }
@@ -8481,8 +8499,24 @@ export class LandWorld {
     });
   }
 
+  settleRestored() {
+    const r = this.restored;
+    if (!r) return;
+    if (!r.ready) {
+      r.ready = true;
+      return;
+    }
+    for (const u of r.units) {
+      u.restoring = false;
+      if (u.health > u.maxHealth) u.health = u.maxHealth;
+      if (u.shield > u.maxShield) u.shield = u.maxShield;
+    }
+    this.restored = null;
+  }
+
   update(dt) {
     if (this.interp) this.snapPrev();
+    this.settleRestored();
     this.time += dt;
     const sim = !this.puppet;
     if (sim) {

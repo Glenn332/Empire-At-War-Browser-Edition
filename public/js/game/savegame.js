@@ -3,9 +3,11 @@ import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
 import { BUILD } from '../build.js';
 import { expansion } from '../edition.js';
+import { contentNow } from '../content.js';
 import { snapshotGalaxy } from './galaxy.js';
 import { saveBattleScripts } from './tacticalsave.js';
 import { SpecialWeapon } from './superweapon.js';
+import { isPlainObject } from './plainobject.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -15,8 +17,14 @@ const r1 = v => Math.round(v * 10) / 10;
 
 export async function snapshotNow(game, name = '') {
   if (game.tacticalCinematics?.on) game.tacticalCinematics.endMode();
-  if (game.mirror) return withMultiplayer(game, await game.mirror.save(name));
+  if (game.mirror) return withMultiplayer(game, withContent(await game.mirror.save(name)));
   return snapshot(game, name);
+}
+
+function withContent(save) {
+  const content = contentNow();
+  if (save && content) save.content = content;
+  return save;
 }
 
 export function snapshot(game, name = '') {
@@ -25,7 +33,7 @@ export function snapshot(game, name = '') {
     : game.landBattle
       ? game.landSnapshot(name, { version: SAVE_VERSION, build: BUILD })
       : spaceSnapshot(game, name);
-  return withMultiplayer(game, s);
+  return withMultiplayer(game, withContent(s));
 }
 
 export function withMultiplayer(game, s) {
@@ -56,8 +64,8 @@ export function withMultiplayer(game, s) {
 
 export function campaignSetup(game) {
   const plain = (k, v) =>
-    v && typeof v === 'object' && !Array.isArray(v) && v.constructor && v.constructor !== Object && typeof v.name === 'string' ? v.name : v;
-  const { restore, ...setup } = game.setup;
+    v && typeof v === 'object' && !Array.isArray(v) && !isPlainObject(v) && typeof v.name === 'string' ? v.name : v;
+  const { restore, net, ...setup } = game.setup;
   const out = JSON.parse(JSON.stringify(setup, plain));
   const tc = game.tacticalCampaign;
   if (tc && tc.galaxy) {
@@ -234,6 +242,7 @@ function spaceSnapshot(game, name) {
     }
     if (Object.keys(o).length) map[u.mapIndex] = o;
   }
+  for (const idx of w.mapGone || []) map[idx] = { dead: true };
   const setup = game.setup;
   const campaign = setup.campaign && game.campaignBook ? spaceCampaign(game, ref) : undefined;
   const thingRef = u => (u.squad ? (r => (r ? r + '.' + u.squad.fighters.indexOf(u) : null))(ref(u.squad)) : ref(u));
@@ -287,6 +296,20 @@ function spaceSnapshot(game, name) {
         ? { carried: w.carried.map(c => ({ p: c.owner.id, type: c.type.name, company: c.company.name })) }
         : {}),
       map,
+      ...(w.respawns && w.respawns.length
+        ? {
+            respawns: w.respawns.map(r => ({
+              at: r1(r.at),
+              type: r.type.name,
+              x: r1(r.x),
+              y: r1(r.y),
+              z: r1(r.z || 0),
+              h: +(r.heading || 0).toFixed(3),
+              m: r.mapIndex,
+              p: r.owner ? r.owner.id : -1
+            }))
+          }
+        : {}),
       groups: [...game.ui.groups].map(([n, list]) => [n, list.map(ref).filter(Boolean)]).filter(([, l]) => l.length),
       selection: game.ui.selection.map(ref).filter(Boolean),
       storyBlips: [...(w.storyBlips || new Map())].map(([n, b]) => (b.obj ? [n, ref(b.obj)] : [n, null, r1(b.x), r1(b.y)])),
@@ -459,9 +482,11 @@ export function restore(game, save) {
     if (!u) continue;
     if (o.dead) {
       w.removeUnit(u);
+      w.mapGone?.add(+idx);
       continue;
     }
     if (o.p !== undefined && P(o.p) && u.player !== P(o.p)) {
+      u.placedFor ??= u.player;
       u.player = P(o.p);
       u.buildList = buildListFor(u.type, u.player.factionName);
     }
@@ -477,6 +502,9 @@ export function restore(game, save) {
   }
   w.units = w.units.filter(u => !u.dead);
   w.unitGridN = Infinity;
+  w.respawns = (snap.respawns || [])
+    .map(r => ({ at: r.at, type: db.type(r.type), x: r.x, y: r.y, z: r.z, heading: r.h, mapIndex: r.m, owner: P(r.p) || w.neutral }))
+    .filter(r => r.type);
 
   const made = [];
   snap.entities.forEach((o, i) => {
@@ -514,6 +542,7 @@ export function restore(game, save) {
       if (o.station) p.team.station = e;
       if (o.first) p.team.firstStation = e;
       if (o.con) e.construction = { left: o.con.left, total: o.con.total, result: db.type(o.con.result) || null };
+      if (o.gar) e.startingPlaced = true;
       if (o.gar)
         o.gar.forEach((g, k) => {
           const x = e.garrison[k];
@@ -643,38 +672,7 @@ export function restore(game, save) {
       else if (!r) w.storyBlips.set(n, { x, y });
     }
   }
-  if (snap.superweapons && w.tacticalSuperweapons) {
-    const t = w.tacticalSuperweapons,
-      o = snap.superweapons;
-    t.disableDepth = o.depth || 0;
-    t.destroyed = !!o.destroyed;
-    t.frame = o.frame || 0;
-    for (const saved of o.records || []) {
-      const unit = get(saved.unit);
-      if (!unit) continue;
-      t.add(unit);
-      const r = t.record(unit);
-      if (!r) continue;
-      const type = saved.targetType ? db.type(saved.targetType) : null;
-      let target = saved.target ? get(saved.target) : null;
-      if (!target && saved.at && type)
-        target =
-          t.targets
-            .filter(x => x.type === type || x.type?.name === type.name)
-            .sort((a, b) => Math.hypot(a.x - saved.at[0], a.y - saved.at[1]) - Math.hypot(b.x - saved.at[0], b.y - saved.at[1]))[0] || null;
-      Object.assign(r, {
-        state: saved.state,
-        initialized: !!saved.initialized,
-        target,
-        targetType: type,
-        speed: saved.speed || 0,
-        acceleration: saved.acceleration || 0,
-        left: saved.left || 0,
-        previousDistance: saved.previousDistance || 0,
-        transform: saved.transform || null
-      });
-    }
-  }
+  restoreTacticalSuperweapons(w, snap.superweapons, get);
   if (Array.isArray(snap.specialWeapons))
     w.specialWeapons = snap.specialWeapons.flatMap(o => {
       const t = db.type(o.type),
@@ -874,4 +872,39 @@ export async function importSaveFile(file) {
   const why = validate(snap);
   if (why) throw new Error(why);
   return { id: await putSave(snap), snap };
+}
+
+// Puts a battle's tactical superweapons back: depth, frame and each weapon's record. `get` maps a save reference to
+// its entity.
+export function restoreTacticalSuperweapons(w, o, get) {
+  if (!o || !w.tacticalSuperweapons) return;
+  const t = w.tacticalSuperweapons;
+  t.disableDepth = o.depth || 0;
+  t.destroyed = !!o.destroyed;
+  t.frame = o.frame || 0;
+  for (const saved of o.records || []) {
+    const unit = get(saved.unit);
+    if (!unit) continue;
+    t.add(unit);
+    const r = t.record(unit);
+    if (!r) continue;
+    const type = saved.targetType ? db.type(saved.targetType) : null;
+    let target = saved.target ? get(saved.target) : null;
+    if (!target && saved.at && type)
+      target =
+        t.targets
+          .filter(x => x.type === type || x.type?.name === type.name)
+          .sort((a, b) => Math.hypot(a.x - saved.at[0], a.y - saved.at[1]) - Math.hypot(b.x - saved.at[0], b.y - saved.at[1]))[0] || null;
+    Object.assign(r, {
+      state: saved.state,
+      initialized: !!saved.initialized,
+      target,
+      targetType: type,
+      speed: saved.speed || 0,
+      acceleration: saved.acceleration || 0,
+      left: saved.left || 0,
+      previousDistance: saved.previousDistance || 0,
+      transform: saved.transform || null
+    });
+  }
 }

@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
-import { env, webkit } from './env.js';
+import { env, webkit, dropGPU } from './env.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
@@ -11,6 +11,35 @@ const BONES = 1536;
 const ARENA = 8 << 20;
 const MSAA = 4;
 const START_WAIT_MS = 5000;
+const RESTORE_WAIT_MS = 15000;
+const LOSSES = 3;
+const LAZY = [
+  'mipPipe',
+  'mipSampler',
+  'softPipes',
+  'softTex',
+  'lightsNow',
+  'lightsFrame',
+  'canvasState',
+  'pslots',
+  'indirect',
+  'passT',
+  'passOut',
+  'sigOut',
+  'viewsOut',
+  'recsOut',
+  'ctx',
+  'ctxUse',
+  'ctxFrame',
+  'last',
+  'pass',
+  'curLight',
+  'lightAt',
+  'softNow',
+  'retiredPass',
+  'scene',
+  'camera'
+];
 const DEPTH = 'depth24plus-stencil8';
 
 const WRAP = {
@@ -117,7 +146,7 @@ const _proj = new THREE.Matrix4(),
   _cam = new THREE.Vector3();
 
 export class GPURenderer {
-  static async create(canvas = null) {
+  static async open(wait = START_WAIT_MS) {
     let late = false;
     const within = p =>
       Promise.race([
@@ -126,46 +155,43 @@ export class GPURenderer {
           setTimeout(() => {
             late = true;
             r(null);
-          }, START_WAIT_MS)
+          }, wait)
         )
       ]);
     const adapter = navigator.gpu && (await within(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })));
     if (!adapter || !adapter.features.has('texture-compression-bc')) {
-      if (late) console.warn('webgpu: no adapter in ' + START_WAIT_MS + ' ms');
+      if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
       return null;
     }
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
     const asked = adapter.requestDevice({ requiredFeatures });
     const device = await within(asked);
     if (!device) {
-      console.warn('webgpu: no device in ' + START_WAIT_MS + ' ms');
+      console.warn('webgpu: no device in ' + wait + ' ms');
       asked.then(
         d => d && d.destroy(),
         () => {}
       );
       return null;
     }
-    return new GPURenderer(device, canvas);
+    return device;
+  }
+
+  static async create(canvas = null) {
+    const device = await GPURenderer.open();
+    return device ? new GPURenderer(device, canvas) : null;
   }
 
   constructor(device, canvas = null) {
-    this.device = device;
     this.depthFormat = DEPTH;
     this.domElement = canvas || document.createElement('canvas');
     this.context = this.domElement.getContext('webgpu');
     this.format = navigator.gpu.getPreferredCanvasFormat();
     if (this.domElement.style) this.domElement.style.transform = 'scaleY(-1)';
-    this.context.configure({
-      device,
-      format: this.format,
-      alphaMode: 'opaque',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
-    });
     this.autoClear = true;
     this.sortObjects = true;
     this.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.debug = { checkShaderErrors: false };
-    this.capabilities = { isWebGL2: true, maxTextureSize: device.limits.maxTextureDimension2D, getMaxAnisotropy: () => 16 };
     this.info = {
       autoReset: true,
       render: { frame: 0, calls: 0, triangles: 0, points: 0, lines: 0 },
@@ -183,6 +209,20 @@ export class GPURenderer {
     this.cssViewport = [0, 0, 1, 1];
     this.curViewport = null;
     this.target = null;
+    this.losses = 0;
+    this.lost = false;
+    this.init(device);
+  }
+
+  init(device) {
+    this.device = device;
+    this.context.configure({
+      device,
+      format: this.format,
+      alphaMode: 'opaque',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+    });
+    this.capabilities = { isWebGL2: true, maxTextureSize: device.limits.maxTextureDimension2D, getMaxAnisotropy: () => 16 };
     this.clears = new Map();
     this.unsupported = new Map();
     this.lists = { opaque: [], transparent: [], items: [], n: 0 };
@@ -213,11 +253,28 @@ export class GPURenderer {
     const q = typeof location !== 'undefined' ? location.search : '';
     this.bundles = /[?&]bundle(&|$)/.test(q) || (!webkit && !/[?&]nobundle/.test(q));
     this.bundlesMade = 0;
+    this.softOn = !/[?&]nosoft(&|$)/.test(q);
     this.pending = new Set();
     this.passChunk = null;
     this.passAt = 0;
     this.lighting = env.lighting;
     this.setup();
+    device.lost.then(info => {
+      if (this.device !== device || info.reason === 'destroyed') return;
+      console.warn('webgpu: the graphics device was lost, starting it again', info.message);
+      this.lost = true;
+      this.restore();
+    });
+  }
+
+  async restore() {
+    if (++this.losses > LOSSES) return dropGPU();
+    const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
+    if (!device) return dropGPU();
+    for (const k of LAZY) delete this[k];
+    this.init(device);
+    this.lost = false;
+    console.warn('webgpu: graphics device started again');
   }
 
   setup() {
@@ -389,6 +446,10 @@ export class GPURenderer {
 
   endFrame() {
     if (!this.encoder) return;
+    if (this.lost) {
+      this.encoder = null;
+      return;
+    }
     const q = this.device.queue,
       enc = this.encoder;
     let shot = null;
@@ -445,9 +506,14 @@ export class GPURenderer {
       });
   }
 
+  pendingPipelines() {
+    return [...this.pending].map(job => job.label || '?');
+  }
+
   async settle() {
     while (this.pending.size) await Promise.all([...this.pending]);
-    await this.device.queue.onSubmittedWorkDone();
+    const d = this.device;
+    await Promise.race([d.queue.onSubmittedWorkDone().catch(() => {}), d.lost]);
   }
 
   readNext() {
@@ -481,12 +547,18 @@ export class GPURenderer {
         if (s) this.later(s.color, s.depth);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
         s = this.canvasState = {
+          depthRead: null,
           w,
           h,
           samples: MSAA,
           format: this.format,
           color: this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }),
-          depth: this.device.createTexture({ size: [w, h], format: this.depthFormat, sampleCount: MSAA, usage }),
+          depth: this.device.createTexture({
+            size: [w, h],
+            format: this.depthFormat,
+            sampleCount: MSAA,
+            usage: usage | GPUTextureUsage.TEXTURE_BINDING
+          }),
           depthFormat: this.depthFormat
         };
         s.colorView = s.color.createView();
@@ -496,25 +568,40 @@ export class GPURenderer {
       return s;
     }
     let s = this.targets.get(t);
-    if (!s || s.w !== t.width || s.h !== t.height) {
-      if (s) this.later(s.color, s.depth);
+    const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
+    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
+      if (s) this.later(s.color, s.depth, s.multisampled);
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
         levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
-      s = { w: t.width, h: t.height, samples: 1, format: 'rgba8unorm', resolve: null, gen: (s ? s.gen : 0) + 1, levels };
+      s = { w: t.width, h: t.height, samples, format: 'rgba8unorm', resolve: null, multisampled: null, gen: (s ? s.gen : 0) + 1, levels };
       s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
-      s.colorView = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+      if (samples > 1) {
+        s.multisampled = this.device.createTexture({
+          size: [t.width, t.height],
+          format: 'rgba8unorm',
+          sampleCount: samples,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT
+        });
+        s.colorView = s.multisampled.createView();
+        s.resolve = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+      } else s.colorView = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
       s.depthFormat = t.depthBuffer ? DEPTH : undefined;
       if (t.depthBuffer) {
-        s.depth = this.device.createTexture({ size: [t.width, t.height], format: DEPTH, usage });
+        s.depth = this.device.createTexture({
+          size: [t.width, t.height],
+          format: DEPTH,
+          sampleCount: samples,
+          usage: samples > 1 ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING : usage
+        });
         s.depthView = s.depth.createView();
       }
-      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '');
+      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });
       this.textures.set(t.texture, {
-        view: levels > 1 ? s.color.createView() : s.colorView,
+        view: levels > 1 ? s.color.createView() : s.resolve || s.colorView,
         gen: s.gen,
         version: t.texture.version,
         rt: true,
@@ -526,6 +613,7 @@ export class GPURenderer {
   }
 
   render(scene, camera) {
+    if (this.lost) return;
     this.begin();
     if (scene.matrixWorldAutoUpdate === true) scene.updateMatrixWorld();
     if (camera.parent === null && camera.matrixWorldAutoUpdate === true) camera.updateMatrixWorld();
@@ -551,9 +639,11 @@ export class GPURenderer {
       if (!this.canvasTex) this.canvasTex = this.context.getCurrentTexture();
       T.resolve = this.canvasTex.createView();
     }
+    const soft = this.softWanted(L.transparent, T);
+    this.softNow = soft;
     const color = {
       view: T.colorView,
-      resolveTarget: T.samples > 1 ? T.resolve : undefined,
+      resolveTarget: T.samples > 1 && !soft ? T.resolve : undefined,
       loadOp: owed && owed.color ? 'clear' : 'load',
       storeOp: 'store',
       clearValue: (owed && owed.value) || [0, 0, 0, 1]
@@ -597,10 +687,94 @@ export class GPURenderer {
       }
       this.renderObject(O[i++]);
     }
+    if (soft) this.softSplit(T, ctx);
     for (const it of L.transparent) this.renderObject(it);
-    pass.end();
+    this.pass.end();
     this.pass = null;
+    this.softNow = false;
     if (T.levels > 1) this.mipmaps(T.color, T.levels, this.encoder);
+  }
+
+  softWanted(list, T) {
+    if (!this.softOn || env.soft === false || !T.depth || !list.length || (this.target && this.target.depthTexture)) return false;
+    for (const it of list) {
+      const S = this.stateOf(it.material);
+      if (S.fam && S.fam.soft && S.fam.soft(it.material)) return true;
+    }
+    return false;
+  }
+
+  softSplit(T, ctx) {
+    const d = this.device;
+    this.pass.end();
+    let S = this.softTex;
+    if (!S || S.w !== T.w || S.h !== T.h) {
+      if (S) this.later(S.tex);
+      const tex = d.createTexture({
+        size: [T.w, T.h],
+        format: 'r32float',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+      });
+      S = this.softTex = { w: T.w, h: T.h, tex, view: tex.createView(), gen: (S ? S.gen : 0) + 1 };
+      this.depthViews.set(env.softDepth, { view: S.view, gen: S.gen, id: 0, levels: 1 });
+    }
+    const ms = T.samples > 1;
+    let R = (this.softPipes ||= {})[ms ? 'ms' : 'ss'];
+    if (!R) {
+      const layout = d.createBindGroupLayout({
+        entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', multisampled: ms } }]
+      });
+      const module = d.createShaderModule({
+        code: `@group(0) @binding(0) var dT: ${ms ? 'texture_depth_multisampled_2d' : 'texture_depth_2d'};
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return vec4f(textureLoad(dT, vec2i(p.xy), 0), 0.0, 0.0, 1.0);
+}`
+      });
+      R = this.softPipes[ms ? 'ms' : 'ss'] = {
+        layout,
+        pipe: d.createRenderPipeline({
+          layout: d.createPipelineLayout({ bindGroupLayouts: [layout] }),
+          vertex: { module, entryPoint: 'vs' },
+          fragment: { module, entryPoint: 'fs', targets: [{ format: 'r32float' }] },
+          primitive: { topology: 'triangle-list' }
+        })
+      };
+    }
+    if (!T.depthRead || T.depthReadOf !== T.depth) {
+      T.depthReadOf = T.depth;
+      T.depthRead = T.depth.createView({ aspect: 'depth-only' });
+      T.softGroup = d.createBindGroup({ layout: R.layout, entries: [{ binding: 0, resource: T.depthRead }] });
+    }
+    const rp = this.encoder.beginRenderPass({
+      colorAttachments: [{ view: S.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }]
+    });
+    rp.setPipeline(R.pipe);
+    rp.setBindGroup(0, T.softGroup);
+    rp.draw(3);
+    rp.end();
+    const pass = this.encoder.beginRenderPass({
+      colorAttachments: [
+        { view: T.colorView, resolveTarget: T.samples > 1 ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
+      ],
+      depthStencilAttachment: {
+        view: T.depthView,
+        depthLoadOp: 'load',
+        depthStoreOp: 'store',
+        stencilLoadOp: 'load',
+        stencilStoreOp: 'store'
+      }
+    });
+    this.pass = pass;
+    this.last = { pipeline: null, g1: null, g3: null, vb: [], vo: [], ib: null, ref: 0 };
+    const vp = this.curViewport;
+    if (vp && (vp[0] !== 0 || vp[1] !== 0 || vp[2] !== T.w || vp[3] !== T.h))
+      pass.setViewport(vp[0], vp[1], Math.max(1, Math.min(vp[2], T.w - vp[0])), Math.max(1, Math.min(vp[3], T.h - vp[1])), 0, 1);
+    pass.setBindGroup(0, ctx.group, [0]);
+    this.curLight = this.lighting;
   }
 
   contextOf(camera, T) {
@@ -657,6 +831,7 @@ export class GPURenderer {
     v3(60, L.fillDir.value);
     f[o + 63] = T.h;
     v3(64, L.fillColor.value);
+    f[o + 67] = this.softNow ? 1 : 0;
     v3(68, L.ambient.value);
     v3(72, L.fogTint.value);
     f[o + 76] = L.fogRange.value.x;
@@ -665,6 +840,8 @@ export class GPURenderer {
     f[o + 83] = L.fillWrap.value;
     v3(84, L.fillColor2.value);
     v3(88, L.sunSpecular.value);
+    if (L.shadowTint) v3(220, L.shadowTint.value);
+    else f[o + 220] = f[o + 221] = f[o + 222] = -1;
     const B = env.bolts,
       bn = B && L === this.lighting ? B.boltN.value : 0;
     f[o + 91] = bn;
@@ -1274,6 +1451,7 @@ export class GPURenderer {
           p.bad = true;
         }
       );
+      job.label = skey;
       this.pending.add(job);
       job.then(() => this.pending.delete(job));
       this.pipelines.set(pkey, p);
@@ -1516,6 +1694,7 @@ export class GPURenderer {
     if (t.isDepthTexture) return { view: kind === 'depth' ? this.noDepth : kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
     let e = this.textures.get(t);
     if (e && e.rt) return e;
+    if (t.isRenderTargetTexture) return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
     if (!e) {
       e = { id: attrId(t), gen: 0, version: 0, view: null, tex: null, levels: 1, w: 0, h: 0, fmt: '' };
       this.textures.set(t, e);
@@ -1562,7 +1741,12 @@ export class GPURenderer {
       w = t.image.width;
       h = t.image.height;
       layers = t.isCompressedArrayTexture ? t.image.depth : 1;
-      const mips = t.mipmaps;
+      const cap = d.limits.maxTextureDimension2D;
+      let skip = 0;
+      while (skip < t.mipmaps.length - 1 && Math.max(w >> skip, h >> skip) > cap) skip++;
+      w = Math.max(1, w >> skip);
+      h = Math.max(1, h >> skip);
+      const mips = t.mipmaps.slice(skip);
       levels = mips.length;
       mips.forEach((m, k) => {
         const mw = Math.max(1, w >> k),
@@ -1605,6 +1789,14 @@ export class GPURenderer {
       external = img;
       w = img.width || img.videoWidth;
       h = img.height || img.videoHeight;
+      const cap = d.limits.maxTextureDimension2D;
+      if (Math.max(w, h) > cap && typeof OffscreenCanvas !== 'undefined') {
+        const k = cap / Math.max(w, h);
+        w = Math.max(1, Math.floor(w * k));
+        h = Math.max(1, Math.floor(h * k));
+        external = new OffscreenCanvas(w, h);
+        external.getContext('2d').drawImage(img, 0, 0, w, h);
+      }
       fmt = 'rgba8unorm';
       levels = 1;
       if (t.generateMipmaps && MIP_FILTERS.has(t.minFilter)) {

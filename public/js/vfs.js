@@ -1,12 +1,19 @@
-import { openOverlay } from './mods.js';
+import { openOverlay, openStep } from './mods.js';
 import { languageId } from './language.js';
 import { expansion } from './edition.js';
+import { isLua50Chunk, lua50ToSource } from './lua50.js';
 
 const overlay = (globalThis.SWR_OVERLAY ? Promise.resolve(globalThis.SWR_OVERLAY) : openOverlay()).catch(e => {
   console.warn('mods', e);
   return null;
 });
 export const pageOverlay = () => overlay;
+let overlayState = 'waiting';
+overlay.then(o => (overlayState = o ? 'open' : 'none'));
+const open = new Set();
+export function pendingFiles() {
+  return { folders: overlayState === 'waiting' && openStep ? 'waiting: ' + openStep : overlayState, queued: queued.length, inFlight: out, reading: [...open].slice(0, 5) };
+}
 const keyOf = path => String(path).replace(/[\\/]+/g, '\\').toUpperCase();
 
 const cache = new Map();
@@ -32,7 +39,7 @@ const next = () => {
   while (out < MAX_OUT && queued.length) {
     out++;
     const [u, ok, no] = queued.shift();
-    fetchNow(u)
+    fetchRetry(u)
       .then(ok, no)
       .finally(() => {
         out--;
@@ -40,6 +47,8 @@ const next = () => {
       });
   }
 };
+const fetchRetry = (u, tries = 0) =>
+  fetchNow(u).catch(e => (tries < 2 ? new Promise(r => setTimeout(r, 300 * (tries + 1))).then(() => fetchRetry(u, tries + 1)) : Promise.reject(e)));
 function fetchOff(u) {
   return new Promise((ok, no) => {
     queued.push([u, ok, no]);
@@ -88,6 +97,8 @@ export function fetchBinary(path, { language, keep = true } = {}) {
     const own = () => fetchOff(url(path, language));
     p = overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
     cache.set(key, p);
+    open.add(path);
+    p.finally(() => open.delete(path)).catch(() => {});
     p.then(
       b => {
         if (!keep && cache.get(key) === p) cache.delete(key);
@@ -110,9 +121,32 @@ export async function fetchHead(path, bytes) {
   return b.byteLength > bytes ? b.slice(0, bytes) : b;
 }
 
+const totalOf = response => {
+  const match = /\/(\d+)\s*$/.exec(response.headers.get('Content-Range') || '');
+  return match ? +match[1] : null;
+};
+
+export async function fetchPart(path, from, length) {
+  const local = await overlay;
+  if (local) {
+    const mine = local.readPart
+      ? await local.readPart(keyOf(path), from, length)
+      : await local.read(keyOf(path), undefined, from + length).then(bytes => (bytes ? bytes.slice(from) : bytes));
+    if (mine !== undefined) return mine && { bytes: mine, total: null };
+  }
+  const response = await fetch(url(path), { headers: { Range: `bytes=${from}-${from + length - 1}` } }).catch(() => null);
+  if (response && response.status === 416) return { bytes: new ArrayBuffer(0), total: totalOf(response) };
+  if (!response || !there(response)) return null;
+  const bytes = await response.arrayBuffer();
+  if (response.status === 206) return { bytes, total: totalOf(response) };
+  return { bytes: bytes.slice(from, from + length), total: bytes.byteLength };
+}
+
 export async function fetchText(path) {
   const buf = await fetchBinary(path);
-  return buf ? new TextDecoder('windows-1252').decode(buf) : null;
+  if (!buf) return null;
+  if (/\.lua$/i.test(path) && isLua50Chunk(buf)) return lua50ToSource(buf);
+  return new TextDecoder('windows-1252').decode(buf);
 }
 
 export const assetUrl = url;

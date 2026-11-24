@@ -1,9 +1,10 @@
-import { PathCore, loadPathWasm } from './pathcore.js';
+import { PathCore, loadPathWasm, searchBudget } from './pathcore.js';
 
 let core = null;
 const objs = new Map();
 const waiting = new Map();
 let scheduled = false;
+let send = m => postMessage(m);
 
 const stub = id => {
   let o = objs.get(id);
@@ -62,7 +63,7 @@ function run() {
     } catch (e) {
       pts = null;
     }
-    postMessage({ rid: m.rid, id, pts, time: core.world.time });
+    send({ rid: m.rid, id, pts, time: core.world.time });
     if (waiting.size) {
       scheduled = true;
       setTimeout(run, 0);
@@ -71,14 +72,18 @@ function run() {
   }
 }
 
-const SEARCH_STATES = 20000,
-  BATCH_STATES = 40000;
 function batch(m) {
+  objs.clear();
   world(m.world);
-  const answers = [];
-  let left = BATCH_STATES;
+  const answers = [],
+    statesPerSearch = searchBudget(core.K);
+  let left = statesPerSearch;
   for (const f of m.finds) {
-    core.expBudget = Math.max(0, Math.min(SEARCH_STATES, left));
+    if (left <= 0) {
+      answers.push({ rid: f.rid, id: f.ship.id, pts: null, deferred: true });
+      continue;
+    }
+    core.expBudget = statesPerSearch;
     const u = stub(f.ship.id);
     Object.assign(u, f.ship);
     u.pathExt = f.ship.ext;
@@ -92,13 +97,13 @@ function batch(m) {
     answers.push({ rid: f.rid, id: f.ship.id, pts });
   }
   core.expBudget = Infinity;
-  postMessage({ kind: 'batch', bid: m.bid, answers });
+  send({ kind: 'batch', bid: m.bid, answers });
 }
 
-onmessage = ({ data: m }) => {
+const handle = m => {
   if (m.kind === 'fixed') {
     core.searchMs = Infinity;
-    postMessage({ kind: 'fixed', wasm: !!core.wasm });
+    send({ kind: 'fixed', wasm: !!core.wasm });
     return;
   }
   if (m.kind === 'batch') {
@@ -121,11 +126,10 @@ onmessage = ({ data: m }) => {
       m.K,
       m.ringStep
     );
-    core.searchMs = m.searchMs;
     if (!m.noWasm)
       loadPathWasm(new URL('./pathsearch.wasm', import.meta.url)).then(w => {
         core.wasm = w;
-        postMessage({ kind: 'wasm', ok: !!w });
+        send({ kind: 'wasm', ok: !!w });
       });
     return;
   }
@@ -141,4 +145,14 @@ onmessage = ({ data: m }) => {
       setTimeout(run, 0);
     }
   }
+};
+
+onmessage = ({ data: m }) => {
+  if (m && m.kind === 'port') {
+    const port = m.port;
+    send = x => port.postMessage(x);
+    port.onmessage = e => handle(e.data);
+    return;
+  }
+  handle(m);
 };

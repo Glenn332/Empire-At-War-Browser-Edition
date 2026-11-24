@@ -112,7 +112,7 @@ export function specialAttack(world, u, t, dt) {
         every: Math.max(0.05, a.num('Damage_Interval_In_Secs', 0.4)),
         fx: a.val('Target_Particle_Effect').trim()
       };
-      if (world.onSound) world.onSound(a.val('SFXEvent_Activate').trim(), u.x, u.y, u.side);
+      if (world.onSound) world.onSound(a.val('SFXEvent_Activate').trim(), u.x, u.y, u.side, u);
       return true;
     }
     const ok = world.cast(
@@ -377,7 +377,7 @@ function tickQuakes(world, step) {
     if (!Q || Q.t !== t) {
       if (simRandom() >= S.chance) continue;
       u.quake = { t, acc: 0, phase: '' };
-      if (world.onSound) world.onSound(S.a.val('SFXEvent_Activate').trim(), u.x, u.y, u.side);
+      if (world.onSound) world.onSound(S.a.val('SFXEvent_Activate').trim(), u.x, u.y, u.side, u);
     }
     const q = u.quake,
       every = Math.max(0.05, S.a.num('Damage_Interval_In_Secs', 0.4)),
@@ -537,7 +537,7 @@ export function looks(world, u, dt) {
     const want = world.time - H.needed > H.min ? 1 : 0;
     if (want !== H.want) {
       H.want = want;
-      if (world.onSound) world.onSound(u.type.str(want ? 'SFXEvent_Holster_Weapon' : 'SFXEvent_Draw_Weapon'), u.x, u.y);
+      if (world.onSound) world.onSound(u.type.str(want ? 'SFXEvent_Holster_Weapon' : 'SFXEvent_Draw_Weapon'), u.x, u.y, undefined, u);
     }
     H.k += Math.max(-dt / H.over, Math.min(dt / H.over, H.want - H.k));
     u.holstered = H.quiet && H.k > 0.5;
@@ -595,7 +595,7 @@ function tickAmbient(world, step) {
     const lo = t.num('SFXEvent_Ambient_Moving_Min_Delay_Seconds', 5),
       hi = Math.max(lo, t.num('SFXEvent_Ambient_Moving_Max_Delay_Seconds', 10));
     u.ambient.left = lo + Math.random() * (hi - lo);
-    if (world.onSound && u.seen !== false) world.onSound(t.str('SFXEvent_Ambient_Moving'), u.x, u.y, u.side);
+    if (world.onSound && u.seen !== false) world.onSound(t.str('SFXEvent_Ambient_Moving'), u.x, u.y, u.side, u);
   }
 }
 
@@ -1506,6 +1506,9 @@ export async function addHouse(world, o) {
   const u = await world.finishSite(site, t, side);
   if (!u) return null;
   u.relevant = false;
+  const spawners = (world.spawners ||= new Map()),
+    kind = t.name.toUpperCase();
+  if (!spawners.has(kind)) spawners.set(kind, { side, paid: false });
   u.house = {
     pack: t.str('Spawned_Indigenous_Pack_Type') || t.list('Spawned_Indigenous_Units_Type')[0],
     every: Math.max(2, t.num('Spawned_Indigenous_Units_Delay_Seconds', 20)),
@@ -1542,7 +1545,19 @@ export function activateSpawners(world, name, f) {
   return true;
 }
 
+function payForSpawners(world) {
+  if (!world.spawners || !(world.spawnerReward > 0)) return;
+  for (const [kind, s] of world.spawners) {
+    if (s.paid || world.units.some(u => u.house && !u.dead && u.type.name.toUpperCase() === kind)) continue;
+    s.paid = true;
+    world.factions.forEach((f, side) => {
+      if (world.spawnerSides?.[side] && !world.ally(side, s.side)) world.credits[side] = Math.max(0, world.credits[side] + world.spawnerReward);
+    });
+  }
+}
+
 function tickHouses(world, dt) {
+  payForSpawners(world);
   for (const u of world.units) {
     const h = u.house;
     if (h && h.leash > 0 && !u.dead)
@@ -1696,7 +1711,7 @@ export function tickBase(world, dt) {
         const l = { a: u, b: e, aBone: D.from, bBone: D.to, effect: D.effect, until: world.time + 0.5 };
         D.links.set(e, l);
         world.bolts.push(l);
-        if (world.onSound) world.onSound(D.sfx, u.x, u.y);
+        if (world.onSound) world.onSound(D.sfx, u.x, u.y, undefined, u);
       }
     }
     for (const e of D.links.keys()) if (!victims.includes(e)) D.links.delete(e);

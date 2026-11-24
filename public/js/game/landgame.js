@@ -24,7 +24,7 @@ import { ShooterNet } from './shooternet.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { Menus } from './menus.js';
 import { loadHudAssets } from './hud.js';
-import { LandUI } from './landhud.js';
+import { LandUI, sidePlayersOf } from './landhud.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
 import { Pointers, tacticalPointer } from './pointers.js';
@@ -61,12 +61,13 @@ import { Shots } from './landshots.js';
 import { BenchOverlay } from '../benchoverlay.js';
 import { loadBrain, Mind, target, buildGoal, aiFreeStore } from './landbrain.js';
 import { loadPrioritySets } from './priorities.js';
-import { fireSound } from './weaponswap.js';
+import { weaponFireSound } from './weaponswap.js';
 import { LandScripts } from './landscripts.js';
 import { TacticalStoryHost } from './tacticalstory.js';
 import { stepTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
-import { gfx, pixelRatio, shadowSize, gammaOn } from '../gfx.js';
+import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { fitShadowToView } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons } from './landgarrison.js';
 import { PostFX } from './post.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade, GRADE } from './extrafx.js';
@@ -285,6 +286,8 @@ function readyDrawsOnly(R) {
 }
 
 const LAND_BOLT = { radius: 45, power: 0.9, blast: 110, blastPower: 1.6, blastTime: 0.18 };
+const LOAD_WAIT = { first: 20000, after: 2000 },
+  LOAD_LATE = Symbol('late');
 export class LandGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -716,6 +719,18 @@ export class LandGame {
     if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;
+    {
+      const c = setup.campaign,
+        up = s => String(s || '').toUpperCase(),
+        galaxyPlayers = c?.galaxy?.players || [];
+      world.spawnerReward =
+        c && !c.linked && !setup.linkedTactical && !setup.tacticalStoryPlot
+          ? Math.trunc(db.constants.num('Indigenous_Spawn_Destruction_Reward', 0))
+          : 0;
+      world.spawnerSides = this.factions.map(
+        (f, s) => !!this.players?.[s]?.human && !galaxyPlayers.find(q => up(q.faction) === up(f))?.tutorial
+      );
+    }
     const treasury = setup.campaign?.treasury;
     if (treasury)
       world.tacticalSessions = this.factions.map((f, side) => {
@@ -923,7 +938,8 @@ export class LandGame {
       const m = marks(this.teams[side]);
       if (m.length) return m;
       const h = homeOf(side);
-      return [world.nearestOpen(h ? h.x + 40 : 400, h ? h.y : 400)];
+      const middle = (world.n * CELL) / 2;
+      return [world.nearestOpen(h ? h.x + 40 : 400, h ? h.y : 400) || world.nearestOpen(middle + side * 200, middle)];
     });
     if (setup.campaign?.tech) world.campaignTech = this.factions.map(f => setup.campaign.tech[f]);
     if (setup.campaign) world.planetCorruption = setup.campaign.corruption ?? -1;
@@ -1013,25 +1029,23 @@ export class LandGame {
         { maxEmit: 4 }
       );
     };
-    let lastFire = 0;
     world.onShot = s => {
       const made = (s.w.proj._landMade ??= particle(s.w.proj.str('Projectile_Object_Creation_Particle')));
       if (made && !world.viewFogged(s.x, s.y)) burst(made, s.x, s.y, s.z);
       const own = !!this.shooter && this.shooter.mine(s.from);
       if (this.music && s.from && (this.shooter ? own || this.shooter.nearFight(s.x, s.y) : world.ally(s.from.side, this.me) || (s.target && s.target.side >= 0 && world.ally(s.target.side, this.me))))
         this.music.fought = world.time;
-      if (!own && (s.from?.seen === false || world.time - lastFire < 0.07)) return;
+      if (!own && s.from?.seen === false) return;
       if (own) {
         this.audio.forceNext = true;
         this.audio.boostNext = this.shooter.shotBoost(s);
         this.shooter.recoil(s.from, s);
       }
-      else lastFire = world.time;
-      this.audio.play(fireSound(s.from.type, s.w.proj), s.x, s.y);
+      this.audio.playFrom(s.from, weaponFireSound(s.from.type, s.w), s.x, s.y);
     };
-    world.onSound = (name, x, y, side) => {
+    world.onSound = (name, x, y, side, from) => {
       if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
-      this.audio.play(name, x, y);
+      this.audio.playFrom(from, name, x, y);
     };
     world.onOverrun = side => {
       if (side === this.me) this.audio.play(db.faction(world.factions[side])?.str('SFXEvent_HUD_Tactical_Victory_Near'));
@@ -1086,9 +1100,9 @@ export class LandGame {
       const t = db.type(name);
       burst(t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name, x, y, z);
     };
-    world.onSound = (name, x, y, side) => {
+    world.onSound = (name, x, y, side, from) => {
       if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
-      this.audio.play(name, x, y);
+      this.audio.playFrom(from, name, x, y);
     };
     world.onCapture = (pt, was) => {
       transition(pt, 'End_Control_Transition_Radar_Event', was, pt.side);
@@ -1111,17 +1125,22 @@ export class LandGame {
     this.menus = new Menus(this);
     this.buildHud();
     P('Command bar', 0.95);
-    const assets = await loadHudAssets(this.factions[this.me]).catch(e => {
-      console.warn('command bar', e);
-      return null;
-    });
-    if (!assets) throw new Error('the command bar art is missing');
-    this.ui = new LandUI(this, assets);
-    this.cine = new LandCinematic(this);
-    this.cam = await landCamera();
+    if (setup.headless) {
+      Object.assign(this, { ui: setup.headless.ui, cine: setup.headless.cine, cam: setup.headless.cam });
+      sidePlayersOf(this);
+    } else {
+      const assets = await loadHudAssets(this.factions[this.me]).catch(e => {
+        console.warn('command bar', e);
+        return null;
+      });
+      if (!assets) throw new Error('the command bar art is missing');
+      this.ui = new LandUI(this, assets);
+      this.cine = new LandCinematic(this);
+      this.cam = await landCamera();
+    }
     this.view.dist = this.cam.start;
     this.viewHome = { ...this.view };
-    this.bindInput();
+    if (!setup.headless) this.bindInput();
     const me = db.faction(this.factions[this.me]);
     const climate = String(db.type(this.map.planet || '')?.str('Terrain') || '').toUpperCase();
     const tracks = tag => {
@@ -1142,6 +1161,7 @@ export class LandGame {
     this.noBatch = q.has('nobatch');
     this.noCull = q.has('nocull');
     this.noLoose = q.has('noloose');
+    this.noMerge = q.has('nomerge');
     this.noDepthTwin = q.has('nodepthtwin');
     this.world.interp = !setup.net && (q.has('fixedstep') || ((!!this.gpuOn || !!this.renderer.webgpu) && !q.has('nofixedstep')));
     if (!this.noBatch)
@@ -1230,6 +1250,7 @@ export class LandGame {
         });
     }
     await this.audio.useAudioMode?.('Land');
+    this.audio.heightAt = (x, y) => heightAt(this.terrain, x, y);
     await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts });
     if (this.savedScripts) {
       try {
@@ -1327,6 +1348,7 @@ export class LandGame {
         houses: w.units
           .filter(u => u.house && !u.dead)
           .map(u => ({ x: Math.round(u.x), y: Math.round(u.y), hp: r1(u.health), timer: r1(u.house.timer), on: u.house.state })),
+        spawnersPaid: [...(w.spawners || [])].filter(([, s]) => s.paid).map(([kind]) => kind),
         queues: w.queues.map(q => ({
           units: q.units.map(x => [x.type.name, r1(x.left)]),
           upgrades: q.upgrades.map(x => [x.type.name, r1(x.left)])
@@ -1683,6 +1705,10 @@ export class LandGame {
           if (sv.on !== undefined) u.house.state = sv.on;
         }
       }
+    for (const kind of b.spawnersPaid || []) {
+      const s = w.spawners?.get(kind);
+      if (s) s.paid = true;
+    }
     if (b.weather && w.weather.phases.length) {
       const wx = w.weather;
       wx.i = b.weather.i % wx.phases.length;
@@ -1757,6 +1783,7 @@ export class LandGame {
       lighting.fillWrap.value = 0;
       lighting.ambient.value.setRGB(...env.ambient.map(c => Math.max(c, 0.25)));
     }
+    lighting.shadowTint.value.setRGB(-1, -1, -1);
 
     const generation = (this.environmentGeneration = (this.environmentGeneration || 0) + 1);
     this.environmentSkies ||= new Map();
@@ -2582,7 +2609,7 @@ export class LandGame {
                     ? '#4fb3ff'
                     : '#6be675'
           });
-        if (!spoke) spoke = !!this.audio.play(q.members[0].type.str(attack ? 'SFXEvent_Attack' : 'SFXEvent_Move'));
+        if (!spoke) spoke = !!this.audio.playVoice(q.members[0], q.members[0].type.str(attack ? 'SFXEvent_Attack' : 'SFXEvent_Move'));
       }
     };
     const place = (sx, sy, ex, ey) => {
@@ -2670,7 +2697,7 @@ export class LandGame {
           if (p.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) hit.add(u.squad);
         }
         ui.select([...hit], e.shiftKey);
-        if (hit.size) this.audio.play([...hit][0].members[0].type.str('SFXEvent_Select'));
+        if (hit.size) this.audio.playVoice([...hit][0].members[0], [...hit][0].members[0].type.str('SFXEvent_Select'));
         return;
       }
       if (e.target !== el && !dragged) return;
@@ -2711,10 +2738,10 @@ export class LandGame {
               this.ownSquads(q => q.type === u.squad.type && this.onScreen(q)),
               e.shiftKey
             );
-            this.audio.play(u.type.str('SFXEvent_Select'));
+            this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
           } else if (u.side === me || (u.structure && w.ally(u.side, me))) {
             ui.select([u.squad], e.shiftKey && ui.mine().length === ui.selection.length);
-            this.audio.play(u.type.str('SFXEvent_Select'));
+            this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
           } else if (u.side < 0 || w.ally(u.side, me)) ui.select([u.squad]);
         } else if (pad) ui.select([pad]);
         else if (!e.shiftKey) ui.select([]);
@@ -2735,7 +2762,7 @@ export class LandGame {
             mode: e.ctrlKey ? 'attackmove' : ''
           });
           for (const p of A.pts) (this.pings ||= []).push({ x: p.x, y: p.y, t: 0, color: e.ctrlKey ? '#ffb347' : '#6be675' });
-          this.audio.play(A.squads[0].members[0]?.type.str('SFXEvent_Move'));
+          this.audio.playVoice(A.squads[0].members[0], A.squads[0].members[0]?.type.str('SFXEvent_Move'));
         } else {
           const on = this.unitAt(cx, cy),
             g = this.groundAt(cx, cy);
@@ -3299,6 +3326,7 @@ export class LandGame {
       L.cy = cam.position.y;
       L.cz = cam.position.z;
     }
+    this.audio.listenFrom?.(cam);
     if (L && this.shooter) this.shooter.listen(L, cam);
     this.updateMusic();
     if (this.audio.setLoops && (this.loopTimer = (this.loopTimer || 0) - real) <= 0) {
@@ -3340,6 +3368,7 @@ export class LandGame {
     if (B) {
       B.poseNow ||= u => w.pose(u, 0);
       B.noGL = R === this.gpu;
+      B.noMerge = this.noMerge;
     }
     if (w.look && w.look.see) {
       cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
@@ -3486,8 +3515,23 @@ export class LandGame {
     this.bench = this.benchOverlay(`${n} v ${n} companies`, { companies: `${n} vs ${n}` });
   }
 
+  async loadWait(job, step) {
+    const limit = this.loadSlow ? LOAD_WAIT.after : LOAD_WAIT.first;
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve(LOAD_LATE), limit);
+    });
+    const result = await Promise.race([Promise.resolve(job).catch(() => null), late]);
+    clearTimeout(timer);
+    if (result !== LOAD_LATE) return result;
+    this.loadSlow = true;
+    const stuck = this.gpuOn ? this.gpu.pendingPipelines() : [];
+    console.warn(`land load: ${step} not finished after ${limit} ms, starting anyway`, stuck.length ? stuck : '');
+    return null;
+  }
+
   async warmFrames() {
-    if (this.preparing) await Promise.all([...this.preparing]);
+    if (this.preparing) await this.loadWait(Promise.all([...this.preparing]), 'model preparation');
     this.sendTextures(Infinity);
     const v = this.view,
       keep = { x: v.x, y: v.y, dist: v.dist },
@@ -3500,16 +3544,17 @@ export class LandGame {
         requestAnimationFrame(() => r());
         setTimeout(r, 100);
       });
-      if (this.gpuOn) await this.gpu.settle();
+      if (this.gpuOn) await this.loadWait(this.gpu.settle(), 'graphics pipelines');
     };
-    const drawn = this.renderer.isMirror ? () => this.renderer.idle() : () => null;
+    const drawn = this.renderer.isMirror ? () => this.loadWait(this.renderer.idle(), 'render worker') : () => null;
     this.warming = true;
     if (!this.noBatch) (this.batches ||= new LandInstances(this.scene, this.renderer, this.camera)).warm = true;
     this.warmGround();
-    const putAway = await this.warmEffects((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2).catch(e => {
-      console.warn('warm effects', e);
-      return () => {};
-    });
+    const effects = this.warmEffects((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2).catch(e => {
+        console.warn('warm effects', e);
+        return () => {};
+      }),
+      putAway = (await this.loadWait(effects, 'effect warm-up')) || (() => effects.then(late => late?.()));
     try {
       v.x = (lo[0] + hi[0]) / 2;
       v.y = (lo[1] + hi[1]) / 2;
@@ -3923,7 +3968,7 @@ export class LandGame {
         cam = S.camera,
         cx = box ? box.x : v.x,
         cy = box ? box.y : v.y,
-        half = box ? box.half : Math.max(350, v.dist * 1.25),
+        half = box ? box.half : Math.max(350, v.dist * 1.25) * shadowReach(),
         far = half * 3,
         dir = box?.dir || lighting.sunDir.value,
         z0 = box && box.z !== undefined ? box.z : heightAt(this.terrain, cx, cy);
@@ -3938,6 +3983,7 @@ export class LandGame {
       cam.lookAt(cx, cy, z0);
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
+      if (!box) fitShadowToView(this.camera, cam, cx, cy, z0, half);
       const hidden = [],
         L = cam.layers,
         swapped = (this.depthSwaps ||= []);

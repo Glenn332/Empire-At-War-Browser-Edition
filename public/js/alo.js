@@ -1,5 +1,5 @@
 import { diag } from './diag.js';
-import { ChunkReader, fetchBinary } from './vfs.js';
+import { ChunkReader, fetchBinary, fetchPart } from './vfs.js';
 
 const PARAM_INT = 0x10102,
   PARAM_FLOAT = 0x10103,
@@ -128,7 +128,7 @@ function readVertices(buf, g, at) {
   return { pos, nrm, uv, tan, bin, col, skinIndex, skinWeight };
 }
 
-function parseMesh(r, c) {
+function parseMesh(r, c, outline) {
   const mesh = { name: '', hidden: false, collision: false, bbox: null, subs: [], bone: -1 };
   let material = null;
   for (const k of r.chunks(c.start, c.end)) {
@@ -137,7 +137,8 @@ function parseMesh(r, c) {
       mesh.bbox = r.vec(k.start + 4, 6);
       mesh.hidden = r.u32(k.start + 32) !== 0;
       mesh.collision = r.u32(k.start + 36) !== 0;
-    } else if (k.type === 0x10100) material = parseMaterial(r, k);
+    } else if (outline) continue;
+    else if (k.type === 0x10100) material = parseMaterial(r, k);
     else if (k.type === 0x10000) {
       mesh.subs.push({ material, geometry: parseGeometry(r, k) });
     }
@@ -145,7 +146,7 @@ function parseMesh(r, c) {
   return mesh;
 }
 
-export function parseALO(buffer) {
+export function parseALO(buffer, { outline = false } = {}) {
   const r = new ChunkReader(buffer);
   const model = { bones: [], meshes: [], proxies: [], isParticle: false };
   const objects = [];
@@ -153,7 +154,7 @@ export function parseALO(buffer) {
     if (c.type === 0x200) {
       for (const k of r.chunks(c.start, c.end)) if (k.type === 0x202) model.bones.push(parseBone(r, k));
     } else if (c.type === 0x400) {
-      const m = parseMesh(r, c);
+      const m = parseMesh(r, c, outline);
       model.meshes.push(m);
       objects.push(m);
     } else if (c.type === 0x1300) {
@@ -188,19 +189,128 @@ export function parseALO(buffer) {
 
 const models = new Map();
 
+const modelStem = name =>
+  name
+    .replace(/^.*[\\/]/, '')
+    .split('.')[0]
+    .toUpperCase();
+
+function fetchModelBytes(name) {
+  const alo = modelStem(name) + '.ALO';
+  return fetchBinary('Data/Art/Models/' + name, { keep: false }).then(buf =>
+    buf || name.toUpperCase() === alo ? buf : fetchBinary('Data/Art/Models/' + alo, { keep: false })
+  );
+}
+
 export function loadALO(name) {
-  const stem = name
-      .replace(/^.*[\\/]/, '')
-      .split('.')[0]
-      .toUpperCase(),
-    key = stem;
+  const key = modelStem(name);
   let p = models.get(key);
   if (!p) {
-    const alo = stem + '.ALO';
-    p = fetchBinary('Data/Art/Models/' + name, { keep: false })
-      .then(buf => (buf || name.toUpperCase() === alo ? buf : fetchBinary('Data/Art/Models/' + alo, { keep: false })))
-      .then(buf => (buf ? diag.task('model ' + name, () => parseALO(buf)) : null));
+    p = fetchModelBytes(name).then(buf => (buf ? diag.task('model ' + name, () => parseALO(buf)) : null));
     models.set(key, p);
   }
   return p;
+}
+
+const OUTLINE_READ = 4096;
+const WHOLE_CHUNKS = new Set([0x200, 0x600, 0x1300]);
+
+class PartReader {
+  constructor(path) {
+    this.path = path;
+    this.from = 0;
+    this.bytes = new Uint8Array(0);
+    this.total = null;
+  }
+
+  async at(offset, length) {
+    if (this.total !== null && offset >= this.total) return new Uint8Array(0);
+    const end = offset + length;
+    if (offset < this.from || end > this.from + this.bytes.length) {
+      const wanted = Math.max(length, OUTLINE_READ),
+        part = await fetchPart(this.path, offset, this.total === null ? wanted : Math.min(wanted, this.total - offset));
+      if (!part) return null;
+      if (part.total !== null) this.total = part.total;
+      this.from = offset;
+      this.bytes = new Uint8Array(part.bytes);
+    }
+    const start = offset - this.from;
+    return this.bytes.subarray(start, Math.min(start + length, this.bytes.length));
+  }
+}
+
+const chunkHeader = (type, size, container) => {
+  const header = new DataView(new ArrayBuffer(8));
+  header.setUint32(0, type, true);
+  header.setUint32(4, (size | (container ? 0x80000000 : 0)) >>> 0, true);
+  return new Uint8Array(header.buffer);
+};
+
+async function meshOutline(reader, start, end) {
+  const head = await reader.at(start, Math.min(end - start, OUTLINE_READ - 8));
+  if (!head) return null;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength),
+    kept = [];
+  for (let at = 0; at + 8 <= head.length; ) {
+    const type = view.getUint32(at, true),
+      size = view.getUint32(at + 4, true) & 0x7fffffff;
+    if (type !== 0x401 && type !== 0x402) break;
+    if (at + 8 + size > head.length) return null;
+    kept.push(head.slice(at, at + 8 + size));
+    at += 8 + size;
+  }
+  return kept;
+}
+
+async function outlineBytes(path) {
+  const reader = new PartReader(path),
+    parts = [];
+  let offset = 0;
+  for (;;) {
+    const header = await reader.at(offset, 8);
+    if (!header) return offset ? null : undefined;
+    if (header.length < 8) break;
+    const view = new DataView(header.buffer, header.byteOffset, 8),
+      type = view.getUint32(0, true),
+      raw = view.getUint32(4, true),
+      size = raw & 0x7fffffff,
+      container = raw >>> 31 === 1,
+      body = offset + 8;
+    if (WHOLE_CHUNKS.has(type)) {
+      const whole = await reader.at(offset, 8 + size);
+      if (!whole || whole.length < 8 + size) return null;
+      parts.push(whole.slice());
+    } else if (type === 0x400) {
+      const kept = await meshOutline(reader, body, body + size);
+      if (!kept) return null;
+      parts.push(chunkHeader(type, kept.reduce((sum, part) => sum + part.length, 0), container), ...kept);
+    } else if (type === 0x900) parts.push(chunkHeader(type, 0, container));
+    offset = body + size;
+  }
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out.buffer;
+}
+
+async function outlineFrom(path) {
+  const bytes = await outlineBytes(path);
+  if (bytes === undefined) return undefined;
+  if (bytes === null) {
+    const whole = await fetchBinary(path, { keep: false });
+    return whole ? parseALO(whole, { outline: true }) : null;
+  }
+  return parseALO(bytes, { outline: true });
+}
+
+export async function loadALOOutline(name) {
+  const loaded = models.get(modelStem(name));
+  if (loaded) return loaded;
+  const alo = modelStem(name) + '.ALO';
+  const first = await outlineFrom('Data/Art/Models/' + name);
+  if (first !== undefined || name.toUpperCase() === alo) return first ?? null;
+  return (await outlineFrom('Data/Art/Models/' + alo)) ?? null;
 }

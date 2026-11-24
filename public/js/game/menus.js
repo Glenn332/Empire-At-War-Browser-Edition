@@ -3,12 +3,18 @@ import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { toMainMenu, loadSaved } from './transit.js';
-import { gfx, storeGfx, presets } from '../gfx.js';
+import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
 import { snapshot, snapshotNow, listSaves, putSave, getSave, deleteSave, downloadSave, importSaveFile } from './savegame.js';
 import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex, tacticalSpeed, saveTacticalSpeed } from './galacticspeed.js';
-import { enterFullscreen } from '../pointertrap.js';
+import { inApp } from '../platform.js';
+import '../bugreportui.js';
+import { loadContent, contentDifferences } from '../content.js';
+import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
+import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
+import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
+import { windowSizes, pickWindowSize } from '../windowsize.js';
 import {
   ACTIONS,
   MAX_KEYS,
@@ -22,7 +28,9 @@ import {
   keyNames,
   actionName,
   bothButtonsRotate,
-  setBothButtonsRotate
+  setBothButtonsRotate,
+  edgePan,
+  setEdgePan
 } from './keybinds.js';
 
 const T = (id, fallback) => db.t(id) || fallback;
@@ -74,14 +82,38 @@ const TWEAKS = [
   { id: 'IDC_TWEAK_ALL_UNIT_ICONS', input: 'optAllUnitIcons', label: 'Show unit icon on all units' },
   { id: 'IDC_TWEAK_KEY_LABELS', input: 'optKeyLabels', label: 'Show hotkeys on HUD buttons' },
   { id: 'IDC_TWEAK_MULTI_PLACE', input: 'optMultiPlace', label: 'Call in several reinforcements at once' },
+  { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug report replays' },
   { id: 'IDC_TWEAK_REINFORCE_TURN', input: 'optReinforceTurn', label: 'Turn reinforcements with the wheel and by dragging' },
   { id: 'IDC_TWEAK_LINE_MOVE', input: 'optLineMove', label: 'Send selected units to a line with a right-drag' },
   { id: 'IDC_TWEAK_DIRECT_CONTROL', input: 'optDirectControl', label: 'Direct control of a unit' },
   { id: 'IDC_TWEAK_CLEAR_SHOTS', input: 'optClearShots', label: 'Land units move to get a clear shot' },
-  { id: 'IDC_TWEAK_EXTRA_FX', input: 'optExtraFx', label: 'Extra effects in space and land battles' }
-];
+  { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
+].filter(t => !t.app || inApp());
 
 const NATIVE = { nativeImages: true, nativeFonts: true, nativeLists: true };
+const checkBox = (id, x, y, w, h) => ({ kind: 'CONTROL', text: '', id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y, w, h });
+const FULLSCREEN_MOUSE_TIP =
+  'Keeps the mouse inside the game so it cannot slip onto another monitor: in fullscreen, and in the desktop app in a window too. Esc or Alt+Tab frees it.';
+const EDGE_PAN_TIP = 'Moving the mouse against the edge of the screen pans the camera, in space battles and on the galaxy map.';
+
+// Where the added keyboard rows go on a keyboard options page: the two columns of the page's own key boxes, the
+// labels inside the frame and left of the divider, and rows that stay inside the frame. The Forces of Corruption and
+// Empire at War pages differ in width, so everything is read from the page.
+function keyboardGrid(def) {
+  const controls = def?.controls || [];
+  const groups = controls.filter(c => c.kind === 'GROUPBOX').sort((a, b) => b.w - a.w);
+  const frame = groups[0] || { x: 15, y: 45, w: 851, h: 378 },
+    divider = groups[1] || { x: 435 };
+  const edits = controls.filter(c => c.kind === 'EDITTEXT').map(c => c.x);
+  const leftEditX = edits.length ? Math.min(...edits) : 303,
+    rightEditX = edits.length ? Math.max(...edits) : 729;
+  return {
+    labelX: [frame.x + 15, divider.x + 24],
+    editX: [leftEditX, rightEditX],
+    firstRowY: frame.y + 20,
+    lastRowY: frame.y + frame.h - 33
+  };
+}
 
 export class Menus {
   constructor(game) {
@@ -134,7 +166,7 @@ export class Menus {
     if (!this.pauseHeld) return;
     this.pauseHeld = false;
     if (this.game.pauseGalactic) this.game.pauseGalactic(false);
-    else if (!this.game.over) this.game.paused = this.wasPaused;
+    else this.game.paused = this.wasPaused;
     this.game.setUIPause?.('menu', false);
   }
 
@@ -152,13 +184,11 @@ export class Menus {
       wasPaused = g.paused,
       dlg = await this.push('IDD_GAME_OPTIONS_DIALOG');
     if (!dlg) return false;
-    if (!g.over) {
-      this.wasPaused = wasPaused;
-      this.pauseHeld = true;
-      if (g.pauseGalactic) g.pauseGalactic(true);
-      else if (!g.lock) g.paused = true;
-      g.setUIPause?.('menu', true);
-    }
+    this.wasPaused = wasPaused;
+    this.pauseHeld = true;
+    if (g.pauseGalactic) g.pauseGalactic(true);
+    else if (!g.lock) g.paused = true;
+    g.setUIPause?.('menu', true);
     dlg.enable('IDC_SAVE_GAME', !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic));
     const rehost = g.setup.net?.rehost;
     dlg.enable('IDC_LOAD_GAME', !g.setup.net || !!rehost);
@@ -211,6 +241,34 @@ export class Menus {
     dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', T('TEXT_BUTTON_OK', 'OK'));
     dlg.show('IDC_DIALOG_BOX_BUTTON_RIGHT', false);
     dlg.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => this.pop());
+  }
+
+  async playReplay(replay) {
+    const differences = contentDifferences(replay.content, await loadContent());
+    if (!differences.length) {
+      startReplay(replay);
+      return;
+    }
+    const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
+    this.choose(`This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`, () => startReplay(replay));
+  }
+
+  async choose(text, yes) {
+    const dlg = await this.push('IDD_DIALOG_BOX');
+    if (!dlg) {
+      yes();
+      return;
+    }
+    dlg.setText('IDC_CAPTION', text);
+    for (const id of ['IDC_DIALOG_CLOSE_BUTTON', 'IDC_USER_TEXT_STRING_1', 'IDC_USER_TEXT_STRING_2', 'IDC_USER_TEXT_STRING_3', 'IDC_DIALOG_BOX_BUTTON_CENTER'])
+      dlg.show(id, false);
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', T('TEXT_BUTTON_YES', 'Yes'));
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', T('TEXT_BUTTON_NO', 'No'));
+    dlg.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => {
+      this.pop();
+      yes();
+    });
+    dlg.on('IDC_DIALOG_BOX_BUTTON_RIGHT', () => this.pop());
   }
 
   async ask(caption, lines, yes, no = null) {
@@ -340,6 +398,11 @@ export class Menus {
     const own = page === 5,
       rows = ACTIONS.filter(a => a.page === page);
     const editOf = a => a.edit || 'IDC_EDIT_SWR_' + a.id;
+    const placed = rows.filter(a => a.extra);
+    const grid = keyboardGrid((await loadDialogs())?.dialogs.get(PAGES[page]));
+    const rowCount = Math.max(1, ...placed.map(a => a.extra.row + 1)),
+      rowStep = Math.min(23.4375, (grid.lastRowY - grid.firstRowY) / Math.max(1, rowCount - 1)),
+      rowY = a => Math.round(grid.firstRowY + rowStep * a.extra.row);
     const extra = [
       {
         kind: 'CONTROL',
@@ -353,16 +416,14 @@ export class Menus {
         w: 93,
         h: 18
       },
-      ...rows
-        .filter(a => a.extra)
-        .flatMap(a => [
-          { kind: 'LTEXT', text: a.label, id: 'IDC_STATIC_SWR_' + a.id, x: a.extra.col ? 459 : 30, y: a.extra.y, w: 235, h: 23, style: '' },
+      ...placed.flatMap(a => [
+          { kind: 'LTEXT', text: a.label, id: 'IDC_STATIC_SWR_' + a.id, x: grid.labelX[a.extra.col], y: rowY(a), w: 235, h: 23, style: '' },
           {
             kind: 'EDITTEXT',
             text: '',
             id: editOf(a),
-            x: a.extra.col ? 729 : 303,
-            y: a.extra.y - 5,
+            x: grid.editX[a.extra.col],
+            y: rowY(a) - 5,
             w: 108,
             h: 15,
             style: 'ES_CENTER | ES_AUTOHSCROLL'
@@ -395,7 +456,7 @@ export class Menus {
     };
     const mine = new Set(rows.map(editOf));
     if (own) {
-      dlg.setText('IDC_STATIC_MEDIUM', 'Other Commands');
+      dlg.setText('IDC_STATIC_MEDIUM', 'Game Controls');
       for (const e of dlg.el.querySelectorAll('.dlg-txt[data-id="IDC_STATIC"], .dlg-edit')) if (!mine.has(e.dataset.id)) e.hidden = true;
     }
     for (const c of dlg.def.controls) {
@@ -465,16 +526,15 @@ export class Menus {
   }
 
   extra(dlg, like, label, x, y, w, fn) {
-    const src = dlg.ctl(like);
-    const b = src.cloneNode(true);
-    b.style.left = x + 'px';
-    b.style.top = y + 'px';
-    b.style.width = w + 'px';
-    b.firstChild.textContent = label;
-    b.classList.remove('off');
-    b.onclick = fn;
-    dlg.el.appendChild(b);
-    return b;
+    const id = `${like}_EXTRA_${String(label).replace(/\W+/g, '_').toUpperCase()}`;
+    const button = dlg.clone(like, id, x, y);
+    if (!button) return null;
+    button.style.width = w + 'px';
+    button.classList.remove('off');
+    button.hidden = false;
+    dlg.setText(id, label);
+    button.onclick = fn;
+    return button;
   }
 
   async saveRows() {
@@ -562,7 +622,16 @@ export class Menus {
     if (!dlg) return;
     dlg.show('IDC_CHECK_RECORDINGS', false);
     let list;
-    const go = row => loadSaved(row.key);
+    const go = async row => {
+      const saved = await getSave(row.key).catch(() => null);
+      const differences = contentDifferences(saved?.content, await loadContent());
+      if (!differences.length) {
+        loadSaved(row.key);
+        return;
+      }
+      const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
+      this.choose(`This save was made with a different setup: ${shown}. Load it anyway?`, () => loadSaved(row.key));
+    };
     const pick = () => {
       const on = !!(list && list.selected());
       dlg.enable('IDC_LOAD_GAME_BUTTON', on);
@@ -594,7 +663,7 @@ export class Menus {
     });
     const file = document.createElement('input');
     file.type = 'file';
-    file.accept = '.swrsave,.json,application/json';
+    file.accept = `.swrsave,${REPLAY_EXT},.json,application/json`;
     file.hidden = true;
     dlg.el.appendChild(file);
     file.onchange = async () => {
@@ -602,6 +671,11 @@ export class Menus {
       file.value = '';
       if (!f) return;
       try {
+        const replay = await readReplayFile(f);
+        if (replay) {
+          this.playReplay(replay);
+          return;
+        }
         const { id } = await importSaveFile(f);
         await refresh();
         list.select(id);
@@ -777,7 +851,18 @@ export class Menus {
       dlg.slider('IDC_SLIDER_MUSIC_VOLUME', A.musicVolume, v => setInput('musicVol', v));
     };
     show();
-    dlg.show('IDC_TEXT_AUDIO_3D_TECHNOLOGY', false);
+    const wasHeadphones = A.headphones;
+    const technology = dlg.combo(
+      'IDC_AUDIO_3D_TECHNOLOGY_COMBOBOX',
+      [
+        { value: 'headphones', label: 'Headphones (3D)' },
+        { value: 'speakers', label: 'Speakers' }
+      ],
+      A.headphones ? 'headphones' : 'speakers',
+      value => A.setHeadphones(value === 'headphones')
+    );
+    dlg.show('IDC_TEXT_AUDIO_3D_TECHNOLOGY', !!technology);
+    dlg.show('IDC_AUDIO_3D_TECHNOLOGY_COMBOBOX', !!technology);
     dlg.check('IDC_USE_MOVIE_SUBTITLES', movieSubtitles(), on => setMovieSubtitles(on));
     const put = v => {
       A.setMasterVolume(v.master);
@@ -791,18 +876,29 @@ export class Menus {
     });
     dlg.on('IDC_CANCEL', () => {
       put(was);
+      A.setHeadphones(wasHeadphones);
       this.pop();
     });
     dlg.on('IDC_RESTORE_DEFAULT', () => {
       put({ master: 1, sfx: 0.7, voice: 0.9, music: 0.45 });
+      A.setHeadphones(true);
+      technology?.set?.('headphones');
       show();
     });
   }
 
   async video() {
-    const dlg = await this.push('IDD_VIDEO_OPTIONS_DIALOG');
+    const win = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG')?.controls.find(c => c.id === 'IDC_WINDOWED_MODE');
+    const dlg = await this.push(
+      'IDD_VIDEO_OPTIONS_DIALOG',
+      win ? { extra: [checkBox('IDC_FULLSCREEN_MOUSE_CAPTURE', win.x, win.y + 22, win.w + 40, win.h)] } : undefined
+    );
     if (!dlg) return;
-    const was = { ...gfx };
+    const was = { ...gfx },
+      wasCapture = fullscreenCapture();
+    dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', 'Capture the mouse');
+    const captureBox = dlg.ctl('IDC_FULLSCREEN_MOUSE_CAPTURE');
+    if (captureBox) captureBox.title = FULLSCREEN_MOUSE_TIP;
     const apply = () => {
       storeGfx();
       if (window.applyGraphics) window.applyGraphics(window.game && window.game.renderer);
@@ -810,26 +906,64 @@ export class Menus {
     const levels = await presets();
     const dpr = Math.min(devicePixelRatio, 2),
       scales = [1, 0.85, 0.75, 0.66, 0.5];
-    const rows = scales.map(k => ({
-      key: k,
-      label: Math.round(innerWidth * dpr * k) + ' x ' + Math.round(innerHeight * dpr * k),
-      note: Math.round(k * 100) + '%'
-    }));
-    const res = dlg.list('IDC_RESOLUTION_LIST', rows, row => {
-      if (gfx.scale !== row.key) {
-        gfx.scale = row.key;
-        apply();
-      }
-    });
+    let res = null,
+      sized = null,
+      filling = 0;
+    const fill = async () => {
+      const n = ++filling,
+        list = !fullscreen() ? await windowSizes() : null;
+      if (n !== filling || !dlg.veil.isConnected) return;
+      sized = list;
+      res = sized
+        ? dlg.list(
+            'IDC_RESOLUTION_LIST',
+            sized.list.map(([w, h]) => ({ key: w + 'x' + h, label: w + ' x ' + h, note: '' })),
+            row => {
+              if (fullscreen()) return;
+              const [w, h] = row.key.split('x').map(Number);
+              pickWindowSize(w, h).then(() => window.applyGraphics && window.applyGraphics(window.game && window.game.renderer));
+            }
+          )
+        : dlg.list(
+            'IDC_RESOLUTION_LIST',
+            scales.map(k => ({
+              key: k,
+              label: Math.round(innerWidth * dpr * k) + ' x ' + Math.round(innerHeight * dpr * k),
+              note: Math.round(k * 100) + '%'
+            })),
+            row => {
+              if (gfx.scale !== row.key) {
+                gfx.scale = row.key;
+                apply();
+              }
+            }
+          );
+      if (res && sized) res.select(sized.now[0] + 'x' + sized.now[1]);
+      else if (res) res.select(scales.reduce((best, k) => (Math.abs(k - gfx.scale) < Math.abs(best - gfx.scale) ? k : best), 1));
+    };
+    await fill();
+    const refill = () => {
+      if (!dlg.veil.isConnected) return document.removeEventListener('fullscreenchange', refill);
+      setTimeout(fill, 250);
+    };
+    document.addEventListener('fullscreenchange', refill);
     const show = () => {
-      if (res) res.select(scales.reduce((best, k) => (Math.abs(k - gfx.scale) < Math.abs(best - gfx.scale) ? k : best), 1));
-      dlg.slider('IDC_ANTI_ALIAS_SLIDER', gfx.aa !== false ? 1 : 0, v => {
-        const on = v >= 0.5;
-        if (on !== gfx.aa) {
+      const aaSteps = SUPERSAMPLE_STEPS.length;
+      const aaStep = gfx.aa === false ? 0 : 1 + Math.max(0, SUPERSAMPLE_STEPS.indexOf(supersampling()));
+      dlg.slider(
+        'IDC_ANTI_ALIAS_SLIDER',
+        aaStep / aaSteps,
+        v => {
+          const step = Math.round(v * aaSteps);
+          const on = step > 0,
+            supersample = SUPERSAMPLE_STEPS[Math.max(0, step - 1)];
+          if (on === (gfx.aa !== false) && supersample === gfx.supersample) return;
           gfx.aa = on;
+          gfx.supersample = supersample;
           apply();
-        }
-      });
+        },
+        aaSteps + 1
+      );
       dlg.slider('IDC_GAMMA_SLIDER', gfx.gamma, v => {
         gfx.gamma = v;
         apply();
@@ -841,9 +975,10 @@ export class Menus {
           Object.assign(gfx, levels[i], { level: i });
           apply();
         });
-      dlg.check('IDC_WINDOWED_MODE', !document.fullscreenElement, on => {
+      dlg.check('IDC_FULLSCREEN_MOUSE_CAPTURE', fullscreenCapture(), setFullscreenCapture);
+      dlg.check('IDC_WINDOWED_MODE', !fullscreen(), on => {
         try {
-          if (on) document.exitFullscreen();
+          if (on) exitFullscreen();
           else enterFullscreen();
         } catch {}
       });
@@ -858,13 +993,37 @@ export class Menus {
     dlg.on('IDC_CANCEL', () => {
       Object.assign(gfx, was);
       apply();
+      if (fullscreenCapture() !== wasCapture) setFullscreenCapture(wasCapture);
       this.pop();
     });
   }
 
   async videoAdvanced() {
-    const dlg = await this.push('IDD_ADVANCED_VIDEO_OPTIONS_DIALOG');
+    const def = (await loadDialogs())?.dialogs.get('IDD_ADVANCED_VIDEO_OPTIONS_DIALOG'),
+      row = def?.controls.find(c => c.id === 'IDC_SHADOW_DETAIL'),
+      bar = def?.controls.find(c => c.id === 'IDC_SHADOW_DETAIL_SLIDER'),
+      ends = def?.controls.filter(c => c.kind === 'LTEXT' && c.id === 'IDC_STATIC' && c.y === row?.y),
+      buttons = def ? Math.min(...def.controls.filter(c => /PUSHBUTTON$/.test(c.kind) && c.id !== 'IDC_AUTO_DETECT').map(c => c.y)) : 0,
+      title = def?.controls.find(c => c.id === 'IDC_STATIC_MEDIUM'),
+      gap = row && bar ? 30 : 0,
+      at = row && bar ? Math.min(row.y, bar.y) + gap : 0,
+      moved = y => (gap && y >= at && y < buttons ? y + gap : y);
+    const dlg = await this.push(
+      'IDD_ADVANCED_VIDEO_OPTIONS_DIALOG',
+      gap
+        ? {
+            extra: [
+              { ...row, id: 'IDC_SHADOW_RANGE', text: '', fontOf: row.id, y: row.y + gap, placed: true },
+              { ...bar, id: 'IDC_SHADOW_RANGE_SLIDER', fontOf: bar.id, y: bar.y + gap, placed: true },
+              ...ends.map(c => ({ ...c, y: c.y + gap, placed: true }))
+            ],
+            adjust: c => (!c.placed && moved(c.y) !== c.y ? { ...c, y: moved(c.y) } : null),
+            scroll: { top: title ? title.y + title.h + 20 : 40, bottom: buttons - 8 }
+          }
+        : undefined
+    );
     if (!dlg) return;
+    if (gap) dlg.setText('IDC_SHADOW_RANGE', 'Shadow Distance');
     const was = { ...gfx };
     const apply = () => {
       storeGfx();
@@ -881,22 +1040,42 @@ export class Menus {
       });
     const heat = dlg.def.controls.find(c => c.id === 'IDC_HEAT_DISTORTIONS'),
       bloom = dlg.def.controls.find(c => c.id === 'IDC_BLOOM');
-    const flare = dlg.ctl('IDC_HEAT_DISTORTIONS').cloneNode(true);
-    flare.style.top = heat.y + (heat.y - bloom.y) + 'px';
-    flare.lastChild.textContent = 'Lens Flare';
-    flare.onclick = () => {
-      gfx.flare = !gfx.flare;
-      flare.classList.toggle('on', gfx.flare);
-      apply();
+    const shadowsBox = dlg.def.controls.find(c => c.id === 'IDC_SOFT_SHADOWS'),
+      detect = dlg.def.controls.find(c => c.id === 'IDC_AUTO_DETECT'),
+      below = moved(heat.y) + (heat.y - bloom.y);
+    const extra = (id, label, x, y, flip) => {
+      const c = dlg.clone('IDC_HEAT_DISTORTIONS', id, x, y);
+      if (!c) return null;
+      dlg.setText(id, label);
+      c.onclick = () => {
+        flip();
+        show();
+      };
+      return c;
     };
-    dlg.el.appendChild(flare);
+    const flare = extra('IDC_LENS_FLARE', 'Lens Flare', null, below, () => {
+      gfx.flare = !gfx.flare;
+      apply();
+    });
+    const soft = extra('IDC_SOFT_PARTICLES', 'Soft Particles', detect ? detect.x : null, moved(shadowsBox.y), () => {
+      gfx.soft = gfx.soft === false;
+      apply();
+    });
+    const cine = extra('IDC_CINEMATIC_LIGHTING', EXTRA_FX_NAME, detect ? detect.x : null, below, () => {
+      setExtraFx(!extraFxOn());
+      const box = document.getElementById('optExtraFx');
+      if (box) box.checked = extraFxOn();
+    });
+    if (cine) cine.title = EXTRA_FX_TIP;
     const show = () => {
       for (const id in checks)
         dlg.check(id, gfx[checks[id]], on => {
           gfx[checks[id]] = on;
           apply();
         });
-      flare.classList.toggle('on', !!gfx.flare);
+      flare?.classList.toggle('on', !!gfx.flare);
+      soft?.classList.toggle('on', gfx.soft !== false);
+      cine?.classList.toggle('on', extraFxOn());
       dlg.slider('IDC_PARTICLE_DETAIL_SLIDER', gfx.particle, v => {
         gfx.particle = Math.round(v * 20) / 20;
         apply();
@@ -904,10 +1083,23 @@ export class Menus {
       step('IDC_TEXTURE_MIP_DETAIL_SLIDER', 'texMip', 2, true);
       step('IDC_SHADER_DETAIL_SLIDER', 'shader', 3);
       step('IDC_SHADOW_DETAIL_SLIDER', 'shadow', 3);
+      dlg.slider(
+        'IDC_SHADOW_RANGE_SLIDER',
+        (shadowReach() - 1) / (SHADOW_RANGE_MAX - 1),
+        v => {
+          const n = Math.round((1 + v * (SHADOW_RANGE_MAX - 1)) * 2) / 2;
+          if (n !== gfx.shadowRange) {
+            gfx.shadowRange = n;
+            apply();
+          }
+        },
+        (SHADOW_RANGE_MAX - 1) * 2 + 1
+      );
     };
     show();
-    for (const id of ['IDC_MESH_DETAIL_SLIDER', 'IDC_WATER_DETAIL_SLIDER', 'IDC_ENVIRONMENT_DETAIL_SLIDER', 'IDC_AUTO_DETECT'])
-      dlg.enable(id, false);
+    const alwaysHighest = ['IDC_MESH_DETAIL_SLIDER', 'IDC_WATER_DETAIL_SLIDER', 'IDC_ENVIRONMENT_DETAIL_SLIDER'];
+    for (const id of alwaysHighest) dlg.slider(id, 1, () => {}, 0, false);
+    for (const id of [...alwaysHighest, 'IDC_AUTO_DETECT']) dlg.enable(id, false);
     dlg.on('IDC_OK', () => this.pop());
     dlg.on('IDC_APPLY', () => {});
     dlg.on('IDC_CANCEL', () => {
@@ -919,8 +1111,32 @@ export class Menus {
 
   async gameplay() {
     const g = this.game,
-      dlg = await this.push('IDD_GAMEPLAY_OPTIONS_DIALOG');
+      def = (await loadDialogs())?.dialogs.get('IDD_GAMEPLAY_OPTIONS_DIALOG'),
+      after = def?.controls.find(c => c.id === 'IDC_ABSOLUTE_SCROLLING'),
+      below = after && def.controls.filter(c => c.y > after.y && c.cls === 'Button').sort((a, b) => a.y - b.y)[0],
+      room = after && below ? below.y - after.y : 0,
+      at = after ? after.y + room : 0,
+      dlg = await this.push(
+        'IDD_GAMEPLAY_OPTIONS_DIALOG',
+        room
+          ? {
+              size: { w: def.w, h: def.h + room },
+              extra: [checkBox('IDC_EDGE_PAN', after.x, at, after.w, after.h)],
+              adjust: c =>
+                c.id === 'IDC_EDGE_PAN'
+                  ? null
+                  : c.kind === 'GROUPBOX' && c.y < at && c.y + c.h > at
+                    ? { ...c, h: c.h + room }
+                    : c.y >= at
+                      ? { ...c, y: c.y + room }
+                      : null
+            }
+          : undefined
+      );
     if (!dlg) return;
+    dlg.setText('IDC_EDGE_PAN', 'Pan the camera at the screen edges');
+    const edgeBox = dlg.ctl('IDC_EDGE_PAN');
+    if (edgeBox) edgeBox.title = EDGE_PAN_TIP;
     let simplified = false;
     try {
       simplified = localStorage.getItem('swr-simplified-faction-colors') === '1';
@@ -941,7 +1157,7 @@ export class Menus {
       } catch {}
     };
     const strategic = !!g.galactic,
-      was = { speed: g.speed, tactical: tacticalSpeed(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate() };
+      was = { speed: g.speed, tactical: tacticalSpeed(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan() };
     const setDelayed = on => {
       delayed = on;
       g.delayTooltips = on;
@@ -980,6 +1196,7 @@ export class Menus {
       dlg.check('IDC_SIMPLIFIED_FACTION_COLORS', simplified, setSimplified);
       dlg.check('IDC_DELAY_TOOLTIPS', delayed, setDelayed);
       dlg.check('IDC_BOTH_MOUSE_BUTTONS_ROTATE', bothButtonsRotate(), setBothButtonsRotate);
+      dlg.check('IDC_EDGE_PAN', edgePan(), setEdgePan);
       if (g.galactic) dlg.check('IDC_AUTORESOLVE', autoResolve, setAutoResolve);
     };
     show();
@@ -1015,6 +1232,7 @@ export class Menus {
       setSimplified(was.simplified);
       setDelayed(was.delayed);
       setBothButtonsRotate(was.both);
+      setEdgePan(was.edge);
       if (g.galactic) setAutoResolve(was.autoResolve);
       this.pop();
     });
@@ -1032,6 +1250,7 @@ export class Menus {
       setSimplified(false);
       setDelayed(false);
       setBothButtonsRotate(false);
+      setEdgePan(false);
       if (g.galactic) setAutoResolve(false);
       show();
     });

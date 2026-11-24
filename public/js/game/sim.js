@@ -1,10 +1,13 @@
 import { ScanAhead } from './scanjobs.js';
+import { FighterMoves } from './fightermoves.js';
+import { FighterDecisions } from './fighterdecisions.js';
+import { wrapAngle as wrapAngleShared } from './fighterflight.js';
 import { hardpointModes, hardpointDelays, modeAllows, modeDelay, rechargeDelay } from './firemodes.js';
 import { ProjectileMods } from './projectilemods.js';
 import { survivorPicks } from './survivors.js';
 import { unitTeamColor } from './teamcolor.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { db, spawnList, SPAWN_TIERS } from '../gamedata.js';
+import { db, spawnList, SPAWN_TIERS, particleFile } from '../gamedata.js';
 import { Pathfinder, layerMask, ASTEROID_LAYERS } from './pathfind.js';
 import { prioritySet, priorityOf, setOf } from './priorities.js';
 import { BountyBook, bountyValue } from './bounty.js';
@@ -13,6 +16,7 @@ import { getModelData, buildModel, flattenModel } from '../model.js';
 import { getALA, animName, AnimState } from '../ala.js';
 import {
   parseAbilities,
+  autoSpecials,
   attachAbilities,
   tickAbilities,
   useAbility,
@@ -38,7 +42,7 @@ import {
   sweepBox,
   leadCircle
 } from './projflight.js';
-import { fireNum, startingWeapon, fireSound, fixedMuzzle, swapMode } from './weaponswap.js';
+import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
 import { basisOf } from '../particlesim.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
@@ -61,13 +65,20 @@ const PROBE_CELL = 1024,
 const _nearCap = [],
   byGridAt = (a, b) => a.gridAt - b.gridAt;
 const LAUNCHES_PER_STEP = 2;
+const ESCORT_SPACING = 140;
+const ESCORT_EASE = 200;
+const NO_CATS = new Set();
 const UNIT_CELL = 1024,
   UNIT_PAD = 200;
 const HIT_CELL = 256;
+// Teams the projectile grid keeps separate lists for; the list after them holds every unit.
+const HIT_TEAMS = 7,
+  HIT_LISTS = HIT_TEAMS + 1;
+const ATTACKER_DECAY_FRAMES = 150;
 const VIS_CELL = 512;
-const LOOP_OVER = (170 * Math.PI) / 180,
-  LOOP_KEEP = Math.PI / 2,
-  DOG_CELL = 400,
+const FIELD_CELL = 1024;
+const NO_FIELDS = Object.freeze([]);
+const DOG_CELL = 400,
   DOG_NEAR = 80000,
   PAIR_TIME = 10,
   PAIR_CONE = Math.PI / 2,
@@ -81,12 +92,7 @@ const TAU = Math.PI * 2;
 export const SHIELD_FLASH = 0.1,
   SHIELD_FADE = 0.28;
 
-export const wrapAngle = a => {
-  a %= TAU;
-  if (a > Math.PI) a -= TAU;
-  else if (a < -Math.PI) a += TAU;
-  return a;
-};
+export const wrapAngle = wrapAngleShared;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const rand = (a, b) => a + simRandom() * (b - a);
 const dist2 = (a, b) => {
@@ -143,6 +149,28 @@ export function hiddenInJump(e) {
   return !!h && !h.shown;
 }
 
+export function directState() {
+  return {
+    turn: 0,
+    throttle: 0,
+    firing: false,
+    target: null,
+    spot: {
+      x: 0,
+      y: 0,
+      z: 0,
+      dead: false,
+      free: true,
+      hitRadius: 0,
+      heading: 0,
+      speed: 0,
+      sizeClass: '',
+      player: { id: -1, team: { id: -1 } },
+      type: { name: '', categories: () => NO_CATS }
+    }
+  };
+}
+
 export function footprintOf(type) {
   if (type._footprint !== undefined) return type._footprint;
   const scale = type.num('Scale_Factor', 1),
@@ -174,9 +202,31 @@ export function buildListFor(type, factionName) {
   return out;
 }
 
-export function particleFile(typeName) {
-  const t = db.type(typeName);
-  return t ? t.str('Space_Model_Name') || t.str('Land_Model_Name') : '';
+export { particleFile };
+
+const HEAL_PARTICLE_SECONDS = 1;
+
+const xmlList = (node, tag) =>
+  node
+    .val(tag)
+    .split(/[\s,|]+/)
+    .filter(Boolean);
+
+function lightFlashOf(node, side) {
+  if (!/^color_flash$/i.test(node.val(side + '_Light_Effect_Type'))) return null;
+  const color = xmlList(node, side + '_Light_Effect_Color').map(Number);
+  if (color.length < 3 || !color.slice(0, 3).every(Number.isFinite)) return null;
+  return {
+    color: color.slice(0, 3),
+    seconds: node.num(side + '_Light_Effect_Duration', 0.5),
+    pulses: Math.max(1, node.num(side + '_Light_Effect_Pulse_Count', 1))
+  };
+}
+
+function healFeedbackLook(node, side) {
+  const particle = particleFile(node.val(side + '_Particle_Effect')),
+    flash = lightFlashOf(node, side);
+  return particle || flash ? { particle, bones: xmlList(node, side + '_Particle_Bone_Name'), flash } : null;
 }
 
 export const buildCost = (t, faction = null) =>
@@ -268,6 +318,12 @@ const inLookTree = t =>
       .toUpperCase()
       .split(/[|,\s]+/)
       .some(k => LOOK_LAYERS.has(k)));
+const MODE_PROXY = { pptw: ['POWER_TO_WEAPONS', 'FULL_SALVO'], prs: ['MISSILE_SHIELD'], pem: ['INVULNERABILITY'] };
+const ambientDelay = type => {
+  const lo = Math.max(0, type.num('SFXEvent_Ambient_Moving_Min_Delay_Seconds', 0)),
+    hi = Math.max(0, type.num('SFXEvent_Ambient_Moving_Max_Delay_Seconds', 0));
+  return hi > lo ? rand(lo, hi) : lo;
+};
 const flownThrough = u => (u.isField ??= isFieldType(u.type) || (u.isStructure && !u.type.behaviors().has('SPACE_OBSTACLE')));
 
 const shadowModels = new WeakMap();
@@ -277,6 +333,19 @@ const castsShadow = m => {
   if (v === undefined) shadowModels.set(m, (v = !!m.meshes?.some(x => x.subs?.some(s => /shadowvolume/i.test(s.material?.shader || '')))));
   return v;
 };
+function bankIntoTurn(unit, turn, turnRate, dt) {
+  const bank = unit.bankAngle;
+  if (!(dt > 0)) return;
+  if (!(bank > 0) || !(unit.rollRate > 0)) {
+    if (!(bank > 0)) unit.roll = 0;
+    return;
+  }
+  const turnShare = Math.min(1, Math.abs(turn) / (turnRate * dt || 1));
+  let want = turn >= 0 ? bank : -bank;
+  if (turnShare < 0.5) want *= turnShare * 2;
+  const step = clamp(Math.abs(want - unit.roll) / bank, 0.1, 1) * unit.rollRate * dt;
+  unit.roll = unit.roll < want ? Math.min(want, unit.roll + step) : Math.max(want, unit.roll - step);
+}
 const spaceSpeedFactor = () => db.constants.num('Object_Max_Speed_Multiplier_Space', 1);
 
 function shotDamage(proj, override) {
@@ -372,6 +441,7 @@ export class Player {
     this.basePos = { x: 0, y: 0 };
     this.reinforcements = [];
     this.adjust = null;
+    this.aiPlayerType = null;
     this.manualStart = 0;
     this.manualSpan = 0;
   }
@@ -476,7 +546,7 @@ class Hardpoint {
   }
 }
 
-export const unitOut = (u, lx, ly, lz, out) => {
+export const unitOut = (u, lx, ly, lz, out, spin = 0) => {
   const r = u.roll || 0,
     p = u.pitch || 0;
   if (r) {
@@ -493,17 +563,17 @@ export const unitOut = (u, lx, ly, lz, out) => {
     lz = lx * sp + lz * cp;
     lx = x;
   }
-  const c = Math.cos(u.heading),
-    s = Math.sin(u.heading);
+  const c = Math.cos(u.heading + spin),
+    s = Math.sin(u.heading + spin);
   out.x = c * lx - s * ly;
   out.y = s * lx + c * ly;
   out.z = lz;
   return out;
 };
 
-export const unitIn = (u, dx, dy, dz, out) => {
-  const c = Math.cos(u.heading),
-    s = Math.sin(u.heading),
+export const unitIn = (u, dx, dy, dz, out, spin = 0) => {
+  const c = Math.cos(u.heading + spin),
+    s = Math.sin(u.heading + spin),
     p = u.pitch || 0,
     r = u.roll || 0;
   let ax = c * dx + s * dy,
@@ -579,6 +649,7 @@ export class Unit {
     this.minSpeed = type.num('Min_Speed', 0) * LOGIC_FPS * M;
     this.turnRate = type.num('Max_Rate_Of_Turn', 1) * LOGIC_FPS * DEG * M;
     this.bankAngle = type.num('Bank_Turn_Angle', 0) * DEG;
+    this.rollRate = type.num('Max_Rate_Of_Roll', 0) * LOGIC_FPS * DEG * M;
     this.accel = type.num('OverrideAcceleration', 0) * LOGIC_FPS * LOGIC_FPS * M || Math.max(10, this.maxSpeed * 0.6);
     this.maxShield = type.num('Shield_Points', 0);
     this.shield = this.maxShield;
@@ -586,6 +657,7 @@ export class Unit {
     this.shieldDownTimer = 0;
     this.shieldTick = 0;
     this.ionStormAt = -1;
+    this.shieldBarDown = false;
     this.lastNormalHit = -1;
     this.jammedAt = -1;
     const cap = type.behaviors().has('POWERED') ? type.num('Energy_Capacity', 0) : 0;
@@ -625,6 +697,7 @@ export class Unit {
     this.income = null;
     this.garrison = [];
     this.spawnTimer = 0;
+    this.startingPlaced = false;
     this.hyper = null;
     this.engineGlows = [];
     this.bonus = { damage: 1, defense: 1, speed: 1, health: 1, shield: 1, hm: 1, fireRate: 1, sight: 1 };
@@ -730,6 +803,7 @@ export class Unit {
     this._iconSize = undefined;
     this._iconFrame = undefined;
     this.darkHooked = undefined;
+    this.lightFlash = undefined;
     this.spotted = undefined;
     this.spotLine = undefined;
     this.revealSize = undefined;
@@ -768,12 +842,14 @@ export class Unit {
     this.fireCone = undefined;
     this.fireIdle = undefined;
     this.flyBy = undefined;
+    this.wreck = undefined;
     this.flyTimer = undefined;
     this.spawnDelay = undefined;
     this.pickAt = undefined;
     this.lossRate = undefined;
     this.lossAt = undefined;
     this.hurtBy = undefined;
+    this.hurtByNext = undefined;
     this.radarHit = undefined;
     this.lastAttacker = undefined;
     this.lastAlarm = undefined;
@@ -814,6 +890,11 @@ export class Unit {
     this.isTypes = undefined;
     this._lists = undefined;
     this.prioSet = undefined;
+    this.modsIncome = undefined;
+    this.passives = undefined;
+    this.instTurretsOnly = undefined;
+    this.instPosed = undefined;
+    this.aim = undefined;
     this.setup();
   }
 
@@ -980,6 +1061,21 @@ export class Unit {
           });
           continue;
         }
+        const mode = px.hidden ? /^(pptw|prs|pem)/i.exec(px.name)?.[1].toLowerCase() : null;
+        if (mode) {
+          (this.modeProxies ||= []).push({
+            name: px.name,
+            bone: px.bone,
+            local: this.localOf(px.bone),
+            damage: false,
+            hp: null,
+            on: false,
+            sys: null,
+            byBone: false,
+            mode
+          });
+          continue;
+        }
         if (px.hidden) continue;
         let hp = null;
         for (let b = px.bone; b && !hp; b = b.parent) hp = damageBones.get(b) || null;
@@ -995,7 +1091,8 @@ export class Unit {
           on: false,
           sys: null,
           byBone,
-          turbo: /^PTE_/i.test(px.name)
+          turbo: /^PTE_/i.test(px.name),
+          plain: /^pe/i.test(px.name)
         };
         this.proxies.push(proxy);
         if (!damage) this.pendingProxies.push(proxy);
@@ -1021,7 +1118,7 @@ export class Unit {
       (this.world.incomeModUnits ??= []).push(this);
     }
     const heal = t.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability'))[0];
-    if (heal && (this.isStructure || this.noAI)) {
+    if (heal) {
       this.heal = {
         range: heal.num('Heal_Range', 0),
         percent: heal.num('Heal_Percent', 0),
@@ -1034,6 +1131,8 @@ export class Unit {
           .filter(Boolean)
           .map(c => c.toUpperCase()),
         sfx: heal.val('SFXEvent_Target_Affected'),
+        targetLook: healFeedbackLook(heal, 'Target'),
+        ownerLook: healFeedbackLook(heal, 'Owner'),
         timer: 1
       };
     }
@@ -1052,7 +1151,7 @@ export class Unit {
         by: null
       };
     }
-    attachAbilities(this, parseAbilities(t));
+    attachAbilities(this, parseAbilities(t), autoSpecials(t));
     this.applyBonuses();
     this.setupAnimation();
     if (this.model) {
@@ -1063,7 +1162,7 @@ export class Unit {
       }
       for (const part of this.parts) this.obj.add(part);
     }
-    if (!this.isFighter && this.visualRadius >= 60 && this.model && castsShadow(this.model.model)) {
+    if (this.model && castsShadow(this.model.model)) {
       const min = this.model.radius * 0.3;
       this.obj.traverse(o => {
         if (!o.isMesh || !o.material || o.material.transparent || !o.material.uniforms || !o.material.uniforms.shadowMap) return;
@@ -1218,6 +1317,18 @@ export class Unit {
     if (fireA) {
       hp.frame = frameOf(this.modelMatrix(fireA, _m1).elements, this.scale, fireB ? this.modelMatrix(fireB, _m2).elements : null);
       hp.fireYaw = Math.atan2(hp.frame.xy, hp.frame.xx);
+      const pivot = this.type.str('Turret_Bone_Name') ? model.bone(this.type.str('Turret_Bone_Name')) : null;
+      for (let b = fireA.parent; pivot && b; b = b.parent)
+        if (b === pivot) {
+          hp.onTurret = true;
+          this.turretAim ??= {
+            yaw: 0,
+            rate: (this.type.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
+            limit: (Math.min(360, this.type.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
+            ref: hp
+          };
+          break;
+        }
     }
     if (anchor) hp.attach = frameOf(this.modelMatrix(anchor, _m1).elements, this.scale, null);
     hp.bone = bone;
@@ -1408,6 +1519,11 @@ export class Unit {
     return this.abilities.some(a => a.active && a.def.kind === 'TURBO');
   }
 
+  modeOn(mode) {
+    const kinds = MODE_PROXY[mode];
+    return !!kinds && this.abilities.some(a => a.active && kinds.includes(a.def.kind));
+  }
+
   engineAlive() {
     let any = false;
     for (const h of this.hardpoints)
@@ -1503,6 +1619,14 @@ const laneLayers = t =>
     .toUpperCase()
     .split(/[|,\s]+/)
     .reduce((m, k) => m | (LANE_LAYERS[k] || 0), 0));
+function boxHalfOf(t) {
+  if (t._boxHalf) return t._boxHalf;
+  const s = t.num('Scale_Factor', 1) || 1,
+    data = getModelData(t.str('Space_Model_Name')),
+    E = data ? extentBoxOf(data) : null;
+  if (!E) return hardExtentsOf(t);
+  return (t._boxHalf = [Math.abs(E[0]) * s, Math.abs(E[1]) * s]);
+}
 function hardExtentsOf(t) {
   if (t._hardExt) return t._hardExt;
   const s = t.num('Scale_Factor', 1) || 1,
@@ -1513,6 +1637,22 @@ function hardExtentsOf(t) {
     E = data ? extentBoxOf(data) : null,
     out = [cx > 0 ? cx * s : E ? E[0] * s : 0, cy > 0 ? cy * s : E ? E[1] * s : 0];
   if (data || !t.str('Space_Model_Name')) t._hardExt = out;
+  return out;
+}
+function obstacleCircleOf(t) {
+  if (t._obstacleCircle) return t._obstacleCircle;
+  let r = t.num('Custom_Soft_Footprint_Radius', 0);
+  if (!(r > 0)) r = t.num('Space_Obstacle_Radius', 0);
+  let known = true;
+  if (!(r > 0)) {
+    const data = getModelData(t.str('Space_Model_Name')),
+      E = data ? extentBoxOf(data) : null;
+    r = E ? Math.max(Math.abs(E[0]), Math.abs(E[1])) : 0;
+    known = !!data || !t.str('Space_Model_Name');
+  }
+  const off = t.list('Space_Obstacle_Offset').map(Number),
+    out = { r: r * (t.num('Scale_Factor', 1) || 1), ox: off[0] || 0, oy: off[1] || 0 };
+  if (known) t._obstacleCircle = out;
   return out;
 }
 function laneExtentsOf(t) {
@@ -1691,7 +1831,9 @@ export class Squad {
         avoid: undefined,
         partner: undefined,
         lock: undefined,
-        dog: undefined
+        dog: undefined,
+        move: undefined,
+        fireAt: null
       };
       this.fighters.push(u);
       world.units.push(u);
@@ -1805,12 +1947,22 @@ export class World {
     this.reveal = false;
     this.fogTimer = 0;
     this.solid = [];
+    this.fighterMoves = new FighterMoves(this);
+    this.fighterDecisions = new FighterDecisions(this);
+    this.stepTimes = { begin: 0, units: 0, decide: 0, move: 0, fire: 0, squads: 0, shots: 0, fog: 0, end: 0 };
+    this.unitGridHitReach = 0;
+    this.unitGridCells = { minX: 0, maxX: -1, minY: 0, maxY: -1 };
+    this.squadPickCandidates = [];
+    this.unitsAroundSeen = null;
     this.beams = [];
     this.reveals = [];
     this.fogLifted = 0;
     this.interdictors = [];
     this.timers = [];
+    this.respawns = [];
+    this.mapGone = new Set();
     this.fields = [];
+    this.fieldGrid = { count: -1, cells: new Map() };
     this.onEvent = () => {};
     this.hitPart = null;
     this.bonusHolders = [];
@@ -2056,7 +2208,7 @@ export class World {
     for (const u of this.units) {
       if (u.dead || !u.player || u.player.id < 0) continue;
       if (!u.squad) u.player.pop += u.pop;
-      const cap = u.type.num('Additional_Population_Capacity', 0);
+      const cap = (u.type._popCapacity ??= u.type.num('Additional_Population_Capacity', 0));
       if (cap) for (const p of u.isStation ? u.player.team.players : [u.player]) p.popExtra += cap;
     }
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
@@ -2341,7 +2493,7 @@ export class World {
 
   insidePrevention(p, at) {
     for (const u of this.units) {
-      if (u.dead || u.player.team === p.team || u.player.id < 0) continue;
+      if (u.dead || u.player.team === p.team) continue;
       const r = u.type.num('Reinforcement_Prevention_Radius', 0);
       if (r > 0 && (u.x - at.x) ** 2 + (u.y - at.y) ** 2 < r * r) return true;
     }
@@ -2381,6 +2533,14 @@ export class World {
       if (!(bits & L.layer)) return false;
       if (L.squad && bits === 4) return false;
     }
+    if (u.type.behaviors().has('SPACE_OBSTACLE')) {
+      const o = obstacleCircleOf(u.type),
+        h = u.heading || 0,
+        cx = u.x + Math.cos(h) * o.ox - Math.sin(h) * o.oy,
+        cy = u.y + Math.sin(h) * o.ox + Math.cos(h) * o.oy,
+        r = L.r + o.r;
+      return segSeg2(L.ax, L.ay, L.bx, L.by, cx, cy, cx, cy) < r * r;
+    }
     const e = hardExtentsOf(u.type),
       r = L.r + Math.max(e[0], e[1]),
       go = !(bits & 8) && u.speed > 0.5 ? (u.speed * LANE_FRAMES) / LOGIC_FPS : 0,
@@ -2397,20 +2557,46 @@ export class World {
     let seen = !this.fog;
     const lane = type ? this.laneFor(type, x, y, heading ?? this.startFacing(player)) : null;
     for (const u of this.units) {
-      if (u.dead || u.hyper) continue;
+      if (u.dead) continue;
+      if (u.hyper) {
+        if (!seen && u.player.team === player.team && (u.x - x) ** 2 + (u.y - y) ** 2 <= u.revealRange * u.revealRange) seen = true;
+        continue;
+      }
       if (lane && this.laneHits(lane, u)) return 'Something is in the way of the arrival';
       const d2 = (u.x - x) ** 2 + (u.y - y) ** 2;
       if (u.player.team === player.team) {
         if (!seen && d2 <= u.revealRange * u.revealRange) seen = true;
-      } else if (u.player.id >= 0) {
+      } else {
         const r = u.type.num('Reinforcement_Prevention_Radius', 0);
         if (r > 0 && d2 < r * r)
           return u.type.bool('Is_Interdictor') ? 'An enemy gravity well blocks hyperspace here' : 'Too close to an enemy structure';
       }
-      if (u.isStructure && !u.isFighter && !flownThrough(u) && d2 < (u.radius * 0.9) ** 2) return 'Blocked';
     }
     for (const r of this.reveals) if (r.team === player.team && (r.x - x) ** 2 + (r.y - y) ** 2 < r.r * r.r) seen = true;
     return seen ? null : 'No line of sight to that area';
+  }
+
+  freeSpot(type, x, y, startDeg = 0) {
+    const L = layerMask(type);
+    if (type.has('Squadron_Units') || L === 8 || !type.str('Space_Layer').trim() || type.behaviors().has('SPACE_OBSTACLE')) return null;
+    const e = boxHalfOf(type),
+      step = Math.max(e[0], e[1]) * 2 * 1.2;
+    if (!(step > 0)) return null;
+    const blocked = (qx, qy) =>
+      this.units.some(o => {
+        if (o.dead || o.isFighter || o.hyper || o.squad || layerMask(o.type) === 8) return false;
+        const f = boxHalfOf(o.type);
+        return Math.abs(o.x - qx) <= f[0] + e[0] && Math.abs(o.y - qy) <= f[1] + e[1];
+      });
+    if (!blocked(x, y)) return null;
+    for (let r = step; r < 2500; r += step)
+      for (let deg = startDeg; deg <= startDeg + 360; deg += 22.5) {
+        const a = (deg * Math.PI) / 180,
+          qx = x + Math.cos(a) * r,
+          qy = y + Math.sin(a) * r;
+        if (!blocked(qx, qy)) return { x: qx, y: qy };
+      }
+    return null;
   }
 
   deployReinforcement(player, type, x, y, heading) {
@@ -2422,7 +2608,7 @@ export class World {
     this.onReinforce?.(player.factionName, type?.name ?? type);
     const e = this.spawn(type, player, x, y, heading, { hyperspace: true });
     this.bonusArrival(player, type, e);
-    this.audio.playFor(player, player.faction.str('Reinforcements_Enroute_SFXEvent'));
+    this.audio.playFor(player, (type?.str ? type.str('SFXEvent_Fleet_Move').trim() : '') || player.faction.str('Reinforcements_Enroute_SFXEvent'));
     this.onEvent('built', { player, type, entity: e });
     return null;
   }
@@ -2565,10 +2751,12 @@ export class World {
       if (r) {
         r.v = r.v * Math.exp(-(this.time - r.at) / 6) + amount;
         r.at = this.time;
+        r.tracked += amount;
       } else {
         if (m.size > 12) m.clear();
-        m.set(from, { v: amount, at: this.time });
+        m.set(from, { v: amount, at: this.time, tracked: amount });
       }
+      if (target.hurtByNext === undefined) target.hurtByNext = this.nextAttackerDecay(target);
     }
     if (quiet) x = undefined;
     target.lastHitTime = this.time;
@@ -2638,7 +2826,7 @@ export class World {
       const alarm = target.type.str('SFXEvent_Unit_Under_Attack');
       if (alarm && this.time - (this.lastAlarm ?? -99) > 8) {
         target.lastAlarm = this.lastAlarm = this.time;
-        this.audio.playFor(target.player, alarm);
+        this.audio.playFor(target.player, alarm, target);
       }
     }
     let d = amount * db.damageMod(damageType, target.armor);
@@ -2787,7 +2975,7 @@ export class World {
     hp.smoke = !unit.proxies.some(px => px.hp === hp);
     if (unit.player && unit.player.human) {
       const ev = unit.type.tuples('SFXEvent_Hardpoint_Destroyed').find(t => t[0].toUpperCase() === hp.kind);
-      if (ev && ev[1]) this.audio.playFor(unit.player, ev[1]);
+      if (ev && ev[1]) this.audio.playFor(unit.player, ev[1], unit);
     }
     if (unit.isStation) {
       const level = stationLevel(unit),
@@ -2840,6 +3028,43 @@ export class World {
     }
   }
 
+  razable(t) {
+    return !!t && !t.dead && !t.squad && t.mapIndex !== undefined && t.type.num('Tactical_Respawn_Time_In_Secs', 0) > 0;
+  }
+
+  respawnLater(u) {
+    const after = u.mapIndex !== undefined && !u.squad ? u.type.num('Tactical_Respawn_Time_In_Secs', 0) : 0;
+    if (!(after > 0)) return;
+    this.respawns.push({
+      at: this.time + after,
+      type: u.type,
+      x: u.x,
+      y: u.y,
+      z: u.z,
+      heading: u.heading,
+      mapIndex: u.mapIndex,
+      owner: u.capture ? this.neutral : u.player,
+      old: u
+    });
+  }
+
+  respawnDue() {
+    const due = this.respawns.filter(r => r.at <= this.time);
+    if (!due.length) return;
+    this.respawns = this.respawns.filter(r => r.at > this.time);
+    for (const r of due) {
+      const owner = r.owner && (r.owner.id < 0 || !r.owner.defeated) ? r.owner : this.neutral,
+        u = this.spawn(r.type, owner, r.x, r.y, r.heading);
+      if (!u || u.isSquad) continue;
+      if (r.old && r.old.mapIndex === r.mapIndex) r.old.mapIndex = undefined;
+      this.mapGone.delete(r.mapIndex);
+      u.z = r.z;
+      u.mapIndex = r.mapIndex;
+      u.syncObj?.();
+      this.mapObjects?.set(r.mapIndex, [u]);
+    }
+  }
+
   kill(u, attacker) {
     if (u.dead) return;
     if (u.cannotDie) {
@@ -2847,6 +3072,8 @@ export class World {
       return;
     }
     this.removeUnit(u);
+    if (u.mapIndex !== undefined && !u.squad) this.mapGone.add(u.mapIndex);
+    this.respawnLater(u);
     for (const pick of survivorPicks(u.type)) {
       const a = simRandom() * Math.PI * 2,
         d = (u.hitRadius > 0 ? u.hitRadius : 20) + 20;
@@ -2866,7 +3093,7 @@ export class World {
       if (spin) {
         this.fx.explosion(u.x, u.y, u.z, size, false, particleFile(ct.list('Spin_Away_On_Death_Explosion')[0]));
         const sfx = ct.str('Spin_Away_On_Death_SFXEvent_Start_Die');
-        if (sfx) this.audio.play(sfx, u.x, u.y);
+        if (sfx) this.audio.playFrom(u, sfx, u.x, u.y);
       } else {
         this.fx.explosion(u.x, u.y, u.z, size, big > 120, boom);
         this.audio.play(
@@ -2940,10 +3167,12 @@ export class World {
   }
 
   updateBegin(dt) {
+    const beginFrom = performance.now();
     this.stepDt = dt;
     this.stepAt = 0;
     this.time += dt;
     this.launches = 0;
+    if (this.respawns.length) this.respawnDue();
     if (this.repairs && this.repairs.size) this.tickRepairs(dt);
     const units = this.units;
     this.interdictors.length = 0;
@@ -2970,16 +3199,28 @@ export class World {
     }
     const ug = this.unitGrid || (this.unitGrid = new Map());
     for (const l of ug.values()) l.length = 0;
+    let hitReach = 0;
+    const cells = this.unitGridCells;
+    cells.minX = cells.minY = Infinity;
+    cells.maxX = cells.maxY = -Infinity;
     for (let i = 0; i < units.length; i++) {
       const o = units[i];
       o.gridAt = i;
       if (o.dead) continue;
-      const k = Math.floor(o.x / UNIT_CELL) * 65536 + Math.floor(o.y / UNIT_CELL);
+      if (o.hitRadius > hitReach) hitReach = o.hitRadius;
+      const cellX = Math.floor(o.x / UNIT_CELL),
+        cellY = Math.floor(o.y / UNIT_CELL);
+      if (cellX < cells.minX) cells.minX = cellX;
+      if (cellX > cells.maxX) cells.maxX = cellX;
+      if (cellY < cells.minY) cells.minY = cellY;
+      if (cellY > cells.maxY) cells.maxY = cellY;
+      const k = cellX * 65536 + cellY;
       let l = ug.get(k);
       if (!l) ug.set(k, (l = []));
       l.push(o);
     }
     this.unitGridN = units.length;
+    this.unitGridHitReach = hitReach;
     (this.ahead ||= new ScanAhead()).prepare(units, dt);
     if (this.timers.length) {
       const due = this.timers.filter(t => t.at <= this.time);
@@ -3005,15 +3246,18 @@ export class World {
         else if (u.squad.fighters[0] === u) aiUseAbilities(this, u.squad, true);
       }
     }
+    this.stepTimes.begin += performance.now() - beginFrom;
   }
 
   updateSome(upTo) {
     const units = this.units,
-      dt = this.stepDt;
+      dt = this.stepDt,
+      from = performance.now();
     let i = this.stepAt;
     for (; i < units.length && i < upTo; i++) {
       const u = units[i];
       if (u.dead) continue;
+      if (u.hurtByNext !== undefined && this.time >= u.hurtByNext) this.decayAttackers(u);
       if (u.l1x === undefined) {
         u.l1x = u.x;
         u.l1y = u.y;
@@ -3033,16 +3277,22 @@ export class World {
       this.updateUnit(u, dt);
     }
     this.stepAt = i;
+    this.stepTimes.units += performance.now() - from;
     return i >= units.length;
   }
 
   updateEnd() {
     const units = this.units,
-      dt = this.stepDt;
+      dt = this.stepDt,
+      times = this.stepTimes;
+    this.moveFighters(dt);
+    let at = performance.now();
     this.ahead?.clear();
     if (this.wings.length) mergeWings(this);
     if (this.forces.length) recheckForces(this);
     for (const s of this.squads) if (!s.dead) this.updateSquad(s, dt);
+    times.squads += performance.now() - at;
+    at = performance.now();
     if (this.bonusHolders.length) this.tickBonuses();
     this.projectileMods.tick(this.time, (u, pm) => {
       if (u.cmods && u.cmods.drop(pm)) u.applyBonuses();
@@ -3054,10 +3304,14 @@ export class World {
       this.losingTeamBonus(0.5);
     }
     this.updateProjectiles(dt);
+    times.shots += performance.now() - at;
+    at = performance.now();
     if ((this.fogTimer -= dt) <= 0) {
       this.fogTimer = 0.25;
       this.updateVisibility();
     }
+    times.fog += performance.now() - at;
+    at = performance.now();
     if ((this.overrunFrame = (this.overrunFrame || 0) + 1) % 15 === 0) this.checkOverrun();
     if (units.length > 64 && (this._gc = (this._gc || 0) + dt) > 3) {
       this._gc = 0;
@@ -3072,6 +3326,7 @@ export class World {
       this.unitGridN = Infinity;
     }
     this.paths.flush();
+    times.end += performance.now() - at;
   }
 
   checkOverrun() {
@@ -3158,6 +3413,7 @@ export class World {
       const base = (this.shieldInterval ??= Math.max(0.05, db.constants.num('ShieldRechargeIntervalInSecs', 3)));
       const every = Math.max(0.05, base * u.mods.shieldInterval);
       if (u.shieldTick + dt >= every) u.ionStormAt = this.ionFieldAt(u) ? this.time : -1;
+      u.shieldBarDown = u.shieldDownTimer > 0 || this.inIonStorm(u);
       if ((u.shieldTick += dt) >= every && u.ionUntil > this.time) u.shieldTick -= every;
       else if (u.shieldTick >= every) {
         u.shieldTick -= every;
@@ -3254,15 +3510,12 @@ export class World {
       if (u.dead) return;
     }
     if (u.flyBy === undefined) {
-      u.flyBy = u.type.str('SFXEvent_Ambient_Moving') || null;
-      u.flyTimer = rand(0, u.type.num('SFXEvent_Ambient_Moving_Max_Delay_Seconds', 10));
+      u.flyBy = (u.type.behaviors().has('AMBIENT_SFX') && u.type.str('SFXEvent_Ambient_Moving')) || null;
+      if (u.flyBy) u.flyTimer = ambientDelay(u.type);
     }
-    if (u.flyBy && u.speed > 1 && (u.flyTimer -= dt) <= 0) {
-      u.flyTimer = rand(
-        u.type.num('SFXEvent_Ambient_Moving_Min_Delay_Seconds', 5),
-        u.type.num('SFXEvent_Ambient_Moving_Max_Delay_Seconds', 10)
-      );
-      this.audio.playAt(u.player, u.flyBy, u.x, u.y);
+    if (u.flyBy && (u.flyTimer -= dt) <= 0) {
+      u.flyTimer = ambientDelay(u.type);
+      if (u.speed > 1 && (!u.squad || u.squad.fighters?.[0] === u)) this.audio.playAt(u.player, u.flyBy, u.x, u.y, u);
     }
     if (u.player.id < 0) {
       if (u.isMobile) u.syncObj();
@@ -3277,13 +3530,13 @@ export class World {
       }
     }
     if (u.isFighter) {
-      if (!u.suspended) this.updateFighter(u, dt);
+      if (!u.suspended) this.fighterDecisions.add(u);
     } else {
       if (u.isMobile && !u.suspended) this.updateShip(u, dt);
       this.updateWeapons(u, dt);
       if (u.weapon) this.updateTurret(u, dt);
     }
-    if (this.keepOut && u.isMobile && !u.suspended && !u.dead) this.keepOut(u, dt);
+    if (this.keepOut && !u.isFighter && u.isMobile && !u.suspended && !u.dead) this.keepOut(u, dt);
   }
 
   finishConstruction(u) {
@@ -3411,6 +3664,10 @@ export class World {
 
   updateGarrison(u, dt, byHand = false) {
     if (!byHand && (u.handDeploy ??= u.abilities.some(a => a.def.kind === 'DEPLOY_SQUAD'))) return;
+    if (!u.startingPlaced) {
+      u.startingPlaced = true;
+      if (!u.noGarrison) this.placeStartingSpawns(u);
+    }
     const gs = u.garrison;
     let full = true;
     for (let i = 0; i < gs.length; i++) {
@@ -3449,7 +3706,12 @@ export class World {
       const p = bay.worldPos({});
       const out = u.heading,
         fly = parseFloat(u.type.list('Spawned_Squadron_Location_Flyout_Distances')[0]) || u.radius;
-      const s = this.spawn(g.type, u.player, p.x, p.y, out);
+      const ship = isSquadronType(g.type) || g.type.behaviors().has('FIGHTER_LOCOMOTOR') ? null : this.bayFlyoutSpot(u, bay, g.type);
+      if (ship === false) {
+        u.spawnTimer = u.spawnDelay;
+        return;
+      }
+      const s = ship ? this.spawn(g.type, u.player, ship.x, ship.y, ship.heading) : this.spawn(g.type, u.player, p.x, p.y, out);
       if (s) {
         s.carrier = u;
         this.recountPop();
@@ -3473,6 +3735,73 @@ export class World {
     }
   }
 
+  placeStartingSpawns(u) {
+    if (!u.garrison.some(g => g.want > 0)) return;
+    const bones = u.type.list('Spawned_Squadron_Location_Bones'),
+      flyouts = u.type.list('Spawned_Squadron_Location_Flyout_Distances').map(parseFloat),
+      half = boxHalfOf(u.type);
+    let x = u.x,
+      y = u.y,
+      heading = u.heading,
+      distance = Math.hypot(half[0], half[1]);
+    if (bones.length) {
+      const index = Math.min(bones.length - 1, Math.floor(simRandom() * bones.length)),
+        bone = u.model?.boneByName.get(bones[index].trim().toUpperCase());
+      if (bone) {
+        const local = u.localOf(bone),
+          c = Math.cos(u.heading),
+          s = Math.sin(u.heading);
+        x = u.x + c * local.x - s * local.y;
+        y = u.y + s * local.x + c * local.y;
+        heading = u.heading + Math.atan2(local.ay, local.ax);
+      }
+      if (index < flyouts.length && Number.isFinite(flyouts[index])) distance = flyouts[index];
+    }
+    const targetX = x + Math.cos(heading) * distance,
+      targetY = y + Math.sin(heading) * distance,
+      searchStart = (heading * 180) / Math.PI - 45;
+    const bays = u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY' && h.alive);
+    for (const g of u.garrison) {
+      if (bays && (isSquadronType(g.type) || g.type.behaviors().has('FIGHTER_LOCOMOTOR'))) continue;
+      for (let i = 0; i < g.want; i++) {
+        if (g.remaining === 0) break;
+        const spot = this.freeSpot(g.type, targetX, targetY, searchStart) || { x: targetX, y: targetY };
+        const spawned = this.spawn(g.type, u.player, spot.x, spot.y, heading);
+        if (!spawned) continue;
+        if (g.remaining > 0) g.remaining--;
+        g.spawned = (g.spawned || 0) + 1;
+        spawned.carrier = u;
+        g.live.push(spawned);
+      }
+    }
+    this.recountPop();
+  }
+
+  bayFlyoutSpot(u, bay, type) {
+    const p = bay.worldPos({}),
+      axis = Number.isFinite(bay.local.ax) ? Math.atan2(bay.local.ay, bay.local.ax) : 0,
+      heading = u.heading + axis,
+      flyout = bay.def.num('Fighter_Bay_Flyout_Distance', 0),
+      x = p.x + Math.cos(heading) * flyout,
+      y = p.y + Math.sin(heading) * flyout,
+      half = boxHalfOf(type);
+    const open = (qx, qy) =>
+      !this.units.some(o => {
+        if (o.dead || o.isFighter || o.hyper || o.squad || layerMask(o.type) === 8) return false;
+        const other = boxHalfOf(o.type);
+        return Math.abs(o.x - qx) <= other[0] + half[0] && Math.abs(o.y - qy) <= other[1] + half[1];
+      });
+    if (open(x, y)) return { x, y, heading };
+    for (let r = 200; r < 1000; r += 200)
+      for (let deg = 0; deg < 360; deg += 45) {
+        const a = heading + (deg * Math.PI) / 180,
+          qx = x + Math.cos(a) * r,
+          qy = y + Math.sin(a) * r;
+        if (open(qx, qy)) return { x: qx, y: qy, heading };
+      }
+    return false;
+  }
+
   addField(type, x, y, scale = 1) {
     const asteroid = type.bool('Is_Asteroid_Field'),
       nebula = type.bool('Is_Nebula'),
@@ -3486,8 +3815,32 @@ export class World {
     return u.jammedAt >= 0 && this.time - u.jammedAt < (this.jamTime ??= db.constants.num('Sensor_Jamming_Time', 0.5));
   }
 
+  // The fields whose circle reaches the cell a point is in. Fields are only ever added, never moved, so the
+  // grid is rebuilt when one is added; the checks that use it only count and flag, so order does not matter.
+  fieldsNear(x, y) {
+    const grid = this.fieldGrid;
+    if (grid.count !== this.fields.length) {
+      grid.cells.clear();
+      for (const f of this.fields) {
+        const x0 = Math.floor((f.x - f.r) / FIELD_CELL),
+          x1 = Math.floor((f.x + f.r) / FIELD_CELL),
+          y0 = Math.floor((f.y - f.r) / FIELD_CELL),
+          y1 = Math.floor((f.y + f.r) / FIELD_CELL);
+        for (let cellX = x0; cellX <= x1; cellX++)
+          for (let cellY = y0; cellY <= y1; cellY++) {
+            const key = cellX * 65536 + cellY;
+            let list = grid.cells.get(key);
+            if (!list) grid.cells.set(key, (list = []));
+            list.push(f);
+          }
+      }
+      grid.count = this.fields.length;
+    }
+    return grid.cells.get(Math.floor(x / FIELD_CELL) * 65536 + Math.floor(y / FIELD_CELL)) || NO_FIELDS;
+  }
+
   ionFieldAt(u) {
-    for (const f of this.fields) if (f.ion && (u.x - f.x) ** 2 + (u.y - f.y) ** 2 <= f.r * f.r) return true;
+    for (const f of this.fieldsNear(u.x, u.y)) if (f.ion && (u.x - f.x) ** 2 + (u.y - f.y) ** 2 <= f.r * f.r) return true;
     return false;
   }
 
@@ -3499,7 +3852,7 @@ export class World {
     let ast = 0,
       neb = false,
       ion = false;
-    for (const f of this.fields) {
+    for (const f of this.fieldsNear(u.x, u.y)) {
       const dx = u.x - f.x,
         dy = u.y - f.y;
       if (dx * dx + dy * dy > f.r * f.r) continue;
@@ -3561,7 +3914,7 @@ export class World {
       let ev;
       if (u.construction) ev = u.player.faction ? u.player.faction.str('SFXEvent_Tactical_Object_Building_Loop') : '';
       else ev = (u.speed > 2 ? t.str('SFXEvent_Engine_Moving_Loop') : t.str('SFXEvent_Engine_Idle_Loop')) || t.str('SFXEvent_Ambient_Loop');
-      if (ev) out.push({ id: u.id, event: ev, x: u.x, y: u.y });
+      if (ev) out.push({ id: u.id, event: ev, x: u.x, y: u.y, unit: u });
     }
     return out;
   }
@@ -3573,19 +3926,22 @@ export class World {
     const level = before > crit && after <= crit ? 'Critical' : before > low && after <= low ? 'Low' : null;
     if (!level || this.time - (this.lastHealthVoice ?? -99) < 5) return;
     let ev = '',
-      who = null;
+      who = null,
+      from = null;
     if (target.player.human) {
       ev = target.type.str(`SFXEvent_Health_${level}_Warning`);
       who = target.player;
+      from = target;
     } else if (attacker && attacker.human) {
       for (const u of this.units) {
         if (u.dead || u.player !== attacker || (u.target !== target && !(u.squad && u.squad.target === (target.squad || target)))) continue;
         ev = u.type.str(`SFXEvent_Enemy_Damaged_Health_${level}_Warning`);
+        from = u;
         if (ev) break;
       }
       who = attacker;
     }
-    if (ev && this.audio.playFor(who, ev)) this.lastHealthVoice = this.time;
+    if (ev && this.audio.playFor(who, ev, from)) this.lastHealthVoice = this.time;
   }
 
   losingTeamBonus(span) {
@@ -3620,7 +3976,10 @@ export class World {
     }
     const C = VIS_CELL,
       grid = this.visGrid || (this.visGrid = new Map());
-    for (const l of grid.values()) l.length = 0;
+    for (const cell of grid.values()) {
+      cell.units.length = 0;
+      cell.unseen.fill(0);
+    }
     let maxHit = 0,
       gx0 = Infinity,
       gx1 = -Infinity,
@@ -3649,13 +4008,20 @@ export class World {
       if (cx > gx1) gx1 = cx;
       if (cy < gy0) gy0 = cy;
       if (cy > gy1) gy1 = cy;
-      let l = grid.get(k);
-      if (!l) grid.set(k, (l = []));
-      l.push(u);
+      let cell = grid.get(k);
+      if (!cell) grid.set(k, (cell = { units: [], unseen: new Int32Array(32) }));
+      cell.units.push(u);
     }
+    // Each cell counts, per team, the units that team does not see yet. An observer skips a cell its team
+    // already sees all of; visibility only ever gains bits here, so the result is the same as a full walk.
+    const teamBits = this.teams.map(t => t.bit).filter(bit => bit);
+    for (const cell of grid.values())
+      for (const u of cell.units)
+        for (const bit of teamBits) if (!(u.visMask & bit)) cell.unseen[31 - Math.clz32(bit)]++;
     for (const o of units) {
       if (o.dead || o.player.id < 0) continue;
       const bit = o.player.bit,
+        slot = 31 - Math.clz32(bit),
         reach = Math.max(o.revealRange + maxHit, 160);
       if (!(reach >= 0)) continue;
       const x0 = Math.max(gx0, Math.floor((o.x - reach) / C)),
@@ -3664,13 +4030,16 @@ export class World {
         y1 = Math.min(gy1, Math.floor((o.y + reach) / C));
       for (let ix = x0; ix <= x1; ix++)
         for (let iy = y0; iy <= y1; iy++) {
-          const l = grid.get(ix * 65536 + iy);
-          if (l)
-            for (const u of l) {
-              if (u.visMask & bit) continue;
-              const r = u.cloaked ? 160 : o.revealRange + u.hitRadius;
-              if (dist2(u, o) <= r * r) u.visMask |= bit;
+          const cell = grid.get(ix * 65536 + iy);
+          if (!cell || !cell.unseen[slot]) continue;
+          for (const u of cell.units) {
+            if (u.visMask & bit) continue;
+            const r = u.cloaked ? 160 : o.revealRange + u.hitRadius;
+            if (dist2(u, o) <= r * r) {
+              u.visMask |= bit;
+              if (--cell.unseen[slot] === 0) break;
             }
+          }
         }
     }
     const FC = (this.fowCell ||= db.constants.num('DesiredSpaceFOWCellSize', 100)),
@@ -3743,7 +4112,7 @@ export class World {
           for (let i = i0; i <= i1; i++) if (i * i + j * j <= r2) at[row + i] = now;
         }
       };
-    for (const u of this.units) if (!u.dead && !u.hyper && u.player.team === v.team && u.revealRange > 0) mark(u.x, u.y, u.revealRange);
+    for (const u of this.units) if (!u.dead && u.player.team === v.team && u.revealRange > 0) mark(u.x, u.y, u.revealRange);
     for (const r of this.reveals) if (r.team === v.team) mark(r.x, r.y, r.r);
     for (const u of this.units)
       if (!u.dead && u.spotted)
@@ -3776,6 +4145,13 @@ export class World {
     return t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : undefined;
   }
 
+  applyReveal(r) {
+    if (!this.fog) return;
+    const inside = u => !u.dead && !u.cloaked && (u.x - r.x) ** 2 + (u.y - r.y) ** 2 < r.r * r.r;
+    for (const u of this.units) if (inside(u)) u.seenBy |= r.team.bit;
+    for (const s of this.squads) for (const f of s.fighters) if (inside(f)) f.seenBy |= r.team.bit;
+  }
+
   canSee(player, e) {
     if (!this.fog || !player || player.id < 0) return true;
     if (e.isSquad) return e.fighters.some(f => f.seenBy & player.bit);
@@ -3801,6 +4177,92 @@ export class World {
       }
     if (out.length > 1) out.sort(byGridAt);
     for (let i = this.unitGridN; i < this.units.length; i++) out.push(this.units[i]);
+    return out;
+  }
+
+  // The live unit nearest to the point (by centre) that passes the test, searched ring by ring over
+  // the unit grid. Ties go to the unit earlier in this.units, as a walk over every unit would give.
+  nearestUnit(from, accept) {
+    const units = this.units;
+    let best = null,
+      bestDistance = Infinity;
+    const orderOf = unit => (units[unit.gridAt] === unit ? unit.gridAt : units.indexOf(unit));
+    const consider = unit => {
+      if (unit === from || unit.dead || !accept(unit)) return;
+      const distance = Math.hypot(unit.x - from.x, unit.y - from.y);
+      if (distance < bestDistance || (distance === bestDistance && orderOf(unit) < orderOf(best))) {
+        best = unit;
+        bestDistance = distance;
+      }
+    };
+    const grid = this.unitGrid;
+    if (!grid || this.unitGridN > units.length) {
+      for (const unit of units) consider(unit);
+      return best;
+    }
+    for (let i = this.unitGridN; i < units.length; i++) consider(units[i]);
+    const cells = this.unitGridCells,
+      centreX = Math.floor(from.x / UNIT_CELL),
+      centreY = Math.floor(from.y / UNIT_CELL);
+    const lastRing = Math.max(centreX - cells.minX, cells.maxX - centreX, centreY - cells.minY, cells.maxY - centreY);
+    const visit = (cellX, cellY) => {
+      if (cellX < cells.minX || cellX > cells.maxX || cellY < cells.minY || cellY > cells.maxY) return;
+      const list = grid.get(cellX * 65536 + cellY);
+      if (list) for (const unit of list) consider(unit);
+    };
+    for (let ring = 0; ring <= lastRing; ring++) {
+      if (best && bestDistance < (ring - 1) * UNIT_CELL - UNIT_PAD) break;
+      if (ring === 0) {
+        visit(centreX, centreY);
+        continue;
+      }
+      for (let cellX = centreX - ring; cellX <= centreX + ring; cellX++) {
+        visit(cellX, centreY - ring);
+        visit(cellX, centreY + ring);
+      }
+      for (let cellY = centreY - ring + 1; cellY <= centreY + ring - 1; cellY++) {
+        visit(centreX - ring, cellY);
+        visit(centreX + ring, cellY);
+      }
+    }
+    return best;
+  }
+
+  // The units that pass the test and whose hit circle can reach within either radius of the two
+  // points, in the order of this.units. The test runs on grid cells first and only the units that
+  // pass are put in order, so a search over the result picks exactly what a walk over every unit
+  // would, without sorting every unit near a crowded fight.
+  unitsAround(first, firstRange, second, secondRange, accept, out) {
+    out.length = 0;
+    const units = this.units,
+      grid = this.unitGrid;
+    if (!grid || this.unitGridN > units.length) {
+      for (const unit of units) if (accept(unit)) out.push(unit);
+      return out;
+    }
+    const cellsSeen = (this.unitsAroundSeen ||= new Set()),
+      reach = this.unitGridHitReach + UNIT_PAD;
+    cellsSeen.clear();
+    // Every unit sits in exactly one cell, so visiting each cell once visits each unit once.
+    const gather = (at, range) => {
+      const pad = range + reach,
+        x0 = Math.floor((at.x - pad) / UNIT_CELL),
+        x1 = Math.floor((at.x + pad) / UNIT_CELL),
+        y0 = Math.floor((at.y - pad) / UNIT_CELL),
+        y1 = Math.floor((at.y + pad) / UNIT_CELL);
+      for (let cellX = x0; cellX <= x1; cellX++)
+        for (let cellY = y0; cellY <= y1; cellY++) {
+          const key = cellX * 65536 + cellY;
+          if (cellsSeen.has(key)) continue;
+          cellsSeen.add(key);
+          const list = grid.get(key);
+          if (list) for (const unit of list) if (accept(unit)) out.push(unit);
+        }
+    };
+    gather(first, firstRange);
+    if (second) gather(second, secondRange);
+    if (out.length > 1) out.sort(byGridAt);
+    for (let i = this.unitGridN; i < units.length; i++) if (accept(units[i])) out.push(units[i]);
     return out;
   }
 
@@ -3839,7 +4301,7 @@ export class World {
     } else for (const o of this.units) take(o);
     if (u.squad) return;
     const ord = u.order;
-    if (ord.kind === 'attack' && ord.target && this.resolveTarget(ord.target)) {
+    if (ord.kind === 'attack' && ord.target && this.resolveTarget(ord.target) && !this.befriended(u, ord.target)) {
       u.target = this.resolveTarget(ord.target);
       return;
     }
@@ -3889,6 +4351,10 @@ export class World {
     return o.lossRate ? o.lossRate * Math.exp(-(this.time - o.lossAt) / 2) : 0;
   }
 
+  befriended(e, t) {
+    return !!t && !t.dead && !!t.player && t.player.id >= 0 && t.player.team === e.player.team;
+  }
+
   resolveTarget(t) {
     if (!t || t.dead) return null;
     if (t.isSquad) return t.fighters[0] || null;
@@ -3926,7 +4392,8 @@ export class World {
     let goal = null,
       stopAt = 12,
       faceOnly = null,
-      hold = false;
+      hold = false,
+      chaseDistance = 0;
     u.facesAuto ??= !u.hardpoints.length || db.constants.bool('Auto_Rotate_For_Space_Targeting');
     if ((ord.kind === 'move' || ord.kind === 'attackmove') && ord.startAt > this.time) hold = true;
     else if (ord.kind === 'move' || ord.kind === 'attackmove') {
@@ -3937,7 +4404,7 @@ export class World {
       }
     } else if (ord.kind === 'attack') {
       const t = this.resolveTarget(ord.target);
-      if (!t) {
+      if (!t || this.befriended(u, t)) {
         u.setOrder({ kind: 'idle' });
       } else {
         const sys =
@@ -3947,7 +4414,13 @@ export class World {
             ? ord.reach + (sys ? 0 : ext)
             : Math.max(u.type.num('Targeting_Min_Attack_Distance', 0) + ext, 0.9 * (u.engageRange + ext));
         const at = sys || t;
-        if (ord.offset && !ord.reach) {
+        const inReach =
+          ord.reached &&
+          dist2(u, at) <= (u.engageRange + ext) ** 2 &&
+          dist2(u, at) > (u.type.num('Targeting_Min_Attack_Distance', 0) + ext) ** 2;
+        if (!inReach) ord.reached = false;
+        if (inReach && !ord.reach) faceOnly = t;
+        else if (ord.offset && !ord.reach) {
           const L = leadPoint(t, (ord.meetAt ?? this.time) - this.time),
             p = (u.slotAt ||= { x: 0, y: 0 });
           p.x = L.x + ord.offset.x;
@@ -3963,6 +4436,7 @@ export class World {
         } else if (dist2(u, at) > want * want) {
           goal = at;
           stopAt = want;
+          chaseDistance = u.engageRange / 2;
         } else {
           faceOnly = t;
           ord.reached = true;
@@ -3989,6 +4463,7 @@ export class World {
       if (chase > 0 && u.attackMoveStops && dist2(u, t) > (u.engageRange * 0.8) ** 2 && dist2(u.home, t) < (u.maxRange + chase) ** 2) {
         goal = t;
         stopAt = u.engageRange * 0.7;
+        chaseDistance = u.engageRange / 2;
       } else if (u.facesAuto) faceOnly = t;
     }
     if (ord.kind === 'idle' && u.isMobile && !u.isFighter) {
@@ -4017,7 +4492,7 @@ export class World {
     if (goal) {
       const moving = ord.kind === 'move' || ord.kind === 'attackmove',
         face = moving && goal === ord && ord.face !== undefined ? ord.face : undefined;
-      const wp = this.paths.next(u, goal, stopAt < 60 && moving, face);
+      const wp = this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
       if (wp && wp.x >= this.min.x && wp.x <= this.max.x && wp.y >= this.min.y && wp.y <= this.max.y) {
         goal = wp;
         via = !!wp.via;
@@ -4076,8 +4551,7 @@ export class World {
     u.heading = wrapAngle(u.heading + turn);
     const a = u.accel * dt;
     u.speed += clamp(wantSpeed - u.speed, -a * 1.5, a);
-    const bankTarget = dt > 0 ? clamp(-turn / (turnRate * dt || 1), -1, 1) * u.bankAngle : 0;
-    u.roll += (bankTarget - u.roll) * Math.min(1, dt * 1.5);
+    bankIntoTurn(u, turn, turnRate, dt);
     if (u.speed > 0.01) {
       u.x += Math.cos(u.heading) * u.speed * dt;
       u.y += Math.sin(u.heading) * u.speed * dt;
@@ -4154,8 +4628,7 @@ export class World {
     const a = u.accel * dt;
     u.speed += clamp(want - u.speed, -a * (D.throttle < 0 ? 3 : 1.5), a);
     if (u.speed < 0) u.speed = 0;
-    const bankTarget = dt > 0 ? clamp(-turn / (turnRate * dt || 1), -1, 1) * u.bankAngle : 0;
-    u.roll += (bankTarget - u.roll) * Math.min(1, dt * 1.5);
+    bankIntoTurn(u, turn, turnRate, dt);
     if (u.speed > 0.01) {
       u.x += Math.cos(u.heading) * u.speed * dt;
       u.y += Math.sin(u.heading) * u.speed * dt;
@@ -4250,10 +4723,22 @@ export class World {
   arrived(e) {
     const next = e.queue && e.queue.shift();
     if (next) e.setOrder(next, true);
-    else {
+    else if (e.isSquad && this.keepEscorting(e)) {
+      e.setOrder({ kind: 'guard', target: e.order.wing.escort || e.order.wing.escorted });
+      e.alone = false;
+    } else {
       e.setOrder(e.order.face !== undefined ? { kind: 'idle', face: e.order.face } : { kind: 'idle' });
       if (e.isSquad) e.alone = true;
     }
+  }
+
+  keepEscorting(s) {
+    const w = s.order.wing,
+      ship = w && (w.escort || w.escorted),
+      lead = s.fighters[0];
+    if (!ship || ship.dead || ship.isSquad || !lead || ship.player.team !== s.player.team || ship.order.kind !== 'idle') return false;
+    const reach = (ship.radius || 0) + s.type.num('Guard_Chase_Range', 0);
+    return (lead.x - ship.x) ** 2 + (lead.y - ship.y) ** 2 <= reach * reach;
   }
 
   repairHardpoint(player, u, index) {
@@ -4312,9 +4797,13 @@ export class World {
       else t.health = Math.min(t.maxHealth, Math.max(0, t.health + t.maxHealth * h.percent + h.amount));
     };
     if (h.range <= 0) {
-      if (u.healthFrac < 1) mend(u);
+      if (u.healthFrac < 1) {
+        mend(u);
+        this.showHealFeedback(u, h.ownerLook);
+      }
       return;
     }
+    let healedAny = false;
     let best = null,
       bf = 1;
     for (const t of this.units) {
@@ -4325,6 +4814,8 @@ export class World {
       if (h.cats.length && !h.cats.some(c => cats.has(c) || (c === 'HERO' && (cats.has('SPACEHERO') || cats.has('HERO'))))) continue;
       if (!h.single) {
         mend(t);
+        this.showHealFeedback(t, h.targetLook);
+        healedAny = true;
         continue;
       }
       if (f < bf) {
@@ -4334,15 +4825,25 @@ export class World {
     }
     if (best) {
       mend(best);
+      this.showHealFeedback(best, h.targetLook);
+      healedAny = true;
       if (h.sfx && this.time - (h.said ?? -9) > 1.5) {
         h.said = this.time;
         this.audio.playAt(best.player, h.sfx, best.x, best.y);
       }
       this.onEvent('healed', { unit: best, by: u });
     }
+    if (healedAny) this.showHealFeedback(u, h.ownerLook);
+  }
+
+  showHealFeedback(unit, look) {
+    if (!look || !this.viewerSees(unit)) return;
+    if (look.particle) this.fx.attachFx?.(unit, look.particle, HEAL_PARTICLE_SECONDS, look.bones);
+    if (look.flash) this.fx.unitFlash?.(unit, look.flash.color, look.flash.seconds, look.flash.pulses);
   }
 
   updateWeapons(u, dt) {
+    if (u.turretAim) this.turnTurret(u, dt);
     if (u.cloaked || u.holdFire) return;
     for (const hp of u.hardpoints) {
       if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
@@ -4507,15 +5008,29 @@ export class World {
     return false;
   }
 
+  turnTurret(u, dt) {
+    const T = u.turretAim,
+      t = u.target && !u.target.dead ? u.target : null;
+    let want = 0;
+    if (t) {
+      want = wrapAngle(Math.atan2(t.y - u.y, t.x - u.x) - u.heading - (T.ref.fireYaw || 0));
+      if (T.limit < Math.PI) want = clamp(want, -T.limit, T.limit);
+    }
+    const d = T.limit < Math.PI ? want - T.yaw : wrapAngle(want - T.yaw),
+      step = T.rate * dt;
+    T.yaw = T.limit < Math.PI ? T.yaw + clamp(d, -step, step) : wrapAngle(T.yaw + clamp(d, -step, step));
+  }
+
   hpInCone(u, hp, x, y, z) {
-    const turret = hp.turret >= 0,
+    const spin = hp.onTurret && u.turretAim ? u.turretAim.yaw : 0,
+      turret = hp.turret >= 0,
       F = turret ? hp.attach : hp.frame,
       o = F ? null : hp.fireLocal[0] || hp.local;
     const ox = F ? F.ox : o.x,
       oy = F ? F.oy : o.y,
       oz = F ? F.oz : o.z || 0;
-    unitOut(u, ox, oy, oz, _uo);
-    unitIn(u, x - (u.x + _uo.x), y - (u.y + _uo.y), z - ((u.z || 0) + _uo.z), _ui);
+    unitOut(u, ox, oy, oz, _uo, spin);
+    unitIn(u, x - (u.x + _uo.x), y - (u.y + _uo.y), z - ((u.z || 0) + _uo.z), _ui, spin);
     const ax = _ui.x,
       ay = _ui.y,
       dz = _ui.z;
@@ -4648,7 +5163,7 @@ export class World {
           : { range: hp.range, damage: hp.projDamage }
     );
     if (ok === false) return false;
-    if (hp.fireSfx) this.audio.play(hp.fireSfx, x, y);
+    this.audio.playFrom(u, weaponFireSound(u.type, hp), x, y);
     return true;
   }
 
@@ -4937,22 +5452,43 @@ export class World {
 
   detonate(proj, owner, x, y, z, scale = 1, big = false) {
     const range = proj.num('Projectile_Blast_Area_Range', 150) * scale,
-      dmg = proj.num('Projectile_Blast_Area_Damage', 0) || proj.num('Projectile_Damage', 100);
-    this.fx.explosion(
-      x,
-      y,
-      z,
-      Math.min(600, range * 0.8),
-      big || range > 300,
-      particleFile(proj.str('Projectile_Lifetime_Detonation_Particle')) || particleFile(proj.str('Projectile_Object_Detonation_Particle'))
-    );
-    this.audio.play(proj.str('Projectile_SFXEvent_Detonate') || 'Unit_Star_Destroyer_Death_SFX', x, y);
+      dmg = proj.num('Projectile_Blast_Area_Damage', 0) || proj.num('Projectile_Damage', 100),
+      healing = proj.bool('Projectile_Instant_Heal_On_Detonation'),
+      detonationParticle =
+        particleFile(proj.str('Projectile_Lifetime_Detonation_Particle')) || particleFile(proj.str('Projectile_Object_Detonation_Particle'));
+    if (healing) this.fx.made?.(detonationParticle, x, y, z);
+    else this.fx.explosion(x, y, z, Math.min(600, range * 0.8), big || range > 300, detonationParticle);
+    const sfx = proj.str('Projectile_SFXEvent_Detonate') || (healing ? '' : 'Unit_Star_Destroyer_Death_SFX');
+    if (sfx) this.audio.play(sfx, x, y);
     this.areaDamage(x, y, range, dmg, proj.str('Damage_Type'), owner, {
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
       proj,
       z
     });
+    if (healing && owner) this.instantHeal(proj, owner, x, y);
+  }
+
+  instantHeal(proj, owner, x, y) {
+    const R = proj.num('Projectile_Instant_Heal_Radius', 100),
+      add = proj.num('Projectile_Instant_Heal_Health_Increase', 0),
+      cats = proj
+        .str('Projectile_Instant_Heal_Targets_Category_Mask')
+        .split(/[|,\s]+/)
+        .filter(Boolean)
+        .map(c => c.toUpperCase()),
+      file = particleFile(proj.str('Projectile_Instant_Heal_Spawn_Effect'));
+    const team = owner.team || owner.player?.team;
+    for (const u of this.units) {
+      if (u.dead || u.hyper || u.player.team !== team || (u.x - x) ** 2 + (u.y - y) ** 2 > R * R) continue;
+      if (cats.length) {
+        const has = u.type.categories();
+        if (!cats.some(c => has.has(c))) continue;
+      }
+      if (u.health >= u.maxHealth) continue;
+      u.health = Math.min(u.maxHealth, u.health + add);
+      if (file && this.viewerSees(u)) this.fx.attachFx?.(u, file, 1);
+    }
   }
 
   delayed(seconds, x, y, z, fn) {
@@ -5004,8 +5540,19 @@ export class World {
       for (const u of this.units) {
         if (u.dead) continue;
         let r = (u.type._missileShield ??= u.type.num('Passive_Missile_Shield_Radius', 0));
-        if (u.abilities.length && u.isActive('MISSILE_SHIELD')) r = u.abilityState('MISSILE_SHIELD').def.node.num('Effective_Radius', r);
-        if (u.abilities.length && u.isActive('SENSOR_JAMMING')) r = u.abilityState('SENSOR_JAMMING').def.node.num('Effective_Radius', r);
+        const abilities = u.abilities;
+        if (abilities.length) {
+          // The first ability of each kind decides, as abilityState would pick it.
+          let shield = null,
+            jamming = null;
+          for (const a of abilities) {
+            const kind = a.def.kind;
+            if (kind === 'MISSILE_SHIELD') shield ||= a;
+            else if (kind === 'SENSOR_JAMMING') jamming ||= a;
+          }
+          if (shield && shield.active) r = shield.def.node.num('Effective_Radius', r);
+          if (jamming && jamming.active) r = jamming.def.node.num('Effective_Radius', r);
+        }
         if (r > 0) deflect.push(u, r);
       }
     let n = 0;
@@ -5137,14 +5684,17 @@ export class World {
           hitPart = null,
           ht = 2;
         const hg = this.hitGrid,
-          C = HIT_CELL;
+          C = HIT_CELL,
+          shotTeam = this.hitTeams.get(p.team),
+          list = shotTeam === undefined || this.hitTeams.size > HIT_TEAMS ? HIT_TEAMS : shotTeam;
+        if (list === HIT_TEAMS && !this.hitWhole) this.fillHitGrid(false, true);
         const cx0 = Math.floor(Math.min(x0, p.x) / C),
           cx1 = Math.floor(Math.max(x0, p.x) / C),
           cy0 = Math.floor(Math.min(y0, p.y) / C),
           cy1 = Math.floor(Math.max(y0, p.y) / C);
         for (let ix = cx0; ix <= cx1; ix++)
           for (let iy = cy0; iy <= cy1; iy++) {
-            const l = hg.get(ix * 65536 + iy);
+            const l = hg.get((ix * 65536 + iy) * HIT_LISTS + list);
             if (l)
               for (const o of l) {
                 if (o.dead || o.player.team === p.team) continue;
@@ -5242,13 +5792,39 @@ export class World {
     ps.length = n;
   }
 
+  // Each cell keeps its units in unit order, once for every team as the units that team's shots can hit (the
+  // other teams' units) and once whole for shots of a team that has none in the grid. A shot then walks only
+  // possible targets, in the order the whole list would give them.
   makeHitGrid() {
     const hg = this.hitGrid || (this.hitGrid = new Map()),
-      C = HIT_CELL;
-    for (const l of hg.values()) l.length = 0;
+      teams = (this.hitTeams ||= new Map()),
+      hitters = (this._hitters ||= []);
+    if (hg.size > 1 << 16) hg.clear();
+    else for (const l of hg.values()) l.length = 0;
+    teams.clear();
+    hitters.length = 0;
+    this.hitWhole = false;
     for (const o of this.units) {
-      if (o.dead || o.hyper || !o.targetableUnit || o.player.id < 0) continue;
+      if (o.dead || o.hyper || !o.targetableUnit || (o.player.id < 0 && !this.razable(o))) continue;
       if (!(o.type.collidable ??= o.type.bool('Collidable_By_Projectile_Living', false))) continue;
+      hitters.push(o);
+      if (!teams.has(o.player.team)) teams.set(o.player.team, teams.size);
+    }
+    const split = teams.size <= HIT_TEAMS;
+    let whole = !split;
+    if (!whole) for (const p of this.projectiles) if (!teams.has(p.team)) whole = true;
+    this.fillHitGrid(split, whole);
+  }
+
+  // Files the grid's units into the per-team lists (split) and the whole lists (whole).
+  fillHitGrid(split, whole) {
+    const hg = this.hitGrid,
+      C = HIT_CELL,
+      teams = this.hitTeams;
+    this.hitWhole = whole || this.hitWhole;
+    const teamLists = split ? teams.size : 0;
+    for (const o of this._hitters) {
+      const own = split ? teams.get(o.player.team) : -1;
       const r = Math.max(
         o.hitA ? (o.hitReach ??= Math.hypot(o.hitA, o.hitB) + Math.abs(o.hitF) + Math.abs(o.hitL)) : o.hitRadius,
         o.collR || 0,
@@ -5260,10 +5836,18 @@ export class World {
         y1 = Math.floor((o.y + r) / C);
       for (let ix = x0; ix <= x1; ix++)
         for (let iy = y0; iy <= y1; iy++) {
-          const k = ix * 65536 + iy;
-          let l = hg.get(k);
-          if (!l) hg.set(k, (l = []));
-          l.push(o);
+          const cell = (ix * 65536 + iy) * HIT_LISTS;
+          for (let t = 0; t < teamLists; t++) {
+            if (t === own) continue;
+            let l = hg.get(cell + t);
+            if (!l) hg.set(cell + t, (l = []));
+            l.push(o);
+          }
+          if (whole) {
+            let l = hg.get(cell + HIT_TEAMS);
+            if (!l) hg.set(cell + HIT_TEAMS, (l = []));
+            l.push(o);
+          }
         }
     }
   }
@@ -5288,76 +5872,6 @@ export class World {
     c[4] = Math.abs(sa) * hx + Math.abs(ca) * hy;
     c[5] = (b.max.z - b.min.z) * 0.5 * s;
     return c;
-  }
-
-  lookStep(o, x0, y0, z0, x1, y1, z1) {
-    const B = o.lookBox;
-    if (!B) return o.coll ? this.meshStep(o, x0, y0, z0, x1, y1, z1, true) : -1;
-    this.toModel(o, x0, y0, z0, _ms0);
-    this.toModel(o, x1, y1, z1, _ms1);
-    const ox = _ms0.x,
-      oy = _ms0.y,
-      oz = _ms0.z;
-    if (ox >= B[0] && ox <= B[3] && oy >= B[1] && oy <= B[4] && oz >= B[2] && oz <= B[5]) return -2;
-    const dx = _ms1.x - ox,
-      dy = _ms1.y - oy,
-      dz = _ms1.z - oz;
-    let t0 = 0,
-      t1 = 1;
-    for (let k = 0; k < 3; k++) {
-      const p = k === 0 ? ox : k === 1 ? oy : oz,
-        d = k === 0 ? dx : k === 1 ? dy : dz;
-      if (Math.abs(d) < 1e-12) {
-        if (p < B[k] || p > B[k + 3]) return -1;
-        continue;
-      }
-      let a = (B[k] - p) / d,
-        c = (B[k + 3] - p) / d;
-      if (a > c) {
-        const w = a;
-        a = c;
-        c = w;
-      }
-      if (a > t0) t0 = a;
-      if (c < t1) t1 = c;
-      if (t0 > t1) return -1;
-    }
-    return t0 < 1 ? t0 : -1;
-  }
-
-  toModel(o, x, y, z, out) {
-    const k = 1 / (o.scale || 1),
-      a = -((o.heading || 0) + Math.PI / 2),
-      c = Math.cos(a),
-      s = Math.sin(a),
-      P = o.pitch || 0,
-      R = o.roll || 0;
-    x -= o.x;
-    y -= o.y;
-    z -= o.z;
-    let X = x * c - y * s,
-      Y = x * s + y * c,
-      Z = z;
-    if (P) {
-      const cp = Math.cos(P),
-        sp = Math.sin(P),
-        y2 = Y * cp - Z * sp,
-        z2 = Y * sp + Z * cp;
-      Y = y2;
-      Z = z2;
-    }
-    if (R) {
-      const cr = Math.cos(-R),
-        sr = Math.sin(-R),
-        x2 = X * cr + Z * sr,
-        z2 = -X * sr + Z * cr;
-      X = x2;
-      Z = z2;
-    }
-    out.x = X * k;
-    out.y = Y * k;
-    out.z = Z * k;
-    return out;
   }
 
   meshStep(o, x0, y0, z0, x1, y1, z1, bare = false) {
@@ -5532,6 +6046,29 @@ export class World {
     return v;
   }
 
+  nextAttackerDecay(u) {
+    const period = ATTACKER_DECAY_FRAMES / LOGIC_FPS,
+      phase = (Math.abs(u.id | 0) % ATTACKER_DECAY_FRAMES) / LOGIC_FPS,
+      next = phase + Math.ceil((this.time - phase) / period) * period;
+    return next > this.time ? next : next + period;
+  }
+
+  decayAttackers(u) {
+    const records = u.hurtBy;
+    if (records) {
+      const drop = (u.maxHealth + u.maxShield) * (this.attackerDecayStep ??= db.constants.num('AI_SpaceThreatDecayStep', 0.05));
+      for (const [attacker, record] of records) {
+        record.tracked -= drop;
+        if (!(record.tracked > 0)) records.delete(attacker);
+      }
+    }
+    if (records && records.size) u.hurtByNext += ATTACKER_DECAY_FRAMES / LOGIC_FPS;
+    else {
+      u.hurtBy = undefined;
+      u.hurtByNext = undefined;
+    }
+  }
+
   hurtBy(v, o) {
     const by = o.squad || o;
     for (const u of v.isSquad ? v.fighters : [v]) {
@@ -5585,10 +6122,19 @@ export class World {
       if (rate(was) === 1 || left <= lead.type.num('Targeting_Stickiness_Time_Threshold', 0)) best = was;
     }
     if (!best) {
-      for (const o of this.units) {
-        if (o.dead || o.player.team === s.player.team || o.player.id < 0 || !o.targetableUnit || o.hyper || !(o.seenBy & s.player.bit))
-          continue;
-        if (!inWeapon(o) && !respond(o)) continue;
+      const team = s.player.team,
+        sight = s.player.bit;
+      const candidates = this.unitsAround(
+        lead,
+        reach,
+        range < 0 ? null : anchor,
+        hull + range + ext + reach,
+        o =>
+          !(o.dead || o.player.team === team || o.player.id < 0 || !o.targetableUnit || o.hyper || !(o.seenBy & sight)) &&
+          (inWeapon(o) || respond(o)),
+        this.squadPickCandidates
+      );
+      for (const o of candidates) {
         const r = rate(o);
         if (r < 0) continue;
         if (!best) {
@@ -5795,7 +6341,7 @@ export class World {
     s.cruise = undefined;
     const wing = ord.wing && (ord.kind === 'move' || ord.kind === 'attackmove' || ord.kind === 'attack') ? ord.wing : null,
       esc = wing && wing.escort && s.fighters[0] ? this.escortGoal(s, wing) : null;
-    if (ord.kind === 'attack') tgt = esc ? null : ord.target && !ord.target.dead ? ord.target : null;
+    if (ord.kind === 'attack') tgt = esc ? null : ord.target && !ord.target.dead && !this.befriended(s, ord.target) ? ord.target : null;
     if (!esc && !tgt && s.dogKey >= 0 && (ord.kind === 'attack' || s.target)) {
       const e = this.dogEnemy(s);
       if (e) {
@@ -5811,7 +6357,7 @@ export class World {
     }
     const lead = s.fighters[0];
     if (ord.kind === 'attack' && !esc) s.fireTarget = tgt;
-    else if (ord.kind === 'attack' && ord.target && !ord.target.dead) s.fireTarget = ord.target;
+    else if (ord.kind === 'attack' && ord.target && !ord.target.dead && !this.befriended(s, ord.target)) s.fireTarget = ord.target;
     else if (s.scanTimer <= 0 && lead) {
       s.scanTimer = 1 + simRandom() * 0.5;
       if (ord.kind === 'idle' && s.homeOf !== ord) {
@@ -5985,10 +6531,20 @@ export class World {
       }
     }
     if (!w.follow) return w.at;
-    const o = sh.order;
-    if (o.kind === 'attack' && sh.slotAt && o.offset) return sh.slotAt;
-    if ((o.kind === 'move' || o.kind === 'attackmove') && o.x !== undefined) return o;
-    return sh;
+    const o = sh.order,
+      base = o.kind === 'attack' && sh.slotAt && o.offset ? sh.slotAt : (o.kind === 'move' || o.kind === 'attackmove') && o.x !== undefined ? o : sh;
+    const mates = w.squads.filter(q => !q.dead && q.order.wing === w);
+    if (!mates.length) return base;
+    const k = mates.indexOf(s),
+      side = (Math.max(0, k) - (mates.length - 1) / 2) * ESCORT_SPACING,
+      back = -(sh.radius || 0) * 0.5,
+      c = Math.cos(sh.heading),
+      n = Math.sin(sh.heading),
+      at = (s.escortAt ||= { x: 0, y: 0, z: 0 });
+    at.x = base.x + c * back - n * side;
+    at.y = base.y + n * back + c * side;
+    at.z = base.z ?? sh.z;
+    return at;
   }
 
   escortSpeed(s, w, lead) {
@@ -5996,8 +6552,8 @@ export class World {
     if (!w.follow) return group;
     const sh = w.escort,
       v = sh.cruise || sh.maxSpeed || 0,
-      ahead = (lead.x - sh.x) * Math.cos(sh.heading) + (lead.y - sh.y) * Math.sin(sh.heading);
-    return Math.min(group, ahead > 20 ? v * 0.5 : v * 2);
+      ahead = (lead.x - sh.x) * Math.cos(sh.heading) + (lead.y - sh.y) * Math.sin(sh.heading) + (sh.radius || 0) * 0.5;
+    return Math.min(group, v * clamp(1 - ahead / ESCORT_EASE, 0.5, 2));
   }
 
   idleCell(s, p) {
@@ -6099,52 +6655,6 @@ export class World {
         follow: t.num('Minimum_Follow_Distance', 0)
       })
     );
-  }
-
-  fly(u, tx, ty, tz, want, dt, k = 1, over = true) {
-    const F = this.flight(u),
-      st = u.fstate;
-    u.roll ||= 0;
-    tx = clamp(tx, this.min.x, this.max.x);
-    ty = clamp(ty, this.min.y, this.max.y);
-    let err = wrapAngle(Math.atan2(ty - u.y, tx - u.x) - u.heading);
-    const lift = F.lift * (this.liftScale || 1);
-    if (st.loop && Math.abs(err) < LOOP_KEEP) st.loop = undefined;
-    if (!st.loop && over && !this.noLoops && F.lift > 0 && Math.abs(err) > LOOP_OVER) {
-      st.loop = Math.atan2(tz - u.z, Math.hypot(tx - u.x, ty - u.y)) - (u.pitch || 0) > 0 ? 1 : -1;
-    }
-    if (st.loop) {
-      u.pitch = (u.pitch || 0) + st.loop * F.lift * dt * k;
-      u.roll += clamp(-u.roll, -F.roll * dt, F.roll * dt);
-      if (Math.abs(u.pitch) >= Math.PI / 2) {
-        u.pitch = (Math.PI - Math.abs(u.pitch) - F.lift / LOGIC_FPS) * Math.sign(u.pitch);
-        u.heading = wrapAngle(u.heading + Math.PI);
-        u.roll = wrapAngle(u.roll + Math.PI);
-        st.loop = undefined;
-        u.flip = true;
-      }
-    } else {
-      if (Math.abs((u.turnRate * wrapAngle(u.roll)) / F.roll + err) > Math.PI) err -= Math.sign(err) * 2 * Math.PI;
-      const bank = -clamp(err, -F.bank, F.bank),
-        rr = F.roll * (this.rollScale || 1);
-      u.roll += clamp(bank - u.roll, -rr * dt, rr * dt);
-      if (!(u.roll * bank < 0) || Math.abs(u.roll) < 0.02)
-        u.heading = wrapAngle(u.heading + clamp(err, -u.turnRate * dt * k, u.turnRate * dt * k));
-    }
-    const a = (F.thrust || u.accel) * dt * k;
-    u.speed += clamp(want - u.speed, -a, a);
-    if (!st.loop && F.lift > 0) {
-      const h = Math.max(Math.hypot(tx - u.x, ty - u.y), u.speed / Math.max(0.1, u.turnRate)),
-        p = u.pitch || 0;
-      const level = (Math.abs(p) / lift) * u.speed;
-      const dz = (tz - u.z) * (h < level ? h / level : 1);
-      u.pitch = p + clamp(Math.atan2(dz, h) - p, -lift * dt * k, lift * dt * k);
-    }
-    const flat = Math.cos(u.pitch || 0);
-    u.x = clamp(u.x + Math.cos(u.heading) * u.speed * flat * dt, this.min.x, this.max.x);
-    u.y = clamp(u.y + Math.sin(u.heading) * u.speed * flat * dt, this.min.y, this.max.y);
-    if (st.loop || F.lift > 0) u.z += Math.sin(u.pitch || 0) * u.speed * dt;
-    else u.z += (tz - u.z) * Math.min(1, dt * 0.8);
   }
 
   dogfight(u, s, t, lead, top, low, st) {
@@ -6375,17 +6885,19 @@ export class World {
       }
     }
     st.mode = tgt ? 'attack' : 'form';
-    let away = this.probe(u, st, lead === u, dt);
-    if (!away && this.detour) away = this.detour(u, gx, gy, gz);
-    if (gz !== gz) gz = u.type.num('Layer_Z_Adjust', 0) + 35 + (u.squad && u.squad.stacked && u.slot ? u.slot.z : (u.id * 37) % 50);
-    if (away) {
-      gx = away.x;
-      gy = away.y;
-      gz = away.z;
-      if (away.hit && low > 0) {
-        const o = s && s.order;
-        want = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
-      }
+    const gzDefault = gz !== gz ? u.type.num('Layer_Z_Adjust', 0) + 35 + (u.squad && u.squad.stacked && u.slot ? u.slot.z : (u.id * 37) % 50) : gz;
+    let wantIfHit = NaN;
+    if (low > 0) {
+      const o = s && s.order;
+      wantIfHit = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
+    }
+    // Battlefront mode hooks: a detour around a hangar wins over the evade jink; the obstacle probe in the move
+    // step still overrides both.
+    const around = this.detour ? this.detour(u, gx, gy, gz !== gz ? gzDefault : gz) : null;
+    if (around) {
+      gx = around.x;
+      gy = around.y;
+      gz = around.z;
     } else if (this.evade) {
       const E = this.evade(u, top);
       if (E) {
@@ -6395,9 +6907,29 @@ export class World {
         want = E.v;
       }
     }
-    this.fly(u, gx, gy, gz, want, dt, k, !(mode === 'idle' && !tgt));
-    u.syncObj();
+    st.fireAt = fireAt;
+    this.fighterMoves.request(u, gx, gy, gz, gzDefault, want, wantIfHit, k, !(mode === 'idle' && !tgt), lead === u);
+  }
 
+  // Every fighter that decided where to go this step moves together (on the job threads when there are any),
+  // then fires in unit order from where it ended up.
+  moveFighters(dt) {
+    const from = performance.now();
+    this.fighterDecisions.run(dt);
+    const moveFrom = performance.now();
+    this.stepTimes.decide += moveFrom - from;
+    const moved = this.fighterMoves.run(dt);
+    const fireFrom = performance.now();
+    if (this.keepOut) for (const u of moved) if (!u.dead && !u.suspended) this.keepOut(u, dt);
+    for (const u of moved) if (!u.dead && !u.suspended) this.fireFighterWeapons(u, dt);
+    this.stepTimes.move += fireFrom - moveFrom;
+    this.stepTimes.fire += performance.now() - fireFrom;
+  }
+
+  fireFighterWeapons(u, dt) {
+    const st = u.fstate,
+      fireAt = st.fireAt;
+    st.fireAt = null;
     const w = u.weapon;
     if (u.cloaked) return;
     if (!w) {
@@ -6534,47 +7066,4 @@ export class World {
     return true;
   }
 
-  probe(u, st, leader, dt) {
-    const p = u.pitch || 0,
-      flat = Math.cos(p),
-      ex = Math.cos(u.heading) * flat,
-      ey = Math.sin(u.heading) * flat,
-      ez = Math.sin(p);
-    const v = u.speed * (2 / Math.max(0.05, u.turnRate)) * (leader ? 2 : 1),
-      G = this.obstacleGrid;
-    let hit = null;
-    if (v >= 1 && G) {
-      const near = G.get(Math.floor(u.x / PROBE_CELL) * 65536 + Math.floor(u.y / PROBE_CELL));
-      if (near) {
-        const d = u.speed / LOGIC_FPS,
-          x1 = u.x + ex * v,
-          y1 = u.y + ey * v,
-          z1 = u.z + ez * v;
-        for (const o of near) {
-          if (o === u) continue;
-          const c = o.cull;
-          if (!c || Math.abs(u.x - c[0]) > c[3] + d || Math.abs(u.y - c[1]) > c[4] + d || Math.abs(u.z - c[2]) > c[5] + d) continue;
-          const t = this.lookStep(o, u.x, u.y, u.z, x1, y1, z1);
-          if (t === -2) break;
-          if (t >= 0) {
-            hit = o;
-            break;
-          }
-        }
-      }
-    }
-    if (hit) {
-      st.avoid = 15 / LOGIC_FPS;
-      const ax = u.x - hit.x,
-        ay = u.y - hit.y,
-        az = u.z - hit.z;
-      return ax || ay || az ? { x: u.x + ax, y: u.y + ay, z: u.z + az, hit: true } : { x: u.x + 1, y: u.y, z: u.z, hit: true };
-    }
-    if (st.avoid > 0) {
-      st.avoid -= dt;
-      const k = (u.speed * 10) / LOGIC_FPS;
-      return { x: u.x + ex * k, y: u.y + ey * k, z: u.z + ez * k, hit: false };
-    }
-    return null;
-  }
 }

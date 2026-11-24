@@ -2,7 +2,6 @@ import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
 import { loadALO } from './alo.js';
 import { loadTexture, whiteTexture, blackTexture } from './dds.js';
-import { rockTextures, rockBake } from './rockbake.js';
 import { gfx } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
 import { effectInfo, effectLOD, selectEffectTechnique } from './fxo.js';
@@ -30,6 +29,7 @@ export const lighting = {
   shadowMatrix: { value: new THREE.Matrix4() },
   shadowOn: { value: 0 },
   shadowTexel: { value: 1 / 2048 },
+  shadowTint: { value: new THREE.Color(-1, -1, -1) },
   fogTint: { value: new THREE.Color(0.8, 0.8, 0.8) },
   fogRange: { value: new THREE.Vector2(0, 0) },
   fowMap: {
@@ -186,6 +186,7 @@ float fillTerm(vec3 n, vec3 d) {
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowOn, shadowTexel;
+uniform vec3 shadowTint;
 float sunlit(vec3 wp, vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec3 p = (shadowMatrix * vec4(wp + n * 3.0, 1.0)).xyz;
@@ -198,7 +199,7 @@ float sunlit(vec3 wp, vec3 n) {
   s += texture(shadowMap, vec3(p.xy + vec2(o, o), d));
   s /= 6.0;
   vec2 e = min(p.xy, 1.0 - p.xy);
-  return mix(1.0, mix(0.38, 1.0, s), smoothstep(0.0, 0.06, min(e.x, e.y)));
+  return mix(1.0, s, smoothstep(0.0, 0.06, min(e.x, e.y)));
 }
 #endif
 uniform vec3 fogTint; uniform vec2 fogRange;
@@ -320,7 +321,12 @@ void main() {
   #ifdef DETAIL
   gn = n;
   #endif
-  float sun = sunlit(vWorldPos, normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0));
+  float shadowLit = sunlit(vWorldPos, normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0));
+  #ifdef SELF_SHADOW
+  if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
+  #endif
+  bool mapShadow = shadowTint.x >= 0.0;
+  float sun = mapShadow ? 1.0 : mix(0.38, 1.0, shadowLit);
   #ifdef BUMP
   float sunTerm = max(dot(n, sunDir), 0.0);
   #else
@@ -358,6 +364,7 @@ void main() {
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
   col = mix(fogTint, col, haze(vWorldPos));
+  if (mapShadow) col *= mix(shadowTint, vec3(1.0), shadowLit);
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
   gl_FragColor = vec4(col, base.a * opacity * ls.a);
@@ -382,7 +389,7 @@ function planetEffectInfo() {
 }
 
 function makePlanetMaterial(p) {
-  const c3 = (v, d) => (v ? new THREE.Color(v[0], v[1], v[2]) : new THREE.Color(d, d, d));
+  const c3 = (v, d) => (Array.isArray(v) ? new THREE.Color(v[0], v[1], v[2]) : new THREE.Color(d, d, d));
   const detail = gfx.shader | 0,
     requests = [];
   const definesFor = lod => (lod === 0 ? { PLANET_FIXED: 1 } : lod === 2 ? { PLANET_DX8: 1 } : {});
@@ -544,6 +551,7 @@ function makeShieldMaterial(p, format) {
 
 const materialCache = new Map();
 export const instanceable = new WeakSet();
+export const alphaInstanceable = new WeakSet();
 export const skinBatchable = new WeakSet();
 const MAX_BONES = 24;
 const DEPTH_FRAG = `
@@ -596,11 +604,17 @@ function keepSkyAtlas() {
   return c;
 }
 
-function makeMaterial(mat, format, teamColor) {
+function emissiveAdditiveColor(emissive) {
+  const level = Math.min(1, Math.max(0, 1 + (Number(emissive) || 0)));
+  return new THREE.Color(level, level, level);
+}
+
+function makeMaterial(mat, format, teamColor, selfShadow = false) {
   const shader = mat.shader;
   const p = mat.params;
   const nebula = shader === 'nebula.fx';
-  const nativeAdditive = /^(mesh|rskin)additive(vcolor|2x)?\.fx$/.test(shader) || nebula;
+  const emissiveAdditive = shader === 'meshadditiveemissive.fx';
+  const nativeAdditive = /^(mesh|rskin)additive(vcolor|2x)?\.fx$/.test(shader) || emissiveAdditive || nebula;
   const uvScrollRate = nativeAdditive ? (p.UVScrollRate || [0, 0]).map(v => v * (nebula ? 3 : 1)) : null;
   const skinned = /RSkin|B4I4/.test(format);
   const key =
@@ -623,15 +637,15 @@ function makeMaterial(mat, format, teamColor) {
           format.replace(/RSkin|B4I4/, 'S').endsWith('C'),
           skinned,
           teamColor ? teamColor.getHexString() : '-',
-          (p.Emissive || []).join(),
-          (p.Diffuse || []).join(),
-          (p.Specular || []).join(),
+          String(p.Emissive ?? ''),
+          String(p.Diffuse ?? ''),
+          String(p.Specular ?? ''),
           p.Shininess ?? '',
-          (p.Color || []).join(),
+          String(p.Color ?? ''),
           p.FowDimAllowed ?? '',
           uvScrollRate?.slice(0, 2).join() || '',
           gfx.shader | 0,
-          /^w_asteroid00\.tga$/i.test(p.BaseTexture || '') ? rockBake() : ''
+          selfShadow ? 'shadowed' : ''
         ].join('|');
   let m = materialCache.get(key);
   if (m) return m;
@@ -669,13 +683,14 @@ function makeMaterial(mat, format, teamColor) {
   else if (shader.includes('gloss')) defines.GLOSS = 1;
   if (format.endsWith('C')) defines.USE_VCOLOR = 1;
   if (FOW_DIMMED.test(shader) && p.FowDimAllowed !== 0 && p.FowDimAllowed !== false) defines.FOW_DIM = 1;
-  const rock4k = !unlit && /^w_asteroid00\.tga$/i.test(p.BaseTexture || '') ? rockTextures() : null;
-  const rocky = !rock4k && !unlit && /asteroid/i.test(p.BaseTexture || '');
+  const rocky = !unlit && /asteroid/i.test(p.BaseTexture || '');
   if (rocky) defines.DETAIL = 1;
-  if (rock4k) defines.BUMP = 1;
   if (skinned) defines.SKINNED = 1;
-  const c3 = (v, d) => (v ? new THREE.Color(v[0], v[1], v[2]) : new THREE.Color(d, d, d));
-  const diffuse = c3(nativeAdditive ? p.Color : p.Diffuse || p.Color, 1);
+  if (selfShadow && !unlit) defines.SELF_SHADOW = 1;
+  const c3 = (v, d) => (Array.isArray(v) ? new THREE.Color(v[0], v[1], v[2]) : new THREE.Color(d, d, d));
+  const diffuse = emissiveAdditive
+    ? emissiveAdditiveColor(p.Emissive)
+    : c3(nativeAdditive ? p.Color : p.Diffuse || p.Color, 1);
   if (shader === 'meshadditive2x.fx') diffuse.multiplyScalar(2);
   m = new THREE.ShaderMaterial({
     vertexShader: VERT,
@@ -684,11 +699,10 @@ function makeMaterial(mat, format, teamColor) {
     uniforms: {
       ...lighting,
       ...boltLights,
-      map: { value: rock4k ? rock4k.map : p.BaseTexture ? loadTexture(p.BaseTexture) : whiteTexture() },
+      map: { value: p.BaseTexture ? loadTexture(p.BaseTexture) : whiteTexture() },
       normalMap: {
-        value: rock4k
-          ? rock4k.normalMap
-          : (defines.BUMP || defines.SPECGLOW || defines.REFLECT) && p.NormalTexture
+        value:
+          (defines.BUMP || defines.SPECGLOW || defines.REFLECT) && p.NormalTexture
             ? loadTexture(p.NormalTexture)
             : defines.SPECGLOW
               ? blackTexture()
@@ -729,6 +743,8 @@ function makeMaterial(mat, format, teamColor) {
   }
   m.userData.additive = additive;
   m.userData.alpha = alpha;
+  if (shader === 'skydome.fx') m.userData.ignoresLightScale = true;
+  if (emissiveAdditive) m.userData.lightScaleGain = Math.max(1, 1 + (Number(p.Emissive) || 0));
   const base = m.uniforms.map.value;
   if (additive && base?.userData?.ready)
     base.userData.ready.then(t => {
@@ -737,6 +753,7 @@ function makeMaterial(mat, format, teamColor) {
   if (alpha) shaderStates(shader, m);
   m.userData.depthOk = !(additive || alpha);
   if (!skinned && !alpha) instanceable.add(m);
+  if (!skinned && alpha) alphaInstanceable.add(m);
   if (skinned && !alpha) skinBatchable.add(m);
   materialCache.set(key, m);
   hideWithoutShader(shader, m);
@@ -940,6 +957,71 @@ function buildGeometry(model, g) {
   return geo;
 }
 
+const RIG_PARTS = {
+  CLAV: 'CLAV',
+  CLAVICLE: 'CLAV',
+  SHOULDER: 'CLAV',
+  BICEP: 'BICEP',
+  UPPERARM: 'BICEP',
+  ARM: 'BICEP',
+  FARM: 'FARM',
+  FOREARM: 'FARM',
+  HAND: 'HAND',
+  THIGH: 'THIGH',
+  UPLEG: 'THIGH',
+  CALF: 'CALF',
+  LEG: 'CALF',
+  SHIN: 'CALF',
+  FOOT: 'FOOT',
+  PELVIS: 'PELVIS',
+  HIPS: 'PELVIS',
+  NECK: 'NECK',
+  HEAD: 'HEAD',
+  CHEST: 'CHEST',
+  TORSO: 'TORSO'
+};
+
+function rigKey(name) {
+  let part = String(name)
+      .toUpperCase()
+      .replace(/^MIXAMORIG:/, '')
+      .replace(/^BIP0?1(?=[ _]|$)[ _]?/, '')
+      .replace(/^B_/, ''),
+    side = '',
+    match;
+  if ((match = part.match(/^(LEFT|RIGHT)(.+)$/))) [side, part] = [match[1][0], match[2]];
+  else if ((match = part.match(/^([LR])[ _.](.+)$/))) [side, part] = [match[1], match[2]];
+  else if ((match = part.match(/^(.+)[ _.]([LR])$/))) [side, part] = [match[2], match[1]];
+  part = part.replace(/[ _.]/g, '');
+  const spine = !side && part.match(/^SPINE(\d*)$/);
+  if (spine) return 'SPINE' + (spine[1] || '0');
+  const role = RIG_PARTS[part];
+  return role ? role + (side ? '_' + side : '') : null;
+}
+
+function rigIndex(bones) {
+  const index = new Map(),
+    spines = [];
+  for (const bone of bones) {
+    const key = rigKey(bone.name);
+    if (!key) continue;
+    if (key.startsWith('SPINE')) spines.push([Number(key.slice(5)), bone]);
+    else if (!index.has(key)) index.set(key, bone);
+  }
+  const head = index.get('HEAD'),
+    aboveHead = new Set();
+  for (let bone = head?.parent; bone; bone = bone.parent) aboveHead.add(bone);
+  const headSpines = spines.filter(([, bone]) => aboveHead.has(bone));
+  if (headSpines.length) spines.splice(0, spines.length, ...headSpines);
+  spines.sort((a, b) => a[0] - b[0]);
+  if (spines.length) {
+    if (!index.has('SPINE')) index.set('SPINE', spines[0][1]);
+    if (!index.has('CHEST') && spines.length > 1) index.set('CHEST', spines[spines.length - 1][1]);
+    if (!index.has('TORSO') && spines.length > 1) index.set('TORSO', spines[1][1]);
+  }
+  return index;
+}
+
 export class ModelInstance {
   constructor() {
     this.root = new THREE.Group();
@@ -960,9 +1042,16 @@ export class ModelInstance {
     this.dirty = false;
     this.skinMask = null;
     this.skinPin = null;
+    this.rigIndex = null;
   }
   bone(name) {
-    return name ? this.boneByName.get(name.toUpperCase()) : undefined;
+    if (!name) return undefined;
+    const exact = this.boneByName.get(name.toUpperCase());
+    if (exact) return exact;
+    const key = rigKey(name);
+    if (!key) return undefined;
+    this.rigIndex ||= rigIndex(this.bones);
+    return this.rigIndex.get(key);
   }
 
   syncFromBones() {
@@ -1041,7 +1130,73 @@ export class ModelInstance {
   }
 }
 
-const NO_EULER = () => {};
+// The rest pose of a bone is the same in every copy of a model and nothing writes to it, so each
+// model keeps one set and every copy points at it. Bones never use lookAt or carry animations, so
+// they share one up vector and one empty list as well. Big fleets build hundreds of bones per ship.
+const restPoses = new WeakMap();
+const BONE_UP = new THREE.Vector3(0, 1, 0);
+const NO_ANIMATIONS = Object.freeze([]);
+const BONE_LAYERS = new THREE.Layers();
+const BONE_ROTATION = new THREE.Euler();
+const BONE_VIEW_MATRIX = new THREE.Matrix4();
+const BONE_NORMAL_MATRIX = new THREE.Matrix3();
+let nextBoneId = -1;
+
+// A bone is a plain scene node that is never drawn, never raycast on its own and only turned
+// through its quaternion. The full Object3D constructor gives every node its own rotation with
+// two change closures, a view and a normal matrix, layers, an up vector and a uuid; a ship with
+// its turrets carries hundreds of bones, so bones share those parts. Only the pose (position,
+// quaternion, scale, matrix, matrixWorld), the children and the user data are their own.
+function makeBoneNode(name) {
+  const bone = Object.create(THREE.Object3D.prototype);
+  Object.defineProperty(bone, 'id', { value: nextBoneId-- });
+  bone.isObject3D = true;
+  bone.uuid = '';
+  bone.name = name;
+  bone.type = 'Object3D';
+  bone.parent = null;
+  bone.children = [];
+  bone.up = BONE_UP;
+  Object.defineProperties(bone, {
+    position: { configurable: true, enumerable: true, value: new THREE.Vector3() },
+    rotation: { configurable: true, enumerable: true, value: BONE_ROTATION },
+    quaternion: { configurable: true, enumerable: true, value: new THREE.Quaternion() },
+    scale: { configurable: true, enumerable: true, value: new THREE.Vector3(1, 1, 1) },
+    modelViewMatrix: { value: BONE_VIEW_MATRIX },
+    normalMatrix: { value: BONE_NORMAL_MATRIX }
+  });
+  bone.matrix = new THREE.Matrix4();
+  bone.matrixWorld = new THREE.Matrix4();
+  bone.matrixAutoUpdate = THREE.Object3D.DEFAULT_MATRIX_AUTO_UPDATE;
+  bone.matrixWorldAutoUpdate = THREE.Object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE;
+  bone.matrixWorldNeedsUpdate = false;
+  bone.layers = BONE_LAYERS;
+  bone.visible = true;
+  bone.castShadow = false;
+  bone.receiveShadow = false;
+  bone.frustumCulled = true;
+  bone.renderOrder = 0;
+  bone.animations = NO_ANIMATIONS;
+  bone.userData = {};
+  return bone;
+}
+function shareRestPose(model, bones, sharedRest) {
+  if (sharedRest) {
+    bones.forEach((bone, i) => {
+      bone.userData.restInv = sharedRest[i].restInv;
+      bone.userData.restAt = sharedRest[i].restAt;
+    });
+    return;
+  }
+  restPoses.set(
+    model,
+    bones.map(bone => ({
+      rest: bone.userData.rest,
+      restInv: (bone.userData.restInv = new THREE.Matrix4().copy(bone.matrixWorld).invert()),
+      restAt: (bone.userData.restAt = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld))
+    }))
+  );
+}
 const prebuilt = new Map();
 export function prebuildModel(model, teamColor, n) {
   let list = prebuilt.get(model);
@@ -1065,14 +1220,13 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
   const inst = new ModelInstance();
   inst.model = model;
   const m4 = new THREE.Matrix4();
+  const sharedRest = restPoses.get(model);
   model.bones.forEach((b, i) => {
-    const o = new THREE.Object3D();
-    o.name = b.name;
+    const o = makeBoneNode(b.name);
     const m = b.matrix;
     m4.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
     m4.decompose(o.position, o.quaternion, o.scale);
-    o.quaternion._onChange(NO_EULER);
-    o.userData.rest = { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
+    o.userData.rest = sharedRest ? sharedRest[i].rest : { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
     o.visible = b.visible;
     inst.bones.push(o);
     inst.boneByName.set(b.name.toUpperCase(), o);
@@ -1080,10 +1234,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
   });
   model.bones.forEach((b, i) => (b.parent >= 0 ? inst.bones[b.parent] : inst.root).add(inst.bones[i]));
   inst.root.updateMatrixWorld(true);
-  for (const b of inst.bones) {
-    b.userData.restInv = new THREE.Matrix4().copy(b.matrixWorld).invert();
-    b.userData.restAt = new THREE.Vector3().setFromMatrixPosition(b.matrixWorld);
-  }
+  shareRestPose(model, inst.bones, sharedRest);
 
   const chainOf = name => (/_LOD\d$/i.test(name) ? name.replace(/_LOD\d?/gi, '').toUpperCase() : null);
   const tris = mesh => mesh.subs.reduce((n, sub) => n + (sub.geometry.indices ? sub.geometry.indices.length : 0), 0);
@@ -1093,6 +1244,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
     if (chain !== null && (!lodBest.has(chain) || tris(mesh) > tris(lodBest.get(chain)))) lodBest.set(chain, mesh);
   }
   const tmpBox = new THREE.Box3();
+  const selfShadow = model.meshes.some(mesh => mesh.subs.some(sub => /shadowvolume/i.test(sub.material?.shader || '')));
   const hasAlt = new Set(
     alt
       ? model.meshes
@@ -1138,7 +1290,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
         }
         continue;
       }
-      const obj = new THREE.Mesh(geo, makeMaterial(sub.material, sub.geometry.format, teamColor));
+      const obj = new THREE.Mesh(geo, makeMaterial(sub.material, sub.geometry.format, teamColor, selfShadow));
       if (obj.material.defines.SKINNED && sub.geometry.boneMap) {
         const skin = { mesh: obj, boneMap: sub.geometry.boneMap, mats: null };
         inst.skins.push(skin);

@@ -1323,7 +1323,7 @@ export class SpaceShooter {
     const ui = this.game.ui;
     if (ui && e) {
       try {
-        ui.select([e]);
+        ui.select(e.isHangar ? [] : [e]);
       } catch {}
     }
     if (move && e) {

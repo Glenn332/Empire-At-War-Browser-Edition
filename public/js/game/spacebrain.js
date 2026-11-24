@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { readBrain, aiSets, aiPlayer, Reason, catParam, typeParam } from './landbrain.js';
+import { readBrain, aiSets, aiPlayer, aiPlayerType, Reason, catParam, typeParam } from './landbrain.js';
 
 const FILES = [
   'OffensiveSpaceEquations',
@@ -13,12 +13,13 @@ const SETS = ['BasicOffensiveSpaceSet', 'AI_GoalSet_Underworld_Space'];
 const LEVELS = { easy: 'Easy', medium: 'Normal', hard: 'Hard' };
 
 const BRAINS = new Map();
-export async function loadSpaceBrain(faction = null) {
-  const sets = (faction && (await aiSets(faction))) || SETS,
+export async function loadSpaceBrain(faction = null, playerTypeName = null) {
+  const named = playerTypeName ? await aiPlayerType(playerTypeName) : null;
+  const sets = named?.sets || (faction && (await aiSets(faction))) || SETS,
     key = sets.join(' ');
   if (!BRAINS.has(key)) BRAINS.set(key, readBrain(FILES, sets));
   const brain = await BRAINS.get(key),
-    p = faction ? await aiPlayer(faction) : null;
+    p = named || (faction ? await aiPlayer(faction) : null);
   return Object.assign(Object.create(brain), {
     player: p ? { space: p.templates.space, land: p.templates.land, ext: p.ext } : null,
     sleep: 1
@@ -29,7 +30,8 @@ const power = u => (u.aiPower ??= Math.max(0, u.type.num('AI_Combat_Power', 0)))
 const cats = u => u.type.categories();
 const inCats = (u, want) =>
   !want || want.some(c => cats(u).has(c) || (c === 'HERO' && cats(u).has('SPACEHERO')));
-const fits = (u, c, types) => inCats(u, c) && (!types.length || types.includes(u.type.name.toUpperCase()));
+const upperName = t => (t._upperName ??= t.name.toUpperCase());
+const fits = (u, c, types) => inCats(u, c) && (!types.length || types.includes(upperName(u.type)));
 
 export class SpaceMind extends Reason {
   constructor(brain, world, player, { enemies, seen = null, enemyStart = null } = {}) {
@@ -60,9 +62,18 @@ export class SpaceMind extends Reason {
   weigh(u, att) {
     return power(u) * (att ? 1 - (1 - Math.max(0, Math.min(1, u.healthFrac ?? 1))) * att : 1);
   }
+  // Force totals over the mind's own lists are kept for the mind's life, as its equation results already are:
+  // goal scoring asks for the same totals for every goal and target it weighs.
   sum(list, c, types = [], att = 0) {
+    const tag = list === this.friends ? 'f' : list === this.foes ? 'e' : list === this.friendsAll ? 'F' : list === this.foesAll ? 'E' : null;
+    const key = tag && tag + '|' + (c ? c.join('|') : '') + '|' + types.join('|') + '|' + att;
+    if (key) {
+      const kept = (this.sums ||= new Map()).get(key);
+      if (kept !== undefined) return kept;
+    }
     let n = 0;
     for (const u of list) if (fits(u, c, types)) n += this.weigh(u, att);
+    if (key) this.sums.set(key, n);
     return n;
   }
   norm(v, by = this.total) {
@@ -127,7 +138,19 @@ export class SpaceMind extends Reason {
     return kind === 'force' ? n * this.areaScale : n;
   }
 
+  // Perceptions that do not depend on the target are kept for the mind's life, keyed by name and parameters.
   see(name, params, t) {
+    if (params && typeof params === 'object' && /^(Game|Variable_Self|Variable_Enemy)\./.test(name)) {
+      let byName = (this.seenGlobal ||= new WeakMap()).get(params);
+      if (!byName) this.seenGlobal.set(params, (byName = new Map()));
+      let v = byName.get(name);
+      if (v === undefined) byName.set(name, (v = this.perceive(name, params, t)));
+      return v;
+    }
+    return this.perceive(name, params, t);
+  }
+
+  perceive(name, params, t) {
     const w = this.w,
       p = this.p,
       c = catParam(params),
@@ -218,19 +241,19 @@ export class SpaceMind extends Reason {
         case 'ISDIFFICULTY':
           return params.some(([, v]) => new RegExp('\\[' + (LEVELS[p.difficulty] || 'Normal') + '\\]', 'i').test(v)) ? 1 : 0;
         case 'HASUNIT':
-          return types.length && own.some(u => types.includes(u.type.name.toUpperCase())) ? 1 : 0;
+          return types.length && own.some(u => types.includes(upperName(u.type))) ? 1 : 0;
         case 'TACTICALBUILTSTRUCTURECOUNT':
           return own.filter(
             u =>
               u.isStructure &&
               (!types.length ||
-                types.includes(u.type.name.toUpperCase()) ||
-                (u.construction && u.construction.result && types.includes(u.construction.result.name.toUpperCase())))
+                types.includes(upperName(u.type)) ||
+                (u.construction && u.construction.result && types.includes(upperName(u.construction.result))))
           ).length;
         case 'OPENBUILDPADCOUNT':
           return self
             ? w.units.filter(
-                u => !u.dead && u.isPad && !u.padChild && u.padOwner === p && (!types.length || types.includes(u.type.name.toUpperCase()))
+                u => !u.dead && u.isPad && !u.padChild && u.padOwner === p && (!types.length || types.includes(upperName(u.type)))
               ).length
             : 0;
         case 'ISDEFENDER': {
@@ -252,7 +275,7 @@ export class SpaceMind extends Reason {
       const u = t.unit;
       switch (what) {
         case 'TYPE.ISTYPE':
-          return t.type && types.includes(t.type.name.toUpperCase()) ? 1 : 0;
+          return t.type && types.includes(upperName(t.type)) ? 1 : 0;
         case 'ISCONTESTABLE':
           return u && u.capture ? 1 : 0;
         case 'HASBUILTOBJECT':

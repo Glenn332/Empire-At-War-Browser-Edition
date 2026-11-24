@@ -1,5 +1,7 @@
 import { activeLanguage } from '../language.js';
 import { snapshot, saveRefs } from './savegame.js';
+import { isPlainObject } from './plainobject.js';
+import { campaignWorldState } from './spacecampaign.js';
 
 export function battleSnapshot(game, save = null, refs = null) {
   const w = game.world;
@@ -19,7 +21,7 @@ export function battleSnapshot(game, save = null, refs = null) {
     .filter(u => !u.dead && !u.squad && u.mapIndex !== undefined)
     .map(u => ({
       type: u.type.name,
-      player: u.player.id,
+      player: (u.placedFor || u.player).id,
       x: u.x,
       y: u.y,
       z: u.z,
@@ -28,10 +30,10 @@ export function battleSnapshot(game, save = null, refs = null) {
       pitch: u.pitch || 0,
       mapIndex: u.mapIndex
     }));
-  const { restore, net, ...rest } = game.setup;
+  const { restore, net, replay, ...rest } = game.setup;
   const setup = JSON.parse(
     JSON.stringify(rest, (k, v) =>
-      v && typeof v === 'object' && !Array.isArray(v) && v.constructor && v.constructor !== Object ? undefined : v
+      v && typeof v === 'object' && !Array.isArray(v) && !isPlainObject(v) ? undefined : v
     )
   );
   return {
@@ -60,6 +62,8 @@ export function battleSnapshot(game, save = null, refs = null) {
     rules: w.tacticalRules || null,
     setup,
     net: net ? { seed: game.setup.seed >>> 0 } : null,
+    record: game.recording ? { seed: game.setup.seed >>> 0, replay: replay || null } : null,
+    campaignWorld: game.campaignBook && game.mirrorCampaign ? campaignWorldState(game) : null,
     teams: w.teams.map(t => ({
       faction: t.factionName,
       mapSide: t.mapSide,

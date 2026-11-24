@@ -1,3 +1,4 @@
+import { inApp, topFrame } from './platform.js';
 const VIRTUAL = 1;
 const MOUSE_TYPES = [
   'pointermove',
@@ -38,7 +39,57 @@ const trap = {
 };
 export default trap;
 
-export const fullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+let appFull = false;
+const appHost = () => {
+  try {
+    return window.top.swrAppFullscreen || null;
+  } catch {
+    return null;
+  }
+};
+export const fullscreen = () =>
+  inApp() ? (topFrame() ? appFull : !!appHost()?.get()) : !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+function announceAppFullscreen(on) {
+  if (on === appFull) return;
+  appFull = on;
+  const docs = [document];
+  for (let i = 0; i < frames.length; i++)
+    try {
+      docs.push(frames[i].document);
+    } catch {}
+  for (const d of docs) d.dispatchEvent(new Event('fullscreenchange'));
+}
+
+function setAppFullscreen(on) {
+  if (!topFrame()) return appHost()?.set(on);
+  return fetch('api/fullscreen?on=' + (on ? 1 : 0))
+    .then(r => r.json())
+    .then(s => announceAppFullscreen(!!s.fullscreen))
+    .catch(e => console.warn('fullscreen:', e.message));
+}
+
+if (typeof window !== 'undefined' && inApp() && topFrame()) {
+  window.swrAppFullscreen = { get: () => appFull, set: setAppFullscreen };
+  let stale = false;
+  addEventListener('focus', () => {
+    stale = appFull;
+  });
+  addEventListener(
+    'pointermove',
+    () => {
+      if (!stale) return;
+      stale = false;
+      const b = document.body.classList;
+      if (document.pointerLockElement || b.contains('track-cam') || b.contains('chase-view') || b.contains('shooter-on')) return;
+      const root = document.documentElement;
+      root.classList.add('cursor-refresh');
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('cursor-refresh')));
+    },
+    true
+  );
+}
+
 const ownFullscreen = () => (document.fullscreenElement || document.webkitFullscreenElement) === document.documentElement;
 
 function toggleFullscreen() {
@@ -48,7 +99,38 @@ function toggleFullscreen() {
   } catch {}
 }
 
+const FULLSCREEN_KEY = 'swr-fullscreen';
+const rememberFullscreen = on => {
+  try {
+    localStorage.setItem(FULLSCREEN_KEY, on ? '1' : '0');
+  } catch {}
+};
+
+export function restoreFullscreen() {
+  if (!topFrame()) return;
+  let want = false;
+  try {
+    want = localStorage.getItem(FULLSCREEN_KEY) === '1';
+  } catch {}
+  document.addEventListener('fullscreenchange', () => {
+    if (!fullscreen() && !window.swrLeaving && document.visibilityState === 'visible') rememberFullscreen(false);
+  });
+  if (inApp()) return setAppFullscreen(want);
+  if (!want || fullscreen()) return;
+  const events = ['pointerdown', 'keydown'];
+  const wait = () => {
+    for (const k of events) addEventListener(k, again, true);
+  };
+  const again = () => {
+    for (const k of events) removeEventListener(k, again, true);
+    if (!fullscreen()) enterFullscreen();
+  };
+  wait();
+}
+
 export function exitFullscreen() {
+  rememberFullscreen(false);
+  if (inApp()) return setAppFullscreen(false);
   try {
     const p = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen?.();
     if (p && p.catch) p.catch(() => {});
@@ -56,6 +138,8 @@ export function exitFullscreen() {
 }
 
 export function enterFullscreen() {
+  rememberFullscreen(true);
+  if (inApp()) return setAppFullscreen(true);
   keepEscape();
   const el = document.documentElement,
     p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.();
@@ -63,6 +147,7 @@ export function enterFullscreen() {
 }
 
 function keepEscape() {
+  if (inApp()) return;
   trap.keyboard = 'unsupported';
   if (!navigator.keyboard || !navigator.keyboard.lock) return;
   trap.keyboard = 'asked';
@@ -77,8 +162,32 @@ function keepEscape() {
   );
 }
 
+const CAPTURE_KEY = 'swr-fullscreen-mouse';
+let capture = null;
+const captureWatchers = new Set();
+export function fullscreenCapture() {
+  if (capture === null) {
+    try {
+      capture = localStorage.getItem(CAPTURE_KEY) === '1';
+    } catch {
+      capture = false;
+    }
+  }
+  return capture;
+}
+export function setFullscreenCapture(on) {
+  capture = !!on;
+  try {
+    localStorage.setItem(CAPTURE_KEY, capture ? '1' : '0');
+  } catch {}
+  if (capture) lock();
+  else if (document.pointerLockElement === document.documentElement) document.exitPointerLock();
+  for (const f of captureWatchers) f(capture);
+}
+export const onFullscreenCapture = f => captureWatchers.add(f);
+
 function lock() {
-  if (trap.locked || !ownFullscreen() || document.pointerLockElement) return;
+  if (trap.locked || !fullscreenCapture() || !ownFullscreen() || document.pointerLockElement || inApp()) return;
   try {
     const p = document.documentElement.requestPointerLock();
     if (p && p.catch) p.catch(() => {});

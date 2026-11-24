@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { db } from '../gamedata.js';
+import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip } from './land.js';
 import { AnimState } from '../ala.js';
@@ -15,11 +15,12 @@ import { simRandom } from './simrandom.js';
 import { settlePose } from './posecache.js';
 import { MOD } from './combatmods.js';
 import { categoryOf, CAT } from './projflight.js';
-import { fireSound } from './weaponswap.js';
+import { weaponFireSound } from './weaponswap.js';
 import { pressed, held, keysOf, keyName } from './keybinds.js';
 import { canGarrison, putInside, ungarrison } from './landbase.js';
 import { Overlord } from './overlord.js';
 import { ShuttleWaves } from './shuttle.js';
+import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
@@ -46,7 +47,7 @@ const REACH = 1600,
   HOME = { reach: 420, out: 70, tries: 12 },
   FIELD_CAP = 50,
   HEAT = { burst: 3.5, cool: 0.55, delay: 0.3, unlock: 0.25, minShots: 6 },
-  AMMO = { rocket: 6, grenade: 4, refill: 2.5 },
+  AMMO = { rocket: 6, grenade: 4, refill: 2.5, reload: 3 },
   REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
@@ -118,7 +119,7 @@ const REACH = 1600,
   STEP_SFX = { grass: 'GRASS', snow: 'SNOW', ice: 'SNOW', water: 'WATER', concrete: 'CONCRETE', mud: 'MUD' },
   ENGAGE_SCAN = 0.4,
   FIGHT_HOLD = 12,
-  FP_EYE = { back: 0.135, right: -0.06, up: 0.087, crouchLift: 0.12 },
+  FP_EYE = { back: 0.135, right: -0.06, up: 0.087, crouchLift: 0.12, headroom: 0.08 },
   TICKETS = { start: 150, foot: 1, vehicle: 2, bleed: 5 },
   AIM_PITCH = { chest: 0.35, arms: 0.65, raise: 0.45, min: -1, max: 1.1 },
   SPREAD_OUT = { far: 120, min: 10, max: 55 },
@@ -203,7 +204,9 @@ const SHOOTER_CSS = `
 .sh-pop.kill { color: var(--eaw-gold); }
 @keyframes sh-pop-up { 0% { opacity: 0; transform: translateY(4px); } 12% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-22px); } }
 .sh-compass { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); width: 460px; height: 30px; background: rgba(0,0,0,.35); }
-.sh-feed { position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); text-shadow: 1px 1px 0 #000; }
+.sh-ctl-tip { position: absolute; right: 18px; top: 14px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; opacity: .85; }
+.sh-ctl-tip b { display: inline-block; min-width: 1.4em; margin-right: 6px; padding: 0 5px; text-align: center; font-weight: 400; color: var(--eaw-gold); border: 1px solid rgba(214,180,90,.7); background: rgba(0,0,0,.45); }
+.sh-feed { position: absolute; right: 18px; top: calc(22px + 24px * var(--eaw-k, 1)); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); text-shadow: 1px 1px 0 #000; }
 .sh-feed-row { padding: 1px 8px; background: rgba(0,0,0,.45); }
 .sh-feed-row.mine { background: rgba(80,70,0,.55); }
 .sh-feed-row i { font-style: normal; color: var(--eaw-cream); margin: 0 7px; opacity: .75; }
@@ -341,6 +344,8 @@ const _fwd = new THREE.Vector3(),
   _off = new THREE.Vector3(),
   _rot = new THREE.Vector3(),
   _pq = new THREE.Quaternion(),
+  _barrelQuat = new THREE.Quaternion(),
+  _barrelDir = new THREE.Vector3(),
   _gp = new THREE.Vector3(),
   _ax = new THREE.Vector3(),
   _X = new THREE.Vector3(1, 0, 0),
@@ -410,7 +415,7 @@ export class Shooter {
     this.stats = { heads: 0, vehicles: 0 };
     this.losses = [];
     this.counted = new WeakSet();
-    this.twist = { bone: null, head: null, arms: [], want: 0, pitch: 0, raise: 0, live: [], overlay: false, upper: null, muzzle: null, fixYaw: 0, fixPitch: 0, mask: null, rigid: [], kick: 0 };
+    this.twist = { bone: null, head: null, arms: [], want: 0, pitch: 0, raise: 0, live: [], overlay: false, upper: null, muzzle: null, barrel: null, loose: [], fixYaw: 0, fixPitch: 0, mask: null, rigid: [], kick: 0 };
     const tk = new URLSearchParams(location.search).get('tickets');
     this.ticketStart = Math.max(1, parseInt(tk, 10) || (+globalThis.shooterTickets >= 50 ? Math.round(+globalThis.shooterTickets) : TICKETS.start));
     this.tickets = game.setup.benchmark ? null : game.factions.map(() => this.ticketStart);
@@ -436,6 +441,7 @@ export class Shooter {
     this.evenAt = 0;
     this.ammoOf = new WeakMap();
     this.ammoAt = new WeakMap();
+    this.reloadOf = new WeakMap();
     this.fpZ = undefined;
     this.dealt = new WeakMap();
     this.assists = 0;
@@ -518,7 +524,7 @@ export class Shooter {
     this.introAt = 0;
     this.introUntil = 0;
     this.caps = 0;
-    this.gun = { kind: 'heat', heat: 0, hot: false, lastShot: -9, per: 0.1, ammo: 0, max: 0, refillAt: 0, kick: KICK.heat };
+    this.gun = { kind: 'heat', heat: 0, hot: false, lastShot: -9, per: 0.1, ammo: 0, max: 0, refillAt: 0, reloadAt: 0, kick: KICK.heat };
     this.kickDebt = 0;
     this.pain = 0;
     this.beatAt = 0;
@@ -536,6 +542,7 @@ export class Shooter {
     this.spawningN = [];
     this.optionsAt = [];
     this.options = [];
+    this.noFootClass = [];
     this.respawnAt = 0;
     this.sizes = new Map();
     this.homes = new Map();
@@ -654,8 +661,11 @@ export class Shooter {
     const w = this.world,
       m = q.members[0];
     if (this.spawning || this.kept.has(q) || !m || q.side < 0 || q.side === w.wild || q.native || q.structure || m.structure || !(m.speed > 0)) return false;
+    const b = this.bornOf.get(q);
+    if (b && this.singles.has(b.by) && this.firstOf.get(b.by) === q) return false;
     if (m.foot) {
-      if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + (this.respawns[q.side]?.length || 0) <= this.fieldCap(q.side)) return false;
+      const queued = this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
+      if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + queued <= this.fieldCap(q.side)) return false;
     } else {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
       if (inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) return false;
@@ -747,7 +757,9 @@ export class Shooter {
   shotFired(s) {
     const u = s.from;
     if (!u || u.dead || s.w !== u.weapon || !this.antiArmor(u) || !this.aiShooter(u)) return;
-    this.ammoOf.set(u, Math.max(0, this.rocketsLeft(u) - 1));
+    const left = Math.max(0, this.rocketsLeft(u) - 1);
+    this.ammoOf.set(u, left);
+    if (left <= 0 && !this.reloadOf.has(u)) this.reloadOf.set(u, this.world.time + AMMO.reload);
   }
 
   reach(u) {
@@ -987,7 +999,9 @@ export class Shooter {
       for (const rec of sideRec.units || []) {
         const t = db.type(rec.type);
         if (!t || isHeroCompany(t)) continue;
-        const leaves = this.leafTypes(t).filter(k => /infantry/i.test(k.str('MovementClass')) && !inCategory(k, 'HERO') && !k.bool('Is_Named_Hero'));
+        const leaves = this.leafTypes(t).filter(
+          k => /infantry/i.test(k.str('MovementClass')) && !inCategory(k, 'HERO') && !inCategory(k, 'STRUCTURE') && k.tag !== 'GroundStructure' && !k.bool('Is_Named_Hero')
+        );
         if (!leaves.length) continue;
         const real = leaves.map(k => (this.isDummy(k) ? this.realOf(k) || k : k));
         const size = this.nominalSoldiers(t);
@@ -1408,7 +1422,7 @@ export class Shooter {
       const A = this.game.audio;
       if (A) {
         A.forceNext = true;
-        A.play(fireSound(u.type, wp.proj), u.x, u.y);
+        A.play(weaponFireSound(u.type, wp), u.x, u.y);
       }
       return;
     }
@@ -1522,7 +1536,7 @@ export class Shooter {
           }
           continue;
         }
-      } else if ((u.health < u.maxHealth * RETREAT.below || this.rocketsLeft(u) <= 0) && now >= st.retreatAt && !this.inHealZone(u)) {
+      } else if (u.health < u.maxHealth * RETREAT.below && now >= st.retreatAt && !this.inHealZone(u)) {
         const h = this.healSpot(u);
         if (h && Math.hypot(h.x - u.x, h.y - u.y) > 80) {
           st.mode = 'retreat';
@@ -2975,6 +2989,17 @@ export class Shooter {
     try {
       localStorage.setItem('swr-shooter-hints', '1');
     } catch {}
+    this.showControls(15000);
+  }
+
+  toggleControls() {
+    if (this.hintEl?.isConnected) return this.hintEl.close();
+    if (performance.now() - (this.hintClosedAt || 0) < 100) return;
+    this.showControls(0);
+  }
+
+  showControls(closeAfter) {
+    this.hintEl?.close?.();
     const K = id => this.keyText(id),
       E = document.createElement('div');
     E.className = 'sh-hints eaw-frame-s';
@@ -2984,10 +3009,12 @@ export class Shooter {
       ['Sprint, crouch, jump', `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
       ['Dodge', K('SHOOTER_DODGE'), 'RB'],
       ['Thermal detonator', `hold ${K('SHOOTER_GRENADE')}`, 'hold LB'],
+      ['Reload', K('SHOOTER_RELOAD'), 'automatic when empty'],
       ['Enter or leave', K('SHOOTER_ENTER'), 'X'],
       ['Abilities', `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, 'D-pad'],
       ['View, map, scores', `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, 'Y, D-pad down, View'],
       ['Settings', K('SHOOTER_SETTINGS'), 'Menu'],
+      ['Show controls', K('SHOOTER_CONTROLS'), '-'],
       ...(this.ov?.on ? [['Tactical view', `${K('SHOOTER_OVERLORD')}, scroll out`, '-']] : [])
     ];
     E.innerHTML = '<div class="sh-hints-t">Controls</div><table></table><div class="sh-hints-k">Click or press any key to close</div>';
@@ -3003,16 +3030,20 @@ export class Shooter {
     }
     document.body.appendChild(E);
     const close = () => {
+      if (!E.isConnected) return;
       E.remove();
+      this.hintClosedAt = performance.now();
       removeEventListener('keydown', close, true);
       removeEventListener('mousedown', close, true);
       clearTimeout(timer);
     };
-    const timer = setTimeout(close, 15000);
+    const timer = closeAfter > 0 ? setTimeout(close, closeAfter) : 0;
     setTimeout(() => {
+      if (!E.isConnected) return;
       addEventListener('keydown', close, true);
       addEventListener('mousedown', close, true);
     }, 600);
+    E.close = close;
     this.hintEl = E;
   }
 
@@ -4307,8 +4338,19 @@ export class Shooter {
           shape = real || k,
           foot = /infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'VEHICLE');
         if (!foot && !vehicles) continue;
+        if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
         out.set(t.name, { company: t, unit: real || k, units: dummy ? this.realTypes(dummy) || kinds : kinds, foot, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy });
+      }
+    }
+    const buildsInfantry = [...out.values()].some(c => c.foot);
+    for (const holder of buildsInfantry ? [] : w.units) {
+      if (holder.dead || holder.inside || !w.ally(holder.side, side) || !isSpawner(holder.type)) continue;
+      for (const entry of spawnList(holder.type, sideTech(w, holder.side))) {
+        const t = entry.type;
+        if (out.has(t.name) || t.has('Company_Units') || t.has('Squadron_Units') || inCategory(t, 'HERO') || t.bool('Is_Named_Hero')) continue;
+        if (!/infantry/i.test(t.str('MovementClass')) || inCategory(t, 'VEHICLE') || inCategory(t, 'STRUCTURE')) continue;
+        out.set(t.name, { company: t, unit: t, units: [t], foot: true, cost: 0 });
       }
     }
     for (const q of vehicles ? [] : w.squads) {
@@ -4320,7 +4362,7 @@ export class Shooter {
     if (!out.size)
       for (const q of w.squads) {
         const m = q.members[0];
-        if (q.side !== side || !m || m.kind !== 'INFANTRY' || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
+        if (q.side !== side || !m || m.kind !== 'INFANTRY' || !(m.speed > 0) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
         out.set(m.type.name, { company: q.type, unit: m.type, cost: 0 });
       }
     return [...out.values()];
@@ -4369,6 +4411,7 @@ export class Shooter {
       feet = opts.filter(c => c.foot && !c.hero && (!c.gid || c.spare > 0)),
       cars = opts.filter(c => !c.foot),
       pts = this.points(s);
+    this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
     let pick;
     let rides = 0;
@@ -5186,18 +5229,15 @@ export class Shooter {
     if (c.vehicle) {
       const q = c.vehicle,
         v = q.members[0],
-        foot = this.classes().find(x => !x.hero);
-      if (!v || v.dead || q.crew.in || q.side !== this.me || !foot) return;
+        foot = this.classes().find(x => !x.hero && !x.heroSpawn && !x.vehicle);
+      if (!v || v.dead || q.side !== this.me || (q.crew.in && (foot || !this.botCrew(q)))) return;
       if (this.tickets && this.tickets[this.me] <= 0) return;
       this.spawning = true;
-      const a = v.heading + Math.PI / 2,
-        o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y };
-      const sq = await w.spawn(foot.unit.name, o.x, o.y, v.heading, this.me);
+      const u = await this.rideBody(q, this.me, foot);
       this.spawning = false;
-      const u = sq && sq.members[0];
       if (!u) return;
-      this.role = this.roleOf(foot, this.classes());
-      this.possess(sq, u, false);
+      this.role = foot ? this.roleOf(foot, this.classes()) : 'trooper';
+      this.possess(u.squad, u, false);
       if (!q.dead && q.members.length && !q.crew.in) this.drive(q);
       return;
     }
@@ -5286,15 +5326,15 @@ export class Shooter {
     const N = this.game.shooterNet,
       v = c.vehicle.members[0],
       foot = this.classes().find(x => !x.hero && !x.heroSpawn && !x.vehicle);
-    if (!N || !v || !foot || this.spawning) return;
+    if (!N || !v || (!foot && !this.conquest) || this.spawning) return;
     this.spawning = true;
-    const u = await N.requestDeploy(foot.company.name, v.x, v.y, N.ids.get(v));
+    const u = await N.requestDeploy(foot ? foot.company.name : '', v.x, v.y, N.ids.get(v));
     this.spawning = false;
     if (!u || u.dead || this.state === 'alive') {
       if (!u) this.flash('Could not deploy');
       return;
     }
-    this.role = this.roleOf(foot, this.classes());
+    this.role = foot ? this.roleOf(foot, this.classes()) : 'trooper';
     this.possess(u.squad, u, false);
     if (!c.vehicle.dead && c.vehicle.members.length) this.drive(c.vehicle);
   }
@@ -5339,15 +5379,14 @@ export class Shooter {
       const v = this.game.shooterNet?.byId.get(vid),
         q = v && v.squad,
         foot = this.classes(side).find(k => !k.hero && !k.heroSpawn && !k.vehicle && k.company.name === name) || this.classes(side).find(k => !k.hero && !k.heroSpawn && !k.vehicle);
-      if (!v || v.dead || !q || !this.crewed.has(q) || q.crew.in || q.side !== side || !foot) return null;
+      if (!v || v.dead || !q || !this.crewed.has(q) || q.side !== side || (q.crew.in && (foot || !this.botCrew(q)))) return null;
+      if (!foot && !this.footless(side)) return null;
       if (this.tickets && this.tickets[side] <= 0) return null;
-      const a = v.heading + Math.PI / 2,
-        o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y };
       this.spawning = true;
-      const sq = await w.spawn(foot.unit.name, o.x, o.y, v.heading, side);
+      const u = await this.rideBody(q, side, foot);
       this.spawning = false;
-      const u = sq && sq.members[0];
       if (!u) return null;
+      const sq = u.squad;
       sq.noAI = true;
       sq.selectable = false;
       sq.foe = null;
@@ -5399,9 +5438,14 @@ export class Shooter {
     const N = this.game.shooterNet,
       out = {};
     if (!N) return out;
+    const take = new Map();
     for (const q of this.crewed) {
       const v = q.members[0];
-      if (!v || v.dead || q.crew.in || q.side < 0 || v.health < v.maxHealth * VEH.bail) continue;
+      if (!v || v.dead || q.side < 0 || v.health < v.maxHealth * VEH.bail) continue;
+      if (q.crew.in) {
+        if (!take.has(q.side)) take.set(q.side, this.footless(q.side));
+        if (!take.get(q.side) || !this.botCrew(q)) continue;
+      }
       (out[q.side] ||= []).push(N.idOf(v));
     }
     return out;
@@ -5699,6 +5743,7 @@ export class Shooter {
     T.rigid = [];
     T.bone = T.head = null;
     T.arms = [];
+    T.loose = [];
     T.live = [];
   }
 
@@ -5765,7 +5810,12 @@ export class Shooter {
           T.gunRoot = g;
         }
       }
-      for (const root of T.gunRoot ? [...T.arms, T.gunRoot] : T.arms) root.traverse(o => all.has(o) && keep.add(o));
+      const armParts = ['CLAV', 'BICEP', 'FARM', 'HAND'].flatMap(part => ['R', 'L'].map(side => u.inst?.bone(`B_${part}_${side}`))).filter(Boolean),
+        fingers = T.arms.length ? bones.filter(bone => /FINGER|THUMB/i.test(bone.name)) : [],
+        chestTree = new Set();
+      T.bone?.traverse(o => chestTree.add(o));
+      T.loose = T.bone ? [...armParts, ...fingers].filter(bone => !chestTree.has(bone) && !armParts.includes(bone.parent) && !fingers.includes(bone.parent)) : [];
+      for (const root of [...T.arms, ...armParts, ...fingers, ...(T.gunRoot ? [T.gunRoot] : [])]) root.traverse(o => all.has(o) && keep.add(o));
       T.mask = keep.size ? new Set(bones.filter(x => !keep.has(x))) : null;
       T.rigid = [];
       if (T.mask) for (const bn of T.mask) for (const c of bn.children) if (!all.has(c) && c.visible) T.rigid.push(c);
@@ -5776,6 +5826,7 @@ export class Shooter {
     T.headNow = 0;
     this.fpZ = undefined;
     T.anchor = null;
+    T.barrel = null;
     T.gunRel = null;
     this.panel.style.display = 'none';
     this.hud.style.display = 'block';
@@ -5910,7 +5961,10 @@ export class Shooter {
         g.hot = true;
         this.sfx('vent');
       }
-    } else g.ammo = Math.max(0, g.ammo - 1);
+    } else {
+      g.ammo = Math.max(0, g.ammo - 1);
+      if (!g.ammo) this.reload();
+    }
     const k = g.kick * (this.zoom ? 0.6 : 1) * (this.P.crouch ? 0.7 : 1);
     this.pitch = Math.min(1.35, this.pitch + k);
     this.kickDebt += k;
@@ -5926,6 +5980,7 @@ export class Shooter {
     g.hot = false;
     g.lastShot = -9;
     g.refillAt = 0;
+    g.reloadAt = 0;
     g.name = this.nameOf(u.type);
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) {
       g.kind = 'ammo';
@@ -5954,7 +6009,15 @@ export class Shooter {
 
   canFire() {
     const g = this.gun;
-    return g.kind === 'heat' ? !g.hot : g.ammo > 0;
+    return g.kind === 'heat' ? !g.hot : g.ammo > 0 && !g.reloadAt;
+  }
+
+  reload() {
+    const g = this.gun;
+    if (g.kind !== 'ammo' || g.reloadAt || g.ammo >= g.max || this.melee) return;
+    g.reloadAt = this.world.time + AMMO.reload;
+    g.refillAt = 0;
+    this.sfx('reload');
   }
 
   denied() {
@@ -5970,6 +6033,12 @@ export class Shooter {
     if (g.kind === 'heat') {
       if (w.time - g.lastShot > HEAT.delay) g.heat = Math.max(0, g.heat - HEAT.cool * dt * (g.hot ? 0.8 : 1));
       if (g.hot && g.heat <= HEAT.unlock) g.hot = false;
+    } else if (g.reloadAt) {
+      if (w.time >= g.reloadAt) {
+        g.reloadAt = 0;
+        g.ammo = g.max;
+        this.sfx('loaded');
+      }
     } else if (g.ammo < g.max && this.body && this.inHealZone(this.body)) {
       if (w.time >= g.refillAt) {
         if (g.refillAt > 0) g.ammo++;
@@ -6088,12 +6157,38 @@ export class Shooter {
       }
       return out;
     }
+    const take = this.footless(this.me);
     for (const q of this.crewed) {
       const v = q.members[0];
-      if (!v || v.dead || q.side !== this.me || q.crew.in || q === this.rideQ || v.health < v.maxHealth * VEH.bail) continue;
+      if (!v || v.dead || q.side !== this.me || (q.crew.in && !(take && this.botCrew(q))) || q === this.rideQ || v.health < v.maxHealth * VEH.bail) continue;
       out.push({ company: q.type, unit: v.type, cost: 0, vehicle: q });
     }
     return out;
+  }
+
+  footless(side) {
+    return !!this.conquest?.ready && !this.classes(side).some(k => !k.hero && !k.heroSpawn && !k.vehicle);
+  }
+
+  botCrew(q) {
+    const u = q.crew?.in;
+    return u && !u.dead && u !== this.body && !u.remote ? u : null;
+  }
+
+  async rideBody(q, side, foot) {
+    const w = this.world,
+      v = q.members[0],
+      bot = foot ? null : this.botCrew(q);
+    if (bot) {
+      this.eject(bot, q, false);
+      return bot;
+    }
+    const t = foot ? foot.unit : this.crewType(side);
+    if (!t || !v) return null;
+    const a = v.heading + Math.PI / 2,
+      o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y },
+      sq = await w.spawn(t.name, o.x, o.y, v.heading, side);
+    return (sq && sq.members[0]) || null;
   }
 
   cards() {
@@ -6508,7 +6603,15 @@ export class Shooter {
     this.healing = false;
     for (const u of w.units) {
       if (u.dead || u.structure || u.inside || !u.foot || u.side < 0 || u === this.body) continue;
-      const left = this.rocketsLeft(u);
+      const left = this.rocketsLeft(u),
+        due = this.reloadOf.get(u);
+      if (due !== undefined) {
+        if (now >= due) {
+          this.reloadOf.delete(u);
+          this.ammoOf.set(u, AMMO.rocket);
+        }
+        continue;
+      }
       if (left < AMMO.rocket && this.inHealZone(u)) {
         const at = this.ammoAt.get(u) || 0;
         if (now >= at) {
@@ -6581,6 +6684,13 @@ export class Shooter {
       tone(1350, 0.06, 'square', 0.07, 0.11);
     }
     else if (kind === 'empty') tone(320, 0.03, 'square', 0.06);
+    else if (kind === 'reload') {
+      noise(0.08, 0.3, 1400);
+      tone(520, 0.04, 'square', 0.05, 0.12);
+    } else if (kind === 'loaded') {
+      tone(700, 0.04, 'square', 0.06);
+      tone(980, 0.05, 'square', 0.06, 0.07);
+    }
     else if (kind === 'beat') {
       tone(62, 0.13, 'sine', 0.5);
       tone(55, 0.12, 'sine', 0.35, 0.22);
@@ -6624,6 +6734,7 @@ export class Shooter {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
+      if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
       if (!this.owns(e)) return;
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
       if (this.setEl && this.setEl.style.display !== 'none') {
@@ -6678,6 +6789,8 @@ export class Shooter {
       if (pressed(e, 'SHOOTER_CROUCH') && !this.seatOf()) this.crouched = !this.crouched;
       if (pressed(e, 'SHOOTER_DODGE')) this.P.dodge = true;
       if (pressed(e, 'SHOOTER_GRENADE')) this.nadeHeld = true;
+      const rl = pressed(e, 'SHOOTER_RELOAD');
+      if (rl && this.state === 'alive' && !this.seatOf()) this.reload();
       if (pressed(e, 'SHOOTER_SETTINGS')) this.openSettings();
       if (pressed(e, 'SHOOTER_MAP')) this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
       if (pressed(e, 'SHOOTER_ENTER')) this.seated() ? this.leave() : this.enter();
@@ -6686,7 +6799,8 @@ export class Shooter {
         else this.third = !this.third;
       }
       if (pressed(e, 'SHOOTER_SCORES')) this.scoreEl.style.display = 'block';
-      for (let n = 1; n <= 3; n++) if (pressed(e, 'SHOOTER_ABILITY_' + n) || pressed(e, 'ABILITY_' + n)) this.ability(n - 1);
+      if (pressed(e, 'SHOOTER_CONTROLS')) this.toggleControls();
+      for (let n = 1; n <= 3; n++) if (pressed(e, 'SHOOTER_ABILITY_' + n) || (!rl && pressed(e, 'ABILITY_' + n))) this.ability(n - 1);
     });
     on('keyup', e => {
       this.keys.delete(e.code);
@@ -6961,7 +7075,8 @@ export class Shooter {
         side = h * FP_EYE.right;
       const hn = this.twist.headNow,
         floor = hn > 0 ? bz + hn + this.eye * 0.03 + h * (FP_EYE.up + (P.crouch ? FP_EYE.crouchLift : 0)) : -Infinity,
-        off = Math.max(P.crouch ? bz + this.eye * 0.65 + h * FP_EYE.up : bz + this.eye + h * FP_EYE.up, floor) - bz;
+        byBox = P.crouch ? bz + this.eye * 0.65 + h * FP_EYE.up : bz + this.eye + h * FP_EYE.up,
+        off = Math.max(hn > 0 ? Math.min(byBox, floor + h * FP_EYE.headroom) : byBox, floor) - bz;
       this.fpZ = this.fpZ === undefined ? off : this.fpZ + (off - this.fpZ) * Math.min(1, real * 10);
       const ez = bz + this.fpZ;
       cam.position.set(b.x - cy * back + sy * (side + bobX), b.y - sy * back - cy * (side + bobX), ez + bobZ);
@@ -7070,16 +7185,11 @@ export class Shooter {
       if (clip) {
         new AnimState(u.inst, clip, { loop: true }).pose();
         u.inst.root.updateMatrixWorld(true);
-        T.muzzle.getWorldPosition(_mz);
-        T.muzzle.parent.getWorldPosition(_gp);
-        T.calib = {
-          y: wrap(Math.atan2(_mz.y - _gp.y, _mz.x - _gp.x) - u.heading),
-          p: Math.atan2(_mz.z - _gp.z, Math.hypot(_mz.x - _gp.x, _mz.y - _gp.y))
-        };
-        if (T.gunRoot) {
-          T.anchor = u.inst.bone('B_HAND_R') || u.inst.bone('B_HAND_L') || T.bone;
-          T.gunRel = T.anchor ? new THREE.Matrix4().copy(T.anchor.matrixWorld).invert().multiply(T.gunRoot.matrixWorld) : null;
-        }
+        if (T.gunRoot) T.anchor = u.inst.bone('B_HAND_R') || u.inst.bone('B_HAND_L') || T.bone;
+        T.barrel = this.barrelBone(T);
+        T.barrel.getWorldQuaternion(_barrelQuat).invert();
+        T.calib = { axis: new THREE.Vector3(Math.cos(u.heading), Math.sin(u.heading), 0).applyQuaternion(_barrelQuat) };
+        if (T.gunRoot) T.gunRel = T.anchor ? new THREE.Matrix4().copy(T.anchor.matrixWorld).invert().multiply(T.gunRoot.matrixWorld) : null;
       }
     }
     if (T.overlay && !u.inside) {
@@ -7126,13 +7236,14 @@ export class Shooter {
     const held = view && T.overlay && T.upper,
       chestYaw = yaw + (aimed ? T.fixYaw : 0),
       chestPitch = held ? pitch : pitch * (T.arms.length ? AIM_PITCH.chest : 1),
-      gunPivot = T.gunRoot && B ? (held ? _gpv.copy(this.eyeAt) : B.getWorldPosition(_gpv)) : null;
+      gunPivot = (T.gunRoot || T.loose.length) && B ? (held ? _gpv.copy(this.eyeAt) : B.getWorldPosition(_gpv)) : null;
     bend(B, chestYaw, chestPitch, held ? this.eyeAt : null);
     const kick = T.kick;
     T.kick *= Math.exp(-(this.realDt || 0) * 14);
     const armPitch = (held ? 0 : pitch * AIM_PITCH.arms) + (u.inside ? 0 : T.raise || 0) + (aimed ? T.fixPitch : 0) + kick;
     const toss = u === this.body ? this.throwPitch() : 0;
-    for (const arm of T.arms) bend(arm, 0, armPitch + (arm === T.arms[0] ? toss : 0));
+    for (const arm of T.arms) if (!T.loose.includes(arm)) bend(arm, 0, armPitch + (arm === T.arms[0] ? toss : 0));
+    if (gunPivot) for (const part of T.loose) bend(part, chestYaw, chestPitch + armPitch + (part.name === T.arms[0]?.name ? toss : 0), gunPivot);
     const pinned = T.overlay && T.gunRel && T.anchor && T.gunRoot.parent;
     if (pinned) {
       const G = T.gunRoot;
@@ -7140,15 +7251,15 @@ export class Shooter {
       G.parent.updateWorldMatrix(true, false);
       _gm.copy(G.parent.matrixWorld).invert().multiply(_gm2.multiplyMatrices(T.anchor.matrixWorld, T.gunRel));
       _gm.decompose(G.position, G.quaternion, _gs);
-    } else if (gunPivot) bend(T.gunRoot, chestYaw, chestPitch + armPitch, gunPivot);
+    } else if (gunPivot && T.gunRoot) bend(T.gunRoot, chestYaw, chestPitch + armPitch, gunPivot);
     const M = T.muzzle,
-      G = M && M.parent;
+      G = M && (T.barrel || M.parent);
     if (aimed && G && G.isBone !== false) {
       M.getWorldPosition(_mz);
-      G.getWorldPosition(_gp);
-      const cal = T.calib || { y: 0, p: 0 },
-        ey = wrap(Math.atan2(_mz.y - _gp.y, _mz.x - _gp.x) - this.yaw - cal.y),
-        ep = Math.atan2(_mz.z - _gp.z, Math.hypot(_mz.x - _gp.x, _mz.y - _gp.y)) - this.pitch - kick - cal.p;
+      if (T.calib) _barrelDir.copy(T.calib.axis).applyQuaternion(G.getWorldQuaternion(_barrelQuat));
+      else _barrelDir.copy(_mz).sub(G.getWorldPosition(_gp));
+      const ey = wrap(Math.atan2(_barrelDir.y, _barrelDir.x) - this.yaw),
+        ep = Math.atan2(_barrelDir.z, Math.hypot(_barrelDir.x, _barrelDir.y)) - this.pitch - kick;
       if (T.calib && Math.abs(ey) < 1.4) T.fixYaw = Math.max(-FIX.yaw, Math.min(FIX.yaw, T.fixYaw - ey * 0.35));
       if (fp) {
         const C = this.game.camera;
@@ -7161,6 +7272,15 @@ export class Shooter {
       } else if (T.calib && Math.abs(ep) < 1.4) T.fixPitch = Math.max(-FIX.pitch, Math.min(FIX.pitch, T.fixPitch - ep * 0.3));
     }
     if (B || T.head || T.arms.length) u.inst.syncFromBones();
+  }
+
+  barrelBone(T) {
+    if (T.gunRoot !== T.muzzle || !T.anchor) return T.muzzle.parent;
+    let held = null;
+    T.anchor.traverse(bone => {
+      if (!held && bone !== T.anchor && /GUN|WEAPON|RIFLE|BLASTER|PISTOL/i.test(bone.name)) held = bone;
+    });
+    return held || T.anchor;
   }
 
   endStats() {
@@ -7292,6 +7412,8 @@ export class Shooter {
     this.compass.className = 'sh-compass';
     this.compass.width = COMPASS.w;
     this.compass.height = COMPASS.h;
+    this.controlsTip = el('div', '', this.hud);
+    this.controlsTip.className = 'sh-ctl-tip';
     this.feedEl = el('div', '', this.hud);
     this.feedEl.className = 'sh-feed';
     this.annEl = el('div', '', document.body);
@@ -7746,6 +7868,8 @@ export class Shooter {
       u = ride ? ride.members[0] : b;
     if (!u) return;
     this.name.textContent = this.nameOf(u.type);
+    const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> Show controls`;
+    if (this.controlsTip.innerHTML !== tip) this.controlsTip.innerHTML = tip;
     this.hpBar.style.width = `${Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))) * 100}%`;
     const sh = u.maxShield > 0;
     this.shBar.parentElement.style.display = sh ? 'block' : 'none';
@@ -8012,11 +8136,12 @@ export class Shooter {
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', g.hot);
       } else {
-        this.wpnBar.style.width = `${Math.round((g.ammo / Math.max(1, g.max)) * 100)}%`;
-        this.wpnBar.style.background = g.ammo ? '' : '#ff4a32';
-        const t = `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? '  restocking' : ''}`;
+        const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / AMMO.reload : 0;
+        this.wpnBar.style.width = `${Math.round((g.reloadAt ? R : g.ammo / Math.max(1, g.max)) * 100)}%`;
+        this.wpnBar.style.background = g.reloadAt ? '#ffa040' : g.ammo ? '' : '#ff4a32';
+        const t = g.reloadAt ? 'RELOADING' : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? '  restocking' : ''}`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
-        this.wpn.classList.toggle('hot', !g.ammo);
+        this.wpn.classList.toggle('hot', !g.ammo && !g.reloadAt);
       }
       const extra = this.melee
         ? 'Click to swing, hold to chain a combo, right mouse to guard'

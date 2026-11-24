@@ -5,10 +5,10 @@ import { BeaconView } from './beacons.js';
 import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
-import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, hiddenInJump } from './sim.js';
+import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, hiddenInJump, directState } from './sim.js';
 import { ids } from './commands.js';
 import { CommandBar } from './hud.js';
-import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName } from './keybinds.js';
+import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan } from './keybinds.js';
 
 const ORDER_KEYS = [
   ['ATTACK_MOVE', 'attackmove'],
@@ -354,13 +354,17 @@ export class UI {
         this.arm(null);
         return;
       }
-      this.pendingCommand = { x: m.x, y: m.y, ctrl: e.ctrlKey, shift: e.shiftKey || e.altKey };
+      this.pendingCommand = { x: m.x, y: m.y, ctrl: e.ctrlKey, shift: e.shiftKey || e.altKey, fast: e.detail >= 2 };
       this.ctrlTurn = e.ctrlKey && !e.shiftKey && !e.altKey ? { x: m.x, y: m.y } : null;
       const movers = this.mine().filter(s => !s.dead && (s.isSquad || s.isMobile)),
         g = this.r.pickGround(m.x, m.y),
         h = this.pick(m.x, m.y);
       if (globalThis.lineMove !== false && movers.length > 1 && g && !(h && h.player.id >= 0 && h.player.team !== this.player.team))
         this.moveDrag = { sx: m.x, sy: m.y, a: { x: g.x, y: g.y }, movers, on: false, perm: 0, ghosts: [] };
+      else if (movers.length === 1 && !movers[0].isSquad && g) {
+        const own = h && (h.squad || h);
+        this.moveDrag = { sx: m.x, sy: m.y, a: { x: g.x, y: g.y }, movers, on: false, perm: 0, ghosts: [], single: true, turn: own === movers[0] };
+      }
     } else if (e.button === 1) {
       e.preventDefault();
       this.panDrag = { x: m.x, y: m.y };
@@ -431,14 +435,16 @@ export class UI {
       this.endMoveDrag();
       if (md.on) {
         this.pendingCommand = null;
-        this.finishMoveDrag(md, e.ctrlKey);
+        const h = md.single ? this.pick(e.clientX, e.clientY) : null;
+        if (h && !h.dead && h.player.id >= 0 && h.player.team !== this.player.team && !h.isPad) this.commandAt(e.clientX, e.clientY, false);
+        else this.finishMoveDrag(md, e.ctrlKey);
         return;
       }
     }
     if (e.button === 2 && this.pendingCommand) {
       const p = this.pendingCommand;
       this.pendingCommand = null;
-      this.commandAt(p.x, p.y, p.ctrl, p.shift);
+      this.commandAt(p.x, p.y, p.ctrl, p.shift, p.fast);
       return;
     }
     if (e.button === 0 && this.placing && this.placing.press) {
@@ -489,7 +495,7 @@ export class UI {
     if (
       e.code === 'Escape' &&
       (game.controlsLocked || game.tacticalCinematics?.on || game.tacticalMovies?.active) &&
-      game.scripts?.storyEscape()
+      (game.scripts ? game.scripts.storyEscape() : !!game.storyEscape?.())
     ) {
       e.preventDefault();
       return;
@@ -683,14 +689,20 @@ export class UI {
 
   voiceOf(list) {
     const s = list[0];
+    this.speaker = s || null;
     return s ? (s.isSquad ? s.fighters[0]?.type : s.type) : null;
+  }
+
+  speak(name) {
+    const A = this.game.audio;
+    return A.playVoice ? A.playVoice(this.speaker, name) : A.play(name);
   }
 
   say(voice, ...keys) {
     if (!voice) return;
     for (const k of keys) {
       const ev = voice.str(k);
-      if (ev && this.game.audio.play(ev)) return;
+      if (ev && this.speak(ev)) return;
     }
   }
 
@@ -703,7 +715,7 @@ export class UI {
       : inField('nebula')
         ? voice?.str('SFXEvent_Move_Into_Nebula')
         : '';
-    if (remark && this.game.audio.play(remark)) return;
+    if (remark && this.speak(remark)) return;
     const u = mine[0];
     if (mine.length > 1) return this.say(voice, 'SFXEvent_Fleet_Move', 'SFXEvent_Group_Move', 'SFXEvent_Move');
     let d = Math.atan2(y - u.y, x - u.x) - u.heading;
@@ -716,7 +728,7 @@ export class UI {
     const voice = this.voiceOf(mine);
     if (voice && hardpoint) {
       const t = voice.tuples('SFXEvent_Attack_Hardpoint').find(x => x[0].toUpperCase() === hardpoint.kind);
-      if (t && t[1] && this.game.audio.play(t[1])) return;
+      if (t && t[1] && this.speak(t[1])) return;
     }
     this.say(voice, 'SFXEvent_Attack');
   }
@@ -762,25 +774,7 @@ export class UI {
     this.cancelPlacing();
     this.arm(null);
     e.setOrder({ kind: 'idle' });
-    e.direct = {
-      turn: 0,
-      throttle: 0,
-      firing: false,
-      target: null,
-      spot: {
-        x: 0,
-        y: 0,
-        z: 0,
-        dead: false,
-        free: true,
-        hitRadius: 0,
-        heading: 0,
-        speed: 0,
-        sizeClass: '',
-        player: { id: -1, team: { id: -1 } },
-        type: { name: '', categories: () => [] }
-      }
-    };
+    e.direct = directState();
     this.endTrack();
     this.direct = e;
     this.following = e;
@@ -791,6 +785,7 @@ export class UI {
     const e = this.direct;
     if (!e) return;
     e.direct = null;
+    this.game.mirror?.steer(e, null);
     this.direct = null;
     this.following = null;
     this.fireHeld = false;
@@ -809,6 +804,11 @@ export class UI {
     let spread = 0;
     if (lead && e.isSquad) for (const f of e.fighters) if (!f.dead) spread = Math.max(spread, Math.hypot(f.x - lead.x, f.y - lead.y));
     if (lead) C.enter(lead.x, lead.y, lead.z, lead.hitRadius, lead.heading, spread * 1.6, lead.obj);
+  }
+
+  driveDirect() {
+    this.steerDirect();
+    if (this.direct) this.game.mirror?.steer(this.direct, this.direct.direct);
   }
 
   steerDirect() {
@@ -890,13 +890,23 @@ export class UI {
       this.endMoveDrag();
       return;
     }
-    if (!md.on && Math.hypot(m.x - md.sx, m.y - md.sy) > 8) {
+    if (!md.on && (md.single ? Math.max(Math.abs(m.x - md.sx), Math.abs(m.y - md.sy)) > db.constants.num('MinimumDragDistance', 4) : Math.hypot(m.x - md.sx, m.y - md.sy) > 8)) {
       md.on = true;
       md.ghosts = md.movers.map(s => this.r.makeGhost(ghostModels(s.type)));
     }
     if (!md.on) return;
     const g = this.r.pickGround(m.x, m.y);
     if (!g) return;
+    if (md.single) {
+      if (Math.hypot(g.x - md.a.x, g.y - md.a.y) < 1) return;
+      const s = md.movers[0],
+        p = md.turn ? { x: s.x, y: s.y } : md.a;
+      md.face = Math.atan2(g.y - md.a.y, g.x - md.a.x);
+      md.at = [p];
+      md.ghosts[0].set(p.x, p.y, md.face, true);
+      showHand([s.type], m.x, m.y);
+      return;
+    }
     const L = laidOut(
       md.movers.map(s => s.type),
       md.ghosts.map(gh => Math.max(40, gh.radius || 0)),
@@ -923,6 +933,10 @@ export class UI {
 
   finishMoveDrag(md, attackMove) {
     if (!md.at) return;
+    if (md.turn) {
+      this.game.command({ c: 'face', u: ids(md.movers), h: md.face });
+      return;
+    }
     const w = this.world,
       clampP = p => ({ x: Math.max(w.min.x, Math.min(w.max.x, p.x)), y: Math.max(w.min.y, Math.min(w.max.y, p.y)) });
     const p = md.movers.map((s, i) => {
@@ -1130,7 +1144,7 @@ export class UI {
       return;
     }
     const r = this.game.command({ c: 'ability', u: ids(users), kind, on: turnOn });
-    if ((!r || r.ok) && !(turnOn ? def.sfxOn : def.sfxOff)) {
+    if (!r || r.ok) {
       const t = this.player.faction
         .tuples('SFXEvent_GUI_Toggle_Non_Hero_Ability_' + (turnOn ? 'On' : 'Off'))
         .find(x => x[0].toUpperCase() === kind);
@@ -1217,7 +1231,7 @@ export class UI {
     if (!s.isSquad) return s;
     const m = (this.icons ||= new WeakMap()),
       f = this.overlayFrame,
-      parked = s.mode === 'idle' && s.about && s.about.cell;
+      parked = !s.direct && s.mode === 'idle' && s.about && s.about.cell;
     let p = m.get(s);
     if (!p) {
       const c = this.boxCentre(s, {});
@@ -1362,7 +1376,7 @@ export class UI {
     }
     const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
     if (!mine.length) return true;
-    const voice = mine[0].isSquad ? mine[0].fighters[0]?.type : mine[0].type;
+    const voice = this.voiceOf(mine);
     const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y);
     const hostile = hit && hit.player.id >= 0 && hit.player.team !== this.player.team && !hit.isPad;
     if (this.armed === 'attack') {
@@ -1504,17 +1518,17 @@ export class UI {
     for (const s of next) s.selected = true;
     this.game.tacticalStory?.selected?.(fresh);
     if (list.length && list[0].player === this.player) {
-      const t = list[0].isSquad ? (list[0].fighters[0] ? list[0].fighters[0].type : list[0].type) : list[0].type;
-      this.game.audio.play(t.str('SFXEvent_Select'));
+      const t = this.voiceOf(list) || list[0].type;
+      this.speak(t.str('SFXEvent_Select'));
     }
     this.selSig = '';
   }
 
-  commandAt(x, y, attackMove, waypoint = false) {
+  commandAt(x, y, attackMove, waypoint = false, fast = false) {
     const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
     if (!mine.length) return;
     const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.hover && !this.hover.dead ? this.hover : null);
-    const voice = mine[0].isSquad ? mine[0].fighters[0]?.type : mine[0].type;
+    const voice = this.voiceOf(mine);
     if (hit && hit.player.team !== this.player.team && hit.player.id >= 0 && !hit.isPad) {
       const hp = this.hardpointAt(hit, x, y);
       this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1 });
@@ -1527,7 +1541,7 @@ export class UI {
     const w = this.world;
     g.x = Math.max(w.min.x, Math.min(w.max.x, g.x));
     g.y = Math.max(w.min.y, Math.min(w.max.y, g.y));
-    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: !!attackMove, waypoint: !!waypoint });
+    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: !!attackMove, waypoint: !!waypoint, fast: !!fast && !attackMove });
     this.pings.push({ x: g.x, y: g.y, t: 0, color: attackMove ? '#ffb347' : waypoint ? '#7fd4ff' : '#6be675', r: 40 });
     this.radarClick(g.x, g.y, attackMove);
     this.sayMove(mine, g.x, g.y, attackMove);
@@ -1660,7 +1674,7 @@ export class UI {
     if (held(k, 'SCROLL_UP')) py += 1;
     if (held(k, 'SCROLL_DOWN')) py -= 1;
     const m = this.mouse;
-    if (m.inside && m.moved && !this.drag && !this.track?.on && document.hasFocus()) {
+    if (m.inside && m.moved && edgePan() && !this.drag && !this.track?.on && document.hasFocus()) {
       const edge = 6;
       if (m.x < edge) px -= 1;
       else if (m.x > this.r.width - edge) px += 1;
@@ -1669,7 +1683,7 @@ export class UI {
     }
     if (this.direct) {
       px = py = 0;
-      this.steerDirect();
+      this.driveDirect();
     }
     (this.arcView ||= new ArcView(this.r.scene)).update(this.direct ? this.world.directArcs(this.direct, (this.arcs ||= [])) : NO_ARCS);
     const f = this.following;
@@ -1749,7 +1763,7 @@ export class UI {
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.15;
       this.refreshHud();
-    }
+    } else if (this.bar) this.bar.refreshCredits();
   }
 
   drawPredictionPaths(g) {
@@ -1879,7 +1893,7 @@ export class UI {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y - 6, w + 2, 4);
           g.fillStyle = '#4fb3ff';
-          g.fillRect(x, y - 5, w * Math.max(0, s.shield / s.maxShield), 2);
+          g.fillRect(x, y - 5, w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield)), 2);
         }
         if (s.construction) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
@@ -1949,12 +1963,13 @@ export class UI {
     const tracked = new Set();
     for (const s of this.selection)
       if (!s.isSquad && s.player === me && s.targetHp && s.targetHp.alive && !s.targetHp.unit.dead) tracked.add(s.targetHp);
-    const drawHp = (h, focus, hostile, isTracked) => {
+    const drawHp = (h, focus, isTracked) => {
       const w = {};
       h.worldPos(w);
       this.r.project(w.x, w.y, w.z, p);
       if (p.behind) return;
-      const color = hostile ? '#ff5a4d' : '#6be675';
+      const f = h.health / h.maxHealth;
+      const color = f > 0.5 ? '#6be675' : f > 0.25 ? '#f2c744' : '#ff5a4d';
       const img = reticle(h.kind, isTracked || focus, color);
       const s = focus ? 38 : isTracked ? 34 : 26;
       if (img) {
@@ -1966,8 +1981,7 @@ export class UI {
         g.lineWidth = 1.5;
         g.strokeRect(p.x - s / 3, p.y - s / 3, s / 1.5, s / 1.5);
       }
-      const f = h.health / h.maxHealth,
-        bw = s * 0.8;
+      const bw = s * 0.8;
       g.fillStyle = 'rgba(0,0,0,0.65)';
       g.fillRect(p.x - bw / 2 - 1, p.y + s / 2, bw + 2, 4);
       g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
@@ -1983,13 +1997,12 @@ export class UI {
       }
     };
     if (hv && !hv.isSquad && hv.hpDriven && this.sees(hv)) {
-      const hostile = hv.player.team !== me.team && hv.player.id >= 0;
       const focus = this.hardpointAt(hv, this.mouse.x, this.mouse.y);
-      for (const h of hv.hardpoints) if (h.alive && h.targetable && h.destroyable && h !== focus) drawHp(h, false, hostile, tracked.has(h));
-      if (focus) drawHp(focus, true, hostile, tracked.has(focus));
+      for (const h of hv.hardpoints) if (h.alive && h.targetable && h.destroyable && h !== focus) drawHp(h, false, tracked.has(h));
+      if (focus) drawHp(focus, true, tracked.has(focus));
       for (const h of hv.hardpoints) tracked.delete(h);
     }
-    for (const h of tracked) drawHp(h, false, true, true);
+    for (const h of tracked) drawHp(h, false, true);
     if (this.armed?.startsWith('ability:') && this.mouse.inside) {
       g.font = '12px "Segoe UI", sans-serif';
       g.textAlign = 'left';
@@ -2316,7 +2329,7 @@ export class UI {
     for (const d of el.querySelectorAll('.u')) {
       const s = d._s;
       d.lastChild.style.width = 100 * s.healthFrac + '%';
-      d.firstChild.style.width = (!s.isSquad && s.maxShield > 0 ? (100 * s.shield) / s.maxShield : 0) + '%';
+      d.firstChild.style.width = (!s.isSquad && s.maxShield > 0 && !s.shieldBarDown ? (100 * s.shield) / s.maxShield : 0) + '%';
       d.classList.toggle(
         'active',
         s.abilities.some(st => st.active)

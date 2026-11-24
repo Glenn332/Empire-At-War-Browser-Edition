@@ -1,7 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod discord;
 mod fonts;
+mod gog;
+mod invite;
+mod nightly;
+mod report;
 mod setup;
 mod steam;
 mod update;
@@ -10,12 +15,18 @@ mod vfs;
 use fonts::NativeFonts;
 use setup::{Settings, Source};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
+
+static CURSOR_GRAB: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static TASKBAR_FULL: AtomicBool = AtomicBool::new(false);
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use vfs::{Game, View};
 
-const TAURI_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+const TAURI_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force_high_performance_gpu";
 const UNCAPPED: &str = "--disable-frame-rate-limit --disable-gpu-vsync";
 
 struct Opened {
@@ -28,6 +39,7 @@ struct Server {
     public: Option<PathBuf>,
     env_game: Option<PathBuf>,
     fallback: Option<PathBuf>,
+    nightly: nightly::Nightly,
     state: RwLock<State>,
 }
 
@@ -179,6 +191,20 @@ fn query(uri: &tauri::http::Uri) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The game folder the app finds by itself: Steam's, then GOG's, then the development copy,
+/// but a copy missing fewer of its files wins (an old, emptied Steam copy loses to GOG's).
+fn found_game(steam: Option<&Path>, fallback: Option<&Path>) -> Option<(PathBuf, &'static str)> {
+    let found: Vec<(PathBuf, &'static str)> = [
+        (steam.map(PathBuf::from), "steam"),
+        (gog::game_folder(), "gog"),
+        (fallback.map(PathBuf::from), "dev"),
+    ]
+    .into_iter()
+    .filter_map(|(path, how)| path.map(|path| (path, how)))
+    .collect();
+    vfs::most_complete(found, |(path, _)| path)
+}
+
 fn open(dir: &Path, mods: &[PathBuf], expansion: bool) -> Arc<Opened> {
     let t0 = std::time::Instant::now();
     let game = Game::open(dir, mods, 0, expansion);
@@ -207,10 +233,8 @@ impl Server {
             (Some(e.clone()), "env")
         } else if let Some(c) = chosen {
             (Some(c), "chosen")
-        } else if let Some(s) = &steam {
-            (Some(s.clone()), "steam")
-        } else if let Some(f) = &self.fallback {
-            (Some(f.clone()), "dev")
+        } else if let Some((found, how)) = found_game(steam.as_deref(), self.fallback.as_deref()) {
+            (Some(found), how)
         } else {
             (None, "none")
         };
@@ -307,7 +331,26 @@ impl Server {
         let st = self.state.read().unwrap();
         let versions = steam::workshop_versions();
         let sources: Vec<serde_json::Value> = st.sources.iter().map(|s| serde_json::json!({ "path": s.path, "kind": s.kind, "mods": setup::mods_in(s, &versions).len() })).collect();
-        serde_json::json!({ "game": { "path": st.dir, "how": st.how, "steam": st.steam }, "sources": sources, "hidden": st.settings.hidden })
+        let missing = st
+            .dir
+            .as_deref()
+            .map(vfs::missing_game_files)
+            .unwrap_or_default();
+        let ready = st.foc.as_ref().is_some_and(|opened| {
+            opened
+                .game
+                .resolve("Data/XML/GameObjectFiles.xml")
+                .is_some()
+        });
+        serde_json::json!({
+            "game": {
+                "path": st.dir, "how": st.how, "steam": st.steam, "ready": ready,
+                "missing": missing.iter().take(8).collect::<Vec<_>>(), "missingCount": missing.len(),
+                "incomplete": missing.len() >= vfs::MISSING_IN_A_BROKEN_COPY
+            },
+            "sources": sources,
+            "hidden": st.settings.hidden
+        })
     }
 
     fn local_mods(&self) -> Vec<serde_json::Value> {
@@ -343,7 +386,7 @@ impl Server {
             "/game" => {
                 let path = arg("path").unwrap_or_default();
                 if !path.is_empty() && !setup::is_game(Path::new(&path)) {
-                    return Err("That folder has no GameData in it: choose the folder the game is installed in (the one with GameData and corruption).".into());
+                    return Err("That folder has no GameData in it: choose the folder the game is installed in (the one with GameData and corruption, or GameData and EAWX for the GOG release).".into());
                 }
                 self.change(|s| s.game = (!path.is_empty()).then_some(path));
             }
@@ -388,6 +431,25 @@ impl Server {
             _ => return Err("not found".into()),
         }
         Ok(())
+    }
+
+    fn channel(&self, set: Option<&str>) -> Result<serde_json::Value, String> {
+        match set {
+            Some("nightly") => {
+                self.nightly.can_switch_back()?;
+                self.nightly.refresh();
+                self.change(|settings| settings.nightly = true);
+            }
+            Some("stable") => self.change(|settings| settings.nightly = false),
+            Some(other) => return Err(format!("No such channel: {other}")),
+            None => {}
+        }
+        let nightly = self.state.read().unwrap().settings.nightly;
+        Ok(serde_json::json!({
+            "channel": if nightly { "nightly" } else { "stable" },
+            "site": self.nightly.site(),
+            "build": if nightly { self.nightly.build() } else { None },
+        }))
     }
 
     fn handle(&self, app: &AppHandle, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -531,6 +593,12 @@ impl Server {
                 .unwrap_or_default();
             return json(&workshop_names(&ids));
         }
+        if p == "/api/channel" {
+            return match self.channel(arg("set").as_deref()) {
+                Ok(info) => json(&info),
+                Err(error) => text(400, &error),
+            };
+        }
         if p == "/api/app" {
             let i = app.package_info();
             return json(&serde_json::json!({ "name": i.name, "version": i.version.to_string() }));
@@ -548,6 +616,32 @@ impl Server {
                 _ => text(404, "not found"),
             };
         }
+        if p == "/api/mounted" {
+            let versions = steam::workshop_versions();
+            let list: Vec<serde_json::Value> = self
+                .mods
+                .iter()
+                .map(|root| {
+                    let folder = root
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let workshop = folder
+                        .chars()
+                        .all(|c| c.is_ascii_digit())
+                        .then(|| folder.clone())
+                        .filter(|f| !f.is_empty());
+                    let version = workshop.as_ref().and_then(|id| versions.get(id)).cloned();
+                    serde_json::json!({
+                        "name": steam::info_name(root).unwrap_or_else(|| folder.clone()),
+                        "folder": folder,
+                        "workshop": workshop,
+                        "version": version
+                    })
+                })
+                .collect();
+            return json(&list);
+        }
         if p == "/api/localmods" {
             return json(&self.local_mods());
         }
@@ -557,12 +651,106 @@ impl Server {
                 Err(e) => text(400, &e),
             };
         }
+        if p == "/api/window-size" {
+            let num = |k: &str| arg(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            let (w, h) = (num("w"), num("h"));
+            if let Some(win) = app.get_webview_window("main") {
+                let monitor = win.current_monitor().ok().flatten();
+                let frame = match (win.outer_size(), win.inner_size()) {
+                    (Ok(o), Ok(i)) => {
+                        let side = o.width.saturating_sub(i.width) / 2;
+                        (side, o.height.saturating_sub(i.height).saturating_sub(side))
+                    }
+                    _ => (0, 0),
+                };
+                let room = monitor.as_ref().map(|m| {
+                    let a = m.work_area();
+                    (
+                        a.position,
+                        a.size.width,
+                        a.size.height.saturating_sub(frame.1),
+                    )
+                });
+                if w >= 640 && h >= 480 && !win.is_fullscreen().unwrap_or(false) {
+                    match room {
+                        Some((at, rw, rh)) if w <= rw && h <= rh => {
+                            let _ = win.unmaximize();
+                            let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+                            let x = at.x + ((rw - w) / 2) as i32 - frame.0 as i32;
+                            let y = at.y + ((rh - h) / 2) as i32;
+                            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+                        }
+                        Some(_) => {
+                            let _ = win.maximize();
+                        }
+                        None => {
+                            let _ = win.unmaximize();
+                            let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+                            let _ = win.center();
+                        }
+                    }
+                }
+                let size = win.inner_size().ok();
+                let full = monitor.as_ref().map(|m| *m.size());
+                return json(&serde_json::json!({
+                    "w": size.map(|s| s.width), "h": size.map(|s| s.height),
+                    "mw": full.map(|s| s.width), "mh": full.map(|s| s.height),
+                    "fw": room.map(|r| r.1), "fh": room.map(|r| r.2),
+                    "max": win.is_maximized().unwrap_or(false)
+                }));
+            }
+            return json(&serde_json::json!({ "ok": false }));
+        }
+        if p == "/api/discord" {
+            if arg("on").as_deref() == Some("0") {
+                discord::set(None);
+            } else {
+                discord::set(Some(discord::Status {
+                    details: arg("details").unwrap_or_default(),
+                    state: arg("state").unwrap_or_default(),
+                    large_text: arg("large").unwrap_or_default(),
+                    start: arg("start").and_then(|v| v.parse().ok()).unwrap_or(0),
+                }));
+            }
+            return json(&serde_json::json!({ "ok": true }));
+        }
+        if p == "/api/fullscreen" {
+            if let Some(win) = app.get_webview_window("main") {
+                if let Some(on) = arg("on") {
+                    let on = on == "1";
+                    if on != win.is_fullscreen().unwrap_or(false) {
+                        let _ = win.set_fullscreen(on);
+                    }
+                }
+                return json(
+                    &serde_json::json!({ "fullscreen": win.is_fullscreen().unwrap_or(false) }),
+                );
+            }
+            return json(&serde_json::json!({ "fullscreen": false }));
+        }
         if p == "/api/cursor-grab" {
             let on = arg("on").as_deref() == Some("1");
+            CURSOR_GRAB.store(on, Ordering::Relaxed);
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_cursor_grab(on);
             }
             return json(&serde_json::json!({ "ok": true }));
+        }
+        if p == "/api/power" {
+            return json(&report::power());
+        }
+        if p == "/api/screenshot" {
+            return match report::screenshot(app) {
+                Some(png) => send(200, png, "image/png", &[("Cache-Control", "no-store")]),
+                None => text(503, "screenshot unavailable"),
+            };
+        }
+        if p == "/api/save-report" {
+            let name = arg("name").unwrap_or_else(|| "bug-report.zip".into());
+            return match report::save(app, &name, req.body()) {
+                Ok(path) => json(&serde_json::json!({ "path": path })),
+                Err(e) => text(500, &e),
+            };
         }
         if p == "/api/pick-folder" {
             let mut d =
@@ -612,14 +800,23 @@ impl Server {
         if rel.split(['/', '\\']).any(|s| s == "..") {
             return text(403, "forbidden");
         }
-        let bytes = match &self.public {
-            Some(dir) => std::fs::read(dir.join(&rel)).ok(),
-            None => app
-                .asset_resolver()
-                .get(rel.clone())
-                .filter(|a| !a.mime_type.contains("html") || rel.to_lowercase().ends_with(".html"))
-                .map(|a| a.bytes.to_vec()),
-        };
+        let nightly = self.state.read().unwrap().settings.nightly;
+        if nightly && rel.to_lowercase().ends_with(".html") {
+            self.nightly.refresh();
+        }
+        let bytes = nightly
+            .then(|| self.nightly.file(&rel))
+            .flatten()
+            .or_else(|| match &self.public {
+                Some(dir) => std::fs::read(dir.join(&rel)).ok(),
+                None => app
+                    .asset_resolver()
+                    .get(rel.clone())
+                    .filter(|a| {
+                        !a.mime_type.contains("html") || rel.to_lowercase().ends_with(".html")
+                    })
+                    .map(|a| a.bytes.to_vec()),
+            });
         let Some(bytes) = bytes else {
             return text(404, &format!("not found: {rel}"));
         };
@@ -627,6 +824,9 @@ impl Server {
         let mut extra = vec![("Cache-Control", "no-cache")];
         if profile {
             extra.push(("Document-Policy", "js-profiling"));
+        }
+        if rel == "js/consolelog.js" {
+            extra.push(("SourceMap", "consolelog.js.map"));
         }
         send(200, bytes, mime(&rel), &extra)
     }
@@ -659,8 +859,9 @@ fn main() {
                 .map(PathBuf::from)
                 .filter(|p| setup::is_game(p))
         })
-        .or_else(steam::game_folder)
-        .or_else(|| fallback.clone());
+        .or_else(|| {
+            found_game(steam::game_folder().as_deref(), fallback.as_deref()).map(|(found, _)| found)
+        });
     let mods = first
         .as_ref()
         .map(|d| steam::mods(&args, d))
@@ -683,13 +884,19 @@ fn main() {
         public,
         env_game,
         fallback,
+        nightly: nightly::Nightly::new(setup::data_dir().join("nightly")),
         state: RwLock::new(blank),
     };
     let settled = server.settle(settings, None);
     server.state = RwLock::new(settled);
     let server = Arc::new(server);
 
-    let page = std::env::var("SWR_PAGE").unwrap_or_else(|_| "index.html".into());
+    invite::register();
+    let invited = invite::find_link(&args).and_then(|link| invite::page_query(&link));
+    let page = match invited {
+        Some(query) => format!("play.html?{query}"),
+        None => std::env::var("SWR_PAGE").unwrap_or_else(|_| "index.html".into()),
+    };
     let url = std::env::var("SWR_URL").unwrap_or_else(|_| {
         if cfg!(windows) {
             format!("http://swr.localhost/{page}")
@@ -699,10 +906,37 @@ fn main() {
     });
     let flags = format!("{flags} {}", std::env::var("SWR_ARGS").unwrap_or_default());
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            open_invite(app, &args)
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("swr", move |ctx, req, responder| {
             let (server, app) = (server.clone(), ctx.app_handle().clone());
             std::thread::spawn(move || responder.respond(server.handle(&app, &req)));
+        })
+        .on_window_event(|w, e| {
+            if matches!(
+                e,
+                tauri::WindowEvent::Resized(_)
+                    | tauri::WindowEvent::Moved(_)
+                    | tauri::WindowEvent::ScaleFactorChanged { .. }
+            ) && CURSOR_GRAB.load(Ordering::Relaxed)
+            {
+                let _ = w.set_cursor_grab(true);
+            }
+            #[cfg(windows)]
+            if let tauri::WindowEvent::Resized(size) = e {
+                let full = w.is_fullscreen().unwrap_or(false);
+                if let (Ok(Some(m)), Ok(h)) = (w.current_monitor(), w.hwnd()) {
+                    let h = h.0 as isize;
+                    if full && *size == *m.size() {
+                        keep_off_scanout(h, *m.position(), *m.size());
+                    }
+                    if full != TASKBAR_FULL.swap(full, Ordering::Relaxed) {
+                        mark_fullscreen(h, full);
+                    }
+                }
+            }
         })
         .setup(move |app| {
             audio::name_sessions("Empire at War Browser Edition");
@@ -715,4 +949,56 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running the app");
+}
+
+/// A second start of the app (an invite link clicked while it runs) brings this window
+/// forward and joins the game. Leaving a running battle still asks first.
+fn open_invite(app: &AppHandle, args: &[String]) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    if let Some(query) = invite::find_link(args).and_then(|link| invite::page_query(&link)) {
+        let page = serde_json::to_string(&format!("play.html?{query}")).unwrap();
+        let _ = window.eval(format!("location.href = {page};"));
+    }
+}
+
+#[cfg(windows)]
+fn keep_off_scanout(h: isize, at: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    let (w, h2) = (size.width as i32, size.height as i32 - 1);
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(h as _),
+            None,
+            at.x,
+            at.y,
+            w,
+            h2,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(windows)]
+fn mark_fullscreen(h: isize, on: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    };
+    use windows::Win32::UI::Shell::{ITaskbarList2, TaskbarList};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if let Ok(list) =
+            CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+        {
+            if list.HrInit().is_ok() {
+                let _ = list.MarkFullscreenWindow(HWND(h as _), on);
+            }
+        }
+    }
 }

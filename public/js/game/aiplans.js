@@ -1,4 +1,4 @@
-import { db } from '../gamedata.js';
+import { db, isCategoryList } from '../gamedata.js';
 import { buildCost, isUpgradeType } from './sim.js';
 import { fetchText } from '../vfs.js';
 import { simRandom } from './simrandom.js';
@@ -19,6 +19,9 @@ const unset = e => {
     }
 };
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// Staffing a plan walks every unit the AI owns. The goal system's per-step work budget is charged one unit of
+// work for this many of them, so a big army spreads its staffing over more steps instead of stalling one.
+const UNITS_PER_STAFFING_WORK = 40;
 const idle = e => !e.order || e.order.kind === 'idle' || !!e.order.fs || (!!e.fsKind && e.fsKind === e.order.kind);
 const SERVICE = 0.5;
 const HP_KINDS = [
@@ -110,6 +113,23 @@ function fits(e, spec) {
   );
 }
 
+const FORCE_LINE = /"([A-Za-z_0-9 |-]+?)=\s*(\d+)\s*(?:,\s*(\d+))?\s*"/g;
+const FORCE_TOTAL = /^MinimumTotal(Size|Force)$/i;
+
+// The unit lines of every task force in a plan script: the names before "=", the minimum and the maximum.
+// MinimumTotalSize and MinimumTotalForce set limits on the whole force and are not unit lines.
+function* forceLines(code) {
+  for (const match of code.matchAll(FORCE_LINE)) {
+    const names = match[1]
+      .split('|')
+      .map(name => name.trim())
+      .filter(Boolean);
+    if (names.length === 1 && FORCE_TOTAL.test(names[0])) continue;
+    const min = +match[2];
+    yield { names, min, max: match[3] !== undefined ? +match[3] : min };
+  }
+}
+
 export function readForce(def) {
   const f = { name: String(def[0]), specs: [], flags: new Set(), minSize: 0, minForce: 0 },
     not = [];
@@ -136,7 +156,7 @@ export function readForce(def) {
         .split('|')
         .map(x => x.trim())
         .filter(Boolean),
-      types = names.map(n => db.type(n)).filter(Boolean);
+      types = isCategoryList(names) ? [] : names.map(n => db.type(n)).filter(Boolean);
     f.specs.push({
       types: types.length ? types : null,
       cats: types.length ? null : names.map(n => n.toUpperCase()),
@@ -213,6 +233,7 @@ export class Plans {
     this.needs = new Map();
     this.builds = new Map();
     this.goalName = new Map();
+    this.staffingWork = 0;
     if (!host.land && this.world && typeof this.world.applyDamage === 'function') {
       this.world.onUnitHit = (t, from, loss) => this.hit(t, from, loss);
       this.world.onUnitSignal = (e, name, extra) => this.signal(e, name, extra);
@@ -247,39 +268,32 @@ export class Plans {
       const needs = [],
         code = src.replace(/--[^\n]*/g, '').replace(/"\s*\.\.\s*"/g, '');
       const built = [];
-      for (const x of code.matchAll(/"([A-Za-z_0-9 |-]+?)=\s*(\d+)\s*(?:,\s*(\d+))?\s*"/g)) {
-        const types = x[1]
-          .split('|')
-          .map(n => db.type(n.trim()))
-          .filter(Boolean)
-          .filter(t => t.has('Tactical_Buildable_Constructed'));
-        if (types.length) built.push({ types, max: Math.max(1, x[3] !== undefined ? +x[3] : +x[2]) });
+      for (const line of forceLines(code)) {
+        const types = isCategoryList(line.names)
+          ? []
+          : line.names
+              .map(n => db.type(n))
+              .filter(Boolean)
+              .filter(t => t.has('Tactical_Buildable_Constructed'));
+        if (types.length) built.push({ types, max: Math.max(1, line.max) });
       }
       if (built.length) this.builds.set(key, built);
       if (!/^[ \t]*AllowFreeStoreUnits\s*=\s*false/m.test(code))
-        for (const x of code.matchAll(/"([A-Za-z_0-9 |-]+?)=\s*(\d+)\s*(?:,\s*\d+)?\s*"/g)) {
-          const names = x[1]
-              .split('|')
-              .map(n => n.trim())
-              .filter(Boolean),
-            types = names.map(n => db.type(n)).filter(Boolean);
+        for (const { names, min } of forceLines(code)) {
+          const types = isCategoryList(names) ? [] : names.map(n => db.type(n)).filter(Boolean);
           if (types.length && types.every(t => t.has('Tactical_Buildable_Constructed'))) continue;
-          if (+x[2] > 0 && names.length)
-            needs.push({ types: types.length ? types : null, cats: types.length ? null : names.map(n => n.toUpperCase()), min: +x[2] });
+          if (min > 0 && names.length)
+            needs.push({ types: types.length ? types : null, cats: types.length ? null : names.map(n => n.toUpperCase()), min });
         }
       else {
         const specs = [];
-        for (const x of code.matchAll(/"([A-Za-z_0-9 |-]+?)=\s*(\d+)\s*(?:,\s*(\d+))?\s*"/g)) {
-          const names = x[1]
-              .split('|')
-              .map(n => n.trim())
-              .filter(Boolean),
-            types = names.map(n => db.type(n)).filter(Boolean);
+        for (const { names, min, max } of forceLines(code)) {
+          const types = isCategoryList(names) ? [] : names.map(n => db.type(n)).filter(Boolean);
           specs.push({
             types: types.length ? types : null,
             cats: types.length ? null : names.map(n => n.toUpperCase()),
-            min: +x[2],
-            max: x[3] !== undefined ? +x[3] : +x[2]
+            min,
+            max
           });
         }
         const req = /RequiredCategories\s*=\s*\{([^}]*)\}/.exec(code);
@@ -347,6 +361,13 @@ export class Plans {
     const r = simRandom() * sum;
     for (let i = 0; i < list.length; i++) if (r < cum[i]) return list[i];
     return list[list.length - 1];
+  }
+
+  // Work spent staffing since the goal system last asked, then cleared.
+  takeStaffingWork() {
+    const work = this.staffingWork;
+    this.staffingWork = 0;
+    return work;
   }
 
   can(goal) {
@@ -445,6 +466,7 @@ export class Plans {
     const at = t && t.x !== undefined ? t : null;
     const mine = new Map();
     const pool = ai.mine();
+    this.staffingWork += Math.ceil(pool.length / UNITS_PER_STAFFING_WORK);
     if (lines.some(l => l.s.types && l.s.types.some(t => t.bool('Is_Special_Weapon_In_Space'))))
       for (const sw of w0.specialWeapons || []) if (sw.player === ai.player && sw.charge >= 0.99 && sw.enabled()) pool.push(sw);
     const floor = db.constants.num('Health_Low_Percent_Threshold', 0.33);
@@ -1519,7 +1541,7 @@ export class Plans {
       y1 = w.max.y,
       now = w.time;
     for (const u of w.units) {
-      if (u.dead || u.hyper || u.player !== p || !(u.revealRange > 0)) continue;
+      if (u.dead || u.player !== p || !(u.revealRange > 0)) continue;
       const R = u.revealRange,
         c0 = Math.max(0, Math.floor((u.x - R - x0) / cell)),
         c1 = Math.min(nx - 1, Math.floor((u.x + R - x0) / cell)),
@@ -1997,7 +2019,9 @@ export class Plans {
         }
         const at = this.at(v);
         f.pool = f.pool.filter(x => x.owner === inst && (p.aiPool || []).includes(x));
-        if (!at || !f.pool.length || (w.skirmish && (!p.station || p.station.dead))) return undefined;
+        // A position worked out from a division by zero (NaN) has no place to arrive at.
+        if (!at || Number.isNaN(at.x) || Number.isNaN(at.y)) return undefined;
+        if (!f.pool.length || (w.skirmish && (!p.station || p.station.dead))) return undefined;
         return this.reinforceWait(f, at, most > 0 ? w.time + +most : Infinity);
       },
       Move_To: (v, tol, zones) =>

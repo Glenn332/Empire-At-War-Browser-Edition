@@ -32,39 +32,41 @@ export const ACTIONS = [
   { id: 'MISSION_HOLOCRON', page: 3, edit: 'IDC_EDIT_MISSION_HOLOCRON', label: 'TEXT_MISSION_HOLOCRON', keys: ['Tab'] },
   { id: 'BATTLE_CAM', page: 3, edit: 'IDC_EDIT_BATTLE_CAM', label: 'TEXT_MOVIE_MODE', keys: ['Space'] },
   { id: 'INITIATE_CHAT', page: 3, edit: 'IDC_EDIT_INITIATE_CHAT', label: 'TEXT_INITIATE_CHAT', keys: ['Enter', 'NumpadEnter'] },
-  { id: 'PAUSE', page: 5, extra: { col: 0, y: 65 }, label: 'Pause', keys: ['KeyP', 'Pause'] },
-  { id: 'SPEED_UP', page: 5, extra: { col: 0, y: 90 }, label: 'Increase Game Speed', keys: ['Equal', 'NumpadAdd'] },
-  { id: 'SPEED_DOWN', page: 5, extra: { col: 0, y: 115 }, label: 'Decrease Game Speed', keys: ['Minus', 'NumpadSubtract'] },
+  { id: 'PAUSE', page: 5, extra: { col: 0, row: 0 }, label: 'Pause', keys: ['KeyP', 'Pause'] },
+  { id: 'SPEED_UP', page: 5, extra: { col: 0, row: 1 }, label: 'Increase Game Speed', keys: ['Equal', 'NumpadAdd'] },
+  { id: 'SPEED_DOWN', page: 5, extra: { col: 0, row: 2 }, label: 'Decrease Game Speed', keys: ['Minus', 'NumpadSubtract'] },
   ...[1, 2, 3, 4, 5].map(n => ({
     id: 'ABILITY_' + n,
     page: 5,
-    extra: { col: 0, y: 115 + 25 * n },
+    extra: { col: 0, row: 2 + n },
     label: 'Use Ability ' + n,
     keys: n === 1 ? ['KeyR'] : []
   })),
-  { id: 'ROTATE_LEFT', page: 5, extra: { col: 1, y: 65 }, label: 'Rotate Camera Left', keys: ['KeyQ'] },
-  { id: 'ROTATE_RIGHT', page: 5, extra: { col: 1, y: 90 }, label: 'Rotate Camera Right', keys: ['KeyE'] },
-  { id: 'TILT_UP', page: 5, extra: { col: 1, y: 115 }, label: 'Tilt Camera Up', keys: [] },
-  { id: 'TILT_DOWN', page: 5, extra: { col: 1, y: 140 }, label: 'Tilt Camera Down', keys: [] },
-  { id: 'DIRECT_CONTROL', page: 5, extra: { col: 1, y: 165 }, label: 'Direct Control', keys: ['KeyV'] },
-  { id: 'TOGGLE_HUD', page: 5, extra: { col: 1, y: 190 }, label: 'Hide / Show HUD', keys: ['KeyH'] },
-  { id: 'DIRECT_VIEW', page: 5, extra: { col: 1, y: 215 }, label: 'Direct Control View', keys: ['KeyB'] },
-  { id: 'SQUAD_CAM', page: 5, extra: { col: 1, y: 240 }, label: 'Follow Whole Squad', keys: ['Alt+KeyC'] },
-  { id: 'REINFORCE', page: 5, extra: { col: 0, y: 265 }, label: 'Reinforcements', keys: ['KeyN'] },
-  { id: 'RETREAT', page: 5, extra: { col: 1, y: 265 }, label: 'Retreat', keys: ['KeyY'] },
-  { id: 'SHOOTER_ENTER', page: 5, extra: { col: 0, y: 290 }, label: 'Battlefront: Enter / Leave', keys: ['KeyE'] },
-  { id: 'SHOOTER_SPRINT', page: 5, extra: { col: 1, y: 290 }, label: 'Battlefront: Sprint', keys: ['ShiftLeft', 'ShiftRight'] },
-  { id: 'SHOOTER_CROUCH', page: 5, extra: { col: 0, y: 315 }, label: 'Battlefront: Crouch / Fly Down', keys: ['KeyC'] },
-  { id: 'SHOOTER_JUMP', page: 5, extra: { col: 1, y: 315 }, label: 'Battlefront: Jump / Fly Up', keys: ['Space'] },
-  { id: 'SHOOTER_SCORES', page: 5, extra: { col: 0, y: 340 }, label: 'Battlefront: Scores', keys: ['Tab'] },
-  { id: 'SHOOTER_ABILITY_1', page: 5, extra: { col: 1, y: 340 }, label: 'Battlefront: Ability 1', keys: ['KeyQ'] },
-  { id: 'SHOOTER_ABILITY_2', page: 5, extra: { col: 0, y: 365 }, label: 'Battlefront: Ability 2', keys: ['KeyF'] },
-  { id: 'SHOOTER_ABILITY_3', page: 5, extra: { col: 1, y: 365 }, label: 'Battlefront: Ability 3', keys: ['KeyG'] },
-  { id: 'SHOOTER_DODGE', page: 5, extra: { col: 0, y: 390 }, label: 'Battlefront: Dodge', keys: ['KeyV'] },
-  { id: 'SHOOTER_MAP', page: 5, extra: { col: 1, y: 390 }, label: 'Battlefront: Map', keys: ['KeyM'] },
-  { id: 'SHOOTER_GRENADE', page: 5, extra: { col: 0, y: 415 }, label: 'Battlefront: Thermal Detonator', keys: ['KeyT'] },
-  { id: 'SHOOTER_SETTINGS', page: 5, extra: { col: 1, y: 415 }, label: 'Battlefront: Settings', keys: ['KeyO'] },
-  { id: 'SHOOTER_OVERLORD', page: 5, extra: { col: 0, y: 440 }, label: 'Battlefront: Tactical View', keys: ['KeyL'] }
+  { id: 'ROTATE_LEFT', page: 5, extra: { col: 1, row: 0 }, label: 'Rotate Camera Left', keys: ['KeyQ'] },
+  { id: 'ROTATE_RIGHT', page: 5, extra: { col: 1, row: 1 }, label: 'Rotate Camera Right', keys: ['KeyE'] },
+  { id: 'TILT_UP', page: 5, extra: { col: 1, row: 2 }, label: 'Tilt Camera Up', keys: [] },
+  { id: 'TILT_DOWN', page: 5, extra: { col: 1, row: 3 }, label: 'Tilt Camera Down', keys: [] },
+  { id: 'DIRECT_CONTROL', page: 5, extra: { col: 1, row: 4 }, label: 'Direct Control', keys: ['KeyV'] },
+  { id: 'TOGGLE_HUD', page: 5, extra: { col: 1, row: 5 }, label: 'Hide / Show HUD', keys: ['KeyH'] },
+  { id: 'DIRECT_VIEW', page: 5, extra: { col: 1, row: 6 }, label: 'Direct Control View', keys: ['KeyB'] },
+  { id: 'SQUAD_CAM', page: 5, extra: { col: 1, row: 7 }, label: 'Follow Whole Squad', keys: ['Alt+KeyC'] },
+  { id: 'REINFORCE', page: 5, extra: { col: 0, row: 8 }, label: 'Reinforcements', keys: ['KeyN'] },
+  { id: 'RETREAT', page: 5, extra: { col: 1, row: 8 }, label: 'Retreat', keys: ['KeyY'] },
+  { id: 'SHOOTER_ENTER', page: 5, extra: { col: 0, row: 9 }, label: 'Battlefront: Enter / Leave', keys: ['KeyE'] },
+  { id: 'SHOOTER_SPRINT', page: 5, extra: { col: 1, row: 9 }, label: 'Battlefront: Sprint', keys: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'SHOOTER_CROUCH', page: 5, extra: { col: 0, row: 10 }, label: 'Battlefront: Crouch / Down', keys: ['KeyC'] },
+  { id: 'SHOOTER_JUMP', page: 5, extra: { col: 1, row: 10 }, label: 'Battlefront: Jump / Fly Up', keys: ['Space'] },
+  { id: 'SHOOTER_SCORES', page: 5, extra: { col: 0, row: 11 }, label: 'Battlefront: Scores', keys: ['Tab'] },
+  { id: 'SHOOTER_ABILITY_1', page: 5, extra: { col: 1, row: 11 }, label: 'Battlefront: Ability 1', keys: ['KeyQ'] },
+  { id: 'SHOOTER_ABILITY_2', page: 5, extra: { col: 0, row: 12 }, label: 'Battlefront: Ability 2', keys: ['KeyF'] },
+  { id: 'SHOOTER_ABILITY_3', page: 5, extra: { col: 1, row: 12 }, label: 'Battlefront: Ability 3', keys: ['KeyG'] },
+  { id: 'SHOOTER_DODGE', page: 5, extra: { col: 0, row: 13 }, label: 'Battlefront: Dodge', keys: ['KeyV'] },
+  { id: 'SHOOTER_MAP', page: 5, extra: { col: 1, row: 13 }, label: 'Battlefront: Map', keys: ['KeyM'] },
+  { id: 'SHOOTER_GRENADE', page: 5, extra: { col: 0, row: 14 }, label: 'Battlefront: Detonator', keys: ['KeyT'] },
+  { id: 'SHOOTER_SETTINGS', page: 5, extra: { col: 1, row: 14 }, label: 'Battlefront: Settings', keys: ['KeyO'] },
+  { id: 'SHOOTER_OVERLORD', page: 5, extra: { col: 0, row: 15 }, label: 'Battlefront: Tactical View', keys: ['KeyL'] },
+  { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
+  { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] }
 ];
 const byId = new Map(ACTIONS.map(a => [a.id, a]));
 
@@ -270,5 +272,23 @@ export function setBothButtonsRotate(on) {
   bothRotate = !!on;
   try {
     localStorage.setItem('swr-both-rotate', on ? '1' : '0');
+  } catch {}
+}
+
+let edgeScroll = null;
+export function edgePan() {
+  if (edgeScroll === null) {
+    try {
+      edgeScroll = localStorage.getItem('swr-edge-pan') === '1';
+    } catch {
+      edgeScroll = false;
+    }
+  }
+  return edgeScroll;
+}
+export function setEdgePan(on) {
+  edgeScroll = !!on;
+  try {
+    localStorage.setItem('swr-edge-pan', on ? '1' : '0');
   } catch {}
 }

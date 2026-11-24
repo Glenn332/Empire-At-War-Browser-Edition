@@ -1,5 +1,5 @@
 import { hintedObjects } from './tacticalobjects.js';
-import { loadFengari, LuaVM, LuaRef, Multi, FORCE_ONLY_METHODS } from '../lua.js';
+import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
 import { tacticalCost } from './tacticalrules.js';
 import { fetchText, findFiles } from '../vfs.js';
@@ -56,6 +56,7 @@ function shouldSwitch(u, t) {
 const HARM_FADE = 6;
 const gone = e => !e || e.dead || (e.isSquad && !e.fighters.length);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const PROXIMITY_EVENTS_PER_SERVICE = 6;
 const hasProp = typeHasProperty;
 
 export class ScriptHost {
@@ -413,7 +414,7 @@ export class ScriptHost {
   }
   absent(kind) {
     return name =>
-      /^[A-Z]/.test(name) && !FORCE_ONLY_METHODS.has(name)
+      /^[A-Z]/.test(name) && !engineLacksMethod(kind, name)
         ? () => {
             const k = kind + '.' + name;
             this.missing.set(k, (this.missing.get(k) || 0) + 1);
@@ -1074,7 +1075,7 @@ export class ScriptHost {
       },
       Play_SFX_Event: name => {
         const owner = lead(e) ? lead(e).player : null;
-        if (w.audio.playAt && owner && !self.localizedSFX) w.audio.playAt(owner, String(name || ''), e.x, e.y);
+        if (w.audio.playAt && owner && !self.localizedSFX) w.audio.playAt(owner, String(name || ''), e.x, e.y, lead(e) || e);
         else w.audio.play(String(name || ''), e.x, e.y);
       },
       Attach_Particle_Effect: name => {
@@ -1411,6 +1412,8 @@ export class ScriptHost {
       'WeightedTypeList',
       (this.weightedLists = { __wrap: true, __name: 'WeightedTypeList', Create: weighted, __missing: this.absent('WeightedTypeList') })
     );
+    vm.global('Play_Bink_Movie', name => this.game.playScriptMovie?.(name));
+    vm.global('Stop_Bink_Movie', () => this.game.stopScriptMovie?.());
     vm.global('Find_Hint', (type, hint) => {
       const t = typeOf(type);
       if (!t) return undefined;
@@ -1491,7 +1494,9 @@ export class ScriptHost {
     vm.global('Allow_Localized_SFX', on => {
       if (this.land) this.localizedSFX = on === true || on === 1;
     });
-    vm.global('Create_Position', (x, y, z) => this.pos(+x || 0, +y || 0, +z || 0));
+    // The engine keeps the three numbers as given, NaN and infinity included.
+    const coordinate = value => (typeof value === 'number' ? value : +value || 0);
+    vm.global('Create_Position', (x, y, z) => this.pos(coordinate(x), coordinate(y), coordinate(z)));
     vm.global('StringCompare', (a, b) => String(a ?? '').toUpperCase() === String(b ?? '').toUpperCase());
     vm.global('Is_Multiplayer_Mode', () => !!(this.game && this.game.setup && this.game.setup.net));
     vm.global('Cancel_Fast_Forward', () => {
@@ -1578,7 +1583,8 @@ export class ScriptHost {
       const now = () => {
         if (!t || !at || !p) return [];
         const from = this.of(where),
-          e = w.spawn(t, p, at.x, at.y, from && from.heading !== undefined ? from.heading : 0);
+          free = w.freeSpot ? w.freeSpot(t, at.x, at.y) : null,
+          e = w.spawn(t, p, free ? free.x : at.x, free ? free.y : at.y, from && from.heading !== undefined ? from.heading : 0);
         return e ? [this.wrap(e)] : [];
       };
       if (this.game.spawnNow) {
@@ -1679,6 +1685,7 @@ export class ScriptHost {
     });
     vm.global('Master_Volume_Restore', () => w.audio?.restoreMaster?.());
     const nearest = (from, pred) => {
+      if (typeof w.nearestUnit === 'function' && w.squads) return nearestInSpace(from, pred);
       let best = null,
         bd = 1e18;
       for (const e of live()) {
@@ -1690,6 +1697,22 @@ export class ScriptHost {
         }
       }
       return best;
+    };
+    // Same answer as the walk over world.selectables() above (squadrons first, then single units in
+    // world order, the first of equal distances kept), with the units found through the unit grid.
+    const nearestInSpace = (from, pred) => {
+      let best = null,
+        bestDistance = 1e18;
+      for (const squad of w.squads) {
+        if (squad === from || gone(squad) || !pred(squad)) continue;
+        const distance = dist(squad, from);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = squad;
+        }
+      }
+      const unit = w.nearestUnit(from, u => !u.squad && u.selectable && !(u.isPad && u.padChild) && pred(u));
+      return unit && dist(unit, from) < bestDistance ? unit : best;
     };
     const worth = u => {
       const l = lead(u);
@@ -1746,6 +1769,7 @@ export class ScriptHost {
         if (!p) return undefined;
         const r = { team: p.team, pl: p, x: 0, y: 0, r: 1e7, until: Infinity, by: this.current, env: this.current && this.current.env };
         w.reveals.push(r);
+        w.applyReveal?.(r);
         return this.revealWrap(r);
       },
       Temporary_Reveal: (player, where, radius) => {
@@ -1754,7 +1778,7 @@ export class ScriptHost {
           e = this.of(where);
         if (!p || !at) return undefined;
         const r = +radius || (e && (e.radius || e.visualRadius)) || 10;
-        w.reveals.push({
+        const shown = {
           team: p.team,
           pl: p,
           x: at.x,
@@ -1763,7 +1787,9 @@ export class ScriptHost {
           until: w.time + 1,
           by: this.current,
           env: this.current && this.current.env
-        });
+        };
+        w.reveals.push(shown);
+        w.applyReveal?.(shown);
         return undefined;
       },
       Reveal: (player, where, radius) => {
@@ -1912,8 +1938,9 @@ export class ScriptHost {
       if (l.length < 20000) l.push(String(text));
     });
     vm.global('Find_Nearest', (o, a, b, c) => {
-      const e = this.of(o) || this.at(o);
-      if (!e) return undefined;
+      const ent = this.of(o),
+        e = ent ? (gone(ent) ? null : ent) : this.at(o);
+      if (!e) throw new Error('Find_Nearest - parameter 1 is already dead; cannot extract a position from it.');
       const name = typeof a === 'string' ? a.trim().toUpperCase() : '',
         names = name
           .split('|')
@@ -2362,6 +2389,27 @@ export class ScriptHost {
     }
   }
 
+  // Up to six selectable objects within the registered range, in the order of world.selectables():
+  // squadrons first, then single units in world order. In space the units come from the unit grid,
+  // which keeps that order, instead of a walk over every object in the battle.
+  queueProximity(inst, prox) {
+    const w = this.world,
+      centre = prox.of;
+    let found = 0;
+    const take = o => {
+      if (o === centre || gone(o) || (prox.who && o.player !== prox.who) || dist(o, centre) > prox.range) return false;
+      inst.events.push({ fn: prox.fn, params: [this.wrap(centre), this.wrap(o)] });
+      return ++found >= PROXIMITY_EVENTS_PER_SERVICE;
+    };
+    if (typeof w.near !== 'function' || !w.squads) {
+      for (const o of w.selectables()) if (take(o)) return;
+      return;
+    }
+    for (const squad of w.squads) if (!squad.dead && take(squad)) return;
+    for (const unit of w.near(centre, prox.range, (this.proximityNear ||= [])))
+      if (!unit.dead && !unit.squad && unit.selectable && !(unit.isPad && unit.padChild) && take(unit)) return;
+  }
+
   service(inst) {
     const t0 = performance.now();
     try {
@@ -2394,16 +2442,7 @@ export class ScriptHost {
         inst.next = clock + 0.1;
         return;
       }
-    } else
-      for (const p of inst.prox) {
-        if (gone(p.of)) continue;
-        let n = 0;
-        for (const o of w.selectables()) {
-          if (o === p.of || gone(o) || (p.who && o.player !== p.who) || dist(o, p.of) > p.range) continue;
-          inst.events.push({ fn: p.fn, params: [this.wrap(p.of), this.wrap(o)] });
-          if (++n >= 6) break;
-        }
-      }
+    } else for (const p of inst.prox) if (!gone(p.of)) this.queueProximity(inst, p);
     if (inst.poll && !inst.pollEachStep) inst.poll();
     this.current = inst;
     let r;
@@ -2455,6 +2494,15 @@ export class ScriptHost {
   async prime() {
     const w = this.world;
     this.attach();
+    const s = this.scoring;
+    if (s && s.state === 'new') {
+      this.source(s.key);
+      while (this.fetching) await new Promise(r => setTimeout(r, 10));
+      if (this.start(s)) {
+        s.next = w.time + simRandom() * 0.3;
+        for (const [name, args] of this.told.splice(0)) this.tell(name, ...args);
+      }
+    }
     const mine = this.instances.filter(i => i.e && !i.plan && !i.story && !i.fs && i.state === 'new');
     for (let round = 0; round < 8; round++) {
       for (const inst of mine) if (inst.state === 'new') this.source(inst.key);
@@ -2468,15 +2516,6 @@ export class ScriptHost {
         } else if (inst.state === 'new') waiting++;
       }
       if (!waiting) break;
-    }
-    const s = this.scoring;
-    if (s && s.state === 'new') {
-      this.source(s.key);
-      while (this.fetching) await new Promise(r => setTimeout(r, 10));
-      if (this.start(s)) {
-        s.next = w.time + simRandom() * 0.3;
-        for (const [name, args] of this.told.splice(0)) this.tell(name, ...args);
-      }
     }
   }
 

@@ -1,27 +1,31 @@
 import { tacticalIntro } from './game/tacticalintro.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
+import { discordSetting, setDiscord, initDiscord } from './discordpresence.js';
+import { inApp } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
-import { setTacticalRules } from './game/tacticalrules.js';
-import { linkedParent, authoredMapOwner, ensureMissionPlayers } from './game/linktactical.js';
+import { setTacticalRules, setSkirmishRules } from './game/tacticalrules.js';
+import { linkedParent, authoredMapOwner, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
+import { StoryFlags } from './game/storyflags.js';
+import { missionAudio } from './game/tacticalmission.js';
 import { mpBattleParent } from './game/galacticmpbattle.js';
 import { startGalaxyFrame, galaxyFrameSetup } from './game/mpgalaxyframe.js';
-import './pointertrap.js';
+import { restoreFullscreen } from './pointertrap.js';
+import { warnSlowGpu } from './gpucheck.js';
 import './touch.js';
 import * as THREE from 'three';
 import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switchLanguage } from './gamedata.js';
-import { findFiles, fetchText, fromInstall } from './vfs.js';
-import { gfx, storeGfx } from './gfx.js';
+import { findFiles, fetchText, fromInstall, pendingFiles } from './vfs.js';
+import { gfx, storeGfx, pixelRatio } from './gfx.js';
 import { loadMap, loadMapHeader, startEnvironment, skirmishMaps, mapTitle } from './ted.js';
 import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt } from './model.js';
 import { loadALA, animName } from './ala.js';
-import { bakeRockTextures } from './rockbake.js';
 import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds } from './game/sim.js';
-import { seedSim } from './game/simrandom.js';
+import { seedSim, simRandom } from './game/simrandom.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
 import { ticker, NetSession } from './net.js';
 import { execute } from './game/commands.js';
@@ -29,7 +33,7 @@ import { SkirmishAI } from './game/ai.js';
 import { loadSpaceBrain } from './game/spacebrain.js';
 import { SpaceGoals } from './game/spacegoals.js';
 import { ScriptHost } from './game/scripts.js';
-import { aiFreeStore, difficultyAdjustment } from './game/landbrain.js';
+import { aiFreeStore, aiPlayerType, difficultyAdjustment } from './game/landbrain.js';
 import { UI } from './game/ui.js';
 import { Pointers } from './game/pointers.js';
 import { expansion } from './edition.js';
@@ -44,7 +48,7 @@ import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
 import { InstantBattle, placeInstantBattle, shipsOf, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
-import { isDynamic, dynamicMaps, warmDynamicMaps } from './game/dynamicmap.js';
+import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress } from './game/loadscreen.js';
 import { LandGame } from './game/landgame.js';
@@ -54,11 +58,13 @@ import { startServiceWorker, assetsAvailable } from './pack.js';
 import { ensureCurrentBuild } from './update.js';
 import { showSplash, hideSplash, showMessage } from './splash.js';
 import { Cinematic } from './game/cinematic.js';
+import { TacticalMovies } from './game/tacticalmovies.js';
 import { loadPrioritySets } from './game/priorities.js';
 import { loadDialogs, openDialog } from './game/dialogs.js';
 import { Menus } from './game/menus.js';
 import { openLobby } from './game/lobby.js';
 import { openMultiplayer } from './game/multiplayer.js';
+import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
 import {
   snapshot,
@@ -78,13 +84,16 @@ import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
 import { restoreBattleScripts } from './game/tacticalsave.js';
 import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
-import { placeCampaignBattle, sideBeaten, battleResult, campaignIntro } from './game/campaignbattle.js';
+import { placeCampaignBattle, campaignIntro } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
-import { openRetreatDialog, resolveTactical, spaceRosters } from './game/tacticalautoresolve.js';
+import { openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
-import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention } from './game/retreat.js';
-import { installTacticalBattle } from './game/tacticalbattle.js';
+import { showRetreatLine } from './game/retreat.js';
+import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, tacticalCredits } from './game/spacecampaign.js';
+import { installTacticalBattle, superweaponMusic } from './game/tacticalbattle.js';
+import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
+import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/spacecampaignview.js';
 import { stepTacticalSpeech } from './game/tacticalspeech.js';
 import { isSuperweaponTarget, isTacticalSuperweapon } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
@@ -93,12 +102,15 @@ import { loadBlackMarket } from './game/blackmarket.js';
 import { giveFreeUpgrades } from './game/planetabilities.js';
 import { stageStart, unstash, setInPlace, toMainMenu } from './game/transit.js';
 import { TacticalCinematics } from './game/tacticalcinematics.js';
-import { stepDualFlash, tutorialFx } from './game/tutorialrewards.js';
+import { stepDualFlash, tutorialFx, tutorialReward } from './game/tutorialrewards.js';
+import { openRetryDialog } from './game/retrydialog.js';
 import { PALETTE as SLOT_COLORS, MAX_SLOTS } from './game/slotrows.js';
 import { leaveTo, guardLeaving } from './leaveguard.js';
 import { Beacons, beaconType } from './game/beacons.js';
 import { SpectatorView } from './game/spectator.js';
 import { switchTarget } from './game/switchsides.js';
+import { restoreWindowSize } from './windowsize.js';
+import { EXTRA_FX_TIP, extraFxSetting, setExtraFx } from './game/extrafx.js';
 const AI_STEP_MS = 4,
   AI_STEP_WORK = 80;
 
@@ -119,6 +131,10 @@ function tiltAsAuthored(u, o) {
   u.roll = _tiltE.y;
 }
 const FACTIONS = [];
+const ATTRACT_AI_PLAYERS = [
+  [0, 'BasicRebel'],
+  [6, 'AI_Player_Underworld']
+];
 const audio = new Audio();
 let spareRenderer = null;
 
@@ -178,17 +194,43 @@ const STAGES = {
   'Loading map': [0, 0.05],
   'Loading models': [0.05, 0.14],
   'Loading animations': [0.14, 0.21],
-  'Preparing surfaces': [0.21, 0.22],
-  'Preparing effects and shaders': [0.22, 0.44],
+  'Preparing effects and shaders': [0.21, 0.44],
   'Loading ships': [0.44, 0.97],
   'Preparing the battle': [0.97, 0.98]
 };
 let stageNow = null;
 
-function progress(text, frac) {
-  const stage = String(text).replace(/\s*\(\d+\/\d+\)$/, ''),
-    log = (window.loadLog ||= []);
+function mark(stage) {
+  const log = (window.loadLog ||= []);
   if (log.at(-1)?.[1] !== stage) log.push([Math.round(performance.now()), stage]);
+}
+
+function watchBoot(done) {
+  const STALL = 20000;
+  let seen = 0,
+    since = performance.now(),
+    told = false;
+  const timer = setInterval(() => {
+    const log = window.loadLog || [];
+    if (log.length !== seen) {
+      seen = log.length;
+      since = performance.now();
+      told = false;
+      return;
+    }
+    if (told || performance.now() - since < STALL) return;
+    told = true;
+    console.warn(`Loading has not moved for ${Math.round((performance.now() - since) / 1000)} s, waiting on: ${log.at(-1)?.[1] || 'start'}`, {
+      files: pendingFiles(),
+      serviceWorker: !!navigator.serviceWorker?.controller,
+      log: log.slice(-8)
+    });
+  }, 2000);
+  done.finally(() => clearInterval(timer));
+}
+
+function progress(text, frac) {
+  mark(String(text).replace(/\s*\(\d+\/\d+\)$/, ''));
   $('loadText').textContent = text;
   if (frac !== undefined) $('loadBar').style.width = Math.round(frac * 100) + '%';
   const screen = activeLoadScreen();
@@ -344,11 +386,12 @@ class Game {
     const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant });
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
+    audio.useAudioMode('Space');
     this.map = map;
     Game.loading = this;
     await this.showLoading(map);
 
-    const stationType = (f, marker = null) => skirmishStation(f, marker);
+    const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f) : null);
     const factions = (this.artFactions = [...new Set(teamFactions)]);
     const names = (this.artNames = new Set()),
       seen = (this.artSeen = new Set()),
@@ -445,8 +488,6 @@ class Game {
           ' | ' +
           (v ? 'v' + v[1] : 'no version');
     }
-    progress('Preparing surfaces', 1);
-    await bakeRockTextures(this.renderer.renderer);
     this.renderer.setEnvironment(map.environment);
     progress('Preparing effects and shaders', 1);
     const warmFrom = performance.now();
@@ -481,7 +522,9 @@ class Game {
     }
     diag.warmUpMs = Math.round(performance.now() - warmFrom);
     diag.preloaded = { types: total - later.length, later: later.length, textureMB: Math.round(textureBytes() / 1048576) };
-    if (this.setup.net) {
+    this.recording = this.shouldRecord();
+    if (this.recording && this.setup.seed === undefined) this.setup.seed = (Math.random() * 4294967296) >>> 0;
+    if (this.setup.net || this.recording) {
       resetEntityIds();
       seedSim(this.setup.seed >>> 0);
     }
@@ -492,12 +535,8 @@ class Game {
     world.bring = type => {
       this.bring(type);
     };
-    this.workerMode =
-      (this.setup.spaceWorker !== undefined ? !!this.setup.spaceWorker : !new URLSearchParams(location.search).has('nospaceworker')) &&
-      !this.setup.campaign &&
-      !this.setup.linkedTactical &&
-      !this.setup.attract &&
-      !spaceShooter;
+    this.workerMode = this.wantsWorker() && !spaceShooter;
+    this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
     if (!this.workerMode && !new URLSearchParams(location.search).has('noscripts'))
       this.scriptsReady = ScriptHost.create(this)
         .then(h => {
@@ -555,6 +594,16 @@ class Game {
     world.campaign = !!this.setup.campaign;
     world.tacticalRules = setTacticalRules({ campaign: !!this.setup.campaign, skirmish: !!this.setup.campaign?.skirmishRules, corrupted: (this.setup.campaign?.corruption ?? -1) !== -1 });
     await installTacticalBattle(this);
+    if (this.mirrorCampaign) {
+      // The battle thread runs the superweapons; a press of the page's button goes to it as a command.
+      const manager = world.tacticalSuperweapons;
+      manager.command = (unit, player, sound = true) => {
+        if (unit.dead || unit.player !== player) return false;
+        if (sound) audio.play(unit.type.str('TSW_SFXEvent_GUI_Bttton_Press'));
+        this.command({ c: 'superweapon', u: [unit.id] });
+        return true;
+      };
+    }
     if (this.setup.campaign)
       for (const p of world.players)
         if (p.id >= 0 && this.setup.campaign.tech?.[p.factionName] !== undefined) p.campaignTech = this.setup.campaign.tech[p.factionName];
@@ -569,7 +618,7 @@ class Game {
       await loadBlackMarket();
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
-      this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
+      this.campaignBook = placeCampaignBattle(world, map, teams, cbk, this.setup.net ? simRandom : Math.random);
       world.overrunSides = [teams[cbk.attacker.team], teams[cbk.defender.team]];
       this.retreat = this.spaceRetreat(cbk);
       placeCampaignSpecialWeapons(world, map.objects, cbk, faction => {
@@ -625,15 +674,17 @@ class Game {
       this.retreat.restore(this.setup.restore.battle.retreat, this.savedThing);
     if (loaded) this.loadedSave = { save: this.setup.restore, refs: loaded.refs };
     this.ais =
-      this.setup.benchmark || this.setup.attract || this.workerMode
+      this.setup.benchmark || this.workerMode
         ? []
-        : world.players.filter(p => (!p.human || spaceShooter) && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
+        : this.setup.attract
+          ? await this.attractAIs(world)
+          : world.players.filter(p => (!p.human || spaceShooter) && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
     world.goals = this.workerMode || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
     this.freeStores = [];
     if (!new URLSearchParams(location.search).has('nofreestore'))
       for (const ai of this.ais) {
         this.freeStores.push(
-          aiFreeStore(ai.player.factionName)
+          aiFreeStore(ai.player.factionName, ai.player.aiPlayerType)
             .then(async fs => {
               for (let n = 0; n < 200 && !this.scripts; n++) await new Promise(r => setTimeout(r, 100));
               if (this.scripts && fs.space) this.scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
@@ -731,7 +782,8 @@ class Game {
         .then(() => this.scripts.compileAll(3000))
         .catch(e => console.warn('scripts', e));
     if (savedScripts) await this.scripts.compileAll(3000).catch(e => console.warn('scripts', e));
-    await TacticalStoryHost.create(this, this.scripts, { restoring: !!savedScripts });
+    if (this.mirrorCampaign) await installCampaignStoryView(this);
+    else await TacticalStoryHost.create(this, this.scripts, { restoring: !!savedScripts });
     if (savedScripts) {
       try {
         restoreBattleScripts(this, savedScripts, null, this.savedThing);
@@ -748,6 +800,7 @@ class Game {
     }
     if (this.setup.net) await this.prepareLockstep();
     if (!this.setup.attract) hideSplash();
+    if (this.setup.replay) this.message('Replaying a recorded battle. It pauses at the moment the bug report was made.', 'good');
     $('loading').classList.add('hidden');
     $('hud').classList.remove('hidden');
     if (this.setup.benchmark) this.bench.restart();
@@ -799,7 +852,7 @@ class Game {
     this.missTicker?.stop();
     this.lock?.close();
     if (this.mirror?.worker) this.mirror.stop();
-    this.world?.paths?.worker?.terminate();
+    this.world?.paths?.stop?.();
     this.front?.dispose();
     this.cine?.stop();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
@@ -816,6 +869,14 @@ class Game {
     if (window.game === this) window.game = null;
   }
 
+  playScriptMovie(name) {
+    return (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() })).play(name);
+  }
+
+  stopScriptMovie() {
+    this.tacticalMovies?.stop();
+  }
+
   scriptPlayer(name) {
     const w = this.world,
       f = this.setup.attract && w && db.faction(name);
@@ -828,20 +889,23 @@ class Game {
     return p;
   }
 
+  async attractAIs(world) {
+    const factionOrder = [...db.factions.values()],
+      out = [];
+    for (const [index, playerType] of ATTRACT_AI_PLAYERS) {
+      const faction = factionOrder[index],
+        player = faction && world.players.find(p => p.id >= 0 && p.factionName.toUpperCase() === faction.name.toUpperCase());
+      if (!player || !(await aiPlayerType(playerType))) continue;
+      player.aiPlayerType = playerType;
+      out.push(new SkirmishAI(world, player, player.difficulty));
+    }
+    return out;
+  }
+
   startAttract() {
     const w = this.world;
     document.body.classList.add('attract');
     w.fog = false;
-    for (const p of w.players) {
-      const mine = w.units
-        .filter(u => !u.dead && !u.squad && u.player === p && u.isMobile)
-        .concat(w.squads.filter(q => !q.dead && q.player === p));
-      const foes = w.units.filter(u => !u.dead && !u.squad && u.player.id >= 0 && u.player.team !== p.team);
-      if (!mine.length || !foes.length) continue;
-      const x = foes.reduce((a, u) => a + u.x, 0) / foes.length,
-        y = foes.reduce((a, u) => a + u.y, 0) / foes.length;
-      orderMove(mine, x, y, true);
-    }
     this.cine.start();
   }
 
@@ -1174,10 +1238,11 @@ class Game {
       const authored = authoredMapOwner(this.setup, o);
       const side = authored
         ? teams.find(t => t.factionName === authored)
-        : this.setup.attract
+        : this.setup.attract && o.owner < 0
           ? teams.find(t => t.players.length && new RegExp('\\b' + t.factionName + '\\b', 'i').test(o.type.str('Affiliation')))
           : null;
-      const u = w.spawn(o.type, side ? side.players[0] : mapSide(o) || w.neutral, o.pos[0], o.pos[1], heading);
+      const attractOwner = this.setup.attract && !authored && o.owner >= 0 && factionOrder[o.owner] ? this.scriptPlayer(factionOrder[o.owner].name) : null;
+      const u = w.spawn(o.type, attractOwner || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
       if (u) w.mapObjects.set(mapIndex, [u]);
       if (u && !u.isSquad) {
         u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);
@@ -1299,10 +1364,27 @@ class Game {
     g.quaternion.setFromEuler(new THREE.Euler(o.rot[0] * DEG, o.rot[1] * DEG, o.rot[2] * DEG, 'ZYX')).multiply(_modelTurnQ);
     g.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
     this.renderer.scene.add(g);
-    if (g.position.z < db.constants.num('SpaceFOWHeight', -80))
+    if (g.position.z < db.constants.num('SpaceFOWHeight', -80)) {
+      let layer = 0;
       g.traverse(m => {
-        if (m.isMesh && !m.material.transparent) m.renderOrder = -200;
+        if (!m.isMesh || Array.isArray(m.material)) return;
+        if (!m.material.transparent) {
+          m.renderOrder = -200;
+          return;
+        }
+        const was = m.material,
+          c = was.clone();
+        if (was.uniforms) c.uniforms = was.uniforms;
+        if (c.blending === THREE.NormalBlending) {
+          c.blending = THREE.CustomBlending;
+          c.blendSrc = c.premultipliedAlpha ? THREE.OneFactor : THREE.SrcAlphaFactor;
+          c.blendDst = THREE.OneMinusSrcAlphaFactor;
+        }
+        c.transparent = false;
+        m.material = c;
+        m.renderOrder = -199 + Math.min(90, layer++);
       });
+    }
     if (inst) {
       this.renderer.addIdle(inst, o.type.str('Space_Model_Name'));
       if (inst.billboards.length) this.renderer.sceneryBillboards.push(inst);
@@ -1361,7 +1443,6 @@ class Game {
   }
 
   noteDeath(e) {
-    this.cine.onDeath(e);
     if (e.player.id >= 0 && (e.isSquad || !e.squad) && !e.isPad) {
       const m = this.losses.get(e.player.team) || this.losses.set(e.player.team, new Map()).get(e.player.team);
       m.set(e.type, (m.get(e.type) || 0) + 1);
@@ -1451,6 +1532,12 @@ class Game {
       this.command({ c: 'retreat' });
       return;
     }
+    if (this.mirror) {
+      const retreat = () => this.command({ c: 'retreat' });
+      if (this.retreatingHere || !this.setup.campaign.autoResolve?.allowed) retreat();
+      else openRetreatDialog({ retreat, autoResolve: () => this.autoResolveNow() });
+      return;
+    }
     if (this.retreat.active?.player === this.human) {
       this.retreat.cancel();
       return;
@@ -1460,218 +1547,78 @@ class Game {
     else retreat();
   }
   spaceRetreat(cb) {
-    const w = this.world,
-      game = this,
-      sides = [cb.attacker.team, cb.defender.team];
-    const going = p =>
-      [...w.units, ...w.squads].filter(
-        e =>
-          e.player === p &&
-          !e.dead &&
-          !e.isStructure &&
-          !e.isPad &&
-          !e.isStation &&
-          !e.underConstruction &&
-          !e.hyper &&
-          (e.type?.bool('Hyperspace') || !!e.squad?.type?.bool('Hyperspace')) &&
-          !(
-            e.hardpoints &&
-            e.hardpoints.some(h => h.kind === 'HARD_POINT_ENGINE') &&
-            e.hardpoints.filter(h => h.kind === 'HARD_POINT_ENGINE').every(h => !h.alive)
-          )
-      );
-    w.defenderTeam = cb.defender.team;
-    return (w.retreat = new RetreatCoordinator({
-      prefix: 'Space',
-      campaign: !!cb && !this.setup.linkedTactical,
-      skirmishRules: () => !!cb?.skirmishRules || !!this.skirmishRules,
-      principals: cb?.sides || null,
-      time: () => w.time,
-      generic: name => this.tacticalStory?.generic(name),
-      players: () => w.players.filter(p => p.id >= 0),
-      factionOf: p => p.factionName,
-      teamOf: p => p.team,
-      isLocal: p => (this.setup.net ? !!p.human : p === this.human),
-      isSide: p => p.id >= 0 && sides.includes(w.teams.indexOf(p.team)),
-      units: going,
-      everything: p => [...w.units, ...w.squads].filter(e => e.player === p && !e.dead),
-      blocker: p =>
-        w.interdictors.some(i => i.team !== p.team)
-          ? 3
-          : w.units.some(u => !u.dead && u.player === p && hasRetreatPrevention(u.type))
-            ? 4
-            : w.units.some(u => !u.dead && u.player === p && isTacticalSuperweapon(u.type))
-              ? 6
-              : 0,
-      begin: state => {
-        w.retreatState = state;
-        for (const e of state.list)
-          for (const u of e.fighters || [e]) {
-            if (u.retreatTarget === undefined) u.retreatTarget = u.targetableUnit;
-            u.holdFire = true;
-            u.targetableUnit = false;
-            u.setOrder?.({ kind: 'idle' });
+    return spaceRetreat(this, cb);
+  }
+  retreatCameraStart(station, flyers, dir, marker) {
+    const cine = (this.retreatCamera = new TacticalCinematics(this, { at: () => null, of: () => null }));
+    cine.start(false);
+    if (!cine.on) {
+      this.retreatCamera = null;
+      return;
+    }
+    const d = dir || { x: -1, y: 0, z: 0 },
+      M = marker || { x: station?.x ?? 0, y: station?.y ?? 0, z: 0 };
+    const q = 175.034,
+      xy = Math.hypot(d.x, d.y) || 1,
+      perp = d.x > 0 ? { x: d.y / xy, y: -d.x / xy } : { x: -d.y / xy, y: d.x / xy };
+    const stationKey = offset => ({
+      position: { x: station.x, y: station.y, z: station.z || 0 },
+      offset,
+      entity: station,
+      rotate: false,
+      last: null
+    });
+    cine.shots = {
+      first: flyers
+        ? {
+            from: { x: M.x - q * d.x + 150 * perp.x, y: M.y - q * d.y + 150 * perp.y, z: M.z - q * d.z + 70 },
+            target: { x: M.x + q * d.x, y: M.y + q * d.y, z: M.z + q * d.z }
           }
-      },
-      cancelled: state => {
-        for (const e of state.list)
-          for (const u of e.fighters || [e]) {
-            u.holdFire = undefined;
-            u.targetableUnit = u.retreatTarget ?? u.targetableUnit;
-            u.retreatTarget = undefined;
-          }
-        w.retreatState = null;
-      },
-      flightStart: (state, list) => {
-        const d = w.retreatDir || { x: -1, y: 0 };
-        for (const e of list)
-          for (const u of e.fighters || [e]) {
-            u.retreatFlight = true;
-            u.heading = Math.atan2(d.y, d.x);
-          }
-      },
-      move: (e, distance) => {
-        if (e.isSquad || e.fighters) return;
-        const d = w.retreatDir || { x: -1, y: 0 };
-        e.x += d.x * distance;
-        e.y += d.y * distance;
-        e.syncObj?.();
-      },
-      cameraStart: (state, list) => {
-        const station = state.player.station && !state.player.station.dead ? state.player.station : null,
-          flyers = list.length > 0;
-        if (!station && !flyers) return 0;
-        const cine = (this.retreatCamera = new TacticalCinematics(this, { at: () => null, of: () => null }));
-        cine.start(false);
-        if (!cine.on) {
-          this.retreatCamera = null;
-          return flyers ? (station ? 450 : 150) : 300;
-        }
-        const d = w.retreatDir || { x: -1, y: 0, z: 0 },
-          M = w.retreatMarker || { x: station?.x ?? 0, y: station?.y ?? 0, z: 0 };
-        const q = 175.034,
-          xy = Math.hypot(d.x, d.y) || 1,
-          perp = d.x > 0 ? { x: d.y / xy, y: -d.x / xy } : { x: -d.y / xy, y: d.x / xy };
-        const stationKey = offset => ({
-          position: { x: station.x, y: station.y, z: station.z || 0 },
-          offset,
-          entity: station,
-          rotate: false,
-          last: null
-        });
-        cine.shots = {
-          first: flyers
-            ? {
-                from: { x: M.x - q * d.x + 150 * perp.x, y: M.y - q * d.y + 150 * perp.y, z: M.z - q * d.z + 70 },
-                target: { x: M.x + q * d.x, y: M.y + q * d.y, z: M.z + q * d.z }
-              }
-            : null,
-          station: station ? { from: stationKey({ x: 0, y: -2000, z: 2000 }), target: stationKey({ x: 0, y: 0, z: 0 }) } : null
-        };
-        cine.shotNow = null;
-        return flyers ? (station ? 450 : 150) : 300;
-      },
-      cameraFrame: frame => {
-        const cine = this.retreatCamera;
-        if (!cine?.on) return;
-        const shot = frame >= (cine.shots.first ? 150 : 0) && cine.shots.station ? 'station' : cine.shots.first ? 'first' : 'station';
-        if (cine.shotNow !== shot) {
-          cine.shotNow = shot;
-          const s = cine.shots[shot];
-          cine.position = { from: s.from, to: null, start: 0, end: 0 };
-          cine.target = { from: s.target, to: null, start: 0, end: 0 };
-        }
-        cine.tick = frame;
-        cine.paint();
-      },
-      cameraEnd: () => {
-        this.retreatCamera?.stop();
-        this.retreatCamera = null;
-      },
-      released: e => {
-        const u = e.fighters?.[0] || e,
-          sfx = e.type?.str('SFXEvent_Retreat_Engines_Jump').trim() || e.player?.faction?.str('SFXEvent_Exit_Into_Hyperspace').trim();
-        if (sfx) game.audio.play(sfx, u.x, u.y);
-      },
-      explode: p => {
-        const st = p.station;
-        if (!st || st.dead) return;
-        const blast = db.type(st.type.str('Retreat_Self_Destruct_Explosion').trim());
-        if (blast) w.detonate(blast, p, st.x, st.y, (st.z || 0) + st.type.num('Ranged_Target_Z_Adjust', 0), 1, true);
-        w.kill(st, null);
-      },
-      flightEnd: () => {
-        w.retreatState = null;
-      },
-      remove: (e, lost) => {
-        if (e.isSquad || e.fighters) {
-          e.dead = true;
-          if (!lost) e.retreated = true;
-          return;
-        }
-        if (!lost) e.retreated = true;
-        w.removeUnit(e);
-      },
-      end: enemy => this.tacticalVictory.request(enemy.team, 12, 210),
-      play: (sfx, p) => {
-        if (p === game.human && sfx) game.audio.play(sfx);
-      },
-      show: showRetreatLine
-    }));
+        : null,
+      station: station ? { from: stationKey({ x: 0, y: -2000, z: 2000 }), target: stationKey({ x: 0, y: 0, z: 0 }) } : null
+    };
+    cine.shotNow = null;
+  }
+  retreatCameraFrame(frame) {
+    const cine = this.retreatCamera;
+    if (!cine?.on) return;
+    const shot = frame >= (cine.shots.first ? 150 : 0) && cine.shots.station ? 'station' : cine.shots.first ? 'first' : 'station';
+    if (cine.shotNow !== shot) {
+      cine.shotNow = shot;
+      const s = cine.shots[shot];
+      cine.position = { from: s.from, to: null, start: 0, end: 0 };
+      cine.target = { from: s.target, to: null, start: 0, end: 0 };
+    }
+    cine.tick = frame;
+    cine.paint();
+  }
+  retreatCameraEnd() {
+    this.retreatCamera?.stop();
+    this.retreatCamera = null;
+  }
+  superweaponCamera(unit, target) {
+    if (!this.cine) return;
+    this.cine.stop();
+    this.cine.start();
+    this.cine.sequence = superweaponShot(this, unit, target);
+  }
+  retreatLine(...a) {
+    showRetreatLine(...a);
   }
   startCinematicRetreat(id, seconds) {
-    const w = this.world,
-      p = w.players.find(q => q.id === id);
-    if (!p || !(seconds >= 0)) return;
-    const wait = db.faction(p.factionName)?.num('Space_Retreat_Unit_Increment_Wait_Frames', 1) ?? 1;
-    const list = [...w.units, ...w.squads].filter(
-      e => e.player === p && !e.dead && !e.isStructure && !e.isPad && !e.isStation && !e.underConstruction
-    );
-    (this.cinematicJumps ||= []).push(...list.map((e, i) => ({ e, at: w.time + (seconds * 30 + i * wait) / 30, left: 90 })));
+    startCinematicRetreat(this, id, seconds);
   }
   stepCinematicJumps(dt) {
-    const jumps = this.cinematicJumps,
-      w = this.world;
-    if (!jumps?.length) return;
-    for (const j of jumps) {
-      if (j.done) continue;
-      const e = j.e;
-      if (e.dead) {
-        j.done = true;
-        continue;
-      }
-      const jumping = w.time >= j.at,
-        fast = e.player?.faction?.num('Space_Retreat_Flight_Move_Increment', 500) ?? 500;
-      if (jumping && !j.started) {
-        j.started = true;
-        for (const u of e.fighters || [e]) u.retreatFlight = true;
-        const sfx =
-            e.type?.str('SFXEvent_Retreat_Engines_Jump').trim() || e.player?.faction?.str('SFXEvent_Exit_Into_Hyperspace').trim(),
-          u0 = e.fighters?.[0] || e;
-        if (sfx) this.audio.play(sfx, u0.x, u0.y);
-      }
-      if (!e.isSquad && !e.fighters) {
-        const h = e.heading || 0,
-          step = jumping ? fast : 8.125;
-        e.x += Math.cos(h) * step * dt * 30;
-        e.y += Math.sin(h) * step * dt * 30;
-        e.syncObj?.();
-      }
-      if (!jumping) continue;
-      j.left -= dt * 30;
-      if (j.left <= 0) {
-        j.done = true;
-        if (e.isSquad || e.fighters) e.dead = true;
-        else w.removeUnit(e);
-      }
-    }
-    this.cinematicJumps = jumps.filter(j => !j.done);
+    stepCinematicJumps(this, dt);
   }
 
   autoResolveNow() {
-    const w = this.world,
-      cb = this.setup.campaign;
     if (!this.canRetreat()) return;
+    if (this.mirror) {
+      if (this.paused && !this.lock) this.togglePause();
+      this.command({ c: 'autoresolve' });
+      return;
+    }
     const code = this.retreat.canRetreat(this.human);
     if (code) {
       const sfx = this.retreat.refusal(this.human, code);
@@ -1679,56 +1626,141 @@ class Game {
       return;
     }
     if (this.paused) this.togglePause();
-    const rosters = spaceRosters(w, cb),
-      { winner, doomed } = resolveTactical(rosters, cb, { space: true });
-    const lose = e => {
-      if (e.reserve) {
-        if (e.dead) return;
-        e.dead = true;
-        const at = e.reserve.reinforcements.indexOf(e.type);
-        if (at >= 0) e.reserve.reinforcements.splice(at, 1);
-      } else if (!e.dead) w.kill(e, null);
-    };
-    for (const e of doomed) lose(e);
-    const [won, lost] = winner === 0 ? [cb.attacker.team, cb.defender.team] : [cb.defender.team, cb.attacker.team];
-    const loser = w.players.find(p => p.id >= 0 && p.team === w.teams[lost]);
-    if (loser && this.retreat.canRetreat(loser) !== 0) {
-      for (const c of rosters[1 - winner]) lose(c.entity);
-      return;
-    }
-    if (!sideBeaten(w, w.teams[lost])) this.tacticalVictory.request(w.teams[won], 12, 210);
+    autoResolveBattle(this, this.human);
   }
 
   campaignCheck() {
-    const w = this.world,
-      cb = this.setup.campaign;
-    if (!cb || this.over || this.tacticalVictory.winner) return;
-    const station = this.campaignBook?.station;
-    if (db.constants.bool('Space_Station_Destruction_Forces_Retreat') && station && station.dead) {
-      this.tacticalVictory.request(w.teams[cb.attacker.team], 15, 210);
-      return;
+    campaignCheck(this);
+  }
+
+  // Campaign battle news from the battle thread.
+  campaignWinner(team, suppressNotice, flags = null, final = false) {
+    if (!team) return;
+    this.tacticalVictory.winner ||= { team, type: 0, frames: 0, suppressNotice };
+    const view = this.tacticalStory;
+    if (final && view) {
+      view.flags = new StoryFlags(flags || []);
+      reportLinkedVictory(this, team.factionName);
+      if (linkedParent(this)) this.mirror?.worker?.postMessage({ k: 'story', flags: view.flags.snapshot() });
     }
-    for (const s of [cb.attacker, cb.defender]) {
-      const team = w.teams[s.team];
-      if (!sideBeaten(w, team)) continue;
-      const other = w.teams[s === cb.attacker ? cb.defender.team : cb.attacker.team];
-      this.tacticalVictory.request(other, 11, 210);
-      return;
+    this.tacticalVictoryNotice(team, suppressNotice);
+  }
+  campaignFinished(outcome) {
+    const { credits, storyFlags, ...rest } = outcome;
+    this.campaignCredits = credits;
+    this.campaignOutcome = rest;
+    if (storyFlags && this.tacticalStory) this.tacticalStory.flags = new StoryFlags(storyFlags);
+  }
+  // Linked mission scripts on the battle thread: the camera, screen effects and sound play here.
+  cinematicCall(op, ...args) {
+    const c = (this.tacticalCinematics ||= new TacticalCinematics(this, { at: v => v, of: v => v }));
+    if (op === 'point') {
+      const rig = this.renderer?.rig;
+      if (rig && args[0]) {
+        rig.x = args[0].x;
+        rig.y = args[0].y;
+      }
+    } else if (op === 'start') {
+      const a = args[0] || [];
+      c.start(a.length ? a[0] : true);
     }
+    else if (op === 'stop') c.stop();
+    else if (op === 'key') c.key(args[0], args[2] || [], args[1]);
+    else if (op === 'tactical' && args[0] !== undefined) c.transitionToTactical(Number.isFinite(args[0]) ? args[0] : 1);
+  }
+  linkedPresentationCall(name, args) {
+    this.presentationOps?.[name]?.(...(args || []));
+  }
+  missionAudioCall(name, args) {
+    (this.missionAudioOps ||= missionAudio(this))[name]?.(...(args || []));
+  }
+  // Escape during a cutscene: the story scripts on the battle thread decide whether it skips.
+  storyEscape() {
+    if (!this.mirrorCampaign || !this.mirror?.worker) return false;
+    this.mirror.worker.postMessage({ k: 'story', escape: true });
+    return true;
+  }
+  lockControls(on) {
+    this.controlsLocked = !!on;
+  }
+  pauseWeatherAudio(on) {
+    this.weatherAudioPaused = !!on;
+  }
+  retreatActive(on) {
+    this.retreatingHere = !!on;
+  }
+  storyGoalOpened(request, popup, sound = true) {
+    const view = this.tacticalStory;
+    if (!view) return;
+    addStoryGoal(view, request);
+    if (popup) this.showStoryDialog?.(request);
+    else this.notifyStoryGoal?.(request, sound);
+    this.storyDialog?.refreshSummary();
+  }
+  // Tactical superweapons on the battle thread: the page's button and countdown follow its state.
+  superweaponState(list, eligible, disableDepth) {
+    const manager = this.world.tacticalSuperweapons;
+    if (!manager) return;
+    for (const [unit, state, target, speed, previousDistance] of list) {
+      if (!unit) continue;
+      if (!manager.record(unit)) manager.add(unit);
+      const r = manager.record(unit);
+      if (!r) continue;
+      Object.assign(r, { state, speed, previousDistance, initialized: true, target: target >= 0 ? manager.targets[target] || null : null });
+    }
+    manager.eligible = () => eligible;
+    manager.disableDepth = disableDepth;
+  }
+  superweaponTargetGone(index) {
+    const t = this.world.tacticalSuperweapons?.targets[index];
+    if (!t || t.dead) return;
+    t.dead = true;
+    t.remove?.();
+  }
+  superweaponHUDReset() {
+    this.superweaponHUD?.reset();
+  }
+  superweaponMusic(name) {
+    superweaponMusic(this, name);
+  }
+  openRetryDialog() {
+    openRetryDialog(this);
+  }
+  storyCameraAxis(axis, v) {
+    if (this.renderer && (axis === 'x' || axis === 'y')) this.renderer[axis] = v;
+  }
+  // A story reward from the battle thread that only changes what is shown here.
+  storyReward(reward, rewards, name, owner) {
+    const host = { game: this, errors: new Map(), plot: owner ? { owner } : null };
+    try {
+      tutorialReward(host, { reward, rewards, name, plot: host.plot });
+    } catch (error) {
+      console.warn('story reward', reward, error);
+    }
+  }
+  storyState(s) {
+    this.reinforcementsEnabled = s.reinforcements || undefined;
+    this.advisorEnabled = s.advisor || undefined;
+    this.world.fog = s.fog;
+    this.setup.fog = s.fog;
+    if (!!this.skirmishRules !== s.skirmishRules) {
+      this.skirmishRules = s.skirmishRules;
+      this.world.tacticalRules = setSkirmishRules(s.skirmishRules);
+    }
+    this.ui?.refresh?.();
+  }
+  storyGoalsChanged(goals) {
+    const view = this.tacticalStory;
+    if (!view) return;
+    mergeStoryGoals(view, goals);
+    this.storyDialog?.refreshSummary();
   }
 
   campaignVictoryStep() {
-    if (!this.campaignBook || this.over) return;
-    const result = this.tacticalVictory.update(this.world.tacticalSuperweapons.disableDepth, () => this.campaignCheck());
-    if (!result) return;
-    this.world.winner = result.team;
-    this.campaignOutcome = {
-      ...battleResult(this.world, this.campaignBook, this.setup.campaign, result.team.id),
-      ...this.tacticalCampaign?.result(this.campaignBook),
-      sides: this.setup.teamFactions.slice(),
-      victoryType: result.type
-    };
-    this.world.onEvent('gameover', { winner: result.team, ready: true });
+    const outcome = campaignVictoryStep(this);
+    if (!outcome) return;
+    this.campaignOutcome = outcome;
+    this.world.onEvent('gameover', { winner: this.world.winner, ready: true });
   }
 
   returnToGalaxy() {
@@ -1742,7 +1774,8 @@ class Game {
       mpBattleParent().mpBattles.returned(this.campaignOutcome);
       return;
     }
-    if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
+    if (this.campaignOutcome && this.world.tacticalSessions)
+      this.campaignOutcome.credits = this.mirrorCampaign ? this.campaignCredits : this.tacticalCredits();
     const { galaxy, ...result } = this.campaignOutcome || {};
     result.storyDelayed = this.storyDelayed || [];
     if (this.builtUpgrades?.length) result.upgradesBuilt = this.builtUpgrades.slice();
@@ -1750,20 +1783,7 @@ class Game {
   }
 
   tacticalCredits() {
-    const out = {};
-    for (const p of this.world.players) {
-      const s = p.id >= 0 && this.world.tacticalSessions?.[p.id];
-      if (!s) continue;
-      const id = String(p.factionName).toUpperCase(),
-        left = p.credits || 0;
-      if (!s.ai) {
-        out[id] = { credits: Math.max(0, left), ai: false };
-        continue;
-      }
-      const delta = left - s.released;
-      out[id] = { credits: Math.max(0, s.reserve + (delta > 0 ? delta * s.adjust : delta)), ai: true, delta, parts: s.parts };
-    }
-    return out;
+    return tacticalCredits(this.world);
   }
 
   knockedOut() {
@@ -2030,8 +2050,12 @@ class Game {
     old.human = false;
     old.difficulty ||= 'medium';
     next.human = true;
-    this.ais = (this.ais || []).filter(a => a.player !== next);
-    if (!old.team.mapSide) this.ais.push(new SkirmishAI(this.world, old, old.difficulty));
+    // With the battle on its own thread the computer players live there; it switches its sides too.
+    if (this.mirror) this.mirror.command({ c: 'switchSides', to: next.id });
+    else {
+      this.ais = (this.ais || []).filter(a => a.player !== next);
+      if (!old.team.mapSide) this.ais.push(new SkirmishAI(this.world, old, old.difficulty));
+    }
     this.human = next;
     this.audio.human = next;
     this.world.viewer = next;
@@ -2076,6 +2100,46 @@ class Game {
     if (window.autofireDefault) this.command({ c: 'autofire', on: true });
     this.missTicker = ticker(TICK * 1000, () => this.missedFrame());
   }
+  wantsWorker() {
+    return (
+      (this.setup.spaceWorker !== undefined ? !!this.setup.spaceWorker : !new URLSearchParams(location.search).has('nospaceworker')) &&
+      (!this.setup.campaign || this.conquestOnBattleThread()) &&
+      !this.setup.attract
+    );
+  }
+
+  // Campaign space battles run on the battle thread: conquest, story plots, linked missions, tutorials and tactical
+  // superweapons, alone or in multiplayer. ?nocampaignworker (here or on the page holding this frame) keeps them on the page.
+  conquestOnBattleThread() {
+    const off = w => {
+      try {
+        return new URLSearchParams(w.location.search).has('nocampaignworker');
+      } catch {
+        return false;
+      }
+    };
+    // Battles in a galaxy's frame follow the switch on the page that holds them.
+    return !!this.setup.campaign && !off(window) && !(window.top !== window && off(window.top));
+  }
+
+  shouldRecord() {
+    const setup = this.setup;
+    if (!this.wantsWorker() || setup.campaign || setup.net || setup.restore || setup.benchmark || setup.spectate) return false;
+    return !!setup.replay || window.recordBattles !== false;
+  }
+
+  replayFinished(result) {
+    this.paused = true;
+    const checks = result.checked ? ` ${result.checked} checkpoint${result.checked === 1 ? '' : 's'} compared` : '';
+    if (result.drift === null)
+      this.message(`Replay reached the reported moment and is paused.${checks ? checks + ', all matched the recording.' : ''}`, 'good');
+    else
+      this.message(
+        `Replay reached the reported moment and is paused, but it drifted from the recording at ${(result.drift / 30).toFixed(0)} s (step ${result.drift}).${checks}`,
+        'bad'
+      );
+  }
+
   setLanguage(language) {
     return switchLanguage(language);
   }
@@ -2454,7 +2518,7 @@ class Game {
     const storyDelta = this.paused || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     this.scripts?.updateStory(storyDelta);
     this.tacticalCinematics?.update(storyDelta);
-    this.tacticalMovies?.update(real, !!this.paused || !!this.menus?.open);
+    this.tacticalMovies?.update(real, !!this.paused || (!!this.menus?.open && !this.setup.attract));
     this.movies?.update(real);
     this.tacticalStory?.update();
     tacticalIntro(this);
@@ -2487,6 +2551,7 @@ class Game {
       audio.listener.cx = c.x;
       audio.listener.cy = c.y;
       audio.listener.cz = c.z;
+      audio.listenFrom(this.renderer.camera);
     }
     if ((this.loopTimer = (this.loopTimer || 0) - real) <= 0) {
       this.loopTimer = 0.2;
@@ -2503,16 +2568,23 @@ class Game {
 }
 
 async function boot() {
+  mark('Starting the service worker');
   await startServiceWorker();
+  mark('Checking for a new build');
   const build = await ensureCurrentBuild();
   try {
     sessionStorage.removeItem('swr-relinked');
+    sessionStorage.removeItem('swr-module-retry');
   } catch {}
+  await offerDesktopApp(new URLSearchParams(location.search));
   const tag = document.createElement('div');
   tag.id = 'buildTag';
   tag.textContent = 'build ' + build;
   document.body.appendChild(tag);
-  if (!(await fromInstall()) && !(await assetsAvailable())) {
+  mark('Opening the game and mod folders');
+  const local = await fromInstall();
+  mark('Looking for the game data');
+  if (!local && !(await assetsAvailable())) {
     hideSplash();
     progress('No game data found in this browser.');
     $('needData').classList.remove('hidden');
@@ -3005,6 +3077,23 @@ async function boot() {
     };
   }
   {
+    const box = $('optRecordBattles');
+    let on = true;
+    try {
+      on = localStorage.getItem('swr-record-battles') !== '0';
+    } catch {}
+    box.checked = on;
+    window.recordBattles = on;
+    box.parentElement.title =
+      'Space skirmishes run the way multiplayer battles do and keep every order, so a bug report can replay the battle up to the moment it was made. Takes effect from the next battle.';
+    box.onchange = () => {
+      window.recordBattles = box.checked;
+      try {
+        localStorage.setItem('swr-record-battles', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
     const box = $('optKeyLabels');
     let on = false;
     try {
@@ -3054,7 +3143,17 @@ async function boot() {
       } catch {}
     };
   }
-  initCursorLock($('optCursorLock'));
+  initCursorLock();
+  {
+    const box = $('optDiscord');
+    box.checked = discordSetting();
+    box.parentElement.hidden = !inApp();
+    box.parentElement.title = 'Shows your current game, map or battle under your name on Discord, while the Discord app is running.';
+    box.onchange = () => setDiscord(box.checked);
+    initDiscord();
+  }
+  restoreFullscreen();
+  restoreWindowSize();
   {
     const box = $('optLineMove');
     let on = true;
@@ -3112,20 +3211,11 @@ async function boot() {
   }
   {
     const box = $('optExtraFx');
-    let on = false;
-    try {
-      on = localStorage.getItem('swr-extra-fx') === '1';
-    } catch {}
+    const on = extraFxSetting();
     box.checked = on;
     window.extraFx = on;
-    box.parentElement.title =
-      'The effects of Battlefront mode in regular space and land battles: laser bolts and beams light the ships, units and ground they pass, rocket and bomb blasts flash on land, and land battles get a soft bloom; both get a light colour grade. Off: the look of the original.';
-    box.onchange = () => {
-      window.extraFx = box.checked;
-      try {
-        localStorage.setItem('swr-extra-fx', box.checked ? '1' : '0');
-      } catch {}
-    };
+    box.parentElement.title = EXTRA_FX_TIP;
+    box.onchange = () => setExtraFx(box.checked);
   }
   {
     const box = $('optShooter');
@@ -3267,8 +3357,8 @@ async function boot() {
     renderer.post.heat = !!gfx.heat;
     renderer.post.flare = !!gfx.flare;
     renderer.fxParticles.heatOn = !!gfx.heat;
-    if (renderer.ratioWas !== gfx.scale) {
-      renderer.ratioWas = gfx.scale;
+    if (renderer.ratioWas !== pixelRatio()) {
+      renderer.ratioWas = pixelRatio();
       if (renderer.ctx) renderer.resize();
     }
   };
@@ -3409,6 +3499,7 @@ async function boot() {
     return;
   }
   if (window.parent === window) watchForResume(() => window.game);
+  if (window.parent === window && !params.has('benchmark')) warnSlowGpu();
   let pending = null;
   try {
     pending = sessionStorage.getItem('swr-load');
@@ -3536,4 +3627,4 @@ async function startFrontEnd(mapFile, { lobby, instant, multiplayer, load, start
   return true;
 }
 
-boot();
+watchBoot(boot());

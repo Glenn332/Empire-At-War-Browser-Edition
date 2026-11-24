@@ -1,17 +1,9 @@
-import { inApp } from './platform.js';
+import { inApp, topFrame } from './platform.js';
+import { fullscreenCapture, onFullscreenCapture } from './pointertrap.js';
 
-const KEY = 'swr-cursor-lock';
-let want = false,
-  held = null,
+let held = null,
   listening = false;
-
-export function cursorLockSetting() {
-  try {
-    return localStorage.getItem(KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
+const frameLocks = new Set();
 
 function send(on) {
   if (held === on) return;
@@ -19,33 +11,56 @@ function send(on) {
   fetch('api/cursor-grab?on=' + (on ? 1 : 0)).catch(() => {});
 }
 
+const pointerLocked = () => {
+  for (const w of frameLocks) if (w.closed) frameLocks.delete(w);
+  return !!document.pointerLockElement || frameLocks.size > 0;
+};
+
 function update() {
-  send(want && document.hasFocus() && document.visibilityState === 'visible');
+  send(fullscreenCapture() && document.hasFocus() && document.visibilityState === 'visible' && !pointerLocked());
 }
 
-export function setCursorLock(on) {
-  try {
-    localStorage.setItem(KEY, on ? '1' : '0');
-  } catch {}
-  want = !!on && inApp();
+function lockChanged() {
+  if (!pointerLocked()) held = null;
   update();
 }
 
-export function initCursorLock(box) {
-  if (box) {
-    box.checked = cursorLockSetting();
-    box.parentElement.hidden = !inApp();
-    box.parentElement.title = 'Keeps the mouse inside the game window, for playing on one screen of several. Alt+Tab frees it.';
-    box.onchange = () => setCursorLock(box.checked);
-  }
+function frameLock(win, on) {
+  if (on) frameLocks.add(win);
+  else frameLocks.delete(win);
+  lockChanged();
+}
+
+function reportToTop() {
+  try {
+    window.top.swrFrameLock?.(window, !!document.pointerLockElement);
+  } catch {}
+}
+
+export function initCursorLock() {
   if (!inApp()) return;
-  want = cursorLockSetting();
+  if (!topFrame()) {
+    if (!listening) {
+      listening = true;
+      document.addEventListener('pointerlockchange', reportToTop);
+      addEventListener('pagehide', () => {
+        try {
+          window.top.swrFrameLock?.(window, false);
+        } catch {}
+      });
+    }
+    return;
+  }
   if (!listening) {
     listening = true;
+    window.swrFrameLock = frameLock;
     addEventListener('focus', update);
     addEventListener('blur', update);
     addEventListener('pointerdown', update, true);
     document.addEventListener('visibilitychange', update);
+    document.addEventListener('fullscreenchange', update);
+    document.addEventListener('pointerlockchange', lockChanged);
+    onFullscreenCapture(update);
   }
   update();
 }

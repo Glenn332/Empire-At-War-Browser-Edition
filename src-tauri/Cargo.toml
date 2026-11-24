@@ -1,6 +1,6 @@
 [package]
 name = "empire-at-war-browser-edition"
-version = "0.1.15"
+version = "0.1.18"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
@@ -20,10 +20,13 @@ ureq = { version = "2", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 serde_json = { version = "1", features = ["preserve_order"] }
+discord-rich-presence = "1.1.0"
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.39"
 
 [profile.release]
 lto = true

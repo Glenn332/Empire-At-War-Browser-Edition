@@ -1,11 +1,13 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildListFor } from './sim.js';
-import { UNIT, SHOT, POINT, ABILITY } from './spacerecord.js';
+import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
 import { pageOverlay } from '../vfs.js';
 
+const MAX_IN_FLIGHT = 4,
+  STALL_TICKS = 3;
 const TICK = 1 / 30,
   LAG = 1.5 * TICK,
   LAG_MAX = 6 * TICK;
@@ -31,7 +33,8 @@ export class SpaceMirror {
     this.jobWorkers = [];
     this.held = new Set();
     this.pending = [];
-    this.inFlight = false;
+    this.flights = [];
+    this.answeredAt = 0;
     this.warned = new Set();
   }
 
@@ -62,7 +65,8 @@ export class SpaceMirror {
       } else if (m.k === 'step') {
         this.queue.push(m);
         if (game.lock) this.lockStepped(m);
-      } else if (m.k === 'saved') {
+      } else if (m.k === 'held') this.heldFor = m.why;
+      else if (m.k === 'saved') {
         const s = this.saves.get(m.id);
         this.saves.delete(m.id);
         if (s) {
@@ -73,7 +77,12 @@ export class SpaceMirror {
         const s = this.saves.get('d' + m.id);
         this.saves.delete('d' + m.id);
         s?.res(m);
-      } else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
+      } else if (m.k === 'replaylog') {
+        const s = this.saves.get('r' + m.id);
+        this.saves.delete('r' + m.id);
+        s?.res(m);
+      } else if (m.k === 'replayed') game.replayFinished?.(m);
+      else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
       else if (m.k === 'vfs') this.answerFile(m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
@@ -82,6 +91,11 @@ export class SpaceMirror {
           wk.postMessage({ sh: m.sh, slot: i });
           this.jobWorkers.push(wk);
         }
+      } else if (m.k === 'spawnRoute') {
+        const wk = new Worker(new URL('./pathworker.js', import.meta.url), { type: 'module' });
+        wk.onerror = e => console.error('route thread', e.message);
+        wk.postMessage({ kind: 'port', port: m.port }, [m.port]);
+        this.jobWorkers.push(wk);
       } else if (m.ok === false) console.error('space worker:', m.error);
     };
     this.worker.onerror = e => console.error('space worker', e.message);
@@ -89,7 +103,8 @@ export class SpaceMirror {
       ...start,
       k: 'run',
       base: new URL('.', location.href).href,
-      nojobs: new URLSearchParams(location.search).has('nojobs')
+      nojobs: new URLSearchParams(location.search).has('nojobs'),
+      pageroutes: new URLSearchParams(location.search).has('pageroutes')
     });
     this.whenReady = new Promise(res => {
       this.onReady = res;
@@ -147,6 +162,14 @@ export class SpaceMirror {
     });
   }
 
+  replayLog() {
+    const id = (this.saveIds = (this.saveIds || 0) + 1);
+    return new Promise(res => {
+      this.saves.set('r' + id, { res });
+      this.worker.postMessage({ k: 'replaylog', id });
+    });
+  }
+
   match(wid, x) {
     this.byW.set(wid, x);
     this.toW.set(x, wid);
@@ -154,6 +177,21 @@ export class SpaceMirror {
 
   command(cmd) {
     this.worker.postMessage({ k: 'cmd', cmd: this.ours(cmd) });
+  }
+
+  steer(e, D) {
+    const id = this.toW.get(e);
+    if (id === undefined || !this.worker) return;
+    let m = null;
+    if (D) {
+      const t = D.target,
+        tid = t && t !== D.spot ? this.toW.get(t) || 0 : 0;
+      m = [D.turn, D.throttle, D.firing ? 1 : 0, tid, t && !tid ? 1 : 0, D.spot.x, D.spot.y, D.spot.z];
+    }
+    const key = id + ':' + (m ? m.join(',') : '-');
+    if (key === this.steerKey) return;
+    this.steerKey = key;
+    this.worker.postMessage({ k: 'direct', id, m });
   }
 
   setRules(rules) {
@@ -258,8 +296,11 @@ export class SpaceMirror {
     g.owed = Math.min((g.owed || 0) + (g.paused ? 0 : real * g.speed), (4 + behind * TURN) * TICK);
     if (behind > 1) g.owed = Math.max(g.owed, Math.min(behind, 3) * TICK);
     this.pump();
-    lock.frame(g.owed / TICK, 1, this.inFlight ? 'the battle thread' : null, 0);
-    if (lock.started && !g.paused && g.owed >= 2 * TICK) {
+    // With steps on the battle thread, the battle is stalled when that thread has not answered for a while;
+    // a steady lag of a few steps while it keeps pace is not a stall. Without, the unsent backlog counts.
+    const waiting = this.flights.length ? (performance.now() - this.answeredAt) / 1000 / TICK : g.owed / TICK;
+    lock.frame(waiting, STALL_TICKS, this.flights.length ? this.heldFor || 'the battle thread' : null, 0);
+    if (lock.started && !g.paused && waiting >= STALL_TICKS + 1) {
       if ((g.stalled = (g.stalled || 0) + real) > 2 && !g.stallSaid) {
         g.stallSaid = true;
         const who = lock.waitingFor();
@@ -271,26 +312,33 @@ export class SpaceMirror {
     }
   }
 
+  // Sends the battle thread up to MAX_IN_FLIGHT steps ahead of its answers, so it keeps stepping while this
+  // page is busy drawing a frame. Each step still carries exactly its own commands, in order.
   pump() {
     const g = this.game,
       lock = g.lock;
-    if (this.inFlight || g.owed < TICK || g.paused) return;
-    if (!lock.step() || g.paused) return;
-    this.inFlight = true;
-    g.owed -= TICK;
-    this.worker.postMessage({ k: 'lockstep', cmds: this.pending.splice(0), hash: this.wantHash });
-    this.wantHash = false;
+    while (this.flights.length < MAX_IN_FLIGHT && g.owed >= TICK && !g.paused) {
+      const turn = Math.floor(lock.tick / TURN);
+      if (!lock.step() || g.paused) return;
+      const hash = this.wantHash;
+      this.wantHash = false;
+      g.owed -= TICK;
+      if (!this.flights.length) this.answeredAt = performance.now();
+      this.flights.push({ hashTurn: hash ? turn : -1, logAt: hash ? lock.log.length - 1 : -1, ended: lock.advance() });
+      this.worker.postMessage({ k: 'lockstep', cmds: this.pending.splice(0), hash });
+    }
   }
 
   lockStepped(m) {
-    const lock = this.game.lock;
-    if (m.hash !== undefined) {
-      const n = Math.floor(lock.tick / TURN);
-      lock.hashes.set(n, m.hash);
-      if (lock.log.length && lock.log[lock.log.length - 1] === undefined) lock.log[lock.log.length - 1] = m.hash;
+    const lock = this.game.lock,
+      flight = this.flights.shift();
+    if (!flight) return;
+    this.answeredAt = performance.now();
+    if (m.hash !== undefined && flight.hashTurn >= 0) {
+      lock.hashes.set(flight.hashTurn, m.hash);
+      if (flight.logAt >= 0 && lock.log[flight.logAt] === undefined) lock.log[flight.logAt] = m.hash;
     }
-    this.inFlight = false;
-    lock.stepped();
+    if (flight.ended >= 0) lock.ackTurn(flight.ended);
     this.pump();
   }
 
@@ -364,6 +412,15 @@ export class SpaceMirror {
         sw.readyAt = readyAt;
         sw.left = left;
       });
+      // Radar blips the battle's scripts placed.
+      if (st[7] || w.storyBlips?.size) {
+        w.storyBlips = new Map();
+        for (const [name, id, x, y, until] of st[7] || []) {
+          const obj = id >= 0 ? this.byW.get(id) : null;
+          if (id >= 0 && !obj) continue;
+          w.storyBlips.set(name, obj ? { obj } : { x, y, ...(until !== null ? { until } : {}) });
+        }
+      }
       for (const [id, start, span] of st[6] || []) {
         const p = w.players.find(x => x.id === id);
         if (!p) continue;
@@ -378,6 +435,7 @@ export class SpaceMirror {
       st = this.stats;
     st.records++;
     if (m.stepMs !== undefined) st.stepMs = m.stepMs;
+    if (m.stepPhases !== undefined) st.stepPhases = m.stepPhases;
     if (m.jobs) st.jobs = m.jobs;
     w.time = m.time;
     for (const s of m.spawns) {
@@ -396,7 +454,22 @@ export class SpaceMirror {
       audio = w.audio;
     for (const [to, name, args] of m.events) {
       const a = args.map(x => this.back(x)),
-        target = to === 'fx' ? fx : to === 'audio' ? audio : to === 'game' ? this.game : to === 'world' ? w : a.shift(),
+        target =
+          to === 'fx'
+            ? fx
+            : to === 'audio'
+              ? audio
+              : to === 'game'
+                ? this.game
+                : to === 'world'
+                  ? w
+                  : to === 'speech'
+                    ? this.game.audio?.speech
+                    : to === 'movies'
+                      ? this.game.movies
+                      : to === 'ui'
+                        ? this.game.ui
+                        : a.shift(),
         f = target && target[name];
       if (typeof f !== 'function') continue;
       try {
@@ -440,6 +513,7 @@ export class SpaceMirror {
       e.pitch = U[o + 7];
       if (e.maxHealth) e.health = U[o + 8] * e.maxHealth;
       if (e.maxShield) e.shield = U[o + 9] * e.maxShield;
+      e.shieldBarDown = (flags & 128) !== 0;
       e.speed = U[o + 10];
       e.shieldFlash = U[o + 11];
       if (flags & 4) {
@@ -478,10 +552,9 @@ export class SpaceMirror {
       if (hp.maxHealth) hp.health = H[o + 4] * hp.maxHealth;
     }
     if (m.beams || w.beams.length)
-      w.beams = (m.beams || []).flatMap(([a, b, color, width, bone, kind]) => {
-        const from = this.byW.get(a),
-          to = this.byW.get(b);
-        return from && to ? [{ a: from, b: to, color, width, bone, kind, until: Infinity }] : [];
+      w.beams = (m.beams || []).flatMap(entry => {
+        const beam = beamFromMessage(this.byW, entry);
+        return beam ? [beam] : [];
       });
     for (const [wid, child, a, b] of m.pads || []) {
       const e = this.byW.get(wid);
