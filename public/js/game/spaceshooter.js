@@ -254,6 +254,7 @@ const _v = new THREE.Vector3(),
   _m = new THREE.Matrix4(),
   _q = new THREE.Quaternion(),
   _q2 = new THREE.Quaternion(),
+  _q3 = new THREE.Quaternion(),
   _s = { x: 0, y: 0, behind: false },
   _s2 = { x: 0, y: 0, behind: false },
   _hp = { x: 0, y: 0, z: 0 };
@@ -1461,6 +1462,7 @@ export class SpaceShooter {
     const u = this.me,
       e = this.ent;
     if (!u || !e) return;
+    u.view = undefined;
     this.freeFleet();
     this.volleyOwed.length = 0;
     this.helm = false;
@@ -1964,6 +1966,7 @@ export class SpaceShooter {
     u.heading = h;
     u.pitch = p;
     u.roll = Math.atan2(a, b);
+    return u;
   }
 
   buildGuns() {
@@ -3485,6 +3488,7 @@ export class SpaceShooter {
         _q2.setFromAxisAngle(X, this.bank);
         o.quaternion.copy(this.qShow).multiply(_q2).multiply(MODEL_TURN);
         o.updateMatrix();
+        u.view = this.toEuler((this.viewAng ||= { heading: 0, pitch: 0, roll: 0 }), _q3.copy(this.qShow).multiply(_q2));
       }
     } else {
       const k = clamp(((now - (this.stepAt || now)) / 1000) * LOGIC_FPS * (g.speed || 1), 0, 1);
@@ -3494,6 +3498,7 @@ export class SpaceShooter {
         o.position.set(u.x, u.y, u.z);
         o.quaternion.copy(this.qShow).multiply(MODEL_TURN);
         o.updateMatrix();
+        u.view = this.toEuler((this.viewAng ||= { heading: 0, pitch: 0, roll: 0 }), this.qShow);
       }
       if (this.showArcs) (this.arcView ||= new ArcView(this.r.scene)).update(this.world.directArcs(u, (this.arcList ||= [])));
       else this.arcView?.update([]);

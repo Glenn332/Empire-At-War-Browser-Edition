@@ -756,6 +756,7 @@ export class Unit {
     this.gridAt = undefined;
     this.direct = undefined;
     this.pilot = undefined;
+    this.view = undefined;
     this.held = undefined;
     this.aiWas = undefined;
     this.tfHeld = undefined;

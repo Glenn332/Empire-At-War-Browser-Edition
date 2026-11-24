@@ -1522,14 +1522,16 @@ export class Renderer {
           sys.release();
           return true;
         }
-        const c = Math.cos(u.heading),
-          s = Math.sin(u.heading);
-        const ro = u.roll || 0,
+        // A piloted craft can be drawn with a blended or banked orientation (u.view); its effects follow the drawing.
+        const V = u.view || u,
+          c = Math.cos(V.heading),
+          s = Math.sin(V.heading);
+        const ro = V.roll || 0,
           cr = Math.cos(ro),
           sr = Math.sin(ro),
           ly = l.y * cr + l.z * sr,
           rz = l.z * cr - l.y * sr;
-        const pi = u.pitch || 0,
+        const pi = V.pitch || 0,
           cp = Math.cos(pi),
           sp = Math.sin(pi),
           lx = l.x * cp - rz * sp,
@@ -1537,7 +1539,7 @@ export class Renderer {
         f.x = u.x + c * lx - s * ly;
         f.y = u.y + s * lx + c * ly;
         f.z = u.z + lz;
-        f.rot = u.heading + Math.PI / 2;
+        f.rot = V.heading + Math.PI / 2;
         f.roll = ro;
         f.pitch = pi;
         f.scale = 1;
@@ -2067,10 +2069,13 @@ export class Renderer {
         }
         if (u.isMobile && !u.hyper) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
-          const ro = u.roll || 0,
+          const V = u.view || u,
+            c = Math.cos(V.heading),
+            s = Math.sin(V.heading),
+            ro = V.roll || 0,
             cro = Math.cos(ro),
             sro = Math.sin(ro),
-            pit = u.pitch || 0,
+            pit = V.pitch || 0,
             cpi = Math.cos(pit),
             spi = Math.sin(pit);
           for (const g of u.engineGlows) {
