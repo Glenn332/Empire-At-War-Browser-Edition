@@ -29,6 +29,16 @@ const SLOTS = [
   [-110, 0, 18]
 ];
 
+// How long a ship of this size takes to build up to its full turn rate, and to settle out of it (seconds):
+// about 1 s for a corvette, 2.5 s for a Victory Destroyer, up to 3.5 s for the largest hulls.
+const SPIN = { base: 0.8, per: 0.9, from: 30, min: 0.9, max: 3.5 };
+export const spinTime = u => {
+  const len = u.halfLen || u.radius || 100;
+  return Math.min(SPIN.max, Math.max(SPIN.min, SPIN.base + SPIN.per * Math.log2(Math.max(1, len / SPIN.from))));
+};
+// AI ships reach full turn rate over this share of their spin time, and stop turning on their heading.
+const TURN = { ramp: 0.6, stop: 0.9 };
+
 export const isDecor = u => {
   if (u.isMobile || u.isStation || u.hasWeapons || u.isPad || u.income) return false;
   const t = u.type;
@@ -69,6 +79,7 @@ export class SpaceDirector {
     this.w.flightWing = (u, s, top, low) => this.flightWing(u, s, top, low);
     this.w.altitude = (u, dt) => this.altitude(u, dt);
     this.w.keepOut = (u, dt) => this.keepOut(u, dt);
+    this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
     this.w.rollScale = PACE.roll;
@@ -837,6 +848,19 @@ export class SpaceDirector {
     L.setOrder({ kind: 'attack', target: best });
   }
 
+  // Capital ships swing into a turn and ease out of it rather than snapping to the full rate. `left` is the angle
+  // still to turn when the ship knows it (0 otherwise), so the turn slows in time to stop on the heading.
+  turnWeight(u, turn, left, rate, dt) {
+    if (u.isFighter || !(dt > 0) || !(rate > 0)) return turn;
+    const accel = rate / (spinTime(u) * TURN.ramp),
+      v = u.turnVel || 0;
+    let want = turn / dt;
+    if (left) want = Math.sign(left) * Math.min(Math.abs(want), Math.sqrt(2 * accel * Math.abs(left)) * TURN.stop);
+    const nv = v + Math.max(-accel * dt, Math.min(accel * dt, want - v));
+    u.turnVel = nv;
+    return nv * dt;
+  }
+
   keepOut(u, dt) {
     if (!this.hangars || u.hyper || u.pilot || (u.squad && u.squad.pilot && u.squad.pilot !== this.s)) return;
     if (this.s && this.s.me === u) return;
@@ -887,6 +911,7 @@ export class SpaceDirector {
     if (this.w.flightWing) this.w.flightWing = null;
     this.w.altitude = null;
     this.w.keepOut = null;
+    this.w.turnWeight = null;
     this.w.detour = null;
     this.w.noLoops = false;
     this.w.rollScale = 1;

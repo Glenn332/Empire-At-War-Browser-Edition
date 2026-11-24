@@ -7,7 +7,7 @@ import { iconUrl } from '../icons.js';
 import { ArcView } from './directview.js';
 import { modeAllows } from './firemodes.js';
 import { activeLoadScreen } from './loadscreen.js';
-import { SpaceDirector, isDecor } from './spacefleet.js';
+import { SpaceDirector, isDecor, spinTime } from './spacefleet.js';
 import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
 import { Walker, crewOf } from './hangar.js';
 
@@ -26,7 +26,7 @@ const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 // Fighters: thrust takes `ramp` seconds to build, reaches full speed from a standstill in about two seconds and
 // eases into the new speed over `close` seconds; boost kicks in harder.
 const FTHRUST = { accel: 0.35, most: 0.7, ramp: 0.35, close: 0.3, brake: 1.6, boost: 2.2, boostRamp: 0.15 };
-const WEIGHT = { base: 0.8, per: 0.9, from: 30, min: 0.9, max: 3.5, settle: 4.74, ramp: 0.8, brake: 1.6, close: 0.45, floor: 0.2 };
+const WEIGHT = { settle: 4.74, ramp: 0.8, brake: 1.6, close: 0.45, floor: 0.2 };
 const ASSIST = 2.6 * DEG;
 const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
 const SIX = { reach: 750, cone: 0.92 };
@@ -3107,8 +3107,7 @@ export class SpaceShooter {
   }
 
   spinTime(u) {
-    const len = u.halfLen || u.radius || 100;
-    return clamp(WEIGHT.base + WEIGHT.per * Math.log2(Math.max(1, len / WEIGHT.from)), WEIGHT.min, WEIGHT.max);
+    return spinTime(u);
   }
 
   // Critically damped follow: the rate eases in, runs at full tilt and eases out again without overshoot.

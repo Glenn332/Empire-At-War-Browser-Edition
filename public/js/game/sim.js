@@ -757,6 +757,7 @@ export class Unit {
     this.direct = undefined;
     this.pilot = undefined;
     this.view = undefined;
+    this.turnVel = undefined;
     this.held = undefined;
     this.aiWas = undefined;
     this.tfHeld = undefined;
@@ -4567,6 +4568,7 @@ export class World {
     u.cruise = maxSpeed;
     let wantSpeed = 0,
       turn = 0,
+      left = 0,
       done = false;
     let via = false,
       legSpeed = Infinity;
@@ -4607,6 +4609,7 @@ export class World {
       } else {
         const diff = wrapAngle(Math.atan2(dy, dx) - u.heading);
         turn = clamp(diff, -turnRate * dt, turnRate * dt);
+        left = diff;
         const align = Math.max(0, Math.cos(diff));
         wantSpeed = Math.min(legSpeed, maxSpeed * (Math.abs(diff) > 1.0 ? 0.3 : align));
         if (!via && Math.abs(diff) > 0.6 && d < (2.5 * Math.max(u.speed, maxSpeed * 0.3)) / turnRate) wantSpeed = 0;
@@ -4625,10 +4628,15 @@ export class World {
       const r = (turnRate / this.turnSlowdown(u)) * dt,
         d = wrapAngle(u.tip - u.heading);
       turn = clamp(d, -r, r);
-      if (Math.abs(d) <= r) u.tip = undefined;
+      left = d;
+      if (Math.abs(d) <= r && !this.turnWeight) u.tip = undefined;
     }
     if (hold) wantSpeed = Math.min(u.speed, maxSpeed);
     u.going = (!!goal && !done) || (hold && u.speed > 1);
+    if (this.turnWeight) {
+      turn = this.turnWeight(u, turn, left, turnRate, dt);
+      if (u.tip !== undefined && Math.abs(wrapAngle(u.tip - u.heading - turn)) < 1e-3 && Math.abs(u.turnVel) * dt < 1e-3) u.tip = undefined;
+    }
     u.heading = wrapAngle(u.heading + turn);
     const a = u.accel * dt;
     u.speed += clamp(wantSpeed - u.speed, -a * 1.5, a);
