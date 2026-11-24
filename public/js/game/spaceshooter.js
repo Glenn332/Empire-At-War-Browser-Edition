@@ -23,6 +23,9 @@ const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near
 const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 // Captained ships carry their size: turning, pitching and rolling build up and settle over `spin` seconds
 // (corvette near the low end, star destroyer near the top), and speed changes ramp their thrust in and out.
+// Fighters: thrust takes `ramp` seconds to build, reaches full speed from a standstill in about two seconds and
+// eases into the new speed over `close` seconds; boost kicks in harder.
+const FTHRUST = { accel: 0.35, most: 0.7, ramp: 0.35, close: 0.3, brake: 1.6, boost: 2.2, boostRamp: 0.15 };
 const WEIGHT = { base: 0.8, per: 0.9, from: 30, min: 0.9, max: 3.5, settle: 4.74, ramp: 0.8, brake: 1.6, close: 0.45, floor: 0.2 };
 const ASSIST = 2.6 * DEG;
 const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
@@ -2677,8 +2680,17 @@ export class SpaceShooter {
       want = top * BOOST.mult;
       this.boost = Math.max(0, this.boost - BOOST.drain * dt);
     } else this.boost = Math.min(1, this.boost + BOOST.fill * dt * (0.5 + 0.5 * this.kE));
-    const acc = Math.max(F.thrust || u.accel, top * 0.9);
-    u.speed += clamp(want - u.speed, -acc * dt * 1.6, acc * dt * (this.boosting ? 2.2 : 1));
+    const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
+      up = acc * (this.boosting ? FTHRUST.boost : 1),
+      gap = want - u.speed,
+      push = clamp(gap / FTHRUST.close, -acc * FTHRUST.brake, up),
+      jerk = up / (this.boosting ? FTHRUST.boostRamp : FTHRUST.ramp);
+    this.sa += clamp(push - this.sa, -jerk * dt, jerk * dt);
+    const sp = u.speed + this.sa * dt;
+    if ((want - sp) * gap <= 0) {
+      u.speed = want;
+      this.sa = 0;
+    } else u.speed = sp;
     if (u.speed < 0) u.speed = 0;
     this.vel.lerp(_v.copy(_f).multiplyScalar(u.speed), Math.min(1, dt * (this.drifting ? DRIFT.grip : 5)));
     let nx = u.x + this.vel.x * dt,
@@ -2693,6 +2705,7 @@ export class SpaceShooter {
       const sp = u.speed;
       this.vel.set((ax / al) * sp * 0.5, (ay / al) * sp * 0.5, (az / al) * sp * 0.5);
       u.speed = sp * 0.35;
+      this.sa = 0;
       nx = u.x + this.vel.x * dt;
       ny = u.y + this.vel.y * dt;
       nz = u.z + this.vel.z * dt;
