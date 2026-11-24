@@ -758,6 +758,7 @@ export class Unit {
     this.pilot = undefined;
     this.view = undefined;
     this.turnVel = undefined;
+    this.orderAt = undefined;
     this.held = undefined;
     this.aiWas = undefined;
     this.tfHeld = undefined;
@@ -1551,6 +1552,7 @@ export class Unit {
 
   setOrder(order, keepQueue = false) {
     if (this.pilot || (this.held && !order.held)) return;
+    if (this.world.orderGate && !this.world.orderGate(this, order)) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;

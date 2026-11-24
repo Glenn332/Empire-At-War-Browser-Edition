@@ -38,6 +38,9 @@ export const spinTime = u => {
 };
 // AI ships reach full turn rate over this share of their spin time, and stop turning on their heading.
 const TURN = { ramp: 0.6, stop: 0.9 };
+// A warship keeps an order at least `hold` seconds before the director or AI may change it; a finished order
+// (idle, dead target, within `near` of its move point) and the player's own commands go through at once.
+const HOLD = { hold: 12, near: 300 };
 
 export const isDecor = u => {
   if (u.isMobile || u.isStation || u.hasWeapons || u.isPad || u.income) return false;
@@ -80,6 +83,7 @@ export class SpaceDirector {
     this.w.altitude = (u, dt) => this.altitude(u, dt);
     this.w.keepOut = (u, dt) => this.keepOut(u, dt);
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
+    this.w.orderGate = (u, order) => this.orderGate(u, order);
     this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
     this.w.rollScale = PACE.roll;
@@ -848,6 +852,24 @@ export class SpaceDirector {
     L.setOrder({ kind: 'attack', target: best });
   }
 
+  orderGate(u, order) {
+    if (u.isFighter || !u.isMobile || order.now) {
+      u.orderAt = this.w.time;
+      return true;
+    }
+    const o = u.order,
+      t = this.w.time;
+    if (o && o.kind === order.kind && o.target === order.target && (order.x === undefined || (o.x === order.x && o.y === order.y))) return true;
+    const done =
+      !o ||
+      o.kind === 'idle' ||
+      ((o.kind === 'attack' || o.kind === 'guard') && (!o.target || o.target.dead || o.target.hyper)) ||
+      ((o.kind === 'move' || o.kind === 'attackmove') && (o.x - u.x) ** 2 + (o.y - u.y) ** 2 < HOLD.near * HOLD.near);
+    if (!done && t - (u.orderAt ?? -1e9) < HOLD.hold) return false;
+    u.orderAt = t;
+    return true;
+  }
+
   // Capital ships swing into a turn and ease out of it rather than snapping to the full rate. `left` is the angle
   // still to turn when the ship knows it (0 otherwise), so the turn slows in time to stop on the heading.
   turnWeight(u, turn, left, rate, dt) {
@@ -912,6 +934,7 @@ export class SpaceDirector {
     this.w.altitude = null;
     this.w.keepOut = null;
     this.w.turnWeight = null;
+    this.w.orderGate = null;
     this.w.detour = null;
     this.w.noLoops = false;
     this.w.rollScale = 1;

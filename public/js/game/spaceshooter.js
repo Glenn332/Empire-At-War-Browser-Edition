@@ -1371,7 +1371,7 @@ export class SpaceShooter {
       u = leadOf(e);
     if (!u || u.dead) return;
     this.director.claim(e);
-    e.setOrder({ kind: 'idle' });
+    e.setOrder({ kind: 'idle', now: true });
     this.prevNoAI = e.noAI;
     this.userSlow = false;
     e.noAI = true;
@@ -1487,7 +1487,7 @@ export class SpaceShooter {
         u.fstate.avoid = undefined;
       }
       u.speed = Math.max(0, u.speed);
-      if (!e.dead) e.setOrder({ kind: 'idle' });
+      if (!e.dead) e.setOrder({ kind: 'idle', now: true });
     }
     this.lastPos = { x: u.x, y: u.y };
     this.me = null;
@@ -3225,9 +3225,9 @@ export class SpaceShooter {
       }
       if (kind === 'attack') {
         const sub = this.subHp();
-        e.setOrder({ kind: 'attack', target: T, held: true, ...(sub && e.isSquad ? { hp: sub } : {}) });
+        e.setOrder({ kind: 'attack', target: T, held: true, now: true, ...(sub && e.isSquad ? { hp: sub } : {}) });
         if (!e.isSquad && sub) e.targetHp = sub;
-      } else e.setOrder({ kind: 'guard', target: this.ent, held: true });
+      } else e.setOrder({ kind: 'guard', target: this.ent, held: true, now: true });
     }
     this.fleetKind = kind;
     this.fleetUntil = w.time + FLEET.hold;
@@ -3242,7 +3242,7 @@ export class SpaceShooter {
     for (const [e, was] of this.fleet) {
       e.held = undefined;
       e.noAI = was;
-      if (!e.dead) e.setOrder({ kind: 'idle' });
+      if (!e.dead) e.setOrder({ kind: 'idle', now: true });
     }
     this.fleet.clear();
     this.fleetKind = '';
@@ -3268,7 +3268,7 @@ export class SpaceShooter {
       let hold = false;
       for (const e of this.fleet.keys()) if (e.order.kind === 'attack' && e.order.target && !e.order.target.dead) hold = true;
       if (!hold) {
-        for (const e of this.fleet.keys()) e.setOrder({ kind: 'guard', target: this.ent, held: true });
+        for (const e of this.fleet.keys()) e.setOrder({ kind: 'guard', target: this.ent, held: true, now: true });
         this.fleetKind = 'follow';
         this.say('Fleet: target destroyed, forming up', COL.own, 1.6);
       }
