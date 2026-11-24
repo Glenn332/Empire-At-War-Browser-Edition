@@ -21,6 +21,9 @@ const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
 const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
+// Captained ships carry their size: turning, pitching and rolling build up and settle over `spin` seconds
+// (corvette near the low end, star destroyer near the top), and speed changes ramp their thrust in and out.
+const WEIGHT = { base: 0.8, per: 0.9, from: 30, min: 0.9, max: 3.5, settle: 4.74, ramp: 0.8, brake: 1.6, close: 0.45, floor: 0.2 };
 const ASSIST = 2.6 * DEG;
 const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
 const SIX = { reach: 750, cone: 0.92 };
@@ -464,6 +467,10 @@ export class SpaceShooter {
     this.zBase = 0;
     this.pv = 0;
     this.rv = 0;
+    this.ta = 0;
+    this.pa = 0;
+    this.ra = 0;
+    this.sa = 0;
     this.attackers = new Set();
     this.typeCount = new Map();
     this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
@@ -1413,6 +1420,7 @@ export class SpaceShooter {
     this.dust.length = 0;
     this.inside.clear();
     this.pv = this.rv = 0;
+    this.ta = this.pa = this.ra = this.sa = 0;
     this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
     if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
     this.state = 'fly';
@@ -2998,8 +3006,18 @@ export class SpaceShooter {
     const engine = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed * engine;
     const want = top * STEPS[this.step];
-    const a = Math.max(u.accel, top * 0.15) * dt;
-    this.sv += clamp(want - this.sv, -a * 1.6, a);
+    const spin = this.spinTime(u),
+      amax = Math.max(u.accel, top * 0.15),
+      gap = want - this.sv,
+      pull = gap / (spin * WEIGHT.close),
+      push = clamp(Math.sign(gap) * Math.max(Math.abs(pull), Math.min(Math.abs(gap), amax * WEIGHT.floor)), -amax * WEIGHT.brake, amax),
+      jerk = (amax * WEIGHT.brake) / (spin * WEIGHT.ramp);
+    this.sa += clamp(push - this.sa, -jerk * dt, jerk * dt);
+    const sv = this.sv + this.sa * dt;
+    if ((want - sv) * gap <= 0) {
+      this.sv = want;
+      this.sa = 0;
+    } else this.sv = sv;
     const P = this.pad,
       view = P.active && !!P.held[BTN.VIEW],
       shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
@@ -3009,24 +3027,25 @@ export class SpaceShooter {
     const rollIn = shift ? ad : view && Math.abs(P.lx) > 0.2 ? P.lx : 0,
       pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : 0);
     const T0 = this.target && !this.target.dead ? this.target : null;
+    const slow = w.turnSlowdown(u),
+      moving = clamp(Math.abs(this.sv) / Math.max(1, top * 0.5), 0, 1),
+      rate = (u.turnRate / (1 + (slow - 1) * (1 - moving))) * (u.ionUntil > w.time ? 0.3 : 1) * (0.85 + 0.15 * this.kE),
+      wn = WEIGHT.settle / spin;
     if (turnIn) this.helm = false;
     else if (this.helm && T0) {
       const want = Math.atan2(T0.y - u.y, T0.x - u.x),
         e0 = want - u.heading,
         e = Math.atan2(Math.sin(e0), Math.cos(e0)),
         off = w.facingOffset(u, e),
-        err = Math.atan2(Math.sin(e - off), Math.cos(e - off));
-      turnIn = clamp(-err * 2.5, -1, 1);
-      if (Math.abs(err) < 0.03) turnIn = 0;
+        err = Math.atan2(Math.sin(e - off), Math.cos(e - off)),
+        coast = (this.tv * rate * 2) / wn;
+      turnIn = clamp(-(err + coast) * 2.5, -1, 1);
+      if (Math.abs(err) < 0.03 && Math.abs(this.tv) < 0.05) turnIn = 0;
     }
-    this.tv += (turnIn - this.tv) * Math.min(1, dt * 2.2);
-    const slow = w.turnSlowdown(u),
-      moving = clamp(Math.abs(this.sv) / Math.max(1, top * 0.5), 0, 1),
-      rate = (u.turnRate / (1 + (slow - 1) * (1 - moving))) * (u.ionUntil > w.time ? 0.3 : 1) * (0.85 + 0.15 * this.kE);
-    const pr = VERT.rate * (0.6 + 0.4 * clamp(u.turnRate / (20 * DEG), 0, 2)) * (u.ionUntil > w.time ? 0.3 : 1),
-      ke = Math.min(1, dt * VERT.ease);
-    this.pv += (clamp(pitchIn, -1, 1) - this.pv) * ke;
-    this.rv += (clamp(rollIn, -1, 1) - this.rv) * ke;
+    [this.tv, this.ta] = this.weigh(this.tv, this.ta, clamp(turnIn, -1, 1), wn, dt);
+    const pr = VERT.rate * (0.6 + 0.4 * clamp(u.turnRate / (20 * DEG), 0, 2)) * (u.ionUntil > w.time ? 0.3 : 1);
+    [this.pv, this.pa] = this.weigh(this.pv, this.pa, clamp(pitchIn, -1, 1), wn, dt);
+    [this.rv, this.ra] = this.weigh(this.rv, this.ra, clamp(rollIn, -1, 1), wn, dt);
     _v.set(this.rv * pr * VERT.roll * dt, -this.pv * pr * dt, -this.tv * rate * dt);
     const ang = _v.length();
     if (ang > 1e-7) {
@@ -3045,6 +3064,7 @@ export class SpaceShooter {
     const block = this.blocked(u, nx, ny);
     if (block) {
       this.sv *= 0.2;
+      this.sa = 0;
       if (this.warnings.crash <= w.time) {
         this.warnings.crash = w.time + 2;
         this.say(`Collision alert \u2014 ${block.name}`, COL.foe, 1.5);
@@ -3068,6 +3088,22 @@ export class SpaceShooter {
       if (this.target && this.target.dead) this.target = null;
     }
     u.syncObj();
+  }
+
+  spinTime(u) {
+    const len = u.halfLen || u.radius || 100;
+    return clamp(WEIGHT.base + WEIGHT.per * Math.log2(Math.max(1, len / WEIGHT.from)), WEIGHT.min, WEIGHT.max);
+  }
+
+  // Critically damped follow: the rate eases in, runs at full tilt and eases out again without overshoot.
+  weigh(v, a, target, wn, dt) {
+    const n = Math.max(1, Math.ceil((wn * dt) / 0.2)),
+      h = dt / n;
+    for (let i = 0; i < n; i++) {
+      a += (wn * wn * (target - v) - 2 * wn * a) * h;
+      v += a * h;
+    }
+    return [clamp(v, -1, 1), a];
   }
 
   blocked(u, nx, ny) {
