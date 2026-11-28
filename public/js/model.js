@@ -1,7 +1,7 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
 import { loadALO } from './alo.js';
-import { loadTexture, whiteTexture, blackTexture, capCopy } from './dds.js';
+import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
 import { gfx } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
 import { effectInfo, effectLOD, selectEffectTechnique } from './fxo.js';
@@ -411,7 +411,7 @@ function makePlanetMaterial(p) {
   });
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
-      texture = source.clone();
+      texture = name && cap ? capClone(source, cap) : source.clone();
     texture.userData = { ...source.userData };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
