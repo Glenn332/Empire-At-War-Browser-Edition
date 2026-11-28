@@ -533,12 +533,12 @@ const mat = (p, q) => new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 
 
 // Barrel axis and length of a weapon model attached under the gun bone (rigid meshes), in the gun bone's
 // space; the axis points to the far end (the barrel), the length runs from the gun bone to that end.
-function gunShape(u, gun, hint) {
+function gunShape(u, gun, hint, root = gun) {
   u.holder.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(gun.matrixWorld).invert(),
     m = new THREE.Matrix4(),
     pts = [];
-  gun.traverse(o => {
+  root.traverse(o => {
     if (!o.isMesh || o.isSkinnedMesh || !o.geometry || !o.geometry.attributes.position) return;
     m.multiplyMatrices(inv, o.matrixWorld);
     const P = o.geometry.attributes.position;
@@ -710,9 +710,27 @@ export class SoldierRig {
     this.barrel = barrel.clone().applyQuaternion(gqi).normalize();
     // The muzzle bone usually sits off the barrel line, so take the barrel from the gun's own shape.
     if (b.gun && A.muzzle) {
-      const axis = gunAxis(u.inst, b.gun, A.muzzle.rel.clone().sub(gp).applyQuaternion(gqi));
+      const m = A.muzzle.rel.clone().sub(gp).applyQuaternion(gqi),
+        axis = gunAxis(u.inst, b.gun, m);
       if (axis) this.barrel = axis;
-    } else if (b.gun) {
+    }
+    // The weapon's fire bone inside a model attached to the gun bone (mods hang each soldier's blaster on the
+    // hand as a hardpoint model): the bolts leave from it, so it is the barrel's end. The barrel runs along
+    // that model's long axis, as far as the fire bone.
+    const fire = b.gun && u.weapon && u.weapon.muzzles && u.weapon.muzzles[0] && u.weapon.muzzles[0].bone;
+    let attached = null;
+    if (fire && fire !== b.muzzle && !u.inst.bones.includes(fire))
+      for (let o = fire; o && o !== b.gun; o = o.parent) if (o.parent === b.gun) attached = o;
+    if (attached) {
+      u.holder.updateMatrixWorld(true);
+      const f = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().copy(b.gun.matrixWorld).invert().multiply(fire.matrixWorld)),
+        S = gunShape(u, b.gun, f, attached),
+        axis = S ? S.axis : f.clone().normalize();
+      if (f.dot(axis) > 1e-3) {
+        this.barrel = axis;
+        this.gunLen = f.dot(axis);
+      }
+    } else if (b.gun && !A.muzzle) {
       // No muzzle on the gun (an attached weapon model): barrel and length from the model itself.
       const S = gunShape(u, b.gun, A.tip ? A.tip.rel.clone().sub(gp).applyQuaternion(gqi) : null);
       if (S) {
