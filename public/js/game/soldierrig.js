@@ -88,6 +88,8 @@ export const RIG = {
   // in tight so the stock sits in the shoulder and the rifle comes up to the jaw line,
   // and the head's cant and dip onto the stock.
   tpAds: [0.2, -0.55, 0.12],
+  // Grip height against the right shoulder joint while aiming in third person (leg lengths, up).
+  tpAdsShoulder: -0.02,
   cheek: [0.22, 0.22],
   // Moving while aiming: share of chest swing removed, lean into side steps, and the rifle's trail, cant,
   // push forward, tuck back and dip (reach units and radians).
@@ -440,6 +442,7 @@ class RollPose {
   }
 }
 
+const _vs = new THREE.Vector3();
 const _qI = new THREE.Quaternion(),
   _qr = new THREE.Quaternion(),
   _r1 = new THREE.Vector3(),
@@ -1653,6 +1656,10 @@ export class SoldierRig {
           .addScaledVector(L, -(T[0] + (Wa ? Wa.out : 0)) * R)
           .addScaledVector(U, (T[1] + (Wa ? Wa.cheek : 0)) * R)
           .addScaledVector(Fw, T[2] * R);
+        // Height from the right shoulder joint, which every model has where it should be (an eye found from the
+        // head's shape sits higher on some models than others): the grip just under the shoulder.
+        b.upR.getWorldPosition(_vs);
+        _v4.addScaledVector(U, _vs.sub(_v4).dot(U) + (RIG.tpAdsShoulder + (Wa ? Wa.cheek : 0) * this.reach / this.leg) * this.leg * this.sc);
         grip.lerp(_v4, a);
       }
     }
