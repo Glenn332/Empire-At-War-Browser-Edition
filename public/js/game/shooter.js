@@ -67,6 +67,10 @@ const REACH = 1600,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
   INCOME_PER_MIN = 2000,
   BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12, maxVehicles: 6 },
+  // Both sides field specialists (any foot class well above the side's basic trooper in cost) at the same
+  // rate, and vehicles by tier at the same odds: light, medium and heavy by cost per unit.
+  SPECIALIST = { share: 0.2, basic: 1.6 },
+  VEHICLE_TIER = { light: 300, medium: 800, odds: [0.6, 0.3, 0.1] },
   ALLY_TAGS = { range: 700, size: 4.5, min: 2.2 },
   RECOIL = 0.09,
   FP_TILT = { min: -0.1, max: 0.45 },
@@ -155,6 +159,9 @@ const REACH = 1600,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
   // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
   FOOT_HIT = { hits: 10 },
+  // A vehicle, walker, gunship or turret firing straight at a soldier: the same number of hits to kill whatever
+  // the vehicle or faction.
+  VEHICLE_HIT = { hits: 4 },
   HEAD_FROM = 0.8,
   SIGHT_TTL = 0.4,
   SPREAD = { still: 0.005, walk: 0.016, run: 0.03, air: 0.04, crouch: 0.6, zoom: 0.5, bloom: 0.03, cool: 0.1, max: 0.02 };
@@ -472,6 +479,7 @@ export class Shooter {
     this.padWas = [];
     this.padOn = false;
     this.padMove = { f: 0, s: 0, run: false };
+    this.carriers = new Map();
     this.tipAt = 0;
     this.tipN = Math.floor(Math.random() * TIPS.length);
     this.hinted = false;
@@ -2688,17 +2696,21 @@ export class Shooter {
     return k;
   }
 
-  // Fixed damage for a regular blaster bolt between two non-hero soldiers (null when the hit is anything
-  // else: heroes, vehicles, structures, rockets, grenades), headshot and scope bonuses included.
+  // Fixed damage for a regular bolt into a non-hero soldier, from another soldier (FOOT_HIT) or from a vehicle,
+  // gunship or turret (VEHICLE_HIT); null for anything else (heroes, rockets, grenades, splash), headshot and
+  // scope bonuses included.
   fixedHit(s, hit) {
     const f = s.from;
     // Any soldier on foot that is not a hero (Dark Troopers count, though their data gives them vehicle armor).
     const soldier = u => u.foot && !u.structure && !u.flies && !inCategory(u.type, 'HERO') && !u.type.bool('Is_Named_Hero');
-    if (!f || !hit || !soldier(hit) || !soldier(f)) return null;
+    if (!f || !hit || !soldier(hit)) return null;
+    // Vehicles, gunships and defensive structures (turrets, towers) alike.
+    const vehicle = !f.foot && (f.structure || f.kind === 'VEHICLE' || f.kind === 'AIR');
+    if (!soldier(f) && !vehicle) return null;
     const P = s.w && s.w.proj,
       cat = P ? categoryOf(P) : CAT.DEFAULT;
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return null;
-    return (hit.maxHealth / FOOT_HIT.hits) * this.hitScale(s, hit);
+    return (hit.maxHealth / (vehicle ? VEHICLE_HIT.hits : FOOT_HIT.hits)) * this.hitScale(s, hit);
   }
 
   hitScale(s, hit) {
@@ -4417,7 +4429,8 @@ export class Shooter {
         const dummy = this.isDummy(k) ? k : null,
           real = dummy ? this.realOf(dummy) : null,
           shape = real || k,
-          foot = /infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'VEHICLE');
+          // Anything that walks as infantry fights on foot, armored troopers (vehicle armor) included.
+          foot = /infantry/i.test(shape.str('MovementClass'));
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
@@ -4481,6 +4494,49 @@ export class Shooter {
     }
   }
 
+  // A bot's foot class: a specialist at the same share on every side, otherwise one of the basic troopers
+  // (classes close to the cheapest in cost); within each, cheaper and longer-ranged classes more often.
+  footOf(feet) {
+    const min = Math.min(...feet.map(c => c.cost || 0)),
+      basic = feet.filter(c => (c.cost || 0) <= Math.max(min * SPECIALIST.basic, min + 10)),
+      // A melee specialist cannot keep up in a bot's firefight: only when the side has no ranged one.
+      allSpecial = feet.filter(c => !basic.includes(c)),
+      ranged = allSpecial.filter(c => this.reachOfClass(c) >= SHORT.range),
+      special = ranged.length ? ranged : allSpecial,
+      from = special.length && Math.random() < SPECIALIST.share ? special : basic,
+      wt = from.map(c => (1 / Math.sqrt((c.cost || 0) + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
+      sum = wt.reduce((a, b) => a + b, 0);
+    let r = Math.random() * sum;
+    for (let i = 0; i < from.length; i++) if ((r -= wt[i]) <= 0) return from[i];
+    return from[from.length - 1];
+  }
+
+  // A bot's vehicle: the tier (light, medium, heavy by cost per unit) at the same odds for every side, then a
+  // vehicle of that tier; a side with nothing in the tier takes the nearest tier it has.
+  vehicleOf(cars) {
+    const V = VEHICLE_TIER,
+      tier = c => ((c.cost || 0) <= V.light ? 0 : (c.cost || 0) <= V.medium ? 1 : 2),
+      by = [[], [], []];
+    for (const c of cars) by[tier(c)].push(c);
+    let r = Math.random(),
+      want = 0;
+    while (want < 2 && (r -= V.odds[want]) > 0) want++;
+    for (const d of [0, -1, 1, -2, 2]) {
+      const list = by[want + d];
+      if (list && list.length) return list[Math.floor(Math.random() * list.length)];
+    }
+    return cars[Math.floor(Math.random() * cars.length)];
+  }
+
+  // Battlefront: a vehicle that carries troops inside (a garrison transport: GARRISON_VEHICLE or GARRISON_HOVER;
+  // GARRISON_UNIT only means a unit can board one) does not fire on soldiers.
+  holdsFire(u, t) {
+    if (!u || !t || u.foot || u.structure || !t.foot || t.structure) return false;
+    let v = this.carriers.get(u.type);
+    if (v === undefined) this.carriers.set(u.type, (v = /\bGARRISON_(VEHICLE|HOVER)\b/i.test(u.type.str('LandBehavior') + ' ' + u.type.str('Behavior'))));
+    return v;
+  }
+
   respawnOne(s) {
     const w = this.world,
       now = w.time;
@@ -4497,7 +4553,8 @@ export class Shooter {
     let pick;
     let rides = 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
-    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = cars[Math.floor(Math.random() * cars.length)];
+    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
+    else if (!feet.some(c => c.gid)) pick = this.footOf(feet);
     else {
       const wt = feet.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
         sum = wt.reduce((a, b) => a + b, 0);
@@ -6189,7 +6246,32 @@ export class Shooter {
     }
   }
 
+  // Every regular rifleman reaches as far as the longest-ranged basic trooper of any side, so no faction opens
+  // every firefight first; snipers and melee troopers (well outside that range) keep their own.
+  evenRange(u) {
+    if (!u || !u.foot || !u.weapon || u.evenRange || this.footTaken(u) === 1) return;
+    u.evenRange = true;
+    const P = u.weapon.proj,
+      cat = P ? categoryOf(P) : CAT.DEFAULT;
+    if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return;
+    if (this.footRange === undefined) {
+      this.footRange = 0;
+      for (let side = 0; side < this.game.factions.length; side++) {
+        const feet = this.classes(side).filter(c => c.foot && !c.hero && c.unit);
+        if (!feet.length) continue;
+        const min = Math.min(...feet.map(c => c.cost || 0));
+        for (const c of feet) if ((c.cost || 0) <= Math.max(min * SPECIALIST.basic, min + 10)) this.footRange = Math.max(this.footRange, c.unit.num('Targeting_Max_Attack_Distance', 0));
+      }
+    }
+    const R = this.footRange,
+      base = u.baseRange || 0;
+    if (!(R > 0) || base >= R || base < R * 0.75) return;
+    if (u.weapon.reach === base) u.weapon.reach = R;
+    u.range = R;
+  }
+
   rapid(u) {
+    this.evenRange(u);
     const w = this.world;
     if (!u || !u.weapon || !u.foot || u.rapid || this.meleeOf(u)) return;
     const P = u.weapon.proj,

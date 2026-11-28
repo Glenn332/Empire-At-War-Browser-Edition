@@ -5830,6 +5830,7 @@ export class LandWorld {
   }
 
   fire(u, t, w = u.weapon) {
+    if (this.shooter && this.shooter.holdsFire(u, t)) return false;
     let sx = u.x,
       sy = u.y,
       z0 = u.z + u.aimZ;
