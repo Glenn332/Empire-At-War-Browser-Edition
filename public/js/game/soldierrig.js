@@ -76,6 +76,10 @@ export const RIG = {
   // Kneeling (crouched and still), in leg lengths: front and back foot offsets (left, back, up), the drop
   // of the hips, their turn (bladed stance), forward lean, back toes tucked (radians) and knee directions.
   kneel: { front: [0.1, -0.42, 0], back: [-0.06, 0.5, 0.1], drop: 0.36, blade: -0.35, lean: 0.12, toes: 1.0, poleFront: [0.25, -1, 0.5], poleBack: [-0.1, -0.5, -1] },
+  // Third person, guns in the hands, from the right shoulder (right, up, forward in reach units): the carry
+  // (plus its barrel pitch and turn to the left, radians) and the hip-fire hold.
+  tpCarry: [0.05, -0.75, 0.45, -0.55, 0.6],
+  tpHip: [0.02, -0.5, 0.62],
   // Third person aiming down the sights: the grip against the eye (right, up, forward in reach units),
   // and the head's cant and dip onto the stock.
   tpAds: [0.2, -0.82, 0.34],
@@ -1323,7 +1327,7 @@ export class SoldierRig {
     };
     const busy = I.move ? 1 : 0;
     add(RIG.sprintPose, this.sprintW * (1 - this.adsW) * (1 - busy));
-    if (!I.fp) add(RIG.lowReady, (1 - Math.max(this.readyV ?? this.readyW, this.adsV ?? this.adsW)) * (1 - this.sprintW));
+    if (!I.fp && this.freeGun) add(RIG.lowReady, (1 - Math.max(this.readyV ?? this.readyW, this.adsV ?? this.adsW)) * (1 - this.sprintW));
     out[5] += RIG.crouchCant * this.crouchW * (1 - this.adsW);
     add(RIG.rollPose, this.rollW);
     // Firing on the move: the rifle cants and trails against a sideways step, pushes out going forward and
@@ -1404,18 +1408,41 @@ export class SoldierRig {
         z = hip[2] + (ads[2] - hip[2]) * a;
       grip.copy(C.position).addScaledVector(L, -x * R).addScaledVector(U, y * R).addScaledVector(Fw, z * R);
     } else {
-      // Third person: from the chest the way the aiming pose holds it.
-      _m1.copy(b.chest.matrixWorld);
-      G.multiplyMatrices(_m1, this.gunInChest);
-      grip.setFromMatrixPosition(G);
-      Fw.set(0, 0, 0);
-      if (aimP) Fw.copy(aimP).sub(grip);
-      if (Fw.lengthSq() < (R * 2) ** 2) Fw.set(Math.cos(I.yaw) * Math.cos(I.pitch), Math.sin(I.yaw) * Math.cos(I.pitch), Math.sin(I.pitch));
-      Fw.normalize();
-      // Lowered: the barrel stays where the chest points it; raised: on the aim.
       const r = clamp(Math.max(this.readyV, this.adsV), 0, 1);
-      _v4.copy(this.barrel).applyQuaternion(_q1.setFromRotationMatrix(_m3.extractRotation(G)));
-      Fw.multiplyScalar(r).addScaledVector(_v4, 1 - r).normalize();
+      if (this.freeGun) {
+        // A weapon on its own bone (shoulder launcher): from the chest the way the aiming pose holds it.
+        _m1.copy(b.chest.matrixWorld);
+        G.multiplyMatrices(_m1, this.gunInChest);
+        grip.setFromMatrixPosition(G);
+        Fw.set(0, 0, 0);
+        if (aimP) Fw.copy(aimP).sub(grip);
+        if (Fw.lengthSq() < (R * 2) ** 2) Fw.set(Math.cos(I.yaw) * Math.cos(I.pitch), Math.sin(I.yaw) * Math.cos(I.pitch), Math.sin(I.pitch));
+        Fw.normalize();
+        _v4.copy(this.barrel).applyQuaternion(_q1.setFromRotationMatrix(_m3.extractRotation(G)));
+        Fw.multiplyScalar(r).addScaledVector(_v4, 1 - r).normalize();
+      } else {
+        // A gun in the hands, placed from the right shoulder the same way for every model (the models' own
+        // attack poses vary too much): carried low across the body, or at the hip on the target when ready.
+        const yaw = I.heading + clamp(wrap(I.yaw - I.heading), -RIG.chest.maxYaw, RIG.chest.maxYaw) * r,
+          fx = Math.cos(yaw),
+          fy = Math.sin(yaw),
+          C = RIG.tpCarry,
+          H = RIG.tpHip;
+        b.upR.getWorldPosition(_v3);
+        const at = (P, out) => out.set(_v3.x + (fx * P[2] + fy * P[0]) * R, _v3.y + (fy * P[2] - fx * P[0]) * R, _v3.z + P[1] * R);
+        at(C, grip);
+        at(H, _v4);
+        grip.lerp(_v4, r);
+        // Carry direction: forward, pitched down and turned across to the left.
+        const cp = Math.cos(C[3]),
+          cl = Math.sin(C[4]),
+          cf = Math.cos(C[4]);
+        _v4.set((fx * cf - fy * cl) * cp, (fy * cf + fx * cl) * cp, Math.sin(C[3]));
+        Fw.set(0, 0, 0);
+        if (aimP) Fw.copy(aimP).sub(grip);
+        if (Fw.lengthSq() < (R * 2) ** 2) Fw.set(Math.cos(I.yaw) * Math.cos(I.pitch), Math.sin(I.yaw) * Math.cos(I.pitch), Math.sin(I.pitch));
+        Fw.normalize().multiplyScalar(r).addScaledVector(_v4, 1 - r).normalize();
+      }
       U.set(0, 0, 1).addScaledVector(Fw, -Fw.z).normalize();
       L.crossVectors(U, Fw).normalize();
       // Aiming down the sights: the rifle comes up to the shoulder with the sight line just under the eye.
