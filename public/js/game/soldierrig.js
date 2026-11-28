@@ -78,7 +78,7 @@ export const RIG = {
   kneel: { front: [0.1, -0.42, 0], back: [-0.06, 0.5, 0.1], drop: 0.36, blade: -0.35, lean: 0.12, toes: 1.0, poleFront: [0.25, -1, 0.5], poleBack: [-0.1, -0.5, -1] },
   // Third person aiming down the sights: the grip against the eye (right, up, forward in reach units),
   // and the head's cant and dip onto the stock.
-  tpAds: [0.2, -0.56, 0.36],
+  tpAds: [0.2, -0.82, 0.34],
   cheek: [0.22, 0.22],
   // Moving while aiming: share of chest swing removed, lean into side steps, and the rifle's trail, cant,
   // push forward, tuck back and dip (reach units and radians).
