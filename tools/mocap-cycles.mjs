@@ -316,6 +316,52 @@ const qmul = (a, b) => [
 ];
 const qinv = q => [-q[0], -q[1], -q[2], q[3]];
 
+// Captured planted feet still creep against the body's even path. Make each planted span exactly still
+// on the ground (sweeping back at stride speed relative to the body, at its mid-span spot) and ease the
+// correction into the swings on either side, so a foot the rig holds never fights the cycle.
+function plantFeet(P, C, stride, dir) {
+  const n = P.length,
+    down = C.map(c => c > 0.5),
+    step = stride / n,
+    out = P.map(v => v.slice());
+  if (!down.some(Boolean) || down.every(Boolean)) return out;
+  // Spans of planted samples (circular).
+  const spans = [];
+  const start0 = down.findIndex((d, i) => d && !down[(i - 1 + n) % n]);
+  for (let k = 0, i = start0; k < n; k++, i = (i + 1) % n) {
+    if (down[i] && !down[(i - 1 + n) % n]) spans.push({ a: i, len: 0 });
+    if (down[i]) spans[spans.length - 1].len++;
+  }
+  const delta = new Map();
+  for (const S of spans) {
+    const mid = (S.a + Math.floor(S.len / 2)) % n,
+      M = P[mid];
+    for (let k = 0; k < S.len; k++) {
+      const j = (S.a + k) % n,
+        off = (k - Math.floor(S.len / 2)) * step,
+        want = [M[0] - dir[0] * off, M[1] - dir[1] * off, P[j][2]];
+      out[j] = want;
+      delta.set(j, [want[0] - P[j][0], want[1] - P[j][1]]);
+    }
+  }
+  // Swings: blend from the correction at the end of one span to the start of the next.
+  for (let si = 0; si < spans.length; si++) {
+    const A = spans[si],
+      B = spans[(si + 1) % spans.length],
+      e = (A.a + A.len - 1) % n,
+      dA = delta.get(e),
+      dB = delta.get(B.a),
+      gap = (B.a - e - 1 + n) % n;
+    for (let k = 1; k <= gap; k++) {
+      const j = (e + k) % n,
+        t = k / (gap + 1),
+        u = t * t * (3 - 2 * t);
+      out[j] = [P[j][0] + dA[0] + (dB[0] - dA[0]) * u, P[j][1] + dA[1] + (dB[1] - dA[1]) * u, P[j][2]];
+    }
+  }
+  return out;
+}
+
 function merge(cycles) {
   const avgV = key => {
     const out = [];
@@ -387,8 +433,8 @@ function merge(cycles) {
     pelvis: pelvis.map(v => [v[0], v[1], v[2] - meanH]),
     pelvisR: P.q,
     chestR: C.q,
-    footL: avgV('footL'),
-    footR: avgV('footR'),
+    footL: plantFeet(avgV('footL'), cL, dist, travel),
+    footR: plantFeet(avgV('footR'), cR, dist, travel),
     kneeL: avgV('kneeL'),
     kneeR: avgV('kneeR'),
     footLR: footRel(footLR, cL),

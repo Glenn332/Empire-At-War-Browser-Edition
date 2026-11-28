@@ -44,7 +44,9 @@ const REACH = 1600,
   LIGHT_HIT = 14,
   AIR = { slow: 0.35, cruise: 0.7, accel: 0.8, floor: 12, ceil: 380, climb: 0.9, lift: 0.6, roll: 0.9, look: 60 },
   RADAR = { size: 170, range: 900 },
-  ADS_SPEED = 0.65,
+  // Aiming down the sights is slow; firing from the hip keeps most of the pace.
+  ADS_SPEED = 0.55,
+  HIP_SPEED = 0.9,
   HOME = { reach: 420, out: 70, tries: 12 },
   FIELD_CAP = 50,
   HEAT = { burst: 3.5, cool: 0.55, delay: 0.3, unlock: 0.25, minShots: 6 },
@@ -814,7 +816,7 @@ export class Shooter {
     const aiming = mel ? !!sw || P.zoom || P.fire : P.fire || P.zoom;
     const sp =
       u.speed *
-      (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : aiming ? ADS_SPEED : 1) *
+      (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : P.zoom ? ADS_SPEED : aiming ? HIP_SPEED : 1) *
       (P.crouch ? (this.rig ? 0.32 : 0.45) : 1),
       cy = Math.cos(P.yaw),
       sy = Math.sin(P.yaw),

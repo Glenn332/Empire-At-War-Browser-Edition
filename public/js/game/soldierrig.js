@@ -45,7 +45,7 @@ export const RIG = {
   turnStep: { dist: 0.3, yaw: 0.6, time: 0.24, lift: 0.1 },
   // Motion-captured gait: how far strides may stretch to match the game's speeds, how much of the
   // captured chest swing a rifle carrier keeps, and how fast a released foot rejoins its cycle.
-  mocap: { warpMin: 0.7, warpMax: 1.3, crouchWarp: 1.5, crouchDrop: 0.22, reach: 0.95, maxLeg: 0.97, jump: 0.05, blend: 0.18, chest: 0.7, release: 0.2, sprintLean: 0.12 },
+  mocap: { warpMin: 0.7, warpMax: 1.3, crouchWarp: 1.5, crouchDrop: 0.22, reach: 0.95, slip: 0.2, narrow: [0.3, 0.65], maxLeg: 0.97, jump: 0.05, blend: 0.18, chest: 0.7, release: 0.2, sprintLean: 0.12 },
   air: { tuck: 0.22, rate: 8 },
   chest: { pitch: 0.55, counter: 0.1, maxYaw: 1.15 },
   head: { pitch: 0.75 },
@@ -73,6 +73,13 @@ export const RIG = {
   // Weapon weight: springs for raising and aiming down the sights (a little overshoot), the lag of the gun
   // when the body speeds up or slows down, and how much of each shot the chest takes in third person.
   weight: { raise: 120, ads: 150, damp: 0.72, inertia: 0.0035, inertiaMax: 0.09, chestKick: 0.45 },
+  // Third person aiming down the sights: the grip against the eye (right, up, forward in reach units),
+  // and the head's cant and dip onto the stock.
+  tpAds: [0.2, -0.56, 0.36],
+  cheek: [0.22, 0.22],
+  // Moving while aiming: share of chest swing removed, lean into side steps, and the rifle's trail, cant,
+  // push forward, tuck back and dip (reach units and radians).
+  moveFire: { steady: 0.6, lean: 0.08, trail: 0.03, cant: 0.09, push: 0.03, tuck: 0.05, dip: 0.025 },
   // Dodge roll: the rifle tucked in against the body.
   rollPose: [0.05, -0.3, -0.1, -0.7, 0.35, 0.6],
   lowReady: [0.0, -0.08, -0.04, -0.42, 0.3, 0.0],
@@ -683,6 +690,8 @@ export class SoldierRig {
       F.rel = null;
       F.off = null;
       F.last = null;
+      F.raw = null;
+      F.slipped = false;
     }
   }
 
@@ -897,7 +906,10 @@ export class SoldierRig {
         // Captured foot path, stretched along the travel direction to the game's speed.
         const f = G.f[k],
           d = f[0] * this.gdx + f[1] * this.gdy;
-        out.x = home.x + (f[0] + (warp - 1) * d * this.gdx) * leg * mw;
+        // Feet land closer to the centre line the faster the soldier goes, as runners do.
+        const hm = (this.home.L.x + this.home.R.x) / 2,
+          hx = hm + (home.x - hm) * (1 - (RIG.mocap.narrow[0] + (RIG.mocap.narrow[1] - RIG.mocap.narrow[0]) * rk) * mw * (1 - cw));
+        out.x = hx + (f[0] + (warp - 1) * d * this.gdx) * leg * mw;
         out.y = home.y + (f[1] + (warp - 1) * d * this.gdy) * leg * mw;
         out.z = home.z + Math.max(0, f[2]) * leg * mw;
         const K = G.k[k],
@@ -965,14 +977,25 @@ export class SoldierRig {
         // Planted by the capture: hold the foot where it touched down until the cycle lifts it.
         if (G && !I.air) {
           if (F.lock) {
-            // A held foot the body has left behind (pushed, knocked back) lets go instead of stretching the leg.
+            // A held foot that drifts from where the cycle wants it (turning, a change of gait, being
+            // pushed) lets go and eases back onto the cycle instead of trailing behind the body.
             _v5.copy(F.lock).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
-            if (Math.hypot(_v5.x - home.x, _v5.y - home.y) > leg * RIG.mocap.reach) F.lock = F.rel = null;
+            if (Math.hypot(_v5.x - out.x, _v5.y - out.y) > leg * RIG.mocap.slip) {
+              F.rel = { x: _v5.x - out.x, y: _v5.y - out.y, t: 1 };
+              F.lock = null;
+              F.slipped = true;
+            }
           }
-          if (F.contact > 0.5) {
+          if (F.contact <= 0.5) F.slipped = false;
+          if (F.contact > 0.5 && !F.slipped) {
             if (!F.lock) {
-              F.lock = F.last && !F.rel ? F.last.clone() : this.toWorld(out, new THREE.Vector3());
-              F.off = null;
+              F.lock = this.toWorld(out, new THREE.Vector3());
+              // A release still easing out carries on as the smoothing offset, so the touchdown does not pop.
+              if (F.rel) {
+                const e = ease(F.rel.t);
+                F.off = { x: F.rel.x * e + (F.off ? F.off.x * ease(F.off.t) : 0), y: F.rel.y * e + (F.off ? F.off.y * ease(F.off.t) : 0), t: 1 };
+                F.rel = null;
+              }
             }
             _v5.copy(F.lock).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
             out.x = _v5.x;
@@ -1009,12 +1032,15 @@ export class SoldierRig {
       }
       // Any jump in the target (a stop, a start, a release, a blend) is carried as an offset from where
       // the foot was last shown and eased out, so the foot never pops.
-      if (F.last && !tele && rw === 0) {
-        _v5.copy(F.last).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
-        const jx = _v5.x - out.x,
-          jy = _v5.y - out.y;
-        if (Math.hypot(jx, jy) > leg * RIG.mocap.jump + spd * dt * 2.5) F.off = { x: jx, y: jy, t: 1 };
+      // A jump is judged on the raw target (before any easing), and eased from where the foot was shown.
+      if (F.raw && F.last && !tele && rw === 0) {
+        _v5.copy(F.raw).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
+        if (Math.hypot(_v5.x - out.x, _v5.y - out.y) > leg * RIG.mocap.jump + spd * dt * 2.5) {
+          _v5.copy(F.last).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
+          F.off = { x: _v5.x - out.x, y: _v5.y - out.y, t: 1 };
+        }
       }
+      F.raw = this.toWorld(out, F.raw || new THREE.Vector3());
       if (F.off) {
         F.off.t -= dt / RIG.mocap.blend;
         if (F.off.t <= 0) F.off = null;
@@ -1114,13 +1140,24 @@ export class SoldierRig {
         _q4.copy(this.bq).multiply(this.rq).multiply(_qr.set(q[0], q[1], q[2], q[3])).multiply(this.rqi).multiply(this.I['foot' + k].relQ);
         _q3.slerp(_q4, rw);
       }
-      // Never past 97% of the leg: a foot out of reach would snap the knee straight.
+      // Never past 97% of the leg: a foot out of reach would snap the knee straight. It comes in along
+      // the ground (keeping its height) rather than being lifted into the air.
       const tg = _P.copy(target);
       thigh.getWorldPosition(_v5);
       {
         const d = tg.distanceTo(_v5),
           max = leg * this.sc * RIG.mocap.maxLeg;
-        if (d > max) tg.sub(_v5).multiplyScalar(max / d).add(_v5);
+        if (d > max) {
+          const dz = tg.z - _v5.z,
+            hx = tg.x - _v5.x,
+            hy = tg.y - _v5.y,
+            h = Math.hypot(hx, hy);
+          if (Math.abs(dz) < max * 0.98 && h > 1e-6) {
+            const k = Math.sqrt(max * max - dz * dz) / h;
+            tg.x = _v5.x + hx * k;
+            tg.y = _v5.y + hy * k;
+          } else tg.sub(_v5).multiplyScalar(max / d).add(_v5);
+        }
       }
       ik2(thigh, calf, foot, tg, pole, _q3);
     }
@@ -1132,7 +1169,14 @@ export class SoldierRig {
     _q1.setFromAxisAngle(_v3.set(-1, 0, 0), chestPitch - this.leanF * 0.5 + (I.fp ? 0 : this.rec.p.x * RIG.weight.chestKick));
     _q2.setFromAxisAngle(_Z, aimRel - counter);
     _q3.copy(this.bq).multiply(_q2).multiply(_q1);
-    if (G) _q3.multiply(_q4.set(G.cq[0], G.cq[1], G.cq[2], G.cq[3]).slerp(_qI, 1 - mw * RIG.mocap.chest));
+    // A shouldered rifle keeps the upper body quiet: less of the captured chest swing while aiming.
+    if (G) {
+      const steady = 1 - RIG.moveFire.steady * clamp(Math.max(this.readyV ?? 0, this.adsV ?? 0), 0, 1);
+      _q3.multiply(_q4.set(G.cq[0], G.cq[1], G.cq[2], G.cq[3]).slerp(_qI, 1 - mw * RIG.mocap.chest * steady));
+      // Shoulders dip into a sideways move.
+      const r = clamp(Math.max(this.readyV ?? 0, this.adsV ?? 0), 0, 1);
+      if (r > 0) _q3.premultiply(_q4.setFromAxisAngle(_v4.set(Math.cos(I.yaw), Math.sin(I.yaw), 0), -this.gdx * RIG.moveFire.lean * mw * r));
+    }
     _q3.multiply(this.A.chest.relQ);
     if (rw > 0) {
       _q4.copy(this.bq).multiply(this.rq).multiply(_qr.set(RL.cq[0], RL.cq[1], RL.cq[2], RL.cq[3])).multiply(this.rqi).multiply(this.A.chest.relQ);
@@ -1144,6 +1188,14 @@ export class SoldierRig {
       _q1.setFromAxisAngle(_v3.set(-1, 0, 0), chestPitch - this.leanF * 0.5 + hp);
       _q2.setFromAxisAngle(_Z, I.fp ? wrap(I.yaw - I.heading) : aimRel + clamp(wrap(I.yaw - I.heading) - aimRel, -0.6, 0.6) * 0.7);
       _q3.copy(this.bq).multiply(_q2).multiply(_q1).multiply(this.A.head.relQ);
+      // Cheek on the stock when aiming down the sights in third person: head canted and dipped to the gun.
+      if (!I.fp && this.adsV > 0) {
+        const a = clamp(this.adsV, 0, 1);
+        _v4.set(Math.cos(I.yaw), Math.sin(I.yaw), 0);
+        _q3.premultiply(_q4.setFromAxisAngle(_v4, RIG.cheek[0] * a));
+        _v4.set(Math.sin(I.yaw), -Math.cos(I.yaw), 0);
+        _q3.premultiply(_q4.setFromAxisAngle(_v4, -RIG.cheek[1] * a));
+      }
       if (rw > 0) {
         b.chest.getWorldQuaternion(_q4).multiply(_qr.copy(this.A.chest.relQ).invert()).multiply(this.A.head.relQ);
         _q3.slerp(_q4, rw);
@@ -1213,6 +1265,20 @@ export class SoldierRig {
     if (!I.fp) add(RIG.lowReady, (1 - Math.max(this.readyV ?? this.readyW, this.adsV ?? this.adsW)) * (1 - this.sprintW));
     out[5] += RIG.crouchCant * this.crouchW * (1 - this.adsW);
     add(RIG.rollPose, this.rollW);
+    // Firing on the move: the rifle cants and trails against a sideways step, pushes out going forward and
+    // tucks in going back.
+    {
+      const r = clamp(Math.max(this.readyV ?? 0, this.adsV ?? 0), 0, 1) * this.moveW,
+        M = RIG.moveFire,
+        sideL = this.gdx,
+        fwdC = -this.gdy;
+      if (r > 0) {
+        out[0] += sideL * M.trail * r;
+        out[5] += -sideL * M.cant * r * (1 - 0.5 * (this.adsV ?? 0));
+        out[2] += (fwdC > 0 ? M.push : M.tuck) * fwdC * r;
+        out[3] += (fwdC > 0 ? -M.dip : M.dip * 0.5) * Math.abs(fwdC) * r;
+      }
+    }
     return out;
   }
 
@@ -1291,6 +1357,14 @@ export class SoldierRig {
       Fw.multiplyScalar(r).addScaledVector(_v4, 1 - r).normalize();
       U.set(0, 0, 1).addScaledVector(Fw, -Fw.z).normalize();
       L.crossVectors(U, Fw).normalize();
+      // Aiming down the sights: the rifle comes up to the shoulder with the sight line just under the eye.
+      const a = clamp(this.adsV ?? 0, 0, 1);
+      if (a > 0 && this.eyeOk) {
+        const T = RIG.tpAds;
+        this.toWorld(this.eyeRel, _v3);
+        _v4.copy(_v3).addScaledVector(L, -T[0] * R).addScaledVector(U, T[1] * R).addScaledVector(Fw, T[2] * R);
+        grip.lerp(_v4, a);
+      }
     }
     // Barrel direction: in first person parallel to the view (a slight cant in from the hip), so the
     // sights line up under the crosshair; in third person on the target.
