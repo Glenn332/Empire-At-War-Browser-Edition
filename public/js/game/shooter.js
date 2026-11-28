@@ -24,6 +24,7 @@ import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
+import { SoldierRig } from './soldierrig.js';
 
 const REACH = 1600,
   STRAY = 500,
@@ -48,6 +49,7 @@ const REACH = 1600,
   FIELD_CAP = 50,
   HEAT = { burst: 3.5, cool: 0.55, delay: 0.3, unlock: 0.25, minShots: 6 },
   AMMO = { rocket: 6, grenade: 4, refill: 2.5, reload: 3 },
+  CELL_SWAP = { time: 1.3, min: 0.35 },
   REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
@@ -154,7 +156,7 @@ function usePalette(safe) {
   r.setProperty('--sh-enemy-soft', PAL.enemySoft);
 }
 const CFG_KEY = 'swr-shooter-settings',
-  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'ring', bob: true, colorblind: false, assist: true, shuttle: true };
+  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'ring', bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
 function loadCfg() {
   let got = {};
   try {
@@ -524,7 +526,7 @@ export class Shooter {
     this.introAt = 0;
     this.introUntil = 0;
     this.caps = 0;
-    this.gun = { kind: 'heat', heat: 0, hot: false, lastShot: -9, per: 0.1, ammo: 0, max: 0, refillAt: 0, reloadAt: 0, kick: KICK.heat };
+    this.gun = { kind: 'heat', heat: 0, hot: false, lastShot: -9, per: 0.1, ammo: 0, max: 0, refillAt: 0, reloadAt: 0, swapAt: 0, kick: KICK.heat };
     this.kickDebt = 0;
     this.pain = 0;
     this.beatAt = 0;
@@ -2834,6 +2836,7 @@ export class Shooter {
       ['cross', 'Cross']
     ]);
     check('Head bob', () => C.bob, v => this.setCfg('bob', v));
+    check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
     check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
     const level = (label, name, key, id) => {
       const wrapEl = document.createElement('div'),
@@ -3009,7 +3012,7 @@ export class Shooter {
       ['Sprint, crouch, jump', `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
       ['Dodge', K('SHOOTER_DODGE'), 'RB'],
       ['Thermal detonator', `hold ${K('SHOOTER_GRENADE')}`, 'hold LB'],
-      ['Reload', K('SHOOTER_RELOAD'), 'automatic when empty'],
+      ['Reload / cell swap', K('SHOOTER_RELOAD'), 'automatic when empty or overheated'],
       ['Enter or leave', K('SHOOTER_ENTER'), 'X'],
       ['Abilities', `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, 'D-pad'],
       ['View, map, scores', `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, 'Y, D-pad down, View'],
@@ -5747,6 +5750,9 @@ export class Shooter {
 
   untwist() {
     const T = this.twist;
+    this.rig?.dispose();
+    this.rig = null;
+    this.rigLive = false;
     if (T.head) T.head.scale.setScalar(1);
     if (this.body && this.body.inst) {
       this.body.inst.skinMask = null;
@@ -5836,6 +5842,11 @@ export class Shooter {
       if (T.mask) for (const bn of T.mask) for (const c of bn.children) if (!all.has(c) && c.visible) T.rigid.push(c);
     }
     T.fixYaw = T.fixPitch = 0;
+    this.rig?.dispose();
+    this.rig = null;
+    this.rigFor = null;
+    this.rigLive = false;
+    this.rigM = null;
     T.calib = null;
     T.heads = null;
     T.headNow = 0;
@@ -5981,6 +5992,7 @@ export class Shooter {
       if (!g.ammo) this.reload();
     }
     const k = g.kick * (this.zoom ? 0.6 : 1) * (this.P.crouch ? 0.7 : 1);
+    this.rig?.kick(k);
     this.pitch = Math.min(1.35, this.pitch + k);
     this.kickDebt += k;
     this.yaw = wrap(this.yaw + (Math.random() - 0.5) * k * KICK.yaw);
@@ -5996,6 +6008,8 @@ export class Shooter {
     g.lastShot = -9;
     g.refillAt = 0;
     g.reloadAt = 0;
+    g.swapAt = 0;
+    this.rigM = null;
     g.name = this.nameOf(u.type);
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) {
       g.kind = 'ammo';
@@ -6024,11 +6038,17 @@ export class Shooter {
 
   canFire() {
     const g = this.gun;
-    return g.kind === 'heat' ? !g.hot : g.ammo > 0 && !g.reloadAt;
+    return g.kind === 'heat' ? !g.hot && !g.swapAt : g.ammo > 0 && !g.reloadAt;
   }
 
   reload() {
     const g = this.gun;
+    if (g.kind === 'heat') {
+      if (g.hot || g.swapAt || g.heat < CELL_SWAP.min || this.melee) return;
+      g.swapAt = this.world.time + CELL_SWAP.time;
+      this.sfx('reload');
+      return;
+    }
     if (g.kind !== 'ammo' || g.reloadAt || g.ammo >= g.max || this.melee) return;
     g.reloadAt = this.world.time + AMMO.reload;
     g.refillAt = 0;
@@ -6046,6 +6066,12 @@ export class Shooter {
     const g = this.gun,
       w = this.world;
     if (g.kind === 'heat') {
+      if (g.swapAt && w.time >= g.swapAt) {
+        g.swapAt = 0;
+        g.heat = 0;
+        g.hot = false;
+        this.sfx('loaded');
+      }
       if (w.time - g.lastShot > HEAT.delay) g.heat = Math.max(0, g.heat - HEAT.cool * dt * (g.hot ? 0.8 : 1));
       if (g.hot && g.heat <= HEAT.unlock) g.hot = false;
     } else if (g.reloadAt) {
@@ -7173,6 +7199,14 @@ export class Shooter {
         hs = Math.sin(b.heading);
       G.z = G.z === null || Math.abs(want - G.z) > G.top * 0.5 ? want : G.z + (want - G.z) * Math.min(1, real * RIDE_CAM.settle);
       cam.position.set(b.x + hc * ahead, b.y + hs * ahead, G.z);
+    } else if (fp && this.rigLive && this.rig?.eyeOk) {
+      const R = this.rig,
+        e = this.cfg.bob ? R.eyeRel : R.eyeRelStill,
+        a = b.heading + Math.PI / 2,
+        c = Math.cos(a),
+        s = Math.sin(a),
+        k = R.sc || 1;
+      cam.position.set(b.x + (e.x * c - e.y * s) * k, b.y + (e.x * s + e.y * c) * k, bz + e.z * k - this.dip);
     } else if (fp) {
       const h = this.eye / 0.9,
         back = h * FP_EYE.back,
@@ -7222,7 +7256,10 @@ export class Shooter {
     b.holder.visible = !b.inside;
     this.eyeAt.copy(cam.position);
     this.pose(b, fp && !this.big);
-    if (scoped) b.holder.visible = false;
+    if (scoped) {
+      b.holder.visible = false;
+      this.rig?.hideProps();
+    }
     this.scopeEl.style.display = scoped ? 'block' : 'none';
     this.feedGround();
     if (w.time >= this.clutterAt) {
@@ -7272,6 +7309,8 @@ export class Shooter {
         if (L.pos0 && L.bone.position.equals(L.pos1)) L.bone.position.copy(L.pos0);
       }
     T.live.length = 0;
+    this.rigLive = false;
+    if (this.rigPose(u, fp)) return;
     const base = u.anim && u.anim.anim;
     if (fp && base && T.head && !u.inside) {
       const heads = (T.heads ||= new Map());
@@ -7376,6 +7415,66 @@ export class Shooter {
       } else if (T.calib && Math.abs(ep) < 1.4) T.fixPitch = Math.max(-FIX.pitch, Math.min(FIX.pitch, T.fixPitch - ep * 0.3));
     }
     if (B || T.head || T.arms.length) u.inst.syncFromBones();
+  }
+
+  // Our own full-body animation for the player's soldier; false when the model cannot use it.
+  rigPose(u, fp) {
+    if (this.cfg.rig === false || u.inside || this.melee || this.big || u !== this.body) {
+      this.rig?.hideProps();
+      return false;
+    }
+    if (this.rigFor !== u) {
+      this.rig?.dispose();
+      const idle = animClip(u.type, 'IDLE'),
+        aim = animClip(u.type, 'ATTACKIDLE');
+      if (!aim) return false;
+      this.rigFor = u;
+      this.rig = SoldierRig.fit(u, { idle, aim, height: this.eye / 0.9 });
+    }
+    const R = this.rig;
+    if (!R) return false;
+    const P = this.P,
+      g = this.gun,
+      w = this.world,
+      t = w.time,
+      ready = !!(this.fire || this.zoom || t - g.lastShot < 1.2 || this.nadeHeld);
+    R.solve({
+      dt: this.realDt || 0,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      heading: u.heading,
+      crouch: !!P.crouch,
+      sprint: !!(P.run && P.f > 0 && !this.zoom && !this.fire),
+      ads: !!this.zoom,
+      ready,
+      air: P.h > 0,
+      fp,
+      cam: this.game.camera,
+      aimPoint: this.aim && !(this.aim.x === 0 && this.aim.y === 0) ? this.aim : null,
+      move: this.rigMove(),
+      dip: this.dip,
+      ground: (x, y) => heightAt(w.terrain, x, y)
+    });
+    this.rigLive = fp;
+    u.inst.syncFromBones();
+    return true;
+  }
+
+  // The keyframed move the rig plays now: grenade throw, rocket reload or power-cell swap.
+  rigMove() {
+    const t = this.world.time,
+      g = this.gun;
+    let M = this.rigM;
+    if (M && t - M.t0 >= M.dur) M = this.rigM = null;
+    const tk = (t - this.throwAt) / THROW.time;
+    if (tk >= 0 && tk <= 1) return { kind: 'throw', k: tk };
+    if (!M) {
+      if (g.kind === 'ammo' && g.reloadAt) M = { kind: 'rocket', t0: g.reloadAt - AMMO.reload, dur: AMMO.reload };
+      else if (g.kind === 'heat' && g.swapAt) M = { kind: 'cell', t0: g.swapAt - CELL_SWAP.time, dur: CELL_SWAP.time };
+      else if (g.kind === 'heat' && g.hot) M = { kind: 'cell', t0: t, dur: HEAT.delay + Math.max(0.4, g.heat - HEAT.unlock) / (HEAT.cool * 0.8) };
+      this.rigM = M;
+    }
+    return M ? { kind: M.kind, k: (t - M.t0) / M.dur } : null;
   }
 
   barrelBone(T) {
@@ -8246,7 +8345,7 @@ export class Shooter {
       } else if (g.kind === 'heat') {
         this.wpnBar.style.width = `${Math.round(g.heat * 100)}%`;
         this.wpnBar.style.background = g.hot ? '#ff4a32' : g.heat > 0.7 ? '#ffa040' : '';
-        const t = g.hot ? 'OVERHEATED' : 'HEAT';
+        const t = g.hot ? 'OVERHEATED' : g.swapAt ? 'SWAPPING CELL' : 'HEAT';
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', g.hot);
       } else {

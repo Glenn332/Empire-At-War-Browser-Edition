@@ -1,0 +1,922 @@
+import * as THREE from 'three';
+import { AnimState } from '../ala.js';
+
+// Procedural full-body animation for the soldier the player controls in Battlefront mode.
+// It takes the model's own skeleton (pelvis, chest, head, arms, legs and the gun on the right hand),
+// measures it once in its standing and aiming poses, and then builds every frame itself:
+//   - legs walk, run, sprint and side-step with distance-matched strides, so planted feet never slide,
+//     and two-bone IK sets each foot on the ground (slopes, steps, crouch)
+//   - the pelvis bobs, sways and leans with speed; the chest and head follow the aim
+//   - the gun is placed in view space in first person (hip, aim, sprint, sway, recoil, bob) or on the
+//     shoulder line in third person, and both arms reach it with IK
+//   - reloads, power-cell swaps and grenade throws are keyframed moves of the gun and the off hand
+// Models whose skeleton does not have these bones keep using their clips.
+
+const NAMES = {
+  root: ['ROOT'],
+  pelvis: ['B_PELVIS', 'B_HIPS', 'B_HIP'],
+  chest: ['B_CHEST', 'B_SPINE', 'B_TORSO'],
+  head: ['B_HEAD'],
+  clavR: ['B_CLAV_R'],
+  clavL: ['B_CLAV_L'],
+  upR: ['B_BICEP_R', 'B_UPPERARM_R'],
+  loR: ['B_FARM_R', 'B_FOREARM_R'],
+  handR: ['B_HAND_R'],
+  upL: ['B_BICEP_L', 'B_UPPERARM_L'],
+  loL: ['B_FARM_L', 'B_FOREARM_L'],
+  handL: ['B_HAND_L'],
+  thighR: ['B_THIGH_R'],
+  calfR: ['B_CALF_R', 'B_SHIN_R'],
+  footR: ['B_FOOT_R'],
+  thighL: ['B_THIGH_L'],
+  calfL: ['B_CALF_L', 'B_SHIN_L'],
+  footL: ['B_FOOT_L']
+};
+
+// All lengths below are fractions of the leg (L) or of the arm reach (R) so any model size works.
+export const RIG = {
+  walk: { duty: 0.62, stride: 1.25, lift: 0.1, bob: 0.025, sway: 0.035 },
+  run: { duty: 0.4, stride: 2.9, lift: 0.2, bob: 0.05, sway: 0.02 },
+  sprint: { stride: 3.6, lift: 0.26, lean: 0.24 },
+  runSpeed: 3.2, // leg lengths per second where the run gait is fully in
+  crouch: { drop: 0.36, lean: 0.2, stride: 0.75, knee: 0.35 },
+  lean: { run: 0.16, accel: 0.03, side: 0.08 },
+  turnStep: { dist: 0.3, yaw: 0.6, time: 0.24, lift: 0.1 },
+  air: { tuck: 0.22, rate: 8 },
+  chest: { pitch: 0.55, counter: 0.1, maxYaw: 1.15 },
+  head: { pitch: 0.75 },
+  blend: { move: 9, run: 6, crouch: 7, sprint: 7, ads: 11, ready: 8, air: 10 },
+  // first person weapon placement in view space: right, up, forward, as fractions of arm reach
+  fp: {
+    hip: [0.3, -0.4, 0.78],
+    toe: 0.05,
+    // In first person only the arms are drawn, so the shoulders sit where the view needs them.
+    shoulderR: [0.36, -0.5, 0.02],
+    shoulderL: [-0.3, -0.54, 0.12],
+    ads: [0.02, -0.36, 0.8],
+    eyeFwd: 0.25,
+    eyeUp: 0.45,
+    sway: { look: 0.016, max: 0.12, k: 140, d: 18, move: 0.04 },
+    recoil: { back: 0.07, up: 0.06, roll: 0.05, k: 420, d: 26 },
+    bob: { x: 0.014, y: 0.016, roll: 0.025, sprint: 2.2, ads: 0.25 },
+    breathe: { y: 0.004, pitch: 0.006, rate: 1.4 }
+  },
+  // Sprint: rifle carried across the chest, muzzle up and to the left.
+  sprintPose: [-0.02, -0.22, -0.02, 0.35, 0.65, -0.6],
+  lowReady: [0.0, -0.08, -0.04, -0.42, 0.3, 0.0],
+  crouchCant: 0.07
+};
+
+// Keyframed moves. Each key: [time 0..1, gun x right, y up, z forward, pitch up, yaw left, roll,
+// then weights for where the off hand goes: grip, port, belt, back, rear, out (arm thrown forward)].
+const CELL_SWAP = [
+  [0.0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+  [0.1, 0.05, -0.06, -0.02, 0.1, 0.18, 0.6, 1, 0, 0, 0, 0, 0],
+  [0.2, 0.06, -0.08, -0.03, 0.13, 0.22, 0.8, 0, 1, 0, 0, 0, 0],
+  [0.3, 0.06, -0.06, -0.03, 0.16, 0.22, 0.74, 0, 1, 0, 0, 0, 0],
+  [0.44, 0.06, -0.08, -0.03, 0.12, 0.22, 0.8, 0, 0, 1, 0, 0, 0],
+  [0.6, 0.06, -0.08, -0.03, 0.12, 0.22, 0.8, 0, 0, 1, 0, 0, 0],
+  [0.74, 0.06, -0.08, -0.03, 0.12, 0.22, 0.8, 0, 1, 0, 0, 0, 0],
+  [0.8, 0.06, -0.11, -0.05, 0.04, 0.24, 0.72, 0, 1, 0, 0, 0, 0],
+  [0.88, 0.02, -0.03, -0.01, -0.04, 0.06, 0.12, 1, 0, 0, 0, 0, 0],
+  [0.95, 0, 0.01, 0, -0.02, 0, -0.04, 1, 0, 0, 0, 0, 0],
+  [1.0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+];
+
+const ROCKET_LOAD = [
+  [0.0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+  [0.1, 0.04, -0.2, -0.06, -0.4, 0.3, 0.25, 1, 0, 0, 0, 0, 0],
+  [0.2, 0.04, -0.21, -0.06, -0.42, 0.3, 0.25, 0, 0, 0, 1, 0, 0],
+  [0.4, 0.04, -0.21, -0.06, -0.42, 0.3, 0.25, 0, 0, 0, 1, 0, 0],
+  [0.56, 0.04, -0.2, -0.06, -0.4, 0.3, 0.25, 0, 0, 0, 0, 1, 0],
+  [0.63, 0.04, -0.18, -0.02, -0.36, 0.3, 0.22, 0, 0, 0, 0, 1, 0],
+  [0.72, 0.04, -0.2, -0.06, -0.4, 0.3, 0.25, 0.3, 0, 0, 0, 0.7, 0],
+  [0.8, 0.03, -0.15, -0.05, -0.3, 0.22, 0.18, 1, 0, 0, 0, 0, 0],
+  [0.92, 0, 0.01, 0, 0.03, 0, -0.03, 1, 0, 0, 0, 0, 0],
+  [1.0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+];
+
+// Grenade throw: the gun drops to the side while the off hand winds back and throws overhand.
+const THROW_MOVE = [
+  [0.0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+  [0.15, 0.06, -0.14, -0.04, -0.3, -0.25, -0.3, 0, 0, 0, 1, 0, 0],
+  [0.36, 0.06, -0.16, -0.05, -0.32, -0.28, -0.32, 0, 0, 0, 1, 0, 0],
+  [0.46, 0.06, -0.15, -0.04, -0.3, -0.25, -0.3, 0, 0, 0, 0, 0, 1],
+  [0.6, 0.05, -0.12, -0.03, -0.24, -0.2, -0.24, 0, 0, 0, 0, 0, 1],
+  [0.82, 0.02, -0.04, -0.01, -0.06, -0.05, -0.05, 1, 0, 0, 0, 0, 0],
+  [1.0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+];
+
+export const MOVES = { cell: CELL_SWAP, rocket: ROCKET_LOAD, throw: THROW_MOVE };
+
+// What the off hand carries during a move, and between which times it is in the hand.
+const PROPS = {
+  cell: { shape: 'cell', from: 0.2, to: 0.8 },
+  rocket: { shape: 'rocket', from: 0.22, to: 0.66 },
+  throw: { shape: 'nade', from: 0.1, to: 0.44 }
+};
+
+function propMesh(shape, R) {
+  const g = new THREE.Group(),
+    dark = new THREE.MeshBasicMaterial({ color: 0x30343a }),
+    metal = new THREE.MeshBasicMaterial({ color: 0x8a9098 }),
+    glow = new THREE.MeshBasicMaterial({ color: shape === 'nade' ? 0xff5a2a : 0x5fc4ff });
+  const add = (geo, m, y = 0) => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.y = y;
+    g.add(o);
+    return o;
+  };
+  if (shape === 'cell') {
+    add(new THREE.CylinderGeometry(R * 0.05, R * 0.05, R * 0.2, 12), dark);
+    add(new THREE.CylinderGeometry(R * 0.053, R * 0.053, R * 0.045, 12), glow, R * 0.03);
+    add(new THREE.CylinderGeometry(R * 0.03, R * 0.03, R * 0.03, 10), metal, R * 0.115);
+  } else if (shape === 'rocket') {
+    add(new THREE.CylinderGeometry(R * 0.05, R * 0.05, R * 0.3, 12), metal);
+    add(new THREE.ConeGeometry(R * 0.05, R * 0.1, 12), dark, R * 0.2);
+    add(new THREE.CylinderGeometry(R * 0.052, R * 0.052, R * 0.03, 12), glow, -R * 0.1);
+  } else {
+    add(new THREE.SphereGeometry(R * 0.055, 14, 10), metal);
+    add(new THREE.CylinderGeometry(R * 0.057, R * 0.057, R * 0.02, 14), dark);
+    add(new THREE.SphereGeometry(R * 0.015, 8, 6), glow, R * 0.05);
+  }
+  g.traverse(o => {
+    o.frustumCulled = false;
+    o.renderOrder = 2;
+  });
+  return g;
+}
+
+const _Z = new THREE.Vector3(0, 0, 1),
+  _v1 = new THREE.Vector3(),
+  _v2 = new THREE.Vector3(),
+  _v3 = new THREE.Vector3(),
+  _v4 = new THREE.Vector3(),
+  _v5 = new THREE.Vector3(),
+  _A = new THREE.Vector3(),
+  _B = new THREE.Vector3(),
+  _C = new THREE.Vector3(),
+  _K = new THREE.Vector3(),
+  _T = new THREE.Vector3(),
+  _D = new THREE.Vector3(),
+  _P = new THREE.Vector3(),
+  _n1 = new THREE.Vector3(),
+  _n2 = new THREE.Vector3(),
+  _q1 = new THREE.Quaternion(),
+  _q2 = new THREE.Quaternion(),
+  _q3 = new THREE.Quaternion(),
+  _q4 = new THREE.Quaternion(),
+  _qb = new THREE.Quaternion(),
+  _m1 = new THREE.Matrix4(),
+  _m2 = new THREE.Matrix4(),
+  _m3 = new THREE.Matrix4(),
+  _s = new THREE.Vector3(),
+  _key = new Float64Array(16),
+  _wts = new Float64Array(6),
+  _off = new Float64Array(6),
+  _off2 = new Float64Array(6);
+
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x),
+  approach = (x, to, rate, dt) => x + (to - x) * (1 - Math.exp(-rate * dt)),
+  ease = t => t * t * (3 - 2 * t),
+  wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+function findBone(inst, list) {
+  for (const n of list) {
+    const b = inst.bone(n);
+    if (b) return b;
+  }
+  return null;
+}
+
+function under(b, top) {
+  for (let p = b; p; p = p.parent) if (p === top) return true;
+  return false;
+}
+
+function setWorldQuat(bone, q) {
+  bone.parent.getWorldQuaternion(_q4);
+  bone.quaternion.copy(_q4.invert().multiply(q));
+  bone.updateMatrixWorld(true);
+}
+
+function setWorldPos(bone, p) {
+  bone.position.copy(bone.parent.worldToLocal(_v5.copy(p)));
+}
+
+function rotateWorld(bone, q) {
+  bone.getWorldQuaternion(_q3);
+  setWorldQuat(bone, _q3.premultiply(q));
+}
+
+// Two-bone IK in world space. Bends in the plane through the pole point, then twists the upper bone
+// so the joint hinges in that plane, and finally sets the end bone's world rotation when given one.
+const _it = new THREE.Vector3(),
+  _ip = new THREE.Vector3(),
+  _iq = new THREE.Quaternion();
+function ik2(up, lo, end, target0, pole0, endQ0) {
+  const target = _it.copy(target0),
+    pole = _ip.copy(pole0),
+    endQ = endQ0 ? _iq.copy(endQ0) : null;
+  up.getWorldPosition(_A);
+  lo.getWorldPosition(_B);
+  end.getWorldPosition(_C);
+  const l1 = _A.distanceTo(_B),
+    l2 = _B.distanceTo(_C);
+  if (l1 < 1e-5 || l2 < 1e-5) return;
+  _D.subVectors(target, _A);
+  const d = clamp(_D.length(), Math.abs(l1 - l2) + 1e-3, (l1 + l2) * 0.9995);
+  _D.normalize();
+  _T.copy(_A).addScaledVector(_D, d);
+  const c = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1),
+    s = Math.sqrt(1 - c * c);
+  _P.subVectors(pole, _A);
+  _P.addScaledVector(_D, -_P.dot(_D));
+  if (_P.lengthSq() < 1e-8) _P.set(0, 0, 1).addScaledVector(_D, -_D.z);
+  _P.normalize();
+  _K.copy(_A).addScaledVector(_D, l1 * c).addScaledVector(_P, l1 * s);
+  rotateWorld(up, _q1.setFromUnitVectors(_v1.subVectors(_B, _A).normalize(), _v2.subVectors(_K, _A).normalize()));
+  end.getWorldPosition(_C);
+  _n1.subVectors(_K, _A).cross(_v3.subVectors(_C, _K));
+  _n2.subVectors(_K, _A).cross(_v4.subVectors(_T, _K));
+  const axis = _v1.subVectors(_K, _A).normalize();
+  if (_n1.lengthSq() > 1e-6 * l1 * l1 * l2 * l2 && _n2.lengthSq() > 1e-8) {
+    _n1.addScaledVector(axis, -_n1.dot(axis)).normalize();
+    _n2.addScaledVector(axis, -_n2.dot(axis)).normalize();
+    const ang = Math.atan2(_v3.crossVectors(_n1, _n2).dot(axis), clamp(_n1.dot(_n2), -1, 1));
+    if (Math.abs(ang) > 1e-4) rotateWorld(up, _q1.setFromAxisAngle(axis, ang));
+  }
+  lo.getWorldPosition(_B);
+  end.getWorldPosition(_C);
+  rotateWorld(lo, _q1.setFromUnitVectors(_v1.subVectors(_C, _B).normalize(), _v2.subVectors(_T, _B).normalize()));
+  if (endQ) setWorldQuat(end, endQ);
+}
+
+// Smooth curve through keyframes (Catmull-Rom), written into _key.
+function sample(keys, t) {
+  const n = keys.length;
+  let i = 0;
+  while (i < n - 2 && keys[i + 1][0] <= t) i++;
+  const k0 = keys[Math.max(0, i - 1)],
+    k1 = keys[i],
+    k2 = keys[i + 1],
+    k3 = keys[Math.min(n - 1, i + 2)],
+    u = clamp((t - k1[0]) / Math.max(1e-6, k2[0] - k1[0]), 0, 1),
+    u2 = u * u,
+    u3 = u2 * u;
+  for (let j = 1; j < k1.length; j++) {
+    const p0 = k0[j],
+      p1 = k1[j],
+      p2 = k2[j],
+      p3 = k3[j];
+    _key[j - 1] = 0.5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (-p0 + 3 * p1 - 3 * p2 + p3) * u3);
+  }
+  return _key;
+}
+
+class Spring {
+  constructor() {
+    this.x = 0;
+    this.v = 0;
+  }
+  step(to, k, d, dt) {
+    const n = Math.max(1, Math.ceil(dt / 0.008)),
+      h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.v += ((to - this.x) * k - this.v * d) * h;
+      this.x += this.v * h;
+    }
+    return this.x;
+  }
+}
+
+function capture(u, clip, bones) {
+  const inst = u.inst;
+  new AnimState(inst, clip, { loop: true }).pose();
+  u.holder.updateMatrixWorld(true);
+  u.holder.getWorldQuaternion(_qb);
+  const inv = _qb.clone().invert(),
+    hp = u.holder.getWorldPosition(new THREE.Vector3()),
+    sc = u.holder.getWorldScale(_s).x || 1,
+    out = {};
+  for (const [k, b] of Object.entries(bones)) {
+    if (!b) continue;
+    const p = b.getWorldPosition(new THREE.Vector3());
+    out[k] = {
+      rel: p.sub(hp).applyQuaternion(inv).divideScalar(sc),
+      relQ: b.getWorldQuaternion(new THREE.Quaternion()).premultiply(inv),
+      lp: b.position.clone(),
+      lq: b.quaternion.clone()
+    };
+  }
+  return out;
+}
+
+const mat = (p, q) => new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1));
+
+export class SoldierRig {
+  // Returns a rig for this unit, or null when its skeleton or clips do not fit.
+  static fit(u, { idle, aim, height }) {
+    const inst = u.inst;
+    if (!inst || !inst.bone || !aim) return null;
+    const b = {};
+    for (const [k, list] of Object.entries(NAMES)) b[k] = findBone(inst, list);
+    const need = ['pelvis', 'chest', 'upR', 'loR', 'handR', 'upL', 'loL', 'handL', 'thighR', 'calfR', 'footR', 'thighL', 'calfL', 'footL'];
+    if (need.some(k => !b[k])) return null;
+    const chain = (x, y, z) => b[y].parent === b[x] && b[z].parent === b[y];
+    if (!chain('thighR', 'calfR', 'footR') || !chain('thighL', 'calfL', 'footL') || !chain('upR', 'loR', 'handR') || !chain('upL', 'loL', 'handL')) return null;
+    if (!under(b.chest, b.pelvis) || !under(b.thighR, b.pelvis) || !under(b.thighL, b.pelvis) || !under(b.upR, b.chest) || !under(b.upL, b.chest)) return null;
+    const muzzle = inst.bones.find(x => /^MUZZLE/i.test(x.name)) || null;
+    let gun = null,
+      free = false;
+    if (muzzle && under(muzzle, b.handR)) {
+      gun = muzzle;
+      while (gun.parent && gun.parent !== b.handR) gun = gun.parent;
+      if (gun === muzzle) gun = null;
+    } else if (muzzle) {
+      // A weapon with its own bone outside the arm (a shoulder launcher): the rig places it itself.
+      gun = muzzle.parent;
+      if (!gun || gun === b.pelvis || gun === b.chest || under(b.chest, gun) || under(gun, b.upL)) return null;
+      free = true;
+    }
+    if (gun) b.gun = gun;
+    if (muzzle) b.muzzle = muzzle;
+    const A = capture(u, aim, b),
+      I = idle ? capture(u, idle, b) : A;
+    if (u.anim) u.anim.pose();
+    const rig = new SoldierRig(u, b, A, I, height);
+    rig.freeGun = free;
+    return rig;
+  }
+
+  constructor(u, b, A, I, height) {
+    this.u = u;
+    this.b = b;
+    this.A = A;
+    this.I = I;
+    this.height = height / (u.holder.getWorldScale(_s).x || 1);
+    const len = (x, y) => I[x].rel.distanceTo(I[y].rel);
+    this.leg = (len('thighR', 'calfR') + len('calfR', 'footR') + len('thighL', 'calfL') + len('calfL', 'footL')) / 2;
+    this.reach = (A.upR.rel.distanceTo(A.loR.rel) + A.loR.rel.distanceTo(A.handR.rel) + A.upL.rel.distanceTo(A.loL.rel) + A.loL.rel.distanceTo(A.handL.rel)) / 2;
+    // Feet stand under the hips at their idle spread.
+    this.home = {
+      R: new THREE.Vector3(I.footR.rel.x, I.thighR.rel.y * 0.5 + I.footR.rel.y * 0.5, I.footR.rel.z),
+      L: new THREE.Vector3(I.footL.rel.x, I.thighL.rel.y * 0.5 + I.footL.rel.y * 0.5, I.footL.rel.z)
+    };
+    const spread = Math.max(this.leg * 0.18, Math.abs(this.home.L.x - this.home.R.x));
+    const mid = (this.home.L.x + this.home.R.x) / 2;
+    this.home.L.x = mid + spread / 2;
+    this.home.R.x = mid - spread / 2;
+    this.home.L.y = this.home.R.y = (this.home.L.y + this.home.R.y) / 2;
+    this.ankle = Math.max(0, (I.footR.rel.z + I.footL.rel.z) / 2);
+    this.pelvis0 = I.pelvis.rel.clone();
+    this.pelvis0.x = (this.home.L.x + this.home.R.x) / 2 + (I.pelvis.rel.x - (I.footL.rel.x + I.footR.rel.x) / 2) * 0.3;
+    this.pelvis0.y = this.home.R.y;
+    // The gun in the hand, the off hand on the gun and the gun against the chest, from the aiming pose.
+    const G = b.gun ? mat(A.gun.rel, A.gun.relQ) : mat(A.handR.rel, A.handR.relQ),
+      Hr = mat(A.handR.rel, A.handR.relQ),
+      Hl = mat(A.handL.rel, A.handL.relQ),
+      Ch = mat(A.chest.rel, A.chest.relQ),
+      Gi = G.clone().invert();
+    this.gunInHand = Hr.clone().invert().multiply(G);
+    this.handInGun = this.gunInHand.clone().invert();
+    this.offInGun = Gi.clone().multiply(Hl);
+    this.gunInChest = Ch.clone().invert().multiply(G);
+    const gp = new THREE.Vector3().setFromMatrixPosition(G),
+      gq = new THREE.Quaternion().setFromRotationMatrix(G),
+      gqi = gq.clone().invert();
+    let barrel = new THREE.Vector3(0, -1, 0);
+    if (A.muzzle) {
+      const d = A.muzzle.rel.clone().sub(gp);
+      this.gunLen = d.length();
+      if (this.gunLen > this.reach * 0.08) barrel = d.normalize();
+    } else this.gunLen = this.reach * 0.6;
+    this.barrel = barrel.clone().applyQuaternion(gqi).normalize();
+    const up = new THREE.Vector3(0, 0, 1).applyQuaternion(gqi);
+    up.addScaledVector(this.barrel, -up.dot(this.barrel)).normalize();
+    this.gunUp = up;
+    this.gunLeft = new THREE.Vector3().crossVectors(up, this.barrel).normalize();
+    this.gunBasisInv = new THREE.Matrix4().makeBasis(this.gunLeft, this.gunUp, this.barrel).invert();
+    // Two hands only when the off hand rests near the gun in the aiming pose.
+    this.twoHand = new THREE.Vector3().setFromMatrixPosition(this.offInGun).length() < Math.max(this.gunLen * 1.3, this.reach * 0.55);
+    const offP = new THREE.Vector3().setFromMatrixPosition(this.offInGun);
+    if (!this.twoHand) offP.set(0, 0, 0).addScaledVector(this.barrel, this.gunLen * 0.45);
+    this.anchors = {
+      grip: offP,
+      port: offP.clone().multiplyScalar(0.45).addScaledVector(this.gunLeft, this.reach * 0.22).addScaledVector(this.gunUp, -this.reach * 0.1),
+      rear: new THREE.Vector3().addScaledVector(this.barrel, -Math.max(this.gunLen * 0.35, this.reach * 0.2)).addScaledVector(this.gunLeft, this.reach * 0.05)
+    };
+    this.offQInGun = new THREE.Quaternion().setFromRotationMatrix(this.offInGun);
+    // Eye: above and in front of the head pivot, kept in the head's frame.
+    const top = Math.max(A.head ? A.head.rel.z + this.leg * 0.15 : 0, this.height || 0);
+    if (A.head) {
+      const e = new THREE.Vector3(0, -this.reach * RIG.fp.eyeFwd * 0.5, Math.max(this.leg * 0.08, (top - A.head.rel.z) * RIG.fp.eyeUp));
+      this.eyeInHead = e.applyQuaternion(A.head.relQ.clone().invert());
+    } else this.eyeInHead = null;
+    this.eyeRel = new THREE.Vector3();
+    this.eyeRelStill = new THREE.Vector3();
+    this.eyeOk = false;
+    // State
+    this.phase = 0;
+    this.moveW = 0;
+    this.runK = 0;
+    this.sprintW = 0;
+    this.crouchW = 0;
+    this.adsW = 0;
+    this.readyW = 0;
+    this.airW = 0;
+    this.vx = this.vy = 0;
+    this.lx = u.x;
+    this.ly = u.y;
+    this.mdx = 0;
+    this.mdy = -1;
+    this.leanF = 0;
+    this.leanS = 0;
+    this.lastYaw = null;
+    this.lastPitch = 0;
+    this.time = 0;
+    this.feet = { R: { plant: null, step: null, yaw: 0, out: new THREE.Vector3() }, L: { plant: null, step: null, yaw: 0, out: new THREE.Vector3() } };
+    this.sway = { x: new Spring(), y: new Spring() };
+    this.rec = { z: new Spring(), p: new Spring(), r: new Spring(), roll: 0 };
+    this.bobZ = 0;
+    this.gunW = new THREE.Matrix4();
+    this.props = new Map();
+    this.drivenRest = ['root', 'pelvis', 'chest', 'head', 'clavR', 'clavL', 'upR', 'loR', 'handR', 'upL', 'loL', 'handL', 'thighR', 'calfR', 'footR', 'thighL', 'calfL', 'footL', 'gun'];
+  }
+
+  hideProps() {
+    for (const m of this.props.values()) m.visible = false;
+  }
+
+  dispose() {
+    for (const m of this.props.values()) {
+      m.parent?.remove(m);
+      m.traverse(o => {
+        o.geometry?.dispose();
+        o.material?.dispose();
+      });
+    }
+    this.props.clear();
+  }
+
+  // Shows the move's prop in the off hand, or hides them all.
+  showProp(move) {
+    const P = move && PROPS[move.kind],
+      on = P && move.k >= P.from && move.k <= P.to;
+    for (const [k, m] of this.props) if (!on || k !== P.shape) m.visible = false;
+    if (!on) return;
+    let m = this.props.get(P.shape);
+    if (!m) {
+      m = propMesh(P.shape, this.reach);
+      this.props.set(P.shape, m);
+    }
+    const scene = this.u.holder.parent;
+    if (m.parent !== scene && scene) scene.add(m);
+    const h = this.b.handL;
+    h.getWorldPosition(m.position);
+    h.getWorldQuaternion(m.quaternion);
+    // Sit in the palm, a little toward the fingers.
+    m.position.addScaledVector(_v1.set(0, 0, -1).applyQuaternion(this.bq), this.reach * this.sc * 0.02);
+    m.scale.setScalar(this.sc);
+    m.visible = true;
+  }
+
+  kick(k) {
+    const R = RIG.fp.recoil,
+      s = clamp(k / 0.012, 0.6, 4),
+      w = Math.sqrt(R.k);
+    this.rec.z.v -= R.back * w * s;
+    this.rec.p.v += R.up * w * s * (0.8 + Math.random() * 0.4);
+    this.rec.r.v += R.roll * w * s * (Math.random() - 0.5) * 2;
+  }
+
+  // World position of a point given in body space (holder frame, model units).
+  toWorld(rel, out) {
+    return out.copy(rel).multiplyScalar(this.sc).applyQuaternion(this.bq).add(this.hp);
+  }
+
+  solve(I) {
+    const u = this.u,
+      b = this.b,
+      dt = Math.max(1e-4, Math.min(0.1, I.dt)),
+      B = RIG.blend;
+    this.time += dt;
+    u.holder.updateMatrixWorld(true);
+    this.bq = u.holder.getWorldQuaternion(this.bq || new THREE.Quaternion());
+    this.bqi = (this.bqi || new THREE.Quaternion()).copy(this.bq).invert();
+    this.hp = u.holder.getWorldPosition(this.hp || new THREE.Vector3());
+    this.sc = u.holder.getWorldScale(_s).x || 1;
+    // Rest pose for every driven bone, so nothing a clip did leaks in.
+    for (const k of this.drivenRest) {
+      const bone = b[k],
+        r = (k === 'thighR' || k === 'calfR' || k === 'footR' || k === 'thighL' || k === 'calfL' || k === 'footL' || k === 'pelvis' || k === 'root' ? this.I : this.A)[k];
+      if (bone && r) {
+        bone.position.copy(r.lp);
+        bone.quaternion.copy(r.lq);
+      }
+    }
+    if (b.root) b.root.updateMatrixWorld(true);
+    else u.holder.updateMatrixWorld(true);
+
+    // Movement in body space.
+    const ivx = (u.x - this.lx) / dt,
+      ivy = (u.y - this.ly) / dt;
+    this.lx = u.x;
+    this.ly = u.y;
+    const tele = Math.hypot(ivx, ivy) > this.leg * 40;
+    this.vx = tele ? 0 : approach(this.vx, ivx, 18, dt);
+    this.vy = tele ? 0 : approach(this.vy, ivy, 18, dt);
+    _v1.set(this.vx, this.vy, 0).applyQuaternion(this.bqi).divideScalar(this.sc);
+    const sx = _v1.x,
+      sy = _v1.y,
+      spd = Math.hypot(sx, sy),
+      leg = this.leg,
+      moving = spd > leg * 0.15 && !I.air;
+    if (spd > leg * 0.05) {
+      this.mdx = sx / spd;
+      this.mdy = sy / spd;
+    }
+    const fwd = -this.mdy, // forward component of the move direction (body forward is -y)
+      side = -this.mdx; // positive = to the right
+    this.moveW = approach(this.moveW, moving ? 1 : 0, B.move, dt);
+    this.runK = approach(this.runK, clamp((spd / leg - 1.2) / (RIG.runSpeed - 1.2), 0, 1), B.run, dt);
+    this.sprintW = approach(this.sprintW, I.sprint && moving ? 1 : 0, B.sprint, dt);
+    this.crouchW = approach(this.crouchW, I.crouch ? 1 : 0, B.crouch, dt);
+    this.adsW = approach(this.adsW, I.ads ? 1 : 0, B.ads, dt);
+    this.readyW = approach(this.readyW, I.ready ? 1 : 0, B.ready, dt);
+    this.airW = approach(this.airW, I.air ? 1 : 0, RIG.air.rate, dt);
+    const W = RIG.walk,
+      Rn = RIG.run,
+      rk = this.runK,
+      sw = this.sprintW,
+      cw = this.crouchW,
+      duty = W.duty + (Rn.duty - W.duty) * rk,
+      stride = leg * (W.stride + (Rn.stride - W.stride) * rk + (RIG.sprint.stride - Rn.stride) * sw * rk) * (1 + (RIG.crouch.stride - 1) * cw),
+      lift = leg * (W.lift + (Rn.lift - W.lift) * rk + (RIG.sprint.lift - Rn.lift) * sw) * (1 - 0.4 * cw);
+    if (moving) this.phase = (this.phase + (spd / stride) * dt) % 1;
+    const mw = this.moveW;
+
+    // Pelvis: bob, sway, crouch, lean.
+    const stanceMid = duty / 2,
+      ph2 = (this.phase - stanceMid) * Math.PI * 4,
+      bobAmp = leg * (W.bob + (Rn.bob - W.bob) * rk) * mw,
+      bob = (1 - rk) * bobAmp * Math.cos(ph2) * 0.5 - rk * bobAmp * Math.cos(ph2) * 0.5 - bobAmp * 0.5 * rk,
+      sway = leg * (W.sway + (Rn.sway - W.sway) * rk) * mw * Math.cos((this.phase - stanceMid) * Math.PI * 2) * (Math.abs(fwd) * 0.7 + 0.3);
+    this.bobZ = bob;
+    const leanF = (RIG.lean.run * rk + RIG.sprint.lean * sw) * mw * fwd + RIG.crouch.lean * cw,
+      leanS = RIG.lean.side * mw * side * (0.4 + rk);
+    this.leanF = approach(this.leanF, leanF, 6, dt);
+    this.leanS = approach(this.leanS, leanS, 6, dt);
+
+    // Feet: gait targets in body space, idle feet planted in the world with turn steps.
+    const feet = this.feet,
+      gaitOut = { R: _v3, L: _v4 },
+      pitchOf = { R: 0, L: 0 },
+      crouchSpread = cw * leg * 0.06;
+    let lowest = 0;
+    for (const [k, off] of [
+      ['R', 0],
+      ['L', 0.5]
+    ]) {
+      const F = feet[k],
+        home = this.home[k],
+        out = gaitOut[k],
+        p = (this.phase + off) % 1;
+      out.copy(home);
+      out.x += (k === 'L' ? 1 : -1) * crouchSpread;
+      if (k === 'L') out.y += cw * leg * 0.12;
+      else out.y -= cw * leg * 0.06;
+      let along,
+        up = 0,
+        pitch = 0;
+      if (p < duty) {
+        const t = p / duty;
+        along = stride * duty * (0.5 - t);
+        pitch = t < 0.18 ? 0.28 * (1 - t / 0.18) : t > 0.7 ? -0.5 * ((t - 0.7) / 0.3) : 0;
+      } else {
+        const t = (p - duty) / (1 - duty),
+          e = 0.5 - 0.5 * Math.cos(Math.PI * t);
+        along = stride * duty * (-0.5 + e);
+        up = lift * Math.sin(Math.PI * Math.pow(t, 0.75));
+        pitch = -0.5 * (1 - e) + 0.28 * e;
+        // Side steps swing a little wide so the legs do not cross.
+        out.x += (k === 'L' ? 1 : -1) * Math.abs(side) * Math.sin(Math.PI * t) * leg * 0.08;
+      }
+      const dir = fwd >= -0.2 ? 1 : -1;
+      pitchOf[k] = pitch * mw * (Math.abs(fwd) * dir * 0.85 + 0.15);
+      out.x += this.mdx * along * mw;
+      out.y += this.mdy * along * mw;
+      out.z = home.z + up * mw;
+      // Idle: plant the foot where it is and step when the body has turned or drifted off it.
+      if (mw < 0.5 && !I.air) {
+        if (!F.plant) {
+          F.plant = this.toWorld(out, new THREE.Vector3());
+          F.plantYaw = I.heading;
+        }
+        if (F.step) {
+          F.step.t += dt / RIG.turnStep.time;
+          const t = Math.min(1, F.step.t),
+            e = ease(t);
+          F.plant.lerpVectors(F.step.from, this.toWorld(out, _v5), e);
+          F.plantYaw = F.step.yaw + wrap(I.heading - F.step.yaw) * e;
+          F.lift = Math.sin(Math.PI * t) * RIG.turnStep.lift * leg;
+          if (t >= 1) F.step = null;
+        } else {
+          F.lift = 0;
+          const there = this.toWorld(out, _v5),
+            dx = (there.x - F.plant.x) / this.sc,
+            dy = (there.y - F.plant.y) / this.sc,
+            other = feet[k === 'R' ? 'L' : 'R'],
+            turned = Math.abs(wrap(I.heading - F.plantYaw)) > RIG.turnStep.yaw;
+          if (!other.step && (turned || Math.hypot(dx, dy) > RIG.turnStep.dist * leg)) F.step = { t: 0, from: F.plant.clone(), yaw: F.plantYaw };
+        }
+        F.yawOff = wrap(F.plantYaw - I.heading) * (1 - clamp(mw * 2, 0, 1));
+        _v5.copy(F.plant).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
+        const k2 = clamp(mw * 2, 0, 1);
+        out.x = _v5.x + (out.x - _v5.x) * k2;
+        out.y = _v5.y + (out.y - _v5.y) * k2;
+        out.z += (F.lift || 0) * (1 - k2);
+      } else {
+        F.plant = null;
+        F.step = null;
+        F.yawOff = 0;
+      }
+      // Ground under the foot.
+      this.toWorld(out, _v5);
+      const g = I.ground(_v5.x, _v5.y),
+        gz = (g - this.hp.z) / this.sc;
+      F.ground = gz;
+      F.slope = (I.ground(_v5.x + Math.cos(I.heading) * leg * 0.15, _v5.y + Math.sin(I.heading) * leg * 0.15) - g) / (leg * 0.15 * this.sc);
+      F.slopeS = (I.ground(_v5.x + Math.sin(I.heading) * leg * 0.15, _v5.y - Math.cos(I.heading) * leg * 0.15) - g) / (leg * 0.15 * this.sc);
+      out.z += gz * (1 - this.airW);
+      // Airborne: tuck the legs up.
+      out.z += this.airW * leg * RIG.air.tuck * (k === 'L' ? 1.2 : 0.8);
+      if (k === 'L') out.y -= this.airW * leg * 0.1;
+      lowest = Math.min(lowest, gz * (1 - this.airW));
+      F.out.copy(out);
+    }
+
+    // Pelvis placement.
+    const P0 = this.pelvis0,
+      drop = cw * leg * RIG.crouch.drop;
+    _v1.set(P0.x - this.leanS * leg * 0.4, P0.y - this.leanF * leg * 0.3, P0.z - drop + bob + Math.max(lowest, -leg * 0.35));
+    _v1.x -= sway;
+    this.toWorld(_v1, _v2);
+    _q1.setFromAxisAngle(_v3.set(-1, 0, 0), -this.leanF * 0.6);
+    _q2.setFromAxisAngle(_v4.set(0, -1, 0), this.leanS * 0.5);
+    const counter = RIG.chest.counter * mw * Math.sin(this.phase * Math.PI * 2) * (0.4 + 0.6 * rk);
+    _q3.setFromAxisAngle(_Z, counter * 0.6);
+    _q1.multiply(_q2).premultiply(_q3);
+    _q2.copy(this.bq).multiply(_q1).multiply(this.I.pelvis.relQ);
+    setWorldPos(b.pelvis, _v2);
+    setWorldQuat(b.pelvis, _q2);
+
+    // Legs.
+    for (const k of ['R', 'L']) {
+      const F = feet[k],
+        thigh = b['thigh' + k],
+        calf = b['calf' + k],
+        foot = b['foot' + k];
+      this.toWorld(F.out, _T.set(0, 0, 0));
+      const target = _K.copy(_T);
+      // Knee points forward and a little out, more so in a crouch.
+      _v1.set((k === 'L' ? 1 : -1) * (0.15 + cw * RIG.crouch.knee), -1, 0.2).normalize().applyQuaternion(this.bq);
+      thigh.getWorldPosition(_v2);
+      const pole = _v2.addScaledVector(_v1, leg * 2);
+      // Foot rotation: rest pose, rolled heel-to-toe and tilted to the ground.
+      const fp = clamp(pitchOf[k] + Math.atan(F.slope || 0) * (1 - this.airW) - this.airW * 0.35, -0.9, 0.9),
+        fr = clamp(Math.atan(F.slopeS || 0) * (1 - this.airW), -0.5, 0.5);
+      _q1.setFromAxisAngle(_v3.set(-1, 0, 0), fp);
+      _q2.setFromAxisAngle(_v4.set(0, -1, 0), -fr);
+      _q3.copy(this.bq)
+        .multiply(_q4.setFromAxisAngle(_Z, F.yawOff || 0))
+        .multiply(_q2)
+        .multiply(_q1)
+        .multiply(this.I['foot' + k].relQ);
+      const tg = _P.copy(target);
+      ik2(thigh, calf, foot, tg, pole, _q3);
+    }
+
+    // Upper body: chest and head follow the aim.
+    const aimRel = clamp(wrap(I.yaw - I.heading), -RIG.chest.maxYaw, RIG.chest.maxYaw) * (I.fp ? 1 : Math.max(this.readyW, this.adsW)),
+      pitch = clamp(I.pitch, -1.2, 1.2),
+      chestPitch = pitch * (I.fp ? RIG.chest.pitch : RIG.chest.pitch * Math.max(this.readyW, this.adsW));
+    _q1.setFromAxisAngle(_v3.set(-1, 0, 0), chestPitch - this.leanF * 0.5);
+    _q2.setFromAxisAngle(_Z, aimRel - counter);
+    _q3.copy(this.bq).multiply(_q2).multiply(_q1).multiply(this.A.chest.relQ);
+    setWorldQuat(b.chest, _q3);
+    if (b.head) {
+      const hp = I.fp ? pitch - chestPitch + this.leanF * 0.5 : (pitch - chestPitch) * RIG.head.pitch;
+      _q1.setFromAxisAngle(_v3.set(-1, 0, 0), chestPitch - this.leanF * 0.5 + hp);
+      _q2.setFromAxisAngle(_Z, I.fp ? wrap(I.yaw - I.heading) : aimRel + clamp(wrap(I.yaw - I.heading) - aimRel, -0.6, 0.6) * 0.7);
+      _q3.copy(this.bq).multiply(_q2).multiply(_q1).multiply(this.A.head.relQ);
+      setWorldQuat(b.head, _q3);
+      if (this.eyeInHead) {
+        b.head.getWorldPosition(_v1);
+        b.head.getWorldQuaternion(_q1);
+        _v2.copy(this.eyeInHead).multiplyScalar(this.sc).applyQuaternion(_q1).add(_v1);
+        this.eyeRel.copy(_v2).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
+        this.eyeRelStill.copy(this.eyeRel);
+        this.eyeRelStill.z -= bob;
+        this.eyeOk = true;
+      }
+    }
+
+    if (I.fp && I.cam) {
+      const C = I.cam,
+        Rr = this.reach * this.sc;
+      _n2.set(0, 1, 0).applyQuaternion(C.quaternion);
+      _D.set(0, 0, -1).applyQuaternion(C.quaternion);
+      _n1.crossVectors(_n2, _D).normalize();
+      for (const [bone, a] of [
+        [b.upR, RIG.fp.shoulderR],
+        [b.upL, RIG.fp.shoulderL]
+      ]) {
+        _v1.copy(C.position).addScaledVector(_n1, -a[0] * Rr).addScaledVector(_n2, a[1] * Rr).addScaledVector(_D, a[2] * Rr);
+        setWorldPos(bone, _v1);
+        bone.updateMatrixWorld(true);
+      }
+    }
+    // Weapon pose.
+    this.placeGun(I, dt, fwd, side);
+    return true;
+  }
+
+  // Offsets of the gun from its base pose: [right, up, forward] in reach units, [pitch up, yaw left, roll].
+  offsets(I, dt, out) {
+    out.fill(0);
+    const add = (v, w) => {
+      if (w <= 0) return;
+      for (let i = 0; i < 6; i++) out[i] += v[i] * w;
+    };
+    const busy = I.move ? 1 : 0;
+    add(RIG.sprintPose, this.sprintW * (1 - this.adsW) * (1 - busy));
+    if (!I.fp) add(RIG.lowReady, (1 - Math.max(this.readyW, this.adsW)) * (1 - this.sprintW));
+    out[5] += RIG.crouchCant * this.crouchW * (1 - this.adsW);
+    return out;
+  }
+
+  placeGun(I, dt, fwd, side) {
+    const b = this.b,
+      R = this.reach * this.sc,
+      F = RIG.fp,
+      G = this.gunW;
+    const yawV = this.lastYaw === null ? 0 : wrap(I.yaw - this.lastYaw) / dt,
+      pitV = this.lastYaw === null ? 0 : (I.pitch - this.lastPitch) / dt;
+    this.lastYaw = I.yaw;
+    this.lastPitch = I.pitch;
+    const S = F.sway,
+      adsK = 1 - 0.7 * this.adsW;
+    const sx = this.sway.x.step(clamp(-yawV * S.look, -S.max, S.max) * adsK - side * S.move * this.moveW * adsK, S.k, S.d, dt),
+      sy = this.sway.y.step(clamp(-pitV * S.look, -S.max, S.max) * adsK, S.k, S.d, dt);
+    const Rc = F.recoil,
+      rz = this.rec.z.step(0, Rc.k, Rc.d, dt),
+      rp = this.rec.p.step(0, Rc.k, Rc.d, dt),
+      rr = this.rec.r.step(0, Rc.k, Rc.d, dt);
+    // Frame the offsets are given in: L (left), U (up), Fw (forward).
+    const L = _n1,
+      U = _n2,
+      Fw = _D,
+      grip = _T;
+    const aimP = I.aimPoint;
+    if (I.fp && I.cam) {
+      const C = I.cam;
+      U.set(0, 1, 0).applyQuaternion(C.quaternion);
+      Fw.set(0, 0, -1).applyQuaternion(C.quaternion);
+      L.crossVectors(U, Fw).normalize();
+      const hip = F.hip,
+        ads = F.ads,
+        a = this.adsW;
+      const x = hip[0] + (ads[0] - hip[0]) * a,
+        y = hip[1] + (ads[1] - hip[1]) * a,
+        z = hip[2] + (ads[2] - hip[2]) * a;
+      grip.copy(C.position).addScaledVector(L, -x * R).addScaledVector(U, y * R).addScaledVector(Fw, z * R);
+    } else {
+      // Third person: from the chest the way the aiming pose holds it.
+      _m1.copy(b.chest.matrixWorld);
+      G.multiplyMatrices(_m1, this.gunInChest);
+      grip.setFromMatrixPosition(G);
+      Fw.set(0, 0, 0);
+      if (aimP) Fw.copy(aimP).sub(grip);
+      if (Fw.lengthSq() < (R * 2) ** 2) Fw.set(Math.cos(I.yaw) * Math.cos(I.pitch), Math.sin(I.yaw) * Math.cos(I.pitch), Math.sin(I.pitch));
+      Fw.normalize();
+      // Lowered: the barrel stays where the chest points it; raised: on the aim.
+      const r = Math.max(this.readyW, this.adsW);
+      _v4.copy(this.barrel).applyQuaternion(_q1.setFromRotationMatrix(_m3.extractRotation(G)));
+      Fw.multiplyScalar(r).addScaledVector(_v4, 1 - r).normalize();
+      U.set(0, 0, 1).addScaledVector(Fw, -Fw.z).normalize();
+      L.crossVectors(U, Fw).normalize();
+    }
+    // Barrel direction: in first person parallel to the view (a slight cant in from the hip), so the
+    // sights line up under the crosshair; in third person on the target.
+    _v1.copy(Fw);
+    if (I.fp) _v1.addScaledVector(L, F.toe * (1 - this.adsW)).normalize();
+    else if (aimP && (this.readyW > 0.5 || this.adsW > 0.5)) {
+      _v2.copy(aimP).sub(grip);
+      if (_v2.lengthSq() > (R * 3) ** 2) _v1.copy(_v2).normalize();
+    }
+    // Base gun rotation: barrel along _v1, gun up along U.
+    _v2.copy(U).addScaledVector(_v1, -U.dot(_v1)).normalize();
+    _v3.crossVectors(_v2, _v1).normalize();
+    _m1.makeBasis(_v3, _v2, _v1).multiply(this.gunBasisInv);
+    _q1.setFromRotationMatrix(_m1);
+    // Offsets: stance, sprint, moves, sway, bob, recoil.
+    const off = this.offsets(I, dt, _off);
+    if (I.move) {
+      const keys = MOVES[I.move.kind];
+      if (keys) {
+        const k = sample(keys, clamp(I.move.k, 0, 1));
+        for (let i = 0; i < 6; i++) off[i] += k[i];
+        for (let i = 0; i < 6; i++) _wts[i] = Math.max(0, k[6 + i]);
+      }
+    } else {
+      _wts.fill(0);
+      _wts[0] = 1;
+    }
+    if (I.fp) {
+      const bb = F.bob,
+        bk = this.moveW * (1 - this.airW) * (1 - (1 - bb.ads) * this.adsW) * (1 + (bb.sprint - 1) * this.sprintW) * (0.6 + 0.4 * this.runK),
+        a = this.phase * Math.PI * 2;
+      off[0] += Math.sin(a) * bb.x * bk + sx * 0.5;
+      off[1] += -Math.abs(Math.cos(a)) * bb.y * bk + sy * 0.5 + Math.sin(this.time * F.breathe.rate) * F.breathe.y * (1 - 0.6 * this.adsW);
+      off[3] += sy + Math.sin(this.time * F.breathe.rate * 0.8) * F.breathe.pitch * (1 - 0.6 * this.adsW);
+      off[4] += sx;
+      off[5] += Math.sin(a) * bb.roll * bk;
+      off[1] += -(I.dip || 0) / R + this.airW * 0.03;
+      off[3] -= this.airW * 0.04;
+    }
+    off[2] += rz;
+    off[3] += rp;
+    off[5] += rr;
+    grip.addScaledVector(L, -off[0] * R).addScaledVector(U, off[1] * R).addScaledVector(Fw, off[2] * R);
+    _q2.setFromAxisAngle(U, off[4]);
+    _q3.setFromAxisAngle(L, -off[3]);
+    _q2.premultiply(_q3);
+    _q3.setFromAxisAngle(Fw, off[5]);
+    _q2.premultiply(_q3);
+    _q1.premultiply(_q2);
+    G.compose(grip, _q1, _s.set(this.sc, this.sc, this.sc));
+    // Keep the gun within reach of the right shoulder.
+    b.upR.getWorldPosition(_v4);
+    _m2.multiplyMatrices(G, this.handInGun);
+    _v5.setFromMatrixPosition(_m2);
+    const maxR = this.reach * this.sc * 0.97,
+      dR = _v5.distanceTo(_v4);
+    if (dR > maxR) {
+      _v1.subVectors(_v4, _v5).multiplyScalar((dR - maxR) / dR);
+      grip.add(_v1);
+      G.compose(grip, _q1, _s.set(this.sc, this.sc, this.sc));
+      _m2.multiplyMatrices(G, this.handInGun);
+    }
+    // Right hand holds the gun.
+    const handQ = _q2.setFromRotationMatrix(_m3.extractRotation(_m2)),
+      handP = _v5.setFromMatrixPosition(_m2).clone();
+    _v1.set(-0.6, 0.25, -1).normalize().applyQuaternion(this.bq);
+    b.upR.getWorldPosition(_v2);
+    const poleR = _v2.addScaledVector(_v1, this.reach * this.sc).clone();
+    ik2(b.upR, b.loR, b.handR, handP, poleR, handQ.clone());
+    if (b.gun && this.freeGun) {
+      setWorldPos(b.gun, _v4.setFromMatrixPosition(G));
+      setWorldQuat(b.gun, _q4.setFromRotationMatrix(_m3.extractRotation(G)).clone());
+    } else if (b.gun) {
+      b.gun.position.copy(this.A.gun.lp);
+      b.gun.quaternion.copy(this.A.gun.lq);
+      b.gun.updateMatrixWorld(true);
+    }
+    // Off hand: blend of where the move sends it.
+    if (this.twoHand || I.move) {
+      const sum = _wts[0] + _wts[1] + _wts[2] + _wts[3] + _wts[4] + _wts[5] || 1,
+        tgt = _v3.set(0, 0, 0);
+      const A = this.anchors;
+      if (_wts[0]) tgt.addScaledVector(_v4.copy(A.grip).applyMatrix4(G), _wts[0] / sum);
+      if (_wts[1]) tgt.addScaledVector(_v4.copy(A.port).applyMatrix4(G), _wts[1] / sum);
+      if (_wts[4]) tgt.addScaledVector(_v4.copy(A.rear).applyMatrix4(G), _wts[4] / sum);
+      if (_wts[2]) {
+        _v1.set(this.home.L.x + this.leg * 0.12, -this.reach * 0.15, this.pelvis0.z - this.crouchW * this.leg * RIG.crouch.drop);
+        tgt.addScaledVector(this.toWorld(_v1, _v4), _wts[2] / sum);
+      }
+      if (_wts[3]) {
+        b.upL.getWorldPosition(_v4);
+        _v1.set(0.1, 0.35, 0.3).applyQuaternion(this.bq).multiplyScalar(this.reach * this.sc);
+        tgt.addScaledVector(_v4.add(_v1), _wts[3] / sum);
+      }
+      if (_wts[5]) {
+        b.upL.getWorldPosition(_v4);
+        const cp = Math.cos(I.pitch);
+        _v1.set(Math.cos(I.yaw) * cp, Math.sin(I.yaw) * cp, Math.sin(I.pitch) + 0.25);
+        tgt.addScaledVector(_v4.addScaledVector(_v1, this.reach * this.sc * 0.95), _wts[5] / sum);
+      }
+      if (!this.twoHand) {
+        const k = 1 - _wts[0] / sum;
+        b.handL.getWorldPosition(_v4);
+        tgt.lerpVectors(_v4, tgt, k);
+      }
+      _q1.setFromRotationMatrix(_m3.extractRotation(G)).multiply(this.offQInGun);
+      _v1.set(0.7, 0.1, -1).normalize().applyQuaternion(this.bq);
+      b.upL.getWorldPosition(_v2);
+      const poleL = _v2.addScaledVector(_v1, this.reach * this.sc).clone();
+      ik2(b.upL, b.loL, b.handL, tgt.clone(), poleL, _q1.clone());
+    }
+    this.showProp(I.move);
+  }
+}
