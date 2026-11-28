@@ -85,9 +85,10 @@ export const RIG = {
   // (plus its barrel pitch and turn to the left, radians) and the hip-fire hold.
   tpCarry: [0.05, -0.75, 0.45, -0.55, 0.6],
   tpHip: [0.02, -0.5, 0.62],
-  // Third person aiming down the sights: the grip against the eye (right, up, forward in reach units),
+  // Third person aiming down the sights: the grip against the eye (right, up, forward in reach units), pulled
+  // in tight so the stock sits in the shoulder and the rifle comes up to the jaw line,
   // and the head's cant and dip onto the stock.
-  tpAds: [0.2, -0.82, 0.34],
+  tpAds: [0.2, -0.55, 0.12],
   cheek: [0.22, 0.22],
   // Moving while aiming: share of chest swing removed, lean into side steps, and the rifle's trail, cant,
   // push forward, tuck back and dip (reach units and radians).
