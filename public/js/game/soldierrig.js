@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { AnimState } from '../ala.js';
-import * as CAPTURED from './mocapclips.js';
-import { synthGaits, synthRoll, personality, NEUTRAL } from './gaitsynth.js';
+import { synthGaits, synthRoll, personality } from './gaitsynth.js';
 
 // Procedural full-body animation for the soldier the player controls in Battlefront mode.
 // It takes the model's own skeleton (pelvis, chest, head, arms, legs and the gun on the right hand),
@@ -48,9 +47,9 @@ export const RIG = {
   crouch: { drop: 0.36, lean: 0.2, stride: 0.75, knee: 0.35 },
   lean: { run: 0.16, accel: 0.03, side: 0.08 },
   turnStep: { dist: 0.3, yaw: 0.6, time: 0.24, lift: 0.1 },
-  // Motion-captured gait: how far strides may stretch to match the game's speeds, how much of the
-  // captured chest swing a rifle carrier keeps, and how fast a released foot rejoins its cycle.
-  mocap: { warpMin: 0.7, warpMax: 1.3, crouchWarp: 1.5, crouchDrop: 0.22, reach: 0.95, slip: 0.2, narrow: [0.3, 0.65], maxLeg: 0.97, jump: 0.05, blend: 0.18, chest: 0.7, release: 0.2, sprintLean: 0.12 },
+  // Gait cycles: how far strides may stretch to match the game's speeds, how much of the cycle's chest
+  // swing a rifle carrier keeps, and how fast a released foot rejoins its cycle.
+  gait: { warpMin: 0.7, warpMax: 1.3, crouchWarp: 1.5, crouchDrop: 0.22, reach: 0.95, slip: 0.2, narrow: [0.3, 0.65], maxLeg: 0.97, jump: 0.05, blend: 0.18, chest: 0.7, release: 0.2, sprintLean: 0.12 },
   air: { tuck: 0.22, rate: 8 },
   chest: { pitch: 0.55, counter: 0.1, maxYaw: 1.15 },
   head: { pitch: 0.75 },
@@ -216,9 +215,7 @@ function gaitSets(GAITS) {
   return S;
 }
 
-// A soldier's motion: its gait cycles, dodge roll and personality. Our own procedural motion by default, each
-// soldier with one of a set of personalities; the captured cycles stay available for comparison.
-let SOURCE = 'ours';
+// A soldier's motion: its procedural gait cycles, dodge roll and personality, one of a set of personalities.
 const MOODS = 16,
   motions = new Map();
 function motion(G, rest, roll, who) {
@@ -233,22 +230,12 @@ function motion(G, rest, roll, who) {
     who
   };
 }
-export function setMotionSource(src) {
-  SOURCE = src === 'captured' ? 'captured' : 'ours';
-}
-export function motionSource() {
-  return SOURCE;
-}
 export function motionFor(seed) {
-  const key = SOURCE === 'captured' ? 'captured' : `ours${(seed >>> 0) % MOODS}`;
+  const key = (seed >>> 0) % MOODS;
   let M = motions.get(key);
   if (!M) {
-    if (SOURCE === 'captured') M = motion(CAPTURED.GAITS, CAPTURED.REST, CAPTURED.ROLL, NEUTRAL);
-    else {
-      const who = personality(((seed >>> 0) % MOODS) * 2654435761 + 97);
-      M = motion(synthGaits(who), REST_OURS, synthRoll(who), who);
-    }
-    motions.set(key, M);
+    const who = personality(key * 2654435761 + 97);
+    motions.set(key, (M = motion(synthGaits(who), REST_OURS, synthRoll(who), who)));
   }
   return M;
 }
@@ -406,7 +393,7 @@ export const ROLL_TIME = ROLL_REF.dur / 1.85;
 
 // Share of the roll's distance covered at progress k (fast dive, slower roll, recovery).
 export function rollTravel(k) {
-  const ROLL = SOURCE === 'captured' && CAPTURED.ROLL ? CAPTURED.ROLL : ROLL_REF,
+  const ROLL = ROLL_REF,
     n = ROLL.n,
     f = Math.max(0, Math.min(1, k)) * (n - 1),
     i = Math.min(n - 2, Math.floor(f));
@@ -893,7 +880,7 @@ export class SoldierRig {
     this.bobZ = 0;
     this.gunW = new THREE.Matrix4();
     this.props = new Map();
-    // Motion of our own (or the captured cycles when comparing), with this soldier's personality.
+    // This soldier's motion and personality.
     const M = (this.motion = motionFor(seedOf(u)));
     this.who = M.who;
     this.gait = M.ok ? new GaitPose(M) : null;
@@ -1082,7 +1069,7 @@ export class SoldierRig {
         T = this.time,
         n = i => 0.6 * Math.sin(T * nz.f[i] + nz.p[i]) + 0.4 * Math.sin(T * nz.f[i] * 2.37 + nz.q[i]),
         NV = RIG.vary;
-      warp = clamp(Math.sqrt(spd / leg / Math.max(0.2, G.speed)), RIG.mocap.warpMin, RIG.mocap.warpMax + (RIG.mocap.crouchWarp - RIG.mocap.warpMax) * cw) * (1 + NV.cadence * n(0));
+      warp = clamp(Math.sqrt(spd / leg / Math.max(0.2, G.speed)), RIG.gait.warpMin, RIG.gait.warpMax + (RIG.gait.crouchWarp - RIG.gait.warpMax) * cw) * (1 + NV.cadence * n(0));
       if (moving) this.phase = (this.phase + (spd / (G.stride * leg * warp)) * dt) % 1;
       G.sample(this.phase);
       G.f.L[2] *= 1 + NV.lift * n(1);
@@ -1131,7 +1118,7 @@ export class SoldierRig {
     const kw = cw * (1 - mw) * (1 - this.airW),
       K = RIG.kneel;
     this.kneelW = kw;
-    const leanF = (K.lean * kw) + (G ? (G.lean + RIG.mocap.sprintLean * sw) * mw + RIG.crouch.lean * cw * (1 - mw) : (RIG.lean.run * rk + RIG.sprint.lean * sw) * mw * fwd + RIG.crouch.lean * cw * (1 - kw)),
+    const leanF = (K.lean * kw) + (G ? (G.lean + RIG.gait.sprintLean * sw) * mw + RIG.crouch.lean * cw * (1 - mw) : (RIG.lean.run * rk + RIG.sprint.lean * sw) * mw * fwd + RIG.crouch.lean * cw * (1 - kw)),
       leanS = G ? 0 : RIG.lean.side * mw * side * (0.4 + rk);
     this.leanF = approach(this.leanF, leanF, 6, dt);
     this.leanS = approach(this.leanS, leanS, 6, dt);
@@ -1156,12 +1143,12 @@ export class SoldierRig {
         up = 0,
         pitch = 0;
       if (G) {
-        // Captured foot path, stretched along the travel direction to the game's speed.
+        // The cycle's foot path, stretched along the travel direction to the game's speed.
         const f = G.f[k],
           d = f[0] * this.gdx + f[1] * this.gdy;
         // Feet land closer to the centre line the faster the soldier goes, as runners do.
         const hm = (this.home.L.x + this.home.R.x) / 2,
-          hx = hm + (home.x - hm) * (1 - (RIG.mocap.narrow[0] + (RIG.mocap.narrow[1] - RIG.mocap.narrow[0]) * rk) * mw * (1 - cw));
+          hx = hm + (home.x - hm) * (1 - (RIG.gait.narrow[0] + (RIG.gait.narrow[1] - RIG.gait.narrow[0]) * rk) * mw * (1 - cw));
         out.x = hx + (f[0] + (warp - 1) * d * this.gdx) * leg * mw;
         out.y = home.y + (f[1] + (warp - 1) * d * this.gdy) * leg * mw;
         out.z = home.z + Math.max(0, f[2]) * leg * mw;
@@ -1201,7 +1188,7 @@ export class SoldierRig {
       if (mw < 0.5 && !I.air) {
         if (F.plant && !F.step) {
           _v5.copy(F.plant).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
-          if (Math.hypot(_v5.x - home.x, _v5.y - home.y) > leg * RIG.mocap.reach) F.plant = null;
+          if (Math.hypot(_v5.x - home.x, _v5.y - home.y) > leg * RIG.gait.reach) F.plant = null;
         }
         if (!F.plant) {
           F.plant = F.last ? F.last.clone() : this.toWorld(out, new THREE.Vector3());
@@ -1234,13 +1221,13 @@ export class SoldierRig {
         F.plant = null;
         F.step = null;
         F.yawOff = 0;
-        // Planted by the capture: hold the foot where it touched down until the cycle lifts it.
+        // Planted by the cycle: hold the foot where it touched down until the cycle lifts it.
         if (G && !I.air) {
           if (F.lock) {
             // A held foot that drifts from where the cycle wants it (turning, a change of gait, being
             // pushed) lets go and eases back onto the cycle instead of trailing behind the body.
             _v5.copy(F.lock).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
-            if (Math.hypot(_v5.x - out.x, _v5.y - out.y) > leg * RIG.mocap.slip) {
+            if (Math.hypot(_v5.x - out.x, _v5.y - out.y) > leg * RIG.gait.slip) {
               F.rel = { x: _v5.x - out.x, y: _v5.y - out.y, t: 1 };
               F.lock = null;
               F.slipped = true;
@@ -1266,7 +1253,7 @@ export class SoldierRig {
             F.lock = null;
           }
           if (F.rel && !F.lock) {
-            F.rel.t -= dt / RIG.mocap.release;
+            F.rel.t -= dt / RIG.gait.release;
             if (F.rel.t <= 0) F.rel = null;
             else {
               const e = ease(F.rel.t);
@@ -1295,14 +1282,14 @@ export class SoldierRig {
       // A jump is judged on the raw target (before any easing), and eased from where the foot was shown.
       if (F.raw && F.last && !tele && rw === 0) {
         _v5.copy(F.raw).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
-        if (Math.hypot(_v5.x - out.x, _v5.y - out.y) > leg * RIG.mocap.jump + spd * dt * 2.5) {
+        if (Math.hypot(_v5.x - out.x, _v5.y - out.y) > leg * RIG.gait.jump + spd * dt * 2.5) {
           _v5.copy(F.last).sub(this.hp).applyQuaternion(this.bqi).divideScalar(this.sc);
           F.off = { x: _v5.x - out.x, y: _v5.y - out.y, t: 1 };
         }
       }
       F.raw = this.toWorld(out, F.raw || new THREE.Vector3());
       if (F.off) {
-        F.off.t -= dt / RIG.mocap.blend;
+        F.off.t -= dt / RIG.gait.blend;
         if (F.off.t <= 0) F.off = null;
         else {
           const e = ease(F.off.t);
@@ -1328,7 +1315,7 @@ export class SoldierRig {
 
     // Pelvis placement.
     const P0 = this.pelvis0,
-      drop = cw * leg * (G ? RIG.mocap.crouchDrop : RIG.crouch.drop) * (1 - kw) + K.drop * leg * kw;
+      drop = cw * leg * (G ? RIG.gait.crouchDrop : RIG.crouch.drop) * (1 - kw) + K.drop * leg * kw;
     if (G) {
       const px = G.pelvis[0],
         py = G.pelvis[1],
@@ -1409,7 +1396,7 @@ export class SoldierRig {
       thigh.getWorldPosition(_v5);
       {
         const d = tg.distanceTo(_v5),
-          max = leg * this.sc * RIG.mocap.maxLeg;
+          max = leg * this.sc * RIG.gait.maxLeg;
         if (d > max) {
           const dz = tg.z - _v5.z,
             hx = tg.x - _v5.x,
@@ -1432,10 +1419,10 @@ export class SoldierRig {
     _q1.setFromAxisAngle(_v3.set(-1, 0, 0), chestPitch - this.leanF * 0.5 + (I.fp ? 0 : this.rec.p.x * RIG.weight.chestKick));
     _q2.setFromAxisAngle(_Z, aimRel - counter);
     _q3.copy(this.bq).multiply(_q2).multiply(_q1);
-    // A shouldered rifle keeps the upper body quiet: less of the captured chest swing while aiming.
+    // A shouldered rifle keeps the upper body quiet: less of the cycle's chest swing while aiming.
     if (G) {
       const steady = 1 - RIG.moveFire.steady * clamp(Math.max(this.readyV ?? 0, this.adsV ?? 0), 0, 1);
-      _q3.multiply(_q4.set(G.cq[0], G.cq[1], G.cq[2], G.cq[3]).slerp(_qI, 1 - mw * RIG.mocap.chest * steady));
+      _q3.multiply(_q4.set(G.cq[0], G.cq[1], G.cq[2], G.cq[3]).slerp(_qI, 1 - mw * RIG.gait.chest * steady));
       // Shoulders dip into a sideways move.
       const r = clamp(Math.max(this.readyV ?? 0, this.adsV ?? 0), 0, 1);
       if (r > 0) _q3.premultiply(_q4.setFromAxisAngle(_v4.set(Math.cos(I.yaw), Math.sin(I.yaw), 0), -this.gdx * RIG.moveFire.lean * mw * r));

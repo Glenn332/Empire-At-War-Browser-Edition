@@ -24,7 +24,7 @@ import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
-import { SoldierRig, ROLL_TIME, rollTravel, setMotionSource } from './soldierrig.js';
+import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 
 const REACH = 1600,
   STRAY = 500,
@@ -391,7 +391,6 @@ export class Shooter {
     this.deadAt = 0;
     this.readyAt = 0;
     this.cfg = loadCfg();
-    setMotionSource(this.cfg.motion);
     usePalette(this.cfg.colorblind);
     this.third = this.cfg.view !== 'first';
     this.yaw = 0;
@@ -849,7 +848,7 @@ export class Shooter {
       }
     }
     if (P.dash?.roll) {
-      // Moves along the captured roll's own travel: a fast dive, a slower roll, the get-up.
+      // Moves along the roll's own travel: a fast dive, a slower roll, the get-up.
       const D = P.dash,
         k0 = D.t / D.dur;
       D.t = Math.min(D.dur, D.t + dt);
@@ -2797,7 +2796,6 @@ export class Shooter {
     C[key] = value;
     if (key === 'view') this.third = value !== 'first';
     if (key === 'crosshair') this.reticle();
-    if (key === 'motion') this.remotion(value);
     if (key === 'colorblind') {
       usePalette(value);
       this.feedDirty = true;
@@ -2889,7 +2887,6 @@ export class Shooter {
     ]);
     check('Head bob', () => C.bob, v => this.setCfg('bob', v));
     check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
-    check('Captured motion (compare)', () => C.motion === 'captured', v => this.setCfg('motion', v ? 'captured' : 'ours'));
     check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
     const level = (label, name, key, id) => {
       const wrapEl = document.createElement('div'),
@@ -7303,23 +7300,6 @@ export class Shooter {
     }
     // Out of range: fade back to the clips before letting go.
     for (const [u, R] of B.live) if (!want.has(u)) R.out = true;
-  }
-
-  // Switching between our motion and the captured cycles refits every soldier on the new motion.
-  remotion(src) {
-    setMotionSource(src);
-    this.rig?.dispose();
-    this.rig = null;
-    this.rigFor = null;
-    const B = this.botRigs;
-    if (!B) return;
-    for (const [u, R] of B.live) {
-      R.dispose();
-      u.rigged = false;
-    }
-    B.live.clear();
-    B.rigs = new WeakMap();
-    B.bad.clear();
   }
 
   dropBotRig(u) {
