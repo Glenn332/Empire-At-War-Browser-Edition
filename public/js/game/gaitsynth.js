@@ -78,7 +78,7 @@ const FAMILY = {
     side: { speed: 1.45, stride: 0.82, duty: 0.6, front: 0.5, lift: 0.08, peak: 0.6, h: 1.09, bob: 0.012, sway: 0.01, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.08, roll: 'side' }
   },
   run: {
-    fwd: { speed: 5.2, stride: 2.7, duty: 0.34, front: 0.4, lift: 0.26, peak: 0.5, h: 1.02, bob: -0.022, sway: 0.01, yaw: 0.075, tilt: 0.035, chest: 0.035, lean: 0.16, roll: 'run' },
+    fwd: { speed: 5.2, stride: 2.7, duty: 0.34, front: 0.4, lift: 0.26, peak: 0.5, h: 1.02, bob: -0.03, sway: 0.014, yaw: 0.09, tilt: 0.04, chest: 0.065, nod: 0.035, lean: 0.16, roll: 'run' },
     back: { speed: 1.9, stride: 1.3, duty: 0.46, front: 0.55, lift: 0.12, peak: 0.55, h: 1.06, bob: -0.016, sway: 0.014, yaw: 0.05, tilt: 0.03, chest: 0.03, lean: 0.05, roll: 'back' },
     side: { speed: 2.0, stride: 1.15, duty: 0.48, front: 0.5, lift: 0.11, peak: 0.55, h: 1.03, bob: -0.014, sway: 0.008, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.1, roll: 'side' }
   },
@@ -154,8 +154,9 @@ function cycle(name, gait, dx, dy, P, who) {
       tip = 0.025 * Math.cos(2 * TAU * mid);
     const pq = qMul(qMul(qAxis(0, 0, 1, turn), qAxis(0, 1, 0, drop)), qAxis(1, 0, 0, tip));
     out.pelvisR.push(...pq);
-    // Chest turns against the pelvis and settles the roll.
-    const cq = qMul(qAxis(0, 0, 1, -turn * (P.chest / Math.max(1e-3, P.yaw)) * who.chest), qAxis(0, 1, 0, -drop * 0.5));
+    // Chest turns against the pelvis, settles the roll, and dips forward a little as each foot lands.
+    const nod = (P.nod ?? 0.012) * Math.cos(2 * TAU * (ph - 0.04)) * Math.abs(fc),
+      cq = qMul(qMul(qAxis(0, 0, 1, -turn * (P.chest / Math.max(1e-3, P.yaw)) * who.chest), qAxis(0, 1, 0, -drop * 0.5)), qAxis(1, 0, 0, nod));
     out.chestR.push(...cq);
     for (const [side, t0] of [
       ['L', 0],
@@ -226,7 +227,7 @@ function mix(F, ang) {
     P = {};
   for (const k of Object.keys(F.fwd)) {
     if (k === 'roll') continue;
-    P[k] = (F.fwd[k] * wf + F.back[k] * wb + F.side[k] * ws) / t;
+    P[k] = (F.fwd[k] * wf + (F.back[k] ?? F.fwd[k] * 0.5) * wb + (F.side[k] ?? F.fwd[k] * 0.5) * ws) / t;
   }
   P.roll = wf >= wb && wf >= ws ? F.fwd.roll : wb >= ws ? F.back.roll : F.side.roll;
   return P;

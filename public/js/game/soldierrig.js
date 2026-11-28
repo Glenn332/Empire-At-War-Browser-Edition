@@ -41,6 +41,10 @@ export const RIG = {
   run: { duty: 0.4, stride: 2.9, lift: 0.2, bob: 0.05, sway: 0.02 },
   sprint: { stride: 3.6, lift: 0.26, lean: 0.24 },
   runSpeed: 3.2, // leg lengths per second where the run gait is fully in
+  // Third-person carry bob: rifle bounce (reach), swing, roll and pitch (radians); share kept while aiming.
+  tpBob: { y: 0.035, yaw: 0.06, roll: 0.07, pitch: 0.03, ads: 0.75 },
+  // Stride-to-stride variation: cadence, step height, sway and bounce as fractions, lean in radians.
+  vary: { cadence: 0.035, lift: 0.22, sway: 0.35, bob: 0.3, lean: 0.035 },
   crouch: { drop: 0.36, lean: 0.2, stride: 0.75, knee: 0.35 },
   lean: { run: 0.16, accel: 0.03, side: 0.08 },
   turnStep: { dist: 0.3, yaw: 0.6, time: 0.24, lift: 0.1 },
@@ -870,6 +874,13 @@ export class SoldierRig {
     this.lastYaw = null;
     this.lastPitch = 0;
     this.time = 0;
+    // Smooth per-soldier noise channels (frequencies around 0.2 to 0.7 Hz, random phases).
+    this.nz = { f: [], p: [], q: [] };
+    for (let i = 0; i < 6; i++) {
+      this.nz.f.push(1.2 + Math.random() * 3.2);
+      this.nz.p.push(Math.random() * 6.283);
+      this.nz.q.push(Math.random() * 6.283);
+    }
     this.feet = { R: { plant: null, step: null, yaw: 0, out: new THREE.Vector3() }, L: { plant: null, step: null, yaw: 0, out: new THREE.Vector3() } };
     this.sway = { x: new Spring(), y: new Spring() };
     this.rec = { z: new Spring(), p: new Spring(), r: new Spring(), y: new Spring(), roll: 0 };
@@ -1064,9 +1075,20 @@ export class SoldierRig {
     let warp = 1;
     if (G) {
       G.weights(ang, rk, cw);
-      warp = clamp(Math.sqrt(spd / leg / Math.max(0.2, G.speed)), RIG.mocap.warpMin, RIG.mocap.warpMax + (RIG.mocap.crouchWarp - RIG.mocap.warpMax) * cw);
+      // No two strides alike: slow, smooth drift in cadence, step height per leg, sway, bounce and lean.
+      // Cadence changes through the stride length, so planted feet still keep pace with the body.
+      const nz = this.nz,
+        T = this.time,
+        n = i => 0.6 * Math.sin(T * nz.f[i] + nz.p[i]) + 0.4 * Math.sin(T * nz.f[i] * 2.37 + nz.q[i]),
+        NV = RIG.vary;
+      warp = clamp(Math.sqrt(spd / leg / Math.max(0.2, G.speed)), RIG.mocap.warpMin, RIG.mocap.warpMax + (RIG.mocap.crouchWarp - RIG.mocap.warpMax) * cw) * (1 + NV.cadence * n(0));
       if (moving) this.phase = (this.phase + (spd / (G.stride * leg * warp)) * dt) % 1;
       G.sample(this.phase);
+      G.f.L[2] *= 1 + NV.lift * n(1);
+      G.f.R[2] *= 1 + NV.lift * n(2);
+      G.pelvis[0] *= 1 + NV.sway * n(3);
+      G.pelvis[2] *= 1 + NV.bob * n(4);
+      G.lean += NV.lean * n(5);
     } else if (moving) this.phase = (this.phase + (spd / stride) * dt) % 1;
     const mw = this.moveW;
     // Dodge roll: weight eases in at the dive and out over the get-up; the clip turns to the dodge direction.
@@ -1683,6 +1705,16 @@ export class SoldierRig {
       off[5] += Math.sin(a) * bb.roll * bk;
       off[1] += -(I.dip || 0) / R + this.airW * 0.03;
       off[3] -= this.airW * 0.04;
+    } else {
+      // Third person: the carried rifle rides the stride, bouncing with each footfall, swinging with the
+      // chest's counter-turn and rolling a little; much steadier at the shoulder.
+      const T = RIG.tpBob,
+        k = this.moveW * (1 - this.airW) * (1 - T.ads * this.adsW) * (0.5 + 0.5 * this.runK) * (Wa ? Wa.sway : 1),
+        a = this.phase * Math.PI * 2;
+      off[1] += -Math.abs(Math.cos(a)) * T.y * k + T.y * 0.5 * k;
+      off[4] += Math.sin(a) * T.yaw * k;
+      off[5] += Math.sin(a + 0.6) * T.roll * k;
+      off[3] += Math.cos(2 * a) * T.pitch * k;
     }
     if (Wa) {
       // Third person: each soldier's own slight cant and breathing while the rifle is up.
