@@ -523,8 +523,8 @@ export function capTexture(t, cap) {
   if (!file) return;
   const load = ++capLoads;
   t.userData.capLoad = load;
-  const kept = keptChain(file, cap);
-  (kept ? Promise.resolve(kept) : picture(file.name, file.repeat)).then(real => {
+  const small = keptChain(file, cap);
+  (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
     if (t.userData.capLoad !== load || !real.mipmaps?.length) return;
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
@@ -562,8 +562,8 @@ function restorePictures(t, keep = false) {
   const file = files.get(t.source);
   if (!file || restoring.has(t) || hasPictures(t)) return;
   restoring.add(t);
-  const kept = keptChain(file, t.userData.cap | 0);
-  t.userData.pictures = (kept ? Promise.resolve(kept) : picture(file.name, file.repeat)).then(real => {
+  const small = keptChain(file, t.userData.cap | 0);
+  t.userData.pictures = (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
     restoring.delete(t);
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
