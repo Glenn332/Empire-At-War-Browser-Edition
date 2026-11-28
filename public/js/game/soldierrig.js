@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AnimState } from '../ala.js';
-import { GAITS, REST, ROLL } from './mocapclips.js';
+import * as CAPTURED from './mocapclips.js';
+import { synthGaits, synthRoll, personality, NEUTRAL } from './gaitsynth.js';
 
 // Procedural full-body animation for the soldier the player controls in Battlefront mode.
 // It takes the model's own skeleton (pelvis, chest, head, arms, legs and the gun on the right hand),
@@ -173,8 +174,8 @@ function propMesh(shape, R) {
   return g;
 }
 
-// Motion-captured gait cycles grouped by gait and sorted by travel direction (0 = forward, +left).
-const GAIT_SETS = (() => {
+// Gait cycles grouped by gait and sorted by travel direction (0 = forward, +left).
+function gaitSets(GAITS) {
   const S = { walk: [], run: [], crouch: [] };
   for (const g of GAITS) {
     const n = g.n,
@@ -191,9 +192,54 @@ const GAIT_SETS = (() => {
   }
   for (const k in S) S[k].sort((a, b) => a.ang - b.ang);
   return S;
-})();
-const HAS_GAITS = GAIT_SETS.walk.length > 0 && GAIT_SETS.run.length > 0 && GAIT_SETS.crouch.length > 0;
-const STAND_H = GAIT_SETS.walk.find(g => g.name === 'walk_f')?.pelvisH ?? REST.pelvisH;
+}
+
+// A soldier's motion: its gait cycles, dodge roll and personality. Our own procedural motion by default, each
+// soldier with one of a set of personalities; the captured cycles stay available for comparison.
+let SOURCE = 'ours';
+const MOODS = 16,
+  motions = new Map();
+function motion(G, rest, roll, who) {
+  const sets = gaitSets(G),
+    fwd = sets.walk.reduce((a, g) => (!a || Math.abs(g.ang) < Math.abs(a.ang) ? g : a), null);
+  return {
+    sets,
+    ok: sets.walk.length > 0 && sets.run.length > 0 && sets.crouch.length > 0,
+    standH: fwd ? fwd.pelvisH : rest.pelvisH,
+    rest,
+    roll,
+    who
+  };
+}
+export function setMotionSource(src) {
+  SOURCE = src === 'captured' ? 'captured' : 'ours';
+}
+export function motionSource() {
+  return SOURCE;
+}
+export function motionFor(seed) {
+  const key = SOURCE === 'captured' ? 'captured' : `ours${(seed >>> 0) % MOODS}`;
+  let M = motions.get(key);
+  if (!M) {
+    if (SOURCE === 'captured') M = motion(CAPTURED.GAITS, CAPTURED.REST, CAPTURED.ROLL, NEUTRAL);
+    else {
+      const who = personality(((seed >>> 0) % MOODS) * 2654435761 + 97);
+      M = motion(synthGaits(who), REST_OURS, synthRoll(who), who);
+    }
+    motions.set(key, M);
+  }
+  return M;
+}
+// Each soldier keeps the personality it was first given for as long as it lives.
+const seeds = new WeakMap();
+let nextSeed = 0;
+function seedOf(u) {
+  let s = seeds.get(u);
+  if (s === undefined) seeds.set(u, (s = nextSeed++ * 7 + 3));
+  return s;
+}
+const REST_OURS = { pelvisH: 1.1, ankleH: 0.04 },
+  ROLL_REF = synthRoll();
 
 // The two cycles either side of a travel direction, weighted by angle.
 function dirPair(set, ang, w, out) {
@@ -213,7 +259,8 @@ function dirPair(set, ang, w, out) {
 
 // Blended gait pose; every length is in leg units and every rotation a delta in the body frame.
 class GaitPose {
-  constructor() {
+  constructor(M) {
+    this.M = M;
     this.pelvis = new Float64Array(3);
     this.pq = new Float64Array(4);
     this.cq = new Float64Array(4);
@@ -226,9 +273,10 @@ class GaitPose {
   weights(ang, run, crouch) {
     const L = this.list;
     L.length = 0;
-    dirPair(GAIT_SETS.walk, ang, (1 - run) * (1 - crouch), L);
-    dirPair(GAIT_SETS.run, ang, run * (1 - crouch), L);
-    dirPair(GAIT_SETS.crouch, ang, crouch, L);
+    const S = this.M.sets;
+    dirPair(S.walk, ang, (1 - run) * (1 - crouch), L);
+    dirPair(S.run, ang, run * (1 - crouch), L);
+    dirPair(S.crouch, ang, crouch, L);
     let stride = 0,
       speed = 0,
       lean = 0,
@@ -292,9 +340,10 @@ class GaitPose {
         ['L', g.footL, g.kneeL, g.footLR, g.cL, g.mL],
         ['R', g.footR, g.kneeR, g.footRR, g.cR, g.mR]
       ]) {
-        this.f[s][0] += (v(P, 0) - M[0]) * w;
+        // Extra stance width some cycles carry so the feet never cross when stepping sideways.
+        this.f[s][0] += (v(P, 0) - M[0] + (s === 'L' ? 1 : -1) * (g.apart || 0)) * w;
         this.f[s][1] += (v(P, 1) - M[1]) * w;
-        this.f[s][2] += (v(P, 2) - REST.ankleH) * w;
+        this.f[s][2] += (v(P, 2) - this.M.rest.ankleH) * w;
         this.k[s][0] += (v(K, 0) - M[0]) * w;
         this.k[s][1] += (v(K, 1) - M[1]) * w;
         this.k[s][2] += v(K, 2) * w;
@@ -309,20 +358,21 @@ class GaitPose {
   }
 }
 
-// The dodge roll: a captured dive roll played faster, turned to whichever way the dodge goes.
-export const ROLL_TIME = ROLL ? ROLL.dur / 1.85 : 0.6;
+// The dodge roll: a dive roll played faster, turned to whichever way the dodge goes.
+export const ROLL_TIME = ROLL_REF.dur / 1.85;
 
 // Share of the roll's distance covered at progress k (fast dive, slower roll, recovery).
 export function rollTravel(k) {
-  if (!ROLL) return k;
-  const n = ROLL.n,
+  const ROLL = SOURCE === 'captured' && CAPTURED.ROLL ? CAPTURED.ROLL : ROLL_REF,
+    n = ROLL.n,
     f = Math.max(0, Math.min(1, k)) * (n - 1),
     i = Math.min(n - 2, Math.floor(f));
   return ROLL.travel[i] + (ROLL.travel[i + 1] - ROLL.travel[i]) * (f - i);
 }
 
 class RollPose {
-  constructor() {
+  constructor(R) {
+    this.R = R;
     this.pelvis = new Float64Array(3);
     this.pq = new Float64Array(4);
     this.cq = new Float64Array(4);
@@ -331,7 +381,7 @@ class RollPose {
     this.q = { L: new Float64Array(4), R: new Float64Array(4) };
   }
   sample(k) {
-    const R = ROLL,
+    const R = this.R,
       n = R.n,
       f = Math.max(0, Math.min(1, k)) * (n - 1),
       i0 = Math.min(n - 2, Math.floor(f)),
@@ -793,8 +843,11 @@ export class SoldierRig {
     this.bobZ = 0;
     this.gunW = new THREE.Matrix4();
     this.props = new Map();
-    this.gait = HAS_GAITS ? new GaitPose() : null;
-    this.roll = ROLL ? new RollPose() : null;
+    // Motion of our own (or the captured cycles when comparing), with this soldier's personality.
+    const M = (this.motion = motionFor(seedOf(u)));
+    this.who = M.who;
+    this.gait = M.ok ? new GaitPose(M) : null;
+    this.roll = M.roll ? new RollPose(M.roll) : null;
     this.rollW = 0;
     this.camTilt = { roll: 0, pitch: 0 };
     this.eyeOverPelvis = null;
@@ -1168,7 +1221,7 @@ export class SoldierRig {
           r = rotS(f[0], f[1], _r1);
         out.x += (r.x * leg - out.x) * rw;
         out.y += (r.y * leg - out.y) * rw;
-        out.z += ((f[2] - REST.ankleH) * leg + home.z - out.z) * rw;
+        out.z += ((f[2] - this.motion.rest.ankleH) * leg + home.z - out.z) * rw;
         F.lock = F.rel = F.plant = F.step = null;
         F.off = null;
         const K = RL.k[k],
@@ -1222,7 +1275,7 @@ export class SoldierRig {
       _v1.set(
         P0.x + (px + (warp - 1) * pd * this.gdx) * leg * mw,
         P0.y + (py + (warp - 1) * pd * this.gdy) * leg * mw - this.leanF * leg * 0.15,
-        P0.z - drop + gz0 + (G.h - STAND_H) * leg * mw * (1 - cw) + Math.max(lowest, -leg * 0.35)
+        P0.z - drop + gz0 + (G.h - this.motion.standH) * leg * mw * (1 - cw) + Math.max(lowest, -leg * 0.35)
       );
     } else {
       _v1.set(P0.x - this.leanS * leg * 0.4, P0.y - this.leanF * leg * 0.3, P0.z - drop + bob + Math.max(lowest, -leg * 0.35));
@@ -1233,7 +1286,7 @@ export class SoldierRig {
         r = rotS(P[0], P[1], _v3);
       _v1.x += (r.x * leg - _v1.x) * rw;
       _v1.y += (r.y * leg - _v1.y) * rw;
-      _v1.z += (P0.z * (P[2] / STAND_H) - _v1.z) * rw;
+      _v1.z += (P0.z * (P[2] / this.motion.standH) - _v1.z) * rw;
     }
     this.toWorld(_v1, _v2);
     _q1.setFromAxisAngle(_v3.set(-1, 0, 0), -this.leanF * 0.6);
@@ -1450,8 +1503,10 @@ export class SoldierRig {
       pitV = this.lastYaw === null ? 0 : (I.pitch - this.lastPitch) / dt;
     this.lastYaw = I.yaw;
     this.lastPitch = I.pitch;
-    const S = F.sway,
-      adsK = 1 - 0.7 * this.adsW;
+    // How this soldier holds and settles the rifle (the player's own first-person view stays neutral).
+    const Wa = !I.fp && this.who ? this.who.aim : null,
+      S = F.sway,
+      adsK = (1 - 0.7 * this.adsW) * (Wa ? Wa.sway : 1);
     const sx = this.sway.x.step(clamp(-yawV * S.look, -S.max, S.max) * adsK - side * S.move * this.moveW * adsK, S.k, S.d, dt),
       sy = this.sway.y.step(clamp(-pitV * S.look, -S.max, S.max) * adsK, S.k, S.d, dt);
     const Rc = F.recoil,
@@ -1469,8 +1524,9 @@ export class SoldierRig {
           const k = k0 / m;
           return S.step(to, k, 2 * Math.sqrt(k) * Wt.damp, dt);
         };
-      this.adsV = clamp(spring(this.adsS, I.ads ? 1 : 0, Wt.ads), -0.08, 1.08);
-      this.readyV = clamp(spring(this.readyS, I.ready || I.fp ? 1 : 0, Wt.raise), -0.08, 1.08);
+      const brisk = Wa ? Wa.raise : 1;
+      this.adsV = clamp(spring(this.adsS, I.ads ? 1 : 0, Wt.ads * brisk), -0.08, 1.08);
+      this.readyV = clamp(spring(this.readyS, I.ready || I.fp ? 1 : 0, Wt.raise * brisk), -0.08, 1.08);
       // Inertia: the gun trails when the body speeds up and swings on when it slows.
       const In = this.inert,
         ax = (this.vx - In.vx) / dt,
@@ -1544,7 +1600,11 @@ export class SoldierRig {
       if (a > 0 && this.eyeOk) {
         const T = RIG.tpAds;
         this.toWorld(this.eyeRel, _v3);
-        _v4.copy(_v3).addScaledVector(L, -T[0] * R).addScaledVector(U, T[1] * R).addScaledVector(Fw, T[2] * R);
+        _v4
+          .copy(_v3)
+          .addScaledVector(L, -(T[0] + (Wa ? Wa.out : 0)) * R)
+          .addScaledVector(U, (T[1] + (Wa ? Wa.cheek : 0)) * R)
+          .addScaledVector(Fw, T[2] * R);
         grip.lerp(_v4, a);
       }
     }
@@ -1585,6 +1645,13 @@ export class SoldierRig {
       off[5] += Math.sin(a) * bb.roll * bk;
       off[1] += -(I.dip || 0) / R + this.airW * 0.03;
       off[3] -= this.airW * 0.04;
+    }
+    if (Wa) {
+      // Third person: each soldier's own slight cant and breathing while the rifle is up.
+      const up = clamp(Math.max(this.readyV ?? 0, this.adsV ?? 0), 0, 1);
+      off[5] += Wa.cant * up;
+      off[3] += Math.sin(this.time * F.breathe.rate * Wa.breath) * F.breathe.pitch * 0.6 * up * (1 - this.moveW);
+      off[1] += Math.sin(this.time * F.breathe.rate * Wa.breath + 0.6) * F.breathe.y * 0.6 * up * (1 - this.moveW);
     }
     off[2] += rz;
     off[3] += rp;
