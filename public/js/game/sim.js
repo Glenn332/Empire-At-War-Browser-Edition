@@ -438,6 +438,34 @@ const castsShadow = m => {
   if (v === undefined) shadowModels.set(m, (v = !!m.meshes?.some(x => x.subs?.some(s => /shadowvolume/i.test(s.material?.shader || '')))));
   return v;
 };
+// A point given in a unit's own frame (forward, left, up) placed in the world where the drawn model has it: leaned
+// by the unit's bank, tilted by its pitch, then turned to the heading (the unit's own heading unless one is given).
+// Hardpoints fire from here and are hit here, so a banking ship's guns stay on its hull.
+export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading) {
+  const roll = unit.roll || 0,
+    pitch = unit.pitch || 0;
+  if (roll) {
+    const cosRoll = Math.cos(roll),
+      sinRoll = Math.sin(roll),
+      leaned = left * cosRoll + up * sinRoll;
+    up = up * cosRoll - left * sinRoll;
+    left = leaned;
+  }
+  if (pitch) {
+    const cosPitch = Math.cos(pitch),
+      sinPitch = Math.sin(pitch),
+      tilted = forward * cosPitch - up * sinPitch;
+    up = forward * sinPitch + up * cosPitch;
+    forward = tilted;
+  }
+  const c = Math.cos(heading),
+    s = Math.sin(heading);
+  out.x = unit.x + c * forward - s * left;
+  out.y = unit.y + s * forward + c * left;
+  out.z = (unit.z || 0) + up;
+  return out;
+}
+
 export function bankIntoTurn(unit, turn, turnRate, dt) {
   const bank = unit.bankAngle;
   if (!(dt > 0)) return;
@@ -648,14 +676,8 @@ class Hardpoint {
     this.repairers = null;
   }
   worldPos(out) {
-    const u = this.unit,
-      c = Math.cos(u.heading),
-      s = Math.sin(u.heading),
-      l = this.local;
-    out.x = u.x + c * l.x - s * l.y;
-    out.y = u.y + s * l.x + c * l.y;
-    out.z = u.z + l.z;
-    return out;
+    const local = this.local;
+    return placeOnUnit(this.unit, local.x, local.y, local.z, out);
   }
 }
 
@@ -1707,7 +1729,8 @@ const NO_EULER = () => {};
 const _m1 = new THREE.Matrix4(),
   _m2 = new THREE.Matrix4(),
   _m3 = new THREE.Matrix4();
-const _fl = { x: 0, y: 0, z: 0 };
+const _fl = { x: 0, y: 0, z: 0 },
+  _firePoint = { x: 0, y: 0, z: 0 };
 const _arc = { cos: 1, sin: 0, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
 const _p = { x: 0, y: 0, z: 0 },
   _p2 = { x: 0, y: 0, z: 0 },
@@ -5441,9 +5464,7 @@ export class World {
       oz = F ? F.oz : o.z || 0;
     arc.cos = c;
     arc.sin = s;
-    arc.x = u.x + c * ox - s * oy;
-    arc.y = u.y + s * ox + c * oy;
-    arc.z = (u.z || 0) + oz;
+    placeOnUnit(u, ox, oy, oz, arc, h);
     arc.frame = F;
     arc.cosFacing = F ? 1 : Math.cos(hp.facing);
     arc.sinFacing = F ? 0 : Math.sin(hp.facing);
@@ -5572,11 +5593,7 @@ export class World {
       f.z = a0.z + (b0.z - a0.z) * r();
       fl = f;
     }
-    const c = Math.cos(u.heading),
-      s = Math.sin(u.heading);
-    const x = u.x + c * fl.x - s * fl.y,
-      y = u.y + s * fl.x + c * fl.y,
-      z = u.z + fl.z;
+    const { x, y, z } = placeOnUnit(u, fl.x, fl.y, fl.z, _firePoint);
     const T = hp.target,
       th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
     const ok = this.launch(
