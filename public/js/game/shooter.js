@@ -125,7 +125,7 @@ const REACH = 1600,
   GRENADE = { count: 2, speed: 1.3, radius: 2.2, damage: 4, refill: 6, arc: 28, reach: 0.92 },
   LOCK = { cone: 0.09, time: 1.2, damage: 1.5, reach: 1.1 },
   // Scout sniper scope; other rifles get a lighter scope with the mouse wheel while aiming down the sights.
-  SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18, rifleFov: 22, rifleSens: 0.3 },
+  SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18, rifleFov: 14, rifleSens: 0.22 },
   HEAVY = { heat: 0.55 },
   HERO = { points: 1500, drain: 1 / 150, kill: 0.08, landingWait: 90 },
   SQUAD_SPAWN = { calm: 5, max: 4 },
@@ -6037,6 +6037,11 @@ export class Shooter {
     if (this.body) this.body.pilot = undefined;
     this.body = null;
     this.fire = this.zoom = false;
+    // Dying drops the scope: the death camera and the respawn shuttle use the normal view.
+    this.scopeIn = false;
+    this.scopeEl.style.display = 'none';
+    this.fovNow = this.cfg.fov;
+    if (this.game.camera) this.setFov(this.game.camera, this.cfg.fov, 1);
     this.crouched = false;
     this.hud.style.display = 'none';
     if (document.pointerLockElement) document.exitPointerLock?.();
