@@ -64,23 +64,28 @@ function knee(hip, foot) {
 }
 
 // Gait families: speeds in legs per second, stride in legs per full cycle (two steps), stance share of the
-// cycle, step height, pelvis height, bob (positive: high at mid-stance as in walking; negative: low at
-// mid-stance as in running), sway, pelvis turn and tilt, chest counter-turn, forward lean (radians).
+// cycle, share of the stance spent ahead of the hip (front), step height and where in the swing it peaks
+// (lower: earlier, a heel kick; about 0.5: a knee lift mid-swing), pelvis height, bob (positive: high at
+// mid-stance as in walking; negative: low at mid-stance as in running), sway, pelvis turn and tilt, chest
+// counter-turn, forward lean (radians).
+//
+// The run is a combat run: upright behind the rifle, quick short steps landing under the body, a gliding
+// pelvis and a quiet chest, the knees lifting rather than the heels kicking up.
 const FAMILY = {
   walk: {
-    fwd: { speed: 1.25, stride: 1.62, duty: 0.62, lift: 0.11, h: 1.1, bob: 0.022, sway: 0.028, yaw: 0.09, tilt: 0.055, chest: 0.06, lean: 0.03, roll: 'walk' },
-    back: { speed: 0.75, stride: 1.05, duty: 0.66, lift: 0.08, h: 1.1, bob: 0.016, sway: 0.024, yaw: 0.06, tilt: 0.04, chest: 0.04, lean: -0.03, roll: 'back' },
-    side: { speed: 1.45, stride: 0.82, duty: 0.6, lift: 0.08, h: 1.09, bob: 0.012, sway: 0.01, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.12, roll: 'side' }
+    fwd: { speed: 1.25, stride: 1.5, duty: 0.62, front: 0.5, lift: 0.11, peak: 0.8, h: 1.1, bob: 0.02, sway: 0.026, yaw: 0.085, tilt: 0.05, chest: 0.05, lean: 0.04, roll: 'walk' },
+    back: { speed: 0.75, stride: 1.05, duty: 0.66, front: 0.5, lift: 0.08, peak: 0.6, h: 1.1, bob: 0.016, sway: 0.024, yaw: 0.06, tilt: 0.04, chest: 0.04, lean: -0.02, roll: 'back' },
+    side: { speed: 1.45, stride: 0.82, duty: 0.6, front: 0.5, lift: 0.08, peak: 0.6, h: 1.09, bob: 0.012, sway: 0.01, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.08, roll: 'side' }
   },
   run: {
-    fwd: { speed: 4.8, stride: 3.15, duty: 0.36, lift: 0.36, h: 1.06, bob: -0.034, sway: 0.012, yaw: 0.12, tilt: 0.05, chest: 0.1, lean: 0.4, roll: 'run' },
-    back: { speed: 1.9, stride: 1.35, duty: 0.46, lift: 0.14, h: 1.05, bob: -0.02, sway: 0.016, yaw: 0.07, tilt: 0.04, chest: 0.05, lean: 0.06, roll: 'back' },
-    side: { speed: 2.0, stride: 1.18, duty: 0.5, lift: 0.12, h: 1.0, bob: -0.018, sway: 0.008, yaw: 0.03, tilt: 0.03, chest: 0.02, lean: 0.14, roll: 'side' }
+    fwd: { speed: 5.2, stride: 2.7, duty: 0.34, front: 0.4, lift: 0.26, peak: 0.5, h: 1.02, bob: -0.022, sway: 0.01, yaw: 0.075, tilt: 0.035, chest: 0.035, lean: 0.16, roll: 'run' },
+    back: { speed: 1.9, stride: 1.3, duty: 0.46, front: 0.55, lift: 0.12, peak: 0.55, h: 1.06, bob: -0.016, sway: 0.014, yaw: 0.05, tilt: 0.03, chest: 0.03, lean: 0.05, roll: 'back' },
+    side: { speed: 2.0, stride: 1.15, duty: 0.48, front: 0.5, lift: 0.11, peak: 0.55, h: 1.03, bob: -0.014, sway: 0.008, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.1, roll: 'side' }
   },
   crouch: {
-    fwd: { speed: 1.08, stride: 1.3, duty: 0.66, lift: 0.13, h: 1.0, bob: 0.014, sway: 0.03, yaw: 0.07, tilt: 0.04, chest: 0.04, lean: 0.24, roll: 'walk' },
-    back: { speed: 0.78, stride: 1.05, duty: 0.68, lift: 0.1, h: 1.0, bob: 0.012, sway: 0.026, yaw: 0.05, tilt: 0.035, chest: 0.03, lean: 0.22, roll: 'back' },
-    side: { speed: 1.15, stride: 0.82, duty: 0.62, lift: 0.1, h: 1.01, bob: 0.01, sway: 0.012, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.3, roll: 'side' }
+    fwd: { speed: 1.08, stride: 1.3, duty: 0.66, front: 0.5, lift: 0.13, peak: 0.7, h: 1.0, bob: 0.014, sway: 0.03, yaw: 0.07, tilt: 0.04, chest: 0.04, lean: 0.24, roll: 'walk' },
+    back: { speed: 0.78, stride: 1.05, duty: 0.68, front: 0.5, lift: 0.1, peak: 0.6, h: 1.0, bob: 0.012, sway: 0.026, yaw: 0.05, tilt: 0.035, chest: 0.03, lean: 0.22, roll: 'back' },
+    side: { speed: 1.15, stride: 0.82, duty: 0.62, front: 0.5, lift: 0.1, peak: 0.6, h: 1.01, bob: 0.01, sway: 0.012, yaw: 0.02, tilt: 0.03, chest: 0.015, lean: 0.3, roll: 'side' }
   }
 };
 
@@ -90,13 +95,13 @@ function footPitch(kind, u, duty) {
   if (u < duty) {
     const s = u / duty;
     if (kind === 'walk') return (s < 0.15 ? -15 * (1 - smooth(s / 0.15)) : s > 0.6 ? 32 * smooth((s - 0.6) / 0.4) : 0) * deg;
-    if (kind === 'run') return (s < 0.2 ? -5 * (1 - smooth(s / 0.2)) : s > 0.45 ? 42 * smooth((s - 0.45) / 0.55) : 0) * deg;
+    if (kind === 'run') return (s < 0.2 ? -6 * (1 - smooth(s / 0.2)) : s > 0.5 ? 30 * smooth((s - 0.5) / 0.5) : 0) * deg;
     if (kind === 'back') return (s < 0.2 ? 12 * (1 - smooth(s / 0.2)) : s > 0.75 ? -6 * smooth((s - 0.75) / 0.25) : 0) * deg;
     return (s < 0.15 ? 4 * (1 - smooth(s / 0.15)) : s > 0.8 ? 8 * smooth((s - 0.8) / 0.2) : 0) * deg;
   }
   const t = (u - duty) / (1 - duty);
   if (kind === 'walk') return (32 * (1 - smooth(t / 0.45)) - 15 * smooth((t - 0.45) / 0.55)) * deg;
-  if (kind === 'run') return (42 + 6 * Math.sin(Math.PI * clamp(t / 0.4, 0, 1)) - 47 * smooth((t - 0.35) / 0.65)) * deg;
+  if (kind === 'run') return (30 * (1 - smooth(t / 0.55)) - 6 * smooth((t - 0.55) / 0.45)) * deg;
   if (kind === 'back') return (-6 + 18 * smooth(t)) * deg;
   return (8 - 4 * smooth(t)) * deg;
 }
@@ -131,7 +136,10 @@ function cycle(name, gait, dx, dy, P, who) {
       cL: [],
       cR: []
     };
-  const reach = (S * duty) / 2;
+  // Stance span under the body; the foot lands `front` of it ahead of the hip and leaves the rest behind.
+  const span = S * duty,
+    ahead = span * P.front,
+    behind = span - ahead;
   for (let i = 0; i < N; i++) {
     const ph = i / N;
     // Pelvis: bob twice per cycle, sway toward the standing foot, a slight surge.
@@ -158,17 +166,19 @@ function cycle(name, gait, dx, dy, P, who) {
       let a, z;
       if (u < duty) {
         // Planted: the foot slides back under the body at the body's own speed.
-        a = reach - S * u;
+        a = ahead - S * u;
         const s = u / duty;
         z = ANKLE + (P.roll === 'run' ? 0.015 : 0) + 0.05 * Math.min(1, S / 1.6) * smooth((s - 0.72) / 0.28);
       } else {
-        // Swing: leaves at body speed and lands at body speed, so the world foot never jerks.
+        // Swing: eases off the ground and down onto it with a little of the body's speed, a slight pull-back
+        // before landing, never a visible overshoot.
         const t = (u - duty) / (1 - duty),
-          m = -S * (1 - duty);
-        a = hermite(-reach, reach, m, m, t);
+          m = -Math.min(S * (1 - duty) * 0.3, span * 0.25);
+        a = hermite(-behind, ahead, m, m, t);
+        // Step height peaks at P.peak of the swing (sin of a time warp that puts its top there).
         const rise = 0.05 * Math.min(1, S / 1.6) * (1 - t) * (1 - t),
-          peak = P.roll === 'run' ? 0.62 : 0.82;
-        z = ANKLE + rise + lift * Math.pow(Math.sin(Math.PI * Math.pow(t, peak)), 1.2);
+          bend = Math.log(0.5) / Math.log(clamp(P.peak, 0.2, 0.8));
+        z = ANKLE + rise + lift * Math.pow(Math.sin(Math.PI * Math.pow(t, bend)), 1.2);
       }
       const swingOut = u >= duty ? Math.sin((Math.PI * (u - duty)) / (1 - duty)) * 0.02 * Math.abs(fc) : 0;
       const fx = sgn * (width + swingOut) + a * dx,

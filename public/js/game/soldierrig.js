@@ -188,7 +188,24 @@ function gaitSets(GAITS) {
         }
         return [x / n, y / n];
       };
-    S[g.gait]?.push({ ...g, ang: Math.atan2(g.dir[0], -g.dir[1]), mL: mean(g.footL), mR: mean(g.footR), mP: mean(g.pelvis) });
+    // Foot timing: share of the cycle each foot stands, and when the right foot lands (the left lands at 0).
+    const share = c => Math.min(0.85, Math.max(0.15, c.reduce((a, v) => a + (v > 0.5 ? 1 : 0), 0) / n));
+    let tdR = 0.5;
+    for (let i = 0; i < n; i++)
+      if (g.cR[i] > 0.5 && g.cR[(i + n - 1) % n] <= 0.5) {
+        tdR = i / n;
+        break;
+      }
+    S[g.gait]?.push({
+      ...g,
+      ang: Math.atan2(g.dir[0], -g.dir[1]),
+      mL: mean(g.footL),
+      mR: mean(g.footR),
+      mP: mean(g.pelvis),
+      dutyL: share(g.cL),
+      dutyR: share(g.cR),
+      tdR
+    });
   }
   for (const k in S) S[k].sort((a, b) => a.ang - b.ang);
   return S;
@@ -321,15 +338,34 @@ class GaitPose {
       acc[2] += z * w;
       acc[3] += q * w;
     };
+    // Cycles are mixed in step: each one's timing is stretched so every foot lands and lifts at the same
+    // moment in all of them (a shared stance share), so a walk and a run blended never drag a leg backwards
+    // in mid-swing.
+    let Dc = 0,
+      W = 0;
+    for (let i = 0; i < L.length; i += 2) {
+      Dc += ((L[i].dutyL + L[i].dutyR) / 2) * L[i + 1];
+      W += L[i + 1];
+    }
+    Dc = W > 0 ? Dc / W : 0.5;
+    const wrap1 = x => ((x % 1) + 1) % 1,
+      // Shared foot phase (0 at landing) to this cycle's own foot phase.
+      own = (pf, duty) => (pf < Dc ? (pf / Dc) * duty : duty + ((pf - Dc) / (1 - Dc)) * (1 - duty));
     for (let i = 0; i < L.length; i += 2) {
       const g = L[i],
         w = L[i + 1];
       if (w <= 1e-4) continue;
       const n = g.n,
-        f = (((phase % 1) + 1) % 1) * n,
-        i0 = Math.floor(f) % n,
-        i1 = (i0 + 1) % n,
-        t = f - Math.floor(f),
+        at = ph => {
+          const f = wrap1(ph) * n,
+            i0 = Math.floor(f) % n;
+          return [i0, (i0 + 1) % n, f - Math.floor(f)];
+        },
+        idx = {
+          L: at(own(wrap1(phase), g.dutyL)),
+          R: at(g.tdR + own(wrap1(phase - 0.5), g.dutyR))
+        },
+        [i0, i1, t] = idx.L,
         v = (a, j) => a[i0 * 3 + j] + (a[i1 * 3 + j] - a[i0 * 3 + j]) * t;
       this.pelvis[0] += (v(g.pelvis, 0) - g.mP[0]) * w;
       this.pelvis[1] += (v(g.pelvis, 1) - g.mP[1]) * w;
@@ -340,6 +376,8 @@ class GaitPose {
         ['L', g.footL, g.kneeL, g.footLR, g.cL, g.mL],
         ['R', g.footR, g.kneeR, g.footRR, g.cR, g.mR]
       ]) {
+        const [i0, i1, t] = idx[s],
+          v = (a, j) => a[i0 * 3 + j] + (a[i1 * 3 + j] - a[i0 * 3 + j]) * t;
         // Extra stance width some cycles carry so the feet never cross when stepping sideways.
         this.f[s][0] += (v(P, 0) - M[0] + (s === 'L' ? 1 : -1) * (g.apart || 0)) * w;
         this.f[s][1] += (v(P, 1) - M[1]) * w;
