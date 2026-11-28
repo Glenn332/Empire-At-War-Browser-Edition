@@ -7200,6 +7200,8 @@ export class Shooter {
     I.aimPoint = aimP;
     I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / AMMO.reload } : null;
     I.fadeTo = R.out ? 0 : 1;
+    // Standing or crouched to shoot at someone: rifle up to the shoulder; on the move it stays at the hip.
+    I.ads = I.ready && (u.v || 0) < 2;
     return I;
   }
 

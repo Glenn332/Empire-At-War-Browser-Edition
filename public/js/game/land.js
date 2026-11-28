@@ -9386,7 +9386,11 @@ export class LandWorld {
       if (u.rooted) u.path = [];
       if (u.guns && u.side >= 0 && !(u.cloaked && !u.squad.foe)) this.fireGuns(u, dt);
       if (u.turret && !u.weapon && u.guns) this.aimHead(u, dt);
+      const fx0 = u.x,
+        fy0 = u.y;
       if (this.fight(u, dt)) {
+        // A unit that stopped to fight keeps no stale speed from its last move (fire checks read it).
+        if (u.x === fx0 && u.y === fy0) u.v = 0;
         if (u.hoverH > 0) this.hoverStep(u, dt, false);
         u.z = u.scriptZ ?? heightAt(this.terrain, u.x, u.y) + u.lift + u.hoverZ;
         u.holder.position.set(u.x, u.y, u.z);
