@@ -389,6 +389,12 @@ export class ShuttleWaves {
     if (e.who === 'me') {
       this.endRoom();
       if (sh.state !== 'alive') sh.boarded(e, u);
+      // Already playing another body by the time this shuttle landed: this one joins the fight as a bot
+      // instead of standing at the landing zone with no orders.
+      else if (u && u !== sh.body && u.squad) {
+        u.squad.noAI = false;
+        u.squad.selectable = true;
+      }
     } else if (e.who !== 'bot' && e.resolve) e.resolve(u);
   }
 

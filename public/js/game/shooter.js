@@ -81,6 +81,12 @@ const REACH = 1600,
   CONQUEST = { mult: 2, crewMax: 30 },
   GUN_POSE = { face: 0.3, hold: 1.2 },
   SLOT_ROUTE = { every: 1.5 },
+  // A crew claim that gets no closer than this (units) in this long (seconds) is given up.
+  CREW_STALL = { gain: 10, after: 8 },
+  // Soldiers with no headway toward their slot for this long look for a walkable way round (units).
+  STUCK = { after: 1.5, near: 10, step: 8, reach: 56 },
+  // How far a soldier walled into ground with no route out may hop to free itself (units).
+  TRAP = { step: 10, reach: 80 },
   BAY_LIGHT = { tilt: -0.45, side: 0.2 },
   ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
   CATCHUP = { delay: 4 },
@@ -2270,6 +2276,7 @@ export class Shooter {
         if (!there && (!dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
           const b = this.boundTo(L, goal.x, goal.y, T);
           if (b && this.send(L.squad, b.x, b.y, null, 0.5)) T.fails = 0;
+          else if (this.freeTrapped(L, goal)) T.fails = 0;
           else if (++T.fails >= STALL.fails) {
             this.giveUp(T);
             continue;
@@ -3936,6 +3943,7 @@ export class Shooter {
         if (!gc.dead && !gc.inside) gc.squad.noAI = false;
         C.gunClaim = null;
       }
+      if (C.gunClaim && this.crewStalled(C, C.gunClaim, q)) C.gunClaim = null;
       if (C.gunClaim) {
         const v = q.members[0],
           c = C.gunClaim;
@@ -3954,6 +3962,7 @@ export class Shooter {
       }
       const c = C.claim;
       if (c && (c.dead || c.inside || c.pilot)) C.claim = null;
+      if (C.claim && this.crewStalled(C, c, q)) C.claim = null;
       if (!C.claim) continue;
       const v = q.members[0],
         d = Math.hypot(c.x - v.x, c.y - v.y);
@@ -4074,6 +4083,30 @@ export class Shooter {
     this.drawTickets();
   }
 
+  // A bot walking to crew a vehicle that makes no headway (blocked ground) is handed back to the AI and not
+  // asked by that vehicle again; otherwise it would stand there with no orders for good.
+  crewStalled(C, c, q) {
+    const v = q.members[0],
+      w = this.world;
+    if (!v || c.dead) return false;
+    const d = Math.hypot(c.x - v.x, c.y - v.y),
+      P = C.prog;
+    if (!P || P.u !== c) {
+      C.prog = { u: c, d, t: w.time };
+      return false;
+    }
+    if (d < P.d - CREW_STALL.gain) {
+      P.d = d;
+      P.t = w.time;
+      return false;
+    }
+    if (w.time - P.t < CREW_STALL.after) return false;
+    c.squad.noAI = false;
+    (C.skip ||= new WeakSet()).add(c);
+    C.prog = null;
+    return true;
+  }
+
   claimCrews() {
     const w = this.world,
       taken = new Set();
@@ -4092,7 +4125,7 @@ export class Shooter {
       for (const s of w.squads) {
         const m = s.members[0];
         if (s.side !== q.side || s.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.kind !== 'INFANTRY') continue;
-        if (s.noAI || s.entering || s.arriving || taken.has(m) || inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) continue;
+        if (s.noAI || s.entering || s.arriving || taken.has(m) || C.skip?.has(m) || inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) continue;
         const d = Math.hypot(m.x - v.x, m.y - v.y);
         if (d < bd) {
           bd = d;
@@ -4960,10 +4993,28 @@ export class Shooter {
           pt.x = u.x;
           pt.y = u.y;
         }
+        // Slot and the way back to the formation are both in a wall (fine wall cells at base edges the
+        // coarse path ignores). Standing still here leaves the formation waiting for this member for good,
+        // so walk around to where the formation is heading.
+        const B = u.squad && u.squad.box,
+          goal = B && B.path.length ? B.path[B.path.length > 1 ? 1 : 0] : null,
+          now = w.time;
+        if (goal && !u.detour && now >= (u.slotRouteAt || 0)) {
+          u.slotRouteAt = now + SLOT_ROUTE.every;
+          const from = w.isOpen(u.x, u.y, need) ? null : this.outOfWall(u, need) || w.nearestOpen(u.x, u.y, need),
+            a = from || u,
+            way = w.route(a.x, a.y, goal.x, goal.y, need);
+          if (way && way.length) {
+            const pts = way.map(p => ({ x: p.x, y: p.y }));
+            if (from) pts.unshift({ x: from.x, y: from.y });
+            u.detour = pts;
+          }
+        }
         return;
       }
     }
     const now = w.time;
+    if (this.unstick(u, pt, need, now)) return;
     if (u.detour || now < (u.slotRouteAt || 0) || Math.hypot(pt.x - u.x, pt.y - u.y) < 12 || this.lineOk(u, pt.x, pt.y, need)) return;
     u.slotRouteAt = now + SLOT_ROUTE.every;
     const from = w.isOpen(u.x, u.y, need) ? null : this.outOfWall(u, need) || w.nearestOpen(u.x, u.y, need),
@@ -4973,6 +5024,70 @@ export class Shooter {
     const pts = way.map(p => ({ x: p.x, y: p.y }));
     if (from) pts.unshift({ x: from.x, y: from.y });
     u.detour = pts;
+  }
+
+  // A soldier that makes no headway toward its slot is pressing into ground the coarse route crosses but
+  // the fine step check refuses (prop footprints, base edges). After a moment it looks for a nearby spot it
+  // can walk to, from which the route on is walkable too, and detours through it.
+  unstick(u, pt, need, now) {
+    const S = (u.stk ||= { x: u.x, y: u.y, t: now });
+    if (Math.hypot(u.x - S.x, u.y - S.y) > 4) {
+      S.x = u.x;
+      S.y = u.y;
+      S.t = now;
+      return false;
+    }
+    const goal = u.detour ? u.detour[u.detour.length - 1] : pt;
+    if (now - S.t < STUCK.after || Math.hypot(goal.x - u.x, goal.y - u.y) < STUCK.near) return false;
+    S.t = now;
+    const w = this.world,
+      at = (x, y) => {
+        const v = Object.create(u);
+        v.x = x;
+        v.y = y;
+        return v;
+      };
+    for (let r = STUCK.step; r <= STUCK.reach; r += STUCK.step)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + Math.atan2(goal.y - u.y, goal.x - u.x),
+          x = u.x + Math.cos(a) * r,
+          y = u.y + Math.sin(a) * r;
+        if (!this.footOk(u, x, y, need) || !this.lineOk(u, x, y, need)) continue;
+        const way = w.route(x, y, goal.x, goal.y, need) || [],
+          first = way[0] || goal;
+        if (!this.lineOk(at(x, y), first.x, first.y, need)) continue;
+        u.detour = [{ x, y }, ...way.map(p => ({ x: p.x, y: p.y }))];
+        if (!way.length) u.detour.push({ x: goal.x, y: goal.y });
+        u.slotRouteAt = now + SLOT_ROUTE.every;
+        return true;
+      }
+    return this.freeTrapped(u, goal);
+  }
+
+  // A soldier on a patch of ground with no route out at all (an open cell walled in by closed ones) hops to
+  // the nearest spot within reach that does have a route to where it is going.
+  freeTrapped(u, goal) {
+    const w = this.world,
+      need = (u.need & ~3) | 1;
+    if (w.route(u.x, u.y, goal.x, goal.y, need)) return false;
+    for (let r = TRAP.step; r <= TRAP.reach; r += TRAP.step)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + Math.atan2(goal.y - u.y, goal.x - u.x),
+          x = u.x + Math.cos(a) * r,
+          y = u.y + Math.sin(a) * r;
+        if (!w.isOpen(x, y, need) || !this.footOk(u, x, y, need) || !w.route(x, y, goal.x, goal.y, need)) continue;
+        u.x = x;
+        u.y = y;
+        u.path.length = 0;
+        u.detour = null;
+        if (u.stk) {
+          u.stk.x = x;
+          u.stk.y = y;
+          u.stk.t = w.time;
+        }
+        return true;
+      }
+    return false;
   }
 
   outOfWall(u, need) {
