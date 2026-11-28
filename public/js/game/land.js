@@ -4380,8 +4380,11 @@ export class LandWorld {
               g.turret.base = b.quaternion.clone();
             }
           }
+        // A lone forward hardpoint gun becomes the unit's weapon. In Battlefront a soldier always carries its
+        // blaster as a weapon even when the mod gives it a turning upper body (a turret bone) and puts the
+        // blaster on a hardpoint, so players and bots fire it like any other soldier's gun.
         const lone =
-          u.guns && !u.weapon && !u.turret
+          u.guns && !u.weapon && (!u.turret || (this.shooter && u.kind === 'INFANTRY'))
             ? u.guns.findIndex(g => !g.turret && Math.abs(g.facing) < 30 * DEG && (!rocket || g.modes & 1))
             : -1;
         if (lone >= 0) {

@@ -531,6 +531,49 @@ function capture(u, clip, bones) {
 
 const mat = (p, q) => new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1));
 
+// Barrel axis and length of a weapon model attached under the gun bone (rigid meshes), in the gun bone's
+// space; the axis points to the far end (the barrel), the length runs from the gun bone to that end.
+function gunShape(u, gun, hint) {
+  u.holder.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(gun.matrixWorld).invert(),
+    m = new THREE.Matrix4(),
+    pts = [];
+  gun.traverse(o => {
+    if (!o.isMesh || o.isSkinnedMesh || !o.geometry || !o.geometry.attributes.position) return;
+    m.multiplyMatrices(inv, o.matrixWorld);
+    const P = o.geometry.attributes.position;
+    for (let i = 0; i < P.count; i += Math.max(1, Math.floor(P.count / 400))) pts.push(new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)).applyMatrix4(m));
+  });
+  if (pts.length < 12) return null;
+  const c = new THREE.Vector3();
+  for (const p of pts) c.add(p);
+  c.divideScalar(pts.length);
+  const C = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const p of pts) {
+    const d = [p.x - c.x, p.y - c.y, p.z - c.z];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i * 3 + j] += d[i] * d[j];
+  }
+  let v = new THREE.Vector3(1, 0.1, 0.05).normalize();
+  for (let it = 0; it < 40; it++) {
+    const n = new THREE.Vector3(C[0] * v.x + C[1] * v.y + C[2] * v.z, C[3] * v.x + C[4] * v.y + C[5] * v.z, C[6] * v.x + C[7] * v.y + C[8] * v.z);
+    if (n.lengthSq() < 1e-12) return null;
+    v = n.normalize();
+  }
+  let lo = Infinity,
+    hi = -Infinity;
+  for (const p of pts) {
+    const t = p.dot(v);
+    lo = Math.min(lo, t);
+    hi = Math.max(hi, t);
+  }
+  // The barrel is the end the clips put the muzzle at, or else the end farther from the gun bone.
+  if (hint && hint.lengthSq() > 1e-6 ? hint.dot(v) < 0 : -lo > hi) {
+    v.negate();
+    [lo, hi] = [-hi, -lo];
+  }
+  return hi > 1e-3 ? { axis: v, len: hi } : null;
+}
+
 // Long axis of the gun, in the gun bone's space, from the mesh vertices skinned to it (pointing toward the
 // muzzle); null when the model has too few of them.
 function gunAxis(inst, gun, toMuzzle) {
@@ -586,24 +629,39 @@ export class SoldierRig {
     if (!under(b.chest, b.pelvis) || !under(b.thighR, b.pelvis) || !under(b.thighL, b.pelvis) || !under(b.upR, b.chest) || !under(b.upL, b.chest)) return null;
     const muzzle = inst.bones.find(x => /^MUZZLE/i.test(x.name)) || null;
     let gun = null,
-      free = false;
+      free = false,
+      held = false;
     if (muzzle && under(muzzle, b.handR)) {
       gun = muzzle;
       while (gun.parent && gun.parent !== b.handR) gun = gun.parent;
       if (gun === muzzle) gun = null;
-    } else if (muzzle) {
-      // A weapon with its own bone outside the arm (a shoulder launcher): the rig places it itself.
-      gun = muzzle.parent;
-      if (!gun || gun === b.pelvis || gun === b.chest || under(b.chest, gun) || under(gun, b.upL)) return null;
-      free = true;
+    } else {
+      // A weapon held through a bone under the right hand (mods hang a hardpoint model off it): the muzzle
+      // bones elsewhere in the skeleton are placeholders the clips move; the rig moves them to the barrel.
+      b.handR.traverse(o => {
+        if (!gun && o !== b.handR && inst.bones.includes(o) && /GUN|WEAPON|RIFLE|BLASTER|PISTOL|ATTACH/i.test(o.name)) gun = o;
+      });
+      if (gun) held = true;
+      else {
+        // A weapon on its own bone outside the arms (a shoulder launcher), named as a gun or carrying the muzzle:
+        // the rig places it itself.
+        const loose = inst.bones.find(o => /GUN|WEAPON|RIFLE|BLASTER|LAUNCHER/i.test(o.name) && o !== b.pelvis && !under(o, b.chest) && !under(b.chest, o));
+        gun = loose || (muzzle ? muzzle.parent : null);
+        if (!gun || gun === b.pelvis || gun === b.chest || under(b.chest, gun) || under(gun, b.upL)) return null;
+        free = true;
+      }
     }
+    const real = muzzle && gun && under(muzzle, gun);
     if (gun) b.gun = gun;
-    if (muzzle) b.muzzle = muzzle;
+    if (real) b.muzzle = muzzle;
+    // A placeholder muzzle still shows where the clips put the barrel's end: it settles which end is the barrel.
+    else if (muzzle) b.tip = muzzle;
     const A = capture(u, aim, b),
       I = idle ? capture(u, idle, b) : A;
     if (u.anim) u.anim.pose();
     const rig = new SoldierRig(u, b, A, I, height);
     rig.freeGun = free;
+    rig.placeholders = gun && !real ? inst.bones.filter(x => /^MUZZLE/i.test(x.name) && !under(x, gun)) : [];
     return rig;
   }
 
@@ -654,6 +712,13 @@ export class SoldierRig {
     if (b.gun && A.muzzle) {
       const axis = gunAxis(u.inst, b.gun, A.muzzle.rel.clone().sub(gp).applyQuaternion(gqi));
       if (axis) this.barrel = axis;
+    } else if (b.gun) {
+      // No muzzle on the gun (an attached weapon model): barrel and length from the model itself.
+      const S = gunShape(u, b.gun, A.tip ? A.tip.rel.clone().sub(gp).applyQuaternion(gqi) : null);
+      if (S) {
+        this.barrel = S.axis;
+        this.gunLen = S.len;
+      }
     }
     const up = new THREE.Vector3(0, 0, 1).applyQuaternion(gqi);
     up.addScaledVector(this.barrel, -up.dot(this.barrel)).normalize();
@@ -661,7 +726,8 @@ export class SoldierRig {
     this.gunLeft = new THREE.Vector3().crossVectors(up, this.barrel).normalize();
     this.gunBasisInv = new THREE.Matrix4().makeBasis(this.gunLeft, this.gunUp, this.barrel).invert();
     // Two hands only when the off hand rests near the gun in the aiming pose.
-    this.twoHand = new THREE.Vector3().setFromMatrixPosition(this.offInGun).length() < Math.max(this.gunLen * 1.3, this.reach * 0.55);
+    // Two hands when the off hand rests near the gun in the reference pose, or for any long gun.
+    this.twoHand = new THREE.Vector3().setFromMatrixPosition(this.offInGun).length() < Math.max(this.gunLen * 1.3, this.reach * 0.55) || this.gunLen > this.reach * 0.35;
     const offP = new THREE.Vector3().setFromMatrixPosition(this.offInGun);
     if (!this.twoHand) offP.set(0, 0, 0).addScaledVector(this.barrel, this.gunLen * 0.45);
     this.anchors = {
@@ -1301,6 +1367,16 @@ export class SoldierRig {
     }
     // Weapon pose.
     this.placeGun(I, dt, fwd, side);
+    // Placeholder muzzle bones (weapons attached as hardpoint models) sit at the visible barrel's end, so
+    // shots leave the gun the player sees.
+    if (this.placeholders && this.placeholders.length && b.gun) {
+      b.gun.updateMatrixWorld(true);
+      _v1.copy(this.barrel).multiplyScalar(this.gunLen).applyMatrix4(b.gun.matrixWorld);
+      for (const m of this.placeholders) {
+        setWorldPos(m, _v1);
+        m.updateMatrixWorld(true);
+      }
+    }
     if (this.w < 1) {
       const e = ease(this.w);
       for (const k of this.drivenRest) {

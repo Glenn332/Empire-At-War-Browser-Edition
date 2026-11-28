@@ -7277,7 +7277,7 @@ export class Shooter {
       let R = B.rigs.get(u);
       if (R === undefined) {
         if (fits >= BOT_RIG.fits) continue;
-        const aim = animClip(u.type, 'ATTACKIDLE');
+        const aim = animClip(u.type, 'ATTACKIDLE') || animClip(u.type, 'IDLE');
         if (!aim) continue;
         fits++;
         settlePose(u.inst);
@@ -7731,7 +7731,7 @@ export class Shooter {
     if (this.rigFor !== u) {
       this.rig?.dispose();
       const idle = animClip(u.type, 'IDLE'),
-        aim = animClip(u.type, 'ATTACKIDLE');
+        aim = animClip(u.type, 'ATTACKIDLE') || animClip(u.type, 'IDLE');
       if (!aim) return false;
       this.rigFor = u;
       this.rig = SoldierRig.fit(u, { idle, aim, height: this.eye / 0.9 });
