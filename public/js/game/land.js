@@ -4496,6 +4496,8 @@ export class LandWorld {
         u.ghost = inst.meshByName.get('STEALTH') || null;
         if (u.ghost) u.ghost.visible = false;
         u.foot = /infantry/i.test(t.str('MovementClass')) || inCategory(t, 'INFANTRY');
+        // In the shooter every soldier on foot takes posts, also a foot class the data files as a vehicle.
+        if (this.shooter && u.foot && !u.flies) u.captures = true;
         u.body = u.foot ? 5.5 : Math.min(30, Math.max(12, u.hitRadius * 0.9));
         const span = inst.box ? Math.max(inst.box.max.x - inst.box.min.x, inst.box.max.y - inst.box.min.y) * holder.scale.x : Infinity;
         u.need = this.needOf(t.str('MovementClass'), u.foot || span <= CELL ? 1 : 2);

@@ -366,6 +366,8 @@ class LandView {
       : [];
   }
   cantBuild(b, t, p) {
+    // In the shooter soldiers take the posts: the side's AI does not build on them.
+    if (b.isSite && this.w.shooter) return 'Not available';
     if (b.isSite)
       return !this.w.siteOptions(b.site, p.id).includes(t)
         ? 'Not available'
@@ -375,6 +377,7 @@ class LandView {
     return this.w.cantBuy(b.members[0], t, p.id);
   }
   startBuild(b, t, p) {
+    if (b.isSite && this.w.shooter) return 'Not available';
     return b.isSite ? this.w.startSite(b.site, t, p.id) : this.w.buy(b.members[0], t, p.id);
   }
   ownedCount() {

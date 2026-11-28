@@ -3066,7 +3066,8 @@ export class LandGame {
     const going = w.sites.some(s => s.building && s.building.side === side);
     const brain = this.brains[side] || null;
     const mind = brain ? new Mind(brain, w, side, { difficulty: this.players[side].difficulty || 'Normal' }) : null;
-    if (!going && mind && !ai.led) {
+    // In the shooter soldiers take the posts: the side's AI does not build on them.
+    if (!going && mind && !ai.led && !this.shooter) {
       let best = null;
       for (const s of w.sites)
         for (const uc of w.siteOptions(s, side)) {

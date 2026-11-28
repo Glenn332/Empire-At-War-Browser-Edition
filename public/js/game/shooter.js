@@ -154,6 +154,9 @@ const REACH = 1600,
   SUPP = { near: 26, add: 0.3, decay: 2.5, cover: 0.55, aim: 2 },
   ACC = { base: 0.012, tSpeed: 60, own: 40, settle: 0.35, settleT: 2.5 },
   VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5 },
+  // A bot-flown gunship's attack runs: a new run every few seconds while idle, aimed past the target so it
+  // overflies it and turns back rather than hovering on top.
+  FLY_RUN = { every: 4, past: 250, reach: 2500 },
   RETREAT = { below: 0.3, until: 0.75, time: 25 },
   HEAD = 1.5,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
@@ -2397,8 +2400,12 @@ export class Shooter {
         vs.later = null;
         if (L) this.vorder(q, L[0], L[1]);
       }
+      if (v.flies) {
+        this.flyRun(q, v, vs, now);
+        continue;
+      }
       const t = v.target && !v.target.dead && !v.target.inside ? v.target : null;
-      if (!t || v.flies || now < vs.halt) continue;
+      if (!t || now < vs.halt) continue;
       const d = Math.hypot(t.x - v.x, t.y - v.y);
       if (this.fastCar(v)) {
         if (d > v.range * 1.6) continue;
@@ -2431,6 +2438,7 @@ export class Shooter {
       near = [];
     for (const e of w.foesNear(u.x, u.y, V)) {
       if (e.dead || e.inside || e.side < 0 || e.cloaked || !w.enemy(u, e) || !w.targetEnemy(u, e)) continue;
+      if (!anti && this.harmless(e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d <= V) near.push([d, e]);
     }
@@ -2496,6 +2504,21 @@ export class Shooter {
       }
     }
     return true;
+  }
+
+  // Nothing else gives a bot pilot's flyer orders (the side's army orders leave flyers out), so an idle one
+  // makes attack runs at the nearest foe, or at the nearest post it does not hold.
+  flyRun(q, v, vs, now) {
+    if (now < (vs.runAt || 0) || v.path.length > 1) return;
+    vs.runAt = now + FLY_RUN.every;
+    const f = this.nearestFoe(v),
+      t = f && Math.hypot(f.x - v.x, f.y - v.y) <= FLY_RUN.reach ? f : this.objective(v) || f;
+    if (!t) return;
+    const d = Math.hypot(t.x - v.x, t.y - v.y) || 1,
+      top = (this.world.n - 1) * 20,
+      x = Math.max(20, Math.min(top - 20, t.x + ((t.x - v.x) / d) * FLY_RUN.past)),
+      y = Math.max(20, Math.min(top - 20, t.y + ((t.y - v.y) / d) * FLY_RUN.past));
+    this.vorder(q, x, y);
   }
 
   nearestFoe(u) {
@@ -4530,11 +4553,22 @@ export class Shooter {
 
   // Battlefront: a vehicle that carries troops inside (a garrison transport: GARRISON_VEHICLE or GARRISON_HOVER;
   // GARRISON_UNIT only means a unit can board one) does not fire on soldiers.
+  // A bot rifleman does not stop to shoot a structure that cannot hurt anyone (a hut, a barracks, a factory):
+  // only rocket troopers take those on.
   holdsFire(u, t) {
-    if (!u || !t || u.foot || u.structure || !t.foot || t.structure) return false;
+    if (!u || !t) return false;
+    if (u.foot && t.structure) return this.bots.has(u) && this.harmless(t) && !this.antiArmor(u);
+    if (u.foot || u.structure || !t.foot || t.structure) return false;
     let v = this.carriers.get(u.type);
     if (v === undefined) this.carriers.set(u.type, (v = /\bGARRISON_(VEHICLE|HOVER)\b/i.test(u.type.str('LandBehavior') + ' ' + u.type.str('Behavior'))));
     return v;
+  }
+
+  // A structure with no gun of its own, nobody firing from inside and no post under it (one built on a post
+  // keeps that post until it falls, so it is still worth shooting).
+  harmless(e) {
+    if (!e.structure || e.weapon || (e.weapons && e.weapons.length) || (e.guns && e.guns.length) || (e.holds && e.holds.length)) return false;
+    return !this.world.sites.some(s => s.point && s.structure === e);
   }
 
   respawnOne(s) {
