@@ -186,18 +186,27 @@ function cyclesOf(asf, frames, fps = 120) {
   const lows = P.map(p => Math.min(p.get('ltoes').p1[1], p.get('rtoes').p1[1], p.get('lfoot').p0[1], p.get('rfoot').p0[1])).sort((a, b) => a - b),
     floor = lows[Math.floor(lows.length * 0.05)];
   // Contacts: foot low and slow.
-  const contact = side =>
-    P.map((p, i) => {
+  // Each foot against its own lowest point (a crouched back foot stays on its toes, its heel up), and
+  // slow against the body's own pace.
+  const r0 = P[0].get('root').p0,
+    r1 = P[P.length - 1].get('root').p0,
+    pace = Math.hypot(r1[0] - r0[0], r1[2] - r0[2]) / leg / (P.length / fps);
+  const contact = side => {
+    const raw = P.map((p, i) => {
       const q = P[Math.max(0, i - 2)],
         r = P[Math.min(P.length - 1, i + 2)],
         a = p.get(side + 'foot').p0,
-        h = Math.min(p.get(side + 'toes').p1[1], a[1], p.get(side + 'toes').p0[1]) - floor,
+        h = Math.min(p.get(side + 'toes').p1[1], a[1], p.get(side + 'toes').p0[1]),
         v = Math.hypot(r.get(side + 'foot').p0[0] - q.get(side + 'foot').p0[0], r.get(side + 'foot').p0[2] - q.get(side + 'foot').p0[2]) / (4 / fps);
-      return { h: h / leg, v: v / leg };
+      return { h, v: v / leg };
     });
+    const low = raw.map(c => c.h).sort((x, y) => x - y)[Math.floor(raw.length * 0.05)];
+    return raw.map(c => ({ h: (c.h - low) / leg, v: c.v }));
+  };
   const cL = contact('l'),
-    cR = contact('r');
-  const isDown = c => c.h < 0.06 && c.v < 1.2;
+    cR = contact('r'),
+    slow = Math.max(0.35, Math.min(1.2, pace * 0.45));
+  const isDown = c => c.h < 0.07 && c.v < slow;
   const downs = [];
   for (let i = 1; i < P.length; i++) if (isDown(cL[i]) && !isDown(cL[i - 1])) downs.push(i);
   const cycles = [];
@@ -478,24 +487,26 @@ if (process.argv.includes('--inspect')) {
   process.exit(0);
 }
 const result = [];
-// The cycles the rig blends: one per gait and direction (the rest are printed for reference).
-const KEEP = {
-  walk_f: 'walk',
-  walk_b: 'walk',
-  'walk_side_a_-90': 'walk',
-  walk_side_a_91: 'walk',
-  run_f: 'run',
-  shuffle_b_75: 'run',
-  'shuffle_b_-75': 'run',
-  crouch_f: 'crouch',
-  crouch_b: 'crouch',
-  'crouch_side1_-101': 'crouch',
-  crouch_side1_102: 'crouch',
-  'crouch_side1_-59': 'crouch',
-  crouch_side1_53: 'crouch'
-};
-// Backwards running has no clip of its own; the backwards walk stands in, stretched to speed.
-const ALSO = { walk_b: 'run' };
+// The cycles the rig blends: for each gait and travel direction (degrees, 0 forward, + left), the group
+// of the named clips closest to that direction (within 30 degrees, more cycles first).
+const WANT = [
+  ['walk', 0, ['walk_f']],
+  ['walk', 180, ['walk_b']],
+  ['walk', 90, ['walk_side_a']],
+  ['walk', -90, ['walk_side_a']],
+  ['run', 0, ['run_f']],
+  ['run', 75, ['shuffle_b']],
+  ['run', -75, ['shuffle_b']],
+  // Backwards running has no clip of its own; the backwards walk stands in, stretched to speed.
+  ['run', 180, ['walk_b']],
+  ['crouch', 0, ['crouch_f']],
+  ['crouch', 180, ['crouch_b']],
+  ['crouch', 60, ['crouch_side1', 'crouch_side2']],
+  ['crouch', -60, ['crouch_side1', 'crouch_side2']],
+  ['crouch', 100, ['crouch_side1', 'crouch_side2']],
+  ['crouch', -100, ['crouch_side1', 'crouch_side2']]
+];
+const cands = [];
 let rest = null;
 for (const [name, file, gait] of CLIPS) {
   const subj = file.split('_')[0],
@@ -512,8 +523,22 @@ for (const [name, file, gait] of CLIPS) {
     console.log(
       `${label.padEnd(18)} ${file} cycles ${String(g.list.length).padStart(2)}  stride ${m.stride.toFixed(2)} leg  speed ${m.speed.toFixed(2)} leg/s  dir ${m.dir.map(x => x.toFixed(2))}  pelvisH ${m.pelvisH.toFixed(2)}  lean ${((m.lean * 180) / Math.PI).toFixed(1)}`
     );
-    if (!KEEP[label]) continue;
-    for (const gs of [KEEP[label], ALSO[label]].filter(Boolean))
+    cands.push({ name, label, file, cycles: g.list.length, ang: (Math.atan2(m.dir[0], -m.dir[1]) * 180) / Math.PI, m });
+  }
+}
+const seen = new Set();
+for (const [gs, want, names] of WANT) {
+  const diff = c => Math.abs(((c.ang - want + 540) % 360) - 180);
+  const pick = cands
+    .filter(c => names.includes(c.name) && diff(c) <= 30 && !seen.has(gs + c.label))
+    .sort((a, b) => b.cycles - a.cycles || diff(a) - diff(b))[0];
+  if (!pick) {
+    console.log(`no ${gs} cycle near ${want} degrees from ${names.join('/')}`);
+    continue;
+  }
+  seen.add(gs + pick.label);
+  const { m, label, file } = pick;
+  {
     result.push({
       name: label,
       src: file,

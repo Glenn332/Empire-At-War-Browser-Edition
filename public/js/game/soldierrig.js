@@ -73,6 +73,9 @@ export const RIG = {
   // Weapon weight: springs for raising and aiming down the sights (a little overshoot), the lag of the gun
   // when the body speeds up or slows down, and how much of each shot the chest takes in third person.
   weight: { raise: 120, ads: 150, damp: 0.72, inertia: 0.0035, inertiaMax: 0.09, chestKick: 0.45 },
+  // Kneeling (crouched and still), in leg lengths: front and back foot offsets (left, back, up), the drop
+  // of the hips, their turn (bladed stance), forward lean, back toes tucked (radians) and knee directions.
+  kneel: { front: [0.1, -0.42, 0], back: [-0.06, 0.5, 0.1], drop: 0.36, blade: -0.35, lean: 0.12, toes: 1.0, poleFront: [0.25, -1, 0.5], poleBack: [-0.1, -0.5, -1] },
   // Third person aiming down the sights: the grip against the eye (right, up, forward in reach units),
   // and the head's cant and dip onto the stock.
   tpAds: [0.2, -0.56, 0.36],
@@ -922,7 +925,11 @@ export class SoldierRig {
       sway = leg * (W.sway + (Rn.sway - W.sway) * rk) * mw * Math.cos((this.phase - stanceMid) * Math.PI * 2) * (Math.abs(fwd) * 0.7 + 0.3);
     const gz0 = G ? G.pelvis[2] * leg * mw : 0;
     this.bobZ = G ? gz0 : bob;
-    const leanF = G ? (G.lean + RIG.mocap.sprintLean * sw) * mw + RIG.crouch.lean * cw * (1 - mw) : (RIG.lean.run * rk + RIG.sprint.lean * sw) * mw * fwd + RIG.crouch.lean * cw,
+    // Crouched and still: a kneel. Weight eases out as the soldier starts to move (into the crouch walk).
+    const kw = cw * (1 - mw) * (1 - this.airW),
+      K = RIG.kneel;
+    this.kneelW = kw;
+    const leanF = (K.lean * kw) + (G ? (G.lean + RIG.mocap.sprintLean * sw) * mw + RIG.crouch.lean * cw * (1 - mw) : (RIG.lean.run * rk + RIG.sprint.lean * sw) * mw * fwd + RIG.crouch.lean * cw * (1 - kw)),
       leanS = G ? 0 : RIG.lean.side * mw * side * (0.4 + rk);
     this.leanF = approach(this.leanF, leanF, 6, dt);
     this.leanS = approach(this.leanS, leanS, 6, dt);
@@ -942,9 +949,7 @@ export class SoldierRig {
         out = gaitOut[k],
         p = (this.phase + off) % 1;
       out.copy(home);
-      out.x += (k === 'L' ? 1 : -1) * crouchSpread;
-      if (k === 'L') out.y += cw * leg * 0.12;
-      else out.y -= cw * leg * 0.06;
+      out.x += (k === 'L' ? 1 : -1) * crouchSpread * (1 - kw);
       let along,
         up = 0,
         pitch = 0;
@@ -982,6 +987,13 @@ export class SoldierRig {
         out.x += this.mdx * along * mw;
         out.y += this.mdy * along * mw;
         out.z = home.z + up * mw;
+      }
+      // Kneel: left foot planted forward and out, right foot back on its toes under the lowered knee.
+      {
+        const kf = k === 'L' ? K.front : K.back;
+        out.x += kf[0] * leg * kw;
+        out.y += kf[1] * leg * kw;
+        out.z += kf[2] * leg * kw;
       }
       // Idle: plant the foot where it is and step when the body has turned or drifted off it.
       if (mw < 0.5 && !I.air) {
@@ -1114,7 +1126,7 @@ export class SoldierRig {
 
     // Pelvis placement.
     const P0 = this.pelvis0,
-      drop = cw * leg * (G ? RIG.mocap.crouchDrop : RIG.crouch.drop);
+      drop = cw * leg * (G ? RIG.mocap.crouchDrop : RIG.crouch.drop) * (1 - kw) + K.drop * leg * kw;
     if (G) {
       const px = G.pelvis[0],
         py = G.pelvis[1],
@@ -1139,7 +1151,7 @@ export class SoldierRig {
     _q1.setFromAxisAngle(_v3.set(-1, 0, 0), -this.leanF * 0.6);
     _q2.setFromAxisAngle(_v4.set(0, -1, 0), this.leanS * 0.5);
     const counter = G ? 0 : RIG.chest.counter * mw * Math.sin(this.phase * Math.PI * 2) * (0.4 + 0.6 * rk);
-    _q3.setFromAxisAngle(_Z, counter * 0.6);
+    _q3.setFromAxisAngle(_Z, counter * 0.6 + K.blade * kw);
     _q1.multiply(_q2).premultiply(_q3);
     if (G) _q1.multiply(_q4.set(G.pq[0], G.pq[1], G.pq[2], G.pq[3]).slerp(_qI, 1 - mw));
     _q2.copy(this.bq).multiply(_q1).multiply(this.I.pelvis.relQ);
@@ -1159,7 +1171,10 @@ export class SoldierRig {
       this.toWorld(F.out, _T.set(0, 0, 0));
       const target = _K.copy(_T);
       // Knee points forward and a little out, more so in a crouch.
-      _v1.set((k === 'L' ? 1 : -1) * (0.15 + cw * RIG.crouch.knee), -1, 0.2).normalize().applyQuaternion(this.bq);
+      _v1.set((k === 'L' ? 1 : -1) * (0.15 + cw * RIG.crouch.knee), -1, 0.2);
+      // Kneeling: the back knee points down to the ground, the front knee forward and up.
+      if (kw > 0) _v1.lerp(_v2.fromArray(k === 'L' ? K.poleFront : K.poleBack), kw);
+      _v1.normalize().applyQuaternion(this.bq);
       thigh.getWorldPosition(_v2);
       const pole = _v2.addScaledVector(_v1, leg * 2);
       if (G && F.knee && mw > 0.05) {
@@ -1171,7 +1186,7 @@ export class SoldierRig {
         pole.lerp(_v5, rw);
       }
       // Foot rotation: rest pose, rolled heel-to-toe and tilted to the ground.
-      const fp = clamp(pitchOf[k] + Math.atan(F.slope || 0) * (1 - this.airW) - this.airW * 0.35, -0.9, 0.9),
+      const fp = clamp(pitchOf[k] + Math.atan(F.slope || 0) * (1 - this.airW) - this.airW * 0.35, -0.9, 0.9) - (k === 'R' ? K.toes * kw : 0),
         fr = clamp(Math.atan(F.slopeS || 0) * (1 - this.airW), -0.5, 0.5);
       _q1.setFromAxisAngle(_v3.set(-1, 0, 0), fp);
       _q2.setFromAxisAngle(_v4.set(0, -1, 0), -fr);
