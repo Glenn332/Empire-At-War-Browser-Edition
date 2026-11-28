@@ -1,0 +1,456 @@
+// Turns motion-capture clips in ASF/AMC form (the CMU Graphics Lab Motion Capture Database,
+// mocap.cs.cmu.edu) into looping gait cycles for the Battlefront soldier rig.
+//
+//   node tools/mocap-cycles.mjs <folder with .asf/.amc files> [out.js]
+//
+// Each clip is cut into cycles from one left-foot touchdown to the next, the cycles are averaged
+// into one loop, and the pelvis, chest and foot motion is written in the rig's body frame
+// (forward -y, right -x, up +z) in units of leg length, with stride, speed and direction.
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const CLIPS = [
+  // name, file, gait, mocap subject
+  ['walk_f', '136_20', 'walk'],
+  ['walk_b', '136_25', 'walk'],
+  ['walk_side', '69_50', 'walk'],
+  ['walk_side_a', '141_33', 'walk'],
+  ['walk_side_b', '143_40', 'walk'],
+  ['walk_side_c', '111_26', 'walk'],
+  ['walk_side_d', '113_18', 'walk'],
+  ['walk_side_e', '69_42', 'walk'],
+  ['walk_side_f', '69_48', 'walk'],
+  ['run_f', '127_06', 'run'],
+  ['shuffle_a', '78_29', 'run'],
+  ['shuffle_b', '78_30', 'run'],
+  ['crouch_f', '136_09', 'crouch'],
+  ['crouch_b', '136_11', 'crouch'],
+  ['crouch_side1', '139_14', 'crouch'],
+  ['crouch_side2', '139_15', 'crouch']
+];
+const N = 40;
+
+const dir = process.argv[2];
+const out = process.argv[3] || path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../public/js/game/mocapclips.js');
+if (!dir) {
+  console.error('usage: node tools/mocap-cycles.mjs <mocap folder> [out.js]');
+  process.exit(1);
+}
+
+// ---------- small math ----------
+const deg = Math.PI / 180;
+const m3mul = (a, b) => {
+  const r = new Array(9);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
+  return r;
+};
+const m3t = a => [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]];
+const m3v = (a, v) => [a[0] * v[0] + a[1] * v[1] + a[2] * v[2], a[3] * v[0] + a[4] * v[1] + a[5] * v[2], a[6] * v[0] + a[7] * v[1] + a[8] * v[2]];
+const rx = t => [1, 0, 0, 0, Math.cos(t), -Math.sin(t), 0, Math.sin(t), Math.cos(t)];
+const ry = t => [Math.cos(t), 0, Math.sin(t), 0, 1, 0, -Math.sin(t), 0, Math.cos(t)];
+const rz = t => [Math.cos(t), -Math.sin(t), 0, Math.sin(t), Math.cos(t), 0, 0, 0, 1];
+// Static x, then y, then z: R = Rz * Ry * Rx (the convention of the ASF/AMC format).
+const euler = (x, y, z) => m3mul(rz(z * deg), m3mul(ry(y * deg), rx(x * deg)));
+const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+function m3quat(m) {
+  const [a, b, c, d, e, f, g, h, i] = m,
+    tr = a + e + i;
+  let x, y, z, w;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    w = 0.25 * s;
+    x = (h - f) / s;
+    y = (c - g) / s;
+    z = (d - b) / s;
+  } else if (a > e && a > i) {
+    const s = Math.sqrt(1 + a - e - i) * 2;
+    w = (h - f) / s;
+    x = 0.25 * s;
+    y = (b + d) / s;
+    z = (c + g) / s;
+  } else if (e > i) {
+    const s = Math.sqrt(1 + e - a - i) * 2;
+    w = (c - g) / s;
+    x = (b + d) / s;
+    y = 0.25 * s;
+    z = (f + h) / s;
+  } else {
+    const s = Math.sqrt(1 + i - a - e) * 2;
+    w = (d - b) / s;
+    x = (c + g) / s;
+    y = (f + h) / s;
+    z = 0.25 * s;
+  }
+  return [x, y, z, w];
+}
+
+// ---------- ASF / AMC ----------
+function parseASF(text) {
+  const bones = new Map(),
+    children = new Map();
+  let len = 1;
+  const lines = text.split(/\r?\n/);
+  let cur = null,
+    sect = '',
+    inLimits = false;
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (!l || l.startsWith('#')) continue;
+    if (l.startsWith(':')) {
+      sect = l.split(/\s+/)[0];
+      continue;
+    }
+    const t = l.split(/\s+/);
+    if (sect === ':units' && t[0] === 'length') len = +t[1];
+    if (sect === ':bonedata') {
+      if (t[0] === 'begin') cur = { dofs: [] };
+      else if (t[0] === 'end') {
+        bones.set(cur.name, cur);
+        cur = null;
+      } else if (cur) {
+        if (t[0] === 'name') cur.name = t[1];
+        else if (t[0] === 'direction') cur.dir = t.slice(1, 4).map(Number);
+        else if (t[0] === 'length') cur.length = +t[1];
+        else if (t[0] === 'axis') {
+          cur.axis = t.slice(1, 4).map(Number);
+          if ((t[4] || 'XYZ').toUpperCase() !== 'XYZ') throw new Error('axis order ' + t[4]);
+        } else if (t[0] === 'dof') cur.dofs = t.slice(1).map(s => s.toLowerCase());
+      }
+    }
+    if (sect === ':hierarchy' && t[0] !== 'begin' && t[0] !== 'end') children.set(t[0], t.slice(1));
+  }
+  for (const b of bones.values()) {
+    b.C = euler(...b.axis);
+    b.Ci = m3t(b.C);
+  }
+  return { bones, children, scale: 1 / len };
+}
+
+function parseAMC(text) {
+  const frames = [];
+  let cur = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l || l.startsWith('#') || l.startsWith(':')) continue;
+    if (/^\d+$/.test(l)) {
+      cur = new Map();
+      frames.push(cur);
+      continue;
+    }
+    const t = l.split(/\s+/);
+    cur.set(t[0], t.slice(1).map(Number));
+  }
+  return frames;
+}
+
+// World rotation (rest = identity) and start/end point of every bone for one frame.
+function fk(asf, f) {
+  const out = new Map(),
+    r = f.get('root');
+  const rootR = euler(r[3], r[4], r[5]),
+    rootP = [r[0], r[1], r[2]];
+  out.set('root', { R: rootR, p0: rootP, p1: rootP });
+  const walk = (name, parent) => {
+    const b = asf.bones.get(name),
+      v = f.get(name) || [],
+      a = [0, 0, 0];
+    b.dofs.forEach((d, i) => {
+      a['xyz'.indexOf(d[1])] = v[i] || 0;
+    });
+    const R = m3mul(parent.R, m3mul(b.C, m3mul(euler(a[0], a[1], a[2]), b.Ci))),
+      d = m3v(R, b.dir),
+      p0 = parent.p1,
+      p1 = [p0[0] + d[0] * b.length, p0[1] + d[1] * b.length, p0[2] + d[2] * b.length];
+    const me = { R, p0, p1 };
+    out.set(name, me);
+    for (const c of asf.children.get(name) || []) walk(c, me);
+  };
+  for (const c of asf.children.get('root') || []) walk(c, out.get('root'));
+  return out;
+}
+
+// ---------- cycles ----------
+// Mocap frame is y-up and faces +z at rest with the left side on +x. The rig's body frame is
+// z-up facing -y with the right side on -x: (left, up, forward) -> (x, -forward... ) below.
+const toS = v => [v[0], -v[2], v[1]];
+// Same change of basis for rotations: S = A * M * A^-1 with A = +90 degrees about x.
+const A = rx(Math.PI / 2),
+  Ai = m3t(A);
+const rotS = M => m3mul(A, m3mul(M, Ai));
+
+function cyclesOf(asf, frames, fps = 120) {
+  const P = frames.map(f => fk(asf, f)),
+    leg = asf.bones.get('lfemur').length + asf.bones.get('ltibia').length;
+  // Floor from the lowest toe and heel points.
+  const lows = P.map(p => Math.min(p.get('ltoes').p1[1], p.get('rtoes').p1[1], p.get('lfoot').p0[1], p.get('rfoot').p0[1])).sort((a, b) => a - b),
+    floor = lows[Math.floor(lows.length * 0.05)];
+  // Contacts: foot low and slow.
+  const contact = side =>
+    P.map((p, i) => {
+      const q = P[Math.max(0, i - 2)],
+        r = P[Math.min(P.length - 1, i + 2)],
+        a = p.get(side + 'foot').p0,
+        h = Math.min(p.get(side + 'toes').p1[1], a[1], p.get(side + 'toes').p0[1]) - floor,
+        v = Math.hypot(r.get(side + 'foot').p0[0] - q.get(side + 'foot').p0[0], r.get(side + 'foot').p0[2] - q.get(side + 'foot').p0[2]) / (4 / fps);
+      return { h: h / leg, v: v / leg };
+    });
+  const cL = contact('l'),
+    cR = contact('r');
+  const isDown = c => c.h < 0.06 && c.v < 1.2;
+  const downs = [];
+  for (let i = 1; i < P.length; i++) if (isDown(cL[i]) && !isDown(cL[i - 1])) downs.push(i);
+  const cycles = [];
+  for (let k = 0; k + 1 < downs.length; k++) {
+    const a = downs[k],
+      b = downs[k + 1],
+      n = b - a;
+    if (n < fps * 0.35 || n > fps * 2.2) continue;
+    const r0 = P[a].get('root').p0,
+      r1 = P[b].get('root').p0,
+      disp = [r1[0] - r0[0], r1[2] - r0[2]],
+      dist = Math.hypot(disp[0], disp[1]);
+    // Facing from the pelvis forward axis, averaged over the cycle.
+    let fx = 0,
+      fz = 0;
+    for (let i = a; i < b; i++) {
+      const f = m3v(P[i].get('root').R, [0, 0, 1]);
+      fx += f[0];
+      fz += f[2];
+    }
+    const yaw = Math.atan2(fx, fz),
+      Yi = ry(-yaw),
+      YiS = rotS(Yi);
+    const s = { n, dist: dist / leg, dur: n / fps, frames: [] };
+    s.dir = (() => {
+      const v = m3v(Yi, [disp[0], 0, disp[1]]),
+        l = Math.hypot(v[0], v[2]) || 1;
+      return [v[0] / l, v[2] / l];
+    })();
+    for (let j = 0; j < N; j++) {
+      const t = (j / N) * n,
+        i0 = a + Math.floor(t),
+        i1 = Math.min(b, i0 + 1),
+        k2 = t - Math.floor(t),
+        lerp = (u, v) => u.map((x, q) => x + (v[q] - x) * k2);
+      const p = P[i0],
+        q = P[i1];
+      // Moving reference: root start plus straight-line travel.
+      const ref = [r0[0] + disp[0] * (t / n), floor, r0[2] + disp[1] * (t / n)];
+      const rel = v => {
+        const d = m3v(Yi, [v[0] - ref[0], v[1] - ref[1], v[2] - ref[2]]);
+        return toS(d).map(x => x / leg);
+      };
+      const pick = (name, key) => lerp(p.get(name)[key], q.get(name)[key]);
+      const R = name => rotS(m3mul(Yi, p.get(name).R));
+      s.frames.push({
+        pelvis: rel(pick('root', 'p0')),
+        pelvisR: R('root'),
+        chestR: R('thorax'),
+        footL: rel(pick('lfoot', 'p0')),
+        footR: rel(pick('rfoot', 'p0')),
+        kneeL: rel(pick('ltibia', 'p0')),
+        kneeR: rel(pick('rtibia', 'p0')),
+        footLR: R('lfoot'),
+        footRR: R('rfoot'),
+        cL: isDown(cL[i0]) ? 1 : 0,
+        cR: isDown(cR[i0]) ? 1 : 0
+      });
+    }
+    cycles.push(s);
+  }
+  return { cycles, leg, rest: restOf(asf, leg) };
+}
+
+function restOf(asf, leg) {
+  const f = new Map([['root', [0, 0, 0, 0, 0, 0]]]),
+    p = fk(asf, f),
+    floor = Math.min(p.get('ltoes').p1[1], p.get('lfoot').p0[1]);
+  return { pelvisH: (0 - floor) / leg, ankleH: (p.get('lfoot').p0[1] - floor) / leg };
+}
+
+// Average quaternion over a set (all in one hemisphere).
+function qavg(list) {
+  const s = [0, 0, 0, 0],
+    r = list[0];
+  for (const q of list) {
+    const sg = q[0] * r[0] + q[1] * r[1] + q[2] * r[2] + q[3] * r[3] < 0 ? -1 : 1;
+    for (let i = 0; i < 4; i++) s[i] += q[i] * sg;
+  }
+  const l = Math.hypot(...s) || 1;
+  return s.map(x => x / l);
+}
+const qmul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+];
+const qinv = q => [-q[0], -q[1], -q[2], q[3]];
+
+function merge(cycles) {
+  const avgV = key => {
+    const out = [];
+    for (let j = 0; j < N; j++) {
+      const v = [0, 0, 0];
+      for (const c of cycles) for (let i = 0; i < 3; i++) v[i] += c.frames[j][key][i] / cycles.length;
+      out.push(v);
+    }
+    return out;
+  };
+  const avgQ = key => {
+    const out = [];
+    for (let j = 0; j < N; j++) out.push(qavg(cycles.map(c => m3quat(c.frames[j][key]))));
+    return out;
+  };
+  const avgS = key => {
+    const out = [];
+    for (let j = 0; j < N; j++) out.push(cycles.reduce((a, c) => a + c.frames[j][key], 0) / cycles.length);
+    return out;
+  };
+  const pelvis = avgV('pelvis'),
+    pelvisR = avgQ('pelvisR'),
+    chestR = avgQ('chestR'),
+    footLR = avgQ('footLR'),
+    footRR = avgQ('footRR');
+  // Rotations relative to their cycle mean (posture differences between people drop out),
+  // keeping the mean forward lean of the pelvis as its own number.
+  const rel = Q => {
+    const m = qavg(Q),
+      mi = qinv(m);
+    return { q: Q.map(q => qmul(q, mi)), mean: m };
+  };
+  const P = rel(pelvisR),
+    C = rel(chestR);
+  // Feet: relative to the foot's mean orientation while it is planted (flat on the ground).
+  const footRel = (Q, cs) => {
+    const flat = qavg(Q.filter((_, j) => cs[j] > 0.5).length ? Q.filter((_, j) => cs[j] > 0.5) : Q),
+      fi = qinv(flat);
+    return Q.map(q => qmul(q, fi));
+  };
+  const cL = avgS('cL'),
+    cR = avgS('cR');
+  const meanH = pelvis.reduce((a, v) => a + v[2], 0) / N;
+  // Lean: pitch of the mean pelvis forward axis (forward is -y in the body frame).
+  const fwd = (() => {
+    const [x, y, z, w] = P.mean,
+      v = [0, -1, 0],
+      // rotate v by quaternion
+      ix = w * v[0] + y * v[2] - z * v[1],
+      iy = w * v[1] + z * v[0] - x * v[2],
+      iz = w * v[2] + x * v[1] - y * v[0],
+      iw = -x * v[0] - y * v[1] - z * v[2];
+    return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x];
+  })();
+  const lean = Math.atan2(-fwd[2], Math.hypot(fwd[0], fwd[1]));
+  const dist = cycles.reduce((a, c) => a + c.dist, 0) / cycles.length,
+    dur = cycles.reduce((a, c) => a + c.dur, 0) / cycles.length,
+    dx = cycles.reduce((a, c) => a + c.dir[0], 0),
+    dz = cycles.reduce((a, c) => a + c.dir[1], 0),
+    dl = Math.hypot(dx, dz) || 1,
+    // Travel direction in the body frame: mocap (left, forward) -> rig (x = left, y = -forward).
+    travel = [dx / dl, -dz / dl];
+  return {
+    stride: dist,
+    speed: dist / dur,
+    dir: travel,
+    pelvisH: meanH,
+    lean,
+    pelvis: pelvis.map(v => [v[0], v[1], v[2] - meanH]),
+    pelvisR: P.q,
+    chestR: C.q,
+    footL: avgV('footL'),
+    footR: avgV('footR'),
+    kneeL: avgV('kneeL'),
+    kneeR: avgV('kneeR'),
+    footLR: footRel(footLR, cL),
+    footRR: footRel(footRR, cR),
+    cL,
+    cR
+  };
+}
+
+// Groups cycles by travel direction (clips that change direction, like sideways-then-backwards).
+function groups(cycles) {
+  const G = [];
+  for (const c of cycles) {
+    const a = Math.atan2(c.dir[0], c.dir[1]);
+    let g = G.find(g => Math.abs(Math.atan2(Math.sin(g.a - a), Math.cos(g.a - a))) < 0.5);
+    if (!g) G.push((g = { a, list: [] }));
+    g.list.push(c);
+  }
+  return G;
+}
+
+const r3 = x => Math.round(x * 1000) / 1000;
+const flat = arr => arr.flat().map(r3);
+const result = [];
+// The cycles the rig blends: one per gait and direction (the rest are printed for reference).
+const KEEP = {
+  walk_f: 'walk',
+  walk_b: 'walk',
+  'walk_side_a_-90': 'walk',
+  walk_side_a_91: 'walk',
+  run_f: 'run',
+  shuffle_b_75: 'run',
+  'shuffle_b_-75': 'run',
+  crouch_f: 'crouch',
+  crouch_b: 'crouch',
+  'crouch_side1_-101': 'crouch',
+  crouch_side1_102: 'crouch',
+  'crouch_side1_-59': 'crouch',
+  crouch_side1_53: 'crouch'
+};
+// Backwards running has no clip of its own; the backwards walk stands in, stretched to speed.
+const ALSO = { walk_b: 'run' };
+let rest = null;
+for (const [name, file, gait] of CLIPS) {
+  const subj = file.split('_')[0],
+    asf = parseASF(fs.readFileSync(path.join(dir, subj + '.asf'), 'utf8')),
+    frames = parseAMC(fs.readFileSync(path.join(dir, file + '.amc'), 'utf8')),
+    { cycles, rest: rs } = cyclesOf(asf, frames);
+  rest ||= rs;
+  const G = groups(cycles);
+  for (const g of G) {
+    if (g.list.length < 1) continue;
+    const m = merge(g.list);
+    if (m.speed < 0.3) continue;
+    const label = G.length > 1 ? `${name}_${Math.round((Math.atan2(m.dir[0], -m.dir[1]) * 180) / Math.PI)}` : name;
+    console.log(
+      `${label.padEnd(18)} ${file} cycles ${String(g.list.length).padStart(2)}  stride ${m.stride.toFixed(2)} leg  speed ${m.speed.toFixed(2)} leg/s  dir ${m.dir.map(x => x.toFixed(2))}  pelvisH ${m.pelvisH.toFixed(2)}  lean ${((m.lean * 180) / Math.PI).toFixed(1)}`
+    );
+    if (!KEEP[label]) continue;
+    for (const gs of [KEEP[label], ALSO[label]].filter(Boolean))
+    result.push({
+      name: label,
+      src: file,
+      gait: gs,
+      n: N,
+      stride: r3(m.stride),
+      speed: r3(m.speed),
+      dir: m.dir.map(r3),
+      pelvisH: r3(m.pelvisH),
+      lean: r3(m.lean),
+      pelvis: flat(m.pelvis),
+      pelvisR: flat(m.pelvisR),
+      chestR: flat(m.chestR),
+      footL: flat(m.footL),
+      footR: flat(m.footR),
+      kneeL: flat(m.kneeL),
+      kneeR: flat(m.kneeR),
+      footLR: flat(m.footLR),
+      footRR: flat(m.footRR),
+      cL: m.cL.map(r3),
+      cR: m.cR.map(r3)
+    });
+  }
+}
+
+const header = `// Gait cycles for the Battlefront soldier rig, made by tools/mocap-cycles.mjs.
+// Source: CMU Graphics Lab Motion Capture Database, mocap.cs.cmu.edu (created with funding from
+// NSF EIA-0196217). The database allows the data to be copied, modified and redistributed.
+// Units: leg lengths; body frame forward -y, right -x, up +z; ${N} samples per cycle, left foot
+// touchdown at sample 0.
+`;
+fs.writeFileSync(out, header + `export const REST = ${JSON.stringify({ pelvisH: r3(rest.pelvisH), ankleH: r3(rest.ankleH) })};\nexport const GAITS = ${JSON.stringify(result)};\n`);
+console.log('wrote', out, (fs.statSync(out).size / 1024).toFixed(0) + ' KB');

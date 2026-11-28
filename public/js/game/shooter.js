@@ -854,7 +854,9 @@ export class Shooter {
         const md = Math.atan2(dy, dx),
           face = ws ? sw.face : P.yaw,
           rel = wrap(md - face);
-        want = ws || aiming || fp ? (Math.abs(rel) > 2.2 ? face : face + Math.max(-1, Math.min(1, rel))) : md;
+        // With the full-body rig the legs strafe and backpedal, so the body only turns a little into the move.
+        const turnIn = this.rig && !ws ? 0.35 : 1;
+        want = ws || aiming || fp ? (Math.abs(rel) > 2.2 ? face : face + Math.max(-turnIn, Math.min(turnIn, rel))) : md;
       }
       const da = wrap(want - u.heading),
         st = (sw ? MELEE.turn : 10) * dt;

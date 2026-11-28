@@ -153,6 +153,9 @@ Bundled libraries keep their own licenses: three.js and Fengari are MIT (`public
 `public/vendor/fengari/LICENSE`), and the FFmpeg core is GPL-2.0-or-later (`public/vendor/ffmpeg/COPYING.GPLv2`,
 source in `public/vendor/ffmpeg/SOURCE.md`).
 
+The soldier gait cycles in `public/js/game/mocapclips.js` are made from the CMU Graphics Lab Motion Capture
+Database (mocap.cs.cmu.edu, created with funding from NSF EIA-0196217) by `tools/mocap-cycles.mjs`.
+
 ## Legal
 
 This is a non-commercial fan project. It is not affiliated with or endorsed by Lucasfilm, Disney, Petroglyph or
