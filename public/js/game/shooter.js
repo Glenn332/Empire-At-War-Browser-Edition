@@ -50,6 +50,8 @@ const REACH = 1600,
   HEAT = { burst: 3.5, cool: 0.55, delay: 0.3, unlock: 0.25, minShots: 6 },
   AMMO = { rocket: 6, grenade: 4, refill: 2.5, reload: 3 },
   CELL_SWAP = { time: 1.3, min: 0.35 },
+  // Soldiers near the camera get the full-body rig too: within range, up to max of them, picked a few times a second.
+  BOT_RIG = { range: 320, keep: 1.2, max: 18, pick: 0.3, fits: 4, ready: 1.5 },
   REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
@@ -758,6 +760,11 @@ export class Shooter {
 
   shotFired(s) {
     const u = s.from;
+    const BR = this.botRigs;
+    if (BR && u) {
+      BR.fired.set(u, this.world.time);
+      BR.live.get(u)?.kick(KICK.heat);
+    }
     if (!u || u.dead || s.w !== u.weapon || !this.antiArmor(u) || !this.aiShooter(u)) return;
     const left = Math.max(0, this.rocketsLeft(u) - 1);
     this.ammoOf.set(u, left);
@@ -7048,6 +7055,130 @@ export class Shooter {
       this.frameCore(real, cam);
     }
     this.ov?.after(cam);
+    this.stepBotRigs(real, cam);
+  }
+
+  // Full-body rig for the soldiers closest to the camera (bots and other players); the rest keep their clips.
+  stepBotRigs(real, cam) {
+    const B = (this.botRigs ||= { live: new Map(), rigs: new WeakMap(), bad: new Set(), fired: new WeakMap(), at: 0, I: null, aim: { x: 0, y: 0, z: 0 } });
+    if (this.cfg.rig === false) {
+      for (const u of [...B.live.keys()]) this.dropBotRig(u);
+      return;
+    }
+    const now = performance.now();
+    if (now >= B.at) {
+      B.at = now + BOT_RIG.pick * 1000;
+      this.pickBotRigs(cam);
+    }
+    for (const [u, R] of B.live) {
+      if (!this.botRigOk(u)) {
+        this.dropBotRig(u);
+        continue;
+      }
+      R.solve(this.botRigInput(u, R, real));
+      u.inst.syncFromBones();
+    }
+  }
+
+  botRigOk(u) {
+    return !!(u.foot && !u.dead && !u.gone && !u.inside && u.inst && u.holder && u.holder.visible !== false && u !== this.body && !u.pilot && !u.flies && !(u.cast > this.world.time) && !this.meleeOf(u));
+  }
+
+  pickBotRigs(cam) {
+    const B = this.botRigs,
+      w = this.world,
+      cx = cam.position.x,
+      cy = cam.position.y,
+      fx = -cam.matrixWorld.elements[8],
+      fy = -cam.matrixWorld.elements[9],
+      fl = Math.hypot(fx, fy) || 1,
+      r = BOT_RIG.range,
+      list = [];
+    for (const u of w.units) {
+      if (!this.botRigOk(u) || B.bad.has(u.type)) continue;
+      const dx = u.x - cx,
+        dy = u.y - cy,
+        d = Math.hypot(dx, dy),
+        live = B.live.has(u);
+      if (d > r * (live ? BOT_RIG.keep : 1)) continue;
+      if ((dx * fx + dy * fy) / fl < -Math.min(d, 40)) continue;
+      list.push({ u, d: live ? d * 0.8 : d });
+    }
+    list.sort((a, b) => a.d - b.d);
+    const want = new Set();
+    let fits = 0;
+    for (const { u } of list) {
+      if (want.size >= BOT_RIG.max) break;
+      if (B.live.has(u)) {
+        want.add(u);
+        continue;
+      }
+      let R = B.rigs.get(u);
+      if (R === undefined) {
+        if (fits >= BOT_RIG.fits) continue;
+        const aim = animClip(u.type, 'ATTACKIDLE');
+        if (!aim) continue;
+        fits++;
+        settlePose(u.inst);
+        R = SoldierRig.fit(u, { idle: animClip(u.type, 'IDLE'), aim, height: this.heightOf(u) });
+        B.rigs.set(u, R);
+        if (!R) B.bad.add(u.type);
+      }
+      if (!R) continue;
+      settlePose(u.inst);
+      R.reset();
+      u.rigged = true;
+      B.live.set(u, R);
+      want.add(u);
+    }
+    for (const u of [...B.live.keys()]) if (!want.has(u)) this.dropBotRig(u);
+  }
+
+  dropBotRig(u) {
+    const B = this.botRigs,
+      R = B.live.get(u);
+    if (R && (u.dead || u.gone)) {
+      R.dispose();
+      B.rigs.delete(u);
+    } else R?.hideProps();
+    B.live.delete(u);
+    u.rigged = false;
+  }
+
+  botRigInput(u, R, real) {
+    const B = this.botRigs,
+      w = this.world,
+      wt = w.time,
+      a = this.aimOf.get(u),
+      cand = a && a.t ? a.t : u.target,
+      t = cand && !cand.dead && cand.x !== undefined ? cand : null,
+      kind = (u.remote && u.remote.kind) || u.animKind || '',
+      I = (B.I ||= { ground: (x, y) => heightAt(w.terrain, x, y), sprint: false, ads: false, air: false, fp: false, cam: null, dip: 0 });
+    let yaw = u.heading,
+      pitch = 0,
+      aimP = null;
+    if (t) {
+      const tz = (t.z || 0) + (t.kind === 'INFANTRY' ? this.heightOf(t) * 0.6 : (t.aimZ || t.hitRadius || 0) * 0.6),
+        dx = t.x - u.x,
+        dy = t.y - u.y,
+        d = Math.hypot(dx, dy) || 1;
+      yaw = Math.atan2(dy, dx);
+      pitch = Math.atan2(tz - (u.z + (R.height || 10) * (R.sc || 1) * 0.75), d);
+      aimP = B.aim;
+      aimP.x = t.x;
+      aimP.y = t.y;
+      aimP.z = tz;
+    }
+    const rl = this.reloadOf.get(u);
+    I.dt = real;
+    I.yaw = yaw;
+    I.pitch = pitch;
+    I.heading = u.heading;
+    I.crouch = /CROUCH/.test(kind);
+    I.ready = !!t && (wt - (B.fired.get(u) ?? -9) < BOT_RIG.ready || /ATTACK|FIRE/.test(kind) || !!(a && a.t === t && wt >= a.at));
+    I.aimPoint = aimP;
+    I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / AMMO.reload } : null;
+    return I;
   }
 
   frameCore(real, cam) {

@@ -7046,6 +7046,7 @@ export class LandWorld {
     if (
       this.poseCache &&
       !u.pilot &&
+      !u.rigged &&
       !(u.turret?.kick && this.time - u.turret.kick.at < BARREL_KICK.snap + BARREL_KICK.back) &&
       cachedPose(u, dt, this)
     ) {

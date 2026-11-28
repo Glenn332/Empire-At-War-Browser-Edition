@@ -444,6 +444,19 @@ export class SoldierRig {
     this.drivenRest = ['root', 'pelvis', 'chest', 'head', 'clavR', 'clavL', 'upR', 'loR', 'handR', 'upL', 'loL', 'handL', 'thighR', 'calfR', 'footR', 'thighL', 'calfL', 'footL', 'gun'];
   }
 
+  // Forget motion history, for a rig that starts driving its unit again after a pause.
+  reset() {
+    this.lx = this.u.x;
+    this.ly = this.u.y;
+    this.vx = this.vy = 0;
+    this.lastYaw = null;
+    for (const F of Object.values(this.feet)) {
+      F.plant = null;
+      F.step = null;
+      F.yawOff = 0;
+    }
+  }
+
   hideProps() {
     for (const m of this.props.values()) m.visible = false;
   }
