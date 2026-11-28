@@ -2675,6 +2675,7 @@ export class LandGame {
       issue(this.unitAt(x, y), this.groundAt(x, y), mode, twice);
     };
     const rightTwice = new DoubleClick();
+    const midTwice = new DoubleClick();
     // A right click on the minimap (or a click there with a move order armed) sends the selection to that spot of the map,
     // the way a right click on the ground does.
     this.mapOrder = (x, y, mode = '', twice = false) => {
@@ -2768,6 +2769,16 @@ export class LandGame {
       this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
       if (e.button === 1) {
         e.preventDefault();
+        // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+        if (midTwice.hit(e.clientX, e.clientY) && this.viewHome) {
+          v.yaw = this.viewHome.yaw;
+          v.pitch = tilt(v.dist);
+          this.ctrlTurn = null;
+          this.turnDrag = false;
+          this.midPan = false;
+          this.down = null;
+          return;
+        }
         this.midPan = !orbit && !ui.placing;
       }
       if (bothButtonsRotate() && (e.buttons & 3) === 3 && !ui.placing) {

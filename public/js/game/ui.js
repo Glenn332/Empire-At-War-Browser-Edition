@@ -207,6 +207,7 @@ export class UI {
     this.pings = [];
     this.rightTwice = new DoubleClick();
     this.mapTwice = new DoubleClick();
+    this.midTwice = new DoubleClick();
     this.lastAlert = -100;
     this.placing = null;
     this.reinSig = null;
@@ -393,8 +394,21 @@ export class UI {
       }
     } else if (e.button === 1) {
       e.preventDefault();
-      if (!orbit) this.panDrag = { x: m.x, y: m.y };
+      // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+      if (this.midTwice.hit(m.x, m.y)) this.resetAngle();
+      else if (!orbit) this.panDrag = { x: m.x, y: m.y };
     }
+  }
+
+  // Turns and tilts the camera back to where the battle started it, keeping the zoom and the spot it looks at.
+  resetAngle() {
+    const rig = this.r.rig,
+      h = rig.home;
+    if (!h) return;
+    this.turnDrag = this.panDrag = null;
+    rig.yaw = h.yaw;
+    rig.pitch = h.pitch;
+    rig.clamp();
   }
 
   mouseMove(e) {

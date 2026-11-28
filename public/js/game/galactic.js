@@ -117,6 +117,7 @@ import { startStrategicMusic } from './galacticmusic.js';
 import { stepDualFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { pressed, held, edgePan, mouseBind, scrollRate } from './keybinds.js';
+import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
@@ -1810,6 +1811,13 @@ export class GalacticGame {
       }
       // a plain middle drag pans the map, as the right one does
       if (e.button === 1) {
+        // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+        if ((this.midTwice ||= new DoubleClick()).hit(e.clientX, e.clientY)) {
+          this.orbitDrag = this.drag = null;
+          this.view.yaw = 0;
+          this.view.pitch = undefined;
+          return;
+        }
         if (!orbit) {
           this.drag = { x: e.clientX, y: e.clientY };
           el.setPointerCapture(e.pointerId);
