@@ -55,12 +55,12 @@ export const RIG = {
   fade: { in: 0.3, out: 0.25 },
   // first person weapon placement in view space: right, up, forward, as fractions of arm reach
   fp: {
-    hip: [0.3, -0.4, 0.78],
+    hip: [0.34, -0.46, 1.02],
     toe: 0.05,
     // In first person only the arms are drawn, so the shoulders sit where the view needs them.
-    shoulderR: [0.36, -0.5, 0.02],
-    shoulderL: [-0.3, -0.54, 0.12],
-    ads: [0.02, -0.36, 0.8],
+    shoulderR: [0.36, -0.5, 0.26],
+    shoulderL: [-0.3, -0.54, 0.36],
+    ads: [0.02, -0.46, 1.05],
     eyeFwd: 0.25,
     eyeUp: 0.45,
     sway: { look: 0.016, max: 0.12, k: 140, d: 18, move: 0.04 },
@@ -524,6 +524,47 @@ function capture(u, clip, bones) {
 
 const mat = (p, q) => new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1));
 
+// Long axis of the gun, in the gun bone's space, from the mesh vertices skinned to it (pointing toward the
+// muzzle); null when the model has too few of them.
+function gunAxis(inst, gun, toMuzzle) {
+  const bi = inst.bones.indexOf(gun),
+    restInv = gun.userData && gun.userData.restInv;
+  if (bi < 0 || !restInv || !inst.skins) return null;
+  const pts = [];
+  for (const sk of inst.skins) {
+    const g = sk.mesh && sk.mesh.geometry,
+      P = g && g.attributes.position,
+      SI = g && g.attributes.skinIndex,
+      SW = g && g.attributes.skinWeight;
+    if (!P || !SI || !SW || !sk.boneMap) continue;
+    const slots = new Set();
+    for (let i = 0; i < sk.boneMap.length; i++) if (sk.boneMap[i] === bi) slots.add(i);
+    if (!slots.size) continue;
+    for (let i = 0; i < P.count; i++) {
+      let w = 0;
+      for (let k = 0; k < 4; k++) if (slots.has(SI.getComponent(i, k))) w += SW.getComponent(i, k);
+      if (w > 0.5) pts.push(new THREE.Vector3(P.getX(i), P.getY(i), P.getZ(i)).applyMatrix4(restInv));
+    }
+  }
+  if (pts.length < 12) return null;
+  const c = new THREE.Vector3();
+  for (const p of pts) c.add(p);
+  c.divideScalar(pts.length);
+  const C = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const p of pts) {
+    const d = [p.x - c.x, p.y - c.y, p.z - c.z];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i * 3 + j] += d[i] * d[j];
+  }
+  let v = new THREE.Vector3().copy(toMuzzle).normalize();
+  for (let it = 0; it < 40; it++) {
+    const n = new THREE.Vector3(C[0] * v.x + C[1] * v.y + C[2] * v.z, C[3] * v.x + C[4] * v.y + C[5] * v.z, C[6] * v.x + C[7] * v.y + C[8] * v.z);
+    if (n.lengthSq() < 1e-12) return null;
+    v = n.normalize();
+  }
+  if (v.dot(toMuzzle) < 0) v.negate();
+  return v;
+}
+
 export class SoldierRig {
   // Returns a rig for this unit, or null when its skeleton or clips do not fit.
   static fit(u, { idle, aim, height }) {
@@ -602,6 +643,11 @@ export class SoldierRig {
       if (this.gunLen > this.reach * 0.08) barrel = d.normalize();
     } else this.gunLen = this.reach * 0.6;
     this.barrel = barrel.clone().applyQuaternion(gqi).normalize();
+    // The muzzle bone usually sits off the barrel line, so take the barrel from the gun's own shape.
+    if (b.gun && A.muzzle) {
+      const axis = gunAxis(u.inst, b.gun, A.muzzle.rel.clone().sub(gp).applyQuaternion(gqi));
+      if (axis) this.barrel = axis;
+    }
     const up = new THREE.Vector3(0, 0, 1).applyQuaternion(gqi);
     up.addScaledVector(this.barrel, -up.dot(this.barrel)).normalize();
     this.gunUp = up;

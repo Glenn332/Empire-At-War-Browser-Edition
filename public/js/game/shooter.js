@@ -118,7 +118,8 @@ const REACH = 1600,
   ARTY_CAM = { perRad: 600, back: 140, backK: 0.3, up: 0.75, ease: 5, blend: 3.5, lift: 0.35, tilt: 0.2 },
   GRENADE = { count: 2, speed: 1.3, radius: 2.2, damage: 4, refill: 6, arc: 28, reach: 0.92 },
   LOCK = { cone: 0.09, time: 1.2, damage: 1.5, reach: 1.1 },
-  SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18 },
+  // Scout sniper scope; other rifles get a lighter scope with the mouse wheel while aiming down the sights.
+  SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18, rifleFov: 22, rifleSens: 0.3 },
   HEAVY = { heat: 0.55 },
   HERO = { points: 1500, drain: 1 / 150, kill: 0.08, landingWait: 90 },
   SQUAD_SPAWN = { calm: 5, max: 4 },
@@ -3035,6 +3036,7 @@ export class Shooter {
       ['Look, fire, aim', 'Mouse, left and right button', 'Right stick, RT, LT'],
       ['Sprint, crouch, jump', `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
       ['Dodge', K('SHOOTER_DODGE'), 'RB'],
+      ['Scope in / out', 'Wheel up / down while aiming', ''],
       ['Thermal detonator', `hold ${K('SHOOTER_GRENADE')}`, 'hold LB'],
       ['Reload / cell swap', K('SHOOTER_RELOAD'), 'automatic when empty or overheated'],
       ['Enter or leave', K('SHOOTER_ENTER'), 'X'],
@@ -6972,7 +6974,7 @@ export class Shooter {
       if ((this.state !== 'alive' && !this.waves?.inRoom()) || document.pointerLockElement !== this.canvas()) return;
       e.stopImmediatePropagation();
       const C = this.cfg,
-        k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : 0.45) * C.ads : 1) * C.sens;
+        k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : this.scopeIn && !this.seatOf() ? SCOPE.rifleSens : 0.45) * C.ads : 1) * C.sens;
       this.yaw = wrap(this.yaw - e.movementX * SENS * k);
       this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * (C.invert ? -1 : 1)));
     });
@@ -6998,6 +7000,13 @@ export class Shooter {
     });
     on('wheel', e => {
       if (!this.owns(e)) return;
+      // Aiming down the sights: wheel up looks through the scope, wheel down comes back out.
+      if (this.state === 'alive' && this.zoom && !this.seatOf() && !this.melee && e.deltaY) {
+        this.scopeIn = e.deltaY < 0;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
       if (this.state === 'alive') {
         e.stopImmediatePropagation();
         this.ov?.wheelAlive(e);
@@ -7295,7 +7304,8 @@ export class Shooter {
       cp = Math.cos(this.pitch),
       sp = Math.sin(this.pitch);
     const d = _v.set(cy * cp, sy * cp, sp);
-    const scoped = !seat && this.zoom && this.role === 'scout',
+    if (!this.zoom || seat || this.melee) this.scopeIn = false;
+    const scoped = !seat && this.zoom && (this.role === 'scout' || this.scopeIn),
       pk = this.ov ? this.ov.pull * this.ov.pull : 0,
       fp = !seat && (!this.third || scoped) && pk < 0.02 && !this.melee;
     {
@@ -7409,7 +7419,7 @@ export class Shooter {
     }
     {
       const boosting = !!seat && this.A.boost && this.rideQ && this.rideQ.members[0]?.pilot === this.A,
-        want = this.zoom && !(this.melee && !seat) ? (scoped ? SCOPE.fov : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
+        want = this.zoom && !(this.melee && !seat) ? (scoped ? (this.role === 'scout' ? SCOPE.fov : SCOPE.rifleFov) : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
       this.fovNow += (want - this.fovNow) * Math.min(1, real * 10);
       this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
     }
