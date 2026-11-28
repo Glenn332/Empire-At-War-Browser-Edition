@@ -5682,12 +5682,16 @@ export class LandWorld {
     }
     if (shot && !this.shooter && from && from.type && !(from.mod && from.mod.noDiminish) && normalDamage(shot))
       amount *= diminishedHit(u, this.time);
-    if (this.shooter) amount *= this.shooter.footTaken(u);
-    amount *=
-      (from instanceof LandUnit && !from.dead ? this.combatFactor(from, MOD.DAMAGE) : 1) *
-      (2 - this.combatFactor(u, MOD.DEFENSE)) *
-      (u.mod ? u.mod.taken : 1) *
-      (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
+    // Battlefront soldier-on-soldier blaster hits arrive already fixed; nothing scales them further.
+    if (how !== 'fixed') {
+      if (this.shooter) amount *= this.shooter.footTaken(u);
+      amount *=
+        (from instanceof LandUnit && !from.dead ? this.combatFactor(from, MOD.DAMAGE) : 1) *
+        // Battlefront: armor research does not shrink damage to soldiers.
+        (this.shooter && u.kind === 'INFANTRY' ? 1 : 2 - this.combatFactor(u, MOD.DEFENSE)) *
+        (u.mod ? u.mod.taken : 1) *
+        (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
+    }
     if (shot)
       this.projectileMods?.apply(this.time, u, shot, (x, pm, fresh) => {
         this.addCombatMod(x, pm.type, pm.key, pm, pm.value);
@@ -6465,17 +6469,21 @@ export class LandWorld {
     const blocked = !!hit && !!this.shooter && !this.shotMeets(hit, s);
     if (hit && !blocked) {
       if (!hit.spot) hit.lastDamage = s.w.damageType;
-      if (!this.deflects(hit, s))
-        this.hurt(
-          hit,
-          this.shotDamage(s) *
-            db.damageMod(s.w.damageType, hit.armor) *
-            this.absorbs(hit, s) *
-            (this.shooter ? this.shooter.hitScale(s, hit) : 1),
-          s.from,
-          '',
-          s.w.proj
-        );
+      if (!this.deflects(hit, s)) {
+        const fixed = this.shooter ? this.shooter.fixedHit(s, hit) : null;
+        if (fixed !== null) this.hurt(hit, fixed, s.from, 'fixed', s.w.proj);
+        else
+          this.hurt(
+            hit,
+            this.shotDamage(s) *
+              db.damageMod(s.w.damageType, hit.armor) *
+              this.absorbs(hit, s) *
+              (this.shooter ? this.shooter.hitScale(s, hit) : 1),
+            s.from,
+            '',
+            s.w.proj
+          );
+      }
     } else if (!hit) this.misses = (this.misses || 0) + 1;
     this.shotBlast(s, s.x, s.y, hit);
     if (s.onLand) s.onLand(s);

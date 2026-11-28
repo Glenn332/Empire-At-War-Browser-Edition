@@ -426,6 +426,8 @@ export function useAbility(world, q, kind, tgt = null) {
     c = casterOf(q, kind);
   if (!c) return 'Not available';
   if (abilityLocked(world.campaign, def, world.marketOf(q))) return 'Must be bought on the Black Market';
+  // Battlefront has no Take Cover: soldiers' damage is the same for everyone.
+  if (world.shooter && kind === 'SPREAD_OUT' && !st.active) return 'Not available';
   if (FORCE.has(kind) && c.noForce > world.time) return 'The Force cannot be used here';
   if (def.toggle && kind === 'DEPLOY' && st.active && q.members.some(u => u.padSite && (u.padSite.structure || u.padSite.building)))
     return 'Something stands on it';

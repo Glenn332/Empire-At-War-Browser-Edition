@@ -151,7 +151,10 @@ const REACH = 1600,
   ACC = { base: 0.012, tSpeed: 60, own: 40, settle: 0.35, settleT: 2.5 },
   VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5 },
   RETREAT = { below: 0.3, until: 0.75, time: 25 },
-  HEAD = 2,
+  HEAD = 1.5,
+  // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
+  // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
+  FOOT_HIT = { hits: 10 },
   HEAD_FROM = 0.8,
   SIGHT_TTL = 0.4,
   SPREAD = { still: 0.005, walk: 0.016, run: 0.03, air: 0.04, crouch: 0.6, zoom: 0.5, bloom: 0.03, cool: 0.1, max: 0.02 };
@@ -824,7 +827,7 @@ export class Shooter {
     const sp =
       u.speed *
       (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : P.zoom ? ADS_SPEED : aiming ? HIP_SPEED : 1) *
-      (P.crouch ? (this.rig ? 0.32 : 0.45) : 1),
+      (P.crouch ? (this.rig ? 0.38 : 0.45) : 1),
       cy = Math.cos(P.yaw),
       sy = Math.sin(P.yaw),
       need = (u.need & ~3) | 1;
@@ -2030,6 +2033,8 @@ export class Shooter {
       if (!T) this.teams.push((T = { side: u.side, lead: u, mates: [], post: null, role: '', prey: null, spot: null, moveAt: 0, swapAt: 0, phase: 0, n: ++this.teamN, fails: 0, avoid: null, sx: u.x, sy: u.y, sAt: this.world.time, pushFoe: 0 }));
       T.mates.push(u);
       this.teamOf.set(u, T);
+      // Bots fire their blasters at the players' rate, so soldiers deal and take the same damage over time.
+      this.rapid(u);
     }
     for (const T of this.teams) {
       if (T.mates.length !== 1) continue;
@@ -2681,6 +2686,19 @@ export class Shooter {
     let k = m.get(t);
     if (k === undefined) m.set(t, (k = inCategory(t, 'HERO') || t.bool('Is_Named_Hero') ? 1 : FOOT_TAKEN));
     return k;
+  }
+
+  // Fixed damage for a regular blaster bolt between two non-hero soldiers (null when the hit is anything
+  // else: heroes, vehicles, structures, rockets, grenades), headshot and scope bonuses included.
+  fixedHit(s, hit) {
+    const f = s.from;
+    // Any soldier on foot that is not a hero (Dark Troopers count, though their data gives them vehicle armor).
+    const soldier = u => u.foot && !u.structure && !u.flies && !inCategory(u.type, 'HERO') && !u.type.bool('Is_Named_Hero');
+    if (!f || !hit || !soldier(hit) || !soldier(f)) return null;
+    const P = s.w && s.w.proj,
+      cat = P ? categoryOf(P) : CAT.DEFAULT;
+    if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return null;
+    return (hit.maxHealth / FOOT_HIT.hits) * this.hitScale(s, hit);
   }
 
   hitScale(s, hit) {
