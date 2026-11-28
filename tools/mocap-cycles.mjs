@@ -227,7 +227,7 @@ function cyclesOf(asf, frames, fps = 120) {
         l = Math.hypot(v[0], v[2]) || 1;
       return [v[0] / l, v[2] / l];
     })();
-    for (let j = 0; j < N; j++) {
+    for (let j = 0; j <= N; j++) {
       const t = (j / N) * n,
         i0 = a + Math.floor(t),
         i1 = Math.min(b, i0 + 1),
@@ -242,7 +242,7 @@ function cyclesOf(asf, frames, fps = 120) {
         return toS(d).map(x => x / leg);
       };
       const pick = (name, key) => lerp(p.get(name)[key], q.get(name)[key]);
-      const R = name => rotS(m3mul(Yi, p.get(name).R));
+      const R = name => m3quat(rotS(m3mul(Yi, p.get(name).R)));
       s.frames.push({
         pelvis: rel(pick('root', 'p0')),
         pelvisR: R('root'),
@@ -257,9 +257,37 @@ function cyclesOf(asf, frames, fps = 120) {
         cR: isDown(cR[i0]) ? 1 : 0
       });
     }
+    seamless(s.frames);
     cycles.push(s);
   }
   return { cycles, leg, rest: restOf(asf, leg) };
+}
+
+// A captured step never ends exactly where it began, so spread the end-to-start mismatch evenly
+// over the cycle (positions and rotations) and drop the closing sample: the loop then has no seam.
+function seamless(F) {
+  const last = F.length - 1;
+  for (const key of ['pelvis', 'footL', 'footR', 'kneeL', 'kneeR']) {
+    const d = F[last][key].map((x, i) => x - F[0][key][i]);
+    F.forEach((f, j) => (f[key] = f[key].map((x, i) => x - (d[i] * j) / last)));
+  }
+  for (const key of ['pelvisR', 'chestR', 'footLR', 'footRR']) {
+    let q0 = F[0][key],
+      q1 = F[last][key];
+    if (q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3] < 0) q1 = q1.map(x => -x);
+    const D = qmul(q1, qinv(q0)),
+      w = Math.max(-1, Math.min(1, D[3])),
+      ang = 2 * Math.acos(w),
+      sn = Math.sqrt(Math.max(0, 1 - w * w)) || 1;
+    if (ang < 1e-6) continue;
+    const ax = [D[0] / sn, D[1] / sn, D[2] / sn];
+    F.forEach((f, j) => {
+      const a = (-ang * j) / last / 2,
+        c = [ax[0] * Math.sin(a), ax[1] * Math.sin(a), ax[2] * Math.sin(a), Math.cos(a)];
+      f[key] = qmul(c, f[key]);
+    });
+  }
+  F.pop();
 }
 
 function restOf(asf, leg) {
@@ -300,7 +328,7 @@ function merge(cycles) {
   };
   const avgQ = key => {
     const out = [];
-    for (let j = 0; j < N; j++) out.push(qavg(cycles.map(c => m3quat(c.frames[j][key]))));
+    for (let j = 0; j < N; j++) out.push(qavg(cycles.map(c => c.frames[j][key])));
     return out;
   };
   const avgS = key => {
@@ -384,6 +412,25 @@ function groups(cycles) {
 
 const r3 = x => Math.round(x * 1000) / 1000;
 const flat = arr => arr.flat().map(r3);
+// --inspect <trial>: prints the root height, uprightness and travel of a trial over time.
+if (process.argv.includes('--inspect')) {
+  const file = process.argv[process.argv.indexOf('--inspect') + 1],
+    asf = parseASF(fs.readFileSync(path.join(dir, file.split('_')[0] + '.asf'), 'utf8')),
+    frames = parseAMC(fs.readFileSync(path.join(dir, file + '.amc'), 'utf8')),
+    leg = asf.bones.get('lfemur').length + asf.bones.get('ltibia').length;
+  let p0 = null;
+  frames.forEach((f, i) => {
+    if (i % 6) return;
+    const P = fk(asf, f),
+      r = P.get('root'),
+      up = m3v(r.R, [0, 1, 0]),
+      fw = m3v(r.R, [0, 0, 1]);
+    p0 ||= r.p0;
+    const floor = Math.min(P.get('ltoes').p1[1], P.get('rtoes').p1[1]);
+    console.log(String(i).padStart(4), 'h', (r.p0[1] / leg).toFixed(2), 'up.y', up[1].toFixed(2), 'fwd.y', fw[1].toFixed(2), 'travel', (Math.hypot(r.p0[0] - p0[0], r.p0[2] - p0[2]) / leg).toFixed(2), 'toes', (floor / leg).toFixed(2), 'thorax', ((P.get('thorax').p1[1] - floor) / leg).toFixed(2), 'head', ((P.get('head').p1[1] - floor) / leg).toFixed(2));
+  });
+  process.exit(0);
+}
 const result = [];
 // The cycles the rig blends: one per gait and direction (the rest are printed for reference).
 const KEEP = {
@@ -452,5 +499,91 @@ const header = `// Gait cycles for the Battlefront soldier rig, made by tools/mo
 // Units: leg lengths; body frame forward -y, right -x, up +z; ${N} samples per cycle, left foot
 // touchdown at sample 0.
 `;
-fs.writeFileSync(out, header + `export const REST = ${JSON.stringify({ pelvisH: r3(rest.pelvisH), ankleH: r3(rest.ankleH) })};\nexport const GAITS = ${JSON.stringify(result)};\n`);
+// One-shot moves: a stretch of a trial from one frame to another, in the body frame of its overall
+// travel, with rotations relative to the first frame and the travel along the way as a profile.
+function actionOf(asf, frames, f0, f1, n) {
+  const P = frames.slice(f0, f1 + 1).map(f => fk(asf, f)),
+    leg = asf.bones.get('lfemur').length + asf.bones.get('ltibia').length,
+    lows = P.map(p => Math.min(p.get('ltoes').p1[1], p.get('rtoes').p1[1], p.get('lfoot').p0[1], p.get('rfoot').p0[1])),
+    floor = Math.min(...lows.slice(0, 12)),
+    a = P[0].get('root').p0,
+    b = P[P.length - 1].get('root').p0,
+    dx = b[0] - a[0],
+    dz = b[2] - a[2],
+    dl = Math.hypot(dx, dz) || 1,
+    yaw = Math.atan2(dx, dz),
+    Yi = ry(-yaw),
+    Y = m3t(Yi),
+    R0 = name => m3t(P[0].get(name).R);
+  const r0 = { root: R0('root'), thorax: R0('thorax'), lfoot: R0('lfoot'), rfoot: R0('rfoot') };
+  const out = { n, travel: [], pelvis: [], pelvisR: [], chestR: [], footL: [], footR: [], kneeL: [], kneeR: [], footLR: [], footRR: [] };
+  for (let j = 0; j < n; j++) {
+    const t = (j / (n - 1)) * (P.length - 1),
+      i0 = Math.floor(t),
+      i1 = Math.min(P.length - 1, i0 + 1),
+      k = t - i0,
+      pick = (name, key) => P[i0].get(name)[key].map((x, q) => x + (P[i1].get(name)[key][q] - x) * k),
+      root = pick('root', 'p0'),
+      T = ((root[0] - a[0]) * dx + (root[2] - a[2]) * dz) / dl,
+      ref = [a[0] + (dx / dl) * T, floor, a[2] + (dz / dl) * T],
+      rel = v => toS(m3v(Yi, [v[0] - ref[0], v[1] - ref[1], v[2] - ref[2]])).map(x => x / leg),
+      // Pelvis and chest relative to upright (the capture's rest pose); feet relative to the first frame.
+      d = name => m3quat(rotS(name === 'root' || name === 'thorax' ? m3mul(Yi, P[i0].get(name).R) : m3mul(Yi, m3mul(P[i0].get(name).R, m3mul(r0[name], Y)))));
+    out.travel.push(T / leg);
+    out.pelvis.push(rel(root));
+    out.pelvisR.push(d('root'));
+    out.chestR.push(d('thorax'));
+    out.footL.push(rel(pick('lfoot', 'p0')));
+    out.footR.push(rel(pick('rfoot', 'p0')));
+    out.kneeL.push(rel(pick('ltibia', 'p0')));
+    out.kneeR.push(rel(pick('rtibia', 'p0')));
+    out.footLR.push(d('lfoot'));
+    out.footRR.push(d('rfoot'));
+  }
+  // The performer ends up turned a little; turn the second half back so the move ends facing ahead.
+  {
+    const q = out.pelvisR[n - 1],
+      v = (() => {
+        const [x, y, z, w] = q,
+          ix = w * 0 + y * 0 - z * -1,
+          iy = w * -1 + z * 0 - x * 0,
+          iz = w * 0 + x * -1 - y * 0,
+          iw = -x * 0 - y * -1 - z * 0;
+        return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z];
+      })(),
+      endYaw = Math.atan2(v[0], -v[1]);
+    for (let j = 0; j < n; j++) {
+      const u = Math.max(0, Math.min(1, (j / (n - 1) - 0.45) / 0.55)),
+        a = -endYaw * u * u * (3 - 2 * u),
+        c = Math.cos(a),
+        sn = Math.sin(a),
+        rz = [0, 0, Math.sin(a / 2), Math.cos(a / 2)],
+        px = out.pelvis[j][0],
+        py = out.pelvis[j][1],
+        rot = p => [px + (p[0] - px) * c - (p[1] - py) * sn, py + (p[0] - px) * sn + (p[1] - py) * c, p[2]];
+      for (const k of ['footL', 'footR', 'kneeL', 'kneeR']) out[k][j] = rot(out[k][j]);
+      for (const k of ['pelvisR', 'chestR', 'footLR', 'footRR']) out[k][j] = qmul(rz, out[k][j]);
+    }
+  }
+  const T = out.travel[n - 1] || 1;
+  return {
+    n,
+    dist: r3(T),
+    dur: r3((f1 - f0) / 120),
+    travel: out.travel.map(x => r3(x / T)),
+    ...Object.fromEntries(['pelvis', 'pelvisR', 'chestR', 'footL', 'footR', 'kneeL', 'kneeR', 'footLR', 'footRR'].map(k => [k, flat(out[k])]))
+  };
+}
+// The dodge roll: a dive forward into a roll and back up (CMU 127_24, frames 36 to 228).
+const ROLL = (() => {
+  const asf = parseASF(fs.readFileSync(path.join(dir, '127.asf'), 'utf8')),
+    frames = parseAMC(fs.readFileSync(path.join(dir, '127_24.amc'), 'utf8'));
+  const R = actionOf(asf, frames, 36, 228, 64);
+  console.log(`roll               127_24 frames 36-228  travel ${R.dist} leg  ${R.dur} s`);
+  return R;
+})();
+fs.writeFileSync(out, header + `export const REST = ${JSON.stringify({ pelvisH: r3(rest.pelvisH), ankleH: r3(rest.ankleH) })};
+export const GAITS = ${JSON.stringify(result)};
+export const ROLL = ${JSON.stringify(ROLL)};
+`);
 console.log('wrote', out, (fs.statSync(out).size / 1024).toFixed(0) + ' KB');

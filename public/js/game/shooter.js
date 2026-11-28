@@ -24,7 +24,7 @@ import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
-import { SoldierRig } from './soldierrig.js';
+import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 
 const REACH = 1600,
   STRAY = 500,
@@ -55,7 +55,8 @@ const REACH = 1600,
   REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
-  DODGE = { speed: 2.6, time: 0.32, cool: 1.4 },
+  // With the full-body rig the dodge is a dive roll: roll seconds, distance in seconds of the soldier's speed.
+  DODGE = { speed: 2.6, time: 0.32, cool: 1.4, roll: ROLL_TIME, dist: 0.85 },
   SPRINT_FOV = 8,
   MARKERS = { fade: 140, names: 220, maxFeed: 5, feedLife: 6, feedNear: 700 },
   COMPASS = { w: 460, h: 30, span: Math.PI * 0.9 },
@@ -814,7 +815,7 @@ export class Shooter {
     const sp =
       u.speed *
       (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : aiming ? ADS_SPEED : 1) *
-      (P.crouch ? 0.45 : 1),
+      (P.crouch ? (this.rig ? 0.32 : 0.45) : 1),
       cy = Math.cos(P.yaw),
       sy = Math.sin(P.yaw),
       need = (u.need & ~3) | 1;
@@ -827,11 +828,23 @@ export class Shooter {
         const l = Math.hypot(f, s) || 1,
           mf = f || s ? f / l : 0,
           ms = f || s ? s / l : 1;
-        P.dash = { t: DODGE.time, x: cy * mf + sy * ms, y: sy * mf - cy * ms };
-        this.dip = Math.max(this.dip, this.eye * 0.35);
+        if (this.rig && this.cfg.rig !== false) P.dash = { t: 0, dur: DODGE.roll, roll: true, x: cy * mf + sy * ms, y: sy * mf - cy * ms };
+        else {
+          P.dash = { t: DODGE.time, x: cy * mf + sy * ms, y: sy * mf - cy * ms };
+          this.dip = Math.max(this.dip, this.eye * 0.35);
+        }
       }
     }
-    if (P.dash) {
+    if (P.dash?.roll) {
+      // Moves along the captured roll's own travel: a fast dive, a slower roll, the get-up.
+      const D = P.dash,
+        k0 = D.t / D.dur;
+      D.t = Math.min(D.dur, D.t + dt);
+      const v = u.speed * DODGE.dist * (rollTravel(D.t / D.dur) - rollTravel(k0));
+      dx = D.x * v;
+      dy = D.y * v;
+      if (D.t >= D.dur) P.dash = null;
+    } else if (P.dash) {
       const v = u.speed * DODGE.speed * dt;
       dx = P.dash.x * v;
       dy = P.dash.y * v;
@@ -6047,6 +6060,7 @@ export class Shooter {
 
   canFire() {
     const g = this.gun;
+    if (this.P.dash?.roll) return false;
     return g.kind === 'heat' ? !g.hot && !g.swapAt : g.ammo > 0 && !g.reloadAt;
   }
 
@@ -6943,6 +6957,8 @@ export class Shooter {
     });
     on('keyup', e => {
       this.keys.delete(e.code);
+      // Releasing Alt on its own would move focus to the browser's menu.
+      if (/^Alt/.test(e.code) && this.state === 'alive') e.preventDefault();
       if (!held(this.keys, 'SHOOTER_SCORES')) this.scoreEl.style.display = 'none';
       if (this.nadeHeld && !held(this.keys, 'SHOOTER_GRENADE')) {
         this.nadeHeld = false;
@@ -7063,12 +7079,9 @@ export class Shooter {
   // Full-body rig for the soldiers closest to the camera (bots and other players); the rest keep their clips.
   stepBotRigs(real, cam) {
     const B = (this.botRigs ||= { live: new Map(), rigs: new WeakMap(), bad: new Set(), fired: new WeakMap(), at: 0, I: null, aim: { x: 0, y: 0, z: 0 } });
-    if (this.cfg.rig === false) {
-      for (const u of [...B.live.keys()]) this.dropBotRig(u);
-      return;
-    }
     const now = performance.now();
-    if (now >= B.at) {
+    if (this.cfg.rig === false) for (const R of B.live.values()) R.out = true;
+    else if (now >= B.at) {
       B.at = now + BOT_RIG.pick * 1000;
       this.pickBotRigs(cam);
     }
@@ -7079,6 +7092,7 @@ export class Shooter {
       }
       R.solve(this.botRigInput(u, R, real));
       u.inst.syncFromBones();
+      if (R.out && R.w <= 0) this.dropBotRig(u);
     }
   }
 
@@ -7112,6 +7126,7 @@ export class Shooter {
     for (const { u } of list) {
       if (want.size >= BOT_RIG.max) break;
       if (B.live.has(u)) {
+        B.live.get(u).out = false;
         want.add(u);
         continue;
       }
@@ -7129,11 +7144,13 @@ export class Shooter {
       if (!R) continue;
       settlePose(u.inst);
       R.reset();
+      R.out = false;
       u.rigged = true;
       B.live.set(u, R);
       want.add(u);
     }
-    for (const u of [...B.live.keys()]) if (!want.has(u)) this.dropBotRig(u);
+    // Out of range: fade back to the clips before letting go.
+    for (const [u, R] of B.live) if (!want.has(u)) R.out = true;
   }
 
   dropBotRig(u) {
@@ -7180,6 +7197,7 @@ export class Shooter {
     I.ready = !!t && (wt - (B.fired.get(u) ?? -9) < BOT_RIG.ready || /ATTACK|FIRE/.test(kind) || !!(a && a.t === t && wt >= a.at));
     I.aimPoint = aimP;
     I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / AMMO.reload } : null;
+    I.fadeTo = R.out ? 0 : 1;
     return I;
   }
 
@@ -7380,6 +7398,11 @@ export class Shooter {
     if (cam.position.z < floor) cam.position.z = floor;
     cam.up.set(0, 0, 1);
     cam.lookAt(cam.position.x + d.x, cam.position.y + d.y, cam.position.z + d.z);
+    // First person dodge roll: the view dips and tilts with the roll instead of turning over.
+    if (fp && this.rigLive && this.rig?.rollW > 0) {
+      cam.rotateX(this.rig.camTilt.pitch);
+      cam.rotateZ(this.rig.camTilt.roll);
+    }
     {
       const boosting = !!seat && this.A.boost && this.rideQ && this.rideQ.members[0]?.pilot === this.A,
         want = this.zoom && !(this.melee && !seat) ? (scoped ? SCOPE.fov : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
@@ -7552,7 +7575,9 @@ export class Shooter {
 
   // Our own full-body animation for the player's soldier; false when the model cannot use it.
   rigPose(u, fp) {
-    if (this.cfg.rig === false || u.inside || this.melee || this.big || u !== this.body) {
+    // Melee swings and the setting switch hand the body back to its clips with a crossfade.
+    const soft = this.cfg.rig === false || this.melee;
+    if (u.inside || this.big || u !== this.body || (soft && !(this.rig && this.rigFor === u && this.rig.w > 0))) {
       this.rig?.hideProps();
       return false;
     }
@@ -7585,10 +7610,12 @@ export class Shooter {
       cam: this.game.camera,
       aimPoint: this.aim && !(this.aim.x === 0 && this.aim.y === 0) ? this.aim : null,
       move: this.rigMove(),
+      roll: P.dash?.roll ? { k: P.dash.t / P.dash.dur, x: P.dash.x, y: P.dash.y } : null,
       dip: this.dip,
-      ground: (x, y) => heightAt(w.terrain, x, y)
+      ground: (x, y) => heightAt(w.terrain, x, y),
+      fadeTo: soft ? 0 : 1
     });
-    this.rigLive = fp;
+    this.rigLive = fp && !soft && R.w > 0.5;
     u.inst.syncFromBones();
     return true;
   }
