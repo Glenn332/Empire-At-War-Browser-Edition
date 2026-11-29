@@ -1628,8 +1628,8 @@ export class ScriptHost {
         return e ? [this.wrap(e)] : [];
       };
       if (this.game.spawnNow) {
-        const e = t && at && p ? this.game.spawnNow(t, p, at) : null;
-        vm.push(e ? [this.wrap(e)] : [], L);
+        const e = t && at && p ? this.game.spawnNow(t, p, at, true) : null;
+        vm.push((Array.isArray(e) ? e : e ? [e] : []).map(x => this.wrap(x)), L);
         return 1;
       }
       return whenArt(L, t, now);

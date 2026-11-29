@@ -25,6 +25,8 @@ import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
 
+// Company spawners and other unselectable script objects, by type: never soldiers.
+const DUMMY_TYPES = new WeakMap();
 const REACH = 1600,
   STRAY = 500,
   SENS = 0.0022,
@@ -602,7 +604,10 @@ export class Shooter {
   }
 
   isDummy(t) {
-    return !!t && !!t.str('Lua_Script') && !/\bSELECTABLE\b/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'));
+    if (!t) return false;
+    let v = DUMMY_TYPES.get(t);
+    if (v === undefined) DUMMY_TYPES.set(t, (v = !!t.str('Lua_Script') && !/\bSELECTABLE\b/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'))));
+    return v;
   }
 
   scriptSpawned(q, by) {
@@ -5261,7 +5266,7 @@ export class Shooter {
   popUsed(side) {
     const w = this.world;
     let n = 0;
-    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0) n++;
+    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0 && !this.isDummy(u.type)) n++;
     return n;
   }
 
