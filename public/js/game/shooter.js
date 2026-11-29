@@ -157,6 +157,8 @@ const REACH = 1600,
   // A bot-flown gunship's attack runs: a new run every few seconds while idle, aimed past the target so it
   // overflies it and turns back rather than hovering on top.
   FLY_RUN = { every: 4, past: 250, reach: 2500 },
+  // The foe under the crosshair: name and health at the top of the screen, kept a moment after the aim leaves it (ms).
+  TARGET_HUD = { linger: 600 },
   RETREAT = { below: 0.3, until: 0.75, time: 25 },
   HEAD = 1.5,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
@@ -285,6 +287,11 @@ const SHOOTER_CSS = `
 .sh-vh-row i.s { filter: hue-rotate(170deg) saturate(1.4); }
 .sh-vh-info { margin-top: 4px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
 .sh-vh-warn { display: none; margin-top: 5px; text-align: center; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: rgb(235,80,50); text-shadow: 1px 1px 0 #000; animation: sh-blink .5s steps(1) infinite; }
+.sh-tgt { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(240px * var(--eaw-k, 1)); display: none; text-align: center; }
+.sh-tgt-n { font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--sh-enemy-soft, #ff7a64); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; margin-bottom: 3px; white-space: nowrap; }
+.sh-tgt-on .sh-cap { top: calc(100px + 40px * var(--eaw-k, 1)); }
+.sh-tgt-sh { position: relative; height: 3px; margin: 2px 3px 0; background: rgba(0,0,0,.55); }
+.sh-tgt-sh > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; background: #6cc8ff; }
 .sh-ch-dot { border-color: transparent !important; }
 .sh-ch-cross { border-color: transparent !important; }
 .sh-ch-cross::before { content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: rgba(255,215,106,.85); box-shadow: 0 0 2px #000; }
@@ -6111,7 +6118,42 @@ export class Shooter {
     this.hints();
   }
 
+  // The foe under the crosshair, shown at the top of the screen with its name and health, as in the classic
+  // Battlefront games.
+  targetHud(off = false) {
+    const b = this.body,
+      w = this.world,
+      h = this.aimHit,
+      now = performance.now();
+    if (!off && b && !b.dead && h && !h.dead && h.side >= 0 && !h.cloaked && w.enemy(b, h)) {
+      this.tgtU = h;
+      this.tgtUntil = now + TARGET_HUD.linger;
+    }
+    const u = this.tgtU;
+    if (off || !u || u.dead || u.gone || now > this.tgtUntil) {
+      this.tgtU = null;
+      if (this.tgtEl.style.display !== 'none') {
+        this.tgtEl.style.display = 'none';
+        this.hud.classList.remove('sh-tgt-on');
+      }
+      return;
+    }
+    if (this.tgtEl.style.display !== 'block') {
+      this.tgtEl.style.display = 'block';
+      this.hud.classList.add('sh-tgt-on');
+    }
+    const name = this.nameFor(u);
+    if (this.tgtN.textContent !== name) this.tgtN.textContent = name;
+    const hp = u.maxHealth > 0 ? Math.max(0, Math.min(1, u.health / u.maxHealth)) : 0;
+    this.tgtHp.style.width = `${(hp * 100).toFixed(1)}%`;
+    this.tgtHp.style.background = '#e5462f';
+    const sh = u.maxShield > 0;
+    this.tgtShRow.style.display = sh ? 'block' : 'none';
+    if (sh) this.tgtSh.style.width = `${(Math.max(0, Math.min(1, (u.shield || 0) / u.maxShield)) * 100).toFixed(1)}%`;
+  }
+
   died() {
+    this.targetHud(true);
     const fell = this.body;
     if (fell) this.fellAt = { x: fell.x, y: fell.y, z: fell.z + this.eye * 0.5 };
     const k = this.lastHitBy;
@@ -7693,6 +7735,7 @@ export class Shooter {
     this.lockOn(real, d);
     if (overWant) this.aimHit = null;
     else this.aimRay(cam.position, d);
+    this.targetHud();
     P.spot = this.aim;
     P.fire = !seat && this.fire;
     if (ride && ride.direct) {
@@ -8036,6 +8079,15 @@ export class Shooter {
     this.vhRd = this.vhud.querySelector('.sh-vh-rd');
     this.vhInfo = this.vhud.querySelector('.sh-vh-info');
     this.vhWarn = this.vhud.querySelector('.sh-vh-warn');
+    this.tgtEl = el('div', '', this.hud);
+    this.tgtEl.className = 'sh-tgt';
+    this.tgtEl.innerHTML = '<div class="sh-tgt-n"></div><div class="sh-bar eaw-bar"><i></i></div><div class="sh-tgt-sh"><i></i></div>';
+    this.tgtN = this.tgtEl.querySelector('.sh-tgt-n');
+    this.tgtHp = this.tgtEl.querySelector('.eaw-bar > i');
+    this.tgtShRow = this.tgtEl.querySelector('.sh-tgt-sh');
+    this.tgtSh = this.tgtShRow.querySelector('i');
+    this.tgtU = null;
+    this.tgtUntil = 0;
     this.scopeEl = el('div', '', document.body);
     this.scopeEl.className = 'sh-scope';
     this.wpnX = null;
