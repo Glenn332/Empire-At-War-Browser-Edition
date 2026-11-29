@@ -4309,6 +4309,10 @@ export class Shooter {
   // the Enter / Leave key gets it out.
   keepOutOfOrders(b) {
     if (!b || b.dead || this.state !== 'alive') return;
+    if (this.post && b.inside !== this.post) {
+      this.post = null;
+      this.note('');
+    }
     const h = b.inside;
     if (!h || this.seated() || h.dead || !h.holds?.includes(b.squad)) return;
     b.gunner = false;
