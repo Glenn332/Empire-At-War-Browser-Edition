@@ -581,12 +581,18 @@ export async function openMultiplayer({
     if (failed) say('The game list could not be reached: ' + failed.message);
     else if (!games.length) say(T('TEXT_LAN_NO_GAMES', 'No games are open. Host one, or wait for one to appear.'));
   };
+  // each list fetch is a paid lobby-service request: skip it while the page is hidden and catch up when it's shown
+  const onShown = () => !document.hidden && refresh();
   const stop = () => {
     clearInterval(timer);
+    document.removeEventListener('visibilitychange', onShown);
     hall.close();
     dlg.close();
   };
-  if (!priv) timer = setInterval(refresh, 5000);
+  if (!priv) {
+    timer = setInterval(() => !document.hidden && refresh(), 10000);
+    document.addEventListener('visibilitychange', onShown);
+  }
   refresh();
 
   const enter = async (gameId, host, options = null, password = '') => {

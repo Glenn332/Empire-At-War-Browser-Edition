@@ -22,6 +22,8 @@ const ROOM_PER_IP = 16;
 const JOIN_BURST = 20,
   JOIN_RATE = 0.1;
 const META_GAP = 3000;
+// how long a data centre reuses the game list before asking the registry again
+const LIST_CACHE_SECONDS = 5;
 // relayed messages a socket may send: a burst (a saved game in pieces) and a steady rate after it
 const RELAY_BURST = { host: 8000, join: 2000 };
 const RELAY_RATE = { host: 800, join: 200 };
@@ -64,7 +66,7 @@ const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const c = cors(req, env);
     if (req.method === 'OPTIONS')
@@ -75,9 +77,33 @@ export default {
     if (!c.ok) return json({ error: 'origin not allowed' }, 403);
 
     if (url.pathname === '/lobbies' && req.method === 'GET') {
-      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('main'));
-      const list = await (await reg.fetch('https://registry/list')).json();
-      return json(list, 200, c.headers);
+      // every player's browser polls the list: keep it a few seconds in this data centre's cache, so those polls
+      // share one registry call instead of each costing a Durable Object request
+      const key = new Request('https://lobby-cache.internal/lobbies');
+      const cache = globalThis.caches?.default;
+      let body =
+        cache &&
+        (await cache
+          .match(key)
+          .then(r => r?.text())
+          .catch(() => null));
+      if (!body) {
+        const reg = env.REGISTRY.get(env.REGISTRY.idFromName('main'));
+        body = await (await reg.fetch('https://registry/list')).text();
+        if (cache)
+          ctx.waitUntil(
+            cache
+              .put(
+                key,
+                new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${LIST_CACHE_SECONDS}` } })
+              )
+              .catch(() => {})
+          );
+      }
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...c.headers }
+      });
     }
     if (url.pathname === '/hall') {
       if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket expected' }, 426, c.headers);
