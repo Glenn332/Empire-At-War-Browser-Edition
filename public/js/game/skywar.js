@@ -9,6 +9,7 @@ import { basisOf } from '../particlesim.js';
 import { fireSound } from './weaponswap.js';
 import { boltLights } from '../model.js';
 import { boltTint } from './extrafx.js';
+import { Wrecks, crumple } from './landwreck.js';
 
 // The war in the sky over a Battlefront battle.
 //  - Dogfights: each side's starfighters (from its own space roster, so mods bring their own ships) chase and
@@ -43,7 +44,7 @@ export const SKY = {
   boltLight: { reach: 1800, perLength: 4, min: 40, power: 1.4 },
   // a crashed craft: nose-down (min dive), sunk this share of its size into the ground, burns this long (s, the
   // ground vehicles' wreck time), then sinks away at sinkRate (units/s)
-  wreck: { nose: 0.55, sink: 0.35, time: 25, sinkRate: 6 },
+  wreck: { nose: 0.55, sink: 0.35, time: 300, sinkRate: 6 },
   // crater radius left by a crashed craft
   crash: { fighter: 24, bomber: 30 },
   retarget: 2,
@@ -187,20 +188,6 @@ function engineList(inst) {
 
 // Crumples a crashed hull: the nose pushed in (shorter along its length, a little wider) and its parts bent at
 // their bones. Bones are this copy's own, so other ships of the type stay whole.
-function crumple(inst) {
-  const root = inst.root;
-  // EaW models run along -Y
-  root.scale.set(root.scale.x * rand(1.04, 1.12), root.scale.y * rand(0.62, 0.78), root.scale.z * rand(0.8, 0.92));
-  for (const b of inst.bones || []) {
-    if (b === root || Math.random() < 0.4) continue;
-    b.rotation.x += rand(-0.4, 0.4);
-    b.rotation.y += rand(-0.4, 0.4);
-    b.rotation.z += rand(-0.25, 0.25);
-  }
-  root.updateMatrixWorld(true);
-  inst.syncFromBones?.();
-}
-
 function particleOf(name) {
   const t = db.type(name);
   return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
@@ -662,8 +649,9 @@ export class SkyWar {
     c.bank += rand(-0.6, 0.6);
     c.place();
     if (c.inst) crumple(c.inst);
-    const w = this.world;
-    this.sh.wrecks?.push({ x: c.p.x, y: c.p.y, z: g + Math.max(4, r * 0.3), until: w.time + W.time });
+    this.sh.addWreckFx?.(c.p.x, c.p.y, g + Math.max(4, r * 0.3), c);
+    // solid: soldiers walk around it and it stops shots
+    (this.sh.wreckBodies ||= new Wrecks(this.sh)).settled(c);
     (this.wrecks ||= []).push({ c, until: this.time + W.time, sink: g - r * 1.2 });
   }
 

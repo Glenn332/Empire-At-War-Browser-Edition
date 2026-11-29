@@ -28,6 +28,7 @@ import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 import { Ragdolls, RAG } from './ragdoll.js';
 import { DigMesh, craterFor } from './terraindig.js';
 import { SkyWar } from './skywar.js';
+import { Wrecks, WRECK } from './landwreck.js';
 
 const REACH = 1600,
   STRAY = 500,
@@ -116,7 +117,6 @@ const REACH = 1600,
   GRADE = { bloom: 0.4, cutoff: 0.96, sun: 0.12, sat: 1.08, contrast: 1.06, vignette: 0.22, focus: 6, motion: 0.35, motionMax: 0.02 },
   CLUTTER = { maxR: 18, copies: 2, ring: [18, 55], reach: 650, max: 450, tick: 1 },
   DAMAGE_FX = { smoke: 0.5, fire: 0.25, every: 0.35, reach: 1600, smokeFx: 'Smoke_Medium_Land', fireFx: 'Environmental_Fire_Damage_Particles', bigFx: 'Smoke_Big_Land' },
-  WRECK = { time: 25, fade: 2.5 },
   FEEL = { roll: 0.07, pitch: 0.07, max: 0.12, sway: 0.035, stride: 40, shake: 0.5, settle: 5 },
   BOOST = { speed: 1.6, fov: 10, roll: 0.75, side: 1.3 },
   WARN = { beep: 0.6 },
@@ -165,8 +165,8 @@ const REACH = 1600,
   TARGET_HUD = { linger: 600 },
   // Music heat: what each event adds, how fast it cools (s), and the floors that keep the battle music going.
   MUSIC = { shot: 0.012, blast: 0.12, hurt: 0.2, kill: 0.1, cool: 8, lowTickets: 0.25, stakes: 0.55, post: 0.45 },
-  // clear: no foe within this many weapon ranges before a wounded bot goes to heal; near: a foe this close (or a
-  // hit in the last `hit` seconds) turns it back to fight
+  // clear: no foe within this many weapon ranges before a wounded bot goes to heal; near: a foe this close (or a
+  // hit in the last `hit` seconds) turns it back to fight
   RETREAT = { below: 0.3, until: 0.75, time: 25, clear: 1.3, near: 0.7, hit: 3 },
   HEAD = 1.5,
   // Players hit a little harder than bots: a soldier falls to 9 of a player's blaster hits instead of 10.
@@ -3551,21 +3551,34 @@ export class Shooter {
       if (N.smoke || own) w.onFx(own || N.smoke, rx, ry, top);
       if (u.health < u.maxHealth * DAMAGE_FX.fire && N.fire) w.onFx(N.fire, rx, ry, top - 2);
     }
-    this.wrecks = this.wrecks.filter(r => now < r.until);
+    this.wrecks = this.wrecks.filter(r => now < r.smoke && !(r.u && r.u.gone));
     for (const r of this.wrecks) {
+      // a death clip that loads late sets its own lie time: the wreck still stays its full time
+      if (r.u && r.u.died !== undefined && r.u.lieFor !== Infinity && !(r.u.lieFor >= WRECK.life)) r.u.lieFor = WRECK.life;
       if (Math.abs(r.x - at.x) > R || Math.abs(r.y - at.y) > R) continue;
-      if (N.fire && now < r.until - WRECK.fade * 2) w.onFx(N.fire, r.x, r.y, r.z);
-      if (N.big || N.smoke) w.onFx(N.big || N.smoke, r.x, r.y, r.z + 4);
+      if (N.fire && now < r.fire) w.onFx(N.fire, r.x, r.y, r.z);
+      if (N.big || N.smoke) w.onFx(now < r.fire ? N.big || N.smoke : N.smoke || N.big, r.x, r.y, r.z + 4);
     }
   }
 
+  isWreck(u) {
+    return !(u.structure || u.foot || u.flies || u.side < 0 || (u.kind !== 'VEHICLE' && u.kind !== 'AIR') || !(u.speed > 0));
+  }
+
+  // A killed vehicle stays as a wreck for WRECK.life seconds: burning, then smoking, then just lying there.
   wrecked(u) {
-    if (u.structure || u.foot || u.flies || u.side < 0 || (u.kind !== 'VEHICLE' && u.kind !== 'AIR') || !(u.speed > 0)) return;
+    if (!this.isWreck(u) || u.wreckAt !== undefined) return;
     const w = this.world;
+    u.wreckAt = w.time;
     if (u.vanish) u.vanish = false;
-    if (u.lieFor !== Infinity) u.lieFor = Math.max(u.lieFor || 0, WRECK.time);
+    if (u.lieFor !== Infinity) u.lieFor = Math.max(u.lieFor || 0, WRECK.life);
     u.fadeTime = Math.max(u.fadeTime || 0, WRECK.fade);
-    this.wrecks.push({ x: u.x, y: u.y, z: heightAt(w.terrain, u.x, u.y) + Math.max(4, (u.aimZ || 6) * 0.6), until: w.time + WRECK.time });
+    this.addWreckFx(u.x, u.y, heightAt(w.terrain, u.x, u.y) + Math.max(4, (u.aimZ || 6) * 0.6), u);
+  }
+
+  addWreckFx(x, y, z, u = null) {
+    const t = this.world.time;
+    this.wrecks.push({ u, x, y, z, fire: t + WRECK.fire, smoke: t + WRECK.smoke });
   }
 
   vehicleWarning(v) {
@@ -4003,7 +4016,7 @@ export class Shooter {
     w.onStrike = (s, hit) => {
       const f = s.from;
       this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
-      if (hit && hit.foot) hit.struckBy = this.strike;
+      if (hit && !hit.structure) hit.struckBy = this.strike;
     };
     w.onBlast = (x, y, z, r, P, s, hit) => {
       this.strike = { t: w.time, blast: { x, y, z, r } };
@@ -4017,6 +4030,10 @@ export class Shooter {
     w.die = (u, how) => {
       const r = die.call(w, u, how);
       this.ragdollFor(u, how);
+      if (this.isWreck(u) && u.holder && !u.gone) {
+        this.wrecked(u);
+        (this.wreckBodies ||= new Wrecks(this)).start(u, this.strikeFor(u));
+      }
       return r;
     };
   }
@@ -4906,10 +4923,14 @@ export class Shooter {
         solids.push(u.holder);
         if (u.dome?.meshes) domes.set(u.holder, u.dome.meshes);
       }
+    // wrecks of vehicles and crashed craft: walls like rocks, with a top a soldier can climb if it is low enough
+    const wrecks = solids.length;
+    for (const h of this.wreckBodies ? this.wreckBodies.holders() : []) solids.push(h);
     let n = 0;
     const cache = (this.rockCache ||= new WeakMap());
     for (const grp of solids) {
-      const prop = n++ < props;
+      const prop = n < props ? true : n >= wrecks ? 'wreck' : false;
+      n++;
       let c = cache.get(grp);
       if (!c || flat) {
         c = this.rockMarks(grp, prop, domes, flat, W, C);
@@ -5000,7 +5021,7 @@ export class Shooter {
     box.setFromObject(p.grp);
     if (box.isEmpty()) return out;
     const ground = heightAt(T, (box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2);
-    if (box.max.z - ground < (prop ? ROCK.minH : ROCK.minH * 0.6) || Math.max(box.max.x - box.min.x, box.max.y - box.min.y) < (prop ? ROCK.minW : ROCK.minW * 0.4)) return out;
+    if (box.max.z - ground < (prop === true ? ROCK.minH : ROCK.minH * 0.6) || Math.max(box.max.x - box.min.x, box.max.y - box.min.y) < (prop === true ? ROCK.minW : ROCK.minW * 0.4)) return out;
     const skip = new Set(domes.get(grp) || []);
     p.grp.traverse(o => {
       if (!o.isMesh || !o.visible || !o.geometry || !o.geometry.attributes.position || skip.has(o) || [].concat(o.material || []).some(m => m && m.transparent)) return;
@@ -5041,8 +5062,10 @@ export class Shooter {
               const i = Math.floor(P.x / C),
                 j = Math.floor(P.y / C);
               if (flat && i >= 0 && j >= 0 && i < W && j < W && P.z < flat[j * W + i]) flat[j * W + i] = P.z;
+              // a wreck is one solid block, its top included
+              if (prop === 'wreck') mark(P.x, P.y, P.z);
               // a rock's sloped and flat faces: ground a soldier can stand on, if it can be climbed from the ground
-              if (prop && i >= 0 && j >= 0 && i < W && j < W) {
+              else if (prop && i >= 0 && j >= 0 && i < W && j < W) {
                 const k = j * W + i,
                   e = surf.get(k);
                 if (e === undefined || P.z > e) surf.set(k, P.z);
@@ -5062,6 +5085,11 @@ export class Shooter {
       out.any = true;
     });
     for (const [k, e] of cells) {
+      // a low wreck (a hover tank on its belly) still stops soldiers: as high as a wall at least
+      if (prop === 'wreck') {
+        const g = heightAt(T, ((k % W) + 0.5) * C, (((k / W) | 0) + 0.5) * C);
+        if (e[0] > g + 3) e[0] = Math.max(e[0], g + ROCK.wall + 0.5);
+      }
       out.k.push(k);
       out.hi.push(e[0]);
       out.lo.push(e[1]);
@@ -7601,6 +7629,15 @@ export class Shooter {
       dt = Math.min(0.1, t - (this.ragT ?? t));
     if (this.rags) this.rags.step(dt);
     this.ragT = t;
+    if (this.wreckBodies) {
+      this.wreckBodies.step(dt);
+      // a wreck that settled or went away changes the rock grid (walls for soldiers and shots)
+      if (this.wreckBodies.dirty && this.padsDone && t >= (this.wreckGridAt || 0)) {
+        this.wreckBodies.dirty = false;
+        this.wreckGridAt = t + 0.5;
+        this.rockLayer();
+      }
+    }
     this.digs?.flush();
     if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
@@ -7639,6 +7676,11 @@ export class Shooter {
     if (c && (c.str('Specific_Death_Anim_Type') || (c.str('Land_Model_Name') && c.str('Land_Model_Name').toUpperCase() !== u.type.str('Land_Model_Name').toUpperCase()))) return;
     const cam = this.game.camera?.position;
     if (cam && Math.hypot(u.x - cam.x, u.y - cam.y) > RAG.range) return;
+    this.rags.start(u, this.strikeFor(u));
+  }
+
+  // The bolt or blast that killed u: this frame's, the last bolt into it, or a blast it stood in.
+  strikeFor(u) {
     const w = this.world,
       fresh = S => !!S && w.time - S.t <= RAG.recent;
     let S = this.strike && this.strike.t === w.time ? this.strike : null;
@@ -7646,9 +7688,9 @@ export class Shooter {
     if (!S)
       for (let i = (this.blasts || []).length - 1; i >= 0 && !S; i--) {
         const B = this.blasts[i];
-        if (fresh(B) && Math.hypot(B.blast.x - u.x, B.blast.y - u.y) <= B.blast.r * 1.2) S = B;
+        if (fresh(B) && Math.hypot(B.blast.x - u.x, B.blast.y - u.y) <= B.blast.r * 1.2 + (u.hitRadius || 0)) S = B;
       }
-    this.rags.start(u, S);
+    return S;
   }
 
   // A blast on the ground digs a crater (on the host; clients get the host's craters).
@@ -9617,6 +9659,7 @@ export class Shooter {
     }
     this.digs?.dispose();
     this.rags?.clear();
+    this.wreckBodies?.clear();
     this.sky?.dispose();
     document.body.classList.remove('shooter-on');
     this.hud.remove();
