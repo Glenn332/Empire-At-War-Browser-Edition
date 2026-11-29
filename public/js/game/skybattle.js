@@ -471,7 +471,8 @@ export class SkyBattle {
       const out = P.group.position.clone().sub(c);
       if (out.lengthSq() < 1e-6) out.set(this.srand(-1, 1), this.srand(-1, 1), 0);
       out.normalize();
-      const pv = v.clone().addScaledVector(out, this.srand(F.burst[0], F.burst[1]));
+      // bigger pieces fly apart faster, so a capital ship's break shows at its size
+      const pv = v.clone().addScaledVector(out, this.srand(F.burst[0], F.burst[1]) * Math.max(1, P.r / 120));
       pv.z += this.srand(0, 15);
       this.fallers.push(spin({ u, obj: P.group, v: pv, r: P.r, small: false, smokeAt: 0, boom, key: 'p' + id + '.' + i }, this.srand(0.02, F.spin) * Math.min(1, 120 / P.r)));
     });
