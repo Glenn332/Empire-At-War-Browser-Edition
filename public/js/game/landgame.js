@@ -2040,6 +2040,16 @@ export class LandGame {
     (this.track ||= new TrackCam(this.renderer.domElement, () => this.endTrack())).start(whole);
   }
 
+  // How far from the look point things are drawn: out to where the top of the view meets the ground, so a low tilt
+  // keeps the far hills and mountains it looks at, and everything when the view reaches the horizon.
+  // The frustum test still culls what is off screen.
+  lookReach(v) {
+    const base = v.dist * 2.5 + 300,
+      top = v.pitch - ((this.camera?.fov || 55) * DEG) / 2;
+    if (top < 0.05) return Infinity;
+    return Math.max(base, (Math.sin(v.pitch) * v.dist) / Math.tan(top) - Math.cos(v.pitch) * v.dist + 1000);
+  }
+
   endTrack() {
     if (!this.direct) this.following = null;
     if (!this.track?.on) return;
@@ -3326,7 +3336,7 @@ export class LandGame {
     w.look =
       this.warming || this.tacticalCinematics?.on || this.cine?.on
         ? null
-        : { x: v.x, y: v.y, r: v.dist * 2.5 + 300 + (this.chase?.active ? 3000 : 0) };
+        : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
     if (this.lock) this.lockFrame(real);
