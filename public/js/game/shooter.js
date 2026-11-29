@@ -168,6 +168,8 @@ const REACH = 1600,
   HEAD = 1.5,
   // Players hit a little harder than bots: a soldier falls to 9 of a player's blaster hits instead of 10.
   PLAYER_EDGE = 1.15,
+  // How far the hips turn into a move while aiming (radians); the chest twists back to the aim.
+  HIP_TURN = 0.95,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
   // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
   FOOT_HIT = { hits: 10 },
@@ -949,9 +951,13 @@ export class Shooter {
         const md = Math.atan2(dy, dx),
           face = ws ? sw.face : P.yaw,
           rel = wrap(md - face);
-        // With the full-body rig the legs strafe and backpedal, so the body only turns a little into the move.
-        const turnIn = this.rig && !ws ? 0.35 : 1;
-        want = ws || aiming || fp ? (Math.abs(rel) > 2.2 ? face : face + Math.max(-turnIn, Math.min(turnIn, rel))) : md;
+        // With the full-body rig the hips turn well into a sideways move (the legs take a diagonal step instead of a
+        // crab shuffle) and the chest twists back to the aim; moving mostly backwards they turn the other way, so
+        // the legs backpedal straight.
+        const turnIn = this.rig && !ws ? HIP_TURN : 1,
+          back = this.rig && !ws && Math.abs(rel) > Math.PI / 2 + 0.1,
+          twist = back ? rel - Math.sign(rel) * Math.PI : rel;
+        want = ws || aiming || fp ? (!this.rig && Math.abs(rel) > 2.2 ? face : face + Math.max(-turnIn, Math.min(turnIn, twist))) : md;
       }
       const da = wrap(want - u.heading),
         st = (sw ? MELEE.turn : 10) * dt;
