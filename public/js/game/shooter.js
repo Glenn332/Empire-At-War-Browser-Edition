@@ -219,27 +219,6 @@ const SHOOTER_CSS = `
 @keyframes sh-fade { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
 .sh-vig { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(150,0,0,.5) 85%, rgba(110,0,0,.8) 100%); }
 @keyframes sh-pop-up { 0% { opacity: 0; transform: translateY(4px); } 12% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-22px); } }
-.sh-bigmap { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); pointer-events: none; }
-.sh-bigmap-box { padding: 0 6px 6px; }
-.sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 6px; }
-.sh-intro { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 14vh; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.4), transparent 22%, transparent 64%, rgba(0,0,0,.55)); }
-.sh-intro-t { font: 400 calc(46px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 2px 2px 0 rgba(0,0,0,.75); animation: sh-fade-in 1s linear; }
-.sh-intro-s { margin-top: 6px; font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; }
-.sh-intro-c { margin-top: 16px; font: 400 calc(17px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; }
-.sh-intro-k { margin-top: 8px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-@keyframes sh-fade-in { from { opacity: 0; } to { opacity: 1; } }
-.sh-end { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); }
-.sh-frame.sh-end-box { width: min(calc(1000px * var(--eaw-k, 1)), 96vw); }
-.sh-end-body { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 10px 6px 12px; }
-.sh-end-body canvas { width: 100%; height: auto; display: block; }
-.sh-end-you { margin-top: 10px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-tbl { width: 100%; border-collapse: collapse; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); color: #fff; }
-.sh-tbl th { text-align: left; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); padding: 3px 6px; border-bottom: 1px solid rgba(195,171,2,.45); }
-.sh-tbl td { padding: 3px 6px; border-bottom: 1px solid rgba(255,255,255,.06); }
-.sh-tbl tr.me td { background: rgba(195,171,2,.18); }
-.sh-tbl td:not(:first-child), .sh-tbl th:not(:first-child) { text-align: right; }
-.sh-end-aw div { margin: 3px 0; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-end .sh-foot { padding: 6px 6px 2px; }
 .sh-ret-rocket { border-radius: 3px !important; border-style: dashed !important; }
 .sh-ret-scout { border-width: 1px !important; }
 .sh-ret-heavy { border-width: 4px !important; border-style: double !important; }
@@ -247,53 +226,6 @@ const SHOOTER_CSS = `
 .sh-scope { position: fixed; inset: 0; z-index: 39; pointer-events: none; display: none; background: radial-gradient(circle at center, transparent 0, transparent 34vmin, rgba(0,0,0,.94) calc(34vmin + 2px)); }
 .sh-scope::before { content: ''; position: absolute; left: 50%; top: 16vmin; bottom: 16vmin; width: 1px; background: rgba(0,0,0,.85); }
 .sh-scope::after { content: ''; position: absolute; top: 50%; left: calc(50% - 34vmin); right: calc(50% - 34vmin); height: 1px; background: rgba(0,0,0,.85); }
-.sh-card.ride::after, .sh-card.hero::after { position: absolute; top: 3px; right: 5px; font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 #000; }
-.sh-card.ride::after { content: 'Ride'; }
-.sh-card.hero::after { content: 'Hero'; }
-.sh-card.locked { opacity: .45; }
-.sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
-.sh-frame.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); }
-.sh-set-body { padding: 8px 6px 4px; display: flex; flex-direction: column; gap: 7px; }
-.sh-set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: calc(24px * var(--eaw-k, 1)); font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
-.sh-set-row .eaw-select { width: calc(200px * var(--eaw-k, 1)); }
-.sh-set-range { display: flex; align-items: center; gap: 10px; }
-.sh-set-range input { width: calc(200px * var(--eaw-k, 1)); }
-.sh-set-range b { width: calc(62px * var(--eaw-k, 1)); text-align: right; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); color: #fff; }
-.sh-set .sh-foot { padding: 10px 6px 2px; }
-.sh-setbtn { margin: 0; }
-.sh-tip { padding: 0 6px 6px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-.sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); }
-.sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
-.sh-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 8px; }
-.sh-title { font: 400 calc(24px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 rgba(0,0,0,.6); }
-.sh-sub { font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
-.sh-body { display: flex; gap: calc(18px * var(--eaw-k, 1)); padding: 4px 6px 6px; }
-.sh-mapbox { flex: 0 0 auto; width: min(calc(500px * var(--eaw-k, 1)), 44vw); }
-.sh-mapwrap { line-height: 0; width: 100%; }
-.sh-map { display: block; width: 100%; height: auto; aspect-ratio: 1; }
-.sh-maphint { margin-top: 6px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-.sh-side { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
-.sh-label { font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 6px; }
-.sh-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(136px * var(--eaw-k, 1)), 1fr)); gap: calc(6px * var(--eaw-k, 1)); max-height: calc(272px * var(--eaw-k, 1)); overflow: auto; }
-.sh-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px 5px; cursor: pointer; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .05em; color: var(--eaw-cream); }
-.sh-card:hover:not(.locked) { filter: brightness(1.25); }
-.sh-card.on { outline: 2px solid var(--eaw-gold); outline-offset: -1px; filter: brightness(1.3); }
-.sh-icon { width: calc(54px * var(--eaw-k, 1)); height: calc(54px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; outline: 1px solid rgba(195,171,2,.55); }
-.sh-cname { max-width: 100%; text-align: center; line-height: 1.2; min-height: 2.4em; overflow-wrap: anywhere; }
-.sh-cost { font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-list); color: var(--eaw-gold); }
-.sh-detail { display: flex; gap: 12px; margin-top: 10px; padding: 6px 8px; }
-.sh-portrait { flex: 0 0 calc(92px * var(--eaw-k, 1)); height: calc(92px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; outline: 1px solid rgba(195,171,2,.6); }
-.sh-dtext { flex: 1 1 auto; min-width: 0; }
-.sh-dname { font: 400 calc(16px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); overflow-wrap: anywhere; }
-.sh-dkind { margin: 2px 0 7px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-stat { display: flex; align-items: center; gap: 8px; margin: 4px 0; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-stat span { flex: 0 0 calc(84px * var(--eaw-k, 1)); }
-.sh-stat .sh-bar { flex: 1 1 auto; }
-.sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(12px * var(--eaw-k, 1)); }
-.sh-status { flex: 1 1 auto; min-width: 0; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
-.sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(460px * var(--eaw-k, 1)); padding: 0 6px 8px; display: none; pointer-events: none; }
-.sh-board-line { margin-top: 8px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
 :root { --sh-ui: "Bahnschrift", "DIN Alternate", "Rajdhani", "Segoe UI", system-ui, sans-serif; --sh-text: #eef3f8; --sh-dim: rgba(225,234,244,.62); --sh-glass: rgba(6,10,16,.62); --sh-track: rgba(255,255,255,.14); --sh-shade: 0 1px 2px rgba(0,0,0,.9), 0 0 6px rgba(0,0,0,.45); }
 .sh-ui-label { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); font-stretch: 87.5%; letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
 .sh-meter { position: relative; height: calc(6px * var(--eaw-k, 1)); background: var(--sh-track); overflow: hidden; }
@@ -374,6 +306,100 @@ const SHOOTER_CSS = `
 .sh-hudtext { font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); }
 .sh-credit { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
 .sh-radar { border-radius: 50%; background: rgba(6,10,16,.5); box-shadow: 0 0 0 1px rgba(255,255,255,.4), 0 0 0 4px rgba(6,10,16,.35), 0 4px 18px rgba(0,0,0,.4); }
+.sh-panel { position: relative; box-sizing: border-box; padding: calc(20px * var(--eaw-k, 1)) calc(24px * var(--eaw-k, 1)) calc(20px * var(--eaw-k, 1)); background: linear-gradient(180deg, rgba(14,20,28,.94), rgba(6,10,16,.92)); border-top: 2px solid var(--sh-text); box-shadow: 0 24px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); color: var(--sh-text); font-family: var(--sh-ui); }
+.sh-btn { appearance: none; box-sizing: border-box; flex: none; height: calc(36px * var(--eaw-k, 1)); min-width: calc(120px * var(--eaw-k, 1)); padding: 0 calc(20px * var(--eaw-k, 1)); cursor: pointer; white-space: nowrap; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-text); background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.28); border-radius: 0; transition: background .12s, border-color .12s, color .12s; }
+.sh-btn:hover:not(:disabled) { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.8); }
+.sh-btn:active:not(:disabled) { background: rgba(255,255,255,.22); }
+.sh-btn:disabled { cursor: default; opacity: .38; }
+.sh-btn.sh-go { color: #0a0f16; background: var(--sh-text); border-color: var(--sh-text); }
+.sh-btn.sh-go:hover:not(:disabled) { background: #fff; border-color: #fff; }
+.sh-btn.sh-go:disabled { color: var(--sh-dim); background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.2); opacity: 1; }
+.sh-in { appearance: none; box-sizing: border-box; height: calc(30px * var(--eaw-k, 1)); padding: 0 28px 0 10px; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .08em; color: var(--sh-text); border: 1px solid rgba(255,255,255,.25); border-radius: 0; cursor: pointer; background: rgba(255,255,255,.05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23eef3f8' stroke-width='1.5'/%3E%3C/svg%3E") right 10px center no-repeat; }
+.sh-in:hover { border-color: rgba(255,255,255,.7); }
+.sh-in option { color: var(--sh-text); background: #0b1118; }
+.sh-range { appearance: none; height: 18px; margin: 0; background: transparent; cursor: pointer; }
+.sh-range::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(90deg, var(--sh-text) var(--fill, 50%), rgba(255,255,255,.18) var(--fill, 50%)); }
+.sh-range::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4.5px; background: var(--sh-text); border-radius: 50%; box-shadow: 0 0 0 3px rgba(238,243,248,.18); }
+.sh-range::-moz-range-track { height: 3px; background: rgba(255,255,255,.18); }
+.sh-range::-moz-range-progress { height: 3px; background: var(--sh-text); }
+.sh-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; background: var(--sh-text); border-radius: 50%; }
+.sh-check { appearance: none; position: relative; margin: 0; width: calc(34px * var(--eaw-k, 1)); height: calc(18px * var(--eaw-k, 1)); cursor: pointer; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); border-radius: 9px; transition: background .15s; }
+.sh-check::after { content: ''; position: absolute; top: 2px; left: 2px; width: calc(12px * var(--eaw-k, 1)); height: calc(12px * var(--eaw-k, 1)); border-radius: 50%; background: var(--sh-dim); transition: left .15s, background .15s; }
+.sh-check:checked { background: rgba(238,243,248,.85); border-color: var(--sh-text); }
+.sh-check:checked::after { left: calc(100% - 14px * var(--eaw-k, 1)); background: #0a0f16; }
+.sh-bigmap { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.55); pointer-events: none; }
+.sh-bigmap-box { padding-top: calc(14px * var(--eaw-k, 1)); }
+.sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 10px; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
+.sh-intro { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 14vh; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.45), transparent 22%, transparent 60%, rgba(0,0,0,.6)); font-family: var(--sh-ui); }
+.sh-intro-t { font: 600 calc(48px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .3em; text-transform: uppercase; color: var(--sh-text); text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: sh-fade-in 1s linear; }
+.sh-intro-s { margin-top: 10px; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .24em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-intro-c { margin-top: 18px; font: 600 calc(28px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); text-shadow: var(--sh-shade); }
+.sh-intro-k { margin-top: 10px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
+@keyframes sh-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.sh-end { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.65); }
+.sh-panel.sh-end-box { width: min(calc(1000px * var(--eaw-k, 1)), 96vw); }
+.sh-end-body { display: grid; grid-template-columns: 1fr 1fr; gap: calc(28px * var(--eaw-k, 1)); padding: 6px 0 4px; }
+.sh-end-graph { line-height: 0; box-shadow: 0 0 0 1px rgba(255,255,255,.1); }
+.sh-end-body canvas { width: 100%; height: auto; display: block; }
+.sh-end-you { margin-top: 12px; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .06em; color: var(--sh-dim); }
+.sh-end-aw div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.07); font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .06em; color: var(--sh-text); }
+.sh-end .sh-foot { padding-top: calc(18px * var(--eaw-k, 1)); }
+.sh-tbl { width: 100%; border-collapse: collapse; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); }
+.sh-tbl th { text-align: left; padding: 4px 8px 6px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); border-bottom: 1px solid rgba(255,255,255,.22); }
+.sh-tbl td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.sh-tbl tr.me td { background: rgba(255,255,255,.09); }
+.sh-tbl tr.me td:first-child { box-shadow: inset 2px 0 0 var(--sh-text); }
+.sh-tbl td:not(:first-child), .sh-tbl th:not(:first-child) { text-align: right; }
+.sh-card.ride::after, .sh-card.hero::after { position: absolute; top: 5px; right: 6px; padding: 1px 5px; font: 600 calc(8px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: #0a0f16; background: var(--sh-text); }
+.sh-card.ride::after { content: 'Ride'; }
+.sh-card.hero::after { content: 'Hero'; background: #ffd76a; }
+.sh-card.locked { opacity: .4; }
+.sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.6); }
+.sh-panel.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); max-height: 94vh; display: flex; flex-direction: column; }
+.sh-set-body { padding: 4px 6px 2px 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.sh-set-body, .sh-cards, .sh-panel { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
+.sh-set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: calc(34px * var(--eaw-k, 1)); flex: none; border-bottom: 1px solid rgba(255,255,255,.06); font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-set-row:hover { color: var(--sh-text); }
+.sh-set-row .sh-in { width: calc(200px * var(--eaw-k, 1)); }
+.sh-set-range { display: flex; align-items: center; gap: 12px; }
+.sh-set-range input { width: calc(190px * var(--eaw-k, 1)); }
+.sh-set-range b { width: calc(62px * var(--eaw-k, 1)); text-align: right; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .02em; text-transform: none; color: var(--sh-text); }
+.sh-set .sh-foot { padding-top: calc(16px * var(--eaw-k, 1)); }
+.sh-setbtn { margin: 0; }
+.sh-tip { padding: 10px 0 0; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .04em; color: var(--sh-dim); }
+.sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(2,4,8,.35), rgba(2,4,8,.7)); }
+.sh-panel.sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
+.sh-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding-bottom: calc(14px * var(--eaw-k, 1)); margin-bottom: calc(14px * var(--eaw-k, 1)); border-bottom: 1px solid rgba(255,255,255,.1); }
+.sh-title { font: 600 calc(24px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .22em; text-transform: uppercase; color: var(--sh-text); }
+.sh-sub { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-body { display: flex; gap: calc(24px * var(--eaw-k, 1)); }
+.sh-mapbox { flex: 0 0 auto; width: min(calc(500px * var(--eaw-k, 1)), 44vw); }
+.sh-mapwrap { line-height: 0; width: 100%; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+.sh-map { display: block; width: 100%; height: auto; aspect-ratio: 1; cursor: pointer; }
+.sh-maphint { margin-top: 10px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-side { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+.sh-label { margin-bottom: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(128px * var(--eaw-k, 1)), 1fr)); gap: calc(6px * var(--eaw-k, 1)); max-height: calc(272px * var(--eaw-k, 1)); overflow: auto; padding-right: 2px; }
+.sh-card { appearance: none; position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px 8px; cursor: pointer; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--sh-dim); background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.09); border-radius: 0; transition: background .12s, border-color .12s, color .12s; }
+.sh-card:hover:not(.locked) { color: var(--sh-text); background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.3); }
+.sh-card.on { color: var(--sh-text); background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.75); box-shadow: inset 0 -2px 0 var(--sh-text); }
+.sh-icon { width: calc(54px * var(--eaw-k, 1)); height: calc(54px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+.sh-cname { max-width: 100%; text-align: center; line-height: 1.25; min-height: 2.5em; overflow-wrap: anywhere; }
+.sh-cost { font: 600 calc(9px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; color: var(--sh-dim); opacity: .8; }
+.sh-detail { display: flex; gap: 16px; margin-top: 14px; padding: 12px 14px; background: rgba(255,255,255,.035); border-left: 2px solid var(--sh-text); }
+.sh-portrait { flex: 0 0 calc(92px * var(--eaw-k, 1)); height: calc(92px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+.sh-dtext { flex: 1 1 auto; min-width: 0; }
+.sh-dname { font: 600 calc(17px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-text); overflow-wrap: anywhere; }
+.sh-dkind { margin: 3px 0 10px; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .03em; color: var(--sh-dim); }
+.sh-stat { display: flex; align-items: center; gap: 10px; margin: 6px 0; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-stat span { flex: 0 0 calc(84px * var(--eaw-k, 1)); }
+.sh-stat .sh-meter { flex: 1 1 auto; height: calc(4px * var(--eaw-k, 1)); }
+.sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(14px * var(--eaw-k, 1)); }
+.sh-status { flex: 1 1 auto; min-width: 0; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
+.sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(500px * var(--eaw-k, 1)); display: none; pointer-events: none; }
+.sh-board .sh-title { margin-bottom: 12px; }
+.sh-board-line { margin-top: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-dim); }
 `;
 
 const _fwd = new THREE.Vector3(),
@@ -2876,10 +2902,11 @@ export class Shooter {
   }
 
   buildSettings() {
+    const rangeFill = i => i.style.setProperty('--fill', `${((i.value - i.min) / (i.max - i.min || 1)) * 100}%`);
     const E = (this.setEl = document.createElement('div'));
     E.className = 'sh-set';
     E.style.display = 'none';
-    E.innerHTML = '<div class="sh-frame sh-set-box eaw-frame"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-go eaw-btn">Done</button></div></div>';
+    E.innerHTML = '<div class="sh-panel sh-set-box"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-btn sh-go">Done</button></div></div>';
     document.body.appendChild(E);
     const body = E.querySelector('.sh-set-body'),
       C = this.cfg;
@@ -2898,15 +2925,17 @@ export class Shooter {
         v = document.createElement('b');
       wrapEl.className = 'sh-set-range';
       i.type = 'range';
-      i.className = 'eaw-range';
+      i.className = 'sh-range';
       i.min = min;
       i.max = max;
       i.step = step;
       i.value = C[key];
       v.textContent = fmt(C[key]);
+      rangeFill(i);
       i.oninput = () => {
         this.setCfg(key, +i.value);
         v.textContent = fmt(+i.value);
+        rangeFill(i);
       };
       wrapEl.append(i, v);
       row(label, wrapEl);
@@ -2914,14 +2943,14 @@ export class Shooter {
     const check = (label, get, set) => {
       const i = document.createElement('input');
       i.type = 'checkbox';
-      i.className = 'eaw-check';
+      i.className = 'sh-check';
       i.checked = get();
       i.onchange = () => set(i.checked);
       row(label, i);
     };
     const pick = (label, key, opts) => {
       const i = document.createElement('select');
-      i.className = 'eaw-select';
+      i.className = 'sh-in';
       for (const [v, t] of opts) {
         const o = document.createElement('option');
         o.value = v;
@@ -2956,13 +2985,15 @@ export class Shooter {
         txt = n => (n > 0 ? `${n}%` : 'Off');
       wrapEl.className = 'sh-set-range';
       i.type = 'range';
-      i.className = 'eaw-range';
+      i.className = 'sh-range';
       i.min = 0;
       i.max = 100;
       i.step = 5;
       i.value = now;
       v.textContent = txt(now);
+      rangeFill(i);
       i.oninput = () => {
+        rangeFill(i);
         const n = +i.value;
         globalThis[name] = n / 100;
         v.textContent = txt(n);
@@ -7985,10 +8016,10 @@ export class Shooter {
       won = w.winner === g.myTeam,
       el = document.createElement('div');
     el.className = 'sh-end';
-    el.innerHTML = `<div class="sh-frame sh-end-box eaw-frame"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
-      <div class="sh-end-body"><div><div class="sh-label">Reinforcements</div><div class="eaw-frame-s" style="line-height:0"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
+    el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
+      <div class="sh-end-body"><div><div class="sh-label">Reinforcements</div><div class="sh-end-graph"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
       <div><div class="sh-label">Top Soldiers</div><table class="sh-end-t sh-tbl"></table><div class="sh-label" style="margin-top:12px">Awards</div><div class="sh-end-aw"></div></div></div>
-      <div class="sh-foot"><div></div><button class="sh-go eaw-btn">Continue</button></div></div>`;
+      <div class="sh-foot"><div></div><button class="sh-btn sh-go">Continue</button></div></div>`;
     el.querySelector('.sh-title').textContent = this.endTitle || (won ? 'Victory' : 'Defeat');
     el.querySelector('.sh-sub').textContent = this.tickets ? this.teamTickets().map(e => `${e.label} ${e.t}`).join('   ') : g.factions.join('   ');
     el.querySelector('.sh-end-pl').replaceChildren(...this.rowsTable(this.playerTable()));
@@ -8015,8 +8046,12 @@ export class Shooter {
         ['Point taker', best('caps'), 'caps']
       ];
     for (const [title, r, key] of list) {
-      const d = document.createElement('div');
-      d.textContent = r ? `${title}: ${r.name} (${r[key]})` : `${title}: -`;
+      const d = document.createElement('div'),
+        a = document.createElement('span'),
+        v = document.createElement('span');
+      a.textContent = title;
+      v.textContent = r ? `${r.name} (${r[key]})` : '-';
+      d.append(a, v);
       aw.appendChild(d);
     }
     const cv = el.querySelector('canvas'),
@@ -8124,7 +8159,7 @@ export class Shooter {
     this.bigMap = el('div', '', document.body);
     this.bigMap.className = 'sh-bigmap';
     this.bigMap.style.display = 'none';
-    this.bigMap.innerHTML = '<div class="sh-bigmap-box eaw-frame"><div class="sh-title">Battlefield</div><canvas width="760" height="760"></canvas><div class="sh-maphint">M to close</div></div>';
+    this.bigMap.innerHTML = '<div class="sh-panel sh-bigmap-box"><div class="sh-title">Battlefield</div><canvas width="760" height="760"></canvas><div class="sh-maphint">M to close</div></div>';
     this.bigCv = this.bigMap.querySelector('canvas');
     this.introEl = el('div', '', document.body);
     this.introEl.className = 'sh-intro';
@@ -8195,23 +8230,23 @@ export class Shooter {
     this.abil = el('div', 'position:absolute;left:22px;bottom:122px;line-height:18px', this.hud);
     this.abil.className = 'sh-hudtext';
     this.scoreEl = el('div', '');
-    this.scoreEl.className = 'sh-board eaw-frame';
+    this.scoreEl.className = 'sh-board sh-panel';
     this.panel = el('div', '');
     this.panel.className = 'sh-deploy';
     this.panel.style.display = 'none';
     this.panel.innerHTML = `
-      <div class="sh-frame eaw-frame">
+      <div class="sh-frame sh-panel">
         <div class="sh-head"><div class="sh-title">Deploy</div><div class="sh-sub"></div></div>
         <div class="sh-body">
-          <div class="sh-mapbox"><div class="sh-mapwrap eaw-frame-s"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint">Click a reinforcement point you hold to spawn there</div></div>
+          <div class="sh-mapbox"><div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint">Click a reinforcement point you hold to spawn there</div></div>
           <div class="sh-side">
             <div class="sh-label">Soldier</div>
             <div class="sh-cards"></div>
-            <div class="sh-detail eaw-frame-s">
+            <div class="sh-detail">
               <div class="sh-portrait"></div>
               <div class="sh-dtext"><div class="sh-dname"></div><div class="sh-dkind"></div><div class="sh-stats"></div></div>
             </div>
-            <div class="sh-foot"><div class="sh-status"></div><button class="sh-ai eaw-btn">Send In as AI</button><button class="sh-go eaw-btn">Deploy</button></div>
+            <div class="sh-foot"><div class="sh-status"></div><button class="sh-btn sh-ai">Send In as AI</button><button class="sh-btn sh-go">Deploy</button></div>
           </div>
         </div>
       </div>`;
@@ -8306,7 +8341,7 @@ export class Shooter {
       x.fillStyle = 'rgba(0,0,0,0.3)';
       x.fillRect(0, 0, F.W, F.W);
     }
-    x.strokeStyle = 'rgba(255,215,106,0.08)';
+    x.strokeStyle = 'rgba(255,255,255,0.06)';
     x.lineWidth = 1;
     for (let i = 1; i < 8; i++) {
       const v = (F.W / 8) * i;
@@ -8336,13 +8371,13 @@ export class Shooter {
       if (spawn) {
         const r = sel ? 13 : hov ? 12 : 10;
         if (sel) {
-          x.strokeStyle = `rgba(255,215,106,${0.5 + 0.5 * Math.sin(t * 5)})`;
+          x.strokeStyle = `rgba(238,243,248,${0.5 + 0.5 * Math.sin(t * 5)})`;
           x.lineWidth = 2;
           x.beginPath();
           x.arc(px, py, r + 6 + 3 * Math.sin(t * 5), 0, Math.PI * 2);
           x.stroke();
         }
-        x.fillStyle = sel ? '#ffd76a' : p.squad ? `rgba(${PAL.allyRGB},0.95)` : 'rgba(80,200,120,0.95)';
+        x.fillStyle = sel ? '#eef3f8' : p.squad ? `rgba(${PAL.allyRGB},0.95)` : 'rgba(80,200,120,0.95)';
         x.strokeStyle = '#05080b';
         x.lineWidth = 2;
         x.beginPath();
@@ -8350,7 +8385,7 @@ export class Shooter {
         x.fill();
         x.stroke();
         x.fillStyle = '#05080b';
-        x.font = 'bold 12px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+        x.font = 'bold 12px Bahnschrift,"Segoe UI",sans-serif';
         x.textAlign = 'center';
         x.textBaseline = 'middle';
         x.fillText(p.home ? 'H' : p.squad ? 'S' + p.n : this.letterOf(p) || String(mine.indexOf(p) + 1), px, py + 0.5);
@@ -8365,7 +8400,7 @@ export class Shooter {
         x.fill();
         if (p.reinforce) {
           x.fillStyle = '#05080b';
-          x.font = 'bold 9px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+          x.font = 'bold 9px Bahnschrift,"Segoe UI",sans-serif';
           x.textAlign = 'center';
           x.textBaseline = 'middle';
           x.fillText(this.letterOf(p), px, py + 0.5);
@@ -8380,7 +8415,7 @@ export class Shooter {
       x.save();
       x.translate(px, py);
       x.rotate(a);
-      x.fillStyle = '#ffd76a';
+      x.fillStyle = '#eef3f8';
       x.strokeStyle = '#05080b';
       x.lineWidth = 2;
       x.beginPath();
@@ -8414,7 +8449,7 @@ export class Shooter {
           py = F.Y(u.y),
           ally = w.ally(u.side, this.me);
         this.playerMark(x, px, py, ally, 7);
-        x.font = '700 12px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+        x.font = '700 12px Bahnschrift,"Segoe UI",sans-serif';
         x.textAlign = 'left';
         x.textBaseline = 'middle';
         const tw = x.measureText(p.n).width;
@@ -8471,7 +8506,7 @@ export class Shooter {
       for (const c of cls) {
         const b = document.createElement('button');
         const heroic = c.hero || c.heroSpawn;
-        b.className = 'sh-card eaw-frame-s' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
+        b.className = 'sh-card' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
         b.querySelector('.sh-cname').textContent = this.cardName(c);
@@ -8507,7 +8542,7 @@ export class Shooter {
           const max = Math.max(1e-6, ...all.map(s => s[key2])),
             row = document.createElement('div');
           row.className = 'sh-stat';
-          row.innerHTML = '<span></span><div class="sh-bar eaw-bar"><i></i></div>';
+          row.innerHTML = '<span></span><div class="sh-meter"><i></i></div>';
           row.querySelector('span').textContent = label;
           row.querySelector('i').style.width = `${Math.round((mine[key2] / max) * 100)}%`;
           this.statBars.appendChild(row);
@@ -8533,13 +8568,13 @@ export class Shooter {
       this.tipEl.textContent = `Tip: ${TIPS[this.tipN]}`;
       foot.parentElement.insertBefore(this.tipEl, foot);
       const b = document.createElement('button');
-      b.className = 'sh-setbtn eaw-btn';
+      b.className = 'sh-btn sh-setbtn';
       b.textContent = 'Settings';
       b.onclick = () => this.openSettings();
       foot.insertBefore(b, this.goAI);
       if (this.ov?.on) {
         const t = document.createElement('button');
-        t.className = 'sh-setbtn eaw-btn';
+        t.className = 'sh-btn sh-setbtn';
         t.textContent = 'Tactical View';
         t.title = `${this.ov.key()}: command your squads from the tactical view`;
         t.onclick = () => this.ov.keyPress();
