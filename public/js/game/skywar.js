@@ -10,6 +10,7 @@ import { fireSound } from './weaponswap.js';
 import { boltLights } from '../model.js';
 import { boltTint } from './extrafx.js';
 import { Wrecks, crumple } from './landwreck.js';
+import { SkyBattle } from './skybattle.js';
 
 // The war in the sky over a Battlefront battle.
 //  - Dogfights: each side's starfighters (from its own space roster, so mods bring their own ships) chase and
@@ -182,7 +183,7 @@ function attachParts(inst, type, color) {
 
 // A ship's engine effects (visible engine proxies, as space battles pick them); a ship with none shows its engine
 // glow meshes instead.
-function engineList(inst) {
+export function engineList(inst) {
   const list = (inst.proxies || []).filter(p => /engine/i.test(p.name) && !p.hidden).map(p => ({ proxy: p, sys: null }));
   if (!list.length) for (const [name, m] of inst.meshByName || []) if (/^ENGINE/i.test(name) && m.userData?.hiddenByDefault) m.visible = true;
   return list;
@@ -311,6 +312,21 @@ export class SkyWar {
     // capital ships first: fighters launch from them, a few at a time
     for (const S of this.sides) if (S.capital) this.capital(S);
     for (const S of this.sides) for (let i = 0; i < SKY.perSide; i++) this.waiting.push({ S, at: i * SKY.launchGap + Math.random() });
+    // the real space battle takes over the sky once it is up (until then, or if it cannot start, the sky's own)
+    this.space = new SkyBattle(this);
+  }
+
+  // The space battle is up: the sky's own dogfighters and capital ships leave it.
+  handOver() {
+    this.handed = true;
+    for (const c of this.crafts) if (!c.falling) c.dispose();
+    this.crafts = this.crafts.filter(c => c.falling);
+    this.waiting.length = 0;
+    for (const c of this.caps) {
+      for (const e of c.engines) e.sys?.release();
+      c.holder.parent?.remove(c.holder);
+    }
+    this.caps = [];
   }
 
   colorOf(side, type) {
@@ -355,6 +371,8 @@ export class SkyWar {
   // Where a side's craft come from: under its capital ship's hull, or far out behind its base (in the haze) when
   // it has none.
   launchPoint(side) {
+    const sp = this.space?.launchPoint(side);
+    if (sp) return sp;
     const cap = this.caps.find(c => c.side === side);
     if (cap) {
       const along = rand(-0.3, 0.3) * cap.r;
@@ -471,6 +489,9 @@ export class SkyWar {
     if (!(dt > 0)) return;
     this.time += dt;
     this.cam = camera?.position;
+    if (this.space?.ready && !this.handed) this.handOver();
+    this.space?.step(dt);
+    this.space?.stepWrecks(dt);
     if (this.on) {
       this.dogfight(dt);
       this.stepCaps(dt);
@@ -791,6 +812,9 @@ export class SkyWar {
         u.zScale.value = C.num(k, k.includes('Beam') ? 8 : 1.2);
       }
       for (const b of this.bolts) (b.L.laser.kite ? kites : beams).add(b.x, b.y, b.z, b.dx, b.dy, b.dz, b.long, b.wide, b.L.laser);
+      const spaceBolts = (this.spaceBolts ||= []);
+      spaceBolts.length = 0;
+      this.space?.drawBolts(beams, kites, camera.position, spaceBolts);
       this.light(camera.position);
     }
     beams.end();
@@ -800,7 +824,7 @@ export class SkyWar {
   // The bolts nearest the camera light up the hulls (and soldiers) they pass, as in space: they take the free bolt
   // light slots after the ground battle's own (8 of 16).
   light(eye) {
-    const B = this.bolts,
+    const B = this.spaceBolts && this.spaceBolts.length ? this.bolts.concat(this.spaceBolts) : this.bolts,
       A = boltLights.boltAt.value,
       Tn = boltLights.boltTint.value,
       L = SKY.boltLight;
@@ -905,8 +929,9 @@ export class SkyWar {
       return m;
     });
     run.step = step;
-    const cap = this.caps.find(c => c.side === side);
-    run.top = cap ? cap.p.z : this.ground(tx, ty) + 900;
+    const cap = this.caps.find(c => c.side === side),
+      from = this.space?.launchPoint(side);
+    run.top = from ? from.z : cap ? cap.p.z : this.ground(tx, ty) + 900;
     for (const lat of [-34, 34]) {
       const c = new Craft(this, side, type, kind, new THREE.Vector3(tx, ty, 0), new THREE.Vector3(dx, dy, 0));
       c.lat = lat;
@@ -1028,6 +1053,7 @@ export class SkyWar {
 
   dispose() {
     this.gone = true;
+    this.space?.dispose();
     for (const c of this.crafts) c.dispose();
     for (const k of this.wrecks || []) k.c.dispose();
     for (const r of this.runs) for (const c of r.crafts) c.dispose();
