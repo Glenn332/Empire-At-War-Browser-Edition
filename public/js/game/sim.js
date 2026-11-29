@@ -4539,11 +4539,16 @@ export class World {
       for (const o of this.units) out.push(o);
       return out;
     }
-    const pad = range + UNIT_PAD,
-      x0 = Math.floor((at.x - pad) / UNIT_CELL),
-      x1 = Math.floor((at.x + pad) / UNIT_CELL),
-      y0 = Math.floor((at.y - pad) / UNIT_CELL),
-      y1 = Math.floor((at.y + pad) / UNIT_CELL);
+    // Only the cells between the grid's outer occupied cells can hold a unit. Scripts register
+    // proximity with ranges that cover the whole map (Exploding_Nav_Buoy.lua uses 20000000), so a
+    // range is clipped to them: otherwise the walk is tens of thousands of cells each way and the
+    // battle thread stalls for seconds on every service.
+    const cells = this.unitGridCells,
+      pad = range + UNIT_PAD,
+      x0 = Math.max(cells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+      x1 = Math.min(cells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+      y0 = Math.max(cells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+      y1 = Math.min(cells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4615,15 +4620,16 @@ export class World {
       return out;
     }
     const cellsSeen = (this.unitsAroundSeen ||= new Set()),
+      cells = this.unitGridCells,
       reach = this.unitGridHitReach + UNIT_PAD;
     cellsSeen.clear();
     // Every unit sits in exactly one cell, so visiting each cell once visits each unit once.
     const gather = (at, range) => {
       const pad = range + reach,
-        x0 = Math.floor((at.x - pad) / UNIT_CELL),
-        x1 = Math.floor((at.x + pad) / UNIT_CELL),
-        y0 = Math.floor((at.y - pad) / UNIT_CELL),
-        y1 = Math.floor((at.y + pad) / UNIT_CELL);
+        x0 = Math.max(cells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+        x1 = Math.min(cells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+        y0 = Math.max(cells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+        y1 = Math.min(cells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
       for (let cellX = x0; cellX <= x1; cellX++)
         for (let cellY = y0; cellY <= y1; cellY++) {
           const key = cellX * 65536 + cellY;
@@ -4653,11 +4659,12 @@ export class World {
       for (let i = 0; i < units.length; i++) this.seekTake(units[i], i);
       return sk.best;
     }
-    const pad = p.scan + UNIT_PAD,
-      x0 = Math.floor((p.x - pad) / UNIT_CELL),
-      x1 = Math.floor((p.x + pad) / UNIT_CELL),
-      y0 = Math.floor((p.y - pad) / UNIT_CELL),
-      y1 = Math.floor((p.y + pad) / UNIT_CELL);
+    const cells = this.unitGridCells,
+      pad = p.scan + UNIT_PAD,
+      x0 = Math.max(cells.minX, Math.floor((p.x - pad) / UNIT_CELL)),
+      x1 = Math.min(cells.maxX, Math.floor((p.x + pad) / UNIT_CELL)),
+      y0 = Math.max(cells.minY, Math.floor((p.y - pad) / UNIT_CELL)),
+      y1 = Math.min(cells.maxY, Math.floor((p.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4699,11 +4706,12 @@ export class World {
       for (const o of pre) if (!o.dead && !inJump(o)) list.push(o);
       for (let i = this.unitGridN; i < this.units.length; i++) take(this.units[i]);
     } else if (ug && this.unitGridN <= this.units.length) {
-      const pad = range + UNIT_PAD,
-        x0 = Math.floor((u.x - pad) / UNIT_CELL),
-        x1 = Math.floor((u.x + pad) / UNIT_CELL),
-        y0 = Math.floor((u.y - pad) / UNIT_CELL),
-        y1 = Math.floor((u.y + pad) / UNIT_CELL);
+      const cells = this.unitGridCells,
+        pad = range + UNIT_PAD,
+        x0 = Math.max(cells.minX, Math.floor((u.x - pad) / UNIT_CELL)),
+        x1 = Math.min(cells.maxX, Math.floor((u.x + pad) / UNIT_CELL)),
+        y0 = Math.max(cells.minY, Math.floor((u.y - pad) / UNIT_CELL)),
+        y1 = Math.min(cells.maxY, Math.floor((u.y + pad) / UNIT_CELL));
       for (let ix = x0; ix <= x1; ix++)
         for (let iy = y0; iy <= y1; iy++) {
           const l = ug.get(ix * 65536 + iy);
