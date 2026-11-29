@@ -44,10 +44,15 @@ export const SPACE = {
   hashEvery: 90,
   // the fleets: warships only; the fighters are the ones the capital ships launch from their own hangars (as the
   // space game launches them), frigates' hangars stay shut
-  // (a capital ship with no hangar of its own launches `spare` squadrons of its side's fighters and bombers, one
-  // every `launch` seconds, and replaces those lost, so both sides fly the same three)
-  fleet: { capitals: 1, frigates: 2 },
-  spare: { fighters: 2, bombers: 1, launch: 3 },
+  // Two battles that never meet. The warships fight in duels drawn along the map's edges (the capital ships in one,
+  // a frigate pair in each other), so their wrecks fall clear of the battlefield's middle: each duel has its own
+  // place in the space battle, `apart` space units out from the middle in one of four directions, too far for any
+  // weapon or sensor to reach another (or the fighters), its ships starting `gap` of their range apart along it.
+  // The fighters (three squadrons a side, launched one every `launch` seconds and replaced when lost) fight in the
+  // space battle's middle, drawn over the battlefield's, flying out from their capital ship's hull.
+  fleet: { capitals: 1, frigates: 3 },
+  duels: { apart: 3600, gap: 0.65, margin: 250 },
+  spare: { squadrons: 3, launch: 3 },
   // fighters dogfight this high over the battlefield (world units over the ground at its middle), well below the
   // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
   // space battle itself (and so every screen's) is unchanged.
@@ -63,7 +68,7 @@ export const SPACE = {
   // the warships drawn larger too (`size` times; the fighters' true size would make a Star Destroyer as long as
   // the map), their positions spread `spread` times round the battle's middle so they keep apart, and lifted
   // `lift` world units so their hulls clear the dogfight
-  warship: { size: 3, spread: 1.6, lift: 500 },
+  warship: { size: 3, spread: 2, lift: 500 },
   lowIn: 5,
   // and never closer to the ground below them than this
   fighterFloor: 120,
@@ -111,6 +116,7 @@ export const SPACE = {
 const _v = new THREE.Vector3(),
   _a = new THREE.Vector3(),
   _b = new THREE.Vector3(),
+  _c = new THREE.Vector3(),
   _m = new THREE.Matrix4();
 
 // a seeded random source of its own (a falling piece's: when it lands depends on craters, which reach each screen
@@ -269,7 +275,8 @@ export class SkyBattle {
           return {
             side: S.side,
             ships: [...F.capitals.slice(0, N.capitals), ...F.frigates.slice(0, N.frigates)].map(t => t.name),
-            squads: [...F.fighters.slice(0, 1).flatMap(t => Array(SPACE.spare.fighters).fill(t.name)), ...F.bombers.slice(0, 1).flatMap(t => Array(SPACE.spare.bombers).fill(t.name))]
+            // fighter squadrons only (bombers have no warships to hunt here): the two the side flies most
+            squads: Array.from({ length: SPACE.spare.squadrons }, (_, i) => (F.fighters[i % Math.max(1, Math.min(2, F.fighters.length))] || F.bombers[0])?.name).filter(Boolean)
           };
         })
       };
@@ -332,6 +339,7 @@ export class SkyBattle {
         p.player = player;
         p.dir = i ? -1 : 1;
         p.ships.forEach((t, k) => this.bring(p, t, k, false));
+        p.squadAt = 0;
       });
       w.viewer = w.players[0];
       w.recountPop();
@@ -390,18 +398,30 @@ export class SkyBattle {
     return a + simRandom() * (b - a);
   }
 
-  // A ship or squadron for side p: in its line behind the middle, or jumping in from hyperspace.
-  bring(p, type, k, jump) {
+  // The duels' places in the space battle: four directions out from its middle.
+  duel(g) {
+    const a = (g % 4) * (Math.PI / 2),
+      D = SPACE.duels.apart;
+    return { x: this.O.x + Math.cos(a) * D, y: this.O.y + Math.sin(a) * D, a };
+  }
+
+  // A warship for side p in duel g: at its end of the duel, facing the other, or jumping in there from hyperspace.
+  // No warship launches fighters of its own (the squadrons are flown in the middle, see refill).
+  bring(p, type, g, jump) {
     const w = this.w,
-      L = SPACE.lines,
-      kind = type.has('Squadron_Units') ? 'squad' : shipClass(type) >= 5 ? 'capital' : 'frigate',
-      back = L[kind] * (jump ? this.srand(1, 1.15) : 1),
-      off = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (SPACE.across / 2) + this.srand(-120, 120),
-      x = this.O.x - p.dir * back,
-      y = this.O.y + off;
-    const e = w.spawn(type, p.player, x, y, p.dir > 0 ? 0 : Math.PI, jump ? { hyperspace: true } : {});
-    if (e && kind !== 'capital' && e.garrison) e.garrison.length = 0;
-    if (e) (p.live ||= []).push({ e, type, kind });
+      kind = shipClass(type) >= 5 ? 'capital' : 'frigate',
+      G = this.duel(g),
+      tx = -Math.sin(G.a),
+      ty = Math.cos(G.a),
+      r = (type.num('Targeting_Max_Attack_Distance', 0) || 1500) * SPACE.duels.gap * (jump ? this.srand(1, 1.1) : 1),
+      x = G.x - tx * r * p.dir,
+      y = G.y - ty * r * p.dir;
+    const e = w.spawn(type, p.player, x, y, Math.atan2(ty * p.dir, tx * p.dir), jump ? { hyperspace: true } : {});
+    if (e?.garrison) e.garrison.length = 0;
+    if (e) {
+      e.skyDuel = g;
+      (p.live ||= []).push({ e, type, kind, g });
+    }
     return e;
   }
 
@@ -424,6 +444,30 @@ export class SkyBattle {
     this.outer.updateMatrixWorld(true);
     // space to world: fixed once placed (the World's own scene graph never sees it, below)
     this.landM = new THREE.Matrix4().multiplyMatrices(this.outer.matrixWorld, new THREE.Matrix4().makeTranslation(-this.O.x, -this.O.y, 0));
+    // each duel drawn along a map edge (the edge nearest the way its place points), just outside the battlefield
+    const inv = this.landM.clone().invert(),
+      half = sky.mapSide / 2,
+      used = new Set();
+    this.duelsDrawn = [0, 1, 2, 3].map(g => {
+      const G = this.duel(g),
+        want = this.theta + G.a;
+      let e = 0,
+        bd = Infinity;
+      for (let k = 0; k < 4; k++) {
+        if (used.has(k)) continue;
+        const d = Math.abs(Math.atan2(Math.sin(want - (k * Math.PI) / 2), Math.cos(want - (k * Math.PI) / 2)));
+        if (d < bd) {
+          bd = d;
+          e = k;
+        }
+      }
+      used.add(e);
+      const ea = (e * Math.PI) / 2,
+        R = half + SPACE.duels.margin,
+        mid = new THREE.Vector3(half + Math.cos(ea) * R, half + Math.sin(ea) * R, this.outer.position.z).applyMatrix4(inv),
+        turn = ea - want;
+      return { G, H: { x: mid.x, y: mid.y }, c: Math.cos(turn), s: Math.sin(turn) };
+    });
   }
 
   toLand(x, y, z, out = _v) {
@@ -488,7 +532,7 @@ export class SkyBattle {
       const k = (p.live || []).findIndex(l => l.e === u);
       if (k >= 0) {
         const L = p.live.splice(k, 1)[0];
-        this.lost.push({ p, type: L.type, at: this.tick + Math.round(this.srand(SPACE.refill[0], SPACE.refill[1]) / SPACE.tick) });
+        this.lost.push({ p, type: L.type, g: L.g, at: this.tick + Math.round(this.srand(SPACE.refill[0], SPACE.refill[1]) / SPACE.tick) });
       }
     }
     if (!obj) return;
@@ -505,7 +549,14 @@ export class SkyBattle {
     this.sky.scene.add(obj);
     obj.userData.casts = true;
     obj.updateMatrixWorld(true);
-    const v = this.dirToLand(u.l1x !== undefined ? ((u.x - u.l1x) / T) * fly : 0, u.l1y !== undefined ? ((u.y - u.l1y) / T) * fly : 0, u.l1z !== undefined ? (u.z - u.l1z) / T : 0, new THREE.Vector3()).multiplyScalar(this.K),
+    // its speed as drawn (a warship's turned with its duel's line)
+    let vx = u.l1x !== undefined ? ((u.x - u.l1x) / T) * fly : 0,
+      vy = u.l1y !== undefined ? ((u.y - u.l1y) / T) * fly : 0;
+    if (!u.isFighter) {
+      const D = this.duelAt(u.x, u.y);
+      [vx, vy] = [vx * D.c - vy * D.s, vx * D.s + vy * D.c];
+    }
+    const v = this.dirToLand(vx, vy, u.l1z !== undefined ? (u.z - u.l1z) / T : 0, new THREE.Vector3()).multiplyScalar(this.K),
       r = u.isFighter && u.model ? u.model.radius * obj.scale.x : (u.visualRadius || 20) * this.K * SPACE.warship.size,
       boom = u.type.list('Death_Explosions')[0] || '',
       spin = (f, rate) => {
@@ -730,19 +781,25 @@ export class SkyBattle {
       const L = this.lost[i];
       if (now < L.at) continue;
       this.lost.splice(i, 1);
-      const e = this.bring(L.p, L.type, Math.floor(simRandom() * 3), true);
+      const e = this.bring(L.p, L.type, L.g ?? 0, true);
       if (e) this.attack(L.p, [e]);
     }
-    // a capital ship without a hangar launches its side's spare squadrons, one at a time, and replaces the lost
+    // each side's squadrons, one at a time, flown out from its capital ship (else a frigate) to the middle
     for (const p of this.plan) {
-      const cap = (p.live || []).find(l => l.kind === 'capital' && !l.e.dead && !l.e.hyper)?.e;
-      if (!cap || cap.garrison?.length || !p.squads.length || now < (p.squadAt || 0)) continue;
+      if (!p.squads.length || now < (p.squadAt || 0)) continue;
       const mine = this.w.squads.filter(s => s.player === p.player && !s.dead && s.fighters?.some(f => !f.dead));
       if (mine.length >= p.squads.length) continue;
+      const home = (p.live || []).filter(l => !l.e.dead && !l.e.hyper),
+        from = (home.find(l => l.kind === 'capital') || home[0])?.e;
+      if (!from) continue;
       p.squadAt = now + Math.round(SPACE.spare.launch / SPACE.tick);
-      const t = p.squads[(p.launched = (p.launched || 0) + 1) % p.squads.length],
-        e = this.w.spawn(t, p.player, cap.x, cap.y, cap.heading);
-      if (e) this.attack(p, [e]);
+      const n = (p.launched = (p.launched || 0) + 1),
+        t = p.squads[n % p.squads.length],
+        e = this.w.spawn(t, p.player, this.O.x - p.dir * 500, this.O.y + ((n % 3) - 1) * 250, p.dir > 0 ? 0 : Math.PI);
+      if (!e) continue;
+      // drawn leaving the hull it came from
+      e.skyFrom = this.layer(from.x, from.y, from.z, 0, new THREE.Vector3());
+      this.attack(p, [e]);
     }
   }
 
@@ -771,21 +828,34 @@ export class SkyBattle {
     }
   }
 
+  // A warship attack-moves on the enemy in its own duel (or holds its end of it when there is none); a squadron on
+  // the enemy fighters in the middle.
   attack(p, list) {
-    const foe = this.w.units.filter(u => u.player !== p.player && u.player.id >= 0 && !u.dead && !u.isFighter);
-    let x = this.O.x + p.dir * SPACE.lines.capital,
-      y = this.O.y;
-    if (foe.length) {
-      x = foe.reduce((a, u) => a + u.x, 0) / foe.length;
-      y = foe.reduce((a, u) => a + u.y, 0) / foe.length;
+    for (const e of list) {
+      let x, y;
+      if (e.isSquad || e.fighters) {
+        const foe = this.w.units.filter(u => u.isFighter && !u.dead && u.player !== p.player && u.player.id >= 0),
+          lim = SPACE.duels.apart * 0.4;
+        x = foe.length ? foe.reduce((a, u) => a + u.x, 0) / foe.length : this.O.x;
+        y = foe.length ? foe.reduce((a, u) => a + u.y, 0) / foe.length : this.O.y;
+        x = Math.max(this.O.x - lim, Math.min(this.O.x + lim, x));
+        y = Math.max(this.O.y - lim, Math.min(this.O.y + lim, y));
+      } else {
+        const g = e.skyDuel ?? 0,
+          foe = this.w.units.filter(u => !u.dead && !u.isFighter && u.skyDuel === g && u.player !== p.player && u.player.id >= 0);
+        if (foe.length) {
+          x = foe.reduce((a, u) => a + u.x, 0) / foe.length;
+          y = foe.reduce((a, u) => a + u.y, 0) / foe.length;
+        } else {
+          const G = this.duel(g);
+          x = G.x;
+          y = G.y;
+        }
+      }
+      try {
+        orderMove([e], x, y, true);
+      } catch {}
     }
-    // stay over the battlefield: never past the far line
-    const lim = SPACE.span;
-    x = Math.max(this.O.x - lim, Math.min(this.O.x + lim, x));
-    y = Math.max(this.O.y - lim, Math.min(this.O.y + lim, y));
-    try {
-      orderMove(list, x, y, true);
-    } catch {}
   }
 
   // Turrets turn to their targets, as the space view turns them.
@@ -983,14 +1053,34 @@ export class SkyBattle {
       A = this.A || O,
       W = SPACE.warship,
       s = SPACE.spread,
-      // the warships' place (k = 0) and the fighters' (k = 1)
-      wx = O.x + (x - O.x) * W.spread,
-      wy = O.y + (y - O.y) * W.spread,
+      // the warships' place (k = 0: round their duel's place on its map edge) and the fighters' (k = 1)
+      D = this.duelAt(x, y),
+      dx = (x - D.G.x) * W.spread,
+      dy = (y - D.G.y) * W.spread,
+      wx = D.H.x + dx * D.c - dy * D.s,
+      wy = D.H.y + dx * D.s + dy * D.c,
       wz = z + W.lift / this.K,
       fx = A.x + (x - A.x) * s,
       fy = A.y + (y - A.y) * s,
       fz = z - (this.dropS || 0);
     return out.set(wx + (fx - wx) * k, wy + (fy - wy) * k, wz + (fz - wz) * k);
+  }
+
+  // The duel a point of the space battle belongs to (the nearest duel place), with where it is drawn: H, its map
+  // edge's middle in the space battle's own frame (so the placement over the battlefield then applies), and the
+  // turn (c, s) that lays the duel's line along that edge.
+  duelAt(x, y) {
+    const L = this.duelsDrawn;
+    let best = L[0],
+      bd = Infinity;
+    for (const D of L) {
+      const d = (D.G.x - x) ** 2 + (D.G.y - y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = D;
+      }
+    }
+    return best;
   }
 
   // how much larger things are drawn in the layer at k (warships' size at 0, fighters' at 1)
@@ -1060,8 +1150,12 @@ export class SkyBattle {
     }
     if (u.skyScale && u.obj.scale.x !== u.skyScale && !u.hyper) u.obj.scale.setScalar(u.skyScale);
     const t = Math.min(1, (this.tick - u.skyBorn) / (SPACE.lowIn / SPACE.tick)),
-      k = (u.skyK = t * t * (3 - 2 * t)),
-      m = this.layer(u.x, u.y, u.z, k, _a),
+      e = t * t * (3 - 2 * t),
+      from = u.skyFrom || u.squad?.skyFrom,
+      m = this.layer(u.x, u.y, u.z, 1, _a);
+    // a fighter is in the fighters' layer; a fresh one is drawn flying there from the hull it launched from
+    u.skyK = 1;
+    if (from && e < 1) m.lerpVectors(from, _c.copy(m), e);
       at = this.toLand(m.x, m.y, m.z, _b),
       clear = at.z - this.sky.ground(at.x, at.y) - SPACE.fighterFloor;
     if (clear < 0) m.z -= clear / this.K;
