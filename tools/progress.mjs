@@ -473,6 +473,12 @@ const GROUPS = [
       ['Reinforcement window with drag-to-deploy', D],
       ['Droid advisor panel', D],
       ['Unit icons, clickable', D],
+      ['Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text', D],
+      [
+        'Unit names from ShipNameTextFiles in the tooltip',
+        P,
+        'battle units of a listed type get the next name of their list, shown in quotes under the type name; each list is shuffled once a battle and dealt in order, with Roman numerals after a full round, as in the original game. Open: a unit that comes from the galactic map should bring its galactic name into battle, and the names should be kept in saves'
+      ],
       ['Hardpoint reticles', D],
       ['Order buttons', D],
       ['Control groups and hotkeys', D],

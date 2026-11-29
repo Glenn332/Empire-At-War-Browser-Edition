@@ -48,6 +48,7 @@ import {
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
 import { basisOf } from '../particlesim.js';
+import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
@@ -692,6 +693,7 @@ export class Unit {
     this.world = world;
     this.id = nextId++;
     this.type = type;
+    this.unitName = unitNameFor(type);
     this.player = player;
     this.x = x;
     this.y = y;
@@ -1903,6 +1905,7 @@ export class Squad {
     this.world = world;
     this.id = nextId++;
     this.type = type;
+    this.unitName = unitNameFor(type);
     this.teamOf = teamLeaderType(type);
     this.player = player;
     this.x = x;

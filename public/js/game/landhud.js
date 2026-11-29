@@ -172,6 +172,7 @@ export class LandUI {
     this.selection = [];
     this.seeAll = false;
     this.hover = null;
+    this.hoverMember = null;
     this.armed = null;
     this.placing = null;
     this.mouse = { x: 0, y: 0, inside: false };
@@ -588,10 +589,21 @@ export class LandUI {
       resting = !!prev && m.inside && !g.menus?.open && m.x === this.hoverX && m.y === this.hoverY;
     let hover = u && !u.dead && !u.squad.craft ? u.squad : null;
     if (resting && hover !== prev && g.squadUnder?.(prev, m.x, m.y)) hover = prev;
+    this.hoverMember = this.memberUnder(hover, u);
     this.hover = hover;
     this.hoverX = m.x;
     this.hoverY = m.y;
     return hover;
+  }
+
+  // The member of the hovered squad that the tooltip describes: the one under the mouse, as in the original game
+  // (a company of different soldiers shows each soldier's own name, icon and text). While the squad stays hovered
+  // without one of its members picked, the member shown before is kept.
+  memberUnder(hover, picked) {
+    if (!hover) return null;
+    if (picked && picked.squad === hover && !picked.dead) return picked;
+    const shown = this.hoverMember;
+    return shown && shown.squad === hover && !shown.dead ? shown : null;
   }
 
   refresh() {

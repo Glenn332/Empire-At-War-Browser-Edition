@@ -32,6 +32,7 @@ import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from '.
 import { isSpawner } from './landgarrison.js';
 import { collisionOf, collisionBoxOf, meshHit, shapeOf } from './collmesh.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
+import { unitNameFor } from './unitnames.js';
 import {
   CAT,
   categoryOf,
@@ -467,6 +468,7 @@ class LandEnergy {
 class LandUnit {
   constructor() {
     this.type = undefined;
+    this.unitName = undefined;
     this.squad = undefined;
     this.off = undefined;
     this.holder = undefined;
@@ -727,7 +729,11 @@ class LandUnit {
     this.baseRange = v;
   }
 }
-export const landUnit = fields => Object.assign(new LandUnit(), fields);
+export const landUnit = fields => {
+  const unit = Object.assign(new LandUnit(), fields);
+  if (unit.unitName === undefined) unit.unitName = unitNameFor(unit.type);
+  return unit;
+};
 // the sharing tags of an Income_Stream_Ability; a stream that carries none of them leaves split undefined
 export const incomeSplit = inc => {
   const yes = k => /^(yes|true)$/i.test(inc.val(k).trim());
