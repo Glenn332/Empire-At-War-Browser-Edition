@@ -129,6 +129,14 @@ impl Settings {
     }
 }
 
+/// Whether two paths name the same folder: Windows ignores letter case and takes / for \,
+/// Linux and macOS compare names exactly (a \ is a letter there).
+#[cfg(not(windows))]
+pub fn same(a: &Path, b: &Path) -> bool {
+    a == b
+}
+
+#[cfg(windows)]
 pub fn same(a: &Path, b: &Path) -> bool {
     let n = |p: &Path| {
         p.to_string_lossy()
