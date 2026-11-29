@@ -29,6 +29,19 @@ import { Ragdolls, RAG } from './ragdoll.js';
 import { DigMesh, craterFor } from './terraindig.js';
 import { SkyWar } from './skywar.js';
 import { Wrecks, WRECK } from './landwreck.js';
+import { poseOf } from './skybattle.js';
+
+// a seeded random source (the same numbers for the same seed on every screen)
+function seededRandom(seed) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 const REACH = 1600,
   STRAY = 500,
@@ -3561,6 +3574,14 @@ export class Shooter {
     }
   }
 
+  // A wreck came to rest here: the host sends its pose so every screen has it lying the same way.
+  wreckSettled(u) {
+    const N = this.game.shooterNet;
+    if (N?.role !== 'host' || !u.holder) return;
+    const key = u.skyKey || (N.ids.has(u) ? 'v' + N.ids.get(u) : '');
+    if (key) N.wreckRest(key, poseOf(u.holder));
+  }
+
   isWreck(u) {
     return !(u.structure || u.foot || u.flies || u.side < 0 || (u.kind !== 'VEHICLE' && u.kind !== 'AIR') || !(u.speed > 0));
   }
@@ -4032,7 +4053,23 @@ export class Shooter {
       this.ragdollFor(u, how);
       if (this.isWreck(u) && u.holder && !u.gone) {
         this.wrecked(u);
-        (this.wreckBodies ||= new Wrecks(this)).start(u, this.strikeFor(u));
+        // in multiplayer the crumple is seeded by the unit, the host sends the throw and then the resting pose
+        const N = this.game.shooterNet,
+          id = N?.ids?.get(u),
+          body = (this.wreckBodies ||= new Wrecks(this)).start(u, this.strikeFor(u), id !== undefined ? seededRandom(id * 7919 + 17) : Math.random);
+        if (N && id !== undefined) {
+          N.wreckThrow(u, body);
+          const V = N.vehThrows?.get(id),
+            P = N.vehPoses?.get(id);
+          if (V) {
+            N.vehThrows.delete(id);
+            N.thrown(id, V);
+          }
+          if (P) {
+            N.vehPoses.delete(id);
+            this.wreckBodies.pose(u, P);
+          }
+        }
       }
       return r;
     };
@@ -5098,9 +5135,13 @@ export class Shooter {
     });
     for (const [k, e] of cells) {
       // a low wreck (a hover tank on its belly) still stops soldiers: as high as a wall at least
+      // and solid down to the ground: no walking (or shooting) under a hull lying on a slope
       if (prop === 'wreck') {
         const g = heightAt(T, ((k % W) + 0.5) * C, (((k / W) | 0) + 0.5) * C);
-        if (e[0] > g + 3) e[0] = Math.max(e[0], g + ROCK.wall + 0.5);
+        if (e[0] > g + 3) {
+          e[0] = Math.max(e[0], g + ROCK.wall + 0.5);
+          e[1] = Math.min(e[1], g);
+        }
       }
       out.k.push(k);
       out.hi.push(e[0]);

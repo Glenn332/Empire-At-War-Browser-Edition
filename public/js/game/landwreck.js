@@ -42,14 +42,16 @@ const _q = new THREE.Quaternion(),
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
-export function crumple(inst, k = 1) {
+// rnd: the random source (a seeded one where every screen must crumple a hull the same way)
+export function crumple(inst, k = 1, rnd = Math.random) {
   const root = inst.root;
   if (!root || inst.crumpled) return;
   inst.crumpled = true;
+  const rand = (a, b) => a + rnd() * (b - a);
   // EaW models run along -Y
   root.scale.set(root.scale.x * (1 + rand(0.04, 0.12) * k), root.scale.y * (1 - rand(0.22, 0.38) * k), root.scale.z * (1 - rand(0.08, 0.2) * k));
   for (const b of inst.bones || []) {
-    if (b === root || Math.random() < 0.4) continue;
+    if (b === root || rnd() < 0.4) continue;
     b.rotation.x += rand(-0.4, 0.4) * k;
     b.rotation.y += rand(-0.4, 0.4) * k;
     b.rotation.z += rand(-0.25, 0.25) * k;
@@ -58,8 +60,9 @@ export function crumple(inst, k = 1) {
   inst.syncFromBones?.();
 }
 
-class Body {
-  constructor(u, strike, ground) {
+// opts.v / opts.w: the throw (velocity, spin) to start with instead of one from the strike
+export class Body {
+  constructor(u, strike, ground, opts = {}) {
     this.u = u;
     const h = u.holder;
     // the model's bounds in the holder's own frame
@@ -85,10 +88,20 @@ class Body {
     this.ground = ground;
     this.t = 0;
     this.still = 0;
+    // contact points: the corners, edge middles and face middles of the box, so a long hull lies along a hill
+    // instead of resting on two corners above it
+    // (opts.points: the shape's own outermost points in the holder's frame, for a hull piece that is no box)
     this.corners = [];
-    for (let i = 0; i < 8; i++)
-      this.corners.push(new THREE.Vector3(i & 1 ? this.half.x : -this.half.x, i & 2 ? this.half.y : -this.half.y, i & 4 ? this.half.z : -this.half.z));
-    this.throwBy(strike, s);
+    if (opts.points && opts.points.length >= 4) for (const P of opts.points) this.corners.push(P.clone().sub(this.off));
+    else
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++)
+          for (let k = -1; k <= 1; k++) if (i || j || k) this.corners.push(new THREE.Vector3(i * this.half.x, j * this.half.y, k * this.half.z));
+    if (opts.v) {
+      this.v.copy(opts.v);
+      this.w.copy(opts.w || this.w);
+      this.anim = false;
+    } else this.throwBy(strike, s);
   }
 
   throwBy(S, s) {
@@ -227,21 +240,50 @@ export class Wrecks {
     this.acc = 0;
     const T = () => sh.world.terrain;
     this.ground = (x, y) => heightAt(T(), x, y);
+    this.onSettle = u => sh.wreckSettled?.(u);
   }
 
   // a vehicle killed: throw it if near enough to be seen, else lay it down where it is
-  start(u, strike) {
-    if (!u.holder || u.gone || this.solid.has(u) || this.flying.some(b => b.u === u)) return;
-    if (u.inst && !(u.anim && u.animKind === '~die')) crumple(u.inst);
+  // rnd: the crumple's random source (seeded by the unit in multiplayer, so every screen bends it alike)
+  start(u, strike, rnd = Math.random) {
+    if (!u.holder || u.gone || this.solid.has(u) || this.flying.some(b => b.u === u)) return null;
+    if (u.inst && !(u.anim && u.animKind === '~die')) crumple(u.inst, 1, rnd);
     const cam = this.sh.game.camera?.position;
-    if (cam && Math.hypot(u.x - cam.x, u.y - cam.y) > WRECK.range) {
+    if (cam && Math.hypot(u.x - cam.x, u.y - cam.y) > WRECK.range && !this.sh.game.shooterNet) {
       this.settled(u);
-      return;
+      return null;
     }
-    this.flying.push(new Body(u, strike, this.ground));
+    const body = new Body(u, strike, this.ground);
+    this.flying.push(body);
+    return body;
   }
 
-  settled(u) {
+  bodyOf(u) {
+    return this.flying.find(b => b.u === u) || null;
+  }
+
+  // The host's resting pose for a wreck ([x, y, z, qx, qy, qz, qw] of its holder): every screen ends with the
+  // same wreck, wherever its own throw took it.
+  pose(u, P) {
+    const h = u.holder;
+    if (!h || u.gone || !Array.isArray(P) || P.length < 7 || P.some(v => !Number.isFinite(v))) return;
+    const i = this.flying.findIndex(b => b.u === u);
+    if (i >= 0) this.flying.splice(i, 1);
+    h.position.set(P[0], P[1], P[2]);
+    h.quaternion.set(P[3], P[4], P[5], P[6]).normalize();
+    h.updateMatrixWorld(true);
+    u.x = P[0];
+    u.y = P[1];
+    u.z = P[2];
+    if (!this.solid.has(u)) this.settled(u, true);
+    else {
+      this.sh.rocksDirty = true;
+      this.dirty = true;
+    }
+  }
+
+  // told: the pose came from the host (nothing to send on)
+  settled(u, told = false) {
     // a death model loaded late, or a death clip that ended: crumple what shows now
     if (u.inst && !u.inst.crumpled && !u.anim) crumple(u.inst, 0.6);
     if (u.x !== undefined)
@@ -253,6 +295,7 @@ export class Wrecks {
     this.solid.set(u, u.holder);
     this.sh.rocksDirty = true;
     this.dirty = true;
+    if (!told) this.onSettle?.(u);
   }
 
   step(dt) {

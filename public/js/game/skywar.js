@@ -491,7 +491,6 @@ export class SkyWar {
     this.cam = camera?.position;
     if (this.space?.ready && !this.handed) this.handOver();
     this.space?.step(dt);
-    this.space?.stepWrecks(dt);
     if (this.on) {
       this.dogfight(dt);
       this.stepCaps(dt);
