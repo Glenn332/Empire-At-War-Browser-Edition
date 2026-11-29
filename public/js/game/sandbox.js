@@ -9,7 +9,6 @@ import { iconUrl } from '../icons.js';
 import { SkirmishAI } from './ai.js';
 import { orderStop } from './orders.js';
 import { PALETTE } from './slotrows.js';
-import { setSide } from './landabilities.js';
 import { sandboxCatalogue, catalogueFactions, labelOf, SANDBOX_UNIT_GROUPS, SANDBOX_OBJECT_GROUPS } from './sandboxroster.js';
 import { SandboxStats, MAIN_FIELDS, fieldsOf, linksOf, looksNumeric, findObject } from './sandboxstats.js';
 
@@ -725,13 +724,24 @@ export class Sandbox {
     give.append(
       element('span', 'sb-label', 'Give to'),
       to,
-      button('', 'Give', () => {
-        for (const entity of this.world.selection()) this.world.giveTo(entity, +to.value);
-        this.render();
-      })
+      button('', 'Give', () => this.give(this.world.selection(), +to.value))
     );
     this.pane.append(element('div', 'sb-label', `${selection.length} selected`), list, actions, give);
     this.pane.appendChild(element('div', 'sb-hint', 'Remove takes units away without a death; Destroy kills them. Copy places the same units for the team you place for.'));
+  }
+
+  // The units are made again for the new team where they stand, with the health they had, so they wear its colours.
+  async give(list, team) {
+    const given = [];
+    for (const entity of list) {
+      const made = await this.world.giveTo(entity, team);
+      if (!made) continue;
+      given.push(made);
+      for (const entry of this.placed) if (entry.entity === entity) entry.entity = made;
+    }
+    if (given.length) this.game.ui.select(given);
+    this.sweepTeams();
+    this.render();
   }
 
   async copy(list) {
@@ -1043,6 +1053,18 @@ export class Sandbox {
   }
 }
 
+// Health and shield carried over from a unit to the one made in its place, as shares of the new maximums.
+function copyVitals(from, to, world = null) {
+  to.health = to.maxHealth * Math.max(0, Math.min(1, from.health / Math.max(1, from.maxHealth)));
+  if (to.maxShield) to.shield = to.maxShield * Math.max(0, Math.min(1, (from.shield || 0) / Math.max(1, from.maxShield || 1)));
+  (from.hardpoints || []).forEach((hardpoint, i) => {
+    const twin = to.hardpoints?.[i];
+    if (!twin || twin.def !== hardpoint.def) return;
+    twin.health = hardpoint.health;
+    if (!hardpoint.alive && twin.alive) world?.destroyHardpoint?.(to, twin, null);
+  });
+}
+
 function scaleUnit(unit, kind, ratio) {
   if (kind === 'shield') {
     unit.maxShield *= ratio;
@@ -1154,10 +1176,25 @@ export function spaceSandboxWorld(game) {
     },
     remove,
     giveTo(entity, index) {
-      const owner = player(index);
-      if (!owner) return;
-      for (const unit of [entity, ...(entity.isSquad ? entity.fighters : [])]) unit.player = owner;
-      world.recountPop();
+      const owner = player(index),
+        lead = entity.isSquad ? entity.fighters.find(fighter => !fighter.dead && fighter.health > 0) : entity;
+      if (!owner || !lead || entity.player === owner) return null;
+      const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0);
+      if (!made) return null;
+      if (made.isSquad) {
+        const kept = entity.fighters.filter(fighter => !fighter.dead && fighter.health > 0);
+        made.fighters.forEach((fighter, i) => {
+          if (i >= kept.length) world.removeUnit(fighter);
+          else copyVitals(kept[i], fighter, world);
+        });
+        made.fighters = made.fighters.filter(fighter => !fighter.dead);
+      } else {
+        copyVitals(entity, made, world);
+        made.z = entity.z;
+        made.syncObj?.();
+      }
+      remove(entity);
+      return made;
     },
     clearTeam(index) {
       for (const entity of alive()) if (entity.player?.id === index) remove(entity);
@@ -1311,8 +1348,22 @@ export function landSandboxWorld(game) {
       }
     },
     remove: removeSquad,
-    giveTo(squad, index) {
-      if (!props.has(squad)) setSide(world, squad, index);
+    async giveTo(squad, index) {
+      const living = (squad.members || []).filter(unit => !unit.dead && unit.health > 0),
+        lead = living[0];
+      if (props.has(squad) || !lead || squad.side === index) return null;
+      let made;
+      if (squad.structure) {
+        const [built] = await this.spawn({ type: squad.type, group: 'structure' }, index, lead.x, lead.y, lead.heading || 0);
+        made = built || null;
+      } else {
+        const members = living.map(unit => ({ type: unit.type.name, ...(unit.rider ? { rider: unit.rider.name } : {}) }));
+        made = await world.spawn(squad.type.name, lead.x, lead.y, lead.heading || 0, index, members);
+      }
+      if (!made) return null;
+      made.members.forEach((unit, i) => living[i] && copyVitals(living[i], unit));
+      removeSquad(squad);
+      return made;
     },
     clearTeam(index) {
       for (const squad of squads()) if (squad.side === index) removeSquad(squad);
