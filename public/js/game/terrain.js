@@ -252,7 +252,17 @@ export function heightAt(t, x, y) {
       j = (y / L.cell) | 0;
     if (i < L.w && j < L.w) {
       const top = L.a[j * L.w + i];
-      if (top > v) return top;
+      if (top > v) v = top;
+    }
+  }
+  // Battlefront: rock faces that can be walked on (hills and ramps of rock), as ground
+  const K = t.rockTop;
+  if (K && x >= 0 && y >= 0) {
+    const i = (x / K.cell) | 0,
+      j = (y / K.cell) | 0;
+    if (i < K.w && j < K.w) {
+      const top = K.a[j * K.w + i];
+      if (top > v) v = top;
     }
   }
   return v;

@@ -56,7 +56,8 @@ const REACH = 1600,
   AMMO = { rocket: 6, grenade: 4, refill: 2.5, reload: 3 },
   CELL_SWAP = { time: 1.3, min: 0.35 },
   // Soldiers near the camera get the full-body rig too: within range, up to max of them, picked a few times a second.
-  BOT_RIG = { range: 320, keep: 1.2, max: 18, pick: 0.3, fits: 4, ready: 1.5 },
+  // hipSpeed: how fast (units/s) a bot must move before its hips turn into the move; hipRate: how fast they turn
+  BOT_RIG = { range: 320, keep: 1.2, max: 18, pick: 0.3, fits: 4, ready: 1.5, hipSpeed: 6, hipRate: 8, hipEvery: 0.15 },
   REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
@@ -95,7 +96,7 @@ const REACH = 1600,
   // How far a soldier walled into ground with no route out may hop to free itself (units).
   TRAP = { step: 10, reach: 80 },
   BAY_LIGHT = { tilt: -0.45, side: 0.2 },
-  ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, maxSteps: 160, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
+  ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, maxSteps: 160, climb: 7, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
   CATCHUP = { delay: 4 },
   SHORT = { range: 80, weight: 0.15 },
   RAPID = { rate: 3.5, damage: 1 / 3 },
@@ -4877,7 +4878,9 @@ export class Shooter {
       W = Math.ceil(side / C) + 1,
       a = new Float32Array(W * W).fill(-Infinity),
       lo = new Float32Array(W * W).fill(Infinity),
-      flat = this.liftedOver ? null : new Float32Array(W * W).fill(Infinity);
+      flat = this.liftedOver ? null : new Float32Array(W * W).fill(Infinity),
+      top = new Float32Array(W * W).fill(-Infinity);
+    T.rockTop = null;
     let any = false;
     const solids = [];
     for (const p of g.props || []) if (!p.clutter && !p.scriptHidden && p.grp && p.grp.parent === g.scene) solids.push(p.grp);
@@ -4903,7 +4906,9 @@ export class Shooter {
         if (c.hi[q] > a[k]) a[k] = c.hi[q];
         if (c.lo[q] < lo[k]) lo[k] = c.lo[q];
       }
+      for (let q = 0; q < (c.sk ? c.sk.length : 0); q++) if (c.sz[q] > top[c.sk[q]]) top[c.sk[q]] = c.sz[q];
     }
+    this.rockGround(top, a, lo, W, C);
     for (let k = 0; k < a.length; k++) {
       if (a[k] === -Infinity) continue;
       const i = k % W,
@@ -4924,6 +4929,35 @@ export class Shooter {
     this.rocksDirty = false;
   }
 
+  // Rock faces a soldier can walk on become ground (heightAt reads terrain.rockTop): the cells reached from the
+  // terrain by steps no higher than ROCK.climb, so hills and ramps of rock are climbed, while tops behind a
+  // steep wall and overhangs (walked under) are left out.
+  rockGround(top, a, lo, W, C) {
+    const T = this.world.terrain,
+      g = k => heightAt(T, ((k % W) + 0.5) * C, (((k / W) | 0) + 0.5) * C),
+      wall = k => a[k] !== -Infinity && a[k] > g(k) + ROCK.wall && lo[k] < g(k) + ROCK.foot,
+      out = new Float32Array(W * W).fill(-Infinity),
+      queue = [];
+    for (let k = 0; k < top.length; k++)
+      if (top[k] !== -Infinity && top[k] - g(k) > 1 && top[k] - g(k) <= ROCK.climb && !wall(k)) {
+        out[k] = top[k];
+        queue.push(k);
+      }
+    while (queue.length) {
+      const k = queue.pop(),
+        i = k % W,
+        j = (k / W) | 0;
+      for (const n of [i > 0 ? k - 1 : -1, i < W - 1 ? k + 1 : -1, j > 0 ? k - W : -1, j < W - 1 ? k + W : -1]) {
+        if (n < 0 || out[n] !== -Infinity || top[n] === -Infinity || Math.abs(top[n] - out[k]) > ROCK.climb || wall(n)) continue;
+        out[n] = top[n];
+        queue.push(n);
+      }
+    }
+    let any = false;
+    for (let k = 0; k < out.length && !any; k++) if (out[k] !== -Infinity) any = true;
+    T.rockTop = any ? { cell: C, w: W, a: out } : null;
+  }
+
   rockMarks(grp, prop, domes, flat, W, C) {
     const T = this.world.terrain,
       box = new THREE.Box3(),
@@ -4932,7 +4966,8 @@ export class Shooter {
       D = new THREE.Vector3(),
       P = new THREE.Vector3(),
       cells = new Map(),
-      out = { any: false, k: [], hi: [], lo: [] },
+      surf = new Map(),
+      out = { any: false, k: [], hi: [], lo: [], sk: [], sz: [] },
       mark = (x, y, z) => {
         const i = Math.floor(x / C),
           j = Math.floor(y / C);
@@ -4991,9 +5026,12 @@ export class Shooter {
               const i = Math.floor(P.x / C),
                 j = Math.floor(P.y / C);
               if (flat && i >= 0 && j >= 0 && i < W && j < W && P.z < flat[j * W + i]) flat[j * W + i] = P.z;
-              // sloped and flat rock faces are rock too: a gentle slope is climbed, a steep one blocks, a high
-              // overhang is walked under (faces close to the ground are dropped later)
-              if (prop) mark(P.x, P.y, P.z);
+              // a rock's sloped and flat faces: ground a soldier can stand on, if it can be climbed from the ground
+              if (prop && i >= 0 && j >= 0 && i < W && j < W) {
+                const k = j * W + i,
+                  e = surf.get(k);
+                if (e === undefined || P.z > e) surf.set(k, P.z);
+              }
             }
           continue;
         }
@@ -5012,6 +5050,10 @@ export class Shooter {
       out.k.push(k);
       out.hi.push(e[0]);
       out.lo.push(e[1]);
+    }
+    for (const [k, z] of surf) {
+      out.sk.push(k);
+      out.sz.push(z);
     }
     return out;
   }
@@ -7697,10 +7739,42 @@ export class Shooter {
         this.dropBotRig(u);
         continue;
       }
-      R.solve(this.botRigInput(u, R, real));
+      const I = this.botRigInput(u, R, real);
+      this.botHips(u, R, I, real);
+      R.solve(I);
       u.inst.syncFromBones();
       if (R.out && R.w <= 0) this.dropBotRig(u);
     }
+  }
+
+  // A bot moving while it aims turns its hips into the move like the player (the legs step instead of
+  // crab-shuffling) and its chest twists back to the target. Only the drawn body turns: the bot's facing, which
+  // decides when it may fire, stays on the target.
+  botHips(u, R, I, dt) {
+    if (dt > 0) {
+      // the move over the last stretch of time (frames can pass without the bot moving)
+      const px = R.hipX ?? u.x,
+        py = R.hipY ?? u.y;
+      R.hipT = (R.hipT || 0) + dt;
+      if (R.hipT >= BOT_RIG.hipEvery) {
+        R.hipV = Math.hypot(u.x - px, u.y - py) / R.hipT;
+        R.hipA = Math.atan2(u.y - py, u.x - px);
+        R.hipX = u.x;
+        R.hipY = u.y;
+        R.hipT = 0;
+      }
+    }
+    let want = 0;
+    if (dt > 0 && I.aimPoint && (R.hipV || 0) > BOT_RIG.hipSpeed) {
+      const rel = wrap(R.hipA - u.heading),
+        twist = Math.abs(rel) > Math.PI / 2 + 0.1 ? rel - Math.sign(rel) * Math.PI : rel;
+      want = Math.max(-HIP_TURN, Math.min(HIP_TURN, twist));
+    }
+    if (dt > 0) R.hip = (R.hip || 0) + (want - (R.hip || 0)) * Math.min(1, dt * BOT_RIG.hipRate);
+    if (Math.abs(R.hip) < 1e-3 || u.fixedHeading) return;
+    u.holder.rotation.z = u.heading + Math.PI / 2 + R.hip;
+    u.holder.updateMatrixWorld(true);
+    I.heading = u.heading + R.hip;
   }
 
   botRigOk(u) {
@@ -9524,6 +9598,7 @@ export class Shooter {
     if (this.world?.terrain) {
       this.world.terrain.padTop = null;
       this.world.terrain.dig = null;
+      this.world.terrain.rockTop = null;
     }
     this.digs?.dispose();
     this.rags?.clear();

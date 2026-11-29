@@ -20,8 +20,8 @@ import { fireSound } from './weaponswap.js';
 export const SKY = {
   perSide: 6,
   size: { fighter: 28, bomber: 36, capital: 950 },
-  speed: 280,
-  turn: 0.95,
+  speed: 420,
+  turn: 1.15,
   // pitch limits (radians): no steep dives
   pitch: [-0.4, 0.7],
   band: [300, 540],
@@ -29,13 +29,15 @@ export const SKY = {
   floor: { look: 300, min: 160, pull: 3, dive: -0.35 },
   arena: 0.34,
   hp: { fighter: 4, bomber: 6 },
-  fire: { range: 460, cone: 0.22, gap: 0.15, burst: [4, 8], rest: [0.8, 1.8], hit: 0.24, speed: 1500 },
+  fire: { range: 560, cone: 0.22, gap: 0.15, burst: [4, 8], rest: [0.8, 1.8], hit: 0.24, speed: 1500 },
   respawn: [5, 12],
+  // seconds between the first fighters launching from each capital ship
+  launchGap: 1.6,
   // crater radius left by a crashed craft
   crash: { fighter: 24, bomber: 30 },
   retarget: 2,
   flyBy: { near: 320, each: 6, any: 1.1 },
-  strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 330, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
+  strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 480, start: -2600, smooth: 220, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
   // ring radius behind the bases (back) or a share of the fog distance (fogRing), at least `apart` ship radii out;
   // stagger: how far round the ring each ship sits from straight behind its base; speed along the ring (units/s)
   capital: { back: 1400, apart: 1.6, fogRing: 0.45, stagger: 0.32, speed: 7, bob: 25, height: [1500, 2100], fogHeight: [0.4, 0.48], shot: [0.5, 1.3], guns: [2, 4], bolt: 1700, flash: 4 }
@@ -281,10 +283,9 @@ export class SkyWar {
       if (f.fighters.length || f.bombers.length || f.capital) this.sides.push({ side: s, ...f });
     }
     this.frame();
-    for (const S of this.sides) {
-      for (let i = 0; i < SKY.perSide; i++) this.spawn(S, true);
-      if (S.capital) this.capital(S);
-    }
+    // capital ships first: fighters launch from them, a few at a time
+    for (const S of this.sides) if (S.capital) this.capital(S);
+    for (const S of this.sides) for (let i = 0; i < SKY.perSide; i++) this.waiting.push({ S, at: i * SKY.launchGap + Math.random() });
   }
 
   colorOf(side, type) {
@@ -326,20 +327,33 @@ export class SkyWar {
     return { x: dx / d, y: dy / d, h };
   }
 
-  spawn(S, start = false) {
+  // Where a side's craft come from: under its capital ship's hull, or far out behind its base (in the haze) when
+  // it has none.
+  launchPoint(side) {
+    const cap = this.caps.find(c => c.side === side);
+    if (cap) {
+      const along = rand(-0.3, 0.3) * cap.r;
+      return new THREE.Vector3(cap.p.x + cap.F.x * along, cap.p.y + cap.F.y * along, cap.p.z - cap.r * 0.08);
+    }
+    const o = this.outOf(side),
+      d = this.radius * 1.6,
+      x = o.h.x + o.x * d + rand(-300, 300) * o.y,
+      y = o.h.y + o.y * d - rand(-300, 300) * o.x;
+    return new THREE.Vector3(x, y, this.ground(o.h.x, o.h.y) + 900);
+  }
+
+  // A fighter launches from its side's capital ship and dives toward the battle.
+  spawn(S) {
     const fighters = S.fighters.length > 0,
       pool = fighters ? S.fighters : S.bombers;
     if (!pool.length) return;
     const type = pickCheap(pool, fighters ? S.fightersW : S.bombersW),
       kind = S.fighters.includes(type) ? 'fighter' : 'bomber',
-      o = this.outOf(S.side),
       C = this.center,
-      back = start ? rand(-0.3, 0.6) * this.radius : this.radius * 1.15,
-      lat = rand(-0.6, 0.6) * this.radius,
-      x = (start ? C.x : o.h.x) + o.x * back - o.y * lat,
-      y = (start ? C.y : o.h.y) + o.y * back + o.x * lat,
-      at = new THREE.Vector3(x, y, this.ground(x, y) + rand(SKY.band[0], SKY.band[1])),
-      F = new THREE.Vector3(C.x - x + rand(-200, 200), C.y - y + rand(-200, 200), 0).normalize();
+      at = this.launchPoint(S.side),
+      F = new THREE.Vector3(C.x - at.x + rand(-300, 300), C.y - at.y + rand(-300, 300), 0).normalize();
+    F.z = SKY.pitch[0];
+    F.normalize();
     this.crafts.push(new Craft(this, S.side, type, kind, at, F));
   }
 
@@ -770,7 +784,28 @@ export class SkyWar {
       type = db.type(name);
     if (!type) return;
     const kind = shipClass(type) === 1 ? 'bomber' : 'fighter',
-      run = { side, type, P: laserOf(type), host, rng: seeded(seed), tx, ty, dx, dy, s: -1100, crafts: [], fireAt: [0, 0], hits: 0, warned: false };
+      run = { side, type, P: laserOf(type), host, rng: seeded(seed), tx, ty, dx, dy, s: SKY.strafe.start, crafts: [], fireAt: [0, 0], hits: 0, warned: false };
+    // One flight path for the pair: the highest ground under both lanes, smoothed along the run, so they hold
+    // formation and never dip into a hill; the run starts up at the side's capital ship height.
+    const S = SKY.strafe,
+      step = 40,
+      n = Math.ceil((1400 - S.start) / step) + 1,
+      floor = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const s = S.start + i * step;
+      let g = -Infinity;
+      for (const lat of [-40, 0, 40]) g = Math.max(g, this.ground(tx + dx * s - dy * lat, ty + dy * s + dx * lat));
+      floor[i] = g;
+    }
+    const k = Math.round(S.smooth / step);
+    run.floor = floor.map((_, i) => {
+      let m = -Infinity;
+      for (let j = Math.max(0, i - k); j <= Math.min(n - 1, i + k); j++) m = Math.max(m, floor[j]);
+      return m;
+    });
+    run.step = step;
+    const cap = this.caps.find(c => c.side === side);
+    run.top = cap ? cap.p.z : this.ground(tx, ty) + 900;
     for (const lat of [-34, 34]) {
       const c = new Craft(this, side, type, kind, new THREE.Vector3(tx, ty, 0), new THREE.Vector3(dx, dy, 0));
       c.lat = lat;
@@ -787,12 +822,24 @@ export class SkyWar {
     if (snd) this.game.audio?.play(snd, tx - dx * 400, ty - dy * 400);
   }
 
-  heightOn(s) {
+  // Height of a strafing run above its floor at s along the run (the target is at 0).
+  heightOn(s, r) {
     const S = SKY.strafe;
+    if (s < -1300 && r) {
+      const k = (s - S.start) / (-1300 - S.start);
+      return (r.top - this.floorAt(r, s)) * (1 - k) + S.high * k;
+    }
     if (s < -360) return S.high;
     if (s < -170) return S.high + (S.low - S.high) * ((s + 360) / 190);
     if (s < 110) return S.low;
     return S.low + (S.high - S.low) * Math.min(1, (s - 110) / 320);
+  }
+
+  floorAt(r, s) {
+    const f = (s - SKY.strafe.start) / r.step,
+      i = Math.max(0, Math.min(r.floor.length - 2, Math.floor(f))),
+      t = Math.max(0, Math.min(1, f - i));
+    return r.floor[i] * (1 - t) + r.floor[i + 1] * t;
   }
 
   stepRuns(dt) {
@@ -800,16 +847,17 @@ export class SkyWar {
     for (let i = this.runs.length - 1; i >= 0; i--) {
       const r = this.runs[i];
       r.s += S.speed * dt;
-      const done = r.s > 1300;
+      const done = r.s > 1300,
+        s = r.s,
+        z = this.floorAt(r, s) + this.heightOn(s, r),
+        z2 = this.floorAt(r, s + 30) + this.heightOn(s + 30, r);
       r.crafts.forEach((c, k) => {
-        const s = r.s,
-          x = r.tx + r.dx * s - r.dy * c.lat,
-          y = r.ty + r.dy * s + r.dx * c.lat,
-          z = this.ground(x, y) + this.heightOn(s),
-          z2 = this.ground(x + r.dx * 20, y + r.dy * 20) + this.heightOn(s + 20);
+        // the pair flies the same line, side by side, wings level
+        const x = r.tx + r.dx * s - r.dy * c.lat,
+          y = r.ty + r.dy * s + r.dx * c.lat;
         c.p.set(x, y, z);
-        c.F.set(r.dx * 20, r.dy * 20, z2 - z).normalize();
-        c.bank = Math.sin((s + c.lat * 7) / 160) * 0.25;
+        c.F.set(r.dx * 30, r.dy * 30, z2 - z).normalize();
+        c.bank = 0;
         c.place();
         c.holder.visible = this.on && !!c.inst;
         this.engines(c, c.holder, c.F);
