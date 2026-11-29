@@ -2595,6 +2595,17 @@ export class LandGame {
     v.pitch = tilt(v.dist);
     this.viewTilt = tilt;
     this.viewDist = d => Math.min(far[0], Math.max(k[0][0], d));
+    // The player's own tilt (Tilt Camera Up / Down keys, or the turn / tilt drag) rides on top of the zoom's pitch
+    // and goes lower than the zoomed-in pitch, toward the horizon, the way the space camera can.
+    const pitchLo = Math.min(20, ...k.map(s => s[1])) * DEG,
+      pitchHi = Math.max(...k.map(s => s[1])) * DEG;
+    const pitchOf = p => Math.min(pitchHi, Math.max(pitchLo, p));
+    this.viewPitch = pitchOf;
+    const zoomTo = d => {
+      const off = v.pitch - tilt(v.dist);
+      v.dist = d;
+      v.pitch = pitchOf(tilt(d) + off);
+    };
     elListen(
       'wheel',
       e => {
@@ -2621,8 +2632,7 @@ export class LandGame {
           ui.placeTurn = (ui.placeTurn || 0) + Math.sign(e.deltaY) * WHEEL_TURN;
           return;
         }
-        v.dist = Math.min(far[0], Math.max(k[0][0], v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
-        v.pitch = tilt(v.dist);
+        zoomTo(Math.min(far[0], Math.max(k[0][0], v.dist * (e.deltaY > 0 ? 1.12 : 0.89))));
       },
       { passive: true }
     );
@@ -2668,7 +2678,7 @@ export class LandGame {
       }
       if (!this.controlsLocked && (tilting || (this.turnDrag === true && e.buttons & 3))) v.yaw -= e.movementX * 0.005;
       if (!this.controlsLocked && tilting)
-        v.pitch = Math.min(far[1] * DEG, Math.max(k[0][1] * DEG, v.pitch + e.movementY * 0.005));
+        v.pitch = pitchOf(v.pitch + e.movementY * 0.005);
     });
     const send = (x, y, mode = '', twice = false) => {
       if (this.controlsLocked) return;
@@ -3292,6 +3302,10 @@ export class LandGame {
       v.y += (fy * f - fx * r) * sp;
       if (held(k, 'ROTATE_LEFT')) v.yaw -= real * 1.2;
       if (held(k, 'ROTATE_RIGHT')) v.yaw += real * 1.2;
+      if (this.viewPitch && !this.track?.on && !this.chase?.on) {
+        const t = (held(k, 'TILT_DOWN') ? 1 : 0) - (held(k, 'TILT_UP') ? 1 : 0);
+        if (t) v.pitch = this.viewPitch(v.pitch + t * real * 0.9);
+      }
       const fq = this.following;
       if (fq && (fq.dead || !fq.members?.length || f || r)) this.following = null;
       else if (fq) {
