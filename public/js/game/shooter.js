@@ -3728,12 +3728,13 @@ export class Shooter {
     return true;
   }
 
-  route(g, x, y) {
+  // z: the sound's height when it is not on the ground (an aircraft overhead)
+  route(g, x, y, zAt) {
     const A = this.game.audio,
       ctx = A.ctx,
       E = this.ear,
       T = this.world.terrain,
-      z = heightAt(T, x, y) + 6,
+      z = zAt ?? heightAt(T, x, y) + 6,
       d = Math.hypot(x - E.x, y - E.y, z - E.z);
     if (!Number.isFinite(d)) {
       g.connect(A.master);

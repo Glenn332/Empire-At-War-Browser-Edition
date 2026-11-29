@@ -164,8 +164,14 @@ export class Audio {
     return this.play(name, at.x, at.y);
   }
 
-  reach(sat, x, y, voice) {
-    const h = this.hear(sat, x, y);
+  // A sound at a height (an aircraft overhead): the next play() is placed at z instead of on the ground under it.
+  playAt(name, x, y, z, language) {
+    this.zNext = Number.isFinite(z) ? z : undefined;
+    return this.play(name, x, y, language);
+  }
+
+  reach(sat, x, y, voice, z) {
+    const h = this.hear(sat, x, y, z);
     if (voice) h.gain = Math.max(VOICE_FLOOR, h.gain);
     return h;
   }
@@ -174,7 +180,7 @@ export class Audio {
     return this.heightAt ? this.heightAt(x, y) || 0 : 0;
   }
 
-  placedPanner(saturation, x, y, flat = false) {
+  placedPanner(saturation, x, y, flat = false, z) {
     const M = this.space3D;
     if (!M || !this.ear.placed || !this.ctx.createPanner) return null;
     const panner = this.ctx.createPanner();
@@ -183,7 +189,8 @@ export class Audio {
     panner.refDistance = Math.max(1, saturation * M.sat);
     panner.rolloffFactor = flat ? 0 : M.roll;
     panner.maxDistance = MAX_HEARING_DISTANCE;
-    this.placePanner(panner, x, y);
+    if (z !== undefined) this.setPanner(panner, x, y, z);
+    else this.placePanner(panner, x, y);
     return panner;
   }
 
@@ -289,13 +296,13 @@ export class Audio {
     return clean;
   }
 
-  hear(sat, x, y) {
+  hear(sat, x, y, z) {
     const M = this.space3D;
     if (M && this.ear.placed) {
       const ear = this.ear,
         dx = x - ear.x,
         dy = y - ear.y,
-        dz = this.soundHeight(x, y) - ear.z,
+        dz = (z ?? this.soundHeight(x, y)) - ear.z,
         d = Math.hypot(dx, dy, dz),
         s = Math.max(1, sat * M.sat),
         held = Math.min(d, MAX_HEARING_DISTANCE);
@@ -354,8 +361,10 @@ export class Audio {
   }
 
   play(name, x, y, language = activeLanguage) {
-    const from = this.followNext;
+    const from = this.followNext,
+      zAt = this.zNext;
     this.followNext = null;
+    this.zNext = undefined;
     if (!name || !this.ctx) return false;
     if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
     const ev = db.sfx.get(name.trim().toUpperCase());
@@ -387,7 +396,7 @@ export class Audio {
       priority = ev.num('Priority', 3),
       positional = spoken || (x !== undefined && !voice && ev.bool('Is_3D', !ev.bool('Is_2D'))),
       counted = positional && !spoken,
-      distance = positional ? this.listenerDistance(x, y) : 0,
+      distance = positional ? this.listenerDistance(x, y, zAt) : 0,
       instances = this.instances.get(key) || this.instances.set(key, new Set()).get(key);
     let replaced = null,
       displaced = null;
@@ -411,7 +420,7 @@ export class Audio {
     let pan = 0,
       far = 1;
     if (positional) {
-      const h = this.reach(saturation, x, y, spoken);
+      const h = this.reach(saturation, x, y, spoken, zAt);
       far = h.gain;
       pan = h.pan;
       if (gain * far < 0.02) return true;
@@ -474,7 +483,7 @@ export class Audio {
       instance.gain = g;
       let node = g;
       const S = positional ? this.spatial : null,
-        panner = placed ? this.placedPanner(saturation, x, y, spoken) : null;
+        panner = placed ? this.placedPanner(saturation, x, y, spoken, zAt) : null;
       if (panner) {
         g.connect(panner);
         node = panner;
@@ -488,7 +497,7 @@ export class Audio {
       }
       if (instance.from && !S) this.following.add(instance);
       src.connect(g);
-      if (S) S.route(g, x, y);
+      if (S) S.route(g, x, y, zAt);
       else node.connect(this.master);
       const at = this.ctx.currentTime + delay,
         end = at + buf.duration / rate;
@@ -514,8 +523,8 @@ export class Audio {
     return true;
   }
 
-  listenerDistance(x, y) {
-    if (this.space3D && this.ear.placed) return Math.hypot(x - this.ear.x, y - this.ear.y, this.soundHeight(x, y) - this.ear.z);
+  listenerDistance(x, y, z) {
+    if (this.space3D && this.ear.placed) return Math.hypot(x - this.ear.x, y - this.ear.y, (z ?? this.soundHeight(x, y)) - this.ear.z);
     return Math.hypot(x - this.listener.x, y - this.listener.y);
   }
 

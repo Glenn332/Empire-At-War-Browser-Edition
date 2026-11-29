@@ -9,6 +9,8 @@ import { loadPrioritySets } from './priorities.js';
 import { instantRoster, shipsOf } from './instantbattle.js';
 import { shipClass } from './campaignbattle.js';
 import { LaserBatch } from './laser.js';
+import { fireSound } from './weaponswap.js';
+import { addStatus } from './abilities.js';
 import { airForces, engineList } from './skywar.js';
 import { heightAt } from './terrain.js';
 import { crumple, Wrecks, Body } from './landwreck.js';
@@ -79,8 +81,57 @@ export const SPACE = {
   // seconds before a lost ship jumps back in, and between fresh orders
   refill: [8, 16],
   orders: 8,
-  // how often (s) squadrons left guarding or stopped are sent on
+  // the ground explosions a crash goes off in (the first the game has), sized by the craft: scale = r / per
+  crashFx: { small: ['Large_Explosion_Land', 'Medium_Explosion_Land', 'Small_Explosion_Land'], big: ['Huge_Explosion_Land', 'Large_Explosion_Land'], per: 13, cap: 450 },
+  // fighter pilots (see pilots; space units and seconds): they take damage as if `toughness` as strong; picks weigh distance against `near` and how many already
+  // chase an enemy; attack at most `attackMax`, fire within `fireCone` rad and `fireRange`, extend once within
+  // `passBy`, for `extend` s drifting up to `extendDrift`, turn back for at most `turnMax` until within `turnDone`
+  // rad, then a new enemy `repick` of the time; one with an enemy within `tail` behind it breaks `breakChance` of
+  // the checks (every `breakCheck` s) for `breakTime` s. Drawn height: `dive` world units down on an attack, `climb`
+  // up while extending and turning, each fighter its own `alt` band up and down.
+  pilot: {
+    toughness: 0.3,
+    near: 500,
+    spreadPick: 1.5,
+    boltSpeed: 900,
+    attackMax: 9,
+    fireCone: 0.4,
+    fireRange: 500,
+    passBy: 70,
+    extend: [1.6, 3],
+    extendDrift: 0.35,
+    turnMax: 4,
+    turnDone: 0.35,
+    turnGain: 0.9,
+    turnThrottle: 0.75,
+    repick: 0.35,
+    tail: 260,
+    breakChance: 0.35,
+    breakCheck: 1,
+    breakTime: 1.2,
+    dive: 140,
+    climb: 220,
+    alt: 120,
+    altRate: 0.6
+  },
+  // fighters heard: a fly-by when one passes within `flyBy` of the camera (each at most every `each` s, any at most
+  // every `any`), and its guns when it fires within `guns` (each every `gunEach`, any every `gunAny`)
+  voice: { flyBy: 520, each: 5, any: 0.7, guns: 700, gunEach: 0.35, gunAny: 0.09 },
+  // the sounds a crash makes (the first the game has), and a big hull's breaking apart
+  crashSfx: {
+    small: ['Unit_Tank_Death_SFX', 'Unit_Generic_Building_Death_SFX'],
+    big: ['Unit_Generic_Building_Death_SFX', 'Unit_Tank_Death_SFX'],
+    breakup: ['Unit_Star_Destroyer_Death_Crack_SFX', 'Unit_Generic_Building_Death_SFX']
+  },
+  // how often (s) fighters left guarding, stopped, without an enemy or far off the middle get a new enemy, and
+  // from how many of the nearest enemy fighters each picks one
   unstick: 2,
+  // space units from the middle a fighter may roam before it is sent back in (spread 5x, about the battlefield)
+  leash: 520,
+  // fighters roam to points within `roam` space units of the middle (drawn 5x, over the battlefield), and pick the
+  // next once within `arrive` of one
+  roam: 380,
+  arrive: 60,
   // fighters this close to the camera show their engine effects
   engineNear: 1200,
   // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails them only when
@@ -114,7 +165,9 @@ export const SPACE = {
   }
 };
 
-const _v = new THREE.Vector3(),
+const _q = new THREE.Quaternion(),
+  _Z = new THREE.Vector3(0, 0, 1),
+  _v = new THREE.Vector3(),
   _a = new THREE.Vector3(),
   _b = new THREE.Vector3(),
   _c = new THREE.Vector3(),
@@ -267,15 +320,18 @@ export class SkyBattle {
           }
       }
       if (!file) throw new Error('no space map');
-      const N = SPACE.fleet;
+      const N = SPACE.fleet,
+        edges = this.openEdges();
       info = {
         seed: (Math.random() * 4294967296) >>> 0,
         map: file,
+        // the map edges the duels are drawn along (not the bases' own), one duel each: the capital ships' first
+        edges,
         plan: sides.map(S => {
           const F = skyFleet(this.game.factions[S.side]);
           return {
             side: S.side,
-            ships: [...F.capitals.slice(0, N.capitals), ...F.frigates.slice(0, N.frigates)].map(t => t.name),
+            ships: [...F.capitals.slice(0, N.capitals), ...F.frigates.slice(0, Math.min(N.frigates, edges.length - N.capitals))].map(t => t.name),
             // fighter squadrons only (bombers have no warships to hunt here): the two the side flies most
             squads: Array.from({ length: SPACE.spare.squadrons }, (_, i) => (F.fighters[i % Math.max(1, Math.min(2, F.fighters.length))] || F.bombers[0])?.name).filter(Boolean)
           };
@@ -353,6 +409,12 @@ export class SkyBattle {
     this.info = info;
     this.t0 = info.t0;
     this.place();
+    // the crash explosions loaded ahead, so the first crash shows one
+    for (const n of [this.crashFx(true), this.crashFx(false)]) {
+      const t = n && db.type(n),
+        file = t && (t.str('Land_Model_Name') || t.str('Space_Model_Name'));
+      if (file) this.game.fx?.state(file);
+    }
     this.outer.add(this.inner);
     this.inner.updateMatrixWorld(true);
     this.outer.visible = sky.on;
@@ -397,6 +459,221 @@ export class SkyBattle {
   // a random number from the sky's own stream (only inside isolated): the same on every screen
   srand(a, b) {
     return a + simRandom() * (b - a);
+  }
+
+  // A crash's explosion: shown even on a busy screen (the sky's other effects stop well before this cap), as it
+  // hides the craft settling into the ground.
+  bigBoom(name, x, y, z, scale) {
+    const fx = this.game.fx,
+      t = db.type(name),
+      file = t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
+    if (this.quiet || !fx || !file) return;
+    this.outside(() => {
+      if (fx.systems.length < SPACE.crashFx.cap) fx.burst(file, x, y, z, scale);
+    });
+  }
+
+  // The first of a list of sound events the game (or mod) has.
+  firstSfx(list) {
+    return list.find(n => db.sfx?.has?.(n.toUpperCase()) || db.sfx?.has?.(n)) || '';
+  }
+
+  // a sound at a point of the battlefield (z: its height, for one up in the sky)
+  sound(name, x, y, z) {
+    if (!name || this.quiet) return;
+    const A = this.game.audio;
+    this.outside(() => (A?.playAt && z !== undefined ? A.playAt(name, x, y, z) : A?.play(name, x, y)));
+  }
+
+  // Fighters heard where they fly (the battlefield's 3D sound places them at their height): one passing near the
+  // camera roars by (its own fly-by sound), and one firing near it is heard firing (its own gun sound).
+  voices() {
+    const A = this.game.audio,
+      cam = this.sky.cam,
+      V = SPACE.voice;
+    if (!A || !cam || this.quiet || !this.sky.on) return;
+    const now = this.sky.time,
+      p = _v;
+    for (const u of this.w.units) {
+      if (!u.isFighter || u.dead || !u.obj) continue;
+      this.toLand(u.obj.position.x, u.obj.position.y, u.obj.position.z, p);
+      const d = p.distanceTo(cam),
+        was = u.skyEar ?? Infinity;
+      u.skyEar = d;
+      u.skyAt = u.skyAt || new THREE.Vector3();
+      u.skyAt.copy(p);
+      if (d > V.flyBy || d >= was || now < (u.skyFlyAt || 0) || now < (this.flyAt || 0)) continue;
+      const n = u.type.str('SFXEvent_Ambient_Moving');
+      if (!n) continue;
+      u.skyFlyAt = now + V.each;
+      this.flyAt = now + V.any;
+      A.playAt ? A.playAt(n, p.x, p.y, p.z) : A.play(n, p.x, p.y);
+    }
+    // guns: the shots fired since the last frame by fighters near the camera
+    const stamp = (this.voiceStamp = (this.voiceStamp || 0) + 1);
+    for (const s of this.w.projectiles) {
+      if (s.skyHeard) continue;
+      s.skyHeard = stamp;
+      const o = s.from;
+      if (!o || !o.isFighter || o.dead || !o.skyAt || o.skyEar > V.guns || now < (o.skyGunAt || 0) || now < (this.gunAt || 0)) continue;
+      const n = fireSound(o.type, s.def);
+      if (!n) continue;
+      o.skyGunAt = now + V.gunEach;
+      this.gunAt = now + V.gunAny;
+      A.playAt ? A.playAt(n, o.skyAt.x, o.skyAt.y, o.skyAt.z) : A.play(n, o.skyAt.x, o.skyAt.y);
+    }
+  }
+
+  // The ground explosion for a crash: the first of the listed types the game (or mod) has.
+  crashFx(small) {
+    const list = small ? SPACE.crashFx.small : SPACE.crashFx.big;
+    return list.find(n => db.type(n)) || '';
+  }
+
+  // The map edges a duel may be drawn along: all four but the ones the bases stand by (their wrecks would come down
+  // on a base), 0 east, 1 north, 2 west, 3 south.
+  openEdges() {
+    const S = this.sky.mapSide,
+      near = h => {
+        const d = [S - h.x, S - h.y, h.x, h.y];
+        return d.indexOf(Math.min(...d));
+      },
+      shut = new Set([...this.sky.homes.values()].map(near));
+    const open = [0, 1, 2, 3].filter(e => !shut.has(e));
+    return open.length ? open : [0, 1, 2, 3];
+  }
+
+  // Fighter pilots, deciding each step from the space battle's own state (and its random stream: the same on every
+  // screen), flying runs the way aircraft do instead of the space game's circling:
+  //  pick:    an enemy, the less chased ones more likely, so the fight spreads into many separate duels
+  //  attack:  full throttle at where the enemy will be, firing once it is lined up within reach
+  //  extend:  past it (or once too close), on straight and climbing for a while, putting distance between
+  //  turn:    round at the end of the extension, back for the next pass (now and then at a new enemy)
+  //  break:   with an enemy on its tail, sometimes a hard turn away
+  // A fighter straying too far from the fight's middle turns back in. What the phase looks like in height (dive on
+  // the attack, climb away) is drawn (see placeFighter), the space battle stays flat.
+  pilots() {
+    const P = SPACE.pilot,
+      T = SPACE.tick,
+      wrap = a => Math.atan2(Math.sin(a), Math.cos(a)),
+      lead = s => s && s.fighters && s.fighters.find(f => !f.dead),
+      all = this.w.squads.filter(s => !s.dead && s.skyPilot && lead(s));
+    const chased = new Map();
+    for (const s of all) if (s.skyPilot.target) chased.set(s.skyPilot.target, (chased.get(s.skyPilot.target) || 0) + 1);
+    for (const s of all) {
+      const u = lead(s),
+        st = s.skyPilot,
+        D = s.direct,
+        now = this.tick;
+      let t = st.target && !st.target.dead && lead(st.target) ? st.target : null;
+      if (!t && st.phase !== 'extend' && st.phase !== 'break') st.phase = 'pick';
+      if (st.phase === 'pick') {
+        const foes = all.filter(o => o.player !== s.player);
+        if (!foes.length) {
+          D.firing = false;
+          D.target = null;
+          D.throttle = 0.6;
+          D.turn = this.homeTurn(u, 0.4);
+          continue;
+        }
+        // weight: nearer and less chased enemies more likely
+        let sum = 0;
+        const w = foes.map(o => {
+          const f = lead(o),
+            v = 1 / (1 + (chased.get(o) || 0) * P.spreadPick) / (1 + Math.hypot(f.x - u.x, f.y - u.y) / P.near);
+          sum += v;
+          return v;
+        });
+        let r = simRandom() * sum,
+          i = 0;
+        while (i < foes.length - 1 && (r -= w[i]) > 0) i++;
+        t = st.target = foes[i];
+        chased.set(t, (chased.get(t) || 0) + 1);
+        st.phase = 'attack';
+        st.until = now + Math.round(P.attackMax / T);
+      }
+      const f = t ? lead(t) : null;
+      // the lead: where the enemy will be when the bolts arrive
+      let ax = this.O.x,
+        ay = this.O.y,
+        d = Infinity;
+      if (f) {
+        d = Math.hypot(f.x - u.x, f.y - u.y);
+        const lt = Math.min(1.2, d / P.boltSpeed);
+        ax = f.x + Math.cos(f.heading) * (f.speed || 0) * lt;
+        ay = f.y + Math.sin(f.heading) * (f.speed || 0) * lt;
+      }
+      const toward = Math.atan2(ay - u.y, ax - u.x),
+        off = wrap(toward - u.heading),
+        far = Math.hypot(u.x - this.O.x, u.y - this.O.y) > SPACE.roam;
+      // an enemy close behind and pointed at it: sometimes it breaks hard
+      if (st.phase !== 'break' && now >= (st.breakAt || 0)) {
+        st.breakAt = now + Math.round(P.breakCheck / T);
+        for (const o of all) {
+          if (o.player === s.player || o.skyPilot?.target !== s) continue;
+          const e = lead(o),
+            dd = Math.hypot(e.x - u.x, e.y - u.y),
+            behind = Math.cos(wrap(Math.atan2(u.y - e.y, u.x - e.x) - e.heading));
+          if (dd < P.tail && behind > 0.85 && simRandom() < P.breakChance) {
+            st.phase = 'break';
+            st.side = simRandom() < 0.5 ? -1 : 1;
+            st.until = now + Math.round(P.breakTime / T);
+            break;
+          }
+        }
+      }
+      if (st.phase === 'attack') {
+        D.throttle = 1;
+        D.turn = far ? this.homeTurn(u, 1) : Math.max(-1, Math.min(1, -off / P.turnGain));
+        const aimed = Math.abs(off) < P.fireCone && d < P.fireRange;
+        D.firing = aimed;
+        D.target = aimed ? t : null;
+        // through it (or past it, or too long at it): extend
+        const passed = d < P.passBy || (d < P.passBy * 2.5 && Math.abs(off) > 1.6);
+        if (passed || now >= st.until) {
+          st.phase = 'extend';
+          st.until = now + Math.round((P.extend[0] + simRandom() * (P.extend[1] - P.extend[0])) / T);
+          st.drift = (simRandom() - 0.5) * P.extendDrift;
+        }
+      } else if (st.phase === 'extend') {
+        D.firing = false;
+        D.target = null;
+        D.throttle = 1;
+        D.turn = far ? this.homeTurn(u, 1) : st.drift;
+        if (now >= st.until) {
+          st.phase = 'turn';
+          st.side = simRandom() < 0.5 ? -1 : 1;
+          st.until = now + Math.round(P.turnMax / T);
+        }
+      } else if (st.phase === 'turn') {
+        D.firing = false;
+        D.target = null;
+        D.throttle = P.turnThrottle;
+        // round the way it chose until it points back at the enemy (or the middle)
+        D.turn = Math.abs(off) < P.turnDone ? -off / P.turnGain : st.side;
+        if (Math.abs(off) < P.turnDone || now >= st.until) {
+          st.phase = simRandom() < P.repick || !t ? 'pick' : 'attack';
+          st.until = now + Math.round(P.attackMax / T);
+        }
+      } else if (st.phase === 'break') {
+        D.firing = false;
+        D.target = null;
+        D.throttle = 1;
+        D.turn = st.side;
+        if (now >= st.until) {
+          st.phase = 'extend';
+          st.until = now + Math.round(P.extend[0] / T);
+          st.drift = (simRandom() - 0.5) * P.extendDrift;
+        }
+      }
+    }
+  }
+
+  // the turn input that points a fighter back at the fight's middle
+  homeTurn(u, gain) {
+    const a = Math.atan2(this.O.y - u.y, this.O.x - u.x),
+      off = Math.atan2(Math.sin(a - u.heading), Math.cos(a - u.heading));
+    return Math.max(-1, Math.min(1, (-off / SPACE.pilot.turnGain) * gain));
   }
 
   // The duels' places in the space battle: four directions out from its middle.
@@ -445,24 +722,13 @@ export class SkyBattle {
     this.outer.updateMatrixWorld(true);
     // space to world: fixed once placed (the World's own scene graph never sees it, below)
     this.landM = new THREE.Matrix4().multiplyMatrices(this.outer.matrixWorld, new THREE.Matrix4().makeTranslation(-this.O.x, -this.O.y, 0));
-    // each duel drawn along a map edge (the edge nearest the way its place points), just inside the battlefield
+    // each duel drawn along its map edge (the battle's open edges, see openEdges), just inside the battlefield
     const inv = this.landM.clone().invert(),
-      half = sky.mapSide / 2,
-      used = new Set();
-    this.duelsDrawn = [0, 1, 2, 3].map(g => {
+      half = sky.mapSide / 2;
+    const edges = this.info?.edges?.length ? this.info.edges : [0, 1, 2, 3];
+    this.duelsDrawn = edges.map((e, g) => {
       const G = this.duel(g),
         want = this.theta + G.a;
-      let e = 0,
-        bd = Infinity;
-      for (let k = 0; k < 4; k++) {
-        if (used.has(k)) continue;
-        const d = Math.abs(Math.atan2(Math.sin(want - (k * Math.PI) / 2), Math.cos(want - (k * Math.PI) / 2)));
-        if (d < bd) {
-          bd = d;
-          e = k;
-        }
-      }
-      used.add(e);
       const ea = (e * Math.PI) / 2,
         R = half - SPACE.duels.inset,
         mid = new THREE.Vector3(half + Math.cos(ea) * R, half + Math.sin(ea) * R, this.outer.position.z).applyMatrix4(inv),
@@ -503,8 +769,10 @@ export class SkyBattle {
   audioHooks(nothing) {
     const play = (name, x, y) => {
       if (this.quiet || !name || !/death|die|hyperspace/i.test(name) || x === undefined) return;
-      const p = this.toLand(x, y, 0);
-      this.outside(() => this.game.audio?.play(name, p.x, p.y));
+      // where the ship is drawn (the one being killed, else the drawn place of that point)
+      const k = this.killing,
+        p = k?.obj ? this.toLand(k.obj.position.x, k.obj.position.y, k.obj.position.z) : this.toLand(...this.layer(x, y, 0, this.kNear(x, y, 0), _a).toArray());
+      this.outside(() => (this.game.audio?.playAt ? this.game.audio.playAt(name, p.x, p.y, p.z) : this.game.audio?.play(name, p.x, p.y)));
     };
     return new Proxy(
       {
@@ -566,6 +834,11 @@ export class SkyBattle {
         f.rnd = seeded(simRandom() * 4294967296);
         return f;
       };
+    // the sound of it going down: a fighter's spin-away whine (its own, where the game has one), a big hull's
+    // breaking apart
+    const at = obj.position;
+    if (u.isFighter || r < F.smallR) this.sound(u.type.str('Spin_Away_On_Death_SFXEvent_Start_Die'), at.x, at.y, at.z);
+    else this.sound(this.firstSfx(SPACE.crashSfx.breakup), at.x, at.y, at.z);
     if (u.isFighter || r < F.smallR) {
       this.fallers.push(spin({ u, obj, v, r, small: true, smokeAt: 0, boom, key: 'f' + id }, this.srand(1.5, 4)));
       return;
@@ -616,7 +889,9 @@ export class SkyBattle {
       this.inner.updateMatrixWorld(true);
       this.quiet = false;
     }
+    this.frameDt = dt;
     this.lower();
+    this.voices();
     this.aim(dt);
     this.engines();
     this.trails();
@@ -698,6 +973,7 @@ export class SkyBattle {
 
   oneTick() {
     const w = this.w;
+    this.pilots();
     w.updateBegin(SPACE.tick);
     w.updateSome(Infinity);
     w.updateEnd();
@@ -766,7 +1042,10 @@ export class SkyBattle {
         };
       }
       if (!c.engines.length) continue;
-      this.dirToLand(Math.cos(u.heading), Math.sin(u.heading), 0, c.F);
+      // (a warship's heading turned with its duel's line, as it is drawn)
+      const D = u.isFighter ? null : this.duelAt(u.x, u.y),
+        h = u.heading + (D ? Math.atan2(D.s, D.c) : 0);
+      this.dirToLand(Math.cos(h), Math.sin(h), 0, c.F);
       // the speed it moved at over the last step, so the exhaust streams out behind
       c.v = u.l1x !== undefined ? (Math.hypot(u.x - u.l1x, u.y - u.l1y) / SPACE.tick) * this.K : 0;
       c.bank = u.roll || 0;
@@ -785,22 +1064,40 @@ export class SkyBattle {
       const e = this.bring(L.p, L.type, L.g ?? 0, true);
       if (e) this.attack(L.p, [e]);
     }
-    // each side's squadrons, one at a time, flown out from its capital ship (else a frigate) to the middle
+    // each side's squadrons, one at a time, flown out from its capital ship (else a frigate) to the middle; a
+    // squadron launches together, then each of its fighters is a unit of its own (a one-ship squadron in the space
+    // battle) that picks its own enemy, so the dogfight spreads into many chases instead of one clump
     for (const p of this.plan) {
       if (!p.squads.length || now < (p.squadAt || 0)) continue;
-      const mine = this.w.squads.filter(s => s.player === p.player && !s.dead && s.fighters?.some(f => !f.dead));
-      if (mine.length >= p.squads.length) continue;
+      const alive = (p.groups ||= []).filter(G => G.some(s => !s.dead && s.fighters?.some(f => !f.dead)));
+      p.groups = alive;
+      if (alive.length >= p.squads.length) continue;
       const home = (p.live || []).filter(l => !l.e.dead && !l.e.hyper),
         from = (home.find(l => l.kind === 'capital') || home[0])?.e;
       if (!from) continue;
       p.squadAt = now + Math.round(SPACE.spare.launch / SPACE.tick);
       const n = (p.launched = (p.launched || 0) + 1),
         t = p.squads[n % p.squads.length],
-        e = this.w.spawn(t, p.player, this.O.x - p.dir * 500, this.O.y + ((n % 3) - 1) * 250, p.dir > 0 ? 0 : Math.PI);
-      if (!e) continue;
-      // drawn leaving the hull it came from
-      e.skyFrom = this.layer(from.x, from.y, from.z, 0, new THREE.Vector3());
-      this.attack(p, [e]);
+        members = t.has('Squadron_Units') ? t.list('Squadron_Units').map(m => db.type(m)).filter(Boolean) : [t],
+        x0 = this.O.x - p.dir * 500,
+        y0 = this.O.y + ((n % 3) - 1) * 250,
+        skyFrom = this.layer(from.x, from.y, from.z, 0, new THREE.Vector3()),
+        G = [];
+      members.forEach((m, i) => {
+        const e = this.w.spawn(m, p.player, x0 - p.dir * (i % 3) * 30, y0 + (i - (members.length - 1) / 2) * 35, p.dir > 0 ? 0 : Math.PI);
+        if (!e) return;
+        // drawn leaving the hull it came from
+        e.skyFrom = skyFrom;
+        // flown by our pilot (see pilots), not the space game's circling dogfight
+        e.direct = { throttle: 1, turn: 0, firing: false, target: null };
+        e.skyPilot = { phase: 'pick', until: 0, alt: (simRandom() - 0.5) * 2 };
+        // a fighter over a land battle goes down in a few passes, not after minutes of space dogfighting
+        for (const f of e.fighters || [e]) addStatus(this.w, f, { kind: 'SKY_PILOT', source: null, dur: Infinity, damageTaken: 1 / SPACE.pilot.toughness });
+        G.push(e);
+      });
+      if (!G.length) continue;
+      p.groups.push(G);
+      this.attack(p, G);
     }
   }
 
@@ -818,12 +1115,25 @@ export class SkyBattle {
   // still, nose up, until it moves on: such squadrons, and any whose fighters have stopped, are sent after the
   // enemy fleet.
   unstick() {
+    const lim = SPACE.leash;
     for (const p of this.plan) {
       const stuck = this.w.squads.filter(s => {
-        if (s.player !== p.player || s.dead) return false;
+        if (s.player !== p.player || s.dead || s.skyPilot) return false;
         const o = s.order,
-          kind = o && (o.kind || o.type);
-        return kind === 'guard' || (s.fighters || []).every(f => f.dead || !(f.speed > 1));
+          kind = o && (o.kind || o.type),
+          lead = (s.fighters || []).find(f => !f.dead);
+        // guarding, stopped, idle, at its point (and not fighting), or wandered off the fight's area: on to a new point
+        const G = s.skyGoal,
+          fighting = s.target && !s.target.dead;
+        return (
+          kind === 'guard' ||
+          kind === 'idle' ||
+          !lead ||
+          !(lead.speed > 1) ||
+          !G ||
+          (!fighting && Math.hypot(lead.x - G.x, lead.y - G.y) < SPACE.arrive) ||
+          Math.hypot(lead.x - this.O.x, lead.y - this.O.y) > lim
+        );
       });
       if (stuck.length) this.attack(p, stuck);
     }
@@ -834,13 +1144,16 @@ export class SkyBattle {
   attack(p, list) {
     for (const e of list) {
       let x, y;
+      if (e.skyPilot) continue;
       if (e.isSquad || e.fighters) {
-        const foe = this.w.units.filter(u => u.isFighter && !u.dead && u.player !== p.player && u.player.id >= 0),
-          lim = SPACE.duels.apart * 0.4;
-        x = foe.length ? foe.reduce((a, u) => a + u.x, 0) / foe.length : this.O.x;
-        y = foe.length ? foe.reduce((a, u) => a + u.y, 0) / foe.length : this.O.y;
-        x = Math.max(this.O.x - lim, Math.min(this.O.x + lim, x));
-        y = Math.max(this.O.y - lim, Math.min(this.O.y + lim, y));
+        // a fighter roams: it attack-moves to a point of its own in the fight's area (by the sky's own random draw,
+        // the same on every screen), taking on any enemy that comes within its reach on the way, then on to another,
+        // so fighters meet and part in many small fights across the sky instead of one clump
+        const a = simRandom() * Math.PI * 2,
+          r = Math.sqrt(simRandom()) * SPACE.roam;
+        x = this.O.x + Math.cos(a) * r;
+        y = this.O.y + Math.sin(a) * r;
+        e.skyGoal = { x, y };
       } else {
         const g = e.skyDuel ?? 0,
           foe = this.w.units.filter(u => !u.dead && !u.isFighter && u.skyDuel === g && u.player !== p.player && u.player.id >= 0);
@@ -896,7 +1209,13 @@ export class SkyBattle {
       x = o.position.x,
       y = o.position.y,
       inside = x >= 0 && y >= 0 && x <= sky.mapSide && y <= sky.mapSide;
+    // the impact: a ground explosion big enough to hide the craft settling into its crash (the first of the land
+    // explosion types the game has, by size), with its own death explosion in it
+    const land = this.crashFx(f.small);
+    if (land) this.bigBoom(land, x, y, g + f.r * 0.25, f.small ? Math.max(1.2, f.r / SPACE.crashFx.per) : Math.min(6, f.r / (SPACE.crashFx.per * 2)));
     this.boom(f.boom, x, y, g + 4, f.small ? 1.6 : Math.min(5, f.r / 40));
+    // and its sound: a ground explosion (the first the game has) under the craft's own death sound
+    this.sound(this.firstSfx(f.small ? SPACE.crashSfx.small : SPACE.crashSfx.big), x, y);
     const snd = f.u.type.str('Death_SFXEvent_Start_Die');
     if (snd && !this.quiet) this.outside(() => this.game.audio?.play(snd, x, y));
     if (!inside) {
@@ -1026,18 +1345,25 @@ export class SkyBattle {
         T = p.target && p.target.x !== undefined ? p.target : null,
         k0 = this.kOf(p.owner),
         k1 = T ? this.kOf(T) : k0;
+      // and from one fighter's drawn height to the other's
+      const h0 = this.altOf(p.owner),
+        h1 = T ? this.altOf(T) : h0;
       let k = k0,
-        kStep = 0;
+        kStep = 0,
+        h = h0,
+        hStep = 0;
       const step = 20;
-      if (k1 !== k0 && T && p.sx !== undefined) {
+      if ((k1 !== k0 || h1 !== h0) && T && p.sx !== undefined) {
         const a = Math.hypot(p.x - p.sx, p.y - p.sy, p.z - p.sz),
           c = Math.hypot(T.x - p.x, T.y - p.y, T.z - p.z),
           L = Math.max(1, a + c);
         k = k0 + ((k1 - k0) * a) / L;
         kStep = ((k1 - k0) * step) / L;
+        h = h0 + ((h1 - h0) * a) / L;
+        hStep = ((h1 - h0) * step) / L;
       }
-      const m1 = this.layer(p.x, p.y, p.z, k, _a),
-        m2 = this.layer(p.x + p.vx * inv * step, p.y + p.vy * inv * step, p.z + p.vz * inv * step, k + kStep, _b),
+      const m1 = this.layer(p.x, p.y, p.z + h, k, _a),
+        m2 = this.layer(p.x + p.vx * inv * step, p.y + p.vy * inv * step, p.z + p.vz * inv * step + h + hStep, k + kStep, _b),
         at = this.toLand(m1.x, m1.y, m1.z),
         grow = this.grow(k);
       this.dirToLand(m2.x - m1.x, m2.y - m1.y, m2.z - m1.z, d).normalize();
@@ -1092,15 +1418,27 @@ export class SkyBattle {
   // A warship drawn in its place, at its drawn size (a ship arriving from hyperspace keeps the size the jump
   // gives it until it shows).
   placeShip(u) {
-    const m = this.layer(u.x, u.y, u.z, 0, _a);
+    // from the space battle's own pose, its hull turned with its duel's line as the positions are, so the duelists
+    // face each other along their edge
+    u.syncObj?.();
+    const D = this.duelAt(u.x, u.y),
+      m = this.layer(u.x, u.y, u.z, 0, _a);
     u.obj.position.copy(m);
+    u.obj.quaternion.premultiply(_q.setFromAxisAngle(_Z, Math.atan2(D.s, D.c)));
     if (!(u.hyper && !u.hyper.shown)) u.obj.scale.setScalar((u.scale || 1) * SPACE.warship.size);
     u.obj.updateMatrix();
   }
 
   // how far into the fighters' layer a ship is drawn: a fighter's dive into it after launch, nothing for the rest
   kOf(u) {
+    if (u && u.isSquad) u = u.fighters?.find(f => !f.dead);
     return u && u.isFighter ? u.skyK || 0 : 0;
+  }
+
+  // a fighter's drawn height above its place in the fighters' layer (space units): its run's dive and climb
+  altOf(u) {
+    if (u && u.isSquad) u = u.fighters?.find(f => !f.dead);
+    return u && u.isFighter ? u.skyAlt || 0 : 0;
   }
 
   // the layer at a point: the ship being killed there, else the nearest fighter close by
@@ -1121,8 +1459,25 @@ export class SkyBattle {
   }
 
   burstAt(burst, file, x, y, z, k, scale) {
-    const m = this.layer(x, y, z, k, _a);
+    const m = this.layer(x, y, z + (k > 0.5 ? this.altNear(x, y, z) : 0), k, _a);
     burst(file, m.x, m.y, m.z, scale * this.grow(k));
+  }
+
+  // the drawn height of the fighter at a point (the one being killed, else the nearest close by)
+  altNear(x, y, z) {
+    const k = this.killing;
+    if (k) return this.altOf(k);
+    let best = 0,
+      bd = 60 * 60;
+    for (const u of this.w.units) {
+      if (!u.isFighter || u.dead) continue;
+      const d = (u.x - x) ** 2 + (u.y - y) ** 2 + (u.z - z) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = u.skyAlt || 0;
+      }
+    }
+    return best;
   }
 
   // The dogfight's middle follows the fighters (inside a step, from the space battle: the same on every screen).
@@ -1156,6 +1511,15 @@ export class SkyBattle {
       m = this.layer(u.x, u.y, u.z, 1, _a);
     // a fighter is in the fighters' layer; a fresh one is drawn flying there from the hull it launched from
     u.skyK = 1;
+    // the run in height: down on the attack, up while extending and turning, round its own band
+    const st = u.squad?.skyPilot,
+      PL = SPACE.pilot;
+    if (st) {
+      const want = ((st.phase === 'attack' ? -PL.dive : st.phase === 'pick' ? 0 : PL.climb) + st.alt * PL.alt) / this.K,
+        dt = Math.max(0, (this.frameDt || 0) * PL.altRate);
+      u.skyAlt = (u.skyAlt || 0) + (want - (u.skyAlt || 0)) * Math.min(1, dt);
+      m.z += u.skyAlt;
+    }
     if (from && e < 1) m.lerpVectors(from, _c.copy(m), e);
     const at = this.toLand(m.x, m.y, m.z, _b),
       clear = at.z - this.sky.ground(at.x, at.y) - SPACE.fighterFloor;
