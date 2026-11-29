@@ -52,8 +52,10 @@ export const SPACE = {
   // fighters this close to the camera show their engine effects
   engineNear: 1200,
   // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails smoke only, when
-  // within `near` of the camera), sized by the piece: scale = r / per, within [min, max]
-  trail: { fire: 'Environmental_Fire_Damage_Particles', smoke: 'Smoke_Big_Land', near: 2500, per: 70, min: 0.6, max: 5, spots: 3 },
+  // within `near` of the camera), sized by the piece: scale = r / per, within [min, max]. Falling pieces start
+  // theirs while the screen has fewer than airCap effects, burning wrecks on the ground fewer than groundCap, so a
+  // field of burning wrecks never leaves a falling ship without fire.
+  trail: { fire: 'Environmental_Fire_Damage_Particles', smoke: 'Smoke_Big_Land', near: 2500, per: 70, min: 0.6, max: 5, spots: 3, airCap: 400, groundCap: 330 },
   // a hull piece on the ground burns this long (s), then smokes until `smoke`
   burn: { fire: 40, smoke: 120 },
   // a falling ship: fighters drop whole; a bigger hull breaks into pieces (count by its size in world units), each
@@ -534,7 +536,7 @@ export class SkyBattle {
       cam = this.sky.cam;
     // hull pieces come to rest burning, each its own fires and smoke (sized to it, unlike a vehicle wreck's)
     const B = this.toBurn || [];
-    for (let i = B.length - 1; i >= 0 && fx.systems.length <= 360; i--) {
+    for (let i = B.length - 1; i >= 0 && fx.systems.length <= SPACE.trail.groundCap; i--) {
       const e = B[i];
       if (fx.state(fire) !== 'ready' || fx.state(smoke) !== 'ready') break;
       B.splice(i, 1);
@@ -562,7 +564,7 @@ export class SkyBattle {
     }
     for (const f of this.fallers) {
       if (f.trails) continue;
-      if (fx.systems.length > 280) return;
+      if (fx.systems.length > T.airCap) return;
       if (f.small && (!cam || f.obj.position.distanceToSquared(cam) > T.near * T.near)) continue;
       const fireOk = fx.state(fire) === 'ready',
         smokeOk = fx.state(smoke) === 'ready';
