@@ -304,8 +304,38 @@ export class CameraRig {
 const RING_GRID = 8,
   RING_GRID_BIG = 32,
   RING_BIG = 80;
+const ADDITIVE_MODES = new Set(['ADDITIVE', 'DEPTHSPRITE_ADDITIVE']),
+  MODULATE_MODES = new Set(['MODULATE', 'DEPTHSPRITE_MODULATE']);
+// How a blob material reaches the screen, as the original game's shaders draw each Render_Mode: ALPHA blends the
+// texture times the color over the ground; ADDITIVE adds it; MODULATE multiplies the ground by the texture plus the
+// color (white parts leave the ground as it is, dark parts take the color); OPAQUE covers it. A stencil-masked
+// material (a selection ring) shows its ring texture in its own colors, outside its mask.
+function blobMaterial(texture, color, mode, masked) {
+  const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  if (masked) {
+    mat.color.set(0xffffff);
+    return mat;
+  }
+  if (ADDITIVE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.OneFactor;
+    mat.blendDst = THREE.OneFactor;
+  } else if (MODULATE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.ZeroFactor;
+    mat.blendDst = THREE.SrcColorFactor;
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\n\tgl_FragColor = vec4( min( vec3( 1.0 ), sampledDiffuseColor.rgb + diffuse ), 1.0 );'
+      );
+    };
+    mat.customProgramCacheKey = () => 'blob-modulate';
+  } else if (mode === 'OPAQUE') mat.transparent = false;
+  return mat;
+}
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID) {
+  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA') {
     this.max = max;
     this.ground = ground;
     this.G = grid;
@@ -313,7 +343,7 @@ class RingBatch {
     this.points = (grid + 1) * (grid + 1);
     this.tris = grid * grid * 2;
     const geo = ground ? this.drapedGeometry(max) : new THREE.PlaneGeometry(1, 1);
-    const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = blobMaterial(texture, color, mode, !!mask);
     if (ground) {
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
@@ -335,7 +365,7 @@ class RingBatch {
         vertexShader:
           'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
         fragmentShader:
-          'uniform sampler2D map; varying vec2 vUv; void main() { vec4 t = texture2D(map, vUv); if (max(t.r, max(t.g, t.b)) * t.a < 0.5) discard; gl_FragColor = vec4(0.0); }',
+          'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a <= 0.5) discard; gl_FragColor = vec4(0.0); }',
         transparent: true,
         colorWrite: false,
         depthWrite: false,
@@ -536,12 +566,7 @@ export class SelectionRings {
       .split(',')
       .map(v => parseFloat(v) / 255);
     // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
-    const factionColor = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : null;
-    this.color = (
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
-    ).lerp(new THREE.Color(1, 1, 1), 0.5);
-    // highlight marks take the faction's selection color as it is
-    this.highlightColor = factionColor || new THREE.Color(1, 1, 1);
+    this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
   }
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
@@ -559,7 +584,8 @@ export class SelectionRings {
       tint || (own ? this.color : new THREE.Color(1, 1, 1)),
       m.mask ? tex(m.mask) : null,
       this.ground,
-      big ? RING_GRID_BIG : RING_GRID
+      big ? RING_GRID_BIG : RING_GRID,
+      m.mode
     );
     this.scene.add(b.mesh);
     if (b.mask) this.scene.add(b.mask);
@@ -589,7 +615,7 @@ export class SelectionRings {
   // the original game.
   addHighlight(name, x, y, z, size, heading, own) {
     if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
-    const b = this.batch(name, own, false, own ? this.highlightColor : ENEMY_HIGHLIGHT);
+    const b = this.batch(name, own, false, own ? this.color : ENEMY_HIGHLIGHT);
     if (b) b.add(x, y, z, size, heading);
   }
   end() {
@@ -609,7 +635,11 @@ export async function loadBlobMaterials() {
         const name = m.attrs.name || m.attrs.Name;
         const masked = /stencilmasked/i.test(m.val('Shader_Name')) && m.val('Texture_Name_2');
         if (name)
-          blobMaterials.set(name.toUpperCase(), { ring: masked || m.val('Texture_Name'), mask: masked ? m.val('Texture_Name') : '' });
+          blobMaterials.set(name.toUpperCase(), {
+            ring: masked || m.val('Texture_Name'),
+            mask: masked ? m.val('Texture_Name') : '',
+            mode: m.val('Render_Mode').trim().toUpperCase() || 'MODULATE'
+          });
       }
   return blobMaterials;
 }
