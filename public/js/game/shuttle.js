@@ -948,7 +948,9 @@ export class ShuttleWaves {
         return;
       }
       C.holder.updateMatrixWorld(true);
-      const c0 = this.centroid(C, new THREE.Vector3()),
+      // the whole shuttle hangs below the launch point: its top meets it, centred under it
+      const box = new THREE.Box3().setFromObject(C.holder),
+        c0 = box.isEmpty() ? this.centroid(C, new THREE.Vector3()) : new THREE.Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, box.max.z),
         off = from.sub(c0),
         dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, off.length() / LAUNCH.speed));
       if (C.hold < dur) C.hold = dur;

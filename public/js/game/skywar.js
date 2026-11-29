@@ -35,6 +35,8 @@ export const SKY = {
   respawn: [5, 12],
   // seconds between the first fighters launching from each capital ship
   launchGap: 1.6,
+  // how far below a capital ship's hull craft launch
+  launchDrop: 70,
   // the space battle camera (near, far): bolt widths grow with depth against it, so they match space
   spaceCam: { near: 20, far: 90000 },
   // bolt light on hulls: only bolts within reach of the camera, radius per bolt length (at least min)
@@ -367,7 +369,7 @@ export class SkyWar {
     const cap = this.caps.find(c => c.side === side);
     if (cap) {
       const along = rand(-0.3, 0.3) * cap.r;
-      return new THREE.Vector3(cap.p.x + cap.F.x * along, cap.p.y + cap.F.y * along, cap.p.z - cap.r * 0.08);
+      return new THREE.Vector3(cap.p.x + cap.F.x * along, cap.p.y + cap.F.y * along, cap.p.z - (cap.below ?? cap.r * 0.35) - SKY.launchDrop);
     }
     const o = this.outOf(side),
       d = this.radius * 1.6,
@@ -418,6 +420,10 @@ export class SkyWar {
         cap.k = holder.scale.x / Math.max(0.05, S.capital.num('Scale_Factor', 1));
         cap.engines = engineList(inst);
         cap.instRef = inst;
+        // how far the hull reaches below the ship's centre: craft launch from under it
+        holder.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(holder);
+        if (!box.isEmpty()) cap.below = cap.p.z - box.min.z;
         this.placeCap(cap, 0);
         holder.visible = this.on;
       })
