@@ -4650,6 +4650,20 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
+  // Every unit of a type with a Highlight_Blob_Material_Name carries that mark on the ground under it, selected or
+  // not, turned with the unit; it is as large as the unit's shadow blob.
+  drawHighlights(rings) {
+    const w = this.world,
+      me = this.me;
+    for (const u of w.units) {
+      if (u.dead || u.inside || u.seen === false || u.side < 0 || (u.holder && !u.holder.visible)) continue;
+      const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
+      if (!name || !u.shadow) continue;
+      const own = w.ally(u.side, me);
+      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, Math.max(u.shadow[0], u.shadow[1]), u.heading || 0, own);
+    }
+  }
+
   drawMarks() {
     const w = this.world,
       scene = this.scene,
@@ -4678,6 +4692,7 @@ export class LandGame {
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
         R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
       }
+      if (!this.endScreen && !this.track?.on) this.drawHighlights(R);
       R.end();
     }
     this.boltGeo ||= new THREE.BoxGeometry(1, 1, 1);

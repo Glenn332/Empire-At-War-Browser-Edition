@@ -6,8 +6,8 @@ How much of *Star Wars: Empire at War — Forces of Corruption* the browser vers
 
 | | Coverage | Done | Partial | Missing | Features |
 |---|---|---|---|---|---|
-| **Space skirmish** | **93.5%** | 175 | 26 | 0 | 201 |
-| **Whole game** | **93.3%** | 326 | 44 | 3 | 373 |
+| **Space skirmish** | **93.6%** | 176 | 26 | 0 | 202 |
+| **Whole game** | **93.3%** | 327 | 44 | 3 | 374 |
 
 **How to read this.** Each cell is one feature or system from a hand-kept inventory (`tools/progress.mjs`), not a
 measurement of code. A feature is *done* when it works in play, *partial* when it works but is simplified or rests on
@@ -24,7 +24,7 @@ Regenerate with `node tools/progress.mjs`.
 | Space simulation | space skirmish | 100.0% | 35 | 0 | 0 |
 | Abilities | space skirmish | 98.2% | 27 | 1 | 0 |
 | Skirmish AI | space skirmish | 95.0% | 18 | 2 | 0 |
-| Interface | space skirmish | 94.0% | 37 | 5 | 0 |
+| Interface | space skirmish | 94.2% | 38 | 5 | 0 |
 | Audio | space skirmish | 95.8% | 11 | 1 | 0 |
 | Platform | space skirmish | 85.3% | 12 | 5 | 0 |
 | What a mod can change | rest of the game | 71.9% | 8 | 7 | 1 |
@@ -181,7 +181,7 @@ Regenerate with `node tools/progress.mjs`.
 - 🟡 Goal system (goals weighed by the perceptual equations) — *the decision layer is our own, the same one the land battle uses (landgoals.js core, spacegoals.js, spacebrain.js), as in the original game: evaluations per frame are capped at 20 over the number of computer players (the faction players a skirmish makes count too, so the first cycle ends at about 3 s as in the original), categories go by budget share with ties in the reverse of the category list, every category is visited, a category with no new proposals keeps its goals unless they are no longer allowed or removable at no desire, the ordered phase runs while the start allocation lasts and stops at the lowest dropped goal, GoalSetExtensionSize as given, one plan drawn per proposal by its success ratio, and the plan's cost set aside when its goal starts and given back when it ends; build pads are targets from the start (they stay visible under fog) and a structure under construction counts as built. Against the logs of the original (Kuat, idle human): decisions every few seconds from the start, first refinery at 32 s (original 22 to 66), first defence satellite at 132 s (original 86 to 153), the planet weapon plan restarting about 7 s after each burn, station levels near the original's, the idle human left alone. Each activation works as in the original game: every running goal's plan lets go of its units, categories go in budget order, a kept goal takes its units again and a new goal may take units nobody has taken back yet in this pass, so a plan outbid this way loses its units and ends; proposals see every unit and the activation check only the units open to it; every proposal of a category is drawn, a failed one recording its failure for Activation_Tracking_Duration; plans start removable, and a land Reinforce block clears that while it runs. The budget time checks pass in every tactical battle. Open: our computer player scouts in half the games and late (about 248 s) where the original sends 3 to 26 scouts, our opening is the same every game where the original's varies, and the station reaches levels three and five somewhat late (L5 575 to 596 s against 546) - the original keeps long stretches without pad rushes, and the rule behind that is not known*
 - 🟡 Space AI: checked against logs of the original (a logging mod, re/ailog) — *four ten-minute runs of the original (Empire AI on Kuat, easy and medium) against ours over six seeds with a headless run of the same logging mod: the decision rhythm, opening, refinery and satellite times, pad rushes, station levels, burn and planet weapon plans and the idle human now match within the spread of the original runs, except scouting (see the goal system). Still to compare against new runs of the original: the Rebel and Underworld AI, other maps, the mod, allied AI, and a game where the human fights (the original cannot start a skirmish from the command line, so these need a person at its menus)*
 
-### Interface — 94.0%
+### Interface — 94.2%
 
 - ✅ Command bar from the original layout
 - ✅ Radar
@@ -193,6 +193,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ Droid advisor panel
 - ✅ Unit icons, clickable
 - ✅ Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text
+- ✅ Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, in the faction selection color for own units and red for enemies
 - ✅ Unit names from ShipNameTextFiles in the tooltip — *every object of a listed type gets the next name of its list when it is made, shown in quotes under the type name; each list is shuffled once and dealt in order, with Roman numerals after a full round, as in the original game. One deal runs through a galactic game and its battles and is kept in saves with the names; a galactic unit keeps its name in battle, and the name it would have been dealt goes back to its list*
 - ✅ Hardpoint reticles
 - ✅ Order buttons

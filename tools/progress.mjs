@@ -474,6 +474,7 @@ const GROUPS = [
       ['Droid advisor panel', D],
       ['Unit icons, clickable', D],
       ['Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text', D],
+      ['Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, in the faction selection color for own units and red for enemies', D],
       [
         'Unit names from ShipNameTextFiles in the tooltip',
         D,
