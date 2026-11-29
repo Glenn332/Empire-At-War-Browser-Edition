@@ -3,7 +3,7 @@ const DB = 'swr-mods',
 import { languageName } from './localizedmedia.js';
 import { languageId } from './language.js';
 import { expansion } from './edition.js';
-import { localFolder, localMods, inApp } from './localfolder.js';
+import { localFolder, localMods, inApp, samePath, within, baseName } from './localfolder.js';
 const up = s => s.toUpperCase();
 
 function db() {
@@ -66,9 +66,6 @@ export async function removeMod(id) {
 }
 
 const DISMISSED = 'swr-local-removed';
-const plainPath = p => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-const samePath = (a, b) => !!a && !!b && plainPath(a) === plainPath(b);
-const within = (p, dir) => plainPath(p).startsWith(plainPath(dir) + '\\');
 export function dismissedLocal() {
   try {
     return JSON.parse(localStorage.getItem(DISMISSED) || '[]');
@@ -93,10 +90,7 @@ export async function syncLocalMods(progress = () => {}) {
   const skip = dismissedLocal();
   for (const it of items) {
     const m = mods.find(x => samePath(x.local, it.folder)),
-      folder = it.folder
-        .replace(/[\\/]+$/, '')
-        .split(/[\\/]/)
-        .pop();
+      folder = baseName(it.folder);
     const name = it.name || folder;
     if (m && m.version === it.version) continue;
     if (!m && skip.some(f => samePath(f, it.folder))) continue;

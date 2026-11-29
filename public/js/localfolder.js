@@ -2,7 +2,23 @@ import { inApp } from './platform.js';
 export { inApp };
 
 const q = path => 'path=' + encodeURIComponent(path);
-const join = (dir, name) => dir.replace(/[\\/]+$/, '') + '\\' + name;
+
+// Paths on the app's disk. The app makes them; the page keeps them as they are and only compares
+// them, by the rules of the system the app runs on: Windows ignores letter case and takes / for \,
+// Linux, macOS and Android tell cases apart and keep \ as a letter of a name.
+const windows = () => typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent);
+const sep = () => (windows() ? '\\' : '/');
+const trim = p => (windows() ? p.replace(/[\\/]+$/, '') : p.replace(/\/+$/, ''));
+// equal for the same folder, and a folder's key starts every key inside it
+export const pathKey = p => (windows() ? trim(p).replace(/\//g, '\\').toLowerCase() : trim(p)) + sep();
+export const samePath = (a, b) => !!a && !!b && pathKey(a) === pathKey(b);
+export const within = (p, dir) => !!p && !!dir && pathKey(p).startsWith(pathKey(dir)) && !samePath(p, dir);
+export const baseName = p =>
+  trim(p)
+    .split(windows() ? /[\\/]/ : '/')
+    .pop();
+// an app from before it named the paths in a folder itself
+const join = (dir, name) => trim(dir) + sep() + name;
 const notFound = n => new DOMException(n + ' was not found', 'NotFoundError');
 
 class LocalBlob {
@@ -41,21 +57,15 @@ function file(path, name, size) {
   };
 }
 
-export function localFolder(
-  path,
-  name = path
-    .replace(/[\\/]+$/, '')
-    .split(/[\\/]/)
-    .pop()
-) {
+export function localFolder(path, name = baseName(path)) {
   let kids = null;
   const list = () =>
     (kids ||= fetch('api/local/list?' + q(path))
       .then(async r => {
         if (!r.ok) throw new Error(`could not read the folder ${path} (${r.status})`);
         const m = new Map();
-        for (const [n, dir, size] of await r.json())
-          m.set(n.toLowerCase(), dir ? localFolder(join(path, n), n) : file(join(path, n), n, size));
+        for (const [n, dir, size, at = join(path, n)] of await r.json())
+          m.set(n.toLowerCase(), dir ? localFolder(at, n) : file(at, n, size));
         return m;
       })
       .catch(e => {

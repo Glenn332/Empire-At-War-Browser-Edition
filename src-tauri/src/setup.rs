@@ -129,14 +129,19 @@ impl Settings {
     }
 }
 
+/// A folder's path in one spelling per folder, by the rules of the system: Windows ignores
+/// letter case and takes / for \, the others tell cases apart and keep \ as a letter of a name.
+pub fn key(p: &Path) -> String {
+    let p = p.to_string_lossy();
+    if cfg!(windows) {
+        p.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    } else {
+        p.trim_end_matches('/').to_string()
+    }
+}
+
 pub fn same(a: &Path, b: &Path) -> bool {
-    let n = |p: &Path| {
-        p.to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    n(a) == n(b)
+    key(a) == key(b)
 }
 
 pub const EXPANSION_DIRS: [&str; 2] = ["corruption", "EAWX"];
@@ -247,4 +252,20 @@ pub fn mods_in(
             .unwrap_or_default()
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_folder_by_the_systems_rules() {
+        assert!(same(Path::new("/a/Mods/"), Path::new("/a/Mods")));
+        if cfg!(windows) {
+            assert!(same(Path::new(r"C:\Steam\Mods"), Path::new("c:/steam/mods/")));
+        } else {
+            assert!(!same(Path::new("/a/Mods"), Path::new("/a/mods")));
+            assert!(!same(Path::new(r"/a/x\y"), Path::new("/a/x/y")));
+        }
+    }
 }
