@@ -28,9 +28,25 @@ export function redactPaths(text) {
     .replace(/(\/(?:home|Users)\/)[^/"'\s<>|]+/g, '$1<user>');
 }
 
+// A game object type (an XML entry) is written as its name: written out it is a deep tree, and the battle setup
+// names the same type for many units.
+const isObjectType = item => typeof item.tag === 'string' && typeof item.name === 'string' && item.props instanceof Map;
+
 function safeJson(value, { depth = 8, maxArray = 2000 } = {}) {
-  const seen = new WeakSet();
+  // only the objects on the way down are open: one met again there is a loop, while one met again elsewhere (the
+  // same type for many units) is written again
+  const open = new WeakSet();
   const walk = (item, level) => {
+    if (item === null || typeof item !== 'object') return shape(item, level);
+    if (open.has(item)) return '[circular]';
+    open.add(item);
+    try {
+      return shape(item, level);
+    } finally {
+      open.delete(item);
+    }
+  };
+  const shape = (item, level) => {
     if (item === null || item === undefined) return item ?? null;
     const kind = typeof item;
     if (kind === 'number') return Number.isFinite(item) ? item : String(item);
@@ -40,9 +56,8 @@ function safeJson(value, { depth = 8, maxArray = 2000 } = {}) {
     if (item instanceof Error) return { error: item.name, message: item.message, stack: item.stack };
     if (ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return `[${item.constructor.name} of ${item.byteLength} bytes]`;
     if (typeof Element !== 'undefined' && item instanceof Element) return `<${item.tagName.toLowerCase()}>`;
-    if (seen.has(item)) return '[circular]';
+    if (isObjectType(item)) return item.name;
     if (level >= depth) return Array.isArray(item) ? `[array of ${item.length}]` : '[object]';
-    seen.add(item);
     if (item instanceof Map) return { map: walk([...item].slice(0, maxArray), level + 1) };
     if (item instanceof Set) return { set: walk([...item].slice(0, maxArray), level + 1) };
     if (Array.isArray(item)) {
@@ -341,7 +356,14 @@ async function saveGameFile(game) {
   if (!game || gameMode(game) === 'menu' || game.tacticalCinematics?.on) return null;
   try {
     const { snapshotNow } = await import('./game/savegame.js');
-    const snapshot = await withTimeout(snapshotNow(game, 'Bug report'), SAVE_TIMEOUT_MS);
+    const asked = Promise.resolve()
+      .then(() => snapshotNow(game, 'Bug report'))
+      .catch(error => {
+        console.warn('[bug report] the game could not be saved', error);
+        return null;
+      });
+    const snapshot = await withTimeout(asked, SAVE_TIMEOUT_MS, undefined);
+    if (snapshot === undefined) console.warn(`[bug report] the game did not answer a save within ${SAVE_TIMEOUT_MS / 1000} s`);
     return snapshot ? JSON.stringify(snapshot) : null;
   } catch (error) {
     console.warn('[bug report] the game could not be saved', error);

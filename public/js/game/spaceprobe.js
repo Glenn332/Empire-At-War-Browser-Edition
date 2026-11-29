@@ -129,7 +129,10 @@ export async function spaceProbe(game, steps = 600) {
   const worker = new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
   const t0 = performance.now();
   const theirs = await new Promise(res => {
-    worker.onmessage = e => res(e.data);
+    worker.onmessage = e => {
+      if (e.data?.k === 'log') console[e.data.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + e.data.text);
+      else res(e.data);
+    };
     worker.onerror = e => res({ ok: false, error: e.message });
     worker.postMessage({ ...start, k: 'probe', base: new URL('.', location.href).href, steps });
   });

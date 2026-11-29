@@ -68,6 +68,12 @@ export class SpaceMirror {
         this.arrivedAt = performance.now();
         if (game.lock) this.lockStepped(m);
       } else if (m.k === 'held') this.heldFor = m.why;
+      else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + m.text);
+      else if (m.k === 'pong') {
+        const s = this.saves.get('p' + m.id);
+        this.saves.delete('p' + m.id);
+        s?.res(m.state);
+      }
       else if (m.k === 'saved') {
         const s = this.saves.get(m.id);
         this.saves.delete(m.id);
@@ -153,6 +159,24 @@ export class SpaceMirror {
     return new Promise((res, rej) => {
       this.saves.set(id, { res, rej });
       this.worker.postMessage({ k: 'save', id, name, view });
+    });
+  }
+
+  // The battle thread's state, or null when it does not answer within `ms`.
+  ping(ms) {
+    const id = (this.saveIds = (this.saveIds || 0) + 1);
+    return new Promise(res => {
+      const timer = setTimeout(() => {
+        this.saves.delete('p' + id);
+        res(null);
+      }, ms);
+      this.saves.set('p' + id, {
+        res: state => {
+          clearTimeout(timer);
+          res(state);
+        }
+      });
+      this.worker.postMessage({ k: 'ping', id });
     });
   }
 
@@ -338,6 +362,13 @@ export class SpaceMirror {
         this.silent = true;
         console.error('space worker: no battle step for ' + Math.round((now - this.quietFrom) / 1000) + ' s at game time ' + this.shown);
         g.message?.('The battle stopped responding. Please save a battle report and send it to us.', 'bad');
+        // whether the battle thread still answers tells a thread that waits for something from one that is stuck in
+        // its own work; the answer goes in the log so a bug report has it
+        this.ping(3000).then(state =>
+          state
+            ? console.error('space worker: the battle thread answers but does not step:', JSON.stringify(state))
+            : console.error('space worker: the battle thread does not answer: it is stuck in a step or a job thread')
+        );
       }
     } else this.silent = false;
     g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.shown + TICK) / TICK)));
