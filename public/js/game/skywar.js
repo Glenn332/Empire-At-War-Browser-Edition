@@ -221,6 +221,7 @@ class Craft {
     this.v = SKY.speed;
     this.holder = new THREE.Group();
     this.holder.visible = false;
+    this.holder.userData.casts = true;
     this.engines = [];
     this.engineAt = 0;
     sky.scene.add(this.holder);

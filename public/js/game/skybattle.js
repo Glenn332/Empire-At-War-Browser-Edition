@@ -51,10 +51,19 @@ export const SPACE = {
   // fighters dogfight this high over the battlefield (world units over the ground at its middle), well below the
   // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
   // space battle itself (and so every screen's) is unchanged.
-  fighterHeight: 420,
+  fighterHeight: 600,
   // fighters drawn at this size (radius, world units) so they stand true to the soldiers below: an X-Wing then
   // spans about 80 units against a soldier's 14 (the space models are made for a scale where they are tiny)
   fighterSize: { fighter: 40, bomber: 46 },
+  // and their flight drawn `spread` times as wide around the dogfight's middle (so as fast, against their size):
+  // the space battle flies them at the space view's scale, which at their true size is a crawl in a clump. The
+  // middle follows the fighters slowly (`follow` per step), the same on every screen.
+  spread: 5,
+  follow: 0.02,
+  // the warships drawn larger too (`size` times; the fighters' true size would make a Star Destroyer as long as
+  // the map), their positions spread `spread` times round the battle's middle so they keep apart, and lifted
+  // `lift` world units so their hulls clear the dogfight
+  warship: { size: 3, spread: 1.6, lift: 500 },
   lowIn: 5,
   // and never closer to the ground below them than this
   fighterFloor: 120,
@@ -100,6 +109,8 @@ export const SPACE = {
 };
 
 const _v = new THREE.Vector3(),
+  _a = new THREE.Vector3(),
+  _b = new THREE.Vector3(),
   _m = new THREE.Matrix4();
 
 // a seeded random source of its own (a falling piece's: when it lands depends on craters, which reach each screen
@@ -203,6 +214,8 @@ export class SkyBattle {
     this.outer.add(this.inner);
     this.outer.visible = false;
     sky.scene.add(this.outer);
+    // the ships overhead cast shadows on the battlefield
+    this.outer.userData.casts = true;
   }
 
   get net() {
@@ -434,10 +447,10 @@ export class SkyBattle {
       });
     };
     const hooks = {
-      explosion: (x, y, z, size, big, file) => burst(file, x, y, z - this.lowNear(x, y, z), big ? 1.4 : 1),
-      hit: (x, y, z, size, file) => burst(file, x, y, z - this.lowNear(x, y, z)),
-      shieldHit: (x, y, z, target, file) => burst(file, x, y, z - this.lowFor(target)),
-      made: (file, x, y, z) => burst(file, x, y, z)
+      explosion: (x, y, z, size, big, file) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), big ? 1.4 : 1),
+      hit: (x, y, z, size, file) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1),
+      shieldHit: (x, y, z, target, file) => this.burstAt(burst, file, x, y, z, this.kOf(target), 1),
+      made: (file, x, y, z) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1)
     };
     return new Proxy(hooks, { get: (t, k) => t[k] || (() => {}) });
   }
@@ -482,18 +495,18 @@ export class SkyBattle {
     const F = SPACE.fall,
       id = ++this.deaths,
       T = SPACE.tick;
-    // a fighter falls from where it is drawn
-    if (u.isFighter) {
-      obj.position.z = u.z - this.lowFor(u);
-      obj.updateMatrix();
-    }
+    // a fighter falls from where it is drawn, at the speed it is drawn flying
+    const fly = u.isFighter ? SPACE.warship.spread + (SPACE.spread - SPACE.warship.spread) * this.kOf(u) : SPACE.warship.spread;
+    if (u.isFighter) this.placeFighter(u);
+    else this.placeShip(u);
     _m.multiplyMatrices(this.landM, obj.matrix);
     obj.matrixAutoUpdate = true;
     _m.decompose(obj.position, obj.quaternion, obj.scale);
     this.sky.scene.add(obj);
+    obj.userData.casts = true;
     obj.updateMatrixWorld(true);
-    const v = this.dirToLand(u.l1x !== undefined ? (u.x - u.l1x) / T : 0, u.l1y !== undefined ? (u.y - u.l1y) / T : 0, u.l1z !== undefined ? (u.z - u.l1z) / T : 0, new THREE.Vector3()).multiplyScalar(this.K),
-      r = u.isFighter && u.model ? u.model.radius * obj.scale.x : (u.visualRadius || 20) * this.K,
+    const v = this.dirToLand(u.l1x !== undefined ? ((u.x - u.l1x) / T) * fly : 0, u.l1y !== undefined ? ((u.y - u.l1y) / T) * fly : 0, u.l1z !== undefined ? (u.z - u.l1z) / T : 0, new THREE.Vector3()).multiplyScalar(this.K),
+      r = u.isFighter && u.model ? u.model.radius * obj.scale.x : (u.visualRadius || 20) * this.K * SPACE.warship.size,
       boom = u.type.list('Death_Explosions')[0] || '',
       spin = (f, rate) => {
         f.spin = new THREE.Vector3(this.srand(-1, 1), this.srand(-1, 1), this.srand(-0.3, 0.3)).normalize();
@@ -508,6 +521,7 @@ export class SkyBattle {
     const n = F.pieces.find(([min]) => r >= min)[1],
       c = obj.position.clone(),
       parts = breakModel(obj, n, this.sky.scene, simRandom) || [{ group: obj, r }];
+    for (const P of parts) P.group.userData.casts = true;
     parts.forEach((P, i) => {
       const out = P.group.position.clone().sub(c);
       if (out.lengthSq() < 1e-6) out.set(this.srand(-1, 1), this.srand(-1, 1), 0);
@@ -636,6 +650,7 @@ export class SkyBattle {
     w.updateSome(Infinity);
     w.updateEnd();
     this.tick++;
+    this.follow();
     this.refill();
     if (this.tick >= (this.orderAt || 0)) this.order(false);
     if (this.tick % Math.round(SPACE.unstick / SPACE.tick) === 0) this.unstick();
@@ -684,7 +699,7 @@ export class SkyBattle {
       let c = u.skyEngines;
       if (u.isFighter && !c) {
         if (!cam) continue;
-        this.toLand(u.x, u.y, u.z, p);
+        u.obj.getWorldPosition(p);
         if (p.distanceToSquared(cam) > near) continue;
       }
       if (!c) {
@@ -841,6 +856,7 @@ export class SkyBattle {
     const c = o.position.clone(),
       rand = (a, b) => a + f.rnd() * (b - a),
       parts = (f.r > F.breakR && breakModel(o, f.r > 250 ? 3 : 2, sky.scene, f.rnd)) || [{ group: o, r: f.r }];
+    for (const P of parts) P.group.userData.casts = true;
     parts.forEach((P, i) => {
       const key = parts.length > 1 ? f.key + '.' + i : f.key,
         u = { holder: P.group, x: P.group.position.x, y: P.group.position.y, z: P.group.position.z, hitRadius: P.r, gone: false, skyKey: key },
@@ -933,37 +949,73 @@ export class SkyBattle {
       if (p.hidden || !(p.speed > 0)) continue;
       const L = LaserBatch.lookOf(p.def);
       if (!L) continue;
-      // a bolt between a lowered fighter and a ship up in the plane slides between their heights on its way
+      // a bolt between fighters is drawn in their (spread, lowered) layer; one between a fighter and a ship up in
+      // the plane passes from one to the other on its way
       const inv = 1 / p.speed,
         T = p.target && p.target.x !== undefined ? p.target : null,
-        s0 = this.lowFor(p.owner),
-        s1 = T ? this.lowFor(T) : s0;
-      let low = s0,
-        slope = 0;
-      if (s1 !== s0 && T && p.sx !== undefined) {
+        k0 = this.kOf(p.owner),
+        k1 = T ? this.kOf(T) : k0;
+      let k = k0,
+        kStep = 0;
+      const step = 20;
+      if (k1 !== k0 && T && p.sx !== undefined) {
         const a = Math.hypot(p.x - p.sx, p.y - p.sy, p.z - p.sz),
           c = Math.hypot(T.x - p.x, T.y - p.y, T.z - p.z),
           L = Math.max(1, a + c);
-        low = s0 + ((s1 - s0) * a) / L;
-        slope = (s1 - s0) / L;
+        k = k0 + ((k1 - k0) * a) / L;
+        kStep = ((k1 - k0) * step) / L;
       }
-      const at = this.toLand(p.x, p.y, p.z - low);
-      this.dirToLand(p.vx * inv, p.vy * inv, p.vz * inv - slope, d).normalize();
-      (L.kite ? kites : beams).add(at.x, at.y, at.z, d.x, d.y, d.z, (p.length || 10) * K, (p.width || 3) * K, L);
+      const m1 = this.layer(p.x, p.y, p.z, k, _a),
+        m2 = this.layer(p.x + p.vx * inv * step, p.y + p.vy * inv * step, p.z + p.vz * inv * step, k + kStep, _b),
+        at = this.toLand(m1.x, m1.y, m1.z),
+        grow = this.grow(k);
+      this.dirToLand(m2.x - m1.x, m2.y - m1.y, m2.z - m1.z, d).normalize();
+      (L.kite ? kites : beams).add(at.x, at.y, at.z, d.x, d.y, d.z, (p.length || 10) * K * grow, (p.width || 3) * K * Math.sqrt(grow), L);
       if (near) near.push({ x: at.x, y: at.y, z: at.z, P: p.def, L: { laser: L }, long: (p.length || 10) * K });
     }
   }
 
-  // How far a ship is drawn below its place in the battle plane (space units): a fighter's dive down to the
-  // dogfight height, nothing for the rest.
-  lowFor(u) {
-    return u && u.isFighter ? u.skyLowZ || 0 : 0;
+  // The fighters' layer: a point of the space battle as drawn among the fighters, k of the way there (0: where the
+  // space battle has it, as for the warships; 1: spread round the dogfight's middle and lowered to the dogfight
+  // height). out in space coordinates.
+  layer(x, y, z, k, out) {
+    const O = this.O,
+      A = this.A || O,
+      W = SPACE.warship,
+      s = SPACE.spread,
+      // the warships' place (k = 0) and the fighters' (k = 1)
+      wx = O.x + (x - O.x) * W.spread,
+      wy = O.y + (y - O.y) * W.spread,
+      wz = z + W.lift / this.K,
+      fx = A.x + (x - A.x) * s,
+      fy = A.y + (y - A.y) * s,
+      fz = z - (this.dropS || 0);
+    return out.set(wx + (fx - wx) * k, wy + (fy - wy) * k, wz + (fz - wz) * k);
   }
 
-  // the drop at a point: the ship being killed there, else the nearest fighter close by
-  lowNear(x, y, z) {
+  // how much larger things are drawn in the layer at k (warships' size at 0, fighters' at 1)
+  grow(k) {
+    return SPACE.warship.size + (SPACE.spread - SPACE.warship.size) * k;
+  }
+
+  // A warship drawn in its place, at its drawn size (a ship arriving from hyperspace keeps the size the jump
+  // gives it until it shows).
+  placeShip(u) {
+    const m = this.layer(u.x, u.y, u.z, 0, _a);
+    u.obj.position.copy(m);
+    if (!(u.hyper && !u.hyper.shown)) u.obj.scale.setScalar((u.scale || 1) * SPACE.warship.size);
+    u.obj.updateMatrix();
+  }
+
+  // how far into the fighters' layer a ship is drawn: a fighter's dive into it after launch, nothing for the rest
+  kOf(u) {
+    return u && u.isFighter ? u.skyK || 0 : 0;
+  }
+
+  // the layer at a point: the ship being killed there, else the nearest fighter close by
+  kNear(x, y, z) {
     const k = this.killing;
-    if (k) return this.lowFor(k);
+    if (k) return this.kOf(k);
     let best = 0,
       bd = 60 * 60;
     for (const u of this.w.units) {
@@ -971,43 +1023,54 @@ export class SkyBattle {
       const d = (u.x - x) ** 2 + (u.y - y) ** 2 + (u.z - z) ** 2;
       if (d < bd) {
         bd = d;
-        best = u.skyLowZ || 0;
+        best = u.skyK || 0;
       }
     }
     return best;
   }
 
-  // Fighters drawn down at the dogfight height (each diving down to it after launch).
-  lower() {
-    const D = this.dropS || 0,
-      n = SPACE.lowIn / SPACE.tick;
-    const sky = this.sky,
-      floor = SPACE.fighterFloor,
-      at = new THREE.Vector3();
-    for (const u of this.w.units) {
-      if (!u.isFighter || u.dead || !u.obj) continue;
-      if (u.skyBorn === undefined) {
-        u.skyBorn = this.tick;
-        // drawn at their true size against the battlefield
-        const R = u.model?.radius;
-        if (R > 0) u.skyScale = (SPACE.fighterSize[shipClass(u.type) === 1 ? 'bomber' : 'fighter'] || 40) / (R * this.K);
+  burstAt(burst, file, x, y, z, k, scale) {
+    const m = this.layer(x, y, z, k, _a);
+    burst(file, m.x, m.y, m.z, scale * this.grow(k));
+  }
+
+  // The dogfight's middle follows the fighters (inside a step, from the space battle: the same on every screen).
+  follow() {
+    let x = 0,
+      y = 0,
+      n = 0;
+    for (const u of this.w.units)
+      if (u.isFighter && !u.dead) {
+        x += u.x;
+        y += u.y;
+        n++;
       }
-      if (u.skyScale && u.obj.scale.x !== u.skyScale && !u.hyper) {
-        u.obj.scale.setScalar(u.skyScale);
-        u.obj.updateMatrix();
-      }
-      const k = Math.min(1, (this.tick - u.skyBorn) / n);
-      let z = u.z - D * k * k * (3 - 2 * k);
-      // never into a hill
-      this.toLand(u.x, u.y, z, at);
-      const clear = at.z - sky.ground(at.x, at.y) - floor;
-      if (clear < 0) z -= clear / this.K;
-      u.skyLowZ = u.z - z;
-      if (u.obj.position.z !== z) {
-        u.obj.position.z = z;
-        u.obj.updateMatrix();
-      }
+    const A = (this.A ||= { x: this.O.x, y: this.O.y });
+    if (!n) return;
+    A.x += (x / n - A.x) * SPACE.follow;
+    A.y += (y / n - A.y) * SPACE.follow;
+  }
+
+  // A fighter drawn in the fighters' layer (diving into it after launch), at its true size, clear of the ground.
+  placeFighter(u) {
+    if (u.skyBorn === undefined) {
+      u.skyBorn = this.tick;
+      const R = u.model?.radius;
+      if (R > 0) u.skyScale = (SPACE.fighterSize[shipClass(u.type) === 1 ? 'bomber' : 'fighter'] || 40) / (R * this.K);
     }
+    if (u.skyScale && u.obj.scale.x !== u.skyScale && !u.hyper) u.obj.scale.setScalar(u.skyScale);
+    const t = Math.min(1, (this.tick - u.skyBorn) / (SPACE.lowIn / SPACE.tick)),
+      k = (u.skyK = t * t * (3 - 2 * t)),
+      m = this.layer(u.x, u.y, u.z, k, _a),
+      at = this.toLand(m.x, m.y, m.z, _b),
+      clear = at.z - this.sky.ground(at.x, at.y) - SPACE.fighterFloor;
+    if (clear < 0) m.z -= clear / this.K;
+    u.obj.position.copy(m);
+    u.obj.updateMatrix();
+  }
+
+  lower() {
+    for (const u of this.w.units) if (!u.dead && u.obj) u.isFighter ? this.placeFighter(u) : this.placeShip(u);
   }
 
   // Where a side's strafing craft come from: under its capital ship (or any warship it has up there).
@@ -1018,8 +1081,9 @@ export class SkyBattle {
     if (!live || !live.length) return null;
     const best = live.find(l => l.kind === 'capital') || live[0],
       u = best.e,
-      at = this.toLand(u.x, u.y, u.z, new THREE.Vector3());
-    at.z -= (u.height || 100) * 0.5 * this.K + 70;
+      m = this.layer(u.x, u.y, u.z, 0, _b),
+      at = this.toLand(m.x, m.y, m.z, new THREE.Vector3());
+    at.z -= (u.height || 100) * 0.5 * this.K * SPACE.warship.size + 70;
     return at;
   }
 

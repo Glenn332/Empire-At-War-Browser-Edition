@@ -4145,7 +4145,7 @@ export class LandGame {
         cx = box ? box.x : v.x,
         cy = box ? box.y : v.y,
         half = box ? box.half : Math.max(350, v.dist * 1.25) * shadowReach(),
-        far = half * 3,
+        far = box?.far || half * 3,
         dir = box?.dir || lighting.sunDir.value,
         z0 = box && box.z !== undefined ? box.z : heightAt(this.terrain, cx, cy);
       const dz = Math.max(0.3, dir.z),

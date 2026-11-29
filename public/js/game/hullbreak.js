@@ -1,12 +1,83 @@
 import * as THREE from 'three';
 
 // The inside of a broken hull: a model is a shell, so through a break you would see into it and out of the far
-// side. Each piece also draws its hull's back faces in a charred dark (a basic material, which every renderer
-// draws), so the break shows a gutted interior instead. Hull parts drawn from both sides get a front-only copy of
-// their material on the pieces (sharing its uniforms), or their own textured back faces would hide the char.
-let inside = null;
-function insideMaterial() {
-  return (inside ||= new THREE.MeshBasicMaterial({ color: 0x2e241c, side: THREE.BackSide, name: 'hullInside' }));
+// side. Each piece draws its hull's back faces with the hull's own texture darkened and scorched (a basic material,
+// which every renderer draws), and every break is closed by a cap across the hull's section there, textured the
+// same way, so a break shows a gutted, solid interior. Hull parts drawn from both sides get a front-only copy of
+// their material on the pieces (sharing its uniforms), or their own back faces would hide the char.
+const CHAR = { inside: 0x5a4a3c, cap: 0x46392e, bare: 0x2e241c, rows: 28 };
+const charred = new Map();
+function charMaterial(tex, side, color) {
+  const key = (tex ? tex.uuid : '-') + side + color;
+  let m = charred.get(key);
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ map: tex || null, color: tex ? color : CHAR.bare, side, name: 'hullInside' });
+    charred.set(key, m);
+  }
+  return m;
+}
+const texOf = mat => (mat && mat.uniforms && mat.uniforms.map && mat.uniforms.map.value && mat.uniforms.map.value.isTexture ? mat.uniforms.map.value : null);
+
+// The cap across a break: the hull's section where the seam crosses it (segments in the plane's two other axes),
+// filled row by row between the section's outermost points in that row, so it follows the hull (a tower over a
+// deck stays a tower) and never reaches outside it.
+function capGeometry(segs, ax, bx, cx, at) {
+  let c0 = Infinity,
+    c1 = -Infinity;
+  for (const s of segs) {
+    c0 = Math.min(c0, s[1], s[3]);
+    c1 = Math.max(c1, s[1], s[3]);
+  }
+  if (!(c1 > c0)) return null;
+  const n = CHAR.rows,
+    h = (c1 - c0) / n,
+    lo = new Float32Array(n + 1).fill(Infinity),
+    hi = new Float32Array(n + 1).fill(-Infinity);
+  for (const [b1, cA, b2, cB] of segs) {
+    const steps = Math.max(1, Math.ceil(Math.abs(cB - cA) / (h * 0.5)) + 1);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps,
+        bb = b1 + (b2 - b1) * t,
+        r = Math.round((cA + (cB - cA) * t - c0) / h);
+      if (bb < lo[r]) lo[r] = bb;
+      if (bb > hi[r]) hi[r] = bb;
+    }
+  }
+  let b0 = Infinity,
+    b1m = -Infinity;
+  for (let r = 0; r <= n; r++)
+    if (hi[r] > lo[r]) {
+      b0 = Math.min(b0, lo[r]);
+      b1m = Math.max(b1m, hi[r]);
+    }
+  const pos = [],
+    uv = [],
+    v = new THREE.Vector3(),
+    put = (bb, cc) => {
+      v.setComponent(ax, at);
+      v.setComponent(bx, bb);
+      v.setComponent(cx, cc);
+      pos.push(v.x, v.y, v.z);
+      uv.push((bb - b0) / Math.max(1e-3, b1m - b0), (cc - c0) / Math.max(1e-3, c1 - c0));
+    };
+  for (let r = 0; r < n; r++) {
+    if (!(hi[r] > lo[r]) || !(hi[r + 1] > lo[r + 1])) continue;
+    const ca = c0 + r * h,
+      cb = ca + h;
+    put(lo[r], ca);
+    put(hi[r], ca);
+    put(hi[r + 1], cb);
+    put(lo[r], ca);
+    put(hi[r + 1], cb);
+    put(lo[r + 1], cb);
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
 }
 const oneSided = new WeakMap();
 function frontOnly(mat) {
@@ -112,7 +183,9 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     for (const s of seams) if (t > s.at + s.amp * 0.5 * (Math.sin(b * s.fb + s.pb) + Math.sin(c * s.fc + s.pc))) i++;
     return i;
   };
-  const parts = Array.from({ length: n }, () => ({ meshes: [], box: new THREE.Box3() }));
+  const parts = Array.from({ length: n }, () => ({ meshes: [], box: new THREE.Box3() })),
+    cuts = seams.map(() => []);
+  let capTex = null;
   for (const m of meshes) {
     const g = m.geometry,
       pos = g.attributes.position,
@@ -130,11 +203,29 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     const idx = g.index,
       count = idx ? idx.count : nv,
       lists = parts.map(() => []);
+    // (the hull's section at each seam, from the opaque hull parts: what the caps fill)
+    const hull = !m.userData.cap && !!m.material && !m.material.transparent && !m.material.userData?.additive && !m.material.userData?.alpha;
+    if (hull && !capTex) capTex = texOf(m.material);
     for (let t = 0; t + 2 < count; t += 3) {
       const a = idx ? idx.getX(t) : t,
         b = idx ? idx.getX(t + 1) : t + 1,
         c = idx ? idx.getX(t + 2) : t + 2;
       lists[pieceOf((T[a] + T[b] + T[c]) / 3, (B[a] + B[b] + B[c]) / 3, (Cc[a] + Cc[b] + Cc[c]) / 3)].push(a, b, c);
+      if (!hull) continue;
+      seams.forEach((s, k) => {
+        const tri = [a, b, c],
+          hit = [];
+        for (let e = 0; e < 3; e++) {
+          const i = tri[e],
+            j = tri[(e + 1) % 3],
+            di = T[i] - s.at,
+            dj = T[j] - s.at;
+          if ((di < 0) === (dj < 0)) continue;
+          const f = di / (di - dj);
+          hit.push(B[i] + (B[j] - B[i]) * f, Cc[i] + (Cc[j] - Cc[i]) * f);
+        }
+        if (hit.length === 4) cuts[k].push(hit);
+      });
     }
     lists.forEach((L, i) => {
       if (!L.length) return;
@@ -155,6 +246,11 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     quat = new THREE.Quaternion(),
     scl = new THREE.Vector3();
   obj.matrixWorld.decompose(pos, quat, scl);
+  // the caps: one across each seam, shared by the pieces either side of it
+  const caps = seams.map((s, k) => capGeometry(cuts[k], ax, bx, cx, lo + s.at * len));
+  parts.forEach((P, i) => {
+    P.caps = [caps[i - 1], caps[i]].filter(Boolean);
+  });
   for (const P of parts) {
     if (!P.meshes.length) continue;
     P.box.getCenter(_c);
@@ -165,8 +261,10 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     const back = new THREE.Matrix4().makeTranslation(-_c.x, -_c.y, -_c.z);
     for (const { m, geo, R } of P.meshes) {
       const mat = m.material,
-        solidPart = !!mat && !mat.transparent && !mat.defines?.SKINNED && !mat.userData?.additive && !mat.userData?.alpha,
+        cap = !!m.userData.cap,
+        solidPart = !cap && !!mat && !mat.transparent && !mat.defines?.SKINNED && !mat.userData?.additive && !mat.userData?.alpha,
         piece = new m.constructor(geo, solidPart ? frontOnly(mat) : mat);
+      piece.userData.cap = cap;
       piece.onBeforeRender = m.onBeforeRender;
       piece.renderOrder = m.renderOrder;
       piece.frustumCulled = m.frustumCulled;
@@ -177,12 +275,19 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
       group.add(piece);
       // its charred inside (opaque, unskinned hull parts)
       if (!solidPart) continue;
-      const shell = new THREE.Mesh(geo, insideMaterial());
+      const shell = new THREE.Mesh(geo, charMaterial(texOf(mat), THREE.BackSide, CHAR.inside));
       shell.matrixAutoUpdate = false;
       shell.matrix.copy(piece.matrix);
       shell.frustumCulled = m.frustumCulled;
       shell.userData.inside = true;
       group.add(shell);
+    }
+    for (const g of P.caps) {
+      const capMesh = new THREE.Mesh(g, charMaterial(capTex, THREE.DoubleSide, CHAR.cap));
+      capMesh.matrixAutoUpdate = false;
+      capMesh.matrix.copy(back);
+      capMesh.userData.cap = true;
+      group.add(capMesh);
     }
     scene.add(group);
     group.updateMatrixWorld(true);

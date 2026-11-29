@@ -128,7 +128,8 @@ const REACH = 1600,
   REPOS = { hits: 3, still: 7, moved: 15, rings: [35, 60, 90], turns: [0, 0.5, -0.5, 1, -1, 1.5, -1.5], wait: 4 },
   SQUAD_ICON = { reach: 900, up: 1.5, size: 9 },
   WATCH = { back: 34, up: 16, side: 9, swap: 20, ease: 4 },
-  SHADOW = { half: 700, ahead: 0.35 },
+  // skyFar: how far up the sun the shadow camera stands while ships fly overhead, so their shadows are cast
+  SHADOW = { half: 700, ahead: 0.35, skyFar: 5000 },
   GLOW = { slots: 8, reach: 700, radius: 38, power: 0.9, blast: 110, blastPower: 1.6, blastTime: 0.18 },
   OCCLUDE = { slots: 16, reach: 320, foot: 7, footPower: 0.45, car: 1.3, carPower: 0.55 },
   GRADE = { bloom: 0.4, cutoff: 0.96, sun: 0.12, sat: 1.08, contrast: 1.06, vignette: 0.22, focus: 6, motion: 0.35, motionMax: 0.02 },
@@ -3332,7 +3333,7 @@ export class Shooter {
       tx = (2 * half) / Math.max(1, size),
       x = this.eyeAt.x + Math.cos(this.yaw) * half * SHADOW.ahead,
       y = this.eyeAt.y + Math.sin(this.yaw) * half * SHADOW.ahead;
-    return { x: Math.round(x / tx) * tx, y: Math.round(y / tx) * tx, half };
+    return { x: Math.round(x / tx) * tx, y: Math.round(y / tx) * tx, half, far: this.sky?.space?.ready && this.sky.on ? SHADOW.skyFar : undefined };
   }
 
   flashAt(s) {
