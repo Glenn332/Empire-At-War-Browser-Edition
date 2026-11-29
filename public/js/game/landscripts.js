@@ -499,7 +499,7 @@ export class LandScripts {
       },
       cmd: s.cmd(),
       perceive: (p, name, e) => s.perceive(p, name, e),
-      spawnNow: (t, p, at) => s.spawnNow(t, p, at),
+      spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
       grantUpgrade: (t, p) => game.world.grant(p.id, t),
       targetThing: t => (t.unit && t.unit.squad ? t.unit.squad : t.site ? s.view.site(t.site) : t.point ? s.view.point(t.point) : null)
     }).catch(e => {
@@ -735,7 +735,8 @@ export class LandScripts {
     };
   }
 
-  spawnNow(type, player, at) {
+  // With all, every squad the spawn makes (a company can be several), as Spawn_Unit returns them; otherwise the first.
+  spawnNow(type, player, at, all = false) {
     const w = this.game.world;
     if ([...type.list('Behavior'), ...type.list('LandBehavior')].some(name => /^CAPTURE_POINT$/i.test(name))) {
       // a capture point made by a script (the field base pads EaW-X puts on every reinforcement point) is set up
@@ -748,11 +749,13 @@ export class LandScripts {
     const hostile = !!player && player === w.hostilePlayer;
     w.spawning = null;
     w.spawn(type.name, o.x, o.y, 0, hostile ? w.wild : player.id).catch(e => console.warn('script spawn', type.name, e));
-    const q = w.spawning?.[0],
+    const made = w.spawning || [],
+      q = made[0],
       by = this.host?.current?.e;
     if (q) q.scriptPosition = { x: o.x, y: o.y, z: at.z, preserveFormation: true };
-    if (q && hostile) q.native = true;
+    if (hostile) for (const s of made) s.native = true;
     if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by);
+    if (all) return made.slice();
     return q || null;
   }
 
