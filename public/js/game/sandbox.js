@@ -579,23 +579,31 @@ export class Sandbox {
     this.world.setFog(this.fogWanted && this.playing());
   }
 
-  // A right click on a prop or structure, the map's own included, opens a menu to move or remove it. While units of
-  // the team you play are selected, a right click stays their order.
+  // A right click on a prop, structure or unit, the map's own included, opens a menu for it. While units of the team
+  // you play are selected, a right click stays their order.
   objectMenu(event) {
     if (!this.menu.hidden && !this.menu.contains(event.target)) this.closeMenu();
     if (event.button !== 2 || this.armed || !(event.target instanceof HTMLCanvasElement)) return false;
     const mine = this.playing() && this.world.selection().some(entity => this.world.teamOfEntity(entity) === this.world.controlled());
     if (mine) return false;
-    const ref = this.world.objectAt(event.clientX, event.clientY);
+    let ref = this.world.objectAt(event.clientX, event.clientY),
+      unit = false;
+    if (!ref) {
+      const entity = this.world.entityAt(event.clientX, event.clientY);
+      if (entity && this.active.has(this.world.teamOfEntity(entity))) {
+        ref = entity;
+        unit = true;
+      }
+    }
     if (!ref) return false;
     event.stopPropagation();
     event.preventDefault();
     this.swallowUp = true;
-    this.showMenu(ref, event.clientX, event.clientY);
+    this.showMenu(ref, event.clientX, event.clientY, unit);
     return true;
   }
 
-  showMenu(ref, x, y) {
+  showMenu(ref, x, y, unit = false) {
     const menu = this.menu,
       type = this.world.objectType(ref);
     menu.textContent = '';
@@ -609,12 +617,30 @@ export class Sandbox {
       };
       return item;
     };
-    menu.append(
-      title,
-      act('Move', () => this.startMove(ref)),
-      act('Turn', () => this.turnObject(ref, Math.PI / 4)),
-      act('Remove', () => this.removeObject(ref), 'sb-menu-danger')
-    );
+    if (unit) {
+      const team = this.world.teamOfEntity(ref);
+      title.textContent += ` · ${this.teamInfo(team).label}`;
+      menu.append(
+        title,
+        act('Move', () => this.startMove(ref)),
+        act('Heal', () => this.heal([ref])),
+        act('Copy', () => this.copy([ref])),
+        act('Edit stats', () => type && this.editStats(type))
+      );
+      for (const other of this.activeTeams())
+        if (other !== team) {
+          const item = act(`Give to ${this.teamInfo(other).label}`, () => this.give([ref], other));
+          item.style.borderLeft = `3px solid ${this.teamInfo(other).color}`;
+          menu.appendChild(item);
+        }
+      menu.append(act('Destroy', () => this.world.destroy(ref), 'sb-menu-danger'), act('Remove', () => this.removeObject(ref), 'sb-menu-danger'));
+    } else
+      menu.append(
+        title,
+        act('Move', () => this.startMove(ref)),
+        act('Turn', () => this.turnObject(ref, Math.PI / 4)),
+        act('Remove', () => this.removeObject(ref), 'sb-menu-danger')
+      );
     menu.hidden = false;
     const box = menu.getBoundingClientRect();
     menu.style.left = Math.min(x, innerWidth - box.width - 8) + 'px';
@@ -868,7 +894,7 @@ export class Sandbox {
       });
     const actions = element('div', 'sb-chips');
     actions.append(
-      act('Heal', list => list.forEach(entity => this.world.heal(entity))),
+      act('Heal', list => this.heal(list)),
       act('Copy', list => this.copy(list)),
       act('Destroy', list => list.forEach(entity => this.world.destroy(entity)), 'sb-danger'),
       act('Remove', list => list.forEach(entity => this.world.remove(entity)), 'sb-danger')
@@ -902,6 +928,18 @@ export class Sandbox {
     if (given.length) this.game.ui.select(given);
     this.sweepTeams();
     this.render();
+  }
+
+  // Heals to full; a unit made again for it takes the old one's place in the selection and the placed list.
+  heal(list) {
+    const selected = new Set(this.world.selection());
+    const now = [];
+    for (const entity of list) {
+      const healed = this.world.heal(entity);
+      if (healed !== entity) for (const entry of this.placed) if (entry.entity === entity) entry.entity = healed;
+      if (selected.has(entity)) now.push(healed);
+    }
+    if (now.length) this.game.ui.select(now);
   }
 
   async copy(list) {
@@ -1192,7 +1230,7 @@ export class Sandbox {
     );
     const field = element('div', 'sb-chips');
     field.append(
-      button('', 'Heal everything', () => this.world.everything().forEach(entity => this.world.heal(entity))),
+      button('', 'Heal everything', () => this.heal(this.world.everything().filter(entity => this.world.teamOfEntity(entity) >= 0))),
       button('sb-danger', 'Clear all units', () => {
         for (const index of everyone) this.world.clearTeam(index);
       }),
@@ -1252,6 +1290,28 @@ export function spaceSandboxWorld(game) {
   const player = index => world.players.find(candidate => candidate.id === index);
   const members = entity => (entity.isSquad ? entity.fighters.slice() : [entity]);
   const alive = () => [...world.units.filter(unit => !unit.dead && !unit.squad), ...(world.squads || []).filter(squad => !squad.dead && squad.fighters?.length)];
+  // The unit made again for an owner where it stands; keep carries its health, shields, lost hard points and lost
+  // fighters over, otherwise it comes back whole.
+  const rebuild = (entity, owner, keep) => {
+    const lead = entity.isSquad ? entity.fighters.find(fighter => !fighter.dead && fighter.health > 0) : entity;
+    if (!owner || !lead || entity.dead) return null;
+    const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0);
+    if (!made) return null;
+    if (made.isSquad && keep) {
+      const kept = entity.fighters.filter(fighter => !fighter.dead && fighter.health > 0);
+      made.fighters.forEach((fighter, i) => {
+        if (i >= kept.length) world.removeUnit(fighter);
+        else copyVitals(kept[i], fighter, world);
+      });
+      made.fighters = made.fighters.filter(fighter => !fighter.dead);
+    } else if (!made.isSquad) {
+      if (keep) copyVitals(entity, made, world);
+      made.z = entity.z;
+      made.syncObj?.();
+    }
+    remove(entity);
+    return made;
+  };
   const remove = entity => {
     for (const unit of members(entity)) world.removeUnit(unit);
     if (entity.isSquad) {
@@ -1325,12 +1385,24 @@ export function spaceSandboxWorld(game) {
     },
     objectType: ref => ref.type || null,
     objectAlive: ref => !ref.dead,
-    objectPose: ref => ({ x: ref.x, y: ref.y, turn: ref.heading || 0 }),
-    dragObject(ref, x, y, turn) {
-      ref.x = x;
-      ref.y = y;
-      ref.heading = turn;
-      ref.syncObj?.();
+    objectPose(ref) {
+      const lead = ref.isSquad ? ref.fighters.find(fighter => !fighter.dead) : ref;
+      return lead ? { x: lead.x, y: lead.y, turn: lead.heading || 0 } : null;
+    },
+    // Puts a structure, ship or squadron at a new spot (a squadron keeps its formation); a unit that moves by itself
+    // stops there once it is put down.
+    dragObject(ref, x, y, turn, final) {
+      const lead = ref.isSquad ? ref.fighters.find(fighter => !fighter.dead) : ref;
+      if (!lead) return;
+      const dx = x - lead.x,
+        dy = y - lead.y;
+      for (const unit of members(ref)) {
+        unit.x += dx;
+        unit.y += dy;
+        if (!ref.isSquad) unit.heading = turn;
+        unit.syncObj?.();
+      }
+      if (final && (ref.isSquad || ref.isMobile)) orderStop([ref]);
     },
     removeObject: ref => remove(ref),
     focus(x, y) {
@@ -1361,12 +1433,20 @@ export function spaceSandboxWorld(game) {
     count: index => alive().filter(entity => entity.player?.id === index).length,
     everything: alive,
     unitsOfType: type => alive().filter(entity => entity.type === type || (entity.isSquad ? entity.fighters.some(f => f.type === type) : false)),
+    // A ship or squadron is made again at full strength where it is: destroyed hard points (and the shield and hull
+    // they carry) and lost fighters come back, which topping up values cannot do.
     heal(entity) {
+      const lost = entity.isSquad
+        ? entity.fighters.filter(fighter => !fighter.dead).length < entity.type.list('Squadron_Units').length
+        : (entity.hardpoints || []).some(hardpoint => !hardpoint.alive);
+      if (lost) return rebuild(entity, entity.player, false) || entity;
       for (const unit of members(entity)) {
         unit.health = unit.maxHealth;
         if (unit.maxShield) unit.shield = unit.maxShield;
-        for (const hardpoint of unit.hardpoints || []) if (hardpoint.maxHealth) hardpoint.health = hardpoint.maxHealth;
+        unit.shieldDownTimer = 0;
+        for (const hardpoint of unit.hardpoints || []) hardpoint.health = hardpoint.maxHealth;
       }
+      return entity;
     },
     scaleVitals(entity, type, kind, ratio) {
       for (const unit of members(entity)) if (unit.type === type) scaleUnit(unit, kind, ratio);
@@ -1380,25 +1460,8 @@ export function spaceSandboxWorld(game) {
     },
     remove,
     giveTo(entity, index) {
-      const owner = player(index),
-        lead = entity.isSquad ? entity.fighters.find(fighter => !fighter.dead && fighter.health > 0) : entity;
-      if (!owner || !lead || entity.player === owner) return null;
-      const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0);
-      if (!made) return null;
-      if (made.isSquad) {
-        const kept = entity.fighters.filter(fighter => !fighter.dead && fighter.health > 0);
-        made.fighters.forEach((fighter, i) => {
-          if (i >= kept.length) world.removeUnit(fighter);
-          else copyVitals(kept[i], fighter, world);
-        });
-        made.fighters = made.fighters.filter(fighter => !fighter.dead);
-      } else {
-        copyVitals(entity, made, world);
-        made.z = entity.z;
-        made.syncObj?.();
-      }
-      remove(entity);
-      return made;
+      const owner = player(index);
+      return owner && entity.player !== owner ? rebuild(entity, owner, true) : null;
     },
     clearTeam(index) {
       for (const entity of alive()) if (entity.player?.id === index) remove(entity);
@@ -1445,6 +1508,30 @@ export function landSandboxWorld(game) {
   const squads = () => world.squads.filter(squad => !squad.dead && squad.members?.length && !squad.arriving && !squad.craft);
   const props = new Set();
   const lifted = new Set();
+  const moveSquad = (squad, x, y, turn, final) => {
+    const living = (squad.members || []).filter(unit => !unit.dead),
+      lead = living[0];
+    if (!lead) return;
+    const dx = x - lead.x,
+      dy = y - lead.y;
+    for (const unit of living) {
+      unit.x += dx;
+      unit.y += dy;
+      unit.z = world.groundZ(unit.x, unit.y);
+      unit.path = [];
+      unit.heading = turn;
+    }
+    // infantry hold their places in a formation box that walks for them: it comes along
+    const box = world.teamOf?.(squad);
+    if (box) {
+      box.x += dx;
+      box.y += dy;
+      box.heading = turn;
+      box.speed = 0;
+      if (box.path) box.path.length = 0;
+    }
+    if (final) world.stop(squad);
+  };
   const removeSquad = squad => {
     if (squad.grp) {
       game.removeProp(squad);
@@ -1532,6 +1619,7 @@ export function landSandboxWorld(game) {
     },
     async dragObject(ref, x, y, turn, final) {
       if (ref.grp) return game.moveProp(ref, x, y, turn * DEGREES, final);
+      if (!ref.structure) return moveSquad(ref, x, y, turn, final);
       const unit = ref.members?.[0];
       if (!unit) return;
       if (!lifted.has(unit)) {
@@ -1598,6 +1686,7 @@ export function landSandboxWorld(game) {
         unit.health = unit.maxHealth;
         if (unit.maxShield) unit.shield = unit.maxShield;
       }
+      return squad;
     },
     scaleVitals(squad, type, kind, ratio) {
       for (const unit of squad.members || []) if (unit.type === type || squad.type === type) scaleUnit(unit, kind, ratio);
