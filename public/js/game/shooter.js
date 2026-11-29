@@ -7543,10 +7543,43 @@ export class Shooter {
   }
 
   applyCrater(c) {
-    const g = this.game;
+    const g = this.game,
+      w = this.world,
+      T = w.terrain;
     if (!g.ground || !(c && c.length >= 4)) return;
-    if (!this.digs) this.digs = new DigMesh(this.world.terrain, g.ground);
-    this.digs.dig(+c[0], +c[1], +c[2], +c[3]);
+    if (!this.digs) this.digs = new DigMesh(T, g.ground);
+    const x = +c[0],
+      y = +c[1],
+      R = +c[2];
+    // small props and grass around the crater: how high each stood over the old ground
+    const near = [];
+    for (const p of g.props || []) {
+      if (p.scriptHidden || !p.grp || !p.inst || (p.inst.skins && p.inst.skins.length) || (g.propAnims || []).some(a => a.grp === p.grp)) continue;
+      const r = (p.inst.radius || 0) * p.grp.scale.x;
+      if (!(r > 0) || r > CLUTTER.maxR) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d > R * 1.4 + r) continue;
+      near.push([p, d, p.grp.position.z - heightAt(T, p.x, p.y)]);
+    }
+    this.digs.dig(x, y, R, +c[3]);
+    // inside the bowl they are blown away, around it they settle on the new ground
+    for (const [p, d, lift] of near) {
+      if (d < R * 0.8) {
+        p.scriptHidden = true;
+        p.grp.visible = false;
+        if (!p.clutter) this.rocksDirty = true;
+        continue;
+      }
+      const G = p.grp;
+      G.position.z = heightAt(T, p.x, p.y) + lift;
+      G.updateMatrix();
+      G.matrixWorld.copy(G.matrix);
+      if (G.parent && G.parent !== g.scene) G.matrixWorld.premultiply(G.parent.matrixWorld);
+      G.traverse(o => {
+        if (o !== G) o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix);
+      });
+    }
+    g.decals?.dug(x, y, R);
   }
 
   craterList() {
