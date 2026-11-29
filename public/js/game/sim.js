@@ -5282,7 +5282,8 @@ export class World {
         hp.pulsesLeft = hp.pulses;
         hp.pulseTimer = 0;
       }
-      let fired = !!hp.target && !hp.target.dead && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
+      let fired =
+        !!hp.target && !hp.target.dead && (!hp.target.free || !!u.direct) && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
       if (!fired) {
         const o = this.hardpointTarget(u, hp);
         if (o && o !== hp.target) {
@@ -5536,6 +5537,8 @@ export class World {
       const a = u.direct.firing && u.direct.target;
       return a && !a.dead && this.canBear(u, hp, a) ? a : null;
     }
+    // A free-aim point from direct control is no enemy: once control ends the hardpoint lets go of it.
+    if (hp.target && hp.target.free) hp.target = hp.targetHp = null;
     const D = hp.def,
       ord = u.order.kind === 'attack' && u.target && !u.target.dead && this.resolveTarget(u.order.target) === u.target ? u.target : null;
     if (ord && this.canBear(u, hp, ord)) return ord;
