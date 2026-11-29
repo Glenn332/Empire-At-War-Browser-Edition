@@ -5817,11 +5817,15 @@ export class Shooter {
       });
     const was = this.spawning;
     this.spawning = false;
-    const dq = this.single(await w.spawn(c.unit.name, o.x, o.y, face, side));
+    // Kept, so a side at its soldier cap does not trim the spawner before its
+    // script has made the soldiers this deploy waits for.
+    const dq = this.single(await this.spawnKept(c.unit.name, o.x, o.y, face, side));
     this.spawning = was;
     entry.by = dq;
     this.pendingDummies.push(entry);
     const q = dq ? await got : null;
+    // The spawner has done its job; left behind it would hold a soldier slot.
+    if (dq && dq.members.length && dq.members.every(m => this.isDummy(m.type))) this.discard(dq);
     return q && q.members[0] && !q.members[0].dead ? q : null;
   }
 
