@@ -1008,6 +1008,16 @@ const reversedModifiers = t => {
 };
 export const landPop = t =>
   t.has('Land_Override_Population_Value') ? t.num('Land_Override_Population_Value', 0) : t.num('Population_Value', 0);
+const companySizes = new Map();
+// Each member of a company carries an equal share of the company's population; a member of the company's own type
+// carries all of it. A company whose type has population 0 (a script's dummy company) adds nothing.
+export const memberPopShare = (companyType, memberType) => {
+  const pop = landPop(companyType);
+  if (!pop || memberType === companyType) return pop;
+  let size = companySizes.get(companyType);
+  if (size === undefined) companySizes.set(companyType, (size = companyType.list('Company_Units').length));
+  return size ? pop / size : pop;
+};
 export const timeOf = t => t.num('Tactical_Build_Time_Seconds', 10);
 
 export class LandWorld {
@@ -1072,7 +1082,8 @@ export class LandWorld {
     this.hostilePlayer = null;
     this.lostSources = new Set();
     this.campaignAttacker = -1;
-    this.campaignGarrison = new Set();
+    // companies let out by a structure's spawn squadron; they take no population
+    this.uncountedCompanies = new Set();
     this.onTransportOut = null;
     this.garrisons = new Map();
     this.garrisonBusy = 0;
@@ -2598,15 +2609,17 @@ export class LandWorld {
   }
   popUsed(side) {
     if (this.shooter) return this.shooter.popUsed(side);
-    const seen = new Set();
-    let n = 0;
-    for (const q of this.squads) {
-      if (q.side !== side || !q.members.length || q.structure || q.native || this.campaignGarrison.has(q.company) || seen.has(q.company))
+    let total = 0;
+    for (const squad of this.squads) {
+      if (squad.side !== side || squad.structure || squad.native || this.uncountedCompanies.has(squad.company)) continue;
+      if (squad.arriving) {
+        total += landPop(squad.type);
         continue;
-      if (q.company !== undefined) seen.add(q.company);
-      n += landPop(q.type);
+      }
+      for (const member of squad.members) if (!member.dead) total += memberPopShare(squad.type, member.type);
     }
-    return n;
+    const whole = Math.floor(total);
+    return total - whole > db.constants.num('Allow_Reinforcement_Percentage_Normalized', 0) ? whole + 1 : whole;
   }
   popPlanned(side) {
     let n = this.popUsed(side) + this.ready[side].reduce((a, t) => a + this.popOf(t), 0);
