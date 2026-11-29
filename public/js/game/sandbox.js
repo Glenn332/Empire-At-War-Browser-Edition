@@ -7,11 +7,13 @@
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { SkirmishAI } from './ai.js';
+import { PALETTE } from './slotrows.js';
 import { setSide } from './landabilities.js';
 import { sandboxCatalogue, catalogueFactions, labelOf, SANDBOX_UNIT_GROUPS, SANDBOX_OBJECT_GROUPS } from './sandboxroster.js';
 import { SandboxStats, MAIN_FIELDS, fieldsOf, linksOf, looksNumeric, findObject } from './sandboxstats.js';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
+const TEAM_COLORS = PALETTE.slice(0, 12);
 const COUNTS = [1, 3, 5, 10];
 const LIST_LIMIT = 250;
 const SWEEP_SECONDS = 0.5;
@@ -56,6 +58,9 @@ export class Sandbox {
     this.world = world;
     this.team = world.controlled();
     this.commanders = new Set();
+    // The team slots in play; the battle holds more that the Teams panel can add.
+    this.active = new Set([...Array(game.setup.sandbox.active ?? world.teamCount).keys()]);
+    this.active.add(this.team);
     this.calm = new Set();
     this.shielded = new Set();
     this.placed = [];
@@ -199,9 +204,13 @@ export class Sandbox {
     this.railTeam.title = `Placing for ${team.label}`;
   }
 
+  activeTeams() {
+    return [...this.active].sort((a, b) => a - b);
+  }
+
   teamChips(onPick) {
     const chips = element('div', 'sb-chips');
-    for (let index = 0; index < this.world.teamCount; index++) {
+    for (const index of this.activeTeams()) {
       const info = this.world.teamInfo(index);
       const chip = button(index === this.team ? 'sb-on' : '', info.label, () => {
         this.team = index;
@@ -394,7 +403,7 @@ export class Sandbox {
 
   renderTeams() {
     const controlled = this.world.controlled();
-    for (let index = 0; index < this.world.teamCount; index++) {
+    for (const index of this.activeTeams()) {
       const info = this.world.teamInfo(index);
       const card = element('div', 'sb-team-card' + (index === this.team ? ' sb-on' : ''));
       card.style.setProperty('--team', info.color);
@@ -403,7 +412,9 @@ export class Sandbox {
       const swatch = element('span', 'sb-swatch');
       swatch.style.cssText = `display:inline-block;vertical-align:middle;margin-right:8px;background:${info.color}`;
       label.append(swatch, info.label);
-      name.append(label, element('small', '', `${factionLabel(info.faction)} · ${this.world.count(index)} units`));
+      const right = element('span', 'sb-row');
+      right.append(element('small', '', `${factionLabel(info.faction)} · ${this.world.count(index)} units`), this.removeTeamButton(index));
+      name.append(label, right);
       const actions = element('div', 'sb-row');
       actions.append(
         button(index === this.team ? 'sb-on' : '', 'Place for', () => {
@@ -443,6 +454,7 @@ export class Sandbox {
       card.append(name, actions, options);
       this.pane.appendChild(card);
     }
+    this.renderAddTeam();
     this.pane.appendChild(
       element(
         'div',
@@ -450,6 +462,92 @@ export class Sandbox {
         'The computer commander gives the team orders and builds as in a skirmish; it is never on for the team you play. A team that does not engage on its own only fires at what it is ordered to attack.'
       )
     );
+  }
+
+  removeTeamButton(index) {
+    const remove = element('button', 'sb-close', '×');
+    remove.type = 'button';
+    remove.title = 'Remove the team and all its units from the battle';
+    remove.onclick = () => this.removeTeam(index);
+    remove.disabled = this.active.size <= 1;
+    return remove;
+  }
+
+  // Adding a team switches on a free slot, with the faction and colour picked here.
+  renderAddTeam() {
+    const free = [...Array(this.world.teamCount).keys()].filter(index => !this.active.has(index));
+    const box = element('div', 'sb-team-card sb-add-team');
+    box.appendChild(element('div', 'sb-label', 'Add a team'));
+    if (!free.length) {
+      box.appendChild(element('div', 'sb-hint', `All ${this.world.teamCount} teams are in the battle.`));
+      this.pane.appendChild(box);
+      return;
+    }
+    const pick = (this.addTeamPick ||= { slot: free[0], color: null });
+    if (!free.includes(pick.slot)) pick.slot = free[0];
+    const faction = element('select', 'sb-select');
+    const seen = new Set();
+    for (const index of free) {
+      const name = this.world.teamInfo(index).faction;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const option = element('option', '', factionLabel(name));
+      option.value = String(index);
+      faction.appendChild(option);
+    }
+    const pickedFaction = this.world.teamInfo(pick.slot).faction;
+    faction.value = String(free.find(index => this.world.teamInfo(index).faction === pickedFaction));
+    faction.onchange = () => {
+      pick.slot = +faction.value;
+    };
+    const taken = new Set(this.activeTeams().map(index => this.world.teamInfo(index).color.toLowerCase()));
+    const colors = TEAM_COLORS.filter(color => !taken.has(color.toLowerCase()));
+    if (!colors.includes(pick.color)) pick.color = colors[0] || this.world.teamInfo(pick.slot).color;
+    const swatches = element('div', 'sb-swatches');
+    for (const color of colors) {
+      const swatch = element('button', 'sb-swatch' + (color === pick.color ? ' sb-on' : ''));
+      swatch.type = 'button';
+      swatch.style.background = color;
+      swatch.title = 'Team colour';
+      swatch.onclick = () => {
+        pick.color = color;
+        this.render();
+      };
+      swatches.appendChild(swatch);
+    }
+    const row = element('div', 'sb-row');
+    row.append(
+      faction,
+      button('', 'Add team', () => {
+        this.addTeam(pick.slot, pick.color);
+        this.addTeamPick = null;
+      })
+    );
+    box.append(row, swatches);
+    this.pane.appendChild(box);
+  }
+
+  addTeam(index, color) {
+    if (color) this.world.setColor(index, color);
+    this.active.add(index);
+    this.team = index;
+    this.showTeam();
+    this.render();
+  }
+
+  removeTeam(index) {
+    if (this.active.size <= 1 || !this.active.has(index)) return;
+    this.world.clearTeam(index);
+    this.setCommander(index, false);
+    this.setCalm(index, false);
+    this.shielded.delete(index);
+    this.active.delete(index);
+    const first = this.activeTeams()[0];
+    if (this.world.controlled() === index) this.world.control(first);
+    if (this.team === index) this.team = this.world.controlled();
+    this.showTeam();
+    this.updatePlacingNote();
+    this.render();
   }
 
   setCommander(index, on) {
@@ -523,7 +621,7 @@ export class Sandbox {
     );
     const give = element('div', 'sb-row');
     const to = element('select', 'sb-select');
-    for (let index = 0; index < this.world.teamCount; index++) {
+    for (const index of this.activeTeams()) {
       const option = element('option', '', this.world.teamInfo(index).label);
       option.value = String(index);
       to.appendChild(option);
@@ -883,6 +981,9 @@ export function spaceSandboxWorld(game) {
       return { label: `Team ${index + 1}`, color: owner?.color?.getHexString ? '#' + owner.color.getHexString() : '#c3ab02', faction: owner?.factionName || '' };
     },
     controlled: () => game.human?.id ?? 0,
+    setColor(index, color) {
+      player(index)?.color?.set?.(color);
+    },
     control(index) {
       const next = player(index),
         old = game.human;
@@ -1002,6 +1103,10 @@ export function landSandboxWorld(game) {
       return { label: `Team ${index + 1}`, color: game.players[index]?.color || '#c3ab02', faction: game.factions[index] || '' };
     },
     controlled: () => game.me,
+    setColor(index, color) {
+      if (game.players[index]) game.players[index].color = color;
+      if (world.colors?.[index]) world.colors[index].set(color);
+    },
     control(index) {
       const from = game.me;
       if (index === from || !game.players[index]) return;

@@ -51,7 +51,7 @@ import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
 import { InstantBattle, placeInstantBattle, shipsOf, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
-import { openSandbox, sandboxSetup, defaultSandboxTeams } from './game/sandboxmenu.js';
+import { openSandbox, sandboxSetup } from './game/sandboxmenu.js';
 import { Sandbox, spaceSandboxWorld } from './game/sandbox.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
@@ -2756,7 +2756,7 @@ async function boot() {
         sandboxSetup({
           mode: land ? 'land' : 'space',
           mapFile: list.find(m => m.toUpperCase().includes(want)) || list[0],
-          teams: defaultSandboxTeams(FACTIONS),
+          factions: FACTIONS,
           fog: getFog()
         })
       );

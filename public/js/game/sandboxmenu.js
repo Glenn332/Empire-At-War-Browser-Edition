@@ -1,11 +1,13 @@
-// The sandbox setup screen: pick a space or land battlefield and the teams, then start an empty battle where units of
-// any faction can be placed for any team (game/sandbox.js runs the battle tools).
-import { db } from '../gamedata.js';
+// The sandbox setup screen: pick a space or land battlefield, then start an empty battle. Teams are added, removed and
+// taken over inside the battle (game/sandbox.js runs the battle tools).
 import { mapTitle, mapHeader, loadMapPreview } from '../ted.js';
 import { PALETTE } from './slotrows.js';
 
 const STORAGE_KEY = 'swr-sandbox-setup';
-export const SANDBOX_MAX_TEAMS = 6;
+// The battle is made with this many team slots so every part of it knows every team from the start; the sandbox
+// switches them on and off. Two are on when the battle starts.
+export const SANDBOX_TEAM_SLOTS = 6;
+export const SANDBOX_START_TEAMS = 2;
 
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -32,11 +34,21 @@ const save = value => {
   } catch {}
 };
 const playSound = name => window.game?.audio?.play(name);
-const factionLabel = name => db.t(db.faction(name)?.str('Text_ID')) || name;
 
-// The setup handed to the battle: one player per team, the chosen one human, every other one a computer commander
-// that stays idle until switched on in the battle. The battle runs on the page so the tools can reach every unit.
-export function sandboxSetup({ mode, mapFile, teams, you = 0, fog = false }) {
+// The factions of the team slots: Empire and Rebellion first when the game has them, then every other playable
+// faction, round again until the slots are full.
+function slotFactions(factions) {
+  const first = factions.find(name => /^EMPIRE$/i.test(name)) || factions[0];
+  const second = factions.find(name => /^REBEL$/i.test(name) && name !== first) || factions.find(name => name !== first) || first;
+  const order = [first, second, ...factions.filter(name => name !== first && name !== second)];
+  return Array.from({ length: SANDBOX_TEAM_SLOTS }, (_, index) => order[index % order.length]);
+}
+
+// The setup handed to the battle: one player per team slot, the first one yours, every other one a computer
+// commander that stays idle until switched on. The battle runs on the page so the tools can reach every unit.
+export function sandboxSetup({ mode, mapFile, factions, fog = false }) {
+  const teamFactions = slotFactions(factions);
+  const colors = [PALETTE[1], PALETTE[0], ...PALETTE.slice(2)];
   return {
     mode,
     mapFile,
@@ -45,25 +57,16 @@ export function sandboxSetup({ mode, mapFile, teams, you = 0, fog = false }) {
     fog,
     preBuilt: false,
     spaceWorker: false,
-    teamFactions: teams.map(team => team.faction),
-    players: teams.map((team, index) => ({
-      human: index === you,
+    teamFactions,
+    players: teamFactions.map((_, index) => ({
+      human: index === 0,
       team: index,
-      color: team.color,
+      color: colors[index % colors.length],
       difficulty: 'medium',
       auto: false
     })),
-    sandbox: { teams: teams.length }
+    sandbox: { teams: SANDBOX_TEAM_SLOTS, active: SANDBOX_START_TEAMS }
   };
-}
-
-export function defaultSandboxTeams(factions) {
-  const first = factions.find(name => /^EMPIRE$/i.test(name)) || factions[0];
-  const second = factions.find(name => /^REBEL$/i.test(name) && name !== first) || factions.find(name => name !== first) || first;
-  return [
-    { faction: first, color: PALETTE[1] },
-    { faction: second, color: PALETTE[0] }
-  ];
 }
 
 export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start }) {
@@ -73,13 +76,9 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const state = {
     mode: saved.mode === 'land' && landMaps.length ? 'land' : spaceMaps.length ? 'space' : 'land',
     maps: { space: saved.maps?.space, land: saved.maps?.land },
-    teams: Array.isArray(saved.teams) && saved.teams.length >= 2 ? saved.teams.filter(team => factions.includes(team.faction)) : [],
-    you: saved.you | 0,
     fog: !!saved.fog,
     search: ''
   };
-  if (state.teams.length < 2) state.teams = defaultSandboxTeams(factions);
-  state.you = Math.min(state.you, state.teams.length - 1);
   for (const mode of ['space', 'land'])
     if (!mapsFor(mode).includes(state.maps[mode])) state.maps[mode] = mapsFor(mode).find(name => /KUAT|TATOOINE/i.test(name)) || mapsFor(mode)[0];
 
@@ -117,26 +116,11 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const mapList = element('div', 'sb-maps sb-scroll');
   mapColumn.append(element('h2', 'sb-h2', 'Battlefield'), search, mapList);
 
-  const setupColumn = element('div', 'sb-col sb-scroll');
-  const preview = element('div', 'sb-preview');
+  const detailColumn = element('div', 'sb-col sb-scroll');
+  const preview = element('div', 'sb-preview sb-preview-large');
   const previewBox = element('div', 'sb-preview-box');
   const previewText = element('div', 'sb-preview-text');
   preview.append(previewBox, previewText);
-  const teamsHead = element('div', 'sb-row');
-  teamsHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
-  const addTeam = button('', 'Add team', () => {
-    if (state.teams.length >= SANDBOX_MAX_TEAMS) return;
-    const used = new Set(state.teams.map(team => team.color));
-    state.teams.push({ faction: factions[state.teams.length % factions.length], color: PALETTE.find(color => !used.has(color)) || PALETTE[0] });
-    fillTeams();
-  });
-  teamsHead.append(element('h2', 'sb-h2', 'Teams'), addTeam);
-  const teamList = element('div', 'sb-teams');
-  const teamNote = element('div', 'sb-label');
-  teamNote.style.textTransform = 'none';
-  teamNote.textContent =
-    'A team can field units of every faction. Its faction only sets the command bar and what its computer commander builds when you switch that on.';
-  const options = element('div');
   const fog = element('label', 'sb-toggle');
   const fogBox = element('input');
   fogBox.type = 'checkbox';
@@ -144,12 +128,17 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
     state.fog = fogBox.checked;
   };
   fog.append(fogBox, element('span', '', 'Fog of war'));
-  options.append(element('h2', 'sb-h2', 'Options'), fog);
-  setupColumn.append(preview, teamsHead, teamList, teamNote, options);
-  body.append(mapColumn, setupColumn);
+  const about = element('div', 'sb-about');
+  for (const line of [
+    'The battle starts empty, with two teams and no bases.',
+    'Add and remove teams, and take over any of them, from the Teams button during the battle.',
+    'A team can field units of every faction. Its faction only sets what its computer commander builds.'
+  ])
+    about.appendChild(element('p', '', line));
+  detailColumn.append(preview, element('h2', 'sb-h2', 'Options'), fog, about);
+  body.append(mapColumn, detailColumn);
 
   const foot = element('div', 'sb-foot');
-  const note = element('div', 'sb-note');
   const back = button('sb-wide', 'Back', () => {
     remember();
     close();
@@ -160,13 +149,13 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
     if (!mapFile) return;
     remember();
     close();
-    start(sandboxSetup({ mode: state.mode, mapFile, teams: state.teams, you: state.you, fog: state.fog }));
+    start(sandboxSetup({ mode: state.mode, mapFile, factions, fog: state.fog }));
   });
-  foot.append(back, note, go);
+  foot.append(back, element('div', 'sb-note'), go);
   panel.append(head, body, foot);
 
   function remember() {
-    save({ mode: state.mode, maps: state.maps, teams: state.teams, you: state.you, fog: state.fog });
+    save({ mode: state.mode, maps: state.maps, fog: state.fog });
   }
   function close() {
     removeEventListener('keydown', onKey, true);
@@ -217,61 +206,11 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
         .catch(() => {});
   }
 
-  function fillTeams() {
-    teamList.textContent = '';
-    state.teams.forEach((team, index) => {
-      const row = element('div', 'sb-team');
-      row.style.setProperty('--team', team.color);
-      const swatch = element('div', 'sb-swatch');
-      swatch.style.background = team.color;
-      swatch.title = 'Change colour';
-      swatch.onclick = () => {
-        const used = new Set(state.teams.map(other => other.color));
-        const start = PALETTE.indexOf(team.color);
-        for (let step = 1; step <= PALETTE.length; step++) {
-          const next = PALETTE[(start + step) % PALETTE.length];
-          if (!used.has(next)) {
-            team.color = next;
-            break;
-          }
-        }
-        fillTeams();
-      };
-      const faction = element('select', 'sb-select');
-      for (const name of factions) {
-        const option = element('option', '', factionLabel(name));
-        option.value = name;
-        faction.appendChild(option);
-      }
-      faction.value = team.faction;
-      faction.onchange = () => {
-        team.faction = faction.value;
-      };
-      const you = element('span', 'sb-you' + (index === state.you ? ' sb-on' : ''), index === state.you ? 'You' : 'Play as');
-      you.onclick = () => {
-        state.you = index;
-        fillTeams();
-      };
-      const remove = button('sb-x sb-danger', '×', () => {
-        state.teams.splice(index, 1);
-        if (state.you >= state.teams.length || state.you === index) state.you = 0;
-        else if (state.you > index) state.you--;
-        fillTeams();
-      });
-      remove.disabled = state.teams.length <= 2;
-      row.append(swatch, element('span', '', `Team ${index + 1}`), faction, you, remove);
-      teamList.appendChild(row);
-    });
-    addTeam.disabled = state.teams.length >= SANDBOX_MAX_TEAMS;
-  }
-
   function refresh() {
     for (const { mode, node } of modeButtons) node.classList.toggle('sb-on', mode === state.mode);
     fogBox.checked = state.fog;
     fillMaps();
     showPreview();
-    fillTeams();
-    note.textContent = 'The battle starts empty. Computer commanders stay off until you switch them on.';
   }
 
   refresh();
