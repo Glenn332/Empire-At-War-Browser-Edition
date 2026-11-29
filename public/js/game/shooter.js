@@ -4419,8 +4419,21 @@ export class Shooter {
       if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
       out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
     }
-    // No soldier class left (the side has lost the building that trains them, or never had one; vehicle classes do
-    // not count): take the kinds of soldier the side still has on the field, so its bots can keep respawning.
+    // No soldier class from the side's own buildings (it lost the one that trains them, or the faction starts with
+    // only a command center and builds its barracks on pads, which Battlefront's AI never does; vehicle classes do
+    // not count): the infantry companies the faction can train anywhere in a skirmish.
+    if (![...out.values()].some(c => c.foot && !c.hero))
+      for (const t of this.factionCompanies(faction)) {
+        const kinds = t
+            .list('Company_Units')
+            .map(n => db.type(n))
+            .filter(Boolean),
+          k = kinds[0],
+          dummy = this.isDummy(k) ? k : null,
+          real = dummy ? this.realOf(dummy) : null;
+        out.set(t.name, { company: t, unit: real || k, units: dummy ? this.realTypes(dummy) || kinds : kinds, foot: true, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy });
+      }
+    // Still none (a faction whose data trains no infantry): the kinds of soldier the side has on the field.
     if (![...out.values()].some(c => c.foot && !c.hero))
       for (const q of w.squads) {
         const m = q.members[0];
@@ -4428,6 +4441,29 @@ export class Shooter {
         out.set(m.type.name, { company: q.type, unit: m.type, units: [m.type], foot: true, cost: 0 });
       }
     return [...out.values()];
+  }
+
+  factionCompanies(faction) {
+    const C = (this.trainable ||= new Map());
+    let list = C.get(faction);
+    if (list) return list;
+    const seen = new Set();
+    list = [];
+    for (const h of db.types.values()) {
+      if (!h.has('Tactical_Buildable_Objects_Multiplayer')) continue;
+      for (const t of buildsFor(h, faction)) {
+        if (seen.has(t) || !t.has('Company_Units') || isUpgrade(t) || isHeroCompany(t)) continue;
+        seen.add(t);
+        const k = db.type(t.list('Company_Units')[0]);
+        if (!k || inCategory(k, 'HERO') || k.bool('Is_Named_Hero')) continue;
+        const shape = (this.isDummy(k) && this.realOf(k)) || k;
+        if (!/infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'INFANTRY')) continue;
+        if (!this.isDummy(k) && inCategory(shape, 'VEHICLE')) continue;
+        list.push(t);
+      }
+    }
+    C.set(faction, list);
+    return list;
   }
 
   points(side = this.me) {
