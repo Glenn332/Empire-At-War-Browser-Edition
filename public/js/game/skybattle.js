@@ -51,6 +51,9 @@ export const SPACE = {
   orders: 8,
   // fighters this close to the camera show their engine effects
   engineNear: 1200,
+  // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails smoke only, when
+  // within `near` of the camera), sized by the piece: scale = r / per, within [min, max]
+  trail: { fire: 'Environmental_Fire_Damage_Particles', smoke: 'Smoke_Big_Land', near: 2500, per: 70, min: 0.6, max: 5, spots: 3 },
   // a falling ship: fighters drop whole; a bigger hull breaks into pieces (count by its size in world units), each
   // thrown off at `burst` units/s and spun up to `spin` rad/s; a piece bigger than `breakR` breaks again where it
   // lands (keeping `land` of its speed); then the pieces tumble to rest and lie, solid, for `life` seconds
@@ -511,6 +514,52 @@ export class SkyBattle {
     }
     this.aim(dt);
     this.engines();
+    this.trails();
+  }
+
+  // Fire and smoke streaming from what falls: each hull piece burns at a few spots with smoke pouring off it, left
+  // behind in the air as it drops; a shot-down fighter near the camera trails smoke. Only for the eye.
+  trails() {
+    const fx = this.game.fx,
+      T = SPACE.trail;
+    if (!fx || this.quiet || !this.sky.on || !this.fallers.length) return;
+    const fileOf = name => {
+      const t = db.type(name);
+      return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') || name : name;
+    };
+    const fire = (this.fireFile ??= fileOf(T.fire)),
+      smoke = (this.smokeFile ??= fileOf(T.smoke)),
+      cam = this.sky.cam;
+    for (const f of this.fallers) {
+      if (f.trails) continue;
+      if (fx.systems.length > 240) return;
+      if (f.small && (!cam || f.obj.position.distanceToSquared(cam) > T.near * T.near)) continue;
+      const fireOk = fx.state(fire) === 'ready',
+        smokeOk = fx.state(smoke) === 'ready';
+      if (!smokeOk && !fireOk) continue;
+      f.trails = [];
+      const o = f.obj,
+        s = Math.max(1e-3, o.scale.x),
+        scale = Math.max(T.min, Math.min(T.max, f.r / T.per)) * (f.small ? 0.5 : 1),
+        spots = f.small ? 1 : Math.max(1, Math.min(T.spots, Math.round(f.r / 80)));
+      for (let k = 0; k < spots; k++) {
+        // a spot on the piece (in its own frame), the first in its middle
+        const off = k ? new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar((f.r * 0.9) / s) : new THREE.Vector3(),
+          at = new THREE.Vector3();
+        const follow = fr => {
+          at.copy(off).applyMatrix4(o.matrixWorld);
+          fr.x = at.x;
+          fr.y = at.y;
+          fr.z = at.z;
+          fr.rot = 0;
+          fr.scale = 1;
+          fr.vx = fr.vy = fr.vz = 0;
+          return !f.done && o.parent !== null;
+        };
+        if (fireOk && !f.small) f.trails.push(fx.spawn(fire, follow, { scale: scale * (k ? 1.3 : 1.8) }));
+        if (smokeOk && (k === 0 || !f.small)) f.trails.push(fx.spawn(smoke, follow, { scale: scale * (k ? 0.8 : 1.2) }));
+      }
+    }
   }
 
   oneTick() {
@@ -660,6 +709,7 @@ export class SkyBattle {
       const g = sky.ground(o.position.x, o.position.y);
       if (o.position.z - (f.small ? 0 : f.r * 0.35) > g) continue;
       this.fallers.splice(i, 1);
+      f.done = true;
       o.updateMatrixWorld(true);
       this.crash(f, g);
     }
@@ -724,7 +774,7 @@ export class SkyBattle {
       this.bodies.push(u);
     });
     // fires along the wreckage, as on a ground wreck
-    for (let k = 0; k < Math.min(4, parts.length); k++) {
+    for (let k = 0; k < Math.min(8, parts.length); k++) {
       const p = parts[k].group.position;
       this.outside(() => sh.addWreckFx?.(p.x, p.y, sky.ground(p.x, p.y) + 12, null));
     }
@@ -826,7 +876,10 @@ export class SkyBattle {
   dispose() {
     this.gone = true;
     this.outer.parent?.remove(this.outer);
-    for (const f of this.fallers) f.obj.parent?.remove(f.obj);
+    for (const f of this.fallers) {
+      f.done = true;
+      f.obj.parent?.remove(f.obj);
+    }
     for (const u of this.bodies) u.holder.parent?.remove(u.holder);
     for (const k of this.wrecks) {
       k.W.gone = true;

@@ -1,10 +1,28 @@
 import * as THREE from 'three';
 
-// Breaking a model into pieces: its triangles are dealt out along its longest axis into `n` slabs whose seams are
-// jagged (a wave across the hull, so the breaks look torn, not sawn), every piece a group of its own in `scene`
-// with the same world placement the model had. The pieces share the model's vertex buffers and materials; only the
-// triangle lists are new. rnd is the random source (seeded where every screen must break a hull alike).
-// Returns [{ group, r }] (r: the piece's half size in world units), biggest first.
+// The inside of a broken hull: a model is a shell, so through a break you would see into it and out of the far
+// side. Each piece also draws its hull's back faces in a charred dark (a basic material, which every renderer
+// draws), so the break shows a gutted interior instead. Hull parts drawn from both sides get a front-only copy of
+// their material on the pieces (sharing its uniforms), or their own textured back faces would hide the char.
+let inside = null;
+function insideMaterial() {
+  return (inside ||= new THREE.MeshBasicMaterial({ color: 0x2e241c, side: THREE.BackSide, name: 'hullInside' }));
+}
+const oneSided = new WeakMap();
+function frontOnly(mat) {
+  if (mat.side !== THREE.DoubleSide) return mat;
+  let c = oneSided.get(mat);
+  if (!c) {
+    c = mat.clone();
+    if (mat.uniforms) c.uniforms = mat.uniforms;
+    if (mat.defines) c.defines = mat.defines;
+    c.userData = mat.userData;
+    c.side = THREE.FrontSide;
+    oneSided.set(mat, c);
+  }
+  return c;
+}
+
 const _m = new THREE.Matrix4(),
   _inv = new THREE.Matrix4(),
   _p = new THREE.Vector3(),
@@ -56,8 +74,9 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
   obj.updateMatrixWorld(true);
   _inv.copy(obj.matrixWorld).invert();
   const meshes = [];
+  // (a piece's charred inside is left out: each new piece makes its own)
   obj.traverse(o => {
-    if (o.isMesh && o.geometry?.attributes?.position && shown(o, obj)) meshes.push(o);
+    if (o.isMesh && !o.userData.inside && o.geometry?.attributes?.position && shown(o, obj)) meshes.push(o);
   });
   if (!meshes.length || n < 2) return null;
   // the model's bounds in its own frame, and its longest axis
@@ -145,7 +164,9 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     _m.decompose(group.position, group.quaternion, group.scale);
     const back = new THREE.Matrix4().makeTranslation(-_c.x, -_c.y, -_c.z);
     for (const { m, geo, R } of P.meshes) {
-      const piece = new m.constructor(geo, m.material);
+      const mat = m.material,
+        solidPart = !!mat && !mat.transparent && !mat.defines?.SKINNED && !mat.userData?.additive && !mat.userData?.alpha,
+        piece = new m.constructor(geo, solidPart ? frontOnly(mat) : mat);
       piece.onBeforeRender = m.onBeforeRender;
       piece.renderOrder = m.renderOrder;
       piece.frustumCulled = m.frustumCulled;
@@ -154,6 +175,14 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
       piece.matrixAutoUpdate = false;
       piece.matrix.multiplyMatrices(back, R);
       group.add(piece);
+      // its charred inside (opaque, unskinned hull parts)
+      if (!solidPart) continue;
+      const shell = new THREE.Mesh(geo, insideMaterial());
+      shell.matrixAutoUpdate = false;
+      shell.matrix.copy(piece.matrix);
+      shell.frustumCulled = m.frustumCulled;
+      shell.userData.inside = true;
+      group.add(shell);
     }
     scene.add(group);
     group.updateMatrixWorld(true);
