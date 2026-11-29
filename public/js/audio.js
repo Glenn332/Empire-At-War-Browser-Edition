@@ -164,10 +164,12 @@ export class Audio {
     return this.play(name, at.x, at.y);
   }
 
-  // A sound at a height (an aircraft overhead): the next play() is placed at z instead of on the ground under it.
-  playAt(name, x, y, z, language) {
+  // A sound at a height (an aircraft overhead): the next play() is placed at z instead of on the ground under it,
+  // heard `reach` times as far as its event says (a battle in the sky is far bigger than one on the ground).
+  playHigh(name, x, y, z, reach = 1) {
     this.zNext = Number.isFinite(z) ? z : undefined;
-    return this.play(name, x, y, language);
+    this.reachNext = reach;
+    return this.play(name, x, y);
   }
 
   reach(sat, x, y, voice, z) {
@@ -362,9 +364,11 @@ export class Audio {
 
   play(name, x, y, language = activeLanguage) {
     const from = this.followNext,
-      zAt = this.zNext;
+      zAt = this.zNext,
+      reachK = this.reachNext || 1;
     this.followNext = null;
     this.zNext = undefined;
+    this.reachNext = 0;
     if (!name || !this.ctx) return false;
     if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
     const ev = db.sfx.get(name.trim().toUpperCase());
@@ -415,7 +419,7 @@ export class Audio {
     }
 
     let gain = (ev.num('Min_Volume', 80) + Math.random() * (ev.num('Max_Volume', 80) - ev.num('Min_Volume', 80))) / 100;
-    const saturation = ev.num('Volume_Saturation_Distance', spoken ? VOICE_SATURATION : 400),
+    const saturation = ev.num('Volume_Saturation_Distance', spoken ? VOICE_SATURATION : 400) * reachK,
       placed = positional && !this.spatial && !!this.space3D && this.ear.placed && !!this.ctx.createPanner;
     let pan = 0,
       far = 1;

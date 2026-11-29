@@ -59,7 +59,7 @@ export const SPACE = {
   // fighters dogfight this high over the battlefield (world units over the ground at its middle), well below the
   // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
   // space battle itself (and so every screen's) is unchanged.
-  fighterHeight: 600,
+  fighterHeight: 780,
   // fighters drawn at this size (radius, world units) so they stand true to the soldiers below: an X-Wing then
   // spans about 80 units against a soldier's 14 (the space models are made for a scale where they are tiny)
   fighterSize: { fighter: 40, bomber: 46 },
@@ -73,6 +73,8 @@ export const SPACE = {
   // `lift` world units so their hulls clear the dogfight
   warship: { size: 3, spread: 1.8, lift: 500 },
   lowIn: 5,
+  // how fast a fighter's nose follows its drawn path (per second)
+  faceRate: 6,
   // and never closer to the ground below them than this
   fighterFloor: 120,
   // where each kind starts (space units back from the middle) and how far the line spreads across
@@ -116,7 +118,10 @@ export const SPACE = {
   },
   // fighters heard: a fly-by when one passes within `flyBy` of the camera (each at most every `each` s, any at most
   // every `any`), and its guns when it fires within `guns` (each every `gunEach`, any every `gunAny`)
-  voice: { flyBy: 520, each: 5, any: 0.7, guns: 700, gunEach: 0.35, gunAny: 0.09 },
+  // warships' guns: within `shipGuns`, each ship every `shipEach` s, any every `shipAny`. Sky sounds carry `reach`
+  // times as far as their events say (`shipReach` for a warship's, far off along the edges and big): the land
+  // battle's sound falls off for soldiers a few hundred units away.
+  voice: { flyBy: 900, each: 4, any: 0.5, guns: 1300, gunEach: 0.3, gunAny: 0.08, shipGuns: 6000, shipEach: 0.6, shipAny: 0.15, reach: 3, shipReach: 6 },
   // the sounds a crash makes (the first the game has), and a big hull's breaking apart
   crashSfx: {
     small: ['Unit_Tank_Death_SFX', 'Unit_Generic_Building_Death_SFX'],
@@ -171,6 +176,8 @@ const _q = new THREE.Quaternion(),
   _a = new THREE.Vector3(),
   _b = new THREE.Vector3(),
   _c = new THREE.Vector3(),
+  _d = new THREE.Vector3(),
+  _h = new THREE.Vector3(),
   _m = new THREE.Matrix4();
 
 // a seeded random source of its own (a falling piece's: when it lands depends on craters, which reach each screen
@@ -482,45 +489,55 @@ export class SkyBattle {
   sound(name, x, y, z) {
     if (!name || this.quiet) return;
     const A = this.game.audio;
-    this.outside(() => (A?.playAt && z !== undefined ? A.playAt(name, x, y, z) : A?.play(name, x, y)));
+    this.outside(() => (A?.playHigh && z !== undefined ? A.playHigh(name, x, y, z, SPACE.voice.reach) : A?.play(name, x, y)));
   }
 
-  // Fighters heard where they fly (the battlefield's 3D sound places them at their height): one passing near the
-  // camera roars by (its own fly-by sound), and one firing near it is heard firing (its own gun sound).
+  // The sky battle heard where it is drawn (the battlefield's 3D sound places each at its height): a fighter
+  // passing near the camera roars by (its own fly-by sound), a fighter firing near it is heard firing, and the
+  // warships' guns along the edges boom from where they are (each with its own weapon's sound).
   voices() {
     const A = this.game.audio,
       cam = this.sky.cam,
       V = SPACE.voice;
     if (!A || !cam || this.quiet || !this.sky.on) return;
     const now = this.sky.time,
-      p = _v;
+      at = (n, q, reach) => (A.playHigh ? A.playHigh(n, q.x, q.y, q.z, reach) : A.play(n, q.x, q.y));
     for (const u of this.w.units) {
-      if (!u.isFighter || u.dead || !u.obj) continue;
+      if (u.dead || !u.obj) continue;
+      const p = (u.skyAt ||= new THREE.Vector3());
       this.toLand(u.obj.position.x, u.obj.position.y, u.obj.position.z, p);
       const d = p.distanceTo(cam),
         was = u.skyEar ?? Infinity;
       u.skyEar = d;
-      u.skyAt = u.skyAt || new THREE.Vector3();
-      u.skyAt.copy(p);
-      if (d > V.flyBy || d >= was || now < (u.skyFlyAt || 0) || now < (this.flyAt || 0)) continue;
-      const n = u.type.str('SFXEvent_Ambient_Moving');
+      if (!u.isFighter || d > V.flyBy || d >= was || now < (u.skyFlyAt || 0) || now < (this.flyAt || 0)) continue;
+      const n = u.flyBy || u.type.str('SFXEvent_Fly_By') || u.type.str('SFXEvent_Ambient_Moving');
       if (!n) continue;
       u.skyFlyAt = now + V.each;
       this.flyAt = now + V.any;
-      A.playAt ? A.playAt(n, p.x, p.y, p.z) : A.play(n, p.x, p.y);
+      at(n, p, V.reach);
     }
-    // guns: the shots fired since the last frame by fighters near the camera
-    const stamp = (this.voiceStamp = (this.voiceStamp || 0) + 1);
+    // guns: the shots fired since the last frame, by fighters near the camera and by the warships
     for (const s of this.w.projectiles) {
       if (s.skyHeard) continue;
-      s.skyHeard = stamp;
+      s.skyHeard = true;
       const o = s.from;
-      if (!o || !o.isFighter || o.dead || !o.skyAt || o.skyEar > V.guns || now < (o.skyGunAt || 0) || now < (this.gunAt || 0)) continue;
-      const n = fireSound(o.type, s.def);
+      if (!o || o.dead || !o.skyAt) continue;
+      if (o.isFighter) {
+        if (o.skyEar > V.guns || now < (o.skyGunAt || 0) || now < (this.gunAt || 0)) continue;
+        const n = fireSound(o.type, s.def);
+        if (!n) continue;
+        o.skyGunAt = now + V.gunEach;
+        this.gunAt = now + V.gunAny;
+        at(n, o.skyAt, V.reach);
+        continue;
+      }
+      if (o.skyEar > V.shipGuns || now < (o.skyGunAt || 0) || now < (this.shipGunAt || 0)) continue;
+      const h = o.hardpoints?.find(h => h.isWeapon && h.proj === s.def && h.fireSfx),
+        n = h ? h.fireSfx : fireSound(o.type, s.def);
       if (!n) continue;
-      o.skyGunAt = now + V.gunEach;
-      this.gunAt = now + V.gunAny;
-      A.playAt ? A.playAt(n, o.skyAt.x, o.skyAt.y, o.skyAt.z) : A.play(n, o.skyAt.x, o.skyAt.y);
+      o.skyGunAt = now + V.shipEach;
+      this.shipGunAt = now + V.shipAny;
+      at(n, o.skyAt, V.shipReach);
     }
   }
 
@@ -772,7 +789,7 @@ export class SkyBattle {
       // where the ship is drawn (the one being killed, else the drawn place of that point)
       const k = this.killing,
         p = k?.obj ? this.toLand(k.obj.position.x, k.obj.position.y, k.obj.position.z) : this.toLand(...this.layer(x, y, 0, this.kNear(x, y, 0), _a).toArray());
-      this.outside(() => (this.game.audio?.playAt ? this.game.audio.playAt(name, p.x, p.y, p.z) : this.game.audio?.play(name, p.x, p.y)));
+      this.outside(() => (this.game.audio?.playHigh ? this.game.audio.playHigh(name, p.x, p.y, p.z, SPACE.voice.shipReach) : this.game.audio?.play(name, p.x, p.y)));
     };
     return new Proxy(
       {
@@ -1498,7 +1515,7 @@ export class SkyBattle {
   }
 
   // A fighter drawn in the fighters' layer (diving into it after launch), at its true size, clear of the ground.
-  placeFighter(u) {
+  placeFighter(u, moving) {
     if (u.skyBorn === undefined) {
       u.skyBorn = this.tick;
       const R = u.model?.radius;
@@ -1524,12 +1541,29 @@ export class SkyBattle {
     const at = this.toLand(m.x, m.y, m.z, _b),
       clear = at.z - this.sky.ground(at.x, at.y) - SPACE.fighterFloor;
     if (clear < 0) m.z -= clear / this.K;
+    if (moving) this.faceFlight(u, m);
     u.obj.position.copy(m);
     u.obj.updateMatrix();
   }
 
+  // A fighter drawn nose first along the way it is drawn moving: the space game's pose (its bank in a turn kept)
+  // turned from its heading onto the drawn path, smoothed. The drawn path is the space move spread out, with the
+  // run's climbs and dives and the launch from its hull, so the heading alone has it sliding sideways and gliding
+  // down level.
+  faceFlight(u, m) {
+    const dt = this.frameDt || 0,
+      prev = u.skyPrev || (u.skyPrev = m.clone()),
+      v = _d.subVectors(m, prev);
+    prev.copy(m);
+    u.syncObj?.();
+    _h.set(Math.cos(u.heading), Math.sin(u.heading), 0);
+    const dir = u.skyDir || (u.skyDir = _h.clone());
+    if (dt > 0 && v.lengthSq() > 1e-8) dir.lerp(v.normalize(), 1 - Math.exp(-dt * SPACE.faceRate)).normalize();
+    u.obj.quaternion.premultiply(_q.setFromUnitVectors(_h, dir));
+  }
+
   lower() {
-    for (const u of this.w.units) if (!u.dead && u.obj) u.isFighter ? this.placeFighter(u) : this.placeShip(u);
+    for (const u of this.w.units) if (!u.dead && u.obj) u.isFighter ? this.placeFighter(u, true) : this.placeShip(u);
   }
 
   // Where a side's strafing craft come from: under its capital ship (or any warship it has up there).
