@@ -6,7 +6,17 @@ import { MOD } from './combatmods.js';
 import { abilityText } from './abilitytext.js';
 import { getALA, animName } from '../ala.js';
 
+// A squadron starts or stops an ability on every fighter in the same step; the activation sound is one per command, not one
+// per fighter. Events whose Max_Instances allows it (mod GUI events such as GUI_Toggle_S_Foils_On) otherwise stacked a copy per
+// fighter and came out several times too loud.
+const heardThisStep = new WeakMap();
 const sound = (world, u, name) => {
+  if (!name || !String(name).trim()) return;
+  const key = String(name).trim().toUpperCase();
+  let step = heardThisStep.get(world);
+  if (!step || step.time !== world.time) heardThisStep.set(world, (step = { time: world.time, names: new Set() }));
+  if (step.names.has(key)) return;
+  step.names.add(key);
   const a = world.audio,
     e = u && u.isSquad ? u.fighters[0] || u : u;
   if (a.playAt && e && e.player) a.playAt(e.player, name, u.x, u.y, e);

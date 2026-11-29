@@ -6006,8 +6006,7 @@ export class World {
     if (!inRange(e.isSquad ? lead : e, t, st.def.range)) return;
     e.pendingAbility = null;
     ord.reach = 0;
-    const why = useAbility(this, e, p.kind, true, t);
-    if (!why && st.def.sfxOn) this.audio.playFor(e.player, st.def.sfxOn);
+    useAbility(this, e, p.kind, true, t);
   }
 
   shotEnded(p) {
