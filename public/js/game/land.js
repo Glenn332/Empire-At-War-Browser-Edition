@@ -760,6 +760,8 @@ export class LandSquad {
     this.company = undefined;
     this.forming = undefined;
     this.mates = undefined;
+    // the members the squad was made with, kept after some of them die
+    this.roster = undefined;
     this.fsKind = undefined;
     this.isTypes = undefined;
     this.ckinds = undefined;
@@ -4602,6 +4604,7 @@ export class LandWorld {
           squad.members.reduce((a, u) => a + u.maxHealth, 0)
         );
         squad.mates = made;
+        squad.roster = squad.members.map(u => ({ type: u.type.name, ...(u.rider ? { rider: u.rider.name } : {}), o: [u.off.x, u.off.y] }));
         this.squads.push(squad);
       }
       if (type.has('Company_Units') && made[0])

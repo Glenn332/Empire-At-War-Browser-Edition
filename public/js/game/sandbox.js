@@ -931,11 +931,11 @@ export class Sandbox {
   }
 
   // Heals to full; a unit made again for it takes the old one's place in the selection and the placed list.
-  heal(list) {
+  async heal(list) {
     const selected = new Set(this.world.selection());
     const now = [];
     for (const entity of list) {
-      const healed = this.world.heal(entity);
+      const healed = await this.world.heal(entity);
       if (healed !== entity) for (const entry of this.placed) if (entry.entity === entity) entry.entity = healed;
       if (selected.has(entity)) now.push(healed);
     }
@@ -1680,9 +1680,31 @@ export function landSandboxWorld(game) {
     count: index => squads().filter(squad => squad.side === index && !squad.structure).length,
     everything: squads,
     unitsOfType: type => squads().filter(squad => squad.type === type || squad.members.some(unit => unit.type === type)),
-    heal(squad) {
-      for (const unit of squad.members || []) {
-        if (unit.dead) continue;
+    // A squad that lost soldiers is made again where it stands with everyone it was made with; otherwise the living
+    // are topped up and keep their orders.
+    async heal(squad) {
+      const living = (squad.members || []).filter(unit => !unit.dead && unit.health > 0),
+        lead = living[0],
+        roster = squad.roster;
+      if (lead && !squad.structure && !props.has(squad) && roster?.length > living.length) {
+        // each soldier goes back to its place in the formation, measured from where the first living one stands
+        const heading = lead.heading || 0,
+          c = Math.cos(heading),
+          s = Math.sin(heading),
+          from = lead.off || { x: 0, y: 0 };
+        const members = roster.map(member => {
+          const [ox, oy] = member.o || [from.x, from.y],
+            dx = ox - from.x,
+            dy = oy - from.y;
+          return { ...member, x: lead.x + c * dx - s * dy, y: lead.y + s * dx + c * dy, h: heading, sh: Infinity };
+        });
+        const made = await world.spawn(squad.type.name, lead.x, lead.y, heading, squad.side, members);
+        if (made) {
+          removeSquad(squad);
+          return made;
+        }
+      }
+      for (const unit of living) {
         unit.health = unit.maxHealth;
         if (unit.maxShield) unit.shield = unit.maxShield;
       }
@@ -1708,11 +1730,20 @@ export function landSandboxWorld(game) {
         const [built] = await this.spawn({ type: squad.type, group: 'structure' }, index, lead.x, lead.y, lead.heading || 0);
         made = built || null;
       } else {
-        const members = living.map(unit => ({ type: unit.type.name, ...(unit.rider ? { rider: unit.rider.name } : {}) }));
+        const members = living.map(unit => ({
+          type: unit.type.name,
+          ...(unit.rider ? { rider: unit.rider.name } : {}),
+          ...(unit.off ? { o: [unit.off.x, unit.off.y] } : {}),
+          x: unit.x,
+          y: unit.y,
+          h: unit.heading || 0,
+          sh: Infinity,
+        }));
         made = await world.spawn(squad.type.name, lead.x, lead.y, lead.heading || 0, index, members);
       }
       if (!made) return null;
       made.members.forEach((unit, i) => living[i] && copyVitals(living[i], unit));
+      if (squad.roster) made.roster = squad.roster;
       removeSquad(squad);
       return made;
     },
