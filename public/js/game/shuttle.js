@@ -5,6 +5,9 @@ import { AnimState } from '../ala.js';
 import { TroopBay, bayExit } from './troopbay.js';
 import { buildsFor, isHeroCompany } from './land.js';
 
+// A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
+// longest flight (s)
+const LAUNCH = { speed: 320, min: 4, max: 14 };
 const WAVE = { every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], linger: 2.5, out: 12 },
   ROOM = { send: 0.1, shake: 0.012, fov: 70 },
   _c = new THREE.Vector3(),
@@ -131,6 +134,7 @@ export class ShuttleWaves {
     const w = this.sh.world,
       now = w.time;
     this.clock();
+    for (const F of this.flights.values()) if (F.t && F.t.stage === 'land') this.stepLaunch(F.t);
     for (let s = 0; s < this.queues.length; s++) {
       if (now < this.next[s]) continue;
       this.next[s] += WAVE.every;
@@ -909,6 +913,7 @@ export class ShuttleWaves {
     this.shield();
     for (const [key, V] of this.visuals) {
       if (!V.ready) continue;
+      if (V.stage === 'land') this.stepLaunch(V);
       if (V.hold > 0) {
         V.hold -= dt;
         continue;
@@ -927,6 +932,37 @@ export class ShuttleWaves {
         this.visuals.delete(key);
         if (this.room && this.room.key === key) this.endRoom();
       }
+    }
+  }
+
+  // While a shuttle waits to land it sits under its side's capital ship, then flies down to the start of its
+  // landing clip in time for the clip to begin (the wait grows if the flight needs longer). C carries holder, hold
+  // (seconds left), side and inst, posed at the clip's first frame.
+  stepLaunch(C) {
+    if (C.launch === null || !C.holder || !C.inst) return;
+    if (!C.launch) {
+      const sky = this.sh.sky,
+        from = sky && sky.caps.some(c => c.side === C.side) ? sky.launchPoint(C.side) : null;
+      if (!from || !(C.hold > 0)) {
+        C.launch = null;
+        return;
+      }
+      C.holder.updateMatrixWorld(true);
+      const c0 = this.centroid(C, new THREE.Vector3()),
+        off = from.sub(c0),
+        dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, off.length() / LAUNCH.speed));
+      if (C.hold < dur) C.hold = dur;
+      C.launch = { base: C.holder.position.clone(), off, dur };
+    }
+    const L = C.launch,
+      k = C.hold > L.dur ? 0 : 1 - Math.max(0, C.hold) / L.dur,
+      e = k * k * (3 - 2 * k);
+    C.holder.position.copy(L.base).addScaledVector(L.off, 1 - e);
+    C.holder.updateMatrixWorld(true);
+    if (C.hold <= 0) {
+      C.holder.position.copy(L.base);
+      C.holder.updateMatrixWorld(true);
+      C.launch = null;
     }
   }
 
