@@ -5301,7 +5301,7 @@ export class LandWorld {
   }
 
   nearestFoe(u, among, reach, gun = null) {
-    if (this.aiSuspended && among === this.units) return null;
+    if ((this.aiSuspended || this.calmSides?.has(u.side)) && among === this.units) return null;
     if (u.retreating) return null;
     const auto = among === this.units;
     if (auto && u.x !== undefined) among = this.foesNear(u.x, u.y, reach + this.edgeMost());
@@ -6076,7 +6076,7 @@ export class LandWorld {
     let tg = null;
     if (w && !(u.cloaked && !foe)) {
       w.cooldown -= dt;
-      const free = !this.aiSuspended && (!u.path.length || sq.march);
+      const free = !this.aiSuspended && !this.calmSides?.has(u.side) && (!u.path.length || sq.march);
       tg =
         u.target &&
         !u.target.dead &&
@@ -6513,7 +6513,7 @@ export class LandWorld {
   }
 
   fireGuns(u, dt) {
-    if (this.aiSuspended) return;
+    if (this.aiSuspended || this.calmSides?.has(u.side)) return;
     if (this.shooter && !this.shooter.manned(u)) return;
     let hidden = null,
       hideG = null,
@@ -6633,7 +6633,7 @@ export class LandWorld {
       u.target = null;
       return true;
     }
-    if (this.aiSuspended && !u.squad.foe) {
+    if ((this.aiSuspended || this.calmSides?.has(u.side)) && !u.squad.foe) {
       u.target = null;
       return false;
     }

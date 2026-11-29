@@ -4676,7 +4676,17 @@ export class World {
     }
   }
 
+  // A sandbox team told not to engage on its own lists no enemies and fires only at what it was ordered to attack.
+  holdScan(u) {
+    u.enemies.length = 0;
+    if (u.squad) return;
+    const ord = u.order,
+      ordered = ord.kind === 'attack' && ord.target ? this.resolveTarget(ord.target) : null;
+    u.target = ordered && !this.befriended(u, ord.target) ? ordered : null;
+  }
+
   scan(u) {
+    if (this.calmTeams?.has(u.player.team)) return this.holdScan(u);
     const range = u.maxRange + 250;
     const r2 = range * range;
     const list = u.enemies;
@@ -7003,7 +7013,7 @@ export class World {
         tgt = this.squadPick(s, lead, tgt, wing.escort);
       }
       if (!tgt && (!s.fireTarget || s.fireTarget.dead)) s.fireTarget = atkTarget;
-    } else if (s.scanTimer <= 0 && lead) {
+    } else if (s.scanTimer <= 0 && lead && !this.calmTeams?.has(s.player.team)) {
       s.scanTimer = 1 + simRandom() * 0.5;
       if (ord.kind === 'idle' && s.homeOf !== ord) {
         s.homeOf = ord;

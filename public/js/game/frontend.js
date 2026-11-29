@@ -29,11 +29,12 @@ function optionsColumn(def, frameBackground) {
 }
 
 export class FrontEnd {
-  constructor(game, { skirmish, instant, leave, start, multiplayer }) {
+  constructor(game, { skirmish, instant, sandbox, leave, start, multiplayer }) {
     this.game = game;
     this.menus = game.menus;
     this.skirmish = skirmish;
     this.instant = instant;
+    this.sandbox = sandbox;
     this.leave = leave;
     this.start = start;
     this.openLobbies = multiplayer;
@@ -110,13 +111,24 @@ export class FrontEnd {
     return true;
   }
 
+  // Extra single player modes this edition adds below Skirmish Battles: Instant Battle and Sandbox.
+  extraModes() {
+    return [
+      this.instant && { id: 'IDC_INSTANT_BATTLE_BUTTON', label: 'Instant Battle', open: this.instant },
+      this.sandbox && { id: 'IDC_SANDBOX_BUTTON', label: 'Sandbox', open: this.sandbox }
+    ].filter(Boolean);
+  }
+
   async single() {
-    const def = this.instant ? (await loadDialogs())?.dialogs.get('IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG') : null,
-      slot = def ? instantSlot(def) : null;
+    const modes = this.extraModes();
+    const def = modes.length ? (await loadDialogs())?.dialogs.get('IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG') : null,
+      slots = def ? extraSlots(def, modes.length) : null;
     const dlg = await this.screen(
       'IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG',
       ['IDC_HINT_LIST', 'IDC_DEBUG_LOAD_SKIRMISH_MAP_BUTTON'],
-      slot ? { extra: [{ kind: 'PUSHBUTTON', text: '', id: 'IDC_INSTANT_BATTLE_BUTTON', fontOf: 'IDC_SKIRMISH_GAMES_BUTTON', ...slot, style: '' }] } : {}
+      slots
+        ? { extra: modes.map((mode, i) => ({ kind: 'PUSHBUTTON', text: '', id: mode.id, fontOf: 'IDC_SKIRMISH_GAMES_BUTTON', ...slots[i], style: '' })) }
+        : {}
     );
     if (!dlg) return;
     dlg.on('IDC_NEW_CAMPAIGN_BUTTON', () => this.newCampaign(dlg));
@@ -132,58 +144,74 @@ export class FrontEnd {
       if (!ok) show(true);
     });
     dlg.on('IDC_BACK_BUTTON_MAIN', () => this.menus.pop());
-    if (slot) {
-      const own = dlg.ctl('IDC_INSTANT_BATTLE_BUTTON'),
-        back = dlg.ctl('IDC_BACK_BUTTON_MAIN'),
-        like = dlg.ctl('IDC_SKIRMISH_GAMES_BUTTON');
-      const bg = dlg.el.querySelector('.dlg-bg');
-      if (own && back && like && bg) {
-        const bx = parseFloat(back.style.left),
-          by = parseFloat(back.style.top),
-          bw = parseFloat(back.style.width),
-          bh = parseFloat(back.style.height),
-          pad = 8,
-          copy = document.createElement('div');
-        copy.className = 'dlg-bg';
-        Object.assign(copy.style, {
-          position: 'absolute',
-          left: bx - pad + 'px',
-          top: slot.y - (by - parseFloat(own.style.top)) - pad + 'px',
-          width: bw + 2 * pad + 'px',
-          height: bh + 2 * pad + 'px',
-          backgroundImage: bg.style.backgroundImage,
-          backgroundSize: bg.style.width + ' ' + bg.style.height,
-          backgroundPosition: `${pad - bx}px ${pad - by}px`,
-          backgroundRepeat: 'no-repeat'
-        });
-        bg.after(copy);
-        for (const k of ['left', 'width', 'height']) own.style[k] = back.style[k];
-        for (const k of ['--up', '--over', '--down', '--off']) {
-          const v = back.style.getPropertyValue(k);
-          if (v) own.style.setProperty(k, v);
-        }
-        own.style.backgroundImage = back.style.backgroundImage;
-        const top = own.style.top;
-        own.style.top = back.style.top;
-        back.style.top = top;
-        copy.style.top = parseFloat(top) - pad + 'px';
+    if (slots) {
+      this.stackBelowSkirmish(dlg, modes);
+      for (const mode of modes) {
+        dlg.setText(mode.id, mode.label);
+        dlg.on(mode.id, () => this.runMode(mode, show));
       }
-      dlg.setText('IDC_INSTANT_BATTLE_BUTTON', 'Instant Battle');
-      dlg.on('IDC_INSTANT_BATTLE_BUTTON', () => this.runInstant(show));
-    } else if (this.instant) this.instantEntry(dlg, show);
+    } else modes.forEach((mode, i) => this.extraEntry(dlg, mode, i, modes.length, show));
   }
 
-  async runInstant(show) {
+  // The added buttons take Back's place one under another, each on a copy of Back's pad from the panel art, and Back
+  // moves to the bottom.
+  stackBelowSkirmish(dlg, modes) {
+    const back = dlg.ctl('IDC_BACK_BUTTON_MAIN'),
+      first = dlg.ctl(modes[0].id),
+      bg = dlg.el.querySelector('.dlg-bg');
+    if (!back || !first || !bg) return;
+    const bx = parseFloat(back.style.left),
+      by = parseFloat(back.style.top),
+      bw = parseFloat(back.style.width),
+      bh = parseFloat(back.style.height),
+      pad = 8;
+    const padAt = top => {
+      const copy = document.createElement('div');
+      copy.className = 'dlg-bg';
+      Object.assign(copy.style, {
+        position: 'absolute',
+        left: bx - pad + 'px',
+        top: top - pad + 'px',
+        width: bw + 2 * pad + 'px',
+        height: bh + 2 * pad + 'px',
+        backgroundImage: bg.style.backgroundImage,
+        backgroundSize: bg.style.width + ' ' + bg.style.height,
+        backgroundPosition: `${pad - bx}px ${pad - by}px`,
+        backgroundRepeat: 'no-repeat'
+      });
+      bg.after(copy);
+    };
+    // the rows below Back's own pad get copies of it; Back itself goes to the last row
+    const rowStep = parseFloat(first.style.top) - by;
+    const rows = modes.map((_, i) => by + i * rowStep);
+    const backTop = by + modes.length * rowStep;
+    for (const top of [...rows.slice(1), backTop]) padAt(top);
+    modes.forEach((mode, i) => {
+      const own = dlg.ctl(mode.id);
+      if (!own) return;
+      for (const k of ['left', 'width', 'height']) own.style[k] = back.style[k];
+      for (const k of ['--up', '--over', '--down', '--off']) {
+        const v = back.style.getPropertyValue(k);
+        if (v) own.style.setProperty(k, v);
+      }
+      own.style.backgroundImage = back.style.backgroundImage;
+      own.style.top = rows[i] + 'px';
+    });
+    back.style.top = backTop + 'px';
+  }
+
+  async runMode(mode, show) {
     this.game.audio.unlock();
     show(false);
-    const ok = await this.instant(() => show(true)).catch(e => {
-      console.warn('instant battle', e);
+    const ok = await mode.open(() => show(true)).catch(e => {
+      console.warn(mode.label, e);
       return false;
     });
     if (!ok) show(true);
   }
 
-  instantEntry(dlg, show) {
+  // Without room below Skirmish Battles in a column of equal buttons, the column moves up a step for each added one.
+  extraEntry(dlg, mode, index, count, show) {
     const box = id => dlg.def.controls.find(c => c.id === id);
     const skirmish = box('IDC_SKIRMISH_GAMES_BUTTON'),
       back = box('IDC_BACK_BUTTON_MAIN');
@@ -195,17 +223,16 @@ export class FrontEnd {
       .sort((a, b) => a - b);
     const gaps = ys.slice(1).map((y, i) => y - ys[i]).filter(d => d > 0),
       gap = gaps.length ? Math.min(...gaps) : back.y - skirmish.y,
-      fits = back.y - skirmish.y >= 2 * gap;
-    let y = skirmish.y + gap;
-    if (!fits) {
-      y = skirmish.y;
+      room = Math.max(0, Math.floor((back.y - skirmish.y) / gap) - 1),
+      lift = Math.max(0, count - room);
+    if (index === 0 && lift)
       for (const id of ['IDC_STATIC_OPTIONS', 'IDC_NEW_CAMPAIGN_BUTTON', 'IDC_CUSTOM_CAMPAIGN_BUTTON', 'IDC_SKIRMISH_GAMES_BUTTON']) {
         const c = box(id),
           e = dlg.ctl(id);
-        if (c && e) e.style.top = c.y - gap + 'px';
+        if (c && e) e.style.top = c.y - lift * gap + 'px';
       }
-    }
-    this.menus.extra(dlg, 'IDC_SKIRMISH_GAMES_BUTTON', 'Instant Battle', skirmish.x, y, skirmish.w, () => this.runInstant(show));
+    const y = skirmish.y - lift * gap + (index + 1) * gap;
+    this.menus.extra(dlg, 'IDC_SKIRMISH_GAMES_BUTTON', mode.label, skirmish.x, y, skirmish.w, () => this.runMode(mode, show));
   }
 
   async multiplayer() {
@@ -291,7 +318,7 @@ export class FrontEnd {
   }
 }
 
-function instantSlot(def) {
+function extraSlots(def, count) {
   const box = id => def.controls.find(c => c.id === id),
     skirmish = box('IDC_SKIRMISH_GAMES_BUTTON'),
     back = box('IDC_BACK_BUTTON_MAIN');
@@ -301,5 +328,6 @@ function instantSlot(def) {
     .filter(Boolean)
     .every(c => c.x === skirmish.x);
   if (column) return null;
-  return { x: back.x, y: back.y + (back.y - skirmish.y), w: back.w, h: back.h };
+  const step = back.y - skirmish.y;
+  return Array.from({ length: count }, (_, i) => ({ x: back.x, y: back.y + (i + 1) * step, w: back.w, h: back.h }));
 }

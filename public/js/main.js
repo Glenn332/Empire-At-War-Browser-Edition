@@ -51,6 +51,8 @@ import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
 import { InstantBattle, placeInstantBattle, shipsOf, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
+import { openSandbox, sandboxSetup, defaultSandboxTeams } from './game/sandboxmenu.js';
+import { Sandbox, spaceSandboxWorld } from './game/sandbox.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress } from './game/loadscreen.js';
@@ -177,7 +179,7 @@ function endGame(next) {
     } catch (e) {
       console.warn('ending the game', e);
     }
-    for (const part of [g.tacticalMovies, g.tutorialFx]) {
+    for (const part of [g.tacticalMovies, g.tutorialFx, g.sandbox]) {
       try {
         part?.dispose?.();
       } catch (e) {
@@ -297,11 +299,12 @@ class Game {
     const names = (this.artNames = new Set()),
       seen = (this.artSeen = new Set()),
       later = [];
-    const instant = this.setup.instant;
+    const instant = this.setup.instant,
+      bare = instant || this.setup.sandbox;
     if (instant)
       for (const army of instant.armies || [])
         for (const n of army || []) for (const t of shipsOf(db.type(n))) modelsForType(t, factions, names, seen, null);
-    if (!this.setup.attract && !this.setup.campaign && !instant)
+    if (!this.setup.attract && !this.setup.campaign && !bare)
       for (const f of factions) modelsForType(stationType(f), factions, names, seen, later);
     const cb = this.setup.campaign;
     if (cb)
@@ -320,7 +323,7 @@ class Game {
         [...(cb.storyPlots || []).map(p => p.name), this.setup.tacticalStoryPlot, 'SANDBOX_STANDARD.XML'].filter(Boolean)
       ))
         modelsForType(t, factions, names, seen, null);
-    if (!this.setup.attract && !this.setup.campaign && !instant)
+    if (!this.setup.attract && !this.setup.campaign && !bare)
       for (const f of factions)
         for (const k of ['Standalone_Space_Maps_Special_Weapon_A', 'Standalone_Space_Maps_Special_Weapon_B']) {
           const t = db.faction(f) && db.type(db.faction(f).str(k).trim());
@@ -341,7 +344,7 @@ class Game {
               if (t) modelsForType(t, factions, superweaponAssets, new Set(), null);
             }
     for (const name of superweaponAssets) names.add(name);
-    if (!this.setup.attract && !instant)
+    if (!this.setup.attract && !bare)
       for (const o of map.objects) {
         if (!/^TEAM_\d\d_/i.test(o.type.name) || !o.type.has('Marker_For_Specific_Object_Type')) continue;
         for (const f of factions) {
@@ -485,7 +488,7 @@ class Game {
     world.fog = this.setup.fog !== false;
     world.onEvent = (kind, data) => this.onEvent(kind, data);
 
-    world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant;
+    world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.sandbox;
     world.campaign = !!this.setup.campaign;
     world.tacticalRules = setTacticalRules({ campaign: !!this.setup.campaign, skirmish: !!this.setup.campaign?.skirmishRules, corrupted: (this.setup.campaign?.corruption ?? -1) !== -1 });
     await installTacticalBattle(this);
@@ -508,6 +511,7 @@ class Game {
       this.instant = new InstantBattle(this, this.setup.restore ? new Map() : placeInstantBattle(world, teams, this.setup));
       world.radarAlways = true;
     }
+    if (this.setup.sandbox) world.radarAlways = true;
     if (this.setup.campaign) {
       const cbk = this.setup.campaign;
       await loadBlackMarket();
@@ -711,6 +715,9 @@ class Game {
     else if (this.instant) {
       this.message(`${db.t(map.textId) || map.planet} — the last fleet standing wins`);
       this.instant.intro();
+    } else if (this.setup.sandbox) {
+      this.message(`${db.t(map.textId) || map.planet} — sandbox`);
+      this.sandbox = new Sandbox(this, spaceSandboxWorld(this));
     } else if (this.campaignBook && (this.setup.campaign?.linked?.cinematic ?? 1) === 1) campaignIntro(this);
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
@@ -1090,6 +1097,7 @@ class Game {
         w.mapObjects.set(mapIndex, [new TacticalMarker(o, () => w.neutral)]);
       const team = /^TEAM_(\d\d)_/.exec(n);
       if (this.setup.instant && (team || leftOutOfInstant(o.type))) continue;
+      if (this.setup.sandbox && team) continue;
       if (team) {
         const t = teams[+team[1]];
         if (!t || !t.players.length) continue;
@@ -1884,7 +1892,10 @@ class Game {
       else G.deadline = performance.now() + AI_STEP_MS;
     }
     try {
-      for (let i = 0; i < n; i++) ais[(first + i) % n].update(TICK);
+      for (let i = 0; i < n; i++) {
+        const ai = ais[(first + i) % n];
+        if (!this.sandbox?.commanderIdle(ai.player)) ai.update(TICK);
+      }
     } finally {
       if (G) {
         G.deadline = undefined;
@@ -2737,6 +2748,20 @@ async function boot() {
         });
       return;
     }
+    if (params.has('sandbox')) {
+      const land = params.get('mode') === 'land' && quickLand.length,
+        list = land ? [...quickLand, ...customMaps.land] : [...quickSpace, ...customMaps.space],
+        want = (params.get('map') || (land ? 'TATOOINE' : 'KUAT')).toUpperCase();
+      launch(
+        sandboxSetup({
+          mode: land ? 'land' : 'space',
+          mapFile: list.find(m => m.toUpperCase().includes(want)) || list[0],
+          teams: defaultSandboxTeams(FACTIONS),
+          fog: getFog()
+        })
+      );
+      return;
+    }
     if (params.get('mode') === 'land' && quickLand.length) {
       const want = (params.get('map') || 'TATOOINE').toUpperCase();
       const all = players.map(p => ({ ...p }));
@@ -3186,6 +3211,18 @@ async function boot() {
         launch(setup);
       }
     });
+  const sandbox = cancel =>
+    openSandbox({
+      spaceMaps: [...maps, ...customMaps.space.filter(m => !maps.includes(m))],
+      landMaps: [...landMaps, ...customMaps.land.filter(m => !landMaps.includes(m))],
+      factions: FACTIONS,
+      cancel,
+      start: setup => {
+        audio.unlock();
+        leaveFor(setup.mode);
+        launch(setup);
+      }
+    });
   const multiplayer = async kind => {
     leaveFor('multiplayer');
     hideSplash();
@@ -3211,6 +3248,7 @@ async function boot() {
   const exits = {
     lobby,
     instant,
+    sandbox,
     multiplayer,
     load: loadSave,
     start: setup => {
@@ -3360,7 +3398,7 @@ async function boot() {
   await mainMenu();
 }
 
-async function startFrontEnd(mapFile, { lobby, instant, multiplayer, load, start }) {
+async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, load, start }) {
   if (!(await loadMap(mapFile).catch(() => null))) return false;
   const land = (await loadMapHeader(mapFile).catch(() => null))?.kind === 1;
   const attractSetup = {
@@ -3389,6 +3427,7 @@ async function startFrontEnd(mapFile, { lobby, instant, multiplayer, load, start
   const front = (game.front = new FrontEnd(game, {
     skirmish: cancel => lobby(cancel),
     instant: cancel => instant(cancel),
+    sandbox: cancel => sandbox(cancel),
     multiplayer,
     start,
     leave: () => leaveTo('index.html')

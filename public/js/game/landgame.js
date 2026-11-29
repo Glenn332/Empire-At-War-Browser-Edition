@@ -8,6 +8,7 @@ import { mpBattleParent } from './galacticmpbattle.js';
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
+import { Sandbox, landSandboxWorld } from './sandbox.js';
 import { loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
@@ -843,6 +844,8 @@ export class LandGame {
             const { pt } = await world.addCapturePoint(o);
             pt.hostile = hostileOwner(o.type, o);
             world.mapObjects.set(mapIndex, [{ point: pt }]);
+          } else if (setup.sandbox && team) {
+            // a sandbox starts with no bases or team points: the player places what the battle needs
           } else if (team && /^REINFORCEMENT_POINT/i.test(team[2]) && db.type(team[2])) {
             if (side >= 0) await world.addPoint(o, side, db.type(team[2]));
           } else if (team && o.type.has('Marker_For_Specific_Object_Type')) {
@@ -911,50 +914,7 @@ export class LandGame {
             }
           } else if (beh(o.type).has('WALL') && (await addWall(world, o))) {
           } else if (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o))) {
-          } else {
-            const file = o.type.str('Land_Model_Name');
-            if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
-              const inst = await loadModel(file).catch(() => null);
-              if (inst) {
-                const grp = new THREE.Group();
-                grp.add(inst.root);
-                grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
-                placeRotation(grp, o.rot);
-                grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
-                scene.add(grp);
-                grp.userData.casts = true;
-                {
-                  const ghost = inst.meshByName.get('STEALTH');
-                  if (ghost) ghost.visible = false;
-                }
-                const idle = beh(o.type).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
-                if (idle) (this.propAnims ||= []).push(this.propEntry(grp, inst, new AnimState(inst, idle, { loop: true, speed: o.type.num('Idle_Anim_00_Rate_Mod', 1) })));
-                grp.updateMatrixWorld(true);
-                if (!idle) {
-                  grp.traverse(x => {
-                    x.matrixAutoUpdate = false;
-                  });
-                  grp.matrixWorldAutoUpdate = false;
-                }
-                const entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false };
-                (this.props ||= []).push(entry);
-                world.bonusSource(o.type, side);
-                if (o.hint) {
-                  const prop = new TacticalMarker(o, () => world.sidePlayers[world.wild]);
-                  prop.members = [entry];
-                  prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
-                  world.mapObjects.set(mapIndex, [prop]);
-                }
-                if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
-                  const cells = [],
-                    c = world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
-                  const prop = world.mapObjects.get(mapIndex)?.[0]?.prop;
-                  if (prop) prop.cells = cells;
-                  if (c) (this.propBlocks ||= new Map()).set(o.type.name, (this.propBlocks.get(o.type.name) || 0) + c);
-                }
-              }
-            }
-          }
+          } else await this.addProp(o, side, mapIndex);
         } catch (e) {
           console.warn('map object', name, e);
         }
@@ -1018,7 +978,7 @@ export class LandGame {
           return this.loadedLand.squads[q]?.members[m] || null;
         });
     } else if (save) this.loadedLand = await this.landRestore(save);
-    else if (this.netRole !== 'client')
+    else if (this.netRole !== 'client' && !setup.sandbox)
       await Promise.all(
         sides.flatMap(side => {
           const enemy = sides.find(o => !world.ally(o, side)) ?? side,
@@ -1332,8 +1292,61 @@ export class LandGame {
     this.bench?.restart();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
-    if (!setup.campaign)
+    if (setup.sandbox) {
+      this.say('Sandbox');
+      this.sandbox = new Sandbox(this, landSandboxWorld(this));
+    } else if (!setup.campaign)
       this.say('Take reinforcement points with infantry, build from your command centre, destroy the enemy command centre');
+  }
+
+  // A map prop: its model placed as the map has it, an idle animation when it has one, and the ground it blocks.
+  // Map objects and props the sandbox places both come here; mapIndex is -1 for a sandbox prop. Returns the entry.
+  async addProp(o, side = -1, mapIndex = -1) {
+    let entry = null;
+    const file = o.type.str('Land_Model_Name');
+    if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
+      const inst = await loadModel(file).catch(() => null);
+      if (inst) {
+        const grp = new THREE.Group();
+        grp.add(inst.root);
+        grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
+        placeRotation(grp, o.rot);
+        grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
+        this.scene.add(grp);
+        grp.userData.casts = true;
+        {
+          const ghost = inst.meshByName.get('STEALTH');
+          if (ghost) ghost.visible = false;
+        }
+        const idle = beh(o.type).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
+        if (idle) (this.propAnims ||= []).push(this.propEntry(grp, inst, new AnimState(inst, idle, { loop: true, speed: o.type.num('Idle_Anim_00_Rate_Mod', 1) })));
+        grp.updateMatrixWorld(true);
+        if (!idle) {
+          grp.traverse(x => {
+            x.matrixAutoUpdate = false;
+          });
+          grp.matrixWorldAutoUpdate = false;
+        }
+        entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false, cells: null };
+        (this.props ||= []).push(entry);
+        this.world.bonusSource(o.type, side);
+        if (o.hint) {
+          const prop = new TacticalMarker(o, () => this.world.sidePlayers[this.world.wild]);
+          prop.members = [entry];
+          prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
+          this.world.mapObjects.set(mapIndex, [prop]);
+        }
+        if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
+          const cells = [],
+            c = this.world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
+          entry.cells = cells;
+          const prop = this.world.mapObjects.get(mapIndex)?.[0]?.prop;
+          if (prop) prop.cells = cells;
+          if (c) (this.propBlocks ||= new Map()).set(o.type.name, (this.propBlocks.get(o.type.name) || 0) + c);
+        }
+      }
+    }
+    return entry;
   }
 
   landSnapshot(name, { version, build }) {
@@ -3198,6 +3211,7 @@ export class LandGame {
     this.shooter?.tick(dt);
     this.players.forEach((p, i) => {
       if ((p.human && !(this.shooter && i === this.me)) || w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
+      if (this.sandbox?.commanderIdle(i)) return;
       const ai = this.ai[i];
       const led = this.goals ? this.goals.tick(i, dt) : false;
       ai.led = led;
@@ -3260,7 +3274,7 @@ export class LandGame {
         this.spectatorView?.finished(w.winner);
         this.end(true);
       }
-    } else if (!this.over && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
+    } else if (!this.over && !this.sandbox && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
       if (this.lock && w.winner === undefined) this.knockedOut();
       else this.end(w.winner === this.myTeam);
     }
