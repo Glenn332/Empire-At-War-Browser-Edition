@@ -535,8 +535,8 @@ export class SelectionRings {
       .str('Selection_Blob_RGBA')
       .split(',')
       .map(v => parseFloat(v) / 255);
-    const factionColor =
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2], THREE.SRGBColorSpace) : null;
+    // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
+    const factionColor = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : null;
     this.color = (
       rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
     ).lerp(new THREE.Color(1, 1, 1), 0.5);
