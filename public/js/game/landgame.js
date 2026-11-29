@@ -2388,7 +2388,13 @@ export class LandGame {
     return g;
   }
 
-  landGhost(type, scene) {
+  // A unit's own model, for a ghost where it does not come down in a landing craft (sandbox placement).
+  ownLook(type) {
+    const body = type.has('Land_Model_Name') ? type : db.type(type.list('Company_Units').find(name => db.type(name)?.has('Land_Model_Name')) || '');
+    return body ? { file: body.str('Land_Model_Name'), scale: body.num('Scale_Factor', 1) } : null;
+  }
+
+  landGhost(type, scene, own = false) {
     this.ghostMat ||= new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -2399,7 +2405,7 @@ export class LandGame {
         'uniform vec3 tint; varying vec3 vN, vP; void main() { float f = abs(dot(normalize(vN), normalize(cameraPosition - vP))); gl_FragColor = vec4(tint * (0.55 + 0.75 * (1.0 - f)), 0.3 + 0.4 * (1.0 - f)); }'
     });
     const mat = this.ghostMat.clone(),
-      c = this.world.craftOf(type.name),
+      c = own ? this.ownLook(type) : this.world.craftOf(type.name),
       holder = new THREE.Group();
     const gh = { type, holder, mat, r: 0 };
     holder.visible = false;
@@ -2456,7 +2462,7 @@ export class LandGame {
     let extra = 0;
     return list.map((t, i) => {
       const p = pts[i];
-      p.why = w.cantReinforce(this.me, t.name, p.x, p.y, extra);
+      p.why = this.ui.placeCustom ? '' : w.cantReinforce(this.me, t.name, p.x, p.y, extra);
       extra += w.popOf(t);
       return p;
     });
@@ -2759,6 +2765,15 @@ export class LandGame {
         this.audio.play('GUI_Bad_Sound');
         ui.placing = null;
         this.hudTimer = 0;
+        return;
+      }
+      // A sandbox placement hands the spots over, and stays on for another click when it says so.
+      if (ui.placeCustom) {
+        const keep = ui.placeCustom.onPlace(
+          list.map((type, i) => ({ type, x: at[i].x, y: at[i].y })),
+          this.placeFace || 0
+        );
+        if (!keep) ui.placing = ui.placeList = ui.placeCustom = null;
         return;
       }
       list.forEach((t, i) => this.command({ c: 'reinforce', type: t.name, x: at[i].x, y: at[i].y, h: this.placeFace || 0 }));
@@ -4814,7 +4829,7 @@ export class LandGame {
       for (let i = 0; i < list.length; i++)
         if (!G[i] || G[i].type !== list[i]) {
           if (G[i]) scene.remove(G[i].holder);
-          G[i] = this.landGhost(list[i], scene);
+          G[i] = this.landGhost(list[i], scene, !!ui.placeCustom);
         }
       const m = ui.mouse,
         g2 = list.length && (m.inside || ui.dragPlace) ? this.groundAt(m.x, m.y) : null;
@@ -4903,7 +4918,7 @@ export class LandGame {
     this.zoneGeo ||= new THREE.RingGeometry(0.985, 1, 64);
     this.zoneMat ||= new THREE.MeshBasicMaterial({ color: 0xffd421, transparent: true, opacity: 0.8, depthTest: false });
     k = 0;
-    if (this.ui.placing)
+    if (this.ui.placing && !this.ui.placeCustom)
       for (const p of w.points) {
         if (!(p.side >= 0 && w.ally(p.side, me)) || !p.reinforce) continue;
         const z = this.zones[k] || (this.zones[k] = new THREE.Mesh(this.zoneGeo, this.zoneMat));

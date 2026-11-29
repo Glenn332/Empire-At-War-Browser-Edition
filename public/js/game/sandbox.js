@@ -7,6 +7,7 @@
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { SkirmishAI } from './ai.js';
+import { orderStop } from './orders.js';
 import { PALETTE } from './slotrows.js';
 import { setSide } from './landabilities.js';
 import { sandboxCatalogue, catalogueFactions, labelOf, SANDBOX_UNIT_GROUPS, SANDBOX_OBJECT_GROUPS } from './sandboxroster.js';
@@ -61,8 +62,13 @@ export class Sandbox {
     // The team slots in play; the battle holds more that the Teams panel can add.
     this.active = new Set([...Array(game.setup.sandbox.active ?? world.teamCount).keys()]);
     this.active.add(this.team);
+    // Teams are called by the order they came into the battle in, not by their slot.
+    this.numbers = new Map(this.activeTeams().map((index, order) => [index, order + 1]));
     this.calm = new Set();
     this.shielded = new Set();
+    // Every team starts with its units standing still: no computer commander and no engaging on their own.
+    for (let index = 0; index < world.teamCount; index++) this.setCalm(index, true);
+    this.hookScripts();
     this.placed = [];
     this.view = {
       panel: '',
@@ -72,6 +78,7 @@ export class Sandbox {
       count: 1
     };
     this.armed = null;
+    this.shiftHeld = false;
     this.stats = new SandboxStats();
     this.statsReady = this.stats.load().catch(e => console.warn('sandbox stats', e));
     this.build();
@@ -139,6 +146,8 @@ export class Sandbox {
     };
     // Typing in a panel must not reach the battle's hot keys.
     for (const type of ['keydown', 'keyup']) on(this.root, type, event => event.stopPropagation());
+    // Shift held while clicking keeps placing, as when calling in reinforcements.
+    for (const type of ['keydown', 'keyup']) on(window, type, event => (this.shiftHeld = event.shiftKey), true);
     on(
       window,
       'keydown',
@@ -152,13 +161,6 @@ export class Sandbox {
       },
       true
     );
-    on(window, 'mousedown', event => this.placeClick(event), true);
-    on(window, 'contextmenu', event => {
-      if (this.armed && this.onBattlefield(event)) event.preventDefault();
-    });
-    on(window, 'mousemove', event => {
-      this.mouse = { x: event.clientX, y: event.clientY };
-    });
   }
 
   open(panel) {
@@ -199,19 +201,29 @@ export class Sandbox {
   }
 
   showTeam() {
-    const team = this.world.teamInfo(this.team);
+    const team = this.teamInfo(this.team);
     this.railTeam.style.setProperty('--team', team.color);
     this.railTeam.title = `Placing for ${team.label}`;
   }
 
   activeTeams() {
-    return [...this.active].sort((a, b) => a - b);
+    return [...this.active].sort((a, b) => (this.numbers?.get(a) ?? a) - (this.numbers?.get(b) ?? b));
+  }
+
+  teamInfo(index) {
+    return { ...this.world.teamInfo(index), label: `Team ${this.numbers.get(index) ?? index + 1}` };
+  }
+
+  // The battle's AI scripts (the free store and AI plans) leave a team alone while its commander is off.
+  hookScripts() {
+    const host = this.game.scripts?.host || this.game.scripts;
+    if (host && host.commanderIdle === undefined) host.commanderIdle = who => !!who && this.commanderIdle(who);
   }
 
   teamChips(onPick) {
     const chips = element('div', 'sb-chips');
     for (const index of this.activeTeams()) {
-      const info = this.world.teamInfo(index);
+      const info = this.teamInfo(index);
       const chip = button(index === this.team ? 'sb-on' : '', info.label, () => {
         this.team = index;
         this.showTeam();
@@ -264,7 +276,7 @@ export class Sandbox {
       counts.appendChild(
         button(this.view.count === count ? 'sb-on' : '', '×' + count, () => {
           this.view.count = count;
-          this.updatePlacingNote();
+          if (this.armed) this.arm(this.armed.row);
           this.render();
         })
       );
@@ -326,9 +338,17 @@ export class Sandbox {
 
   // ---- placing ----------------------------------------------------------------------------------------------------
 
+  // Placing goes through the battle's own reinforcement placement: ghosts on the ground, a formation for several,
+  // the wheel to turn them and a press-and-drag to stretch them into a line. Each click places; it stays on until
+  // a right click or Esc.
   arm(row) {
     this.armed = { row };
-    document.body.style.cursor = 'crosshair';
+    const types = Array.from({ length: this.view.count }, () => row.type);
+    this.world.startPlacing(types, (spots, facing) => {
+      this.placeSpots(row, spots, facing);
+      if (!this.shiftHeld) queueMicrotask(() => this.disarm());
+      return this.shiftHeld;
+    });
     this.updatePlacingNote();
     playSound(this.game, 'GUI_Generic_Button_Select');
   }
@@ -336,7 +356,7 @@ export class Sandbox {
   disarm() {
     if (!this.armed) return;
     this.armed = null;
-    document.body.style.cursor = '';
+    this.world.stopPlacing();
     this.placingNote.hidden = true;
     if (this.view.panel === 'units' || this.view.panel === 'objects') this.render();
   }
@@ -350,29 +370,25 @@ export class Sandbox {
       'Click to place ',
       Object.assign(element('b'), { textContent: (this.view.count > 1 ? this.view.count + ' × ' : '') + row.label }),
       prop ? '' : ' for ',
-      prop ? '' : Object.assign(element('b'), { textContent: this.world.teamInfo(this.team).label }),
-      ' · right click or Esc to stop'
+      prop ? '' : Object.assign(element('b'), { textContent: this.teamInfo(this.team).label }),
+      ' · drag for a line, wheel to turn · hold Shift to place more · right click or Esc to cancel'
     );
     this.placingNote.hidden = false;
   }
 
-  onBattlefield(event) {
-    const target = event.target;
-    return target instanceof HTMLCanvasElement || target?.id === 'hud' || target === document.body;
-  }
-
-  placeClick(event) {
-    if (!this.armed || !this.onBattlefield(event) || this.root.contains(event.target)) return;
-    event.stopPropagation();
-    event.preventDefault();
-    if (event.button === 2) {
-      this.disarm();
-      return;
+  async placeSpots(row, spots, facing) {
+    const team = row.group === 'prop' ? -1 : this.team;
+    for (const spot of spots) {
+      try {
+        const made = await this.world.spawn(row, team, spot.x, spot.y, facing);
+        for (const entity of made) this.placed.push({ entity, row });
+      } catch (error) {
+        console.warn('sandbox place', row.name, error);
+        this.game.message?.(`${row.label} could not be placed`, 'bad');
+        return;
+      }
     }
-    if (event.button !== 0) return;
-    const at = this.world.groundAt(event.clientX, event.clientY);
-    if (!at) return;
-    this.place(this.armed.row, at, event.shiftKey ? 1 : this.view.count);
+    this.sweepTeams();
   }
 
   async place(row, at, count) {
@@ -404,7 +420,7 @@ export class Sandbox {
   renderTeams() {
     const controlled = this.world.controlled();
     for (const index of this.activeTeams()) {
-      const info = this.world.teamInfo(index);
+      const info = this.teamInfo(index);
       const card = element('div', 'sb-team-card' + (index === this.team ? ' sb-on' : ''));
       card.style.setProperty('--team', info.color);
       const name = element('div', 'sb-team-name');
@@ -488,21 +504,21 @@ export class Sandbox {
     const faction = element('select', 'sb-select');
     const seen = new Set();
     for (const index of free) {
-      const name = this.world.teamInfo(index).faction;
+      const name = this.teamInfo(index).faction;
       if (seen.has(name)) continue;
       seen.add(name);
       const option = element('option', '', factionLabel(name));
       option.value = String(index);
       faction.appendChild(option);
     }
-    const pickedFaction = this.world.teamInfo(pick.slot).faction;
-    faction.value = String(free.find(index => this.world.teamInfo(index).faction === pickedFaction));
+    const pickedFaction = this.teamInfo(pick.slot).faction;
+    faction.value = String(free.find(index => this.teamInfo(index).faction === pickedFaction));
     faction.onchange = () => {
       pick.slot = +faction.value;
     };
-    const taken = new Set(this.activeTeams().map(index => this.world.teamInfo(index).color.toLowerCase()));
+    const taken = new Set(this.activeTeams().map(index => this.teamInfo(index).color.toLowerCase()));
     const colors = TEAM_COLORS.filter(color => !taken.has(color.toLowerCase()));
-    if (!colors.includes(pick.color)) pick.color = colors[0] || this.world.teamInfo(pick.slot).color;
+    if (!colors.includes(pick.color)) pick.color = colors[0] || this.teamInfo(pick.slot).color;
     const swatches = element('div', 'sb-swatches');
     for (const color of colors) {
       const swatch = element('button', 'sb-swatch' + (color === pick.color ? ' sb-on' : ''));
@@ -529,6 +545,10 @@ export class Sandbox {
 
   addTeam(index, color) {
     if (color) this.world.setColor(index, color);
+    const taken = new Set(this.numbers.values());
+    let number = 1;
+    while (taken.has(number)) number++;
+    this.numbers.set(index, number);
     this.active.add(index);
     this.team = index;
     this.showTeam();
@@ -542,6 +562,7 @@ export class Sandbox {
     this.setCalm(index, false);
     this.shielded.delete(index);
     this.active.delete(index);
+    this.numbers.delete(index);
     const first = this.activeTeams()[0];
     if (this.world.controlled() === index) this.world.control(first);
     if (this.team === index) this.team = this.world.controlled();
@@ -558,17 +579,20 @@ export class Sandbox {
     if (on) {
       this.commanders.add(index);
       this.world.ensureCommander(index);
-    } else this.commanders.delete(index);
+    } else if (this.commanders.delete(index)) this.world.stopTeam(index);
   }
 
   setCalm(index, on) {
     if (on) this.calm.add(index);
     else this.calm.delete(index);
     this.world.setCalm(index, on);
+    if (on) this.world.dropTargets(index);
   }
 
   // New units of an invulnerable team are made invulnerable too.
   sweepTeams() {
+    this.hookScripts();
+    if (this.armed && !this.world.placingActive()) this.disarm();
     for (const index of this.shielded) this.world.setInvulnerable(index, true);
     if (this.view.panel === 'selection') this.refreshSelectionCount();
   }
@@ -622,7 +646,7 @@ export class Sandbox {
     const give = element('div', 'sb-row');
     const to = element('select', 'sb-select');
     for (const index of this.activeTeams()) {
-      const option = element('option', '', this.world.teamInfo(index).label);
+      const option = element('option', '', this.teamInfo(index).label);
       option.value = String(index);
       to.appendChild(option);
     }
@@ -974,7 +998,7 @@ export function spaceSandboxWorld(game) {
   return {
     mode: 'space',
     teamCount: game.setup.sandbox.teams,
-    teamOf: who => who?.id ?? -1,
+    teamOf: who => (typeof who === 'number' ? who : who?.id ?? -1),
     teamOfEntity: entity => entity.player?.id ?? -1,
     teamInfo(index) {
       const owner = player(index);
@@ -1004,6 +1028,13 @@ export function spaceSandboxWorld(game) {
       if (owner && !owner.human && !game.ais.some(ai => ai.player === owner)) game.ais.push(new SkirmishAI(world, owner, owner.difficulty || 'medium'));
     },
     groundAt: (x, y) => game.renderer.pickGround(x, y),
+    startPlacing(types, onPlace) {
+      game.ui.startCustomPlacing(types, onPlace);
+    },
+    stopPlacing() {
+      if (game.ui.placing?.onPlace) game.ui.cancelPlacing();
+    },
+    placingActive: () => !!game.ui.placing?.onPlace,
     center: () => ({ x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2 }),
     async spawn(row, index, x, y, heading) {
       const art = game.artFor(row.type);
@@ -1048,6 +1079,23 @@ export function spaceSandboxWorld(game) {
     },
     clearTeam(index) {
       for (const entity of alive()) if (entity.player?.id === index) remove(entity);
+    },
+    // Units that picked a target on their own let go of it; an attack the player ordered goes on.
+    dropTargets(index) {
+      for (const entity of alive()) {
+        if (entity.player?.id !== index || entity.order?.kind === 'attack') continue;
+        if (entity.order?.fs) orderStop([entity]);
+        if (entity.isSquad) {
+          entity.target = entity.fireTarget = null;
+          continue;
+        }
+        entity.target = null;
+        if (entity.enemies) entity.enemies.length = 0;
+        for (const hardpoint of entity.hardpoints || []) if (!hardpoint.manual) hardpoint.target = null;
+      }
+    },
+    stopTeam(index) {
+      orderStop(alive().filter(entity => entity.player?.id === index && entity.order?.kind !== 'idle'));
     },
     setCalm(index, on) {
       const owner = player(index);
@@ -1097,7 +1145,7 @@ export function landSandboxWorld(game) {
   return {
     mode: 'land',
     teamCount: game.setup.sandbox.teams,
-    teamOf: side => side,
+    teamOf: who => (typeof who === 'number' ? who : who?.id ?? who?.side ?? -1),
     teamOfEntity: squad => squad.side ?? -1,
     teamInfo(index) {
       return { label: `Team ${index + 1}`, color: game.players[index]?.color || '#c3ab02', faction: game.factions[index] || '' };
@@ -1120,6 +1168,21 @@ export function landSandboxWorld(game) {
     },
     ensureCommander() {},
     groundAt: (x, y) => game.groundAt(x, y),
+    startPlacing(types, onPlace) {
+      const ui = game.ui;
+      ui.placing = types[0];
+      ui.placeList = types;
+      ui.placeCustom = { onPlace };
+      game.hudTimer = 0;
+    },
+    stopPlacing() {
+      const ui = game.ui;
+      if (!ui.placeCustom) return;
+      if (ui.placeList?.length && ui.placing === ui.placeList[0]) ui.placing = null;
+      ui.placeList = null;
+      ui.placeCustom = null;
+    },
+    placingActive: () => !!game.ui.placeCustom && !!game.ui.placing,
     center: () => ({ x: ((world.n - 1) * 20) / 2, y: ((world.n - 1) * 20) / 2 }),
     async spawn(row, index, x, y, heading) {
       const spot = open(x, y),
@@ -1166,6 +1229,18 @@ export function landSandboxWorld(game) {
     },
     clearTeam(index) {
       for (const squad of squads()) if (squad.side === index) removeSquad(squad);
+    },
+    // Soldiers that picked a target on their own let go of it. A squad that turned on an attacker carries a leash
+    // back to where it stood and is stopped; an attack the player ordered (a foe without a leash) goes on.
+    dropTargets(index) {
+      for (const squad of squads()) {
+        if (squad.side !== index || squad.structure) continue;
+        if (squad.foe && squad.leash) world.stop(squad);
+        if (!squad.foe) for (const unit of squad.members) unit.target = null;
+      }
+    },
+    stopTeam(index) {
+      for (const squad of squads()) if (squad.side === index && !squad.structure) world.stop(squad);
     },
     setCalm(index, on) {
       world.calmSides ||= new Set();

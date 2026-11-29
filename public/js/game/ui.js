@@ -997,6 +997,23 @@ export class UI {
     if (this.placing && !this.placing.list.length) this.cancelPlacing();
   }
 
+  // A placement for another tool (the sandbox): the same ghosts, formation, wheel turning and drag line as calling in
+  // reinforcements, without the reinforcement pool, unit cap or reinforcement zones. onPlace gets the spots and facing
+  // of a click and returns whether to stay on for another.
+  startCustomPlacing(types, onPlace) {
+    this.cancelPlacing();
+    const pl = (this.placing = { list: [], ghosts: [], slots: [], dragging: false, ok: false, x: 0, y: 0, heading: 0, turned: false, why: '', onPlace });
+    for (const type of types) {
+      pl.list.push(type);
+      pl.ghosts.push(this.r.makeGhost(ghostModels(type)));
+    }
+    pl.slots = formation(
+      pl.ghosts.map(g => Math.max(40, g.radius || 0)),
+      30
+    );
+    this.hudTimer = 0;
+  }
+
   addPlacing(type) {
     const pl = this.placing;
     if (!pl || pl.dragging) {
@@ -1072,7 +1089,7 @@ export class UI {
     pl.ok = true;
     pl.ghosts.forEach((gh, i) => {
       const p = at[i],
-        why = this.world.cantReinforce(this.player, p.x, p.y, gh.radius || 0, pl.list[i], heading) || '';
+        why = pl.onPlace ? '' : this.world.cantReinforce(this.player, p.x, p.y, gh.radius || 0, pl.list[i], heading) || '';
       if (why && !pl.why) pl.why = why;
       gh.set(p.x, p.y, heading, !why);
     });
@@ -1095,6 +1112,15 @@ export class UI {
     if (!pl.ok) {
       this.game.message(pl.why || 'Cannot call reinforcements there', 'bad');
       this.game.audio.play('GUI_Bad_Sound');
+      return;
+    }
+    if (pl.onPlace) {
+      const keep = pl.onPlace(
+        pl.list.map((type, i) => ({ type, x: pl.at[i].x, y: pl.at[i].y })),
+        pl.face
+      );
+      pl.press = null;
+      if (!keep) this.cancelPlacing();
       return;
     }
     let r = null;
@@ -1869,7 +1895,7 @@ export class UI {
     if (this.placing) this.updatePlacing();
     if (this.moveDrag) this.updateMoveDrag();
     this.r.updateSelection(this.game.endScreen || this.track?.on ? [] : this.selection, this.player);
-    this.r.fogPlacing = !!this.placing;
+    this.r.fogPlacing = !!this.placing && !this.placing.onPlace;
     this.hudTimer -= dt;
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.15;

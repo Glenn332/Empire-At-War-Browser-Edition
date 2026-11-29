@@ -76,7 +76,7 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const state = {
     mode: saved.mode === 'land' && landMaps.length ? 'land' : spaceMaps.length ? 'space' : 'land',
     maps: { space: saved.maps?.space, land: saved.maps?.land },
-    fog: !!saved.fog,
+    fog: false,
     search: ''
   };
   for (const mode of ['space', 'land'])
@@ -155,7 +155,7 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   panel.append(head, body, foot);
 
   function remember() {
-    save({ mode: state.mode, maps: state.maps, fog: state.fog });
+    save({ mode: state.mode, maps: state.maps });
   }
   function close() {
     removeEventListener('keydown', onKey, true);

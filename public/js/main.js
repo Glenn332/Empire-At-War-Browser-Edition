@@ -2757,7 +2757,7 @@ async function boot() {
           mode: land ? 'land' : 'space',
           mapFile: list.find(m => m.toUpperCase().includes(want)) || list[0],
           factions: FACTIONS,
-          fog: getFog()
+          fog: params.get('fog') === '1'
         })
       );
       return;

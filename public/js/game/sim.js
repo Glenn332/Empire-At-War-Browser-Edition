@@ -6986,6 +6986,10 @@ export class World {
       s.scanTimer = 0;
       s.homeOf = null;
     }
+    // A sandbox team held from engaging on its own keeps only a target it was ordered to attack.
+    if (ord.kind !== 'attack' && this.calmTeams?.has(s.player.team)) {
+      tgt = s.target = s.fireTarget = null;
+    }
     s.cruise = undefined;
     const wing = ord.wing && (ord.kind === 'move' || ord.kind === 'attackmove' || ord.kind === 'attack') ? ord.wing : null,
       esc = wing && wing.escort && s.fighters[0] ? this.escortGoal(s, wing) : null;
