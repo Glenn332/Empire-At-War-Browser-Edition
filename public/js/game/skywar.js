@@ -49,7 +49,9 @@ export const SKY = {
   crash: { fighter: 24, bomber: 30 },
   retarget: 2,
   flyBy: { near: 320, each: 6, any: 1.1 },
-  strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 480, start: -2600, smooth: 220, dive: [-1000, -200], pull: [120, 800], drift: { along: 12, side: 7, up: 6, bank: 0.12, turn: 2.2 }, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
+  strafe: {
+    // a foe vehicle counts as this many soldiers when picking what a run goes for
+    vehicle: 5, first: [35, 60], every: [45, 75], behind: 0.55, speed: 480, start: -2600, smooth: 220, dive: [-1000, -200], pull: [120, 800], drift: { along: 12, side: 7, up: 6, bank: 0.12, turn: 2.2 }, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
   // ring radius behind the bases (back) or a share of the fog distance (fogRing), at least `apart` ship radii out;
   // stagger: how far round the ring each ship sits from straight behind its base; speed along the ring (units/s)
   capital: { back: 1400, apart: 1.6, fogRing: 0.45, stagger: 0.32, speed: 7, bob: 25, height: [1500, 2100], fogHeight: [0.4, 0.48], shot: [0.5, 1.3], guns: [2, 4], bolt: 1700, flash: 4 }
@@ -854,15 +856,20 @@ export class SkyWar {
   pickTarget(side) {
     const w = this.world,
       foes = w.units.filter(u => !u.dead && !u.inside && !u.flies && !u.structure && u.side >= 0 && u.side !== w.wild && !u.squad?.native && u.speed > 0 && !w.ally(u.side, side));
+    const V = SKY.strafe.vehicle,
+      car = o => !o.foot && o.kind !== 'INFANTRY';
+    // vehicles first: every vehicle is tried, then soldiers by chance
+    const cars = foes.filter(car),
+      tries = [...cars.slice(0, 24)];
+    for (let k = 0; k < 12 && foes.length; k++) tries.push(foes[Math.floor(Math.random() * foes.length)]);
     let best = null,
       bs = 1.5;
-    for (let k = 0; k < 18 && foes.length; k++) {
-      const u = foes[Math.floor(Math.random() * foes.length)];
+    for (const u of tries) {
       let s = 0;
       for (const o of w.units) {
         if (o.dead || o.inside || o.flies || o.side < 0 || Math.abs(o.x - u.x) > 70 || Math.abs(o.y - u.y) > 70) continue;
         if (Math.hypot(o.x - u.x, o.y - u.y) > 70) continue;
-        s += w.ally(o.side, side) ? -3 : 1;
+        s += w.ally(o.side, side) ? -3 : car(o) ? V : 1;
       }
       if (s > bs) {
         bs = s;

@@ -4042,6 +4042,7 @@ export class Shooter {
     const w = this.world;
     if (!this.padsDone && w.points.length) {
       this.padsDone = true;
+      this.easySlopes();
       this.padLayer();
       this.rockLayer();
     }
@@ -4354,7 +4355,16 @@ export class Shooter {
       q.crew.in = u;
       q.crew.claim = null;
     }
-    if (u !== this.body) q.noAI = false;
+    if (u !== this.body) {
+      q.noAI = false;
+      // drive off at once toward the nearest post to take (the side AI only picks the vehicle up on its next plan,
+      // which left a freshly crewed vehicle parked for ten seconds or more)
+      const o = !v.flies && !this.destOf(v) ? this.objective(v) : null;
+      if (o) {
+        const at = this.world.nearestOpen(o.x, o.y, v.need) || o;
+        this.vorder(q, at.x, at.y);
+      }
+    }
   }
 
   seat(u, q) {
@@ -6667,6 +6677,29 @@ export class Shooter {
       this.heroSaid = true;
       this.announce('Hero unlocked - choose one at your next deploy', 'good');
     }
+  }
+
+  // The map's STEEP marks cover whole hillsides the player walks up. Bots and vehicles may cross them too where
+  // the slope is within what a vehicle (WALK.drive: plain ground) or a soldier (WALK.slope: infantry-only ground)
+  // can climb; the real cliffs stay STEEP.
+  easySlopes() {
+    const w = this.world,
+      T = w.terrain,
+      n = w.n,
+      K = [w.kind, w.baseKind].filter(Boolean);
+    let changed = 0;
+    for (let i = 0; i < n * n; i++) {
+      if (!(w.kind[i] & TERRAIN.STEEP)) continue;
+      const x = (i % n) * 20,
+        y = ((i / n) | 0) * 20;
+      let s = 0;
+      for (const [dx, dy] of [[10, 0], [0, 10], [7, 7], [7, -7]]) s = Math.max(s, Math.abs(heightAt(T, x + dx, y + dy) - heightAt(T, x - dx, y - dy)) / 20);
+      if (s > WALK.slope) continue;
+      for (const k of K) if (k[i] & TERRAIN.STEEP) k[i] = (k[i] & ~TERRAIN.STEEP) | (s <= WALK.drive ? 0 : TERRAIN.INFANTRYONLY) || TERRAIN.CLEAR;
+      changed++;
+    }
+    if (changed) w.groundChanged();
+    return changed;
   }
 
   driveOk(u, x, y) {

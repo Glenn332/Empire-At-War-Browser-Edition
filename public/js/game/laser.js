@@ -47,7 +47,11 @@ export class LaserBatch {
           vec4 h = viewMatrix * vec4(center.xyz, 1.0); vec3 f = normalize((viewMatrix * vec4(dir.xyz, 0.0)).xyz);
           float s = dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * depthSpan.x - depthSpan.y) * zScale);
           vec3 A = h.xyz + f * center.w * 0.5; vec3 B = h.xyz - f * center.w * 0.5;
-          vec2 sd = B.xy - A.xy; float sl = length(sd); vec3 p = vec3(sl > 1e-5 ? vec2(-sd.y, sd.x) / sl : vec2(1.0, 0.0), 0.0);
+          // the width runs across the bolt as seen on screen (the two ends projected), or a bolt flying toward or away
+          // from the eye is drawn as a slanted band
+          vec2 sd = B.xy / max(-B.z, 1e-3) - A.xy / max(-A.z, 1e-3); float sl = length(sd);
+          if (sl < 1e-6) { sd = B.xy - A.xy; sl = length(sd); }
+          vec3 p = vec3(sl > 1e-6 ? vec2(-sd.y, sd.x) / sl : vec2(1.0, 0.0), 0.0);
           int c = int(position.x + 0.5);
           vec3 P = c == 0 ? A + f * s : c == 1 ? A + p * s : c == 2 ? A - p * s : c == 3 ? B + p * s : c == 4 ? B - p * s : B - f * s;
           vec2 uv = c == 0 ? vec2(1.0, 0.0) : c == 1 ? vec2(0.5, 0.0) : c == 2 ? vec2(1.0, 0.5) : c == 3 ? vec2(0.0, 0.5) : c == 4 ? vec2(0.5, 1.0) : vec2(0.0, 1.0);

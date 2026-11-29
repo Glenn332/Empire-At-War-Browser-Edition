@@ -8,7 +8,7 @@ import { buildsFor, isHeroCompany } from './land.js';
 // A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
 // longest flight (s)
 const LAUNCH = { speed: 320, min: 4, max: 14 };
-const WAVE = { edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], linger: 2.5, out: 12 },
+const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], linger: 2.5, out: 12 },
   ROOM = { send: 0.1, shake: 0.012, fov: 70 },
   _c = new THREE.Vector3(),
   _p = new THREE.Vector3(),
@@ -311,7 +311,9 @@ export class ShuttleWaves {
 
   spot(z, base, taken, car) {
     const w = this.sh.world,
-      D = Math.max(WAVE.space, this.space || 0),
+      // spacing grows with the biggest transport, but not so far that every spot near the zone is ruled out and the
+      // drop lands half way to the middle of the map (a big landing craft's bounds gave 234)
+      D = Math.min(Math.max(WAVE.space, this.space || 0), WAVE.space * WAVE.maxSpace),
       lane = (p, x, y) => {
         const f = p.face ?? base,
           dx = x - p.x,
