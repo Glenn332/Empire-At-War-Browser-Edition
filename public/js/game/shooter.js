@@ -95,7 +95,7 @@ const REACH = 1600,
   // How far a soldier walled into ground with no route out may hop to free itself (units).
   TRAP = { step: 10, reach: 80 },
   BAY_LIGHT = { tilt: -0.45, side: 0.2 },
-  ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
+  ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, maxSteps: 160, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
   CATCHUP = { delay: 4 },
   SHORT = { range: 80, weight: 0.15 },
   RAPID = { rate: 3.5, damage: 1 / 3 },
@@ -4971,9 +4971,10 @@ export class Shooter {
           nl = Math.hypot(nx, ny, nz);
         if (!(nl > 1e-6)) continue;
         const steep = Math.abs(nz) / nl <= ROCK.steep;
-        if (!steep && !flat) continue;
+        // samples closer together than a cell, even on a big mesa wall, or the wall gets one-cell gaps a soldier
+        // can slip through (the old cap of 32 steps left 14-unit gaps on 450-unit faces)
         const span = Math.max(A.distanceTo(B), B.distanceTo(D), D.distanceTo(A)),
-          m = Math.max(1, Math.min(ROCK.steps * 8, Math.ceil(span / (C * 0.6))));
+          m = Math.max(1, Math.min(ROCK.maxSteps, Math.ceil(span / (C * 0.6))));
         if (!steep) {
           for (let u = 0; u <= m; u++)
             for (let v = 0; u + v <= m; v++) {
@@ -4983,7 +4984,10 @@ export class Shooter {
                 .addScaledVector(D, v / m);
               const i = Math.floor(P.x / C),
                 j = Math.floor(P.y / C);
-              if (i >= 0 && j >= 0 && i < W && j < W && P.z < flat[j * W + i]) flat[j * W + i] = P.z;
+              if (flat && i >= 0 && j >= 0 && i < W && j < W && P.z < flat[j * W + i]) flat[j * W + i] = P.z;
+              // sloped and flat rock faces are rock too: a gentle slope is climbed, a steep one blocks, a high
+              // overhang is walked under (faces close to the ground are dropped later)
+              if (prop) mark(P.x, P.y, P.z);
             }
           continue;
         }
