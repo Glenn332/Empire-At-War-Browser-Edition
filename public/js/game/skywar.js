@@ -48,7 +48,7 @@ export const SKY = {
   crash: { fighter: 24, bomber: 30 },
   retarget: 2,
   flyBy: { near: 320, each: 6, any: 1.1 },
-  strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 480, start: -2600, smooth: 220, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
+  strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 480, start: -2600, smooth: 220, dive: [-1000, -200], pull: [120, 800], drift: { along: 12, side: 7, up: 6, bank: 0.12, turn: 2.2 }, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
   // ring radius behind the bases (back) or a share of the fog distance (fogRing), at least `apart` ship radii out;
   // stagger: how far round the ring each ship sits from straight behind its base; speed along the ring (units/s)
   capital: { back: 1400, apart: 1.6, fogRing: 0.45, stagger: 0.32, speed: 7, bob: 25, height: [1500, 2100], fogHeight: [0.4, 0.48], shot: [0.5, 1.3], guns: [2, 4], bolt: 1700, flash: 4 }
@@ -936,10 +936,14 @@ export class SkyWar {
       const k = (s - S.start) / (-1300 - S.start);
       return (r.top - this.floorAt(r, s)) * (1 - k) + S.high * k;
     }
-    if (s < -360) return S.high;
-    if (s < -170) return S.high + (S.low - S.high) * ((s + 360) / 190);
-    if (s < 110) return S.low;
-    return S.low + (S.high - S.low) * Math.min(1, (s - 110) / 320);
+    // an eased dive onto the target and an eased pull-out, long enough to carry some weight
+    const ease = t => t * t * (3 - 2 * t),
+      [d0, d1] = S.dive,
+      [p0, p1] = S.pull;
+    if (s < d0) return S.high;
+    if (s < d1) return S.high + (S.low - S.high) * ease((s - d0) / (d1 - d0));
+    if (s < p0) return S.low;
+    return S.low + (S.high - S.low) * ease(Math.min(1, (s - p0) / (p1 - p0)));
   }
 
   floorAt(r, s) {
@@ -959,12 +963,22 @@ export class SkyWar {
         z = this.floorAt(r, s) + this.heightOn(s, r),
         z2 = this.floorAt(r, s + 30) + this.heightOn(s + 30, r);
       r.crafts.forEach((c, k) => {
-        // the pair flies the same line, side by side, wings level
-        const x = r.tx + r.dx * s - r.dy * c.lat,
-          y = r.ty + r.dy * s + r.dx * c.lat;
-        c.p.set(x, y, z);
-        c.F.set(r.dx * 30, r.dy * 30, z2 - z).normalize();
-        c.bank = 0;
+        // the pair flies the same line side by side, each with its own slow drift and the wingman a little behind;
+        // the nose turns toward the path with some lag, so dives and pull-outs carry weight
+        const J = (c.jit ||= { a: Math.random() * 10, b: Math.random() * 10, back: k ? rand(30, 60) : 0 }),
+          T = this.time,
+          D = SKY.strafe.drift,
+          sa = s - J.back + Math.sin(T * 0.6 + J.a) * D.along,
+          lat = c.lat + Math.sin(T * 0.7 + J.a) * D.side,
+          x = r.tx + r.dx * sa - r.dy * lat,
+          y = r.ty + r.dy * sa + r.dx * lat,
+          zc = (k ? this.floorAt(r, sa) + this.heightOn(sa, r) : z) + Math.sin(T * 0.9 + J.b) * D.up;
+        c.p.set(x, y, zc);
+        _w.set(r.dx * 30, r.dy * 30, (k ? this.floorAt(r, sa + 30) + this.heightOn(sa + 30, r) : z2) - (k ? zc - Math.sin(T * 0.9 + J.b) * D.up : z)).normalize();
+        if (!c.runF) c.runF = _w.clone();
+        c.runF.lerp(_w, Math.min(1, dt * D.turn)).normalize();
+        c.F.copy(c.runF);
+        c.bank = Math.cos(T * 0.7 + J.a) * D.bank;
         c.place();
         c.holder.visible = this.on && !!c.inst;
         this.engines(c, c.holder, c.F);
