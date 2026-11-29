@@ -475,6 +475,8 @@ const GROUPS = [
       ['Unit icons, clickable', D],
       ['Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text', D],
       ['Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, in the faction selection color for own units and red for enemies', D],
+      ['Heal range overlay (Heal_Range_Blob_Material) under a selected healer on land, as wide as twice its Heal_Range', D],
+      ['Land health bars grow as the camera closes in, never below Min_Health_Bar_Scale; the growth curve is our own fit to the original bars', D],
       [
         'Unit names from ShipNameTextFiles in the tooltip',
         D,

@@ -28,6 +28,11 @@ import { LandUI, sidePlayersOf } from './landhud.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
 import { landBarWidth } from './healthbars.js';
+// The bar over a squad of soldiers, its thickness, and how fast bars grow as the camera closes in: measured on the
+// original game's bars at two zoom levels (our own fit).
+const SQUAD_BAR_WIDTH = 22,
+  BAR_THICKNESS = 1.6,
+  BAR_GROWTH_POWER = 0.6;
 import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
 import { openRetryDialog } from './retrydialog.js';
@@ -4664,6 +4669,19 @@ export class LandGame {
     }
   }
 
+  // A selected unit of the player's side that heals others shows each Force_Healing_Ability's
+  // Heal_Range_Blob_Material over the area it mends, as wide as twice its Heal_Range.
+  drawHealRanges(rings) {
+    const me = this.me;
+    for (const u of this.world.units) {
+      if (!u.squad.selected || u.dead || u.inside || u.side !== me) continue;
+      const ranges = (u.type._healRanges ??= (u.type.sub ? u.type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : [])
+        .map(a => ({ blob: a.val('Heal_Range_Blob_Material').trim().toUpperCase(), range: a.num('Heal_Range', 0) }))
+        .filter(h => h.blob && h.range > 0));
+      for (const h of ranges) rings.addBlob(h.blob, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, h.range * 2);
+    }
+  }
+
   drawMarks() {
     const w = this.world,
       scene = this.scene,
@@ -4692,7 +4710,10 @@ export class LandGame {
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
         R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
       }
-      if (!this.endScreen && !this.track?.on) this.drawHighlights(R);
+      if (!this.endScreen && !this.track?.on) {
+        this.drawHighlights(R);
+        this.drawHealRanges(R);
+      }
       R.end();
     }
     this.boltGeo ||= new THREE.BoxGeometry(1, 1, 1);
@@ -5008,6 +5029,20 @@ export class LandGame {
       p.set(x, y, z).project(cam);
       return p.z < 1 ? [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight] : null;
     };
+    // Bars grow as the camera closes in, never below Min_Health_Bar_Scale (GameConstants.xml). The curve is our own
+    // fit to the original game's bars: Land_Health_Bar_Scale over the camera's distance, to the power BAR_GROWTH_POWER,
+    // gives the bar sizes measured in the original both zoomed out and close up.
+    const barNear = db.constants.num('Land_Health_Bar_Scale', 500),
+      barLeast = db.constants.num('Min_Health_Bar_Scale', 1);
+    const barGrowth = (x, y, z) =>
+      Math.max(barLeast, (barNear / Math.max(1, Math.hypot(cam.position.x - x, cam.position.y - y, cam.position.z - z))) ** BAR_GROWTH_POWER);
+    const barThickness = grow => Math.max(3, Math.round(BAR_THICKNESS * grow));
+    const healthBar = (x, y, wd, thick, f, color) => {
+      g.fillStyle = 'rgba(0,0,0,.7)';
+      g.fillRect(x - wd / 2 - 1, y - 1, wd + 2, thick + 2);
+      g.fillStyle = color;
+      g.fillRect(x - wd / 2, y, wd * f, thick);
+    };
     const atlas = iconAtlas(),
       iz = Math.max(18, Math.round(24 * Math.min(innerHeight / 768, innerWidth / 1024)));
     const abilityMark = (q, x, y) => {
@@ -5034,32 +5069,34 @@ export class LandGame {
         teamBars.add(u.squad);
         const f = u.squad.healthFrac;
         if (!u.squad.selected && f >= 1) continue;
-        const s = at(tm.x, tm.y, tm.z + tm.top * 2.2 + 8);
+        const barZ = tm.z + tm.top * 2.2 + 8,
+          s = at(tm.x, tm.y, barZ);
         if (!s) continue;
-        const wd = 44;
-        g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(s[0] - wd / 2 - 1, s[1] - 1, wd + 2, 5);
-        g.fillStyle = w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535';
-        g.fillRect(s[0] - wd / 2, s[1], wd * f, 3);
+        const grow = barGrowth(tm.x, tm.y, barZ),
+          wd = Math.round(SQUAD_BAR_WIDTH * uiScale * grow);
+        healthBar(s[0], s[1], wd, barThickness(grow), f, w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
         surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], wd);
         abilityMark(u.squad, s[0], s[1]);
         continue;
       }
       const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad);
       if (!pips && !u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const s = at(u.x, u.y, u.z + u.aimZ * 2.2 + 4);
+      const barZ = u.z + u.aimZ * 2.2 + 4,
+        s = at(u.x, u.y, barZ);
       if (!s) continue;
       if (pips) this.garrisonPips(g, u, s[0], s[1] - 2);
       if (!u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const wd = landBarWidth(u),
+      const grow = barGrowth(u.x, u.y, barZ),
+        thick = barThickness(grow),
+        wd = Math.round(landBarWidth(u) * grow),
         f = Math.max(0, u.health / u.maxHealth);
-      g.fillStyle = 'rgba(0,0,0,.7)';
-      g.fillRect(s[0] - wd / 2 - 1, s[1] - 1, wd + 2, u.maxShield ? 8 : 5);
-      g.fillStyle = w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535';
-      g.fillRect(s[0] - wd / 2, s[1], wd * f, 3);
+      healthBar(s[0], s[1], wd, thick, f, w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
       if (u.maxShield) {
+        const shieldThick = Math.max(2, Math.round(2 * grow));
+        g.fillStyle = 'rgba(0,0,0,.7)';
+        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
         g.fillStyle = '#4aa8ff';
-        g.fillRect(s[0] - wd / 2, s[1] + 4, wd * Math.max(0, u.shield / u.maxShield), 2);
+        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
       }
       surfaceMark(u.surfaceIcon, s[0], s[1], wd);
       if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
