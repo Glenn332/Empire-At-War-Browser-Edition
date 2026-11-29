@@ -753,6 +753,7 @@ export class LandSquad {
     this.foe = undefined;
     this.company = undefined;
     this.forming = undefined;
+    this.expected = undefined;
     this.mates = undefined;
     this.fsKind = undefined;
     this.isTypes = undefined;
@@ -4218,6 +4219,8 @@ export class LandWorld {
           ? { gi: packs + a++, i: 0, inGroup: 1 }
           : { gi: Math.floor(p / per), i: p % per, inGroup: Math.min(per, pack - Math.floor(p++ / per) * per) }
       );
+    // How many members each squad gets once its models load, for scripts that count a squad right after spawning it.
+    for (const s of slots) squads[s.gi].expected = (squads[s.gi].expected || 0) + 1;
     const foot = kinds[0] && /infantry/i.test(kinds[0].str('MovementClass'));
     const gap = foot ? 14 : 55,
       cols = foot ? 3 : per,
