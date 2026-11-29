@@ -13,7 +13,7 @@ import { synthGaits, synthRoll, personality } from './gaitsynth.js';
 //   - reloads, power-cell swaps and grenade throws are keyframed moves of the gun and the off hand
 // Models whose skeleton does not have these bones keep using their clips.
 
-const NAMES = {
+export const NAMES = {
   root: ['ROOT'],
   pelvis: ['B_PELVIS', 'B_HIPS', 'B_HIP'],
   chest: ['B_CHEST', 'B_SPINE', 'B_TORSO'],
@@ -481,7 +481,7 @@ const clamp = (x, a, b) => (x < a ? a : x > b ? b : x),
   ease = t => t * t * (3 - 2 * t),
   wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
-function findBone(inst, list) {
+export function findBone(inst, list) {
   for (const n of list) {
     const b = inst.bone(n);
     if (b) return b;

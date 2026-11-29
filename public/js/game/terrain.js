@@ -232,8 +232,21 @@ export function heightAt(t, x, y) {
     b = h[iy * n + ix + 1],
     c = h[(iy + 1) * n + ix],
     d = h[(iy + 1) * n + ix + 1];
-  const v = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy,
-    L = t.padTop;
+  let v = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  const L = t.padTop,
+    D = t.dig;
+  // craters: a finer grid of height changes on top of the map's grid
+  if (D) {
+    const ex = Math.min(D.m - 1.001, Math.max(0, x / D.cell)),
+      ey = Math.min(D.m - 1.001, Math.max(0, y / D.cell)),
+      ei = ex | 0,
+      ej = ey | 0,
+      ux = ex - ei,
+      uy = ey - ej,
+      k = ej * D.m + ei,
+      g = D.a;
+    v += (g[k] * (1 - ux) + g[k + 1] * ux) * (1 - uy) + (g[k + D.m] * (1 - ux) + g[k + D.m + 1] * ux) * uy;
+  }
   if (L && x >= 0 && y >= 0) {
     const i = (x / L.cell) | 0,
       j = (y / L.cell) | 0;

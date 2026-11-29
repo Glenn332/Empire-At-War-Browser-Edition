@@ -25,6 +25,8 @@ import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
 import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
+import { Ragdolls, RAG } from './ragdoll.js';
+import { DigMesh, craterFor } from './terraindig.js';
 
 const REACH = 1600,
   STRAY = 500,
@@ -3979,6 +3981,27 @@ export class Shooter {
         if (cap) cap(pt, was);
         this.captured(pt, was);
       };
+      // Ragdolls and craters: what struck a soldier this tick, a body for every soldier that dies, and a crater
+      // for every ground blast.
+      this.rags = new Ragdolls((x, y, z) => {
+        const g = heightAt(w.terrain, x, y),
+          r = this.rockAt(x, y);
+        return r > g && z > r - 8 ? r : g;
+      });
+      w.onStrike = s => {
+        const f = s.from;
+        this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
+      };
+      w.onBlast = (x, y, z, r, P, s, hit) => {
+        this.strike = { t: w.time, blast: { x, y, z, r } };
+        this.blastCrater(x, y, z, r, P, hit);
+      };
+      const die = w.die;
+      w.die = (u, how) => {
+        const r = die.call(w, u, how);
+        this.ragdollFor(u, how);
+        return r;
+      };
       const hurt = w.hurt;
       w.hurt = (u, amount, from, how, shot) => {
         if (amount > 0) {
@@ -7432,6 +7455,53 @@ export class Shooter {
     }
     this.ov?.after(cam);
     this.stepBotRigs(real, cam);
+    const t = this.world.time;
+    if (this.rags) this.rags.step(Math.min(0.1, t - (this.ragT ?? t)));
+    this.ragT = t;
+    this.digs?.flush();
+  }
+
+  // A soldier that dies near the camera falls as a ragdoll, pushed by what killed it. Special deaths (force
+  // powers, crushing, death models of their own) keep their clips.
+  ragdollFor(u, how) {
+    if (!this.rags || !u.foot || u.flies || u.structure || !u.inst || u.gone) return;
+    if (how && how !== 'fixed') return;
+    const c = u.deathClone;
+    if (c && (c.str('Specific_Death_Anim_Type') || (c.str('Land_Model_Name') && c.str('Land_Model_Name').toUpperCase() !== u.type.str('Land_Model_Name').toUpperCase()))) return;
+    const cam = this.game.camera?.position;
+    if (cam && Math.hypot(u.x - cam.x, u.y - cam.y) > RAG.range) return;
+    const w = this.world;
+    this.rags.start(u, this.strike && this.strike.t === w.time ? this.strike : null);
+  }
+
+  // A blast on the ground digs a crater (on the host; clients get the host's craters).
+  blastCrater(x, y, z, r, P, hit) {
+    if (this.netClient) return;
+    const w = this.world,
+      T = w.terrain,
+      g = heightAt(T, x, y);
+    if (z !== undefined && z > g + Math.max(6, r * 0.5)) return;
+    if (hit && (hit.structure || hit.flies)) return;
+    if (T.water && T.water.on && g < T.water.level + 1) return;
+    if (this.rockAt(x, y) > g + 2) return;
+    const cat = P ? categoryOf(P) : CAT.DEFAULT;
+    if (cat === CAT.LIGHT_SABER) return;
+    const c = craterFor(r, cat === CAT.LASER || cat === CAT.DEFAULT ? 'laser' : 'blast');
+    if (!c) return;
+    for (const o of w.units) if (o.structure && !o.dead && Math.hypot(o.x - x, o.y - y) < c[0] * 0.8 + (o.hitRadius || 0)) return;
+    this.applyCrater([x, y, c[0], c[1]]);
+    this.game.shooterNet?.crater(x, y, c[0], c[1]);
+  }
+
+  applyCrater(c) {
+    const g = this.game;
+    if (!g.ground || !(c && c.length >= 4)) return;
+    if (!this.digs) this.digs = new DigMesh(this.world.terrain, g.ground);
+    this.digs.dig(+c[0], +c[1], +c[2], +c[3]);
+  }
+
+  craterList() {
+    return this.digs ? this.digs.craters : [];
   }
 
   // Full-body rig for the soldiers closest to the camera (bots and other players); the rest keep their clips.
@@ -9271,7 +9341,12 @@ export class Shooter {
     this.waves?.dispose();
     if (this.game.audio) this.game.audio.falloff = 1;
     setParticleDepth(false);
-    if (this.world?.terrain) this.world.terrain.padTop = null;
+    if (this.world?.terrain) {
+      this.world.terrain.padTop = null;
+      this.world.terrain.dig = null;
+    }
+    this.digs?.dispose();
+    this.rags?.clear();
     document.body.classList.remove('shooter-on');
     this.hud.remove();
     this.panel.remove();

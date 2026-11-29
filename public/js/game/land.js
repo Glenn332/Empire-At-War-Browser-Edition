@@ -6457,6 +6457,7 @@ export class LandWorld {
     sw.blastR ??= sw.proj.num('Projectile_Blast_Area_Range', 0);
     sw.blastD ??= sw.proj.num('Projectile_Blast_Area_Damage', 0);
     if (!(sw.blastR > 0 && sw.blastD > 0) || s.dud) return;
+    if (this.onBlast) this.onBlast(x, y, s.z, sw.blastR, sw.proj, s, hit);
     sw.blastTiers ??= sw.proj.bool('Projectile_Blast_Area_Dropoff') ? sw.proj.num('Projectile_Blast_Area_Dropoff_Tiers', 5) : 0;
     sw.blastMax ??= sw.proj.num('Projectile_Blast_Area_Max_Victims', 5000);
     const r2 = sw.blastR * sw.blastR,
@@ -6479,6 +6480,7 @@ export class LandWorld {
 
   shotEnds(s, hit) {
     s.struck = hit || null;
+    if (this.onStrike) this.onStrike(s, hit);
     const blocked = !!hit && !!this.shooter && !this.shotMeets(hit, s);
     if (hit && !blocked) {
       if (!hit.spot) hit.lastDamage = s.w.damageType;
@@ -9304,7 +9306,9 @@ export class LandWorld {
         continue;
       }
       if (u.dead) {
-        if (u.anim) {
+        // a ragdoll owns the skeleton: a death clip that finished loading late must not pose it
+        if (u.anim && u.ragdoll) u.anim = null;
+        else if (u.anim) {
           const l = this.look,
             seen = !l || (u.holder.visible && (u.x - l.x) ** 2 + (u.y - l.y) ** 2 <= l.r * l.r && (!l.see || l.see(u, POSE_MARGIN)));
           const posed = t => (this.poseCache && cachedPose(u, t, this)) || (t ? u.anim.step(t) : u.anim.pose(), true);
