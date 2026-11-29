@@ -166,7 +166,11 @@ export const SPACE = {
     life: 300,
     sink: 6,
     crater: 0.06,
-    craterMax: 140
+    craterMax: 140,
+    // what a crash kills (see crush): a fighter's within `killSmall`, a falling piece's within `killPast` times its
+    // crater
+    killSmall: 55,
+    killPast: 1.3
   }
 };
 
@@ -1218,6 +1222,24 @@ export class SkyBattle {
     }
   }
 
+  // Everything on the ground within r of a crash dies, friend or foe (soldiers and vehicles; not buildings, nor
+  // craft in the air or troops inside something). On the host, which decides every death on the battlefield.
+  crush(f, x, y, g, r) {
+    const sh = this.sky.sh,
+      w = sh.world;
+    if (sh.netClient || !w) return;
+    const side = this.plan.find(p => p.player === f.u.player)?.S.side ?? -1,
+      t = f.u.type,
+      name = (t.str('Text_ID') && db.t(t.str('Text_ID'))) || t.name;
+    for (const u of w.units.slice()) {
+      if (u.dead || u.inside || u.flies || u.structure) continue;
+      if (Math.abs(u.x - x) > r + (u.hitRadius || 0) || Math.abs(u.y - y) > r + (u.hitRadius || 0)) continue;
+      if (Math.hypot(u.x - x, u.y - y) > r + (u.hitRadius || 0)) continue;
+      sh.strike = { t: w.time, blast: { x, y, z: g, r } };
+      sh.airHurt(u, (u.health + (u.shield || 0)) * 10 + 1e6, side, name, null);
+    }
+  }
+
   crash(f, g) {
     const sky = this.sky,
       sh = sky.sh,
@@ -1243,6 +1265,7 @@ export class SkyBattle {
     this.outside(() => {
       sh.digCrater(x, y, R, R * 0.28);
       if (!this.quiet) sh.stirMusic?.(f.small ? 0.12 : 0.4, x, y);
+      this.crush(f, x, y, g, f.small ? F.killSmall : R * F.killPast);
     });
     if (f.small) {
       // nose down in the ground, crumpled, burning: a solid wreck for the wreck time
