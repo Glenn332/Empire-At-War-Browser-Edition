@@ -3875,6 +3875,8 @@ export class Shooter {
     if (this.post && this.post.dead) this.leave(true);
     const b0 = this.body;
     if (this.state === 'alive' && b0 && !b0.dead && !this.rideQ && b0.inside?.thief === b0 && !b0.inside.dead && b0.inside.squad) this.drive(b0.inside.squad);
+    this.keepOutOfOrders(b0);
+    for (const u of this.remotes?.values?.() || []) if (u && !u.dead && u.squad?.entering) u.squad.entering = null;
     if (this.post && b0 && !b0.dead && b0.weapon) {
       const wp = b0.weapon;
       wp.cooldown -= dt;
@@ -4292,11 +4294,58 @@ export class Shooter {
           b.inside = undefined;
           this.eject(b, { members: [h] }, true);
           h.holds = (h.holds || []).filter(q => q !== b.squad);
-        } else ungarrison(w, h, null, null, b.squad);
+        } else {
+          ungarrison(w, h, null, null, b.squad);
+          this.stepOut(b, h);
+        }
         b.holder.visible = true;
       }
     }
     this.note('');
+  }
+
+  // A garrison order from the faction AI or a map script would walk the player's
+  // squad into a bunker on its own, with no seat for the Battlefront controls to
+  // leave. Drop such orders, and treat a body already inside a garrison as
+  // sitting in it so the Enter / Leave key gets it out.
+  keepOutOfOrders(b) {
+    if (!b || b.dead || this.state !== 'alive') return;
+    if (b.squad?.entering) b.squad.entering = null;
+    const h = b.inside;
+    if (!h || this.seated() || h.dead || !h.holds?.includes(b.squad)) return;
+    b.gunner = false;
+    this.post = h;
+    this.note(`${this.nameOf(h.type)}: fire from inside, ${this.keyText('SHOOTER_ENTER')} to get out`);
+  }
+
+  // Leaving a bunker puts the soldier at its door and orders a walk out, but the
+  // player's own body ignores orders and only steps onto walkable ground, so
+  // inside a blocked footprint it could never move again. Place it outside on
+  // the side it came in from.
+  stepOut(u, h) {
+    const w = this.world,
+      need = (u.need & ~3) | 1,
+      ok = (x, y) => this.walkable(x, y, need) && !this.inWall(x, y),
+      f = u.garrisonFrom,
+      a0 = f ? Math.atan2(f.y - h.y, f.x - h.x) : h.heading || 0,
+      r0 = (h.hitRadius || 10) + 12;
+    let o = null;
+    for (let r = r0; !o && r <= r0 + 200; r += 10)
+      for (let i = 0; i < 16 && !o; i++) {
+        const a = a0 + (i & 1 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8),
+          x = h.x + Math.cos(a) * r,
+          y = h.y + Math.sin(a) * r;
+        if (ok(x, y)) o = { x, y };
+      }
+    if (!o && f && ok(f.x, f.y)) o = f;
+    o ||= w.nearestOpen(h.x, h.y, need);
+    if (!o) return;
+    u.x = o.x;
+    u.y = o.y;
+    u.z = heightAt(w.terrain, u.x, u.y);
+    u.path = [];
+    u.target = null;
+    u.holder.position.set(u.x, u.y, u.z);
   }
 
   nameOf(t) {
