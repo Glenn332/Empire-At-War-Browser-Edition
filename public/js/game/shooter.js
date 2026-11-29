@@ -8088,7 +8088,8 @@ export class Shooter {
     }
     const locked = document.pointerLockElement === this.canvas();
     let hint = this.healing ? 'Healing' : '';
-    if (locked && !ride && b) {
+    if (this.post && !this.post.dead) hint = `${this.keyText('SHOOTER_ENTER')}: leave ${this.nameOf(this.post.type)}`;
+    if (locked && !ride && !this.post && b) {
       for (const q of this.crewed) {
         const v = q.members[0];
         if (v && !q.crew.in && q.side === this.me && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
