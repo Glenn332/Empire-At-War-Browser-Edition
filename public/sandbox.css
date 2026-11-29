@@ -646,3 +646,71 @@
 #sandboxHud .sb-close:disabled {
   visibility: hidden;
 }
+#sandboxMenu {
+  position: fixed;
+  z-index: 45;
+  min-width: 170px;
+  padding: 4px;
+  background: rgba(5, 9, 14, 0.96);
+  border: 1px solid rgba(195, 171, 2, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  color: #fdf8d4;
+  font-family: 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
+  font-size: 12px;
+  user-select: none;
+}
+#sandboxMenu[hidden] {
+  display: none;
+}
+#sandboxMenu .sb-menu-title {
+  padding: 5px 10px 6px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid rgba(195, 171, 2, 0.25);
+  color: #f0d64a;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+#sandboxMenu .sb-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+#sandboxMenu .sb-menu-item:hover {
+  background: rgba(195, 171, 2, 0.2);
+  color: #fff;
+}
+#sandboxMenu .sb-menu-danger:hover {
+  background: rgba(255, 106, 85, 0.18);
+  color: #ff6a55;
+}
+#sandboxHud .sb-placed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 6px;
+  background: var(--faint);
+}
+#sandboxHud .sb-placed span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#sandboxHud .sb-placed .sb-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10px !important;
+}

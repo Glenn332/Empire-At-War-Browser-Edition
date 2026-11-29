@@ -4,6 +4,7 @@
 // handed to another team; and the stat editor changes the game's values for this game and mod set.
 //
 // One Sandbox serves space and land: spaceSandboxWorld and landSandboxWorld below adapt each battle to the same calls.
+import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { SkirmishAI } from './ai.js';
@@ -83,6 +84,8 @@ export class Sandbox {
     this.armed = null;
     this.shiftHeld = false;
     this.swallowUp = false;
+    // An object being moved: { ref, from: its pose before, turn }.
+    this.moving = null;
     this.stats = new SandboxStats();
     this.statsReady = this.stats.load().catch(e => console.warn('sandbox stats', e));
     this.build();
@@ -99,8 +102,10 @@ export class Sandbox {
     clearInterval(this.sweep);
     this.disarm();
     for (const [target, type, handler, capture] of this.handlers) target.removeEventListener(type, handler, capture);
+    this.cancelMove();
     this.root.remove();
     this.placingNote.remove();
+    this.menu.remove();
     this.stats.restoreGameValues();
   }
 
@@ -138,7 +143,11 @@ export class Sandbox {
     this.placingNote = element('div');
     this.placingNote.id = 'sandboxPlacing';
     this.placingNote.hidden = true;
-    document.body.append(root, this.placingNote);
+    this.menu = element('div');
+    this.menu.id = 'sandboxMenu';
+    this.menu.hidden = true;
+    for (const type of ['keydown', 'keyup']) this.menu.addEventListener(type, event => event.stopPropagation());
+    document.body.append(root, this.placingNote, this.menu);
     this.showTeam();
   }
 
@@ -150,7 +159,20 @@ export class Sandbox {
     };
     // Typing in a panel must not reach the battle's hot keys.
     for (const type of ['keydown', 'keyup']) on(this.root, type, event => event.stopPropagation());
-    on(window, 'mousedown', event => this.clickSelect(event), true);
+    on(window, 'mousedown', event => this.moveClick(event) || this.objectMenu(event) || this.clickSelect(event), true);
+    on(window, 'mousemove', event => this.moveDrag(event));
+    on(
+      window,
+      'wheel',
+      event => {
+        if (!this.moving) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.moving.turn += Math.sign(event.deltaY) * (Math.PI / 12);
+        this.moveDrag(event);
+      },
+      { capture: true, passive: false }
+    );
     on(
       window,
       'mouseup',
@@ -168,7 +190,9 @@ export class Sandbox {
       'keydown',
       event => {
         if (event.code !== 'Escape') return;
-        if (this.armed) this.disarm();
+        if (this.moving) this.cancelMove();
+        else if (!this.menu.hidden) this.closeMenu();
+        else if (this.armed) this.disarm();
         else if (this.view.panel) this.open('');
         else return;
         event.stopPropagation();
@@ -328,7 +352,33 @@ export class Sandbox {
     };
     fill();
     this.pane.append(countRow, searchRow, groupChips, list);
+    if (kind === 'objects') this.renderPlacedObjects();
     if (kind === this.view.panel && document.activeElement === document.body) search.focus({ preventScroll: true });
+  }
+
+  // What was placed from this panel, to find, move or remove again. Map props and structures are reached with a right
+  // click on them.
+  renderPlacedObjects() {
+    const placed = this.placed.filter(({ entity, row }) => (row.group === 'structure' || row.group === 'prop') && this.world.objectAlive(entity));
+    this.pane.appendChild(element('div', 'sb-section', `Placed (${placed.length})`));
+    const list = element('div', 'sb-list sb-scroll');
+    list.style.cssText = 'min-height:0;max-height:160px;flex:none';
+    if (!placed.length) list.appendChild(element('div', 'sb-hint', 'Nothing placed yet. Right click any prop or structure on the battlefield to move or remove it.'));
+    for (const { entity, row } of placed) {
+      const line = element('div', 'sb-placed');
+      const small = (label, run, className = '') => button(className, label, run);
+      line.append(
+        element('span', '', row.label),
+        small('Find', () => {
+          const pose = this.world.objectPose(entity);
+          if (pose) this.world.focus(pose.x, pose.y);
+        }),
+        small('Move', () => this.startMove(entity)),
+        small('Remove', () => this.removeObject(entity), 'sb-danger')
+      );
+      list.appendChild(line);
+    }
+    this.pane.appendChild(list);
   }
 
   catalogueItem(row) {
@@ -527,6 +577,116 @@ export class Sandbox {
   // Fog of war is seen through the team you play; while you only watch, the whole battlefield shows.
   applyFog() {
     this.world.setFog(this.fogWanted && this.playing());
+  }
+
+  // A right click on a prop or structure, the map's own included, opens a menu to move or remove it. While units of
+  // the team you play are selected, a right click stays their order.
+  objectMenu(event) {
+    if (!this.menu.hidden && !this.menu.contains(event.target)) this.closeMenu();
+    if (event.button !== 2 || this.armed || !(event.target instanceof HTMLCanvasElement)) return false;
+    const mine = this.playing() && this.world.selection().some(entity => this.world.teamOfEntity(entity) === this.world.controlled());
+    if (mine) return false;
+    const ref = this.world.objectAt(event.clientX, event.clientY);
+    if (!ref) return false;
+    event.stopPropagation();
+    event.preventDefault();
+    this.swallowUp = true;
+    this.showMenu(ref, event.clientX, event.clientY);
+    return true;
+  }
+
+  showMenu(ref, x, y) {
+    const menu = this.menu,
+      type = this.world.objectType(ref);
+    menu.textContent = '';
+    const title = element('div', 'sb-menu-title', type ? labelOf(type) : 'Object');
+    const act = (label, run, className = '') => {
+      const item = element('button', 'sb-menu-item ' + className, label);
+      item.type = 'button';
+      item.onclick = () => {
+        this.closeMenu();
+        run();
+      };
+      return item;
+    };
+    menu.append(
+      title,
+      act('Move', () => this.startMove(ref)),
+      act('Turn', () => this.turnObject(ref, Math.PI / 4)),
+      act('Remove', () => this.removeObject(ref), 'sb-menu-danger')
+    );
+    menu.hidden = false;
+    const box = menu.getBoundingClientRect();
+    menu.style.left = Math.min(x, innerWidth - box.width - 8) + 'px';
+    menu.style.top = Math.min(y, innerHeight - box.height - 8) + 'px';
+  }
+
+  closeMenu() {
+    this.menu.hidden = true;
+  }
+
+  removeObject(ref) {
+    this.world.removeObject(ref);
+    this.placed = this.placed.filter(entry => entry.entity !== ref);
+    if (this.view.panel === 'objects') this.render();
+  }
+
+  async turnObject(ref, by) {
+    const pose = this.world.objectPose(ref);
+    if (pose) await this.world.dragObject(ref, pose.x, pose.y, pose.turn + by, true);
+  }
+
+  startMove(ref) {
+    this.disarm();
+    const from = this.world.objectPose(ref);
+    if (!from) return;
+    this.moving = { ref, from, turn: from.turn };
+    const type = this.world.objectType(ref);
+    this.placingNote.innerHTML = '';
+    this.placingNote.append(
+      'Moving ',
+      Object.assign(element('b'), { textContent: type ? labelOf(type) : 'object' }),
+      ' · click to put it down, wheel to turn · right click or Esc to cancel'
+    );
+    this.placingNote.hidden = false;
+  }
+
+  moveDrag(event) {
+    if (!this.moving) return;
+    const at = this.world.groundAt(event.clientX, event.clientY);
+    if (at) {
+      this.moving.at = at;
+      this.world.dragObject(this.moving.ref, at.x, at.y, this.moving.turn, false);
+    }
+  }
+
+  // While moving, a left click on the battlefield puts the object down and a right click puts it back.
+  moveClick(event) {
+    if (!this.moving || !(event.target instanceof HTMLCanvasElement)) return false;
+    event.stopPropagation();
+    event.preventDefault();
+    this.swallowUp = true;
+    if (event.button === 0) this.endMove();
+    else if (event.button === 2) this.cancelMove();
+    return true;
+  }
+
+  endMove() {
+    const move = this.moving;
+    if (!move) return;
+    this.moving = null;
+    this.placingNote.hidden = true;
+    const at = move.at || move.from;
+    this.world.dragObject(move.ref, at.x, at.y, move.turn, true);
+    if (this.view.panel === 'objects') this.render();
+  }
+
+  cancelMove() {
+    const move = this.moving;
+    if (!move) return;
+    this.moving = null;
+    this.placingNote.hidden = true;
+    this.world.dragObject(move.ref, move.from.x, move.from.y, move.from.turn, true);
   }
 
   // A left click on a unit of a team you do not play selects it for the Selected units panel (heal, give, stats...).
@@ -1065,6 +1225,15 @@ function copyVitals(from, to, world = null) {
   });
 }
 
+// How far from its middle a land prop can be picked: half its widest side on the ground, measured once.
+function propReach(entry) {
+  if (!entry.pickReach) {
+    const size = new THREE.Box3().setFromObject(entry.grp).getSize(new THREE.Vector3());
+    entry.pickReach = Math.max(8, Math.max(size.x, size.y) / 2) || 8;
+  }
+  return entry.pickReach;
+}
+
 function scaleUnit(unit, kind, ratio) {
   if (kind === 'shield') {
     unit.maxShield *= ratio;
@@ -1135,6 +1304,41 @@ export function spaceSandboxWorld(game) {
     },
     placingActive: () => !!game.ui.placing?.onPlace,
     entityAt: (x, y) => game.ui.pick(x, y),
+    // A structure or prop under the cursor: anything the battle holds that does not move by itself.
+    objectAt(x, y) {
+      const picked = game.ui.pick(x, y);
+      if (picked) return picked.isSquad || picked.isMobile ? null : picked;
+      const ground = game.renderer.pickGround(x, y);
+      if (!ground) return null;
+      let best = null,
+        bestShare = 1;
+      for (const unit of world.units) {
+        if (unit.dead || unit.squad || unit.isMobile || !unit.obj) continue;
+        const reach = Math.max(40, unit.radius || unit.visualRadius || 0),
+          share = Math.hypot(unit.x - ground.x, unit.y - ground.y) / reach;
+        if (share < bestShare) {
+          bestShare = share;
+          best = unit;
+        }
+      }
+      return best;
+    },
+    objectType: ref => ref.type || null,
+    objectAlive: ref => !ref.dead,
+    objectPose: ref => ({ x: ref.x, y: ref.y, turn: ref.heading || 0 }),
+    dragObject(ref, x, y, turn) {
+      ref.x = x;
+      ref.y = y;
+      ref.heading = turn;
+      ref.syncObj?.();
+    },
+    removeObject: ref => remove(ref),
+    focus(x, y) {
+      const rig = game.renderer.rig;
+      if (!rig) return;
+      rig.x = x;
+      rig.y = y;
+    },
     tintSelection(tintFor) {
       if (game.renderer.rings) game.renderer.rings.tintFor = tintFor;
     },
@@ -1240,12 +1444,10 @@ export function landSandboxWorld(game) {
   const DEGREES = 180 / Math.PI;
   const squads = () => world.squads.filter(squad => !squad.dead && squad.members?.length && !squad.arriving && !squad.craft);
   const props = new Set();
+  const lifted = new Set();
   const removeSquad = squad => {
-    if (props.has(squad)) {
-      game.scene.remove(squad.grp);
-      if (squad.cells?.length) world.vacate(squad.cells);
-      game.props = (game.props || []).filter(entry => entry !== squad);
-      game.propAnims = (game.propAnims || []).filter(entry => entry.grp !== squad.grp);
+    if (squad.grp) {
+      game.removeProp(squad);
       props.delete(squad);
       return;
     }
@@ -1303,6 +1505,66 @@ export function landSandboxWorld(game) {
     },
     placingActive: () => !!game.ui.placeCustom && !!game.ui.placing,
     entityAt: (x, y) => game.unitAt(x, y)?.squad || null,
+    // A structure or map prop under the cursor (a prop is found by the ground under the cursor and its size).
+    objectAt(x, y) {
+      const unit = game.unitAt(x, y);
+      if (unit) return unit.squad?.structure ? unit.squad : null;
+      const ground = game.groundAt(x, y);
+      if (!ground) return null;
+      let best = null,
+        bestShare = 1;
+      for (const entry of game.props || []) {
+        if (entry.removed || entry.scriptHidden) continue;
+        const share = Math.hypot(entry.x - ground.x, entry.y - ground.y) / propReach(entry);
+        if (share < bestShare) {
+          bestShare = share;
+          best = entry;
+        }
+      }
+      return best;
+    },
+    objectType: ref => ref.type || null,
+    objectAlive: ref => (ref.grp ? !ref.removed : !!ref.members?.some(unit => !unit.dead)),
+    objectPose(ref) {
+      if (ref.grp) return { x: ref.x, y: ref.y, turn: ((ref.rot?.[2] ?? 0) * Math.PI) / 180 };
+      const unit = ref.members?.[0];
+      return unit ? { x: unit.x, y: unit.y, turn: unit.heading || 0 } : null;
+    },
+    async dragObject(ref, x, y, turn, final) {
+      if (ref.grp) return game.moveProp(ref, x, y, turn * DEGREES, final);
+      const unit = ref.members?.[0];
+      if (!unit) return;
+      if (!lifted.has(unit)) {
+        world.unstamp(unit);
+        lifted.add(unit);
+      }
+      const spin = turn - (unit.heading || 0);
+      unit.x = x;
+      unit.y = y;
+      unit.z = world.groundZ(x, y);
+      unit.heading = turn;
+      if (unit.holder) {
+        unit.holder.position.set(x, y, unit.z);
+        unit.holder.rotation.z += spin;
+        const fixed = unit.holder.matrixWorldAutoUpdate;
+        unit.holder.matrixWorldAutoUpdate = true;
+        unit.holder.updateMatrixWorld(true);
+        unit.holder.matrixWorldAutoUpdate = fixed;
+      }
+      if (unit.site) {
+        unit.site.x = x;
+        unit.site.y = y;
+      }
+      if (final) {
+        world.stamp(unit);
+        lifted.delete(unit);
+      }
+    },
+    removeObject: ref => removeSquad(ref),
+    focus(x, y) {
+      game.view.x = x;
+      game.view.y = y;
+    },
     tintSelection(tintFor) {
       if (game.selRings) game.selRings.tintFor = tintFor;
     },

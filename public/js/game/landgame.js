@@ -1327,7 +1327,7 @@ export class LandGame {
           });
           grp.matrixWorldAutoUpdate = false;
         }
-        entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false, cells: null };
+        entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false, cells: null, removed: false, type: o.type, rot: [...(o.rot || [0, 0, 0])], scale: o.scale || 1 };
         (this.props ||= []).push(entry);
         this.world.bonusSource(o.type, side);
         if (o.hint) {
@@ -1347,6 +1347,38 @@ export class LandGame {
       }
     }
     return entry;
+  }
+
+  // Moves a prop (sandbox editing): its model to the spot and turn given, and, when block is set, the ground it holds
+  // with it. A drag moves only the model and blocks once when it is let go.
+  async moveProp(entry, x, y, turn = entry.rot?.[2] ?? 0, block = true) {
+    const z = heightAt(this.terrain, x, y);
+    entry.x = x;
+    entry.y = y;
+    entry.rot = [entry.rot?.[0] ?? 0, entry.rot?.[1] ?? 0, turn];
+    entry.grp.position.set(x, y, z);
+    placeRotation(entry.grp, entry.rot);
+    // a still prop keeps its world matrix fixed for drawing; it is worked out again once for the new place
+    const fixed = entry.grp.matrixWorldAutoUpdate;
+    entry.grp.matrixWorldAutoUpdate = true;
+    entry.grp.updateMatrix();
+    entry.grp.updateMatrixWorld(true);
+    entry.grp.matrixWorldAutoUpdate = fixed;
+    if (!block) return;
+    if (entry.cells?.length) this.world.vacate(entry.cells);
+    entry.cells = [];
+    const type = entry.type;
+    if (type && (beh(type).has('LAND_OBSTACLE') || beh(type).has('WALL')))
+      this.world.blockObstacle({ type, pos: [x, y, z], rot: entry.rot, scale: entry.scale || 1 }, await loadALO(type.str('Land_Model_Name')).catch(() => null), entry.cells);
+  }
+
+  removeProp(entry) {
+    this.scene.remove(entry.grp);
+    if (entry.cells?.length) this.world.vacate(entry.cells);
+    entry.cells = [];
+    entry.removed = true;
+    this.props = (this.props || []).filter(prop => prop !== entry);
+    this.propAnims = (this.propAnims || []).filter(anim => anim.grp !== entry.grp);
   }
 
   landSnapshot(name, { version, build }) {
