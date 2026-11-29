@@ -180,6 +180,21 @@ for (const withShip of [false, true]) {
   assert(slowest > 0.9, 'fighters never hover below their minimum speed: ' + slowest.toFixed(2));
 }
 
+{
+  // A squadron sent off on its own stays where it was sent: it only guards again a ship that moved with it.
+  const { world, empire, run } = battle(9);
+  const ship = world.spawn(T('Star_Destroyer'), empire, -3000, 0),
+    squad = world.spawn(T('TIE_Fighter_Squadron'), empire, -2800, 0);
+  run(1);
+  squad.setOrder({ kind: 'guard', target: ship });
+  run(2);
+  orderMove([squad], -500, 0, false);
+  assert(!squad.order.guard, 'no guard remembered for a ship left behind');
+  run(60);
+  assert.equal(squad.order.kind, 'idle', 'the squadron is idle where it was sent');
+  assert(Math.hypot(squad.x + 500, squad.y) < 1200, 'and stays there: ' + Math.hypot(squad.x + 500, squad.y).toFixed(0));
+}
+
 for (const attack of [false, true]) {
   // A double-click move or attack-move sends every ship and squadron at full speed: no formation pace, no escort.
   const { world, empire, run } = battle(8);

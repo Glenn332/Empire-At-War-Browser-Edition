@@ -1336,14 +1336,17 @@ export class Plans {
     }
   }
 
+  // A space move is over once the unit is idle, or once arriving turned it to guarding a ship (a squadron moved with
+  // the ship it guards takes up that guard again and is never idle). The move order itself is never a guard.
   settle(f) {
     const inst = f.inst,
-      o = f.owners;
+      o = f.owners,
+      guarding = e => !this.host?.land && e.order?.kind === 'guard';
     for (const e of f.moving) {
       if (gone(e) || e.aiPlan !== inst || (o && o.has(e) && o.get(e) !== e.player) || this.host?.diversions?.get(e)?.length) {
         f.moving.delete(e);
         if (o) o.delete(e);
-      } else if (idle(e)) {
+      } else if (idle(e) || guarding(e)) {
         f.moving.delete(e);
         if (o) o.delete(e);
         (f.arrived ||= []).push(e);
