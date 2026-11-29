@@ -51,10 +51,7 @@ fn steam_folders() -> Vec<PathBuf> {
 pub fn libraries() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = vec![];
     let mut add = |p: PathBuf| {
-        if !out
-            .iter()
-            .any(|o| o.to_string_lossy().to_lowercase() == p.to_string_lossy().to_lowercase())
-        {
+        if !out.iter().any(|o| crate::setup::same(o, &p)) {
             out.push(p);
         }
     };

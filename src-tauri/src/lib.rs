@@ -67,7 +67,7 @@ struct State {
     foc: Option<Arc<Opened>>,
     eaw: Option<Option<Arc<Opened>>>,
     sources: Vec<Source>,
-    local: Vec<String>,
+    local: Vec<PathBuf>,
 }
 
 impl State {
@@ -82,12 +82,10 @@ impl State {
     }
 }
 
-fn canonical(p: &Path) -> Option<String> {
-    let c = std::fs::canonicalize(p)
-        .ok()?
-        .to_string_lossy()
-        .to_lowercase();
-    Some(c.strip_prefix(r"\\?\").map(String::from).unwrap_or(c))
+/// The folder as the file system names it, links followed: both sides of a comparison come
+/// from here, so they share their letter case (and on Windows their \\?\ prefix).
+fn canonical(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok()
 }
 
 fn workshop_names(ids: &[String]) -> serde_json::Map<String, serde_json::Value> {
@@ -335,13 +333,7 @@ impl Server {
 
     fn may_read(&self, p: &Path) -> bool {
         let st = self.state.read().unwrap();
-        canonical(p).is_some_and(|c| {
-            st.local.iter().any(|r| {
-                c == *r
-                    || c.strip_prefix(r.as_str())
-                        .is_some_and(|rest| rest.starts_with(['\\', '/']))
-            })
-        })
+        canonical(p).is_some_and(|c| st.local.iter().any(|r| c.starts_with(r)))
     }
 
     fn game_for(&self, q: &[(String, String)]) -> Option<Arc<Opened>> {
@@ -610,22 +602,16 @@ impl Server {
                 .map(|v| v.replace('/', "\\").to_uppercase())
                 .unwrap_or_default();
             let at = self.game_for(&q).and_then(|w| {
-                w.game.index.get(&key).and_then(|e| e.file()).map(|f| {
-                    std::path::absolute(f)
-                        .unwrap_or(f.to_path_buf())
-                        .to_string_lossy()
-                        .to_lowercase()
-                })
+                w.game.index
+                    .get(&key)
+                    .and_then(|e| e.file())
+                    .map(|f| std::path::absolute(f).unwrap_or(f.to_path_buf()))
             });
             let root = at.and_then(|at| {
                 self.mods
                     .iter()
                     .map(|r| std::path::absolute(r).unwrap_or(r.clone()))
-                    .filter(|r| {
-                        at.starts_with(
-                            &(r.to_string_lossy().to_lowercase() + std::path::MAIN_SEPARATOR_STR),
-                        )
-                    })
+                    .filter(|r| at.starts_with(r) && at != *r)
                     .last()
             });
             let info = root
@@ -894,10 +880,12 @@ impl Server {
                             .flatten()
                             .filter_map(|e| {
                                 let m = e.metadata().ok()?;
+                                // the entry's own path, so the page never joins one itself
                                 Some(serde_json::json!([
                                     e.file_name().to_string_lossy(),
                                     m.is_dir(),
-                                    if m.is_dir() { 0 } else { m.len() }
+                                    if m.is_dir() { 0 } else { m.len() },
+                                    e.path()
                                 ]))
                             })
                             .collect();

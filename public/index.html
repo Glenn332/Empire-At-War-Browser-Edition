@@ -1443,7 +1443,7 @@
         dismissedLocal,
         restoreLocal
       } from './js/mods.js';
-      import { inApp, appSetup, appPickFolder } from './js/localfolder.js';
+      import { inApp, appSetup, appPickFolder, samePath } from './js/localfolder.js';
       import { desktopStrip } from './js/appupdate.js';
 
       const $ = id => document.getElementById(id);
@@ -3001,7 +3001,7 @@
         if (!path) return;
         if (await changeSetup('source', { add: path }, modStatus)) {
           restoreLocal(path);
-          const s = setup.sources.find(x => x.path.toLowerCase() === path.toLowerCase());
+          const s = setup.sources.find(x => samePath(x.path, path));
           if (s && !s.mods) modStatus(`No mod found in ${path}: a mod's folder has a Data folder in it.`, 'bad');
           await findLocal();
         }
