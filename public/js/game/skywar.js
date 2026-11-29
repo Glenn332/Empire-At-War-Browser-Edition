@@ -130,6 +130,13 @@ function laserOf(t) {
   return null;
 }
 
+// An intact ship: the hull's battle-damage parts (blast marks, exposed girders) and the shield stay hidden,
+// as in space battles until hardpoints are destroyed.
+function intact(inst) {
+  for (const [name, mesh] of inst.meshByName || []) if (/BLAST|GIRDER/i.test(name) || /^SHIELD$/i.test(name)) mesh.visible = false;
+  return inst;
+}
+
 function particleOf(name) {
   const t = db.type(name);
   return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
@@ -165,7 +172,7 @@ class Craft {
     loadModel(type.str('Space_Model_Name'), { teamColor: sky.colorOf(side, type) })
       .then(inst => {
         if (!inst || this.gone) return;
-        this.inst = inst;
+        this.inst = intact(inst);
         this.holder.add(inst.root);
         this.holder.scale.setScalar((SKY.size[kind] || 22) / Math.max(1, inst.radius || 20));
         this.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
@@ -318,7 +325,7 @@ export class SkyWar {
     loadModel(S.capital.str('Space_Model_Name'), { teamColor: this.colorOf(S.side, S.capital) })
       .then(inst => {
         if (!inst || this.gone) return;
-        holder.add(inst.root);
+        holder.add(intact(inst).root);
         holder.scale.setScalar(SKY.size.capital / Math.max(1, inst.radius || 100));
         cap.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
         const F = cap.F,
