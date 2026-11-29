@@ -2591,14 +2591,18 @@ export class LandGame {
         if (d <= k[i][0]) return (k[i - 1][1] + ((k[i][1] - k[i - 1][1]) * Math.max(0, d - k[i - 1][0])) / (k[i][0] - k[i - 1][0])) * DEG;
       return far[1] * DEG;
     };
+    // The zoom reaches well past the map's camera spline both ways (closer in than its nearest step, out to three
+    // times its farthest), and the pitch keeps following the spline's ends beyond them.
+    const distLo = k[0][0] * 0.25,
+      distHi = far[0] * 3;
     v.dist = Math.min(far[0], Math.max(k[0][0], v.dist));
     v.pitch = tilt(v.dist);
     this.viewTilt = tilt;
-    this.viewDist = d => Math.min(far[0], Math.max(k[0][0], d));
+    this.viewDist = d => Math.min(distHi, Math.max(distLo, d));
     // The player's own tilt (Tilt Camera Up / Down keys, or the turn / tilt drag) rides on top of the zoom's pitch
-    // and goes lower than the zoomed-in pitch, toward the horizon, the way the space camera can.
-    const pitchLo = Math.min(20, ...k.map(s => s[1])) * DEG,
-      pitchHi = Math.max(...k.map(s => s[1])) * DEG;
+    // and runs from just above the horizon to straight down, whatever the zoom.
+    const pitchLo = 3 * DEG,
+      pitchHi = 89 * DEG;
     const pitchOf = p => Math.min(pitchHi, Math.max(pitchLo, p));
     this.viewPitch = pitchOf;
     const zoomTo = d => {
@@ -2625,14 +2629,14 @@ export class LandGame {
           return;
         }
         if (this.track?.on) {
-          v.dist = Math.min(far[0], Math.max(k[0][0] * 0.25, v.dist * Math.exp(e.deltaY * 0.0011)));
+          v.dist = this.viewDist(v.dist * Math.exp(e.deltaY * 0.0011));
           return;
         }
         if (ui.placing && globalThis.reinforceTurn !== false) {
           ui.placeTurn = (ui.placeTurn || 0) + Math.sign(e.deltaY) * WHEEL_TURN;
           return;
         }
-        zoomTo(Math.min(far[0], Math.max(k[0][0], v.dist * (e.deltaY > 0 ? 1.12 : 0.89))));
+        zoomTo(this.viewDist(v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
       },
       { passive: true }
     );
@@ -3445,7 +3449,11 @@ export class LandGame {
         a = w.weather.fog || 0;
       if (this.environmentFogEnabled !== false && F && F.on && F.end > 0) {
         lighting.fogTint.value.setRGB(...F.color);
-        lighting.fogRange.value.set((1 - a) * F.start + a * (F.end - 0.0001), F.end);
+        // Zoomed out past the map's farthest camera step, the fog moves out with the camera, so the far view
+        // looks the way the farthest zoom does instead of fading into a flat sheet.
+        const st = this.cam?.steps,
+          s = st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1;
+        lighting.fogRange.value.set(((1 - a) * F.start + a * (F.end - 0.0001)) * s, F.end * s);
       } else lighting.fogRange.value.set(0, 0);
     }
     {
