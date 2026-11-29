@@ -476,8 +476,8 @@ const GROUPS = [
       ['Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text', D],
       [
         'Unit names from ShipNameTextFiles in the tooltip',
-        P,
-        'battle units of a listed type get the next name of their list, shown in quotes under the type name; each list is shuffled once a battle and dealt in order, with Roman numerals after a full round, as in the original game. Open: a unit that comes from the galactic map should bring its galactic name into battle, and the names should be kept in saves'
+        D,
+        'every object of a listed type gets the next name of its list when it is made, shown in quotes under the type name; each list is shuffled once and dealt in order, with Roman numerals after a full round, as in the original game. One deal runs through a galactic game and its battles and is kept in saves with the names; a galactic unit keeps its name in battle, and the name it would have been dealt goes back to its list'
       ],
       ['Hardpoint reticles', D],
       ['Order buttons', D],

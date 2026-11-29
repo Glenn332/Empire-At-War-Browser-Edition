@@ -2,13 +2,17 @@
 // pairs). As in the original game, every object of a listed type is given the next name of its list when it is
 // made; types that name the same file share one list. Each list is shuffled once, then dealt in order; when a list
 // runs out it starts again and the names of each further round carry a Roman numeral ("Name I", "Name II"...).
-// The tooltip shows the name in quotes on the line under the type name.
+// The tooltip shows the name in quotes on the line under the type name. A galactic unit keeps its name in the battles
+// it fights.
 import { db } from '../gamedata.js';
 import { fetchBinary } from '../vfs.js';
-import { simSeed, simSeedCount } from './simrandom.js';
+import { simSeed } from './simrandom.js';
 
 const listsByType = new Map();
-let dealtForSeed = -1;
+let dealSeed = null;
+// when each name was dealt, so names given back go back newest first
+const dealtOrder = new Map();
+let dealCount = 0;
 
 const ROMAN_NUMERALS = [
   [1000, 'M'],
@@ -66,7 +70,7 @@ const inWorker = () => typeof WorkerGlobalScope !== 'undefined' && self instance
 
 export async function loadUnitNames() {
   listsByType.clear();
-  dealtForSeed = -1;
+  dealSeed = null;
   if (inWorker()) return;
   const listsByFile = new Map();
   for (const [typeName, path] of namedTypeFiles()) {
@@ -94,13 +98,15 @@ function nameShuffler(seed) {
   };
 }
 
-// Each battle (each new random seed) shuffles the lists again and deals from the start.
-function shuffleForSeed() {
-  const seedKey = simSeedCount();
-  if (dealtForSeed === seedKey) return;
-  dealtForSeed = seedKey;
-  const random = nameShuffler(simSeed() ^ 0x5bd1e995);
-  for (const list of new Set(listsByType.values())) {
+const nameLists = () => [...new Set(listsByType.values())];
+
+// One deal runs through a whole galactic game and the battles fought in it, as in the original game; a skirmish or
+// any other battle of its own starts a new one. Every list is shuffled from its file order with the game's seed.
+export function startUnitNames(seed) {
+  dealSeed = seed >>> 0;
+  dealtOrder.clear();
+  const random = nameShuffler(dealSeed ^ 0x5bd1e995);
+  for (const list of nameLists()) {
     const names = (list.names = list.fileOrder.slice());
     for (let i = names.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -111,16 +117,70 @@ function shuffleForSeed() {
   }
 }
 
+// Where the deal stands, kept in a galactic save so loading it goes on with the same names.
+export function unitNamesState() {
+  if (dealSeed === null) return null;
+  return { seed: dealSeed, lists: nameLists().map(list => [list.file.toUpperCase(), list.next, list.round]) };
+}
+
+export function restoreUnitNames(state) {
+  if (!state) return false;
+  startUnitNames(state.seed);
+  const byFile = new Map(nameLists().map(list => [list.file.toUpperCase(), list]));
+  for (const [file, next, round] of state.lists || []) {
+    const list = byFile.get(file);
+    if (!list || !list.names.length) continue;
+    list.next = Math.min(Math.max(0, next | 0), list.names.length - 1);
+    list.round = Math.max(0, round | 0);
+  }
+  return true;
+}
+
+const nameAt = (list, position, round) => list.names[position] + (round > 0 ? ' ' + romanNumeral(round) : '');
+
 export function unitNameFor(type) {
   if (!type || !listsByType.size) return null;
   const list = listsByType.get(type.name.toUpperCase());
   if (!list || !list.names.length) return null;
-  shuffleForSeed();
-  const name = list.names[list.next] + (list.round > 0 ? ' ' + romanNumeral(list.round) : '');
+  if (dealSeed === null) startUnitNames(simSeed());
+  const name = nameAt(list, list.next, list.round);
+  dealtOrder.set(name, ++dealCount);
   list.next++;
   if (list.next >= list.names.length) {
     list.next = 0;
     list.round++;
   }
   return name;
+}
+
+// Puts back the name dealt last from the type's list, when what was made takes another name instead.
+function returnUnitName(type, name) {
+  const list = type && listsByType.get(type.name.toUpperCase());
+  if (!list || !list.names.length || !name) return;
+  const position = list.next > 0 ? list.next - 1 : list.names.length - 1,
+    round = list.next > 0 ? list.round : list.round - 1;
+  if (round < 0 || nameAt(list, position, round) !== name) return;
+  list.next = position;
+  list.round = round;
+}
+
+// A galactic object's name goes with it into battle: the battle record carries it ...
+export const unitNameField = unit => (unit && unit.unitName ? { unitName: unit.unitName } : {});
+
+// ... and what the battle makes from that record takes it, in place of a name of its own: a space unit or
+// squadron with its fighters, or every member of the land squads made for it.
+export function takeUnitName(made, name) {
+  if (!made || !name) return;
+  const parts = [];
+  for (const entity of Array.isArray(made) ? made : [made]) {
+    if (!entity) continue;
+    parts.push(entity, ...(entity.members || []), ...(entity.fighters || []));
+  }
+  // the names they were dealt go back, newest first, so the original order of the deal is kept
+  const dealtAt = part => dealtOrder.get(part.unitName) ?? 0;
+  const named = parts.filter(part => part && 'unitName' in part).sort((a, b) => dealtAt(b) - dealtAt(a));
+  for (const part of named) {
+    if (part.unitName !== name) returnUnitName(part.type, part.unitName);
+    part.unitName = name;
+  }
 }

@@ -28,7 +28,8 @@ import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcamer
 import { World, Player, Team, modelsForType, factionArtTypes, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
-import { seedSim } from './game/simrandom.js';
+import { seedSim, simSeed } from './game/simrandom.js';
+import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
 import { ticker, NetSession } from './net.js';
 import { execute } from './game/commands.js';
@@ -424,6 +425,7 @@ class Game {
       resetEntityIds();
       seedSim(this.setup.seed >>> 0);
     }
+    if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
     world.colorize = colorizes(this.setup);
     world.bring = type => {

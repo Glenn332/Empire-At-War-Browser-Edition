@@ -137,7 +137,8 @@ import { stageStart } from './transit.js';
 import { stepDualFlash, tutorialFx } from './tutorialrewards.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
 import { loadALA, animName, AnimState } from '../ala.js';
-import { simRandom, seedSim, simRandomState } from './simrandom.js';
+import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
+import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import { executeLand } from './landcommands.js';
@@ -312,6 +313,7 @@ export class LandGame {
       resetBrainIds();
       seedSim(setup.seed >>> 0);
     }
+    if (!setup.campaign) startUnitNames(setup.seed ?? simSeed());
     const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
     const human =
       (netMe !== undefined && setup.players.find(p => p.human && (p.peer === netMe || p.peers?.includes(netMe)))) ||

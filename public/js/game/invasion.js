@@ -4,6 +4,7 @@ import { ownerCorruption } from './galacticbounty.js';
 import { changeController, surfaceReachable } from './galacticpolitics.js';
 import { retreatDestination } from './fleetretreat.js';
 import { orderMove } from './fleets.js';
+import { unitNameField } from './unitnames.js';
 
 export const carriedCompany = u => u.carries || (forceKind(u.type) === 'company' ? u.type : null);
 export const companyTransport = type => type && db.type(type.list('Company_Transport_Unit')[0]);
@@ -140,7 +141,7 @@ export function invasionForces(g, p, attacker) {
       ? f.units.flatMap((u, ui) => {
           const type = carriedCompany(u);
           return type && planetAllowsCompany(g.planets[p], type)
-            ? [{ gid: fi + ':' + ui, type: type.name, ...(u.pathfinder ? { pathfinder: true } : {}) }]
+            ? [{ gid: fi + ':' + ui, type: type.name, ...(u.pathfinder ? { pathfinder: true } : {}), ...unitNameField(u) }]
             : [];
         })
       : []

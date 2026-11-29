@@ -6,6 +6,7 @@ import { getModelData, buildModel } from '../model.js';
 import { HYPER, LOGIC_FPS, spaceHullHealth } from './sim.js';
 import { MOD } from './combatmods.js';
 import { simRandom } from './simrandom.js';
+import { takeUnitName } from './unitnames.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 
 const CLASS = s => {
@@ -502,6 +503,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       if (u.companyType) companies.push([u.companyType, e]);
       if (hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
+      takeUnitName(e, u.unitName);
     }
     const flagship = lead ? pickFlagship(spawned) : null;
     if (flagship && (aboard.length || companies.some(([c]) => c.list('Company_Units').some(n => flagshipRider(db.type(n))))))
@@ -530,6 +532,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       }
       if (!flagship && hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
+      takeUnitName(e, u.unitName);
     }
     for (const u of waiting) {
       p.reinforcements.push(u.type);
@@ -560,6 +563,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       at = orbital[i],
       e = t && at && w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
     if (n.gid) book.orbital.set(n.gid, e || null);
+    takeUnitName(e, n.unitName);
   });
   side(d, defend, Math.atan2(entry.y - defend.y, entry.x - defend.x), false);
   side(cb.attacker, entry, Math.atan2(defend.y - entry.y, defend.x - entry.x), true);
