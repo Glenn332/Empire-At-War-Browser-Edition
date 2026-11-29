@@ -7538,8 +7538,10 @@ export class Shooter {
     const c = craterFor(r, cat === CAT.LASER || cat === CAT.DEFAULT ? 'laser' : 'blast');
     if (!c) return;
     for (const o of w.units) if (o.structure && !o.dead && Math.hypot(o.x - x, o.y - y) < c[0] * 0.8 + (o.hitRadius || 0)) return;
-    this.applyCrater([x, y, c[0], c[1]]);
-    this.game.shooterNet?.crater(x, y, c[0], c[1]);
+    // whole units and the sent precision, so clients dig exactly the host's crater
+    const C = [Math.round(x), Math.round(y), +c[0].toFixed(1), +c[1].toFixed(2)];
+    this.applyCrater(C);
+    this.game.shooterNet?.crater(...C);
   }
 
   applyCrater(c) {
