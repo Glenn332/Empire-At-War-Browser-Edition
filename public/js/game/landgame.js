@@ -4708,7 +4708,7 @@ export class LandGame {
         if (tm) {
           if (!teams.has(u.squad)) {
             teams.add(u.squad);
-            R.add(tm.x, tm.y, tm.z + 0.6 + (tm.type.num('Select_Box_Z_Adjust', 0) || 0), tm.size, 0, own, tm.type);
+            R.add(tm.x, tm.y, heightAt(this.terrain, tm.x, tm.y), tm.size, 0, own, tm.type);
           }
           continue;
         }
@@ -4716,7 +4716,8 @@ export class LandGame {
           size =
             t.num('Select_Box_Scale', 0) ||
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
-        R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
+        // on land a selection ring is a mark on the ground under the unit, like its highlight mark
+        R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t);
       }
       if (!this.endScreen && !this.track?.on) {
         this.drawHighlights(R);

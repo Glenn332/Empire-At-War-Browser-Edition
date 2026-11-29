@@ -335,7 +335,7 @@ function blobMaterial(texture, color, mode, masked) {
   return mat;
 }
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = 0.6) {
+  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = GROUND_MARK_LIFT) {
     this.max = max;
     this.lift = lift;
     this.ground = ground;
@@ -572,8 +572,8 @@ export class SelectionRings {
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false, tint = null, lift = RING_LIFT) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '') + (lift !== RING_LIFT ? '|' + lift : '');
+  batch(name, own, big = false, tint = null) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
@@ -587,7 +587,7 @@ export class SelectionRings {
       this.ground,
       big ? RING_GRID_BIG : RING_GRID,
       m.mode,
-      lift
+      GROUND_MARK_LIFT
     );
     this.scene.add(b.mesh);
     if (b.mask) this.scene.add(b.mask);
@@ -616,17 +616,16 @@ export class SelectionRings {
   // under it at all times in the faction's Selection_Blob_RGBA, flat on the ground like a shadow blob.
   addHighlight(name, x, y, z, size, heading) {
     if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
-    const b = this.batch(name, true, false, this.color, HIGHLIGHT_LIFT);
+    const b = this.batch(name, true, false, this.color);
     if (b) b.add(x, y, z, size, heading);
   }
   end() {
     for (const b of this.batches.values()) b.end();
   }
 }
-// how far a ground mark sits over the terrain: rings a little above, highlight marks on it (the depth offset keeps them
-// in front of the ground)
-const RING_LIFT = 0.6,
-  HIGHLIGHT_LIFT = 0.05;
+// how far a mark draped on the ground (a land selection ring, highlight mark or radius overlay) sits over the terrain;
+// the depth offset keeps it in front of the ground
+const GROUND_MARK_LIFT = 0.05;
 
 let blobMaterials = null;
 export async function loadBlobMaterials() {
