@@ -4655,18 +4655,26 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
-  // Every unit of a type with a Highlight_Blob_Material_Name carries that mark on the ground under it, selected or
-  // not, turned with the unit; it is as large as the unit's shadow blob.
+  // Every unit of the player's side of a type with a Highlight_Blob_Material_Name carries that mark on the ground under
+  // it, selected or not, turned with the unit, as large as its shadow blob and as flat on the ground; enemies show none,
+  // as in the original game.
   drawHighlights(rings) {
     const w = this.world,
       me = this.me;
     for (const u of w.units) {
-      if (u.dead || u.inside || u.seen === false || u.side < 0 || (u.holder && !u.holder.visible)) continue;
+      if (u.dead || u.inside || u.seen === false || u.side < 0 || !w.ally(u.side, me) || (u.holder && !u.holder.visible)) continue;
       const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
       if (!name || !u.shadow) continue;
-      const own = w.ally(u.side, me);
-      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, Math.max(u.shadow[0], u.shadow[1]), u.heading || 0, own);
+      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y), Math.max(u.shadow[0], u.shadow[1]), u.heading || 0);
     }
+  }
+
+  // A team draws one ring about its members when the team itself has a Select_Box_Scale (Thrawn's Revenge's and the
+  // base game's infantry squads); a team without one shows each member's own ring (Awakening of the Rebellion's), as
+  // seen in the original game.
+  teamRing(q) {
+    const tm = this.teamMark(q);
+    return tm && tm.type.num('Select_Box_Scale', 0) > 0 ? tm : null;
   }
 
   // A selected unit of the player's side that heals others shows each Force_Healing_Ability's
@@ -4696,7 +4704,7 @@ export class LandGame {
       for (const u of this.endScreen || this.track?.on ? [] : w.units) {
         if (!u.squad.selected || u.dead || u.inside) continue;
         const own = u.side === me;
-        const tm = this.teamMark(u.squad);
+        const tm = this.teamRing(u.squad);
         if (tm) {
           if (!teams.has(u.squad)) {
             teams.add(u.squad);

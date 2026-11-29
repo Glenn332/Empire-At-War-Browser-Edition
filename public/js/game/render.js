@@ -335,8 +335,9 @@ function blobMaterial(texture, color, mode, masked) {
   return mat;
 }
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA') {
+  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = 0.6) {
     this.max = max;
+    this.lift = lift;
     this.ground = ground;
     this.G = grid;
     this.textures = [texture, mask].filter(Boolean);
@@ -439,7 +440,7 @@ class RingBatch {
         G = this.G,
         c = Math.cos(heading) * size,
         s = Math.sin(heading) * size;
-      const lift = Math.max(0.6, z - this.ground(x, y));
+      const lift = Math.max(this.lift, z - this.ground(x, y));
       let k = this.n++ * this.points * 3;
       for (let j = 0; j <= G; j++)
         for (let i = 0; i <= G; i++) {
@@ -571,8 +572,8 @@ export class SelectionRings {
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false, tint = null) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
+  batch(name, own, big = false, tint = null, lift = RING_LIFT) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '') + (lift !== RING_LIFT ? '|' + lift : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
@@ -585,7 +586,8 @@ export class SelectionRings {
       m.mask ? tex(m.mask) : null,
       this.ground,
       big ? RING_GRID_BIG : RING_GRID,
-      m.mode
+      m.mode,
+      lift
     );
     this.scene.add(b.mesh);
     if (b.mask) this.scene.add(b.mask);
@@ -610,19 +612,21 @@ export class SelectionRings {
     const b = this.batch(name, false, !!this.ground && size > RING_BIG);
     if (b) b.add(x, y, z, size, 0);
   }
-  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn under
-  // it at all times: in the faction's Selection_Blob_RGBA for the player's side and pure red for enemies, as seen in
-  // the original game.
-  addHighlight(name, x, y, z, size, heading, own) {
+  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn
+  // under it at all times in the faction's Selection_Blob_RGBA, flat on the ground like a shadow blob.
+  addHighlight(name, x, y, z, size, heading) {
     if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
-    const b = this.batch(name, own, false, own ? this.color : ENEMY_HIGHLIGHT);
+    const b = this.batch(name, true, false, this.color, HIGHLIGHT_LIFT);
     if (b) b.add(x, y, z, size, heading);
   }
   end() {
     for (const b of this.batches.values()) b.end();
   }
 }
-const ENEMY_HIGHLIGHT = new THREE.Color(1, 0, 0);
+// how far a ground mark sits over the terrain: rings a little above, highlight marks on it (the depth offset keeps them
+// in front of the ground)
+const RING_LIFT = 0.6,
+  HIGHLIGHT_LIFT = 0.05;
 
 let blobMaterials = null;
 export async function loadBlobMaterials() {

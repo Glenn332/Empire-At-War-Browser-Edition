@@ -193,7 +193,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ Droid advisor panel
 - ✅ Unit icons, clickable
 - ✅ Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text
-- ✅ Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, in the faction selection color for own units and red for enemies
+- ✅ Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, flat on the ground, in the faction selection color for the player side; enemies show none
 - ✅ Heal range overlay (Heal_Range_Blob_Material) under a selected healer on land, as wide as twice its Heal_Range
 - ✅ Land health bars grow as the camera closes in, never below Min_Health_Bar_Scale; the growth curve is our own fit to the original bars
 - ✅ Unit names from ShipNameTextFiles in the tooltip — *every object of a listed type gets the next name of its list when it is made, shown in quotes under the type name; each list is shuffled once and dealt in order, with Roman numerals after a full round, as in the original game. One deal runs through a galactic game and its battles and is kept in saves with the names; a galactic unit keeps its name in battle, and the name it would have been dealt goes back to its list*
