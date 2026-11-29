@@ -63,11 +63,11 @@ export const SPACE = {
   orders: 8,
   // fighters this close to the camera show their engine effects
   engineNear: 1200,
-  // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails smoke only, when
-  // within `near` of the camera), sized by the piece: scale = r / per, within [min, max]. Falling pieces start
+  // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails them only when
+  // within `near` of the camera, `fighter` large), sized by the piece: scale = r / per, within [min, max]. Falling pieces start
   // theirs while the screen has fewer than airCap effects, burning wrecks on the ground fewer than groundCap, so a
   // field of burning wrecks never leaves a falling ship without fire.
-  trail: { fire: 'Environmental_Fire_Damage_Particles', smoke: 'Smoke_Big_Land', near: 2500, per: 70, min: 0.6, max: 5, spots: 3, airCap: 400, groundCap: 330 },
+  trail: { fire: 'Environmental_Fire_Damage_Particles', smoke: 'Smoke_Big_Land', near: 2500, per: 70, min: 0.6, max: 5, spots: 3, airCap: 400, groundCap: 330, fighter: 0.9 },
   // a hull piece on the ground burns this long (s), then smokes until `smoke`
   burn: { fire: 40, smoke: 120 },
   // a falling ship: fighters drop whole; a bigger hull breaks into pieces (count by its size in world units), each
@@ -602,7 +602,8 @@ export class SkyBattle {
       f.trails = [];
       const o = f.obj,
         s = Math.max(1e-3, o.scale.x),
-        scale = Math.max(T.min, Math.min(T.max, f.r / T.per)) * (f.small ? 0.5 : 1),
+        // a shot-down fighter burns too, its trail at least `fighter` large so it reads at a distance
+        scale = f.small ? T.fighter : Math.max(T.min, Math.min(T.max, f.r / T.per)),
         spots = f.small ? 1 : Math.max(1, Math.min(T.spots, Math.round(f.r / 80)));
       for (let k = 0; k < spots; k++) {
         // a spot on the piece (in its own frame), the first in its middle
@@ -618,7 +619,7 @@ export class SkyBattle {
           fr.vx = fr.vy = fr.vz = 0;
           return !f.done && o.parent !== null;
         };
-        if (fireOk && !f.small) f.trails.push(fx.spawn(fire, follow, { scale: scale * (k ? 1.3 : 1.8) }));
+        if (fireOk) f.trails.push(fx.spawn(fire, follow, { scale: scale * (f.small ? 0.8 : k ? 1.3 : 1.8) }));
         if (smokeOk && (k === 0 || !f.small)) f.trails.push(fx.spawn(smoke, follow, { scale: scale * (k ? 0.8 : 1.2) }));
       }
     }
