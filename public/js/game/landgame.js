@@ -384,13 +384,23 @@ export class LandGame {
     const list = m[mode] && m[mode].length ? m[mode] : m.battle.length ? m.battle : m.ambient;
     if (m.mode === mode || !list.length) return;
     m.mode = mode;
-    this.audio.setPlaylist(list, fade);
+    // Battlefront crossfades between the calm and battle music.
+    this.audio.setPlaylist(list, fade, false, fade && this.shooter ? 2.5 : 0);
   }
 
   updateMusic() {
     const m = this.music,
       w = this.world;
     if (!m || this.over || !w) return;
+    const sh = this.shooter;
+    if (sh) {
+      // Battlefront: the battle music comes in with the fight around the player and swells with it
+      const H = sh.heat || 0;
+      if (m.mode !== 'battle' && (H > 0.18 || w.time - m.fought < 1)) this.setMusic('battle', true);
+      else if (m.mode === 'battle' && H < 0.06 && w.time - m.fought >= m.peace) this.setMusic('ambient', true);
+      this.audio.setMusicSwell?.(m.mode === 'battle' ? 0.62 + 0.38 * H : 0.9);
+      return;
+    }
     if (m.mode !== 'battle' && w.time - m.fought < 1) this.setMusic('battle', true);
     else if (m.mode === 'battle' && w.time - m.fought >= m.peace) this.setMusic('ambient', true);
   }

@@ -699,11 +699,12 @@ export class Audio {
     return this.play(name, x, y);
   }
 
-  setPlaylist(files, fade = false, once = false) {
+  // xfade (seconds): the old track fades out and the new one fades in over that time.
+  setPlaylist(files, fade = false, once = false, xfade = 0) {
     this.musicMode = -1;
     this.musicEvent = null;
     this.musicGain = 1;
-    this.fadeIn = this.fadeOut = 0;
+    this.fadeIn = this.fadeOut = Math.max(0, xfade);
     this.playlist = files.slice();
     this.once = once;
     this.playIndex = Math.floor(Math.random() * Math.max(1, files.length));
@@ -741,7 +742,16 @@ export class Audio {
     } catch {}
   }
   musicLevel() {
-    return this.musicVolume * this.masterVolume * this.musicGain;
+    return this.musicVolume * this.masterVolume * this.musicGain * (this.musicSwell ?? 1);
+  }
+
+  // A live multiplier on the music (the Battlefront mode swells the battle music with the fight).
+  setMusicSwell(k) {
+    k = Math.max(0, Math.min(1, k));
+    const was = this.musicSwell ?? 1;
+    this.musicSwell = was + (k - was) * 0.05;
+    const el = this.music;
+    if (el && !el.fading && Math.abs(el.volume - this.musicLevel()) > 0.005) el.volume = this.musicLevel();
   }
 
   nextTrack(fade = false) {
@@ -761,7 +771,7 @@ export class Audio {
     const old = this.music;
     if (old) {
       old.onended = old.onerror = null;
-      if (fade && this.musicEvent && this.fadeOut > 0) {
+      if (fade && this.fadeOut > 0) {
         const from = old.volume,
           start = performance.now(),
           span = this.fadeOut * 1000;
@@ -797,15 +807,17 @@ export class Audio {
       }
     }
     el.volume = this.musicLevel();
-    if (this.musicEvent && this.fadeIn > 0) {
+    if (this.fadeIn > 0) {
       const start = performance.now(),
         span = this.fadeIn * 1000;
       el.volume = 0;
+      el.fading = true;
       const step = () => {
         if (this.music !== el) return;
         const k = Math.min(1, (performance.now() - start) / span);
         el.volume = this.musicLevel() * k;
         if (k < 1) setTimeout(step, 50);
+        else el.fading = false;
       };
       el.addEventListener('playing', step, { once: true });
     }

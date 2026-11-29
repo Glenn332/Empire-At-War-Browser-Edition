@@ -589,6 +589,11 @@ export class ShooterNet {
     });
   }
 
+  // The host tells clients about each strafing run (they fly the same run; the host deals the damage).
+  air(ev) {
+    if (this.role === 'host' && this.peers.size) this.events.push(['air', ...ev]);
+  }
+
   // The host tells clients about each crater it digs.
   crater(x, y, R, D) {
     if (this.role === 'host' && this.peers.size) this.events.push(['cr', Math.round(x), Math.round(y), +R.toFixed(1), +D.toFixed(2)]);
@@ -597,6 +602,7 @@ export class ShooterNet {
   event(ev, at) {
     const w = this.world;
     if (ev[0] === 'cr') this.game.shooter?.applyCrater(ev.slice(1));
+    else if (ev[0] === 'air') this.game.shooter?.sky?.startRun(ev.slice(1));
     else if (ev[0] === 'sp') this.spawnRec(ev[1]);
     else if (ev[0] === 'shut') this.game.shooter?.waves?.visual(ev);
     else if (ev[0] === 'seat') this.game.shooter?.waves?.netSeats(+ev[1], ev[2]);

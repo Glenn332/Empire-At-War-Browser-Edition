@@ -27,6 +27,7 @@ import { thiefOut } from './landabilities.js';
 import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 import { Ragdolls, RAG } from './ragdoll.js';
 import { DigMesh, craterFor } from './terraindig.js';
+import { SkyWar } from './skywar.js';
 
 const REACH = 1600,
   STRAY = 500,
@@ -161,6 +162,8 @@ const REACH = 1600,
   FLY_RUN = { every: 4, past: 250, reach: 2500 },
   // The foe under the crosshair: name and health at the top of the screen, kept a moment after the aim leaves it (ms).
   TARGET_HUD = { linger: 600 },
+  // Music heat: what each event adds, how fast it cools (s), and the floors that keep the battle music going.
+  MUSIC = { shot: 0.012, blast: 0.12, hurt: 0.2, kill: 0.1, cool: 8, lowTickets: 0.25, stakes: 0.55, post: 0.45 },
   RETREAT = { below: 0.3, until: 0.75, time: 25 },
   HEAD = 1.5,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
@@ -837,6 +840,7 @@ export class Shooter {
 
   shotFired(s) {
     const u = s.from;
+    if (u && !u.structure) this.stirMusic(MUSIC.shot, s.x, s.y);
     const BR = this.botRigs;
     if (BR && u) {
       BR.fired.set(u, this.world.time);
@@ -2979,6 +2983,10 @@ export class Shooter {
     check('Head bob', () => C.bob, v => this.setCfg('bob', v));
     check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
     check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
+    check('Air battle overhead', () => C.sky !== false, v => {
+      this.setCfg('sky', v);
+      this.sky?.setOn(v);
+    });
     const level = (label, name, key, id) => {
       const wrapEl = document.createElement('div'),
         i = document.createElement('input'),
@@ -3920,6 +3928,7 @@ export class Shooter {
   }
 
   creditKill(u) {
+    this.stirMusic(MUSIC.kill);
     const b = this.body,
       now = performance.now(),
       pts = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car;
@@ -3974,6 +3983,7 @@ export class Shooter {
     };
     w.onBlast = (x, y, z, r, P, s, hit) => {
       this.strike = { t: w.time, blast: { x, y, z, r } };
+      this.stirMusic(MUSIC.blast, x, y);
       const B = (this.blasts ||= []);
       B.push(this.strike);
       if (B.length > 16) B.shift();
@@ -6293,7 +6303,7 @@ export class Shooter {
     if (fell) this.fellAt = { x: fell.x, y: fell.y, z: fell.z + this.eye * 0.5 };
     const k = this.lastHitBy;
     this.killer = k && this.world.time - (this.lastHitAt || -99) < 4 && k.x !== undefined ? k : null;
-    this.killerName = this.killer ? this.nameOf(this.killer.type) : '';
+    this.killerName = this.killer ? this.nameOf(this.killer.type) : this.airBy && this.world.time - this.airBy.t < 4 ? this.airBy.name : '';
     this.deathCam = null;
     this.leave(true);
     this.untwist();
@@ -7288,6 +7298,7 @@ export class Shooter {
   hurtMe(amount) {
     const b = this.body;
     if (!b || !(amount > 0)) return;
+    this.stirMusic(MUSIC.hurt);
     if (this.game.music) this.game.music.fought = this.world.time;
     this.pain = Math.min(1, this.pain + 0.25 + (amount / Math.max(1, b.maxHealth)) * 2);
   }
@@ -7517,10 +7528,37 @@ export class Shooter {
     this.ov?.after(cam);
     this.stepBotRigs(real, cam);
     this.hookBodies();
-    const t = this.world.time;
-    if (this.rags) this.rags.step(Math.min(0.1, t - (this.ragT ?? t)));
+    const t = this.world.time,
+      dt = Math.min(0.1, t - (this.ragT ?? t));
+    if (this.rags) this.rags.step(dt);
     this.ragT = t;
     this.digs?.flush();
+    if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
+    this.sky?.step(dt, this.game.camera?.position);
+    this.musicStep(dt);
+  }
+
+  // How hot the fight is around the player, 0 to 1: shots and blasts nearby, hits taken, kills, air strikes.
+  // It cools over a few seconds; low tickets or a post changing hands nearby keep it up. The music follows it.
+  stirMusic(k, x, y) {
+    if (x !== undefined) {
+      const b = this.body || this.fellAt;
+      if (!b || Math.hypot(b.x - x, b.y - y) > AUDIO.fight) return;
+    }
+    this.heat = Math.min(1, (this.heat || 0) + k);
+    if (k >= 0.05 && this.game.music) this.game.music.fought = this.world.time;
+  }
+
+  musicStep(dt) {
+    if (!(dt > 0)) return;
+    let H = (this.heat || 0) * Math.exp(-dt / MUSIC.cool);
+    const T = this.tickets;
+    if (T && T.length) {
+      this.tickets0 = Math.max(this.tickets0 || 0, ...T);
+      if (Math.min(...T) < this.tickets0 * MUSIC.lowTickets) H = Math.max(H, MUSIC.stakes);
+    }
+    if (this.cap && this.cap.style.display !== 'none' && this.capT && /capturing|contested/i.test(this.capT.textContent)) H = Math.max(H, MUSIC.post);
+    this.heat = H;
   }
 
   // A soldier that dies near the camera falls as a ragdoll, pushed by what killed it. Special deaths (force
@@ -7552,17 +7590,41 @@ export class Shooter {
       g = heightAt(T, x, y);
     if (z !== undefined && z > g + Math.max(6, r * 0.5)) return;
     if (hit && (hit.structure || hit.flies)) return;
-    if (T.water && T.water.on && g < T.water.level + 1) return;
-    if (this.rockAt(x, y) > g + 2) return;
     const cat = P ? categoryOf(P) : CAT.DEFAULT;
     if (cat === CAT.LIGHT_SABER) return;
     const c = craterFor(r, cat === CAT.LASER || cat === CAT.DEFAULT ? 'laser' : 'blast');
-    if (!c) return;
-    for (const o of w.units) if (o.structure && !o.dead && Math.hypot(o.x - x, o.y - y) < c[0] * 0.8 + (o.hitRadius || 0)) return;
+    if (c) this.digCrater(x, y, c[0], c[1]);
+  }
+
+  // Digs a crater of radius R and depth D where the ground allows it (not in water, on rocks or under buildings),
+  // on the host, and sends it to clients.
+  digCrater(x, y, R, D) {
+    if (this.netClient) return;
+    const w = this.world,
+      T = w.terrain,
+      g = heightAt(T, x, y);
+    if (T.water && T.water.on && g < T.water.level + 1) return;
+    if (this.rockAt(x, y) > g + 2) return;
+    for (const o of w.units) if (o.structure && !o.dead && Math.hypot(o.x - x, o.y - y) < R * 0.8 + (o.hitRadius || 0)) return;
     // whole units and the sent precision, so clients dig exactly the host's crater
-    const C = [Math.round(x), Math.round(y), +c[0].toFixed(1), +c[1].toFixed(2)];
+    const C = [Math.round(x), Math.round(y), +R.toFixed(1), +D.toFixed(2)];
     this.applyCrater(C);
     this.game.shooterNet?.crater(...C);
+  }
+
+  // Damage from an air strike; the kill feed and the death screen name the craft.
+  airHurt(u, amount, side, name, P) {
+    const n0 = this.feed.length;
+    if (u === this.body) this.airBy = { name, t: this.world.time };
+    this.world.hurt(u, amount, null, '', P);
+    if (u.dead && this.feed.length > n0) {
+      const f = this.feed[this.feed.length - 1];
+      if (!f.a) {
+        f.a = name;
+        f.as = side;
+        this.feedDirty = true;
+      }
+    }
   }
 
   applyCrater(c) {
@@ -9453,6 +9515,7 @@ export class Shooter {
     }
     this.digs?.dispose();
     this.rags?.clear();
+    this.sky?.dispose();
     document.body.classList.remove('shooter-on');
     this.hud.remove();
     this.panel.remove();

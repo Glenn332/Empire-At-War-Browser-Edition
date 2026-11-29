@@ -1,0 +1,782 @@
+import * as THREE from 'three';
+import { db } from '../gamedata.js';
+import { loadModel } from '../model.js';
+import { heightAt } from './terrain.js';
+import { instantRoster, shipsOf } from './instantbattle.js';
+import { shipClass } from './campaignbattle.js';
+import { LaserBatch } from './laser.js';
+import { basisOf } from '../particlesim.js';
+import { fireSound } from './weaponswap.js';
+
+// The war in the sky over a Battlefront battle.
+//  - Dogfights: each side's starfighters (from its own space roster, so mods bring their own ships) chase and
+//    shoot each other over the battlefield, fall burning when shot down and crash. Purely for the eye: every
+//    player's screen flies its own.
+//  - Strafing runs: now and then a pair of fighters dives on a cluster of enemy troops, guns tearing a strip of
+//    ground. These hurt. The side behind on tickets gets them more often. The host decides them and sends them
+//    out, so every screen shows the same run.
+//  - Capital ships: each side's largest warship hangs in the sky behind its lines, trading turbolaser fire.
+// Distances are world units (a soldier is about 14 units tall); times are seconds of game time.
+export const SKY = {
+  perSide: 6,
+  size: { fighter: 28, bomber: 36, capital: 1400 },
+  speed: 280,
+  turn: 0.95,
+  band: [260, 520],
+  arena: 0.34,
+  hp: { fighter: 4, bomber: 6 },
+  fire: { range: 460, cone: 0.22, gap: 0.15, burst: [4, 8], rest: [0.8, 1.8], hit: 0.24, speed: 1500 },
+  respawn: [5, 12],
+  retarget: 2,
+  flyBy: { near: 320, each: 6, any: 1.1 },
+  strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 330, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
+  // behind each side's base and high up; on a foggy map closer and lower, so it shows as a silhouette in the haze
+  capital: { back: 2600, height: [1500, 2100], fogBack: 0.18, fogHeight: [0.4, 0.48], shot: [1.0, 2.8] }
+};
+
+const _v = new THREE.Vector3(),
+  _w = new THREE.Vector3(),
+  _x = new THREE.Vector3(),
+  _m = new THREE.Matrix4(),
+  UP = new THREE.Vector3(0, 0, 1);
+const rand = (a, b) => a + Math.random() * (b - a);
+
+function seeded(seed) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// A faction's fighters, bombers and biggest regular warship, read from its space roster.
+const forces = new Map();
+export function airForces(faction) {
+  const key = String(faction || '').toUpperCase();
+  if (forces.has(key)) return forces.get(key);
+  const out = { fighters: [], bombers: [], capital: null };
+  try {
+    const caps = [],
+      seen = new Map(),
+      price = new Map(),
+      own = t => t.list('Affiliation').some(a => a.toUpperCase() === key),
+      root = t => {
+        for (let k = 0; k < 8; k++) {
+          const up = db.type(t.str('Variant_Of_Existing_Type').trim());
+          if (!up || up === t || !up.has('Space_Model_Name')) break;
+          t = up;
+        }
+        return t;
+      },
+      take = (members, cost) => {
+        const each = cost > 0 ? cost / Math.max(1, members.length) : 0;
+        for (let m of members) {
+          if (!m || !m.has('Space_Model_Name') || isHero(m)) continue;
+          // variants (named pilots, escorts, upgrades) fly as the ship they vary
+          m = root(m);
+          seen.set(m, (seen.get(m) || 0) + 1);
+          if (each > 0) price.set(m, Math.min(price.get(m) ?? Infinity, each));
+          const c = shipClass(m);
+          if (c === 0 && !out.fighters.includes(m)) out.fighters.push(m);
+          else if (c === 1 && !out.bombers.includes(m)) out.bombers.push(m);
+          else if (c >= 4) caps.push([c === 5 ? 3 : c === 4 ? 2 : 1, cost, m]);
+        }
+      },
+      membersOf = s => (s.has('Squadron_Units') ? s.list('Squadron_Units').map(n => db.type(n)).filter(Boolean) : [s]);
+    for (const r of instantRoster(faction, false)) if (!r.hero) for (const s of shipsOf(r.type)) take(membersOf(s), r.cost);
+    // the faction's own squadrons too: the rank-and-file fighters are often not buildable in skirmish
+    for (const t of db.types.values()) if (t.has('Squadron_Units') && own(t)) take(membersOf(t), t.num('Build_Cost_Credits', 0));
+    // craft of the faction itself, not hired or captured ones; cheaper craft fly more often
+    for (const k of ['fighters', 'bombers']) {
+      const mine = out[k].filter(own);
+      if (mine.length) out[k] = mine;
+      // how often each flies: how many squadrons carry it, cheaper ones more
+      out[k + 'W'] = out[k].map(t => (seen.get(t) || 1) / Math.sqrt((price.get(t) ?? costOf(t)) + 50));
+      const order = out[k].map((t, i) => i).sort((a, b) => out[k + 'W'][b] - out[k + 'W'][a]);
+      out[k] = order.map(i => out[k][i]);
+      out[k + 'W'] = order.map(i => out[k + 'W'][i]);
+    }
+    caps.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    out.capital = (caps.find(c => own(c[2])) || caps[0])?.[2] || null;
+  } catch {}
+  forces.set(key, out);
+  return out;
+}
+
+const isHero = t => /HERO/i.test(t.str('CategoryMask')) || t.bool('Is_Named_Hero');
+const costOf = t => t.num('Build_Cost_Credits', 0) || t.num('Tactical_Build_Cost_Multiplayer', 0) || 500;
+// One of a list by weight.
+const pickCheap = (list, w) => {
+  const sum = w.reduce((a, b) => a + b, 0);
+  let r = Math.random() * sum;
+  for (let i = 0; i < list.length; i++) if ((r -= w[i]) <= 0) return list[i];
+  return list[list.length - 1];
+};
+
+// The first laser a ship fires, from its own projectiles or its hardpoints.
+function laserOf(t) {
+  for (const n of t.list('Projectile_Types')) {
+    const P = db.type(n);
+    if (P) return P;
+  }
+  for (const n of t.list('HardPoints')) {
+    const H = db.type(n),
+      P = H && db.type(H.str('Fire_Projectile_Type'));
+    if (P) return P;
+  }
+  return null;
+}
+
+function particleOf(name) {
+  const t = db.type(name);
+  return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
+}
+
+class Craft {
+  constructor(sky, side, type, kind, at, F) {
+    this.sky = sky;
+    this.side = side;
+    this.type = type;
+    this.kind = kind;
+    this.p = at.clone();
+    this.F = F.clone().normalize();
+    this.U = UP.clone();
+    this.bank = 0;
+    this.hp = SKY.hp[kind] || 4;
+    this.alt = rand(SKY.band[0], SKY.band[1]);
+    this.cool = rand(0.5, 2);
+    this.burst = 0;
+    this.target = null;
+    this.lookAt = 0;
+    this.flyAt = 0;
+    this.falling = false;
+    this.fall = null;
+    this.smokeAt = 0;
+    this.phase = Math.random() * 10;
+    this.P = laserOf(type);
+    this.holder = new THREE.Group();
+    this.holder.visible = false;
+    this.engines = [];
+    this.engineAt = 0;
+    sky.scene.add(this.holder);
+    loadModel(type.str('Space_Model_Name'), { teamColor: sky.colorOf(side, type) })
+      .then(inst => {
+        if (!inst || this.gone) return;
+        this.inst = inst;
+        this.holder.add(inst.root);
+        this.holder.scale.setScalar((SKY.size[kind] || 22) / Math.max(1, inst.radius || 20));
+        this.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
+        this.place();
+        this.holder.visible = true;
+      })
+      .catch(() => {});
+  }
+
+  place() {
+    const F = this.F,
+      U = _w.copy(UP).addScaledVector(F, -F.dot(UP));
+    if (U.lengthSq() < 1e-6) U.set(1, 0, 0);
+    U.normalize();
+    const R = _x.crossVectors(F, U);
+    this.U.copy(U)
+      .multiplyScalar(Math.cos(this.bank))
+      .addScaledVector(R, Math.sin(this.bank));
+    // EaW models face -Y with +Z up.
+    const X = _v.crossVectors(_x.copy(F).negate(), this.U);
+    _m.makeBasis(X, _x, this.U);
+    this.holder.quaternion.setFromRotationMatrix(_m);
+    this.holder.position.copy(this.p);
+    this.holder.updateMatrixWorld(true);
+  }
+
+  steer(D, dt) {
+    const F = this.F,
+      before = Math.atan2(F.y, F.x),
+      dot = Math.max(-1, Math.min(1, F.dot(D))),
+      ang = Math.acos(dot),
+      step = SKY.turn * dt;
+    if (ang > 1e-4) F.lerp(D, Math.min(1, step / ang)).normalize();
+    let turn = Math.atan2(F.y, F.x) - before;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn)) / Math.max(dt, 1e-3);
+    const want = Math.max(-1.2, Math.min(1.2, -turn * 0.9));
+    this.bank += (want - this.bank) * Math.min(1, dt * 3);
+  }
+
+  dispose() {
+    this.gone = true;
+    for (const e of this.engines) e.sys?.release();
+    this.holder.parent?.remove(this.holder);
+  }
+}
+
+export class SkyWar {
+  constructor(shooter) {
+    this.sh = shooter;
+    this.game = shooter.game;
+    this.world = shooter.world;
+    this.scene = this.game.scene;
+    this.on = true;
+    this.crafts = [];
+    this.runs = [];
+    this.caps = [];
+    this.bolts = [];
+    this.waiting = [];
+    this.nextRun = new Map();
+    this.flyAt = 0;
+    this.zapAt = 0;
+    this.time = 0;
+    this.beams = new LaserBatch(700, false);
+    this.kites = new LaserBatch(700, true);
+    this.scene.add(this.beams.mesh, this.kites.mesh);
+    this.looks = new Map();
+    this.sides = [];
+    const g = this.game;
+    for (let s = 0; s < g.factions.length; s++) {
+      const f = airForces(g.factions[s]);
+      if (f.fighters.length || f.bombers.length || f.capital) this.sides.push({ side: s, ...f });
+    }
+    this.frame();
+    for (const S of this.sides) {
+      for (let i = 0; i < SKY.perSide; i++) this.spawn(S, true);
+      if (S.capital) this.capital(S);
+    }
+  }
+
+  colorOf(side, type) {
+    const w = this.world;
+    return w.teamColorFor ? w.teamColorFor(side, type) : w.colors?.[side];
+  }
+
+  // Where the fight is: between the sides' home bases, and how far out the fighters roam.
+  frame() {
+    const w = this.world,
+      side = (w.n - 1) * 20,
+      homes = this.sides.map(S => this.sh.home(S.side)).filter(Boolean);
+    this.mapSide = side;
+    this.center = homes.length >= 2 ? { x: homes.reduce((a, h) => a + h.x, 0) / homes.length, y: homes.reduce((a, h) => a + h.y, 0) / homes.length } : { x: side / 2, y: side / 2 };
+    this.radius = side * SKY.arena;
+    this.homes = new Map();
+    for (const S of this.sides) {
+      const h = this.sh.home(S.side);
+      if (h) this.homes.set(S.side, h);
+    }
+  }
+
+  ground(x, y) {
+    const s = this.mapSide;
+    return heightAt(this.world.terrain, Math.max(0, Math.min(s, x)), Math.max(0, Math.min(s, y)));
+  }
+
+  // The way out from a side's home (away from the fight), for entries, exits and its capital ship.
+  outOf(side) {
+    const h = this.homes.get(side),
+      C = this.center;
+    if (!h) {
+      const a = (side / Math.max(1, this.sides.length)) * Math.PI * 2;
+      return { x: Math.cos(a), y: Math.sin(a), h: { x: C.x + Math.cos(a) * this.radius, y: C.y + Math.sin(a) * this.radius } };
+    }
+    const dx = h.x - C.x,
+      dy = h.y - C.y,
+      d = Math.hypot(dx, dy) || 1;
+    return { x: dx / d, y: dy / d, h };
+  }
+
+  spawn(S, start = false) {
+    const fighters = S.fighters.length > 0,
+      pool = fighters ? S.fighters : S.bombers;
+    if (!pool.length) return;
+    const type = pickCheap(pool, fighters ? S.fightersW : S.bombersW),
+      kind = S.fighters.includes(type) ? 'fighter' : 'bomber',
+      o = this.outOf(S.side),
+      C = this.center,
+      back = start ? rand(-0.3, 0.6) * this.radius : this.radius * 1.15,
+      lat = rand(-0.6, 0.6) * this.radius,
+      x = (start ? C.x : o.h.x) + o.x * back - o.y * lat,
+      y = (start ? C.y : o.h.y) + o.y * back + o.x * lat,
+      at = new THREE.Vector3(x, y, this.ground(x, y) + rand(SKY.band[0], SKY.band[1])),
+      F = new THREE.Vector3(C.x - x + rand(-200, 200), C.y - y + rand(-200, 200), 0).normalize();
+    this.crafts.push(new Craft(this, S.side, type, kind, at, F));
+  }
+
+  capital(S) {
+    const o = this.outOf(S.side),
+      C = this.center,
+      K = SKY.capital,
+      fog = this.game.map?.environment?.fog,
+      end = fog && fog.on !== false && fog.end > 0 ? fog.end : 0,
+      d = Math.hypot(o.h.x - C.x, o.h.y - C.y) + (end ? end * K.fogBack : K.back),
+      x = C.x + o.x * d,
+      y = C.y + o.y * d,
+      z = this.ground(o.h.x, o.h.y) + (end ? end * rand(K.fogHeight[0], K.fogHeight[1]) : rand(K.height[0], K.height[1]));
+    const holder = new THREE.Group(),
+      cap = { side: S.side, type: S.capital, holder, p: new THREE.Vector3(x, y, z), F: new THREE.Vector3(-o.x, -o.y, -0.06).normalize(), r: SKY.size.capital, at: rand(2, 5), engines: [], P: laserOf(S.capital) };
+    holder.visible = false;
+    this.scene.add(holder);
+    loadModel(S.capital.str('Space_Model_Name'), { teamColor: this.colorOf(S.side, S.capital) })
+      .then(inst => {
+        if (!inst || this.gone) return;
+        holder.add(inst.root);
+        holder.scale.setScalar(SKY.size.capital / Math.max(1, inst.radius || 100));
+        cap.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
+        const F = cap.F,
+          X = _v.crossVectors(_x.copy(F).negate(), UP).normalize();
+        _m.makeBasis(X, _x, _w.crossVectors(X, _x).normalize());
+        holder.quaternion.setFromRotationMatrix(_m);
+        holder.position.copy(cap.p);
+        holder.updateMatrixWorld(true);
+        holder.visible = this.on;
+      })
+      .catch(() => {});
+    this.caps.push(cap);
+  }
+
+  look(P) {
+    if (!P) return null;
+    let L = this.looks.get(P);
+    if (!L) {
+      L = { laser: LaserBatch.lookOf(P), long: P.num('Projectile_Length', 3), wide: P.num('Projectile_Width', 0.3) };
+      this.looks.set(P, L);
+    }
+    return L;
+  }
+
+  bolt(x, y, z, dx, dy, dz, speed, life, P, scale = 1, then = null) {
+    const L = this.look(P);
+    if (!L) return;
+    this.bolts.push({ x, y, z, dx, dy, dz, speed, life, L, long: Math.max(16, L.long * 5) * scale, wide: Math.max(1.2, L.wide * 3) * scale, then });
+  }
+
+  boom(name, x, y, z, scale = 1) {
+    const fx = this.game.fx;
+    if (!fx || !name || fx.systems.length > 280) return;
+    fx.burst(particleOf(name), x, y, z, scale);
+  }
+
+  setOn(on) {
+    this.on = on;
+    for (const c of this.crafts) c.holder.visible = on && !!c.inst;
+    for (const c of this.caps) c.holder.visible = on && c.holder.children.length > 0;
+    for (const r of this.runs) for (const c of r.crafts) c.holder.visible = on && !!c.inst;
+    this.beams.mesh.visible = this.kites.mesh.visible = on;
+  }
+
+  // ---- the frame ----
+  step(dt, cam) {
+    if (!(dt > 0)) return;
+    this.time += dt;
+    this.cam = cam;
+    if (this.on) {
+      this.dogfight(dt);
+      this.stepCaps(dt);
+    }
+    this.stepRuns(dt);
+    if (!this.sh.netClient) this.planRuns();
+    this.stepBolts(dt);
+    this.draw(cam);
+  }
+
+  dogfight(dt) {
+    const now = this.time,
+      C = this.center,
+      live = this.crafts;
+    for (let i = live.length - 1; i >= 0; i--) {
+      const c = live[i];
+      if (c.falling) {
+        this.crash(c, dt);
+        if (c.gone) {
+          live.splice(i, 1);
+          const S = this.sides.find(s => s.side === c.side);
+          if (S) this.waiting.push({ S, at: now + rand(SKY.respawn[0], SKY.respawn[1]) });
+        }
+        continue;
+      }
+      if (now >= c.lookAt) {
+        c.lookAt = now + SKY.retarget + Math.random();
+        let best = null,
+          bd = Infinity;
+        for (const e of live) {
+          if (e.side === c.side || e.falling || this.world.ally?.(e.side, c.side)) continue;
+          const d = e.p.distanceToSquared(c.p);
+          if (d < bd) {
+            bd = d;
+            best = e;
+          }
+        }
+        c.target = best;
+      }
+      const t = c.target && !c.target.falling && !c.target.gone ? c.target : null;
+      const D = _v;
+      if (t) {
+        const lead = c.p.distanceTo(t.p) / SKY.fire.speed;
+        D.copy(t.p).addScaledVector(t.F, SKY.speed * lead).sub(c.p).normalize();
+      } else {
+        D.set(-(c.p.y - C.y), c.p.x - C.x, 0).normalize();
+      }
+      // a fighter with an enemy on its tail jinks
+      for (const e of live)
+        if (e.target === c && !e.falling && e.p.distanceToSquared(c.p) < 350 * 350) {
+          const s = Math.sin(now * 2.3 + c.phase);
+          D.x += -c.F.y * s * 0.9;
+          D.y += c.F.x * s * 0.9;
+          D.z += Math.cos(now * 1.7 + c.phase) * 0.4;
+          break;
+        }
+      const off = Math.hypot(c.p.x - C.x, c.p.y - C.y);
+      if (off > this.radius) {
+        const k = Math.min(1.5, (off - this.radius) / 300);
+        D.x += ((C.x - c.p.x) / off) * k;
+        D.y += ((C.y - c.p.y) / off) * k;
+      }
+      const g = this.ground(c.p.x, c.p.y);
+      D.z += Math.max(-0.6, Math.min(0.6, (g + c.alt - c.p.z) / 200));
+      D.normalize();
+      c.steer(D, dt);
+      c.p.addScaledVector(c.F, SKY.speed * dt);
+      if (c.p.z < g + 60) c.p.z = g + 60;
+      c.place();
+      this.engines(c, c.holder, c.F);
+      this.guns(c, t, dt);
+      this.flyBy(c);
+    }
+    for (let i = this.waiting.length - 1; i >= 0; i--)
+      if (now >= this.waiting[i].at) {
+        this.spawn(this.waiting[i].S);
+        this.waiting.splice(i, 1);
+      }
+  }
+
+  guns(c, t, dt) {
+    c.cool -= dt;
+    if (!t || c.cool > 0 || !c.P) return;
+    const rel = _w.copy(t.p).sub(c.p),
+      d = rel.length();
+    if (d > SKY.fire.range || c.F.dot(rel.divideScalar(d || 1)) < Math.cos(SKY.fire.cone)) return;
+    if (c.burst <= 0) c.burst = Math.round(rand(SKY.fire.burst[0], SKY.fire.burst[1]));
+    c.burst--;
+    c.cool = c.burst > 0 ? SKY.fire.gap : rand(SKY.fire.rest[0], SKY.fire.rest[1]);
+    const R = _x.crossVectors(c.F, c.U).normalize(),
+      hit = Math.random() < SKY.fire.hit * (1 - (d / SKY.fire.range) * 0.5),
+      life = hit ? d / SKY.fire.speed : 0.8;
+    for (const k of [-1, 1]) {
+      const x = c.p.x + R.x * k * 2.5,
+        y = c.p.y + R.y * k * 2.5,
+        z = c.p.z + R.z * k * 2.5;
+      this.bolt(x, y, z, c.F.x, c.F.y, c.F.z, SKY.fire.speed, life, c.P, 1, k > 0 && hit ? () => this.hit(t) : null);
+    }
+    this.zap(c);
+  }
+
+  hit(t) {
+    if (t.falling || t.gone) return;
+    this.boom(t.type.list('Death_Explosions')[0], t.p.x, t.p.y, t.p.z, 0.35);
+    if (--t.hp > 0) return;
+    t.falling = true;
+    t.fall = { v: t.F.clone().multiplyScalar(SKY.speed * 0.75), spin: rand(2, 5) * (Math.random() < 0.5 ? -1 : 1) };
+    this.boom(t.type.list('Death_Explosions')[0], t.p.x, t.p.y, t.p.z, 1);
+    for (const e of t.engines) e.sys?.release();
+    t.engines = [];
+  }
+
+  crash(c, dt) {
+    const f = c.fall;
+    f.v.z -= 160 * dt;
+    c.p.addScaledVector(f.v, dt);
+    c.bank += f.spin * dt;
+    if (f.v.lengthSq() > 1) c.F.copy(f.v).normalize();
+    c.place();
+    if (this.time >= c.smokeAt) {
+      c.smokeAt = this.time + 0.14;
+      this.boom(c.type.list('Death_Explosions')[0], c.p.x, c.p.y, c.p.z, 0.3);
+    }
+    const g = this.ground(c.p.x, c.p.y);
+    if (c.p.z > g + 2) return;
+    const name = c.type.list('Death_Explosions')[0];
+    this.boom(name, c.p.x, c.p.y, g + 2, 1.6);
+    const snd = c.type.str('Death_SFXEvent_Start_Die') || c.type.str('SFXEvent_Die');
+    if (snd) this.game.audio?.play(snd, c.p.x, c.p.y);
+    if (!this.game.shooterNet) this.sh.digCrater(c.p.x, c.p.y, 9, 2);
+    this.sh.stirMusic?.(0.12, c.p.x, c.p.y);
+    c.dispose();
+  }
+
+  flyBy(c) {
+    const cam = this.cam;
+    if (!cam || this.time < this.flyAt || this.time < c.flyAt) return;
+    if (c.p.distanceToSquared(cam) > SKY.flyBy.near * SKY.flyBy.near) return;
+    const snd = c.type.str('SFXEvent_Ambient_Moving');
+    if (!snd) return;
+    c.flyAt = this.time + SKY.flyBy.each;
+    this.flyAt = this.time + SKY.flyBy.any;
+    this.game.audio?.play(snd, c.p.x, c.p.y);
+  }
+
+  zap(c) {
+    const cam = this.cam;
+    if (!cam || this.time < this.zapAt || c.p.distanceToSquared(cam) > 500 * 500) return;
+    this.zapAt = this.time + 0.25;
+    const snd = fireSound(c.type, c.P);
+    if (snd) this.game.audio?.play(snd, c.p.x, c.p.y);
+  }
+
+  // Engine glows follow the ship; a glow is re-made when the ship has turned (particles keep the direction
+  // they were made with).
+  engines(c, holder, F) {
+    const fx = this.game.fx;
+    if (!fx || !c.engines.length || this.time < (c.engineAt || 0)) return;
+    c.engineAt = this.time + 0.3;
+    for (const e of c.engines) {
+      if (fx.state(e.proxy.name) !== 'ready') continue;
+      if (e.sys && !e.sys.dead && e.F && e.F.dot(F) > 0.985) continue;
+      if (fx.systems.length > 260) return;
+      e.sys?.release();
+      const bone = e.proxy.bone,
+        at = new THREE.Vector3();
+      bone.updateWorldMatrix(true, false);
+      e.F = F.clone();
+      e.sys = fx.spawn(
+        e.proxy.name,
+        f => {
+          bone.getWorldPosition(at);
+          f.x = at.x;
+          f.y = at.y;
+          f.z = at.z;
+          f.rot = 0;
+          f.scale = 1;
+          f.vx = f.vy = 0;
+          return holder.visible !== false && !c.gone;
+        },
+        { scale: holder.scale.x, basis: basisOf(bone.matrixWorld.elements) }
+      );
+    }
+  }
+
+  stepCaps(dt) {
+    for (const c of this.caps) {
+      if (!c.holder.children.length) continue;
+      this.engines(c, c.holder, c.F);
+      if ((c.at -= dt) > 0) continue;
+      c.at = rand(SKY.capital.shot[0], SKY.capital.shot[1]);
+      const foe = this.caps.find(o => o !== c && o.holder.children.length && !this.world.ally?.(o.side, c.side)),
+        from = _v.copy(c.p).add(_w.set(rand(-0.5, 0.5), rand(-0.5, 0.5), rand(-0.1, 0.15)).multiplyScalar(c.r)),
+        to = foe ? _x.copy(foe.p).add(_w.set(rand(-0.4, 0.4), rand(-0.4, 0.4), rand(-0.1, 0.1)).multiplyScalar(foe.r)) : _x.copy(c.F).multiplyScalar(9000).add(c.p);
+      const d = from.distanceTo(to),
+        speed = 2600,
+        dx = (to.x - from.x) / d,
+        dy = (to.y - from.y) / d,
+        dz = (to.z - from.z) / d,
+        hx = to.x,
+        hy = to.y,
+        hz = to.z,
+        P = c.P || foe?.P;
+      if (!P) continue;
+      for (let k = 0; k < 3; k++)
+        this.bolt(from.x - dx * k * 60, from.y - dy * k * 60, from.z - dz * k * 60, dx, dy, dz, speed, d / speed, P, 8, k === 0 && foe ? () => this.boom(foe.type.list('Death_Explosions')[0], hx, hy, hz, 3) : null);
+    }
+  }
+
+  stepBolts(dt) {
+    const B = this.bolts;
+    for (let i = B.length - 1; i >= 0; i--) {
+      const b = B[i];
+      const s = Math.min(dt, b.life) * b.speed;
+      b.x += b.dx * s;
+      b.y += b.dy * s;
+      b.z += b.dz * s;
+      if ((b.life -= dt) > 0) continue;
+      if (b.then) b.then();
+      B.splice(i, 1);
+    }
+  }
+
+  draw(camera) {
+    const beams = this.beams,
+      kites = this.kites;
+    beams.begin();
+    kites.begin();
+    if (this.on && camera) {
+      const span = 1 / Math.max(1, camera.far - camera.near),
+        C = db.constants;
+      for (const [M, k] of [
+        [beams, 'Laser_Beam_Z_Scale_Factor'],
+        [kites, 'Laser_Kite_Z_Scale_Factor']
+      ]) {
+        const u = M.mesh.material.uniforms;
+        u.depthSpan.value.set(span, camera.near * span);
+        u.zScale.value = C.num(k, k.includes('Beam') ? 8 : 1.2);
+      }
+      for (const b of this.bolts) (b.L.laser.kite ? kites : beams).add(b.x, b.y, b.z, b.dx, b.dy, b.dz, b.long, b.wide, b.L.laser);
+    }
+    beams.end();
+    kites.end();
+  }
+
+  // ---- strafing runs ----
+  planRuns() {
+    const w = this.world,
+      sh = this.sh;
+    if (!this.on || sh.ended) return;
+    for (const S of this.sides) {
+      const type = S.fighters[0] || S.bombers[0];
+      if (!type || !laserOf(type)) continue;
+      if (!this.nextRun.has(S.side)) {
+        this.nextRun.set(S.side, w.time + rand(SKY.strafe.first[0], SKY.strafe.first[1]));
+        continue;
+      }
+      if (w.time < this.nextRun.get(S.side)) continue;
+      const T = sh.tickets,
+        mine = T ? T[S.side] : 0,
+        theirs = T ? Math.max(...T.filter((_, i) => i !== S.side && !w.ally?.(i, S.side))) : 0,
+        behind = T && mine < theirs * 0.9;
+      this.nextRun.set(S.side, w.time + rand(SKY.strafe.every[0], SKY.strafe.every[1]) * (behind ? SKY.strafe.behind : 1));
+      const target = this.pickTarget(S.side);
+      if (!target) continue;
+      const o = this.outOf(S.side);
+      let dx = target.x - o.h.x,
+        dy = target.y - o.h.y;
+      const d = Math.hypot(dx, dy) || 1;
+      dx /= d;
+      dy /= d;
+      const ev = [S.side, type.name, (Math.random() * 1e9) | 0, Math.round(target.x), Math.round(target.y), +dx.toFixed(4), +dy.toFixed(4)];
+      this.startRun(ev, true);
+      this.game.shooterNet?.air?.(ev);
+    }
+  }
+
+  pickTarget(side) {
+    const w = this.world,
+      foes = w.units.filter(u => !u.dead && !u.inside && !u.flies && !u.structure && u.side >= 0 && u.side !== w.wild && !u.squad?.native && u.speed > 0 && !w.ally(u.side, side));
+    let best = null,
+      bs = 1.5;
+    for (let k = 0; k < 18 && foes.length; k++) {
+      const u = foes[Math.floor(Math.random() * foes.length)];
+      let s = 0;
+      for (const o of w.units) {
+        if (o.dead || o.inside || o.flies || o.side < 0 || Math.abs(o.x - u.x) > 70 || Math.abs(o.y - u.y) > 70) continue;
+        if (Math.hypot(o.x - u.x, o.y - u.y) > 70) continue;
+        s += w.ally(o.side, side) ? -3 : 1;
+      }
+      if (s > bs) {
+        bs = s;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  // ev: [side, type, seed, target x, target y, dir x, dir y]; the same on every screen.
+  startRun(ev, host = false) {
+    const [side, name, seed, tx, ty, dx, dy] = ev,
+      type = db.type(name);
+    if (!type) return;
+    const kind = shipClass(type) === 1 ? 'bomber' : 'fighter',
+      run = { side, type, P: laserOf(type), host, rng: seeded(seed), tx, ty, dx, dy, s: -1100, crafts: [], fireAt: [0, 0], hits: 0, warned: false };
+    for (const lat of [-34, 34]) {
+      const c = new Craft(this, side, type, kind, new THREE.Vector3(tx, ty, 0), new THREE.Vector3(dx, dy, 0));
+      c.lat = lat;
+      run.crafts.push(c);
+    }
+    this.runs.push(run);
+    const sh = this.sh,
+      b = sh.body || sh.fellAt;
+    if (b && Math.hypot(b.x - tx, b.y - ty) < 700) {
+      const ours = this.world.ally(side, sh.me);
+      sh.announce?.(ours ? 'Air support inbound' : 'Enemy fighters inbound', ours ? 'good' : 'bad');
+    }
+    const snd = type.str('SFXEvent_Ambient_Moving');
+    if (snd) this.game.audio?.play(snd, tx - dx * 400, ty - dy * 400);
+  }
+
+  heightOn(s) {
+    const S = SKY.strafe;
+    if (s < -360) return S.high;
+    if (s < -170) return S.high + (S.low - S.high) * ((s + 360) / 190);
+    if (s < 110) return S.low;
+    return S.low + (S.high - S.low) * Math.min(1, (s - 110) / 320);
+  }
+
+  stepRuns(dt) {
+    const S = SKY.strafe;
+    for (let i = this.runs.length - 1; i >= 0; i--) {
+      const r = this.runs[i];
+      r.s += S.speed * dt;
+      const done = r.s > 1300;
+      r.crafts.forEach((c, k) => {
+        const s = r.s,
+          x = r.tx + r.dx * s - r.dy * c.lat,
+          y = r.ty + r.dy * s + r.dx * c.lat,
+          z = this.ground(x, y) + this.heightOn(s),
+          z2 = this.ground(x + r.dx * 20, y + r.dy * 20) + this.heightOn(s + 20);
+        c.p.set(x, y, z);
+        c.F.set(r.dx * 20, r.dy * 20, z2 - z).normalize();
+        c.bank = Math.sin((s + c.lat * 7) / 160) * 0.25;
+        c.place();
+        c.holder.visible = this.on && !!c.inst;
+        this.engines(c, c.holder, c.F);
+        this.flyBy(c);
+        if (s < S.window[0] || s > S.window[1]) return;
+        r.fireAt[k] -= dt;
+        while (r.fireAt[k] <= 0) {
+          r.fireAt[k] += S.gap;
+          this.strafeShot(r, c);
+        }
+      });
+      if (done) {
+        for (const c of r.crafts) c.dispose();
+        this.runs.splice(i, 1);
+      }
+    }
+  }
+
+  strafeShot(r, c) {
+    const S = SKY.strafe,
+      jit = (r.rng() * 2 - 1) * S.spread,
+      along = S.ahead + (r.rng() * 2 - 1) * 25,
+      gx = c.p.x + r.dx * along - r.dy * jit,
+      gy = c.p.y + r.dy * along + r.dx * jit,
+      gz = this.ground(gx, gy),
+      d = Math.hypot(gx - c.p.x, gy - c.p.y, gz - c.p.z) || 1,
+      speed = 1400,
+      P = r.P;
+    if (!P) return;
+    this.bolt(c.p.x, c.p.y, c.p.z, (gx - c.p.x) / d, (gy - c.p.y) / d, (gz - c.p.z) / d, speed, d / speed, P, 1.2, () => this.strafeHit(r, gx, gy, gz));
+    this.zap(c);
+  }
+
+  strafeHit(r, x, y, z) {
+    const P = r.P,
+      w = this.world,
+      sh = this.sh;
+    this.boom(P.str('Projectile_Ground_Detonation_Particle') || P.str('Projectile_Object_Detonation_Particle'), x, y, z + 1, 1.3);
+    const near = sh.body || sh.fellAt;
+    if (near && Math.hypot(near.x - x, near.y - y) < 500) sh.stirMusic?.(0.06, x, y);
+    if (!r.host) return;
+    r.hits++;
+    if (r.hits % SKY.strafe.crater === 0) sh.digCrater(x, y, 7, 1.4);
+    const name = r.type.str('Text_ID') ? db.t(r.type.str('Text_ID')) || r.type.name : r.type.name;
+    for (const u of w.units.slice()) {
+      if (u.dead || u.inside || u.flies || u.structure || u.side < 0 || w.ally(u.side, r.side)) continue;
+      if (Math.abs(u.x - x) > SKY.strafe.kill || Math.abs(u.y - y) > SKY.strafe.kill || Math.hypot(u.x - x, u.y - y) > SKY.strafe.kill) continue;
+      sh.strike = { t: w.time, blast: { x, y, z, r: 16 } };
+      sh.airHurt(u, u.maxHealth * (u.foot ? SKY.strafe.foot : SKY.strafe.car), r.side, name, P);
+    }
+  }
+
+  dispose() {
+    this.gone = true;
+    for (const c of this.crafts) c.dispose();
+    for (const r of this.runs) for (const c of r.crafts) c.dispose();
+    for (const c of this.caps) {
+      for (const e of c.engines) e.sys?.release();
+      c.holder.parent?.remove(c.holder);
+    }
+    this.beams.mesh.parent?.remove(this.beams.mesh);
+    this.kites.mesh.parent?.remove(this.kites.mesh);
+    this.crafts = [];
+    this.runs = [];
+    this.caps = [];
+    this.bolts = [];
+  }
+}
