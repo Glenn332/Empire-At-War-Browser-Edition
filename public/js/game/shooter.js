@@ -3955,6 +3955,38 @@ export class Shooter {
     }
   }
 
+  // Ragdolls and craters: what struck a soldier, a body for every soldier that dies, and a crater for every
+  // ground blast. Runs on the host and on clients (which skip the sim tick).
+  hookBodies() {
+    if (this.rags) return;
+    const w = this.world;
+    this.rags = new Ragdolls((x, y, z) => {
+      const g = heightAt(w.terrain, x, y),
+        r = this.rockAt(x, y);
+      return r > g && z > r - 8 ? r : g;
+    });
+    // A client learns of a death from the host a moment after its own replay of the shot, so the last bolt
+    // into each soldier and the last few blasts are kept for a short while.
+    w.onStrike = (s, hit) => {
+      const f = s.from;
+      this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
+      if (hit && hit.foot) hit.struckBy = this.strike;
+    };
+    w.onBlast = (x, y, z, r, P, s, hit) => {
+      this.strike = { t: w.time, blast: { x, y, z, r } };
+      const B = (this.blasts ||= []);
+      B.push(this.strike);
+      if (B.length > 16) B.shift();
+      this.blastCrater(x, y, z, r, P, hit);
+    };
+    const die = w.die;
+    w.die = (u, how) => {
+      const r = die.call(w, u, how);
+      this.ragdollFor(u, how);
+      return r;
+    };
+  }
+
   tick(dt) {
     const w = this.world;
     if (!this.padsDone && w.points.length) {
@@ -3981,27 +4013,7 @@ export class Shooter {
         if (cap) cap(pt, was);
         this.captured(pt, was);
       };
-      // Ragdolls and craters: what struck a soldier this tick, a body for every soldier that dies, and a crater
-      // for every ground blast.
-      this.rags = new Ragdolls((x, y, z) => {
-        const g = heightAt(w.terrain, x, y),
-          r = this.rockAt(x, y);
-        return r > g && z > r - 8 ? r : g;
-      });
-      w.onStrike = s => {
-        const f = s.from;
-        this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
-      };
-      w.onBlast = (x, y, z, r, P, s, hit) => {
-        this.strike = { t: w.time, blast: { x, y, z, r } };
-        this.blastCrater(x, y, z, r, P, hit);
-      };
-      const die = w.die;
-      w.die = (u, how) => {
-        const r = die.call(w, u, how);
-        this.ragdollFor(u, how);
-        return r;
-      };
+      this.hookBodies();
       const hurt = w.hurt;
       w.hurt = (u, amount, from, how, shot) => {
         if (amount > 0) {
@@ -7504,6 +7516,7 @@ export class Shooter {
     }
     this.ov?.after(cam);
     this.stepBotRigs(real, cam);
+    this.hookBodies();
     const t = this.world.time;
     if (this.rags) this.rags.step(Math.min(0.1, t - (this.ragT ?? t)));
     this.ragT = t;
@@ -7519,8 +7532,16 @@ export class Shooter {
     if (c && (c.str('Specific_Death_Anim_Type') || (c.str('Land_Model_Name') && c.str('Land_Model_Name').toUpperCase() !== u.type.str('Land_Model_Name').toUpperCase()))) return;
     const cam = this.game.camera?.position;
     if (cam && Math.hypot(u.x - cam.x, u.y - cam.y) > RAG.range) return;
-    const w = this.world;
-    this.rags.start(u, this.strike && this.strike.t === w.time ? this.strike : null);
+    const w = this.world,
+      fresh = S => !!S && w.time - S.t <= RAG.recent;
+    let S = this.strike && this.strike.t === w.time ? this.strike : null;
+    if (!S && fresh(u.struckBy)) S = u.struckBy;
+    if (!S)
+      for (let i = (this.blasts || []).length - 1; i >= 0 && !S; i--) {
+        const B = this.blasts[i];
+        if (fresh(B) && Math.hypot(B.blast.x - u.x, B.blast.y - u.y) <= B.blast.r * 1.2) S = B;
+      }
+    this.rags.start(u, S);
   }
 
   // A blast on the ground digs a crater (on the host; clients get the host's craters).

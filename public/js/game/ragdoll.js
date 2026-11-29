@@ -11,6 +11,8 @@ import { NAMES, findBone } from './soldierrig.js';
 // Speeds are in metres per second and scaled by the body's height (a soldier is taken as 1.75 m tall).
 export const RAG = {
   range: 900,
+  // how long a bolt or blast still counts as the killer when the death is learnt later (multiplayer clients)
+  recent: 0.6,
   maxAwake: 24,
   step: 1 / 90,
   iters: 10,
