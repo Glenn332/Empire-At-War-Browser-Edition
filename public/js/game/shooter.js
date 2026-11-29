@@ -3852,6 +3852,8 @@ export class Shooter {
           if (!D) this.peerDealt.set(u, (D = new Map()));
           D.set(peerHit, (D.get(peerHit) || 0) + Math.max(0, hp0 - Math.max(0, u.health)));
         }
+        // A company spawner removing itself is bookkeeping, not a loss: no ticket, kill or feed line.
+        if (u.dead && !this.counted.has(u) && this.isDummy(u.type)) this.counted.add(u);
         if (u.dead && !this.counted.has(u)) {
           this.counted.add(u);
           if (u.side >= 0 && !w.ally(u.side, this.me)) {

@@ -1060,7 +1060,11 @@ export class ScriptHost {
       Is_In_Ion_Storm: () => members().some(u => u.inIon),
       Get_Contained_Object_Count: () => {
         const g = self.cmd.garrisoned ? self.cmd.garrisoned(e) : [];
-        return g.length ? g.length : e.isSquad || (self.land && e.members) ? members().length : 0;
+        if (g.length) return g.length;
+        if (!(e.isSquad || (self.land && e.members))) return 0;
+        // A squad spawned this step is still loading its members; the engine would already count them.
+        const n = members().length;
+        return e.forming && e.expected > n ? e.expected : n;
       },
       Override_Max_Speed: v => {
         for (const u of self.land && e.members?.length ? e.members : members()) {
