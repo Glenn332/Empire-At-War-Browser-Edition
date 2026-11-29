@@ -4419,7 +4419,9 @@ export class Shooter {
       if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
       out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
     }
-    if (!out.size)
+    // No soldier class left (the side has lost the building that trains them, or never had one; vehicle classes do
+    // not count): take the kinds of soldier the side still has on the field, so its bots can keep respawning.
+    if (![...out.values()].some(c => c.foot && !c.hero))
       for (const q of w.squads) {
         const m = q.members[0];
         if (q.side !== side || !m || !m.foot || !(m.speed > 0) || this.isDummy(m.type) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
