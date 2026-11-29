@@ -44,10 +44,12 @@ function slotFactions(factions) {
   return Array.from({ length: SANDBOX_TEAM_SLOTS }, (_, index) => order[index % order.length]);
 }
 
-// The setup handed to the battle: one player per team slot, the first one yours, every other one a computer
-// commander that stays idle until switched on. The battle runs on the page so the tools can reach every unit.
+// The setup handed to the battle: one computer player per team slot, its commander idle until switched on, and one
+// more player after them that is you watching: it owns nothing and plays no team until you take one over in the
+// battle. The battle runs on the page so the tools can reach every unit.
 export function sandboxSetup({ mode, mapFile, factions, fog = false }) {
-  const teamFactions = slotFactions(factions);
+  const slots = slotFactions(factions);
+  const teamFactions = [...slots, slots[0]];
   const colors = [PALETTE[1], PALETTE[0], ...PALETTE.slice(2)];
   return {
     mode,
@@ -59,13 +61,13 @@ export function sandboxSetup({ mode, mapFile, factions, fog = false }) {
     spaceWorker: false,
     teamFactions,
     players: teamFactions.map((_, index) => ({
-      human: index === 0,
+      human: index === SANDBOX_TEAM_SLOTS,
       team: index,
-      color: colors[index % colors.length],
+      color: index === SANDBOX_TEAM_SLOTS ? '#7a7a7a' : colors[index % colors.length],
       difficulty: 'medium',
       auto: false
     })),
-    sandbox: { teams: SANDBOX_TEAM_SLOTS, active: SANDBOX_START_TEAMS }
+    sandbox: { teams: SANDBOX_TEAM_SLOTS, active: SANDBOX_START_TEAMS, observer: SANDBOX_TEAM_SLOTS }
   };
 }
 
@@ -131,7 +133,7 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const about = element('div', 'sb-about');
   for (const line of [
     'The battle starts empty, with two teams and no bases.',
-    'Add and remove teams, and take over any of them, from the Teams button during the battle.',
+    'You watch until you take a team over with Play as in the Teams panel; add and remove teams there too.',
     'A team can field units of every faction. Its faction only sets what its computer commander builds.'
   ])
     about.appendChild(element('p', '', line));

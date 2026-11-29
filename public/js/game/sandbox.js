@@ -57,11 +57,14 @@ export class Sandbox {
   constructor(game, world) {
     this.game = game;
     this.world = world;
-    this.team = world.controlled();
+    // The player that is you watching, owning nothing, while you play no team.
+    this.observer = game.setup.sandbox.observer ?? -1;
     this.commanders = new Set();
     // The team slots in play; the battle holds more that the Teams panel can add.
     this.active = new Set([...Array(game.setup.sandbox.active ?? world.teamCount).keys()]);
-    this.active.add(this.team);
+    if (this.playing()) this.active.add(world.controlled());
+    this.team = this.playing() ? world.controlled() : 0;
+    this.fogWanted = game.setup.fog === true;
     // Teams are called by the order they came into the battle in, not by their slot.
     this.numbers = new Map(this.activeTeams().map((index, order) => [index, order + 1]));
     this.calm = new Set();
@@ -69,6 +72,7 @@ export class Sandbox {
     // Every team starts with its units standing still: no computer commander and no engaging on their own.
     for (let index = 0; index < world.teamCount; index++) this.setCalm(index, true);
     this.hookScripts();
+    this.applyFog();
     this.placed = [];
     this.view = {
       panel: '',
@@ -79,6 +83,7 @@ export class Sandbox {
     };
     this.armed = null;
     this.shiftHeld = false;
+    this.swallowUp = false;
     this.stats = new SandboxStats();
     this.statsReady = this.stats.load().catch(e => console.warn('sandbox stats', e));
     this.build();
@@ -146,6 +151,17 @@ export class Sandbox {
     };
     // Typing in a panel must not reach the battle's hot keys.
     for (const type of ['keydown', 'keyup']) on(this.root, type, event => event.stopPropagation());
+    on(window, 'mousedown', event => this.clickSelect(event), true);
+    on(
+      window,
+      'mouseup',
+      event => {
+        if (!this.swallowUp) return;
+        this.swallowUp = false;
+        event.stopPropagation();
+      },
+      true
+    );
     // Shift held while clicking keeps placing, as when calling in reinforcements.
     for (const type of ['keydown', 'keyup']) on(window, type, event => (this.shiftHeld = event.shiftKey), true);
     on(
@@ -419,6 +435,15 @@ export class Sandbox {
 
   renderTeams() {
     const controlled = this.world.controlled();
+    this.pane.appendChild(
+      element(
+        'div',
+        'sb-hint',
+        this.playing()
+          ? `You play ${this.teamInfo(controlled).label}. Units of other teams can still be clicked to look at them.`
+          : 'You are watching. Click any unit to look at it; Play as a team to give it orders.'
+      )
+    );
     for (const index of this.activeTeams()) {
       const info = this.teamInfo(index);
       const card = element('div', 'sb-team-card' + (index === this.team ? ' sb-on' : ''));
@@ -439,14 +464,7 @@ export class Sandbox {
           this.updatePlacingNote();
           this.render();
         }),
-        button(index === controlled ? 'sb-on' : '', index === controlled ? 'You play' : 'Play as', () => {
-          if (index === controlled) return;
-          this.commanders.delete(index);
-          this.world.control(index);
-          this.team = index;
-          this.showTeam();
-          this.render();
-        }),
+        index === controlled ? button('sb-on', 'Stop playing', () => this.release(), 'Watch again; the team keeps its units') : button('', 'Play as', () => this.takeOver(index)),
         button('sb-danger', 'Clear', () => {
           this.world.clearTeam(index);
           this.render();
@@ -478,6 +496,52 @@ export class Sandbox {
         'The computer commander gives the team orders and builds as in a skirmish; it is never on for the team you play. A team that does not engage on its own only fires at what it is ordered to attack.'
       )
     );
+  }
+
+  playing() {
+    return this.world.controlled() !== this.observer;
+  }
+
+  // Plays the team from now on: its commander goes off and new units are placed for it.
+  takeOver(index) {
+    if (index === this.world.controlled() || !this.active.has(index)) return;
+    this.commanders.delete(index);
+    this.world.control(index);
+    this.team = index;
+    this.afterControl();
+  }
+
+  // Back to watching: the team keeps its units and its settings, and nobody plays it.
+  release() {
+    if (!this.playing() || this.observer < 0) return;
+    this.world.control(this.observer);
+    this.afterControl();
+  }
+
+  afterControl() {
+    this.applyFog();
+    this.showTeam();
+    this.updatePlacingNote();
+    this.render();
+  }
+
+  // Fog of war is seen through the team you play; while you only watch, the whole battlefield shows.
+  applyFog() {
+    this.world.setFog(this.fogWanted && this.playing());
+  }
+
+  // A left click on a unit of a team you do not play selects it for the Selected units panel (heal, give, stats...).
+  // Orders go only to the team you play, so to command it take it over in the Teams panel.
+  clickSelect(event) {
+    if (event.button !== 0 || this.armed || !(event.target instanceof HTMLCanvasElement)) return;
+    const entity = this.world.entityAt(event.clientX, event.clientY),
+      team = entity ? this.world.teamOfEntity(entity) : -1;
+    if (team < 0 || team === this.world.controlled() || !this.active.has(team)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this.swallowUp = true;
+    this.game.ui.select([entity], event.shiftKey);
+    if (this.view.panel === 'selection') this.render();
   }
 
   removeTeamButton(index) {
@@ -563,9 +627,12 @@ export class Sandbox {
     this.shielded.delete(index);
     this.active.delete(index);
     this.numbers.delete(index);
-    const first = this.activeTeams()[0];
-    if (this.world.controlled() === index) this.world.control(first);
-    if (this.team === index) this.team = this.world.controlled();
+    if (this.world.controlled() === index) {
+      if (this.observer >= 0) this.world.control(this.observer);
+      else this.world.control(this.activeTeams()[0]);
+      this.applyFog();
+    }
+    if (this.team === index) this.team = this.playing() ? this.world.controlled() : this.activeTeams()[0];
     this.showTeam();
     this.updatePlacingNote();
     this.render();
@@ -944,7 +1011,10 @@ export class Sandbox {
       toggle('Ceasefire: nobody engages on their own', everyone.every(index => this.calm.has(index)), on => {
         for (const index of everyone) this.setCalm(index, on);
       }),
-      toggle('Fog of war', this.world.fog(), on => this.world.setFog(on))
+      toggle('Fog of war (for the team you play)', this.fogWanted, on => {
+        this.fogWanted = on;
+        this.applyFog();
+      })
     );
     const field = element('div', 'sb-chips');
     field.append(
@@ -1016,10 +1086,13 @@ export function spaceSandboxWorld(game) {
       old.difficulty ||= 'medium';
       next.human = true;
       game.ais = (game.ais || []).filter(ai => ai.player !== next);
-      if (!game.ais.some(ai => ai.player === old)) game.ais.push(new SkirmishAI(world, old, old.difficulty));
+      if (old.id !== game.setup.sandbox.observer && !game.ais.some(ai => ai.player === old)) game.ais.push(new SkirmishAI(world, old, old.difficulty));
       game.human = next;
       game.audio.human = next;
       world.viewer = next;
+      // the battle interface and its command bar keep the player they act for
+      if (game.ui) game.ui.player = next;
+      if (game.ui?.bar) game.ui.bar.player = next;
       game.ui?.select?.([]);
       game.ui?.refresh?.();
     },
@@ -1035,6 +1108,7 @@ export function spaceSandboxWorld(game) {
       if (game.ui.placing?.onPlace) game.ui.cancelPlacing();
     },
     placingActive: () => !!game.ui.placing?.onPlace,
+    entityAt: (x, y) => game.ui.pick(x, y),
     center: () => ({ x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2 }),
     async spawn(row, index, x, y, heading) {
       const art = game.artFor(row.type);
@@ -1183,6 +1257,7 @@ export function landSandboxWorld(game) {
       ui.placeCustom = null;
     },
     placingActive: () => !!game.ui.placeCustom && !!game.ui.placing,
+    entityAt: (x, y) => game.unitAt(x, y)?.squad || null,
     center: () => ({ x: ((world.n - 1) * 20) / 2, y: ((world.n - 1) * 20) / 2 }),
     async spawn(row, index, x, y, heading) {
       const spot = open(x, y),

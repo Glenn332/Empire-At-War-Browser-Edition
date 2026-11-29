@@ -2474,8 +2474,7 @@ export class LandGame {
       elListen = (ev, fn, opts) => el.addEventListener(ev, fn, { ...(typeof opts === 'boolean' ? { capture: opts } : opts), signal: this.life.signal }),
       v = this.view,
       ui = this.ui,
-      w = this.world,
-      me = this.me;
+      w = this.world;
     const addEventListener = (ev, fn, opts) => this.listen(ev, this.setup.attract && ev !== 'resize' ? () => {} : fn, opts);
     addEventListener('keydown', e => {
       if (
@@ -2720,7 +2719,7 @@ export class LandGame {
       return true;
     };
     const issue = (foe, g, mode = '', twice = false) => {
-      const attack = foe && !w.ally(foe.side, me) && !foe.dead;
+      const attack = foe && !w.ally(foe.side, this.me) && !foe.dead;
       // A double right-click on the ground sends every squad at its own top speed, not the group's shared pace.
       twice = twice && !attack && !mode && !!g;
       let spoke = false;
@@ -2858,7 +2857,7 @@ export class LandGame {
         const p = this.proj || (this.proj = new THREE.Vector3()),
           hit = new Set();
         for (const u of w.units) {
-          if (u.dead || u.side !== me || u.structure || u.inside || u.squad.native || u.squad.selectable === false) continue;
+          if (u.dead || u.side !== this.me || u.structure || u.inside || u.squad.native || u.squad.selectable === false) continue;
           p.set(u.x, u.y, u.z + 4).project(this.camera);
           const sx = ((p.x + 1) / 2) * innerWidth,
             sy = ((1 - p.y) / 2) * innerHeight;
@@ -2899,7 +2898,7 @@ export class LandGame {
         const pad = !u && g ? ui.padAt(g.x, g.y) : null;
         if (u && !u.dead && !u.squad.craft) {
           const now = performance.now(),
-            twice = this.lastPick && now - this.lastPick.t < 400 && this.lastPick.type === u.squad.type && u.side === me && !u.structure;
+            twice = this.lastPick && now - this.lastPick.t < 400 && this.lastPick.type === u.squad.type && u.side === this.me && !u.structure;
           this.lastPick = { t: now, type: u.squad.type };
           if (twice) {
             ui.select(
@@ -2907,10 +2906,10 @@ export class LandGame {
               e.shiftKey
             );
             this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
-          } else if (u.side === me || (u.structure && w.ally(u.side, me))) {
+          } else if (u.side === this.me || (u.structure && w.ally(u.side, this.me))) {
             ui.select([u.squad], e.shiftKey && ui.mine().length === ui.selection.length);
             this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
-          } else if (u.side < 0 || w.ally(u.side, me)) ui.select([u.squad]);
+          } else if (u.side < 0 || w.ally(u.side, this.me)) ui.select([u.squad]);
         } else if (pad) ui.select([pad]);
         else if (!e.shiftKey) ui.select([]);
       } else if (e.button === 2) {
@@ -2937,7 +2936,7 @@ export class LandGame {
           if (on && ui.canLeave(on)) {
             if (w.canExit(on)) ui.leave(on);
             else this.audio.play('GUI_Bad_Sound');
-          } else if (on && w.ally(on.side, me) && on.slots && ui.movers().length) ui.enter(on);
+          } else if (on && w.ally(on.side, this.me) && on.slots && ui.movers().length) ui.enter(on);
           else send(cx, cy, '', rightTwice.hit(e.clientX, e.clientY));
         }
       }
