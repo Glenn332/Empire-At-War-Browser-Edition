@@ -72,7 +72,11 @@ export class ShuttleWaves {
 
   flight(side, z, o, launched) {
     const w = this.sh.world,
-      face = Math.atan2(w.n * 10 - z.y, w.n * 10 - z.x),
+      at = o || z,
+      // the shuttle flies in from its side's capital ship overhead when the sky battle has one, else from the map
+      // edge toward the middle (its landing clip comes in along its facing)
+      cap = this.sh.sky?.caps?.find(c => c.side === side),
+      face = cap ? Math.atan2(at.y - cap.p.y, at.x - cap.p.x) : Math.atan2(w.n * 10 - z.y, w.n * 10 - z.x),
       F = { key: ++this.key, side, z, face, o, load: [], launched, landed: false, inside: new Map(), pos: new Map(), stood: new Set(), t: null, bots: 0 };
     this.flights.set(F.key, F);
     return F;

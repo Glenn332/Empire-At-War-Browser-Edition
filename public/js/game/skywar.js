@@ -7,6 +7,8 @@ import { shipClass } from './campaignbattle.js';
 import { LaserBatch } from './laser.js';
 import { basisOf } from '../particlesim.js';
 import { fireSound } from './weaponswap.js';
+import { boltLights } from '../model.js';
+import { boltTint } from './extrafx.js';
 
 // The war in the sky over a Battlefront battle.
 //  - Dogfights: each side's starfighters (from its own space roster, so mods bring their own ships) chase and
@@ -33,6 +35,13 @@ export const SKY = {
   respawn: [5, 12],
   // seconds between the first fighters launching from each capital ship
   launchGap: 1.6,
+  // the space battle camera (near, far): bolt widths grow with depth against it, so they match space
+  spaceCam: { near: 20, far: 90000 },
+  // bolt light on hulls: only bolts within reach of the camera, radius per bolt length (at least min)
+  boltLight: { reach: 1800, perLength: 4, min: 40, power: 1.4 },
+  // a crashed craft: nose-down (min dive), sunk this share of its size into the ground, burns this long (s, the
+  // ground vehicles' wreck time), then sinks away at sinkRate (units/s)
+  wreck: { nose: 0.55, sink: 0.35, time: 25, sinkRate: 6 },
   // crater radius left by a crashed craft
   crash: { fighter: 24, bomber: 30 },
   retarget: 2,
@@ -166,6 +175,30 @@ function attachParts(inst, type, color) {
   }
 }
 
+// A ship's engine effects (visible engine proxies, as space battles pick them); a ship with none shows its engine
+// glow meshes instead.
+function engineList(inst) {
+  const list = (inst.proxies || []).filter(p => /engine/i.test(p.name) && !p.hidden).map(p => ({ proxy: p, sys: null }));
+  if (!list.length) for (const [name, m] of inst.meshByName || []) if (/^ENGINE/i.test(name) && m.userData?.hiddenByDefault) m.visible = true;
+  return list;
+}
+
+// Crumples a crashed hull: the nose pushed in (shorter along its length, a little wider) and its parts bent at
+// their bones. Bones are this copy's own, so other ships of the type stay whole.
+function crumple(inst) {
+  const root = inst.root;
+  // EaW models run along -Y
+  root.scale.set(root.scale.x * rand(1.04, 1.12), root.scale.y * rand(0.62, 0.78), root.scale.z * rand(0.8, 0.92));
+  for (const b of inst.bones || []) {
+    if (b === root || Math.random() < 0.4) continue;
+    b.rotation.x += rand(-0.4, 0.4);
+    b.rotation.y += rand(-0.4, 0.4);
+    b.rotation.z += rand(-0.25, 0.25);
+  }
+  root.updateMatrixWorld(true);
+  inst.syncFromBones?.();
+}
+
 function particleOf(name) {
   const t = db.type(name);
   return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
@@ -193,6 +226,7 @@ class Craft {
     this.smokeAt = 0;
     this.phase = Math.random() * 10;
     this.P = laserOf(type);
+    this.v = SKY.speed;
     this.holder = new THREE.Group();
     this.holder.visible = false;
     this.engines = [];
@@ -206,7 +240,7 @@ class Craft {
         attachParts(inst, type, sky.colorOf(side, type));
         this.holder.scale.setScalar((SKY.size[kind] || 22) / Math.max(1, inst.radius || 20));
         this.k = this.holder.scale.x / Math.max(0.05, type.num('Scale_Factor', 1));
-        this.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
+        this.engines = engineList(inst);
         this.place();
         this.holder.visible = true;
       })
@@ -371,7 +405,7 @@ export class SkyWar {
       a = Math.atan2(o.y, o.x) + (n % 2 ? K.stagger : -K.stagger),
       z = this.ground(o.h.x, o.h.y) + (end ? end * rand(K.fogHeight[0], K.fogHeight[1]) : rand(K.height[0], K.height[1]));
     const holder = new THREE.Group(),
-      cap = { side: S.side, type: S.capital, holder, R, a, z, p: new THREE.Vector3(), F: new THREE.Vector3(), r: SKY.size.capital, at: rand(1, 3), engines: [], P: laserOf(S.capital), bob: Math.random() * 10 };
+      cap = { side: S.side, type: S.capital, holder, R, a, z, v: SKY.capital.speed, bank: 0, p: new THREE.Vector3(), F: new THREE.Vector3(), r: SKY.size.capital, at: rand(1, 3), engines: [], P: laserOf(S.capital), bob: Math.random() * 10 };
     this.placeCap(cap, 0);
     holder.visible = false;
     this.scene.add(holder);
@@ -382,7 +416,8 @@ export class SkyWar {
         attachParts(inst, S.capital, this.colorOf(S.side, S.capital));
         holder.scale.setScalar(SKY.size.capital / Math.max(1, inst.radius || 100));
         cap.k = holder.scale.x / Math.max(0.05, S.capital.num('Scale_Factor', 1));
-        cap.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
+        cap.engines = engineList(inst);
+        cap.instRef = inst;
         this.placeCap(cap, 0);
         holder.visible = this.on;
       })
@@ -419,7 +454,7 @@ export class SkyWar {
   bolt(x, y, z, dx, dy, dz, speed, life, P, scale = 1, then = null) {
     const L = this.look(P);
     if (!L) return;
-    this.bolts.push({ x, y, z, dx, dy, dz, speed, life, L, long: L.long * scale, wide: L.wide * scale, then });
+    this.bolts.push({ x, y, z, dx, dy, dz, speed, life, L, P, long: L.long * scale, wide: L.wide * scale, then });
   }
 
   boom(name, x, y, z, scale = 1) {
@@ -446,6 +481,7 @@ export class SkyWar {
       this.stepCaps(dt);
     }
     this.stepRuns(dt);
+    this.stepWrecks(dt);
     if (!this.sh.netClient) this.planRuns();
     this.stepBolts(dt);
     this.draw(camera);
@@ -459,7 +495,7 @@ export class SkyWar {
       const c = live[i];
       if (c.falling) {
         this.crash(c, dt);
-        if (c.gone) {
+        if (c.gone || c.wrecked) {
           live.splice(i, 1);
           const S = this.sides.find(s => s.side === c.side);
           if (S) this.waiting.push({ S, at: now + rand(SKY.respawn[0], SKY.respawn[1]) });
@@ -600,7 +636,44 @@ export class SkyWar {
     if (snd) this.game.audio?.play(snd, c.p.x, c.p.y);
     if (!this.game.shooterNet) this.sh.digCrater(c.p.x, c.p.y, SKY.crash[c.kind] || SKY.crash.fighter, (SKY.crash[c.kind] || SKY.crash.fighter) * 0.28);
     this.sh.stirMusic?.(0.12, c.p.x, c.p.y);
-    c.dispose();
+    this.wreck(c);
+  }
+
+  // A crashed craft stays: nose down in the crater, crumpled, burning and smoking like a ground vehicle wreck, then
+  // sinks away.
+  wreck(c) {
+    // off the map there is no ground to lie on
+    if (c.p.x < 0 || c.p.y < 0 || c.p.x > this.mapSide || c.p.y > this.mapSide) {
+      c.dispose();
+      return;
+    }
+    const W = SKY.wreck,
+      g = this.ground(c.p.x, c.p.y),
+      r = SKY.size[c.kind] || SKY.size.fighter;
+    c.wrecked = true;
+    c.F.set(c.F.x, c.F.y, Math.min(c.F.z, -W.nose)).normalize();
+    c.p.z = g - r * W.sink;
+    c.bank += rand(-0.6, 0.6);
+    c.place();
+    if (c.inst) crumple(c.inst);
+    const w = this.world;
+    this.sh.wrecks?.push({ x: c.p.x, y: c.p.y, z: g + Math.max(4, r * 0.3), until: w.time + W.time });
+    (this.wrecks ||= []).push({ c, until: this.time + W.time, sink: g - r * 1.2 });
+  }
+
+  stepWrecks(dt) {
+    const list = this.wrecks || [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const k = list[i];
+      if (this.time < k.until) continue;
+      // after the fire: down into the ground over a few seconds
+      k.c.p.z -= dt * SKY.wreck.sinkRate;
+      k.c.place();
+      if (k.c.p.z < k.sink) {
+        k.c.dispose();
+        list.splice(i, 1);
+      }
+    }
   }
 
   flyBy(c) {
@@ -622,34 +695,35 @@ export class SkyWar {
     if (snd) this.game.audio?.play(snd, c.p.x, c.p.y);
   }
 
-  // Engine glows follow the ship; a glow is re-made when the ship has turned (particles keep the direction
-  // they were made with).
+  // Engines as space battles show them: each engine effect starts once on its bone, turns with the ship and
+  // carries its speed, so the exhaust streams out behind.
   engines(c, holder, F) {
     const fx = this.game.fx;
-    if (!fx || !c.engines.length || this.time < (c.engineAt || 0)) return;
-    c.engineAt = this.time + 0.3;
+    if (!fx || !c.engines.length) return;
     for (const e of c.engines) {
-      if (fx.state(e.proxy.name) !== 'ready') continue;
-      if (e.sys && !e.sys.dead && e.F && e.F.dot(F) > 0.985) continue;
-      if (fx.systems.length > 260) return;
-      e.sys?.release();
+      if (e.sys || fx.state(e.proxy.name) !== 'ready' || fx.systems.length > 260) continue;
       const bone = e.proxy.bone,
-        at = new THREE.Vector3();
+        at = new THREE.Vector3(),
+        inst = c.inst || c.instRef;
       bone.updateWorldMatrix(true, false);
-      e.F = F.clone();
+      const rel = inst ? _m.copy(inst.root.matrixWorld).invert().multiply(bone.matrixWorld) : bone.matrixWorld;
       e.sys = fx.spawn(
         e.proxy.name,
         f => {
           bone.getWorldPosition(at);
+          const v = c.v || 0;
           f.x = at.x;
           f.y = at.y;
           f.z = at.z;
-          f.rot = 0;
+          f.rot = Math.atan2(c.F.y, c.F.x) + Math.PI / 2;
+          f.roll = c.bank || 0;
           f.scale = 1;
-          f.vx = f.vy = 0;
-          return holder.visible !== false && !c.gone;
+          f.vx = c.F.x * v;
+          f.vy = c.F.y * v;
+          f.vz = c.F.z * v;
+          return holder.visible !== false && !c.gone && !c.falling && !c.wrecked;
         },
-        { scale: holder.scale.x, basis: basisOf(bone.matrixWorld.elements) }
+        { scale: holder.scale.x, basis: basisOf(rel.elements) }
       );
     }
   }
@@ -709,20 +783,46 @@ export class SkyWar {
     beams.begin();
     kites.begin();
     if (this.on && camera) {
-      const span = 1 / Math.max(1, camera.far - camera.near),
+      // the space battle camera's depth range, so bolts keep the width they have in space
+      const span = 1 / (SKY.spaceCam.far - SKY.spaceCam.near),
         C = db.constants;
       for (const [M, k] of [
         [beams, 'Laser_Beam_Z_Scale_Factor'],
         [kites, 'Laser_Kite_Z_Scale_Factor']
       ]) {
         const u = M.mesh.material.uniforms;
-        u.depthSpan.value.set(span, camera.near * span);
+        u.depthSpan.value.set(span, SKY.spaceCam.near * span);
         u.zScale.value = C.num(k, k.includes('Beam') ? 8 : 1.2);
       }
       for (const b of this.bolts) (b.L.laser.kite ? kites : beams).add(b.x, b.y, b.z, b.dx, b.dy, b.dz, b.long, b.wide, b.L.laser);
+      this.light(camera.position);
     }
     beams.end();
     kites.end();
+  }
+
+  // The bolts nearest the camera light up the hulls (and soldiers) they pass, as in space: they take the free bolt
+  // light slots after the ground battle's own (8 of 16).
+  light(eye) {
+    const B = this.bolts,
+      A = boltLights.boltAt.value,
+      Tn = boltLights.boltTint.value,
+      L = SKY.boltLight;
+    let n = boltLights.boltN.value;
+    if (n >= A.length || !B.length) return;
+    const near = [];
+    for (const b of B) {
+      const d = (b.x - eye.x) ** 2 + (b.y - eye.y) ** 2 + (b.z - eye.z) ** 2;
+      if (d < L.reach * L.reach) near.push([d, b]);
+    }
+    near.sort((a, c) => a[0] - c[0]);
+    for (const [, b] of near) {
+      if (n >= A.length) break;
+      const t = boltTint(b.P, b.L.laser.r, b.L.laser.g, b.L.laser.b);
+      A[n].set(b.x, b.y, b.z, Math.max(L.min, b.long * L.perLength));
+      Tn[n++].set(t[0], t[1], t[2], L.power);
+    }
+    boltLights.boltN.value = n;
   }
 
   // ---- strafing runs ----
@@ -809,6 +909,7 @@ export class SkyWar {
     for (const lat of [-34, 34]) {
       const c = new Craft(this, side, type, kind, new THREE.Vector3(tx, ty, 0), new THREE.Vector3(dx, dy, 0));
       c.lat = lat;
+      c.v = SKY.strafe.speed;
       run.crafts.push(c);
     }
     this.runs.push(run);
@@ -913,6 +1014,7 @@ export class SkyWar {
   dispose() {
     this.gone = true;
     for (const c of this.crafts) c.dispose();
+    for (const k of this.wrecks || []) k.c.dispose();
     for (const r of this.runs) for (const c of r.crafts) c.dispose();
     for (const c of this.caps) {
       for (const e of c.engines) e.sys?.release();
