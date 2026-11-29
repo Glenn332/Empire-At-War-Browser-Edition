@@ -51,7 +51,8 @@ export const SPACE = {
   // The fighters (three squadrons a side, launched one every `launch` seconds and replaced when lost) fight in the
   // space battle's middle, drawn over the battlefield's, flying out from their capital ship's hull.
   fleet: { capitals: 1, frigates: 3 },
-  duels: { apart: 3600, gap: 0.65, margin: 250 },
+  // (drawn `inset` world units inside their edge: the battlefield's edge is where the scene ends)
+  duels: { apart: 3600, gap: 0.65, inset: 450 },
   spare: { squadrons: 3, launch: 3 },
   // fighters dogfight this high over the battlefield (world units over the ground at its middle), well below the
   // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
@@ -68,7 +69,7 @@ export const SPACE = {
   // the warships drawn larger too (`size` times; the fighters' true size would make a Star Destroyer as long as
   // the map), their positions spread `spread` times round the battle's middle so they keep apart, and lifted
   // `lift` world units so their hulls clear the dogfight
-  warship: { size: 3, spread: 2, lift: 500 },
+  warship: { size: 3, spread: 1.8, lift: 500 },
   lowIn: 5,
   // and never closer to the ground below them than this
   fighterFloor: 120,
@@ -444,7 +445,7 @@ export class SkyBattle {
     this.outer.updateMatrixWorld(true);
     // space to world: fixed once placed (the World's own scene graph never sees it, below)
     this.landM = new THREE.Matrix4().multiplyMatrices(this.outer.matrixWorld, new THREE.Matrix4().makeTranslation(-this.O.x, -this.O.y, 0));
-    // each duel drawn along a map edge (the edge nearest the way its place points), just outside the battlefield
+    // each duel drawn along a map edge (the edge nearest the way its place points), just inside the battlefield
     const inv = this.landM.clone().invert(),
       half = sky.mapSide / 2,
       used = new Set();
@@ -463,7 +464,7 @@ export class SkyBattle {
       }
       used.add(e);
       const ea = (e * Math.PI) / 2,
-        R = half + SPACE.duels.margin,
+        R = half - SPACE.duels.inset,
         mid = new THREE.Vector3(half + Math.cos(ea) * R, half + Math.sin(ea) * R, this.outer.position.z).applyMatrix4(inv),
         turn = ea - want;
       return { G, H: { x: mid.x, y: mid.y }, c: Math.cos(turn), s: Math.sin(turn) };
@@ -1156,7 +1157,7 @@ export class SkyBattle {
     // a fighter is in the fighters' layer; a fresh one is drawn flying there from the hull it launched from
     u.skyK = 1;
     if (from && e < 1) m.lerpVectors(from, _c.copy(m), e);
-      at = this.toLand(m.x, m.y, m.z, _b),
+    const at = this.toLand(m.x, m.y, m.z, _b),
       clear = at.z - this.sky.ground(at.x, at.y) - SPACE.fighterFloor;
     if (clear < 0) m.z -= clear / this.K;
     u.obj.position.copy(m);
