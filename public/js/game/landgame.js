@@ -5069,11 +5069,36 @@ export class LandGame {
         ih = Math.max(1, Math.round(rect.h * uiScale));
       g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - wd / 2 - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
     };
+    const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
+    // one unit's own bar (and shield bar) over it, at its screen point s
+    const unitBar = (u, s, barZ) => {
+      const grow = barGrowth(u.x, u.y, barZ),
+        thick = barThickness(grow),
+        wd = Math.round(landBarWidth(u) * grow),
+        f = Math.max(0, u.health / u.maxHealth);
+      healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
+      if (u.maxShield) {
+        const shieldThick = Math.max(2, Math.round(2 * grow));
+        g.fillStyle = 'rgba(0,0,0,.7)';
+        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
+        g.fillStyle = '#4aa8ff';
+        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
+      }
+      return wd;
+    };
+    // The soldier under the mouse shows his own bar while his squad is not selected; a selected squad shows the
+    // squad's bar, as in the original game.
+    const hovered = this.ui.hoverMember && !this.ui.hoverMember.squad.selected ? this.ui.hoverMember : null;
     const teamBars = new Set();
     for (const u of w.units) {
       if (u.dead || u.seen === false || u.inside) continue;
       const tm = this.teamMark(u.squad);
       if (tm) {
+        if (u === hovered) {
+          const barZ = u.z + u.aimZ * 2.2 + 4,
+            s = at(u.x, u.y, barZ);
+          if (s) unitBar(u, s, barZ);
+        }
         if (teamBars.has(u.squad)) continue;
         teamBars.add(u.squad);
         const f = u.squad.healthFrac;
@@ -5083,30 +5108,20 @@ export class LandGame {
         if (!s) continue;
         const grow = barGrowth(tm.x, tm.y, barZ),
           wd = Math.round(SQUAD_BAR_WIDTH * uiScale * grow);
-        healthBar(s[0], s[1], wd, barThickness(grow), f, w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
+        healthBar(s[0], s[1], wd, barThickness(grow), f, barColor(u, f));
         surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], wd);
         abilityMark(u.squad, s[0], s[1]);
         continue;
       }
-      const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad);
-      if (!pips && !u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
+      const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad),
+        shown = u.squad.selected || u === hovered || u.health < u.maxHealth || u.shield < u.maxShield;
+      if (!pips && !shown) continue;
       const barZ = u.z + u.aimZ * 2.2 + 4,
         s = at(u.x, u.y, barZ);
       if (!s) continue;
       if (pips) this.garrisonPips(g, u, s[0], s[1] - 2);
-      if (!u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const grow = barGrowth(u.x, u.y, barZ),
-        thick = barThickness(grow),
-        wd = Math.round(landBarWidth(u) * grow),
-        f = Math.max(0, u.health / u.maxHealth);
-      healthBar(s[0], s[1], wd, thick, f, w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
-      if (u.maxShield) {
-        const shieldThick = Math.max(2, Math.round(2 * grow));
-        g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
-        g.fillStyle = '#4aa8ff';
-        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
-      }
+      if (!shown) continue;
+      const wd = unitBar(u, s, barZ);
       surfaceMark(u.surfaceIcon, s[0], s[1], wd);
       if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
     }
