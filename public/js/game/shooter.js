@@ -27,6 +27,8 @@ import { thiefOut } from './landabilities.js';
 
 // Company spawners and other unselectable script objects, by type: never soldiers.
 const DUMMY_TYPES = new WeakMap();
+// A soldier on foot: infantry, or anything that walks as infantry (droids some mods give only a Droid category).
+const soldier = u => !!u && (u.kind === 'INFANTRY' || (!!u.foot && !u.structure && !u.flies));
 const REACH = 1600,
   STRAY = 500,
   SENS = 0.0022,
@@ -1881,7 +1883,7 @@ export class Shooter {
 
   ready(u, t, wp) {
     if (u.foot && !u.pilot && u.once === 'attack' && this.world.time < u.onceEnd && !(wp && wp.left > 0) && this.meleeOf(u)) return false;
-    if (u.kind !== 'INFANTRY' || !t || !this.aiShooter(u)) return true;
+    if (!soldier(u) || !t || !this.aiShooter(u)) return true;
     if (this.rocketsLeft(u) <= 0) return false;
     if ((u.v || 0) > 2 || (t.x !== undefined && !t.spot && !this.sees(u, t))) return false;
     const now = this.world.time;
@@ -1908,7 +1910,7 @@ export class Shooter {
     if (!t || t.structure || !this.aiShooter(u)) return;
     const now = this.world.time,
       a = this.aimOf.get(u),
-      on = a && a.t === t ? now - a.since : u.kind === 'INFANTRY' ? 0 : ACC.settleT * 0.6,
+      on = a && a.t === t ? now - a.since : soldier(u) ? 0 : ACC.settleT * 0.6,
       ts = Math.hypot(t.mvx || 0, t.mvy || 0),
       os = Math.hypot(u.mvx || 0, u.mvy || 0),
       far = 0.6 + 0.8 * Math.min(1.5, dist / Math.max(60, u.range || dist)),
@@ -1947,7 +1949,7 @@ export class Shooter {
       w = this.world;
     if (!f || f.side < 0 || f.x === undefined) return;
     const t = s.target;
-    if (t && t !== s.struck && !t.dead && t.x !== undefined && t.kind === 'INFANTRY' && this.bots.has(t) && w.enemy(t, f)) this.suppress(t, f);
+    if (t && t !== s.struck && !t.dead && t.x !== undefined && soldier(t) && this.bots.has(t) && w.enemy(t, f)) this.suppress(t, f);
     const N = SUPP.near;
     for (const u of this.bots.keys()) {
       if (u === t || u === s.struck || u.dead || Math.abs(u.x - s.x) > N || Math.abs(u.y - s.y) > N) continue;
@@ -2401,7 +2403,7 @@ export class Shooter {
       if (e === cur) s -= 0.3;
       if (e === st.attacker && now - (st.attackedAt || -99) < 4) s -= 0.6;
       if (e.structure) s += 0.4;
-      if (anti) s += e.kind === 'INFANTRY' ? 0.25 : e.structure ? 0 : -0.8;
+      if (anti) s += soldier(e) ? 0.25 : e.structure ? 0 : -0.8;
       return s;
     };
     for (let i = 0; i < near.length && i < 8; i++) {
@@ -2578,7 +2580,7 @@ export class Shooter {
   }
 
   eyeOf(u) {
-    return u.z + (u.kind === 'INFANTRY' ? this.heightOf(u) * 0.9 : Math.max(u.aimZ || 0, u.hitRadius * 0.6, 6));
+    return u.z + (soldier(u) ? this.heightOf(u) * 0.9 : Math.max(u.aimZ || 0, u.hitRadius * 0.6, 6));
   }
 
   sees(u, e) {
@@ -2600,10 +2602,10 @@ export class Shooter {
       T = w.terrain,
       ex = u.x,
       ey = u.y,
-      ez = u.kind === 'INFANTRY' ? u.z + this.heightOf(u) * MUZZLE : this.eyeOf(u),
+      ez = soldier(u) ? u.z + this.heightOf(u) * MUZZLE : this.eyeOf(u),
       tx = e.x,
       ty = e.y,
-      tz = e.structure ? e.z + Math.max(8, e.hitRadius * 0.5) : e.z + (e.kind === 'INFANTRY' ? this.heightOf(e) * MUZZLE : Math.max(e.aimZ || 0, 6)),
+      tz = e.structure ? e.z + Math.max(8, e.hitRadius * 0.5) : e.z + (soldier(e) ? this.heightOf(e) * MUZZLE : Math.max(e.aimZ || 0, 6)),
       dx = tx - ex,
       dy = ty - ey,
       d = Math.hypot(dx, dy);
@@ -2646,7 +2648,7 @@ export class Shooter {
   }
 
   footTaken(u) {
-    if (u.kind !== 'INFANTRY' || u.structure || !u.type) return 1;
+    if (!soldier(u) || u.structure || !u.type) return 1;
     const t = u.type,
       m = (this.softFoot ||= new WeakMap());
     let k = m.get(t);
@@ -2657,14 +2659,14 @@ export class Shooter {
   hitScale(s, hit) {
     const b = this.body;
     if (s.from && s.from.remote) {
-      if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
+      if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
       s.head = true;
       return HEAD;
     }
     if (!b || s.from !== b) return 1;
     let k = this.scopedShots.has(s) ? SCOPE.damage : 1;
-    if (this.role === 'rocket' && hit.kind !== 'INFANTRY' && !hit.structure) k *= LOCK.damage;
-    if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
+    if (this.role === 'rocket' && !soldier(hit) && !hit.structure) k *= LOCK.damage;
+    if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
     this.stats.heads++;
     return HEAD * k;
@@ -3780,16 +3782,16 @@ export class Shooter {
   creditKill(u) {
     const b = this.body,
       now = performance.now(),
-      pts = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car;
+      pts = soldier(u) ? SCORE.foot : SCORE.car;
     if (this.role === 'hero' && b && !b.dead) b.health = Math.min(b.maxHealth, b.health + b.maxHealth * HERO.kill);
     this.killUntil = now + 900;
     this.kills++;
     this.matchScore += pts;
-    this.popup(`${now < this.headUntil && u.kind === 'INFANTRY' ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
+    this.popup(`${now < this.headUntil && soldier(u) ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
   }
 
   creditAssist(u, dealt) {
-    const full = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car,
+    const full = soldier(u) ? SCORE.foot : SCORE.car,
       raw = (Math.min(1, dealt / Math.max(1, u.maxHealth)) * full) / SCORE.assistStep,
       pts = Math.max(SCORE.assistMin, Math.min(Math.round(full * SCORE.assistMax / 100), Math.round(raw) * SCORE.assistStep));
     this.assists++;
@@ -3868,8 +3870,8 @@ export class Shooter {
           this.peerCredit(u, from, shot);
           if (u.side >= 0) this.losses[u.side] = (this.losses[u.side] || 0) + 1;
           if (this.tickets && u.side >= 0 && u.side < this.tickets.length && !u.structure)
-            this.spend(u.side, u.kind === 'INFANTRY' ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
-          if (from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && u.kind !== 'INFANTRY' && !u.structure) this.stats.vehicles++;
+            this.spend(u.side, u.foot ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
+          if (from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && !soldier(u) && !u.structure) this.stats.vehicles++;
           if (u.side >= 0 && !u.structure && u.side !== w.wild && !u.squad?.native) this.logKill(from, u);
           this.wrecked(u);
           if (u.structure && !u.squad?.craft) this.rocksDirty = true;
@@ -4071,7 +4073,7 @@ export class Shooter {
         bd = CREW_REACH;
       for (const s of w.squads) {
         const m = s.members[0];
-        if (s.side !== q.side || s.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.kind !== 'INFANTRY') continue;
+        if (s.side !== q.side || s.members.length !== 1 || !m || m.dead || m.inside || m.pilot || !soldier(m)) continue;
         if (s.noAI || s.entering || s.arriving || taken.has(m) || inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) continue;
         const d = Math.hypot(m.x - v.x, m.y - v.y);
         if (d < bd) {
@@ -4421,8 +4423,8 @@ export class Shooter {
     if (!out.size)
       for (const q of w.squads) {
         const m = q.members[0];
-        if (q.side !== side || !m || m.kind !== 'INFANTRY' || !(m.speed > 0) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
-        out.set(m.type.name, { company: q.type, unit: m.type, cost: 0 });
+        if (q.side !== side || !m || !m.foot || !(m.speed > 0) || this.isDummy(m.type) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
+        out.set(m.type.name, { company: q.type, unit: m.type, units: [m.type], foot: true, cost: 0 });
       }
     return [...out.values()];
   }
@@ -5166,7 +5168,7 @@ export class Shooter {
       me = victim === b;
     if (killer && killer.side >= 0 && killer.x !== undefined) {
       const r = this.record(killer);
-      if (victim.kind === 'INFANTRY') r.kills++;
+      if (soldier(victim)) r.kills++;
       else r.vkills++;
     }
     const at = b || this.fellAt;
@@ -5654,9 +5656,9 @@ export class Shooter {
       D = this.peerDealt.get(u);
     if (!N || u.side < 0) return;
     const killer = from?.remote && !this.world.ally(u.side, from.side) ? from.remote.peer : null,
-      full = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car;
+      full = soldier(u) ? SCORE.foot : SCORE.car;
     if (killer !== null && from.remote.hero && !from.dead) from.health = Math.min(from.maxHealth, from.health + from.maxHealth * HERO.kill);
-    if (killer !== null) N.credit(killer, { c: 'kill', pts: full, inf: u.kind === 'INFANTRY' ? 1 : 0, head: shot?.head ? 1 : 0, car: u.kind !== 'INFANTRY' && !u.structure ? 1 : 0 });
+    if (killer !== null) N.credit(killer, { c: 'kill', pts: full, inf: soldier(u) ? 1 : 0, head: shot?.head ? 1 : 0, car: !soldier(u) && !u.structure ? 1 : 0 });
     if (!D || u.structure) return;
     for (const [peer, dealt] of D) {
       if (peer === killer || !(dealt > 0)) continue;
@@ -5859,7 +5861,7 @@ export class Shooter {
     const h = Math.max(6, Math.min(40, _box.max.z - _box.min.z || u.aimZ * 1.6 || 10));
     this.eye = h * 0.9;
     this.camBack = h * 2.6;
-    this.big = u.kind !== 'INFANTRY' && !u.foot ? { top: Math.max(4, _box.max.z - u.z), len: Math.max(4, Math.hypot(_box.max.x - _box.min.x, _box.max.y - _box.min.y) * 0.5), z: null } : null;
+    this.big = !soldier(u) && !u.foot ? { top: Math.max(4, _box.max.z - u.z), len: Math.max(4, Math.hypot(_box.max.x - _box.min.x, _box.max.y - _box.min.y) * 0.5), z: null } : null;
     const T = this.twist;
     T.bone = u.inst?.bone('B_CHEST') || u.inst?.bone('B_SPINE') || u.inst?.bone('B_TORSO') || null;
     T.head = u.inst?.bone('B_HEAD') || null;
@@ -6002,7 +6004,7 @@ export class Shooter {
     }
     const tx = k ? k.x : at.x + Math.cos(this.yaw) * 50,
       ty = k ? k.y : at.y + Math.sin(this.yaw) * 50,
-      tz = k ? k.z + (k.kind === 'INFANTRY' ? this.heightOf(k) * 0.6 : Math.max(k.aimZ || 0, (k.hitRadius || 8) * 0.5)) : at.z;
+      tz = k ? k.z + (soldier(k) ? this.heightOf(k) * 0.6 : Math.max(k.aimZ || 0, (k.hitRadius || 8) * 0.5)) : at.z;
     const dx = tx - at.x,
       dy = ty - at.y,
       dl = Math.hypot(dx, dy) || 1;
@@ -7042,7 +7044,7 @@ export class Shooter {
       hit = null;
     for (const u of w.units) {
       if (u.dead || u.inside || u === skip || u === post || (ride && u.squad === ride) || (gq && u.squad === gq) || !(u.hitRadius > 0) || u.holder?.visible === false) continue;
-      const tall = u.kind === 'INFANTRY' ? this.heightOf(u) : 0,
+      const tall = soldier(u) ? this.heightOf(u) : 0,
         r = u.structure ? u.hitRadius * 0.8 : Math.max(u.hitRadius, 3),
         cx = u.x - o.x,
         cy = u.y - o.y,
@@ -7780,7 +7782,7 @@ export class Shooter {
       const px = F.X(u.x),
         py = F.Y(u.y);
       if (u.structure) x.fillRect(px - 3, py - 3, 6, 6);
-      else x.fillRect(px - 1.5, py - 1.5, u.kind === 'INFANTRY' ? 3 : 4.5, u.kind === 'INFANTRY' ? 3 : 4.5);
+      else x.fillRect(px - 1.5, py - 1.5, soldier(u) ? 3 : 4.5, soldier(u) ? 3 : 4.5);
     }
     const mine = this.spawnSpots();
     for (const p of [...w.points, ...mine.filter(m => m.home || m.squad)]) {
@@ -8200,7 +8202,7 @@ export class Shooter {
       const dx = u.x - at.x,
         dy = u.y - at.y;
       if (dx * dx + dy * dy > R * R) continue;
-      const top = u.kind === 'INFANTRY' ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.3;
+      const top = soldier(u) ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.3;
       _ndc.set(u.x, u.y, u.z + top).project(cam);
       if (_ndc.z > 1 || _ndc.z < -1 || Math.abs(_ndc.x) > 1.05 || Math.abs(_ndc.y) > 1.05) continue;
       const d = Math.sqrt(dx * dx + dy * dy),
@@ -8233,7 +8235,7 @@ export class Shooter {
         dy = u.y - at.y,
         d = Math.hypot(dx, dy);
       if (ally ? d > PLAYER_TAG.reach : d > PLAYER_TAG.foeReach || !b || b.dead || !this.sees(b, u)) continue;
-      const top = u.kind === 'INFANTRY' ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.4;
+      const top = soldier(u) ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.4;
       _ndc.set(u.x, u.y, u.z + top).project(cam);
       if (_ndc.z > 1 || _ndc.z < -1) continue;
       let px = (_ndc.x * 0.5 + 0.5) * W,
@@ -8552,7 +8554,7 @@ export class Shooter {
       const [px, py] = put(u.x, u.y),
         ally = w.ally(u.side, this.me);
       x.fillStyle = u.side === w.wild ? '#c8b070' : ally ? PAL.ally : PAL.enemy;
-      const r = u.structure ? 3.5 : u.kind === 'INFANTRY' ? 1.6 : 2.6;
+      const r = u.structure ? 3.5 : soldier(u) ? 1.6 : 2.6;
       if (u.structure) x.fillRect(px - r, py - r, r * 2, r * 2);
       else {
         x.beginPath();
@@ -8606,7 +8608,7 @@ export class Shooter {
         cars = 0;
       for (const u of w.units) {
         if (u.dead || u.side !== s || u.structure) continue;
-        if (u.kind === 'INFANTRY') foot++;
+        if (soldier(u)) foot++;
         else cars++;
       }
       const pts = w.points.filter(p => p.side === s).length;
