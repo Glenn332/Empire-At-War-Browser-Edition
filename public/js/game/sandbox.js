@@ -659,6 +659,10 @@ export class Sandbox {
   // New units of an invulnerable team are made invulnerable too.
   sweepTeams() {
     this.hookScripts();
+    this.world.tintSelection(owner => {
+      const team = this.world.teamOf(owner);
+      return this.active.has(team) ? this.world.teamColor(team) : null;
+    });
     if (this.armed && !this.world.placingActive()) this.disarm();
     for (const index of this.shielded) this.world.setInvulnerable(index, true);
     if (this.view.panel === 'selection') this.refreshSelectionCount();
@@ -1109,6 +1113,10 @@ export function spaceSandboxWorld(game) {
     },
     placingActive: () => !!game.ui.placing?.onPlace,
     entityAt: (x, y) => game.ui.pick(x, y),
+    tintSelection(tintFor) {
+      if (game.renderer.rings) game.renderer.rings.tintFor = tintFor;
+    },
+    teamColor: index => player(index)?.color || null,
     center: () => ({ x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2 }),
     async spawn(row, index, x, y, heading) {
       const art = game.artFor(row.type);
@@ -1258,6 +1266,10 @@ export function landSandboxWorld(game) {
     },
     placingActive: () => !!game.ui.placeCustom && !!game.ui.placing,
     entityAt: (x, y) => game.unitAt(x, y)?.squad || null,
+    tintSelection(tintFor) {
+      if (game.selRings) game.selRings.tintFor = tintFor;
+    },
+    teamColor: index => world.colors?.[index] || null,
     center: () => ({ x: ((world.n - 1) * 20) / 2, y: ((world.n - 1) * 20) / 2 }),
     async spawn(row, index, x, y, heading) {
       const spot = open(x, y),

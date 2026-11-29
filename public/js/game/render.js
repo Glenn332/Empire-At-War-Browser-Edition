@@ -522,6 +522,31 @@ const _ringM = new THREE.Matrix4(),
   _ringS = new THREE.Vector3(),
   _ringZ = new THREE.Vector3(0, 0, 1);
 
+// A ring texture with its colour taken out (brightness and alpha kept), so a team colour can be laid over it: the
+// faction rings are painted in their own colour.
+const neutralRings = new Map();
+function neutralRing(name) {
+  const key = String(name).toUpperCase();
+  let texture = neutralRings.get(key);
+  if (texture) return texture;
+  texture = new THREE.CanvasTexture(document.createElement('canvas'));
+  texture.colorSpace = THREE.NoColorSpace;
+  neutralRings.set(key, texture);
+  loadTextureCanvas(name)
+    .then(canvas => {
+      if (!canvas) return;
+      const context = canvas.getContext('2d'),
+        picture = context.getImageData(0, 0, canvas.width, canvas.height),
+        px = picture.data;
+      for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = Math.max(px[i], px[i + 1], px[i + 2]);
+      context.putImageData(picture, 0, 0);
+      texture.image = canvas;
+      texture.needsUpdate = true;
+    })
+    .catch(() => {});
+  return texture;
+}
+
 export class SelectionRings {
   constructor(scene, faction, land, ground = null) {
     this.scene = scene;
@@ -538,21 +563,23 @@ export class SelectionRings {
     this.color = (
       rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
     ).lerp(new THREE.Color(1, 1, 1), 0.5);
+    // Set by the sandbox, where teams are not tied to factions: every ring is drawn in its owner's team colour.
+    this.tintFor = null;
   }
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '');
+  batch(name, own, big = false, tint = null) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
     if (!m) return null;
     const tex = n => loadTexture(n, { repeat: false });
     b = new RingBatch(
-      big ? 64 : own ? 1024 : 256,
-      tex(m.ring),
-      own ? this.color : new THREE.Color(1, 1, 1),
+      big ? 64 : own || tint ? 1024 : 256,
+      tint ? neutralRing(m.ring) : tex(m.ring),
+      tint ? tint.clone().lerp(new THREE.Color(1, 1, 1), 0.2) : own ? this.color : new THREE.Color(1, 1, 1),
       m.mask ? tex(m.mask) : null,
       this.ground,
       big ? RING_GRID_BIG : RING_GRID
@@ -565,7 +592,14 @@ export class SelectionRings {
   begin() {
     for (const b of this.batches.values()) b.begin();
   }
-  add(x, y, z, size, heading, own, type) {
+  add(x, y, z, size, heading, own, type, owner = null) {
+    const tint = this.tintFor ? this.tintFor(owner) : null;
+    if (tint) {
+      const name = (type && type.has('Selection_Blob_Material_Name') ? type.str('Selection_Blob_Material_Name').trim().toUpperCase() : '') || this.base;
+      const b = this.batch(name, true, !!this.ground && size > RING_BIG, tint);
+      if (b) b.add(x, y, z, size, heading);
+      return;
+    }
     const name = own
       ? (type && type.has('Selection_Blob_Material_Name') ? type.str('Selection_Blob_Material_Name').trim().toUpperCase() : '') || this.base
       : blobMaterials && blobMaterials.has('INVALID_MOVE_LAND')
@@ -1029,9 +1063,9 @@ export class Renderer {
       const own = s.player === me;
       if (s.isSquad)
         for (const f of s.fighters) {
-          if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type);
+          if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type, f.player);
         }
-      else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type);
+      else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type, s.player);
       // A selected healer shows its Heal_Range_Blob_Material over the area it mends.
       const h = !s.isSquad && own ? s.heal : null;
       if (h && h.blob && h.range > 0) r.addBlob(h.blob, s.x, s.y, s.z + (s.ringZ || 0), h.range * 2);
