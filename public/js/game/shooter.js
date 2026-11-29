@@ -61,7 +61,7 @@ const REACH = 1600,
   DODGE = { speed: 2.6, time: 0.32, cool: 1.4, roll: ROLL_TIME, dist: 0.85 },
   SPRINT_FOV = 8,
   MARKERS = { fade: 140, names: 220, maxFeed: 5, feedLife: 6, feedNear: 700 },
-  COMPASS = { w: 460, h: 30, span: Math.PI * 0.9 },
+  COMPASS = { w: 460, h: 30, span: Math.PI * 0.9, font: '600 13px Bahnschrift,"Segoe UI",sans-serif', small: '600 11px Bahnschrift,"Segoe UI",sans-serif' },
   INTRO = { ms: 7000 },
   LOW_TICKETS = 0.2,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
@@ -181,6 +181,8 @@ function usePalette(safe) {
   const r = document.documentElement.style;
   r.setProperty('--sh-ally-soft', PAL.allySoft);
   r.setProperty('--sh-enemy-soft', PAL.enemySoft);
+  r.setProperty('--sh-friend', PAL.friend);
+  r.setProperty('--sh-enemy', PAL.enemy);
 }
 const CFG_KEY = 'swr-shooter-settings',
   CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'ring', bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
@@ -213,35 +215,10 @@ const SHOOTER_CSS = `
 .sh-hit.pop { animation: sh-pop .14s ease-out; }
 .sh-hit.kill svg { transform: scale(1.2); }
 @keyframes sh-pop { from { transform: scale(1.35); } to { transform: scale(1); } }
-.sh-banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 55; pointer-events: none; font: 400 calc(26px * var(--eaw-k, 1)) var(--eaw-bold); color: rgb(225,70,45); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; opacity: 0; white-space: nowrap; }
 .sh-banner.show { animation: sh-fade 3.2s linear forwards; }
 @keyframes sh-fade { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
-.sh-cap { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(330px * var(--eaw-k, 1)); padding: 4px 10px 6px; text-align: center; }
-.sh-cap-t { margin-bottom: 4px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-cap-bar { width: 100%; }
-.sh-cap-bar i { transition: width .2s linear; }
 .sh-vig { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(150,0,0,.5) 85%, rgba(110,0,0,.8) 100%); }
-.sh-wpn { position: absolute; right: 222px; bottom: 26px; width: calc(250px * var(--eaw-k, 1)); padding: 4px 10px 6px; }
-.sh-wpn-n { font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 4px; }
-.sh-wpn-bar { width: 100%; }
-.sh-wpn-s, .sh-wpn-x { margin-top: 3px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-wpn-x { color: var(--eaw-dim); }
-.sh-wpn.hot .sh-wpn-s { color: rgb(235,80,50); animation: sh-blink .5s steps(2) infinite; }
-@keyframes sh-blink { 50% { opacity: .4; } }
-.sh-pop { position: absolute; left: 50%; top: 50%; margin: -52px 0 0 22px; font: 400 calc(16px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 #000; pointer-events: none; animation: sh-pop-up .9s linear forwards; }
-.sh-pop.assist { color: var(--eaw-cream); font-size: calc(13px * var(--eaw-k, 1)); }
-.sh-pop.kill { color: var(--eaw-gold); }
 @keyframes sh-pop-up { 0% { opacity: 0; transform: translateY(4px); } 12% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-22px); } }
-.sh-compass { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); width: 460px; height: 30px; background: rgba(0,0,0,.35); }
-.sh-ctl-tip { position: absolute; right: 18px; top: 14px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; opacity: .85; }
-.sh-ctl-tip b { display: inline-block; min-width: 1.4em; margin-right: 6px; padding: 0 5px; text-align: center; font-weight: 400; color: var(--eaw-gold); border: 1px solid rgba(214,180,90,.7); background: rgba(0,0,0,.45); }
-.sh-feed { position: absolute; right: 18px; top: calc(22px + 24px * var(--eaw-k, 1)); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); text-shadow: 1px 1px 0 #000; }
-.sh-feed-row { padding: 1px 8px; background: rgba(0,0,0,.45); }
-.sh-feed-row.mine { background: rgba(80,70,0,.55); }
-.sh-feed-row i { font-style: normal; color: var(--eaw-cream); margin: 0 7px; opacity: .75; }
-.sh-ann { position: fixed; left: 50%; top: 168px; transform: translateX(-50%); z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; }
-.sh-ann-row { font: 400 calc(15px * var(--eaw-k, 1)) var(--eaw-bold); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; animation: sh-fade 4s linear forwards; }
-.sh-ann-row.good { color: var(--sh-ally-soft, #7cc7ff); } .sh-ann-row.bad { color: var(--sh-enemy-soft, #ff7a64); } .sh-ann-row.info { color: var(--eaw-gold); }
 .sh-bigmap { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); pointer-events: none; }
 .sh-bigmap-box { padding: 0 6px 6px; }
 .sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 6px; }
@@ -265,8 +242,6 @@ const SHOOTER_CSS = `
 .sh-end .sh-foot { padding: 6px 6px 2px; }
 .sh-ret-rocket { border-radius: 3px !important; border-style: dashed !important; }
 .sh-ret-scout { border-width: 1px !important; }
-.sh-ret-scout::before { content: ''; position: absolute; left: 50%; top: -9px; bottom: -9px; width: 1px; background: rgba(255,215,106,.85); }
-.sh-ret-scout::after { content: ''; position: absolute; top: 50%; left: -9px; right: -9px; height: 1px; background: rgba(255,215,106,.85); }
 .sh-ret-heavy { border-width: 4px !important; border-style: double !important; }
 .sh-ret-hero { border-color: rgba(124,199,255,.95) !important; }
 .sh-scope { position: fixed; inset: 0; z-index: 39; pointer-events: none; display: none; background: radial-gradient(circle at center, transparent 0, transparent 34vmin, rgba(0,0,0,.94) calc(34vmin + 2px)); }
@@ -276,26 +251,6 @@ const SHOOTER_CSS = `
 .sh-card.ride::after { content: 'Ride'; }
 .sh-card.hero::after { content: 'Hero'; }
 .sh-card.locked { opacity: .45; }
-.sh-vhud { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: calc(300px * var(--eaw-k, 1)); padding: 4px 10px 6px; }
-.sh-vh-n { font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 4px; }
-.sh-vh-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-.sh-vh-row span { width: calc(64px * var(--eaw-k, 1)); font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
-.sh-vh-row .sh-bar { flex: 1; }
-.sh-vh-rd { display: flex; align-items: center; gap: 3px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); color: var(--eaw-cream); white-space: nowrap; }
-.sh-vh-rd i { width: calc(5px * var(--eaw-k, 1)); height: calc(10px * var(--eaw-k, 1)); background: rgba(255,215,106,0.25); border: 1px solid rgba(255,215,106,0.6); }
-.sh-vh-rd i.on { background: #ffd76a; }
-.sh-vh-row i.s { filter: hue-rotate(170deg) saturate(1.4); }
-.sh-vh-info { margin-top: 4px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-vh-warn { display: none; margin-top: 5px; text-align: center; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: rgb(235,80,50); text-shadow: 1px 1px 0 #000; animation: sh-blink .5s steps(1) infinite; }
-.sh-tgt { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(240px * var(--eaw-k, 1)); display: none; text-align: center; }
-.sh-tgt-n { font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--sh-enemy-soft, #ff7a64); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; margin-bottom: 3px; white-space: nowrap; }
-.sh-tgt-on .sh-cap { top: calc(100px + 40px * var(--eaw-k, 1)); }
-.sh-tgt-sh { position: relative; height: 3px; margin: 2px 3px 0; background: rgba(0,0,0,.55); }
-.sh-tgt-sh > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; background: #6cc8ff; }
-.sh-ch-dot { border-color: transparent !important; }
-.sh-ch-cross { border-color: transparent !important; }
-.sh-ch-cross::before { content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: rgba(255,215,106,.85); box-shadow: 0 0 2px #000; }
-.sh-ch-cross::after { content: ''; position: absolute; top: 50%; left: -6px; right: -6px; height: 2px; margin-top: -1px; background: rgba(255,215,106,.85); box-shadow: 0 0 2px #000; }
 .sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
 .sh-frame.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); }
 .sh-set-body { padding: 8px 6px 4px; display: flex; flex-direction: column; gap: 7px; }
@@ -307,13 +262,6 @@ const SHOOTER_CSS = `
 .sh-set .sh-foot { padding: 10px 6px 2px; }
 .sh-setbtn { margin: 0; }
 .sh-tip { padding: 0 6px 6px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-.sh-hints { position: fixed; right: 18px; top: 120px; z-index: 46; padding: 4px 12px 8px; pointer-events: none; }
-.sh-hints-t { font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 5px; }
-.sh-hints table { font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-list); color: #fff; }
-.sh-hints td { padding: 2px 12px 2px 0; }
-.sh-hints td:first-child { font-family: var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-hints td:last-child { color: var(--eaw-dim); }
-.sh-hints-k { margin-top: 6px; font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
 .sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); }
 .sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
 .sh-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 8px; }
@@ -344,18 +292,88 @@ const SHOOTER_CSS = `
 .sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(12px * var(--eaw-k, 1)); }
 .sh-status { flex: 1 1 auto; min-width: 0; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
 .sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
-.sh-tickets { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 45; display: flex; gap: 18px; padding: 3px 14px 4px; pointer-events: none; white-space: nowrap; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-cream); }
-.sh-tickets span.mine { color: var(--eaw-gold); }
-.sh-tickets b { font: 400 1em var(--eaw-list); margin-left: 6px; color: #fff; }
-.sh-me { position: absolute; left: 22px; bottom: 22px; width: calc(250px * var(--eaw-k, 1)); padding: 4px 10px 6px; }
-.sh-me-n { margin-bottom: 4px; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); }
-.sh-me .eaw-bar { margin-top: 3px; }
-.sh-me-s { margin-top: 5px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-hudtext { font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; }
-.sh-credit { font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 #000; }
 .sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(460px * var(--eaw-k, 1)); padding: 0 6px 8px; display: none; pointer-events: none; }
 .sh-board-line { margin-top: 8px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-radar { border-radius: 50%; background: rgba(0,0,0,.55); box-shadow: 0 0 0 2px rgba(195,171,2,.75), 0 0 0 3px rgba(0,0,0,.8); }
+:root { --sh-ui: "Bahnschrift", "DIN Alternate", "Rajdhani", "Segoe UI", system-ui, sans-serif; --sh-text: #eef3f8; --sh-dim: rgba(225,234,244,.62); --sh-glass: rgba(6,10,16,.62); --sh-track: rgba(255,255,255,.14); --sh-shade: 0 1px 2px rgba(0,0,0,.9), 0 0 6px rgba(0,0,0,.45); }
+.sh-ui-label { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); font-stretch: 87.5%; letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-meter { position: relative; height: calc(6px * var(--eaw-k, 1)); background: var(--sh-track); overflow: hidden; }
+.sh-meter > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; width: 100%; background: var(--sh-text); transition: width .12s linear, background-color .2s; }
+.sh-meter.seg { background: rgba(255,255,255,.2); -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); mask-image: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); }
+.sh-meter.thin { height: calc(3px * var(--eaw-k, 1)); }
+.sh-banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 55; pointer-events: none; font: 600 calc(28px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-enemy, #ff5040); text-shadow: var(--sh-shade); opacity: 0; white-space: nowrap; }
+.sh-me { position: absolute; left: 28px; bottom: 28px; width: calc(270px * var(--eaw-k, 1)); padding: 10px 18px 12px 16px; background: linear-gradient(90deg, var(--sh-glass), rgba(6,10,16,.35) 70%, rgba(6,10,16,0)); border-left: 2px solid var(--sh-text); }
+.sh-me-n { margin-bottom: 6px; }
+.sh-me-row { display: flex; align-items: center; gap: 12px; }
+.sh-me-hp { min-width: 2.2em; font: 600 calc(30px * var(--eaw-k, 1))/1 var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); text-shadow: var(--sh-shade); }
+.sh-me-hp.low { color: var(--sh-enemy, #ff5040); }
+.sh-me-meters { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.sh-me-s { margin-top: 8px; font-size: calc(10px * var(--eaw-k, 1)); white-space: pre; }
+.sh-wpn { position: absolute; right: 214px; bottom: 28px; width: calc(250px * var(--eaw-k, 1)); padding: 10px 16px 12px 18px; display: flex; flex-direction: column; align-items: flex-end; text-align: right; background: linear-gradient(270deg, var(--sh-glass), rgba(6,10,16,.35) 70%, rgba(6,10,16,0)); border-right: 2px solid var(--sh-text); }
+.sh-wpn-n { order: 0; }
+.sh-wpn-s { order: 1; margin: 4px 0 7px; font: 600 calc(24px * var(--eaw-k, 1))/1 var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--sh-text); text-shadow: var(--sh-shade); white-space: nowrap; }
+.sh-wpn-bar { order: 2; width: 100%; }
+.sh-wpn-x { order: 3; margin-top: 6px; font-size: calc(10px * var(--eaw-k, 1)); letter-spacing: .1em; }
+.sh-wpn-x:empty { display: none; }
+.sh-wpn.heat .sh-wpn-s::before { content: 'Heat'; margin-right: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); vertical-align: middle; }
+.sh-wpn.hot .sh-wpn-s { color: var(--sh-enemy, #ff5040); animation: sh-blink .5s steps(2) infinite; }
+@keyframes sh-blink { 50% { opacity: .4; } }
+.sh-pop { position: absolute; left: 50%; top: 50%; margin: -52px 0 0 24px; font: 600 calc(15px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); pointer-events: none; animation: sh-pop-up .9s linear forwards; }
+.sh-pop.assist { color: var(--sh-dim); font-size: calc(12px * var(--eaw-k, 1)); }
+.sh-pop.kill { color: #ffd76a; }
+.sh-compass { position: absolute; left: 50%; top: 54px; transform: translateX(-50%); width: 460px; height: 30px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+.sh-ctl-tip { position: absolute; right: 28px; top: 16px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-ctl-tip b { display: inline-block; min-width: 1.5em; margin-right: 8px; padding: 1px 5px; text-align: center; font-weight: 600; color: var(--sh-text); border: 1px solid rgba(255,255,255,.45); border-radius: 2px; background: rgba(6,10,16,.45); }
+.sh-feed { position: absolute; right: 28px; top: calc(26px + 24px * var(--eaw-k, 1)); display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .04em; text-shadow: 0 1px 2px rgba(0,0,0,.85); }
+.sh-feed-row { padding: 3px 10px 3px 26px; background: linear-gradient(270deg, rgba(6,10,16,.6), rgba(6,10,16,.35) 70%, rgba(6,10,16,0)); }
+.sh-feed-row.mine { border-right: 2px solid var(--sh-text); }
+.sh-feed-row i { font-style: normal; color: var(--sh-dim); margin: 0 8px; }
+.sh-ann { position: fixed; left: 50%; top: 168px; transform: translateX(-50%); z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.sh-ann-row { font: 600 calc(14px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; text-shadow: var(--sh-shade); animation: sh-fade 4s linear forwards; }
+.sh-ann-row.good { color: var(--sh-ally-soft, #7cc7ff); } .sh-ann-row.bad { color: var(--sh-enemy-soft, #ff7a64); } .sh-ann-row.info { color: var(--sh-text); }
+.sh-cap { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(320px * var(--eaw-k, 1)); padding: 7px 46px 9px; text-align: center; background: linear-gradient(90deg, rgba(6,10,16,0), rgba(6,10,16,.55) 22%, rgba(6,10,16,.55) 78%, rgba(6,10,16,0)); }
+.sh-cap-t { margin-bottom: 6px; }
+.sh-cap-bar i { transition: width .2s linear; }
+.sh-tgt { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(230px * var(--eaw-k, 1)); display: none; text-align: center; }
+.sh-tgt-n { margin-bottom: 5px; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-enemy-soft, #ff7a64); text-shadow: var(--sh-shade); white-space: nowrap; }
+.sh-tgt.ally .sh-tgt-n { color: var(--sh-friend, #4fd06a); }
+.sh-tgt-on .sh-cap { top: calc(100px + 34px * var(--eaw-k, 1)); }
+.sh-tgt-sh { margin-top: 2px; }
+.sh-tgt-sh > i { background: #6cc8ff; }
+.sh-vhud { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: calc(320px * var(--eaw-k, 1)); padding: 10px 40px 12px; background: linear-gradient(90deg, rgba(6,10,16,0), var(--sh-glass) 16%, var(--sh-glass) 84%, rgba(6,10,16,0)); }
+.sh-vh-n { margin-bottom: 6px; text-align: center; color: var(--sh-text); }
+.sh-vh-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.sh-vh-row span { width: calc(58px * var(--eaw-k, 1)); font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-vh-row .sh-meter { flex: 1; }
+.sh-vh-rd { display: flex; align-items: center; gap: 3px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); color: var(--sh-text); white-space: nowrap; }
+.sh-vh-rd i { width: calc(4px * var(--eaw-k, 1)); height: calc(10px * var(--eaw-k, 1)); background: var(--sh-track); }
+.sh-vh-rd i.on { background: var(--sh-text); }
+.sh-vh-row i.s { background: #6cc8ff; }
+.sh-vh-info { margin-top: 6px; text-align: center; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-dim); }
+.sh-vh-warn { display: none; margin-top: 6px; text-align: center; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-enemy, #ff5040); text-shadow: var(--sh-shade); animation: sh-blink .5s steps(1) infinite; }
+.sh-ret-scout::before { content: ''; position: absolute; left: 50%; top: -9px; bottom: -9px; width: 1px; background: rgba(255,255,255,.88); }
+.sh-ret-scout::after { content: ''; position: absolute; top: 50%; left: -9px; right: -9px; height: 1px; background: rgba(255,255,255,.88); }
+.sh-ch-dot { border-color: transparent !important; box-shadow: none !important; }
+.sh-ch-cross { border-color: transparent !important; box-shadow: none !important; }
+.sh-ch-cross::before { content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.9); box-shadow: 0 0 2px rgba(0,0,0,.8); }
+.sh-ch-cross::after { content: ''; position: absolute; top: 50%; left: -6px; right: -6px; height: 2px; margin-top: -1px; background: rgba(255,255,255,.9); box-shadow: 0 0 2px rgba(0,0,0,.8); }
+.sh-hints { position: fixed; right: 28px; top: 120px; z-index: 46; padding: 12px 18px 12px; pointer-events: none; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid var(--sh-text); }
+.sh-hints-t { margin-bottom: 8px; font: 600 calc(14px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-text); }
+.sh-hints table { border-collapse: collapse; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); color: var(--sh-text); }
+.sh-hints td { padding: 3px 14px 3px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.sh-hints td:first-child { font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-hints td:last-child { color: var(--sh-dim); }
+.sh-hints-k { margin-top: 8px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-tickets { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 45; display: flex; pointer-events: none; white-space: nowrap; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-tickets span { display: flex; align-items: center; gap: 12px; padding: 5px 16px; }
+.sh-tickets span:first-child { background: linear-gradient(270deg, var(--sh-glass), rgba(6,10,16,0)); }
+.sh-tickets span:last-child { flex-direction: row-reverse; background: linear-gradient(90deg, var(--sh-glass), rgba(6,10,16,0)); }
+.sh-tickets span:only-child { flex-direction: row; background: var(--sh-glass); }
+.sh-tickets span + span { border-left: 1px solid rgba(255,255,255,.3); }
+.sh-tickets b { font: 600 calc(22px * var(--eaw-k, 1))/1 var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--sh-enemy-soft, #ff7a64); }
+.sh-tickets span.mine b { color: var(--sh-ally-soft, #7cc7ff); }
+.sh-hudtext { font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); }
+.sh-credit { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-radar { border-radius: 50%; background: rgba(6,10,16,.5); box-shadow: 0 0 0 1px rgba(255,255,255,.4), 0 0 0 4px rgba(6,10,16,.35), 0 4px 18px rgba(0,0,0,.4); }
 `;
 
 const _fwd = new THREE.Vector3(),
@@ -1266,7 +1284,7 @@ export class Shooter {
 
   ticketBar() {
     const e = (this.ticketEl = document.createElement('div'));
-    e.className = 'sh-tickets eaw-frame-s';
+    e.className = 'sh-tickets';
     document.body.appendChild(e);
   }
 
@@ -3097,7 +3115,7 @@ export class Shooter {
     this.hintEl?.close?.();
     const K = id => this.keyText(id),
       E = document.createElement('div');
-    E.className = 'sh-hints eaw-frame-s';
+    E.className = 'sh-hints';
     const rows = [
       ['Move', `${K('SCROLL_UP')} ${K('SCROLL_LEFT')} ${K('SCROLL_DOWN')} ${K('SCROLL_RIGHT')}`, 'Left stick'],
       ['Look, fire, aim', 'Mouse, left and right button', 'Right stick, RT, LT'],
@@ -6125,7 +6143,7 @@ export class Shooter {
       w = this.world,
       h = this.aimHit,
       now = performance.now();
-    if (!off && b && !b.dead && h && !h.dead && h.side >= 0 && !h.cloaked && w.enemy(b, h)) {
+    if (!off && b && !b.dead && h && !h.dead && h.side >= 0 && !h.squad?.native && (w.enemy(b, h) ? !h.cloaked : w.ally(b.side, h.side))) {
       this.tgtU = h;
       this.tgtUntil = now + TARGET_HUD.linger;
     }
@@ -6142,11 +6160,13 @@ export class Shooter {
       this.tgtEl.style.display = 'block';
       this.hud.classList.add('sh-tgt-on');
     }
+    const friend = !!b && !w.enemy(b, u);
+    this.tgtEl.classList.toggle('ally', friend);
     const name = this.nameFor(u);
     if (this.tgtN.textContent !== name) this.tgtN.textContent = name;
     const hp = u.maxHealth > 0 ? Math.max(0, Math.min(1, u.health / u.maxHealth)) : 0;
     this.tgtHp.style.width = `${(hp * 100).toFixed(1)}%`;
-    this.tgtHp.style.background = '#e5462f';
+    this.tgtHp.style.background = friend ? PAL.friend : PAL.enemy;
     const sh = u.maxShield > 0;
     this.tgtShRow.style.display = sh ? 'block' : 'none';
     if (sh) this.tgtSh.style.width = `${(Math.max(0, Math.min(1, (u.shield || 0) / u.maxShield)) * 100).toFixed(1)}%`;
@@ -8062,15 +8082,15 @@ export class Shooter {
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
     this.cross = el(
       'div',
-      'position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:2px solid rgba(255,215,106,.85);box-shadow:0 0 2px #000',
+      'position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:1.5px solid rgba(255,255,255,.88);box-shadow:0 0 0 1px rgba(0,0,0,.3),inset 0 0 0 1px rgba(0,0,0,.3)',
       this.hud
     );
-    this.dot = el('div', 'position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;background:#ffd76a', this.hud);
+    this.dot = el('div', 'position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:#fff;box-shadow:0 0 2px rgba(0,0,0,.8)', this.hud);
     this.vhud = el('div', '', this.hud);
-    this.vhud.className = 'sh-vhud eaw-frame-s';
+    this.vhud.className = 'sh-vhud';
     this.vhud.style.display = 'none';
     this.vhud.innerHTML =
-      '<div class="sh-vh-n"></div><div class="sh-vh-row"><span>Hull</span><div class="sh-bar eaw-bar"><i class="h"></i></div></div><div class="sh-vh-row s"><span>Shield</span><div class="sh-bar eaw-bar"><i class="s"></i></div></div><div class="sh-vh-row"><span>Weapon</span><div class="sh-bar eaw-bar"><i class="w"></i></div><b class="sh-vh-rd"></b></div><div class="sh-vh-info"></div><div class="sh-vh-warn"></div>';
+      '<div class="sh-vh-n sh-ui-label"></div><div class="sh-vh-row"><span>Hull</span><div class="sh-meter"><i class="h"></i></div></div><div class="sh-vh-row s"><span>Shield</span><div class="sh-meter"><i class="s"></i></div></div><div class="sh-vh-row"><span>Weapon</span><div class="sh-meter"><i class="w"></i></div><b class="sh-vh-rd"></b></div><div class="sh-vh-info"></div><div class="sh-vh-warn"></div>';
     this.vhN = this.vhud.querySelector('.sh-vh-n');
     this.vhHull = this.vhud.querySelector('i.h');
     this.vhSh = this.vhud.querySelector('i.s');
@@ -8081,9 +8101,9 @@ export class Shooter {
     this.vhWarn = this.vhud.querySelector('.sh-vh-warn');
     this.tgtEl = el('div', '', this.hud);
     this.tgtEl.className = 'sh-tgt';
-    this.tgtEl.innerHTML = '<div class="sh-tgt-n"></div><div class="sh-bar eaw-bar"><i></i></div><div class="sh-tgt-sh"><i></i></div>';
+    this.tgtEl.innerHTML = '<div class="sh-tgt-n"></div><div class="sh-meter seg"><i></i></div><div class="sh-tgt-sh sh-meter thin"><i></i></div>';
     this.tgtN = this.tgtEl.querySelector('.sh-tgt-n');
-    this.tgtHp = this.tgtEl.querySelector('.eaw-bar > i');
+    this.tgtHp = this.tgtEl.querySelector('.seg > i');
     this.tgtShRow = this.tgtEl.querySelector('.sh-tgt-sh');
     this.tgtSh = this.tgtShRow.querySelector('i');
     this.tgtU = null;
@@ -8112,13 +8132,13 @@ export class Shooter {
     this.vig = el('div', '', this.hud);
     this.vig.className = 'sh-vig';
     this.wpn = el('div', '', this.hud);
-    this.wpn.className = 'sh-wpn eaw-frame-s';
-    this.wpn.innerHTML = '<div class="sh-wpn-n"></div><div class="sh-wpn-bar eaw-bar"><i></i></div><div class="sh-wpn-s"></div>';
+    this.wpn.className = 'sh-wpn';
+    this.wpn.innerHTML = '<div class="sh-wpn-n sh-ui-label"></div><div class="sh-wpn-bar sh-meter"><i></i></div><div class="sh-wpn-s"></div>';
     this.wpnN = this.wpn.querySelector('.sh-wpn-n');
     this.wpnBar = this.wpn.querySelector('i');
     this.wpnS = this.wpn.querySelector('.sh-wpn-s');
     this.wpnX = el('div', '', this.wpn);
-    this.wpnX.className = 'sh-wpn-x';
+    this.wpnX.className = 'sh-wpn-x sh-ui-label';
     this.mark = el('div', '', this.hud);
     this.mark.className = 'sh-hit';
     this.mark.innerHTML =
@@ -8133,36 +8153,43 @@ export class Shooter {
       )
     );
     this.bars = el('div', '', this.hud);
-    this.bars.className = 'sh-me eaw-frame-s';
+    this.bars.className = 'sh-me';
     this.name = el('div', '', this.bars);
-    this.name.className = 'sh-me-n';
-    const bar = color => {
-      const o = el('div', '', this.bars);
-      o.className = 'eaw-bar';
+    this.name.className = 'sh-me-n sh-ui-label';
+    const row = el('div', '', this.bars);
+    row.className = 'sh-me-row';
+    this.hpNum = el('b', '', row);
+    this.hpNum.className = 'sh-me-hp';
+    const meters = el('div', '', row);
+    meters.className = 'sh-me-meters';
+    const bar = (cls, color) => {
+      const o = el('div', '', meters);
+      o.className = cls;
       return el('i', `width:100%;background:${color}`, o);
     };
-    this.hpBar = bar('#5fd35f');
-    this.shBar = bar('#5fb3ff');
+    // Ten segments: a soldier takes ten blaster hits.
+    this.hpBar = bar('sh-meter seg', '#eef3f8');
+    this.shBar = bar('sh-meter thin', '#6cc8ff');
     this.shBar.parentElement.style.display = 'none';
     this.score = el('div', '', this.bars);
-    this.score.className = 'sh-me-s';
+    this.score.className = 'sh-me-s sh-ui-label';
     this.hint = el('div', 'position:absolute;left:50%;top:62%;transform:translateX(-50%)', this.hud);
     this.hint.className = 'sh-hudtext';
     this.tip = el('div', 'position:absolute;left:50%;top:86px;transform:translateX(-50%);white-space:nowrap', this.hud);
     this.tip.className = 'sh-hudtext';
-    this.credit = el('div', 'position:absolute;right:24px;bottom:24px', this.hud);
+    this.credit = el('div', `position:absolute;right:28px;bottom:${28 + RADAR.size + 10}px;width:${RADAR.size}px;text-align:center`, this.hud);
     this.credit.className = 'sh-credit';
     this.radar = el(
       'canvas',
-      `position:absolute;right:20px;bottom:50px;width:${RADAR.size}px;height:${RADAR.size}px`,
+      `position:absolute;right:28px;bottom:28px;width:${RADAR.size}px;height:${RADAR.size}px`,
       this.hud
     );
     this.radar.className = 'sh-radar';
     this.radar.width = this.radar.height = RADAR.size;
     this.tagCv = el('canvas', 'position:absolute;inset:0;width:100%;height:100%', this.hud);
     this.cap = el('div', '', this.hud);
-    this.cap.className = 'sh-cap eaw-frame-s';
-    this.cap.innerHTML = '<div class="sh-cap-t"></div><div class="sh-cap-bar eaw-bar"><i></i></div>';
+    this.cap.className = 'sh-cap';
+    this.cap.innerHTML = '<div class="sh-cap-t sh-ui-label"></div><div class="sh-cap-bar sh-meter thin"><i></i></div>';
     this.capT = this.cap.querySelector('.sh-cap-t');
     this.capBar = this.cap.querySelector('i');
     this.abil = el('div', 'position:absolute;left:22px;bottom:122px;line-height:18px', this.hud);
@@ -8563,11 +8590,17 @@ export class Shooter {
     this.name.textContent = this.nameOf(u.type);
     const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> Show controls`;
     if (this.controlsTip.innerHTML !== tip) this.controlsTip.innerHTML = tip;
-    this.hpBar.style.width = `${Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))) * 100}%`;
+    const hpK = Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))),
+      low = hpK < 0.3,
+      hpT = String(Math.ceil(Math.max(0, u.health)));
+    this.hpBar.style.width = `${hpK * 100}%`;
+    this.hpBar.style.background = low ? PAL.enemy : '#eef3f8';
+    if (this.hpNum.textContent !== hpT) this.hpNum.textContent = hpT;
+    this.hpNum.classList.toggle('low', low);
     const sh = u.maxShield > 0;
     this.shBar.parentElement.style.display = sh ? 'block' : 'none';
     if (sh) this.shBar.style.width = `${Math.max(0, Math.min(1, u.shield / u.maxShield)) * 100}%`;
-    this.score.textContent = `Kills ${this.kills}   Deaths ${this.deaths}   Score ${this.matchScore}`;
+    this.score.textContent = `Kills ${this.kills}     Deaths ${this.deaths}     Score ${this.matchScore}`;
     this.credit.textContent = this.tickets ? `Tickets ${this.tickets[this.me]}` : `Credits ${Math.floor(this.world.credits[this.me])}`;
     {
       const hit = Math.max(this.hitUntil, this.killUntil, this.headUntil);
@@ -8810,7 +8843,7 @@ export class Shooter {
     const g = this.gun,
       b = this.body,
       seat = this.rideQ || this.gunQ;
-    this.wpn.style.display = seat ? 'none' : 'block';
+    this.wpn.style.display = seat ? 'none' : '';
     if (!seat) {
       if (this.wpnN.textContent !== g.name) this.wpnN.textContent = g.name || '';
       if (this.melee && b && b.weapon) {
@@ -8821,13 +8854,14 @@ export class Shooter {
         this.wpnBar.style.background = S && S.last ? '#ffa040' : '';
         const t = S ? (S.last ? 'FINISHER' : `COMBO ${S.idx + 1}`) : b.blockBoost ? 'GUARD' : 'READY';
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
-        this.wpn.classList.remove('hot');
+        this.wpn.classList.remove('hot', 'heat');
       } else if (g.kind === 'heat') {
         this.wpnBar.style.width = `${Math.round(g.heat * 100)}%`;
         this.wpnBar.style.background = g.hot ? '#ff4a32' : g.heat > 0.7 ? '#ffa040' : '';
-        const t = g.hot ? 'OVERHEATED' : g.swapAt ? 'SWAPPING CELL' : 'HEAT';
+        const t = g.hot ? 'OVERHEATED' : g.swapAt ? 'SWAPPING CELL' : `${Math.round(g.heat * 100)}%`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', g.hot);
+        this.wpn.classList.toggle('heat', !g.hot && !g.swapAt);
       } else {
         const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / AMMO.reload : 0;
         this.wpnBar.style.width = `${Math.round((g.reloadAt ? R : g.ammo / Math.max(1, g.max)) * 100)}%`;
@@ -8835,6 +8869,7 @@ export class Shooter {
         const t = g.reloadAt ? 'RELOADING' : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? '  restocking' : ''}`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', !g.ammo && !g.reloadAt);
+        this.wpn.classList.remove('heat');
       }
       const extra = this.melee
         ? 'Click to swing, hold to chain a combo, right mouse to guard'
@@ -8880,12 +8915,12 @@ export class Shooter {
       if (px < 0 || px > W) continue;
       const card = { 90: 'N', 0: 'E', 270: 'S', 180: 'W' }[deg];
       if (card) {
-        x.fillStyle = '#ffd76a';
-        x.font = 'bold 13px "EmpireAtWar-Bold","Segoe UI",sans-serif';
-        x.fillText(card, px, H / 2 + 1);
+        x.fillStyle = '#eef3f8';
+        x.font = COMPASS.font;
+        x.fillText(card, px, H / 2 + 2);
       } else {
-        x.fillStyle = 'rgba(232,220,184,0.55)';
-        x.fillRect(px - 0.5, deg % 45 ? H - 8 : H - 12, 1, deg % 45 ? 6 : 10);
+        x.fillStyle = deg % 45 ? 'rgba(238,243,248,0.35)' : 'rgba(238,243,248,0.7)';
+        x.fillRect(px - 0.5, deg % 45 ? H - 7 : H - 11, 1, deg % 45 ? 5 : 9);
       }
     }
     for (const p of w.points) {
@@ -8893,7 +8928,7 @@ export class Shooter {
       const px = toX(Math.atan2(p.y - at.y, p.x - at.x));
       if (px < 8 || px > W - 8) continue;
       x.fillStyle = p.side < 0 ? '#bbb' : w.ally(p.side, this.me) ? PAL.ally : PAL.enemy;
-      x.font = 'bold 11px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+      x.font = COMPASS.small;
       x.fillText(this.letterOf(p), px, 7);
     }
     const now = performance.now();
@@ -8908,8 +8943,12 @@ export class Shooter {
       x.lineTo(px + 5, H - 10);
       x.fill();
     }
-    x.fillStyle = '#ffd76a';
-    x.fillRect(W / 2 - 1, 0, 2, 5);
+    x.fillStyle = '#eef3f8';
+    x.beginPath();
+    x.moveTo(W / 2 - 4, 0);
+    x.lineTo(W / 2 + 4, 0);
+    x.lineTo(W / 2, 5);
+    x.fill();
   }
 
   drawFeed(now) {
