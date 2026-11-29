@@ -52,6 +52,9 @@ export const SPACE = {
   // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
   // space battle itself (and so every screen's) is unchanged.
   fighterHeight: 420,
+  // fighters drawn at this size (radius, world units) so they stand true to the soldiers below: an X-Wing then
+  // spans about 80 units against a soldier's 14 (the space models are made for a scale where they are tiny)
+  fighterSize: { fighter: 40, bomber: 46 },
   lowIn: 5,
   // and never closer to the ground below them than this
   fighterFloor: 120,
@@ -61,6 +64,8 @@ export const SPACE = {
   // seconds before a lost ship jumps back in, and between fresh orders
   refill: [8, 16],
   orders: 8,
+  // how often (s) squadrons left guarding or stopped are sent on
+  unstick: 2,
   // fighters this close to the camera show their engine effects
   engineNear: 1200,
   // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails them only when
@@ -488,7 +493,7 @@ export class SkyBattle {
     this.sky.scene.add(obj);
     obj.updateMatrixWorld(true);
     const v = this.dirToLand(u.l1x !== undefined ? (u.x - u.l1x) / T : 0, u.l1y !== undefined ? (u.y - u.l1y) / T : 0, u.l1z !== undefined ? (u.z - u.l1z) / T : 0, new THREE.Vector3()).multiplyScalar(this.K),
-      r = (u.visualRadius || 20) * this.K,
+      r = u.isFighter && u.model ? u.model.radius * obj.scale.x : (u.visualRadius || 20) * this.K,
       boom = u.type.list('Death_Explosions')[0] || '',
       spin = (f, rate) => {
         f.spin = new THREE.Vector3(this.srand(-1, 1), this.srand(-1, 1), this.srand(-0.3, 0.3)).normalize();
@@ -633,6 +638,7 @@ export class SkyBattle {
     this.tick++;
     this.refill();
     if (this.tick >= (this.orderAt || 0)) this.order(false);
+    if (this.tick % Math.round(SPACE.unstick / SPACE.tick) === 0) this.unstick();
     this.stepFallers(SPACE.tick);
     this.stepBodies(SPACE.tick);
     this.stepWrecks(SPACE.tick);
@@ -732,6 +738,21 @@ export class SkyBattle {
       const mine = [...this.w.units.filter(u => u.player === p.player && !u.dead && !u.isFighter), ...this.w.squads.filter(s => s.player === p.player && !s.dead)];
       const idle = first ? mine : mine.filter(e => !(e.target && !e.target.dead) && !(e.path && e.path.length));
       if (idle.length) this.attack(p, idle);
+    }
+  }
+
+  // Squadrons a carrier launches come out guarding it, and a guarding squadron whose foe is out of reach sits
+  // still, nose up, until it moves on: such squadrons, and any whose fighters have stopped, are sent after the
+  // enemy fleet.
+  unstick() {
+    for (const p of this.plan) {
+      const stuck = this.w.squads.filter(s => {
+        if (s.player !== p.player || s.dead) return false;
+        const o = s.order,
+          kind = o && (o.kind || o.type);
+        return kind === 'guard' || (s.fighters || []).every(f => f.dead || !(f.speed > 1));
+      });
+      if (stuck.length) this.attack(p, stuck);
     }
   }
 
@@ -965,7 +986,16 @@ export class SkyBattle {
       at = new THREE.Vector3();
     for (const u of this.w.units) {
       if (!u.isFighter || u.dead || !u.obj) continue;
-      if (u.skyBorn === undefined) u.skyBorn = this.tick;
+      if (u.skyBorn === undefined) {
+        u.skyBorn = this.tick;
+        // drawn at their true size against the battlefield
+        const R = u.model?.radius;
+        if (R > 0) u.skyScale = (SPACE.fighterSize[shipClass(u.type) === 1 ? 'bomber' : 'fighter'] || 40) / (R * this.K);
+      }
+      if (u.skyScale && u.obj.scale.x !== u.skyScale && !u.hyper) {
+        u.obj.scale.setScalar(u.skyScale);
+        u.obj.updateMatrix();
+      }
       const k = Math.min(1, (this.tick - u.skyBorn) / n);
       let z = u.z - D * k * k * (3 - 2 * k);
       // never into a hill
