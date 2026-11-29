@@ -44,7 +44,7 @@ export function commandArmy(game, side) {
   for (const p of plans) p.force = p.force.filter(q => q.members.length && q.side === side);
   for (let i = plans.length - 1; i >= 0; i--) if (!plans[i].force.length || plans[i].over(w)) plans.splice(i, 1);
   const taken = new Set(plans.flatMap(p => p.force));
-  const free = () => own.filter(q => !taken.has(q) && !q.busy && !q.pending && !q.entering);
+  const free = () => own.filter(q => !taken.has(q) && !q.busy && !q.pending && !q.entering && !w.noGarrison?.(q));
   const nearest = (list, at) => list.slice().sort((a, b) => dist(a.members[0], at) - dist(b.members[0], at));
   const start = (kind, tgt, force, fn) => {
     const p = { kind, target: tgt, force, born: w.time, ...fn };

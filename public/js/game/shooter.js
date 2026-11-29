@@ -4055,6 +4055,7 @@ export class Shooter {
       };
       this.hook();
       w.onScriptSpawn = (q, by) => this.scriptSpawned(q, by);
+      w.noGarrison = q => this.playerHeld(q);
       const shotWas = w.onShot;
       w.onShot = s => {
         if (shotWas) shotWas(s);
@@ -4108,7 +4109,6 @@ export class Shooter {
     const b0 = this.body;
     if (this.state === 'alive' && b0 && !b0.dead && !this.rideQ && b0.inside?.thief === b0 && !b0.inside.dead && b0.inside.squad) this.drive(b0.inside.squad);
     this.keepOutOfOrders(b0);
-    for (const u of this.remotes?.values?.() || []) if (u && !u.dead && u.squad?.entering) u.squad.entering = null;
     if (this.post && b0 && !b0.dead && b0.weapon) {
       const wp = b0.weapon;
       wp.cooldown -= dt;
@@ -4571,13 +4571,11 @@ export class Shooter {
     this.note('');
   }
 
-  // A garrison order from the faction AI or a map script would walk the player's
-  // squad into a bunker on its own, with no seat for the Battlefront controls to
-  // leave. Drop such orders, and treat a body already inside a garrison as
-  // sitting in it so the Enter / Leave key gets it out.
+  // Garrison orders skip player-held squads (world.noGarrison), but a body that
+  // still ends up inside a garrison some other way counts as sitting in it, so
+  // the Enter / Leave key gets it out.
   keepOutOfOrders(b) {
     if (!b || b.dead || this.state !== 'alive') return;
-    if (b.squad?.entering) b.squad.entering = null;
     const h = b.inside;
     if (!h || this.seated() || h.dead || !h.holds?.includes(b.squad)) return;
     b.gunner = false;
