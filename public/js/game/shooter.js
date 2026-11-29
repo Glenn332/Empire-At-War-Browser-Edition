@@ -648,6 +648,7 @@ export class Shooter {
     this.hqs = new Map();
     this.respawns = [];
     this.spawningN = [];
+    this.carsComing = [];
     this.optionsAt = [];
     this.options = [];
     this.noFootClass = [];
@@ -4833,7 +4834,8 @@ export class Shooter {
     this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
     let pick;
-    let rides = 0;
+    // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
+    let rides = this.carsComing[s] || 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
     if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
     else if (!feet.some(c => c.gid)) pick = this.footOf(feet);
@@ -4855,6 +4857,8 @@ export class Shooter {
       o = w.nearestOpen(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, t.str('MovementClass').match(/infantry/i) ? 1 : 3);
     if (!o) return false;
     this.spawningN[s] = (this.spawningN[s] || 0) + 1;
+    const car = !pick.foot;
+    if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
     const pool = pick.gid ? this.conquest?.pools.get(pick.gid) : null;
     if (pool) {
       pool.pending++;
@@ -4863,6 +4867,7 @@ export class Shooter {
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
         this.spawningN[s] = Math.max(0, (this.spawningN[s] || 1) - 1);
+        if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
         if (pool) pool.pending = Math.max(0, pool.pending - 1);
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };
