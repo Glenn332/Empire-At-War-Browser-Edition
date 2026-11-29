@@ -42,7 +42,19 @@ export const SPACE = {
   // every hashEvery ticks
   catchUp: 240,
   hashEvery: 90,
-  fleet: { capitals: 1, frigates: 2, fighters: 2, bombers: 1 },
+  // the fleets: warships only; the fighters are the ones the capital ships launch from their own hangars (as the
+  // space game launches them), frigates' hangars stay shut
+  // (a capital ship with no hangar of its own launches `spare` squadrons of its side's fighters and bombers, one
+  // every `launch` seconds, and replaces those lost, so both sides fly the same three)
+  fleet: { capitals: 1, frigates: 2 },
+  spare: { fighters: 2, bombers: 1, launch: 3 },
+  // fighters dogfight this high over the battlefield (world units over the ground at its middle), well below the
+  // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
+  // space battle itself (and so every screen's) is unchanged.
+  fighterHeight: 420,
+  lowIn: 5,
+  // and never closer to the ground below them than this
+  fighterFloor: 120,
   // where each kind starts (space units back from the middle) and how far the line spreads across
   lines: { capital: 1700, frigate: 1350, squad: 1100 },
   across: 900,
@@ -239,7 +251,7 @@ export class SkyBattle {
           return {
             side: S.side,
             ships: [...F.capitals.slice(0, N.capitals), ...F.frigates.slice(0, N.frigates)].map(t => t.name),
-            squads: [...F.fighters.slice(0, 1).flatMap(t => Array(N.fighters).fill(t.name)), ...F.bombers.slice(0, 1).flatMap(t => Array(N.bombers).fill(t.name))]
+            squads: [...F.fighters.slice(0, 1).flatMap(t => Array(SPACE.spare.fighters).fill(t.name)), ...F.bombers.slice(0, 1).flatMap(t => Array(SPACE.spare.bombers).fill(t.name))]
           };
         })
       };
@@ -277,6 +289,16 @@ export class SkyBattle {
       w.skirmish = false;
       w.fog = false;
       w.colorize = true;
+      // the ship being killed, so its explosion is shown where its (lowered) hull is
+      const kill = w.kill.bind(w);
+      w.kill = (u, by) => {
+        this.killing = u;
+        try {
+          return kill(u, by);
+        } finally {
+          this.killing = null;
+        }
+      };
       w.onEvent = (name, e) => {
         if (name === 'killed' && e?.unit) this.died(e.unit);
       };
@@ -292,7 +314,6 @@ export class SkyBattle {
         p.player = player;
         p.dir = i ? -1 : 1;
         p.ships.forEach((t, k) => this.bring(p, t, k, false));
-        p.squads.forEach((t, k) => this.bring(p, t, k, false));
       });
       w.viewer = w.players[0];
       w.recountPop();
@@ -361,6 +382,7 @@ export class SkyBattle {
       x = this.O.x - p.dir * back,
       y = this.O.y + off;
     const e = w.spawn(type, p.player, x, y, p.dir > 0 ? 0 : Math.PI, jump ? { hyperspace: true } : {});
+    if (e && kind !== 'capital' && e.garrison) e.garrison.length = 0;
     if (e) (p.live ||= []).push({ e, type, kind });
     return e;
   }
@@ -375,6 +397,8 @@ export class SkyBattle {
       K = end ? Math.min(SPACE.scale, (end * SPACE.fogScale) / SPACE.span) : SPACE.scale,
       H = end ? Math.min(SPACE.height, end * SPACE.fogHeight) : SPACE.height;
     this.K = K;
+    // how far fighters are drawn below the battle plane, in space units
+    this.dropS = Math.max(0, H - SPACE.fighterHeight) / K;
     this.theta = Math.atan2(-o0.y, -o0.x);
     this.outer.scale.setScalar(K);
     this.outer.rotation.set(0, 0, this.theta);
@@ -405,9 +429,9 @@ export class SkyBattle {
       });
     };
     const hooks = {
-      explosion: (x, y, z, size, big, file) => burst(file, x, y, z, big ? 1.4 : 1),
-      hit: (x, y, z, size, file) => burst(file, x, y, z),
-      shieldHit: (x, y, z, target, file) => burst(file, x, y, z),
+      explosion: (x, y, z, size, big, file) => burst(file, x, y, z - this.lowNear(x, y, z), big ? 1.4 : 1),
+      hit: (x, y, z, size, file) => burst(file, x, y, z - this.lowNear(x, y, z)),
+      shieldHit: (x, y, z, target, file) => burst(file, x, y, z - this.lowFor(target)),
       made: (file, x, y, z) => burst(file, x, y, z)
     };
     return new Proxy(hooks, { get: (t, k) => t[k] || (() => {}) });
@@ -453,6 +477,11 @@ export class SkyBattle {
     const F = SPACE.fall,
       id = ++this.deaths,
       T = SPACE.tick;
+    // a fighter falls from where it is drawn
+    if (u.isFighter) {
+      obj.position.z = u.z - this.lowFor(u);
+      obj.updateMatrix();
+    }
     _m.multiplyMatrices(this.landM, obj.matrix);
     obj.matrixAutoUpdate = true;
     _m.decompose(obj.position, obj.quaternion, obj.scale);
@@ -516,6 +545,7 @@ export class SkyBattle {
       this.inner.updateMatrixWorld(true);
       this.quiet = false;
     }
+    this.lower();
     this.aim(dt);
     this.engines();
     this.trails();
@@ -681,12 +711,15 @@ export class SkyBattle {
       const e = this.bring(L.p, L.type, Math.floor(simRandom() * 3), true);
       if (e) this.attack(L.p, [e]);
     }
+    // a capital ship without a hangar launches its side's spare squadrons, one at a time, and replaces the lost
     for (const p of this.plan) {
-      const squads = this.w.squads.filter(s => s.player === p.player && !s.dead && s.fighters?.some(f => !f.dead)).length;
-      if (squads >= p.squads.length || now < (p.squadAt || 0)) continue;
-      p.squadAt = now + Math.round(this.srand(SPACE.refill[0], SPACE.refill[1]) / SPACE.tick);
-      const t = p.squads[Math.floor(simRandom() * p.squads.length)],
-        e = this.bring(p, t, Math.floor(simRandom() * 3), true);
+      const cap = (p.live || []).find(l => l.kind === 'capital' && !l.e.dead && !l.e.hyper)?.e;
+      if (!cap || cap.garrison?.length || !p.squads.length || now < (p.squadAt || 0)) continue;
+      const mine = this.w.squads.filter(s => s.player === p.player && !s.dead && s.fighters?.some(f => !f.dead));
+      if (mine.length >= p.squads.length) continue;
+      p.squadAt = now + Math.round(SPACE.spare.launch / SPACE.tick);
+      const t = p.squads[(p.launched = (p.launched || 0) + 1) % p.squads.length],
+        e = this.w.spawn(t, p.player, cap.x, cap.y, cap.heading);
       if (e) this.attack(p, [e]);
     }
   }
@@ -878,11 +911,71 @@ export class SkyBattle {
       if (p.hidden || !(p.speed > 0)) continue;
       const L = LaserBatch.lookOf(p.def);
       if (!L) continue;
-      const at = this.toLand(p.x, p.y, p.z),
-        inv = 1 / p.speed;
-      this.dirToLand(p.vx * inv, p.vy * inv, p.vz * inv, d);
+      // a bolt between a lowered fighter and a ship up in the plane slides between their heights on its way
+      const inv = 1 / p.speed,
+        T = p.target && p.target.x !== undefined ? p.target : null,
+        s0 = this.lowFor(p.owner),
+        s1 = T ? this.lowFor(T) : s0;
+      let low = s0,
+        slope = 0;
+      if (s1 !== s0 && T && p.sx !== undefined) {
+        const a = Math.hypot(p.x - p.sx, p.y - p.sy, p.z - p.sz),
+          c = Math.hypot(T.x - p.x, T.y - p.y, T.z - p.z),
+          L = Math.max(1, a + c);
+        low = s0 + ((s1 - s0) * a) / L;
+        slope = (s1 - s0) / L;
+      }
+      const at = this.toLand(p.x, p.y, p.z - low);
+      this.dirToLand(p.vx * inv, p.vy * inv, p.vz * inv - slope, d).normalize();
       (L.kite ? kites : beams).add(at.x, at.y, at.z, d.x, d.y, d.z, (p.length || 10) * K, (p.width || 3) * K, L);
       if (near) near.push({ x: at.x, y: at.y, z: at.z, P: p.def, L: { laser: L }, long: (p.length || 10) * K });
+    }
+  }
+
+  // How far a ship is drawn below its place in the battle plane (space units): a fighter's dive down to the
+  // dogfight height, nothing for the rest.
+  lowFor(u) {
+    return u && u.isFighter ? u.skyLowZ || 0 : 0;
+  }
+
+  // the drop at a point: the ship being killed there, else the nearest fighter close by
+  lowNear(x, y, z) {
+    const k = this.killing;
+    if (k) return this.lowFor(k);
+    let best = 0,
+      bd = 60 * 60;
+    for (const u of this.w.units) {
+      if (!u.isFighter || u.dead) continue;
+      const d = (u.x - x) ** 2 + (u.y - y) ** 2 + (u.z - z) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = u.skyLowZ || 0;
+      }
+    }
+    return best;
+  }
+
+  // Fighters drawn down at the dogfight height (each diving down to it after launch).
+  lower() {
+    const D = this.dropS || 0,
+      n = SPACE.lowIn / SPACE.tick;
+    const sky = this.sky,
+      floor = SPACE.fighterFloor,
+      at = new THREE.Vector3();
+    for (const u of this.w.units) {
+      if (!u.isFighter || u.dead || !u.obj) continue;
+      if (u.skyBorn === undefined) u.skyBorn = this.tick;
+      const k = Math.min(1, (this.tick - u.skyBorn) / n);
+      let z = u.z - D * k * k * (3 - 2 * k);
+      // never into a hill
+      this.toLand(u.x, u.y, z, at);
+      const clear = at.z - sky.ground(at.x, at.y) - floor;
+      if (clear < 0) z -= clear / this.K;
+      u.skyLowZ = u.z - z;
+      if (u.obj.position.z !== z) {
+        u.obj.position.z = z;
+        u.obj.updateMatrix();
+      }
     }
   }
 
