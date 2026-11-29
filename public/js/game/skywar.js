@@ -19,19 +19,26 @@ import { fireSound } from './weaponswap.js';
 // Distances are world units (a soldier is about 14 units tall); times are seconds of game time.
 export const SKY = {
   perSide: 6,
-  size: { fighter: 28, bomber: 36, capital: 1400 },
+  size: { fighter: 28, bomber: 36, capital: 950 },
   speed: 280,
   turn: 0.95,
-  band: [260, 520],
+  // pitch limits (radians): no steep dives
+  pitch: [-0.4, 0.7],
+  band: [300, 540],
+  // ground avoidance: look this far ahead, pull up under this clearance
+  floor: { look: 300, min: 160, pull: 3, dive: -0.35 },
   arena: 0.34,
   hp: { fighter: 4, bomber: 6 },
   fire: { range: 460, cone: 0.22, gap: 0.15, burst: [4, 8], rest: [0.8, 1.8], hit: 0.24, speed: 1500 },
   respawn: [5, 12],
+  // crater radius left by a crashed craft
+  crash: { fighter: 24, bomber: 30 },
   retarget: 2,
   flyBy: { near: 320, each: 6, any: 1.1 },
   strafe: { first: [35, 60], every: [45, 75], behind: 0.55, speed: 330, low: 70, high: 430, window: [-240, 70], gap: 0.06, ahead: 115, spread: 16, kill: 11, foot: 0.4, car: 0.05, crater: 4 },
-  // behind each side's base and high up; on a foggy map closer and lower, so it shows as a silhouette in the haze
-  capital: { back: 2600, height: [1500, 2100], fogBack: 0.18, fogHeight: [0.4, 0.48], shot: [1.0, 2.8] }
+  // ring radius behind the bases (back) or a share of the fog distance (fogRing), at least `apart` ship radii out;
+  // stagger: how far round the ring each ship sits from straight behind its base; speed along the ring (units/s)
+  capital: { back: 1400, apart: 1.6, fogRing: 0.45, stagger: 0.32, speed: 7, bob: 25, height: [1500, 2100], fogHeight: [0.4, 0.48], shot: [0.5, 1.3], guns: [2, 4], bolt: 1700, flash: 4 }
 };
 
 const _v = new THREE.Vector3(),
@@ -122,19 +129,39 @@ function laserOf(t) {
     const P = db.type(n);
     if (P) return P;
   }
+  let any = null;
   for (const n of t.list('HardPoints')) {
-    const H = db.type(n),
+    const H = db.hardpoint(n) || db.type(n),
       P = H && db.type(H.str('Fire_Projectile_Type'));
-    if (P) return P;
+    if (P && /turbo/i.test(P.name)) return P;
+    any ||= P;
   }
-  return null;
+  return any;
 }
 
-// An intact ship: the hull's battle-damage parts (blast marks, exposed girders) and the shield stay hidden,
-// as in space battles until hardpoints are destroyed.
+// An intact ship: the hull's battle-damage parts (blast marks, exposed girders), the shield and the shadow shell
+// (a rough hull used only to cast shadows) stay hidden, as in space battles.
 function intact(inst) {
-  for (const [name, mesh] of inst.meshByName || []) if (/BLAST|GIRDER/i.test(name) || /^SHIELD$/i.test(name)) mesh.visible = false;
+  for (const [name, mesh] of inst.meshByName || []) if (/BLAST|GIRDER|SHADOW|COLLISION/i.test(name) || /^SHIELD$/i.test(name)) mesh.visible = false;
   return inst;
+}
+
+// The parts a ship's hardpoints bolt onto its hull (turret batteries, shield generators, engine blocks), as space
+// battles attach them; without them a hull looks stripped.
+function attachParts(inst, type, color) {
+  for (const name of type.list('HardPoints')) {
+    const h = db.hardpoint(name),
+      file = h && h.str('Model_To_Attach'),
+      bone = file && inst.bone ? inst.bone(h.str('Attachment_Bone')) : null;
+    if (!bone) continue;
+    loadModel(file, { teamColor: color })
+      .then(a => {
+        if (!a || !a.root) return;
+        bone.add(intact(a).root);
+        bone.updateMatrixWorld(true);
+      })
+      .catch(() => {});
+  }
 }
 
 function particleOf(name) {
@@ -174,7 +201,9 @@ class Craft {
         if (!inst || this.gone) return;
         this.inst = intact(inst);
         this.holder.add(inst.root);
+        attachParts(inst, type, sky.colorOf(side, type));
         this.holder.scale.setScalar((SKY.size[kind] || 22) / Math.max(1, inst.radius || 20));
+        this.k = this.holder.scale.x / Math.max(0.05, type.num('Scale_Factor', 1));
         this.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
         this.place();
         this.holder.visible = true;
@@ -199,16 +228,22 @@ class Craft {
     this.holder.updateMatrixWorld(true);
   }
 
-  steer(D, dt) {
+  // Heading and pitch turn separately at limited rates, like an aircraft: a fighter reversing course banks round
+  // instead of tipping over through a dive. urgent doubles the pitch rate (pulling up near the ground).
+  steer(D, dt, urgent = false) {
     const F = this.F,
-      before = Math.atan2(F.y, F.x),
-      dot = Math.max(-1, Math.min(1, F.dot(D))),
-      ang = Math.acos(dot),
-      step = SKY.turn * dt;
-    if (ang > 1e-4) F.lerp(D, Math.min(1, step / ang)).normalize();
-    let turn = Math.atan2(F.y, F.x) - before;
-    turn = Math.atan2(Math.sin(turn), Math.cos(turn)) / Math.max(dt, 1e-3);
-    const want = Math.max(-1.2, Math.min(1.2, -turn * 0.9));
+      clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
+      h = Math.atan2(F.y, F.x),
+      p = Math.asin(clamp(F.z, -1, 1)),
+      hd = Math.hypot(D.x, D.y) > 1e-4 ? Math.atan2(D.y, D.x) : h,
+      pd = Math.asin(clamp(D.z, -1, 1)),
+      step = SKY.turn * dt,
+      dh = Math.atan2(Math.sin(hd - h), Math.cos(hd - h)),
+      nh = h + clamp(dh, -step, step),
+      lift = step * (urgent ? 1.6 : 0.8),
+      np = clamp(p + clamp(pd - p, -lift, lift), SKY.pitch[0], SKY.pitch[1]);
+    F.set(Math.cos(nh) * Math.cos(np), Math.sin(nh) * Math.cos(np), Math.sin(np));
+    const want = clamp((-(nh - h) / Math.max(dt, 1e-3)) * 0.9, -1.2, 1.2);
     this.bank += (want - this.bank) * Math.min(1, dt * 3);
   }
 
@@ -308,52 +343,69 @@ export class SkyWar {
     this.crafts.push(new Craft(this, S.side, type, kind, at, F));
   }
 
+  // The capital ships circle the battle slowly, on opposite sides and staggered, broadside to each other like two
+  // battle lines passing; behind the bases and high up, closer and lower on a foggy map so they show in the haze.
   capital(S) {
     const o = this.outOf(S.side),
       C = this.center,
       K = SKY.capital,
       fog = this.game.map?.environment?.fog,
       end = fog && fog.on !== false && fog.end > 0 ? fog.end : 0,
-      d = Math.hypot(o.h.x - C.x, o.h.y - C.y) + (end ? end * K.fogBack : K.back),
-      x = C.x + o.x * d,
-      y = C.y + o.y * d,
+      home = Math.hypot(o.h.x - C.x, o.h.y - C.y),
+      R = Math.max(SKY.size.capital * K.apart, end ? Math.min(end * K.fogRing, home + K.back) : home + K.back),
+      n = this.caps.length,
+      a = Math.atan2(o.y, o.x) + (n % 2 ? K.stagger : -K.stagger),
       z = this.ground(o.h.x, o.h.y) + (end ? end * rand(K.fogHeight[0], K.fogHeight[1]) : rand(K.height[0], K.height[1]));
     const holder = new THREE.Group(),
-      cap = { side: S.side, type: S.capital, holder, p: new THREE.Vector3(x, y, z), F: new THREE.Vector3(-o.x, -o.y, -0.06).normalize(), r: SKY.size.capital, at: rand(2, 5), engines: [], P: laserOf(S.capital) };
+      cap = { side: S.side, type: S.capital, holder, R, a, z, p: new THREE.Vector3(), F: new THREE.Vector3(), r: SKY.size.capital, at: rand(1, 3), engines: [], P: laserOf(S.capital), bob: Math.random() * 10 };
+    this.placeCap(cap, 0);
     holder.visible = false;
     this.scene.add(holder);
     loadModel(S.capital.str('Space_Model_Name'), { teamColor: this.colorOf(S.side, S.capital) })
       .then(inst => {
         if (!inst || this.gone) return;
         holder.add(intact(inst).root);
+        attachParts(inst, S.capital, this.colorOf(S.side, S.capital));
         holder.scale.setScalar(SKY.size.capital / Math.max(1, inst.radius || 100));
+        cap.k = holder.scale.x / Math.max(0.05, S.capital.num('Scale_Factor', 1));
         cap.engines = (inst.proxies || []).filter(p => /engine/i.test(p.name)).map(p => ({ proxy: p, sys: null, F: null }));
-        const F = cap.F,
-          X = _v.crossVectors(_x.copy(F).negate(), UP).normalize();
-        _m.makeBasis(X, _x, _w.crossVectors(X, _x).normalize());
-        holder.quaternion.setFromRotationMatrix(_m);
-        holder.position.copy(cap.p);
-        holder.updateMatrixWorld(true);
+        this.placeCap(cap, 0);
         holder.visible = this.on;
       })
       .catch(() => {});
     this.caps.push(cap);
   }
 
+  placeCap(c, dt) {
+    const C = this.center,
+      K = SKY.capital;
+    c.a += (K.speed / c.R) * dt;
+    c.bob += dt;
+    c.p.set(C.x + Math.cos(c.a) * c.R, C.y + Math.sin(c.a) * c.R, c.z + Math.sin(c.bob * 0.21) * K.bob);
+    c.F.set(-Math.sin(c.a), Math.cos(c.a), 0);
+    const H = c.holder,
+      X = _v.crossVectors(_x.copy(c.F).negate(), UP).normalize();
+    _m.makeBasis(X, _x, _w.crossVectors(X, _x).normalize());
+    H.quaternion.setFromRotationMatrix(_m);
+    H.position.copy(c.p);
+    H.updateMatrixWorld(true);
+  }
+
   look(P) {
     if (!P) return null;
     let L = this.looks.get(P);
     if (!L) {
-      L = { laser: LaserBatch.lookOf(P), long: P.num('Projectile_Length', 3), wide: P.num('Projectile_Width', 0.3) };
+      L = { laser: LaserBatch.lookOf(P), long: P.num('Projectile_Length', 10), wide: P.num('Projectile_Width', 3) };
       this.looks.set(P, L);
     }
     return L;
   }
 
+  // Bolts are the space battles' own: the projectile's length and width, times how much its ship was rescaled.
   bolt(x, y, z, dx, dy, dz, speed, life, P, scale = 1, then = null) {
     const L = this.look(P);
     if (!L) return;
-    this.bolts.push({ x, y, z, dx, dy, dz, speed, life, L, long: Math.max(16, L.long * 5) * scale, wide: Math.max(1.2, L.wide * 3) * scale, then });
+    this.bolts.push({ x, y, z, dx, dy, dz, speed, life, L, long: L.long * scale, wide: L.wide * scale, then });
   }
 
   boom(name, x, y, z, scale = 1) {
@@ -371,10 +423,10 @@ export class SkyWar {
   }
 
   // ---- the frame ----
-  step(dt, cam) {
+  step(dt, camera) {
     if (!(dt > 0)) return;
     this.time += dt;
-    this.cam = cam;
+    this.cam = camera?.position;
     if (this.on) {
       this.dogfight(dt);
       this.stepCaps(dt);
@@ -382,7 +434,7 @@ export class SkyWar {
     this.stepRuns(dt);
     if (!this.sh.netClient) this.planRuns();
     this.stepBolts(dt);
-    this.draw(cam);
+    this.draw(camera);
   }
 
   dogfight(dt) {
@@ -437,12 +489,40 @@ export class SkyWar {
         D.x += ((C.x - c.p.x) / off) * k;
         D.y += ((C.y - c.p.y) / off) * k;
       }
-      const g = this.ground(c.p.x, c.p.y);
+      // hold the altitude band, and pull up hard when the ground ahead (a hill, a mesa) comes too close
+      const g = this.ground(c.p.x, c.p.y),
+        ahead = Math.max(g, this.ground(c.p.x + c.F.x * SKY.floor.look, c.p.y + c.F.y * SKY.floor.look)),
+        clear = c.p.z - ahead;
       D.z += Math.max(-0.6, Math.min(0.6, (g + c.alt - c.p.z) / 200));
       D.normalize();
-      c.steer(D, dt);
+      // no steep dives, and the pull-up starts higher the faster the fighter is sinking (a pull-out takes room)
+      if (D.z < SKY.floor.dive) {
+        // cap the dive angle, keeping the heading (or the current one when the target is straight below)
+        let hx = D.x,
+          hy = D.y,
+          h = Math.hypot(hx, hy);
+        if (h < 1e-3) {
+          hx = c.F.x;
+          hy = c.F.y;
+          h = Math.hypot(hx, hy) || 1;
+        }
+        const k = Math.sqrt(1 - SKY.floor.dive * SKY.floor.dive) / h;
+        D.set(hx * k, hy * k, SKY.floor.dive);
+      }
+      const need = SKY.floor.min + Math.max(0, -c.F.z) * (SKY.speed / SKY.turn),
+        low = clear < need;
+      if (low) {
+        D.z += SKY.floor.pull * (1 - Math.max(0, clear) / need);
+        D.normalize();
+      }
+      c.steer(D, dt, low);
       c.p.addScaledVector(c.F, SKY.speed * dt);
-      if (c.p.z < g + 60) c.p.z = g + 60;
+      // a fighter that still meets the ground crashes there
+      if (c.p.z < this.ground(c.p.x, c.p.y) + 4) {
+        c.hp = 1;
+        this.hit(c);
+        c.fall.v.set(0, 0, -1);
+      }
       c.place();
       this.engines(c, c.holder, c.F);
       this.guns(c, t, dt);
@@ -471,7 +551,7 @@ export class SkyWar {
       const x = c.p.x + R.x * k * 2.5,
         y = c.p.y + R.y * k * 2.5,
         z = c.p.z + R.z * k * 2.5;
-      this.bolt(x, y, z, c.F.x, c.F.y, c.F.z, SKY.fire.speed, life, c.P, 1, k > 0 && hit ? () => this.hit(t) : null);
+      this.bolt(x, y, z, c.F.x, c.F.y, c.F.z, SKY.fire.speed, life, c.P, c.k || 1, k > 0 && hit ? () => this.hit(t) : null);
     }
     this.zap(c);
   }
@@ -504,7 +584,7 @@ export class SkyWar {
     this.boom(name, c.p.x, c.p.y, g + 2, 1.6);
     const snd = c.type.str('Death_SFXEvent_Start_Die') || c.type.str('SFXEvent_Die');
     if (snd) this.game.audio?.play(snd, c.p.x, c.p.y);
-    if (!this.game.shooterNet) this.sh.digCrater(c.p.x, c.p.y, 9, 2);
+    if (!this.game.shooterNet) this.sh.digCrater(c.p.x, c.p.y, SKY.crash[c.kind] || SKY.crash.fighter, (SKY.crash[c.kind] || SKY.crash.fighter) * 0.28);
     this.sh.stirMusic?.(0.12, c.p.x, c.p.y);
     c.dispose();
   }
@@ -560,27 +640,38 @@ export class SkyWar {
     }
   }
 
+  // Turbolaser volleys from the side facing the enemy ship into its hull, with flashes where they land.
   stepCaps(dt) {
+    const K = SKY.capital;
     for (const c of this.caps) {
+      this.placeCap(c, dt);
       if (!c.holder.children.length) continue;
       this.engines(c, c.holder, c.F);
       if ((c.at -= dt) > 0) continue;
-      c.at = rand(SKY.capital.shot[0], SKY.capital.shot[1]);
+      c.at = rand(K.shot[0], K.shot[1]);
       const foe = this.caps.find(o => o !== c && o.holder.children.length && !this.world.ally?.(o.side, c.side)),
-        from = _v.copy(c.p).add(_w.set(rand(-0.5, 0.5), rand(-0.5, 0.5), rand(-0.1, 0.15)).multiplyScalar(c.r)),
-        to = foe ? _x.copy(foe.p).add(_w.set(rand(-0.4, 0.4), rand(-0.4, 0.4), rand(-0.1, 0.1)).multiplyScalar(foe.r)) : _x.copy(c.F).multiplyScalar(9000).add(c.p);
-      const d = from.distanceTo(to),
-        speed = 2600,
-        dx = (to.x - from.x) / d,
-        dy = (to.y - from.y) / d,
-        dz = (to.z - from.z) / d,
-        hx = to.x,
-        hy = to.y,
-        hz = to.z,
         P = c.P || foe?.P;
-      if (!P) continue;
-      for (let k = 0; k < 3; k++)
-        this.bolt(from.x - dx * k * 60, from.y - dy * k * 60, from.z - dz * k * 60, dx, dy, dz, speed, d / speed, P, 8, k === 0 && foe ? () => this.boom(foe.type.list('Death_Explosions')[0], hx, hy, hz, 3) : null);
+      if (!foe || !P) continue;
+      const tx = foe.p.x - c.p.x,
+        ty = foe.p.y - c.p.y,
+        d0 = Math.hypot(tx, ty) || 1,
+        boom = P.str('Projectile_Object_Detonation_Particle') || foe.type.list('Death_Explosions')[0];
+      for (let k = Math.round(rand(K.guns[0], K.guns[1])); k > 0; k--) {
+        const along = rand(-0.55, 0.55) * c.r,
+          fx = c.p.x + c.F.x * along + (tx / d0) * c.r * 0.18,
+          fy = c.p.y + c.F.y * along + (ty / d0) * c.r * 0.18,
+          fz = c.p.z + rand(-0.02, 0.1) * c.r,
+          hit = rand(-0.5, 0.5) * foe.r,
+          hx = foe.p.x + foe.F.x * hit - (tx / d0) * foe.r * 0.12,
+          hy = foe.p.y + foe.F.y * hit - (ty / d0) * foe.r * 0.12,
+          hz = foe.p.z + rand(-0.04, 0.08) * foe.r,
+          d = Math.hypot(hx - fx, hy - fy, hz - fz) || 1,
+          dx = (hx - fx) / d,
+          dy = (hy - fy) / d,
+          dz = (hz - fz) / d,
+          late = rand(0, 0.35);
+        this.bolt(fx - dx * K.bolt * late, fy - dy * K.bolt * late, fz - dz * K.bolt * late, dx, dy, dz, K.bolt, d / K.bolt + late, P, c.k || 1, () => this.boom(boom, hx, hy, hz, K.flash));
+      }
     }
   }
 
@@ -748,7 +839,7 @@ export class SkyWar {
       speed = 1400,
       P = r.P;
     if (!P) return;
-    this.bolt(c.p.x, c.p.y, c.p.z, (gx - c.p.x) / d, (gy - c.p.y) / d, (gz - c.p.z) / d, speed, d / speed, P, 1.2, () => this.strafeHit(r, gx, gy, gz));
+    this.bolt(c.p.x, c.p.y, c.p.z, (gx - c.p.x) / d, (gy - c.p.y) / d, (gz - c.p.z) / d, speed, d / speed, P, c.k || 1, () => this.strafeHit(r, gx, gy, gz));
     this.zap(c);
   }
 

@@ -166,6 +166,8 @@ const REACH = 1600,
   MUSIC = { shot: 0.012, blast: 0.12, hurt: 0.2, kill: 0.1, cool: 8, lowTickets: 0.25, stakes: 0.55, post: 0.45 },
   RETREAT = { below: 0.3, until: 0.75, time: 25 },
   HEAD = 1.5,
+  // Players hit a little harder than bots: a soldier falls to 9 of a player's blaster hits instead of 10.
+  PLAYER_EDGE = 1.15,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
   // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
   FOOT_HIT = { hits: 10 },
@@ -2796,12 +2798,12 @@ export class Shooter {
   hitScale(s, hit) {
     const b = this.body;
     if (s.from && s.from.remote) {
-      if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
+      if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return PLAYER_EDGE;
       s.head = true;
-      return HEAD;
+      return HEAD * PLAYER_EDGE;
     }
     if (!b || s.from !== b) return 1;
-    let k = this.scopedShots.has(s) ? SCOPE.damage : 1;
+    let k = (this.scopedShots.has(s) ? SCOPE.damage : 1) * PLAYER_EDGE;
     if (this.role === 'rocket' && hit.kind !== 'INFANTRY' && !hit.structure) k *= LOCK.damage;
     if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
@@ -7534,7 +7536,7 @@ export class Shooter {
     this.ragT = t;
     this.digs?.flush();
     if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
-    this.sky?.step(dt, this.game.camera?.position);
+    this.sky?.step(dt, this.game.camera);
     this.musicStep(dt);
   }
 
