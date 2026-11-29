@@ -165,7 +165,9 @@ const REACH = 1600,
   TARGET_HUD = { linger: 600 },
   // Music heat: what each event adds, how fast it cools (s), and the floors that keep the battle music going.
   MUSIC = { shot: 0.012, blast: 0.12, hurt: 0.2, kill: 0.1, cool: 8, lowTickets: 0.25, stakes: 0.55, post: 0.45 },
-  RETREAT = { below: 0.3, until: 0.75, time: 25 },
+  // clear: no foe within this many weapon ranges before a wounded bot goes to heal; near: a foe this close (or a
+  // hit in the last `hit` seconds) turns it back to fight
+  RETREAT = { below: 0.3, until: 0.75, time: 25, clear: 1.3, near: 0.7, hit: 3 },
   HEAD = 1.5,
   // Players hit a little harder than bots: a soldier falls to 9 of a player's blaster hits instead of 10.
   PLAYER_EDGE = 1.15,
@@ -1639,8 +1641,10 @@ export class Shooter {
           }
         }
       }
+      // Wounded bots go to heal only once they are out of the fight, and turn to fight again when attacked or met
+      // up close on the way: they never break off a duel.
       if (st.mode === 'retreat') {
-        if ((u.health >= u.maxHealth * RETREAT.until && this.rocketsLeft(u) >= AMMO.rocket) || now >= st.until) st.mode = '';
+        if ((u.health >= u.maxHealth * RETREAT.until && this.rocketsLeft(u) >= AMMO.rocket) || now >= st.until || this.engaged(u, now, RETREAT.near)) st.mode = '';
         else {
           if (!walking && !this.inHealZone(u) && now >= st.retryAt) {
             st.retryAt = now + 2;
@@ -1649,7 +1653,7 @@ export class Shooter {
           }
           continue;
         }
-      } else if (u.health < u.maxHealth * RETREAT.below && now >= st.retreatAt && !this.inHealZone(u)) {
+      } else if (u.health < u.maxHealth * RETREAT.below && now >= st.retreatAt && !this.inHealZone(u) && !this.engaged(u, now, RETREAT.clear)) {
         const h = this.healSpot(u);
         if (h && Math.hypot(h.x - u.x, h.y - u.y) > 80) {
           st.mode = 'retreat';
@@ -1953,6 +1957,17 @@ export class Shooter {
     const a = Math.random() * Math.PI * 2,
       r = Math.random() * (best.radius || 100) * 0.4;
     return this.world.nearestOpen(best.x + Math.cos(a) * r, best.y + Math.sin(a) * r, (u.need & ~3) | 1) || best;
+  }
+
+  // In a fight: hit in the last few seconds, or a living foe within `reach` times its weapon range.
+  engaged(u, now, reach) {
+    if (now - (u.lastHit ?? -99) < RETREAT.hit) return true;
+    const R = (u.range || 150) * reach,
+      t = u.target;
+    if (t && !t.dead && Math.hypot(t.x - u.x, t.y - u.y) < R) return true;
+    const w = this.world;
+    for (const e of w.foesNear ? w.foesNear(u.x, u.y, R) : []) if (!e.dead && !e.inside && !e.structure && w.enemy(u, e) && Math.hypot(e.x - u.x, e.y - u.y) < R) return true;
+    return false;
   }
 
   antiArmor(u) {
