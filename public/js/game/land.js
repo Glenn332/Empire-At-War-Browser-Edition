@@ -378,13 +378,15 @@ function liftOf(holder, B, M, first) {
 // faces the unit's front, which the unit turns toward what it shoots. Infantry carry the rifle in the hand even when
 // their own body has a bone named like the rifle's fire bone (Awakening of the Rebellion's trooper has MuzzleA_00 at the
 // hand, pointing sideways), so for them the attached model decides; a vehicle's attached gun keeps its bone's facing.
+// The same holds for an infantry weapon without an attached model (a thrown grenade from the hand bone): the hand
+// points sideways at rest and the attack animation brings it round to the target, so the weapon faces the front.
 function hardpointFacing(inst, h, mobile = false, infantry = false) {
   if (!inst || !inst.bone) return 0;
   inst.root.updateMatrixWorld(true);
   _hi.copy(inst.root.matrixWorld).invert();
   const fire = inst.bone(h.str('Fire_Bone_A')),
     at = inst.bone(h.str('Attachment_Bone')) || fire;
-  if (mobile && (!fire || infantry) && !h.bool('Is_Turret') && h.str('Model_To_Attach')) return 0;
+  if (mobile && !h.bool('Is_Turret') && (infantry || (!fire && h.str('Model_To_Attach')))) return 0;
   if (h.bool('Is_Turret') && at) {
     const e = _hm.multiplyMatrices(_hi, at.matrixWorld).elements;
     if (Math.abs(e[4]) + Math.abs(e[5]) > 0.01) return Math.atan2(-e[4], e[5]);

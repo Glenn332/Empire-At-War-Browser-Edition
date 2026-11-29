@@ -40,11 +40,29 @@ export function romanNumeral(value) {
   return text;
 }
 
+// Which half of each two-byte pair is mostly zero, for a UTF-16 file saved without a byte order mark (Latin names
+// have a zero high byte): 'utf-16le' when the odd bytes are, 'utf-16be' when the even ones are, else null.
+function unmarkedUtf16(view) {
+  const pairs = Math.min(256, view.length >> 1);
+  let evenZeros = 0,
+    oddZeros = 0;
+  for (let i = 0; i < pairs; i++) {
+    if (view[2 * i] === 0) evenZeros++;
+    if (view[2 * i + 1] === 0) oddZeros++;
+  }
+  if (pairs < 2) return null;
+  if (oddZeros > pairs * 0.6 && evenZeros < pairs * 0.1) return 'utf-16le';
+  if (evenZeros > pairs * 0.6 && oddZeros < pairs * 0.1) return 'utf-16be';
+  return null;
+}
+
 function decodeNameFile(bytes) {
   const view = new Uint8Array(bytes);
   if (view[0] === 0xff && view[1] === 0xfe) return new TextDecoder('utf-16le').decode(view);
   if (view[0] === 0xfe && view[1] === 0xff) return new TextDecoder('utf-16be').decode(view);
   if (view[0] === 0xef && view[1] === 0xbb && view[2] === 0xbf) return new TextDecoder('utf-8').decode(view);
+  const wide = unmarkedUtf16(view);
+  if (wide) return new TextDecoder(wide).decode(view);
   return new TextDecoder('windows-1252').decode(view);
 }
 
