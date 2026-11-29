@@ -1756,6 +1756,11 @@ export class GalacticGame {
         e.preventDefault();
         this.cameraHome();
       }
+      const step = pressed(e, 'NEXT_PLANET') ? 1 : pressed(e, 'PREV_PLANET') ? -1 : 0;
+      if (step) {
+        e.preventDefault();
+        this.cycleOwnPlanet(step);
+      }
       if (pressed(e, 'PAUSE') && !this.net && !e.repeat) {
         e.preventDefault();
         this.setUserPaused(!this.userPaused);
@@ -2079,6 +2084,16 @@ export class GalacticGame {
     v.z = this.cam.plane;
     this.select(i);
     return true;
+  }
+
+  // next / previous own planet: the selection moves on through the planets the player holds, in galaxy order, and
+  // the view goes there; zoomed in on a planet it moves the zoom along
+  cycleOwnPlanet(step) {
+    const ps = this.galaxy.planets.filter(p => !p.background && p.owner === this.me);
+    if (!ps.length) return false;
+    const at = ps.findIndex(p => p.index === this.selected),
+      next = at < 0 ? (step > 0 ? 0 : ps.length - 1) : (at + step + ps.length) % ps.length;
+    return this.focusPlanet(ps[next].index);
   }
 
   cameraHome() {
