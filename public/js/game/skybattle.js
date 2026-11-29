@@ -54,6 +54,8 @@ export const SPACE = {
   // fire and smoke trailing from falling pieces (ground battle effect types; a fighter trails smoke only, when
   // within `near` of the camera), sized by the piece: scale = r / per, within [min, max]
   trail: { fire: 'Environmental_Fire_Damage_Particles', smoke: 'Smoke_Big_Land', near: 2500, per: 70, min: 0.6, max: 5, spots: 3 },
+  // a hull piece on the ground burns this long (s), then smokes until `smoke`
+  burn: { fire: 40, smoke: 120 },
   // a falling ship: fighters drop whole; a bigger hull breaks into pieces (count by its size in world units), each
   // thrown off at `burst` units/s and spun up to `spin` rad/s; a piece bigger than `breakR` breaks again where it
   // lands (keeping `land` of its speed); then the pieces tumble to rest and lie, solid, for `life` seconds
@@ -522,7 +524,7 @@ export class SkyBattle {
   trails() {
     const fx = this.game.fx,
       T = SPACE.trail;
-    if (!fx || this.quiet || !this.sky.on || !this.fallers.length) return;
+    if (!fx || this.quiet || !this.sky.on || (!this.fallers.length && !this.toBurn?.length)) return;
     const fileOf = name => {
       const t = db.type(name);
       return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') || name : name;
@@ -530,9 +532,37 @@ export class SkyBattle {
     const fire = (this.fireFile ??= fileOf(T.fire)),
       smoke = (this.smokeFile ??= fileOf(T.smoke)),
       cam = this.sky.cam;
+    // hull pieces come to rest burning, each its own fires and smoke (sized to it, unlike a vehicle wreck's)
+    const B = this.toBurn || [];
+    for (let i = B.length - 1; i >= 0 && fx.systems.length <= 360; i--) {
+      const e = B[i];
+      if (fx.state(fire) !== 'ready' || fx.state(smoke) !== 'ready') break;
+      B.splice(i, 1);
+      const o = e.o,
+        s = Math.max(1e-3, o.scale.x),
+        scale = Math.max(T.min, Math.min(T.max, e.r / T.per)),
+        spots = Math.max(1, Math.min(T.spots, Math.round(e.r / 80))),
+        t0 = this.sky.time;
+      for (let k = 0; k < spots; k++) {
+        const off = k ? new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0.3).multiplyScalar((e.r * 0.8) / s) : new THREE.Vector3(0, 0, (e.r * 0.2) / s),
+          at = new THREE.Vector3(),
+          follow = until => fr => {
+            at.copy(off).applyMatrix4(o.matrixWorld);
+            fr.x = at.x;
+            fr.y = at.y;
+            fr.z = at.z;
+            fr.rot = 0;
+            fr.scale = 1;
+            fr.vx = fr.vy = fr.vz = 0;
+            return o.parent !== null && this.sky.time < until;
+          };
+        fx.spawn(fire, follow(t0 + SPACE.burn.fire * (k ? 0.7 : 1)), { scale: scale * (k ? 1.1 : 1.5) });
+        fx.spawn(smoke, follow(t0 + SPACE.burn.smoke * (k ? 0.6 : 1)), { scale: scale * (k ? 0.9 : 1.3) });
+      }
+    }
     for (const f of this.fallers) {
       if (f.trails) continue;
-      if (fx.systems.length > 240) return;
+      if (fx.systems.length > 280) return;
       if (f.small && (!cam || f.obj.position.distanceToSquared(cam) > T.near * T.near)) continue;
       const fireOk = fx.state(fire) === 'ready',
         smokeOk = fx.state(smoke) === 'ready';
@@ -762,6 +792,7 @@ export class SkyBattle {
       if (out.lengthSq() > 1e-6) v.addScaledVector(out.normalize(), rand(10, 30));
       const w = new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-0.4, 0.4)).multiplyScalar(rand(0.2, 0.8) * Math.min(1, 80 / P.r));
       this.pieces.set(key, u);
+      (this.toBurn ||= []).push({ o: P.group, r: P.r });
       const told = this.pending.get(key);
       if (told) {
         this.pending.delete(key);

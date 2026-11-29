@@ -3546,7 +3546,8 @@ export class Shooter {
   damageFx() {
     const w = this.world,
       now = w.time,
-      at = this.eyeAt,
+      // the player's eye, or the camera while there is none (deploying, dead, watching)
+      at = this.state === 'alive' || !this.game.camera ? this.eyeAt : this.game.camera.position,
       R = DAMAGE_FX.reach,
       fx = name => (db.type(name) ? name : '');
     if (!w.onFx) return;
