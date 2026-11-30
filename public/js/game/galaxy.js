@@ -511,6 +511,7 @@ export function snapshotGalaxy(g) {
           ...(u.nid ? { nid: u.nid } : {}),
           ...(u.unitName ? { unitName: u.unitName } : {}),
           ...(u.raiding ? { raiding: true } : {}),
+          ...(u.owner ? { owner: u.owner } : {}),
           ...(u.pathfinder ? { pathfinder: true } : {}),
           ...(Number.isInteger(u.guiIndex) ? { guiIndex: u.guiIndex } : {}),
           ...(u.speedScale ? { speedScale: u.speedScale } : {}),

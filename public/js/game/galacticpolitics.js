@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { planetPolitics } from './planetstats.js';
+import { shipOwner } from './galacticowner.js';
 
 const key = s => String(s || '').toUpperCase();
 const ability = (type, tag) => type?.sub('Abilities').flatMap(a => a.all(tag)) || [];
@@ -126,7 +127,7 @@ export function politicalGoal(g, p, orbit, by = null) {
   for (const f of orbit || [])
     for (const u of f.units) {
       const v = (u.carries || u.type).num('Political_Control', 0);
-      ships += key(f.owner) === key(owner) ? v : -v;
+      ships += key(shipOwner(u, f)) === key(owner) ? v : -v;
     }
   const level = Math.max(
     Math.min(5, p.groundStructures.filter(u => key(u.owner) === key(owner)).length),
