@@ -1703,6 +1703,8 @@ class Game {
     const { galaxy, ...result } = this.campaignOutcome || {};
     result.storyDelayed = this.storyDelayed || [];
     if (this.builtUpgrades?.length) result.upgradesBuilt = this.builtUpgrades.slice();
+    // a story battle hands its story flags back too (see MpBattles.finishLinked)
+    if (this.setup.linkedTactical) result.storyFlags = this.tacticalStory?.flags?.snapshot?.() || [];
     if (mpBattleParent()) {
       mpBattleParent().mpBattles.returned(result);
       return;

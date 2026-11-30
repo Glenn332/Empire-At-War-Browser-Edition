@@ -4605,7 +4605,13 @@ export class LandGame {
         return;
       }
       this.returned = true;
-      mpBattleParent().mpBattles.returned(this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [] });
+      mpBattleParent().mpBattles.returned(
+        this.campaignOutcome && {
+          ...this.campaignOutcome,
+          storyDelayed: this.storyDelayed || [],
+          ...(this.setup.linkedTactical ? { storyFlags: this.tacticalStory?.flags?.snapshot?.() || [] } : {})
+        }
+      );
       return;
     }
     if (this.tacticalStory) cb.galaxy.storyFlags = this.tacticalStory.flags.snapshot();

@@ -4068,7 +4068,7 @@ export class GalacticGame {
     if (b.t >= b.zoom + b.fade && !b.gone) {
       if (!b.linked && !this.mpBattles && !this.storySavedForBattle(b, real)) return false;
       b.gone = true;
-      if (b.linked) {
+      if (b.linked && !this.mpBattles) {
         launchLinkedMission(this, b.linked).catch(error => {
           this.story.errors.set('LINK_TACTICAL', error.message);
           console.error(error);
@@ -4121,10 +4121,20 @@ export class GalacticGame {
     this.story?.update(held ? 0 : dt, false, held ? 0 : 1 / LOGIC_FPS);
     storyMoviesDone(this.story);
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
-    if (this.pendingLinkedTactical) this.resolveNetLinked();
+    if (this.pendingLinkedTactical) this.startNetLinked();
     this.pendingBattle?.tick?.();
     this.mpBattles?.tick();
     stampIds(this.galaxy);
+  }
+  // A story battle with people on a side is played as a multiplayer battle (MpBattles); one between computer players,
+  // or one the people cannot fight, is resolved for the side whose story asked for it.
+  startNetLinked() {
+    const request = this.pendingLinkedTactical,
+      humans = [request.attacker, request.defender].filter(f => this.isHuman(f));
+    if (request.corruption || !this.mpBattles || !humans.length || !this.playable(humans)) return this.resolveNetLinked();
+    if (this.battle || this.mpBattles.current) return; // after the battle in hand
+    this.pendingLinkedTactical = null;
+    this.startBattle(request.planet, request.attacker, request.defender, request.mode, { linked: request });
   }
   resolveNetLinked() {
     resolveNetLinked(this);

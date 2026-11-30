@@ -53,15 +53,20 @@ export function linkedTacticalSetup(game, request) {
     p = g.planets[request.planet],
     space = request.mode === 'space',
     owners = [request.attacker, request.defender];
+  // In multiplayer every machine builds the same setup: the two sides in order, each played by its own people when
+  // human (the battle binds them to their machines); alone, the local player comes first.
+  const net = !!game.setup.net,
+    humanSide = faction => (net ? game.isHuman(faction) : faction === game.me);
   const teamFactions = owners.slice();
-  if (!teamFactions.includes(game.me)) teamFactions.push(game.me);
-  const order = [game.me, ...teamFactions.filter(n => n !== game.me)],
+  if (!net && !teamFactions.includes(game.me)) teamFactions.push(game.me);
+  const order = net ? owners.slice() : [game.me, ...teamFactions.filter(n => n !== game.me)],
     players = order.map((f, i) => ({
-      human: i === 0,
+      human: net ? humanSide(f) : i === 0,
       team: teamFactions.indexOf(f),
       auto: true,
-      color: i ? '#e0352b' : '#3686f2',
-      difficulty: game.setup.difficulty || 'medium'
+      color: (net ? teamFactions.indexOf(f) : i) ? '#e0352b' : '#3686f2',
+      difficulty: game.setup.difficulty || 'medium',
+      ...(net ? { faction: f } : {})
     }));
   const side = owner => order.indexOf(owner),
     participants = new Map();
@@ -78,7 +83,7 @@ export function linkedTacticalSetup(game, request) {
     };
   };
   const units = (owner, defender = false) => {
-    if (!request.sandbox || owner !== game.me) return [];
+    if (!request.sandbox || !humanSide(owner)) return [];
     if (!space && defender)
       return p.garrison.flatMap((u, i) => (u.owner === owner && !u.dead ? [add('g:' + i, u, owner, 'garrison')] : []));
     return g.fleets.flatMap((f, fi) =>
@@ -99,19 +104,20 @@ export function linkedTacticalSetup(game, request) {
       station: null,
       tech: g.players.find(p => p.faction === owners[1])?.tech || 0
     };
-  if (request.sandbox && owners[1] === game.me) {
+  const defending = owners[1];
+  if (request.sandbox && humanSide(defending)) {
     if (space) {
       defender.station = p.station?.name || null;
-      defender.orbital = p.orbitalStructures.filter(u => u.owner === game.me).map(u => u.type.name);
+      defender.orbital = p.orbitalStructures.filter(u => u.owner === defending).map(u => u.type.name);
       defender.weapons = (p.groundStructures || [])
         .filter(
-          u => !u.dead && u.owner === game.me && u.type.bool('Is_Special_Weapon_In_Space') && u.type.num('Special_Weapon_Index', -1) >= 0
+          u => !u.dead && u.owner === defending && u.type.bool('Is_Special_Weapon_In_Space') && u.type.num('Special_Weapon_Index', -1) >= 0
         )
         .map(u => u.type.name);
     } else {
-      defender.structures = p.groundStructures.flatMap((u, i) => (u.owner === game.me ? [add('s:' + i, u, game.me, 'structure')] : []));
+      defender.structures = p.groundStructures.flatMap((u, i) => (u.owner === defending ? [add('s:' + i, u, defending, 'structure')] : []));
       defender.tacticalStructures = (p.tacticalStructures || [])
-        .filter(u => u.owner === game.me)
+        .filter(u => u.owner === defending)
         .map(u => ({ ...u, type: u.type.name, position: u.position.slice() }));
     }
   }
@@ -136,7 +142,7 @@ export function linkedTacticalSetup(game, request) {
       sides: owners,
       storyPlots,
       linked: request,
-      planetOwner: defender.weapons?.length ? game.me : null,
+      planetOwner: defender.weapons?.length ? defending : null,
       planetWeapons: defender.weapons || [],
       globalValues: game.globalValues?.() || {},
       // the players of a story battle are the campaign's own, with their galactic credits
