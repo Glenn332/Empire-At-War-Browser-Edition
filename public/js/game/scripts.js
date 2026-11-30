@@ -444,9 +444,9 @@ export class ScriptHost {
     );
     let player;
     if (sides.size > 1) {
-      const id = -2 - (this.bystanders ||= []).length;
+      const id = -2 - (w.bystanders ||= []).length;
       player = new PlayerType(id, new TeamType(id, p.factionName));
-      this.bystanders.push(player);
+      w.bystanders.push(player);
     } else {
       const team = sides.size ? [...sides][0] : w.addTeam(new TeamType(w.teams.length, p.factionName));
       player = w.addPlayer(new PlayerType(w.players.length, team, { credits: 0, name: p.factionName }));

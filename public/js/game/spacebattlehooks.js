@@ -131,6 +131,7 @@ export function stepRecord(w, rec, spawns, events) {
       pads: rec.pads,
       props: rec.props,
       teams: rec.teams,
+      roster: rec.roster,
       state: rec.world_,
       fresh: rec.fresh.slice(),
       spawns: spawns.splice(0),

@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
-import { buildListFor } from './sim.js';
+import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
@@ -428,9 +428,40 @@ export class SpaceMirror {
     this.pump();
   }
 
+  // The battle thread's player by id: Neutral, a fighting player, or a bystander a story script brought in.
+  playerById(id, missing = this.world.neutral) {
+    const w = this.world;
+    if (id === -1) return w.neutral;
+    return (id >= 0 ? w.players : w.bystanders || []).find(p => p.id === id) || missing;
+  }
+
+  // Players and teams as the battle thread has them (see SpaceRecorder.recordRoster).
+  applyRoster({ teams, players }) {
+    const w = this.world;
+    for (const [id, faction] of teams) if (!w.teams.some(t => t.id === id)) w.addTeam(new Team(id, faction));
+    for (const [id, teamId, teamFaction, faction] of players) {
+      const team =
+        w.teams.find(t => t.id === teamId) || (w.bystanders || []).map(p => p.team).find(t => t.id === teamId) || new Team(teamId, teamFaction);
+      let player = this.playerById(id, null);
+      if (!player) {
+        player = new Player(id, team, { credits: 0, name: faction });
+        if (db.faction(faction)) {
+          player.faction = db.faction(faction);
+          player.factionName = player.faction.name;
+        }
+        if (id >= 0) w.addPlayer(player);
+        else (w.bystanders ||= []).push(player);
+      } else if (player.team !== team) {
+        player.team.players = player.team.players.filter(other => other !== player);
+        player.team = team;
+        team.players.push(player);
+      }
+    }
+  }
+
   applyProps(m) {
     const w = this.world,
-      player = id => (id < 0 ? w.neutral : w.players.find(p => p.id === id) || w.neutral),
+      player = id => this.playerById(id),
       order = o =>
         o
           ? { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target: o[3] >= 0 ? this.byW.get(o[3]) || null : null }
@@ -524,9 +555,10 @@ export class SpaceMirror {
     if (m.stepPhases !== undefined) st.stepPhases = m.stepPhases;
     if (m.jobs) st.jobs = m.jobs;
     w.time = m.time;
+    if (m.roster) this.applyRoster(m.roster);
     for (const s of m.spawns) {
       const ty = db.type(s.type),
-        owner = s.player < 0 ? w.neutral : w.players.find(p => p.id === s.player);
+        owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
       const en = w.spawn(ty, owner, s.x, s.y, s.heading);
       if (!en) continue;
@@ -807,7 +839,7 @@ export class SpaceMirror {
     if (a === null || typeof a !== 'object') return a;
     if (a.$w !== undefined) return this.world;
     if (a.$u !== undefined) return this.byW.get(a.$u);
-    if (a.$pl !== undefined) return a.$pl < 0 ? this.world.neutral : this.world.players.find(p => p.id === a.$pl);
+    if (a.$pl !== undefined) return this.playerById(a.$pl, undefined);
     if (a.$tm !== undefined) return this.world.teams.find(t => t.id === a.$tm) || null;
     if (a.$t !== undefined) return db.type(a.$t) || null;
     if (a.$v) return new THREE.Vector3(a.$v[0], a.$v[1], a.$v[2]);

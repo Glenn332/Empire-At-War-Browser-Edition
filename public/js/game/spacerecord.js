@@ -52,7 +52,19 @@ export class SpaceRecorder {
     this.sentAbilities = new Map();
     this.props = [];
     this.teams = [];
+    this.roster = undefined;
+    this.rosterSignature = '';
     this.world_ = [];
+  }
+
+  // Which players and teams the battle has, sent only when that changes: a story script can bring a faction in
+  // mid-battle or move a player to another side (Make_Ally / Make_Enemy), and the page draws units by their player.
+  recordRoster(w) {
+    const teams = w.teams.map(t => [t.id, t.factionName]),
+      players = [...w.players, ...(w.bystanders || [])].map(p => [p.id, p.team.id, p.team.factionName, p.factionName]),
+      signature = JSON.stringify([teams, players]);
+    this.roster = signature === this.rosterSignature ? undefined : { teams, players };
+    this.rosterSignature = signature;
   }
 
   changed(id, v) {
@@ -180,6 +192,7 @@ export class SpaceRecorder {
       for (const id of this.sent.keys()) if (!seen.has(id)) this.sent.delete(id);
     }
     this.teams = w.teams.map(t => (t.station && !t.station.dead ? t.station.id : -1));
+    this.recordRoster(w);
     this.world_ = [
       w.lastViewerCombat ?? null,
       (w.reveals || []).map(r => [w.teams.indexOf(r.team), r.x, r.y, r.r, r.until === Infinity ? -1 : r.until]),
