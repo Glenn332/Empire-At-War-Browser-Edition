@@ -231,6 +231,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       const story = game.tacticalStory;
       if (!story) return;
       if (c.generic) story.generic(c.generic);
+      if (c.clickGUI) story.clickGUI(c.clickGUI);
       if (c.select) for (const name of c.select) story.signal('STORY_SELECT_UNIT', name);
       if (c.speechDone) story.signal('STORY_SPEECH_DONE', c.speechDone);
       if (c.flags) story.flags = new StoryFlags(c.flags);

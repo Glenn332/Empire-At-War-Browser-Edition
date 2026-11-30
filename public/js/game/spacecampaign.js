@@ -36,7 +36,7 @@ export function spaceRetreat(game, cb) {
   w.defenderTeam = cb.defender.team;
   return (w.retreat = new RetreatCoordinator({
     prefix: 'Space',
-    campaign: !!cb && !game.setup.linkedTactical,
+    campaign: !!cb,
     skirmishRules: () => !!cb?.skirmishRules || !!game.skirmishRules,
     principals: cb?.sides || null,
     time: () => w.time,

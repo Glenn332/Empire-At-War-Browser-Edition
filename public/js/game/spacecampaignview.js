@@ -12,6 +12,7 @@ export async function installCampaignStoryView(game) {
     storyGoals: [],
     seen: new Set(),
     generic: name => send({ generic: name }),
+    clickGUI: name => send({ clickGUI: name }),
     selected: list => {
       const names = (list || []).map(s => s?.type?.name).filter(Boolean);
       if (names.length) send({ select: names });

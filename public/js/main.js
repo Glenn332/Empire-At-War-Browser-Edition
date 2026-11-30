@@ -1452,7 +1452,7 @@ class Game {
   }
 
   canRetreat() {
-    return !!this.setup.campaign && !this.setup.linkedTactical && !this.spectator && !this.over && !this.tacticalVictory.winner;
+    return !!this.setup.campaign && !this.spectator && !this.over && !this.tacticalVictory.winner;
   }
   retreatClicked() {
     if (!this.canRetreat()) return;
@@ -1693,13 +1693,13 @@ class Game {
 
   returnToGalaxy() {
     const cb = this.setup.campaign;
+    if (this.campaignOutcome && this.world.tacticalSessions)
+      this.campaignOutcome.credits = this.mirrorCampaign ? this.campaignCredits : this.tacticalCredits();
     if (linkedParent(this)) {
       const result = { ...this.campaignOutcome, storyFlags: this.tacticalStory?.flags.snapshot() };
       linkedParent(this).returnLinkedTactical(result);
       return;
     }
-    if (this.campaignOutcome && this.world.tacticalSessions)
-      this.campaignOutcome.credits = this.mirrorCampaign ? this.campaignCredits : this.tacticalCredits();
     const { galaxy, ...result } = this.campaignOutcome || {};
     result.storyDelayed = this.storyDelayed || [];
     if (this.builtUpgrades?.length) result.upgradesBuilt = this.builtUpgrades.slice();
@@ -1981,6 +1981,17 @@ class Game {
     this.world.viewer = next;
     this.ui?.refresh?.();
     return true;
+  }
+  // A faction a story script brings into the battle under a computer player type (ScriptHost.inBattle).
+  addComputerPlayer(player) {
+    const ai = new SkirmishAI(this.world, player, player.difficulty || 'medium');
+    this.ais.push(ai);
+    aiFreeStore(player.factionName, player.aiPlayerType)
+      .then(fs => {
+        if (this.scripts && fs.space) this.scripts.freeStore(player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
+      })
+      .catch(() => {});
+    return ai;
   }
   takeOver(p) {
     const pre = this.takeovers?.get(p);

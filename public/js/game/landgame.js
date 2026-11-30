@@ -4270,7 +4270,7 @@ export class LandGame {
   }
 
   canRetreat() {
-    return !!this.invasionBook && !this.setup.linkedTactical && !this.spectator && !this.over && this.tacticalWinner === undefined;
+    return !!this.invasionBook && !this.spectator && !this.over && this.tacticalWinner === undefined;
   }
   retreatClicked() {
     if (!this.canRetreat()) return;
@@ -4295,7 +4295,7 @@ export class LandGame {
     const mine = side => w.units.filter(u => !u.dead && u.side === side);
     return new RetreatCoordinator({
       prefix: 'Land',
-      campaign: !!this.invasionBook && !this.setup.linkedTactical,
+      campaign: !!this.invasionBook,
       skirmishRules: () => !!cb?.skirmishRules || !!this.skirmishRules,
       principals: cb?.sides || null,
       time: () => w.time,

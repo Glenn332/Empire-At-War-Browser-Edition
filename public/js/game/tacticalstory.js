@@ -256,6 +256,17 @@ export class TacticalStoryHost extends StoryPlots {
   // reward does. Players run by a person, and land battles, are not switched here.
   switchControl(faction, playerTypeName) {
     const ai = (this.game.ais || []).find(candidate => key(candidate.player?.factionName) === key(faction));
+    const player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === key(faction));
+    if (!player && !this.game.land) {
+      // no player of that faction here yet: it plays under this type once a script brings it in (ScriptHost.inBattle)
+      if (playerTypeName) (this.pendingControl ||= new Map()).set(key(faction), playerTypeName);
+      return true;
+    }
+    if (!ai && player && !player.human && playerTypeName && !this.game.land && this.game.addComputerPlayer) {
+      player.aiPlayerType = playerTypeName;
+      this.game.addComputerPlayer(player);
+      return true;
+    }
     if (!ai || !playerTypeName || !('brainReady' in ai)) return false;
     ai.player.aiPlayerType = playerTypeName;
     ai.brainReady = import('./spacebrain.js')
@@ -265,6 +276,9 @@ export class TacticalStoryHost extends StoryPlots {
       })
       .catch(() => {});
     return true;
+  }
+  controlFor(faction) {
+    return this.pendingControl?.get(key(faction)) || null;
   }
   update() {
     this.time = this.game.world.time;

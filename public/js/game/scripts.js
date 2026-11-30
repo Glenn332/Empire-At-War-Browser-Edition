@@ -407,32 +407,62 @@ export class ScriptHost {
     else this.world.onEvent?.(kind, data);
   }
   relate(p, q, ally) {
+    p = this.present(p);
+    q = this.present(q);
     if (!p || !q || p === q) return;
     (p.relations ||= new Map()).set(q, ally);
-    // A faction with no forces in this battle sides with no one here: allying both sides with it (Thrawn's Revenge's
-    // Katana Fleet allies its Warlords with the player and the enemy) must not put the player on the enemy's team.
+    // A faction with no player in this battle only records the relation; it takes sides once a script gives it units.
     if (!this.fightingPlayer(p) || !this.fightingPlayer(q)) return;
-    const back = q.relations?.get(p);
+    const back = q.relations?.get(p) ?? (p.standsFor ? q.relations?.get(p.standsFor) : undefined);
     if (ally && back === true && p.team !== q.team) this.cmd.joinTeam?.(q, p);
     else if (!ally && p.team === q.team) this.cmd.leaveTeam?.(q);
   }
   fightingPlayer(p) {
     return !p.absent && p.id >= 0;
   }
-  // A faction that is in the campaign but not in this battle has no player here until a script gives it something
-  // (Change_Owner). It then gets a bystander player: like Neutral, it neither attacks nor is attacked.
-  bystander(p) {
+  // The battle player of a campaign faction, once it has one (see inBattle).
+  present(p) {
+    return p?.absent ? p.battlePlayer || p : p;
+  }
+  // A faction that is in the campaign but brought no forces has no player in the battle until a script gives it units
+  // (Spawn_Unit, Change_Owner...). It then gets one, siding as the script's alliances say: with the one side it is
+  // allied with, on a team of its own when allied with no one (an enemy of all), or as a bystander that neither
+  // attacks nor is attacked when allied with both sides (Thrawn's Revenge's Katana Fleet allies its Warlords with the
+  // player and the enemy).
+  inBattle(p) {
     if (!p?.absent || this.land) return p;
-    const neutral = this.world.neutral;
-    if (!neutral?.team) return null;
-    if (!p.bystander) {
-      const bystanders = (this.bystanders ||= []),
-        id = -2 - bystanders.length;
-      p.bystander = new neutral.constructor(id, new neutral.team.constructor(id, p.factionName));
-      bystanders.push(p.bystander);
-      this.wrapped.set(p.bystander, this.player(p));
+    if (p.battlePlayer) return p.battlePlayer;
+    const w = this.world,
+      neutral = w.neutral;
+    if (!neutral?.team || !w.addPlayer || !w.addTeam) return null;
+    const PlayerType = neutral.constructor,
+      TeamType = neutral.team.constructor;
+    const sides = new Set(
+      [...(p.relations || [])]
+        .filter(([other, ally]) => ally && this.fightingPlayer(other) && other.relations?.get(p) === true)
+        .map(([other]) => other.team)
+    );
+    let player;
+    if (sides.size > 1) {
+      const id = -2 - (this.bystanders ||= []).length;
+      player = new PlayerType(id, new TeamType(id, p.factionName));
+      this.bystanders.push(player);
+    } else {
+      const team = sides.size ? [...sides][0] : w.addTeam(new TeamType(w.teams.length, p.factionName));
+      player = w.addPlayer(new PlayerType(w.players.length, team, { credits: 0, name: p.factionName }));
     }
-    return p.bystander;
+    player.faction = p.faction;
+    player.factionName = p.factionName;
+    player.standsFor = p;
+    player.relations = new Map(p.relations || []);
+    p.battlePlayer = player;
+    this.wrapped.set(player, this.player(p));
+    const playerType = player.id >= 0 && this.story?.controlFor?.(p.factionName);
+    if (playerType) {
+      player.aiPlayerType = playerType;
+      this.game.addComputerPlayer?.(player);
+    }
+    return player;
   }
   absent(kind) {
     return name =>
@@ -1121,7 +1151,7 @@ export class ScriptHost {
         }
       },
       Change_Owner: o => {
-        const p = self.bystander(o && o.__player);
+        const p = self.inBattle(o && o.__player);
         if (!p) return;
         if (self.cmd.owner) return self.cmd.owner(e, p);
         for (const u of members()) u.player = p;
@@ -1484,7 +1514,7 @@ export class ScriptHost {
       args.length === 1 && typeof args[0] === 'string' ? hintedObjects(this, null, args[0]).map(o => this.wrap(o)) : undefined
     );
     const typeOf = n => (n && n.__type) || db.type(String(n || ''));
-    const playerOf = n => (n && n.__player) || null;
+    const playerOf = n => this.present((n && n.__player) || null);
     const live = () => [...w.selectables()].filter(e => !gone(e));
     const objects = () => {
       if (this.land || !w.squads) return [...live(), ...scriptMarkers(w).filter(m => !m.dead)];
@@ -1640,7 +1670,7 @@ export class ScriptHost {
       const t = typeOf(vm.get(1, L)),
         where = vm.get(2, L),
         at = this.at(where),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       const now = () => {
         if (!t || !at || !p) return [];
         const from = this.of(where),
@@ -1679,7 +1709,7 @@ export class ScriptHost {
     const createObject = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
@@ -1700,7 +1730,7 @@ export class ScriptHost {
     const reinforceUnit = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
@@ -1713,7 +1743,7 @@ export class ScriptHost {
     const fromPool = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       const pool = p && (p.reinforcements || []),
         i = t && pool ? pool.findIndex(x => (x?.type || x) === t) : -1;
       if (!t || !at || !p || i < 0) {

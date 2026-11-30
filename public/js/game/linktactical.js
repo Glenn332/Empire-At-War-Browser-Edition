@@ -136,6 +136,8 @@ export function linkedTacticalSetup(game, request) {
       planetOwner: defender.weapons?.length ? game.me : null,
       planetWeapons: defender.weapons || [],
       globalValues: game.globalValues?.() || {},
+      // the players of a story battle are the campaign's own, with their galactic credits
+      treasury: game.tacticalTreasury?.({ attacker: request.attacker, defender: request.defender, p: p.index }) || null,
       bombingRun: space ? null : orbitBombingRun(g, p.index, request.attacker),
       attacker,
       defender
@@ -258,6 +260,7 @@ export function finishLinkedTactical(game, session, result) {
     if (game.story && (result.storyFlags || result.galaxy?.storyFlags))
       game.story.flags = new StoryFlags(result.storyFlags || result.galaxy.storyFlags);
     takeBattleGlobalValues(game.story, result.globalValues);
+    if (result.credits) game.applyTacticalCredits?.(result);
     game.battle = null;
     missionResult(game, request, winner === 0);
     if (game.story) {
@@ -277,6 +280,7 @@ export function finishLinkedTactical(game, session, result) {
   if (game.story && (result.storyFlags || result.galaxy?.storyFlags))
     game.story.flags = new StoryFlags(result.storyFlags || result.galaxy.storyFlags);
   takeBattleGlobalValues(game.story, result.globalValues);
+  if (result.credits) game.applyTacticalCredits?.(result);
   const alive = new Set(result.alive || []),
     marked = new Set(result.markedDead || []);
   if (space && Object.hasOwn(result, 'linkedStation')) {
