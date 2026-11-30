@@ -3865,7 +3865,8 @@ export class LandWorld {
     }
     for (const u of this.units) {
       if (!u.structure || u.dead || u.side < 0) continue;
-      if (u.income && !this.shooter && !(u.income.skirmish && this.campaign) && (u.income.timer += dt) >= u.income.every) {
+      // a map structure of the wild side (neutral or hostile) earns for no one
+      if (u.income && u.side < this.wild && !this.shooter && !(u.income.skirmish && this.campaign) && (u.income.timer += dt) >= u.income.every) {
         u.income.timer -= u.income.every;
         for (const [s, part] of this.incomeShares(u)) {
           const g = u.income.value * part * this.incomeMod(u, s) * this.mods[s].credit;
