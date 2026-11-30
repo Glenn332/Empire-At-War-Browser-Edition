@@ -2,13 +2,61 @@ import * as THREE from 'three';
 import { lighting } from '../model.js';
 
 // The inside of a broken hull: a model is a shell, so through a break you would see into it and out of the far
-// side. Each piece draws its hull's back faces with the hull's own texture darkened and scorched (a basic material,
-// which every renderer draws), and every break is closed by a cap across the hull's section there, textured the
-// same way, so a break shows a gutted, solid interior. Hull parts drawn from both sides get a front-only copy of
+// side. Each piece draws its hull's back faces burnt through (a charred texture in a basic material, which every
+// renderer draws), and every break is closed by a cap across the hull's section there, charred the same way, so a
+// break shows a burnt, solid interior. Hull parts drawn from both sides get a front-only copy of
 // their material on the pieces (sharing its uniforms), or their own back faces would hide the char.
-// Scorched, not black: the tints times the map's light (its ambient plus `sun` of its sunlight, between `dim`
-// and `bright`), so a wreck's inside reads as burnt metal in daylight and stays dark on a night map.
-const CHAR = { inside: 0xb8a898, cap: 0xa89684, bare: 0x7a6a5c, rows: 28, sun: 0.55, dim: 0.35, bright: 1.15 };
+// Inside and caps alike are burnt through (one charred texture made here, not the hull's own: its plating seen
+// from inside read as a hollow shell), tinted `inside` and `cap`, repeated `insideRepeat` times over the hull's
+// texture space and `capRepeat` over a cap; times the map's light (its ambient plus `sun` of its sunlight, between
+// `dim` and `bright`), so it reads as a burnt solid mass in daylight and stays dark on a night map.
+const CHAR = { inside: 0xd8d0c8, cap: 0xffffff, bare: 0x5e5248, rows: 28, sun: 0.55, dim: 0.35, bright: 1.15, insideRepeat: 3, capRepeat: 5 };
+let charTex = null;
+function charTexture(repeat) {
+  if (!charTex) {
+    const S = 256,
+      cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const x = cv.getContext('2d');
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646,
+      // a soft blob, drawn wrapped so the texture tiles
+      blob = (cx, cy, r, col) => {
+        for (const ox of [-S, 0, S])
+          for (const oy of [-S, 0, S]) {
+            const g = x.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, r);
+            g.addColorStop(0, col);
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            x.fillStyle = g;
+            x.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
+          }
+      };
+    x.fillStyle = 'rgb(104,92,82)';
+    x.fillRect(0, 0, S, S);
+    for (let i = 0; i < 60; i++) blob(rnd() * S, rnd() * S, 12 + rnd() * 50, `rgba(26,20,16,${0.25 + rnd() * 0.35})`);
+    for (let i = 0; i < 40; i++) blob(rnd() * S, rnd() * S, 8 + rnd() * 30, `rgba(170,156,140,${0.12 + rnd() * 0.18})`);
+    for (let i = 0; i < 14; i++) blob(rnd() * S, rnd() * S, 6 + rnd() * 18, `rgba(130,64,30,${0.15 + rnd() * 0.2})`);
+    // fine grain
+    const img = x.getImageData(0, 0, S, S),
+      d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (rnd() - 0.5) * 26;
+      d[i] += n;
+      d[i + 1] += n;
+      d[i + 2] += n;
+    }
+    x.putImageData(img, 0, 0);
+    charTex = new THREE.CanvasTexture(cv);
+    charTex.wrapS = charTex.wrapT = THREE.RepeatWrapping;
+    charTex.colorSpace = THREE.SRGBColorSpace;
+    charTex.anisotropy = 4;
+  }
+  const t = charTex.clone();
+  t.repeat.set(repeat, repeat);
+  t.needsUpdate = true;
+  return t;
+}
+const charTexs = new Map();
 const charred = new Map();
 function lightNow() {
   const a = lighting.ambient.value,
@@ -17,17 +65,21 @@ function lightNow() {
     k = (luma(a) + luma(s) * CHAR.sun) / (0.32 + CHAR.sun);
   return Math.max(CHAR.dim, Math.min(CHAR.bright, k));
 }
-function charMaterial(tex, side, color) {
+// uv: the part has texture coordinates (without them, the char's plain colour)
+function charMaterial(uv, side, color) {
   const k = Math.round(lightNow() * 20) / 20,
-    key = (tex ? tex.uuid : '-') + side + color + '|' + k;
+    cap = side === THREE.DoubleSide,
+    key = side + '|' + color + '|' + k + '|' + !!uv;
   let m = charred.get(key);
   if (!m) {
-    m = new THREE.MeshBasicMaterial({ map: tex || null, color: new THREE.Color(tex ? color : CHAR.bare).multiplyScalar(k), side, name: 'hullInside' });
+    const rep = cap ? CHAR.capRepeat : CHAR.insideRepeat;
+    let map = null;
+    if (uv && !(map = charTexs.get(rep))) charTexs.set(rep, (map = charTexture(rep)));
+    m = new THREE.MeshBasicMaterial({ map, color: new THREE.Color(uv ? color : CHAR.bare).multiplyScalar(k), side, name: 'hullInside' });
     charred.set(key, m);
   }
   return m;
 }
-const texOf = mat => (mat && mat.uniforms && mat.uniforms.map && mat.uniforms.map.value && mat.uniforms.map.value.isTexture ? mat.uniforms.map.value : null);
 
 // The cap across a break: the hull's section where the seam crosses it (segments in the plane's two other axes),
 // filled row by row between the section's outermost points in that row, so it follows the hull (a tower over a
@@ -196,7 +248,6 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
   };
   const parts = Array.from({ length: n }, () => ({ meshes: [], box: new THREE.Box3() })),
     cuts = seams.map(() => []);
-  let capTex = null;
   for (const m of meshes) {
     const g = m.geometry,
       pos = g.attributes.position,
@@ -216,7 +267,6 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
       lists = parts.map(() => []);
     // (the hull's section at each seam, from the opaque hull parts: what the caps fill)
     const hull = !m.userData.cap && !!m.material && !m.material.transparent && !m.material.userData?.additive && !m.material.userData?.alpha;
-    if (hull && !capTex) capTex = texOf(m.material);
     for (let t = 0; t + 2 < count; t += 3) {
       const a = idx ? idx.getX(t) : t,
         b = idx ? idx.getX(t + 1) : t + 1,
@@ -286,7 +336,7 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
       group.add(piece);
       // its charred inside (opaque, unskinned hull parts)
       if (!solidPart) continue;
-      const shell = new THREE.Mesh(geo, charMaterial(texOf(mat), THREE.BackSide, CHAR.inside));
+      const shell = new THREE.Mesh(geo, charMaterial(!!geo.attributes.uv, THREE.BackSide, CHAR.inside));
       shell.matrixAutoUpdate = false;
       shell.matrix.copy(piece.matrix);
       shell.frustumCulled = m.frustumCulled;
@@ -294,7 +344,7 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
       group.add(shell);
     }
     for (const g of P.caps) {
-      const capMesh = new THREE.Mesh(g, charMaterial(capTex, THREE.DoubleSide, CHAR.cap));
+      const capMesh = new THREE.Mesh(g, charMaterial(true, THREE.DoubleSide, CHAR.cap));
       capMesh.matrixAutoUpdate = false;
       capMesh.matrix.copy(back);
       capMesh.userData.cap = true;
