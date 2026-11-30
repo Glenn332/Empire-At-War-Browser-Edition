@@ -57,7 +57,14 @@ export class Shots {
       if (L.kind === 'none') continue;
       if (L.kind === 'pill') {
         if (look && (s.x - look.x) ** 2 + (s.y - look.y) ** 2 > look.r * look.r * 1.5) continue;
-        const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
+        const sp = Math.hypot(s.vx, s.vy, s.vz) || 1,
+          B = this.boost ? this.boost(s) : null;
+        if (B) {
+          // a bolt drawn bolder (the player's own): longer, wider and brighter
+          const lit = (L.lit ||= { ...L.laser, r: L.laser.r * B.bright, g: L.laser.g * B.bright, b: L.laser.b * B.bright });
+          (L.laser.kite ? kites : beams).add(s.x, s.y, s.z, s.vx / sp, s.vy / sp, s.vz / sp, L.long * B.long, L.wide * B.wide, lit);
+          continue;
+        }
         (L.laser.kite ? kites : beams).add(s.x, s.y, s.z, s.vx / sp, s.vy / sp, s.vz / sp, L.long, L.wide, L.laser);
         continue;
       }

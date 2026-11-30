@@ -28,6 +28,8 @@ import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 import { Ragdolls, RAG } from './ragdoll.js';
 import { DigMesh, craterFor } from './terraindig.js';
 import { SkyWar } from './skywar.js';
+import { LaserBatch } from './laser.js';
+import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
 
@@ -230,13 +232,31 @@ const REACH = 1600,
     arm: 6,
     line: 2,
     dot: 2.2
-  };
+  },
+  // Mouse aim assist (a setting, off by default): the aim turns `slow` as fast while it is over or near a foe, and
+  // aiming down the sights pulls `snap` of the way onto a seen foe within `cone` radians.
+  MOUSE_ASSIST = { slow: 0.62, snap: 0.55, cone: 0.12, every: 30 },
+  // Hit sounds: at most one tick every `gap` ms.
+  HIT_SOUND = { gap: 45 },
+  // Damage numbers: rise `rise` px over `life` ms, hits on one target within `stack` ms add up in one number.
+  DMG_NUM = { life: 850, rise: 34, stack: 350, max: 24 },
+  // The player's own bolts drawn `long` times longer, `wide` times wider and `bright` times brighter.
+  BOLT_LOOK = { long: 1.5, wide: 1.4, bright: 1.8 },
+  // The muzzle flash: `size` world units across, for `time` ms.
+  MUZZLE_FLASH = { size: 4.2, time: 55 },
+  // Impacts: shots landing within `reach` of the eye (the player's own anywhere) throw sparks (`metal` off a vehicle
+  // or building, `armor` off a soldier, `hard` off hard ground, `soft` off dirt or grass, times `others` for other
+  // shooters'), the ground's own puff (the game's projectile surface table), a scorch (`scorch` of them), and the
+  // player's a ricochet sound `ricochet` of the time.
+  IMPACT = { reach: 260, others: 0.5, metal: 14, armor: 6, hard: 7, soft: 3, scorch: 0.7, ricochet: 0.35, max: 360, gravity: 260 };
 
 const PALETTES = {
   normal: { enemy: '#ff5040', enemyRGB: '255,80,64', enemySoft: '#ff7a64', ally: '#5fb3ff', allyRGB: '95,179,255', allySoft: '#7cc7ff', friend: '#4fd06a', friendRGB: '70,235,110' },
   safe: { enemy: '#ff9f1a', enemyRGB: '255,159,26', enemySoft: '#ffb85c', ally: '#4aa8ff', allyRGB: '74,168,255', allySoft: '#8cc8ff', friend: '#5ad1ff', friendRGB: '90,209,255' }
 };
 const PAL = { ...PALETTES.normal };
+const _mf = new THREE.Vector3(),
+  _dn = new THREE.Vector3();
 function usePalette(safe) {
   Object.assign(PAL, safe ? PALETTES.safe : PALETTES.normal);
   const r = document.documentElement.style;
@@ -246,7 +266,7 @@ function usePalette(safe) {
   r.setProperty('--sh-enemy', PAL.enemy);
 }
 const CFG_KEY = 'swr-shooter-settings',
-  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'cross', crossColor: 'white', crossSize: 1, crossDot: true, bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
+  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'cross', crossColor: 'white', crossSize: 1, crossDot: true, mouseAssist: false, dmgNumbers: true, bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
 function loadCfg() {
   let got = {};
   try {
@@ -274,6 +294,9 @@ const RIDE_CAM = { tall: 1.6, back: 1.9, side: 0.32, lift: 1.12, eye: 1.04, ahea
 const SHOOTER_CSS = `
 .sh-hit { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; opacity: 0; transition: opacity .18s ease-out; filter: drop-shadow(0 0 1px #000); }
 .sh-hit.pop { animation: sh-pop .14s ease-out; }
+.sh-dmg { position: absolute; left: 0; top: 0; font: 700 calc(15px * var(--eaw-k, 1)) var(--sh-ui); color: #fff; text-shadow: 0 1px 2px #000, 0 0 5px rgba(0,0,0,.65); white-space: nowrap; pointer-events: none; will-change: transform, opacity; }
+.sh-dmg.head { color: #ffd23a; font-size: calc(18px * var(--eaw-k, 1)); }
+.sh-dmg.kill { color: #ff5a3c; font-size: calc(19px * var(--eaw-k, 1)); }
 .sh-hit.kill svg { transform: scale(1.2); }
 @keyframes sh-pop { from { transform: scale(1.35); } to { transform: scale(1); } }
 .sh-banner.show { animation: sh-fade 3.2s linear forwards; }
@@ -888,6 +911,7 @@ export class Shooter {
 
   shotFired(s) {
     const u = s.from;
+    if (u && this.body && this.mine(u)) this.muzzleFlash(s);
     if (u && !u.structure) this.stirMusic(MUSIC.shot, s.x, s.y);
     const BR = this.botRigs;
     if (BR && u) {
@@ -2870,6 +2894,7 @@ export class Shooter {
     if (this.role === 'rocket' && !soldier(hit) && !hit.structure) k *= LOCK.damage;
     if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
+    s.headshot = true;
     this.stats.heads++;
     return HEAD * k;
   }
@@ -2951,11 +2976,12 @@ export class Shooter {
       k = Math.max(0.5, Math.min(2, +C.crossSize || 1)),
       shape = R.shapes.some(s => s[0] === C.crosshair) ? C.crosshair : 'cross',
       g = Math.max(R.gap * k, Math.min(R.gapMax, gap)),
-      key = `${shape}|${C.crossColor}|${k}|${C.crossDot}|${this.role}|${g.toFixed(1)}`;
+      over = this.aimState(),
+      key = `${shape}|${C.crossColor}|${k}|${C.crossDot}|${this.role}|${g.toFixed(1)}|${over}|${PAL.enemy}`;
     if (key === this.retKey) return;
     this.retKey = key;
     const named = R.colors.find(c => c[0] === C.crossColor),
-      col = this.role === 'hero' && (!named || named[0] === 'white') ? R.hero : (named || R.colors[0])[2],
+      col = over === 'foe' ? PAL.enemy : over === 'friend' ? PAL.friend : this.role === 'hero' && (!named || named[0] === 'white') ? R.hero : (named || R.colors[0])[2],
       t = R.line * k * (this.role === 'heavy' ? 1.4 : this.role === 'scout' ? 0.75 : 1),
       L = R.arm * k,
       dash = this.role === 'rocket' ? ` stroke-dasharray="${(3 * k).toFixed(1)} ${(2.5 * k).toFixed(1)}"` : '',
@@ -2984,6 +3010,8 @@ export class Shooter {
       const y = g + t / 2;
       parts.push(`<polyline points="${f(-L)} ${f(y + L * 0.8)} 0 ${f(y)} ${f(L)} ${f(y + L * 0.8)}"/>`);
     } else dot = true;
+    // over a friend: a slash through it (hold fire)
+    if (over === 'friend') line(-(g + L) * 0.72, (g + L) * 0.72, (g + L) * 0.72, -(g + L) * 0.72);
     const s = Math.ceil(2 * (g + L + t + 4)),
       h = s / 2,
       shapes = parts.join(''),
@@ -2995,6 +3023,247 @@ export class Shooter {
       `<svg width="${s}" height="${s}" viewBox="${-h} ${-h} ${s} ${s}" fill="none" style="display:block">` +
       `<g stroke="rgba(0,0,0,.55)" stroke-width="${f(t + 2)}"${dash}>${shapes}</g>` +
       `<g stroke="${col}" stroke-width="${f(t)}"${dash}>${shapes}</g>${dots}</svg>`;
+  }
+
+  // What the aim is on: 'foe' (a seen enemy), 'friend' (one of ours) or ''.
+  aimState() {
+    const b = this.body,
+      h = this.aimHit,
+      w = this.world;
+    if (!b || b.dead || !h || h.dead || h.side < 0 || h.squad?.native) return '';
+    if (w.enemy(b, h)) return h.cloaked ? '' : 'foe';
+    return w.ally(b.side, h.side) ? 'friend' : '';
+  }
+
+  // Mouse aim assist: is a foe under or near the aim (asked at most every MOUSE_ASSIST.every ms)?
+  assistNow() {
+    const now = performance.now();
+    if (now - (this.assistAt || 0) < MOUSE_ASSIST.every) return this.assistWas;
+    this.assistAt = now;
+    return (this.assistWas = this.assistTarget());
+  }
+
+  // Aiming down the sights pulls the aim part of the way onto the seen foe nearest it (within MOUSE_ASSIST.cone).
+  aimSnap() {
+    const b = this.body,
+      E = this.eyeAt,
+      w = this.world,
+      M = MOUSE_ASSIST;
+    if (!b || b.dead || !E || this.seatOf()) return;
+    const cy = Math.cos(this.yaw),
+      sy = Math.sin(this.yaw),
+      cp = Math.cos(this.pitch),
+      sp = Math.sin(this.pitch);
+    let best = null,
+      ba = M.cone;
+    for (const e of w.foesNear(b.x, b.y, (b.range || 400) * 1.2)) {
+      if (e.dead || e.inside || e.side < 0 || e.cloaked || !w.enemy(b, e)) continue;
+      const dx = e.x - E.x,
+        dy = e.y - E.y,
+        dz = e.z + (soldier(e) ? this.heightOf(e) * 0.7 : Math.max(e.aimZ || 0, 6)) - E.z,
+        l = Math.hypot(dx, dy, dz);
+      if (l < 1) continue;
+      const a = Math.acos(Math.max(-1, Math.min(1, (dx * cy * cp + dy * sy * cp + dz * sp) / l)));
+      if (a < ba && this.sees(b, e)) {
+        ba = a;
+        best = [dx, dy, dz];
+      }
+    }
+    if (!best) return;
+    const [dx, dy, dz] = best;
+    this.yaw = wrap(this.yaw + wrap(Math.atan2(dy, dx) - this.yaw) * M.snap);
+    this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch + (Math.atan2(dz, Math.hypot(dx, dy)) - this.pitch) * M.snap));
+  }
+
+  // A damage number over what the player hit (a setting, on by default); hits on one target in quick succession
+  // add up in one number.
+  damageNumber(u, amount) {
+    if (!(amount > 0) || this.cfg.dmgNumbers === false) return;
+    const now = performance.now(),
+      list = (this.dmgNums ||= []),
+      head = now < this.headUntil && now > this.headUntil - 380 && soldier(u),
+      kill = u.dead;
+    let n = list.find(d => d.u === u && now - d.at < DMG_NUM.stack);
+    if (!n) {
+      if (list.length >= DMG_NUM.max) list.shift().el.remove();
+      const el = document.createElement('div');
+      el.className = 'sh-dmg';
+      (this.dmgLayer ||= Object.assign(this.hud.appendChild(document.createElement('div')), { style: 'position:absolute;inset:0;pointer-events:none;overflow:hidden' })).appendChild(el);
+      n = { u, el, sum: 0, x: u.x, y: u.y, z: u.z + (soldier(u) ? this.heightOf(u) * 0.95 : Math.max(u.aimZ || 0, 6) * 1.6), jx: (Math.random() - 0.5) * 18 };
+      list.push(n);
+    }
+    n.sum += amount;
+    n.at = now;
+    n.head ||= head;
+    n.kill ||= kill;
+    n.el.textContent = String(Math.max(1, Math.round(n.sum)));
+    n.el.className = `sh-dmg${n.kill ? ' kill' : n.head ? ' head' : ''}`;
+  }
+
+  // The muzzle flash of a shot the player fired: a bright star at the gun's muzzle, in the bolt's colour.
+  muzzleFlash(s) {
+    const T = this.twist,
+      g = this.game,
+      P = s.w && s.w.proj;
+    if (!P || this.rideQ || this.gunQ || this.post || !g.scene) return;
+    const c = categoryOf(P);
+    if (c === CAT.GRENADE || c === CAT.BOMB || c === CAT.LIGHT_SABER) return;
+    if (!this.flashTex) {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 64;
+      const x = cv.getContext('2d'),
+        r = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      r.addColorStop(0, 'rgba(255,255,255,1)');
+      r.addColorStop(0.18, 'rgba(255,255,255,.9)');
+      r.addColorStop(0.45, 'rgba(255,255,255,.28)');
+      r.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = r;
+      x.fillRect(0, 0, 64, 64);
+      // four short rays
+      x.globalCompositeOperation = 'lighter';
+      x.fillStyle = 'rgba(255,255,255,.55)';
+      x.fillRect(4, 30, 56, 4);
+      x.fillRect(30, 4, 4, 56);
+      this.flashTex = new THREE.CanvasTexture(cv);
+      this.flashTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const sp = (this.flashPool ||= []).find(f => !f.visible) || this.newFlash();
+    if (!sp) return;
+    const t = this.tintOf(P),
+      at = T.muzzle && T.muzzle.parent && this.body?.holder?.visible !== false ? T.muzzle.getWorldPosition(_mf) : _mf.set(s.x, s.y, s.z ?? this.body.z + 8);
+    sp.position.copy(at);
+    sp.material.color.setRGB(0.45 + t[0] * 0.75, 0.45 + t[1] * 0.75, 0.45 + t[2] * 0.75);
+    sp.material.rotation = Math.random() * Math.PI;
+    sp.material.opacity = 1;
+    sp.scale.setScalar(MUZZLE_FLASH.size * (0.8 + Math.random() * 0.4));
+    sp.visible = true;
+    sp.userData.until = performance.now() + MUZZLE_FLASH.time;
+  }
+
+  newFlash() {
+    if (this.flashPool.length >= 6) return null;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.renderOrder = 7;
+    sp.visible = false;
+    this.game.scene.add(sp);
+    this.flashPool.push(sp);
+    return sp;
+  }
+
+  // A shot landing: sparks off what it hit, and off the ground the ground's own puff and a scorch (see IMPACT).
+  hitFx(s) {
+    const P = s.w && s.w.proj,
+      E = this.eyeAt,
+      g = this.game,
+      w = this.world;
+    if (!P || s.expired || (!s.struck && !s.ground)) return;
+    const c = categoryOf(P);
+    if (c === CAT.ROCKET || c === CAT.MPTL_ROCKET || c === CAT.MISSILE || c === CAT.GRENADE || c === CAT.BOMB || c === CAT.LIGHT_SABER) return;
+    const x = s.ax ?? s.x,
+      y = s.ay ?? s.y,
+      mine = !!s.from && this.mine(s.from);
+    if (!mine && (!E || (x - E.x) ** 2 + (y - E.y) ** 2 > IMPACT.reach * IMPACT.reach)) return;
+    const k = mine ? 1 : IMPACT.others,
+      t = this.tintOf(P),
+      hit = s.struck;
+    if (hit) {
+      const z = s.z ?? hit.z + 6;
+      this.sparks(x, y, z, Math.round((soldier(hit) ? IMPACT.armor : IMPACT.metal) * k), t, soldier(hit) ? 0.7 : 1.15);
+      return;
+    }
+    const z = heightAt(w.terrain, x, y),
+      kind = groundKind(w, x, y),
+      D = g.decals;
+    if (kind !== 'water' && kind !== 'snow') this.sparks(x, y, z + 0.4, Math.round((kind === 'concrete' ? IMPACT.hard : IMPACT.soft) * k), t, 0.8);
+    if (!D) return;
+    if (Math.random() < IMPACT.scorch * (mine ? 1 : 0.6)) D.surface('EXPLOSION_SCORCH_MARK_TINY', x, y);
+    const e = D.surface(s.from && soldier(s.from) ? 'PROJECTILE_INFANTRY' : 'PROJECTILE', x, y),
+      file = e && e.particle ? db.type(e.particle)?.str('Land_Model_Name') : '',
+      fx = g.fx;
+    if (file && fx && fx.systems.length < 280 && fx.ready(file)) fx.burst(file, x, y, z + 0.5, mine ? 1 : 0.8);
+    if (mine && e && e.sound && Math.random() < IMPACT.ricochet) g.audio?.play(e.sound, x, y);
+  }
+
+  // n sparks flying off (x, y, z), hot white going to the bolt's colour t, `big` their size and speed.
+  sparks(x, y, z, n, t, big) {
+    const S = (this.sparkList ||= []);
+    for (let i = 0; i < n && S.length < IMPACT.max; i++) {
+      const a = Math.random() * Math.PI * 2,
+        up = 0.25 + Math.random() * 0.75,
+        v = (40 + Math.random() * 90) * big,
+        h = Math.sqrt(1 - up * up);
+      S.push({ x, y, z, vx: Math.cos(a) * h * v, vy: Math.sin(a) * h * v, vz: up * v, age: 0, life: 0.12 + Math.random() * 0.25, big, t });
+    }
+  }
+
+  // Per frame: sparks, muzzle flashes and damage numbers.
+  feelFx(dt, cam) {
+    const now = performance.now();
+    for (const f of this.flashPool || []) {
+      if (!f.visible) continue;
+      const left = (f.userData.until - now) / MUZZLE_FLASH.time;
+      if (left <= 0) f.visible = false;
+      else f.material.opacity = Math.min(1, left * 1.6);
+    }
+    const S = this.sparkList;
+    if (S && (S.length || this.sparkBatch)) {
+      if (!this.sparkBatch) {
+        this.sparkBatch = new LaserBatch(IMPACT.max, false);
+        this.game.scene.add(this.sparkBatch.mesh);
+      }
+      const B = this.sparkBatch,
+        u = B.mesh.material.uniforms,
+        span = 1 / Math.max(1, cam.far - cam.near),
+        L = (this.sparkLook ||= { kite: false, u: 0.5, v: 0, size: 0.25, r: 1, g: 1, b: 1 });
+      if (u?.depthSpan) u.depthSpan.value.set(span, cam.near * span);
+      if (u?.zScale) u.zScale.value = 1;
+      B.begin();
+      for (let i = S.length - 1; i >= 0; i--) {
+        const p = S[i];
+        p.age += dt;
+        if (p.age >= p.life) {
+          S[i] = S[S.length - 1];
+          S.pop();
+          continue;
+        }
+        p.vz -= IMPACT.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        const sp = Math.hypot(p.vx, p.vy, p.vz) || 1,
+          f = 1 - p.age / p.life,
+          hot = Math.min(1, f * 1.6);
+        L.r = (1.6 * hot + p.t[0] * (1 - hot)) * f * 1.6;
+        L.g = (1.25 * hot + p.t[1] * 0.8 * (1 - hot)) * f * 1.6;
+        L.b = (0.8 * hot + p.t[2] * 0.6 * (1 - hot)) * f * 1.6;
+        B.add(p.x, p.y, p.z, p.vx / sp, p.vy / sp, p.vz / sp, Math.min(4, sp * 0.022) * p.big, 0.16 * p.big, L);
+      }
+      B.end();
+    }
+    const list = this.dmgNums;
+    if (list && list.length) {
+      const W = innerWidth,
+        H = innerHeight;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const d = list[i],
+          age = (now - d.at) / DMG_NUM.life;
+        if (age >= 1) {
+          d.el.remove();
+          list.splice(i, 1);
+          continue;
+        }
+        _dn.set(d.x, d.y, d.z).project(cam);
+        if (_dn.z > 1 || _dn.z < -1) {
+          d.el.style.opacity = '0';
+          continue;
+        }
+        const px = ((_dn.x + 1) / 2) * W + d.jx,
+          py = ((1 - _dn.y) / 2) * H - age * DMG_NUM.rise,
+          pop = 1 + Math.max(0, 0.35 - (now - d.at) / 300);
+        d.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -50%) scale(${pop.toFixed(2)})`;
+        d.el.style.opacity = String(Math.min(1, (1 - age) * 3));
+      }
+    }
   }
 
   saveCfg() {
@@ -3103,6 +3372,8 @@ export class Shooter {
     );
     range('Reticle size', 'crossSize', 0.6, 1.8, 0.05, v => `${v.toFixed(2)}x`);
     check('Reticle centre dot', () => C.crossDot !== false, v => this.setCfg('crossDot', v));
+    check('Damage numbers', () => C.dmgNumbers !== false, v => this.setCfg('dmgNumbers', v));
+    check('Mouse aim assist', () => !!C.mouseAssist, v => this.setCfg('mouseAssist', v));
     check('Head bob', () => C.bob, v => this.setCfg('bob', v));
     check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
     check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
@@ -4080,6 +4351,7 @@ export class Shooter {
       pts = soldier(u) ? SCORE.foot : SCORE.car;
     if (this.role === 'hero' && b && !b.dead) b.health = Math.min(b.maxHealth, b.health + b.maxHealth * HERO.kill);
     this.killUntil = now + 900;
+    this.sfx('kill');
     this.kills++;
     this.matchScore += pts;
     this.popup(`${now < this.headUntil && soldier(u) ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
@@ -4173,6 +4445,8 @@ export class Shooter {
     }
     if (!this.hooked) {
       this.hooked = true;
+      // the player's own bolts drawn bolder
+      if (this.game.shotLooks) this.game.shotLooks.boost = s => (s.from && this.body && this.mine(s.from) ? BOLT_LOOK : null);
       const prev = w.onImpact;
       w.onImpact = s => {
         if (prev) prev(s);
@@ -4200,10 +4474,14 @@ export class Shooter {
           if (!u.dead && from) this.react(u, from.inside && from.inside.x !== undefined && !from.gunner ? from.inside : from);
         }
         const hp0 = u.health,
+          sh0 = u.shield || 0,
           mineHit = amount > 0 && !!from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && !u.structure,
           peerHit = amount > 0 && from?.remote && u.side >= 0 && !w.ally(u.side, from.side) && !u.structure ? from.remote.peer : null;
         const r = hurt.call(w, u, amount, from, how, shot);
-        if (mineHit) this.dealt.set(u, (this.dealt.get(u) || 0) + Math.max(0, hp0 - Math.max(0, u.health)));
+        if (mineHit) {
+          this.dealt.set(u, (this.dealt.get(u) || 0) + Math.max(0, hp0 - Math.max(0, u.health)));
+          this.damageNumber(u, hp0 + sh0 - Math.max(0, u.health) - (u.shield || 0));
+        }
         if (peerHit !== null) {
           let D = this.peerDealt.get(u);
           if (!D) this.peerDealt.set(u, (D = new Map()));
@@ -6298,6 +6576,7 @@ export class Shooter {
       pts = Math.max(0, Math.min(1000, +m.pts || 0));
     if (m.c === 'kill') {
       this.killUntil = now + 900;
+      this.sfx('kill');
       this.kills++;
       this.matchScore += pts;
       if (m.head) this.stats.heads++;
@@ -7590,6 +7869,21 @@ export class Shooter {
       tone(1350, 0.06, 'square', 0.07);
       tone(1350, 0.06, 'square', 0.07, 0.11);
     }
+    else if (kind === 'hit') {
+      // a crisp tick
+      tone(2600, 0.035, 'triangle', 0.13);
+      noise(0.025, 0.16, 5200);
+    } else if (kind === 'head') {
+      // a brighter ring with a metallic edge
+      tone(3400, 0.07, 'sine', 0.14);
+      tone(5100, 0.09, 'sine', 0.08, 0.012);
+      noise(0.03, 0.2, 7200);
+    } else if (kind === 'kill') {
+      // a low thunk under a short chime
+      tone(190, 0.13, 'sine', 0.38, 0, 85);
+      tone(1250, 0.16, 'triangle', 0.1, 0.03);
+      tone(1870, 0.22, 'sine', 0.08, 0.07);
+    }
     else if (kind === 'empty') tone(320, 0.03, 'square', 0.06);
     else if (kind === 'reload') {
       noise(0.08, 0.3, 1400);
@@ -7616,11 +7910,16 @@ export class Shooter {
     this.nearMiss(s);
     this.shotLanded(s);
     this.flashAt(s);
+    this.hitFx(s);
     const b = this.body;
     if (!b || !s.struck || s.struck.side < 0 || !this.world.enemy(b, s.struck)) return;
     if (!this.mine(s.from)) return;
     const now = performance.now();
     this.hitUntil = now + 120;
+    // heard: a tick per hit, a ring for a headshot (the kill has its own sound)
+    if (now < this.killUntil - 800 || now - (this.hitHeard || 0) < HIT_SOUND.gap) return;
+    this.hitHeard = now;
+    this.sfx(s.headshot || (now < this.headUntil && now > this.headUntil - 380) ? 'head' : 'hit');
   }
 
   owns(e) {
@@ -7726,8 +8025,10 @@ export class Shooter {
       e.stopImmediatePropagation();
       const C = this.cfg,
         k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : this.scopeIn && !this.seatOf() ? SCOPE.rifleSens : 0.45) * C.ads : 1) * C.sens;
-      this.yaw = wrap(this.yaw - e.movementX * SENS * k);
-      this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * (C.invert ? -1 : 1)));
+      // mouse aim assist (a setting): slower over or near a foe
+      const a = C.mouseAssist && this.state === 'alive' && !this.seatOf() && this.assistNow() ? MOUSE_ASSIST.slow : 1;
+      this.yaw = wrap(this.yaw - e.movementX * SENS * k * a);
+      this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * a * (C.invert ? -1 : 1)));
     });
     on('mousedown', e => {
       if (this.introUntil > performance.now()) this.introUntil = 0;
@@ -7742,7 +8043,10 @@ export class Shooter {
         return;
       }
       if (e.button === 0) this.fire = true;
-      if (e.button === 2) this.zoom = true;
+      if (e.button === 2) {
+        if (!this.zoom && this.cfg.mouseAssist) this.aimSnap();
+        this.zoom = true;
+      }
     });
     on('mouseup', e => {
       if (e.button === 0) this.fire = false;
@@ -8396,6 +8700,7 @@ export class Shooter {
     v.dist = 1300;
     (this.lastCam ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() }).p.copy(cam.position);
     this.lastCam.q.copy(cam.quaternion);
+    this.feelFx(real, cam);
     this.drawHud();
     this.drawTags(cam);
   }
@@ -9856,6 +10161,10 @@ export class Shooter {
 
   dispose() {
     this.waves?.dispose();
+    if (this.game.shotLooks) this.game.shotLooks.boost = null;
+    for (const f of this.flashPool || []) f.parent?.remove(f);
+    this.sparkBatch?.mesh.parent?.remove(this.sparkBatch.mesh);
+    this.dmgLayer?.remove();
     if (this.game.audio) this.game.audio.falloff = 1;
     setParticleDepth(false);
     if (this.world?.terrain) {
