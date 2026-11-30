@@ -757,7 +757,7 @@ export class LandScripts {
       by = this.host?.current?.e;
     if (q) q.scriptPosition = { x: o.x, y: o.y, z: at.z, preserveFormation: true };
     if (hostile) for (const s of made) s.native = true;
-    if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by);
+    if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by, made);
     if (all) return made.slice();
     return q || null;
   }

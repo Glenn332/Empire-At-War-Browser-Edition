@@ -178,7 +178,7 @@ export class ShooterNet {
   async deployFor(from, m) {
     const sh = this.game.shooter;
     const notify = info => this.session.send(from, { k: 'sh-q', r: m.r, ...info });
-    const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify) : null;
+    const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
     if (u) sh.names.set(u, this.peerName(from));
     this.session.send(from, { k: 'sh-you', id: u ? this.idOf(u) : 0, r: m.r });
   }
@@ -227,9 +227,9 @@ export class ShooterNet {
     });
   }
 
-  requestDeploy(name, x, y, v = 0) {
+  requestDeploy(name, x, y, v = 0, unit = '') {
     const r = (this.req = (this.req || 0) + 1);
-    this.session.send(0, { k: 'sh-deploy', c: name, x, y, v, r });
+    this.session.send(0, { k: 'sh-deploy', c: name, u: unit, x, y, v, r });
     return new Promise(res => {
       const until = performance.now() + SEND.wait * 1000;
       this.wantYou = { r, id: null };
