@@ -2,7 +2,8 @@ import { inApp } from './platform.js';
 export { inApp };
 
 const q = path => 'path=' + encodeURIComponent(path);
-const join = (dir, name) => dir.replace(/[\\/]+$/, '') + '\\' + name;
+// the folder's own separator: on Linux and macOS a backslash is a letter of a name, not a separator
+const join = (dir, name) => dir.replace(/[\\/]+$/, '') + (dir.startsWith('/') ? '/' : '\\') + name;
 const notFound = n => new DOMException(n + ' was not found', 'NotFoundError');
 
 class LocalBlob {

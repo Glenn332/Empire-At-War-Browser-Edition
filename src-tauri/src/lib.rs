@@ -67,7 +67,7 @@ struct State {
     foc: Option<Arc<Opened>>,
     eaw: Option<Option<Arc<Opened>>>,
     sources: Vec<Source>,
-    local: Vec<String>,
+    local: Vec<PathBuf>,
 }
 
 impl State {
@@ -82,12 +82,11 @@ impl State {
     }
 }
 
-fn canonical(p: &Path) -> Option<String> {
-    let c = std::fs::canonicalize(p)
-        .ok()?
-        .to_string_lossy()
-        .to_lowercase();
-    Some(c.strip_prefix(r"\\?\").map(String::from).unwrap_or(c))
+/// The folder as the file system names it: both sides of a comparison come from here, so on
+/// Windows they share their letter case and \\?\ prefix, and on Linux and macOS a letter case
+/// or a backslash in a name keeps two folders apart.
+fn canonical(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok()
 }
 
 fn workshop_names(ids: &[String]) -> serde_json::Map<String, serde_json::Value> {
@@ -335,13 +334,7 @@ impl Server {
 
     fn may_read(&self, p: &Path) -> bool {
         let st = self.state.read().unwrap();
-        canonical(p).is_some_and(|c| {
-            st.local.iter().any(|r| {
-                c == *r
-                    || c.strip_prefix(r.as_str())
-                        .is_some_and(|rest| rest.starts_with(['\\', '/']))
-            })
-        })
+        canonical(p).is_some_and(|c| st.local.iter().any(|r| c.starts_with(r)))
     }
 
     fn game_for(&self, q: &[(String, String)]) -> Option<Arc<Opened>> {
