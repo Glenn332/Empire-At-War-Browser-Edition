@@ -7941,6 +7941,7 @@ export class Shooter {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
+      if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
       if (!this.owns(e)) return;
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
@@ -8037,11 +8038,13 @@ export class Shooter {
       if (e.target !== this.canvas()) return;
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (this.state !== 'alive') return;
+      // (in the shuttle's troop bay too: a click takes the mouse back after the menu)
+      if (this.state !== 'alive' && !this.waves?.inRoom()) return;
       if (document.pointerLockElement !== this.canvas()) {
         this.lock();
         return;
       }
+      if (this.state !== 'alive') return;
       if (e.button === 0) this.fire = true;
       if (e.button === 2) {
         if (!this.zoom && this.cfg.mouseAssist) this.aimSnap();
@@ -8081,10 +8084,26 @@ export class Shooter {
         if (document.pointerLockElement !== this.canvas()) {
           this.fire = this.zoom = false;
           this.keys.clear();
+          this.lostLock();
         }
       },
       { signal: g.life.signal }
     );
+  }
+
+  // The mouse was let go while playing: the browser takes the first Escape for that (the page never sees it), so
+  // the game menu opens here, as it would on Escape. Not when we let it go ourselves (settings, death, the end),
+  // nor when the Escape reached the page (the game's own handler opens the menu then).
+  lostLock() {
+    const g = this.game;
+    if (this.gone || g.over || g.menus?.open || (this.state !== 'alive' && !this.waves?.inRoom())) return;
+    if (this.setEl && this.setEl.style.display !== 'none') return;
+    if (performance.now() - (this.escAt || 0) < 400) return;
+    setTimeout(() => {
+      if (document.pointerLockElement === this.canvas() || g.menus?.open || g.over || this.gone) return;
+      if (performance.now() - (this.escAt || 0) < 400) return;
+      g.toggleMenu?.();
+    }, 60);
   }
 
   aimRay(o, d) {
@@ -8674,6 +8693,8 @@ export class Shooter {
       this.rig?.hideProps();
     }
     this.scopeEl.style.display = scoped ? 'block' : 'none';
+    // the scope has its own crosshair
+    this.cross.style.visibility = scoped ? 'hidden' : '';
     this.feedGround();
     if (w.time >= this.clutterAt) {
       this.clutterAt = w.time + CLUTTER.tick;
