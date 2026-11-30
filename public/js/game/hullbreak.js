@@ -1,17 +1,28 @@
 import * as THREE from 'three';
+import { lighting } from '../model.js';
 
 // The inside of a broken hull: a model is a shell, so through a break you would see into it and out of the far
 // side. Each piece draws its hull's back faces with the hull's own texture darkened and scorched (a basic material,
 // which every renderer draws), and every break is closed by a cap across the hull's section there, textured the
 // same way, so a break shows a gutted, solid interior. Hull parts drawn from both sides get a front-only copy of
 // their material on the pieces (sharing its uniforms), or their own back faces would hide the char.
-const CHAR = { inside: 0x5a4a3c, cap: 0x46392e, bare: 0x2e241c, rows: 28 };
+// Scorched, not black: the tints times the map's light (its ambient plus `sun` of its sunlight, between `dim`
+// and `bright`), so a wreck's inside reads as burnt metal in daylight and stays dark on a night map.
+const CHAR = { inside: 0xb8a898, cap: 0xa89684, bare: 0x7a6a5c, rows: 28, sun: 0.55, dim: 0.35, bright: 1.15 };
 const charred = new Map();
+function lightNow() {
+  const a = lighting.ambient.value,
+    s = lighting.sunColor.value,
+    luma = c => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b,
+    k = (luma(a) + luma(s) * CHAR.sun) / (0.32 + CHAR.sun);
+  return Math.max(CHAR.dim, Math.min(CHAR.bright, k));
+}
 function charMaterial(tex, side, color) {
-  const key = (tex ? tex.uuid : '-') + side + color;
+  const k = Math.round(lightNow() * 20) / 20,
+    key = (tex ? tex.uuid : '-') + side + color + '|' + k;
   let m = charred.get(key);
   if (!m) {
-    m = new THREE.MeshBasicMaterial({ map: tex || null, color: tex ? color : CHAR.bare, side, name: 'hullInside' });
+    m = new THREE.MeshBasicMaterial({ map: tex || null, color: new THREE.Color(tex ? color : CHAR.bare).multiplyScalar(k), side, name: 'hullInside' });
     charred.set(key, m);
   }
   return m;
