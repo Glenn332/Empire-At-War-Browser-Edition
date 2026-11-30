@@ -268,6 +268,7 @@ function choices(el, options, initial, onPick) {
 const BENCH_SECONDS = 60;
 const TICK = 1 / 30;
 const PREBUILD_SECONDS = 60;
+const WARM_BATCH = 48;
 
 class Game {
   constructor(setup) {
@@ -830,22 +831,29 @@ class Game {
     for (const d of defs) if (d && d.emitters) for (const e of d.emitters) if (e.texture) loadTexture(e.texture, { repeat: false });
     progress('Preparing effects and shaders', 0.3);
     const park = new THREE.Group();
-    for (const n of names) {
-      const data = getModelData(n);
-      if (!data) continue;
-      try {
-        park.add(buildModel(data, { teamColor: this.warmColor() }).root);
-      } catch {}
-    }
-    progress('Preparing effects and shaders', 0.45);
     this.artOnCard ||= new WeakSet();
-    await eachTextureReady(t => {
-      if (this.artOnCard.has(t) || !(t.image || t.mipmaps?.length)) return;
-      this.artOnCard.add(t);
-      try {
-        gl.initTexture(t);
-      } catch {}
-    });
+    const upload = () =>
+      eachTextureReady(t => {
+        if (this.artOnCard.has(t) || !(t.image || t.mipmaps?.length)) return;
+        this.artOnCard.add(t);
+        try {
+          gl.initTexture(t);
+        } catch {}
+      });
+    // Built a batch at a time, each batch's textures sent to the GPU before the next is asked for: a story battle can
+    // name over a thousand models, and asking for all their textures at once held every texture file in memory
+    // together (about 2 GB on AotR's Endor), close to the page's heap limit.
+    const all = [...names].map(n => getModelData(n)).filter(Boolean);
+    for (let i = 0; i < all.length; i += WARM_BATCH) {
+      for (const data of all.slice(i, i + WARM_BATCH))
+        try {
+          park.add(buildModel(data, { teamColor: this.warmColor() }).root);
+        } catch {}
+      await upload();
+      await new Promise(r => setTimeout(r, 0));
+      progress('Preparing effects and shaders', 0.3 + (0.5 * Math.min(all.length, i + WARM_BATCH)) / all.length);
+    }
+    await upload();
     progress('Preparing effects and shaders', 0.8);
     R.scene.add(park);
     try {
