@@ -67,7 +67,7 @@ struct State {
     foc: Option<Arc<Opened>>,
     eaw: Option<Option<Arc<Opened>>>,
     sources: Vec<Source>,
-    local: Vec<String>,
+    local: Vec<PathBuf>,
 }
 
 impl State {
@@ -82,12 +82,12 @@ impl State {
     }
 }
 
-fn canonical(p: &Path) -> Option<String> {
-    let c = std::fs::canonicalize(p)
-        .ok()?
-        .to_string_lossy()
-        .to_lowercase();
-    Some(c.strip_prefix(r"\\?\").map(String::from).unwrap_or(c))
+fn canonical(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok()
+}
+
+fn inside_roots(p: &Path, roots: &[PathBuf]) -> bool {
+    canonical(p).is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
 }
 
 fn workshop_names(ids: &[String]) -> serde_json::Map<String, serde_json::Value> {
@@ -335,13 +335,7 @@ impl Server {
 
     fn may_read(&self, p: &Path) -> bool {
         let st = self.state.read().unwrap();
-        canonical(p).is_some_and(|c| {
-            st.local.iter().any(|r| {
-                c == *r
-                    || c.strip_prefix(r.as_str())
-                        .is_some_and(|rest| rest.starts_with(['\\', '/']))
-            })
-        })
+        inside_roots(p, &st.local)
     }
 
     fn game_for(&self, q: &[(String, String)]) -> Option<Arc<Opened>> {
@@ -897,7 +891,8 @@ impl Server {
                                 Some(serde_json::json!([
                                     e.file_name().to_string_lossy(),
                                     m.is_dir(),
-                                    if m.is_dir() { 0 } else { m.len() }
+                                    if m.is_dir() { 0 } else { m.len() },
+                                    e.path().to_string_lossy()
                                 ]))
                             })
                             .collect();
@@ -1192,5 +1187,35 @@ fn mark_fullscreen(h: isize, on: bool) {
                 let _ = list.MarkFullscreenWindow(HWND(h as _), on);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod local_path_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_containment_rejects_siblings_and_traversal() {
+        let base = std::env::temp_dir().join(format!("eaw-path-test-{}", std::process::id()));
+        let root = base.join("Mods avec espaces");
+        let sibling = base.join("Mods avec espaces-other");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let roots = vec![canonical(&root).unwrap()];
+        assert!(inside_roots(&root.join("Data"), &roots));
+        assert!(!inside_roots(&sibling, &roots));
+        assert!(!inside_roots(&root.join("..").join("Mods avec espaces-other"), &roots));
+        assert!(!inside_roots(&root.join("missing"), &roots));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&sibling, root.join("escape")).unwrap();
+            assert!(!inside_roots(&root.join("escape"), &roots));
+            let case_sibling = base.join("mods avec espaces");
+            if !case_sibling.exists() {
+                std::fs::create_dir(&case_sibling).unwrap();
+                assert!(!inside_roots(&case_sibling, &roots));
+            }
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
