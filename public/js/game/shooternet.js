@@ -327,8 +327,9 @@ export class ShooterNet {
       this.sent.set(id, e);
       out.push(e);
     }
+    // Removed without dying (a script despawn, a spawner or a soldier over the cap taken off): clients drop it too.
     for (const [id, u] of this.byId)
-      if (u.gone && !u.dead) {
+      if (u.gone && (!u.dead || u.squad?.scriptDespawned)) {
         this.events.push(['gone', id]);
         this.byId.delete(id);
       } else if (u.gone) this.byId.delete(id);
@@ -359,6 +360,8 @@ export class ShooterNet {
       if (sh) msg.fv = sh.freeRideIds();
       const cl = sh?.netClassRows();
       if (cl) msg.cl = cl;
+      const dm = sh?.netDummyRows();
+      if (dm) msg.dm = dm;
     }
     for (const p of this.peers) (this.session.sendFast ? this.session.sendFast(p, msg) : this.session.send(p, msg));
   }
@@ -518,6 +521,7 @@ export class ShooterNet {
       if (+m.TS > 0) sh.ticketStart = +m.TS;
     }
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;
+    if (Array.isArray(m.dm)) sh?.learnNet(m.dm);
     if (m.fv && typeof m.fv === 'object') {
       const mine = m.fv[this.game.me];
       this.freeRides = Array.isArray(mine) ? mine.map(v => +v || 0) : [];

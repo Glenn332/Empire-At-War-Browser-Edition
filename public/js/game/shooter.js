@@ -600,8 +600,8 @@ export class Shooter {
   }
 
   made(q) {
-    if (this.netClient) return;
     for (const m of q.members) this.veil(m);
+    if (this.netClient) return;
     this.learnDummy(q);
     this.learnSibling(q);
     if (this.mute.has(q) && q.members[0]) {
@@ -1269,6 +1269,25 @@ export class Shooter {
       if (u.holder) w.scene.remove(u.holder);
     }
     q.members.length = 0;
+  }
+
+  // What each company spawner was seen to make, for clients, which run no scripts: [spawner, [soldier, count]...].
+  netDummyRows() {
+    if (!this.dummyOf.size) return null;
+    return [...this.dummyOf].map(([t, L]) => [t.name, ...[...L].map(([k, n]) => [k.name, n])]);
+  }
+
+  learnNet(rows) {
+    for (const row of rows) {
+      const t = Array.isArray(row) && db.type(String(row[0]));
+      if (!t) continue;
+      const L = new Map();
+      for (const [name, n] of row.slice(1)) {
+        const k = db.type(String(name));
+        if (k) L.set(k, +n || 1);
+      }
+      if (L.size) this.dummyOf.set(t, L);
+    }
   }
 
   netClassRows() {
