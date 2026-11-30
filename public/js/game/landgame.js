@@ -805,6 +805,17 @@ export class LandGame {
     await loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e));
     await loadClashes().catch(() => null);
     this.brains = await Promise.all(this.factions.map(f => loadBrain(f).catch(() => null)));
+    // a story script hands a computer-run side to another AI player type (SWITCH_CONTROL)
+    this.switchLandControl = (side, playerTypeName) => {
+      if (!this.ai?.[side] || this.players[side]?.human) return false;
+      this.ai[side].playerType = playerTypeName;
+      loadBrain(this.factions[side], playerTypeName)
+        .then(brain => {
+          if (brain) this.brains[side] = brain;
+        })
+        .catch(() => {});
+      return true;
+    };
     this.goals = new URLSearchParams(location.search).has('oldai') ? null : new LandGoals(this);
     world.setWeather(env && env.weather);
     this.players.forEach((p, i) => {

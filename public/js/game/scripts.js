@@ -420,6 +420,23 @@ export class ScriptHost {
   fightingPlayer(p) {
     return !p.absent && p.id >= 0;
   }
+  // The sides a campaign faction is allied with both ways (Make_Ally from it and to it).
+  alliedSides(p) {
+    return new Set(
+      [...(p.relations || [])]
+        .filter(([other, ally]) => ally && this.fightingPlayer(other) && other.relations?.get(p) === true)
+        .map(([other]) => other.team)
+    );
+  }
+  // A land battle has a fixed set of sides plus the Hostile player (an enemy of all) and Neutral, so a faction a
+  // script brings in plays as Hostile when allied with no one and stands by as Neutral otherwise.
+  landStandIn(p, sides) {
+    const w = this.world,
+      player = sides.size ? w.neutral : w.hostile;
+    if (!player) return null;
+    p.battlePlayer = player;
+    return player;
+  }
   // The battle player of a campaign faction, once it has one (see inBattle).
   present(p) {
     return p?.absent ? p.battlePlayer || p : p;
@@ -430,18 +447,15 @@ export class ScriptHost {
   // attacks nor is attacked when allied with both sides (Thrawn's Revenge's Katana Fleet allies its Warlords with the
   // player and the enemy).
   inBattle(p) {
-    if (!p?.absent || this.land) return p;
+    if (!p?.absent) return p;
     if (p.battlePlayer) return p.battlePlayer;
+    const sides = this.alliedSides(p);
+    if (this.land) return this.landStandIn(p, sides);
     const w = this.world,
       neutral = w.neutral;
     if (!neutral?.team || !w.addPlayer || !w.addTeam) return null;
     const PlayerType = neutral.constructor,
       TeamType = neutral.team.constructor;
-    const sides = new Set(
-      [...(p.relations || [])]
-        .filter(([other, ally]) => ally && this.fightingPlayer(other) && other.relations?.get(p) === true)
-        .map(([other]) => other.team)
-    );
     let player;
     if (sides.size > 1) {
       const id = -2 - (w.bystanders ||= []).length;

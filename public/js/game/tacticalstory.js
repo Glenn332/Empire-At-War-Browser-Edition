@@ -255,14 +255,19 @@ export class TacticalStoryHost extends StoryPlots {
   // Hands a computer-run space player to the named AI player type (its goal sets and templates), as the galactic
   // reward does. Players run by a person, and land battles, are not switched here.
   switchControl(faction, playerTypeName) {
+    if (this.scripts?.land) {
+      const side = (this.game.factions || []).findIndex(name => key(name) === key(faction));
+      if (side < 0) return true; // no side of that faction in this land battle: nothing to hand over
+      return !!playerTypeName && !!this.game.switchLandControl?.(side, playerTypeName);
+    }
     const ai = (this.game.ais || []).find(candidate => key(candidate.player?.factionName) === key(faction));
     const player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === key(faction));
-    if (!player && !this.game.land) {
+    if (!player) {
       // no player of that faction here yet: it plays under this type once a script brings it in (ScriptHost.inBattle)
       if (playerTypeName) (this.pendingControl ||= new Map()).set(key(faction), playerTypeName);
       return true;
     }
-    if (!ai && player && !player.human && playerTypeName && !this.game.land && this.game.addComputerPlayer) {
+    if (!ai && player && !player.human && playerTypeName && this.game.addComputerPlayer) {
       player.aiPlayerType = playerTypeName;
       this.game.addComputerPlayer(player);
       return true;
