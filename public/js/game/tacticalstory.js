@@ -336,8 +336,6 @@ export class TacticalStoryHost extends StoryPlots {
       }
       case 'TUTORIAL_PLAYER':
       case 'LOAD_CAMPAIGN':
-      case 'PAUSE_GALACTIC':
-      case 'UNPAUSE_GALACTIC':
         // the galaxy's share: it takes these when the battle hands back
         this.galaxyReward(e);
         break;
@@ -508,7 +506,13 @@ export class TacticalStoryHost extends StoryPlots {
       me = key(game.human?.factionName || this.factionOf({ side: game.me })),
       lead = u => (u?.isSquad ? u.fighters?.[0] : u) || u,
       typeName = u => key((u.scriptType || u.type || lead(u)?.type)?.name),
-      all = [...(w.selectables?.() || []), ...[...(game.world.mapObjects?.values() || [])].flat()].filter(u => u && !u.dead),
+      // a squadron answers to its team container's name too (Rogue_Squadron_Space_Story_Container)
+      named = (list, u) => list.includes(typeName(u)) || (!!u.teamType && list.includes(key(u.teamType.name))),
+      // a fighter is an object of its own, as in the original: a named one inside a squadron (AotR's Rogue_1_XWing_story
+      // in Rogue Squadron) counts by its own type
+      all = [...(w.selectables?.() || []), ...[...(game.world.mapObjects?.values() || [])].flat()]
+        .filter(u => u && !u.dead)
+        .flatMap(u => (u.isSquad && u.fighters?.length > 1 ? [u, ...u.fighters.filter(f => f && !f.dead)] : [u])),
       mine = all.filter(u => !u.mapMarker && key(this.factionOf(u)) === me && !u.container && !u.inside);
     const names = s =>
       String(s || '')
@@ -518,11 +522,11 @@ export class TacticalStoryHost extends StoryPlots {
     for (const e of list) {
       if (e.plot?.owner && key(e.plot.owner) !== me) continue;
       const want = names(e.params[0]),
-        targets = all.filter(u => names(e.params[1]).includes(typeName(u))),
+        targets = all.filter(u => named(names(e.params[1]), u)),
         range = parseFloat(e.params[2]) || 0;
       if (!targets.length) continue;
       const near = mine.some(u => {
-        if (want.length && !want.includes(typeName(u))) return false;
+        if (want.length && !named(want, u)) return false;
         const a = lead(u);
         return targets.some(t => {
           const b = lead(t);

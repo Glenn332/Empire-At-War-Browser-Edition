@@ -431,6 +431,9 @@ class Game {
     world.bring = type => {
       this.bring(type);
     };
+    // set before the script host starts: it wraps this handler (kills reach STORY_TACTICAL_DESTROY and Lua death events),
+    // and an assignment after its async start would drop that wrapper
+    world.onEvent = (kind, data) => this.onEvent(kind, data);
     this.workerMode = this.wantsWorker();
     this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
     if (!this.workerMode && !new URLSearchParams(location.search).has('noscripts'))
@@ -485,7 +488,6 @@ class Game {
     audio.human = human;
     world.viewer = human;
     world.fog = this.setup.fog !== false;
-    world.onEvent = (kind, data) => this.onEvent(kind, data);
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant;
     world.campaign = !!this.setup.campaign;
@@ -773,7 +775,9 @@ class Game {
   // none here, and the view passes the end back to it.
   playStoryMovie(name, done) {
     const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
-    movies.play(name, { skippable: true });
+    // a full-screen movie over the command bar; the battle waits for it, as the original's movie mode does
+    movies.canvas.style.zIndex = '70';
+    movies.play(name, { skippable: true, pause: !this.setup?.net });
     movies.onFinish = typeof done === 'function' ? done : () => this.tacticalStory?.signal?.('STORY_MOVIE_DONE', name);
     return true;
   }
@@ -1159,7 +1163,10 @@ class Game {
         this.addRadarField(w, o);
       }
       if (!getModelData(o.type.str('Space_Model_Name'))) continue;
-      const scenery = o.type.bool('In_Background') || o.type.bool('Is_Decoration') || !o.type.behaviors().size;
+      // In_Background only says where an object draws: a tactical superweapon placed on the map (AotR's Endor Death
+      // Star, far out behind the battle) is still a unit the mission's scripts find and fire
+      const scenery =
+        (o.type.bool('In_Background') && !isTacticalSuperweapon(o.type)) || o.type.bool('Is_Decoration') || !o.type.behaviors().size;
       if (scenery) {
         if (!again) this.placeScenery(o);
         continue;

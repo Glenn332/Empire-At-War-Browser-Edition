@@ -809,7 +809,9 @@ export class LandGame {
     // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
     this.playStoryMovie = (name, done) => {
       const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
-      movies.play(name, { skippable: true });
+      // a full-screen movie over the command bar; the battle waits for it, as the original's movie mode does
+      movies.canvas.style.zIndex = '70';
+      movies.play(name, { skippable: true, pause: !this.setup?.net });
       movies.onFinish = typeof done === 'function' ? done : null;
       return true;
     };

@@ -1901,6 +1901,14 @@ function createdTeam(type) {
   return team && isSquadronType(team) && teamLeaderType(team) === type ? team : null;
 }
 
+// The team a squadron flies as when its Create_Team_Type is a container rather than a squadron (AotR's
+// Rogue_Squadron_Space_story makes Rogue_Squadron_Space_Story_Container): scripts and story events name that team.
+function squadronTeam(type) {
+  const name = type.str('Create_Team_Type').trim(),
+    team = name && db.type(name);
+  return team && team !== type && !isSquadronType(team) ? team : null;
+}
+
 export class Squad {
   constructor(world, type, player, x, y, heading) {
     this.world = world;
@@ -1908,6 +1916,7 @@ export class Squad {
     this.type = type;
     this.unitName = unitNameFor(type);
     this.teamOf = teamLeaderType(type);
+    this.teamType = squadronTeam(type);
     this.player = player;
     this.x = x;
     this.y = y;
@@ -4560,10 +4569,10 @@ export class World {
       return out;
     }
     const pad = range + UNIT_PAD,
-      x0 = Math.floor((at.x - pad) / UNIT_CELL),
-      x1 = Math.floor((at.x + pad) / UNIT_CELL),
-      y0 = Math.floor((at.y - pad) / UNIT_CELL),
-      y1 = Math.floor((at.y + pad) / UNIT_CELL);
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4640,10 +4649,10 @@ export class World {
     // Every unit sits in exactly one cell, so visiting each cell once visits each unit once.
     const gather = (at, range) => {
       const pad = range + reach,
-        x0 = Math.floor((at.x - pad) / UNIT_CELL),
-        x1 = Math.floor((at.x + pad) / UNIT_CELL),
-        y0 = Math.floor((at.y - pad) / UNIT_CELL),
-        y1 = Math.floor((at.y + pad) / UNIT_CELL);
+        x0 = Math.max(this.unitGridCells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+        x1 = Math.min(this.unitGridCells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+        y0 = Math.max(this.unitGridCells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+        y1 = Math.min(this.unitGridCells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
       for (let cellX = x0; cellX <= x1; cellX++)
         for (let cellY = y0; cellY <= y1; cellY++) {
           const key = cellX * 65536 + cellY;
@@ -4674,10 +4683,10 @@ export class World {
       return sk.best;
     }
     const pad = p.scan + UNIT_PAD,
-      x0 = Math.floor((p.x - pad) / UNIT_CELL),
-      x1 = Math.floor((p.x + pad) / UNIT_CELL),
-      y0 = Math.floor((p.y - pad) / UNIT_CELL),
-      y1 = Math.floor((p.y + pad) / UNIT_CELL);
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((p.x - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((p.x + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((p.y - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((p.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4720,10 +4729,10 @@ export class World {
       for (let i = this.unitGridN; i < this.units.length; i++) take(this.units[i]);
     } else if (ug && this.unitGridN <= this.units.length) {
       const pad = range + UNIT_PAD,
-        x0 = Math.floor((u.x - pad) / UNIT_CELL),
-        x1 = Math.floor((u.x + pad) / UNIT_CELL),
-        y0 = Math.floor((u.y - pad) / UNIT_CELL),
-        y1 = Math.floor((u.y + pad) / UNIT_CELL);
+        x0 = Math.max(this.unitGridCells.minX, Math.floor((u.x - pad) / UNIT_CELL)),
+        x1 = Math.min(this.unitGridCells.maxX, Math.floor((u.x + pad) / UNIT_CELL)),
+        y0 = Math.max(this.unitGridCells.minY, Math.floor((u.y - pad) / UNIT_CELL)),
+        y1 = Math.min(this.unitGridCells.maxY, Math.floor((u.y + pad) / UNIT_CELL));
       for (let ix = x0; ix <= x1; ix++)
         for (let iy = y0; iy <= y1; iy++) {
           const l = ug.get(ix * 65536 + iy);

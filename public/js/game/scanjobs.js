@@ -143,6 +143,7 @@ export class Grid {
   constructor() {
     this.cells = new Map();
     this.gen = -1;
+    this.span = [0, -1, 0, -1];
   }
 
   build(sh, n, gen) {
@@ -150,13 +151,25 @@ export class Grid {
     this.gen = gen;
     const cells = this.cells;
     for (const l of cells.values()) l.length = 0;
+    // the cells that hold anyone: a gather walks only those, however far a unit can shoot (AotR's Death Star)
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
     for (let i = 0; i < n; i++) {
       if (sh.ok[i] < 0) continue;
-      const k = Math.floor(sh.x[i] / UNIT_CELL) * 65536 + Math.floor(sh.y[i] / UNIT_CELL);
+      const cx = Math.floor(sh.x[i] / UNIT_CELL),
+        cy = Math.floor(sh.y[i] / UNIT_CELL);
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+      const k = cx * 65536 + cy;
       let l = cells.get(k);
       if (!l) cells.set(k, (l = []));
       l.push(i);
     }
+    this.span = [minX, maxX, minY, maxY];
   }
 
   gather(sh, u, out) {
@@ -168,10 +181,11 @@ export class Grid {
       ux = sh.x[u],
       uy = sh.y[u],
       pad = range + UNIT_PAD,
-      x0 = Math.floor((ux - pad) / UNIT_CELL),
-      x1 = Math.floor((ux + pad) / UNIT_CELL),
-      y0 = Math.floor((uy - pad) / UNIT_CELL),
-      y1 = Math.floor((uy + pad) / UNIT_CELL);
+      span = this.span,
+      x0 = Math.max(span[0], Math.floor((ux - pad) / UNIT_CELL)),
+      x1 = Math.min(span[1], Math.floor((ux + pad) / UNIT_CELL)),
+      y0 = Math.max(span[2], Math.floor((uy - pad) / UNIT_CELL)),
+      y1 = Math.min(span[3], Math.floor((uy + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = this.cells.get(ix * 65536 + iy);

@@ -168,9 +168,14 @@ export class ScriptHost {
       const before = this.world.onEvent;
       this.world.onEvent = (kind, data) => {
         before.call(this.world, kind, data);
-        if (kind === 'killed' && this.story)
+        if (kind === 'killed' && this.story) {
           for (const t of new Set([data.unit?.type?.name, data.unit?.squad?.type?.name].filter(Boolean)))
             this.story.signal('STORY_TACTICAL_DESTROY', t);
+          // a squadron's team container dies with the last of its fighters
+          const squad = data.unit?.squad;
+          if (squad?.teamType && !squad.fighters?.some(f => f !== data.unit && !f.dead))
+            this.story.signal('STORY_TACTICAL_DESTROY', squad.teamType.name);
+        }
       };
     }
     if (!this.land)
@@ -1541,7 +1546,8 @@ export class ScriptHost {
       for (const m of scriptMarkers(w)) if (!m.dead) out.push(m);
       return out;
     };
-    const ofType = (e, t) => e.type === t || e.scriptType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
+    const ofType = (e, t) =>
+      e.type === t || e.scriptType === t || e.teamType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
     // for story rewards: the wrapped objects of a type, in the order Find_All_Objects_Of_Type gives them
     this.objectsOfType = name => {
       const t = typeOf(name);
