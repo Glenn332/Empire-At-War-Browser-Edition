@@ -345,11 +345,13 @@ export class ScriptUI {
       }
       return true;
     }
-    // A player on another side clicked (or a script pressed a button for them): the story hears it on every machine,
+    // A player on another side clicked (or a script pressed a button for them): the story hears a click on every machine,
     // but this screen's buttons stay as its own player left them.
-    // (A forced press of one of the screen's own buttons never reaches the story, here or anywhere.)
+    // A forced press (FORCE_CLICK_GUI) never reaches the story's STORY_CLICK_GUI events, here or anywhere: menu scripts
+    // press their own reset buttons from inside the click handlers those events run (Thrawn's Revenge Reset_Era), and
+    // hearing the press would run the handler a second time and undo what it had just set.
     if ((net || forced) && this.game.uiPid !== undefined && this.game.sameSide?.(this.game.uiPid) === false) {
-      if (!(forced && this.nativeControls.get(key))) this.game.story?.clickGUI(key);
+      if (!forced) this.game.story?.clickGUI(key);
       return true;
     }
     const group = c.val('Group'),
@@ -402,7 +404,7 @@ export class ScriptUI {
       if (this.game.storyDialog?.opened) this.game.storyDialog.close();
       else this.game.storyDialog?.showSummary();
     }
-    this.game.story?.clickGUI(key);
+    if (!forced) this.game.story?.clickGUI(key);
     return true;
   }
 

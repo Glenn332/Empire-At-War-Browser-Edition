@@ -73,6 +73,13 @@ assert.equal(ui.forcedNativeDepth, 0, 'Callback failure restores input routing')
 pause.onclick = () => {};
 pause.click();
 assert.equal(signals.length, 3);
+// A mod menu script button (not a command bar button):Thrawn's Revenge presses Reset_Era from inside its own reset_era click
+// handler, so a forced press must not reach STORY_CLICK_GUI or the handler runs again and clears the era just set.
+comps.set('RESET_ERA', component);
+ui.click('Reset_Era', true);
+assert.equal(signals.length, 3, 'Forced press of a script button does not reach story click events');
+ui.click('Reset_Era');
+assert.deepEqual(signals.slice(3), ['RESET_ERA'], 'A real press of a script button still does');
 console.log(
   'Script UI clicks passed: native callbacks and sounds, real-input story signals, forced-input separation, nested callbacks and exception cleanup.'
 );
