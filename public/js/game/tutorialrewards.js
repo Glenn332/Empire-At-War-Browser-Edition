@@ -225,7 +225,7 @@ export function tutorialReward(host, e) {
       return true;
     case 'FORCE_CLICK_GUI':
       if (!present(p[0])) host.errors?.set(e.name, 'FORCE_CLICK_GUI failed due to incomplete parameters');
-      else if (!game.ui?.bar?.forceClick?.(p[0]) && !game.scriptUI?.click?.(p[0], true))
+      else if (!game.ui?.bar?.forceClick?.(p[0]) && !game.superweaponHUD?.bar?.forceClick?.(p[0]) && !game.scriptUI?.click?.(p[0], true))
         host.errors?.set(e.name, 'FORCE_CLICK_GUI failed due to invalid component name ' + p[0]);
       return true;
     case 'ENABLE_EVENT':

@@ -28,18 +28,22 @@ export class TacticalSuperweaponHUD {
       comps: assets.comps,
       shell: assets.superweapon.shell
     }));
-    this.button = bar.button('deathstar_switch', { nativeArtwork: true });
+    // the bar's own click path: a story can block the button (DISABLE_EVENT TUTORIAL_CLICK_GUI deathstar_switch, as AotR's
+    // Endor does until Endor may be destroyed) and hears the press (STORY_CLICK_GUI)
+    this.button = bar.button('deathstar_switch', {
+      nativeArtwork: true,
+      onClick: () => {
+        const manager = game.world.tacticalSuperweapons,
+          unit = manager.first(game.human);
+        if (this.clicked || !unit || !manager.ready(unit) || !manager.eligible()) return;
+        this.clicked = true;
+        this.elapsed = 0;
+        game.audio.play(unit.type.str('TSW_SFXEvent_GUI_Bttton_Press'));
+      }
+    });
     this.button.style.pointerEvents = 'auto';
     this.button.style.position = 'absolute';
     this.button.setAttribute('role', 'button');
-    this.button.onclick = () => {
-      const manager = game.world.tacticalSuperweapons,
-        unit = manager.first(game.human);
-      if (this.clicked || !unit || !manager.ready(unit) || !manager.eligible()) return;
-      this.clicked = true;
-      this.elapsed = 0;
-      game.audio.play(unit.type.str('TSW_SFXEvent_GUI_Bttton_Press'));
-    };
     const timer = (this.timer = document.createElement('div'));
     timer.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:0;transform-origin:0 0;z-index:12;pointer-events:none';
     document.body.appendChild(timer);
