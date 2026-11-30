@@ -953,10 +953,11 @@ function buildGeometry(model, g) {
   if (tan && bin && nrm && uv && !tan.some(v => v !== 0)) ({ tan, bin } = deriveTangents(pos, nrm, uv, indices, n));
   geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 3));
-  geo.setAttribute('binormal', new THREE.BufferAttribute(bin, 3));
+  // a positions-only parse (battle worker) has no other streams
+  if (nrm) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (tan) geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 3));
+  if (bin) geo.setAttribute('binormal', new THREE.BufferAttribute(bin, 3));
   if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();

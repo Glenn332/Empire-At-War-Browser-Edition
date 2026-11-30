@@ -160,8 +160,8 @@ export function uiMeshes(model) {
           x: bx + matrix[0] * x + matrix[1] * y + matrix[2] * z,
           y: by + matrix[4] * x + matrix[5] * y + matrix[6] * z,
           z: matrix[11] + matrix[8] * x + matrix[9] * y + matrix[10] * z,
-          u: uv[i * 2],
-          v: uv[i * 2 + 1]
+          u: uv ? uv[i * 2] : 0,
+          v: uv ? uv[i * 2 + 1] : 0
         });
       }
       const xs = verts.map(p => p.x),
