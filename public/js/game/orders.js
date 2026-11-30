@@ -818,8 +818,12 @@ export function attackSlots(ships, target, through = 0, maxEta) {
           hi = mid - 1;
         }
       }
-      if (!k) d = (lastOut ?? d) - 200;
-      else {
+      if (!k) {
+        // a ring that fits no one moves inward. The minimum attack distance can push the ring back out to where it
+        // was (an attack on a ship flown off the map, every spot outside), so step in at least 200 each time
+        const next = (lastOut ?? d) - 200;
+        d = next < d ? next : d - 200;
+      } else {
         for (const [e, p] of got.places) {
           out.set(e, { offset: { x: p.x - T.x, y: p.y - T.y }, pace: pace(e), meetAt });
           placed.push(e);
