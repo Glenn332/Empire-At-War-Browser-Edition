@@ -10,7 +10,7 @@ import { lighting } from '../model.js';
 // from inside read as a hollow shell), tinted `inside` and `cap`, repeated `insideRepeat` times over the hull's
 // texture space and `capRepeat` over a cap; times the map's light (its ambient plus `sun` of its sunlight, between
 // `dim` and `bright`), so it reads as a burnt solid mass in daylight and stays dark on a night map.
-const CHAR = { inside: 0xd8d0c8, cap: 0xffffff, bare: 0x5e5248, rows: 28, sun: 0.55, dim: 0.35, bright: 1.15, insideRepeat: 3, capRepeat: 5 };
+const CHAR = { inside: 0xd8d0c8, cap: 0xffffff, bare: 0x5e5248, rows: 44, cols: 10, rough: 0.035, sun: 0.55, dim: 0.35, bright: 1.15, insideRepeat: 3, capRepeat: 5 };
 let charTex = null;
 function charTexture(repeat) {
   if (!charTex) {
@@ -81,10 +81,13 @@ function charMaterial(uv, side, color) {
   return m;
 }
 
-// The cap across a break: the hull's section where the seam crosses it (segments in the plane's two other axes),
-// filled row by row between the section's outermost points in that row, so it follows the hull (a tower over a
-// deck stays a tower) and never reaches outside it.
-function capGeometry(segs, ax, bx, cx, at) {
+// The cap across a break: the hull's section where the break's plane crosses it (segments in the plane's two other
+// axes), filled row by row between the section's outermost points in that row, so it follows the hull (a tower
+// over a deck stays a tower) and never reaches outside it. The hull is cut exactly on the plane (see breakModel),
+// so the cap's rim meets the walls all round and a piece comes down closed. Inside its rim the cap is rough
+// (CHAR.rough of the section's size, in and out of the plane), a torn face rather than a sawn one. planeAt(b, c):
+// the plane's place on the long axis there; seed: its roughness.
+function capGeometry(segs, ax, bx, cx, planeAt, seed) {
   let c0 = Infinity,
     c1 = -Infinity;
   for (const s of segs) {
@@ -113,26 +116,38 @@ function capGeometry(segs, ax, bx, cx, at) {
       b0 = Math.min(b0, lo[r]);
       b1m = Math.max(b1m, hi[r]);
     }
-  const pos = [],
+  const M = CHAR.cols,
+    span = Math.max(b1m - b0, c1 - c0, 1e-3),
+    amp = span * CHAR.rough,
+    k1 = 6.283 * 2.3 / span,
+    k2 = 6.283 * 3.1 / span,
+    k3 = 6.283 * 7.7 / span,
+    rough = (bb, cc) => amp * (0.6 * Math.sin(bb * k1 + seed) * Math.sin(cc * k2 + seed * 1.7) + 0.4 * Math.sin(bb * k3 - cc * k3 * 0.8 + seed * 2.3)),
+    ok = r => r >= 0 && r <= n && hi[r] > lo[r],
+    pos = [],
     uv = [],
     v = new THREE.Vector3(),
-    put = (bb, cc) => {
-      v.setComponent(ax, at);
+    put = (r, j) => {
+      const cc = c0 + r * h,
+        bb = lo[r] + ((hi[r] - lo[r]) * j) / M,
+        // the rim stays on the plane (where the walls end), the inside is torn
+        rim = j === 0 || j === M || !ok(r - 1) || !ok(r + 1);
+      v.setComponent(ax, planeAt(bb, cc) + (rim ? 0 : rough(bb, cc)));
       v.setComponent(bx, bb);
       v.setComponent(cx, cc);
       pos.push(v.x, v.y, v.z);
-      uv.push((bb - b0) / Math.max(1e-3, b1m - b0), (cc - c0) / Math.max(1e-3, c1 - c0));
+      uv.push((bb - b0) / span, (cc - c0) / span);
     };
   for (let r = 0; r < n; r++) {
-    if (!(hi[r] > lo[r]) || !(hi[r + 1] > lo[r + 1])) continue;
-    const ca = c0 + r * h,
-      cb = ca + h;
-    put(lo[r], ca);
-    put(hi[r], ca);
-    put(hi[r + 1], cb);
-    put(lo[r], ca);
-    put(hi[r + 1], cb);
-    put(lo[r + 1], cb);
+    if (!ok(r) || !ok(r + 1)) continue;
+    for (let j = 0; j < M; j++) {
+      put(r, j);
+      put(r, j + 1);
+      put(r + 1, j + 1);
+      put(r, j);
+      put(r + 1, j + 1);
+      put(r + 1, j);
+    }
   }
   if (!pos.length) return null;
   const g = new THREE.BufferGeometry();
@@ -142,6 +157,24 @@ function capGeometry(segs, ax, bx, cx, at) {
   g.computeBoundingSphere();
   return g;
 }
+
+// A triangle (as weights of its three corners) clipped to where g >= 0.
+function clipPoly(poly, g) {
+  const out = [];
+  for (let j = 0; j < poly.length; j++) {
+    const P = poly[j],
+      Q = poly[(j + 1) % poly.length],
+      gp = g(P),
+      gq = g(Q);
+    if (gp >= 0) out.push(P);
+    if (gp >= 0 !== gq >= 0) {
+      const f = gp / (gp - gq);
+      out.push([P[0] + (Q[0] - P[0]) * f, P[1] + (Q[1] - P[1]) * f, P[2] + (Q[2] - P[2]) * f]);
+    }
+  }
+  return out;
+}
+
 const oneSided = new WeakMap();
 function frontOnly(mat) {
   if (mat.side !== THREE.DoubleSide) return mat;
@@ -231,21 +264,21 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     lo = _box.min.getComponent(ax),
     len = Math.max(1e-3, size.getComponent(ax)),
     seams = [];
-  // each seam: where along the axis (spread a little off even), and its wave across the hull
+  // each seam: a plane across the long axis (where along it, spread a little off even, and tilted a little across
+  // the hull, never enough to cross the next), and its cap's roughness
+  const bmid = _box.min.getComponent(bx) + size.getComponent(bx) / 2,
+    cmid = _box.min.getComponent(cx) + size.getComponent(cx) / 2,
+    sb = Math.max(1e-3, size.getComponent(bx)),
+    sc = Math.max(1e-3, size.getComponent(cx));
   for (let k = 1; k < n; k++)
     seams.push({
       at: (k + (rnd() - 0.5) * 0.5) / n,
-      amp: (0.25 + rnd() * 0.35) / n,
-      fb: (2 + rnd() * 5) / Math.max(1e-3, size.getComponent(bx)),
-      fc: (2 + rnd() * 5) / Math.max(1e-3, size.getComponent(cx)),
-      pb: rnd() * 6.283,
-      pc: rnd() * 6.283
+      gb: ((rnd() - 0.5) * 0.4) / n,
+      gc: ((rnd() - 0.5) * 0.4) / n,
+      seed: rnd() * 100
     });
-  const pieceOf = (t, b, c) => {
-    let i = 0;
-    for (const s of seams) if (t > s.at + s.amp * 0.5 * (Math.sin(b * s.fb + s.pb) + Math.sin(c * s.fc + s.pc))) i++;
-    return i;
-  };
+  // which side of a seam a point is on (along the axis, 0 to 1 over the hull): above 0 past it
+  const side = (s, t, bb, cc) => t - s.at - (s.gb * (bb - bmid)) / sb - (s.gc * (cc - cmid)) / sc;
   const parts = Array.from({ length: n }, () => ({ meshes: [], box: new THREE.Box3() })),
     cuts = seams.map(() => []);
   for (const m of meshes) {
@@ -253,48 +286,114 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
       pos = g.attributes.position,
       R = rel.get(m),
       nv = pos.count,
-      T = new Float32Array(nv),
+      F = seams.map(() => new Float32Array(nv)),
       B = new Float32Array(nv),
       Cc = new Float32Array(nv);
     for (let v = 0; v < nv; v++) {
       _p.fromBufferAttribute(pos, v).applyMatrix4(R);
-      T[v] = (_p.getComponent(ax) - lo) / len;
+      const t = (_p.getComponent(ax) - lo) / len;
       B[v] = _p.getComponent(bx);
       Cc[v] = _p.getComponent(cx);
+      seams.forEach((s, k) => (F[k][v] = side(s, t, B[v], Cc[v])));
     }
     const idx = g.index,
       count = idx ? idx.count : nv,
-      lists = parts.map(() => []);
+      lists = parts.map(() => []),
+      // skinned parts move by their bones, so they go whole to one piece; the rest are cut exactly on the planes
+      whole = !!m.isSkinnedMesh || !!m.material?.defines?.SKINNED,
+      extra = [],
+      // a point of the triangle (weights of a, b, c) as a vertex: a corner itself, or a new one
+      vert = (a, b, c, w) => {
+        if (w[0] > 0.9999) return a;
+        if (w[1] > 0.9999) return b;
+        if (w[2] > 0.9999) return c;
+        extra.push(a, b, c, w[0], w[1], w[2]);
+        return nv + extra.length / 6 - 1;
+      };
     // (the hull's section at each seam, from the opaque hull parts: what the caps fill)
     const hull = !m.userData.cap && !!m.material && !m.material.transparent && !m.material.userData?.additive && !m.material.userData?.alpha;
     for (let t = 0; t + 2 < count; t += 3) {
       const a = idx ? idx.getX(t) : t,
         b = idx ? idx.getX(t + 1) : t + 1,
         c = idx ? idx.getX(t + 2) : t + 2;
-      lists[pieceOf((T[a] + T[b] + T[c]) / 3, (B[a] + B[b] + B[c]) / 3, (Cc[a] + Cc[b] + Cc[c]) / 3)].push(a, b, c);
+      if (whole) {
+        let i = 0;
+        for (let k = 0; k < seams.length; k++) if (F[k][a] + F[k][b] + F[k][c] > 0) i++;
+        lists[i].push(a, b, c);
+      } else
+        for (let i = 0; i < n; i++) {
+          const below = i > 0 ? F[i - 1] : null,
+            above = i < n - 1 ? F[i] : null;
+          if ((below && below[a] < 0 && below[b] < 0 && below[c] < 0) || (above && above[a] > 0 && above[b] > 0 && above[c] > 0)) continue;
+          if ((!below || (below[a] >= 0 && below[b] >= 0 && below[c] >= 0)) && (!above || (above[a] <= 0 && above[b] <= 0 && above[c] <= 0))) {
+            lists[i].push(a, b, c);
+            continue;
+          }
+          let poly = [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1]
+          ];
+          if (below) poly = clipPoly(poly, w => w[0] * below[a] + w[1] * below[b] + w[2] * below[c]);
+          if (above && poly.length >= 3) poly = clipPoly(poly, w => -(w[0] * above[a] + w[1] * above[b] + w[2] * above[c]));
+          if (poly.length < 3) continue;
+          const ids = poly.map(w => vert(a, b, c, w));
+          for (let j = 1; j + 1 < ids.length; j++) lists[i].push(ids[0], ids[j], ids[j + 1]);
+        }
       if (!hull) continue;
       seams.forEach((s, k) => {
         const tri = [a, b, c],
-          hit = [];
+          hit = [],
+          f = F[k];
         for (let e = 0; e < 3; e++) {
           const i = tri[e],
             j = tri[(e + 1) % 3],
-            di = T[i] - s.at,
-            dj = T[j] - s.at;
-          if ((di < 0) === (dj < 0)) continue;
-          const f = di / (di - dj);
-          hit.push(B[i] + (B[j] - B[i]) * f, Cc[i] + (Cc[j] - Cc[i]) * f);
+            di = f[i],
+            dj = f[j];
+          if (di < 0 === dj < 0) continue;
+          const q = di / (di - dj);
+          hit.push(B[i] + (B[j] - B[i]) * q, Cc[i] + (Cc[j] - Cc[i]) * q);
         }
         if (hit.length === 4) cuts[k].push(hit);
       });
     }
+    // the new vertices on the cuts: every attribute weighed from the triangle's corners (an index-like one, as
+    // bones, taken from the heaviest corner)
+    let attrs = g.attributes,
+      total = nv;
+    if (extra.length) {
+      const ne = extra.length / 6;
+      total = nv + ne;
+      attrs = {};
+      for (const name in g.attributes) {
+        const A = g.attributes[name],
+          S = A.itemSize,
+          out = new Float32Array(total * S),
+          get = (v, k) => (k === 0 ? A.getX(v) : k === 1 ? A.getY(v) : k === 2 ? A.getZ(v) : A.getW(v)),
+          pick = /index/i.test(name);
+        for (let v = 0; v < nv; v++) for (let k = 0; k < S; k++) out[v * S + k] = get(v, k);
+        for (let e = 0; e < ne; e++) {
+          const o = e * 6,
+            va = extra[o],
+            vb = extra[o + 1],
+            vc = extra[o + 2],
+            wa = extra[o + 3],
+            wb = extra[o + 4],
+            wc = extra[o + 5],
+            top = wa >= wb && wa >= wc ? va : wb >= wc ? vb : vc;
+          for (let k = 0; k < S; k++) out[(nv + e) * S + k] = pick ? get(top, k) : get(va, k) * wa + get(vb, k) * wb + get(vc, k) * wc;
+        }
+        attrs[name] = new THREE.BufferAttribute(out, S);
+      }
+    }
+    const P3 = attrs.position;
     lists.forEach((L, i) => {
       if (!L.length) return;
       const geo = new THREE.BufferGeometry();
-      for (const name in g.attributes) geo.setAttribute(name, g.attributes[name]);
-      geo.setIndex(new THREE.BufferAttribute(nv > 65535 ? new Uint32Array(L) : new Uint16Array(L), 1));
+      for (const name in attrs) geo.setAttribute(name, attrs[name]);
+      geo.setIndex(new THREE.BufferAttribute(total > 65535 ? new Uint32Array(L) : new Uint16Array(L), 1));
       const bb = new THREE.Box3();
-      for (const v of L) bb.expandByPoint(_p.fromBufferAttribute(pos, v));
+      for (const v of L) bb.expandByPoint(_p.fromBufferAttribute(P3, v));
       geo.boundingBox = bb;
       geo.boundingSphere = bb.getBoundingSphere(new THREE.Sphere());
       geo.userData = g.userData;
@@ -307,8 +406,10 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     quat = new THREE.Quaternion(),
     scl = new THREE.Vector3();
   obj.matrixWorld.decompose(pos, quat, scl);
-  // the caps: one across each seam, shared by the pieces either side of it
-  const caps = seams.map((s, k) => capGeometry(cuts[k], ax, bx, cx, lo + s.at * len));
+  // the caps: one across each seam, shared by the pieces either side of it (on the seam's own tilted plane)
+  const caps = seams.map((s, k) =>
+    capGeometry(cuts[k], ax, bx, cx, (bb, cc) => lo + (s.at + (s.gb * (bb - bmid)) / sb + (s.gc * (cc - cmid)) / sc) * len, s.seed)
+  );
   parts.forEach((P, i) => {
     P.caps = [caps[i - 1], caps[i]].filter(Boolean);
   });
