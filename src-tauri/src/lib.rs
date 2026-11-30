@@ -892,7 +892,7 @@ impl Server {
                                     e.file_name().to_string_lossy(),
                                     m.is_dir(),
                                     if m.is_dir() { 0 } else { m.len() },
-                                    e.path()
+                                    e.path().to_string_lossy()
                                 ]))
                             })
                             .collect();

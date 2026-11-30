@@ -2,6 +2,8 @@ import { inApp } from './platform.js';
 export { inApp };
 
 const q = path => 'path=' + encodeURIComponent(path);
+// older app builds list names without the child's path; nightly pages can run on them
+const join = (dir, name) => dir.replace(/[\\/]+$/, '') + (dir.includes('/') && !dir.includes('\\') ? '/' : '\\') + name;
 const notFound = n => new DOMException(n + ' was not found', 'NotFoundError');
 
 class LocalBlob {
@@ -53,8 +55,8 @@ export function localFolder(
       .then(async r => {
         if (!r.ok) throw new Error(`could not read the folder ${path} (${r.status})`);
         const m = new Map();
-        for (const [n, dir, size, childPath] of await r.json())
-          m.set(n.toLowerCase(), dir ? localFolder(childPath, n) : file(childPath, n, size));
+        for (const [n, dir, size, child = join(path, n)] of await r.json())
+          m.set(n.toLowerCase(), dir ? localFolder(child, n) : file(child, n, size));
         return m;
       })
       .catch(e => {
