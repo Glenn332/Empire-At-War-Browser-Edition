@@ -124,7 +124,13 @@ export function spaceRetreat(game, cb) {
       if (!lost) e.retreated = true;
       w.removeUnit(e);
     },
-    end: enemy => game.tacticalVictory.request(enemy.team, 12, 210),
+    // A finished retreat clears a story's hold on victory (ENABLE_VICTORY 0) before the other side wins, as the original
+    // does: AotR's Endor (Empire) holds victory all battle and ends with the Empire retreating.
+    end: enemy => {
+      const holder = game.world.tacticalSuperweapons || game.tacticalStory;
+      if (holder) holder.disableDepth = 0;
+      game.tacticalVictory.request(enemy.team, 12, 210);
+    },
     play: (sfx, p) => {
       if (p === game.human && sfx) game.audio.play(sfx);
     },

@@ -105,6 +105,15 @@ export function linkedTacticalSetup(game, request) {
       station: null,
       tech: g.players.find(p => p.faction === owners[1])?.tech || 0
     };
+  // The story battle's hero (LINK_TACTICAL parameter 6) fights for the attacker in a sandbox battle: the original hands
+  // it to the attacker's forces, and mission scripts find it without spawning it (AotR's Endor: Rogue Squadron for the
+  // Rebels, the E_TIE_Defender_S scout for the Empire). One already in the attacking fleet is not doubled.
+  if (
+    request.sandbox &&
+    request.hero &&
+    !attacker.units.some(u => key(u.type) === key(request.hero) || key(u.company) === key(request.hero))
+  )
+    attacker.units.push({ gid: 'hero', type: request.hero, markerId: -1, pathfinder: false });
   const defending = owners[1];
   if (request.sandbox && humanSide(defending)) {
     if (space) {

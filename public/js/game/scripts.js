@@ -1756,8 +1756,17 @@ export class ScriptHost {
     };
     const reinforceUnit = L => {
       const t = typeOf(vm.get(1, L)),
-        at = this.at(vm.get(2, L)),
+        where = vm.get(2, L),
+        at = this.at(where),
         p = this.inBattle(playerOf(vm.get(3, L)));
+      // With true/false for the position the unit does not drop in: it joins the player's reinforcement pool (the
+      // original puts it in the conflict's galactic fleet), for Spawn_From_Reinforcement_Pool or the player to bring in.
+      // AotR's Endor (Empire) adds the Executor this way and takes it straight out of the pool.
+      if (t && p && typeof where === 'boolean') {
+        (p.reinforcements ||= []).push(t);
+        vm.push(undefined, L);
+        return 1;
+      }
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
