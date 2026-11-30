@@ -2748,8 +2748,8 @@ export class GalacticGame {
     if ((r.layout || cmd.c === 'marker') && this.baseLayout?.open) this.baseLayout.refresh();
     return r;
   }
-  hashState() {
-    return galaxyHash(this);
+  hashState(keep = null) {
+    return galaxyHash(this, keep);
   }
   get localPid() {
     return (this.setup.players || []).findIndex(p => p.human && p.peer === this.setup.net?.me);
