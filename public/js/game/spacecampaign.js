@@ -246,7 +246,9 @@ export function campaignVictoryStep(game) {
     ...game.tacticalCampaign?.result(game.campaignBook),
     sides: game.setup.teamFactions.slice(),
     victoryType: result.type,
-    globalValues: plainGlobalValues(game.scripts?.values)
+    globalValues: plainGlobalValues(game.scripts?.values),
+    ...(game.world.powerOverrides ? { powers: game.world.powerOverrides } : {}),
+    ...(game.tacticalStory?.galaxyRewards?.length ? { galaxyRewards: game.tacticalStory.galaxyRewards.slice() } : {})
   };
 }
 
@@ -276,6 +278,7 @@ export function campaignWorldState(game) {
     retreatMarker: w.retreatMarker || null,
     overrunSides: (w.overrunSides || []).map(t => w.teams.indexOf(t)),
     market: w.market || null,
+    powers: w.powerOverrides || null,
     tacticalSessions: w.tacticalSessions || null,
     reinforcementsOff: w.reinforcementsOff ? [...w.reinforcementsOff] : null
   };

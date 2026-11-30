@@ -274,6 +274,13 @@ export class LandUI {
       get paused() {
         return game.paused;
       },
+      // the story hears button clicks (STORY_CLICK_GUI) and can block them (DISABLE_EVENT TUTORIAL_CLICK_GUI)
+      get tacticalStory() {
+        return game.tacticalStory;
+      },
+      get storyButtonsOff() {
+        return game.storyButtonsOff;
+      },
       togglePause: () => game.togglePause(),
       toggleMenu: () => game.toggleMenu(),
       setSpeed: s => game.setSpeed(s),

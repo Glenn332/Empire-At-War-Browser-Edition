@@ -10,6 +10,7 @@ import { defeatHeroStory } from './galacticbattleevents.js';
 import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
+import { campaignPowers, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
 const key = s => String(s || '').toUpperCase();
 const integer = (s, d = 0) => (s === undefined || s === '' ? d : parseInt(s, 10) || 0);
@@ -145,6 +146,7 @@ export function linkedTacticalSetup(game, request) {
       planetOwner: defender.weapons?.length ? defending : null,
       planetWeapons: defender.weapons || [],
       globalValues: game.globalValues?.() || {},
+      abilityOverrides: campaignPowers(g.players),
       // the players of a story battle are the campaign's own, with their galactic credits
       treasury: game.tacticalTreasury?.({ attacker: request.attacker, defender: request.defender, p: p.index }) || null,
       bombingRun: space ? null : orbitBombingRun(g, p.index, request.attacker),
@@ -269,6 +271,8 @@ export function finishLinkedTactical(game, session, result) {
     if (game.story && (result.storyFlags || result.galaxy?.storyFlags))
       game.story.flags = new StoryFlags(result.storyFlags || result.galaxy.storyFlags);
     takeBattleGlobalValues(game.story, result.globalValues);
+    takeBattlePowers(game.galaxy.players, result.powers);
+    replayGalaxyRewards(game.story, result.galaxyRewards);
     if (result.credits) game.applyTacticalCredits?.(result);
     game.battle = null;
     missionResult(game, request, winner === 0);
@@ -289,6 +293,8 @@ export function finishLinkedTactical(game, session, result) {
   if (game.story && (result.storyFlags || result.galaxy?.storyFlags))
     game.story.flags = new StoryFlags(result.storyFlags || result.galaxy.storyFlags);
   takeBattleGlobalValues(game.story, result.globalValues);
+  takeBattlePowers(game.galaxy.players, result.powers);
+  replayGalaxyRewards(game.story, result.galaxyRewards);
   if (result.credits) game.applyTacticalCredits?.(result);
   const alive = new Set(result.alive || []),
     marked = new Set(result.markedDead || []);

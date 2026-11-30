@@ -12,6 +12,7 @@ import { heightAt, CELL, paveTerrain } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 import { surfaceAt, surfaceStatus, surfaceLight, surfaceEffect, NO_SURFACE, SURFACE_KEY } from './landsurface.js';
 import { CombatMods, MOD, combatBonus, LAND, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
+import { powerOn } from './battlepowers.js';
 import { animKinds } from './animkinds.js';
 import { tacticalCost, padCost, tacticalRules } from './tacticalrules.js';
 import { LandPaths } from './landpath.js';
@@ -1277,6 +1278,7 @@ export class LandWorld {
     for (let i = 0; i < h.defs.length; i++) {
       const d = h.defs[i];
       if (u === h.host && !d.self) continue;
+      if ((d.initially === false || this.powerOverrides) && !powerOn(this, this.factions[h.side], h.type.name, d.name, d.initially !== false)) continue;
       if (!bonusTypeFits(d, u.type)) continue;
       if (!bonusOwnerFits(d, u.side >= 0 ? this.factions[u.side] : '', this.ally(h.side, u.side))) continue;
       for (const [t, v] of d.mods) {
@@ -1287,6 +1289,17 @@ export class LandWorld {
       }
     }
     if (hit && h.hit) h.hit.push(u);
+  }
+  // A story power switched a bonus of this type on or off: its holders take their bonuses back and give them again.
+  refreshBonuses(type) {
+    for (const h of this.bonusHolders) {
+      if (h.type !== type) continue;
+      if (h.hit) {
+        for (const u of h.hit) if (!u.dead) for (const k of h.keys) this.dropCombatMod(u, k);
+        h.hit.length = 0;
+      } else for (const u of this.units) if (!u.dead) for (const k of h.keys) this.dropCombatMod(u, k);
+      if (!(h.host && (h.host.dead || h.host.gone))) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
+    }
   }
   syncCombatBonuses() {
     const units = this.units,

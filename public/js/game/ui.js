@@ -1805,6 +1805,8 @@ export class UI {
       if (m.y < edge) py += 1;
       else if (m.y > this.r.height - edge) py -= 1;
     }
+    // a story's SCROLL_LOCK holds the camera still
+    if (this.game.scrollLocked) px = py = 0;
     if (this.direct) {
       px = py = 0;
       this.driveDirect();

@@ -535,6 +535,7 @@ class Game {
           );
       this.campaignBook.called = new Map();
       world.market = cbk.blackMarket || {};
+      if (cbk.abilityOverrides && Object.keys(cbk.abilityOverrides).length) world.powerOverrides = JSON.parse(JSON.stringify(cbk.abilityOverrides));
       if (cbk.treasury) {
         world.tacticalSessions = [];
         for (const p of world.players) {
@@ -766,6 +767,15 @@ class Game {
     diag.detach(this.renderer?.renderer);
     if (this.renderer) spareRenderer = this.renderer.dispose(keep);
     if (window.game === this) window.game = null;
+  }
+
+  // START_MOVIE from a battle story. `done` lets STORY_MOVIE_DONE fire; with the story on the battle thread there is
+  // none here, and the view passes the end back to it.
+  playStoryMovie(name, done) {
+    const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
+    movies.play(name, { skippable: true });
+    movies.onFinish = typeof done === 'function' ? done : () => this.tacticalStory?.signal?.('STORY_MOVIE_DONE', name);
+    return true;
   }
 
   playScriptMovie(name) {
@@ -1671,6 +1681,8 @@ class Game {
     this.advisorEnabled = s.advisor || undefined;
     this.world.fog = s.fog;
     this.setup.fog = s.fog;
+    if (s.market) this.world.market = s.market;
+    this.world.powerOverrides = s.powers || undefined;
     if (!!this.skirmishRules !== s.skirmishRules) {
       this.skirmishRules = s.skirmishRules;
       this.world.tacticalRules = setSkirmishRules(s.skirmishRules);

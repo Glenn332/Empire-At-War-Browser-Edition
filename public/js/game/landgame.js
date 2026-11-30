@@ -159,6 +159,7 @@ import { pressed, held, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, 
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { TacticalMovies } from './tacticalmovies.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -805,6 +806,13 @@ export class LandGame {
     await loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e));
     await loadClashes().catch(() => null);
     this.brains = await Promise.all(this.factions.map(f => loadBrain(f).catch(() => null)));
+    // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
+    this.playStoryMovie = (name, done) => {
+      const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
+      movies.play(name, { skippable: true });
+      movies.onFinish = typeof done === 'function' ? done : null;
+      return true;
+    };
     // a story script hands a computer-run side to another AI player type (SWITCH_CONTROL)
     this.switchLandControl = (side, playerTypeName) => {
       if (!this.ai?.[side] || this.players[side]?.human) return false;
@@ -1011,6 +1019,8 @@ export class LandGame {
       );
     if (setup.campaign) await loadBlackMarket();
     if (setup.campaign) world.market = this.factions.map(f => setup.campaign.blackMarket?.[f] || []);
+    if (setup.campaign?.abilityOverrides && Object.keys(setup.campaign.abilityOverrides).length)
+      world.powerOverrides = JSON.parse(JSON.stringify(setup.campaign.abilityOverrides));
     if (setup.campaign) world.defenderSide = setup.campaign.defender.side;
     setupBombard(world, setup.campaign || null);
     if (setup.campaign) {
@@ -3331,6 +3341,8 @@ export class LandGame {
         f = Math.max(-1, Math.min(1, f));
         r = Math.max(-1, Math.min(1, r));
       }
+      // a story's SCROLL_LOCK holds the camera still
+      if (this.scrollLocked) f = r = 0;
       v.x += (fx * f + fy * r) * sp;
       v.y += (fy * f - fx * r) * sp;
       if (held(k, 'ROTATE_LEFT')) v.yaw -= real * 1.2;
@@ -4575,6 +4587,8 @@ export class LandGame {
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
       if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
+      if (this.campaignOutcome && this.world.powerOverrides) this.campaignOutcome.powers = this.world.powerOverrides;
+      if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
       if (ownEnd) {

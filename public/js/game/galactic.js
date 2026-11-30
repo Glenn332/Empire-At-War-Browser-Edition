@@ -122,6 +122,7 @@ import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
+import { campaignPowers, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
 
 // the planet labels on the galaxy map show income with its sign, "+12" or "-3", as in the original game
@@ -3156,6 +3157,7 @@ export class GalacticGame {
         autoResolve: this.autoResolveFor(b),
         galacticPerceptions: this.galacticPerceptions(b),
         globalValues: this.globalValues(),
+        abilityOverrides: campaignPowers(this.galaxy.players),
         treasury: this.tacticalTreasury(b),
         tech: this.techLevels(),
         blackMarket: this.blackMarketOwned(),
@@ -3181,6 +3183,8 @@ export class GalacticGame {
 
   applyResult(r) {
     takeBattleGlobalValues(this.story, r.globalValues);
+    takeBattlePowers(this.galaxy.players, r.powers);
+    replayGalaxyRewards(this.story, r.galaxyRewards);
     for (const record of r.storyDelayed || []) this.story?.queueDelayed(record);
     const host = this.galaxy.planets[r.planet];
     if (host)
@@ -3463,6 +3467,7 @@ export class GalacticGame {
         storyPlots,
         galacticPerceptions: this.galacticPerceptions(b),
         globalValues: this.globalValues(),
+        abilityOverrides: campaignPowers(this.galaxy.players),
         treasury: this.tacticalTreasury(b),
         orbitOwners: [...new Set(g.fleets.filter(f => f.planet === b.p && !f.leg && f.units.length).map(f => f.owner))],
         bombingRun: orbitBombingRun(g, b.p, b.attacker),

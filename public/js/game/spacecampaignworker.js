@@ -70,6 +70,10 @@ function presentation(game, events) {
     return true;
   };
   game.ui = { refresh: tell('ui', 'refresh') };
+  game.playStoryMovie = name => {
+    tell('game', 'playStoryMovie')(String(name));
+    return true;
+  };
   // Linked mission scripts: the camera, screen effects, controls lock, music and movies are the page's; suspending
   // the AI and lifting units onto the cinematic layer change the battle and stay here.
   const cinematic = (op, ...a) => events.push(['game', 'cinematicCall', [op, ...a.map(x => plain(x))]]);
@@ -138,6 +142,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
   w.retreatMarker = cs.retreatMarker;
   w.overrunSides = (cs.overrunSides || []).map(i => w.teams[i]).filter(Boolean);
   w.market = cs.market || {};
+  if (cs.powers) w.powerOverrides = cs.powers;
   if (cs.tacticalSessions) w.tacticalSessions = cs.tacticalSessions;
   if (cs.reinforcementsOff) w.reinforcementsOff = new Set(cs.reinforcementsOff);
   game.over = false;
@@ -234,6 +239,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       if (c.clickGUI) story.clickGUI(c.clickGUI);
       if (c.select) for (const name of c.select) story.signal('STORY_SELECT_UNIT', name);
       if (c.speechDone) story.signal('STORY_SPEECH_DONE', c.speechDone);
+      if (c.movieDone) (story.moviesDone ||= []).push(String(c.movieDone));
       if (c.flags) story.flags = new StoryFlags(c.flags);
       if (c.escape) game.scripts?.storyEscape?.();
     },
@@ -255,7 +261,9 @@ export async function campaignBattle(game, m, refs, thing, events) {
         reinforcements: game.reinforcementsEnabled || null,
         advisor: game.advisorEnabled || null,
         fog: !!w.fog,
-        skirmishRules: !!game.skirmishRules
+        skirmishRules: !!game.skirmishRules,
+        market: w.market || null,
+        powers: w.powerOverrides || null
       });
       if (state !== shown) {
         shown = state;

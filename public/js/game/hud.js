@@ -12,6 +12,7 @@ import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js'
 import { parseAbilities } from './abilities.js';
 import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
 import { abilityLocked } from './blackmarket.js';
+import { powerSwitchedOff } from './battlepowers.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
@@ -706,14 +707,26 @@ export class CommandBar {
     b.onmouseenter = () => {
       if (!b.classList.contains('dis')) this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
     };
-    b.onclick = () => {
-      if (b.classList.contains('dis')) return;
+    b._press = () => {
       this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
       // story plots can wait on a command bar button (STORY_CLICK_GUI), as Thrawn's Revenge's Instant Action does
       this.game.tacticalStory?.clickGUI?.(name);
       if (onClick) onClick();
     };
+    b.onclick = () => {
+      if (b.classList.contains('dis') || this.game.storyButtonsOff?.has(name.toUpperCase())) return;
+      b._press();
+    };
+    (this.named ||= new Map()).set(name.toUpperCase(), b);
     return b;
+  }
+
+  // FORCE_CLICK_GUI: a story presses a command bar button by its component name, whatever state it is in.
+  forceClick(name) {
+    const b = this.named?.get(String(name || '').trim().toUpperCase());
+    if (!b?.isConnected) return false;
+    b._press();
+    return true;
   }
 
   abilityAt(n) {
@@ -1863,6 +1876,7 @@ export class CommandBar {
       b.classList.toggle(
         'off',
         (!!def.mustBuy && abilityLocked(this.world.campaign, def, this.world.marketOf(units[0]))) ||
+          (!!this.world.powerOverrides && units.every(u => powerSwitchedOff(this.world, u.player?.factionName ?? this.world.factions?.[u.side], u.type, def))) ||
           (!!this.world.abilityBlocked && units.every(u => u.dead || this.world.abilityBlocked(u, def.kind)))
       );
       const cd =

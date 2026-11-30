@@ -50,6 +50,7 @@ import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscor
 import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
+import { powerOn } from './battlepowers.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -2270,6 +2271,7 @@ export class World {
       const d = h.defs[i];
       if (u === h.host && !d.self && !h.carried) continue;
       if (h.hosts && !d.self && h.hosts.has(u) && h.hosts.size < 2) continue;
+      if ((d.initially === false || this.powerOverrides) && !powerOn(this, h.owner.factionName, h.type.name, d.name, d.initially !== false)) continue;
       if (!bonusTypeFits(d, u.type, h.alias && u.type.parent ? u.type.parent.name.toUpperCase() : '')) continue;
       if (!bonusOwnerFits(d, u.player.factionName, h.owner.team === u.player.team)) continue;
       const m = (u.cmods ||= new CombatMods());
@@ -2284,6 +2286,24 @@ export class World {
       h.hit.push(u);
     }
     u.applyBonuses();
+  }
+
+  // A story power switched a bonus of this type on or off: every holder of it takes its bonuses back and gives
+  // them again under the new switch.
+  refreshBonuses(type) {
+    for (const h of this.bonusHolders) {
+      if (h.type !== type) continue;
+      const hit = h.hosts ? [...h.hit] : h.hit || [];
+      for (const u of hit) {
+        if (u.dead || !u.cmods) continue;
+        let gone = false;
+        for (const k of h.keys) if (u.cmods.drop(k)) gone = true;
+        if (gone) u.applyBonuses();
+      }
+      if (h.hosts) h.hit.clear();
+      else if (h.hit) h.hit = [];
+      if (h.hosts ? h.hosts.size > 0 : !h.host || !h.host.dead) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
+    }
   }
 
   tickBonuses() {

@@ -626,6 +626,19 @@ export class StoryPlots {
       case 'SET_FLAG':
         this.flags.set(p[0], p[1]);
         break;
+      // the story goal list, on the galaxy and in a battle alike
+      case 'REMOVE_STORY_GOAL': {
+        const index = this.storyGoals.findIndex(g => g.tag === p[0]);
+        if (index >= 0) this.storyGoals.splice(index, 1);
+        this.game.storyDialog?.refreshSummary();
+        break;
+      }
+      case 'STORY_GOAL_COMPLETED': {
+        const goal = this.storyGoals.find(g => g.tag === p[0]);
+        if (goal) goal.completed = true;
+        this.game.storyDialog?.refreshSummary();
+        break;
+      }
       case 'INCREMENT_FLAG':
         if (!this.flags.increment(p[0], p[1])) this.errors.set(e.name, 'Cannot increment undefined XML story flag: ' + p[0]);
         break;

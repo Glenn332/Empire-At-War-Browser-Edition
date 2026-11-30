@@ -216,6 +216,26 @@ export function tutorialReward(host, e) {
     case 'SET_WEATHER':
       if (!present(p[0])) host.errors?.set(e.name, 'Set weather failed due to incomplete parameters');
       return true;
+    // Battle input switches (the galaxy handles its own before this): controls, scrolling, forced and blocked buttons.
+    case 'LOCK_CONTROLS':
+      game.controlsLocked = atoi(p[0]) !== 0;
+      return true;
+    case 'SCROLL_LOCK':
+      game.scrollLocked = atoi(p[0]) !== 0;
+      return true;
+    case 'FORCE_CLICK_GUI':
+      if (!present(p[0])) host.errors?.set(e.name, 'FORCE_CLICK_GUI failed due to incomplete parameters');
+      else if (!game.ui?.bar?.forceClick?.(p[0]) && !game.scriptUI?.click?.(p[0], true))
+        host.errors?.set(e.name, 'FORCE_CLICK_GUI failed due to invalid component name ' + p[0]);
+      return true;
+    case 'ENABLE_EVENT':
+    case 'DISABLE_EVENT':
+      if (key(p[0]) === 'TUTORIAL_CLICK_GUI' && present(p[1])) {
+        const off = (game.storyButtonsOff ||= new Set());
+        if (e.reward === 'ENABLE_EVENT') off.delete(key(p[1]));
+        else off.add(key(p[1]));
+      }
+      return true;
     case 'PAUSE_GAME':
       if (!game.paused) game.togglePause?.();
       return true;

@@ -1,5 +1,6 @@
 import { db, particleFile } from '../gamedata.js';
 import { abilityLocked } from './blackmarket.js';
+import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { simRandom } from './simrandom.js';
 import { MOD } from './combatmods.js';
@@ -392,6 +393,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   if (!st0) return 'No such ability';
   const def = st0.def;
   if (on && abilityLocked(world.campaign, def, world.marketOf(lead))) return 'Must be bought on the Black Market';
+  if (on && world.powerOverrides && [e.type, lead.type].some(t => powerSwitchedOff(world, lead.player?.factionName, t, def))) return 'Not available';
   if (on) {
     if ((lead.abilityLock || 0) > world.time)
       return lead.inNebula ? 'Abilities do not work inside a nebula' : 'Abilities are still recovering from the nebula';

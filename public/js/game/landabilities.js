@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { hardpointModes } from './firemodes.js';
 import { simRandom } from './simrandom.js';
 import { abilityLocked } from './blackmarket.js';
+import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { MOD } from './combatmods.js';
 import { abilityText } from './abilitytext.js';
@@ -426,6 +427,7 @@ export function useAbility(world, q, kind, tgt = null) {
     c = casterOf(q, kind);
   if (!c) return 'Not available';
   if (abilityLocked(world.campaign, def, world.marketOf(q))) return 'Must be bought on the Black Market';
+  if (world.powerOverrides && [q.type, c.type].some(t => powerSwitchedOff(world, world.factions?.[q.side], t, def))) return 'Not available';
   if (FORCE.has(kind) && c.noForce > world.time) return 'The Force cannot be used here';
   if (def.toggle && kind === 'DEPLOY' && st.active && q.members.some(u => u.padSite && (u.padSite.structure || u.padSite.building)))
     return 'Something stands on it';

@@ -1468,7 +1468,8 @@ export class ScriptHost {
       const x = this.wrap(this.of(o));
       if (x && x.Hide) x.Hide(on !== 0 && on !== false);
     });
-    vm.global('Check_Story_Flag', () => false);
+    // A story's TRIGGER_AI in a battle reaches the AI scripts of that faction here, as on the galaxy.
+    vm.global('Check_Story_Flag', (player, name, target, clear) => !!this.story?.checkAIFlag?.(player, name, target, clear));
     vm.global('Get_Story_Plot', name => this.story?.plotWrapper(name));
     vm.global('Story_Event', name => this.story?.signal('STORY_AI_NOTIFICATION', name));
     vm.global('FindPlanet', {
@@ -1541,6 +1542,11 @@ export class ScriptHost {
       return out;
     };
     const ofType = (e, t) => e.type === t || e.scriptType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
+    // for story rewards: the wrapped objects of a type, in the order Find_All_Objects_Of_Type gives them
+    this.objectsOfType = name => {
+      const t = typeOf(name);
+      return t ? objects().filter(e => ofType(e, t)).map(e => this.wrap(e)) : [];
+    };
     vm.global('Hide_Sub_Object', (o, hide, name) => {
       const e = this.of(o),
         want = String(name || '').toUpperCase(),
@@ -1635,7 +1641,7 @@ export class ScriptHost {
         this.values.set(String(k), v);
       }
     });
-    vm.global('Find_Player', name => {
+    const findPlayer = (this.findPlayer = name => {
       const n = String(name || '').toUpperCase();
       if (n === 'LOCAL') return this.player(this.game.setup?.net ? w.players.find(p => p.human) || this.game.human : this.game.human);
       if (n === 'NEUTRAL') return this.player(w.neutral);
@@ -1647,6 +1653,7 @@ export class ScriptHost {
           (n === 'HOSTILE' ? w.neutral : null)
       );
     });
+    vm.global('Find_Player', findPlayer);
     vm.global('Evaluate_In_Galactic_Context', (name, player) => {
       const table = this.game.setup?.campaign?.galacticPerceptions,
         p = player && player.__player;

@@ -2124,18 +2124,6 @@ export class GalacticStoryHost extends StoryPlots {
         }
         break;
       }
-      case 'REMOVE_STORY_GOAL': {
-        const index = this.storyGoals.findIndex(g => g.tag === p[0]);
-        if (index >= 0) this.storyGoals.splice(index, 1);
-        this.game.storyDialog?.refreshSummary();
-        break;
-      }
-      case 'STORY_GOAL_COMPLETED': {
-        const goal = this.storyGoals.find(g => g.tag === p[0]);
-        if (goal) goal.completed = true;
-        this.game.storyDialog?.refreshSummary();
-        break;
-      }
       case 'SET_TECH_LEVEL': {
         const player = game.galaxy.players.find(player => key(player.faction) === key(p[0]));
         if (player) {

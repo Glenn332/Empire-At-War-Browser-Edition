@@ -4,6 +4,7 @@ import { linkedTacticalSetup, linkedMapLoaded, finishLinkedTactical } from './li
 import { resolveNetLinked } from './linkednet.js';
 import { snapshotGalaxy } from './galaxy.js';
 import { plainGlobalValues } from './globalvalues.js';
+import { plainGalaxyRewards, plainPowers } from './battlepowers.js';
 
 const key = x => String(x || '').toUpperCase();
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -104,6 +105,9 @@ export function checkedResult(galaxy, b, r) {
     if (r.globalValues && typeof r.globalValues === 'object') out.globalValues = plainGlobalValues(Object.entries(r.globalValues));
     if (Array.isArray(r.markedDead)) out.markedDead = r.markedDead.filter(id => typeof id === 'string' && roster.has(id)).slice(0, 1024);
   }
+  // story powers and the galaxy's share of battle story rewards, from any battle
+  if (r.powers && typeof r.powers === 'object') out.powers = plainPowers(r.powers);
+  if (Array.isArray(r.galaxyRewards)) out.galaxyRewards = plainGalaxyRewards(r.galaxyRewards);
   // story events the battle held back (a lost mission); nothing else is ever replayed from these
   if (Array.isArray(r.storyDelayed))
     out.storyDelayed = r.storyDelayed
