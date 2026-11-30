@@ -199,7 +199,38 @@ const REACH = 1600,
   VEHICLE_HIT = { hits: 4 },
   HEAD_FROM = 0.8,
   SIGHT_TTL = 0.4,
-  SPREAD = { still: 0.005, walk: 0.016, run: 0.03, air: 0.04, crouch: 0.6, zoom: 0.5, bloom: 0.03, cool: 0.1, max: 0.02 };
+  // Shot spread (radians) by stance, times `crouch` crouched and `zoom` aimed; firing adds `bloom` a second up to
+  // `max`, recovering `cool` a second. Tight, as in modern shooters: the first shots go where the reticle is, a long
+  // burst opens a little, and the view kick (KICK) is what sells the recoil.
+  SPREAD = { still: 0.004, walk: 0.01, run: 0.02, air: 0.032, crouch: 0.6, zoom: 0.5, bloom: 0.02, cool: 0.06, max: 0.008 },
+  // The reticle: its shapes, and colours with their CSS colour; drawn round the spread (at least `gap` px from the
+  // middle times the size setting, at most `gapMax`), arms `arm` px long, lines `line` px thick, the dot `dot` across.
+  RETICLE = {
+    shapes: [
+      ['cross', 'Cross'],
+      ['crossdot', 'Cross with dot'],
+      ['tcross', 'T'],
+      ['ring', 'Ring'],
+      ['ringdot', 'Ring with dot'],
+      ['brackets', 'Brackets'],
+      ['chevron', 'Chevron'],
+      ['dot', 'Dot']
+    ],
+    colors: [
+      ['white', 'White', '#ffffff'],
+      ['green', 'Green', '#5cff72'],
+      ['yellow', 'Yellow', '#ffe14a'],
+      ['cyan', 'Cyan', '#52e6ff'],
+      ['magenta', 'Magenta', '#ff5ce6'],
+      ['red', 'Red', '#ff4a3a']
+    ],
+    hero: '#7cc7ff',
+    gap: 3,
+    gapMax: 46,
+    arm: 6,
+    line: 2,
+    dot: 2.2
+  };
 
 const PALETTES = {
   normal: { enemy: '#ff5040', enemyRGB: '255,80,64', enemySoft: '#ff7a64', ally: '#5fb3ff', allyRGB: '95,179,255', allySoft: '#7cc7ff', friend: '#4fd06a', friendRGB: '70,235,110' },
@@ -215,7 +246,7 @@ function usePalette(safe) {
   r.setProperty('--sh-enemy', PAL.enemy);
 }
 const CFG_KEY = 'swr-shooter-settings',
-  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'ring', bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
+  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'cross', crossColor: 'white', crossSize: 1, crossDot: true, bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
 function loadCfg() {
   let got = {};
   try {
@@ -249,10 +280,6 @@ const SHOOTER_CSS = `
 @keyframes sh-fade { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
 .sh-vig { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(150,0,0,.5) 85%, rgba(110,0,0,.8) 100%); }
 @keyframes sh-pop-up { 0% { opacity: 0; transform: translateY(4px); } 12% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-22px); } }
-.sh-ret-rocket { border-radius: 3px !important; border-style: dashed !important; }
-.sh-ret-scout { border-width: 1px !important; }
-.sh-ret-heavy { border-width: 4px !important; border-style: double !important; }
-.sh-ret-hero { border-color: rgba(124,199,255,.95) !important; }
 .sh-scope { position: fixed; inset: 0; z-index: 39; pointer-events: none; display: none; background: radial-gradient(circle at center, transparent 0, transparent 34vmin, rgba(0,0,0,.94) calc(34vmin + 2px)); }
 .sh-scope::before { content: ''; position: absolute; left: 50%; top: 16vmin; bottom: 16vmin; width: 1px; background: rgba(0,0,0,.85); }
 .sh-scope::after { content: ''; position: absolute; top: 50%; left: calc(50% - 34vmin); right: calc(50% - 34vmin); height: 1px; background: rgba(0,0,0,.85); }
@@ -312,12 +339,6 @@ const SHOOTER_CSS = `
 .sh-vh-row i.s { background: #6cc8ff; }
 .sh-vh-info { margin-top: 6px; text-align: center; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-dim); }
 .sh-vh-warn { display: none; margin-top: 6px; text-align: center; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-enemy, #ff5040); text-shadow: var(--sh-shade); animation: sh-blink .5s steps(1) infinite; }
-.sh-ret-scout::before { content: ''; position: absolute; left: 50%; top: -9px; bottom: -9px; width: 1px; background: rgba(255,255,255,.88); }
-.sh-ret-scout::after { content: ''; position: absolute; top: 50%; left: -9px; right: -9px; height: 1px; background: rgba(255,255,255,.88); }
-.sh-ch-dot { border-color: transparent !important; box-shadow: none !important; }
-.sh-ch-cross { border-color: transparent !important; box-shadow: none !important; }
-.sh-ch-cross::before { content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: rgba(255,255,255,.9); box-shadow: 0 0 2px rgba(0,0,0,.8); }
-.sh-ch-cross::after { content: ''; position: absolute; top: 50%; left: -6px; right: -6px; height: 2px; margin-top: -1px; background: rgba(255,255,255,.9); box-shadow: 0 0 2px rgba(0,0,0,.8); }
 .sh-hints { position: fixed; right: 28px; top: 120px; z-index: 46; padding: 12px 18px 12px; pointer-events: none; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid var(--sh-text); }
 .sh-hints-t { margin-bottom: 8px; font: 600 calc(14px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-text); }
 .sh-hints table { border-collapse: collapse; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); color: var(--sh-text); }
@@ -2918,7 +2939,62 @@ export class Shooter {
   }
 
   reticle() {
-    this.cross.className = `sh-ret sh-ret-${this.role} sh-ch-${this.cfg.crosshair}`;
+    this.retKey = '';
+  }
+
+  // The reticle drawn round the shot spread (gap: px from the middle to where the spread ends), in the player's
+  // shape, colour and size, with the class's mark on it (a rocket's dashes, a heavy's thicker lines, a scout's
+  // thinner ones, a hero's tint). Redrawn only when something in it changes.
+  drawReticle(gap) {
+    const C = this.cfg,
+      R = RETICLE,
+      k = Math.max(0.5, Math.min(2, +C.crossSize || 1)),
+      shape = R.shapes.some(s => s[0] === C.crosshair) ? C.crosshair : 'cross',
+      g = Math.max(R.gap * k, Math.min(R.gapMax, gap)),
+      key = `${shape}|${C.crossColor}|${k}|${C.crossDot}|${this.role}|${g.toFixed(1)}`;
+    if (key === this.retKey) return;
+    this.retKey = key;
+    const named = R.colors.find(c => c[0] === C.crossColor),
+      col = this.role === 'hero' && (!named || named[0] === 'white') ? R.hero : (named || R.colors[0])[2],
+      t = R.line * k * (this.role === 'heavy' ? 1.4 : this.role === 'scout' ? 0.75 : 1),
+      L = R.arm * k,
+      dash = this.role === 'rocket' ? ` stroke-dasharray="${(3 * k).toFixed(1)} ${(2.5 * k).toFixed(1)}"` : '',
+      parts = [],
+      f = v => v.toFixed(2),
+      line = (x1, y1, x2, y2) => parts.push(`<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}"/>`),
+      arc = (r, a0, a1) => {
+        const p = a => `${f(r * Math.cos(a))} ${f(r * Math.sin(a))}`;
+        parts.push(`<path d="M ${p(a0)} A ${f(r)} ${f(r)} 0 0 1 ${p(a1)}"/>`);
+      };
+    let dot = C.crossDot !== false;
+    if (shape === 'cross' || shape === 'crossdot' || shape === 'tcross') {
+      line(g, 0, g + L, 0);
+      line(-g, 0, -g - L, 0);
+      line(0, g, 0, g + L);
+      if (shape !== 'tcross') line(0, -g, 0, -g - L);
+      if (shape === 'crossdot') dot = true;
+    } else if (shape === 'ring' || shape === 'ringdot') {
+      parts.push(`<circle r="${f(g + t / 2)}"/>`);
+      if (shape === 'ringdot') dot = true;
+    } else if (shape === 'brackets') {
+      const r = g + t / 2 + 1,
+        w = 0.42;
+      for (let i = 0; i < 4; i++) arc(r, (i + 0.5) * (Math.PI / 2) - w, (i + 0.5) * (Math.PI / 2) + w);
+    } else if (shape === 'chevron') {
+      const y = g + t / 2;
+      parts.push(`<polyline points="${f(-L)} ${f(y + L * 0.8)} 0 ${f(y)} ${f(L)} ${f(y + L * 0.8)}"/>`);
+    } else dot = true;
+    const s = Math.ceil(2 * (g + L + t + 4)),
+      h = s / 2,
+      shapes = parts.join(''),
+      d = R.dot * k * (shape === 'dot' ? 1.5 : 1),
+      dots = dot ? `<circle r="${f(d / 2 + 1)}" fill="rgba(0,0,0,.55)"/><circle r="${f(d / 2)}" fill="${col}"/>` : '';
+    this.cross.style.width = this.cross.style.height = `${s}px`;
+    this.cross.style.margin = `${-h}px 0 0 ${-h}px`;
+    this.cross.innerHTML =
+      `<svg width="${s}" height="${s}" viewBox="${-h} ${-h} ${s} ${s}" fill="none" style="display:block">` +
+      `<g stroke="rgba(0,0,0,.55)" stroke-width="${f(t + 2)}"${dash}>${shapes}</g>` +
+      `<g stroke="${col}" stroke-width="${f(t)}"${dash}>${shapes}</g>${dots}</svg>`;
   }
 
   saveCfg() {
@@ -2931,7 +3007,7 @@ export class Shooter {
     const C = this.cfg;
     C[key] = value;
     if (key === 'view') this.third = value !== 'first';
-    if (key === 'crosshair') this.reticle();
+    if (key === 'crosshair' || key.startsWith('cross')) this.reticle();
     if (key === 'colorblind') {
       usePalette(value);
       this.feedDirty = true;
@@ -3019,11 +3095,14 @@ export class Shooter {
       ['third', 'Third person'],
       ['first', 'First person']
     ]);
-    pick('Crosshair', 'crosshair', [
-      ['ring', 'Ring'],
-      ['dot', 'Dot'],
-      ['cross', 'Cross']
-    ]);
+    pick('Reticle shape', 'crosshair', RETICLE.shapes);
+    pick(
+      'Reticle colour',
+      'crossColor',
+      RETICLE.colors.map(([v, t]) => [v, t])
+    );
+    range('Reticle size', 'crossSize', 0.6, 1.8, 0.05, v => `${v.toFixed(2)}x`);
+    check('Reticle centre dot', () => C.crossDot !== false, v => this.setCfg('crossDot', v));
     check('Head bob', () => C.bob, v => this.setCfg('bob', v));
     check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
     check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
@@ -8628,12 +8707,7 @@ export class Shooter {
       document.head.appendChild(st);
     }
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
-    this.cross = el(
-      'div',
-      'position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:1.5px solid rgba(255,255,255,.88);box-shadow:0 0 0 1px rgba(0,0,0,.3),inset 0 0 0 1px rgba(0,0,0,.3)',
-      this.hud
-    );
-    this.dot = el('div', 'position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:#fff;box-shadow:0 0 2px rgba(0,0,0,.8)', this.hud);
+    this.cross = el('div', 'position:absolute;left:50%;top:50%;line-height:0', this.hud);
     this.vhud = el('div', '', this.hud);
     this.vhud.className = 'sh-vhud';
     this.vhud.style.display = 'none';
@@ -9165,9 +9239,8 @@ export class Shooter {
     }
     const cam = this.game.camera,
       focal = innerHeight / 2 / Math.tan((cam.fov * Math.PI) / 360),
-      size = ride ? 22 : Math.max(10, Math.min(120, 2 * Math.tan(this.spread) * focal + 8));
-    this.cross.style.width = this.cross.style.height = `${size}px`;
-    this.cross.style.margin = `${-size / 2}px 0 0 ${-size / 2}px`;
+      gap = ride ? 8 : Math.tan(this.spread) * focal;
+    this.drawReticle(gap);
     const marks = this.hurtMarks;
     for (let i = 0; i < this.arcs.length; i++) {
       const m = marks[i],
