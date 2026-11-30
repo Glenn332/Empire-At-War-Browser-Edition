@@ -243,11 +243,28 @@ export class TacticalStoryHost extends StoryPlots {
           color: p[5] || ''
         });
         break;
+      case 'SWITCH_CONTROL':
+        if (!this.switchControl(p[0], p[1])) this.unsupported('Reward.SWITCH_CONTROL');
+        break;
       default:
         // On the battle thread the page's share goes to the page (forwardStoryReward).
         if (!(storyWorldReward(this, e) || this.page?.tutorialReward(this, e) || this.game.forwardStoryReward?.(e)))
           this.unsupported('Reward.' + e.reward);
     }
+  }
+  // Hands a computer-run space player to the named AI player type (its goal sets and templates), as the galactic
+  // reward does. Players run by a person, and land battles, are not switched here.
+  switchControl(faction, playerTypeName) {
+    const ai = (this.game.ais || []).find(candidate => key(candidate.player?.factionName) === key(faction));
+    if (!ai || !playerTypeName || !('brainReady' in ai)) return false;
+    ai.player.aiPlayerType = playerTypeName;
+    ai.brainReady = import('./spacebrain.js')
+      .then(({ loadSpaceBrain }) => loadSpaceBrain(ai.player.factionName, playerTypeName))
+      .then(brain => {
+        if (brain) ai.brain = brain;
+      })
+      .catch(() => {});
+    return true;
   }
   update() {
     this.time = this.game.world.time;

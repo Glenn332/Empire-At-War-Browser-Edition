@@ -87,7 +87,7 @@ import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
 import { restoreBattleScripts, SCRIPTS_LOST_WARNING } from './game/tacticalsave.js';
 import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
-import { placeCampaignBattle, campaignIntro } from './game/campaignbattle.js';
+import { placeCampaignBattle, campaignIntro, giveEntryMarkersToAttacker } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
 import { openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
@@ -516,6 +516,7 @@ class Game {
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
+      giveEntryMarkersToAttacker(world, cbk);
       world.overrunSides = [teams[cbk.attacker.team], teams[cbk.defender.team]];
       this.retreat = this.spaceRetreat(cbk);
       placeCampaignSpecialWeapons(world, map.objects, cbk, faction => {

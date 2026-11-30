@@ -9,6 +9,7 @@ import { missionResult } from './galacticcorruption.js';
 import { defeatHeroStory } from './galacticbattleevents.js';
 import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
+import { takeBattleGlobalValues } from './globalvalues.js';
 const key = s => String(s || '').toUpperCase();
 const integer = (s, d = 0) => (s === undefined || s === '' ? d : parseInt(s, 10) || 0);
 export function readLinkedTactical(game, params) {
@@ -134,6 +135,7 @@ export function linkedTacticalSetup(game, request) {
       linked: request,
       planetOwner: defender.weapons?.length ? game.me : null,
       planetWeapons: defender.weapons || [],
+      globalValues: game.globalValues?.() || {},
       bombingRun: space ? null : orbitBombingRun(g, p.index, request.attacker),
       attacker,
       defender
@@ -255,6 +257,7 @@ export function finishLinkedTactical(game, session, result) {
     session.popped = true;
     if (game.story && (result.storyFlags || result.galaxy?.storyFlags))
       game.story.flags = new StoryFlags(result.storyFlags || result.galaxy.storyFlags);
+    takeBattleGlobalValues(game.story, result.globalValues);
     game.battle = null;
     missionResult(game, request, winner === 0);
     if (game.story) {
@@ -273,6 +276,7 @@ export function finishLinkedTactical(game, session, result) {
   }
   if (game.story && (result.storyFlags || result.galaxy?.storyFlags))
     game.story.flags = new StoryFlags(result.storyFlags || result.galaxy.storyFlags);
+  takeBattleGlobalValues(game.story, result.globalValues);
   const alive = new Set(result.alive || []),
     marked = new Set(result.markedDead || []);
   if (space && Object.hasOwn(result, 'linkedStation')) {

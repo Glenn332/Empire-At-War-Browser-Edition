@@ -409,9 +409,30 @@ export class ScriptHost {
   relate(p, q, ally) {
     if (!p || !q || p === q) return;
     (p.relations ||= new Map()).set(q, ally);
+    // A faction with no forces in this battle sides with no one here: allying both sides with it (Thrawn's Revenge's
+    // Katana Fleet allies its Warlords with the player and the enemy) must not put the player on the enemy's team.
+    if (!this.fightingPlayer(p) || !this.fightingPlayer(q)) return;
     const back = q.relations?.get(p);
     if (ally && back === true && p.team !== q.team) this.cmd.joinTeam?.(q, p);
     else if (!ally && p.team === q.team) this.cmd.leaveTeam?.(q);
+  }
+  fightingPlayer(p) {
+    return !p.absent && p.id >= 0;
+  }
+  // A faction that is in the campaign but not in this battle has no player here until a script gives it something
+  // (Change_Owner). It then gets a bystander player: like Neutral, it neither attacks nor is attacked.
+  bystander(p) {
+    if (!p?.absent || this.land) return p;
+    const neutral = this.world.neutral;
+    if (!neutral?.team) return null;
+    if (!p.bystander) {
+      const bystanders = (this.bystanders ||= []),
+        id = -2 - bystanders.length;
+      p.bystander = new neutral.constructor(id, new neutral.team.constructor(id, p.factionName));
+      bystanders.push(p.bystander);
+      this.wrapped.set(p.bystander, this.player(p));
+    }
+    return p.bystander;
   }
   absent(kind) {
     return name =>
@@ -1100,7 +1121,7 @@ export class ScriptHost {
         }
       },
       Change_Owner: o => {
-        const p = o && o.__player;
+        const p = self.bystander(o && o.__player);
         if (!p) return;
         if (self.cmd.owner) return self.cmd.owner(e, p);
         for (const u of members()) u.player = p;

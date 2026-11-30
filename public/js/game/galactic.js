@@ -121,6 +121,7 @@ import { pressed, held, edgePan, mouseBind, scrollRate } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
 
 // the planet labels on the galaxy map show income with its sign, "+12" or "-3", as in the original game
 const signedIncome = income => {
@@ -3009,12 +3010,10 @@ export class GalacticGame {
     return Object.fromEntries(this.galaxy.players.map(p => [p.faction, (p.blackMarket || []).slice()]));
   }
 
-  // The engine keeps one GlobalValue table for the whole game, so what the galaxy's scripts set (EaW-X stores its
-  // MOD_ID there from GameScoring) is there for the battle's scripts too. Only plain values cross into a battle.
+  // What the galaxy's scripts set in GlobalValue (EaW-X stores its MOD_ID there from GameScoring) is there for the
+  // battle's scripts too.
   globalValues() {
-    const out = {};
-    for (const [key, value] of this.story?.values || []) if (['string', 'number', 'boolean'].includes(typeof value)) out[key] = value;
-    return out;
+    return plainGlobalValues(this.story?.values);
   }
 
   techLevels() {
@@ -3177,6 +3176,7 @@ export class GalacticGame {
   }
 
   applyResult(r) {
+    takeBattleGlobalValues(this.story, r.globalValues);
     for (const record of r.storyDelayed || []) this.story?.queueDelayed(record);
     const host = this.galaxy.planets[r.planet];
     if (host)
@@ -3902,11 +3902,17 @@ export class GalacticGame {
         if (!this.pendingBattle) {
           this.startBattle(request.planet, request.attacker, request.defender, request.mode);
           this.battle.linked = request;
-        } else if (!request.presented && !this.pendingBattle.busy) {
-          request.presented = true;
-          this.pendingBattle
-            .show({ p: request.planet, attacker: request.attacker, defender: request.defender, mode: request.mode, options: {}, linked: request })
-            .catch(error => console.error(error));
+        } else if (!request.presented) {
+          const shown = this.pendingBattle.request;
+          // the arrival that fired the story event usually raised the ordinary battle prompt there first: the story
+          // battle takes that prompt over, so Begin opens the story map instead of an ordinary battle
+          const sameConflict = shown && !shown.linked && shown.p === request.planet && shown.mode === request.mode;
+          if (!this.pendingBattle.busy || sameConflict) {
+            request.presented = true;
+            this.pendingBattle
+              .show({ p: request.planet, attacker: request.attacker, defender: request.defender, mode: request.mode, options: {}, linked: request })
+              .catch(error => console.error(error));
+          }
         }
       } else {
         launchLinkedMission(this, request).catch(error => {

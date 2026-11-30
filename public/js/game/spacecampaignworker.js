@@ -14,6 +14,7 @@ import { loadALA } from '../ala.js';
 import { promoteToCinematicLayer } from './cinematiclayer.js';
 import { modelsForType } from './sim.js';
 import { preloadModels } from '../model.js';
+import { giveEntryMarkersToAttacker } from './campaignbattle.js';
 
 const TICK = 1 / 30;
 
@@ -132,6 +133,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
   const cb = (game.setup.campaign = { ...(save.campaign?.setup?.campaign || game.setup.campaign) });
   cb.attacker = { ...cb.attacker, units: typed(cb.attacker.units) };
   cb.defender = { ...cb.defender, units: typed(cb.defender.units) };
+  giveEntryMarkersToAttacker(w, cb);
   w.retreatDir = cs.retreatDir;
   w.retreatMarker = cs.retreatMarker;
   w.overrunSides = (cs.overrunSides || []).map(i => w.teams[i]).filter(Boolean);
