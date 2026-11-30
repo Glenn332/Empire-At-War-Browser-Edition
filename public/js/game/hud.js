@@ -164,7 +164,12 @@ export function uiMeshes(model) {
         });
       }
       const xs = verts.map(p => p.x),
-        ys = verts.map(p => p.y);
+        ys = verts.map(p => p.y),
+        rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+      // Some mod menus hang every button (a hidden mesh) on the model's root bone and model it where it sits, so the
+      // root's origin says nothing about where that button is: anchor its text and art on the button itself.
+      const buttonOnRoot = mesh.hidden && !(model.bones[mesh.bone]?.parent >= 0),
+        origin = buttonOnRoot ? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, z: matrix[11] } : { x: bx, y: by, z: matrix[11] };
       out.set(mesh.name.toUpperCase(), {
         verts,
         indices: g.indices,
@@ -176,8 +181,8 @@ export function uiMeshes(model) {
         order,
         bone: mesh.bone,
         depth: Math.max(...verts.map(v => v.z)),
-        origin: { x: bx, y: by, z: matrix[11] },
-        rect: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }
+        origin,
+        rect
       });
     }
   }
