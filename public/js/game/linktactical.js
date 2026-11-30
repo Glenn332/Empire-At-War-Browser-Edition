@@ -10,6 +10,7 @@ import { defeatHeroStory } from './galacticbattleevents.js';
 import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
+import { shipOwner } from './galacticowner.js';
 const key = s => String(s || '').toUpperCase();
 const integer = (s, d = 0) => (s === undefined || s === '' ? d : parseInt(s, 10) || 0);
 export function readLinkedTactical(game, params) {
@@ -81,8 +82,10 @@ export function linkedTacticalSetup(game, request) {
     if (!space && defender)
       return p.garrison.flatMap((u, i) => (u.owner === owner && !u.dead ? [add('g:' + i, u, owner, 'garrison')] : []));
     return g.fleets.flatMap((f, fi) =>
-      f.planet === p.index && !f.leg && f.owner === owner
-        ? f.units.flatMap((u, ui) => (!u.dead && (space || carriedCompany(u)) ? [add(fi + ':' + ui, u, owner, 'fleet')] : []))
+      f.planet === p.index && !f.leg
+        ? f.units.flatMap((u, ui) =>
+            !u.dead && shipOwner(u, f) === owner && (space || carriedCompany(u)) ? [add(fi + ':' + ui, u, owner, 'fleet')] : []
+          )
         : []
     );
   };
@@ -335,7 +338,8 @@ export function finishLinkedTactical(game, session, result) {
     if (request.resolution === 3) {
       if (space) {
         for (const f of g.fleets)
-          if (f.planet === p.index && !f.leg && f.owner !== me) for (const u of f.units) removeRecord(game, p, u, f.owner, winning, true);
+          if (f.planet === p.index && !f.leg)
+            for (const u of f.units) if (shipOwner(u, f) !== me) removeRecord(game, p, u, shipOwner(u, f), winning, true);
       } else {
         for (const u of p.garrison) if (u.owner !== me) removeRecord(game, p, u, u.owner, winning, true);
       }

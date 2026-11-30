@@ -7,6 +7,7 @@ import { retreatFleet } from './fleets.js';
 import { enemy, hidden, conflictAt } from './galacticrelation.js';
 import { groundLevel } from './galacticproduction.js';
 import { galacticBounty } from './galacticbounty.js';
+import { shipOwner } from './galacticowner.js';
 
 const key = x => String(x || '').toUpperCase();
 export const battleHostile = (owner, other) => enemy(owner, other);
@@ -77,8 +78,9 @@ export class GalacticBattles {
       add = (type, record, extra = {}) => rows.push(autoCombatant(type, owner, { record, space, tech, ...extra }));
     if (space) {
       for (const fleet of g.fleets)
-        if (fleet.planet === p && !fleet.leg && key(fleet.owner) === key(owner))
-          for (const u of fleet.units) if (!u.dead) add(u.carries || u.type, u, { transport: !!carriedCompany(u) });
+        if (fleet.planet === p && !fleet.leg)
+          for (const u of fleet.units)
+            if (!u.dead && key(shipOwner(u, fleet)) === key(owner)) add(u.carries || u.type, u, { transport: !!carriedCompany(u) });
       if (planet.station && key(planet.stationOwner || planet.owner) === key(owner)) add(planet.station, null, { station: true });
     } else {
       if (records) {
@@ -167,8 +169,9 @@ export class GalacticBattles {
         }
     });
     for (const fleet of g.fleets)
-      if (fleet.planet === p && !fleet.leg && [attacker, defender].includes(fleet.owner)) {
+      if (fleet.planet === p && !fleet.leg) {
         fleet.units = fleet.units.filter(u => !u.dead);
+        if (!fleet.units.length || ![attacker, defender].includes(fleet.owner)) continue;
         fleet.path = [];
         fleet.dest = -1;
       }

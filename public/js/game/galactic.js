@@ -122,6 +122,7 @@ import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
+import { shipOwner } from './galacticowner.js';
 
 // the planet labels on the galaxy map show income with its sign, "+12" or "-3", as in the original game
 const signedIncome = income => {
@@ -3106,16 +3107,19 @@ export class GalacticGame {
       b = this.battle,
       pl = g.planets[b.p];
     if (b.mode === 'land') return this.landBattleSetup();
+    // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
     const units = owner => {
-      const here = g.fleets.filter(f => f.planet === b.p && !f.leg && f.owner === owner),
+      const here = g.fleets.filter(f => f.planet === b.p && !f.leg),
+        mine = (u, f) => shipOwner(u, f) === owner,
         lead = aiPathfinder(
           g,
           owner,
-          here.flatMap(f => f.units)
+          here.flatMap(f => f.units.filter(u => mine(u, f)))
         );
       return g.fleets.flatMap((f, fi) =>
         here.includes(f)
-          ? f.units.map((u, ui) => {
+          ? f.units.flatMap((u, ui) => {
+              if (!mine(u, f)) return [];
               const type = spaceBattleType(u),
                 company = carriedCompany(u);
               return {
@@ -3244,11 +3248,12 @@ export class GalacticGame {
       g.fleets.forEach((f, fi) => {
         if (f.planet === r.planet && !f.leg && this.inBattle(f, r))
           f.units.forEach((u, ui) => {
-            if (!alive.has(fi + ':' + ui)) lost.push([u, f.owner, r.sides.find(o => o !== f.owner) ?? r.sides[1]]);
+            const owner = shipOwner(u, f);
+            if (this.shipInBattle(u, f, r) && !alive.has(fi + ':' + ui)) lost.push([u, owner, r.sides.find(o => o !== owner) ?? r.sides[1]]);
           });
       });
     g.fleets.forEach((f, fi) => {
-      if (f.planet === r.planet && !f.leg) f.units = f.units.filter((u, ui) => alive.has(fi + ':' + ui) || !this.inBattle(f, r));
+      if (f.planet === r.planet && !f.leg) f.units = f.units.filter((u, ui) => alive.has(fi + ':' + ui) || !this.shipInBattle(u, f, r));
     });
     g.fleets = g.fleets.filter(f => f.units.length);
     if ((r.victoryType === 11 || r.victoryType === 12) && r.sides)
@@ -3316,7 +3321,8 @@ export class GalacticGame {
       pl.groundStructures.forEach((u, i) => up(u.owner) === defender && (tally.defenders++, count(u.owner, 's:' + i)));
     } else {
       g.fleets.forEach((f, fi) => {
-        if (f.planet === r.planet && !f.leg && this.inBattle(f, r)) f.units.forEach((u, ui) => count(f.owner, fi + ':' + ui));
+        if (f.planet === r.planet && !f.leg)
+          f.units.forEach((u, ui) => this.shipInBattle(u, f, r) && count(shipOwner(u, f), fi + ':' + ui));
       });
       tally.defenders = 1;
     }
@@ -3334,6 +3340,9 @@ export class GalacticGame {
   }
   inBattle(f, r) {
     return r.sides ? r.sides.includes(f.owner) : true;
+  }
+  shipInBattle(ship, fleet, r) {
+    return r.sides ? r.sides.includes(shipOwner(ship, fleet)) : true;
   }
 
   async embark(p, options = {}) {
@@ -3925,7 +3934,9 @@ export class GalacticGame {
     if (this.battle && !this.net && this.advanceBattle(real)) return;
     if (this.net) this.net.pump();
     else if (!this.over) {
-      this.story?.update(this.paused || this.storyMovie?.pausesMode ? 0 : real * this.rate, false, real);
+      // the story scripts run on game time, so they stop with the galaxy (XML events such as clicks still fire)
+      const storyTime = this.paused || this.storyMovie?.pausesMode ? 0 : real * this.rate;
+      this.story?.update(storyTime, false, storyTime);
       storyMoviesDone(this.story);
       this.pendingBattle?.tick?.();
     }
@@ -4107,7 +4118,7 @@ export class GalacticGame {
   netStep(dt) {
     if (this.over) return;
     const held = this.paused || this.busy || this.held;
-    this.story?.update(held ? 0 : dt, false, 1 / LOGIC_FPS);
+    this.story?.update(held ? 0 : dt, false, held ? 0 : 1 / LOGIC_FPS);
     storyMoviesDone(this.story);
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
     if (this.pendingLinkedTactical) this.resolveNetLinked();
