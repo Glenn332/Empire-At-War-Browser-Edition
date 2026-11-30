@@ -22,7 +22,7 @@ const settable = (o, k) => {
   return true;
 };
 const NATIVES =
-  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
+  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Start_Cinematic_Mode End_Cinematic_Mode Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
     ' '
   );
 
@@ -1417,6 +1417,9 @@ export class ScriptHost {
       };
       step();
     });
+    // The game camera's free cinematic mode (AotR's Zhar intro enters and leaves it at once): we have no such mode to
+    // enter; End_Cinematic_Mode below, or the linked presentation's, ends what the scripts started.
+    vm.global('Start_Cinematic_Mode', () => {});
     if (!this.game.setup?.linkedTactical) {
       vm.global('Fade_On', () => {});
       vm.global('Fade_Off', () => {});

@@ -1078,6 +1078,8 @@ function start(world, q, st, c, tgt) {
       blast(world, def.blast, c.x, c.y, side);
       break;
     case 'MAXIMUM_FIREPOWER': {
+      // the one thing besides a script that lifts Prevent_Opportunity_Fire in the original game
+      c.noOpportunity = false;
       const P = db.type(ab.val('Projectile_Types_Override'));
       fx(world, sv('Owner_Particle_Effect'), c, c.aimZ);
       if (P && c.weapon && !c.fullPower) {

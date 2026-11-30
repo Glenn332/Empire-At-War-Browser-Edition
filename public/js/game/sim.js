@@ -3031,8 +3031,6 @@ export class World {
     } = {}
   ) {
     if (target.dead || inJump(target) || target.invulnerable || target.limbo) return;
-    if (target.noOpportunity) target.noOpportunity = false;
-    if (attacker?.noOpportunity) attacker.noOpportunity = false;
     const retreating = this.retreatState?.list.has(target);
     if (retreating) {
       if (this.retreatState.phase === 'flight') return;
@@ -4747,6 +4745,12 @@ export class World {
       u.target = this.resolveTarget(ord.target);
       return;
     }
+    // Prevent_Opportunity_Fire: as in the original game the flag also stops the unit picking targets itself, not
+    // only others picking it (AotR's Zhar: Sabra must not open fire on the convoy she hides in)
+    if (u.noOpportunity) {
+      u.target = null;
+      return;
+    }
     const reach = u.type.num('Targeting_Max_Attack_Distance', 0) || u.maxRange,
       set = setOf(u);
     const inReach = o => dist2(u, o) <= (reach + o.hitRadius) ** 2;
@@ -5366,7 +5370,7 @@ export class World {
     let t = u.target && !u.target.dead ? u.target : null;
     const reach = tt => (w.range + tt.hitRadius) ** 2;
     if (t && dist2(u, t) > reach(t)) t = null;
-    if (!t) {
+    if (!t && !u.noOpportunity) {
       let bd = Infinity;
       for (const o of u.enemies) {
         if (o.dead) continue;
@@ -5571,6 +5575,8 @@ export class World {
     const D = hp.def,
       ord = u.order.kind === 'attack' && u.target && !u.target.dead && this.resolveTarget(u.order.target) === u.target ? u.target : null;
     if (ord && this.canBear(u, hp, ord)) return ord;
+    // Prevent_Opportunity_Fire: the unit picks no target of opportunity of its own, its hardpoints included
+    if (u.noOpportunity) return null;
     hp.rules ??= {
       manual: D.bool('Requires_Manual_Target_Assignment'),
       idle: D.bool('Allow_Opportunity_Fire_When_Idle', true),
@@ -6910,13 +6916,17 @@ export class World {
   }
 
   dogEnemy(s) {
+    // Prevent_Opportunity_Fire holds in a dogfight too: such a squadron neither picks nor is picked
+    if (s.noOpportunity || s.fighters[0]?.noOpportunity) return null;
     const l = this.dogGrid().cells.get(s.dogKey);
-    if (l) for (const e of l) if (!e.dead && e.fighters.length && e.player.team !== s.player.team) return e;
+    if (l)
+      for (const e of l)
+        if (!e.dead && e.fighters.length && e.player.team !== s.player.team && !e.noOpportunity && !e.fighters[0]?.noOpportunity) return e;
     return null;
   }
 
   dogAnswer(t, by) {
-    if (!t.fighters[0] || t.order.kind === 'move' || t.direct || t.isActive('ION_CANNON_SHOT') || t.isActive('LUCKY_SHOT')) return;
+    if (!t.fighters[0] || t.noOpportunity || t.fighters[0].noOpportunity || t.order.kind === 'move' || t.direct || t.isActive('ION_CANNON_SHOT') || t.isActive('LUCKY_SHOT')) return;
     const tt = t.target || t.fireTarget;
     if (tt && !tt.dead && tt.isSquad) return;
     this.autoAttack(t, by);
@@ -7043,7 +7053,7 @@ export class World {
         s.homeOf = ord;
         s.home = { x: lead.x, y: lead.y };
       }
-      tgt = this.squadPick(s, lead, tgt);
+      tgt = s.noOpportunity || lead.noOpportunity ? null : this.squadPick(s, lead, tgt);
     }
     if (s.fireTarget && (s.fireTarget.dead || (s.fireTarget.isSquad && !s.fireTarget.fighters.length))) s.fireTarget = null;
     s.target = tgt;
