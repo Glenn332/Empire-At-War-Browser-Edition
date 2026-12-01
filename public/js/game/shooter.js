@@ -188,7 +188,7 @@ const REACH = 1600,
   TEAM = { size: 4, join: 450, tick: 2, bound: 260, swap: 4, slot: 24, follow: 45, hop: [40, 75], guard: 350, look: 300, reroute: 80, routeAge: 12, offRoute: 140 },
   SUPP = { near: 26, add: 0.3, decay: 2.5, cover: 0.55, aim: 2 },
   ACC = { base: 0.012, tSpeed: 60, own: 40, settle: 0.35, settleT: 2.5 },
-  VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5 },
+  VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5, within: 0.85 },
   // A bot-flown gunship's attack runs: a new run every few seconds while idle, aimed past the target so it
   // overflies it and turns back rather than hovering on top.
   FLY_RUN = { every: 4, past: 250, reach: 2500 },
@@ -2768,7 +2768,7 @@ export class Shooter {
         this.vorder(q, o.x, o.y);
         vs.halt = now + VEH.run;
         vs.held = true;
-      } else if (now >= vs.gap && this.destOf(v) && d <= v.range && this.sees(v, t)) {
+      } else if (now >= vs.gap && this.destOf(v) && d <= this.standOff(v, t) && this.sees(v, t)) {
         const p = this.destOf(v);
         vs.later = p ? [p.x, p.y] : null;
         vs.halt = now + VEH.halt;
@@ -2777,6 +2777,14 @@ export class Shooter {
         if (q.box && !q.ext && q.box.path) q.box.path.length = 0;
       }
     }
+  }
+
+  // How far off a bot's vehicle stops to fight: its own reach, but no further than its target's (VEH.within of it),
+  // so what it shoots can shoot back; a vehicle that outranges rifles would otherwise shell soldiers from where no
+  // soldier can touch it.
+  standOff(v, t) {
+    const r = t.range > 0 ? t.range * VEH.within : v.range;
+    return Math.max(v.range * 0.4, Math.min(v.range, r));
   }
 
   combat(sq, u, st, now) {
