@@ -177,7 +177,10 @@ export class MpBattles {
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
     if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
-    if (b.mode !== 'land' && game.setup.spaceShooter) b.setup.spaceShooter = true;
+    if (b.mode !== 'land' && game.setup.spaceShooter) {
+      b.setup.spaceShooter = true;
+      if (game.setup.craftScale) b.setup.craftScale = game.setup.craftScale;
+    }
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {
       const peers = f => game.setup.players.filter(p => p.human && !p.left && key(p.faction) === key(f)).map(p => p.peer);

@@ -432,7 +432,8 @@ class Game {
     if (spaceShooter) this.setup.fog = false;
     if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
-    if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +spaceCfg.size || 1));
+    // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
+    if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
     world.bring = type => {
       this.bring(type);

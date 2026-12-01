@@ -296,7 +296,7 @@ export class SpaceNet {
 
   setupFor() {
     const { shooterNet, net, benchmark, restore, ...rest } = this.game.setup;
-    return JSON.parse(JSON.stringify({ ...rest, benchmark: 0, spaceShooter: true }));
+    return JSON.parse(JSON.stringify({ ...rest, benchmark: 0, spaceShooter: true, craftScale: this.world.craftScale || 1 }));
   }
 
   // ---- host ----

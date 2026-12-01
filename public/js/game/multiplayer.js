@@ -3,6 +3,16 @@ import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
+
+// The host's space Battlefront Fighter size (Options, Tweaks), sent with the setup so every player's craft are the
+// size the host deals hits at.
+const hostCraftScale = () => {
+  try {
+    return Math.max(1, Math.min(4, +JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size || 1));
+  } catch {
+    return 1;
+  }
+};
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { openInstantBattle } from './instantmenu.js';
@@ -1836,7 +1846,7 @@ async function openStaging(args) {
         singlePlayerCampaign: !!entry.variants,
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
-        ...(globalThis.spaceShooterMode ? { spaceShooter: true } : {}),
+        ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
         options: {
           credits: st.credits,
@@ -1884,7 +1894,7 @@ async function openStaging(args) {
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
       // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
-      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true }) : {}),
+      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
       players: fighters.map(s =>
         s.kind === 'human'
           ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false }
