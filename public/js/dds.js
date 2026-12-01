@@ -397,6 +397,7 @@ function picture(name, repeat) {
       const file = parsed ? await fullChain(parsed) : null;
       if (file && file !== parsed) keepChain(name, repeat, file.mipmaps);
       real = file ? diag.task('texture ' + name, () => makeTexture(file, repeat)) : null;
+      if (real) real.name = name;
     } catch (e) {
       console.warn('texture', name, e.message);
     }
@@ -419,10 +420,12 @@ const CHAIN_KEEP = 1024,
   chains = new Map();
 let chainBytes = 0;
 const chainKey = (name, repeat) => name.toUpperCase() + (repeat ? '' : '|C');
+// WebGL and WebGPU only accept a compressed texture whose top level is whole 4x4 blocks.
+const wholeBlockLevel = m => m.width % 4 === 0 && m.height % 4 === 0;
 
 function keepChain(name, repeat, mips) {
   const key = chainKey(name, repeat);
-  const at = mips.findIndex(m => Math.max(m.width, m.height) <= CHAIN_KEEP);
+  const at = mips.findIndex(m => Math.max(m.width, m.height) <= CHAIN_KEEP && wholeBlockLevel(m));
   if (chains.has(key) || at < 0 || !mips.every(m => m.data)) return;
   const levels = mips.slice(at).map(m => ({ ...m, data: m.data.slice() }));
   const bytes = levels.reduce((n, m) => n + m.data.byteLength, 0);
@@ -502,7 +505,8 @@ function capPictures(t) {
   const cap = t.userData.cap | 0;
   if (!cap || !(t.mipmaps?.length > 1)) return;
   let skip = 0;
-  while (skip < t.mipmaps.length - 1 && Math.max(t.mipmaps[skip].width, t.mipmaps[skip].height) > cap) skip++;
+  for (let i = 1; i < t.mipmaps.length && Math.max(t.mipmaps[skip].width, t.mipmaps[skip].height) > cap; i++)
+    if (!t.isCompressedTexture || wholeBlockLevel(t.mipmaps[i])) skip = i;
   if (!skip) return;
   const file = files.get(t.source),
     top = t.mipmaps[skip];
