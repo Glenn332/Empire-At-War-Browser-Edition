@@ -76,6 +76,7 @@ const PAD_HELP = {
     ['L3', 'Wingmen: cover me / attack my target'],
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
     ['View + D-pad', 'Abilities 1 - 4'],
+    ['View + A', 'Tactical view (overlord mode); there A takes the selected ship'],
     ['View', 'Show or hide these controls'],
     ['Menu', 'Change ship']
   ],
@@ -95,6 +96,7 @@ const PAD_HELP = {
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
     ['View + D-pad', 'Abilities 1 - 4'],
     ['View + LB', 'Target your attacker'],
+    ['View + A', 'Tactical view (overlord mode); there A takes the selected ship'],
     ['View', 'Show or hide these controls'],
     ['Menu', 'Change ship']
   ]
@@ -2606,8 +2608,16 @@ export class SpaceShooter {
         if (down(BTN.MENU)) this.leave();
         if (down(BTN.VIEW)) this.toggleHelp();
       } else if (this.state === 'fly') {
-        if (down(BTN.A) && this.kind === 'fighter' && this.landPad(this.me)) this.land();
-        this.padFly(down, up);
+        if (this.ov.on && P.held[BTN.VIEW] && down(BTN.A)) {
+          P.combo = true;
+          this.ov.enterCommand();
+        } else {
+          if (down(BTN.A) && this.kind === 'fighter' && this.landPad(this.me)) this.land();
+          this.padFly(down, up);
+        }
+      } else if (this.state === 'command') {
+        if (down(BTN.A)) this.ov.padTake();
+        if (down(BTN.MENU)) this.ov.toDeploy();
       }
     }
     for (let i = 0; i < gp.buttons.length; i++) was[i] = P.held[i];

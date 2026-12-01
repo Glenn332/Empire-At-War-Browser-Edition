@@ -243,6 +243,7 @@ export class SpaceOverlord {
     if (!this.on || ss.state !== 'fly' || g.over) return;
     const left = ss.ent,
       u = ss.me;
+    this.lastLeft = left;
     this.startBlend('out', 'Tactical view', 'Command your fleet');
     ss.lift = null;
     ss.freeHome?.();
@@ -300,6 +301,23 @@ export class SpaceOverlord {
     };
   }
 
+  // Controller: A takes the selected ship, else the one under the cursor, else the craft you just left.
+  padTake() {
+    if (!this.on || this.blend || this.ss.state !== 'command') return;
+    const L = this.lastLeft,
+      t = this.picked() || this.hover || (this.takeable(L) ? L : null);
+    if (t) this.takeOver(t);
+    else this.ss.say('Select one of your ships, then press A', '#eef3f8', 2);
+  }
+
+  banners(pad) {
+    if (this.padBanner === pad) return;
+    this.padBanner = pad;
+    this.banner.innerHTML = pad
+      ? `<b>Overlord</b><span>Order your ships</span><i>|</i><span><kbd>A</kbd>Take selected</span><i>|</i><span><kbd>Menu</kbd>Ship list</span>`
+      : `<b>Overlord</b><span>Order your ships</span><i>|</i><span>Scroll in on a ship to take it</span><i>|</i><span><kbd>${html(this.key())}</kbd>Take selected</span><i>|</i><span><kbd>Enter</kbd>Ship list</span>`;
+  }
+
   toDeploy() {
     this.leaveCommand();
     this.ss.openDeploy();
@@ -348,6 +366,7 @@ export class SpaceOverlord {
       this.tickHeld();
     }
     if (this.ss.state !== 'command') return;
+    this.banners(!!this.ss.pad.active);
     const t = this.blend ? null : this.entityAt(this.mouse.x, this.mouse.y);
     this.hover = t;
     if (t) {
