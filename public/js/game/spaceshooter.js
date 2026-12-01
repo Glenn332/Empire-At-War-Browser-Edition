@@ -36,6 +36,10 @@ const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
 const CM = { every: 16, reach: 2200 };
 const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
+// Targeting help: the mouse slows (down to `slow` of its speed) as the reticle nears the lead pip within `reach`
+// pixels; the reticle counts as on target within `on` pixels of the pip; the bracket flashes for `flash` ms on a
+// hit; the focus camera swings toward the target over about 1 / `focus` seconds; Tab favours fighters on you.
+const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
 const VOLLEY = { every: 22, settle: 1.5 };
 const FLEET = { reach: 4000, hold: 60 };
@@ -65,7 +69,7 @@ const PAD_HELP = {
     ['B (hold)', 'Drift'],
     ['X', 'Countermeasures'],
     ['Y', 'Target at the reticle'],
-    ['RB / LB', 'Next enemy / your attacker'],
+    ['RB / LB', 'Next enemy / your attacker (hold LB: focus on the target)'],
     ['R3', 'Next subsystem'],
     ['L3', 'Wingmen: cover me / attack my target'],
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
@@ -377,7 +381,7 @@ const HELP = {
     ['Left button', 'Fire lasers'],
     ['Right button', 'Missile, torpedo or bomb'],
     ['T / middle button', 'Target at the reticle'],
-    ['Tab / R', 'Next enemy / your attacker'],
+    ['Tab / R', 'Next enemy (fighters on you first) / your attacker'],
     ['V', 'Next subsystem of the target'],
     ['X', 'Countermeasures'],
     ['G', 'Wingmen: cover me / attack my target'],
@@ -385,6 +389,7 @@ const HELP = {
     ['Arrow keys', 'Power: engines, weapons, shields; down balances'],
     ['Shift + arrow', 'All power to that system'],
     ['C (hold)', 'Look around'],
+    ['F (hold)', 'Focus: swing the view toward your target'],
     ['B / wheel', 'Camera distance'],
     ['E (slow, in your hangar)', 'Land on a free pad'],
     ['Enter', 'Change ship'],
@@ -635,6 +640,10 @@ export class SpaceShooter {
     this.tVel = new THREE.Vector3();
     this.tTrack = { u: null, x: 0, y: 0, z: 0 };
     this.pip = { x: 0, y: 0, ok: false, at: 0 };
+    this.focusK = 0;
+    this.onTarget = false;
+    this.hitFlash = null;
+    this.hurtAt = -1e9;
     this.calmed = new Map();
     this.oobAt = 0;
     this.oobBeep = 0;
@@ -1594,6 +1603,8 @@ export class SpaceShooter {
     this.applyPower();
     this.buildGuns();
     this.hurtBy = null;
+    this.hurtAt = -1e9;
+    this.hitFlash = null;
     this.pain = 0;
     this.cam.ready = false;
     this.cam.dist = this.kind === 'ship' ? 1 : CFG.cam;
@@ -2372,14 +2383,23 @@ export class SpaceShooter {
     _f.copy(X).applyQuaternion(this.kind === 'ship' ? this.qShow : this.q);
     let all = this.enemies();
     if (!small && all.some(o => !o.isFighter)) all = all.filter(o => !o.isFighter);
+    // First press with nothing targeted: whoever just hit you, if they are still close.
+    const H = this.hurtBy;
+    if ((!this.target || this.target.dead) && H && !H.dead && this.world.time - this.hurtAt < TARGETING.recent && all.includes(H)) {
+      this.setTarget(H);
+      return;
+    }
+    // Then the closest to your nose, with fighters that are on you counted as much nearer.
+    const ent = this.ent;
     const list = all
       .map(o => {
         const dx = o.x - me.x,
           dy = o.y - me.y,
           dz = (o.z || 0) - me.z,
           d = Math.hypot(dx, dy, dz) || 1,
-          ahead = (dx * _f.x + dy * _f.y + dz * _f.z) / d;
-        return [o, d * (1.6 - ahead * 0.6)];
+          ahead = (dx * _f.x + dy * _f.y + dz * _f.z) / d,
+          onMe = o.isFighter && ((o.fstate && o.fstate.partner === me) || (o.squad && (o.squad.target === ent || o.squad.target === me)));
+        return [o, d * (1.6 - ahead * 0.6) * (onMe ? TARGETING.threat : 1)];
       })
       .sort((a, b) => a[1] - b[1])
       .slice(0, 12)
@@ -2600,7 +2620,9 @@ export class SpaceShooter {
       if (down(BTN.X)) this.countermeasure();
       if (down(BTN.Y)) this.targetAtReticle(false);
       if (down(BTN.RB)) this.cycleTarget(true);
-      if (down(BTN.LB)) this.targetAttacker();
+      if (down(BTN.LB)) P.lbAt = performance.now();
+      P.focus = !!P.held[BTN.LB] && performance.now() - (P.lbAt || 0) > TARGETING.hold;
+      if (up(BTN.LB) && performance.now() - (P.lbAt || 0) <= TARGETING.hold) this.targetAttacker();
       if (down(BTN.RS)) this.cycleSub(1);
       if (down(BTN.LS)) this.toggleWing();
       return;
@@ -2636,6 +2658,21 @@ export class SpaceShooter {
       P.step = true;
       this.setStep(this.step + (P.ly < 0 ? 1 : -1));
     }
+  }
+
+  // Mouse aim slows as the reticle closes on the lead pip of an enemy target, so the last bit of the aim is easy;
+  // it never slows on the way out (moving away from the pip).
+  mouseSlow() {
+    const T = this.target,
+      A = this.aimScreen,
+      p = this.pip;
+    if (!CFG.assist || !T || T.dead || !A || !p.ok || !this.me || T.player.team === this.me.player.team) return 1;
+    const d = Math.hypot(A.x - p.x, A.y - p.y),
+      R = TARGETING.reach * this.uiScale(this.r.width, this.r.height);
+    if (d >= R) return 1;
+    const toward = (p.x - A.x) * this.mouse.dx + (p.y - A.y) * this.mouse.dy * (CFG.invert ? -1 : 1);
+    if (toward < 0) return 1;
+    return 1 - (1 - TARGETING.slow) * (1 - d / R);
   }
 
   aimSlow(u) {
@@ -2679,6 +2716,7 @@ export class SpaceShooter {
     this.hits.set(t, this.world.time);
     this.stats.dealt += lost;
     if (this.kind === 'fighter') this.stats.hits++;
+    if (t === this.target) this.hitFlash = { at: performance.now(), shield: shield && (t.shield || 0) > 0 };
     if (this.kind === 'fighter' || t === this.target) {
       this.marks.push({ at: performance.now(), shield: shield && (t.shield || 0) > 0, big: lost > (t.maxHealth || 1) * 0.15 });
       if (this.marks.length > 6) this.marks.shift();
@@ -2690,7 +2728,10 @@ export class SpaceShooter {
     const me = this.me,
       from = o && o.from;
     if (!me || me.dead) return;
-    if (from && !from.dead && from !== me) this.hurtBy = from;
+    if (from && !from.dead && from !== me) {
+      this.hurtBy = from;
+      this.hurtAt = this.world.time;
+    }
     const k = lost / Math.max(1, me.maxHealth + me.maxShield);
     this.pain = Math.min(1, this.pain + 0.15 + k * 3);
     if (this.kind === 'fighter') {
@@ -3596,8 +3637,9 @@ export class SpaceShooter {
       } else {
         this.cam.lookYaw *= Math.exp(-real * 6);
         this.cam.lookPitch *= Math.exp(-real * 6);
-        this.stick.x = clamp(this.stick.x + dx * STICK.gain * CFG.sens, -1, 1);
-        this.stick.y = clamp(this.stick.y + dy * STICK.gain * CFG.sens, -1, 1);
+        const slow = this.mouseSlow();
+        this.stick.x = clamp(this.stick.x + dx * STICK.gain * CFG.sens * slow, -1, 1);
+        this.stick.y = clamp(this.stick.y + dy * STICK.gain * CFG.sens * slow, -1, 1);
       }
       const back = Math.exp(-real * STICK.back * CFG.ret);
       this.stick.x *= back;
@@ -3985,6 +4027,21 @@ export class SpaceShooter {
     let fov;
     if (this.kind === 'fighter') {
       _q.copy(this.qShow);
+      const T = this.target && !this.target.dead ? this.target : null,
+        focus = !!T && (this.keys.has('KeyF') || this.pad.focus);
+      this.focusK += ((focus ? 1 : 0) - this.focusK) * Math.min(1, dt * TARGETING.focus);
+      if (T && this.focusK > 0.01) {
+        // Focus: the camera turns to look from behind the craft toward the target, keeping the craft in frame.
+        _v.set(T.x - u.x, T.y - u.y, (T.z || 0) - u.z).normalize();
+        _u.copy(Z).applyQuaternion(this.qShow);
+        _l.crossVectors(_u, _v);
+        if (_l.lengthSq() < 1e-6) _l.set(0, 1, 0);
+        _l.normalize();
+        _u.crossVectors(_v, _l).normalize();
+        _m.makeBasis(_v, _l, _u);
+        _q2.setFromRotationMatrix(_m);
+        _q.slerp(_q2, this.focusK);
+      }
       if (this.cam.lookYaw || this.cam.lookPitch) {
         _q2.setFromAxisAngle(Z, this.cam.lookYaw);
         _q.multiply(_q2);
@@ -4407,9 +4464,19 @@ export class SpaceShooter {
       r = Math.max(B.rx, B.ry);
     _s.x = B.x;
     _s.y = B.y;
+    const hf = this.hitFlash,
+      fl = hf ? 1 - (performance.now() - hf.at) / TARGETING.flash : 0;
     g.strokeStyle = col;
     g.lineWidth = 2;
     this.corners(g, B);
+    if (fl > 0) {
+      g.globalAlpha = fl;
+      g.strokeStyle = hf.shield ? COL.shield : '#ffffff';
+      g.lineWidth = 3;
+      const grow = 3 * (1 - fl);
+      this.corners(g, { x: B.x, y: B.y, rx: B.rx + grow, ry: B.ry + grow });
+      g.globalAlpha = 1;
+    }
     if (this.kind === 'fighter' && this.locked) {
       g.strokeStyle = COL.warn;
       g.lineWidth = 2;
@@ -4471,9 +4538,17 @@ export class SpaceShooter {
       } else pp.ok = false;
       if (!_s2.behind) {
         const A = this.aimScreen,
-          close = A && Math.hypot(A.x - _s2.x, A.y - _s2.y) < 12;
-        g.strokeStyle = close ? COL.own : col;
+          close = A && Math.hypot(A.x - _s2.x, A.y - _s2.y) < TARGETING.on,
+          inRange = d <= gun.range;
+        this.onTarget = close && inRange;
+        g.strokeStyle = close ? (inRange ? '#ffffff' : COL.own) : col;
         g.lineWidth = close ? 2.4 : 1.6;
+        if (close && inRange) {
+          g.fillStyle = 'rgba(255,255,255,0.85)';
+          g.beginPath();
+          g.arc(_s2.x, _s2.y, 4.5, 0, Math.PI * 2);
+          g.fill();
+        }
         g.beginPath();
         g.arc(_s2.x, _s2.y, 7, 0, Math.PI * 2);
         g.moveTo(_s2.x - 12, _s2.y);
@@ -4503,21 +4578,34 @@ export class SpaceShooter {
       A.x = _s.x;
       A.y = _s.y;
     }
-    const ok = this.energy >= this.shotCost;
+    const ok = this.energy >= this.shotCost,
+      T = this.target && !this.target.dead ? this.target : null,
+      inRange = !!T && this.guns.length && Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z) <= this.guns[0].range,
+      on = inRange && this.onTarget;
+    if (on) {
+      g.fillStyle = 'rgba(255,255,255,0.18)';
+      g.beginPath();
+      g.arc(A.x, A.y, 11, 0, Math.PI * 2);
+      g.fill();
+    }
     g.strokeStyle = ok ? 'rgba(255,255,255,0.9)' : COL.foeHot;
-    g.lineWidth = 1.5;
+    g.lineWidth = on ? 2 : 1.5;
     g.beginPath();
     g.arc(A.x, A.y, 11, 0, Math.PI * 2);
+    const t0 = inRange ? 14 : 15,
+      t1 = inRange ? 28 : 24;
     for (const [dx, dy] of [
       [1, 0],
       [-1, 0],
       [0, 1],
       [0, -1]
     ]) {
-      g.moveTo(A.x + dx * 15, A.y + dy * 15);
-      g.lineTo(A.x + dx * 24, A.y + dy * 24);
+      g.moveTo(A.x + dx * t0, A.y + dy * t0);
+      g.lineTo(A.x + dx * t1, A.y + dy * t1);
     }
     g.stroke();
+    if (inRange) label(g, on ? 'On target' : 'In range', A.x, A.y + 44, { size: 9, color: on ? COL.text : COL.dim, align: 'center' });
+    this.onTarget = false;
     g.fillStyle = g.strokeStyle;
     g.beginPath();
     g.arc(A.x, A.y, 1.6, 0, Math.PI * 2);
