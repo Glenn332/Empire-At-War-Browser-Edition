@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { isSquadronType, isCompanyType, isUpgradeType, buildListFor } from './sim.js';
+import { isSquadronType, isCompanyType, isUpgradeType, buildListFor, sizeClass } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -19,6 +19,17 @@ const COST = { CORVETTE: 3, FRIGATE: 6, CAPITAL: 12, SUPER: 25 };
 // Warships: both sides keep the same number active. The side behind is refilled first, one ship a pass, and the
 // shared goal follows the bigger side (when the side's AI buys extra) up to `over` above the cap.
 const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85, over: 2 };
+// Two warship pools with their own per-side numbers: frigates (corvettes and frigates) and capital ships (capital
+// and super capital). Each keeps both sides even on its own. Capitals come from what the side's stations could
+// build two levels up, or from any of its station levels when none is in reach yet.
+// Warships led by the director fight what they meet: a ship whose target is farther than `far` turns on an
+// enemy warship or armed station within `near`; leaders prefer ships over stations (a station counts as `station`
+// times farther) and attack-move toward a station beyond `move` instead of flying straight at it.
+const ENGAGE = { far: 2500, near: 1800, station: 1.8, move: 3500, short: 1200 };
+const POOLS = [
+  { key: 'frigate', classes: new Set(['CORVETTE', 'FRIGATE']), cap: C => C.ships, wide: false },
+  { key: 'capital', classes: new Set(['CAPITAL', 'SUPER']), cap: C => C.capitals, wide: true }
+];
 let BASES = null;
 const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
 const shipType = t => {
@@ -63,7 +74,8 @@ export const isDecor = u => {
 
 export const fleetCfg = () => ({
   cap: Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150)),
-  ships: Math.round(clamp(globalThis.spaceShooterShips ?? 6, 0, 20)),
+  ships: Math.round(clamp(globalThis.spaceShooterShips ?? 4, 0, 20)),
+  capitals: Math.round(clamp(globalThis.spaceShooterCapitals ?? 2, 0, 10)),
   tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 1200, 100, 4000))
 });
 
@@ -478,30 +490,39 @@ export class SpaceDirector {
   }
 
   navy() {
-    this.shipCap = fleetCfg().ships;
-    if (!this.shipCap) return;
+    const C = fleetCfg();
+    this.shipCap = C.ships + C.capitals;
+    for (const P of POOLS) this.navyPool(P, P.cap(C));
+  }
+
+  navyPool(P, cap) {
+    if (!cap) return;
     const w = this.w,
       human = this.game.human,
       counts = new Map();
-    for (const S of this.sides.values()) counts.set(S, this.warships(S.team));
+    for (const S of this.sides.values()) counts.set(S, this.warships(S.team, P.classes));
     const ns = [...counts.values()],
       least = Math.min(...ns),
-      goal = Math.min(this.shipCap + NAVY.over, Math.max(this.shipCap, ...ns));
+      goal = Math.min(cap + NAVY.over, Math.max(cap, ...ns));
     for (const S of this.sides.values()) {
       const n = counts.get(S);
-      if (n >= this.shipCap) S.navyFull = true;
+      if (P.key === 'frigate' && n >= cap) S.navyFull = true;
       if (n >= goal || n > least || S.tickets <= 0) continue;
       if (w.time - S.shipsAt > NAVY.refresh) {
         S.shipsAt = w.time;
         S.ships = this.shipTypes(S);
+        S.pools = {};
       }
-      if (!S.ships.length) continue;
+      const pools = (S.pools ||= {});
+      let list = (pools[P.key] ||= S.ships.filter(t => P.classes.has(sizeClass(t))));
+      if (!list.length && P.wide) list = pools[P.key] = this.anyLevel(S, P.classes);
+      if (!list.length) continue;
       const cost = t => Math.max(200, t.num('Build_Cost_Credits', 1000)),
         ours = this.fleetValue(S.team);
       let theirs = 0;
       for (const O of this.sides.values()) if (O !== S) theirs = Math.max(theirs, this.fleetValue(O.team));
       const behind = ours < theirs * NAVY.even,
-        sorted = [...S.ships].sort((a, b) => cost(a) - cost(b)),
+        sorted = [...list].sort((a, b) => cost(a) - cost(b)),
         pool = behind && sorted.length > 1 ? sorted.slice(Math.floor(sorted.length / 2)) : sorted,
         weight = t => (behind ? Math.sqrt(cost(t)) : 1 / Math.sqrt(cost(t))),
         total = pool.reduce((a, t) => a + weight(t), 0);
@@ -520,9 +541,25 @@ export class SpaceDirector {
     }
   }
 
-  warships(team) {
+  // Every ship of these classes the side's station family can build at any level (heroes excluded).
+  anyLevel(S, classes) {
+    const out = new Set();
+    for (const u of this.w.units) {
+      if (u.dead || !u.isStation || u.player.team !== S.team) continue;
+      const pre = u.type.name.replace(/\d+$/, ''),
+        p = S.players.includes(u.player) ? u.player : S.players[0];
+      for (const b of basesOf()) {
+        if (b.name.replace(/\d+$/, '') !== pre) continue;
+        for (const t of buildListFor(b, p.factionName)) if (shipType(t) && classes.has(sizeClass(t))) out.add(t);
+      }
+    }
+    return [...out];
+  }
+
+
+  warships(team, classes = SHIPS) {
     let n = 0;
-    for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass)) n++;
+    for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isFighter && classes.has(u.sizeClass)) n++;
     return n;
   }
 
@@ -853,6 +890,7 @@ export class SpaceDirector {
       }
     }
     for (const F of Fs) this.sendForce(F);
+    this.engageNear();
     for (const F of Fs) {
       const L = F.lead;
       let T = L.order && L.order.kind === 'attack' && L.order.target && !L.order.target.dead ? L.order.target : null;
@@ -895,9 +933,9 @@ export class SpaceDirector {
     let best = null,
       bd = Infinity;
     for (const o of w.units) {
-      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || o.isFighter || o.isPad) continue;
+      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || o.isFighter || o.isPad || isDecor(o)) continue;
       if (!o.isMobile && !o.isStation && !o.hasWeapons) continue;
-      const d = (o.x - L.x) ** 2 + (o.y - L.y) ** 2;
+      const d = Math.hypot(o.x - L.x, o.y - L.y) * (o.isMobile ? 1 : ENGAGE.station);
       if (d < bd) {
         bd = d;
         best = o;
@@ -906,7 +944,38 @@ export class SpaceDirector {
     if (!best) return;
     F.sent = w.time;
     F.calm = w.time;
-    L.setOrder({ kind: 'attack', target: best });
+    const far = Math.hypot(best.x - L.x, best.y - L.y);
+    if (!best.isMobile && far > ENGAGE.move) {
+      const k = (far - ENGAGE.short) / far;
+      L.setOrder({ kind: 'attackmove', x: L.x + (best.x - L.x) * k, y: L.y + (best.y - L.y) * k });
+    } else L.setOrder({ kind: 'attack', target: best });
+  }
+
+  // Task-force ships chasing something far away turn on an enemy warship or armed station close by.
+  engageNear() {
+    const w = this.w;
+    for (const F of this.forces)
+      for (const u of [F.lead, ...F.members]) {
+        if (!this.shipOk(u)) continue;
+        const o = u.order,
+          T = o && o.kind === 'attack' && o.target && !o.target.dead ? o.target : null;
+        if (!T || (T.x - u.x) ** 2 + (T.y - u.y) ** 2 <= ENGAGE.far * ENGAGE.far) continue;
+        let best = null,
+          bd = ENGAGE.near * ENGAGE.near;
+        for (const e of w.units) {
+          if (e.dead || e.hyper || e.player.id < 0 || e.player.team === u.player.team || !e.targetableUnit || e.isFighter || e.isPad || isDecor(e)) continue;
+          if (!e.isMobile && !e.hasWeapons) continue;
+          const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2;
+          if (d < bd) {
+            bd = d;
+            best = e;
+          }
+        }
+        if (!best) continue;
+        this.bypass = true;
+        u.setOrder({ kind: 'attack', target: best, held: !!u.tfHeld });
+        this.bypass = false;
+      }
   }
 
   orderGate(u, order) {
