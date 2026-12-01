@@ -62,6 +62,13 @@ const REACH = 1600,
   MOD_KEY = 917001,
   RANGE_UP = { INFANTRY: 1.5, VEHICLE: 1, AIR: 0.5 },
   VISION = 1.4,
+  // Bots with a melee weapon (whose reach is no vision at all) look for foes within `seek`, charge them, and
+  // re-aim the charge every `repath` s, without side-hops or cover on the way in.
+  BOT_MELEE = { seek: 300, repath: 1 },
+  // A team out of reinforcements fights on with what it has standing, but for at most `limit` s: then it is beaten
+  // (with both teams out, the one with fewer standing, or on a tie the one out first). Meanwhile every bot hunts
+  // the nearest foe instead of going for posts, so the last stand is fought, not waited out at the two bases.
+  LAST_STAND = { limit: 90 },
   IDLE_GO = 1.5,
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
@@ -196,6 +203,9 @@ const REACH = 1600,
   // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
   // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
   FOOT_HIT = { hits: 10 },
+  // A melee strike (blade, fists) from a soldier into a soldier: this many to kill (a combo's finisher hits
+  // MELEE.finisher harder). Melee weapons' own data damage is often nothing, the strike being their only use.
+  MELEE_HIT = { hits: 3 },
   // A vehicle, walker, gunship or turret firing straight at a soldier: the same number of hits to kill whatever
   // the vehicle or faction.
   VEHICLE_HIT = { hits: 4 },
@@ -1499,18 +1509,51 @@ export class Shooter {
 
   lastStand() {
     const T = this.tickets,
-      w = this.world;
+      w = this.world,
+      now = w.time;
     if (!T) return;
+    const since = (this.standSince ||= new Map()),
+      standingOf = team => w.units.filter(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native).length;
     for (let side = 0; side < T.length; side++) {
       if (T[side] > 0) continue;
       const team = w.team[side];
       if (team === undefined || w.beaten.has(team)) continue;
       if (T.some((t, s) => s !== side && w.team[s] === team && t > 0)) continue;
-      const standing = w.units.some(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native);
+      if (!since.has(team)) since.set(team, now);
+      const standing = standingOf(team) > 0;
       const landing = w.transports.some(t => t.stage === 'land' && w.team[t.side] === team);
       if (standing || landing || (this.spawningN[side] || 0) > 0) continue;
       this.beat(team);
     }
+    // out of time (see LAST_STAND), while another team is still in it
+    for (const [team, at] of since) {
+      if (w.beaten.has(team) || now - at < LAST_STAND.limit) continue;
+      if (!w.team.slice(0, w.playerSides ?? w.team.length).some(t => t !== undefined && t !== team && !w.beaten.has(t))) continue;
+      const other = [...since.keys()].find(t => t !== team && !w.beaten.has(t));
+      if (other !== undefined) {
+        const a = standingOf(team),
+          b = standingOf(other);
+        if (a > b || (a === b && at > since.get(other))) continue;
+      }
+      this.beat(team);
+    }
+  }
+
+  // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing.
+  huntGoal(u) {
+    if (!this.standSince?.size) return null;
+    const w = this.world;
+    let best = null,
+      bd = Infinity;
+    for (const e of w.units) {
+      if (e.dead || e.gone || e.inside || e.side < 0 || e.structure || e.squad?.native || !w.enemy(u, e)) continue;
+      const d = Math.hypot(e.x - u.x, e.y - u.y);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null;
   }
 
   beat(team) {
@@ -1761,7 +1804,10 @@ export class Shooter {
     const n = w.shots.length;
     w.fire(u, t, wp);
     const shot = w.shots.length > n ? w.shots[w.shots.length - 1] : null;
-    if (shot && S.last) shot.damage *= MELEE.finisher;
+    if (shot && S.last) {
+      shot.damage *= MELEE.finisher;
+      shot.finisher = true;
+    }
     this.shake = Math.max(this.shake, MELEE.shake * (S.last ? 1.6 : 1));
     this.dip = Math.max(this.dip, this.eye * MELEE.dip);
   }
@@ -1922,6 +1968,8 @@ export class Shooter {
       } else st.idleSince = now;
       const t = u.target;
       if (!t || t.dead || u.path.length || now < st.next) continue;
+      // (a melee bot keeps charging)
+      if (this.meleeOf(u)) continue;
       const K = this.skill(sq.side);
       if (((now - (u.lastHit ?? -9) < COVER.hurt && u.health < u.maxHealth * COVER.health) || this.suppressed(u) > SUPP.cover) && now >= st.covered && Math.random() < K.cover) {
         st.covered = now + 12;
@@ -2730,7 +2778,8 @@ export class Shooter {
   combat(sq, u, st, now) {
     const w = this.world,
       R = u.range,
-      V = R * VISION,
+      mel = !!this.meleeOf(u),
+      V = mel ? Math.max(R * VISION, BOT_MELEE.seek) : R * VISION,
       cur = u.target && !u.target.dead && !u.target.inside ? u.target : null,
       anti = this.antiArmor(u),
       near = [];
@@ -2783,7 +2832,7 @@ export class Shooter {
     else st.blindAt ||= now;
     const blind = !sees && now - st.blindAt >= CALM.blind;
     if ((d > R * 0.95 || blind) && now >= (st.chaseAt || 0) && u.speed > 0) {
-      st.chaseAt = now + 2.5;
+      st.chaseAt = now + (mel ? BOT_MELEE.repath : 2.5);
       if (d <= R * 0.95 && now >= (st.reposAt || 0) && this.reposition(sq, u, st, best, now)) return true;
       const k = Math.max(0, d - R * 0.7) / Math.max(1, d),
         x = u.x + (best.x - u.x) * (d > R * 0.95 ? k : 0.5),
@@ -2835,6 +2884,8 @@ export class Shooter {
   }
 
   objective(u) {
+    const hunt = this.huntGoal(u);
+    if (hunt) return hunt;
     const w = this.world;
     let best = null,
       bd = Infinity;
@@ -3028,6 +3079,7 @@ export class Shooter {
     // Vehicles, gunships and defensive structures (turrets, towers) alike.
     const vehicle = !f.foot && (f.structure || f.kind === 'VEHICLE' || f.kind === 'AIR');
     if (!soldier(f) && !vehicle) return null;
+    if (!vehicle && this.meleeOf(f)) return (hit.maxHealth / MELEE_HIT.hits) * (s.finisher ? MELEE.finisher : 1) * (f === this.body || f.remote ? PLAYER_EDGE : 1);
     const P = s.w && s.w.proj,
       cat = P ? categoryOf(P) : CAT.DEFAULT;
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return null;
@@ -5333,10 +5385,13 @@ export class Shooter {
 
   // A bot's foot class: a specialist at the same share on every side, otherwise one of the basic troopers
   // (classes close to the cheapest in cost); within each, cheaper and longer-ranged classes more often.
-  footOf(feet) {
-    const min = Math.min(...feet.map(c => c.cost || 0)),
+  footOf(all) {
+    // A melee class cannot keep up in a bot's firefight (it is shot down crossing open ground): bots take one only
+    // when the side has no ranged class at all, free ones included.
+    const shooters = all.filter(c => this.reachOfClass(c) >= SHORT.range),
+      feet = shooters.length ? shooters : all,
+      min = Math.min(...feet.map(c => c.cost || 0)),
       basic = feet.filter(c => (c.cost || 0) <= Math.max(min * SPECIALIST.basic, min + 10)),
-      // A melee specialist cannot keep up in a bot's firefight: only when the side has no ranged one.
       allSpecial = feet.filter(c => !basic.includes(c)),
       ranged = allSpecial.filter(c => this.reachOfClass(c) >= SHORT.range),
       special = ranged.length ? ranged : allSpecial,
