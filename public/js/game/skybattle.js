@@ -38,6 +38,8 @@ export const SPACE = {
   fogScale: 0.5,
   // the fleets' half width, in space units
   span: 1800,
+  // bolts are drawn this much wider than in space: thin bolts are lost against a bright daytime sky
+  boltWidth: 1.7,
   tick: 1 / 30,
   maxSteps: 3,
   // ticks a late joiner (or a slow frame) catches up per frame; the host checks clients run the same battle
@@ -1407,7 +1409,7 @@ export class SkyBattle {
         at = this.toLand(m1.x, m1.y, m1.z),
         grow = this.grow(k);
       this.dirToLand(m2.x - m1.x, m2.y - m1.y, m2.z - m1.z, d).normalize();
-      (L.kite ? kites : beams).add(at.x, at.y, at.z, d.x, d.y, d.z, (p.length || 10) * K * grow, (p.width || 3) * K * Math.sqrt(grow), L);
+      (L.kite ? kites : beams).add(at.x, at.y, at.z, d.x, d.y, d.z, (p.length || 10) * K * grow, (p.width || 3) * K * Math.sqrt(grow) * SPACE.boltWidth, L);
       if (near) near.push({ x: at.x, y: at.y, z: at.z, P: p.def, L: { laser: L }, long: (p.length || 10) * K });
     }
   }

@@ -1170,7 +1170,13 @@ const laserOut = `
   let t = textureSample(mapT, mapS, v.vUv);
   return vec4f(t.rgb * v.vTint * t.a, 1.0);
 }`;
-const laserBeam = simple({
+const laserOverOut = `
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let t = textureSample(mapT, mapS, v.vUv);
+  let a = clamp(max(t.a, max(t.r, max(t.g, t.b))), 0.0, 1.0);
+  return vec4f(min(vec3f(1.0), (t.rgb * 0.35 + 0.65) * v.vTint * 1.25) * a, a);
+}`;
+const beamSpec = {
   name: 'laserBeam',
   textures: ['map'],
   params: [
@@ -1204,8 +1210,16 @@ const laserBeam = simple({
   return o;
 }` +
     laserOut
+};
+const laserBeam = simple(beamSpec);
+// the same bolts painted over the scene (LaserBatch over): for a daytime sky
+const laserBeamOver = simple({
+  ...beamSpec,
+  name: 'laserBeamOver',
+  match: m => m.isShaderMaterial && onlyLaser(m) && m.name === 'laserBeamOver' && m.vertexShader.startsWith(LASER_HEAD),
+  code: () => beamSpec.code().replace(laserOut, laserOverOut)
 });
-const laserKite = simple({
+const kiteSpec = {
   name: 'laserKite',
   textures: ['map'],
   params: [
@@ -1238,6 +1252,14 @@ const laserKite = simple({
   return o;
 }` +
     laserOut
+};
+const laserKite = simple(kiteSpec);
+// the same bolts painted over the scene (LaserBatch over): for a daytime sky
+const laserKiteOver = simple({
+  ...kiteSpec,
+  name: 'laserKiteOver',
+  match: m => m.isShaderMaterial && onlyLaser(m) && m.name === 'laserKiteOver' && m.vertexShader.startsWith(LASER_HEAD),
+  code: () => kiteSpec.code().replace(laserOut, laserOverOut)
 });
 
 const modelReflect = {
@@ -1316,5 +1338,7 @@ export const families = [
   lava,
   ice,
   laserBeam,
-  laserKite
+  laserBeamOver,
+  laserKite,
+  laserKiteOver
 ];

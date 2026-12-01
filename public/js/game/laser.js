@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { loadTexture } from '../dds.js';
 
 export class LaserBatch {
-  constructor(max, kite) {
+  // over: the bolts are painted over what is behind them instead of added to it, so they still read against a bright
+  // daytime sky (added light only shows against a dark background, as in space)
+  constructor(max, kite, over = false) {
     this.max = max;
     this.count = 0;
     this.kite = kite;
@@ -58,21 +60,25 @@ export class LaserBatch {
           vUv = cell.xy + uv * cell.z;
           gl_Position = projectionMatrix * vec4(P, 1.0); }`;
     const mat = new THREE.ShaderMaterial({
-      name: kite ? 'laserKite' : 'laserBeam',
+      name: (kite ? 'laserKite' : 'laserBeam') + (over ? 'Over' : ''),
       uniforms: {
         map: { value: loadTexture(kite ? 'p_particle_master.tga' : 'W_LASER_PILL.tga', { repeat: false }) },
         zScale: { value: kite ? 1.2 : 8 },
         depthSpan: { value: new THREE.Vector2(1 / 90000, 20 / 90000) }
       },
       vertexShader: vertex,
-      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
+      fragmentShader: over
+        ? `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
+        void main() { vec4 t = texture2D(map, vUv); float a = clamp(max(t.a, max(t.r, max(t.g, t.b))), 0.0, 1.0);
+          gl_FragColor = vec4(min(vec3(1.0), (t.rgb * 0.35 + 0.65) * vTint * 1.25) * a, a); }`
+        : `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
         void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(t.rgb * vTint * t.a, 1.0); }`,
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor
+      blendDst: over ? THREE.OneMinusSrcAlphaFactor : THREE.OneFactor
     });
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;

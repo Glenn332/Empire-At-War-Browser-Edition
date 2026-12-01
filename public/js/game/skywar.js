@@ -299,8 +299,8 @@ export class SkyWar {
     this.flyAt = 0;
     this.zapAt = 0;
     this.time = 0;
-    this.beams = new LaserBatch(700, false);
-    this.kites = new LaserBatch(700, true);
+    this.beams = new LaserBatch(700, false, true);
+    this.kites = new LaserBatch(700, true, true);
     this.scene.add(this.beams.mesh, this.kites.mesh);
     this.looks = new Map();
     this.sides = [];
