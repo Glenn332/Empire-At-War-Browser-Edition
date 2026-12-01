@@ -402,7 +402,7 @@ const HELP = {
   ship: [
     ['E / Q', 'Throttle step up / down'],
     ['S / W (hold)', 'Pitch the nose up / down (the ship holds its attitude)'],
-    ['Shift + A / D (hold)', 'Roll left / right to bring other batteries to bear'],
+    ['Shift + A / D (hold)', 'Roll left / right; turn the deck 30 degrees toward a target and every battery fires over it'],
     ['A / D', 'Turn'],
     ['Mouse / wheel', 'Orbit and zoom the camera'],
     ['Left button', 'Target the ship or subsystem at the reticle'],
@@ -725,6 +725,7 @@ export class SpaceShooter {
       return r;
     };
     w.evade = (u, top) => this.evade(u, top);
+    w.overDeck = u => u === this.me && this.kind === 'ship';
     const launch = w.launch;
     this.ownLaunch = own.call(w, 'launch') ? launch : null;
     w.launch = (proj, shooter, target, ...rest) => {
@@ -763,6 +764,7 @@ export class SpaceShooter {
     if (this.ownLaunch) w.launch = this.ownLaunch;
     else delete w.launch;
     w.evade = null;
+    w.overDeck = null;
   }
 
   buildDom() {

@@ -1799,7 +1799,8 @@ const _m1 = new THREE.Matrix4(),
   _m3 = new THREE.Matrix4();
 const _fl = { x: 0, y: 0, z: 0 },
   _firePoint = { x: 0, y: 0, z: 0 };
-const _arc = { cos: 1, sin: 0, pitch: 0, roll: 0, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
+const DECK_FIRE_SIN2 = Math.sin((25 * Math.PI) / 180) ** 2;
+const _arc = { cos: 1, sin: 0, pitch: 0, roll: 0, deck: false, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
 const _p = { x: 0, y: 0, z: 0 },
   _p2 = { x: 0, y: 0, z: 0 },
   _p3 = { x: 0, y: 0, z: 0 },
@@ -5630,6 +5631,7 @@ export class World {
     arc.sin = s;
     arc.pitch = u.pitch || 0;
     arc.roll = u.roll || 0;
+    arc.deck = !!(this.overDeck && this.overDeck(u));
     placeOnUnit(u, ox, oy, oz, arc, h);
     arc.frame = F;
     arc.cosFacing = F ? 1 : Math.cos(hp.facing);
@@ -5666,6 +5668,9 @@ export class World {
       dz = ay * sr + dz * cr;
       ay = l;
     }
+    // Battlefront mode: a captained ship that turns its deck toward a target fires every battery over the top of
+    // the hull at it, once the target sits at least DECK_FIRE above the deck.
+    if (arc.deck && dz > 0 && dz * dz >= DECK_FIRE_SIN2 * (ax * ax + ay * ay + dz * dz)) return true;
     let lx, ly, lz;
     if (F) {
       lx = ax * F.xx + ay * F.xy + dz * F.xz;
