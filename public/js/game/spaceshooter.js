@@ -126,47 +126,159 @@ const saveCfg = () => {
 };
 export const spaceCfg = CFG;
 export const saveSpaceCfg = () => saveCfg();
+// The same look as the land Battlefront HUD: white text with a dimmed second tone, soft blue for your side,
+// coral for the enemy, glass panels that fade out with one light accent line, spaced capitals.
 const COL = {
-  hud: '#8fdcff',
-  dim: 'rgba(143,220,255,0.45)',
-  faint: 'rgba(143,220,255,0.16)',
-  foe: '#ff5a3c',
-  foeDim: 'rgba(255,90,60,0.5)',
-  ally: '#5fb8ff',
-  own: '#7dffb0',
-  warn: '#ffc23c',
-  shield: '#59a8ff',
-  hull: '#7dffb0',
-  hullLow: '#ff5a3c'
+  hud: '#eef3f8',
+  text: '#eef3f8',
+  dim: 'rgba(225,234,244,0.62)',
+  faint: 'rgba(255,255,255,0.14)',
+  glass: 'rgba(6,10,16,0.62)',
+  foe: '#ff7a64',
+  foeHot: '#ff5040',
+  foeDim: 'rgba(255,122,100,0.5)',
+  ally: '#7cc7ff',
+  own: '#7cc7ff',
+  warn: '#ffd76a',
+  shield: '#6cc8ff',
+  hull: '#eef3f8',
+  hullLow: '#ff5040'
 };
-const FONT = '"Segoe UI", "Bahnschrift", sans-serif';
+const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
+const SHADE = 'rgba(0,0,0,0.85)';
+
+// Spaced capitals with the HUD shadow, the canvas twin of the land HUD's .sh-ui-label.
+function label(g, text, x, y, { size = 11, color = COL.dim, align = 'left', spacing = 0.16, weight = 600 } = {}) {
+  g.font = `${weight} ${size}px ${FONT}`;
+  g.fontStretch = 'semi-condensed';
+  g.letterSpacing = `${(size * spacing).toFixed(1)}px`;
+  g.textAlign = align;
+  g.shadowColor = SHADE;
+  g.shadowBlur = 3;
+  g.shadowOffsetY = 1;
+  g.fillStyle = color;
+  const t = String(text).toUpperCase();
+  g.fillText(t, align === 'right' ? x + size * spacing : x, y);
+  const w = g.measureText(t).width;
+  g.letterSpacing = '0px';
+  g.shadowColor = 'transparent';
+  g.shadowBlur = 0;
+  g.shadowOffsetY = 0;
+  return w;
+}
+
+// Large tabular numbers (health, tickets, speed).
+function bigNum(g, text, x, y, { size = 30, color = COL.text, align = 'left' } = {}) {
+  g.font = `600 ${size}px ${FONT}`;
+  g.fontStretch = 'normal';
+  g.fontVariantNumeric = 'tabular-nums';
+  g.textAlign = align;
+  g.shadowColor = SHADE;
+  g.shadowBlur = 4;
+  g.shadowOffsetY = 1;
+  g.fillStyle = color;
+  g.fillText(String(text), x, y);
+  const w = g.measureText(String(text)).width;
+  g.shadowColor = 'transparent';
+  g.shadowBlur = 0;
+  g.shadowOffsetY = 0;
+  return w;
+}
+
+// A glass panel that fades out away from its accent edge: 'left' and 'right' carry a 2px light line on that
+// edge, 'center' fades both ways, 'top' is a solid card with a light top line.
+function glass(g, x, y, w, h, side = 'left') {
+  let grad;
+  if (side === 'center') {
+    grad = g.createLinearGradient(x, 0, x + w, 0);
+    grad.addColorStop(0, 'rgba(6,10,16,0)');
+    grad.addColorStop(0.18, COL.glass);
+    grad.addColorStop(0.82, COL.glass);
+    grad.addColorStop(1, 'rgba(6,10,16,0)');
+  } else if (side === 'top') grad = 'rgba(6,10,16,0.72)';
+  else {
+    const r = side === 'right';
+    grad = g.createLinearGradient(r ? x + w : x, 0, r ? x : x + w, 0);
+    grad.addColorStop(0, COL.glass);
+    grad.addColorStop(0.7, 'rgba(6,10,16,0.35)');
+    grad.addColorStop(1, 'rgba(6,10,16,0)');
+  }
+  g.fillStyle = grad;
+  g.fillRect(x, y, w, h);
+  g.fillStyle = COL.text;
+  if (side === 'left') g.fillRect(x, y, 2, h);
+  else if (side === 'right') g.fillRect(x + w - 2, y, 2, h);
+  else if (side === 'top') g.fillRect(x, y, w, 2);
+}
+
+// A slim meter; `seg` cuts it into that many blocks like the land health bar.
+function meter(g, x, y, w, h, f, color = COL.text, seg = 0) {
+  f = clamp(f, 0, 1);
+  if (!seg) {
+    g.fillStyle = COL.faint;
+    g.fillRect(x, y, w, h);
+    g.fillStyle = color;
+    g.fillRect(x, y, w * f, h);
+    return;
+  }
+  const gap = 2,
+    bw = (w - gap * (seg - 1)) / seg;
+  for (let i = 0; i < seg; i++) {
+    const bx = x + i * (bw + gap),
+      part = clamp(f * seg - i, 0, 1);
+    g.fillStyle = 'rgba(255,255,255,0.2)';
+    g.fillRect(bx, y, bw, h);
+    if (part > 0) {
+      g.fillStyle = color;
+      g.fillRect(bx, y, bw * part, h);
+    }
+  }
+}
+
+// A key cap and its action, as the land HUD's control tips draw them.
+function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.text } = {}) {
+  g.font = `600 ${size}px ${FONT}`;
+  g.letterSpacing = `${(size * 0.14).toFixed(1)}px`;
+  const kw = Math.max(size * 1.6, g.measureText(key.toUpperCase()).width + 10),
+    tw = g.measureText(text.toUpperCase()).width,
+    total = kw + 10 + tw,
+    x0 = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x;
+  g.letterSpacing = '0px';
+  g.fillStyle = 'rgba(6,10,16,0.55)';
+  g.fillRect(x0, y - size - 3, kw, size + 8);
+  g.strokeStyle = 'rgba(255,255,255,0.45)';
+  g.lineWidth = 1;
+  g.strokeRect(x0 + 0.5, y - size - 2.5, kw - 1, size + 7);
+  label(g, key, x0 + kw / 2, y, { size, color: COL.text, align: 'center', spacing: 0.08 });
+  label(g, text, x0 + kw + 10, y, { size, color, spacing: 0.14 });
+}
 
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
 .ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
-.ss-card { position: fixed; right: 18px; top: 18px; width: 330px; z-index: 61; padding: 12px 14px; font: 12px ${FONT}; color: #cfeeff; background: rgba(4,12,22,.86); border: 1px solid rgba(143,220,255,.35); pointer-events: none; }
-.ss-card h2 { margin: 0 0 8px; font: 600 13px ${FONT}; letter-spacing: .2em; color: #8fdcff; text-transform: uppercase; }
+.ss-card { position: fixed; right: 28px; top: 120px; width: 360px; max-height: calc(100vh - 150px); overflow: hidden; box-sizing: border-box; z-index: 61; padding: 12px 18px; font: 500 11px ${FONT}; color: #eef3f8; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid #eef3f8; pointer-events: none; }
+.ss-card h2 { margin: 0 0 8px; font: 600 14px ${FONT}; letter-spacing: .2em; color: #eef3f8; text-transform: uppercase; }
 .ss-card table { width: 100%; border-collapse: collapse; }
-.ss-card td { padding: 2px 0; vertical-align: top; }
-.ss-card td:first-child { width: 120px; color: #ffc23c; font-weight: 600; }
+.ss-card td { padding: 3px 14px 3px 0; vertical-align: top; color: rgba(225,234,244,.62); border-bottom: 1px solid rgba(255,255,255,.06); }
+.ss-card td:first-child { width: 130px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #eef3f8; }
 .ss-intro { position: fixed; inset: 0; z-index: 63; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 13vh; pointer-events: none; font-family: ${FONT}; color: #e8f4ff; background: linear-gradient(180deg, #000 0, #000 7%, rgba(0,0,0,0) 16%, rgba(0,0,0,0) 74%, rgba(0,0,0,.7) 86%, #000 93%, #000 100%); }
 .ss-intro.hidden, .ss-ann.hidden, .ss-end.hidden { display: none; }
-.ss-intro-k { font: 600 12px ${FONT}; letter-spacing: .5em; color: rgba(143,220,255,.8); text-transform: uppercase; }
-.ss-intro-t { margin-top: 6px; font: 300 46px ${FONT}; letter-spacing: .18em; text-transform: uppercase; text-shadow: 0 0 24px rgba(80,170,255,.45); animation: ss-in 1.6s ease-out; }
-.ss-intro-v { margin-top: 10px; font: 600 15px ${FONT}; letter-spacing: .3em; text-transform: uppercase; }
-.ss-intro-v b { color: #5fb8ff; font-weight: 600; } .ss-intro-v i { color: #ff5a3c; font-style: normal; } .ss-intro-v span { margin: 0 14px; color: rgba(232,244,255,.5); font-weight: 400; }
-.ss-intro-s { margin-top: 14px; min-height: 18px; font: 400 14px ${FONT}; letter-spacing: .12em; color: rgba(232,244,255,.85); animation: ss-in .8s ease-out; }
-.ss-intro-x { margin-top: 18px; font: 400 11px ${FONT}; letter-spacing: .2em; color: rgba(232,244,255,.45); text-transform: uppercase; }
+.ss-intro-k { font: 600 11px ${FONT}; letter-spacing: .4em; color: rgba(225,234,244,.62); text-transform: uppercase; }
+.ss-intro-t { margin-top: 8px; font: 600 48px ${FONT}; letter-spacing: .3em; text-transform: uppercase; color: #eef3f8; text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: ss-in 1.6s ease-out; }
+.ss-intro-v { margin-top: 12px; font: 600 14px ${FONT}; letter-spacing: .26em; text-transform: uppercase; text-shadow: 0 1px 2px rgba(0,0,0,.9); }
+.ss-intro-v b { color: #7cc7ff; font-weight: 600; } .ss-intro-v i { color: #ff7a64; font-style: normal; } .ss-intro-v span { margin: 0 14px; color: rgba(225,234,244,.5); font-weight: 400; }
+.ss-intro-s { margin-top: 14px; min-height: 18px; font: 600 13px ${FONT}; letter-spacing: .2em; text-transform: uppercase; color: rgba(225,234,244,.62); text-shadow: 0 1px 2px rgba(0,0,0,.9); animation: ss-in .8s ease-out; }
+.ss-intro-x { margin-top: 18px; font: 600 10px ${FONT}; letter-spacing: .2em; color: rgba(225,234,244,.45); text-transform: uppercase; }
 @keyframes ss-in { from { opacity: 0; letter-spacing: .4em; } to { opacity: 1; } }
 .ss-ann { position: fixed; left: 50%; top: 9%; transform: translateX(-50%); z-index: 62; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
-.ss-ann > div { padding: 6px 48px 7px; text-align: center; white-space: nowrap; font: 600 20px ${FONT}; letter-spacing: .26em; text-transform: uppercase; background: linear-gradient(90deg, rgba(4,12,22,0), rgba(4,12,22,.82) 22%, rgba(4,12,22,.82) 78%, rgba(4,12,22,0)); animation: ss-ann ${4.2}s ease forwards; }
-.ss-ann > div small { display: block; margin-top: 2px; font: 400 11px ${FONT}; letter-spacing: .18em; color: rgba(232,244,255,.7); }
-.ss-ann .good { color: #7dffb0; } .ss-ann .bad { color: #ff5a3c; } .ss-ann .info { color: #8fdcff; } .ss-ann .ace { color: #ffc23c; text-shadow: 0 0 14px rgba(255,194,60,.5); }
+.ss-ann > div { padding: 7px 56px 8px; text-align: center; white-space: nowrap; font: 600 18px ${FONT}; letter-spacing: .22em; text-transform: uppercase; text-shadow: 0 1px 2px rgba(0,0,0,.9), 0 0 6px rgba(0,0,0,.45); background: linear-gradient(90deg, rgba(6,10,16,0), rgba(6,10,16,.55) 22%, rgba(6,10,16,.55) 78%, rgba(6,10,16,0)); animation: ss-ann ${4.2}s ease forwards; }
+.ss-ann > div small { display: block; margin-top: 3px; font: 600 10px ${FONT}; letter-spacing: .18em; color: rgba(225,234,244,.62); }
+.ss-ann .good { color: #7cc7ff; } .ss-ann .bad { color: #ff7a64; } .ss-ann .info { color: #eef3f8; } .ss-ann .ace { color: #ffd76a; }
 @keyframes ss-ann { 0% { opacity: 0; transform: scale(1.15); } 7% { opacity: 1; transform: scale(1); } 86% { opacity: 1; } 100% { opacity: 0; } }
 ${MENU_CSS}
-.ss-resume { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 62; padding: 10px 22px; font: 600 14px ${FONT}; letter-spacing: .2em; color: #8fdcff; background: rgba(4,12,22,.85); border: 1px solid rgba(143,220,255,.5); pointer-events: none; text-transform: uppercase; }
+.ss-resume { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 62; padding: 9px 40px; font: 600 13px ${FONT}; letter-spacing: .2em; color: #eef3f8; text-shadow: 0 1px 2px rgba(0,0,0,.9); background: linear-gradient(90deg, rgba(6,10,16,0), rgba(6,10,16,.6) 20%, rgba(6,10,16,.6) 80%, rgba(6,10,16,0)); pointer-events: none; text-transform: uppercase; }
 `;
 
 const FOOT_HELP = [
@@ -2623,7 +2735,7 @@ export class SpaceShooter {
   }
 
   feedAdd(text, color) {
-    this.feed.push({ text, color, at: performance.now() });
+    this.feed.push({ text, color, at: performance.now(), mine: /You/.test(text) });
     if (this.feed.length > 6) this.feed.shift();
   }
 
@@ -3323,18 +3435,32 @@ export class SpaceShooter {
   drawTickets(g) {
     const tk = this.tickets();
     if (!tk) return;
-    g.textAlign = 'left';
-    g.font = `500 11px ${FONT}`;
-    g.fillStyle = COL.dim;
-    g.fillText('TICKETS', 20, 66);
-    g.font = `600 12px ${FONT}`;
-    g.fillStyle = COL.ally;
-    g.fillText(String(tk.ours), 80, 66);
-    const w0 = g.measureText(String(tk.ours)).width;
-    g.fillStyle = COL.dim;
-    g.fillText('/', 86 + w0, 66);
-    g.fillStyle = COL.foe;
-    g.fillText(String(tk.theirs), 96 + w0, 66);
+    const W = g.canvas.width / (g.getTransform().a || 1),
+      cx = W / 2,
+      y = 14,
+      h = 32;
+    const me = this.game.human,
+      them = this.world.players.find(p => p.id >= 0 && p.team !== me.team);
+    const left = String(me.factionName || 'Allies'),
+      right = String((them && them.factionName) || 'Enemy');
+    g.save();
+    let grad = g.createLinearGradient(cx, 0, cx - 220, 0);
+    grad.addColorStop(0, COL.glass);
+    grad.addColorStop(1, 'rgba(6,10,16,0)');
+    g.fillStyle = grad;
+    g.fillRect(cx - 220, y, 220, h);
+    grad = g.createLinearGradient(cx, 0, cx + 220, 0);
+    grad.addColorStop(0, COL.glass);
+    grad.addColorStop(1, 'rgba(6,10,16,0)');
+    g.fillStyle = grad;
+    g.fillRect(cx, y, 220, h);
+    g.fillStyle = 'rgba(255,255,255,0.3)';
+    g.fillRect(cx - 0.5, y + 4, 1, h - 8);
+    const n1 = bigNum(g, tk.ours, cx - 16, y + 25, { size: 22, color: COL.ally, align: 'right' });
+    label(g, left, cx - 28 - n1, y + 21, { size: 11, align: 'right' });
+    const n2 = bigNum(g, tk.theirs, cx + 16, y + 25, { size: 22, color: COL.foe });
+    label(g, right, cx + 28 + n2, y + 21, { size: 11 });
+    g.restore();
   }
 
   keepFast() {
@@ -3883,15 +4009,8 @@ export class SpaceShooter {
     g.lineJoin = 'round';
     if (this.state === 'dead') {
       this.drawPain(g, W, H);
-      g.textAlign = 'center';
-      g.font = `600 ${Math.round(H * 0.04)}px ${FONT}`;
-      g.fillStyle = COL.foe;
-      g.fillText('SHOT DOWN', W / 2, H * 0.42);
-      if (this.killer) {
-        g.font = `400 ${Math.round(H * 0.022)}px ${FONT}`;
-        g.fillStyle = '#e8f4ff';
-        g.fillText(this.killer, W / 2, H * 0.42 + H * 0.04);
-      }
+      label(g, 'Shot down', W / 2, H * 0.42, { size: 28, color: COL.foeHot, align: 'center', spacing: 0.2 });
+      if (this.killer) label(g, this.killer, W / 2, H * 0.42 + 34, { size: 13, color: COL.dim, align: 'center', spacing: 0.16 });
       this.drawFeed(g, W, H);
       g.restore();
       return true;
@@ -3912,6 +4031,8 @@ export class SpaceShooter {
     this.drawDock(g, W, H);
     this.drawTargetPanel(g, W, H);
     this.drawRadar(g, W, H);
+    this.drawStatus(g, W, H);
+    this.drawWeapons(g, W, H);
     this.drawPower(g, W, H);
     this.drawAbilities(g, W, H);
     this.drawHurtArcs(g, W, H);
@@ -4023,18 +4144,21 @@ export class SpaceShooter {
     if (!u || this.kind !== 'fighter') return;
     const L = this.lift;
     let text = '';
+    let key = '';
     if (L && L.mode === 'land') text = 'Landing';
     else if (!L) {
       const Hg = this.director.hangarOf(this.game.human.team);
-      if (Hg && Hg.inside(u.x, u.y, u.z, Hg.F * 2))
-        text = this.landPad(u) ? 'E   Land on a pad' : u.speed > u.maxSpeed * DOCK.speed ? 'Slow down to land' : 'No free pad';
+      if (Hg && Hg.inside(u.x, u.y, u.z, Hg.F * 2)) {
+        if (this.landPad(u)) {
+          key = 'E';
+          text = 'Land on a pad';
+        } else text = u.speed > u.maxSpeed * DOCK.speed ? 'Slow down to land' : 'No free pad';
+      }
     }
     if (!text) return;
     g.save();
-    g.textAlign = 'center';
-    g.font = `600 ${Math.round(H * 0.024)}px ${FONT}`;
-    g.fillStyle = COL.hud;
-    g.fillText(text, W / 2, H * 0.68);
+    if (key) keyTip(g, key, text, W / 2, H * 0.68, { size: 13 });
+    else label(g, text, W / 2, H * 0.68, { size: 13, color: COL.text, align: 'center' });
     g.restore();
   }
 
@@ -4046,18 +4170,12 @@ export class SpaceShooter {
     g.beginPath();
     g.arc(W / 2, H / 2, 2, 0, Math.PI * 2);
     g.fill();
-    g.textAlign = 'center';
     if (F.near >= 0) {
       const sl = F.H.slots[F.near],
         t = sl.type;
-      g.font = `600 ${Math.round(H * 0.024)}px ${FONT}`;
-      g.fillStyle = COL.hud;
-      g.fillText(`E   Board ${t ? (db.t(t.str('Text_ID')) || t.name) : 'craft'}`, W / 2, H * 0.64);
-    } else {
-      g.font = `500 ${Math.round(H * 0.018)}px ${FONT}`;
-      g.fillStyle = COL.dim;
-      g.fillText('Walk to a fighter or bomber  \u00b7  Shift to run  \u00b7  Enter for the ship list', W / 2, H * 0.92);
-    }
+      keyTip(g, 'E', `Board ${t ? db.t(t.str('Text_ID')) || t.name : 'craft'}`, W / 2, H * 0.64, { size: 13 });
+    } else label(g, 'Walk to a fighter or bomber  \u00b7  Shift to run  \u00b7  Enter for the ship list', W / 2, H - 34, { size: 10, align: 'center' });
+    this.drawFeed(g, W, H);
     this.drawTickets(g);
     g.restore();
   }
@@ -4137,11 +4255,7 @@ export class SpaceShooter {
       g.closePath();
       g.stroke();
       g.fill();
-      if (!fighter && d < reach * 0.35) {
-        g.font = `500 10px ${FONT}`;
-        g.textAlign = 'center';
-        g.fillText(o.name, _s.x, _s.y - r - 5);
-      }
+      if (!fighter && d < reach * 0.35) label(g, o.name, _s.x, _s.y - r - 6, { size: 9, color: col, align: 'center', spacing: 0.1 });
       if (foe && o.squad && o.squad.target === this.ent) {
         g.fillStyle = COL.foe;
         g.beginPath();
@@ -4195,10 +4309,7 @@ export class SpaceShooter {
       g.closePath();
       g.fill();
       g.restore();
-      g.fillStyle = col;
-      g.font = `600 11px ${FONT}`;
-      g.textAlign = 'center';
-      g.fillText(`${Math.round(d)}`, px, py + 22);
+      label(g, `${Math.round(d)} m`, px, py + 24, { size: 10, color: col, align: 'center', spacing: 0.08 });
       return;
     }
     const B = this.screenBox(T, d, 14, Math.max(W, H)),
@@ -4221,10 +4332,7 @@ export class SpaceShooter {
       g.arc(_s.x, _s.y, r + 6, -Math.PI / 2, -Math.PI / 2 + (this.lockT / LOCK.time) * Math.PI * 2);
       g.stroke();
     }
-    g.fillStyle = col;
-    g.font = `600 11px ${FONT}`;
-    g.textAlign = 'left';
-    g.fillText(`${Math.round(d)} m`, B.x + B.rx + 6, B.y + B.ry);
+    label(g, `${Math.round(d)} m`, B.x + B.rx + 6, B.y + B.ry, { size: 10, color: col, spacing: 0.08 });
     const sx = _s.x,
       sy = _s.y;
     if (T.hardpoints.length && (this.kind === 'ship' || this.sub >= 0 || d < 3000)) {
@@ -4305,8 +4413,8 @@ export class SpaceShooter {
       A.y = _s.y;
     }
     const ok = this.energy >= this.shotCost;
-    g.strokeStyle = ok ? COL.hud : COL.foe;
-    g.lineWidth = 1.6;
+    g.strokeStyle = ok ? 'rgba(255,255,255,0.9)' : COL.foeHot;
+    g.lineWidth = 1.5;
     g.beginPath();
     g.arc(A.x, A.y, 11, 0, Math.PI * 2);
     for (const [dx, dy] of [
@@ -4358,66 +4466,33 @@ export class SpaceShooter {
       g.arc(cx, cy, r, a0, a1);
       g.stroke();
     };
-    const L0 = Math.PI * 0.8,
-      L1 = Math.PI * 1.2;
-    arc(L0, L1, R, COL.faint, 6);
-    const sw0 = L1 - (L1 - L0) * 0.55,
-      sw1 = L1 - (L1 - L0) * 0.35;
-    arc(sw0, sw1, R + 7, 'rgba(125,255,176,0.35)', 2);
-    arc(L1 - (L1 - L0) * this.throttle, L1, R, COL.dim, 6);
+    const L0 = Math.PI * 0.82,
+      L1 = Math.PI * 1.18;
+    arc(L0, L1, R, COL.faint, 3);
+    arc(L1 - (L1 - L0) * this.throttle, L1, R, COL.dim, 3);
     const sp = clamp(u.speed / (top * BOOST.mult), 0, 1);
-    arc(L1 - (L1 - L0) * sp, L1, R - 9, this.boosting ? COL.warn : COL.hud, 3);
-    arc(L0, L1, R - 16, COL.faint, 3);
-    arc(L1 - (L1 - L0) * this.boost, L1, R - 16, this.boosting ? COL.warn : 'rgba(255,194,60,0.6)', 3);
-    g.fillStyle = COL.hud;
-    g.font = `600 13px ${FONT}`;
-    g.textAlign = 'right';
-    g.fillText(`${Math.round(u.speed)}`, cx - R - 12, cy + 4);
-    g.font = `500 9px ${FONT}`;
-    g.fillStyle = COL.dim;
-    g.fillText('SPEED', cx - R - 12, cy + 16);
-    const R0 = -Math.PI * 0.2,
-      R1 = Math.PI * 0.2;
+    arc(L1 - (L1 - L0) * sp, L1, R - 7, this.boosting ? COL.warn : COL.text, 2);
+    arc(L0, L1, R - 13, COL.faint, 2);
+    arc(L1 - (L1 - L0) * this.boost, L1, R - 13, this.boosting ? COL.warn : 'rgba(255,215,106,0.55)', 2);
+    bigNum(g, Math.round(u.speed), cx - R - 14, cy + 6, { size: 18, align: 'right' });
+    label(g, this.boosting ? 'Boost' : 'Speed', cx - R - 14, cy + 22, { size: 9, align: 'right', color: this.boosting ? COL.warn : COL.dim });
+    const R0 = -Math.PI * 0.18,
+      R1 = Math.PI * 0.18;
     const sh = u.maxShield > 0 ? clamp(u.shield / u.maxShield, 0, 1) : 0,
       hl = clamp(u.health / u.maxHealth, 0, 1);
-    arc(R0, R1, R, COL.faint, 6);
-    if (u.maxShield > 0) arc(R1 - (R1 - R0) * sh, R1, R, COL.shield, 6);
-    arc(R0, R1, R - 9, COL.faint, 4);
-    arc(R1 - (R1 - R0) * hl, R1, R - 9, hl < 0.3 ? COL.hullLow : COL.hull, 4);
-    arc(R0, R1, R - 16, COL.faint, 3);
-    arc(R1 - (R1 - R0) * this.energy, R1, R - 16, this.energy < 0.2 ? COL.foe : '#e9f6ff', 3);
-    g.textAlign = 'left';
-    g.font = `600 13px ${FONT}`;
-    g.fillStyle = hl < 0.3 ? COL.hullLow : COL.hull;
-    g.fillText(`${Math.round(hl * 100)}%`, cx + R + 12, cy + 4);
-    g.font = `500 9px ${FONT}`;
-    g.fillStyle = COL.dim;
-    g.fillText(u.maxShield > 0 ? `HULL · SHIELD ${Math.round(sh * 100)}%` : 'HULL', cx + R + 12, cy + 16);
-    const yb = H - 54;
-    if (this.gun2.length) {
-      const y = yb - 16;
-      g.textAlign = 'center';
-      g.font = `600 11px ${FONT}`;
-      g.fillStyle = this.ammo >= 1 ? COL.warn : COL.dim;
-      const g2 = this.gun2[0];
-      const label = g2.bomb ? 'BOMBS' : g2.homing ? (this.locked ? 'LOCKED' : 'MISSILES') : 'ROCKETS';
-      g.fillText(`${label}  ${'▮'.repeat(this.ammo)}${'▯'.repeat(Math.max(0, this.ammoMax - this.ammo))}`, cx, y);
-    }
-    g.textAlign = 'center';
-    g.font = `500 10px ${FONT}`;
-    g.fillStyle = this.cm > 0 ? COL.dim : COL.own;
-    g.fillText(this.cm > 0 ? `COUNTERMEASURES ${Math.ceil(this.cm)}s` : 'COUNTERMEASURES READY', cx, yb);
-    if (this.sq && this.sq.fighters.length > 1) {
-      g.fillStyle = COL.dim;
-      g.fillText(`WINGMEN ${this.sq.fighters.length - 1} · ${this.wingMode === 'attack' ? 'ATTACKING' : 'COVERING'}`, cx, yb + 14);
-    }
+    arc(R0, R1, R, COL.faint, 3);
+    if (u.maxShield > 0) arc(R1 - (R1 - R0) * sh, R1, R, COL.shield, 3);
+    arc(R0, R1, R - 7, COL.faint, 2);
+    arc(R1 - (R1 - R0) * hl, R1, R - 7, hl < 0.3 ? COL.hullLow : COL.hull, 2);
+    arc(R0, R1, R - 13, COL.faint, 2);
+    arc(R1 - (R1 - R0) * this.energy, R1, R - 13, this.energy < 0.2 ? COL.foeHot : COL.dim, 2);
   }
 
   drawShipHud(g, W, H) {
     const u = this.me,
       cx = W / 2,
       cy = H / 2;
-    g.strokeStyle = COL.hud;
+    g.strokeStyle = 'rgba(255,255,255,0.9)';
     g.lineWidth = 1.4;
     g.beginPath();
     g.moveTo(cx - 14, cy);
@@ -4432,78 +4507,65 @@ export class SpaceShooter {
     const O = this.under;
     if (O && !O.dead) {
       const foe = O.player.team !== u.player.team;
-      g.textAlign = 'center';
-      g.font = `600 11px ${FONT}`;
-      g.fillStyle = foe ? COL.foe : COL.ally;
-      g.fillText(`${O.name}${O === this.target ? '' : foe ? '  \u00b7  click to target' : ''}`, cx, cy + 30);
+      label(g, `${O.name}${O === this.target ? '' : foe ? '  \u00b7  click to target' : ''}`, cx, cy + 32, { size: 11, color: foe ? COL.foe : COL.ally, align: 'center' });
     }
-    const bw = Math.min(460, W * 0.36),
-      bx = cx - bw / 2,
-      by = H - 136;
-    this.panel(g, bx - 12, by - 26, bw + 24, 124);
-    {
-      const w = this.world,
-        vl = this.volleyAt + VOLLEY.every - w.time,
-        hdg = Math.round((((90 - u.heading / DEG) % 360) + 360) % 360),
-        bits = [`SPD ${Math.round(this.sv)}`, `HDG ${String(hdg).padStart(3, '0')}\u00b0`, this.helm ? 'HELM: GUNS TO BEAR' : 'HELM: MANUAL', vl > 0 ? `VOLLEY ${Math.ceil(vl)}s` : 'VOLLEY READY'];
-      if (this.fleet.size) bits.push(`FLEET ${this.fleet.size} \u00b7 ${this.fleetKind === 'attack' ? 'ENGAGING' : 'ESCORTING'} ${Math.ceil(this.fleetUntil - w.time)}s`);
-      g.textAlign = 'left';
-      g.font = `600 11px ${FONT}`;
-      let x = bx;
-      bits.forEach((t, i) => {
-        g.fillStyle = i === 2 && this.helm ? COL.own : i === 3 && vl <= 0 ? COL.own : i === 4 ? COL.ally : COL.dim;
-        g.fillText(t, x, by + 90);
-        x += g.measureText(t).width + 16;
-      });
-    }
-    g.textAlign = 'left';
-    g.font = `600 13px ${FONT}`;
-    g.fillStyle = COL.hud;
-    g.fillText(u.name.toUpperCase(), bx, by - 8);
-    const sh = u.maxShield > 0 ? clamp(u.shield / u.maxShield, 0, 1) : 0,
-      hl = clamp(u.healthFrac, 0, 1);
-    this.bar(g, bx, by, bw, 7, sh, COL.shield, u.maxShield > 0 ? `SHIELDS ${Math.round(sh * 100)}%` : 'NO SHIELDS');
-    this.bar(g, bx, by + 22, bw, 7, hl, hl < 0.3 ? COL.hullLow : COL.hull, `HULL ${Math.round(hl * 100)}%`);
-    g.font = `600 12px ${FONT}`;
-    g.textAlign = 'left';
+    // Bottom centre between the status panel and the weapons column; off-centre only when the screen is too
+    // narrow to keep it in the middle.
+    const w = this.world,
+      R = Math.min(W, H) * 0.12,
+      left = 28 + 290 + 12,
+      right = W - 2 * R - 56 - 18 - 270 - 12,
+      fits = Math.min(520, W * 0.4) + 80 <= 2 * Math.min(cx - left, right - cx),
+      mid = fits ? cx : (left + right) / 2,
+      bw = fits ? Math.min(520, W * 0.4) : Math.max(300, right - left - 60),
+      bh = 74,
+      bx = mid - bw / 2,
+      by = H - 28 - bh;
+    glass(g, bx - 40, by, bw + 80, bh, 'center');
     const n = STEPS.length;
+    label(g, 'Throttle', mid, by + 18, { size: 9, align: 'center' });
     for (let i = 0; i < n; i++) {
-      const x = bx + (bw / n) * i;
-      g.fillStyle = i === this.step ? COL.warn : COL.dim;
-      g.fillText(STEP_NAMES[i], x, by + 54);
-    }
-    g.font = `500 11px ${FONT}`;
-    g.fillStyle = this.fireAtWill ? COL.own : COL.foe;
-    g.fillText(this.fireAtWill ? 'FIRE AT WILL' : 'HOLD FIRE', bx, by + 72);
-    const T = this.target && !this.target.dead ? this.target : null;
-    let bear = 0,
-      all = 0;
-    for (const hp of u.hardpoints)
-      if (hp.isWeapon && hp.alive) {
-        all++;
-        if (T && this.world.canBear(u, hp, T)) bear++;
+      const x = bx + (bw / n) * (i + 0.5),
+        on = i === this.step;
+      label(g, STEP_NAMES[i], x, by + 38, { size: on ? 12 : 9, color: on ? COL.text : COL.dim, align: 'center', spacing: 0.1 });
+      if (on) {
+        g.fillStyle = COL.text;
+        g.fillRect(x - 16, by + 44, 32, 2);
       }
-    if (u.weapon) all++;
-    g.fillStyle = T && this.focus ? COL.warn : COL.dim;
-    g.textAlign = 'right';
-    g.fillText(T ? (this.focus ? `FOCUS FIRE \u00b7 ${bear}/${all} WEAPONS BEAR` : `TARGET \u00b7 ${bear}/${all} WEAPONS BEAR`) : `${all} WEAPONS`, bx + bw, by + 72);
+    }
+    const vl = this.volleyAt + VOLLEY.every - w.time,
+      hdg = Math.round((((90 - u.heading / DEG) % 360) + 360) % 360),
+      bits = [
+        [`Spd ${Math.round(this.sv)}`, COL.dim],
+        [`Hdg ${String(hdg).padStart(3, '0')}\u00b0`, COL.dim],
+        [this.helm ? 'Helm: guns to bear' : 'Helm: manual', this.helm ? COL.own : COL.dim],
+        [vl > 0 ? `Volley ${Math.ceil(vl)}s` : 'Volley ready', vl > 0 ? COL.dim : COL.own]
+      ];
+    if (this.fleet.size) bits.push([`Fleet ${this.fleet.size} \u00b7 ${this.fleetKind === 'attack' ? 'engaging' : 'escorting'} ${Math.ceil(this.fleetUntil - w.time)}s`, COL.ally]);
+    g.font = `600 9px ${FONT}`;
+    g.letterSpacing = '1.4px';
+    const widths = bits.map(([t]) => g.measureText(t.toUpperCase()).width);
+    g.letterSpacing = '0px';
+    const gapX = Math.min(22, Math.max(10, (bw + 40 - widths.reduce((a, b) => a + b, 0)) / Math.max(1, bits.length - 1)));
+    let x = mid - (widths.reduce((a, b) => a + b, 0) + gapX * (bits.length - 1)) / 2;
+    bits.forEach(([t, c], i) => {
+      label(g, t, x, by + bh - 12, { size: 9, color: c });
+      x += widths[i] + gapX;
+    });
     this.drawOwnSystems(g, W, H);
-    this.drawSchematic(g, W, H, T);
+    this.drawSchematic(g, W, H, this.target && !this.target.dead ? this.target : null);
   }
 
   drawSchematic(g, W, H, T) {
     const u = this.me,
       hps = u.hardpoints;
     if (!hps.length) return;
-    const bw = 170,
+    const bw = 180,
       bh = 190,
-      x0 = W - bw - 24,
-      y0 = H - 420;
-    this.panel(g, x0, y0, bw, bh);
-    g.font = `600 11px ${FONT}`;
-    g.fillStyle = COL.hud;
-    g.textAlign = 'left';
-    g.fillText('BATTERIES', x0 + 10, y0 + 16);
+      x0 = W - bw - 28,
+      y0 = H - Math.min(W, H) * 0.24 - 28 - 26 - bh;
+    glass(g, x0, y0, bw, bh, 'right');
+    label(g, 'Batteries', x0 + bw - 16, y0 + 20, { size: 10, align: 'right' });
     let ext = 1;
     for (const hp of hps) ext = Math.max(ext, Math.abs(hp.local.x), Math.abs(hp.local.y) * 1.6);
     const cx = x0 + bw / 2,
@@ -4555,7 +4617,7 @@ export class SpaceShooter {
       }
       if (hp.isWeapon) {
         const bears = T && this.world.canBear(u, hp, T);
-        g.fillStyle = bears ? COL.own : hp.cooldown > 0 || hp.pulsesLeft > 0 ? COL.dim : COL.hud;
+        g.fillStyle = bears ? COL.warn : hp.cooldown > 0 || hp.pulsesLeft > 0 ? COL.dim : COL.text;
         g.beginPath();
         g.arc(px, py, bears ? 3.6 : 2.8, 0, Math.PI * 2);
         g.fill();
@@ -4581,109 +4643,82 @@ export class SpaceShooter {
       list.set(k, e);
     }
     if (!list.size) return;
-    const x = 18,
+    const x = 28,
       rows = [...list.entries()].slice(0, 10),
-      y0 = H - Math.min(W, H) * 0.24 - 58 - rows.length * 20;
-    this.panel(g, x - 8, y0 - 26, 250, rows.length * 20 + 34);
-    g.font = `600 11px ${FONT}`;
-    g.fillStyle = COL.hud;
-    g.textAlign = 'left';
-    g.fillText('SYSTEMS', x, y0 - 8);
+      h = rows.length * 20 + 38,
+      y0 = H - 28 - 94 - 14 - h;
+    glass(g, x, y0, 290, h, 'left');
+    label(g, 'Systems', x + 16, y0 + 20, { size: 10 });
     rows.forEach(([k, e], i) => {
-      const y = y0 + i * 20;
+      const y = y0 + 38 + i * 20;
       const f = e.m > 0 ? e.h / e.m : 0;
-      g.font = `500 11px ${FONT}`;
-      g.fillStyle = e.alive ? '#dff2ff' : '#888';
-      g.fillText(`${pretty(k)} ${e.alive}/${e.n}`, x, y + 6);
-      g.fillStyle = 'rgba(255,255,255,0.1)';
-      g.fillRect(x + 150, y, 82, 6);
-      g.fillStyle = f < 0.3 ? COL.foe : f < 0.6 ? COL.warn : COL.hull;
-      g.fillRect(x + 150, y, 82 * f, 6);
+      label(g, `${pretty(k)} ${e.alive}/${e.n}`, x + 16, y + 6, { size: 9, color: e.alive ? COL.text : 'rgba(225,234,244,0.35)', spacing: 0.1 });
+      meter(g, x + 170, y, 96, 4, f, f < 0.3 ? COL.foeHot : f < 0.6 ? COL.warn : COL.text);
     });
   }
 
   panel(g, x, y, w, h) {
-    g.fillStyle = 'rgba(4,14,26,0.55)';
-    g.fillRect(x, y, w, h);
-    g.strokeStyle = 'rgba(143,220,255,0.28)';
-    g.lineWidth = 1;
-    g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    glass(g, x, y, w, h, 'top');
   }
 
-  bar(g, x, y, w, h, f, col, label) {
-    g.fillStyle = 'rgba(255,255,255,0.1)';
-    g.fillRect(x, y, w, h);
-    g.fillStyle = col;
-    g.fillRect(x, y, w * clamp(f, 0, 1), h);
-    if (label) {
-      g.font = `500 10px ${FONT}`;
-      g.fillStyle = COL.dim;
-      g.textAlign = 'right';
-      g.fillText(label, x + w, y - 3);
-      g.textAlign = 'left';
-    }
+  bar(g, x, y, w, h, f, col, text) {
+    meter(g, x, y, w, Math.min(h, 5), f, col);
+    if (text) label(g, text, x + w, y - 4, { size: 9, align: 'right' });
   }
 
   drawTargetPanel(g, W, H) {
     const T = this.target;
     if (!T || T.dead) return;
     const u = this.me,
-      w = 300,
+      w = 320,
       x = W / 2 - w / 2,
-      y = 16;
+      y = 56;
     const subs = T.hardpoints.filter(h => h.destroyable && h.targetable);
-    const rows = this.kind === 'ship' ? Math.min(subs.length, 8) : 0;
-    this.panel(g, x, y, w, 64 + (this.sub >= 0 ? 16 : 0) + rows * 15);
+    const rows = this.kind === 'ship' ? Math.min(subs.length, 5) : 0;
+    const S = this.subHp(),
+      h = 58 + (S ? 18 : 0) + rows * 16;
+    glass(g, x - 40, y, w + 80, h, 'center');
     const foe = T.player.team !== u.player.team;
-    g.textAlign = 'left';
-    g.font = `600 13px ${FONT}`;
-    g.fillStyle = foe ? COL.foe : COL.ally;
-    g.fillText(T.name.toUpperCase(), x + 10, y + 18);
-    g.textAlign = 'right';
-    g.font = `500 11px ${FONT}`;
-    g.fillStyle = COL.dim;
-    g.fillText(`${Math.round(Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z))} m`, x + w - 10, y + 18);
-    const sh = T.maxShield > 0 ? clamp(T.shield / T.maxShield, 0, 1) : 0;
-    if (T.maxShield > 0) this.bar(g, x + 10, y + 34, w - 20, 5, sh, COL.shield, 'SHIELDS');
-    this.bar(g, x + 10, y + 50, w - 20, 5, clamp(T.healthFrac, 0, 1), foe ? COL.foe : COL.ally, 'HULL');
-    let yy = y + 66;
-    const S = this.subHp();
+    label(g, T.name, W / 2, y + 20, { size: 13, color: foe ? COL.foe : COL.ally, align: 'center' });
+    label(g, `${Math.round(Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z))} m`, x + w, y + 20, { size: 9, align: 'right' });
+    meter(g, x + 30, y + 30, w - 60, 6, clamp(T.healthFrac, 0, 1), foe ? COL.foe : COL.ally, 10);
+    if (T.maxShield > 0) meter(g, x + 30, y + 41, w - 60, 3, clamp(T.shield / T.maxShield, 0, 1), COL.shield);
+    let yy = y + 58;
     if (S) {
-      g.textAlign = 'left';
-      g.font = `600 11px ${FONT}`;
-      g.fillStyle = COL.warn;
-      g.fillText(`SUBSYSTEM: ${pretty(S.kind).toUpperCase()}  ${Math.round((S.health / S.maxHealth) * 100)}%`, x + 10, yy + 6);
-      yy += 16;
+      label(g, `Subsystem  \u00b7  ${pretty(S.kind)}  ${Math.round((S.health / S.maxHealth) * 100)}%`, W / 2, yy + 4, { size: 10, color: COL.warn, align: 'center' });
+      yy += 18;
     }
     for (let i = 0; i < rows; i++) {
-      const h = subs[i],
-        idx = T.hardpoints.indexOf(h);
-      g.font = `500 10px ${FONT}`;
-      g.textAlign = 'left';
-      g.fillStyle = !h.alive ? '#777' : idx === this.sub ? COL.warn : '#cfe8f7';
-      g.fillText(pretty(h.kind), x + 10, yy + 8);
-      g.fillStyle = 'rgba(255,255,255,0.1)';
-      g.fillRect(x + 170, yy + 3, w - 180, 4);
-      g.fillStyle = !h.alive ? '#555' : COL.foe;
-      g.fillRect(x + 170, yy + 3, (w - 180) * clamp(h.health / h.maxHealth, 0, 1), 4);
-      yy += 15;
+      const hp = subs[i],
+        idx = T.hardpoints.indexOf(hp);
+      label(g, pretty(hp.kind), x + 30, yy + 6, { size: 9, color: !hp.alive ? 'rgba(225,234,244,0.3)' : idx === this.sub ? COL.warn : COL.dim, spacing: 0.1 });
+      meter(g, x + 180, yy + 1, w - 210, 3, hp.alive ? clamp(hp.health / hp.maxHealth, 0, 1) : 0, idx === this.sub ? COL.warn : COL.foe);
+      yy += 16;
     }
   }
 
   drawRadar(g, W, H) {
     const u = this.me,
       R = Math.min(W, H) * 0.12,
-      cx = R + 22,
-      cy = H - R - 22,
+      cx = W - R - 28,
+      cy = H - R - 28,
       range = this.kind === 'fighter' ? 4500 : 9000,
       team = u.player.team;
-    g.fillStyle = 'rgba(4,14,26,0.55)';
+    g.fillStyle = 'rgba(6,10,16,0.35)';
     g.beginPath();
     g.arc(cx, cy, R + 4, 0, Math.PI * 2);
     g.fill();
-    g.strokeStyle = COL.faint;
+    g.fillStyle = 'rgba(6,10,16,0.5)';
+    g.beginPath();
+    g.arc(cx, cy, R, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.4)';
     g.lineWidth = 1;
-    for (const k of [1, 0.5]) {
+    g.beginPath();
+    g.arc(cx, cy, R, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,0.08)';
+    for (const k of [0.5]) {
       g.beginPath();
       g.arc(cx, cy, R * k, 0, Math.PI * 2);
       g.stroke();
@@ -4727,44 +4762,39 @@ export class SpaceShooter {
         g.fill();
       } else g.fillRect(px - sz, py - sz, sz * 2, sz * 2);
     }
-    g.fillStyle = COL.own;
+    g.fillStyle = COL.text;
     g.beginPath();
     g.moveTo(cx, cy - 6);
     g.lineTo(cx + 4, cy + 4);
     g.lineTo(cx - 4, cy + 4);
     g.closePath();
     g.fill();
+    label(g, `Radar  \u00b7  ${Math.round(range / 1000)}k`, cx, cy - R - 10, { size: 9, align: 'center' });
   }
 
   drawPower(g, W, H) {
     const n = this.sys,
-      x0 = W - 30 - n * 46,
-      y0 = H - 140;
-    this.panel(g, x0 - 14, y0 - 26, n * 46 + 28, 140);
-    g.font = `600 11px ${FONT}`;
-    g.fillStyle = COL.hud;
-    g.textAlign = 'left';
-    g.fillText('POWER', x0 - 4, y0 - 8);
-    const names = ['ENG', 'WPN', 'SHD'],
+      R = Math.min(W, H) * 0.12,
+      w = 270,
+      h = 70,
+      x = W - 2 * R - 56 - 18 - w,
+      y = H - 28 - 94 - 10 - h;
+    glass(g, x, y, w, h, 'right');
+    const xr = x + w - 16;
+    label(g, 'Power', xr, y + 18, { size: 10, align: 'right' });
+    const names = ['Eng', 'Wpn', 'Shd'],
       cols = [COL.warn, COL.foe, COL.shield],
-      max = n === 3 ? 4 : 3;
+      max = n === 3 ? 4 : 3,
+      cw = 58;
     for (let i = 0; i < n; i++) {
-      const x = x0 + i * 46;
+      const cx = xr - (n - i) * cw + 4;
       for (let p = 0; p < 4; p++) {
-        const y = y0 + 72 - p * 18;
         const on = p < this.pow[i];
-        g.fillStyle = on ? cols[i] : p < max ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.03)';
-        g.fillRect(x, y, 32, 12);
+        g.fillStyle = on ? cols[i] : p < max ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.05)';
+        g.fillRect(cx + p * 12, y + 32, 10, 5);
       }
-      g.textAlign = 'center';
-      g.font = `600 11px ${FONT}`;
-      g.fillStyle = this.pow[i] >= max ? cols[i] : COL.dim;
-      g.fillText(names[i], x + 16, y0 + 102);
+      label(g, names[i], cx, y + 54, { size: 9, color: this.pow[i] >= max ? cols[i] : COL.dim });
     }
-    g.font = `500 9px ${FONT}`;
-    g.fillStyle = COL.dim;
-    g.textAlign = 'center';
-    g.fillText('← ↑ → route  ·  ↓ balance', x0 + (n * 46 - 14) / 2, y0 + 120);
   }
 
   drawAbilities(g, W, H) {
@@ -4772,22 +4802,25 @@ export class SpaceShooter {
       list = (e && e.abilities) || [];
     if (!list.length) return;
     const n = Math.min(list.length, this.kind === 'ship' ? 6 : 4),
-      bw = 118,
-      x0 = W - 30 - n * (bw + 6),
-      y0 = H - 196;
+      R = Math.min(W, H) * 0.12,
+      bw = 128,
+      xr = W - 2 * R - 56 - 18,
+      y0 = H - 28 - 94 - 10 - 70 - 10 - 36;
     for (let i = 0; i < n; i++) {
       const st = list[i],
-        x = x0 + i * (bw + 6);
-      this.panel(g, x, y0, bw, 34);
+        x = xr - (n - i) * (bw + 6) + 6;
       const cd = st.cooldown > 0;
-      g.textAlign = 'left';
-      g.font = `600 11px ${FONT}`;
-      g.fillStyle = st.active ? COL.own : cd ? COL.dim : '#e6f5ff';
-      g.fillText(`${i + 1}  ${pretty(st.def.kind)}`.slice(0, 20), x + 7, y0 + 14);
-      g.font = `500 10px ${FONT}`;
+      g.fillStyle = st.active ? 'rgba(124,199,255,0.16)' : COL.glass;
+      g.fillRect(x, y0, bw, 36);
+      g.fillStyle = st.active ? COL.own : cd ? 'rgba(255,255,255,0.2)' : COL.text;
+      g.fillRect(x, y0 + 34, cd ? bw * clamp(1 - st.cooldown / (st.def.cooldown || st.cooldown || 1), 0, 1) : bw, 2);
+      g.strokeStyle = 'rgba(255,255,255,0.45)';
+      g.lineWidth = 1;
+      g.strokeRect(x + 6.5, y0 + 7.5, 15, 15);
+      label(g, String(i + 1), x + 14, y0 + 19, { size: 10, color: COL.text, align: 'center', spacing: 0 });
+      label(g, pretty(st.def.kind).slice(0, 16), x + 28, y0 + 15, { size: 9, color: st.active ? COL.own : cd ? COL.dim : COL.text, spacing: 0.1 });
       const slow = st.active && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1;
-      g.fillStyle = slow ? COL.warn : st.active ? COL.own : cd ? COL.warn : COL.dim;
-      g.fillText(slow ? 'ACTIVE · WEAPONS SLOWED' : st.active ? 'ACTIVE' : cd ? `${Math.ceil(st.cooldown)}s` : 'READY', x + 7, y0 + 27);
+      label(g, slow ? 'Active  \u00b7  slowed' : st.active ? 'Active' : cd ? `${Math.ceil(st.cooldown)}s` : 'Ready', x + 28, y0 + 28, { size: 8, color: slow ? COL.warn : st.active ? COL.own : COL.dim });
     }
   }
 
@@ -4847,39 +4880,113 @@ export class SpaceShooter {
       const t = (now - p.at) / 2200;
       if (t > 1) continue;
       g.globalAlpha = t < 0.8 ? 1 : (1 - t) / 0.2;
-      g.font = `600 14px ${FONT}`;
-      g.fillStyle = COL.warn;
-      g.fillText(p.text, W / 2, y + t * -10);
-      y += 20;
+      label(g, p.text, W / 2, y + t * -10, { size: 14, color: /kill|destroyed|ace/i.test(p.text) ? COL.warn : COL.text, align: 'center', spacing: 0.1 });
+      y += 22;
     }
     g.globalAlpha = 1;
   }
 
   drawFeed(g, W, H) {
     const now = performance.now();
-    let y = 30;
-    g.textAlign = 'right';
-    g.font = `500 12px ${FONT}`;
+    if (!this.help && this.state !== 'dead') keyTip(g, 'H', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;
       if (t > 1) continue;
       g.globalAlpha = t < 0.85 ? 1 : (1 - t) / 0.15;
-      g.fillStyle = 'rgba(0,0,0,0.4)';
+      g.font = `600 12px ${FONT}`;
+      g.letterSpacing = '0.5px';
       const tw = g.measureText(f.text).width;
-      g.fillRect(W - 24 - tw - 8, y - 13, tw + 16, 19);
-      g.fillStyle = f.color;
-      g.fillText(f.text, W - 24, y);
-      y += 22;
+      g.letterSpacing = '0px';
+      const x1 = W - 28,
+        x0 = x1 - tw - 36;
+      const grad = g.createLinearGradient(x1, 0, x0, 0);
+      grad.addColorStop(0, 'rgba(6,10,16,0.6)');
+      grad.addColorStop(0.7, 'rgba(6,10,16,0.35)');
+      grad.addColorStop(1, 'rgba(6,10,16,0)');
+      g.fillStyle = grad;
+      g.fillRect(x0, y - 15, x1 - x0, 21);
+      if (f.mine) {
+        g.fillStyle = COL.text;
+        g.fillRect(x1 - 2, y - 15, 2, 21);
+      }
+      label(g, f.text, x1 - 10, y, { size: 12, color: f.color, align: 'right', spacing: 0.04 });
+      y += 24;
     }
     g.globalAlpha = 1;
-    const S = this.score;
-    g.textAlign = 'left';
-    g.font = `600 12px ${FONT}`;
-    g.fillStyle = COL.hud;
-    g.fillText(`SCORE ${S.points}`, 20, 30);
-    g.font = `500 11px ${FONT}`;
-    g.fillStyle = COL.dim;
-    g.fillText(`${S.kills} kills · ${S.assists} assists · ${S.deaths} deaths`, 20, 46);
+  }
+
+  // Bottom left, as the land soldier panel: the craft's name, its hull as a big number, hull and shield meters
+  // and the match score.
+  drawStatus(g, W, H) {
+    const u = this.me;
+    if (!u) return;
+    const S = this.score,
+      x = 28,
+      w = 290,
+      h = 94,
+      y = H - 28 - h,
+      hl = clamp(u.healthFrac ?? u.health / u.maxHealth, 0, 1),
+      sh = u.maxShield > 0 ? clamp(u.shield / u.maxShield, 0, 1) : -1,
+      low = hl < 0.3;
+    glass(g, x, y, w, h, 'left');
+    label(g, u.name, x + 16, y + 22, { size: 11 });
+    const n = bigNum(g, Math.round(hl * 100), x + 16, y + 56, { size: 30, color: low ? COL.hullLow : COL.text });
+    const mx = x + 16 + Math.max(n, 46) + 14,
+      mw = w - (mx - x) - 22;
+    meter(g, mx, y + 36, mw, 6, hl, low ? COL.hullLow : COL.hull, 10);
+    if (sh >= 0) meter(g, mx, y + 48, mw, 3, sh, COL.shield);
+    label(g, sh >= 0 ? `Hull  \u00b7  Shield ${Math.round(sh * 100)}%` : 'Hull', mx, y + 64, { size: 9 });
+    label(g, `Kills ${S.kills}    Assists ${S.assists}    Deaths ${S.deaths}    Score ${S.points}`, x + 16, y + h - 12, { size: 9 });
+  }
+
+  // Bottom right next to the radar, as the land weapon panel: the guns, their charge, secondaries and
+  // countermeasures for a fighter; batteries, focus and fire control for a captained ship.
+  drawWeapons(g, W, H) {
+    const u = this.me;
+    if (!u) return;
+    const R = Math.min(W, H) * 0.12,
+      w = 270,
+      h = 94,
+      x = W - 2 * R - 56 - 18 - w,
+      y = H - 28 - h;
+    glass(g, x, y, w, h, 'right');
+    const xr = x + w - 16;
+    if (this.kind === 'fighter') {
+      const gun = this.guns[0],
+        name = gun && gun.proj && /ion/i.test(gun.proj.name) ? 'Ion cannons' : 'Lasers',
+        ok = this.energy >= this.shotCost;
+      label(g, name, xr, y + 22, { size: 11, align: 'right' });
+      const n = bigNum(g, `${Math.round(this.energy * 100)}%`, xr, y + 54, { size: 24, color: ok ? COL.text : COL.foeHot, align: 'right' });
+      label(g, 'Charge', xr - n - 10, y + 50, { size: 10, align: 'right' });
+      meter(g, x + 30, y + 62, xr - x - 30, 4, this.energy, ok ? COL.text : COL.foeHot);
+      const bits = [];
+      if (this.gun2.length) {
+        const g2 = this.gun2[0],
+          kind = g2.bomb ? 'Bombs' : g2.homing ? (this.locked ? 'Locked' : 'Missiles') : 'Rockets';
+        bits.push([`${kind} ${this.ammo}/${this.ammoMax}`, this.locked ? COL.warn : this.ammo >= 1 ? COL.text : COL.dim]);
+      }
+      bits.push([this.cm > 0 ? `Countermeasures ${Math.ceil(this.cm)}s` : 'Countermeasures ready', this.cm > 0 ? COL.dim : COL.own]);
+      let bx = xr;
+      for (const [t, c] of bits.reverse()) bx -= label(g, t, bx, y + h - 12, { size: 9, color: c, align: 'right' }) + 16;
+      if (this.sq && this.sq.fighters.length > 1)
+        label(g, `Wingmen ${this.sq.fighters.length - 1}  \u00b7  ${this.wingMode === 'attack' ? 'attacking' : 'covering'}`, xr, y - 8, { size: 9, align: 'right' });
+      return;
+    }
+    const T = this.target && !this.target.dead ? this.target : null;
+    let bear = 0,
+      all = 0;
+    for (const hp of u.hardpoints)
+      if (hp.isWeapon && hp.alive) {
+        all++;
+        if (T && this.world.canBear(u, hp, T)) bear++;
+      }
+    if (u.weapon) all++;
+    label(g, T ? (this.focus ? 'Focus fire' : 'Batteries') : 'Batteries', xr, y + 22, { size: 11, align: 'right', color: T && this.focus ? COL.warn : COL.dim });
+    const n = bigNum(g, T ? `${bear}/${all}` : `${all}`, xr, y + 54, { size: 24, align: 'right' });
+    label(g, T ? 'Bear' : 'Weapons', xr - n - 10, y + 50, { size: 10, align: 'right' });
+    meter(g, x + 30, y + 62, xr - x - 30, 4, all ? (T ? bear / all : 1) : 0, T && this.focus ? COL.warn : COL.text);
+    label(g, this.fireAtWill ? 'Fire at will' : 'Hold fire', xr, y + h - 12, { size: 9, align: 'right', color: this.fireAtWill ? COL.own : COL.foe });
   }
 
   drawWarnings(g, W, H) {
@@ -4887,30 +4994,21 @@ export class SpaceShooter {
       blink = Math.floor(now / 250) % 2 === 0,
       u = this.me;
     const lines = [];
-    if (this.warnings.six && !this.warnings.missile) lines.push([`ENEMY ON YOUR SIX \u2014 ${Math.round(this.warnings.six)} m`, COL.foe, false]);
+    if (this.warnings.six && !this.warnings.missile) lines.push([`Enemy on your six  \u00b7  ${Math.round(this.warnings.six)} m`, COL.foe, false]);
     if (this.drifting) lines.push(['DRIFT', COL.warn, false]);
-    if (this.warnings.missile) lines.push([`MISSILE LOCK — ${Math.round(this.warnings.missile)} m  [X]`, COL.foe, true]);
+    if (this.warnings.missile) lines.push([`Missile lock  \u00b7  ${Math.round(this.warnings.missile)} m  \u00b7  X`, COL.foeHot, true]);
     if (this.warnings.edge && !this.oobAt) lines.push(['RETURN TO THE BATTLE AREA', COL.warn, true]);
-    if (u.healthFrac < 0.25) lines.push(['HULL CRITICAL', COL.foe, true]);
+    if (u.healthFrac < 0.25) lines.push(['HULL CRITICAL', COL.foeHot, true]);
     if (this.kind === 'fighter' && this.energy < this.shotCost) lines.push(['WEAPONS DEPLETED', COL.warn, false]);
     if (u.ionUntil > this.world.time) lines.push(['SYSTEMS IONIZED', COL.shield, true]);
-    let y = H * 0.3;
-    g.textAlign = 'center';
-    g.font = `700 15px ${FONT}`;
+    let y = H * 0.35;
     for (const [t, c, b] of lines) {
-      if (b && !blink) {
-        y += 22;
-        continue;
-      }
-      g.fillStyle = c;
-      g.fillText(t, W / 2, y);
-      y += 22;
+      if (!b || blink) label(g, t, W / 2, y, { size: 14, color: c, align: 'center', spacing: 0.18 });
+      y += 24;
     }
     if (this.flash.until > now) {
       g.globalAlpha = clamp((this.flash.until - now) / 400, 0, 1);
-      g.font = `600 16px ${FONT}`;
-      g.fillStyle = this.flash.color;
-      g.fillText(this.flash.text, W / 2, H * 0.24);
+      label(g, this.flash.text, W / 2, H * 0.3, { size: 15, color: this.flash.color, align: 'center', spacing: 0.18 });
       g.globalAlpha = 1;
     }
   }
