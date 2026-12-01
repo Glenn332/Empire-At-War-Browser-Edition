@@ -2952,11 +2952,13 @@ export class World {
     return segSeg2(L.ax, L.ay, L.bx, L.by, u.x, u.y, ex, ey) < r * r;
   }
 
+  // The engine's call-in test: not fogged, outside every enemy Reinforcement_Prevention_Radius, inside the map box,
+  // and an arrival lane (the type's hard extents) clear of its own layer and the static layer. Asteroid fields,
+  // nebulae and ion storms are static-layer obstacles, so they refuse a drop only when they reach that lane; the
+  // ship's whole model footprint is not tested against them. Testing it refused nearly every spot for large ships
+  // on maps full of fields. `size` is kept for callers and no longer used.
   cantReinforce(player, x, y, size = 0, type = null, heading = undefined) {
     if (x < this.min.x || x > this.max.x || y < this.min.y || y > this.max.y) return 'Outside the battle area';
-    for (const f of this.fields)
-      if ((f.x - x) ** 2 + (f.y - y) ** 2 < (f.r + size) ** 2)
-        return f.ion ? 'Inside an ion storm' : f.nebula ? 'Inside a nebula' : 'Inside an asteroid field';
     let seen = !this.fog;
     const lane = type ? this.laneFor(type, x, y, heading ?? this.startFacing(player)) : null;
     for (const u of this.units) {
@@ -2965,7 +2967,13 @@ export class World {
         if (!seen && u.player.team === player.team && (u.x - x) ** 2 + (u.y - y) ** 2 <= u.revealRange * u.revealRange) seen = true;
         continue;
       }
-      if (lane && this.laneHits(lane, u)) return 'Something is in the way of the arrival';
+      if (lane && this.laneHits(lane, u)) {
+        const t = u.type;
+        if (t.bool('Is_Ion_Storm')) return 'Inside an ion storm';
+        if (t.bool('Is_Nebula')) return 'Inside a nebula';
+        if (t.bool('Is_Asteroid_Field')) return 'Inside an asteroid field';
+        return 'Something is in the way of the arrival';
+      }
       const d2 = (u.x - x) ** 2 + (u.y - y) ** 2;
       if (u.player.team === player.team) {
         if (!seen && d2 <= u.revealRange * u.revealRange) seen = true;
