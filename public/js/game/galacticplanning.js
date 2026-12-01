@@ -1,4 +1,4 @@
-import { heroAttachRefused } from './heroattach.js';
+import { heroAttachRefused, heroScriptOf, typesPresent, weightOfType } from './heroattach.js';
 import { simRandom } from './simrandom.js';
 import { db, isCategoryList } from '../gamedata.js';
 import { forceKind, placeStartingForce } from './galaxy.js';
@@ -222,15 +222,19 @@ export class GalacticPlanning {
   weighted() {
     const types = [],
       kinds = [],
+      order = [],
       add = (name, weight) => {
-        const t = name?.__type || db.type(String(name));
-        (t ? types : kinds).push([t || key(name), +weight || 0]);
+        const t = name?.__type || db.type(String(name)),
+          value = +weight || 0;
+        (t ? types : kinds).push([t || key(name), value]);
+        order.push(t ? { type: t, weight: value } : { category: key(name), weight: value });
       };
     return {
       __wrap: true,
       __name: 'WeightedTypeList',
       __weighted: types,
       __kinds: kinds,
+      __order: order,
       Is_Valid: () => true,
       Add_Type: add,
       Parse: (names, weights) => {
@@ -256,6 +260,8 @@ export class GalacticPlanning {
       WeightedTypeList: { __wrap: true, Create: () => this.weighted() },
       EvaluatePerception: (name, owner, target) =>
         this.ai.evaluate(name, owner?.__faction || inst.ai?.player.faction, target?.__planet || target?.__object?.planet),
+      EvaluateTypeList: (owner, target, list) =>
+        typesPresent(game.galaxy, owner?.__faction || inst.ai?.player.faction, target?.__planet || target?.__object?.planet, list),
       GetCurrentTime: {
         __wrap: true,
         __name: 'GetCurrentTime',
@@ -611,6 +617,68 @@ export class GalacticPlanning {
     });
     return out;
   }
+  // A hero's Lua script, loaded once per player, answers what a plan asks of that hero: Evaluate_Attack_Ability (how
+  // much it wants this target) and Get_Escort_Ability_Weights (which units it likes to travel with).
+  heroPlanScript(controller, type) {
+    const name = heroScriptOf(type);
+    if (!name) return null;
+    const cacheKey = key(controller.player.faction) + '|' + key(name);
+    this.heroScripts ||= new Map();
+    if (this.heroScripts.has(cacheKey)) return this.heroScripts.get(cacheKey);
+    const source = this.host.source(name);
+    if (source === undefined) return null;
+    const script = source ? this.loadHeroPlanScript(controller, name, source) : null;
+    this.heroScripts.set(cacheKey, script);
+    return script;
+  }
+  loadHeroPlanScript(controller, name, source) {
+    const inst = this.instance(name);
+    inst.ai = controller;
+    inst.env = this.environment(inst, true);
+    const player = this.host.player(controller.player.faction);
+    try {
+      this.withInstance(inst, () => {
+        const error = this.vm.run(source, name, inst.env);
+        if (error) throw new Error(error);
+        this.vm.set(inst.env, 'PlayerObject', player);
+        const definitions = this.vm.call(inst.env, 'Base_Definitions');
+        if (!definitions.ok && !definitions.missing) throw new Error(definitions.error);
+        this.vm.set(inst.env, 'PlayerObject', player);
+      });
+    } catch {
+      return null;
+    }
+    const ask = (functionName, ...args) => this.withInstance(inst, () => this.vm.call(inst.env, functionName, ...args));
+    return {
+      attackScore: (target, goal) => {
+        const result = ask('Evaluate_Attack_Ability', target ? this.host.planet(target) : undefined, String(goal || ''));
+        return result.ok && Number.isFinite(+result.value) ? +result.value : 0;
+      },
+      escortWeights: target => {
+        const result = ask('Get_Escort_Ability_Weights', target ? this.host.planet(target) : undefined);
+        return result.ok && result.value?.__name === 'WeightedTypeList' ? result.value : null;
+      }
+    };
+  }
+  // The hero part of a candidate's score: for each hero whose script names the units it likes to travel with, the mean
+  // escort weight of what the plan has taken so far plus its attack score for the target. Heroes the plan names by
+  // type are exempt, as are heroes without such a script.
+  heroPlanScores(controller, candidates, target, goal) {
+    const scores = new Map(),
+      byType = new Map();
+    for (const candidate of candidates) {
+      if (candidate.production || !(candidate.type.bool('Is_Named_Hero') || candidate.type.bool('Is_Generic_Hero'))) continue;
+      if (candidate.lines.some(line => line.spec.types?.includes(candidate.type))) continue;
+      if (!byType.has(candidate.type)) {
+        const script = this.heroPlanScript(controller, candidate.type),
+          escort = script?.escortWeights(target);
+        byType.set(candidate.type, escort ? { escort, attack: script.attackScore(target, goal) } : null);
+      }
+      const hooks = byType.get(candidate.type);
+      if (hooks) scores.set(candidate, { ...hooks, escortSum: 0, picks: 0 });
+    }
+    return scores;
+  }
   instance(name) {
     return {
       name,
@@ -954,6 +1022,7 @@ export class GalacticPlanning {
         });
     }
     for (const l of lines) l.fit = candidates.filter(c => !c.production && c.lines.includes(l)).length;
+    const heroScores = this.heroPlanScores(controller, candidates, target, options.goal);
     const room = l => (l.spec.percent ? l.spec.percent >= 100 || l.n < Math.ceil((l.fit * l.spec.percent) / 100) : l.n < l.spec.max);
     const table = def.ignoreTarget ? null : def.contrast,
       kinds = table ? [...table.keys()] : [],
@@ -1071,6 +1140,14 @@ export class GalacticPlanning {
           (l.spec.percent ? 1 : 1 - l.n / l.spec.max) +
           (2 * Math.max(0, e.type.num('Tech_Level', 0))) / 5 +
           (e.production ? 0.5 : 2 + (maximumDistance > 0 ? 1 - distanceOf.get(e) / maximumDistance : 0));
+        const heroScore = heroScores.get(e);
+        if (heroScore) {
+          // a hero waits until the plan has taken something to escort it
+          if (!heroScore.picks) continue;
+          const value = heroScore.escortSum / heroScore.picks + heroScore.attack;
+          if (value < -100) continue;
+          score += value;
+        }
         let selected = -1,
           weight = 0,
           T = null;
@@ -1129,6 +1206,10 @@ export class GalacticPlanning {
       }
       allCost += ownedCost(e.type);
       picked.push(entry);
+      for (const heroScore of heroScores.values()) {
+        heroScore.escortSum += weightOfType(heroScore.escort, e.type);
+        heroScore.picks++;
+      }
       groups.get(l.force.name).push(entry);
       typeCounts.set(e.type, (typeCounts.get(e.type) || 0) + 1);
       l.n++;
