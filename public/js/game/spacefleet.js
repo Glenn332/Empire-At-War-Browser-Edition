@@ -306,6 +306,10 @@ export class SpaceDirector {
       this.init();
     }
     this.pace();
+    if (w.time - (this.outAt || 0) >= 1) {
+      this.outAt = w.time;
+      this.outOfTickets();
+    }
     const k = this.speedSetting();
     if (k !== this.speedK) this.respeed(k);
     if (w.time - this.splitAt >= 0.25) {
@@ -379,6 +383,23 @@ export class SpaceDirector {
       if (u.squad) squads.add(u.squad);
     }
     for (const q of squads) if (q.fighters.length) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
+  }
+
+  // A side with no tickets left and nothing flying (no fighters, no warships) loses, as long as another side
+  // still has a craft or ship alive; with both empty at once the stations decide as in a normal battle.
+  outOfTickets() {
+    const w = this.w;
+    if (this.game.over || w.winner) return;
+    const flying = new Map();
+    for (const u of w.units) {
+      if (u.dead || u.player.id < 0 || !u.isMobile || u.isStation || isDecor(u)) continue;
+      flying.set(u.player.team, (flying.get(u.player.team) || 0) + 1);
+    }
+    for (const S of this.sides.values()) {
+      if (S.tickets > 0 || S.team.defeated || flying.get(S.team)) continue;
+      const others = [...this.sides.values()].some(O => O !== S && !O.team.defeated && flying.get(O.team));
+      if (others) w.checkVictory(S.team);
+    }
   }
 
   // A fighter launched by a carrier costs its side a ticket like any other replacement, once the side has filled
