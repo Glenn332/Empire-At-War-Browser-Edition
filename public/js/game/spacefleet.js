@@ -345,6 +345,7 @@ export class SpaceDirector {
       }
       this.baseTurn.set(u, u.turnRate);
       this.payCarrier(u);
+      this.armour(u);
       if (u.fstate) {
         const k = clamp((this.s && this.s.cfg ? this.s.cfg.skill ?? 0.5 : 0.5), 0, 1),
           ace = SKILL.ace[0] + (SKILL.ace[1] - SKILL.ace[0]) * k,
@@ -400,6 +401,30 @@ export class SpaceDirector {
       const others = [...this.sides.values()].some(O => O !== S && !O.team.defeated && flying.get(O.team));
       if (others) w.checkVictory(S.team);
     }
+  }
+
+  // Fighters without shields get extra hull equal to the average shield of the shielded fighter types in the
+  // battle, so a side of unshielded fighters (TIEs) holds up as well as one with shields at the same numbers.
+  shieldEquivalent() {
+    if (this.shieldEq !== undefined) return this.shieldEq;
+    let sum = 0,
+      n = 0;
+    for (const S of this.sides.values())
+      for (const sq of S.types) {
+        const t = unitTypeOf(sq),
+          sh = t ? t.num('Shield_Points', 0) : 0;
+        if (sh > 0) {
+          sum += sh;
+          n++;
+        }
+      }
+    return (this.shieldEq = n ? sum / n : 0);
+  }
+
+  armour(u) {
+    if (!u.isFighter || u.maxShield > 0 || !(u.maxHealth > 0)) return;
+    const extra = this.shieldEquivalent();
+    if (extra > 0) u.rescaleHealth((u.maxHealth + extra) / u.maxHealth);
   }
 
   // A fighter launched by a carrier costs its side a ticket like any other replacement, once the side has filled
