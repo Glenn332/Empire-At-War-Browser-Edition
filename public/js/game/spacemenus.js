@@ -398,6 +398,7 @@ function buildSettings(ss) {
   check('Invert mouse', () => C.invert, cfg('invert', 'optSpaceInvert'));
   check('Mouse left and right rolls', () => C.mouseRoll, cfg('mouseRoll', 'optSpaceRoll'));
   range('Stick centring', 0, 30, 1, () => Math.round(C.ret * 10), cfg('ret', 'optSpaceCentre', 10), v => (v ? `${(v / 10).toFixed(1)}` : 'Off'));
+  range('Fighter speed', 50, 200, 5, () => Math.round((C.speed ?? 1) * 100), cfg('speed', 'optSpaceSpeed', 100), v => `${v}%`);
   range('Camera distance', 60, 200, 5, () => Math.round(C.cam * 100), cfg('cam', 'optSpaceCam', 100), v => `${(v / 100).toFixed(2)}x`);
   group('Aim');
   check('Aim assist', () => C.assist, cfg('assist', 'optSpaceAssist'));

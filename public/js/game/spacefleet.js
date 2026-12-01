@@ -78,6 +78,8 @@ export class SpaceDirector {
     this.sides = null;
     this.paced = new WeakSet();
     this.baseTurn = new WeakMap();
+    this.baseSpeed = new WeakMap();
+    this.speedK = this.speedSetting();
     this.flights = [];
     this.forces = [];
     this.flightOf = new WeakMap();
@@ -286,6 +288,8 @@ export class SpaceDirector {
       this.init();
     }
     this.pace();
+    const k = this.speedSetting();
+    if (k !== this.speedK) this.respeed(k);
     if (w.time - this.splitAt >= 0.25) {
       this.splitAt = w.time;
       this.split();
@@ -327,13 +331,35 @@ export class SpaceDirector {
         u.fstate.skill = r < ace ? 2 : r < ace + vet ? 1 : 0;
         u.fstate.spin = SKILL.spin[u.fstate.skill];
       }
-      u.maxSpeed *= PACE.speed;
-      u.minSpeed *= PACE.speed;
+      this.baseSpeed.set(u, { max: u.maxSpeed, min: u.minSpeed });
+      u.maxSpeed *= PACE.speed * this.speedK;
+      u.minSpeed *= PACE.speed * this.speedK;
       u.turnRate *= PACE.turn;
       u.speed = Math.min(u.speed, u.maxSpeed);
       const q = u.squad;
       if (q) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
     }
+  }
+
+  // The Fighter speed setting (1 = our pace) scales every fighter's top and minimum speed, at once for those
+  // already flying.
+  speedSetting() {
+    const v = this.s && this.s.cfg ? this.s.cfg.speed : undefined;
+    return clamp(Number.isFinite(v) ? v : 1, 0.5, 2);
+  }
+
+  respeed(k) {
+    this.speedK = k;
+    const squads = new Set();
+    for (const u of this.w.units) {
+      const b = this.baseSpeed.get(u);
+      if (!b || u.dead) continue;
+      u.maxSpeed = b.max * PACE.speed * k;
+      u.minSpeed = b.min * PACE.speed * k;
+      u.speed = Math.min(u.speed, u.maxSpeed);
+      if (u.squad) squads.add(u.squad);
+    }
+    for (const q of squads) if (q.fighters.length) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
   }
 
   pilotTurn(u) {

@@ -118,7 +118,7 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, v: 3 };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, speed: 1, v: 3 };
 try {
   const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
   if (!(saved.v >= 2)) delete saved.sticky;
