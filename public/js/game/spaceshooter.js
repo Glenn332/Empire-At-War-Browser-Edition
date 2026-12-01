@@ -44,6 +44,8 @@ const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
 const VOLLEY = { every: 22, settle: 1.5 };
+// a ship left by its captain levels out at this rate (1/s, exponential) and is level below `done` radians
+const SETTLE = { rate: 1.6, done: 0.002 };
 const FLEET = { reach: 4000, hold: 60 };
 const INTRO = { ms: 8500 };
 const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
@@ -1677,10 +1679,35 @@ export class SpaceShooter {
     if (e.isSquad) this.director.wingmen(3);
   }
 
+  // Ships left by their captain ease from the attitude they were flown at back to their own pose: the drawn pitch and
+  // roll offsets shrink each frame (about two seconds to level), then the ship is drawn from its own pose again.
+  settle(real) {
+    const k = 1 - Math.exp(-real * SETTLE.rate);
+    for (const [u, s] of this.settling) {
+      if (u.dead || u.pilot) {
+        this.settling.delete(u);
+        continue;
+      }
+      s.pitch -= s.pitch * k;
+      s.roll -= s.roll * k;
+      if (Math.abs(s.pitch) < SETTLE.done && Math.abs(s.roll) < SETTLE.done) {
+        u.view = undefined;
+        this.settling.delete(u);
+        continue;
+      }
+      u.view = { heading: u.heading || 0, pitch: (u.pitch || 0) + s.pitch, roll: (u.roll || 0) + s.roll };
+    }
+  }
+
   release() {
     const u = this.me,
       e = this.ent;
     if (!u || !e) return;
+    // a captained capital ship is drawn at the attitude it was flown at; let it level out from there instead of
+    // snapping back to its own (level) pose in one frame
+    const v = u.view;
+    if (v && !u.isFighter && !u.dead && (Math.abs(v.pitch || 0) > 1e-3 || Math.abs(v.roll || 0) > 1e-3))
+      (this.settling ||= new Map()).set(u, { pitch: v.pitch || 0, roll: v.roll || 0 });
     u.view = undefined;
     this.freeFleet();
     this.volleyOwed.length = 0;
@@ -3622,6 +3649,7 @@ export class SpaceShooter {
     this.ov.frame(real);
     if (this.state === 'over') return;
     if (!g.over && !g.endScreen && !g.paused) this.director.step(real);
+    if (this.settling?.size && !g.paused) this.settle(real);
     if (g.over || g.endScreen) {
       this.finish();
       return;
