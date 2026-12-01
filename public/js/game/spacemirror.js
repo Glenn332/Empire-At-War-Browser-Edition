@@ -676,6 +676,12 @@ export class SpaceMirror {
       if (!H[o + 2] && hp.alive) this.hardpointLost(u, hp);
       hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
       if (hp.maxHealth) hp.health = H[o + 4] * hp.maxHealth;
+      const pivot = hp.turretPivot;
+      if (pivot) {
+        pivot.yaw = H[o + 5];
+        pivot.pitch = H[o + 6];
+        pivot.stepped = true;
+      }
     }
     if (m.beams || w.beams.length)
       w.beams = (m.beams || []).flatMap(entry => {

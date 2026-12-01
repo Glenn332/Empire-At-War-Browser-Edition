@@ -1,6 +1,6 @@
 export const UNIT = 16,
   SHOT = 9,
-  POINT = 5,
+  POINT = 7,
   ABILITY = 5;
 
 export const beamMessage = beam => [
@@ -258,22 +258,30 @@ export class SpaceRecorder {
       // Only the hardpoints that changed since the page last heard of them are written: in a big battle nearly all
       // of the thousands of hardpoints are the same from one step to the next.
       let sent = this.sentPoints.get(u.id);
-      if (!sent || sent.length !== hs.length * 3) this.sentPoints.set(u.id, (sent = new Float64Array(hs.length * 3).fill(NaN)));
+      if (!sent || sent.length !== hs.length * 5) this.sentPoints.set(u.id, (sent = new Float64Array(hs.length * 5).fill(NaN)));
       for (let k = 0; k < hs.length; k++) {
         const hp = hs[k],
           alive = hp.alive ? 1 : 0,
           target = hp.target && !hp.target.dead ? hp.target.id : -1,
           health = hp.maxHealth ? hp.health / hp.maxHealth : 1,
-          at = k * 3;
-        if (sent[at] === alive && sent[at + 1] === target && sent[at + 2] === health) continue;
+          // (a turret hardpoint's turn and barrel lift, so the page draws the turret where its shots leave from)
+          yaw = hp.turretPivot ? hp.turretPivot.yaw : 0,
+          pitch = hp.turretPivot ? hp.turretPivot.pitch : 0,
+          at = k * 5;
+        if (sent[at] === alive && sent[at + 1] === target && sent[at + 2] === health && sent[at + 3] === yaw && sent[at + 4] === pitch)
+          continue;
         sent[at] = alive;
         sent[at + 1] = target;
         sent[at + 2] = health;
+        sent[at + 3] = yaw;
+        sent[at + 4] = pitch;
         H[h] = u.id;
         H[h + 1] = k;
         H[h + 2] = alive;
         H[h + 3] = target;
         H[h + 4] = health;
+        H[h + 5] = yaw;
+        H[h + 6] = pitch;
         h += POINT;
       }
     }
