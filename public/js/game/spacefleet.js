@@ -16,7 +16,9 @@ const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
 const SHIPS = new Set(['CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER']);
 const COST = { CORVETTE: 3, FRIGATE: 6, CAPITAL: 12, SUPER: 25 };
-const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85 };
+// Warships: both sides keep the same number active. The side behind is refilled first, one ship a pass, and the
+// shared goal follows the bigger side (when the side's AI buys extra) up to `over` above the cap.
+const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85, over: 2 };
 let BASES = null;
 const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
 const shipType = t => {
@@ -479,12 +481,16 @@ export class SpaceDirector {
     this.shipCap = fleetCfg().ships;
     if (!this.shipCap) return;
     const w = this.w,
-      human = this.game.human;
+      human = this.game.human,
+      counts = new Map();
+    for (const S of this.sides.values()) counts.set(S, this.warships(S.team));
+    const ns = [...counts.values()],
+      least = Math.min(...ns),
+      goal = Math.min(this.shipCap + NAVY.over, Math.max(this.shipCap, ...ns));
     for (const S of this.sides.values()) {
-      let n = 0;
-      for (const u of w.units) if (!u.dead && u.player.team === S.team && u.player.id >= 0 && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass)) n++;
+      const n = counts.get(S);
       if (n >= this.shipCap) S.navyFull = true;
-      if (n >= this.shipCap || S.tickets <= 0) continue;
+      if (n >= goal || n > least || S.tickets <= 0) continue;
       if (w.time - S.shipsAt > NAVY.refresh) {
         S.shipsAt = w.time;
         S.ships = this.shipTypes(S);
@@ -512,6 +518,12 @@ export class SpaceDirector {
       const u = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
       if (u) S.tickets = Math.max(0, S.tickets - (COST[u.sizeClass] || 4));
     }
+  }
+
+  warships(team) {
+    let n = 0;
+    for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass)) n++;
+    return n;
   }
 
   fleetValue(team) {
@@ -598,7 +610,7 @@ export class SpaceDirector {
   }
 
   singleOk(q) {
-    return !q.dead && q.fighters.length === 1 && !q.hyper && !q.fighters[0].hyper && !q.fighters[0].dead && q.player.id >= 0 && !(this.s.fleet && this.s.fleet.has(q));
+    return !q.dead && q.fighters.length === 1 && !q.ovHeld && !q.hyper && !q.fighters[0].hyper && !q.fighters[0].dead && q.player.id >= 0 && !(this.s.fleet && this.s.fleet.has(q));
   }
 
   release(q) {
@@ -780,6 +792,7 @@ export class SpaceDirector {
       u.hasWeapons &&
       !u.isSpecialWeapon &&
       !u.pilot &&
+      !u.ovHeld &&
       !(sh.fleet && sh.fleet.has(u))
     );
   }
@@ -897,7 +910,7 @@ export class SpaceDirector {
   }
 
   orderGate(u, order) {
-    if (u.isFighter || !u.isMobile || order.now) {
+    if (u.isFighter || !u.isMobile || order.now || this.bypass) {
       u.orderAt = this.w.time;
       return true;
     }

@@ -3164,6 +3164,7 @@ async function boot() {
     ['optSpaceSkill', 'skill', 100, 'range', 'With Battlefront mode in space on: how many enemy pilots are veterans and aces. Rookies swing into turns slowly and weave lazily; aces turn crisply, weave hard and carry an Ace marker. Applies to fighters that launch after the change.'],
     ['optSpaceInvert', 'invert', 1, 'check', 'With Battlefront mode in space on: pushing the mouse forward pitches the nose up.'],
     ['optSpaceRoll', 'mouseRoll', 1, 'check', 'With Battlefront mode in space on: moving the mouse left and right rolls the fighter instead of turning it; A and D then turn.'],
+    ['optSpaceOverlord', 'overlord', 1, 'check', 'With Battlefront mode in space on: scroll far out of your craft (or press L) to pull back into the tactical view and order your fleet; zoom all the way in on one of your ships or fighters (or select it and press L) to take its controls. Applies from the next battle.'],
     ['optSpaceAssist', 'assist', 1, 'check', 'With Battlefront mode in space on: shots near your target bend onto its lead point, the aim slows over enemies on a pad and sticky aim works.']
   ]) {
     const box = $(id);

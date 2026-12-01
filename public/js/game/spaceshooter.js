@@ -10,6 +10,7 @@ import { activeLoadScreen } from './loadscreen.js';
 import { SpaceDirector, isDecor, spinTime } from './spacefleet.js';
 import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
 import { Walker, crewOf } from './hangar.js';
+import { SpaceOverlord } from './spaceoverlord.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -118,7 +119,7 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, speed: 1, v: 3 };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, speed: 1, overlord: false, v: 3 };
 try {
   const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
   if (!(saved.v >= 2)) delete saved.sticky;
@@ -393,6 +394,7 @@ const HELP = {
     ['B / wheel', 'Camera distance'],
     ['E (slow, in your hangar)', 'Land on a free pad'],
     ['Enter', 'Change ship'],
+    ['L / scroll far out', 'Tactical view (with overlord mode on)'],
     ['H', 'Show or hide these controls']
   ],
   ship: [
@@ -418,6 +420,7 @@ const HELP = {
     ['Arrow keys', 'Power: engines, weapons, shields; down balances'],
     ['Shift + arrow', 'All power to that system'],
     ['Enter', 'Change ship'],
+    ['L / scroll far out', 'Tactical view (with overlord mode on)'],
     ['H', 'Show or hide these controls']
   ]
 };
@@ -669,6 +672,7 @@ export class SpaceShooter {
     this.handlers = [];
     this.hook();
     this.director = new SpaceDirector(this);
+    this.ov = new SpaceOverlord(this, (CFG.overlord || /[?&]overlord(&|$)/.test(location.search)) && !game.setup?.benchmark);
     this.buildDom();
     this.bind();
     document.body.classList.add('space-shooter-on');
@@ -833,6 +837,13 @@ export class SpaceShooter {
       }
       return;
     }
+    if (this.state === 'command') {
+      if (!e.repeat && this.ov.keyPress(e.code)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
     if (this.state !== 'fly' && this.state !== 'dead' && this.state !== 'foot') return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -841,6 +852,7 @@ export class SpaceShooter {
     this.keys.add(e.code);
     if (!first || e.repeat) return;
     if (this.state === 'foot') return this.footPress(e.code);
+    if (this.ov.keyPress(e.code)) return;
     this.press(e.code, e.shiftKey);
   }
 
@@ -920,12 +932,25 @@ export class SpaceShooter {
   }
 
   wheel(e) {
+    if (this.state === 'command') {
+      if (this.inView(e) && this.ov.wheelCommand(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
     if (!this.flying && this.state !== 'dead' && this.state !== 'foot') return;
     if (!this.inView(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    const max = this.kind === 'ship' ? 4 : 2.6;
+    if (this.state === 'fly' && this.ov.wheelFly(e, this.cam.dist >= max - 1e-6)) return;
     const k = Math.exp((e.deltaY > 0 ? 1 : -1) * 0.12);
-    this.cam.dist = clamp(this.cam.dist * k, this.kind === 'ship' ? 0.4 : 0.6, this.kind === 'ship' ? 4 : 2.6);
+    this.cam.dist = clamp(this.cam.dist * k, this.kind === 'ship' ? 0.4 : 0.6, max);
+  }
+
+  isDecor(u) {
+    return isDecor(u);
   }
 
   lockPointer() {
@@ -3582,6 +3607,7 @@ export class SpaceShooter {
   frame(real) {
     const g = this.game;
     this.padStep(real);
+    this.ov.frame(real);
     if (this.state === 'over') return;
     if (!g.over && !g.endScreen && !g.paused) this.director.step(real);
     if (g.over || g.endScreen) {
@@ -4184,6 +4210,7 @@ export class SpaceShooter {
       this.drawFeed(g, w, h);
       this.drawWarnings(g, w, h);
       this.drawTickets(g);
+      this.ov.drawPull(g, w);
     });
     g.restore();
     return true;
@@ -5206,6 +5233,7 @@ export class SpaceShooter {
   dispose() {
     this.finish();
     this.calm(null);
+    this.ov.dispose();
     this.director.dispose();
     this.unhook();
     for (const off of this.handlers) off();
