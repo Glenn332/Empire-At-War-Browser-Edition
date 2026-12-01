@@ -13,9 +13,10 @@ import { Walker, crewOf } from './hangar.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const RAPID = 3;
+// Lasers fire this many times faster than the data cycle, each bolt doing that share of the damage.
+const RAPID = 5;
 const DOGFIGHT = 4;
-const ENERGY = { secs: 4.5, fill: 0.3, wait: 1.25 };
+const ENERGY = { secs: 6, fill: 0.3, wait: 1.25 };
 const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
@@ -117,13 +118,12 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.5, skill: 0.5, v: 2 };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, v: 3 };
 try {
   const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-  if (!(saved.v >= 2)) {
-    delete saved.sticky;
-    saved.v = 2;
-  }
+  if (!(saved.v >= 2)) delete saved.sticky;
+  if (!(saved.v >= 3) && saved.sticky === 0.5) delete saved.sticky;
+  saved.v = 3;
   Object.assign(CFG, saved);
 } catch {}
 const saveCfg = () => {
@@ -2967,7 +2967,7 @@ export class SpaceShooter {
   sticky(u, dt) {
     const T = this.target,
       g = this.guns[0];
-    const str = CFG.sticky ?? 0.5;
+    const str = CFG.sticky ?? 0.25;
     if (!CFG.assist || !(str > 0) || !T || T.dead || !g || T.player.team === u.player.team) return;
     const L = intercept(u.x, u.y, u.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
       dx = L.x - u.x,
