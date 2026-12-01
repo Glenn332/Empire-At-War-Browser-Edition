@@ -1678,7 +1678,7 @@ async function openStaging(args) {
             ['Fog of War', st.fog ? yes : no]
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      if (isLand(st.mapFile)) rows.push(['Shooter mode', st.shooter ? yes : no]);
+      rows.push(['Battlefront mode', st.shooter ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -1836,6 +1836,7 @@ async function openStaging(args) {
         singlePlayerCampaign: !!entry.variants,
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
+        ...(globalThis.spaceShooterMode ? { spaceShooter: true } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
         options: {
           credits: st.credits,
@@ -1882,7 +1883,8 @@ async function openStaging(args) {
       teamFactions: used.map(t => st.teamFactions[t]),
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
-      ...(isLand(st.mapFile) && st.shooter ? { shooter: true } : {}),
+      // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
+      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true }) : {}),
       players: fighters.map(s =>
         s.kind === 'human'
           ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false }
@@ -1918,7 +1920,7 @@ async function openStaging(args) {
     dlg.close();
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
-    if (setup.shooter && setup.mode === 'land') {
+    if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
       launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name } });
       return;
     }

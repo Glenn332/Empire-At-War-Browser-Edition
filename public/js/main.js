@@ -57,6 +57,7 @@ import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress } from './game/loadscreen.js';
 import { LandGame } from './game/landgame.js';
 import { SpaceShooter, spaceShooterWanted, spaceCfg, saveSpaceCfg } from './game/spaceshooter.js';
+import { SpaceNet } from './game/spacenet.js';
 import { GalacticGame } from './game/galactic.js';
 import { startServiceWorker, assetsAvailable } from './pack.js';
 import { ensureCurrentBuild } from './update.js';
@@ -441,7 +442,9 @@ class Game {
     world.onEvent = (kind, data) => this.onEvent(kind, data);
     this.workerMode = this.wantsWorker() && !spaceShooter;
     this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
-    if (!this.workerMode && !new URLSearchParams(location.search).has('noscripts'))
+    // Space Battlefront mode in multiplayer: the host runs the battle, the other pages mirror it (game/spacenet.js)
+    this.netClient = !!spaceShooter && this.setup.shooterNet?.role === 'client';
+    if (!this.workerMode && !this.netClient && !new URLSearchParams(location.search).has('noscripts'))
       this.scriptsReady = ScriptHost.create(this)
         .then(h => {
           this.scripts = h;
@@ -470,7 +473,12 @@ class Game {
           name: cfg.human ? (this.setup.net ? cfg.name || 'Player' : 'You') : `Bot ${++bots}`
         })
       );
-      if (cfg.human && (!this.setup.net || cfg.peer === this.setup.net.me || cfg.peers?.includes(this.setup.net.me))) this.human = p;
+      // Space Battlefront multiplayer runs without lockstep: the page's player is the slot of its peer, when the lobby
+      // gave the slots peers (a direct join plays the host's slot alongside the host)
+      const sn = !this.setup.net && this.setup.shooterNet,
+        netMe = this.setup.net ? this.setup.net.me : sn ? sn.me : undefined,
+        mine = this.setup.net || (sn && (cfg.peer !== undefined || cfg.peers)) ? cfg.peer === netMe || !!cfg.peers?.includes(netMe) : true;
+      if (cfg.human && mine) this.human = p;
       else if (cfg.human && this.setup.net?.spectators?.includes(this.setup.net.me) && !this.human) {
         this.human = p;
         this.spectator = true;
@@ -580,12 +588,12 @@ class Game {
       this.retreat.restore(this.setup.restore.battle.retreat, this.savedThing);
     if (loaded) this.loadedSave = { save: this.setup.restore, refs: loaded.refs };
     this.ais =
-      this.setup.benchmark || this.workerMode
+      this.setup.benchmark || this.workerMode || this.netClient
         ? []
         : this.setup.attract
           ? await this.attractAIs(world)
           : world.players.filter(p => (!p.human || spaceShooter) && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
-    world.goals = this.workerMode || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
+    world.goals = this.workerMode || this.netClient || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
     this.freeStores = [];
     if (!new URLSearchParams(location.search).has('nofreestore'))
       for (const ai of this.ais) {
@@ -726,6 +734,16 @@ class Game {
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
     if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
+    if (this.spaceShooter && this.setup.shooterNet) {
+      this.spaceNet = new SpaceNet(this, this.setup.shooterNet);
+      this.spaceShooter.net = this.spaceNet;
+      this.spaceShooter.director.client = this.netClient;
+      await this.spaceNet.start();
+      if (this.netClient) {
+        this.mirror = this.spaceNet.mirror;
+        world.launch = (...a) => this.spaceNet.launch(...a);
+      }
+    }
     this.last = performance.now();
     requestAnimationFrame(this.frame);
     window.game = this;
@@ -2332,6 +2350,7 @@ class Game {
     if (this.bench) this.bench.tick(now - this.last, now);
     this.last = now;
     if (this.mirror) {
+      this.spaceNet?.clientFrame(real);
       this.mirror.frame(real);
       diag.lap('logic');
     } else if (this.lock) this.lockFrame(real);
@@ -2357,6 +2376,7 @@ class Game {
           this.stepCinematicJumps(TICK);
           diag.lap('ai');
           this.remember();
+          this.spaceNet?.hostStep();
           this.midStep = false;
           this.owed -= TICK;
           continue;
@@ -2849,7 +2869,9 @@ async function boot() {
       fog: bench ? false : getFog(),
       teamFactions: [getTeam1(), getTeam2()],
       players: players.map(p => ({ ...p, ...(mptest && p.human ? { peer: 0, name: 'Test' } : {}) })),
-      ...(params.has('spectate') ? { spectate: true } : {})
+      ...(params.has('spectate') ? { spectate: true } : {}),
+      // a test host for space Battlefront multiplayer; others join with play.html?mpjoin=ROOM
+      ...(params.has('mphost') && params.has('spaceshooter') ? { shooterNet: { role: 'host', room: params.get('mphost') }, spaceShooter: true } : {})
     })
       .start()
       .catch(e => {

@@ -9,8 +9,7 @@ import { pageOverlay } from '../vfs.js';
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
 const TICK = 1 / 30,
-  LAG = 1.5 * TICK,
-  LAG_MAX = 6 * TICK;
+  BASE_TICK = TICK;
 const SMOOTH_LOCK = typeof location === 'undefined' || !new URLSearchParams(location.search).has('nolocksmooth');
 
 export class SpaceMirror {
@@ -308,7 +307,11 @@ export class SpaceMirror {
   steady(real, cap, single) {
     const g = this.game,
       Q = this.queue,
-      now = performance.now();
+      now = performance.now(),
+      // records come once a step from the battle thread; a network host sends one every few steps (spacenet.js)
+      TICK = this.tick || BASE_TICK,
+      LAG = 1.5 * TICK,
+      LAG_MAX = 6 * TICK;
     if (!Q.length && this.shown === undefined) return;
     // real is capped for the simulation; drawing follows the wall clock so slow frames do not fall behind
     const gap = this.playedAt === undefined ? 0 : now - this.playedAt,
@@ -610,6 +613,18 @@ export class SpaceMirror {
       if (!e) continue;
       seen.add(U[o]);
       const flags = U[o + 1];
+      // a multiplayer page flies its own craft itself (spacenet.js): only its hull, shield and death come from here
+      if (this.netOwn && this.netOwn.has(e)) {
+        if (flags & 1) {
+          if (!e.dead && !e.isSquad) w.removeUnit(e);
+          continue;
+        }
+        if (!(flags & 16)) {
+          if (e.maxHealth) e.health = U[o + 8] * e.maxHealth;
+          if (e.maxShield) e.shield = U[o + 9] * e.maxShield;
+        }
+        continue;
+      }
       if (flags & 16) {
         e.x = U[o + 2];
         e.y = U[o + 3];

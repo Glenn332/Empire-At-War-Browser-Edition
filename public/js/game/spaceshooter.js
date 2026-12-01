@@ -701,7 +701,7 @@ export class SpaceShooter {
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
       try {
-        return dmg.call(w, t, amount * (t === this.me ? TAKEN.dogfight : DOGFIGHT), o);
+        return dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? TAKEN.dogfight : DOGFIGHT), o);
       } finally {
         if (flip) from.mods.diminish = true;
       }
@@ -709,6 +709,9 @@ export class SpaceShooter {
     w.damage = (t, amount, o) => {
       const me = this.me,
         from = o && o.from;
+      // another player's craft (multiplayer, spacenet.js) takes damage as this player's own does
+      const R = t && t !== me && t.pilot && t.pilot.isRemote && t.pilot.me === t ? t.pilot : null;
+      if (R && from !== t) amount *= R.kind === 'fighter' ? TAKEN.fighter : TAKEN.ship;
       if (!me || (t !== me && from !== me)) return hit(t, amount, o);
       const sh = t.shield || 0,
         before = (t.health || 0) + sh;

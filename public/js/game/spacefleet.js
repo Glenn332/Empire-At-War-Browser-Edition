@@ -341,6 +341,12 @@ export class SpaceDirector {
 
   step(real) {
     const w = this.w;
+    // a multiplayer client mirrors the host's battle: its director only sets the craft to the mode's pace, so the
+    // craft this page flies handles as it does on the host
+    if (this.client) {
+      this.pace();
+      return;
+    }
     if (!this.sides) {
       if (w.time < 0.5) return;
       this.init();
@@ -458,6 +464,8 @@ export class SpaceDirector {
   // battle, so a side of unshielded fighters (TIEs) holds up as well as one with shields at the same numbers.
   shieldEquivalent() {
     if (this.shieldEq !== undefined) return this.shieldEq;
+    // a multiplayer client keeps no sides: its craft's hull comes from the host
+    if (!this.sides) return 0;
     let sum = 0,
       n = 0;
     for (const S of this.sides.values())
