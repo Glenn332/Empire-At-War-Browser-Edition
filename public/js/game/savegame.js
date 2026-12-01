@@ -213,6 +213,7 @@ function spaceSnapshot(game, name) {
       order: order(s.order),
       f: s.fighters.map(body)
     };
+    if (s.mapIndex !== undefined) o.m = s.mapIndex;
     if (s.alone) o.alone = 1;
     const fl = scriptFlags(s);
     if (fl) o.fl = fl;
@@ -422,7 +423,10 @@ export function validate(s) {
 export function restore(game, save) {
   const snap = upgrade(save).battle;
   const w = game.world;
-  const P = id => w.players.find(p => p.id === id) || null;
+  // a squadron the map puts down for the neutral side (AotR Zhar's Tydirium shuttle) is saved with its owner -1: it
+  // has to come back, or the battle thread starts without it
+  const P = id =>
+    w.players.find(p => p.id === id) || (id === w.neutral?.id ? w.neutral : (w.bystanders || []).find(p => p.id === id)) || null;
   const missing = [];
 
   const upgradeStation = w.upgradeStation;
@@ -534,6 +538,11 @@ export function restore(game, save) {
     if (o.carry) w.carry?.(o.carry, p, e);
     if (o.flag) e.flagship = true;
     if (o.riders?.length) (w.flagshipRiders ||= new Map()).set(e, o.riders.map(n => db.type(n)).filter(Boolean));
+    if (e.isSquad && o.m !== undefined) {
+      // a squadron the map placed keeps its place, so the mission's Find_Hint still finds it
+      e.mapIndex = o.m;
+      w.mapObjects?.set(o.m, [e]);
+    }
     if (e.isSquad) {
       while (e.fighters.length > o.f.length) {
         const f = e.fighters.pop();

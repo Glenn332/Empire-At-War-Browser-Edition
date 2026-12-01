@@ -130,11 +130,12 @@ BEGIN
     LTEXT "TEXT_LONG",IDC_LABEL,20,20,120,60
 END`;
 const names = ['corner', 'left', 'top', 'right', 'bottom', 'arrow'];
-const xml = `<GUIDialogs><Textures><Default>
+// A mod may give the file a document root of its own.
+const xml = `<Mod_Files><Textures><Default>
   <Frame_Top_Left>corner</Frame_Top_Left><Frame_Left>left</Frame_Left><Frame_Top>top</Frame_Top>
   <Small_Frame_Top_Left>corner</Small_Frame_Top_Left><Small_Frame_Left>left</Small_Frame_Left><Small_Frame_Top>top</Small_Frame_Top><Small_Frame_Right>right</Small_Frame_Right><Small_Frame_Bottom>bottom</Small_Frame_Bottom>
   <Button_Left>corner</Button_Left><Button_Middle>arrow</Button_Middle><Button_Right>corner</Button_Right><Radio_On>arrow</Radio_On><Radio_Off>arrow</Radio_Off><Radio_Mouse_Over>arrow</Radio_Mouse_Over><Scroll_Up_Button>arrow</Scroll_Up_Button><Scroll_Down_Button>arrow</Scroll_Down_Button><Scroll_Tab>arrow</Scroll_Tab><Scroll_Middle>arrow</Scroll_Middle>
-  </Default></Textures><Fonts><Default><Global_Default><Name>Arial</Name><Size>8</Size></Global_Default><Radio_Button><Name>Arial</Name><Size>6</Size></Radio_Button><Push_Button><Name>Arial</Name><Size>8</Size></Push_Button><L_Text><Name>Arial</Name><Size>8</Size></L_Text><List_Box><Name>Arial</Name><Size>8</Size></List_Box></Default></Fonts></GUIDialogs>`;
+  </Default></Textures><Fonts><Default><Global_Default><Name>Arial</Name><Size>8</Size></Global_Default><Radio_Button><Name>Arial</Name><Size>6</Size></Radio_Button><Push_Button><Name>Arial</Name><Size>8</Size></Push_Button><L_Text><Name>Arial</Name><Size>8</Size></L_Text><List_Box><Name>Arial</Name><Size>8</Size></List_Box></Default></Fonts></Mod_Files>`;
 const sizes = [
     [4, 6],
     [4, 1],

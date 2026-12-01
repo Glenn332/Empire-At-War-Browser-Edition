@@ -281,6 +281,14 @@ export class GPURenderer {
     this.passAt = 0;
     this.lighting = env.lighting;
     this.setup();
+    // An uncaught validation error drops whole frames: log each kind once.
+    const seen = new Set();
+    device.addEventListener('uncapturederror', e => {
+      const text = String(e.error?.message || e.error);
+      if (seen.size >= 16 || seen.has(text)) return;
+      seen.add(text);
+      console.warn('webgpu error:', text);
+    });
     device.lost.then(info => {
       if (this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
@@ -1813,6 +1821,8 @@ export class GPURenderer {
       while (skip < t.mipmaps.length - 1 && Math.max(w >> skip, h >> skip) > cap) skip++;
       w = Math.max(1, w >> skip);
       h = Math.max(1, h >> skip);
+      // A partial-block texture would invalidate every frame that draws it: skip it instead.
+      if (w % 4 || h % 4) throw new Error(`${w}x${h} is not whole 4x4 blocks`);
       const mips = t.mipmaps.slice(skip);
       levels = mips.length;
       mips.forEach((m, k) => {
@@ -1874,6 +1884,7 @@ export class GPURenderer {
     if (!e.tex || e.w !== w || e.h !== h || e.fmt !== fmt || e.levels !== levels || e.layers !== layers) {
       if (e.tex) this.later(e.tex);
       e.tex = d.createTexture({
+        label: t.name,
         size: [w, h, layers],
         format: fmt,
         mipLevelCount: levels,

@@ -196,7 +196,8 @@ export function takeUnitName(made, name) {
   }
   // the names they were dealt go back, newest first, so the original order of the deal is kept
   const dealtAt = part => dealtOrder.get(part.unitName) ?? 0;
-  const named = parts.filter(part => part && 'unitName' in part).sort((a, b) => dealtAt(b) - dealtAt(a));
+  // a space squadron lists its members as type names, not units, so only objects can carry a name
+  const named = parts.filter(part => part && typeof part === 'object' && 'unitName' in part).sort((a, b) => dealtAt(b) - dealtAt(a));
   for (const part of named) {
     if (part.unitName !== name) returnUnitName(part.type, part.unitName);
     part.unitName = name;

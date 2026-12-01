@@ -75,12 +75,25 @@ const carrier = [...db.types.values()].find(
   t => t.tag === 'SpaceUnit' && t.str('Space_Model_Name') && sideOf(t) >= 0 && spawnList(t, 1).length
 );
 assert(carrier, 'a ship that launches fighters');
+// A ship whose hardpoints carry turning turrets (Turret_Bone_Name on an attached model), when the data has one: the
+// page must hold each turret where the battle turned it.
+const turretShip = [...db.types.values()].find(
+  t =>
+    t.tag === 'SpaceUnit' &&
+    t.str('Space_Model_Name') &&
+    sideOf(t) === 0 &&
+    t.list('HardPoints').some(n => {
+      const hp = db.hardpoint(n);
+      return hp && hp.str('Turret_Bone_Name') && hp.str('Model_To_Attach') && hp.str('Fire_Projectile_Type');
+    })
+);
 
 const names = new Set(),
   seen = new Set();
 for (const t of [empire.station, rebel.station, sensor, empireSquad, rebelSquad, carrier].filter(Boolean))
   S.modelsForType(t, null, names, seen);
 for (const e of spawnList(carrier, 1)) S.modelsForType(e.type, null, names, seen);
+if (turretShip) S.modelsForType(turretShip, null, names, seen);
 for (const side of [empire, rebel])
   for (const n of db.faction(side.faction).list('Space_Skirmish_AI_Default_Forces')) {
     const t = db.type(n);
@@ -116,6 +129,7 @@ function build(events) {
   w.viewer = sides[0];
   w.spawn(carrier, sides[sideOf(carrier)], sideOf(carrier) ? 1200 : -1200, 900, 0);
   if (sensor) w.spawn(sensor, w.neutral, -1600, -700, 0);
+  if (turretShip) w.spawn(turretShip, sides[0], 600, -1500, Math.PI / 2);
   placeSpecialWeapons(w, map.objects);
   w.recountPop();
   return w;
@@ -387,7 +401,8 @@ function cover() {
 // Hardpoints reach the page only when they change, so every one is checked against the worker's.
 let hardpointsCompared = 0,
   hardpointsDamaged = 0,
-  hardpointsLost = 0;
+  hardpointsLost = 0,
+  turretsTurned = 0;
 function compareHardpoints(unit, pageUnit) {
   const label = unit.type.name + '#' + unit.id;
   if (unit.hardpoints.length !== pageUnit.hardpoints.length) return note('hardpoints.count', label);
@@ -401,6 +416,15 @@ function compareHardpoints(unit, pageUnit) {
     if (!same(hardpoint.health, pageHardpoint.health, 0, 'hardpoint.health'))
       note('hardpoint.health', label + ' ' + index + ': worker ' + hardpoint.health + ' page ' + pageHardpoint.health);
     if ((target ? twin(target) : null) !== (pageHardpoint.target || null)) note('hardpoint.target', label + ' ' + index);
+    const turret = hardpoint.turretPivot,
+      pageTurret = pageHardpoint.turretPivot;
+    if (!!turret !== !!pageTurret) note('hardpoint.turret', label + ' ' + index);
+    else if (turret) {
+      if (turret.yaw || turret.pitch) turretsTurned++;
+      for (const field of ['yaw', 'pitch'])
+        if (!same(turret[field], pageTurret[field], 0, 'hardpoint.turret.' + field))
+          note('hardpoint.turret.' + field, label + ' ' + index + ': worker ' + turret[field] + ' page ' + pageTurret[field]);
+    }
   });
 }
 // Abilities reach the page only when they change, too.
@@ -508,6 +532,8 @@ const at = {
     assert(sw && up, 'a special weapon and the upgrade that arms it');
     me.upgrades.add(up.name);
     const t = [...truth.units, ...truth.squads].find(u => sw.canTarget(u));
+    // (a mod's special weapon may reach nothing on the test map; the base game's must)
+    if (!t && mod) return;
     assert(t, 'a special weapon target');
     assert.equal(sw.fire(t), null);
   },
@@ -557,5 +583,5 @@ assert.equal(mirror.stats.failed, 0, 'every battle event plays on the page');
 assert(hardpointsDamaged > 0 && hardpointsLost > 0, 'the battle damaged and destroyed hardpoints');
 assert(abilitiesBusy > 0, 'an ability was running or cooling down while the worlds were compared');
 console.log(
-  `space mirror parity ok (${hardpointsCompared} hardpoint checks, ${hardpointsDamaged} damaged, ${hardpointsLost} lost; ${abilitiesCompared} ability checks, ${abilitiesBusy} running or cooling down)`
+  `space mirror parity ok (${hardpointsCompared} hardpoint checks, ${hardpointsDamaged} damaged, ${hardpointsLost} lost, ${turretsTurned} turned turrets; ${abilitiesCompared} ability checks, ${abilitiesBusy} running or cooling down)`
 );

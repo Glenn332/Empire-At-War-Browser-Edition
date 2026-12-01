@@ -14,7 +14,6 @@ import { planetIncome, playerIncome, fiscalCycleSeconds, orbitFleets } from './g
 import { relation } from './galacticrelation.js';
 import { blackMarketItems } from './blackmarket.js';
 import { antiStealth } from './galacticdetect.js';
-import { loadHeroAttach } from './heroattach.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { retainsResidualInfluence, surfaceReachable } from './galacticpolitics.js';
 
@@ -322,6 +321,7 @@ export class GalacticMind extends Reason {
     const typeSet = (binding.typeSet ||= new Set(types));
     if (name === 'GAME.AGE') return g.time;
     if (name === 'GAME.ISSTORYCAMPAIGN') return +g.campaign.bool('Is_Story_Campaign');
+    if (name === 'GAME.ISCAMPAIGNGAME') return 1;
     if (name === 'VARIABLE_TARGET.MARKUP') return this.ai.plans.markups.get(c.player.faction)?.get(p) || 0;
     if (name === 'VARIABLE_SELF.MARKUP') return this.ai.plans.markups.get(c.player.faction)?.get(c.player.faction) || 0;
     const script = nameMatch(NAME_RE[1], name);
@@ -868,7 +868,7 @@ export class GalacticAI {
     this.neighbours = galacticNeighbours(this.game.galaxy);
     const types = await aiPlayerTypes();
     await Promise.all(types.map(type => this.profile(type.name)));
-    await Promise.all([this.plans.load(), this.loadHints(), this.reconcile(), loadHeroAttach().catch(() => {})]);
+    await Promise.all([this.plans.load(), this.loadHints(), this.reconcile()]);
     const host = this.game.story,
       player = this.game.galaxy.players[0];
     for (const name of new Set(types.map(t => t.galactic).filter(Boolean))) {

@@ -1788,10 +1788,31 @@ export class Renderer {
     this.spawnParticle(x, y, z, 0, 0, 0, size * 0.3, size * 2, 0.8, c.r, c.g, c.b, 1.2);
   }
 
+  poseTurret(t) {
+    _tq.setFromAxisAngle(_up, t.yaw);
+    t.bone.quaternion.copy(t.rest).multiply(_tq);
+    if (t.tilt) {
+      _tq.setFromAxisAngle(t.axis, t.pitch);
+      if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
+      else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
+    }
+  }
+
   aimTurrets(u, dt) {
     let moved = null,
       one = null;
     for (const t of u.turrets) {
+      // A turret hardpoint the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
+      const held = t.hp && t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null;
+      if (held) {
+        if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
+        t.yaw = held.yaw;
+        t.pitch = held.pitch;
+        this.poseTurret(t);
+        if (!one) one = t.inst;
+        else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
+        continue;
+      }
       let want = 0,
         lift = 0;
       const tg = t.hp
@@ -1828,13 +1849,7 @@ export class Renderer {
       const step = t.speed * dt;
       t.yaw += Math.max(-step, Math.min(step, d));
       t.pitch += Math.max(-step, Math.min(step, dp));
-      _tq.setFromAxisAngle(_up, t.yaw);
-      t.bone.quaternion.copy(t.rest).multiply(_tq);
-      if (t.tilt) {
-        _tq.setFromAxisAngle(t.axis, t.pitch);
-        if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
-        else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
-      }
+      this.poseTurret(t);
       if (!one) one = t.inst;
       else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
     }
