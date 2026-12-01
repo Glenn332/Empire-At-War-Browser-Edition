@@ -1601,8 +1601,31 @@ export class Unit {
       let wantYaw = 0,
         wantPitch = 0;
       if (target) {
-        wantYaw = wrapAngle(Math.atan2(target.y - this.y, target.x - this.x) - this.heading - hp.facing);
-        wantPitch = Math.atan2(target.z - (this.z + hp.local.z), Math.max(1, Math.hypot(target.x - this.x, target.y - this.y)));
+        const c = Math.cos(this.heading),
+          s = Math.sin(this.heading),
+          dx = target.x - this.x,
+          dy = target.y - this.y;
+        let ax = c * dx + s * dy,
+          ay = c * dy - s * dx,
+          dz = target.z - this.z;
+        // A pitched or banked hull (a captained ship in Battlefront mode) turns its turrets in its own frame: undo the
+        // pitch, then the bank, as placeOnUnit applies them the other way round.
+        if (this.pitch) {
+          const cp = Math.cos(this.pitch),
+            sp = Math.sin(this.pitch),
+            f = ax * cp + dz * sp;
+          dz = dz * cp - ax * sp;
+          ax = f;
+        }
+        if (this.roll) {
+          const cr = Math.cos(this.roll),
+            sr = Math.sin(this.roll),
+            l = ay * cr - dz * sr;
+          dz = ay * sr + dz * cr;
+          ay = l;
+        }
+        wantYaw = wrapAngle(Math.atan2(ay, ax) - hp.facing);
+        wantPitch = Math.atan2(dz - hp.local.z, Math.max(1, Math.hypot(ax, ay)));
       }
       if (pivot.yawLimit < Math.PI) wantYaw = Math.max(-pivot.yawLimit, Math.min(pivot.yawLimit, wantYaw));
       wantPitch = Math.max(-pivot.pitchLimit, Math.min(pivot.pitchLimit, wantPitch));
