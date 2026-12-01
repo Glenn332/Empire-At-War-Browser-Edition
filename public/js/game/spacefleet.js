@@ -188,7 +188,7 @@ export class SpaceDirector {
     for (const u of w.units)
       if (!u.dead && u.isFighter && u.player.team === S.team && u.model && u.model.box) {
         const b = u.model.box;
-        F = Math.max(F, b.max.x - b.min.x, b.max.y - b.min.y);
+        F = Math.max(F, (b.max.x - b.min.x) * (u.scale || 1), (b.max.y - b.min.y) * (u.scale || 1));
       }
     const crafts = [...new Set(S.types)].map(unitTypeOf),
       H = new Hangar(w, st, crafts, F || 30);

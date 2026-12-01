@@ -1363,7 +1363,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type.num('Scale_Factor', u.scale));
+    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);

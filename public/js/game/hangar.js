@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
+import { craftScaleFor } from './sim.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { bayMaterial, gameTexture, fitUV, lookFor, lookOf, shadedTube } from './baylook.js';
 
@@ -191,7 +192,7 @@ export class Hangar {
       s.loading = false;
       if (!inst || this.gone || s.type !== type || s.holder) return;
       const holder = new THREE.Group(),
-        sc = type.num('Scale_Factor', 1);
+        sc = type.num('Scale_Factor', 1) * craftScaleFor(this.world, type);
       holder.scale.setScalar(sc);
       holder.add(inst.root);
       const box = inst.box;

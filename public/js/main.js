@@ -431,6 +431,7 @@ class Game {
     if (spaceShooter) this.setup.fog = false;
     if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
+    if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +spaceCfg.size || 1));
     world.colorize = colorizes(this.setup);
     world.bring = type => {
       this.bring(type);
@@ -3161,6 +3162,7 @@ async function boot() {
     ['optSpaceCam', 'cam', 100, 'range', 'With Battlefront mode in space on: how far the chase camera sits behind a fighter.'],
     ['optSpaceSticky', 'sticky', 100, 'range', 'With Battlefront mode in space on: how strongly the aim is drawn onto the lead point of your target once it is close. All the way left is off.'],
     ['optSpaceSpeed', 'speed', 100, 'range', 'With Battlefront mode in space on: how fast every fighter flies, yours and the AI ones. 100% is the standard Battlefront pace; it changes at once, also mid-battle.'],
+    ['optSpaceSize', 'size', 100, 'range', 'With Battlefront mode in space on: how large fighters and bombers are drawn, hit and collide, compared with their data size. Helps with mods that build fighters to true scale beside their capital ships. Applies from the next battle.'],
     ['optSpaceSkill', 'skill', 100, 'range', 'With Battlefront mode in space on: how many enemy pilots are veterans and aces. Rookies swing into turns slowly and weave lazily; aces turn crisply, weave hard and carry an Ace marker. Applies to fighters that launch after the change.'],
     ['optSpaceInvert', 'invert', 1, 'check', 'With Battlefront mode in space on: pushing the mouse forward pitches the nose up.'],
     ['optSpaceRoll', 'mouseRoll', 1, 'check', 'With Battlefront mode in space on: moving the mouse left and right rolls the fighter instead of turning it; A and D then turn.'],

@@ -66,6 +66,7 @@ const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SPACE_CAM', input: 'optSpaceCam', label: 'Camera distance', min: 60, max: 200, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
   { id: 'IDC_TWEAK_SPACE_STICKY', input: 'optSpaceSticky', label: 'Sticky aim strength', min: 0, max: 200, step: 10, show: v => (v ? `${v}%` : 'Off'), space: true },
   { id: 'IDC_TWEAK_SPACE_SPEED', input: 'optSpaceSpeed', label: 'Fighter speed', min: 50, max: 200, step: 5, show: v => `${v}%`, space: true },
+  { id: 'IDC_TWEAK_SPACE_SIZE', input: 'optSpaceSize', label: 'Fighter size', min: 100, max: 400, step: 25, show: v => `${(v / 100).toFixed(2)}x`, space: true },
   { id: 'IDC_TWEAK_SPACE_SKILL', input: 'optSpaceSkill', label: 'Enemy pilot skill', min: 0, max: 100, step: 10, show: v => `${v}%`, space: true },
   { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },

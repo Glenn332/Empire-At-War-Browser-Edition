@@ -399,6 +399,7 @@ function buildSettings(ss) {
   check('Mouse left and right rolls', () => C.mouseRoll, cfg('mouseRoll', 'optSpaceRoll'));
   range('Stick centring', 0, 30, 1, () => Math.round(C.ret * 10), cfg('ret', 'optSpaceCentre', 10), v => (v ? `${(v / 10).toFixed(1)}` : 'Off'));
   range('Fighter speed', 50, 200, 5, () => Math.round((C.speed ?? 1) * 100), cfg('speed', 'optSpaceSpeed', 100), v => `${v}%`);
+  range('Fighter size (next battle)', 100, 400, 25, () => Math.round((C.size ?? 1) * 100), cfg('size', 'optSpaceSize', 100), v => `${(v / 100).toFixed(2)}x`);
   range('Camera distance', 60, 200, 5, () => Math.round(C.cam * 100), cfg('cam', 'optSpaceCam', 100), v => `${(v / 100).toFixed(2)}x`);
   check('Overlord mode: scroll far out (or L) for the tactical view', () => C.overlord, cfg('overlord', 'optSpaceOverlord'));
   group('Aim');

@@ -158,6 +158,16 @@ const WEAPON_HARDPOINTS = new Set([
 
 const SIZE_CLASSES = ['FIGHTER', 'BOMBER', 'TRANSPORT', 'CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER', 'STRUCTURE'];
 
+// Space Battlefront mode's Fighter size setting: fighters and bombers draw, hit and collide this many times their
+// data size (world.craftScale). Mods that build fighters to true scale beside their capital ships (the Remake's
+// TIE is about 1/144 of a Star Destroyer, the base game's about 1/42) are hard to follow from a chase camera.
+export function craftScaleFor(world, type) {
+  const k = world && world.craftScale;
+  if (!(k > 0) || k === 1 || !type.behaviors().has('FIGHTER_LOCOMOTOR')) return 1;
+  const c = sizeClass(type);
+  return c === 'FIGHTER' || c === 'BOMBER' ? k : 1;
+}
+
 export function sizeClass(type) {
   const cats = type.categories();
   for (const c of SIZE_CLASSES) if (cats.has(c)) return c;
@@ -800,7 +810,7 @@ export class Unit {
     this.selectable = beh.has('SELECTABLE') || this.isPad || type.has('Tactical_Buildable_Objects_Multiplayer');
     this.targetableUnit = !this.isPad && type.bool('Collidable_By_Projectile_Living', !this.isPad) && type.bool('Is_Valid_Target', true);
     this.sizeClass = sizeClass(type);
-    this.scale = type.num('Scale_Factor', 1);
+    this.scale = type.num('Scale_Factor', 1) * craftScaleFor(world, type);
     this.armor = type.str('Armor_Type', 'Armor_Default');
     this.shieldArmor = type.str('Shield_Armor_Type', 'Shield_Default');
     const M = spaceSpeedFactor();
