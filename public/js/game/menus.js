@@ -4,7 +4,7 @@ import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { popCapSliders } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
-import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
+import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap, pixelRatio } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
 import { snapshot, snapshotNow, listSaves, putSave, getSave, deleteSave, downloadSave, importSaveFile } from './savegame.js';
@@ -1017,6 +1017,7 @@ export class Menus {
     const apply = () => {
       storeGfx();
       if (window.applyGraphics) window.applyGraphics(window.game && window.game.renderer);
+      if (window.game?.galactic && window.game.renderer.getPixelRatio() !== pixelRatio()) window.game.fit();
     };
     const levels = await presets();
     const dpr = Math.min(devicePixelRatio, 2),
@@ -1128,7 +1129,7 @@ export class Menus {
       title = def?.controls.find(c => c.id === 'IDC_STATIC_MEDIUM'),
       gap = row && bar ? 30 : 0,
       at = row && bar ? Math.min(row.y, bar.y) + gap : 0,
-      moved = y => (gap && y >= at && y < buttons ? y + gap : y);
+      moved = y => (gap && y >= at && y < buttons ? y + 2 * gap : y);
     const dlg = await this.push(
       'IDD_ADVANCED_VIDEO_OPTIONS_DIALOG',
       gap
@@ -1136,7 +1137,10 @@ export class Menus {
             extra: [
               { ...row, id: 'IDC_SHADOW_RANGE', text: '', fontOf: row.id, y: row.y + gap, placed: true },
               { ...bar, id: 'IDC_SHADOW_RANGE_SLIDER', fontOf: bar.id, y: bar.y + gap, placed: true },
-              ...ends.map(c => ({ ...c, y: c.y + gap, placed: true }))
+              ...ends.map(c => ({ ...c, y: c.y + gap, placed: true })),
+              { ...row, id: 'IDC_RENDER_SCALE', text: '', fontOf: row.id, y: row.y + 2 * gap, placed: true },
+              { ...bar, id: 'IDC_RENDER_SCALE_SLIDER', fontOf: bar.id, y: bar.y + 2 * gap, placed: true },
+              ...ends.map(c => ({ ...c, y: c.y + 2 * gap, placed: true }))
             ],
             adjust: c => (!c.placed && moved(c.y) !== c.y ? { ...c, y: moved(c.y) } : null),
             scroll: { top: title ? title.y + title.h + 20 : 40, bottom: buttons - 8 }
@@ -1144,11 +1148,15 @@ export class Menus {
         : undefined
     );
     if (!dlg) return;
-    if (gap) dlg.setText('IDC_SHADOW_RANGE', 'Shadow Distance');
+    if (gap) {
+      dlg.setText('IDC_SHADOW_RANGE', 'Shadow Distance');
+      dlg.setText('IDC_RENDER_SCALE', 'Render Resolution');
+    }
     const was = { ...gfx };
     const apply = () => {
       storeGfx();
       if (window.applyGraphics) window.applyGraphics(window.game && window.game.renderer);
+      if (window.game?.galactic && window.game.renderer.getPixelRatio() !== pixelRatio()) window.game.fit();
     };
     const checks = { IDC_SOFT_SHADOWS: 'shadows', IDC_BLOOM: 'bloom', IDC_HEAT_DISTORTIONS: 'heat' };
     const step = (id, key, max, flip = false) =>
@@ -1204,6 +1212,18 @@ export class Menus {
       step('IDC_TEXTURE_MIP_DETAIL_SLIDER', 'texMip', 2, true);
       step('IDC_SHADER_DETAIL_SLIDER', 'shader', 3);
       step('IDC_SHADOW_DETAIL_SLIDER', 'shadow', 3);
+      dlg.slider(
+        'IDC_RENDER_SCALE_SLIDER',
+        (gfx.scale - 0.5) / 0.5,
+        v => {
+          const scale = Math.round((0.5 + v * 0.5) * 20) / 20;
+          if (scale !== gfx.scale) {
+            gfx.scale = scale;
+            apply();
+          }
+        },
+        11
+      );
       dlg.slider(
         'IDC_SHADOW_RANGE_SLIDER',
         (shadowReach() - 1) / (SHADOW_RANGE_MAX - 1),

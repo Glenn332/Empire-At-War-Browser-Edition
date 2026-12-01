@@ -593,6 +593,13 @@ export async function createBugReport({ game = window.game, hideDuringCapture = 
 }
 
 async function saveInApp(name, blob) {
+  if (/Macintosh|Mac OS X/.test(navigator.userAgent || '') && window.__TAURI_INTERNALS__?.invoke) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const path = await window.__TAURI_INTERNALS__.invoke('save_bug_report', { name, data: btoa(binary) });
+    return path ? { saved: true, where: path } : { saved: false };
+  }
   const response = await fetch('api/save-report?name=' + encodeURIComponent(name), {
     method: 'POST',
     headers: { 'X-SWR': '1' },

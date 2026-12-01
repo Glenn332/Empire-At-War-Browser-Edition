@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
-import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { env as gpuEnv, wantGPU, webkit } from '../gpu/env.js';
+import { FrameQueue } from '../gpu/framequeue.js';
+import { inApp } from '../platform.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -674,6 +676,7 @@ export class Renderer {
     lighting.fogRange.value.set(0, 0);
     lighting.fowSide.value = 0;
     this.gpu = gpu;
+    this.frameQueue = gpu && webkit && inApp() && /Macintosh|Mac OS X/.test(navigator.userAgent || '') ? new FrameQueue() : null;
     this.renderer = gpu || gl || new THREE.WebGLRenderer(glOptions());
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.setPixelRatio(pixelRatio());
@@ -2251,7 +2254,10 @@ export class Renderer {
     if (world) this.updateFog(world, dt || 0.016);
     diag.lap('fog');
     for (const sky of this.skydomes) sky.root.position.copy(cam.position);
-    this.draw(world, this.renderer, dt);
+    if (!this.frameQueue || this.frameQueue.available()) {
+      this.draw(world, this.renderer, dt);
+      if (this.frameQueue) this.frameQueue.submitted(this.gpu.device.queue);
+    } else diag.note('gpu queue full');
 
     const g = this.ctx;
     g.clearRect(0, 0, this.width, this.height);

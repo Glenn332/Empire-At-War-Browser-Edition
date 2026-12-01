@@ -3,6 +3,8 @@ import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
+import { inApp } from '../platform.js';
+import { GpuTiming } from './timing.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
@@ -183,7 +185,10 @@ export class GPURenderer {
       if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
       return null;
     }
-    const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
+    // Timestamp readback can stall WebKit, so profiling is explicitly opt-in.
+    const timing = webkit && inApp() && /Macintosh|Mac OS X/.test(navigator.userAgent || '') &&
+      typeof location !== 'undefined' && new URLSearchParams(location.search).has('gputiming');
+    const requiredFeatures = ['texture-compression-bc', 'float32-filterable', ...(timing ? ['timestamp-query'] : [])].filter(f => adapter.features.has(f));
     const asked = adapter.requestDevice({ requiredFeatures });
     const device = await within(asked);
     if (!device) {
@@ -238,6 +243,7 @@ export class GPURenderer {
 
   init(device) {
     this.device = device;
+    this.gpuTiming = device.features.has('timestamp-query') ? new GpuTiming(device) : null;
     this.context.configure({
       device,
       format: this.format,
@@ -485,6 +491,7 @@ export class GPURenderer {
   begin() {
     if (this.encoder) return;
     this.encoder = this.device.createCommandEncoder();
+    this.gpuTiming?.begin();
     this.frameNo++;
     this.chunkAt = 0;
     this.passAt = 0;
@@ -528,7 +535,9 @@ export class GPURenderer {
     }
     for (const [C, n] of this.retiredPass) q.writeBuffer(C.buffer, 0, C.f32, 0, (n * PASS) / 4);
     if (this.passAt) q.writeBuffer(this.passChunk.buffer, 0, this.passChunk.f32, 0, (this.passAt * PASS) / 4);
+    const timing = this.gpuTiming?.resolve(enc);
     q.submit([enc.finish()]);
+    this.gpuTiming?.submitted(timing);
     this.encoder = null;
     for (const [C] of this.retiredPass) C.buffer.destroy();
     this.retiredPass.length = 0;
@@ -712,6 +721,7 @@ export class GPURenderer {
       clearValue: (owed && owed.value) || [0, 0, 0, 1]
     };
     const pass = this.encoder.beginRenderPass({
+      timestampWrites: this.gpuTiming?.writes(this.target ? `${T.w}x${T.h} target` : 'screen'),
       colorAttachments: [color],
       depthStencilAttachment: T.depthView
         ? {
@@ -761,6 +771,9 @@ export class GPURenderer {
   softWanted(list, T) {
     if (!this.softOn || env.soft === false || !T.depth || !list.length || (this.target && this.target.depthTexture)) return false;
     for (const it of list) {
+      if ((it.object.isInstancedMesh && !(it.object.count > 0)) ||
+          (it.geometry.isInstancedBufferGeometry && !(it.geometry.instanceCount > 0)) ||
+          it.geometry.drawRange?.count === 0 || it.group?.count === 0) continue;
       const S = this.stateOf(it.material);
       if (S.fam && S.fam.soft && S.fam.soft(it.material)) return true;
     }
@@ -813,6 +826,7 @@ export class GPURenderer {
       T.softGroup = d.createBindGroup({ layout: R.layout, entries: [{ binding: 0, resource: T.depthRead }] });
     }
     const rp = this.encoder.beginRenderPass({
+      timestampWrites: this.gpuTiming?.writes('soft depth'),
       colorAttachments: [{ view: S.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }]
     });
     rp.setPipeline(R.pipe);
@@ -820,6 +834,7 @@ export class GPURenderer {
     rp.draw(3);
     rp.end();
     const pass = this.encoder.beginRenderPass({
+      timestampWrites: this.gpuTiming?.writes(this.target ? `${T.w}x${T.h} transparent` : 'screen transparent'),
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
       ],

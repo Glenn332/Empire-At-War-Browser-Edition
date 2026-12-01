@@ -41,6 +41,19 @@ use vfs::{Game, View};
 const TAURI_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force_high_performance_gpu";
 const UNCAPPED: &str = "--disable-frame-rate-limit --disable-gpu-vsync";
+// WKWebView does not reliably pass custom-scheme POST bodies to the scheme handler.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn save_bug_report(app: AppHandle, name: String, data: String) -> Result<Option<PathBuf>, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("invalid report data: {e}"))?;
+    if bytes.is_empty() {
+        return Err("the report is empty".into());
+    }
+    report::save(&app, &name, &bytes)
+}
 // the page needs inline and eval'd script (its own pages, Lua glue); it may reach any https or wss lobby
 // (custom ones too) and GitHub's release feed, but it can't be framed or post forms elsewhere
 const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://storage.ko-fi.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' data: blob: https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; frame-src 'self' blob: https://ko-fi.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'";
@@ -863,6 +876,9 @@ impl Server {
             };
         }
         if p == "/api/save-report" {
+            if req.body().is_empty() {
+                return text(400, "the report is empty");
+            }
             let name = arg("name").unwrap_or_else(|| "bug-report.zip".into());
             return match report::save(app, &name, req.body()) {
                 Ok(path) => json(&serde_json::json!({ "path": path })),
@@ -1055,6 +1071,8 @@ pub fn run() {
     });
     let flags = format!("{flags} {}", std::env::var("SWR_ARGS").unwrap_or_default());
     let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![save_bug_report]);
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {

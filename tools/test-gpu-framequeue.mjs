@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { FrameQueue } from '../public/js/gpu/framequeue.js';
+
+const pending = [];
+const queue = { onSubmittedWorkDone: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) };
+const frames = new FrameQueue(2);
+assert.equal(frames.available(), true);
+frames.submitted(queue);
+frames.submitted(queue);
+assert.equal(frames.available(), false, 'two outstanding frames block another GPU submission');
+pending[0].resolve();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(frames.available(), true, 'completion allows another frame');
+frames.submitted(queue);
+pending[1].reject(new Error('device lost'));
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(frames.available(), true, 'a lost device releases its queue slot');
+pending[2].resolve();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(frames.pending, 0);
+frames.submitted({ onSubmittedWorkDone() { throw new Error('device lost'); } });
+assert.equal(frames.pending, 0, 'a synchronous failure also releases its slot');
+console.log('WebGPU frame queue: ok');
