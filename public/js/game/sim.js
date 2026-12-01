@@ -4127,6 +4127,11 @@ export class World {
     u.spawnTimer -= dt;
     if (u.spawnTimer > 0) return;
     if (!byHand && this.launches >= LAUNCHES_PER_STEP) return;
+    // Battlefront mode keeps fighter numbers even: a carrier waits while its side is at the fighter quota.
+    if (!byHand && this.carrierGate && !this.carrierGate(u)) {
+      u.spawnTimer = u.spawnDelay;
+      return;
+    }
     const first = Math.min(gs.length - 1, Math.floor(rand(0, gs.length)));
     for (let i = 0; i < gs.length; i++) {
       const g = gs[(first + i) % gs.length];

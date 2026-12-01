@@ -107,6 +107,7 @@ export class SpaceDirector {
     this.w.keepOut = (u, dt) => this.keepOut(u, dt);
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);
+    this.w.carrierGate = u => this.carrierGate(u);
     this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
     this.w.fighterSpin = SKILL.spin[0];
@@ -263,6 +264,9 @@ export class SpaceDirector {
     if (S.full) S.tickets = Math.max(0, S.tickets - 1);
     S.sent++;
     new Launcher(H, slot, q, (sq, u) => {
+      // Restock the pad as soon as the craft is out, so it is ready for the next wave.
+      const sl2 = H.slots[i];
+      if (!H.gone && sl2 && !sl2.type && !sl2.busy && !sl2.loading) H.stock(i, H.order[H.next++ % H.order.length]);
       const m = H.mouthWorld(),
         dx = Math.cos(H.yaw),
         dy = Math.sin(H.yaw);
@@ -336,6 +340,7 @@ export class SpaceDirector {
         continue;
       }
       this.baseTurn.set(u, u.turnRate);
+      this.payCarrier(u);
       if (u.fstate) {
         const k = clamp((this.s && this.s.cfg ? this.s.cfg.skill ?? 0.5 : 0.5), 0, 1),
           ace = SKILL.ace[0] + (SKILL.ace[1] - SKILL.ace[0]) * k,
@@ -374,6 +379,15 @@ export class SpaceDirector {
       if (u.squad) squads.add(u.squad);
     }
     for (const q of squads) if (q.fighters.length) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
+  }
+
+  // A fighter launched by a carrier costs its side a ticket like any other replacement, once the side has filled
+  // its quota; the director's own launches and arrivals are paid where they happen (paid squads).
+  payCarrier(u) {
+    const q = u.squad;
+    if (!q || !q.carrier || q.paid || !this.sides) return;
+    const S = this.sides.get(u.player.team);
+    if (S && S.full) S.tickets = Math.max(0, S.tickets - 1);
   }
 
   pilotTurn(u) {
@@ -421,7 +435,9 @@ export class SpaceDirector {
       this.cap = fleetCfg().cap;
       S.field = this.count(S);
       if (S.field >= this.cap) S.full = true;
-      if (S.full && this.hangarOf(S.team)) continue;
+      // With a hangar the waves replace losses; only a gap bigger than one hangar-load arrives by hyperspace.
+      const H = this.hangarOf(S.team);
+      if (S.full && H && this.cap - S.field <= H.slots.length) continue;
       if (S.field >= this.cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
       const type = S.types[S.next++ % S.types.length],
         player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
@@ -448,6 +464,7 @@ export class SpaceDirector {
         if (at) q = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
       }
       if (q) {
+        q.paid = true;
         const n = q.isSquad ? q.fighters.length : 1;
         if (S.full) S.tickets = Math.max(0, S.tickets - n);
         S.sent += n;
@@ -978,6 +995,14 @@ export class SpaceDirector {
       }
   }
 
+  // Carriers launch their squadrons only while their side is under the fighter quota, so a fleet with carriers
+  // does not end up with far more fighters than one without.
+  carrierGate(u) {
+    const S = this.sides && this.sides.get(u.player.team);
+    if (S && S.full && S.tickets <= 0) return false;
+    return !S || this.count(S) < (this.cap || fleetCfg().cap);
+  }
+
   orderGate(u, order) {
     if (u.isFighter || !u.isMobile || order.now || this.bypass) {
       u.orderAt = this.w.time;
@@ -1061,6 +1086,7 @@ export class SpaceDirector {
     this.w.keepOut = null;
     this.w.turnWeight = null;
     this.w.orderGate = null;
+    this.w.carrierGate = null;
     this.w.detour = null;
     this.w.noLoops = false;
     this.w.fighterSpin = 0;
