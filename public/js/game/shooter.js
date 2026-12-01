@@ -69,6 +69,10 @@ const REACH = 1600,
   // (with both teams out, the one with fewer standing, or on a tie the one out first). Meanwhile every bot hunts
   // the nearest foe instead of going for posts, so the last stand is fought, not waited out at the two bases.
   LAST_STAND = { limit: 90 },
+  // A bot off on its own picks the post to take by distance, `held` times as far for one the enemy holds (a free
+  // post first), and `crowd` further for each teammate already there or on the way (within `near`), so a side
+  // spreads over the posts instead of all running at the nearest, often the enemy's stronghold.
+  OBJECTIVE = { held: 1.35, crowd: 60, near: 250 },
   IDLE_GO = 1.5,
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
@@ -2886,12 +2890,19 @@ export class Shooter {
   objective(u) {
     const hunt = this.huntGoal(u);
     if (hunt) return hunt;
-    const w = this.world;
+    const w = this.world,
+      O = OBJECTIVE;
     let best = null,
       bd = Infinity;
     for (const p of w.points) {
       if (p.locked || (p.side >= 0 && w.ally(p.side, u.side))) continue;
-      const d = Math.hypot(p.x - u.x, p.y - u.y);
+      let crowd = 0;
+      for (const m of w.units) {
+        if (m === u || m.dead || m.inside || !m.captures || m.side < 0 || !w.ally(m.side, u.side)) continue;
+        const at = this.destOf(m) || m;
+        if (Math.abs(at.x - p.x) < O.near && Math.abs(at.y - p.y) < O.near) crowd++;
+      }
+      const d = Math.hypot(p.x - u.x, p.y - u.y) * (p.side >= 0 ? O.held : 1) + crowd * O.crowd;
       if (d < bd) {
         bd = d;
         best = p;
