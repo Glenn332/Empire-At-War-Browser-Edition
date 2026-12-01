@@ -468,6 +468,25 @@ export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading
   return out;
 }
 
+const unitDirection = (x, y, z) => {
+  const length = Math.hypot(x, y, z) || 1;
+  return { x: x / length, y: y / length, z: z / length };
+};
+
+// Turns a point about an axis (a unit vector) through a pivot by an angle, in place.
+function rotateAbout(point, pivotX, pivotY, pivotZ, axisX, axisY, axisZ, angle) {
+  const cos = Math.cos(angle),
+    sin = Math.sin(angle);
+  const x = point.x - pivotX,
+    y = point.y - pivotY,
+    z = point.z - pivotZ;
+  const along = (axisX * x + axisY * y + axisZ * z) * (1 - cos);
+  point.x = pivotX + x * cos + (axisY * z - axisZ * y) * sin + axisX * along;
+  point.y = pivotY + y * cos + (axisZ * x - axisX * z) * sin + axisY * along;
+  point.z = pivotZ + z * cos + (axisX * y - axisY * x) * sin + axisZ * along;
+  return point;
+}
+
 export function bankIntoTurn(unit, turn, turnRate, dt) {
   const bank = unit.bankAngle;
   if (!(dt > 0)) return;
@@ -667,6 +686,8 @@ class Hardpoint {
     this.manualBy = null;
     this.local = { x: 0, y: 0, z: 0 };
     this.fireLocal = [];
+    this.turretPivot = null;
+    this.randomBetweenBones = def.bool('Randomize_Between_Fire_Bones', true);
     this.facing = 0;
     this.model = null;
     this.decal = null;
@@ -1339,7 +1360,7 @@ export class Unit {
         tiltRest: tilt.quaternion.clone(),
         axis,
         pitch: 0,
-        yawLimit: half(def.num('Turret_Rotate_Extent_Degrees', 360)),
+        yawLimit: (Math.min(360, def.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
         pitchLimit: half(def.num('Turret_Elevate_Extent_Degrees', 60))
       });
     };
@@ -1458,6 +1479,93 @@ export class Unit {
     return proxy.points;
   }
 
+  // A hardpoint whose attached model turns on its Turret_Bone_Name (and lifts its Barrel_Bone_Name): where the turret
+  // turns and the barrels lift, in the unit's own frame, so its shots leave the barrels where the turret holds them.
+  // Only fire bones that ride the turret bone turn with it, and only those riding the barrel bone lift.
+  findTurretPivot(hp, attachBone, fireBones) {
+    hp.turretPivot = null;
+    const def = hp.def,
+      turretBone = hp.model.bone(def.str('Turret_Bone_Name'));
+    if (!turretBone || !fireBones.length) return;
+    const ride = bone => fireBones.every(fireBone => {
+      for (let node = fireBone; node; node = node.parent) if (node === bone) return true;
+      return false;
+    });
+    if (!ride(turretBone)) return;
+    const barrelBone = hp.model.bone(def.str('Barrel_Bone_Name')),
+      liftBone = barrelBone && barrelBone !== turretBone ? barrelBone : turretBone;
+    const root = hp.model.root;
+    root.updateMatrixWorld(true);
+    const attachMatrix = this.modelMatrix(attachBone, new THREE.Matrix4()),
+      toModel = attachMatrix.clone().multiply(_m3.copy(root.matrixWorld).invert());
+    const turret = _m1.copy(toModel).multiply(turretBone.matrixWorld).elements,
+      lift = _m2.copy(toModel).multiply(liftBone.matrixWorld).elements,
+      attach = attachMatrix.elements;
+    // (the turret turns on its own up axis; the barrels lift on the attached model's sideways axis, as drawn)
+    const turnAxis = unitDirection(-turret[9], turret[8], turret[10]),
+      liftAxis = unitDirection(attach[1], -attach[0], -attach[2]);
+    hp.turretPivot = {
+      x: -turret[13] * this.scale,
+      y: turret[12] * this.scale,
+      z: turret[14] * this.scale,
+      axisX: turnAxis.x,
+      axisY: turnAxis.y,
+      axisZ: turnAxis.z,
+      lifts: ride(liftBone),
+      liftX: -lift[13] * this.scale,
+      liftY: lift[12] * this.scale,
+      liftZ: lift[14] * this.scale,
+      liftAxisX: liftAxis.x,
+      liftAxisY: liftAxis.y,
+      liftAxisZ: liftAxis.z,
+      yawLimit: (Math.min(360, def.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
+      pitchLimit: (Math.min(180, def.num('Turret_Elevate_Extent_Degrees', 60)) * DEG) / 2,
+      speed: (def.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
+      yaw: 0,
+      pitch: 0,
+      stepped: false
+    };
+    this.hasTurretHardpoints = true;
+  }
+
+  // Turret hardpoints turn toward their target, and their barrels lift to it, at Turret_Rotate_Speed and within their
+  // rotate and elevate extents; with no target they turn back to rest. The drawn turrets follow this.
+  turnTurretHardpoints(dt) {
+    for (const hp of this.hardpoints) {
+      const pivot = hp.turretPivot;
+      if (!pivot) continue;
+      const target = hp.alive && hp.target && !hp.target.dead ? hp.target : null;
+      let wantYaw = 0,
+        wantPitch = 0;
+      if (target) {
+        wantYaw = wrapAngle(Math.atan2(target.y - this.y, target.x - this.x) - this.heading - hp.facing);
+        wantPitch = Math.atan2(target.z - (this.z + hp.local.z), Math.max(1, Math.hypot(target.x - this.x, target.y - this.y)));
+      }
+      if (pivot.yawLimit < Math.PI) wantYaw = Math.max(-pivot.yawLimit, Math.min(pivot.yawLimit, wantYaw));
+      wantPitch = Math.max(-pivot.pitchLimit, Math.min(pivot.pitchLimit, wantPitch));
+      let turn = wantYaw - pivot.yaw;
+      if (pivot.yawLimit >= Math.PI) turn = wrapAngle(turn);
+      const most = pivot.speed * dt;
+      pivot.yaw += Math.max(-most, Math.min(most, turn));
+      pivot.pitch += Math.max(-most, Math.min(most, wantPitch - pivot.pitch));
+      pivot.stepped = true;
+    }
+  }
+
+  // A fire point of a turret hardpoint where the turret holds it now: lifted with the barrels, then turned with the
+  // turret.
+  turnedOnTurret(hp, local, out) {
+    const pivot = hp.turretPivot;
+    if (!pivot || (!pivot.yaw && !pivot.pitch)) return local;
+    out.x = local.x;
+    out.y = local.y;
+    out.z = local.z;
+    if (pivot.lifts && pivot.pitch)
+      rotateAbout(out, pivot.liftX, pivot.liftY, pivot.liftZ, pivot.liftAxisX, pivot.liftAxisY, pivot.liftAxisZ, pivot.pitch);
+    if (pivot.yaw) rotateAbout(out, pivot.x, pivot.y, pivot.z, pivot.axisX, pivot.axisY, pivot.axisZ, pivot.yaw);
+    return out;
+  }
+
   attachHardpoint(hp) {
     const def = hp.def,
       model = this.model;
@@ -1526,6 +1634,7 @@ export class Unit {
         hp.frame = frameOf(els[0], this.scale, els[1] || null);
         hp.fireYaw = Math.atan2(hp.frame.xy, hp.frame.xx);
       }
+      this.findTurretPivot(hp, bone, own);
       let part = flattenModel(hp.model);
       if (!part) {
         part = new PartGroup();
@@ -1733,7 +1842,10 @@ const _m1 = new THREE.Matrix4(),
   _m2 = new THREE.Matrix4(),
   _m3 = new THREE.Matrix4();
 const _fl = { x: 0, y: 0, z: 0 },
-  _firePoint = { x: 0, y: 0, z: 0 };
+  _firePoint = { x: 0, y: 0, z: 0 },
+  _turnedA = { x: 0, y: 0, z: 0 },
+  _turnedB = { x: 0, y: 0, z: 0 },
+  _origin = { x: 0, y: 0, z: 0 };
 const _arc = { cos: 1, sin: 0, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
 const _p = { x: 0, y: 0, z: 0 },
   _p2 = { x: 0, y: 0, z: 0 },
@@ -5298,6 +5410,7 @@ export class World {
 
   updateWeapons(u, dt) {
     if (u.turretAim) this.turnTurret(u, dt);
+    if (u.hasTurretHardpoints) u.turnTurretHardpoints(dt);
     if (u.cloaked || u.holdFire) return;
     for (const hp of u.hardpoints) {
       if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
@@ -5621,20 +5734,27 @@ export class World {
     return best;
   }
 
+  // Where a hardpoint's shot starts: its fire bones where the drawn model holds them (turret turned, hull banked).
+  // With Randomize_Between_Fire_Bones (the default) anywhere in the box the two bones span, otherwise from one bone
+  // or the other, as in the original game.
+  firePoint(u, hp, out) {
+    const bones = hp.fireLocal,
+      boneA = bones[0] || hp.local || _origin,
+      boneB = bones[1];
+    const turnedA = u.turnedOnTurret(hp, boneA, _turnedA);
+    const pointA = placeOnUnit(u, turnedA.x, turnedA.y, turnedA.z, out);
+    if (!boneB || boneB === boneA) return pointA;
+    const turnedB = u.turnedOnTurret(hp, boneB, _turnedB);
+    const pointB = placeOnUnit(u, turnedB.x, turnedB.y, turnedB.z, _fl);
+    if (!hp.randomBetweenBones) return simRandom() < 0.5 ? pointA : Object.assign(out, pointB);
+    out.x = pointA.x + (pointB.x - pointA.x) * simRandom();
+    out.y = pointA.y + (pointB.y - pointA.y) * simRandom();
+    out.z = pointA.z + (pointB.z - pointA.z) * simRandom();
+    return out;
+  }
+
   fireHardpoint(u, hp, cone = false) {
-    const L = hp.fireLocal,
-      a0 = L[0] || hp.local || { x: 0, y: 0, z: 0 },
-      b0 = L[1];
-    let fl = a0;
-    if (b0 && b0 !== a0) {
-      const r = simRandom,
-        f = _fl;
-      f.x = a0.x + (b0.x - a0.x) * r();
-      f.y = a0.y + (b0.y - a0.y) * r();
-      f.z = a0.z + (b0.z - a0.z) * r();
-      fl = f;
-    }
-    const { x, y, z } = placeOnUnit(u, fl.x, fl.y, fl.z, _firePoint);
+    const { x, y, z } = this.firePoint(u, hp, _firePoint);
     const T = hp.target,
       th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
     const ok = this.launch(
