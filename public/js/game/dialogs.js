@@ -66,6 +66,17 @@ function parseRC(text) {
   return dialogs;
 }
 
+// Mods may give GUIDialogs.xml a document root of their own, so the sections are found by tag.
+function findSection(nodes, tag) {
+  const want = tag.toLowerCase();
+  for (const node of nodes) {
+    if (node.tag.toLowerCase() === want) return node;
+    const found = findSection(node.children, tag);
+    if (found) return found;
+  }
+  return null;
+}
+
 function section(node, firstWins = false) {
   const out = new Map();
   if (!node) return out;
@@ -90,13 +101,14 @@ export async function loadDialogs() {
   if (data) return data;
   const [rc, xml] = await Promise.all([fetchText('Data/Resources/GUIDialog/GUIDialogs.rc'), fetchText('Data/XML/GUIDialogs.xml')]);
   if (!rc || !xml) return null;
-  const root = parseXML(xml).children.find(c => /GUIDialogs/i.test(c.tag));
-  const find = t => root && root.children.find(c => c.tag.toLowerCase() === t);
+  const doc = parseXML(xml),
+    textures = findSection(doc.children, 'Textures'),
+    fonts = findSection(doc.children, 'Fonts');
   data = {
     dialogs: parseRC(rc),
-    textures: section(find('textures')),
-    fonts: section(find('fonts'), true),
-    legacyFonts: section(find('fonts'))
+    textures: section(textures),
+    fonts: section(fonts, true),
+    legacyFonts: section(fonts)
   };
   return data;
 }
