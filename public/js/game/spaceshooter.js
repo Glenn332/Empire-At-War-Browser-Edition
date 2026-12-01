@@ -44,8 +44,8 @@ const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
 const VOLLEY = { every: 22, settle: 1.5 };
-// a ship left by its captain keeps its attitude until it moves faster than `moving` (units/s), then levels out at
-// this rate (1/s, exponential) and is level below `done` radians
+// a ship left by its captain keeps its attitude until it moves faster than `moving` (units/s), then blends into its
+// own pose at this rate (1/s, exponential); below `done` it is drawn from its own pose again
 const SETTLE = { rate: 1.6, done: 0.002, moving: 4 };
 const FLEET = { reach: 4000, hold: 60 };
 const INTRO = { ms: 8500 };
@@ -451,6 +451,7 @@ const _v = new THREE.Vector3(),
   _s2 = { x: 0, y: 0, behind: false },
   _hp = { x: 0, y: 0, z: 0 };
 const MODEL_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+const MODEL_BACK = MODEL_TURN.clone().invert();
 const X = new THREE.Vector3(1, 0, 0),
   Y = new THREE.Vector3(0, 1, 0),
   Z = new THREE.Vector3(0, 0, 1);
@@ -1683,28 +1684,33 @@ export class SpaceShooter {
     if (e.isSquad) this.director.wingmen(3);
   }
 
-  // Ships left by their captain keep the attitude they were flown at while they lie still; once they get under way
-  // the drawn pitch and roll offsets ease back (about two seconds to level) and the ship is drawn from its own pose.
+  // Ships left by their captain keep the attitude they were flown at while they lie still: the hull is drawn at the
+  // orientation it had when the captain left, turned with the ship's heading since. Once the ship gets under way it
+  // blends into its own pose (about two seconds) and is drawn from that again. The simulation re-syncs a ship's
+  // hull from its own heading, pitch and roll every step, so this is drawn every frame after it.
   settle(real) {
     const k = 1 - Math.exp(-real * SETTLE.rate);
     for (const [u, s] of this.settling) {
-      if (u.dead || u.pilot) {
+      if (u.dead || u.pilot || !u.obj) {
         this.settling.delete(u);
         continue;
       }
-      if (!s.moving && !((u.speed || 0) > SETTLE.moving)) {
-        u.view = { heading: u.heading || 0, pitch: (u.pitch || 0) + s.pitch, roll: (u.roll || 0) + s.roll };
-        continue;
+      if (s.moving || (u.speed || 0) > SETTLE.moving) {
+        s.moving = true;
+        s.w -= s.w * k;
       }
-      s.moving = true;
-      s.pitch -= s.pitch * k;
-      s.roll -= s.roll * k;
-      if (Math.abs(s.pitch) < SETTLE.done && Math.abs(s.roll) < SETTLE.done) {
+      if (s.w < SETTLE.done) {
         u.view = undefined;
+        u.syncObj();
         this.settling.delete(u);
         continue;
       }
-      u.view = { heading: u.heading || 0, pitch: (u.pitch || 0) + s.pitch, roll: (u.roll || 0) + s.roll };
+      const o = u.obj;
+      u.syncObj();
+      _q2.setFromAxisAngle(Z, (u.heading || 0) - s.h).multiply(s.q);
+      o.quaternion.slerp(_q2, s.w);
+      o.updateMatrix();
+      u.view = this.toEuler((s.view ||= { heading: 0, pitch: 0, roll: 0 }), _q3.copy(o.quaternion).multiply(MODEL_BACK));
     }
   }
 
@@ -1715,8 +1721,8 @@ export class SpaceShooter {
     // a captained capital ship is drawn at the attitude it was flown at; let it level out from there instead of
     // snapping back to its own (level) pose in one frame
     const v = u.view;
-    if (v && !u.isFighter && !u.dead && (Math.abs(v.pitch || 0) > 1e-3 || Math.abs(v.roll || 0) > 1e-3))
-      (this.settling ||= new Map()).set(u, { pitch: v.pitch || 0, roll: v.roll || 0 });
+    if (v && u.obj && !u.isFighter && !u.dead && (Math.abs(v.pitch || 0) > 1e-3 || Math.abs(v.roll || 0) > 1e-3))
+      (this.settling ||= new Map()).set(u, { q: u.obj.quaternion.clone(), h: u.heading || 0, w: 1 });
     u.view = undefined;
     this.freeFleet();
     this.volleyOwed.length = 0;
