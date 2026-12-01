@@ -124,8 +124,14 @@ export class SpaceDirector {
     this.w.keepOut = (u, dt) => this.keepOut(u, dt);
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);
-    this.w.carrierGate = u => this.carrierGate(u);
-    this.w.buildGate = (p, type) => this.buildGate(p, type);
+    // Galactic conquest battles are fought with the fleets that came: no tickets, no fighters or warships made from
+    // nothing, no hangar waves. The player takes over the side's own craft, carriers and stations launch as the
+    // battle's rules say, and the battle ends the usual way (retreat, or a side's fleet and station gone).
+    this.conquest = !!(this.game.setup && this.game.setup.campaign);
+    if (!this.conquest) {
+      this.w.carrierGate = u => this.carrierGate(u);
+      this.w.buildGate = (p, type) => this.buildGate(p, type);
+    }
     this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
     this.w.fighterSpin = SKILL.spin[0];
@@ -177,7 +183,8 @@ export class SpaceDirector {
     }
     this.sides = sides;
     this.hangars = new Map();
-    for (const S of sides.values()) this.openHangar(S);
+    if (this.conquest) this.countCraft();
+    else for (const S of sides.values()) this.openHangar(S);
   }
 
   openHangar(S) {
@@ -341,7 +348,8 @@ export class SpaceDirector {
     this.pace();
     if (w.time - (this.outAt || 0) >= 1) {
       this.outAt = w.time;
-      this.outOfTickets();
+      if (this.conquest) this.countCraft();
+      else this.outOfTickets();
     }
     const k = this.speedSetting();
     if (k !== this.speedK) this.respeed(k);
@@ -349,8 +357,8 @@ export class SpaceDirector {
       this.splitAt = w.time;
       this.split();
     }
-    this.waves(real);
-    if (w.time - this.fillAt >= FILL.every) {
+    if (!this.conquest) this.waves(real);
+    if (!this.conquest && w.time - this.fillAt >= FILL.every) {
       this.fillAt = w.time;
       this.fill();
     }
@@ -358,7 +366,7 @@ export class SpaceDirector {
       this.flightAt = w.time;
       this.organize();
     }
-    if (w.time - this.navyAt >= NAVY.every) {
+    if (!this.conquest && w.time - this.navyAt >= NAVY.every) {
       this.navyAt = w.time;
       this.navy();
     }
@@ -419,6 +427,16 @@ export class SpaceDirector {
     for (const q of squads) if (q.fighters.length) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
   }
 
+  // In conquest the score bar counts each side's craft and warships still in the fight.
+  countCraft() {
+    const n = new Map();
+    for (const u of this.w.units) {
+      if (u.dead || u.player.id < 0 || !u.isMobile || u.isStation || isDecor(u) || u.retreated) continue;
+      n.set(u.player.team, (n.get(u.player.team) || 0) + 1);
+    }
+    for (const S of this.sides.values()) S.tickets = n.get(S.team) || 0;
+  }
+
   // A side with no tickets left and nothing flying (no fighters, no warships) loses, as long as another side
   // still has a craft or ship alive; with both empty at once the stations decide as in a normal battle.
   outOfTickets() {
@@ -464,7 +482,7 @@ export class SpaceDirector {
   // its quota; the director's own launches and arrivals are paid where they happen (paid squads).
   payCarrier(u) {
     const q = u.squad;
-    if (!q || !q.carrier || q.paid || !this.sides) return;
+    if (this.conquest || !q || !q.carrier || q.paid || !this.sides) return;
     const S = this.sides.get(u.player.team);
     if (S && S.full) S.tickets = Math.max(0, S.tickets - 1);
   }

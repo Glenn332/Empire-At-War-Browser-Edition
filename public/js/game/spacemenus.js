@@ -110,8 +110,15 @@ export function buildDeploy(ss) {
   d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">Deploy</div><div class="ss-subt"></div></div>
     <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint">Click one of your ships on the map, or pick a craft on the right</div></div>
     <div class="ss-side"><div class="ss-list"></div><div class="ss-info"></div><div class="ss-tip"></div></div></div>
-    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
+    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">Retreat</button><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
   document.body.appendChild(d);
+  // Galactic conquest: the fleet can withdraw from the deploy screen, as from the battle's own command bar.
+  const ret = d.querySelector('.ss-retb'),
+    g = ss.game;
+  if (g.setup && g.setup.campaign) {
+    ret.classList.remove('hidden');
+    ret.onclick = () => g.retreatClicked && g.retreatClicked();
+  }
   ss.listEl = d.querySelector('.ss-list');
   ss.subEl = d.querySelector('.ss-subt');
   ss.scoreEl = d.querySelector('.ss-keys');
@@ -176,7 +183,8 @@ const statsOf = e => {
 export function refreshDeploy(ss, all) {
   const tk = ss.tickets(),
     sd = ss.sides();
-  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${tk.ours} tickets` : ''}`;
+  const conquest = !!(ss.director && ss.director.conquest);
+  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${tk.ours} ${conquest ? 'craft left' : 'tickets'}` : ''}`;
   const ww = ss.waitWave && ss.director.waveIn(ss.game.human.team);
   ss.launchBtn.textContent = ss.waitWave ? `Next wave ${Math.ceil(ww || 0)}s` : 'Launch';
   const S = ss.score;
@@ -436,7 +444,7 @@ export function showEnd(ss, won, next) {
   if (st.bestStreak >= 8) aw.push(['Unstoppable', `${st.bestStreak} kills in one life`]);
   if (st.fighters >= 10) aw.push(['Fighter screen', `${st.fighters} fighters and bombers downed`]);
   el.innerHTML = `<div class="ss-frame ss-endbox"><div class="ss-head"><div class="ss-title"></div><div class="ss-subt"></div></div>
-    <div class="ss-endbody"><div><div class="ss-label">Tickets</div><canvas width="440" height="200"></canvas><div class="ss-you"></div></div>
+    <div class="ss-endbody"><div><div class="ss-label">${ss.director && ss.director.conquest ? 'Fleet strength' : 'Tickets'}</div><canvas width="440" height="200"></canvas><div class="ss-you"></div></div>
     <div><div class="ss-label">Top pilots and captains</div><table class="ss-tbl"></table><div class="ss-label" style="margin-top:12px">Awards</div><div class="ss-aw"></div></div></div>
     <div class="ss-bar2"><div class="ss-keys">Press A on a controller or Continue</div><button class="ss-btn go">Continue</button></div></div>`;
   const T = el.querySelector('.ss-title');
