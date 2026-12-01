@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <script src="js/consolelog.js"></script>
+    <script src="js/keycodefallback.js"></script>
     <title>Empire at War: Browser Edition</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <link rel="icon" href="favicon.ico" sizes="48x48" />
@@ -207,6 +208,9 @@
           <label for="optAllUnitIcons">Show unit icon on all units</label><input id="optAllUnitIcons" type="checkbox" />
         </div>
         <div class="row">
+          <label for="optHardpointBars">Show health bars on hardpoints</label><input id="optHardpointBars" type="checkbox" />
+        </div>
+        <div class="row">
           <label for="optKeyLabels">Show hotkeys on HUD buttons</label><input id="optKeyLabels" type="checkbox" />
         </div>
         <div class="row">
@@ -263,6 +267,9 @@
         </div>
         <div class="row">
           <label for="optSpaceSticky">Space: sticky aim strength</label><input id="optSpaceSticky" type="range" min="0" max="200" step="10" />
+        </div>
+        <div class="row">
+          <label for="optPlanetFinder">Planet finder and events panel (galactic conquest)</label><input id="optPlanetFinder" type="checkbox" />
         </div>
         <div class="row">
           <label for="optShooter">Battlefront mode (land battles)</label><input id="optShooter" type="checkbox" />

@@ -2,18 +2,20 @@ import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
+import { popCapSliders } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
-import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling } from '../gfx.js';
+import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
 import { snapshot, snapshotNow, listSaves, putSave, getSave, deleteSave, downloadSave, importSaveFile } from './savegame.js';
 import { SCRIPTS_LOST_WARNING } from './tacticalsave.js';
-import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex, tacticalSpeed, saveTacticalSpeed } from './galacticspeed.js';
+import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex } from './galacticspeed.js';
 import { inApp } from '../platform.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
+import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
 import {
@@ -31,7 +33,11 @@ import {
   bothButtonsRotate,
   setBothButtonsRotate,
   edgePan,
-  setEdgePan
+  scrollSpeed,
+  setScrollSpeed,
+  setEdgePan,
+  mouseCode,
+  isMouseAction
 } from './keybinds.js';
 
 const T = (id, fallback) => db.t(id) || fallback;
@@ -81,6 +87,7 @@ const BATTLEFRONT_CHECKS = [{ id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShoot
 const TWEAKS = [
   { id: 'IDC_TWEAK_CAPTURE_BARS', input: 'optCaptureBars', label: 'Show capture progress bars' },
   { id: 'IDC_TWEAK_ALL_UNIT_ICONS', input: 'optAllUnitIcons', label: 'Show unit icon on all units' },
+  { id: 'IDC_TWEAK_HARDPOINT_BARS', input: 'optHardpointBars', label: 'Show health bars on hardpoints' },
   { id: 'IDC_TWEAK_KEY_LABELS', input: 'optKeyLabels', label: 'Show hotkeys on HUD buttons' },
   { id: 'IDC_TWEAK_MULTI_PLACE', input: 'optMultiPlace', label: 'Call in several reinforcements at once' },
   { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug report replays' },
@@ -88,14 +95,19 @@ const TWEAKS = [
   { id: 'IDC_TWEAK_LINE_MOVE', input: 'optLineMove', label: 'Send selected units to a line with a right-drag' },
   { id: 'IDC_TWEAK_DIRECT_CONTROL', input: 'optDirectControl', label: 'Direct control of a unit' },
   { id: 'IDC_TWEAK_CLEAR_SHOTS', input: 'optClearShots', label: 'Land units move to get a clear shot' },
+  { id: 'IDC_TWEAK_PLANET_FINDER', input: 'optPlanetFinder', label: 'Planet finder and events panel (galactic conquest)' },
   { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
 ].filter(t => !t.app || inApp());
 
 const NATIVE = { nativeImages: true, nativeFonts: true, nativeLists: true };
 const checkBox = (id, x, y, w, h) => ({ kind: 'CONTROL', text: '', id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y, w, h });
+const HARDWARE_MOUSE_TIP =
+  'Windows draws the mouse pointer, the smoothest way. Turn it off if the pointer disappears after Alt+Tab while the mouse still works: the game then draws the pointer itself, which keeps it visible but moves it at the game frame rate.';
 const FULLSCREEN_MOUSE_TIP =
   'Keeps the mouse inside the game so it cannot slip onto another monitor: in fullscreen, and in the desktop app in a window too. Esc or Alt+Tab frees it.';
-const EDGE_PAN_TIP = 'Moving the mouse against the edge of the screen pans the camera, in space battles and on the galaxy map.';
+const FRAME_CAP_TIP =
+  'Draws the galaxy map and battles at most 60 times a second instead of at the screen refresh rate, which cuts graphics card load on fast monitors and laptops. The battle behind the main menu draws at most 30 times a second either way.';
+const EDGE_PAN_TIP = 'Moving the mouse against the edge of the screen pans the camera, in space and land battles and on the galaxy map.';
 
 // Where the added keyboard rows go on a keyboard options page: the two columns of the page's own key boxes, the
 // labels inside the frame and left of the divider, and rows that stay inside the frame. The Forces of Corruption and
@@ -295,7 +307,8 @@ export class Menus {
     });
   }
 
-  listenKeys(command, current) {
+  // A mouse action (a camera drag) takes a mouse button with any modifier keys held; the other actions take keys.
+  listenKeys(command, current, mouse = false) {
     return new Promise(async done => {
       const LEFT = 'IDC_DIALOG_BOX_BUTTON_LEFT',
         ADD = 'IDC_DIALOG_BOX_BUTTON_SWR_ADD',
@@ -325,6 +338,12 @@ export class Menus {
         removeEventListener('keydown', down, true);
         removeEventListener('keyup', up, true);
         removeEventListener('blur', lost);
+        if (mouse) {
+          removeEventListener('mousedown', press, true);
+          removeEventListener('mouseup', swallow, true);
+          removeEventListener('auxclick', swallow, true);
+          removeEventListener('contextmenu', swallow, true);
+        }
         this.pop();
         done(r);
       };
@@ -344,8 +363,23 @@ export class Menus {
         held.add(e.code);
         if (m) {
           if (!mods.includes(m)) mods.push(m);
-        } else if (!codes.includes(e.code) && codes.length < 4) codes.push(e.code);
+        } else if (!mouse && !codes.includes(e.code) && codes.length < 4) codes.push(e.code);
         paint();
+      };
+      // A left click needs a modifier held, so a plain click still presses the dialog's buttons.
+      const press = e => {
+        const code = mouseCode(e.button);
+        if (!code || (e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.altKey)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        mods = [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt'].filter(Boolean);
+        codes = [code];
+        paint();
+      };
+      const swallow = e => {
+        if (e.button === 0 && e.type !== 'contextmenu') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
       };
       const up = e => {
         e.preventDefault();
@@ -357,8 +391,17 @@ export class Menus {
       addEventListener('keydown', down, true);
       addEventListener('keyup', up, true);
       addEventListener('blur', lost);
+      if (mouse) {
+        addEventListener('mousedown', press, true);
+        addEventListener('mouseup', swallow, true);
+        addEventListener('auxclick', swallow, true);
+        addEventListener('contextmenu', swallow, true);
+      }
       dlg.setText('IDC_CAPTION', command);
-      dlg.setText('IDC_USER_TEXT_STRING_1', 'Hold the keys for this command together.');
+      dlg.setText(
+        'IDC_USER_TEXT_STRING_1',
+        mouse ? 'Hold any modifiers and press a mouse button.' : 'Hold the keys for this command together.'
+      );
       dlg.setText('IDC_USER_TEXT_STRING_3', 'Now: ' + keyNames(current));
       dlg.setText(LEFT, 'Set');
       dlg.setText(ADD, 'Add');
@@ -476,7 +519,7 @@ export class Menus {
       inp.style.caretColor = 'transparent';
       inp.style.cursor = 'pointer';
       const listen = async () => {
-        const r = await this.listenKeys(actionName(a.id), work[a.id]);
+        const r = await this.listenKeys(actionName(a.id), work[a.id], isMouseAction(a.id));
         if (!r) return;
         if (!r.combo) {
           work[a.id] = [];
@@ -691,25 +734,103 @@ export class Menus {
   }
 
   async options() {
-    const def = (await loadDialogs())?.dialogs.get('IDD_IN_GAME_OPTIONS_DIALOG');
+    const g = this.game,
+      def = (await loadDialogs())?.dialogs.get('IDD_IN_GAME_OPTIONS_DIALOG');
     const okC = def && def.controls.find(c => c.id === 'IDC_OK_IN_GAME');
     const above = okC && def.controls.filter(c => /^IDC_IN_GAME_OPTIONS_/.test(c.id) && c.y < okC.y).sort((a, b) => b.y - a.y)[0];
     const ok = okC || { x: 41, y: 275, w: 239, h: 21 },
       step = above ? ok.y - above.y : 43;
+    // GC Settings only on the galaxy map: a battle inside a campaign runs as its own game without the galactic flag
+    const added = ['IDC_IN_GAME_OPTIONS_TWEAKS', ...(g.galactic && g.galaxy ? ['IDC_IN_GAME_OPTIONS_GC_SETTINGS'] : [])];
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
-      size: { w: def ? def.w : 321, h: (def ? def.h : 328) + step },
-      extra: [{ kind: 'PUSHBUTTON', text: '', id: 'IDC_IN_GAME_OPTIONS_TWEAKS', x: ok.x, y: ok.y, w: ok.w, h: ok.h, style: '' }],
-      adjust: c => (c.id === 'IDC_OK_IN_GAME' ? { ...c, y: ok.y + step } : null)
+      size: { w: def ? def.w : 321, h: (def ? def.h : 328) + step * added.length },
+      extra: added.map((id, i) => ({ kind: 'PUSHBUTTON', text: '', id, x: ok.x, y: ok.y + step * i, w: ok.w, h: ok.h, style: '' })),
+      adjust: c => (c.id === 'IDC_OK_IN_GAME' ? { ...c, y: ok.y + step * added.length } : null)
     });
     if (!dlg) return;
     dlg.setText('IDC_IN_GAME_OPTIONS_TWEAKS', 'Tweaks');
     dlg.on('IDC_IN_GAME_OPTIONS_TWEAKS', () => this.tweaks());
+    if (dlg.ctl('IDC_IN_GAME_OPTIONS_GC_SETTINGS')) {
+      dlg.setText('IDC_IN_GAME_OPTIONS_GC_SETTINGS', 'GC Settings');
+      dlg.on('IDC_IN_GAME_OPTIONS_GC_SETTINGS', () => this.gcSettings());
+    }
     dlg.on('IDC_IN_GAME_OPTIONS_AUDIO', () => this.audio());
     dlg.on('IDC_IN_GAME_OPTIONS_VIDEO', () => this.video());
     dlg.on('IDC_IN_GAME_OPTIONS_GAMEPLAY', () => this.gameplay());
     dlg.enable('IDC_IN_GAME_OPTIONS_NETWORK', false);
     dlg.on('IDC_IN_GAME_OPTIONS_KEYBOARD', () => this.keyboard());
     dlg.on('IDC_OK_IN_GAME', () => this.pop());
+  }
+
+  // Pop caps for the land and space battles of a running galactic conquest. In multiplayer only the host can change
+  // them; the change goes out as an order so every peer sets up its battles alike.
+  async gcSettings() {
+    const g = this.game,
+      galaxy = g.galaxy;
+    if (!g.galactic || !galaxy) return;
+    // built on the in-game options dialog, measured from whatever version the game or mod ships: its width, its OK
+    // button and its title (the stock one has its own title control, some mods only a full-width banner)
+    const def = (await loadDialogs())?.dialogs.get('IDD_IN_GAME_OPTIONS_DIALOG'),
+      base = def?.w || 321,
+      first = def?.controls.filter(c => /^IDC_IN_GAME_OPTIONS_/.test(c.id)).sort((a, b) => a.y - b.y)[0],
+      title =
+        def?.controls.find(c => c.id === 'IDC_STATIC_IN_GAME_OPTIONS') ||
+        def?.controls.filter(c => /^(LTEXT|CTEXT|RTEXT)$/.test(c.kind) && (!first || c.y < first.y)).sort((a, b) => a.y - b.y)[0];
+    const W = 520,
+      top = Math.max(56, title ? title.y + title.h + 14 : 56),
+      row = 34,
+      back = top + row * 2 + 24,
+      shift = (W - base) / 2,
+      wide = title && title.x <= 2 && title.x + title.w >= base - 2;
+    const ids = ['IDC_SWR_LAND_POP_CAP', 'IDC_SWR_SPACE_POP_CAP'];
+    const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
+      size: { w: W, h: back + 53 },
+      extra: ids.flatMap((id, i) => [
+        { kind: 'LTEXT', text: '', id: id + '_TEXT', x: 24, y: top + row * i + 4, w: 170, h: 20, style: '' },
+        { kind: 'CONTROL', text: '', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 200, y: top + row * i + 2, w: W - 330, h: 20 },
+        { kind: 'LTEXT', text: '', id: id + '_VALUE', x: W - 120, y: top + row * i + 4, w: 96, h: 20, style: '' }
+      ]),
+      adjust: c =>
+        c.id === 'IDC_OK_IN_GAME'
+          ? { ...c, x: c.x + shift, y: back }
+          : c === title
+            ? wide
+              ? { ...c, w: W }
+              : { ...c, kind: 'LTEXT', x: 24 }
+            : ids.some(id => c.id.startsWith(id))
+              ? null
+              : { ...c, x: c.x + shift }
+    });
+    if (!dlg) return;
+    if (title) dlg.setText(title.id, 'GC Settings');
+    // everything else the dialog carries (the stock option buttons, or a mod's extras) stays out of the way
+    for (const c of def?.controls || []) if (c !== title && c.id !== 'IDC_OK_IN_GAME' && c.kind !== 'GROUPBOX' && !/^IDC_STATIC$/.test(c.id)) dlg.show(c.id, false);
+    const mayChange = !g.net || !!g.net.host;
+    const st = { landPopCap: galaxy.landPopCap || 0, spacePopCap: galaxy.spacePopCap || 0 };
+    let sent = { ...st },
+      timer = 0;
+    // one order per settled value, not one per step of a drag
+    const send = () => {
+      clearTimeout(timer);
+      if (st.landPopCap === sent.landPopCap && st.spacePopCap === sent.spacePopCap) return;
+      sent = { ...st };
+      g.order({ c: 'popcaps', land: st.landPopCap, space: st.spacePopCap });
+    };
+    popCapSliders(dlg, st, {
+      mark: () => {
+        clearTimeout(timer);
+        timer = setTimeout(send, 300);
+      },
+      enabled: mayChange
+    });
+    const tip = mayChange
+      ? "Most units each side may field in this campaign's battles. Default keeps the game's own limits."
+      : 'Only the host can change these.';
+    for (const id of ids) for (const part of [id + '_TEXT', id]) dlg.ctl(part) && (dlg.ctl(part).title = tip);
+    dlg.on('IDC_OK_IN_GAME', () => {
+      if (mayChange) send();
+      this.pop();
+    });
   }
 
   async tweaks() {
@@ -898,10 +1019,16 @@ export class Menus {
     );
     if (!dlg) return;
     const was = { ...gfx },
-      wasCapture = fullscreenCapture();
+      wasCapture = fullscreenCapture(),
+      wasHardware = hardwareMouse();
     dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', 'Capture the mouse');
     const captureBox = dlg.ctl('IDC_FULLSCREEN_MOUSE_CAPTURE');
     if (captureBox) captureBox.title = FULLSCREEN_MOUSE_TIP;
+    const hardwareBox = dlg.ctl('IDC_HARDWARE_MOUSE');
+    if (hardwareBox) hardwareBox.title = HARDWARE_MOUSE_TIP;
+    dlg.setText('IDC_VSYNC_ENABLED', 'Limit frame rate to 60 fps');
+    const capBox = dlg.ctl('IDC_VSYNC_ENABLED');
+    if (capBox) capBox.title = FRAME_CAP_TIP;
     const apply = () => {
       storeGfx();
       if (window.applyGraphics) window.applyGraphics(window.game && window.game.renderer);
@@ -979,6 +1106,11 @@ export class Menus {
           apply();
         });
       dlg.check('IDC_FULLSCREEN_MOUSE_CAPTURE', fullscreenCapture(), setFullscreenCapture);
+      dlg.check('IDC_HARDWARE_MOUSE', hardwareMouse(), setHardwareMouse);
+      dlg.check('IDC_VSYNC_ENABLED', frameCap() > 0, on => {
+        gfx.fpsCap = on ? 60 : 0;
+        apply();
+      });
       dlg.check('IDC_WINDOWED_MODE', !fullscreen(), on => {
         try {
           if (on) exitFullscreen();
@@ -988,7 +1120,7 @@ export class Menus {
     };
     show();
     if (levels.length < 2) dlg.enable('IDC_DETAIL_LEVEL_SLIDER', false);
-    for (const id of ['IDC_HARDWARE_MOUSE', 'IDC_VSYNC_ENABLED', 'IDC_WIDESCREEN', 'IDC_AUTO_DETECT']) dlg.enable(id, false);
+    for (const id of ['IDC_WIDESCREEN', 'IDC_AUTO_DETECT']) dlg.enable(id, false);
     dlg.show('IDC_DEVICE_DESC_STATIC', false);
     dlg.on('IDC_ADVANCED', () => this.videoAdvanced());
     dlg.on('IDC_OK', () => this.pop());
@@ -997,6 +1129,7 @@ export class Menus {
       Object.assign(gfx, was);
       apply();
       if (fullscreenCapture() !== wasCapture) setFullscreenCapture(wasCapture);
+      if (hardwareMouse() !== wasHardware) setHardwareMouse(wasHardware);
       this.pop();
     });
   }
@@ -1160,7 +1293,7 @@ export class Menus {
       } catch {}
     };
     const strategic = !!g.galactic,
-      was = { speed: g.speed, tactical: tacticalSpeed(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan() };
+      was = { speed: g.speed, auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed() };
     const setDelayed = on => {
       delayed = on;
       g.delayTooltips = on;
@@ -1175,8 +1308,6 @@ export class Menus {
         localStorage.setItem('swr-simplified-faction-colors', on ? '1' : '0');
       } catch {}
     };
-    const toV = s => (s - 0.5) / 1.5,
-      toS = v => Math.round((0.5 + 1.5 * v) * 20) / 20;
     const show = () => {
       if (strategic)
         dlg.slider(
@@ -1190,28 +1321,24 @@ export class Menus {
           STRATEGIC_FRAMES.length,
           !g.speedLocked?.()
         );
-      else
-        dlg.slider('IDC_GAME_SPEED_SLIDER', toV(tacticalSpeed()), v => {
-          saveTacticalSpeed(toS(v));
-          g.setSpeed?.(toS(v));
-        });
       dlg.check('IDC_ABILITIES_DEFAULT_TO_AUTOFIRE', $('optAutofire').checked, on => setInput('optAutofire', on));
       dlg.check('IDC_SIMPLIFIED_FACTION_COLORS', simplified, setSimplified);
       dlg.check('IDC_DELAY_TOOLTIPS', delayed, setDelayed);
       dlg.check('IDC_BOTH_MOUSE_BUTTONS_ROTATE', bothButtonsRotate(), setBothButtonsRotate);
       dlg.check('IDC_EDGE_PAN', edgePan(), setEdgePan);
+      dlg.slider('IDC_SCROLL_SPEED_SLIDER', scrollSpeed(), setScrollSpeed);
       if (g.galactic) dlg.check('IDC_AUTORESOLVE', autoResolve, setAutoResolve);
     };
     show();
     for (const id of [
-      ...(strategic ? ['IDC_GAME_SPEED_SLIDER'] : ['IDC_STRATEGIC_GAME_SPEED_SLIDER']),
-      'IDC_SCROLL_SPEED_SLIDER',
+      // battles have no speed slider (ours): they start at normal speed and fast forward doubles it
+      'IDC_GAME_SPEED_SLIDER',
+      ...(strategic ? [] : ['IDC_STRATEGIC_GAME_SPEED_SLIDER']),
       'IDC_ALTERNATE_MOUSE_CONTROLS',
       'IDC_ABSOLUTE_SCROLLING',
       ...(g.galactic ? [] : ['IDC_AUTORESOLVE']),
       'IDC_RIGHT_BUTTON_SCROLL',
-      'IDC_GALACTIC_GAME_SPEED_TEXT',
-      'IDC_SCROLL_SPEED'
+      'IDC_GALACTIC_GAME_SPEED_TEXT'
     ])
       dlg.enable(id, false);
     const levels = ['easy', 'medium', 'hard'],
@@ -1228,14 +1355,16 @@ export class Menus {
       this.pop();
     });
     dlg.on('IDC_CANCEL_BUTTON', () => {
-      g.setSpeed?.(was.speed);
-      if (strategic) saveStrategicIndex(strategicIndexOf(was.speed));
-      else saveTacticalSpeed(was.tactical);
+      if (strategic) {
+        g.setSpeed?.(was.speed);
+        saveStrategicIndex(strategicIndexOf(was.speed));
+      }
       setInput('optAutofire', was.auto);
       setSimplified(was.simplified);
       setDelayed(was.delayed);
       setBothButtonsRotate(was.both);
       setEdgePan(was.edge);
+      setScrollSpeed(was.scroll);
       if (g.galactic) setAutoResolve(was.autoResolve);
       this.pop();
     });
@@ -1243,9 +1372,6 @@ export class Menus {
       if (strategic) {
         g.setSpeed(strategicMultiplier(STRATEGIC_DEFAULT));
         saveStrategicIndex(STRATEGIC_DEFAULT);
-      } else {
-        g.setSpeed?.(1);
-        saveTacticalSpeed(1);
       }
       setInput('optAutofire', true);
       difficulty = 'medium';
@@ -1254,6 +1380,7 @@ export class Menus {
       setDelayed(false);
       setBothButtonsRotate(false);
       setEdgePan(false);
+      setScrollSpeed(0.5);
       if (g.galactic) setAutoResolve(false);
       show();
     });

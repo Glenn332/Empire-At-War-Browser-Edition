@@ -44,8 +44,8 @@ export const ACTIONS = [
   })),
   { id: 'ROTATE_LEFT', page: 5, extra: { col: 1, row: 0 }, label: 'Rotate Camera Left', keys: ['KeyQ'] },
   { id: 'ROTATE_RIGHT', page: 5, extra: { col: 1, row: 1 }, label: 'Rotate Camera Right', keys: ['KeyE'] },
-  { id: 'TILT_UP', page: 5, extra: { col: 1, row: 2 }, label: 'Tilt Camera Up', keys: [] },
-  { id: 'TILT_DOWN', page: 5, extra: { col: 1, row: 3 }, label: 'Tilt Camera Down', keys: [] },
+  { id: 'TILT_UP', page: 5, extra: { col: 1, row: 2 }, label: 'Tilt Camera Up', keys: ['KeyI'] },
+  { id: 'TILT_DOWN', page: 5, extra: { col: 1, row: 3 }, label: 'Tilt Camera Down', keys: ['KeyK'] },
   { id: 'DIRECT_CONTROL', page: 5, extra: { col: 1, row: 4 }, label: 'Direct Control', keys: ['KeyV'] },
   { id: 'TOGGLE_HUD', page: 5, extra: { col: 1, row: 5 }, label: 'Hide / Show HUD', keys: ['KeyH'] },
   { id: 'DIRECT_VIEW', page: 5, extra: { col: 1, row: 6 }, label: 'Direct Control View', keys: ['KeyB'] },
@@ -66,7 +66,12 @@ export const ACTIONS = [
   { id: 'SHOOTER_SETTINGS', page: 5, extra: { col: 1, row: 14 }, label: 'Battlefront: Settings', keys: ['KeyO'] },
   { id: 'SHOOTER_OVERLORD', page: 5, extra: { col: 0, row: 15 }, label: 'Battlefront: Tactical View', keys: ['KeyL'] },
   { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
-  { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] }
+  { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] },
+  // galactic map: step the selection through the player's own planets
+  { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
+  { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
+  // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
+  { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true }
 ];
 const byId = new Map(ACTIONS.map(a => [a.id, a]));
 
@@ -163,6 +168,28 @@ export function held(keys, id) {
   return false;
 }
 
+// Mouse buttons a binding can name, by MouseEvent.button, and their MouseEvent.buttons bits.
+const MOUSE_CODES = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'Mouse4', 'Mouse5'];
+const MOUSE_BITS = [1, 4, 2, 8, 16];
+export function mouseCode(button) {
+  return MOUSE_CODES[button] || null;
+}
+export function isMouseAction(id) {
+  return !!byId.get(id)?.mouse;
+}
+
+// The mouse press starts this action's drag: its button and modifiers match one of the bindings.
+// Gives the press's MouseEvent.buttons bit, so a move can tell whether that button is still held, or 0.
+export function mouseBind(e, id) {
+  const code = mouseCode(e.button);
+  if (!code || e.metaKey) return 0;
+  for (const k of keysOf(id)) {
+    const [mods, codes] = split(k);
+    if (codes.length === 1 && codes[0] === code && MODS.every(([m, prop]) => !!e[prop] === mods.includes(m))) return MOUSE_BITS[e.button];
+  }
+  return 0;
+}
+
 export function groupKey(e) {
   for (let n = 0; n <= 9; n++) {
     if (pressed(e, 'GROUP_' + n)) return { n, assign: false };
@@ -227,7 +254,12 @@ const FALLBACK = {
   Period: '.',
   Slash: '/',
   Backquote: '`',
-  IntlBackslash: '\\'
+  IntlBackslash: '\\',
+  MouseLeft: 'Left Mouse',
+  MouseMiddle: 'Middle Mouse',
+  MouseRight: 'Right Mouse',
+  Mouse4: 'Mouse 4',
+  Mouse5: 'Mouse 5'
 };
 function codeName(code) {
   let m;
@@ -286,9 +318,53 @@ export function edgePan() {
   }
   return edgeScroll;
 }
+// the options' scroll speed slider, 0 to 1; the middle is the pace panning had before the slider worked
+let scrollSlider = null;
+export function scrollSpeed() {
+  if (scrollSlider === null) {
+    let v = NaN;
+    try {
+      v = parseFloat(localStorage.getItem('swr-scroll-speed'));
+    } catch {}
+    scrollSlider = v >= 0 && v <= 1 ? v : 0.5;
+  }
+  return scrollSlider;
+}
+export function setScrollSpeed(v) {
+  scrollSlider = Math.max(0, Math.min(1, +v || 0));
+  try {
+    localStorage.setItem('swr-scroll-speed', String(scrollSlider));
+  } catch {}
+}
+const SCROLL_RANGE = { Tactical: [1000, 4000], Strategic: [80, 400] };
+// the slider picks a point between the game constants' <mode>_Min_Scroll_Speed and _Max_Scroll_Speed
+export function scrollRate(mode) {
+  const c = db.constants,
+    [dlo, dhi] = SCROLL_RANGE[mode],
+    lo = c ? c.num(`${mode}_Min_Scroll_Speed`, dlo) : dlo,
+    hi = c ? c.num(`${mode}_Max_Scroll_Speed`, dhi) : dhi;
+  return { speed: lo + (hi - lo) * scrollSpeed(), mid: (lo + hi) / 2 };
+}
+// the factor on a battle camera's own pan pace: 1 at the slider's middle
+export function scrollScale(mode = 'Tactical') {
+  const { speed, mid } = scrollRate(mode);
+  return mid > 0 ? speed / mid : 1;
+}
+
+const edgeWatchers = new Set();
+export const onEdgePan = f => edgeWatchers.add(f);
+// options set in another frame (the multiplayer galaxy and its battles run in frames)
+if (typeof addEventListener === 'function')
+  addEventListener('storage', e => {
+    if (e.key === 'swr-scroll-speed') scrollSlider = null;
+    if (e.key !== 'swr-edge-pan') return;
+    edgeScroll = null;
+    for (const f of edgeWatchers) f(edgePan());
+  });
 export function setEdgePan(on) {
   edgeScroll = !!on;
   try {
     localStorage.setItem('swr-edge-pan', on ? '1' : '0');
   } catch {}
+  for (const f of edgeWatchers) f(edgeScroll);
 }

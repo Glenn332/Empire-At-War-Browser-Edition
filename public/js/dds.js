@@ -393,7 +393,9 @@ function picture(name, repeat) {
     if (!buf) return missingTexture();
     let real;
     try {
-      const file = buf ? await fullChain(await wholeBlocks(detail(await parseAnyTexture(buf)))) : null;
+      const parsed = buf ? await wholeBlocks(detail(await parseAnyTexture(buf))) : null;
+      const file = parsed ? await fullChain(parsed) : null;
+      if (file && file !== parsed) keepChain(name, repeat, file.mipmaps);
       real = file ? diag.task('texture ' + name, () => makeTexture(file, repeat)) : null;
     } catch (e) {
       console.warn('texture', name, e.message);
@@ -404,12 +406,52 @@ function picture(name, repeat) {
 
 const files = new WeakMap();
 const keepData = new WeakSet(),
+  kept = new Set(),
   restoring = new WeakSet();
 const hasPictures = t => !!(t.mipmaps?.[0]?.data || t.image?.data);
 
+// A file without mip levels gets them built here: decoding the whole picture and making every level, a quarter second
+// for a 4096 planet. The galaxy map reads its planets again each time it comes back from a battle (a new renderer), and
+// a mod whose planets all come that way kept the map busy for minutes with planets drawn blank. The small levels of each
+// built chain stay here, so a texture limited to at most that size (the map's planets) takes them instead of the file.
+const CHAIN_KEEP = 1024,
+  CHAIN_BUDGET = 192 << 20,
+  chains = new Map();
+let chainBytes = 0;
+const chainKey = (name, repeat) => name.toUpperCase() + (repeat ? '' : '|C');
+
+function keepChain(name, repeat, mips) {
+  const key = chainKey(name, repeat);
+  const at = mips.findIndex(m => Math.max(m.width, m.height) <= CHAIN_KEEP);
+  if (chains.has(key) || at < 0 || !mips.every(m => m.data)) return;
+  const levels = mips.slice(at).map(m => ({ ...m, data: m.data.slice() }));
+  const bytes = levels.reduce((n, m) => n + m.data.byteLength, 0);
+  chains.set(key, { levels, bytes, whole: at === 0 });
+  chainBytes += bytes;
+  for (const [k, c] of chains) {
+    if (chainBytes <= CHAIN_BUDGET) break;
+    chains.delete(k);
+    chainBytes -= c.bytes;
+  }
+}
+
+// The kept levels shaped like a loaded picture, or null when this texture needs the file.
+function keptChain(file, cap) {
+  const key = chainKey(file.name, file.repeat),
+    c = chains.get(key);
+  if (!c || !(c.whole || cap > 0)) return null;
+  chains.delete(key);
+  chains.set(key, c);
+  const top = c.levels[0];
+  return { mipmaps: c.levels, source: new THREE.Source({ width: top.width, height: top.height }) };
+}
+
 class FileTexture extends THREE.Texture {
   copy(source) {
+    // a copy made with capClone keeps its limit, so the pictures it reads again know it from the start
+    const cap = this.userData.cap;
     super.copy(source);
+    if (cap) this.userData.cap = cap;
     this.isCompressedTexture = source.isCompressedTexture === true;
     this.isDataTexture = source.isDataTexture === true;
     this.onUpdate = source.onUpdate;
@@ -441,20 +483,111 @@ function releasePictures(t) {
   if (!file || keepData.has(t) || !hasPictures(t)) return;
   t.mipmaps = t.mipmaps.map(m => ({ width: m.width, height: m.height }));
   t.source = waiting(t, file);
+  // A material that copies the cached texture (planet.fx samplers, with their own filtering) uploads the copy, and the
+  // cached one is never drawn, so it would hold the file's pictures for the whole session. Drop them too: a later copy
+  // or upload reads the file again (see FileTexture.copy and waiting()).
+  releaseBase(t, file);
+}
+
+function releaseBase(t, file) {
+  const base = textures.get(file.name.toUpperCase() + (file.repeat ? '' : '|C'));
+  if (base && base !== t && !keepData.has(base) && hasPictures(base)) {
+    base.mipmaps = base.mipmaps.map(m => ({ width: m.width, height: m.height }));
+    base.source = waiting(base, file);
+  }
+}
+
+// The largest picture a copied texture keeps: mip levels above `cap` texels are dropped before it reaches the GPU.
+function capPictures(t) {
+  const cap = t.userData.cap | 0;
+  if (!cap || !(t.mipmaps?.length > 1)) return;
+  let skip = 0;
+  while (skip < t.mipmaps.length - 1 && Math.max(t.mipmaps[skip].width, t.mipmaps[skip].height) > cap) skip++;
+  if (!skip) return;
+  const file = files.get(t.source),
+    top = t.mipmaps[skip];
+  // The kept levels are views into the whole file: copy them out, or the dropped top levels stay in memory with it.
+  t.mipmaps = t.mipmaps.slice(skip).map(m => (m.data ? { ...m, data: m.data.slice() } : m));
+  t.source = new THREE.Source({ width: top.width, height: top.height, depth: t.image?.depth });
+  if (file) files.set(t.source, file);
+}
+
+// Limit a copied texture to `cap` texels (0 = the whole file) and send it to the GPU again. Used for the galaxy map's
+// planets: the zoomed-out view draws them a few hundred pixels across, and only the planet zoomed into needs the
+// full picture. A copy whose pictures were already let go after upload reads the file again.
+export function capTexture(t, cap) {
+  cap = cap | 0;
+  if (!t || (t.userData.cap | 0) === cap) return;
+  t.userData.cap = cap;
+  const file = files.get(t.source);
+  if (!file) return;
+  const load = ++capLoads;
+  t.userData.capLoad = load;
+  const small = keptChain(file, cap);
+  (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
+    if (t.userData.capLoad !== load || !real.mipmaps?.length) return;
+    t.mipmaps = real.mipmaps.slice();
+    t.source = real.source;
+    files.set(t.source, file);
+    capPictures(t);
+    t.needsUpdate = true;
+  });
+}
+let capLoads = 0;
+
+// A copy of a cached texture that is limited to `cap` texels from the start: when the cached one's pictures already
+// went, the copy reads them again knowing its limit, so it can take the kept small levels of a built chain.
+export function capClone(source, cap) {
+  const t = new FileTexture();
+  t.userData.cap = cap | 0;
+  return t.copy(source);
+}
+
+// A copy of a cached texture, limited to `cap` texels when its pictures are in.
+// The cached texture it was copied from is never drawn by the copy's material, so its pictures go now rather than when
+// the copy reaches the GPU: a planet off screen is not drawn, and would hold the whole file until the camera passes it.
+export function capCopy(t, cap) {
+  t.userData.cap = cap | 0;
+  if (!hasPictures(t)) return;
+  capPictures(t);
+  const file = files.get(t.source);
+  if (file && t.userData.cap) releaseBase(t, file);
 }
 
 function restorePictures(t, keep = false) {
-  if (keep) keepData.add(t);
+  if (keep && !keepData.has(t)) {
+    keepData.add(t);
+    kept.add(new WeakRef(t));
+  }
   const file = files.get(t.source);
   if (!file || restoring.has(t) || hasPictures(t)) return;
   restoring.add(t);
-  picture(file.name, file.repeat).then(real => {
+  const small = keptChain(file, t.userData.cap | 0);
+  t.userData.pictures = (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
     restoring.delete(t);
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
     files.set(t.source, file);
+    capPictures(t);
     t.needsUpdate = true;
   });
+}
+
+// A texture a renderer asks for again after its pictures went keeps them, so two renderers drawing it do not take
+// turns reading the file. That holds only until the renderers change: every switch between the galaxy and a battle
+// makes a new one, and kept for good the pictures of every texture drawn twice piled up for the whole session (2.5 GB
+// with a big mod after a few battles). On a switch they go, and the renderer that draws one next reads the file again.
+export function releaseKeptPictures() {
+  for (const ref of kept) {
+    kept.delete(ref);
+    const t = ref.deref();
+    if (!t) continue;
+    keepData.delete(t);
+    const file = files.get(t.source);
+    if (!file || restoring.has(t) || !hasPictures(t)) continue;
+    t.mipmaps = (t.mipmaps || []).map(m => ({ width: m.width, height: m.height }));
+    t.source = waiting(t, file);
+  }
 }
 
 export async function texturesReady() {

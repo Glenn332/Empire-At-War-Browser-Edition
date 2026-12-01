@@ -54,7 +54,9 @@ export class TutorialFx {
     const inst = await loadModel(ARROW).catch(() => null);
     if (!inst || this.disposed || !this.arrows.includes(entry)) return null;
     entry.inst = inst;
-    const a = await loadALA(animName(ARROW, 'IDLE')).catch(() => null);
+    const a = await Promise.resolve()
+      .then(() => loadALA(animName(ARROW, 'IDLE')))
+      .catch(() => null);
     if (a) entry.anim = new AnimState(inst, a, { loop: true });
     this.scene().add(inst.root);
     return entry;

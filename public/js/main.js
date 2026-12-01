@@ -1,6 +1,7 @@
 import { tacticalIntro } from './game/tacticalintro.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
+import { initSoftCursor } from './softcursor.js';
 import { discordSetting, setDiscord, initDiscord } from './discordpresence.js';
 import { inApp } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
@@ -16,16 +17,19 @@ import './touch.js';
 import * as THREE from 'three';
 import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switchLanguage } from './gamedata.js';
 import { findFiles, fetchText, fromInstall, pendingFiles } from './vfs.js';
-import { gfx, storeGfx, pixelRatio } from './gfx.js';
+import { gfx, storeGfx, pixelRatio, frameCap, menuFrameCap, FrameGate } from './gfx.js';
 import { loadMap, loadMapHeader, startEnvironment, skirmishMaps, mapTitle } from './ted.js';
 import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt } from './model.js';
 import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
-import { loadTacticalCamera } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds } from './game/sim.js';
-import { seedSim } from './game/simrandom.js';
+import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
+import { World, Player, Team, modelsForType, factionArtTypes, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
+import { UnitPoses } from './game/unitposes.js';
+import { benchFleet } from './game/benchfleet.js';
+import { seedSim, simSeed } from './game/simrandom.js';
+import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
 import { ticker, NetSession } from './net.js';
 import { execute } from './game/commands.js';
@@ -42,7 +46,7 @@ import { loadGameFonts } from './fonts.js';
 import { diag } from './diag.js';
 import './aidebug.js';
 import { BenchOverlay } from './benchoverlay.js';
-import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported } from './dds.js';
+import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
@@ -84,7 +88,7 @@ import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
 import { restoreBattleScripts, SCRIPTS_LOST_WARNING } from './game/tacticalsave.js';
 import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
-import { placeCampaignBattle, campaignIntro } from './game/campaignbattle.js';
+import { placeCampaignBattle, campaignIntro, giveEntryMarkersToAttacker } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
 import { openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
@@ -94,8 +98,8 @@ import { installTacticalBattle, superweaponMusic } from './game/tacticalbattle.j
 import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
 import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/spacecampaignview.js';
-import { stepTacticalSpeech } from './game/tacticalspeech.js';
-import { isSuperweaponTarget, isTacticalSuperweapon } from './game/tacticalsuperweapon.js';
+import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
+import { isSuperweaponTarget, isTacticalSuperweapon, superweaponClipNames } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
 import { loadBlackMarket } from './game/blackmarket.js';
@@ -111,10 +115,12 @@ import { SpectatorView } from './game/spectator.js';
 import { switchTarget } from './game/switchsides.js';
 import { restoreWindowSize } from './windowsize.js';
 import { EXTRA_FX_TIP, extraFxSetting, setExtraFx } from './game/extrafx.js';
+import { guardNativeUI } from './nativeui.js';
 const AI_STEP_MS = 4,
   AI_STEP_WORK = 80;
 
 guardLeaving();
+guardNativeUI();
 
 const $ = id => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -187,6 +193,7 @@ function endGame(next) {
     }
   }
   window.game = null;
+  releaseKeptPictures();
   resetPage();
 }
 
@@ -259,113 +266,10 @@ function choices(el, options, initial, onPick) {
   return () => current;
 }
 
-const BENCH_FLEETS = {
-  Empire: [
-    'Star_Destroyer',
-    'Victory_Destroyer',
-    'Acclamator_Assault_Ship',
-    'Tartan_Patrol_Cruiser',
-    'Tartan_Patrol_Cruiser',
-    'Broadside_Class_Cruiser',
-    'TIE_Fighter_Squadron',
-    'TIE_Fighter_Squadron',
-    'TIE_Bomber_Squadron',
-    'TIE_Bomber_Squadron'
-  ],
-  Rebel: [
-    'Calamari_Cruiser',
-    'Alliance_Assault_Frigate',
-    'Nebulon_B_Frigate',
-    'Corellian_Corvette',
-    'Corellian_Corvette',
-    'Corellian_Gunboat',
-    'Rebel_X-Wing_Squadron',
-    'Rebel_X-Wing_Squadron',
-    'Y-Wing_Squadron',
-    'Y-Wing_Squadron'
-  ],
-  Underworld: [
-    'Kedalbe_Battleship',
-    'Vengeance_Frigate',
-    'Interceptor4_Frigate',
-    'Crusader_Gunship',
-    'Crusader_Gunship',
-    'Crusader_Gunship',
-    'StarViper_Squadron',
-    'StarViper_Squadron',
-    'Skipray_Squadron',
-    'Skipray_Squadron'
-  ]
-};
 const BENCH_SECONDS = 60;
 const TICK = 1 / 30;
-function benchFleet(faction, pads = false) {
-  const can = [],
-    seen = new Set(),
-    builders = [];
-  const builder = t => {
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      builders.push(t);
-    }
-  };
-  for (let st = skirmishStation(faction), guard = 0; st && guard < 8; st = db.type(st.str('Next_Level_Base')), guard++) builder(st);
-  if (!pads) {
-    for (const st of builders)
-      for (const t of buildListFor(st, faction))
-        if (
-          !isUpgradeType(t) &&
-          !can.includes(t) &&
-          (t.has('Space_Model_Name') || t.has('Squadron_Units')) &&
-          t.tag.toLowerCase() !== 'starbase'
-        )
-          can.push(t);
-  } else
-    for (const t of db.types.values())
-      if ((t.behaviors().has('TACTICAL_BUILD_OBJECTS') && !t.has('Tactical_Health')) || t.name.toUpperCase().endsWith('_PAD')) builder(t);
-  for (let i = 0; pads && i < builders.length && i < 400; i++) {
-    for (const t of buildListFor(builders[i], faction)) {
-      if (isUpgradeType(t)) continue;
-      if (t.has('Tactical_Buildable_Constructed')) {
-        builder(db.type(t.str('Tactical_Buildable_Constructed')));
-        continue;
-      }
-      if (
-        !can.includes(t) &&
-        (t.has('Space_Model_Name') || t.has('Squadron_Units')) &&
-        t.tag.toLowerCase() !== 'starbase' &&
-        !t.behaviors().has('TACTICAL_BUILD_OBJECTS')
-      )
-        can.push(t);
-    }
-  }
-  const own = (BENCH_FLEETS[faction] || []).map(n => db.type(n));
-  const kinds = [...new Set(own)];
-  if (own.length && own.every(Boolean) && kinds.filter(t => can.includes(t)).length * 2 > kinds.length) return own;
-  if (!can.length) return own.filter(Boolean);
-  let seed = 2166136261;
-  for (const ch of faction) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619) >>> 0;
-  const rnd = () => {
-    seed = (seed + 0x6d2b79f5) >>> 0;
-    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
-  const draw = (from, n, out) => {
-    const pool = from.slice();
-    for (let k = 0; k < n; k++) {
-      if (!pool.length) pool.push(...from);
-      out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
-    }
-    return out;
-  };
-  const ships = can.filter(t => !t.has('Squadron_Units')),
-    wings = can.filter(t => t.has('Squadron_Units'));
-  if (!pads || !ships.length || !wings.length) return draw(can, 10, []);
-  return draw(wings, 4, draw(ships, 6, []));
-}
-
 const PREBUILD_SECONDS = 60;
+const WARM_BATCH = 48;
 
 class Game {
   constructor(setup) {
@@ -383,7 +287,7 @@ class Game {
     $('lobby').classList.add('hidden');
     if (!this.setup.attract) showSplash();
     progress('Loading map', 0);
-    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant });
+    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
     audio.useAudioMode('Space');
@@ -391,7 +295,7 @@ class Game {
     Game.loading = this;
     await this.showLoading(map);
 
-    const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f) : null);
+    const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f, map) : null);
     const factions = (this.artFactions = [...new Set(teamFactions)]);
     const names = (this.artNames = new Set()),
       seen = (this.artSeen = new Set()),
@@ -425,7 +329,7 @@ class Game {
           const t = db.faction(f) && db.type(db.faction(f).str(k).trim());
           if (t) modelsForType(t, factions, names, seen, later);
         }
-    const isPad = t => (t.behaviors().has('TACTICAL_BUILD_OBJECTS') && !t.has('Tactical_Health')) || t.name.toUpperCase().endsWith('_PAD');
+    const isPad = t => isBuildPadType(t);
     for (const o of map.objects) modelsForType(o.type, factions, names, seen, isPad(o.type) ? null : later);
     if (this.setup.attract)
       for (const t of await scriptTypes(map.objects.map(o => o.type.str('Lua_Script').trim()))) modelsForType(t, null, names, seen, null);
@@ -449,12 +353,7 @@ class Game {
         }
       }
     if (!this.setup.attract && !this.setup.campaign && !instant) {
-      const sides = new Set(factions.map(f => f.toUpperCase()));
-      for (const t of db.types.values()) {
-        if (!t.str('Space_Model_Name') && !t.list('Squadron_Units').length) continue;
-        if (!t.list('Affiliation').some(a => sides.has(a.toUpperCase()))) continue;
-        if (!seen.has(t) && !later.includes(t)) later.push(t);
-      }
+      for (const t of factionArtTypes(factions)) if (!seen.has(t) && !later.includes(t)) later.push(t);
     }
     for (const env of map.environments || []) for (const s of env.skydomes) names.add(s.str('Space_Model_Name'));
     {
@@ -530,11 +429,15 @@ class Game {
     }
     const spaceShooter = spaceShooterWanted(this.setup);
     if (spaceShooter) this.setup.fog = false;
+    if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
     world.colorize = colorizes(this.setup);
     world.bring = type => {
       this.bring(type);
     };
+    // set before the script host starts: it wraps this handler (kills reach STORY_TACTICAL_DESTROY and Lua death events),
+    // and an assignment after its async start would drop that wrapper
+    world.onEvent = (kind, data) => this.onEvent(kind, data);
     this.workerMode = this.wantsWorker() && !spaceShooter;
     this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
     if (!this.workerMode && !new URLSearchParams(location.search).has('noscripts'))
@@ -546,6 +449,7 @@ class Game {
           if (h && !this.setup.net) h.budgetMs = 4;
         })
         .catch(e => console.warn('scripts', e));
+    world.lateArt = unit => this.lateArt(unit);
     world.artReady = type => {
       if (this.lock) return true;
       const st = this.artState.get(type);
@@ -588,7 +492,6 @@ class Game {
     audio.human = human;
     world.viewer = human;
     world.fog = this.setup.fog !== false;
-    world.onEvent = (kind, data) => this.onEvent(kind, data);
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant;
     world.campaign = !!this.setup.campaign;
@@ -619,6 +522,7 @@ class Game {
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
+      giveEntryMarkersToAttacker(world, cbk);
       world.overrunSides = [teams[cbk.attacker.team], teams[cbk.defender.team]];
       this.retreat = this.spaceRetreat(cbk);
       placeCampaignSpecialWeapons(world, map.objects, cbk, faction => {
@@ -637,6 +541,7 @@ class Game {
           );
       this.campaignBook.called = new Map();
       world.market = cbk.blackMarket || {};
+      if (cbk.abilityOverrides && Object.keys(cbk.abilityOverrides).length) world.powerOverrides = JSON.parse(JSON.stringify(cbk.abilityOverrides));
       if (cbk.treasury) {
         world.tacticalSessions = [];
         for (const p of world.players) {
@@ -703,6 +608,8 @@ class Game {
       console.warn('command bar', e);
       return null;
     });
+    // the Unlocked camera lens (clip planes) the cinematic shot camera and scripted cinematics draw through
+    this.tacticalCameraData ||= await loadTacticalCameraData().catch(() => null);
     this.cine = new Cinematic(this);
     this.menus = new Menus(this);
     this.advisor = new Advisor(this);
@@ -865,8 +772,21 @@ class Game {
     this.reportView = null;
     this.bench?.dispose();
     this.bench = null;
+    releaseTacticalSpeech(this);
+    diag.detach(this.renderer?.renderer);
     if (this.renderer) spareRenderer = this.renderer.dispose(keep);
     if (window.game === this) window.game = null;
+  }
+
+  // START_MOVIE from a battle story. `done` lets STORY_MOVIE_DONE fire; with the story on the battle thread there is
+  // none here, and the view passes the end back to it.
+  playStoryMovie(name, done) {
+    const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
+    // a full-screen movie over the command bar; the battle waits for it, as the original's movie mode does
+    movies.canvas.style.zIndex = '70';
+    movies.play(name, { skippable: true, pause: !this.setup?.net });
+    movies.onFinish = typeof done === 'function' ? done : () => this.tacticalStory?.signal?.('STORY_MOVIE_DONE', name);
+    return true;
   }
 
   playScriptMovie(name) {
@@ -917,22 +837,29 @@ class Game {
     for (const d of defs) if (d && d.emitters) for (const e of d.emitters) if (e.texture) loadTexture(e.texture, { repeat: false });
     progress('Preparing effects and shaders', 0.3);
     const park = new THREE.Group();
-    for (const n of names) {
-      const data = getModelData(n);
-      if (!data) continue;
-      try {
-        park.add(buildModel(data, { teamColor: this.warmColor() }).root);
-      } catch {}
-    }
-    progress('Preparing effects and shaders', 0.45);
     this.artOnCard ||= new WeakSet();
-    await eachTextureReady(t => {
-      if (this.artOnCard.has(t) || !(t.image || t.mipmaps?.length)) return;
-      this.artOnCard.add(t);
-      try {
-        gl.initTexture(t);
-      } catch {}
-    });
+    const upload = () =>
+      eachTextureReady(t => {
+        if (this.artOnCard.has(t) || !(t.image || t.mipmaps?.length)) return;
+        this.artOnCard.add(t);
+        try {
+          gl.initTexture(t);
+        } catch {}
+      });
+    // Built a batch at a time, each batch's textures sent to the GPU before the next is asked for: a story battle can
+    // name over a thousand models, and asking for all their textures at once held every texture file in memory
+    // together (about 2 GB on AotR's Endor), close to the page's heap limit.
+    const all = [...names].map(n => getModelData(n)).filter(Boolean);
+    for (let i = 0; i < all.length; i += WARM_BATCH) {
+      for (const data of all.slice(i, i + WARM_BATCH))
+        try {
+          park.add(buildModel(data, { teamColor: this.warmColor() }).root);
+        } catch {}
+      await upload();
+      await new Promise(r => setTimeout(r, 0));
+      progress('Preparing effects and shaders', 0.3 + (0.5 * Math.min(all.length, i + WARM_BATCH)) / all.length);
+    }
+    await upload();
     progress('Preparing effects and shaders', 0.8);
     R.scene.add(park);
     try {
@@ -1017,10 +944,10 @@ class Game {
 
   async loadSuperweaponClips(types) {
     if (!types.length) return;
-    this.superweaponClips ??= new Set((await findFiles('MODELS\\\\[^\\\\]*_ATTACK_00\\.ALA$')).map(n => n.split('\\').pop()));
+    this.superweaponClips ??= new Set((await findFiles('MODELS\\\\[^\\\\]*_ATTACK_\\d\\d\\.ALA$')).map(n => n.split('\\').pop()));
     await Promise.all(
       types
-        .map(t => animName(t.str('Space_Model_Name'), 'ATTACK'))
+        .flatMap(superweaponClipNames)
         .filter(n => this.superweaponClips.has(n))
         .map(loadALA)
     );
@@ -1130,6 +1057,24 @@ class Game {
     return this.artState.get(type);
   }
 
+  // A unit made before its art was loaded (a spawn from a script callback that cannot wait) takes its models once they
+  // are in. In lockstep that happens at the start of the next step: the battle does not step while the art loads.
+  lateArt(unit) {
+    const pending = this.artFor(unit.type);
+    if (!pending) return;
+    (this.lateUnits ||= new Set()).add(unit);
+    if (!this.lock) pending.then(() => this.giveLateModels());
+  }
+
+  giveLateModels() {
+    if (!this.lateUnits?.size) return;
+    for (const unit of this.lateUnits) {
+      if (!unit.dead && this.artState.get(unit.type) !== 'here') continue;
+      this.lateUnits.delete(unit);
+      unit.takeLateModel();
+    }
+  }
+
   artHeld() {
     if (!this.artHolds?.size) return false;
     for (const t of this.artHolds) if (this.artState.get(t) === 'here') this.artHolds.delete(t);
@@ -1222,7 +1167,9 @@ class Game {
       }
       if (o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker')) continue;
       if (isSuperweaponTarget(o.type)) {
-        if (!again) w.tacticalSuperweapons.addTarget(this.placeScenery(o));
+        if (again) continue;
+        if (w.tacticalSuperweapons.planet?.destroyed) this.placeDestroyedPlanetRemains(o);
+        else w.tacticalSuperweapons.addTarget(this.placeScenery(o));
         continue;
       }
       if (!again) {
@@ -1230,7 +1177,10 @@ class Game {
         this.addRadarField(w, o);
       }
       if (!getModelData(o.type.str('Space_Model_Name'))) continue;
-      const scenery = o.type.bool('In_Background') || o.type.bool('Is_Decoration') || !o.type.behaviors().size;
+      // In_Background only says where an object draws: a tactical superweapon placed on the map (AotR's Endor Death
+      // Star, far out behind the battle) is still a unit the mission's scripts find and fire
+      const scenery =
+        (o.type.bool('In_Background') && !isTacticalSuperweapon(o.type)) || o.type.bool('Is_Decoration') || !o.type.behaviors().size;
       if (scenery) {
         if (!again) this.placeScenery(o);
         continue;
@@ -1423,6 +1373,15 @@ class Game {
     };
   }
 
+  // A world already destroyed shows what its planet prop leaves behind when a Death Star fires on it.
+  placeDestroyedPlanetRemains(planetProp) {
+    const transform = { x: planetProp.pos[0], y: planetProp.pos[1], z: planetProp.pos[2], rotation: planetProp.rot, scale: planetProp.scale || 1 };
+    for (const name of planetProp.type.list('Death_By_TSW_Replacements')) {
+      const type = db.type(name);
+      if (type) this.tacticalReplacement(type, transform);
+    }
+  }
+
   tacticalReplacement(type, transform) {
     const file = type.str('Space_Model_Name');
     if (getModelData(file))
@@ -1524,7 +1483,7 @@ class Game {
   }
 
   canRetreat() {
-    return !!this.setup.campaign && !this.setup.linkedTactical && !this.spectator && !this.over && !this.tacticalVictory.winner;
+    return !!this.setup.campaign && !this.spectator && !this.over && !this.tacticalVictory.winner;
   }
   retreatClicked() {
     if (!this.canRetreat()) return;
@@ -1743,6 +1702,8 @@ class Game {
     this.advisorEnabled = s.advisor || undefined;
     this.world.fog = s.fog;
     this.setup.fog = s.fog;
+    if (s.market) this.world.market = s.market;
+    this.world.powerOverrides = s.powers || undefined;
     if (!!this.skirmishRules !== s.skirmishRules) {
       this.skirmishRules = s.skirmishRules;
       this.world.tacticalRules = setSkirmishRules(s.skirmishRules);
@@ -1765,16 +1726,18 @@ class Game {
 
   returnToGalaxy() {
     const cb = this.setup.campaign;
+    if (this.campaignOutcome && this.world.tacticalSessions)
+      this.campaignOutcome.credits = this.mirrorCampaign ? this.campaignCredits : this.tacticalCredits();
     if (linkedParent(this)) {
       const result = { ...this.campaignOutcome, storyFlags: this.tacticalStory?.flags.snapshot() };
       linkedParent(this).returnLinkedTactical(result);
       return;
     }
-    if (this.campaignOutcome && this.world.tacticalSessions)
-      this.campaignOutcome.credits = this.mirrorCampaign ? this.campaignCredits : this.tacticalCredits();
     const { galaxy, ...result } = this.campaignOutcome || {};
     result.storyDelayed = this.storyDelayed || [];
     if (this.builtUpgrades?.length) result.upgradesBuilt = this.builtUpgrades.slice();
+    // a story battle hands its story flags back too (see MpBattles.finishLinked)
+    if (this.setup.linkedTactical) result.storyFlags = this.tacticalStory?.flags?.snapshot?.() || [];
     if (mpBattleParent()) {
       mpBattleParent().mpBattles.returned(result);
       return;
@@ -2062,6 +2025,17 @@ class Game {
     this.ui?.refresh?.();
     return true;
   }
+  // A faction a story script brings into the battle under a computer player type (ScriptHost.inBattle).
+  addComputerPlayer(player) {
+    const ai = new SkirmishAI(this.world, player, player.difficulty || 'medium');
+    this.ais.push(ai);
+    aiFreeStore(player.factionName, player.aiPlayerType)
+      .then(fs => {
+        if (this.scripts && fs.space) this.scripts.freeStore(player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
+      })
+      .catch(() => {});
+    return ai;
+  }
   takeOver(p) {
     const pre = this.takeovers?.get(p);
     if (!pre?.brain || p.defeated) return false;
@@ -2184,39 +2158,7 @@ class Game {
 
   remember() {
     const w = this.world;
-    for (const u of w.units) {
-      if (u.dead) continue;
-      const roll = u.roll || 0;
-      if (u.cx === undefined) {
-        u.px = u.x;
-        u.py = u.y;
-        u.pz = u.z;
-        u.ph = u.heading;
-        u.pr = roll;
-      } else {
-        u.px = u.cx;
-        u.py = u.cy;
-        u.pz = u.cz;
-        u.ph = u.ch;
-        u.pr = u.cr;
-      }
-      u.cx = u.x;
-      u.cy = u.y;
-      u.cz = u.z;
-      u.ch = u.heading;
-      u.cr = roll;
-      if (u.isFighter || u.pitch || u.cp) {
-        const pitch = u.pitch || 0;
-        u.pp = u.cp ?? pitch;
-        u.cp = pitch;
-        if (u.flip) {
-          u.flip = false;
-          u.ph += u.ph > 0 ? -Math.PI : Math.PI;
-          u.pp = (u.pp < 0 ? -Math.PI : Math.PI) - u.pp;
-          u.pr += u.pr > 0 ? -Math.PI : Math.PI;
-        }
-      }
-    }
+    (this.poses ||= new UnitPoses()).remember(w.units);
     for (const q of w.squads) {
       if (q.dead) continue;
       if (q.cx === undefined) {
@@ -2256,93 +2198,7 @@ class Game {
     su.length = 0;
     sq.length = 0;
     sp.length = 0;
-    const units = w.units;
-    for (let i = 0; i < units.length; i++) {
-      const u = units[i];
-      if (u.dead || u.cx === undefined) continue;
-      const cx = u.cx,
-        cy = u.cy,
-        cz = u.cz,
-        ch = u.ch,
-        cr = u.cr,
-        px = u.px,
-        py = u.py,
-        pz = u.pz,
-        ph = u.ph,
-        pr = u.pr;
-      if (
-        px === cx &&
-        py === cy &&
-        pz === cz &&
-        ph === ch &&
-        pr === cr &&
-        cx === u.x &&
-        cy === u.y &&
-        cz === u.z &&
-        ch === u.heading &&
-        cr === (u.roll || 0)
-      ) {
-        if (u.wasShown) {
-          u.wasShown = false;
-          u.syncObj();
-        }
-        continue;
-      }
-      u.tx = u.x;
-      u.ty = u.y;
-      u.tz = u.z;
-      u.th = u.heading;
-      u.tr = u.roll;
-      let dh = ch - ph;
-      if (dh > Math.PI) dh -= 2 * Math.PI;
-      else if (dh < -Math.PI) dh += 2 * Math.PI;
-      let dr = cr - pr;
-      if (dr > Math.PI) dr -= 2 * Math.PI;
-      else if (dr < -Math.PI) dr += 2 * Math.PI;
-      const x = (u.x = u.ix = px + (cx - px) * k),
-        y = (u.y = u.iy = py + (cy - py) * k),
-        z = (u.z = u.iz = pz + (cz - pz) * k);
-      const h = (u.heading = u.ih = ph + dh * k),
-        roll = (u.roll = u.ir = pr + dr * k);
-      const o = u.obj,
-        e = o.matrix.elements,
-        s = o.scale.x,
-        a = h + Math.PI / 2,
-        ca = Math.cos(a) * s,
-        sa = Math.sin(a) * s;
-      o.position.set(x, y, z);
-      if (roll) {
-        const cro = Math.cos(roll),
-          sro = Math.sin(roll);
-        e[0] = ca * cro;
-        e[1] = sa * cro;
-        e[2] = -sro * s;
-        e[8] = ca * sro;
-        e[9] = sa * sro;
-        e[10] = cro * s;
-      } else {
-        e[0] = ca;
-        e[1] = sa;
-        e[2] = 0;
-        e[8] = 0;
-        e[9] = 0;
-        e[10] = s;
-      }
-      e[4] = -sa;
-      e[5] = ca;
-      e[6] = 0;
-      e[12] = x;
-      e[13] = y;
-      e[14] = z;
-      if (u.cp || u.pp) {
-        u.tp = u.pitch;
-        u.pitch = u.pp + (u.cp - u.pp) * k;
-        u.syncObj();
-        u.pitched = true;
-      }
-      u.wasShown = true;
-      su.push(u);
-    }
+    if (this.poses) this.poses.present(w.units, k, su);
     for (const q of w.squads) {
       if (q.dead || q.cx === undefined || (q.px === q.cx && q.py === q.cy && q.cx === q.x && q.cy === q.y)) continue;
       q.tx = q.x;
@@ -2372,18 +2228,7 @@ class Game {
       sq = this.shownSquads,
       sp = this.shownShots;
     if (!su) return;
-    for (let i = 0; i < su.length; i++) {
-      const u = su[i];
-      if (u.x === u.ix) u.x = u.tx;
-      if (u.y === u.iy) u.y = u.ty;
-      if (u.z === u.iz) u.z = u.tz;
-      if (u.heading === u.ih) u.heading = u.th;
-      if (u.roll === u.ir) u.roll = u.tr;
-      if (u.pitched) {
-        u.pitch = u.tp;
-        u.pitched = false;
-      }
-    }
+    if (this.poses) this.poses.settle(su);
     for (const q of sq) {
       if (q.x === q.ix) q.x = q.tx;
       if (q.y === q.iy) q.y = q.ty;
@@ -2429,6 +2274,7 @@ class Game {
           this.owed = 0;
           break;
         }
+        this.giveLateModels();
         w.updateBegin(TICK);
         this.midStep = true;
       }
@@ -2475,6 +2321,8 @@ class Game {
   frame(now) {
     if (this.modeSuspended) return;
     requestAnimationFrame(this.frame);
+    // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
+    if ((this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap)).skip(now)) return;
     diag.begin(now);
     const real = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
     if (this.bench) this.bench.tick(now - this.last, now);
@@ -2971,7 +2819,7 @@ async function boot() {
         benchmark: lbench,
         direct: true,
         preBuilt: params.get('prebuilt') !== '0',
-        mapFile: quickLand.find(m => m.toUpperCase().includes(want)) || quickLand[0],
+        mapFile: [...quickLand, ...customMaps.land].find(m => m.toUpperCase().includes(want)) || quickLand[0],
         credits: getCredits(),
         popCap: lbench ? 9999 : getPop(),
         fog: lbench ? false : getFog(),
@@ -3079,6 +2927,22 @@ async function boot() {
     };
   }
   {
+    const box = $('optHardpointBars');
+    let on = false;
+    try {
+      on = localStorage.getItem('swr-hardpointbars') === '1';
+    } catch {}
+    box.checked = on;
+    window.showHardpointBars = on;
+    box.parentElement.title = 'A small health bar under each hardpoint reticle, besides the reticle colour.';
+    box.onchange = () => {
+      window.showHardpointBars = box.checked;
+      try {
+        localStorage.setItem('swr-hardpointbars', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
     const box = $('optRecordBattles');
     let on = true;
     try {
@@ -3146,6 +3010,7 @@ async function boot() {
     };
   }
   initCursorLock();
+  initSoftCursor();
   {
     const box = $('optDiscord');
     box.checked = discordSetting();
@@ -3192,6 +3057,23 @@ async function boot() {
         window.game?.releaseDirect?.();
         window.game?.ui?.releaseDirect?.();
       }
+    };
+  }
+  {
+    const box = $('optPlanetFinder');
+    let on = false;
+    try {
+      on = localStorage.getItem('swr-planet-finder') === '1';
+    } catch {}
+    box.checked = on;
+    window.planetFinder = on;
+    box.parentElement.title =
+      'In galactic conquest, a panel listing the planets with a search box and the recent events you could see. Drag it by its title, resize it from its corner, and use its cog to choose what it lists.';
+    box.onchange = () => {
+      window.planetFinder = box.checked;
+      try {
+        localStorage.setItem('swr-planet-finder', box.checked ? '1' : '0');
+      } catch {}
     };
   }
   {
@@ -3349,6 +3231,8 @@ async function boot() {
       }
       w.autofire = box.checked;
       for (const u of w.units) if (u.player?.human) for (const a of u.abilities || []) if (a.def.autofire) a.auto = box.checked;
+      // the battle thread only sends an ability when it changes: have it send them all again over what was just set here
+      window.game.mirror?.worker.postMessage({ k: 'resendAbilities' });
     };
   }
   window.applyGraphics = renderer => {

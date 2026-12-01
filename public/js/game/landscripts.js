@@ -322,12 +322,14 @@ class LandView {
       const o = w.nearestOpen(pt.x + 40 + simRandom() * 60, pt.y - 40 + simRandom() * 80);
       if (!o || w.cantReinforce(side, t.name, o.x, o.y)) continue;
       const k = rd.indexOf(t);
-      if (k >= 0) rd.splice(k, 1);
       const E = this.pools && this.pools[side];
       if (E) {
         const j = E.indexOf(entry);
         if (j >= 0) E.splice(j, 1);
       }
+      // the unit already left the reinforcement pool another way (the side's own drop, or the player)
+      if (k < 0) return false;
+      rd.splice(k, 1);
       Promise.resolve(w.reinforce(side, t.name, o.x, o.y, Math.atan2(at.y - o.y, at.x - o.x))).then(
         r => {
           if (r && r.typeName) r.onOut = onOut;
@@ -494,7 +496,7 @@ export class LandScripts {
       },
       cmd: s.cmd(),
       perceive: (p, name, e) => s.perceive(p, name, e),
-      spawnNow: (t, p, at) => s.spawnNow(t, p, at),
+      spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
       grantUpgrade: (t, p) => game.world.grant(p.id, t),
       targetThing: t => (t.unit && t.unit.squad ? t.unit.squad : t.site ? s.view.site(t.site) : t.point ? s.view.point(t.point) : null)
     }).catch(e => {
@@ -506,6 +508,16 @@ export class LandScripts {
     game.world.scriptHost = s.host;
     const w = game.world,
       before = w.onDeath;
+    const hurt = w.onHurt;
+    s.view.reportsHits = true;
+    w.onHurt = (u, from, amount) => {
+      if (hurt) hurt(u, from, amount);
+      const q = u.squad;
+      if (!q || !q.aiPlan || !s.view.onUnitHit) return;
+      const a = from && from !== u && from.type && !from.dead && from.squad && from.squad !== q ? from.squad : null,
+        aim = a && from.target;
+      s.view.onUnitHit(q, a, !!a && ((!!aim && (aim === u || aim.squad === q)) || a.foe === q));
+    };
     w.onDeath = u => {
       if (before) before(u);
       const q = u.squad;
@@ -546,7 +558,13 @@ export class LandScripts {
         } else for (const q of l) march(w, q, x, y, !!attack);
       },
       attack: (us, t) => {
-        const l = squads(us).filter(q => !later(q, () => this.cmd().attack([q], t)));
+        const all = squads(us).filter(q => !later(q, () => this.cmd().attack([q], t))),
+          // an attack on a unit of its own team (a plan sending a task force to a friendly structure) is an attack-move
+          // to it: closing on a target it will never shoot would leave the squad pressing into it for good
+          own = q => t.side >= 0 && w.ally(q.side, t.side),
+          l = all.filter(q => !own(q));
+        for (const q of all) if (own(q)) march(w, q, t.x, t.y, true);
+        if (!l.length) return;
         if (t.members && t.members.length) {
           for (const q of l) q.march = q.post = null;
           if (l.length > 1) w.attackGroup(l, t);
@@ -720,17 +738,27 @@ export class LandScripts {
     };
   }
 
-  spawnNow(type, player, at) {
-    const w = this.game.world,
-      o = w.isOpen(at.x, at.y) ? at : w.nearestOpen(at.x, at.y) || at;
+  // With all, every squad the spawn makes (a company can be several), as Spawn_Unit returns them; otherwise the first.
+  spawnNow(type, player, at, all = false) {
+    const w = this.game.world;
+    if ([...type.list('Behavior'), ...type.list('LandBehavior')].some(name => /^CAPTURE_POINT$/i.test(name))) {
+      // a capture point made by a script (the field base pads EaW-X puts on every reinforcement point) is set up
+      // as the map would have placed it, so it can be captured and, if it is a pad, built on
+      const side = player && player.id >= 0 && player.id < w.factions.length ? player.id : -1;
+      w.addCapturePoint({ type, pos: [at.x, at.y, w.groundZ(at.x, at.y)], rot: [0, 0, 0], scale: 1 }, side, { madeByScript: true });
+      return null;
+    }
+    const o = w.isOpen(at.x, at.y) ? at : w.nearestOpen(at.x, at.y) || at;
     const hostile = !!player && player === w.hostilePlayer;
     w.spawning = null;
     w.spawn(type.name, o.x, o.y, 0, hostile ? w.wild : player.id).catch(e => console.warn('script spawn', type.name, e));
-    const q = w.spawning?.[0],
+    const made = w.spawning || [],
+      q = made[0],
       by = this.host?.current?.e;
     if (q) q.scriptPosition = { x: o.x, y: o.y, z: at.z, preserveFormation: true };
-    if (q && hostile) q.native = true;
-    if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by);
+    if (hostile) for (const s of made) s.native = true;
+    if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by, made);
+    if (all) return made.slice();
     return q || null;
   }
 

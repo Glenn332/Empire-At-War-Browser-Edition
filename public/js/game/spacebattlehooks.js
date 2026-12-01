@@ -100,8 +100,14 @@ export function hookBattle(w, events, spawns) {
     if (this.world === w) events.push(['unit', 'playAnim', [{ $u: this.id }, kind, plain(opts)]]);
     return play.call(this, kind, opts);
   };
+  const rest = Unit.prototype.restPose;
+  Unit.prototype.restPose = function () {
+    if (this.world === w) events.push(['unit', 'restPose', [{ $u: this.id }]]);
+    return rest.call(this);
+  };
   return () => {
     Unit.prototype.playAnim = play;
+    Unit.prototype.restPose = rest;
   };
 }
 
@@ -125,6 +131,7 @@ export function stepRecord(w, rec, spawns, events) {
       pads: rec.pads,
       props: rec.props,
       teams: rec.teams,
+      roster: rec.roster,
       state: rec.world_,
       fresh: rec.fresh.slice(),
       spawns: spawns.splice(0),

@@ -11,13 +11,15 @@ import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
-import { Instances } from './instances.js';
+import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
+import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
+import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -303,16 +305,47 @@ export class CameraRig {
 const RING_GRID = 8,
   RING_GRID_BIG = 32,
   RING_BIG = 80;
+const ADDITIVE_MODES = new Set(['ADDITIVE', 'DEPTHSPRITE_ADDITIVE']),
+  MODULATE_MODES = new Set(['MODULATE', 'DEPTHSPRITE_MODULATE']);
+// How a blob material reaches the screen, as the original game's shaders draw each Render_Mode: ALPHA blends the
+// texture times the color over the ground; ADDITIVE adds it; MODULATE multiplies the ground by the texture plus the
+// color (white parts leave the ground as it is, dark parts take the color); OPAQUE covers it. A stencil-masked
+// material (a selection ring) shows its ring texture in its own colors, outside its mask.
+function blobMaterial(texture, color, mode, masked) {
+  const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  if (masked) {
+    mat.color.set(0xffffff);
+    return mat;
+  }
+  if (ADDITIVE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.OneFactor;
+    mat.blendDst = THREE.OneFactor;
+  } else if (MODULATE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.ZeroFactor;
+    mat.blendDst = THREE.SrcColorFactor;
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\n\tgl_FragColor = vec4( min( vec3( 1.0 ), sampledDiffuseColor.rgb + diffuse ), 1.0 );'
+      );
+    };
+    mat.customProgramCacheKey = () => 'blob-modulate';
+  } else if (mode === 'OPAQUE') mat.transparent = false;
+  return mat;
+}
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID) {
+  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = GROUND_MARK_LIFT) {
     this.max = max;
+    this.lift = lift;
     this.ground = ground;
     this.G = grid;
     this.textures = [texture, mask].filter(Boolean);
     this.points = (grid + 1) * (grid + 1);
     this.tris = grid * grid * 2;
     const geo = ground ? this.drapedGeometry(max) : new THREE.PlaneGeometry(1, 1);
-    const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = blobMaterial(texture, color, mode, !!mask);
     if (ground) {
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
@@ -334,7 +367,7 @@ class RingBatch {
         vertexShader:
           'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
         fragmentShader:
-          'uniform sampler2D map; varying vec2 vUv; void main() { vec4 t = texture2D(map, vUv); if (max(t.r, max(t.g, t.b)) * t.a < 0.5) discard; gl_FragColor = vec4(0.0); }',
+          'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a <= 0.5) discard; gl_FragColor = vec4(0.0); }',
         transparent: true,
         colorWrite: false,
         depthWrite: false,
@@ -408,7 +441,7 @@ class RingBatch {
         G = this.G,
         c = Math.cos(heading) * size,
         s = Math.sin(heading) * size;
-      const lift = Math.max(0.6, z - this.ground(x, y));
+      const lift = Math.max(this.lift, z - this.ground(x, y));
       let k = this.n++ * this.points * 3;
       for (let j = 0; j <= G; j++)
         for (let i = 0; i <= G; i++) {
@@ -454,6 +487,15 @@ class RingBatch {
   }
 }
 const _beamFrom = new THREE.Vector3();
+// Beam_Texture_Name and Num_Anim_Frames of the unit's Super_Laser_Ability, read once per ability.
+function superLaserLook(unit) {
+  const def = unit.abilityState?.('SUPER_LASER')?.def;
+  if (!def) return { texture: 'tractor_beam01.tga', frames: 1 };
+  return (def.beamLook ??= {
+    texture: def.spec?.val('Beam_Texture_Name').trim() || 'tractor_beam01.tga',
+    frames: def.spec?.num('Num_Anim_Frames', 1) || 1
+  });
+}
 const boneLocals = new WeakMap();
 const boneLocal = (u, name, bone) => {
   let m = boneLocals.get(u.model);
@@ -525,15 +567,14 @@ export class SelectionRings {
       .str('Selection_Blob_RGBA')
       .split(',')
       .map(v => parseFloat(v) / 255);
-    this.color = (
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
-    ).lerp(new THREE.Color(1, 1, 1), 0.5);
+    // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
+    this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
   }
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '');
+  batch(name, own, big = false, tint = null) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
@@ -542,10 +583,12 @@ export class SelectionRings {
     b = new RingBatch(
       big ? 64 : own ? 1024 : 256,
       tex(m.ring),
-      own ? this.color : new THREE.Color(1, 1, 1),
+      tint || (own ? this.color : new THREE.Color(1, 1, 1)),
       m.mask ? tex(m.mask) : null,
       this.ground,
-      big ? RING_GRID_BIG : RING_GRID
+      big ? RING_GRID_BIG : RING_GRID,
+      m.mode,
+      GROUND_MARK_LIFT
     );
     this.scene.add(b.mesh);
     if (b.mask) this.scene.add(b.mask);
@@ -564,10 +607,26 @@ export class SelectionRings {
     const b = this.batch(name, own, !!this.ground && size > RING_BIG);
     if (b) b.add(x, y, z, size, heading);
   }
+  // A named blob material (a heal radius overlay) drawn as a disc of the given diameter, untinted.
+  addBlob(name, x, y, z, size) {
+    if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
+    const b = this.batch(name, false, !!this.ground && size > RING_BIG);
+    if (b) b.add(x, y, z, size, 0);
+  }
+  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn
+  // under it at all times in the faction's Selection_Blob_RGBA, flat on the ground like a shadow blob.
+  addHighlight(name, x, y, z, size, heading) {
+    if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
+    const b = this.batch(name, true, false, this.color);
+    if (b) b.add(x, y, z, size, heading);
+  }
   end() {
     for (const b of this.batches.values()) b.end();
   }
 }
+// how far a mark draped on the ground (a land selection ring, highlight mark or radius overlay) sits over the terrain;
+// the depth offset keeps it in front of the ground
+const GROUND_MARK_LIFT = 0.05;
 
 let blobMaterials = null;
 export async function loadBlobMaterials() {
@@ -580,7 +639,11 @@ export async function loadBlobMaterials() {
         const name = m.attrs.name || m.attrs.Name;
         const masked = /stencilmasked/i.test(m.val('Shader_Name')) && m.val('Texture_Name_2');
         if (name)
-          blobMaterials.set(name.toUpperCase(), { ring: masked || m.val('Texture_Name'), mask: masked ? m.val('Texture_Name') : '' });
+          blobMaterials.set(name.toUpperCase(), {
+            ring: masked || m.val('Texture_Name'),
+            mask: masked ? m.val('Texture_Name') : '',
+            mode: m.val('Render_Mode').trim().toUpperCase() || 'MODULATE'
+          });
       }
   return blobMaterials;
 }
@@ -656,6 +719,8 @@ export class Renderer {
 
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
+    this.fxParticles?.dispose();
+    this.instances?.jobs?.stop();
     this.post.resize(1, 1);
     if (this.shadows) {
       this.shadows.target.depthTexture.dispose();
@@ -667,6 +732,7 @@ export class Renderer {
     if (keep) return this.renderer;
     if (this.gpu) this.gpu.dispose();
     else {
+      releaseRenderer(this.renderer);
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }
@@ -968,7 +1034,11 @@ export class Renderer {
             sh.scene.add(im);
             b.im = im;
           }
-          m.matrixWorld.toArray(b.im.instanceMatrix.array, b.n++ * 16);
+          // A static unit's parts are placed from its matrix for this frame: the parts' own world matrices are only
+          // brought up to date by the camera pass, which runs after this one, so shadows trailed a frame behind.
+          const e = m.userData.instEntry;
+          if (e && u.instStatic && u.obj.parent === this.scene) mulInto(b.im.instanceMatrix.array, b.n++ * 16, u.obj.matrix.elements, e.local.elements);
+          else m.matrixWorld.toArray(b.im.instanceMatrix.array, b.n++ * 16);
         }
       }
     for (const [g, b] of batches) {
@@ -1009,6 +1079,9 @@ export class Renderer {
           if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type);
         }
       else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type);
+      // A selected healer shows its Heal_Range_Blob_Material over the area it mends.
+      const h = !s.isSquad && own ? s.heal : null;
+      if (h && h.blob && h.range > 0) r.addBlob(h.blob, s.x, s.y, s.z + (s.ringZ || 0), h.range * 2);
     }
     r.end();
   }
@@ -1542,7 +1615,8 @@ export class Renderer {
         f.rot = V.heading + Math.PI / 2;
         f.roll = ro;
         f.pitch = pi;
-        f.scale = 1;
+        // An effect on the model's bones is as large as the model (Scale_Factor).
+        f.scale = u.scale || 1;
         f.vx = c * u.speed * cp;
         f.vy = s * u.speed * cp;
         f.vz = u.speed * sp;
@@ -2031,8 +2105,14 @@ export class Renderer {
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
-        const seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden;
-        if (u.obj.visible !== seen && !(u.isPad && u.padChild)) u.obj.visible = seen;
+        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden;
+        // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
+        // asteroid stays in view as the viewer last saw it.
+        if (seen && u.isPad && u.padChild) {
+          const c = u.padChild;
+          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && c.player.team !== world.viewer.team && !(c.seenBy & viewer));
+        }
+        if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
         if (u.inNebula || u.haze) this.updateHaze(u, dt);
         if (u.modeProxies)
@@ -2042,13 +2122,14 @@ export class Renderer {
               u.pendingProxies.push(px);
             }
         if (u.pendingProxies.length) u.pendingProxies = u.pendingProxies.filter(px => !this.attachProxy(u, px));
-        _sphere.center.set(u.x, u.y, u.z || 0);
-        _sphere.radius = Math.max((u.visualRadius || 50) * 2.5, u.fxReach);
-        const inView = _frustum.intersectsSphere(_sphere) || this.castsShadowInView(u);
-        if (u.buildAnim && u.construction) {
-          if (inView) u.buildAnim.seek(1 - u.construction.left / u.construction.total);
-        } else if (u.anim) {
-          if (!inView) u.animOwed = (u.animOwed || 0) + dt;
+        // Only an animated unit asks whether it is in view; most units in a big battle are fighters that never do.
+        if ((u.buildAnim && u.construction) || u.anim) {
+          _sphere.center.set(u.x, u.y, u.z || 0);
+          _sphere.radius = Math.max((u.visualRadius || 50) * 2.5, u.fxReach);
+          const inView = _frustum.intersectsSphere(_sphere) || this.castsShadowInView(u);
+          if (u.buildAnim && u.construction) {
+            if (inView) u.buildAnim.seek(1 - u.construction.left / u.construction.total);
+          } else if (!inView) u.animOwed = (u.animOwed || 0) + dt;
           else {
             if (!u.anim.step(dt + (u.animOwed || 0))) u.anim = null;
             u.animOwed = 0;
@@ -2056,8 +2137,6 @@ export class Renderer {
         }
         if (u.turrets.length) this.aimTurrets(u, dt);
         if (u.model && u.model.billboards.length) updateBillboards(u.model, cam);
-        const c = Math.cos(u.heading),
-          s = Math.sin(u.heading);
         if (u.shieldMesh) {
           const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
@@ -2067,7 +2146,7 @@ export class Renderer {
           const on = !u.hyper && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !u.hyper) {
+        if (u.isMobile && !u.hyper && u.engineGlows.length) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const V = u.view || u,
             c = Math.cos(V.heading),
@@ -2089,6 +2168,7 @@ export class Renderer {
             sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
+        if (!u.smokingPoints) continue;
         for (const hp of u.hardpoints) {
           if (hp.alive || !hp.smoke) continue;
           if (Math.random() < dt * 5) {
@@ -2115,8 +2195,10 @@ export class Renderer {
     for (const a of this.idlers) a.step(dt);
     for (const inst of this.sceneryBillboards) updateBillboards(inst, cam);
     if (this.clones.length) this.updateClones(dt);
-    const pulls = (this.pulls ||= []);
+    const pulls = (this.pulls ||= []),
+      superLasers = (this.superLaserList ||= []);
     pulls.length = 0;
+    superLasers.length = 0;
     if (world)
       for (const b of world.beams) {
         const a = b.a,
@@ -2134,6 +2216,11 @@ export class Renderer {
             : _beamFrom.set(a.x, a.y, (a.z ?? 0) + (b.bone ? 0 : (a.height || 0) * 0.3));
         if (b.kind === 'tractor') {
           pulls.push({ a, b: t, from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz) });
+          continue;
+        }
+        if (b.kind === 'superlaser') {
+          const look = superLaserLook(a);
+          superLasers.push({ from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz), width: b.width, color: b.color, ...look });
           continue;
         }
         bolts.add(
@@ -2154,6 +2241,7 @@ export class Renderer {
     if (lit) lit.end();
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
+    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
     bolts.end();
     pills.end();

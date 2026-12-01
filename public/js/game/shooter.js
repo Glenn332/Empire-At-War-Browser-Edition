@@ -25,6 +25,10 @@ import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
 
+// Company spawners and other unselectable script objects, by type: never soldiers.
+const DUMMY_TYPES = new WeakMap();
+// A soldier on foot: infantry, or anything that walks as infantry (droids some mods give only a Droid category).
+const soldier = u => !!u && (u.kind === 'INFANTRY' || (!!u.foot && !u.structure && !u.flies));
 const REACH = 1600,
   STRAY = 500,
   SENS = 0.0022,
@@ -113,7 +117,7 @@ const REACH = 1600,
   LOCK = { cone: 0.09, time: 1.2, damage: 1.5, reach: 1.1 },
   SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18 },
   HEAVY = { heat: 0.55 },
-  HERO = { points: 1500, drain: 1 / 150, kill: 0.08 },
+  HERO = { points: 1500, drain: 1 / 150, kill: 0.08, landingWait: 90 },
   SQUAD_SPAWN = { calm: 5, max: 4 },
   AUDIO = { air: 300, airMin: 1800, muffle: 700, quiet: 0.55, occReach: 2500, hrtf: 1500, wetMax: 0.4, wetTick: 0.5, whiz: 35, whizGap: 120, stride: 15, stepReach: 150, stepMax: 6, fight: 900, verb: 1.6 },
   STEP_SFX = { grass: 'GRASS', snow: 'SNOW', ice: 'SNOW', water: 'WATER', concrete: 'CONCRETE', mud: 'MUD' },
@@ -297,6 +301,9 @@ const SHOOTER_CSS = `
 .sh-card:hover:not(.locked) { filter: brightness(1.25); }
 .sh-card.on { outline: 2px solid var(--eaw-gold); outline-offset: -1px; filter: brightness(1.3); }
 .sh-icon { width: calc(54px * var(--eaw-k, 1)); height: calc(54px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; outline: 1px solid rgba(195,171,2,.55); }
+.sh-group { grid-column: 1 / -1; margin-top: 4px; padding-bottom: 2px; border-bottom: 1px solid rgba(195,171,2,.35); font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-bold); letter-spacing: .06em; color: var(--eaw-gold); }
+.sh-group:first-child { margin-top: 0; }
+.sh-group:empty { margin-top: 2px; }
 .sh-cname { max-width: 100%; text-align: center; line-height: 1.2; min-height: 2.4em; overflow-wrap: anywhere; }
 .sh-cost { font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-list); color: var(--eaw-gold); }
 .sh-detail { display: flex; gap: 12px; margin-top: 10px; padding: 6px 8px; }
@@ -368,6 +375,8 @@ export class Shooter {
     this.game = game;
     this.world = game.world;
     this.me = game.me;
+    // Set now, not on the first tick: the start forces' company spawners run their scripts before that.
+    if (this.world) this.world.onScriptSpawn = (q, by, made) => this.scriptSpawned(q, by, made);
     this.body = null;
     this.rideQ = null;
     this.state = 'deploy';
@@ -430,6 +439,12 @@ export class Shooter {
     this.remotes = new Map();
     this.peerDealt = new WeakMap();
     this.bornOf = new WeakMap();
+    this.siblingOf = new WeakMap();
+    this.madeBy = new WeakMap();
+    this.sizedBy = new WeakSet();
+    this.studied = new WeakSet();
+    this.mute = new WeakSet();
+    this.spent = new Set();
     this.kept = new WeakSet();
     this.pendingDummies = [];
     this.singles = new WeakSet();
@@ -540,6 +555,7 @@ export class Shooter {
     this.hqs = new Map();
     this.respawns = [];
     this.spawningN = [];
+    this.carsComing = [];
     this.optionsAt = [];
     this.options = [];
     this.noFootClass = [];
@@ -584,8 +600,15 @@ export class Shooter {
   }
 
   made(q) {
+    for (const m of q.members) this.veil(m);
     if (this.netClient) return;
     this.learnDummy(q);
+    this.learnSibling(q);
+    if (this.mute.has(q) && q.members[0]) {
+      this.mute.delete(q);
+      this.discard(q);
+      return;
+    }
     if (this.extra(q) || this.trim(q)) return;
     const u = q.members[0];
     for (const m of q.members) {
@@ -602,15 +625,46 @@ export class Shooter {
   }
 
   isDummy(t) {
-    return !!t && !!t.str('Lua_Script') && !/\bSELECTABLE\b/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'));
+    if (!t) return false;
+    let v = DUMMY_TYPES.get(t);
+    if (v === undefined) DUMMY_TYPES.set(t, (v = !!t.str('Lua_Script') && !/\bSELECTABLE\b/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'))));
+    return v;
   }
 
-  scriptSpawned(q, by) {
+  scriptSpawned(q, by, made = null) {
     const lead = by.members ? by.members[0] : by,
       t = by.scriptType || (lead && lead.type) || by.type;
     if (!this.isDummy(t)) return;
-    this.bornOf.set(q, { t, by: by.squad || by });
+    const from = by.squad || by;
+    // A company spawner that has made its company is done: Battlefront gives it no part to play after that.
+    if (from.members && !from.members.some(m => m.structure)) this.spent.add(from);
+    if (this.studied.has(from)) {
+      for (const sq of made || [q]) {
+        this.siblingOf.set(sq, t);
+        this.learnSibling(sq);
+        if (sq.members[0]) this.discard(sq);
+        else this.mute.add(sq);
+      }
+      return;
+    }
+    this.bornOf.set(q, { t, by: from });
+    this.madeBy.set(from, (made || [q]).slice());
+    // The rest of the company the script made: only their soldier kinds are learned.
+    for (const sq of made || [])
+      if (sq !== q) {
+        this.siblingOf.set(sq, t);
+        if (sq.members[0]) this.learnSibling(sq);
+      }
     if (q.members[0]) this.learnDummy(q);
+  }
+
+  learnSibling(q) {
+    const t = this.siblingOf.get(q);
+    if (!t || !q.members[0]) return;
+    this.siblingOf.delete(q);
+    let L = this.dummyOf.get(t);
+    if (!L) this.dummyOf.set(t, (L = new Map()));
+    for (const x of q.members) if (!x.structure && !this.isDummy(x.type)) L.set(x.type, (L.get(x.type) || 0) + 1);
   }
 
   learnDummy(q) {
@@ -624,7 +678,9 @@ export class Shooter {
     if (byGid) C.byUnit.set(m, byGid);
     let L = this.dummyOf.get(b.t);
     if (!L) this.dummyOf.set(b.t, (L = new Map()));
-    L.set(m.type, (L.get(m.type) || 0) + 1);
+    // Every soldier the spawner's company makes, not only the lead: a platoon of sergeant, riflemen and
+    // rocketeers offers each of them as a class.
+    for (const x of q.members) if (!x.structure && !this.isDummy(x.type)) L.set(x.type, (L.get(x.type) || 0) + 1);
     const now = this.world.time;
     this.pendingDummies = this.pendingDummies.filter(p => now < p.until);
     const p = this.pendingDummies.find(p => p.take && p.by === b.by);
@@ -653,6 +709,39 @@ export class Shooter {
     return best;
   }
 
+  // One class card per kind of soldier a company holds (a platoon of sergeant, riflemen and rocketeers
+  // gives three cards), so the player picks the soldier itself. Companies of one kind, vehicles and
+  // spawners whose soldiers are not known yet keep a single card.
+  splitCard(base, units, lead) {
+    const kinds = [];
+    if (base.foot)
+      for (const u of units || [])
+        if (u && !kinds.includes(u) && !this.isDummy(u) && /infantry/i.test(u.str('MovementClass')) && !inCategory(u, 'HERO') && !inCategory(u, 'VEHICLE') && !u.bool('Is_Named_Hero')) kinds.push(u);
+    if (kinds.length < 2) return [[base.gid ? 'gid:' + base.gid : base.company.name, { ...base, unit: lead, units }]];
+    return kinds.map(u => [(base.gid ? 'gid:' + base.gid : base.company.name) + '>' + u.name, { ...base, unit: u, units: [u] }]);
+  }
+
+  addCards(out, base, units, lead) {
+    for (const [key, c] of this.splitCard(base, units, lead)) {
+      if (out.has(key)) continue;
+      // The same soldier offered by two companies shows once.
+      if (!base.gid && c.units.length === 1 && c.unit !== c.dummy && [...out.values()].some(x => x.unit === c.unit && !x.hero && !x.vehicle)) continue;
+      out.set(key, c);
+    }
+  }
+
+  // Two soldiers of one company with the same name (a rifleman and a grenade variant) get the part of the
+  // type name that tells them apart.
+  cardLabel(c, cls) {
+    const name = this.cardName(c);
+    if (c.hero || c.heroSpawn || c.vehicle) return name;
+    const twins = cls.filter(x => x !== c && x.company === c.company && !x.hero && !x.heroSpawn && !x.vehicle && this.cardName(x) === name);
+    if (!twins.length) return name;
+    const sets = twins.map(x => new Set(x.unit.name.toLowerCase().split('_'))),
+      extra = c.unit.name.split('_').filter(p => p && sets.every(S => !S.has(p.toLowerCase())));
+    return extra.length ? `${name} (${extra.join(' ')})` : name;
+  }
+
   cardName(c) {
     return c.dummy && c.unit === c.dummy ? this.nameOf(c.company) : this.nameOf(c.unit);
   }
@@ -661,14 +750,15 @@ export class Shooter {
     const w = this.world,
       m = q.members[0];
     if (this.spawning || this.kept.has(q) || !m || q.side < 0 || q.side === w.wild || q.native || q.structure || m.structure || !(m.speed > 0)) return false;
-    const b = this.bornOf.get(q);
-    if (b && this.singles.has(b.by) && this.firstOf.get(b.by) === q) return false;
+    if (inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) return false;
+    // A company spawner takes no soldier slot; trimming it would lose its whole company. The soldiers it makes
+    // are trimmed like any others.
+    if (this.isDummy(m.type)) return false;
     if (m.foot) {
       const queued = this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
       if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + queued <= this.fieldCap(q.side)) return false;
     } else {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
-      if (inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) return false;
       let n = 0;
       for (const u of w.units) if (!u.dead && !u.gone && u.side === q.side && !u.foot && !u.structure && u.speed > 0 && (u.kind === 'VEHICLE' || u.kind === 'AIR') && !u.squad?.native) n++;
       if (n <= BOT_RESPAWN.maxVehicles) return false;
@@ -686,18 +776,36 @@ export class Shooter {
   }
 
   probe(c, side) {
-    const d = c.dummy;
-    if (!d || c.unit !== d || this.realOf(d)) return;
-    const seen = (this.probing ||= new Set());
-    if (seen.has(d)) return;
-    seen.add(d);
+    if (c.dummy && c.unit === c.dummy) this.study(c.dummy, side);
+  }
+
+  // Learns which soldiers a company spawner makes without anyone seeing it: the spawner is spawned hidden
+  // at the side's base, and whatever its script makes is read and removed before it is drawn.
+  study(d, side) {
+    if (!d || this.realTypes(d) || this.netClient) return;
+    const seen = (this.probing ||= new Set()),
+      key = d.name + '@' + side;
+    if (seen.has(key)) return;
+    seen.add(key);
     const w = this.world,
       h = this.home(side) || this.hq(side);
-    if (!h) return;
+    if (!h) return seen.delete(key);
     const o = w.nearestOpen(h.x, h.y) || h;
-    Promise.resolve(this.spawnKept(d.name, o.x, o.y, 0, side))
-      .then(q => this.single(q))
-      .catch(() => null);
+    w.spawning = null;
+    Promise.resolve(w.spawn(d.name, o.x, o.y, 0, side)).catch(() => null);
+    for (const q of w.spawning || []) {
+      this.kept.add(q);
+      this.studied.add(q);
+      for (const m of q.members) this.veil(m);
+    }
+  }
+
+  // A company spawner has no body to show: it stays hidden and out of targeting until it is removed.
+  veil(m) {
+    if (!m || m.structure || !this.isDummy(m.type)) return;
+    m.netHidden = true;
+    m.untargetable = true;
+    if (m.holder) m.holder.visible = false;
   }
 
   single(q) {
@@ -994,7 +1102,7 @@ export class Shooter {
       cb = this.game.setup.campaign,
       book = this.game.invasionBook;
     if (!C || C.ready || !cb || !book || book.pending) return;
-    const mult = +globalThis.shooterConquest > 0 ? +globalThis.shooterConquest : CONQUEST.mult;
+    const mult = this.conquestMult();
     for (const sideRec of [cb.attacker, cb.defender]) {
       for (const rec of sideRec.units || []) {
         const t = db.type(rec.type);
@@ -1033,9 +1141,28 @@ export class Shooter {
       book = this.game.invasionBook;
     if (!C?.ready || !book) return;
     for (const [gid, squads] of book.companies) {
-      if (!C.pools.has(gid)) continue;
-      for (const q of squads || []) for (const m of q.members) if (!C.byUnit.has(m)) C.byUnit.set(m, gid);
+      const P = C.pools.get(gid);
+      if (!P) continue;
+      for (const q of squads || []) {
+        for (const m of q.members) if (!C.byUnit.has(m)) C.byUnit.set(m, gid);
+        // A company that arrives as a spawner: the soldiers its script made belong to the same company, and the
+        // company is as big as what was made (the data lists one spawner, so the pool started at one soldier).
+        const made = this.madeBy.get(q);
+        if (!made) continue;
+        for (const sq of made) for (const m of sq.members) if (!C.byUnit.has(m) && !this.isDummy(m.type)) C.byUnit.set(m, gid);
+        if (this.sizedBy.has(q) || !made.every(sq => sq.members.length || sq.dead || sq.scriptDespawned)) continue;
+        this.sizedBy.add(q);
+        const extra = made.reduce((a, sq) => a + Math.max(1, sq.expected || sq.members.length || 1), 0) - 1;
+        if (extra > 0) {
+          P.size += extra;
+          P.lives += Math.round(extra * this.conquestMult());
+        }
+      }
     }
+  }
+
+  conquestMult() {
+    return +globalThis.shooterConquest > 0 ? +globalThis.shooterConquest : CONQUEST.mult;
   }
 
   conquestTally() {
@@ -1064,6 +1191,13 @@ export class Shooter {
     for (let s = 0; s < T.length; s++) if (sum.has(this.ticketTeam(s))) T[s] = sum.get(this.ticketTeam(s));
   }
 
+  // A pool's soldiers, with its spawner swapped for the soldiers its script was seen to make.
+  poolUnits(P) {
+    if (!P.dummy) return P.units;
+    const real = this.realTypes(P.dummy);
+    return real ? [...P.units.filter(u => u !== P.dummy && !this.isDummy(u)), ...real] : P.units;
+  }
+
   conquestClasses(side) {
     const C = this.conquest,
       out = [];
@@ -1072,15 +1206,19 @@ export class Shooter {
       if (P.side !== side) continue;
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
       if (spare <= 0) continue;
-      const k = P.units[0];
-      out.push({ company: P.type, unit: k, units: P.units, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy });
+      const units = this.poolUnits(P);
+      for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) out.push(c);
     }
     return out;
   }
 
   crewType(side) {
     const C = this.conquest;
-    for (const P of C?.pools.values() || []) if (P.side === side && P.units[0]) return P.units[0];
+    for (const P of C?.pools.values() || []) {
+      if (P.side !== side) continue;
+      const k = this.poolUnits(P).find(u => !this.isDummy(u));
+      if (k) return k;
+    }
     const faction = String(this.game.factions[side] || '').toUpperCase();
     let best = null,
       bc = Infinity;
@@ -1133,6 +1271,25 @@ export class Shooter {
     q.members.length = 0;
   }
 
+  // What each company spawner was seen to make, for clients, which run no scripts: [spawner, [soldier, count]...].
+  netDummyRows() {
+    if (!this.dummyOf.size) return null;
+    return [...this.dummyOf].map(([t, L]) => [t.name, ...[...L].map(([k, n]) => [k.name, n])]);
+  }
+
+  learnNet(rows) {
+    for (const row of rows) {
+      const t = Array.isArray(row) && db.type(String(row[0]));
+      if (!t) continue;
+      const L = new Map();
+      for (const [name, n] of row.slice(1)) {
+        const k = db.type(String(name));
+        if (k) L.set(k, +n || 1);
+      }
+      if (L.size) this.dummyOf.set(t, L);
+    }
+  }
+
   netClassRows() {
     const C = this.conquest,
       out = {};
@@ -1140,7 +1297,8 @@ export class Shooter {
     for (const P of C.pools.values()) {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
       if (spare <= 0 || !P.units[0]) continue;
-      (out[P.side] ||= []).push([P.type.name, P.units[0].name, spare, P.gid]);
+      const units = this.poolUnits(P);
+      for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) (out[P.side] ||= []).push([P.type.name, c.unit.name, spare, P.gid]);
     }
     return out;
   }
@@ -1876,7 +2034,7 @@ export class Shooter {
 
   ready(u, t, wp) {
     if (u.foot && !u.pilot && u.once === 'attack' && this.world.time < u.onceEnd && !(wp && wp.left > 0) && this.meleeOf(u)) return false;
-    if (u.kind !== 'INFANTRY' || !t || !this.aiShooter(u)) return true;
+    if (!soldier(u) || !t || !this.aiShooter(u)) return true;
     if (this.rocketsLeft(u) <= 0) return false;
     if ((u.v || 0) > 2 || (t.x !== undefined && !t.spot && !this.sees(u, t))) return false;
     const now = this.world.time;
@@ -1903,7 +2061,7 @@ export class Shooter {
     if (!t || t.structure || !this.aiShooter(u)) return;
     const now = this.world.time,
       a = this.aimOf.get(u),
-      on = a && a.t === t ? now - a.since : u.kind === 'INFANTRY' ? 0 : ACC.settleT * 0.6,
+      on = a && a.t === t ? now - a.since : soldier(u) ? 0 : ACC.settleT * 0.6,
       ts = Math.hypot(t.mvx || 0, t.mvy || 0),
       os = Math.hypot(u.mvx || 0, u.mvy || 0),
       far = 0.6 + 0.8 * Math.min(1.5, dist / Math.max(60, u.range || dist)),
@@ -1942,7 +2100,7 @@ export class Shooter {
       w = this.world;
     if (!f || f.side < 0 || f.x === undefined) return;
     const t = s.target;
-    if (t && t !== s.struck && !t.dead && t.x !== undefined && t.kind === 'INFANTRY' && this.bots.has(t) && w.enemy(t, f)) this.suppress(t, f);
+    if (t && t !== s.struck && !t.dead && t.x !== undefined && soldier(t) && this.bots.has(t) && w.enemy(t, f)) this.suppress(t, f);
     const N = SUPP.near;
     for (const u of this.bots.keys()) {
       if (u === t || u === s.struck || u.dead || Math.abs(u.x - s.x) > N || Math.abs(u.y - s.y) > N) continue;
@@ -2396,7 +2554,7 @@ export class Shooter {
       if (e === cur) s -= 0.3;
       if (e === st.attacker && now - (st.attackedAt || -99) < 4) s -= 0.6;
       if (e.structure) s += 0.4;
-      if (anti) s += e.kind === 'INFANTRY' ? 0.25 : e.structure ? 0 : -0.8;
+      if (anti) s += soldier(e) ? 0.25 : e.structure ? 0 : -0.8;
       return s;
     };
     for (let i = 0; i < near.length && i < 8; i++) {
@@ -2573,7 +2731,7 @@ export class Shooter {
   }
 
   eyeOf(u) {
-    return u.z + (u.kind === 'INFANTRY' ? this.heightOf(u) * 0.9 : Math.max(u.aimZ || 0, u.hitRadius * 0.6, 6));
+    return u.z + (soldier(u) ? this.heightOf(u) * 0.9 : Math.max(u.aimZ || 0, u.hitRadius * 0.6, 6));
   }
 
   sees(u, e) {
@@ -2595,10 +2753,10 @@ export class Shooter {
       T = w.terrain,
       ex = u.x,
       ey = u.y,
-      ez = u.kind === 'INFANTRY' ? u.z + this.heightOf(u) * MUZZLE : this.eyeOf(u),
+      ez = soldier(u) ? u.z + this.heightOf(u) * MUZZLE : this.eyeOf(u),
       tx = e.x,
       ty = e.y,
-      tz = e.structure ? e.z + Math.max(8, e.hitRadius * 0.5) : e.z + (e.kind === 'INFANTRY' ? this.heightOf(e) * MUZZLE : Math.max(e.aimZ || 0, 6)),
+      tz = e.structure ? e.z + Math.max(8, e.hitRadius * 0.5) : e.z + (soldier(e) ? this.heightOf(e) * MUZZLE : Math.max(e.aimZ || 0, 6)),
       dx = tx - ex,
       dy = ty - ey,
       d = Math.hypot(dx, dy);
@@ -2641,7 +2799,7 @@ export class Shooter {
   }
 
   footTaken(u) {
-    if (u.kind !== 'INFANTRY' || u.structure || !u.type) return 1;
+    if (!soldier(u) || u.structure || !u.type) return 1;
     const t = u.type,
       m = (this.softFoot ||= new WeakMap());
     let k = m.get(t);
@@ -2652,14 +2810,14 @@ export class Shooter {
   hitScale(s, hit) {
     const b = this.body;
     if (s.from && s.from.remote) {
-      if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
+      if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
       s.head = true;
       return HEAD;
     }
     if (!b || s.from !== b) return 1;
     let k = this.scopedShots.has(s) ? SCOPE.damage : 1;
-    if (this.role === 'rocket' && hit.kind !== 'INFANTRY' && !hit.structure) k *= LOCK.damage;
-    if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
+    if (this.role === 'rocket' && !soldier(hit) && !hit.structure) k *= LOCK.damage;
+    if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
     this.stats.heads++;
     return HEAD * k;
@@ -3775,16 +3933,16 @@ export class Shooter {
   creditKill(u) {
     const b = this.body,
       now = performance.now(),
-      pts = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car;
+      pts = soldier(u) ? SCORE.foot : SCORE.car;
     if (this.role === 'hero' && b && !b.dead) b.health = Math.min(b.maxHealth, b.health + b.maxHealth * HERO.kill);
     this.killUntil = now + 900;
     this.kills++;
     this.matchScore += pts;
-    this.popup(`${now < this.headUntil && u.kind === 'INFANTRY' ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
+    this.popup(`${now < this.headUntil && soldier(u) ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
   }
 
   creditAssist(u, dealt) {
-    const full = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car,
+    const full = soldier(u) ? SCORE.foot : SCORE.car,
       raw = (Math.min(1, dealt / Math.max(1, u.maxHealth)) * full) / SCORE.assistStep,
       pts = Math.max(SCORE.assistMin, Math.min(Math.round(full * SCORE.assistMax / 100), Math.round(raw) * SCORE.assistStep));
     this.assists++;
@@ -3810,6 +3968,10 @@ export class Shooter {
 
   tick(dt) {
     const w = this.world;
+    for (const q of this.spent) if (!this.pendingDummies.some(p => p.take && p.by === q)) {
+      this.spent.delete(q);
+      if (!q.dead && q.members.length) this.discard(q);
+    }
     if (!this.padsDone && w.points.length) {
       this.padsDone = true;
       this.padLayer();
@@ -3823,7 +3985,7 @@ export class Shooter {
         this.impact(s);
       };
       this.hook();
-      w.onScriptSpawn = (q, by) => this.scriptSpawned(q, by);
+      w.noGarrison = q => this.playerHeld(q);
       const shotWas = w.onShot;
       w.onShot = s => {
         if (shotWas) shotWas(s);
@@ -3851,6 +4013,8 @@ export class Shooter {
           if (!D) this.peerDealt.set(u, (D = new Map()));
           D.set(peerHit, (D.get(peerHit) || 0) + Math.max(0, hp0 - Math.max(0, u.health)));
         }
+        // A company spawner removing itself is bookkeeping, not a loss: no ticket, kill or feed line.
+        if (u.dead && !this.counted.has(u) && this.isDummy(u.type)) this.counted.add(u);
         if (u.dead && !this.counted.has(u)) {
           this.counted.add(u);
           if (u.side >= 0 && !w.ally(u.side, this.me)) {
@@ -3860,8 +4024,8 @@ export class Shooter {
           this.peerCredit(u, from, shot);
           if (u.side >= 0) this.losses[u.side] = (this.losses[u.side] || 0) + 1;
           if (this.tickets && u.side >= 0 && u.side < this.tickets.length && !u.structure)
-            this.spend(u.side, u.kind === 'INFANTRY' ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
-          if (from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && u.kind !== 'INFANTRY' && !u.structure) this.stats.vehicles++;
+            this.spend(u.side, u.foot ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
+          if (from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && !soldier(u) && !u.structure) this.stats.vehicles++;
           if (u.side >= 0 && !u.structure && u.side !== w.wild && !u.squad?.native) this.logKill(from, u);
           this.wrecked(u);
           if (u.structure && !u.squad?.craft) this.rocksDirty = true;
@@ -3875,6 +4039,7 @@ export class Shooter {
     if (this.post && this.post.dead) this.leave(true);
     const b0 = this.body;
     if (this.state === 'alive' && b0 && !b0.dead && !this.rideQ && b0.inside?.thief === b0 && !b0.inside.dead && b0.inside.squad) this.drive(b0.inside.squad);
+    this.keepOutOfOrders(b0);
     if (this.post && b0 && !b0.dead && b0.weapon) {
       const wp = b0.weapon;
       wp.cooldown -= dt;
@@ -3986,6 +4151,7 @@ export class Shooter {
       this.respawnAt = w.time + 0.5;
       this.respawnBots();
     }
+    this.takeLandedHero();
     for (const p of this.pendingDummies)
       if (p.take && w.time >= p.until) {
         const take = p.take;
@@ -4003,7 +4169,7 @@ export class Shooter {
     const w = this.world;
     if (this.state === 'alive' && this.body && this.body.dead) this.died();
     if (this.rideQ && (this.rideQ.dead || !this.rideQ.members.length || this.rideQ.members.every(m => m.dead))) this.leave(true);
-    if (!this.heroSaid && this.matchScore >= this.heroAt) {
+    if (!this.heroSaid && !this.conquest && this.matchScore >= this.heroAt) {
       this.heroSaid = true;
       this.announce('Hero unlocked - choose one at your next deploy', 'good');
     }
@@ -4061,7 +4227,7 @@ export class Shooter {
         bd = CREW_REACH;
       for (const s of w.squads) {
         const m = s.members[0];
-        if (s.side !== q.side || s.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.kind !== 'INFANTRY') continue;
+        if (s.side !== q.side || s.members.length !== 1 || !m || m.dead || m.inside || m.pilot || !soldier(m)) continue;
         if (s.noAI || s.entering || s.arriving || taken.has(m) || inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) continue;
         const d = Math.hypot(m.x - v.x, m.y - v.y);
         if (d < bd) {
@@ -4291,11 +4457,60 @@ export class Shooter {
           b.inside = undefined;
           this.eject(b, { members: [h] }, true);
           h.holds = (h.holds || []).filter(q => q !== b.squad);
-        } else ungarrison(w, h, null, null, b.squad);
+        } else {
+          ungarrison(w, h, null, null, b.squad);
+          this.stepOut(b, h);
+        }
         b.holder.visible = true;
       }
     }
     this.note('');
+  }
+
+  // Garrison orders skip player-held squads (world.noGarrison), but a body that
+  // still ends up inside a garrison some other way counts as sitting in it, so
+  // the Enter / Leave key gets it out.
+  keepOutOfOrders(b) {
+    if (!b || b.dead || this.state !== 'alive') return;
+    if (this.post && b.inside !== this.post) {
+      this.post = null;
+      this.note('');
+    }
+    const h = b.inside;
+    if (!h || this.seated() || h.dead || !h.holds?.includes(b.squad)) return;
+    b.gunner = false;
+    this.post = h;
+    this.note(`${this.nameOf(h.type)}: fire from inside, ${this.keyText('SHOOTER_ENTER')} to get out`);
+  }
+
+  // Leaving a bunker puts the soldier at its door and orders a walk out, but the
+  // player's own body ignores orders and only steps onto walkable ground, so
+  // inside a blocked footprint it could never move again. Place it outside on
+  // the side it came in from.
+  stepOut(u, h) {
+    const w = this.world,
+      need = (u.need & ~3) | 1,
+      ok = (x, y) => this.walkable(x, y, need) && !this.inWall(x, y),
+      f = u.garrisonFrom,
+      a0 = f ? Math.atan2(f.y - h.y, f.x - h.x) : h.heading || 0,
+      r0 = (h.hitRadius || 10) + 12;
+    let o = null;
+    for (let r = r0; !o && r <= r0 + 200; r += 10)
+      for (let i = 0; i < 16 && !o; i++) {
+        const a = a0 + (i & 1 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 8),
+          x = h.x + Math.cos(a) * r,
+          y = h.y + Math.sin(a) * r;
+        if (ok(x, y)) o = { x, y };
+      }
+    if (!o && f && ok(f.x, f.y)) o = f;
+    o ||= w.nearestOpen(h.x, h.y, need);
+    if (!o) return;
+    u.x = o.x;
+    u.y = o.y;
+    u.z = heightAt(w.terrain, u.x, u.y);
+    u.path = [];
+    u.target = null;
+    u.holder.position.set(u.x, u.y, u.z);
   }
 
   nameOf(t) {
@@ -4312,16 +4527,16 @@ export class Shooter {
         for (const [cname, uname, spare, gid] of netCls) {
           const t = db.type(cname),
             k = db.type(uname);
-          if (t && k) out.set('gid:' + gid, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
+          if (t && k && !out.has('gid:' + gid + '>' + uname)) out.set('gid:' + gid + '>' + uname, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
         }
-      else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid, c);
+      else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
       for (const q of w.squads) {
         const m = q.members[0];
         if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
         if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
         out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
       }
-      return [...out.values()];
+      return this.studyCards([...out.values()], side);
     }
     for (const u of w.units) {
       if (u.dead || !u.structure || !w.ally(u.side, side)) continue;
@@ -4340,7 +4555,7 @@ export class Shooter {
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
-        out.set(t.name, { company: t, unit: real || k, units: dummy ? this.realTypes(dummy) || kinds : kinds, foot, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy });
+        this.addCards(out, { company: t, foot, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy }, dummy ? this.realTypes(dummy) || kinds : kinds, real || k);
       }
     }
     const buildsInfantry = [...out.values()].some(c => c.foot);
@@ -4359,13 +4574,64 @@ export class Shooter {
       if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
       out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
     }
-    if (!out.size)
+    // No soldier class from the side's own buildings (it lost the one that trains them, or the faction starts with
+    // only a command center and builds its barracks on pads, which Battlefront's AI never does; vehicle classes do
+    // not count): the infantry companies the faction can train anywhere in a skirmish.
+    if (![...out.values()].some(c => c.foot && !c.hero))
+      for (const t of this.factionCompanies(faction)) {
+        const kinds = t
+            .list('Company_Units')
+            .map(n => db.type(n))
+            .filter(Boolean),
+          k = kinds[0],
+          dummy = this.isDummy(k) ? k : null,
+          real = dummy ? this.realOf(dummy) : null;
+        this.addCards(out, { company: t, foot: true, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy }, dummy ? this.realTypes(dummy) || kinds : kinds, real || k);
+      }
+    // Still none (a faction whose data trains no infantry): the kinds of soldier the side has on the field.
+    if (![...out.values()].some(c => c.foot && !c.hero))
       for (const q of w.squads) {
         const m = q.members[0];
-        if (q.side !== side || !m || m.kind !== 'INFANTRY' || !(m.speed > 0) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
-        out.set(m.type.name, { company: q.type, unit: m.type, cost: 0 });
+        if (q.side !== side || !m || !m.foot || !(m.speed > 0) || this.isDummy(m.type) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
+        out.set(m.type.name, { company: q.type, unit: m.type, units: [m.type], foot: true, cost: 0 });
       }
-    return [...out.values()];
+    return this.studyCards([...out.values()], side);
+  }
+
+  // Platoons whose soldiers are not known yet are studied in the background; their card shows once they are.
+  studyCards(list, side) {
+    let open = false;
+    for (const c of list)
+      if (c.dummy && c.unit === c.dummy) {
+        this.study(c.dummy, side);
+        open = true;
+      }
+    if (!open) return list;
+    const known = list.filter(c => !(c.dummy && c.unit === c.dummy));
+    return known.some(c => c.foot && !c.hero && !c.heroSpawn) ? known : list;
+  }
+
+  factionCompanies(faction) {
+    const C = (this.trainable ||= new Map());
+    let list = C.get(faction);
+    if (list) return list;
+    const seen = new Set();
+    list = [];
+    for (const h of db.types.values()) {
+      if (!h.has('Tactical_Buildable_Objects_Multiplayer')) continue;
+      for (const t of buildsFor(h, faction)) {
+        if (seen.has(t) || !t.has('Company_Units') || isUpgrade(t) || isHeroCompany(t)) continue;
+        seen.add(t);
+        const k = db.type(t.list('Company_Units')[0]);
+        if (!k || inCategory(k, 'HERO') || k.bool('Is_Named_Hero')) continue;
+        const shape = (this.isDummy(k) && this.realOf(k)) || k;
+        if (!/infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'INFANTRY')) continue;
+        if (!this.isDummy(k) && inCategory(shape, 'VEHICLE')) continue;
+        list.push(t);
+      }
+    }
+    C.set(faction, list);
+    return list;
   }
 
   points(side = this.me) {
@@ -4414,7 +4680,8 @@ export class Shooter {
     this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
     let pick;
-    let rides = 0;
+    // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
+    let rides = this.carsComing[s] || 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
     if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = cars[Math.floor(Math.random() * cars.length)];
     else {
@@ -4435,6 +4702,8 @@ export class Shooter {
       o = w.nearestOpen(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, t.str('MovementClass').match(/infantry/i) ? 1 : 3);
     if (!o) return false;
     this.spawningN[s] = (this.spawningN[s] || 0) + 1;
+    const car = !pick.foot;
+    if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
     const pool = pick.gid ? this.conquest?.pools.get(pick.gid) : null;
     if (pool) {
       pool.pending++;
@@ -4443,6 +4712,7 @@ export class Shooter {
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
         this.spawningN[s] = Math.max(0, (this.spawningN[s] || 1) - 1);
+        if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
         if (pool) pool.pending = Math.max(0, pool.pending - 1);
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };
@@ -4515,6 +4785,9 @@ export class Shooter {
       if (!w.ally(s, side)) continue;
       const h = this.hq(s);
       if (h && Math.hypot(h.x - x, h.y - y) <= h.hitRadius + HOME.reach) return true;
+      // a galactic attacker has no base; its landing zone at the entry marker is its home
+      const landingZone = h ? null : this.home(s);
+      if (landingZone && Math.hypot(landingZone.x - x, landingZone.y - y) <= HOME.reach) return true;
     }
     return false;
   }
@@ -5104,7 +5377,7 @@ export class Shooter {
       me = victim === b;
     if (killer && killer.side >= 0 && killer.x !== undefined) {
       const r = this.record(killer);
-      if (victim.kind === 'INFANTRY') r.kills++;
+      if (soldier(victim)) r.kills++;
       else r.vkills++;
     }
     const at = b || this.fellAt;
@@ -5204,7 +5477,7 @@ export class Shooter {
   popUsed(side) {
     const w = this.world;
     let n = 0;
-    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0) n++;
+    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0 && !this.isDummy(u.type)) n++;
     return n;
   }
 
@@ -5215,7 +5488,8 @@ export class Shooter {
     if (!c || this.spawning || this.state === 'alive') return;
     if (w.time < this.readyAt) return;
     const heroic = !!(c.hero || c.heroSpawn);
-    if (heroic && this.matchScore < this.heroAt) return;
+    if (heroic && !this.heroUnlocked()) return;
+    if (c.reserve) return this.landReserveHero(c, p, true);
     if (this.netClient && c.vehicle) return this.netRide(c);
     if (this.netClient && heroic) return this.netDeploy(c, this.from || { x: c.hero?.members[0]?.x ?? 0, y: c.hero?.members[0]?.y ?? 0 }, true);
     this.role = this.roleOf(c, this.classes());
@@ -5300,11 +5574,15 @@ export class Shooter {
       });
     const was = this.spawning;
     this.spawning = false;
-    const dq = this.single(await w.spawn(c.unit.name, o.x, o.y, face, side));
+    // Kept, so a side at its soldier cap does not trim the spawner before its
+    // script has made the soldiers this deploy waits for.
+    const dq = this.single(await this.spawnKept(c.unit.name, o.x, o.y, face, side));
     this.spawning = was;
     entry.by = dq;
     this.pendingDummies.push(entry);
     const q = dq ? await got : null;
+    // The spawner has done its job; left behind it would hold a soldier slot.
+    if (dq && dq.members.length && dq.members.every(m => this.isDummy(m.type))) this.discard(dq);
     return q && q.members[0] && !q.members[0].dead ? q : null;
   }
 
@@ -5312,7 +5590,7 @@ export class Shooter {
     const N = this.game.shooterNet;
     if (!N || this.spawning) return;
     this.spawning = true;
-    const u = await N.requestDeploy(c.company.name, p.x, p.y);
+    const u = await N.requestDeploy(c.company.name, p.x, p.y, 0, c.unit?.name || '');
     this.spawning = false;
     if (!u || u.dead || this.state === 'alive') {
       if (!u) this.flash('Could not deploy');
@@ -5370,7 +5648,7 @@ export class Shooter {
     return i >= 0 ? i : this.me;
   }
 
-  async remoteDeploy(peer, name, x, y, vid = 0, notify = null) {
+  async remoteDeploy(peer, name, x, y, vid = 0, notify = null, unit = '') {
     const w = this.world,
       side = this.peerSide(peer),
       had = this.remotes.get(peer);
@@ -5398,7 +5676,8 @@ export class Shooter {
       if (!q.dead && !q.crew.in) this.remoteEnter(peer, v);
       return u;
     }
-    const c = this.classes(side).find(k => k.company.name === name && !k.vehicle);
+    const mine = this.classes(side).filter(k => k.company.name === name && !k.vehicle),
+      c = mine.find(k => k.unit?.name === unit) || mine[Math.floor(simRandom() * mine.length)];
     if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (this.tickets && this.tickets[side] <= 0) return null;
     const hero = !!(c.hero || c.heroSpawn);
@@ -5587,9 +5866,9 @@ export class Shooter {
       D = this.peerDealt.get(u);
     if (!N || u.side < 0) return;
     const killer = from?.remote && !this.world.ally(u.side, from.side) ? from.remote.peer : null,
-      full = u.kind === 'INFANTRY' ? SCORE.foot : SCORE.car;
+      full = soldier(u) ? SCORE.foot : SCORE.car;
     if (killer !== null && from.remote.hero && !from.dead) from.health = Math.min(from.maxHealth, from.health + from.maxHealth * HERO.kill);
-    if (killer !== null) N.credit(killer, { c: 'kill', pts: full, inf: u.kind === 'INFANTRY' ? 1 : 0, head: shot?.head ? 1 : 0, car: u.kind !== 'INFANTRY' && !u.structure ? 1 : 0 });
+    if (killer !== null) N.credit(killer, { c: 'kill', pts: full, inf: soldier(u) ? 1 : 0, head: shot?.head ? 1 : 0, car: !soldier(u) && !u.structure ? 1 : 0 });
     if (!D || u.structure) return;
     for (const [peer, dealt] of D) {
       if (peer === killer || !(dealt > 0)) continue;
@@ -5719,9 +5998,19 @@ export class Shooter {
     w.show(u, dt);
   }
 
-  heroUsed() {
+  heroUnlocked() {
+    return !!this.conquest || this.matchScore >= this.heroAt;
+  }
+
+  // In a galactic battle the hero was paid for on the galaxy map, so taking one costs no points
+  spendHeroUnlock() {
+    if (this.conquest) return;
     this.heroAt = this.matchScore + HERO.points;
     this.heroSaid = false;
+  }
+
+  heroUsed() {
+    this.spendHeroUnlock();
     this.role = 'hero';
   }
 
@@ -5782,7 +6071,7 @@ export class Shooter {
     const h = Math.max(6, Math.min(40, _box.max.z - _box.min.z || u.aimZ * 1.6 || 10));
     this.eye = h * 0.9;
     this.camBack = h * 2.6;
-    this.big = u.kind !== 'INFANTRY' && !u.foot ? { top: Math.max(4, _box.max.z - u.z), len: Math.max(4, Math.hypot(_box.max.x - _box.min.x, _box.max.y - _box.min.y) * 0.5), z: null } : null;
+    this.big = !soldier(u) && !u.foot ? { top: Math.max(4, _box.max.z - u.z), len: Math.max(4, Math.hypot(_box.max.x - _box.min.x, _box.max.y - _box.min.y) * 0.5), z: null } : null;
     const T = this.twist;
     T.bone = u.inst?.bone('B_CHEST') || u.inst?.bone('B_SPINE') || u.inst?.bone('B_TORSO') || null;
     T.head = u.inst?.bone('B_HEAD') || null;
@@ -5925,7 +6214,7 @@ export class Shooter {
     }
     const tx = k ? k.x : at.x + Math.cos(this.yaw) * 50,
       ty = k ? k.y : at.y + Math.sin(this.yaw) * 50,
-      tz = k ? k.z + (k.kind === 'INFANTRY' ? this.heightOf(k) * 0.6 : Math.max(k.aimZ || 0, (k.hitRadius || 8) * 0.5)) : at.z;
+      tz = k ? k.z + (soldier(k) ? this.heightOf(k) * 0.6 : Math.max(k.aimZ || 0, (k.hitRadius || 8) * 0.5)) : at.z;
     const dx = tx - at.x,
       dy = ty - at.y,
       dl = Math.hypot(dx, dy) || 1;
@@ -6057,7 +6346,7 @@ export class Shooter {
       if (b.health > loss + 1) b.health -= loss;
       else w.hurt(b, b.health + 1, null);
     }
-    if (!this.heroSaid && this.matchScore >= this.heroAt) {
+    if (!this.heroSaid && !this.conquest && this.matchScore >= this.heroAt) {
       this.heroSaid = true;
       this.announce('Hero unlocked - choose one at your next deploy', 'good');
     }
@@ -6145,6 +6434,95 @@ export class Shooter {
     return [...out.values()];
   }
 
+  // Galactic heroes still waiting in the reinforcement pool. The respawn pools leave hero companies out, so
+  // without these cards a hero brought from the galaxy map would never reach the battle.
+  reserveHeroCards() {
+    const w = this.world,
+      waiting = this.conquest?.ready && !this.netClient ? w.ready[this.me] : null,
+      out = new Map();
+    for (const company of waiting || []) {
+      if (out.has(company.name) || !(isHeroCompany(company) || this.isHeroType(company))) continue;
+      const leaves = company.has('Company_Units') ? this.leafTypes(company) : [company],
+        unit = leaves.find(k => this.isHeroType(k)) || leaves[0];
+      if (!unit) continue;
+      const playable = /infantry/i.test(unit.str('MovementClass')) && !!unit.str('Projectile_Types');
+      out.set(company.name, { company, unit, cost: 0, heroSpawn: true, reserve: true, aiOnly: !playable });
+    }
+    return [...out.values()];
+  }
+
+  isHeroType(t) {
+    return inCategory(t, 'HERO') || t.bool('Is_Named_Hero');
+  }
+
+  // The field cap limits respawned soldiers, which keep the field full; a hero brought to the battle still lands
+  passesFieldCap(t) {
+    return !!t && (isHeroCompany(t) || this.isHeroType(t));
+  }
+
+  heroSpawnPoint(p) {
+    const w = this.world,
+      a = simRandom() * Math.PI * 2;
+    return w.nearestOpen(p.x + Math.cos(a) * 40, p.y + Math.sin(a) * 40) || { x: p.x, y: p.y };
+  }
+
+  landReserveHero(c, p, play) {
+    const w = this.world,
+      side = this.me,
+      waiting = w.ready[side],
+      at = waiting ? waiting.indexOf(c.company) : -1;
+    if (at < 0 || !p || (play && c.aiOnly)) return;
+    const o = this.heroSpawnPoint(p),
+      refused = w.cantReinforce(side, c.company.name, o.x, o.y);
+    if (refused) {
+      this.flash(refused);
+      return;
+    }
+    waiting.splice(at, 1);
+    this.heroLanding = play ? { unit: c.unit, until: w.time + HERO.landingWait } : null;
+    w.reinforce(side, c.company.name, o.x, o.y, Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x));
+    this.announce(`${this.cardName(c)} is landing`, 'good');
+    this.refreshDeploy(true);
+  }
+
+  takeLandedHero() {
+    const landing = this.heroLanding,
+      w = this.world;
+    if (!landing) return;
+    if (this.state === 'alive' || w.time > landing.until) {
+      this.heroLanding = null;
+      return;
+    }
+    for (const q of w.squads) {
+      if (q.side !== this.me || q.arriving) continue;
+      const u = q.members.find(m => m && !m.dead && !m.inside && m.type === landing.unit);
+      if (!u) continue;
+      this.heroLanding = null;
+      this.role = 'hero';
+      this.possess(q, u, true);
+      return;
+    }
+  }
+
+  async sendHeroAsAI() {
+    const w = this.world,
+      c = this.pick,
+      p = this.from;
+    if (!c || !c.heroSpawn || !p || this.netClient || this.spawning || !this.heroUnlocked()) return;
+    if (c.reserve) return this.landReserveHero(c, p, false);
+    const o = this.heroSpawnPoint(p);
+    this.spawning = true;
+    const q = await this.spawnClass(c, o, Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x), this.me);
+    this.spawning = false;
+    if (!q || !q.members[0]) {
+      this.flash('Could not deploy');
+      return;
+    }
+    this.spendHeroUnlock();
+    this.announce(`${this.cardName(c)} joins the battle`, 'good');
+    this.refreshDeploy(true);
+  }
+
   rides() {
     const out = [];
     if (this.netClient) {
@@ -6183,17 +6561,25 @@ export class Shooter {
       this.eject(bot, q, false);
       return bot;
     }
-    const t = foot ? foot.unit : this.crewType(side);
-    if (!t || !v) return null;
+    if (!v) return null;
     const a = v.heading + Math.PI / 2,
-      o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y },
-      sq = await w.spawn(t.name, o.x, o.y, v.heading, side);
+      o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y };
+    // A company spawner is no body: it has no model and cannot be hit. Take a soldier its script makes.
+    let t = foot ? foot.unit : null;
+    if (t && this.isDummy(t)) {
+      const real = this.realTypes(t);
+      if (!real) return (await this.spawnClassRaw(foot, o, v.heading, side))?.members[0] || null;
+      t = real[Math.floor(simRandom() * real.length)];
+    }
+    t ||= this.crewType(side);
+    if (!t) return null;
+    const sq = await w.spawn(t.name, o.x, o.y, v.heading, side);
     return (sq && sq.members[0]) || null;
   }
 
   cards() {
     const cls = this.classes();
-    return [...cls, ...this.rides(), ...this.heroCards()];
+    return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
   }
 
   spawnSpots() {
@@ -6876,7 +7262,7 @@ export class Shooter {
       hit = null;
     for (const u of w.units) {
       if (u.dead || u.inside || u === skip || u === post || (ride && u.squad === ride) || (gq && u.squad === gq) || !(u.hitRadius > 0) || u.holder?.visible === false) continue;
-      const tall = u.kind === 'INFANTRY' ? this.heightOf(u) : 0,
+      const tall = soldier(u) ? this.heightOf(u) : 0,
         r = u.structure ? u.hitRadius * 0.8 : Math.max(u.hitRadius, 3),
         cx = u.x - o.x,
         cy = u.y - o.y,
@@ -7501,7 +7887,7 @@ export class Shooter {
               <div class="sh-portrait"></div>
               <div class="sh-dtext"><div class="sh-dname"></div><div class="sh-dkind"></div><div class="sh-stats"></div></div>
             </div>
-            <div class="sh-foot"><div class="sh-status"></div><button class="sh-go eaw-btn">Deploy</button></div>
+            <div class="sh-foot"><div class="sh-status"></div><button class="sh-ai eaw-btn">Send In as AI</button><button class="sh-go eaw-btn">Deploy</button></div>
           </div>
         </div>
       </div>`;
@@ -7518,6 +7904,9 @@ export class Shooter {
     this.wait = q('.sh-status');
     this.go = q('.sh-go');
     this.go.onclick = () => this.deploy();
+    this.goAI = q('.sh-ai');
+    this.goAI.title = 'Put this hero in the field under the control of your side, without playing it yourself';
+    this.goAI.onclick = () => this.sendHeroAsAI();
     this.mapCv.addEventListener('mousedown', e => this.mapClick(e));
     this.mapCv.addEventListener('mousemove', e => {
       this.mapHover = this.mapPoint(e);
@@ -7611,7 +8000,7 @@ export class Shooter {
       const px = F.X(u.x),
         py = F.Y(u.y);
       if (u.structure) x.fillRect(px - 3, py - 3, 6, 6);
-      else x.fillRect(px - 1.5, py - 1.5, u.kind === 'INFANTRY' ? 3 : 4.5, u.kind === 'INFANTRY' ? 3 : 4.5);
+      else x.fillRect(px - 1.5, py - 1.5, soldier(u) ? 3 : 4.5, soldier(u) ? 3 : 4.5);
     }
     const mine = this.spawnSpots();
     for (const p of [...w.points, ...mine.filter(m => m.home || m.squad)]) {
@@ -7746,7 +8135,7 @@ export class Shooter {
       g = this.game,
       cls = this.cards(),
       pts = this.spawnSpots(),
-      heroOk = this.matchScore >= this.heroAt;
+      heroOk = this.heroUnlocked();
     if (!this.pick || !cls.some(c => c.unit === this.pick.unit && c.vehicle === this.pick.vehicle)) this.pick = cls[0] || null;
     else this.pick = cls.find(c => c.unit === this.pick.unit && c.vehicle === this.pick.vehicle);
     if (!this.from || !pts.includes(this.from)) this.from = pts[0] || null;
@@ -7755,13 +8144,24 @@ export class Shooter {
       this.listKey = key;
       this.title.textContent = this.state === 'dead' ? (this.killerName ? `Killed by ${this.killerName}` : 'You were killed') : 'Deploy';
       this.list.textContent = '';
+      // Soldiers of one company (a platoon split into its soldiers) sit under its name.
+      const mates = c => (c.hero || c.heroSpawn || c.vehicle ? 1 : cls.filter(x => x.company === c.company && !x.hero && !x.heroSpawn && !x.vehicle).length);
+      let group = null;
       for (const c of cls) {
+        const split = mates(c) > 1 ? c.company : null;
+        if (split !== group && (split || group)) {
+          const h = document.createElement('div');
+          h.className = 'sh-group';
+          if (split) h.textContent = this.nameOf(split);
+          this.list.appendChild(h);
+        }
+        group = split;
         const b = document.createElement('button');
         const heroic = c.hero || c.heroSpawn;
         b.className = 'sh-card eaw-frame-s' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
-        b.querySelector('.sh-cname').textContent = this.cardName(c);
+        b.querySelector('.sh-cname').textContent = this.cardLabel(c, cls);
         b.querySelector('.sh-cost').textContent = heroic ? (heroOk ? 'Hero' : `${this.heroAt} points`) : c.vehicle ? 'Vehicle' : this.tickets ? 'Free' : `${c.cost} credits`;
         b.onclick = () => {
           this.pick = c;
@@ -7773,7 +8173,7 @@ export class Shooter {
       if (c) {
         const icon = this.iconOf(c.unit);
         this.portrait.style.backgroundImage = icon ? `url('${icon}')` : 'none';
-        this.dname.textContent = this.cardName(c);
+        this.dname.textContent = this.cardLabel(c, cls);
         this.dkind.textContent = c.hero
           ? 'Hero - takes over the hero where it stands, health drains over time and kills restore it'
           : c.heroSpawn
@@ -7823,7 +8223,7 @@ export class Shooter {
       b.className = 'sh-setbtn eaw-btn';
       b.textContent = 'Settings';
       b.onclick = () => this.openSettings();
-      foot.insertBefore(b, this.go);
+      foot.insertBefore(b, this.goAI);
       if (this.ov?.on) {
         const t = document.createElement('button');
         t.className = 'sh-setbtn eaw-btn';
@@ -7833,6 +8233,9 @@ export class Shooter {
         foot.insertBefore(t, b);
       }
     }
+    const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
+    this.goAI.style.display = canSendAI ? '' : 'none';
+    this.goAI.disabled = !canSendAI || locked || !this.from || this.spawning;
     const boarding = this.waves.waiting(this.me, 'me') || (this.netClient && this.waves.clientWait > performance.now());
     if (boarding) {
       const left = this.netClient ? Math.max(0, Math.ceil((this.waves.clientWait - performance.now()) / 1000)) : this.waves.launchIn(this.me);
@@ -7840,10 +8243,14 @@ export class Shooter {
       this.go.disabled = true;
       return;
     }
-    this.wait.textContent = out
+    this.wait.textContent = this.heroLanding
+      ? 'Your hero is landing - you take command when they reach the ground'
+      : out
       ? 'No tickets left'
       : locked
         ? `Hero unlocks at ${this.heroAt} points - you have ${this.matchScore}`
+      : pc?.aiOnly
+        ? 'This hero cannot be played on foot - send them in as AI'
       : left > 0
         ? `Ready in ${left} s`
         : this.pick && !this.tickets && !this.pick.hero && money < this.pick.cost
@@ -7853,7 +8260,7 @@ export class Shooter {
             : this.from?.squad && !free
               ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
               : 'Press Enter or Deploy';
-    this.go.disabled = out || locked || left > 0 || !this.pick || (!this.from && !free) || (!this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
+    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free) || (!this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
 
   iconOf(t) {
@@ -7925,7 +8332,8 @@ export class Shooter {
     }
     const locked = document.pointerLockElement === this.canvas();
     let hint = this.healing ? 'Healing' : '';
-    if (locked && !ride && b) {
+    if (this.post && !this.post.dead) hint = `${this.keyText('SHOOTER_ENTER')}: leave ${this.nameOf(this.post.type)}`;
+    if (locked && !ride && !this.post && b) {
       for (const q of this.crewed) {
         const v = q.members[0];
         if (v && !q.crew.in && q.side === this.me && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
@@ -8023,7 +8431,7 @@ export class Shooter {
       const dx = u.x - at.x,
         dy = u.y - at.y;
       if (dx * dx + dy * dy > R * R) continue;
-      const top = u.kind === 'INFANTRY' ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.3;
+      const top = soldier(u) ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.3;
       _ndc.set(u.x, u.y, u.z + top).project(cam);
       if (_ndc.z > 1 || _ndc.z < -1 || Math.abs(_ndc.x) > 1.05 || Math.abs(_ndc.y) > 1.05) continue;
       const d = Math.sqrt(dx * dx + dy * dy),
@@ -8056,7 +8464,7 @@ export class Shooter {
         dy = u.y - at.y,
         d = Math.hypot(dx, dy);
       if (ally ? d > PLAYER_TAG.reach : d > PLAYER_TAG.foeReach || !b || b.dead || !this.sees(b, u)) continue;
-      const top = u.kind === 'INFANTRY' ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.4;
+      const top = soldier(u) ? this.heightOf(u) * 1.15 : Math.max(u.aimZ || 0, u.hitRadius || 8) * 1.4;
       _ndc.set(u.x, u.y, u.z + top).project(cam);
       if (_ndc.z > 1 || _ndc.z < -1) continue;
       let px = (_ndc.x * 0.5 + 0.5) * W,
@@ -8375,7 +8783,7 @@ export class Shooter {
       const [px, py] = put(u.x, u.y),
         ally = w.ally(u.side, this.me);
       x.fillStyle = u.side === w.wild ? '#c8b070' : ally ? PAL.ally : PAL.enemy;
-      const r = u.structure ? 3.5 : u.kind === 'INFANTRY' ? 1.6 : 2.6;
+      const r = u.structure ? 3.5 : soldier(u) ? 1.6 : 2.6;
       if (u.structure) x.fillRect(px - r, py - r, r * 2, r * 2);
       else {
         x.beginPath();
@@ -8429,7 +8837,7 @@ export class Shooter {
         cars = 0;
       for (const u of w.units) {
         if (u.dead || u.side !== s || u.structure) continue;
-        if (u.kind === 'INFANTRY') foot++;
+        if (soldier(u)) foot++;
         else cars++;
       }
       const pts = w.points.filter(p => p.side === s).length;

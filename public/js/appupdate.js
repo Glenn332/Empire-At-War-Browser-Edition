@@ -4,7 +4,61 @@ import { BUILD } from './build.js';
 const REPO = 'Glenn332/Empire-At-War-Browser-Edition';
 const ASSET = 'EmpireAtWarBrowserEdition-setup.exe';
 export const FEED = `https://api.github.com/repos/${REPO}/releases/latest`;
-export const DOWNLOAD = `https://github.com/${REPO}/releases/latest/download/${ASSET}`;
+const downloadOf = asset => `https://github.com/${REPO}/releases/latest/download/${asset}`;
+// the build offered on the site: the visitor's own system when the latest release has it, else Windows
+const DESKTOP_STATE = 'Finds your game and mods by itself, and keeps itself up to date.';
+const BUILDS = {
+  windows: { asset: ASSET, name: 'Windows', badge: 'Desktop', needs: 'Windows 10 and 11', state: DESKTOP_STATE },
+  macos: {
+    asset: 'EmpireAtWarBrowserEdition-macos.dmg',
+    name: 'macOS',
+    badge: 'Desktop',
+    needs: 'macOS 11 or newer, Apple silicon and Intel',
+    state: DESKTOP_STATE
+  },
+  linux: {
+    asset: 'EmpireAtWarBrowserEdition-linux-x86_64.AppImage',
+    name: 'Linux',
+    badge: 'Desktop',
+    needs: 'Linux x86-64 AppImage',
+    state: DESKTOP_STATE
+  },
+  android: {
+    asset: 'EmpireAtWarBrowserEdition-android-arm64.apk',
+    name: 'Android',
+    badge: 'Android',
+    needs: '64-bit Android phones and tablets',
+    state: 'Make sure you get the game files onto your device.'
+  }
+};
+const visitorSystem = () => {
+  const agent = navigator.userAgent;
+  if (/Android/.test(agent)) return 'android';
+  if (/Windows/.test(agent) || /iPhone|iPad/.test(agent)) return 'windows';
+  if (/Macintosh|Mac OS X/.test(agent)) return 'macos';
+  if (/Linux|X11/.test(agent)) return 'linux';
+  return 'windows';
+};
+let latestRelease = null;
+const fetchLatestRelease = () =>
+  (latestRelease ||= fetch(FEED, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } })
+    .then(response => (response.ok ? response.json() : null))
+    .catch(() => null));
+
+/** The build for this visitor's system when the latest release has it, else Windows; with that release. */
+async function offeredBuild() {
+  const release = await fetchLatestRelease();
+  const own = BUILDS[visitorSystem()];
+  const build = release?.assets?.some(asset => asset.name === own.asset) ? own : BUILDS.windows;
+  return { build, release };
+}
+
+/** Where the app download for this visitor's system is (the Windows installer when there is none). */
+export async function ownDownload() {
+  const { build } = await offeredBuild();
+  return downloadOf(build.asset);
+}
+
 const SKIP = 'swr-update-skip';
 
 const $ = id => document.getElementById(id);
@@ -40,25 +94,18 @@ export function desktopStrip() {
 }
 
 async function onTheSite() {
-  const get = el('a', 'launch', 'Download for Windows');
-  get.href = DOWNLOAD;
+  const get = el('a', 'launch');
   get.setAttribute('download', '');
-  const say = note =>
-    strip({
-      badge: 'Desktop',
-      what: 'Empire at War Browser Edition for Windows',
-      state: 'Finds your game and mods by itself, and keeps itself up to date.',
-      note,
-      acts: [get]
-    });
-  say('Windows 10 and 11');
-  try {
-    const r = await fetch(FEED, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
-    if (!r.ok) return;
-    const f = await r.json(),
-      exe = f.assets?.find(a => a.name === ASSET);
-    say(`Version ${f.tag_name.replace(/^v/, '')}${exe?.size ? ' · ' + mb(exe.size) : ''} · Windows 10 and 11`);
-  } catch {}
+  const say = (build, note) => {
+    get.textContent = `Download for ${build.name}`;
+    get.href = downloadOf(build.asset);
+    strip({ badge: build.badge, what: `Empire at War Browser Edition for ${build.name}`, state: build.state, note, acts: [get] });
+  };
+  say(BUILDS.windows, BUILDS.windows.needs);
+  const { build, release } = await offeredBuild();
+  if (!release) return;
+  const file = release.assets?.find(asset => asset.name === build.asset);
+  say(build, `Version ${release.tag_name.replace(/^v/, '')}${file?.size ? ' · ' + mb(file.size) : ''} · ${build.needs}`);
 }
 
 async function inTheApp() {
@@ -112,7 +159,7 @@ async function switchChannel(channel) {
     what: 'Switching',
     state: channel === 'nightly' ? 'Checking the nightly build…' : 'Going back to the shipped files…'
   });
-  const r = await fetch('api/channel?set=' + channel).catch(e => ({ ok: false, text: async () => e.message }));
+  const r = await fetch('api/channel?set=' + channel, { method: 'POST', headers: { 'x-swr': '1' } }).catch(e => ({ ok: false, text: async () => e.message }));
   if (!r.ok) {
     strip({ badge: 'Nightly', what: 'Could not switch', state: await r.text(), acts: [button('OK', hide)] });
     return;

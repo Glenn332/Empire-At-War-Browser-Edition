@@ -1,7 +1,7 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
 import { loadALO } from './alo.js';
-import { loadTexture, whiteTexture, blackTexture } from './dds.js';
+import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
 import { gfx } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
 import { effectInfo, effectLOD, selectEffectTechnique } from './fxo.js';
@@ -388,7 +388,15 @@ function planetEffectInfo() {
   ));
 }
 
+// The largest planet texture, in texels, that planet materials made from now on keep (0 = the whole file). The galaxy
+// map loads its planets with a cap and lifts it per planet on zoom (capTexture).
+let planetCap = 0;
+export function setPlanetTextureCap(cap) {
+  planetCap = cap | 0;
+}
+
 function makePlanetMaterial(p) {
+  const cap = planetCap;
   const c3 = (v, d) => (Array.isArray(v) ? new THREE.Color(v[0], v[1], v[2]) : new THREE.Color(d, d, d));
   const detail = gfx.shader | 0,
     requests = [];
@@ -403,12 +411,13 @@ function makePlanetMaterial(p) {
   });
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
-      texture = source.clone();
+      texture = name && cap ? capClone(source, cap) : source.clone();
     texture.userData = { ...source.userData };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
       texture.isCompressedTexture = source.isCompressedTexture === true;
       texture.isDataTexture = source.isDataTexture === true;
+      if (name) capCopy(texture, cap);
       const fixedStates = [
         ...effect.globalStates,
         ...(technique?.passes.filter(p => !p.annotations.AlamoCleanup).flatMap(p => p.states) || [])
@@ -622,6 +631,8 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
       ? shader +
         '|' +
         (gfx.shader | 0) +
+        '|' +
+        planetCap +
         '|' +
         JSON.stringify(
           Object.keys(p)
@@ -942,10 +953,11 @@ function buildGeometry(model, g) {
   if (tan && bin && nrm && uv && !tan.some(v => v !== 0)) ({ tan, bin } = deriveTangents(pos, nrm, uv, indices, n));
   geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 3));
-  geo.setAttribute('binormal', new THREE.BufferAttribute(bin, 3));
+  // a positions-only parse (battle worker) has no other streams
+  if (nrm) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (tan) geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 3));
+  if (bin) geo.setAttribute('binormal', new THREE.BufferAttribute(bin, 3));
   if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
@@ -1022,9 +1034,54 @@ function rigIndex(bones) {
   return index;
 }
 
+// The nodes of a model report when they hide or show, and its meshes when they get another material or geometry, to
+// the unit that draws them in batches (ours). A unit none of whose parts changed is then drawn from the list it made
+// last time, instead of being checked part by part every frame: with thousands of fighters on screen those checks
+// were most of the cost of collecting the batches. See Instances.collect.
+function dropDrawPlan(part) {
+  if (part.drawnBy) part.drawnBy.instPlan = null;
+}
+function reportVisibility(prototype) {
+  Object.defineProperty(prototype, 'visible', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return this.partVisible;
+    },
+    set(visible) {
+      if (visible === this.partVisible) return;
+      this.partVisible = visible;
+      dropDrawPlan(this);
+    }
+  });
+  prototype.drawnBy = null;
+  prototype.reportsChanges = true;
+}
+export class PartNode extends THREE.Object3D {}
+export class PartGroup extends THREE.Group {}
+export class PartMesh extends THREE.Mesh {
+  get material() {
+    return this.partMaterial;
+  }
+  set material(material) {
+    if (material === this.partMaterial) return;
+    this.partMaterial = material;
+    dropDrawPlan(this);
+  }
+  get geometry() {
+    return this.partGeometry;
+  }
+  set geometry(geometry) {
+    if (geometry === this.partGeometry) return;
+    this.partGeometry = geometry;
+    dropDrawPlan(this);
+  }
+}
+for (const partClass of [PartNode, PartGroup, PartMesh]) reportVisibility(partClass.prototype);
+
 export class ModelInstance {
   constructor() {
-    this.root = new THREE.Group();
+    this.root = new PartGroup();
     this.bones = [];
     this.boneByName = new Map();
     this.meshByName = new Map();
@@ -1148,7 +1205,7 @@ let nextBoneId = -1;
 // its turrets carries hundreds of bones, so bones share those parts. Only the pose (position,
 // quaternion, scale, matrix, matrixWorld), the children and the user data are their own.
 function makeBoneNode(name) {
-  const bone = Object.create(THREE.Object3D.prototype);
+  const bone = Object.create(PartNode.prototype);
   Object.defineProperty(bone, 'id', { value: nextBoneId-- });
   bone.isObject3D = true;
   bone.uuid = '';
@@ -1265,7 +1322,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
     if (alt) {
       if (altOf ? +altOf[1] !== alt : hasAlt.has(mesh.name.replace(/_LOD\d/gi, '').toUpperCase())) continue;
     } else if (altOf && altOf[1] !== '0' && !showHidden && !alts) continue;
-    const group = new THREE.Group();
+    const group = new PartGroup();
     group.name = mesh.name;
     group.visible = !mesh.hidden || showHidden;
     if (alts && altOf && !alt) {
@@ -1281,7 +1338,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       if (SKIP.test(sub.material.shader)) continue;
       const geo = makeGeometry(model, sub.geometry);
       if (headless) {
-        const obj = new THREE.Mesh(geo, HEADLESS);
+        const obj = new PartMesh(geo, HEADLESS);
         group.add(obj);
         any = true;
         if (!mesh.hidden && !seeThrough(sub.material.shader)) {
@@ -1290,7 +1347,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
         }
         continue;
       }
-      const obj = new THREE.Mesh(geo, makeMaterial(sub.material, sub.geometry.format, teamColor, selfShadow));
+      const obj = new PartMesh(geo, makeMaterial(sub.material, sub.geometry.format, teamColor, selfShadow));
       if (obj.material.defines.SKINNED && sub.geometry.boneMap) {
         const skin = { mesh: obj, boneMap: sub.geometry.boneMap, mats: null };
         inst.skins.push(skin);
@@ -1356,7 +1413,7 @@ export function flattenModel(inst) {
   if (inst.billboards.length) return null;
   inst.root.updateWorldMatrix(true, true);
   const inv = new THREE.Matrix4().copy(inst.root.matrixWorld).invert();
-  const container = new THREE.Group();
+  const container = new PartGroup();
   container.matrixAutoUpdate = false;
   for (const group of new Set(inst.meshByName.values())) {
     if (!group.parent) continue;

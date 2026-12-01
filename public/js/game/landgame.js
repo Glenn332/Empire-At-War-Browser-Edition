@@ -27,6 +27,12 @@ import { loadHudAssets } from './hud.js';
 import { LandUI, sidePlayersOf } from './landhud.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
+import { landBarWidth } from './healthbars.js';
+// The bar over a squad of soldiers, its thickness, and how fast bars grow as the camera closes in: measured on the
+// original game's bars at two zoom levels (our own fit).
+const SQUAD_BAR_WIDTH = 22,
+  BAR_THICKNESS = 1.6,
+  BAR_GROWTH_POWER = 0.6;
 import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
 import { openRetryDialog } from './retrydialog.js';
@@ -36,12 +42,12 @@ import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention } from './ret
 import { aiAbilities } from './landabilities.js';
 import { commandArmy } from './landai.js';
 import { LandGoals } from './landgoals.js';
+import { DoubleClick } from './doubleclick.js';
 import { Decals, scorch } from './landdecals.js';
 import {
   activateSpawners,
   addHouse,
   addWall,
-  addCapturable,
   putInside,
   tickCapturables,
   usedOf,
@@ -64,9 +70,9 @@ import { loadPrioritySets } from './priorities.js';
 import { weaponFireSound } from './weaponswap.js';
 import { LandScripts } from './landscripts.js';
 import { TacticalStoryHost } from './tacticalstory.js';
-import { stepTacticalSpeech } from './tacticalspeech.js';
+import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
-import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
 import { fitShadowToView } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons } from './landgarrison.js';
 import { PostFX } from './post.js';
@@ -75,6 +81,7 @@ import { categoryOf, CAT } from './projflight.js';
 import { placeLandInvasion, invasionWinner, landInvasionResult, invasionStructureDeath, restoreSheltered } from './campaignland.js';
 import { campaignSetup } from './savegame.js';
 import { trySaveBattleScripts, restoreBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
+import { plainGlobalValues } from './globalvalues.js';
 
 async function landCamera() {
   const own = {
@@ -136,7 +143,8 @@ import { stageStart } from './transit.js';
 import { stepDualFlash, tutorialFx } from './tutorialrewards.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
 import { loadALA, animName, AnimState } from '../ala.js';
-import { simRandom, seedSim, simRandomState } from './simrandom.js';
+import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
+import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import { executeLand } from './landcommands.js';
@@ -147,11 +155,19 @@ import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
-import { pressed, held, bothButtonsRotate, keysOf, keyName } from './keybinds.js';
+import { pressed, held, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
+import { releaseRenderer } from '../rendererrelease.js';
+import { TacticalMovies } from './tacticalmovies.js';
 
 const LAND_TICK = 1 / 30;
+// The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
+const PROXY_FX_BLEND_SECONDS = 0.2;
+// cos of 10 degrees: how far a unit's proxy bone may turn before its particle system is made again
+const PROXY_FX_REAIM_COS = Math.cos((10 * Math.PI) / 180);
+const proxyAxisZ = basis => (basis ? basis[8] : 1),
+  proxyAxisCos = (a, b) => (a ? a[6] : 0) * (b ? b[6] : 0) + (a ? a[7] : 0) * (b ? b[7] : 0) + proxyAxisZ(a) * proxyAxisZ(b);
 const ARMED_ORDERS = new Set(['guard', 'attack', 'move', 'attackmove']);
 const nextTask = () =>
   new Promise(r => {
@@ -226,11 +242,9 @@ async function spawnMapLoadTables(game, world, map) {
     let made = null;
     try {
       if (beh(t).has('CAPTURE_POINT')) {
-        const pt = await world.addPoint(at, side >= 0 && side < world.factions.length ? side : -1);
+        const { pt, capturable } = await world.addCapturePoint(at, side);
         pt.hostile = side === world.wild && hostileOwner(t, o);
-        if (beh(t).has('TACTICAL_BUILD_OBJECTS')) world.addPadSite(pt, at);
-        else if (!pt.reinforce) made = await addCapturable(world, pt, at);
-        made ||= { type: t, point: pt };
+        made = capturable || { type: t, point: pt };
       } else if (t.has('Company_Units') || beh(t).has('WALK_LOCOMOTOR')) {
         const q = await world.spawn(t.name, o.pos[0], o.pos[1], o.rot[2] * DEG, side < 0 ? world.wild : side);
         if (q && (side < 0 || side === world.wild)) {
@@ -306,6 +320,7 @@ export class LandGame {
       resetBrainIds();
       seedSim(setup.seed >>> 0);
     }
+    if (!setup.campaign) startUnitNames(setup.seed ?? simSeed());
     const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
     const human =
       (netMe !== undefined && setup.players.find(p => p.human && (p.peer === netMe || p.peers?.includes(netMe)))) ||
@@ -336,6 +351,8 @@ export class LandGame {
   dispose() {
     clearSkyAtlas();
     this.shooter?.dispose();
+    this.fx?.dispose();
+    releaseTacticalSpeech(this);
     this.modeSuspended = true;
     this.over = true;
     this.life.abort();
@@ -352,6 +369,7 @@ export class LandGame {
     const R = this.renderer;
     if (R?.isMirror) R.dispose?.();
     else if (R) {
+      releaseRenderer(R);
       R.dispose();
       R.forceContextLoss();
     }
@@ -452,6 +470,33 @@ export class LandGame {
       left: false,
       color: p.color
     });
+  }
+  // The battle report's figures, carried over a resync (Lockstep.relaunch): the save holds the battle, not what
+  // this machine has counted about it, so without this the report would start again at Built 0 / Lost 0 with a flat
+  // graph. Earned income is only report figures as well (World.earned and collected decide nothing).
+  keepReport() {
+    const w = this.world;
+    return {
+      view: this.reportView?.carry?.() || null,
+      losses: [...(this.losses || new Map())].map(([k, m]) => [k, [...m].map(([t, n]) => [t.name, n])]),
+      earned: w?.earned ? w.earned.slice() : null,
+      collected: Array.isArray(w?.collected) ? w.collected.slice() : null
+    };
+  }
+  takeReport(k) {
+    const w = this.world;
+    if (k.view) this.reportView?.adopt?.(k.view);
+    if (Array.isArray(k.losses))
+      for (const [key, list] of k.losses) {
+        const m = new Map();
+        for (const [name, n] of list) {
+          const t = db.type(name);
+          if (t) m.set(t, n);
+        }
+        this.losses.set(key, m);
+      }
+    for (const f of ['earned', 'collected'])
+      if (Array.isArray(k[f]) && Array.isArray(w[f]) && k[f].length === w[f].length) for (let i = 0; i < k[f].length; i++) w[f][i] = Math.max(w[f][i], k[f][i]);
   }
   hashState(keep = null) {
     const w = this.world;
@@ -611,7 +656,10 @@ export class LandGame {
     const w = this.world,
       lock = this.lock;
     try {
-      while (!this.over && this.owed >= LAND_TICK && lock.step()) {
+      // a company or transport the last tick asked for is still loading: it must come in before the next tick on
+      // every machine, so no tick runs until it is placed (World.spawnTurn)
+      const loading = () => w.spawnsPending > 0 && ((lock.blocked = 'loading arriving units'), true);
+      while (!this.over && this.owed >= LAND_TICK && !loading() && lock.step()) {
         if (this.paused) {
           this.owed = 0;
           break;
@@ -758,6 +806,26 @@ export class LandGame {
     await loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e));
     await loadClashes().catch(() => null);
     this.brains = await Promise.all(this.factions.map(f => loadBrain(f).catch(() => null)));
+    // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
+    this.playStoryMovie = (name, done) => {
+      const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
+      // a full-screen movie over the command bar; the battle waits for it, as the original's movie mode does
+      movies.canvas.style.zIndex = '70';
+      movies.play(name, { skippable: true, pause: !this.setup?.net });
+      movies.onFinish = typeof done === 'function' ? done : null;
+      return true;
+    };
+    // a story script hands a computer-run side to another AI player type (SWITCH_CONTROL)
+    this.switchLandControl = (side, playerTypeName) => {
+      if (!this.ai?.[side] || this.players[side]?.human) return false;
+      this.ai[side].playerType = playerTypeName;
+      loadBrain(this.factions[side], playerTypeName)
+        .then(brain => {
+          if (brain) this.brains[side] = brain;
+        })
+        .catch(() => {});
+      return true;
+    };
     this.goals = new URLSearchParams(location.search).has('oldai') ? null : new LandGoals(this);
     world.setWeather(env && env.weather);
     this.players.forEach((p, i) => {
@@ -801,11 +869,9 @@ export class LandGame {
           if (beh(o.type).has('MARKER') || o.type.bool('Is_Marker'))
             world.mapObjects.set(mapIndex, [new TacticalMarker(o, () => world.sidePlayers[side >= 0 ? side : world.wild])]);
           if (beh(o.type).has('CAPTURE_POINT')) {
-            const pt = await world.addPoint(o);
+            const { pt } = await world.addCapturePoint(o);
             pt.hostile = hostileOwner(o.type, o);
             world.mapObjects.set(mapIndex, [{ point: pt }]);
-            if (beh(o.type).has('TACTICAL_BUILD_OBJECTS')) world.addPadSite(pt, o);
-            else if (!pt.reinforce) await addCapturable(world, pt, o);
           } else if (team && /^REINFORCEMENT_POINT/i.test(team[2]) && db.type(team[2])) {
             if (side >= 0) await world.addPoint(o, side, db.type(team[2]));
           } else if (team && o.type.has('Marker_For_Specific_Object_Type')) {
@@ -955,6 +1021,8 @@ export class LandGame {
       );
     if (setup.campaign) await loadBlackMarket();
     if (setup.campaign) world.market = this.factions.map(f => setup.campaign.blackMarket?.[f] || []);
+    if (setup.campaign?.abilityOverrides && Object.keys(setup.campaign.abilityOverrides).length)
+      world.powerOverrides = JSON.parse(JSON.stringify(setup.campaign.abilityOverrides));
     if (setup.campaign) world.defenderSide = setup.campaign.defender.side;
     setupBombard(world, setup.campaign || null);
     if (setup.campaign) {
@@ -1028,6 +1096,11 @@ export class LandGame {
         },
         { maxEmit: 4 }
       );
+    };
+    world.onProxyFx = (unit, proxyName, running) => {
+      if (!proxyName) return;
+      fx.state(proxyName);
+      (this.unitProxyFx ||= []).push({ unit, name: proxyName.toUpperCase(), running, wait: PROXY_FX_BLEND_SECONDS, sys: null, basis: null });
     };
     world.onShot = s => {
       const made = (s.w.proj._landMade ??= particle(s.w.proj.str('Projectile_Object_Creation_Particle')));
@@ -1275,6 +1348,10 @@ export class LandGame {
     this.listen('resize', () => this.fit());
     if (this.observer) this.spectatorView = new SpectatorView(this, 'land');
     this.reportView = this.spectatorView || (this.setup.benchmark ? null : new SpectatorView(this, 'land', { quiet: true }));
+    if (this.setup.keepReport) {
+      this.takeReport(this.setup.keepReport);
+      delete this.setup.keepReport;
+    }
     window.game = this;
     if (this.setup.benchmark) await this.startBenchmark(this.setup.benchmark);
     if (this.scripts && !setup.net && this.netRole !== 'client' && !q.has('nowarm') && !this.savedScripts)
@@ -1358,6 +1435,9 @@ export class LandGame {
         ),
         credits: w.credits.map(Math.round),
         ready: w.ready.map(l => l.map(t => t.name)),
+        // capture points a script made during the battle (the EaW-X field base pads) are not on the map, so a load makes
+        // them again before the points and sites, which are kept by their place in the list, are restored
+        scriptPoints: (w.scriptPoints || []).map(p => ({ type: p.type.name, x: r1(p.x), y: r1(p.y) })),
         points: w.points.map(p => ({ side: p.side, taker: p.taker, progress: +p.progress.toFixed(3) })),
         sites: w.sites.map(st => ({
           structure:
@@ -1402,6 +1482,15 @@ export class LandGame {
           })),
           ...(fl => (fl ? { fl } : {}))(scriptFlags(q))
         })),
+        // which squads each garrison spawner already has out, so a load neither forgets them nor spawns them again
+        garrisons: [...w.garrisons].map(([u, g]) => {
+          const site = w.sites.findIndex(st => st.structure === u);
+          return {
+            ...(site >= 0 ? { site } : { squad: live.indexOf(u.squad) }),
+            wait: r1(Math.max(0, g.timer - w.time)),
+            out: g.entries.map(e => e.out.map(group => group.map(q => live.indexOf(q)).filter(i => i >= 0)).filter(group => group.length))
+          };
+        }),
         unloading: w.transports
           .filter(t => t.stage === 'unload' && t.queue?.length)
           .map(t => ({
@@ -1630,6 +1719,10 @@ export class LandGame {
       w.queueOf(side, t).push({ type: t, left, total: Math.max(left, timeOf(t) * w.mods[side].build), from, side });
     };
     this.reorder = reorder;
+    for (const made of b.scriptPoints || []) {
+      const type = db.type(made.type);
+      if (type) await w.addCapturePoint({ type, pos: [made.x, made.y, w.groundZ(made.x, made.y)], rot: [0, 0, 0], scale: 1 }, -1, { madeByScript: true });
+    }
     (b.points || []).forEach((p, i) => {
       const pt = w.points[i];
       if (!pt) return;
@@ -1771,6 +1864,15 @@ export class LandGame {
       if (every > 0) e.every = every;
     }
     adoptGarrisons(w);
+    for (const saved of b.garrisons || []) {
+      const spawner = saved.site >= 0 ? w.sites[saved.site]?.structure : squads[saved.squad]?.members?.[0],
+        g = spawner && w.garrisons.get(spawner);
+      if (!g) continue;
+      g.timer = w.time + (saved.wait || 0);
+      (saved.out || []).forEach((groups, k) => {
+        if (g.entries[k]) g.entries[k].out = groups.map(group => group.map(i => squads[i]).filter(Boolean)).filter(group => group.length);
+      });
+    }
     this.say(`Loaded: ${this.setup.restore.name}`);
     return { squads, landing, landingGids: (b.landing || []).map(l => l.gid) };
   }
@@ -1967,6 +2069,16 @@ export class LandGame {
   startTrack(q, whole) {
     this.following = q;
     (this.track ||= new TrackCam(this.renderer.domElement, () => this.endTrack())).start(whole);
+  }
+
+  // How far from the look point things are drawn: out to where the top of the view meets the ground, so a low tilt
+  // keeps the far hills and mountains it looks at, and everything when the view reaches the horizon.
+  // The frustum test still culls what is off screen.
+  lookReach(v) {
+    const base = v.dist * 2.5 + 300,
+      top = v.pitch - ((this.camera?.fov || 55) * DEG) / 2;
+    if (top < 0.05) return Infinity;
+    return Math.max(base, (Math.sin(v.pitch) * v.dist) / Math.tan(top) - Math.cos(v.pitch) * v.dist + 1000);
   }
 
   endTrack() {
@@ -2380,6 +2492,8 @@ export class LandGame {
 
   bindInput() {
     const el = this.renderer.domElement,
+      // the canvas outlives the battle (three keeps the renderer that drew shared textures): its handlers go with the battle
+      elListen = (ev, fn, opts) => el.addEventListener(ev, fn, { ...(typeof opts === 'boolean' ? { capture: opts } : opts), signal: this.life.signal }),
       v = this.view,
       ui = this.ui,
       w = this.world,
@@ -2518,11 +2632,26 @@ export class LandGame {
         if (d <= k[i][0]) return (k[i - 1][1] + ((k[i][1] - k[i - 1][1]) * Math.max(0, d - k[i - 1][0])) / (k[i][0] - k[i - 1][0])) * DEG;
       return far[1] * DEG;
     };
+    // The zoom reaches well past the map's camera spline both ways (closer in than its nearest step, out to three
+    // times its farthest), and the pitch keeps following the spline's ends beyond them.
+    const distLo = k[0][0] * 0.25,
+      distHi = far[0] * 3;
     v.dist = Math.min(far[0], Math.max(k[0][0], v.dist));
     v.pitch = tilt(v.dist);
     this.viewTilt = tilt;
-    this.viewDist = d => Math.min(far[0], Math.max(k[0][0], d));
-    el.addEventListener(
+    this.viewDist = d => Math.min(distHi, Math.max(distLo, d));
+    // The player's own tilt (Tilt Camera Up / Down keys, or the turn / tilt drag) rides on top of the zoom's pitch
+    // and runs from just above the horizon to straight down, whatever the zoom.
+    const pitchLo = 3 * DEG,
+      pitchHi = 89 * DEG;
+    const pitchOf = p => Math.min(pitchHi, Math.max(pitchLo, p));
+    this.viewPitch = pitchOf;
+    const zoomTo = d => {
+      const off = v.pitch - tilt(v.dist);
+      v.dist = d;
+      v.pitch = pitchOf(tilt(d) + off);
+    };
+    elListen(
       'wheel',
       e => {
         if (this.controlsLocked || this.setup.attract) return;
@@ -2541,23 +2670,27 @@ export class LandGame {
           return;
         }
         if (this.track?.on) {
-          v.dist = Math.min(far[0], Math.max(k[0][0] * 0.25, v.dist * Math.exp(e.deltaY * 0.0011)));
+          v.dist = this.viewDist(v.dist * Math.exp(e.deltaY * 0.0011));
           return;
         }
         if (ui.placing && globalThis.reinforceTurn !== false) {
           ui.placeTurn = (ui.placeTurn || 0) + Math.sign(e.deltaY) * WHEEL_TURN;
           return;
         }
-        v.dist = Math.min(far[0], Math.max(k[0][0], v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
-        v.pitch = tilt(v.dist);
+        zoomTo(this.viewDist(v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
       },
       { passive: true }
     );
-    el.addEventListener('contextmenu', e => e.preventDefault());
+    elListen('contextmenu', e => e.preventDefault());
+    document.documentElement.addEventListener('mouseleave', () => (ui.mouse.gone = true), { signal: this.life.signal });
+    addEventListener('mouseup', e => (ui.mouse.buttons = e.buttons));
     addEventListener('mousemove', e => {
       ui.mouse.x = e.clientX;
       ui.mouse.y = e.clientY;
       ui.mouse.inside = e.target === el;
+      ui.mouse.moved = true;
+      ui.mouse.gone = false;
+      ui.mouse.buttons = e.buttons;
       if (ui.bribeTip && !ui.bribeTip.hidden) {
         ui.bribeTip.style.left = e.clientX + 'px';
         ui.bribeTip.style.top = e.clientY + 'px';
@@ -2575,26 +2708,52 @@ export class LandGame {
       if (
         this.ctrlTurn &&
         !this.turnDrag &&
-        e.buttons & 2 &&
+        e.buttons & this.ctrlTurn[2] &&
         Math.abs(e.clientX - this.ctrlTurn[0]) + Math.abs(e.clientY - this.ctrlTurn[1]) > 5
       ) {
         this.turnDrag = 'tilt';
+        this.tiltDrag = this.ctrlTurn;
         this.down = null;
       }
-      if (!this.controlsLocked && (e.buttons & 4 || (this.turnDrag && e.buttons & 3))) v.yaw -= e.movementX * 0.005;
-      if (!this.controlsLocked && this.turnDrag === 'tilt' && e.buttons & 2)
-        v.pitch = Math.min(far[1] * DEG, Math.max(k[0][1] * DEG, v.pitch + e.movementY * 0.005));
+      const tilting = this.turnDrag === 'tilt' && e.buttons & this.tiltDrag[2];
+      // a plain middle drag moves the camera with the cursor
+      if (this.midPan && e.buttons & 4 && !tilting && (e.movementX || e.movementY)) {
+        this.following = null;
+        this.touchView(e.movementX || 0, e.movementY || 0, 0);
+      }
+      if (!this.controlsLocked && (tilting || (this.turnDrag === true && e.buttons & 3))) v.yaw -= e.movementX * 0.005;
+      if (!this.controlsLocked && tilting)
+        v.pitch = pitchOf(v.pitch + e.movementY * 0.005);
     });
-    const send = (x, y, mode = '') => {
+    const send = (x, y, mode = '', twice = false) => {
       if (this.controlsLocked) return;
-      const foe = this.unitAt(x, y),
-        g = this.groundAt(x, y),
-        attack = foe && !w.ally(foe.side, me) && !foe.dead;
+      issue(this.unitAt(x, y), this.groundAt(x, y), mode, twice);
+    };
+    const rightTwice = new DoubleClick();
+    const midTwice = new DoubleClick();
+    // A right click on the minimap (or a click there with a move order armed) sends the selection to that spot of the map,
+    // the way a right click on the ground does.
+    this.mapOrder = (x, y, mode = '', twice = false) => {
+      if (this.controlsLocked || this.setup.attract || this.cine.on || this.direct) return false;
+      const lo = this.map.playMin || [0, 0],
+        hi = this.map.playMax || lo;
+      x = Math.min(hi[0], Math.max(lo[0], x));
+      y = Math.min(hi[1], Math.max(lo[1], y));
+      const armed = ARMED_ORDERS.has(ui.armed) && !ui.placing && !ui.aiming ? ui.armed : null;
+      issue(null, { x, y }, armed || mode, twice && !armed);
+      if (armed && armed !== 'attackmove') ui.armed = null;
+      this.hudTimer = 0;
+      return true;
+    };
+    const issue = (foe, g, mode = '', twice = false) => {
+      const attack = foe && !w.ally(foe.side, me) && !foe.dead;
+      // A double right-click on the ground sends every squad at its own top speed, not the group's shared pace.
+      twice = twice && !attack && !mode && !!g;
       let spoke = false;
       const sel = ui.movers();
       if (!sel.length || (!attack && !g)) return;
-      const r = this.command({ c: 'move', u: sel.map(q => q.id), mode, t: attack ? foe.squad.id : 0, ...(g ? { x: g.x, y: g.y } : {}) });
-      if (!attack && g) ui.radar?.click(g.x, g.y, mode === 'attack');
+      const r = this.command({ c: 'move', u: sel.map(q => q.id), mode, t: attack ? foe.squad.id : 0, ...(g ? { x: g.x, y: g.y } : {}), ...(twice ? { max: true } : {}) });
+      if (!attack && g) ui.radar?.click(g.x, g.y, mode === 'attack', twice);
       const at = r?.at || new Map();
       for (const q of sel) {
         if (!attack && g && mode === 'attack' && q.members.some(u => u.needsDeploy && u.weapon)) {
@@ -2614,7 +2773,9 @@ export class LandGame {
                   ? '#7fd4ff'
                   : mode === 'guard'
                     ? '#4fb3ff'
-                    : '#6be675'
+                    : twice
+                      ? '#d8ffd8'
+                      : '#6be675'
           });
         if (!spoke) spoke = !!this.audio.playVoice(q.members[0], q.members[0].type.str(attack ? 'SFXEvent_Attack' : 'SFXEvent_Move'));
       }
@@ -2636,7 +2797,7 @@ export class LandGame {
       ui.placing = null;
       this.hudTimer = 0;
     };
-    el.addEventListener('mousedown', e => {
+    elListen('mousedown', e => {
       if (this.setup.attract) return;
       this.audio.unlock && this.audio.unlock();
       if (this.controlsLocked) {
@@ -2658,7 +2819,23 @@ export class LandGame {
         this.down = null;
         return;
       }
-      this.ctrlTurn = e.button === 2 && e.ctrlKey && !e.shiftKey && !e.altKey && !ui.placing ? [e.clientX, e.clientY] : null;
+      // The camera turn / tilt drag (Ctrl + middle by default) only takes over once the mouse moves.
+      const orbit = ui.placing ? 0 : mouseBind(e, 'CAMERA_ORBIT');
+      this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
+      if (e.button === 1) {
+        e.preventDefault();
+        // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+        if (midTwice.hit(e.clientX, e.clientY) && this.viewHome) {
+          v.yaw = this.viewHome.yaw;
+          v.pitch = tilt(v.dist);
+          this.ctrlTurn = null;
+          this.turnDrag = false;
+          this.midPan = false;
+          this.down = null;
+          return;
+        }
+        this.midPan = !orbit && !ui.placing;
+      }
       if (bothButtonsRotate() && (e.buttons & 3) === 3 && !ui.placing) {
         this.turnDrag = true;
         this.down = null;
@@ -2667,6 +2844,7 @@ export class LandGame {
       this.down = [e.clientX, e.clientY, e.button];
     });
     addEventListener('mouseup', e => {
+      if (e.button === 1) this.midPan = false;
       if (this.controlsLocked) {
         this.down = null;
         return;
@@ -2675,8 +2853,8 @@ export class LandGame {
         this.fireHeld = false;
         return;
       }
-      if (e.button === 2) this.ctrlTurn = null;
-      if ((e.button === 0 || e.button === 2) && this.turnDrag) {
+      if (e.button === this.ctrlTurn?.[3]) this.ctrlTurn = null;
+      if (this.turnDrag === 'tilt' ? e.button === this.tiltDrag[3] : (e.button === 0 || e.button === 2) && this.turnDrag) {
         this.turnDrag = false;
         return;
       }
@@ -2777,7 +2955,7 @@ export class LandGame {
             if (w.canExit(on)) ui.leave(on);
             else this.audio.play('GUI_Bad_Sound');
           } else if (on && w.ally(on.side, me) && on.slots && ui.movers().length) ui.enter(on);
-          else send(cx, cy);
+          else send(cx, cy, '', rightTwice.hit(e.clientX, e.clientY));
         }
       }
     });
@@ -2824,6 +3002,45 @@ export class LandGame {
     return null;
   }
 
+  // How far the screen point is from a unit standing on the ground, in its own half widths (under 1 is on it):
+  // the distance to the segment from its feet to its head as the camera sees it. Infinity when off screen.
+  standHit(u, sx, sy) {
+    const p = this.proj || (this.proj = new THREE.Vector3()),
+      W = innerWidth,
+      H = innerHeight;
+    p.set(u.x, u.y, u.z).project(this.camera);
+    if (p.z >= 1) return Infinity;
+    const x0 = ((p.x + 1) / 2) * W,
+      y0 = ((1 - p.y) / 2) * H;
+    const tall = Math.max(8, (u.aimZ || 6) * 2.1);
+    p.set(u.x, u.y, u.z + tall).project(this.camera);
+    if (p.z >= 1) return Infinity;
+    const x1 = ((p.x + 1) / 2) * W,
+      y1 = ((1 - p.y) / 2) * H;
+    if (
+      (x0 < -W / 4 && x1 < -W / 4) ||
+      (x0 > W * 1.25 && x1 > W * 1.25) ||
+      (y0 < -H / 4 && y1 < -H / 4) ||
+      (y0 > H * 1.25 && y1 > H * 1.25)
+    )
+      return Infinity;
+    const len = Math.hypot(x1 - x0, y1 - y0) || 1,
+      ppu = len / tall;
+    const t = Math.max(0, Math.min(1, ((sx - x0) * (x1 - x0) + (sy - y0) * (y1 - y0)) / (len * len)));
+    const d = Math.hypot(sx - (x0 + (x1 - x0) * t), sy - (y0 + (y1 - y0) * t));
+    const half = Math.max(u.structure ? 30 : 12, (u.structure ? u.hitRadius : u.body || u.hitRadius || 6) * ppu * 1.15);
+    return d / half;
+  }
+
+  // Whether the screen point is still on a member of this squad: its hero icon, or the member itself.
+  squadUnder(squad, sx, sy) {
+    if (!squad || squad.dead) return false;
+    for (const h of this.iconHits || []) if (h.u?.squad === squad && Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return true;
+    for (const u of squad.members || [])
+      if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
+    return false;
+  }
+
   unitAt(sx, sy) {
     for (const h of this.iconHits || []) if (Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return h.u;
     const p = this.proj || (this.proj = new THREE.Vector3()),
@@ -2835,29 +3052,9 @@ export class LandGame {
     for (const u of this.world.units) {
       if (u.seen === false || u.inside || u.dead) continue;
       if (boxedBuilding(u)) continue;
-      p.set(u.x, u.y, u.z).project(this.camera);
-      if (p.z >= 1) continue;
-      const x0 = ((p.x + 1) / 2) * W,
-        y0 = ((1 - p.y) / 2) * H;
-      const tall = Math.max(8, (u.aimZ || 6) * 2.1);
-      p.set(u.x, u.y, u.z + tall).project(this.camera);
-      if (p.z >= 1) continue;
-      const x1 = ((p.x + 1) / 2) * W,
-        y1 = ((1 - p.y) / 2) * H;
-      if (
-        (x0 < -W / 4 && x1 < -W / 4) ||
-        (x0 > W * 1.25 && x1 > W * 1.25) ||
-        (y0 < -H / 4 && y1 < -H / 4) ||
-        (y0 > H * 1.25 && y1 > H * 1.25)
-      )
-        continue;
-      const len = Math.hypot(x1 - x0, y1 - y0) || 1,
-        ppu = len / tall;
-      const t = Math.max(0, Math.min(1, ((sx - x0) * (x1 - x0) + (sy - y0) * (y1 - y0)) / (len * len)));
-      const d = Math.hypot(sx - (x0 + (x1 - x0) * t), sy - (y0 + (y1 - y0) * t));
-      const half = Math.max(u.structure ? 30 : 12, (u.structure ? u.hitRadius : u.body || u.hitRadius || 6) * ppu * 1.15);
-      if (d / half < bd) {
-        bd = d / half;
+      const score = this.standHit(u, sx, sy);
+      if (score < bd) {
+        bd = score;
         best = u;
       }
     }
@@ -3026,7 +3223,8 @@ export class LandGame {
       !ai.led &&
       this.reinforcementsEnabled?.[String(this.factions[side] || '').toUpperCase()] !== false
     ) {
-      const t = w.ready[side][0],
+      // in the shooter the field cap holds back soldier companies, but not heroes, so heroes go first
+      const t = (this.shooter && w.ready[side].find(k => this.shooter.passesFieldCap(k))) || w.ready[side][0],
         o = w.nearestOpen(home.x + 40 + simRandom() * 80, home.y - 60 + simRandom() * 120);
       if (o && !w.cantReinforce(side, t.name, o.x, o.y)) {
         w.ready[side].splice(w.ready[side].indexOf(t), 1);
@@ -3116,6 +3314,9 @@ export class LandGame {
   frame(now) {
     if (this.modeSuspended) return;
     if (!this.warming) requestAnimationFrame(this.frame);
+    // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); warm-up and the benchmark are uncapped
+    const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
+    if (!this.warming && gate.skip(now)) return;
     const raw = this.last === undefined ? 0 : now - this.last,
       real = Math.max(0, Math.min(0.1, raw / 1000));
     this.last = now;
@@ -3124,16 +3325,34 @@ export class LandGame {
       k = this.keys,
       dt = this.warming || this.paused || this.over || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     if (!this.menus.open && !this.controlsLocked) {
-      const sp = v.dist * 1.1 * real * (k.has('ShiftLeft') || k.has('ShiftRight') ? 2.6 : 1),
+      const sp = v.dist * 1.1 * real * scrollScale() * (k.has('ShiftLeft') || k.has('ShiftRight') ? 2.6 : 1),
         fx = -Math.cos(v.yaw),
         fy = -Math.sin(v.yaw);
       const steer = !!this.direct && this.steerDirect();
-      const f = steer ? 0 : (held(k, 'SCROLL_UP') ? 1 : 0) - (held(k, 'SCROLL_DOWN') ? 1 : 0);
-      const r = steer ? 0 : (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0);
+      let f = steer ? 0 : (held(k, 'SCROLL_UP') ? 1 : 0) - (held(k, 'SCROLL_DOWN') ? 1 : 0);
+      let r = steer ? 0 : (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0);
+      // the cursor pushed against the window edge pans too, the way it does in space and on the galaxy map;
+      // the edges count over the HUD as well, since the bottom bar covers the battle canvas there
+      const m = this.ui.mouse;
+      if (!steer && edgePan() && m.moved && !m.gone && !m.buttons && !this.track?.on && !this.chase?.on && !document.pointerLockElement && document.hasFocus()) {
+        const edge = 6;
+        if (m.x < edge) r -= 1;
+        else if (m.x > innerWidth - edge) r += 1;
+        if (m.y < edge) f += 1;
+        else if (m.y > innerHeight - edge) f -= 1;
+        f = Math.max(-1, Math.min(1, f));
+        r = Math.max(-1, Math.min(1, r));
+      }
+      // a story's SCROLL_LOCK holds the camera still
+      if (this.scrollLocked) f = r = 0;
       v.x += (fx * f + fy * r) * sp;
       v.y += (fy * f - fx * r) * sp;
       if (held(k, 'ROTATE_LEFT')) v.yaw -= real * 1.2;
       if (held(k, 'ROTATE_RIGHT')) v.yaw += real * 1.2;
+      if (this.viewPitch && !this.track?.on && !this.chase?.on) {
+        const t = (held(k, 'TILT_DOWN') ? 1 : 0) - (held(k, 'TILT_UP') ? 1 : 0);
+        if (t) v.pitch = this.viewPitch(v.pitch + t * real * 0.9);
+      }
       const fq = this.following;
       if (fq && (fq.dead || !fq.members?.length || f || r)) this.following = null;
       else if (fq) {
@@ -3150,7 +3369,7 @@ export class LandGame {
     w.look =
       this.warming || this.tacticalCinematics?.on || this.cine?.on
         ? null
-        : { x: v.x, y: v.y, r: v.dist * 2.5 + 300 + (this.chase?.active ? 3000 : 0) };
+        : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
     if (this.lock) this.lockFrame(real);
@@ -3194,6 +3413,7 @@ export class LandGame {
       if (p.grp.visible && p.anim) p.anim.step(this.paused ? 0 : real * (this.speed || 1));
       if (p.proxies?.length) this.stepPropProxies(p);
     }
+    if (this.unitProxyFx?.length) this.stepUnitProxyFx(this.paused ? 0 : real * (this.speed || 1));
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
     if ((this.hudTimer -= real) <= 0) {
@@ -3272,7 +3492,11 @@ export class LandGame {
         a = w.weather.fog || 0;
       if (this.environmentFogEnabled !== false && F && F.on && F.end > 0) {
         lighting.fogTint.value.setRGB(...F.color);
-        lighting.fogRange.value.set((1 - a) * F.start + a * (F.end - 0.0001), F.end);
+        // Zoomed out past the map's farthest camera step, the fog moves out with the camera, so the far view
+        // looks the way the farthest zoom does instead of fading into a flat sheet.
+        const st = this.cam?.steps,
+          s = st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1;
+        lighting.fogRange.value.set(((1 - a) * F.start + a * (F.end - 0.0001)) * s, F.end * s);
       } else lighting.fogRange.value.set(0, 0);
     }
     {
@@ -4071,7 +4295,7 @@ export class LandGame {
   }
 
   canRetreat() {
-    return !!this.invasionBook && !this.setup.linkedTactical && !this.spectator && !this.over && this.tacticalWinner === undefined;
+    return !!this.invasionBook && !this.spectator && !this.over && this.tacticalWinner === undefined;
   }
   retreatClicked() {
     if (!this.canRetreat()) return;
@@ -4096,7 +4320,7 @@ export class LandGame {
     const mine = side => w.units.filter(u => !u.dead && u.side === side);
     return new RetreatCoordinator({
       prefix: 'Land',
-      campaign: !!this.invasionBook && !this.setup.linkedTactical,
+      campaign: !!this.invasionBook,
       skirmishRules: () => !!cb?.skirmishRules || !!this.skirmishRules,
       principals: cb?.sides || null,
       time: () => w.time,
@@ -4226,6 +4450,49 @@ export class LandGame {
     for (const p of proxies) this.fx?.state(p.name);
     return { grp, inst, anim, proxies };
   }
+  // Runs a particle proxy of a unit's own model (such as a flame thrower emitter on a hand bone) while the
+  // ability that asked for it is running, then stops its emission so the last particles burn out. A system keeps
+  // the orientation it was made with, so when the bone turns further than PROXY_FX_REAIM_COS allows (the unit
+  // turns or the animation moves the arm) a fresh system takes over and the old particles burn out.
+  stepUnitProxyFx(dt) {
+    this.unitProxyFx = this.unitProxyFx.filter(entry => {
+      const unit = entry.unit;
+      if (!entry.running()) {
+        entry.sys?.release();
+        return false;
+      }
+      if (!unit.inst || !unit.holder) return true;
+      const proxy = unit.inst.proxies?.find(p => p.name.toUpperCase() === entry.name);
+      if (!proxy) return false;
+      entry.wait -= dt;
+      const posing = unit.animKind === '~cast' && unit.anim ? unit.anim.time < PROXY_FX_BLEND_SECONDS : entry.wait > 0;
+      if (posing || this.fx.state(proxy.name) !== 'ready') return true;
+      const bone = proxy.bone;
+      bone.updateWorldMatrix(true, false);
+      const basis = basisOf(bone.matrixWorld.elements);
+      if (entry.sys && !entry.sys.dead && proxyAxisCos(basis, entry.basis) >= PROXY_FX_REAIM_COS) return true;
+      if (!entry.sys && this.fx.systems.length >= 300) return true;
+      entry.sys?.release();
+      entry.basis = basis;
+      const at = new THREE.Vector3();
+      entry.sys = this.fx.spawn(
+        proxy.name,
+        f => {
+          bone.getWorldPosition(at);
+          f.x = at.x;
+          f.y = at.y;
+          f.z = at.z;
+          f.rot = 0;
+          f.scale = 1;
+          f.vx = f.vy = 0;
+          return unit.holder.visible !== false;
+        },
+        { scale: unit.holder.scale.x, basis }
+      );
+      return true;
+    });
+  }
+
   stepPropProxies(e) {
     for (const p of e.proxies) {
       let on = e.grp.visible;
@@ -4321,6 +4588,9 @@ export class LandGame {
           won ? this.me : this.players.findIndex(p => p.team !== this.myTeam)
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
+      if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
+      if (this.campaignOutcome && this.world.powerOverrides) this.campaignOutcome.powers = this.world.powerOverrides;
+      if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
       if (ownEnd) {
@@ -4351,7 +4621,13 @@ export class LandGame {
         return;
       }
       this.returned = true;
-      mpBattleParent().mpBattles.returned(this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [] });
+      mpBattleParent().mpBattles.returned(
+        this.campaignOutcome && {
+          ...this.campaignOutcome,
+          storyDelayed: this.storyDelayed || [],
+          ...(this.setup.linkedTactical ? { storyFlags: this.tacticalStory?.flags?.snapshot?.() || [] } : {})
+        }
+      );
       return;
     }
     if (this.tacticalStory) cb.galaxy.storyFlags = this.tacticalStory.flags.snapshot();
@@ -4414,6 +4690,41 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
+  // Every unit of the player's side of a type with a Highlight_Blob_Material_Name carries that mark on the ground under
+  // it, selected or not, turned with the unit, as large as its shadow blob and as flat on the ground; enemies show none,
+  // as in the original game.
+  drawHighlights(rings) {
+    const w = this.world,
+      me = this.me;
+    for (const u of w.units) {
+      if (u.dead || u.inside || u.seen === false || u.side < 0 || !w.ally(u.side, me) || (u.holder && !u.holder.visible)) continue;
+      const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
+      if (!name || !u.shadow) continue;
+      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y), Math.max(u.shadow[0], u.shadow[1]), u.heading || 0);
+    }
+  }
+
+  // A team draws one ring about its members when the team itself has a Select_Box_Scale (Thrawn's Revenge's and the
+  // base game's infantry squads); a team without one shows each member's own ring (Awakening of the Rebellion's), as
+  // seen in the original game.
+  teamRing(q) {
+    const tm = this.teamMark(q);
+    return tm && tm.type.num('Select_Box_Scale', 0) > 0 ? tm : null;
+  }
+
+  // A selected unit of the player's side that heals others shows each Force_Healing_Ability's
+  // Heal_Range_Blob_Material over the area it mends, as wide as twice its Heal_Range.
+  drawHealRanges(rings) {
+    const me = this.me;
+    for (const u of this.world.units) {
+      if (!u.squad.selected || u.dead || u.inside || u.side !== me) continue;
+      const ranges = (u.type._healRanges ??= (u.type.sub ? u.type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : [])
+        .map(a => ({ blob: a.val('Heal_Range_Blob_Material').trim().toUpperCase(), range: a.num('Heal_Range', 0) }))
+        .filter(h => h.blob && h.range > 0));
+      for (const h of ranges) rings.addBlob(h.blob, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, h.range * 2);
+    }
+  }
+
   drawMarks() {
     const w = this.world,
       scene = this.scene,
@@ -4428,11 +4739,11 @@ export class LandGame {
       for (const u of this.endScreen || this.track?.on ? [] : w.units) {
         if (!u.squad.selected || u.dead || u.inside) continue;
         const own = u.side === me;
-        const tm = this.teamMark(u.squad);
+        const tm = this.teamRing(u.squad);
         if (tm) {
           if (!teams.has(u.squad)) {
             teams.add(u.squad);
-            R.add(tm.x, tm.y, tm.z + 0.6 + (tm.type.num('Select_Box_Z_Adjust', 0) || 0), tm.size, 0, own, tm.type);
+            R.add(tm.x, tm.y, heightAt(this.terrain, tm.x, tm.y), tm.size, 0, own, tm.type);
           }
           continue;
         }
@@ -4440,7 +4751,12 @@ export class LandGame {
           size =
             t.num('Select_Box_Scale', 0) ||
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
-        R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
+        // on land a selection ring is a mark on the ground under the unit, like its highlight mark
+        R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t);
+      }
+      if (!this.endScreen && !this.track?.on) {
+        this.drawHighlights(R);
+        this.drawHealRanges(R);
       }
       R.end();
     }
@@ -4757,6 +5073,20 @@ export class LandGame {
       p.set(x, y, z).project(cam);
       return p.z < 1 ? [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight] : null;
     };
+    // Bars grow as the camera closes in, never below Min_Health_Bar_Scale (GameConstants.xml). The curve is our own
+    // fit to the original game's bars: Land_Health_Bar_Scale over the camera's distance, to the power BAR_GROWTH_POWER,
+    // gives the bar sizes measured in the original both zoomed out and close up.
+    const barNear = db.constants.num('Land_Health_Bar_Scale', 500),
+      barLeast = db.constants.num('Min_Health_Bar_Scale', 1);
+    const barGrowth = (x, y, z) =>
+      Math.max(barLeast, (barNear / Math.max(1, Math.hypot(cam.position.x - x, cam.position.y - y, cam.position.z - z))) ** BAR_GROWTH_POWER);
+    const barThickness = grow => Math.max(3, Math.round(BAR_THICKNESS * grow));
+    const healthBar = (x, y, wd, thick, f, color) => {
+      g.fillStyle = 'rgba(0,0,0,.7)';
+      g.fillRect(x - wd / 2 - 1, y - 1, wd + 2, thick + 2);
+      g.fillStyle = color;
+      g.fillRect(x - wd / 2, y, wd * f, thick);
+    };
     const atlas = iconAtlas(),
       iz = Math.max(18, Math.round(24 * Math.min(innerHeight / 768, innerWidth / 1024)));
     const abilityMark = (q, x, y) => {
@@ -4774,42 +5104,60 @@ export class LandGame {
         ih = Math.max(1, Math.round(rect.h * uiScale));
       g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - wd / 2 - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
     };
+    const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
+    // one unit's own bar (and shield bar) over it, at its screen point s
+    const unitBar = (u, s, barZ) => {
+      const grow = barGrowth(u.x, u.y, barZ),
+        thick = barThickness(grow),
+        wd = Math.round(landBarWidth(u) * grow),
+        f = Math.max(0, u.health / u.maxHealth);
+      healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
+      if (u.maxShield) {
+        const shieldThick = Math.max(2, Math.round(2 * grow));
+        g.fillStyle = 'rgba(0,0,0,.7)';
+        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
+        g.fillStyle = '#4aa8ff';
+        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
+      }
+      return wd;
+    };
+    // Bars show only over what is selected and over the unit under the mouse, damaged or not: the soldier under the
+    // mouse shows his own bar while his squad is not selected, and a selected squad shows the squad's bar, as in the
+    // original game.
+    const hovered = this.ui.hoverMember && !this.ui.hoverMember.squad.selected ? this.ui.hoverMember : null;
     const teamBars = new Set();
     for (const u of w.units) {
       if (u.dead || u.seen === false || u.inside) continue;
       const tm = this.teamMark(u.squad);
       if (tm) {
+        if (u === hovered) {
+          const barZ = u.z + u.aimZ * 2.2 + 4,
+            s = at(u.x, u.y, barZ);
+          if (s) unitBar(u, s, barZ);
+        }
         if (teamBars.has(u.squad)) continue;
         teamBars.add(u.squad);
         const f = u.squad.healthFrac;
-        if (!u.squad.selected && f >= 1) continue;
-        const s = at(tm.x, tm.y, tm.z + tm.top * 2.2 + 8);
+        if (!u.squad.selected) continue;
+        const barZ = tm.z + tm.top * 2.2 + 8,
+          s = at(tm.x, tm.y, barZ);
         if (!s) continue;
-        const wd = 44;
-        g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(s[0] - wd / 2 - 1, s[1] - 1, wd + 2, 5);
-        g.fillStyle = w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535';
-        g.fillRect(s[0] - wd / 2, s[1], wd * f, 3);
+        const grow = barGrowth(tm.x, tm.y, barZ),
+          wd = Math.round(SQUAD_BAR_WIDTH * uiScale * grow);
+        healthBar(s[0], s[1], wd, barThickness(grow), f, barColor(u, f));
         surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], wd);
         abilityMark(u.squad, s[0], s[1]);
         continue;
       }
-      const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad);
-      if (!pips && !u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const s = at(u.x, u.y, u.z + u.aimZ * 2.2 + 4);
+      const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad),
+        shown = u.squad.selected || u === hovered;
+      if (!pips && !shown) continue;
+      const barZ = u.z + u.aimZ * 2.2 + 4,
+        s = at(u.x, u.y, barZ);
       if (!s) continue;
       if (pips) this.garrisonPips(g, u, s[0], s[1] - 2);
-      if (!u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const wd = u.structure ? 70 : u.maxHealth > 150 ? 44 : 22,
-        f = Math.max(0, u.health / u.maxHealth);
-      g.fillStyle = 'rgba(0,0,0,.7)';
-      g.fillRect(s[0] - wd / 2 - 1, s[1] - 1, wd + 2, u.maxShield ? 8 : 5);
-      g.fillStyle = w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535';
-      g.fillRect(s[0] - wd / 2, s[1], wd * f, 3);
-      if (u.maxShield) {
-        g.fillStyle = '#4aa8ff';
-        g.fillRect(s[0] - wd / 2, s[1] + 4, wd * Math.max(0, u.shield / u.maxShield), 2);
-      }
+      if (!shown) continue;
+      const wd = unitBar(u, s, barZ);
       surfaceMark(u.surfaceIcon, s[0], s[1], wd);
       if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
     }

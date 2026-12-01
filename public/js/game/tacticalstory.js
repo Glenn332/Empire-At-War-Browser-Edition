@@ -11,10 +11,13 @@ import { sandboxGate, sandboxPlot, setSandboxObjectives } from './tacticalsandbo
 import { openRetryDialog } from './retrydialog.js';
 import { storyWorldReward } from './storyworldrewards.js';
 import { installTacticalSpeech } from './tacticalspeech.js';
+import { setBattlePower } from './battlepowers.js';
 const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
     .toUpperCase();
+const atoi = s => parseInt(String(s ?? '').trim(), 10) || 0;
+const present = s => s !== undefined && s !== null && String(s).trim().length > 0;
 export class TacticalStoryHost extends StoryPlots {
   static async create(game, scripts, { restoring = false } = {}) {
     if (!game.tacticalCampaign && game.setup.campaign?.galaxy) game.tacticalCampaign = await TacticalCampaign.create(game);
@@ -243,14 +246,175 @@ export class TacticalStoryHost extends StoryPlots {
           color: p[5] || ''
         });
         break;
+      case 'DESTROY_OBJECT': {
+        // the first object of the type takes a million damage, as the original does
+        const target = this.scripts?.objectsOfType?.(p[0])[0];
+        if (target) target.Take_Damage?.(1e6);
+        else this.errors.set(e.name, 'Unable to find object ' + p[0] + ' to destroy');
+        break;
+      }
+      case 'CHANGE_OWNER': {
+        // the first object of the type, or as many as param 3 says ("0": all), as on the galaxy
+        const faction = db.faction(p[1])?.name,
+          scripts = this.scripts;
+        if (!faction || !scripts?.objectsOfType) break;
+        const player = scripts.findPlayer(faction),
+          list = scripts.objectsOfType(p[0]),
+          count = present(p[2]) ? (atoi(p[2]) === 0 ? list.length : Math.min(atoi(p[2]), list.length)) : Math.min(1, list.length);
+        for (const o of list.slice(0, count)) o.Change_Owner?.(player);
+        break;
+      }
+      case 'NEW_POWER_FOR_ALL':
+      case 'REMOVE_POWER_FROM_ALL': {
+        const type = db.type(p[0]),
+          owner = e.plot?.owner || this.factionOf({ side: game.me });
+        if (!type || !present(p[1])) break;
+        if (setBattlePower(game.world, owner, type.name, p[1], e.reward === 'REMOVE_POWER_FROM_ALL')) game.world.refreshBonuses?.(type);
+        break;
+      }
+      case 'TRIGGER_AI': {
+        // read by that faction's AI scripts through Check_Story_Flag; a faction without a computer player here has
+        // no AI to trigger, as in the original
+        const faction = db.faction(p[1])?.name;
+        if (!faction || !p[0] || !this.computerFaction(faction)) break;
+        const flags = (this.aiFlags ||= new Map()),
+          id = key(faction);
+        if (!flags.has(id)) flags.set(id, new Set());
+        flags.get(id).add(key(p[0]).trim() + '|' + (present(p[2]) ? key(p[2]).trim() : ''));
+        break;
+      }
+      case 'START_MOVIE': {
+        const name = String(p[0] || '').trim();
+        if (!name || this.moviesOff) break;
+        const done = () => (this.moviesDone ||= []).push(name);
+        // in multiplayer the story moves on at once on every machine, as the galaxy does
+        if (game.setup?.net || !game.playStoryMovie?.(name, done)) done();
+        break;
+      }
+      case 'DISABLE_MOVIES':
+        this.moviesOff = atoi(p[0]) !== 0;
+        break;
+      case 'ENABLE_EVENT':
+      case 'DISABLE_EVENT': {
+        const type = key(p[0]).trim();
+        if (type === 'TUTORIAL_CLICK_GUI') {
+          // the button itself is the page's
+          if (!this.game.forwardStoryReward?.(e)) this.page?.tutorialReward(this, e);
+          break;
+        }
+        if (!/^(TUTORIAL_|STORY_)/.test(type)) break;
+        const blocked = (game.blockedEvents ||= new Set());
+        if (e.reward === 'ENABLE_EVENT') blocked.delete(type);
+        else blocked.add(type);
+        break;
+      }
+      case 'GIVE_BLACK_MARKET': {
+        const owner = e.plot?.owner || this.factionOf({ side: game.me }),
+          w = game.world;
+        if (!present(p[0]) || !w) break;
+        if (Array.isArray(w.market)) {
+          const side = (game.factions || []).findIndex(f => key(f) === key(owner));
+          if (side >= 0 && !(w.market[side] ||= []).some(n => key(n) === key(p[0]))) w.market[side].push(p[0]);
+        } else {
+          const market = (w.market ||= {}),
+            name = Object.keys(market).find(f => key(f) === key(owner)) || owner;
+          if (!(market[name] ||= []).some(n => key(n) === key(p[0]))) market[name].push(p[0]);
+        }
+        this.galaxyReward(e);
+        break;
+      }
+      case 'SET_TECH_LEVEL': {
+        const player = this.scripts?.findPlayer?.(p[0])?.__player;
+        // a land side's tech level is read-only (it follows the campaign): the galaxy's replay raises it there
+        const level = Math.max(player?.techLevel || 0, Math.trunc(+p[1] || 0));
+        if (player && level !== player.techLevel)
+          try {
+            player.techLevel = level;
+          } catch {}
+        this.galaxyReward(e);
+        break;
+      }
+      case 'TUTORIAL_PLAYER':
+      case 'LOAD_CAMPAIGN':
+        // the galaxy's share: it takes these when the battle hands back
+        this.galaxyReward(e);
+        break;
+      case 'SWITCH_CONTROL':
+        if (!this.switchControl(p[0], p[1])) this.unsupported('Reward.SWITCH_CONTROL');
+        break;
       default:
         // On the battle thread the page's share goes to the page (forwardStoryReward).
         if (!(storyWorldReward(this, e) || this.page?.tutorialReward(this, e) || this.game.forwardStoryReward?.(e)))
           this.unsupported('Reward.' + e.reward);
     }
   }
+  // Hands a computer-run space player to the named AI player type (its goal sets and templates), as the galactic
+  // reward does. Players run by a person, and land battles, are not switched here.
+  switchControl(faction, playerTypeName) {
+    if (this.scripts?.land) {
+      const side = (this.game.factions || []).findIndex(name => key(name) === key(faction));
+      if (side < 0) return true; // no side of that faction in this land battle: nothing to hand over
+      return !!playerTypeName && !!this.game.switchLandControl?.(side, playerTypeName);
+    }
+    const ai = (this.game.ais || []).find(candidate => key(candidate.player?.factionName) === key(faction));
+    const player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === key(faction));
+    if (!player) {
+      // no player of that faction here yet: it plays under this type once a script brings it in (ScriptHost.inBattle)
+      if (playerTypeName) (this.pendingControl ||= new Map()).set(key(faction), playerTypeName);
+      return true;
+    }
+    if (!ai && player && !player.human && playerTypeName && this.game.addComputerPlayer) {
+      player.aiPlayerType = playerTypeName;
+      this.game.addComputerPlayer(player);
+      return true;
+    }
+    if (!ai || !playerTypeName || !('brainReady' in ai)) return false;
+    ai.player.aiPlayerType = playerTypeName;
+    ai.brainReady = import('./spacebrain.js')
+      .then(({ loadSpaceBrain }) => loadSpaceBrain(ai.player.factionName, playerTypeName))
+      .then(brain => {
+        if (brain) ai.brain = brain;
+      })
+      .catch(() => {});
+    return true;
+  }
+  // Rewards whose effect is on the galaxy (tech, Black Market, campaign loads, the galactic pause): the galaxy replays
+  // them when the battle hands back, since the original runs them on the one player and galaxy both modes share.
+  galaxyReward(e) {
+    (this.galaxyRewards ||= []).push({
+      reward: e.reward,
+      rewards: (e.rewards || []).map(v => String(v ?? '')),
+      owner: e.plot?.owner || null,
+      name: e.name || ''
+    });
+  }
+  computerFaction(faction) {
+    const game = this.game;
+    if (this.scripts?.land) {
+      const side = (game.factions || []).findIndex(name => key(name) === key(faction));
+      return side >= 0 && !!game.ai?.[side] && !game.players?.[side]?.human;
+    }
+    return (game.world?.players || []).some(p => key(p.factionName) === key(faction) && !p.human && p.id >= 0);
+  }
+  // Check_Story_Flag in a battle: a TRIGGER_AI flag of the player's faction, for the target the script names.
+  checkAIFlag(player, name, target, clear) {
+    const p = player?.__player,
+      faction = p?.factionName ?? this.game.factions?.[p?.side],
+      flags = this.aiFlags?.get(key(faction));
+    if (!flags) return false;
+    const of = this.scripts?.of(target),
+      where = target?.__planet?.name || (of ? (of.scriptType || of.type)?.name : '') || '',
+      id = key(name).trim() + '|' + key(where).trim();
+    const result = flags.has(id);
+    if (result && clear) flags.delete(id);
+    return result;
+  }
+  controlFor(faction) {
+    return this.pendingControl?.get(key(faction)) || null;
+  }
   update() {
     this.time = this.game.world.time;
+    while (this.moviesDone?.length) this.signal('STORY_MOVIE_DONE', this.moviesDone.shift());
     this.pollEvents();
     this.pollDestroyed();
     this.pollProximity();
@@ -342,7 +506,13 @@ export class TacticalStoryHost extends StoryPlots {
       me = key(game.human?.factionName || this.factionOf({ side: game.me })),
       lead = u => (u?.isSquad ? u.fighters?.[0] : u) || u,
       typeName = u => key((u.scriptType || u.type || lead(u)?.type)?.name),
-      all = [...(w.selectables?.() || []), ...[...(game.world.mapObjects?.values() || [])].flat()].filter(u => u && !u.dead),
+      // a squadron answers to its team container's name too (Rogue_Squadron_Space_Story_Container)
+      named = (list, u) => list.includes(typeName(u)) || (!!u.teamType && list.includes(key(u.teamType.name))),
+      // a fighter is an object of its own, as in the original: a named one inside a squadron (AotR's Rogue_1_XWing_story
+      // in Rogue Squadron) counts by its own type
+      all = [...(w.selectables?.() || []), ...[...(game.world.mapObjects?.values() || [])].flat()]
+        .filter(u => u && !u.dead)
+        .flatMap(u => (u.isSquad && u.fighters?.length > 1 ? [u, ...u.fighters.filter(f => f && !f.dead)] : [u])),
       mine = all.filter(u => !u.mapMarker && key(this.factionOf(u)) === me && !u.container && !u.inside);
     const names = s =>
       String(s || '')
@@ -352,11 +522,11 @@ export class TacticalStoryHost extends StoryPlots {
     for (const e of list) {
       if (e.plot?.owner && key(e.plot.owner) !== me) continue;
       const want = names(e.params[0]),
-        targets = all.filter(u => names(e.params[1]).includes(typeName(u))),
+        targets = all.filter(u => named(names(e.params[1]), u)),
         range = parseFloat(e.params[2]) || 0;
       if (!targets.length) continue;
       const near = mine.some(u => {
-        if (want.length && !want.includes(typeName(u))) return false;
+        if (want.length && !named(want, u)) return false;
         const a = lead(u);
         return targets.some(t => {
           const b = lead(t);

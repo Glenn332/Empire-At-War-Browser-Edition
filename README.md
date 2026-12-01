@@ -82,6 +82,7 @@ The controls are the same as the original:
 | M / T / F / G / X | move, attack, attack-move, guard, stop |
 | WASD / arrows / screen edge / middle-drag | pan |
 | Wheel / Q, E | zoom / rotate |
+| Ctrl + middle-drag | turn and tilt the camera, also on the galaxy map (remap it under Controls → Other) |
 | Ctrl+1…9, 1…9 | set / recall a control group |
 | P, + / - | pause, game speed |
 | Esc | cancel, deselect, menu |
@@ -112,7 +113,8 @@ Other commands:
 | `npm run wasm` | rebuild the WebAssembly modules from `wasm/` |
 | `npm run build:prod` | build the site into `dist/` |
 | `npm run deploy:prod` | build and publish the site and the multiplayer lobby (`lobby/`) to Cloudflare |
-| `npm run app` | build the Windows app (`src-tauri/`, Tauri) |
+| `npm run app` | build the desktop app for the system it runs on (`src-tauri/`, Tauri; Windows, macOS or Linux) |
+| `npm run app:android` | build the Android app (an APK; needs JDK 17, `ANDROID_HOME` and `NDK_HOME`; `-- --debug` for a test build, `-- --tester` for a release APK signed with the SDK debug key to share with testers) |
 
 The code lives in a few places:
 

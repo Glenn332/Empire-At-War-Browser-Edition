@@ -7,6 +7,7 @@ import { FRAME, PARTICLE_CAP } from './particlesim.js';
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
+const SHORT_EFFECT_SECONDS = 5;
 
 function parseGroup(r, c) {
   for (const k of r.chunks(c.start, c.end)) {
@@ -278,6 +279,7 @@ function parseEmitter(r, c) {
   e.maxSpeed = e.inherit ? 1000 : Math.hypot(...e.accel) + groupSpeed(e.vel) + e.gravity;
   e.grid = Math.max(1, Math.floor(Math.sqrt(e.nTextures)));
   e.interval = e.burst ? Math.max(0.001, e.burstDelay) : 1 / Math.max(1, e.perSecond);
+  e.shortEffect = e.burst && e.nBursts > 0 && e.delay + e.nBursts * e.burstDelay <= SHORT_EFFECT_SECONDS;
   return e;
 }
 
@@ -390,10 +392,16 @@ const _frustum = new THREE.Frustum(),
   _nearAt = new THREE.Vector3(),
   _near = new THREE.Sphere();
 
-class Batch {
+const BATCH_MIN = 256,
+  // sets of a batch (two each worker step) over which its peak use is watched before it may shrink
+  BATCH_SHRINK_SETS = 1200;
+
+export class Batch {
   constructor(texture, additive, noDepth, heat, frames) {
-    this.cap = 256;
+    this.cap = BATCH_MIN;
     this.count = 0;
+    this.peak = 0;
+    this.sets = 0;
     this.additive = additive;
     this.noDepth = !!noDepth;
     this.heat = !!heat;
@@ -474,6 +482,19 @@ class Batch {
     old.dispose();
   }
   set(count, center, tint, cell, slot, dir) {
+    this.peak = Math.max(this.peak, count);
+    // a batch grown by a big fight shrinks back once a while has passed using a quarter of it or less, so its buffers
+    // do not hold that fight's size on the card (and in the page) for the rest of the game
+    if (++this.sets >= BATCH_SHRINK_SETS) {
+      if (this.cap > BATCH_MIN && this.peak * 4 <= this.cap) {
+        let c = BATCH_MIN;
+        while (c < this.peak * 2) c *= 2;
+        this.cap = c;
+        this.alloc();
+      }
+      this.sets = 0;
+      this.peak = count;
+    }
     if (count > this.cap) {
       while (this.cap < count) this.cap *= 2;
       this.alloc();
@@ -482,20 +503,27 @@ class Batch {
     this.mesh.geometry.instanceCount = count;
     this.mesh.visible = count > 0;
     if (!count) return;
-    for (const [a, src, per] of [
-      [this.center, center, 4],
-      [this.tint, tint, 4],
-      [this.cell, cell, 4],
-      [this.slot, slot, 1],
-      [this.dir, dir, 4]
-    ]) {
-      if (!src) continue;
-      a.array.set(src);
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, count * per);
-      a.needsUpdate = true;
-    }
+    fill(this.center, center, count * 4);
+    fill(this.tint, tint, count * 4);
+    fill(this.cell, cell, count * 4);
+    fill(this.slot, slot, count);
+    fill(this.dir, dir, count * 4);
   }
+  // the texture is shared through the texture cache and stays; the rest belongs to this batch alone
+  dispose() {
+    liveBatches.delete(this);
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+  }
+}
+
+function fill(a, src, n) {
+  if (!src) return;
+  a.array.set(src);
+  a.clearUpdateRanges();
+  a.addUpdateRange(0, n);
+  a.needsUpdate = true;
 }
 
 class Handle {
@@ -549,8 +577,26 @@ export class ParticleManager {
     this.worker.onerror = e => console.warn('particles: the thread failed', e.message || e);
   }
 
+  // a battle or galaxy that ends hands its particles back: the thread stops, and nothing kept at module level
+  // (the depth list of batches) still reaches this scene, so the old scene can be collected
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.worker.onmessage = this.worker.onerror = null;
+    this.worker.terminate();
+    this.kept?.[0]?.material.uniforms.map.value.dispose();
+    for (const b of [...this.batches.values(), ...(this.kept || [])]) b.dispose();
+    this.batches.clear();
+    this.kept = null;
+    this.systems.length = 0;
+    this.byId.clear();
+    this.sent.clear();
+    this.frameTex.dispose();
+    this.spare = this.framesSpare = null;
+  }
+
   prepare(renderer, camera) {
-    if (this.kept) return;
+    if (this.kept || this.disposed) return;
     const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1);
     tex.needsUpdate = true;
     this.kept = [
@@ -567,6 +613,7 @@ export class ParticleManager {
   }
 
   drawn(m) {
+    if (this.disposed) return;
     this.busy = false;
     this.total = m.total;
     if (m.framesBuf) this.framesSpare = m.framesBuf;
@@ -682,6 +729,7 @@ export class ParticleManager {
   }
 
   update(dt, camera = null) {
+    if (this.disposed) return;
     const list = this.systems;
     if (camera) _frustum.setFromProjectionMatrix(_viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const send = !this.busy && (dt > 0 || this.owedDt > 0);

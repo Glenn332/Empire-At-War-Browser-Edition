@@ -1,9 +1,10 @@
 import { db } from '../gamedata.js';
 import { forceKind, enteredOrbit } from './galaxy.js';
 import { ownerCorruption } from './galacticbounty.js';
-import { changeController } from './galacticpolitics.js';
+import { changeController, surfaceReachable } from './galacticpolitics.js';
 import { retreatDestination } from './fleetretreat.js';
 import { orderMove } from './fleets.js';
+import { unitNameField } from './unitnames.js';
 
 export const carriedCompany = u => u.carries || (forceKind(u.type) === 'company' ? u.type : null);
 export const companyTransport = type => type && db.type(type.list('Company_Transport_Unit')[0]);
@@ -100,10 +101,9 @@ export function canLand(g, fleet, p, { raid = false } = {}) {
   const pl = g.planets[p];
   return (
     !!pl &&
-    !pl.destroyed &&
     !pl.background &&
     (pl.owner === fleet.owner || pl.invasionEnabled !== false) &&
-    pl.type.bool('Planet_Surface_Accessible', true) &&
+    surfaceReachable(pl) &&
     fleet.planet === p &&
     !fleet.leg &&
     fleet.units.some(u => carriedCompany(u) && planetAllowsCompany(pl, carriedCompany(u))) &&
@@ -141,7 +141,7 @@ export function invasionForces(g, p, attacker) {
       ? f.units.flatMap((u, ui) => {
           const type = carriedCompany(u);
           return type && planetAllowsCompany(g.planets[p], type)
-            ? [{ gid: fi + ':' + ui, type: type.name, ...(u.pathfinder ? { pathfinder: true } : {}) }]
+            ? [{ gid: fi + ':' + ui, type: type.name, ...(u.pathfinder ? { pathfinder: true } : {}), ...unitNameField(u) }]
             : [];
         })
       : []

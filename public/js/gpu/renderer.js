@@ -2,6 +2,7 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
+import { dropDisposeHandlers } from '../rendererrelease.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
@@ -136,6 +137,25 @@ const attrId = a => {
   return id;
 };
 
+// The vertex rows [lo, hi) a geometry changed since its buffer was last built, read from the update ranges of the
+// attributes whose version moved; null when that can't be told (an attribute swapped, or changed without ranges)
+// and the whole buffer must be rebuilt.
+function changedRows(names, attrs, g, count) {
+  let lo = count,
+    hi = 0;
+  for (let i = 0; i < names.length; i++) {
+    const a = attrs[names[i][0]];
+    if (a !== g.attrs[i]) return null;
+    if (!a || a.version === g.versions[i]) continue;
+    if (a.isInterleavedBufferAttribute || !a.updateRanges || !a.updateRanges.length) return null;
+    for (const r of a.updateRanges) {
+      lo = Math.min(lo, Math.floor(r.start / a.itemSize));
+      hi = Math.max(hi, Math.min(count, Math.ceil((r.start + r.count) / a.itemSize)));
+    }
+  }
+  return hi > lo ? [lo, hi] : [0, 0];
+}
+
 const NOOP_OBJECT = THREE.Object3D.prototype.onBeforeRender,
   NOOP_OBJECT_AFTER = THREE.Object3D.prototype.onAfterRender,
   NOOP_MATERIAL = THREE.Material.prototype.onBeforeRender;
@@ -189,6 +209,8 @@ export class GPURenderer {
     this.format = navigator.gpu.getPreferredCanvasFormat();
     if (this.domElement.style) this.domElement.style.transform = 'scaleY(-1)';
     this.autoClear = true;
+    // a pass drawn under a later one on the same canvas: keep it in the MSAA target and let the last pass resolve it all once
+    this.holdResolve = false;
     this.sortObjects = true;
     this.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.debug = { checkShaderErrors: false };
@@ -427,9 +449,29 @@ export class GPURenderer {
   }
   dispose() {
     this.device.destroy();
+    // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
+    // the battle's meshes, in memory
+    if (this.onTargetDispose) dropDisposeHandlers(new Set([this.onTargetDispose]));
+    this.lists = { opaque: [], transparent: [], items: [], n: 0 };
   }
   later(...xs) {
     for (const x of xs) if (x) this.trash.push(x);
+  }
+
+  // A render target's dispose() lets its GPU textures go now, as WebGL does: shadow maps, the full-screen bloom and
+  // scene targets a window resize replaces, portrait targets. Without it they stayed on the card until garbage
+  // collection came round to them. A target used again after dispose() is simply made anew.
+  dropTarget(t) {
+    const s = this.targets.get(t);
+    if (!s) return;
+    this.targets.delete(t);
+    this.clears.delete(t);
+    if (this.textures.get(t.texture)?.rt) this.textures.delete(t.texture);
+    if (t.depthTexture) this.depthViews.delete(t.depthTexture);
+    t.removeEventListener?.('dispose', this.onTargetDispose);
+    // a frame being recorded may still use them: they go after it is submitted
+    if (this.encoder) this.later(s.color, s.depth, s.multisampled);
+    else for (const x of [s.color, s.depth, s.multisampled]) x?.destroy();
   }
 
   begin() {
@@ -571,10 +613,23 @@ export class GPURenderer {
     const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
     if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
       if (s) this.later(s.color, s.depth, s.multisampled);
+      else if (typeof t.addEventListener === 'function')
+        t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
         levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
-      s = { w: t.width, h: t.height, samples, format: 'rgba8unorm', resolve: null, multisampled: null, gen: (s ? s.gen : 0) + 1, levels };
+      // gen is unique over every target, so a bind group cached under it (pass groups key on the shadow map's gen)
+      // never outlives the textures it was made with
+      s = {
+        w: t.width,
+        h: t.height,
+        samples,
+        format: 'rgba8unorm',
+        resolve: null,
+        multisampled: null,
+        gen: (this.targetGen = (this.targetGen || 0) + 1),
+        levels
+      };
       s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
       if (samples > 1) {
         s.multisampled = this.device.createTexture({
@@ -643,7 +698,7 @@ export class GPURenderer {
     this.softNow = soft;
     const color = {
       view: T.colorView,
-      resolveTarget: T.samples > 1 && !soft ? T.resolve : undefined,
+      resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
       loadOp: owed && owed.color ? 'clear' : 'load',
       storeOp: 'store',
       clearValue: (owed && owed.value) || [0, 0, 0, 1]
@@ -758,7 +813,7 @@ export class GPURenderer {
     rp.end();
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
-        { view: T.colorView, resolveTarget: T.samples > 1 ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
+        { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
       ],
       depthStencilAttachment: {
         view: T.depthView,
@@ -1538,22 +1593,30 @@ export class GPURenderer {
     if (!g || g.sig !== sig) {
       const count = attrs.position ? attrs.position.count : 0,
         stride = pipe.stride / 4,
-        data = new Float32Array(Math.max(1, count) * stride);
+        rows = Math.max(1, count);
+      // A geometry rewritten every frame (the draped selection rings and highlight marks) marks the vertices it
+      // changed with update ranges: only those rows are interleaved and sent again, not the whole buffer.
+      const span = g && g.data && g.data.length === rows * stride ? changedRows(names, attrs, g, count) : null,
+        lo = span ? span[0] : 0,
+        hi = span ? span[1] : count,
+        data = span ? g.data : new Float32Array(rows * stride);
       let at = 0;
       for (const [n, k] of names) {
         const a = attrs[n];
         if (a && !a.isInterleavedBufferAttribute && !a.normalized && a.itemSize === k) {
           const src = a.array;
-          for (let i = 0, o = at, q = 0; i < count; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
+          for (let i = lo, o = lo * stride + at, q = lo * k; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
         } else if (a)
-          for (let i = 0; i < count; i++)
+          for (let i = lo; i < hi; i++)
             for (let j = 0; j < k; j++)
               data[i * stride + at + j] =
                 j < a.itemSize ? (j === 0 ? a.getX(i) : j === 1 ? a.getY(i) : j === 2 ? a.getZ(i) : a.getW(i)) : j === 3 ? 1 : 0;
-        else if (k === 4) for (let i = 0; i < count; i++) data[i * stride + at + 3] = 1;
+        else if (k === 4) for (let i = lo; i < hi; i++) data[i * stride + at + 3] = 1;
         at += k;
       }
-      if (g && g.buffer.size >= data.byteLength) this.device.queue.writeBuffer(g.buffer, 0, data);
+      if (span) {
+        if (hi > lo) this.device.queue.writeBuffer(g.buffer, lo * stride * 4, data, lo * stride, (hi - lo) * stride);
+      } else if (g && g.buffer.size >= data.byteLength) this.device.queue.writeBuffer(g.buffer, 0, data);
       else {
         if (g) this.later(g.buffer);
         g = { buffer: this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
@@ -1561,6 +1624,10 @@ export class GPURenderer {
         byKey.set(lay, g);
       }
       g.sig = sig;
+      // the interleaved copy is kept only for geometry that is rewritten, so static models hold no second copy
+      g.data = names.some(([n]) => attrs[n] && attrs[n].usage === THREE.DynamicDrawUsage) ? data : null;
+      g.attrs = names.map(([n]) => attrs[n]);
+      g.versions = names.map(([n]) => attrs[n] && attrs[n].version);
     }
     byGeo.set(names, {
       attrs: names.map(n => attrs[n[0]]),

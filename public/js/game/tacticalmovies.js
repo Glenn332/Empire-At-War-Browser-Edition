@@ -37,10 +37,13 @@ export class TacticalMovies {
       }
     });
   }
-  play(name, { loop = false, skippable = false } = {}) {
+  play(name, { loop = false, skippable = false, pause = false } = {}) {
     this.stop();
     const generation = this.generation;
     this.active = true;
+    // a story's START_MOVIE stops the battle while it plays, whatever the movie's own flag says
+    this.forcePause = pause;
+    this.pausesMode = pause;
     this.skippable = skippable;
     if (skippable && !this.skipKey) {
       this.skipKey = e => {
@@ -64,7 +67,7 @@ export class TacticalMovies {
         return;
       }
       this.movie = movie;
-      this.pausesMode = yes(movie.val('Pause_Game_While_Playing'));
+      this.pausesMode = this.forcePause || yes(movie.val('Pause_Game_While_Playing'));
       if (yes(movie.val('Halt_Game_Music'))) this.game.audio?.stopMusic();
       if (movie.val('Text_Crawl_Name')) {
         const crawl = await this.createCrawl(movie.val('Text_Crawl_Name')).catch(error => {
@@ -200,6 +203,7 @@ export class TacticalMovies {
     this.active = false;
     this.skippable = false;
     this.pausesMode = false;
+    this.forcePause = false;
     this.movie = null;
     this.canvas.hidden = true;
     done?.();

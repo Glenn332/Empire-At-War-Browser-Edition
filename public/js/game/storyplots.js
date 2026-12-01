@@ -12,6 +12,17 @@ const key = s =>
     .replace(/\\/g, '/')
     .toUpperCase();
 const yes = s => /^(true|yes|1)$/i.test(String(s));
+// An event or reward parameter set from Lua: a planet, type, object or player stands for its name.
+const parameterText = v =>
+  v?.__planet
+    ? v.__planet.type.name
+    : v?.__type
+      ? v.__type.name
+      : v?.__object
+        ? v.__object.type.name
+        : v?.__faction
+          ? v.__faction
+          : String(v ?? '');
 const split = s =>
   String(s || '')
     .split(',')
@@ -272,16 +283,11 @@ export class StoryPlots {
         __eventRef: e,
         Is_Valid: () => true,
         Set_Reward_Parameter: (i, v) => {
-          e.rewards[+i] = v?.__planet
-            ? v.__planet.type.name
-            : v?.__type
-              ? v.__type.name
-              : v?.__object
-                ? v.__object.type.name
-                : String(v ?? '');
+          e.rewards[+i] = parameterText(v);
         },
         Set_Event_Parameter: (i, v) => {
-          e.params[+i] = v?.__type ? v.__type.name : v?.__object ? v.__object.type.name : String(v ?? '');
+          // a planet handed over by its Lua object (AotR's Zhar and Zaarin stories set their planets this way)
+          e.params[+i] = parameterText(v);
           if ((e.type === 'STORY_DESTROY' && +i === 2) || (['STORY_DEFEAT_HERO', 'STORY_CONQUER'].includes(e.type) && +i === 1))
             e.remainingCounts = null;
         },
@@ -626,6 +632,19 @@ export class StoryPlots {
       case 'SET_FLAG':
         this.flags.set(p[0], p[1]);
         break;
+      // the story goal list, on the galaxy and in a battle alike
+      case 'REMOVE_STORY_GOAL': {
+        const index = this.storyGoals.findIndex(g => g.tag === p[0]);
+        if (index >= 0) this.storyGoals.splice(index, 1);
+        this.game.storyDialog?.refreshSummary();
+        break;
+      }
+      case 'STORY_GOAL_COMPLETED': {
+        const goal = this.storyGoals.find(g => g.tag === p[0]);
+        if (goal) goal.completed = true;
+        this.game.storyDialog?.refreshSummary();
+        break;
+      }
       case 'INCREMENT_FLAG':
         if (!this.flags.increment(p[0], p[1])) this.errors.set(e.name, 'Cannot increment undefined XML story flag: ' + p[0]);
         break;

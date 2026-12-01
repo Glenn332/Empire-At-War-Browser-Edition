@@ -12,12 +12,14 @@ export async function installCampaignStoryView(game) {
     storyGoals: [],
     seen: new Set(),
     generic: name => send({ generic: name }),
+    clickGUI: name => send({ clickGUI: name }),
     selected: list => {
       const names = (list || []).map(s => s?.type?.name).filter(Boolean);
       if (names.length) send({ select: names });
     },
     signal: (type, name) => {
       if (type === 'STORY_SPEECH_DONE') send({ speechDone: name });
+      else if (type === 'STORY_MOVIE_DONE') send({ movieDone: name });
     },
     update() {},
     command() {},

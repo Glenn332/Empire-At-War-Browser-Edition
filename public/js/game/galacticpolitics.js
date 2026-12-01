@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { planetPolitics } from './planetstats.js';
+import { shipOwner } from './galacticowner.js';
 
 const key = s => String(s || '').toUpperCase();
 const ability = (type, tag) => type?.sub('Abilities').flatMap(a => a.all(tag)) || [];
@@ -26,6 +27,8 @@ function presence(p, owner, orbit) {
 const live = list => list.find(u => u && !u.dead);
 const neutralFaction = () => [...db.factions.values()].find(f => f.bool('Is_Neutral'))?.name ?? null;
 export const surfaceReachable = p => !p.destroyed && p.type.bool('Planet_Surface_Accessible', true);
+// On unless a planet type turns it off, as the engine sets it when it creates a type.
+export const retainsResidualInfluence = type => type.bool('Planet_Retains_Residual_Influence', true);
 
 export function presenceController(g, p, orbit) {
   const base = live(p.groundStructures);
@@ -38,7 +41,7 @@ export function presenceController(g, p, orbit) {
     if (q?.owner) return { owner: q.owner, by: 'production' };
   }
   if (!surfaceReachable(p)) for (const f of orbit || []) if (f.owner && live(f.units)) return { owner: f.owner, by: 'orbit' };
-  if (!p.destroyed && p.type.bool('Planet_Retains_Residual_Influence') && p.owner) return { owner: p.owner, by: 'residual' };
+  if (!p.destroyed && retainsResidualInfluence(p.type) && p.owner) return { owner: p.owner, by: 'residual' };
   const leaning = Math.max(0, Math.min(5, planetPolitics(p))),
     faction = db.faction(p.type.str('Political_Faction').trim());
   if (leaning > 0 && faction) return { owner: faction.name, by: 'leaning' };
@@ -124,7 +127,7 @@ export function politicalGoal(g, p, orbit, by = null) {
   for (const f of orbit || [])
     for (const u of f.units) {
       const v = (u.carries || u.type).num('Political_Control', 0);
-      ships += key(f.owner) === key(owner) ? v : -v;
+      ships += key(shipOwner(u, f)) === key(owner) ? v : -v;
     }
   const level = Math.max(
     Math.min(5, p.groundStructures.filter(u => key(u.owner) === key(owner)).length),

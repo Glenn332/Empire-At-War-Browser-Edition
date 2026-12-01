@@ -178,7 +178,7 @@ export class ShooterNet {
   async deployFor(from, m) {
     const sh = this.game.shooter;
     const notify = info => this.session.send(from, { k: 'sh-q', r: m.r, ...info });
-    const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify) : null;
+    const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
     if (u) sh.names.set(u, this.peerName(from));
     this.session.send(from, { k: 'sh-you', id: u ? this.idOf(u) : 0, r: m.r });
   }
@@ -227,9 +227,9 @@ export class ShooterNet {
     });
   }
 
-  requestDeploy(name, x, y, v = 0) {
+  requestDeploy(name, x, y, v = 0, unit = '') {
     const r = (this.req = (this.req || 0) + 1);
-    this.session.send(0, { k: 'sh-deploy', c: name, x, y, v, r });
+    this.session.send(0, { k: 'sh-deploy', c: name, u: unit, x, y, v, r });
     return new Promise(res => {
       const until = performance.now() + SEND.wait * 1000;
       this.wantYou = { r, id: null };
@@ -327,8 +327,9 @@ export class ShooterNet {
       this.sent.set(id, e);
       out.push(e);
     }
+    // Removed without dying (a script despawn, a spawner or a soldier over the cap taken off): clients drop it too.
     for (const [id, u] of this.byId)
-      if (u.gone && !u.dead) {
+      if (u.gone && (!u.dead || u.squad?.scriptDespawned)) {
         this.events.push(['gone', id]);
         this.byId.delete(id);
       } else if (u.gone) this.byId.delete(id);
@@ -359,6 +360,8 @@ export class ShooterNet {
       if (sh) msg.fv = sh.freeRideIds();
       const cl = sh?.netClassRows();
       if (cl) msg.cl = cl;
+      const dm = sh?.netDummyRows();
+      if (dm) msg.dm = dm;
     }
     for (const p of this.peers) (this.session.sendFast ? this.session.sendFast(p, msg) : this.session.send(p, msg));
   }
@@ -518,6 +521,7 @@ export class ShooterNet {
       if (+m.TS > 0) sh.ticketStart = +m.TS;
     }
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;
+    if (Array.isArray(m.dm)) sh?.learnNet(m.dm);
     if (m.fv && typeof m.fv === 'object') {
       const mine = m.fv[this.game.me];
       this.freeRides = Array.isArray(mine) ? mine.map(v => +v || 0) : [];

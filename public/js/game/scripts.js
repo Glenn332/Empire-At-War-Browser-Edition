@@ -22,7 +22,7 @@ const settable = (o, k) => {
   return true;
 };
 const NATIVES =
-  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
+  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Start_Cinematic_Mode End_Cinematic_Mode Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
     ' '
   );
 
@@ -32,6 +32,7 @@ const scriptMarkers = w => {
   if (w.scriptMarkers) return w.scriptMarkers();
   const out = [];
   for (const list of w.mapObjects?.values() || []) for (const o of list) if (o?.mapMarker && !o.dead) out.push(o);
+  for (const o of w.upgradeObjects || []) if (!o.dead) out.push(o);
   return out;
 };
 const body = e => (e && !e.isSquad && e.members ? e.members[0] : lead(e));
@@ -56,7 +57,6 @@ function shouldSwitch(u, t) {
 const HARM_FADE = 6;
 const gone = e => !e || e.dead || (e.isSquad && !e.fighters.length);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const PROXIMITY_EVENTS_PER_SERVICE = 6;
 const hasProp = typeHasProperty;
 
 export class ScriptHost {
@@ -89,7 +89,7 @@ export class ScriptHost {
     this.slow = [];
     this.inert = new Set();
     this.instances = [];
-    this.values = new Map();
+    this.values = new Map(Object.entries(game.setup?.campaign?.globalValues || {}));
     this.wrapped = new WeakMap();
     this.brains = new Map();
     this.current = null;
@@ -155,7 +155,9 @@ export class ScriptHost {
             what = sq || u;
           if (sq && sq.fighters.some(f => f !== u && !f.dead)) return;
           this.dying = what;
-          this.tell('Tactical_Unit_Destroyed_Event', this.wrap(what), this.player(data.killer || this.world.neutral));
+          // No killing player is passed as nil: GameScoring's Update_Kill_Stats_Table skips a death whose
+          // killer fails TestValid (MISCELLANEOUS\GAMESCORING.LUA), so it is not scored against anyone.
+          this.tell('Tactical_Unit_Destroyed_Event', this.wrap(what), data.killer ? this.player(data.killer) : undefined);
           this.dying = null;
         } else if (kind === 'built' || kind === 'reinforcementReady')
           this.tell('Tactical_Production_End_Event', this.type(data.type), this.player(data.player), this.wrap(data.player.station));
@@ -167,9 +169,14 @@ export class ScriptHost {
       const before = this.world.onEvent;
       this.world.onEvent = (kind, data) => {
         before.call(this.world, kind, data);
-        if (kind === 'killed' && this.story)
+        if (kind === 'killed' && this.story) {
           for (const t of new Set([data.unit?.type?.name, data.unit?.squad?.type?.name].filter(Boolean)))
             this.story.signal('STORY_TACTICAL_DESTROY', t);
+          // a squadron's team container dies with the last of its fighters
+          const squad = data.unit?.squad;
+          if (squad?.teamType && !squad.fighters?.some(f => f !== data.unit && !f.dead))
+            this.story.signal('STORY_TACTICAL_DESTROY', squad.teamType.name);
+        }
       };
     }
     if (!this.land)
@@ -406,11 +413,76 @@ export class ScriptHost {
     else this.world.onEvent?.(kind, data);
   }
   relate(p, q, ally) {
+    p = this.present(p);
+    q = this.present(q);
     if (!p || !q || p === q) return;
     (p.relations ||= new Map()).set(q, ally);
-    const back = q.relations?.get(p);
+    // A faction with no player in this battle only records the relation; it takes sides once a script gives it units.
+    if (!this.fightingPlayer(p) || !this.fightingPlayer(q)) return;
+    const back = q.relations?.get(p) ?? (p.standsFor ? q.relations?.get(p.standsFor) : undefined);
     if (ally && back === true && p.team !== q.team) this.cmd.joinTeam?.(q, p);
     else if (!ally && p.team === q.team) this.cmd.leaveTeam?.(q);
+  }
+  fightingPlayer(p) {
+    return !p.absent && p.id >= 0;
+  }
+  // The sides a campaign faction is allied with both ways (Make_Ally from it and to it).
+  alliedSides(p) {
+    return new Set(
+      [...(p.relations || [])]
+        .filter(([other, ally]) => ally && this.fightingPlayer(other) && other.relations?.get(p) === true)
+        .map(([other]) => other.team)
+    );
+  }
+  // A land battle has a fixed set of sides plus the Hostile player (an enemy of all) and Neutral, so a faction a
+  // script brings in plays as Hostile when allied with no one and stands by as Neutral otherwise.
+  landStandIn(p, sides) {
+    const w = this.world,
+      player = sides.size ? w.neutral : w.hostile;
+    if (!player) return null;
+    p.battlePlayer = player;
+    return player;
+  }
+  // The battle player of a campaign faction, once it has one (see inBattle).
+  present(p) {
+    return p?.absent ? p.battlePlayer || p : p;
+  }
+  // A faction that is in the campaign but brought no forces has no player in the battle until a script gives it units
+  // (Spawn_Unit, Change_Owner...). It then gets one, siding as the script's alliances say: with the one side it is
+  // allied with, on a team of its own when allied with no one (an enemy of all), or as a bystander that neither
+  // attacks nor is attacked when allied with both sides (Thrawn's Revenge's Katana Fleet allies its Warlords with the
+  // player and the enemy).
+  inBattle(p) {
+    if (!p?.absent) return p;
+    if (p.battlePlayer) return p.battlePlayer;
+    const sides = this.alliedSides(p);
+    if (this.land) return this.landStandIn(p, sides);
+    const w = this.world,
+      neutral = w.neutral;
+    if (!neutral?.team || !w.addPlayer || !w.addTeam) return null;
+    const PlayerType = neutral.constructor,
+      TeamType = neutral.team.constructor;
+    let player;
+    if (sides.size > 1) {
+      const id = -2 - (w.bystanders ||= []).length;
+      player = new PlayerType(id, new TeamType(id, p.factionName));
+      w.bystanders.push(player);
+    } else {
+      const team = sides.size ? [...sides][0] : w.addTeam(new TeamType(w.teams.length, p.factionName));
+      player = w.addPlayer(new PlayerType(w.players.length, team, { credits: 0, name: p.factionName }));
+    }
+    player.faction = p.faction;
+    player.factionName = p.factionName;
+    player.standsFor = p;
+    player.relations = new Map(p.relations || []);
+    p.battlePlayer = player;
+    this.wrapped.set(player, this.player(p));
+    const playerType = player.id >= 0 && this.story?.controlFor?.(p.factionName);
+    if (playerType) {
+      player.aiPlayerType = playerType;
+      this.game.addComputerPlayer?.(player);
+    }
+    return player;
   }
   absent(kind) {
     return name =>
@@ -713,6 +785,14 @@ export class ScriptHost {
           });
           return self.pos(v.x, v.y, v.z);
         }
+        if (u.localOf && u.model) {
+          // A space unit: the bone from the unit's own position and heading, the way weapons are placed. The drawn
+          // model is never moved on the battle thread, so its matrices would put the bone around the map centre.
+          const local = u.localOf(bone),
+            cos = Math.cos(u.heading),
+            sin = Math.sin(u.heading);
+          return self.pos(u.x + cos * local.x - sin * local.y, u.y + sin * local.x + cos * local.y, (u.z || 0) + local.z);
+        }
         bone.updateWorldMatrix(true, false);
         const m = bone.matrixWorld.elements;
         let top = bone;
@@ -987,7 +1067,28 @@ export class ScriptHost {
         return !!(a && b && a.type && b.type && self.goodAgainst(a.scriptType || a.type, b.scriptType || b.type));
       },
       Get_Game_Object: () => obj,
-      Get_Time_Till_Dead: () => 1e6,
+      // Seconds until the object dies at the damage it is taking now: what is left to destroy (hull, or the
+      // destroyable hard points of a hard-point ship, plus shields) over the recent damage per second. In
+      // space that rate is the one the battle keeps for targeting (World.damageRate). Where the world keeps
+      // none (land), it is measured between two calls. Not taking damage gives a very long time, so the
+      // scripts' "about to die" tests (PGEVENTS Default_Unit_Damaged: < 20) stay false.
+      Get_Time_Till_Dead: () => {
+        const us = members().filter(u => !u.dead);
+        if (!us.length) return 0;
+        let left = 0,
+          rate = 0;
+        for (const u of us) left += Math.max(0, u.toKill ?? u.health ?? 0) + Math.max(0, u.shield || 0);
+        if (typeof w.damageRate === 'function') for (const u of us) rate += w.damageRate(u);
+        else {
+          const now = w.time,
+            last = obj.__ttd;
+          if (!last || now - last.t >= 0.05) {
+            rate = last && now > last.t ? Math.max(0, (last.left - left) / (now - last.t)) : 0;
+            obj.__ttd = { t: now, left, rate };
+          } else rate = last.rate;
+        }
+        return rate > 0 ? left / rate : 1e6;
+      },
       Get_Build_Pad_Contents: () => {
         const c = self.cmd.padContents ? self.cmd.padContents(e) : e.padContents ? e.padContents() : e.padChild;
         return c && c.type ? self.wrap(c) : undefined;
@@ -1030,7 +1131,11 @@ export class ScriptHost {
       Is_In_Ion_Storm: () => members().some(u => u.inIon),
       Get_Contained_Object_Count: () => {
         const g = self.cmd.garrisoned ? self.cmd.garrisoned(e) : [];
-        return g.length ? g.length : e.isSquad || (self.land && e.members) ? members().length : 0;
+        if (g.length) return g.length;
+        if (!(e.isSquad || (self.land && e.members))) return 0;
+        // A squad spawned this step is still loading its members; the engine would already count them.
+        const n = members().length;
+        return e.forming && e.expected > n ? e.expected : n;
       },
       Override_Max_Speed: v => {
         for (const u of self.land && e.members?.length ? e.members : members()) {
@@ -1066,7 +1171,7 @@ export class ScriptHost {
         }
       },
       Change_Owner: o => {
-        const p = o && o.__player;
+        const p = self.inBattle(o && o.__player);
         if (!p) return;
         if (self.cmd.owner) return self.cmd.owner(e, p);
         for (const u of members()) u.player = p;
@@ -1133,6 +1238,7 @@ export class ScriptHost {
       },
       Despawn: () => {
         for (const u of e.isSquad ? e.fighters.slice() : [e]) w.removeUnit(u);
+        if (!e.isSquad) w.handOverStation?.(e);
         if (e.isSquad) {
           e.fighters.length = 0;
           e.dead = true;
@@ -1143,9 +1249,13 @@ export class ScriptHost {
         const inst = self.current;
         if (inst && fn instanceof LuaRef) inst.prox.push({ fn, range: +range || 0, who: (filter && filter.__player) || null, of: e });
       },
-      Cancel_Event_Object_In_Range: () => {
+      // Cancels the handler given (an object can carry several, e.g. FoC UM02 Prox_UseControls and
+      // Prox_UseControls_Wrong on one marker); with no handler every one on the object goes.
+      Cancel_Event_Object_In_Range: fn => {
         const inst = self.current;
-        if (inst) inst.prox = inst.prox.filter(p => p.of !== e);
+        if (!inst) return;
+        const given = fn instanceof LuaRef;
+        inst.prox = inst.prox.filter(p => p.of !== e || (given && !self.vm.sameRef(p.fn, fn)));
       },
       Highlight: (on, z) => self.effect('scriptHighlight', { unit: e, on: on === true, z: +z || 0, small: false }),
       Highlight_Small: (on, z) => self.effect('scriptHighlight', { unit: e, on: on === true, z: +z || 0, small: true }),
@@ -1308,6 +1418,9 @@ export class ScriptHost {
       };
       step();
     });
+    // The game camera's free cinematic mode (AotR's Zhar intro enters and leaves it at once): we have no such mode to
+    // enter; End_Cinematic_Mode below, or the linked presentation's, ends what the scripts started.
+    vm.global('Start_Cinematic_Mode', () => {});
     if (!this.game.setup?.linkedTactical) {
       vm.global('Fade_On', () => {});
       vm.global('Fade_Off', () => {});
@@ -1364,7 +1477,8 @@ export class ScriptHost {
       const x = this.wrap(this.of(o));
       if (x && x.Hide) x.Hide(on !== 0 && on !== false);
     });
-    vm.global('Check_Story_Flag', () => false);
+    // A story's TRIGGER_AI in a battle reaches the AI scripts of that faction here, as on the galaxy.
+    vm.global('Check_Story_Flag', (player, name, target, clear) => !!this.story?.checkAIFlag?.(player, name, target, clear));
     vm.global('Get_Story_Plot', name => this.story?.plotWrapper(name));
     vm.global('Story_Event', name => this.story?.signal('STORY_AI_NOTIFICATION', name));
     vm.global('FindPlanet', {
@@ -1424,7 +1538,7 @@ export class ScriptHost {
       args.length === 1 && typeof args[0] === 'string' ? hintedObjects(this, null, args[0]).map(o => this.wrap(o)) : undefined
     );
     const typeOf = n => (n && n.__type) || db.type(String(n || ''));
-    const playerOf = n => (n && n.__player) || null;
+    const playerOf = n => this.present((n && n.__player) || null);
     const live = () => [...w.selectables()].filter(e => !gone(e));
     const objects = () => {
       if (this.land || !w.squads) return [...live(), ...scriptMarkers(w).filter(m => !m.dead)];
@@ -1436,7 +1550,13 @@ export class ScriptHost {
       for (const m of scriptMarkers(w)) if (!m.dead) out.push(m);
       return out;
     };
-    const ofType = (e, t) => e.type === t || e.scriptType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
+    const ofType = (e, t) =>
+      e.type === t || e.scriptType === t || e.teamType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
+    // for story rewards: the wrapped objects of a type, in the order Find_All_Objects_Of_Type gives them
+    this.objectsOfType = name => {
+      const t = typeOf(name);
+      return t ? objects().filter(e => ofType(e, t)).map(e => this.wrap(e)) : [];
+    };
     vm.global('Hide_Sub_Object', (o, hide, name) => {
       const e = this.of(o),
         want = String(name || '').toUpperCase(),
@@ -1531,7 +1651,7 @@ export class ScriptHost {
         this.values.set(String(k), v);
       }
     });
-    vm.global('Find_Player', name => {
+    const findPlayer = (this.findPlayer = name => {
       const n = String(name || '').toUpperCase();
       if (n === 'LOCAL') return this.player(this.game.setup?.net ? w.players.find(p => p.human) || this.game.human : this.game.human);
       if (n === 'NEUTRAL') return this.player(w.neutral);
@@ -1543,6 +1663,7 @@ export class ScriptHost {
           (n === 'HOSTILE' ? w.neutral : null)
       );
     });
+    vm.global('Find_Player', findPlayer);
     vm.global('Evaluate_In_Galactic_Context', (name, player) => {
       const table = this.game.setup?.campaign?.galacticPerceptions,
         p = player && player.__player;
@@ -1580,7 +1701,7 @@ export class ScriptHost {
       const t = typeOf(vm.get(1, L)),
         where = vm.get(2, L),
         at = this.at(where),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       const now = () => {
         if (!t || !at || !p) return [];
         const from = this.of(where),
@@ -1589,8 +1710,8 @@ export class ScriptHost {
         return e ? [this.wrap(e)] : [];
       };
       if (this.game.spawnNow) {
-        const e = t && at && p ? this.game.spawnNow(t, p, at) : null;
-        vm.push(e ? [this.wrap(e)] : [], L);
+        const e = t && at && p ? this.game.spawnNow(t, p, at, true) : null;
+        vm.push((Array.isArray(e) ? e : e ? [e] : []).map(x => this.wrap(x)), L);
         return 1;
       }
       return whenArt(L, t, now);
@@ -1619,7 +1740,7 @@ export class ScriptHost {
     const createObject = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
@@ -1639,8 +1760,17 @@ export class ScriptHost {
     };
     const reinforceUnit = L => {
       const t = typeOf(vm.get(1, L)),
-        at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        where = vm.get(2, L),
+        at = this.at(where),
+        p = this.inBattle(playerOf(vm.get(3, L)));
+      // With true/false for the position the unit does not drop in: it joins the player's reinforcement pool (the
+      // original puts it in the conflict's galactic fleet), for Spawn_From_Reinforcement_Pool or the player to bring in.
+      // AotR's Endor (Empire) adds the Executor this way and takes it straight out of the pool.
+      if (t && p && typeof where === 'boolean') {
+        (p.reinforcements ||= []).push(t);
+        vm.push(undefined, L);
+        return 1;
+      }
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
@@ -1653,7 +1783,7 @@ export class ScriptHost {
     const fromPool = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       const pool = p && (p.reinforcements || []),
         i = t && pool ? pool.findIndex(x => (x?.type || x) === t) : -1;
       if (!t || !at || !p || i < 0) {
@@ -2390,25 +2520,29 @@ export class ScriptHost {
     }
   }
 
-  // Up to six selectable objects within the registered range, in the order of world.selectables():
-  // squadrons first, then single units in world order. In space the units come from the unit grid,
-  // which keeps that order, instead of a walk over every object in the battle.
+  // Every object within the registered range, each service. The scripts expect all of them in one service:
+  // DARTHVADER.LUA counts 10 distinct units between two OnUpdate resets before it tries FORCE_WHIRLWIND, and
+  // nothing in the scripts or the data names a cap. In space the objects are the individual ships and
+  // fighters, not the squadrons: SLAVE_I.LUA ("Don't track sub-squadron individuals") and the FoC hero
+  // scripts turn a fighter or bomber into its squadron with Get_Parent_Object(). Land still reports the
+  // squads or companies of world.selectables(). In space the units come from the unit grid, in world order.
   queueProximity(inst, prox) {
     const w = this.world,
       centre = prox.of;
-    let found = 0;
     const take = o => {
-      if (o === centre || gone(o) || (prox.who && o.player !== prox.who) || dist(o, centre) > prox.range) return false;
+      if (o === centre || gone(o) || (prox.who && o.player !== prox.who) || dist(o, centre) > prox.range) return;
       inst.events.push({ fn: prox.fn, params: [this.wrap(centre), this.wrap(o)] });
-      return ++found >= PROXIMITY_EVENTS_PER_SERVICE;
     };
     if (typeof w.near !== 'function' || !w.squads) {
-      for (const o of w.selectables()) if (take(o)) return;
+      for (const o of w.selectables()) take(o);
       return;
     }
-    for (const squad of w.squads) if (!squad.dead && take(squad)) return;
+    const own = centre.isSquad ? centre.fighters : null;
     for (const unit of w.near(centre, prox.range, (this.proximityNear ||= [])))
-      if (!unit.dead && !unit.squad && unit.selectable && !(unit.isPad && unit.padChild) && take(unit)) return;
+      if (unit.dead) continue;
+      else if (unit.squad) {
+        if (!unit.squad.dead && !(own && own.includes(unit))) take(unit);
+      } else if (unit.selectable && !(unit.isPad && unit.padChild)) take(unit);
   }
 
   service(inst) {
@@ -2486,7 +2620,11 @@ export class ScriptHost {
     }
     if (r.error && !inst.exit) this.errors.set(inst.name, r.error);
     if (r.done || r.value === false || inst.exit || (inst.plan && !inst.threads.length)) {
-      if (inst.services === 1 && !r.error && e) this.inert.add(e.scriptType || e.type);
+      // A script whose main simply returned on its first service does nothing for any object of its type, so
+      // later objects of that type are not given one. A ScriptExit() is left out: the stock scripts call it
+      // for one object only (when Object.Get_Owner().Is_Human(), DARTHVADER.LUA, SLAVE_I.LUA, INTERDICTOR.LUA
+      // and others), and an AI-owned object of the same type keeps its own script, as in the original.
+      if (inst.services === 1 && !r.error && e && r.done && !inst.exit && r.value !== false) this.inert.add(e.scriptType || e.type);
       this.drop(inst);
       inst.state = 'over';
     }

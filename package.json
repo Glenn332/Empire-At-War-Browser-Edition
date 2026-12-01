@@ -9,7 +9,9 @@
     "deploy:prod": "node tools/build.mjs && cd lobby && npx wrangler deploy --env production && npx wrangler pages deploy ../dist --project-name empire-at-war-browser-edition --branch main --commit-dirty=true && cd .. && node tools/release-app.mjs tag",
     "wasm": "asc wasm/pathsearch.ts -o public/js/game/pathsearch.wasm -O3 --runtime stub --noAssert --initialMemory 32 && asc wasm/landpose.ts -o public/js/game/landpose.wasm -O3 --runtime stub --noAssert --initialMemory 2 --enable simd",
     "app": "node tools/build-app.mjs",
+    "tauri": "tauri",
     "app:bump": "node tools/release-app.mjs bump",
+    "app:android": "node tools/build-android.mjs",
     "test": "node tools/run-tests.mjs",
     "test:without-game": "node tools/run-tests.mjs --without-game",
     "test:lockstep": "node tools/test-lockstep.mjs",
@@ -27,7 +29,7 @@
   "private": true,
   "devDependencies": {
     "@ffmpeg/core": "0.12.10",
-    "@tauri-apps/cli": "^2.12.4",
+    "@tauri-apps/cli": "^2.13.0",
     "assemblyscript": "0.28.20",
     "fengari-web": "^0.1.4",
     "prettier": "3.3.3",

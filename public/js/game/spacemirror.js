@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
-import { buildListFor } from './sim.js';
+import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
@@ -11,6 +11,7 @@ const MAX_IN_FLIGHT = 4,
 const TICK = 1 / 30,
   LAG = 1.5 * TICK,
   LAG_MAX = 6 * TICK;
+const SMOOTH_LOCK = typeof location === 'undefined' || !new URLSearchParams(location.search).has('nolocksmooth');
 
 export class SpaceMirror {
   static headless(game) {
@@ -64,8 +65,15 @@ export class SpaceMirror {
         this.onReady();
       } else if (m.k === 'step') {
         this.queue.push(m);
+        this.arrivedAt = performance.now();
         if (game.lock) this.lockStepped(m);
       } else if (m.k === 'held') this.heldFor = m.why;
+      else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + m.text);
+      else if (m.k === 'pong') {
+        const s = this.saves.get('p' + m.id);
+        this.saves.delete('p' + m.id);
+        s?.res(m.state);
+      }
       else if (m.k === 'saved') {
         const s = this.saves.get(m.id);
         this.saves.delete(m.id);
@@ -154,6 +162,24 @@ export class SpaceMirror {
     });
   }
 
+  // The battle thread's state, or null when it does not answer within `ms`.
+  ping(ms) {
+    const id = (this.saveIds = (this.saveIds || 0) + 1);
+    return new Promise(res => {
+      const timer = setTimeout(() => {
+        this.saves.delete('p' + id);
+        res(null);
+      }, ms);
+      this.saves.set('p' + id, {
+        res: state => {
+          clearTimeout(timer);
+          res(state);
+        }
+      });
+      this.worker.postMessage({ k: 'ping', id });
+    });
+  }
+
   diag(step) {
     const id = (this.saveIds = (this.saveIds || 0) + 1);
     return new Promise((res, rej) => {
@@ -233,6 +259,7 @@ export class SpaceMirror {
     if (hp.part) hp.part.visible = false;
     if (hp.decal) hp.decal.visible = true;
     hp.smoke = !unit.proxies.some(px => px.hp === hp);
+    if (hp.smoke) unit.smokingPoints++;
   }
 
   frame(real = 0) {
@@ -246,6 +273,10 @@ export class SpaceMirror {
         this.worker.postMessage({ k: 'pace', speed: g.speed, paused: pace[0] === 'p' });
       }
       this.playback(real, pace[0] === 'p' ? 0 : g.speed);
+      return;
+    }
+    if (SMOOTH_LOCK) {
+      this.lockPlayback(real);
       return;
     }
     if (this.queue.length) {
@@ -262,18 +293,57 @@ export class SpaceMirror {
   }
 
   playback(real, rate) {
+    this.steady(real, rate, true);
+  }
+
+  lockPlayback(real) {
+    this.steady(real, Infinity, false);
+  }
+
+  // Steps reach the page unevenly: in bunches in lockstep (several steps in flight on the battle thread), and slower
+  // than the chosen speed when the battle thread cannot keep up (fast forward in a big battle). Applying them as they
+  // come drew units in stops and jumps. They are shown on a steady clock that follows the measured arrival rate,
+  // never faster than the game speed, about one and a half steps behind the newest. Only the drawing waits: the
+  // battle thread, the commands and the hashes are untouched.
+  steady(real, cap, single) {
     const g = this.game,
-      Q = this.queue;
+      Q = this.queue,
+      now = performance.now();
     if (!Q.length && this.shown === undefined) return;
-    const newest = Q.length ? Q[Q.length - 1].time : this.shown;
+    // real is capped for the simulation; drawing follows the wall clock so slow frames do not fall behind
+    const gap = this.playedAt === undefined ? 0 : now - this.playedAt,
+      dt = this.playedAt === undefined ? real : Math.min(1, gap / 1000);
+    this.playedAt = now;
+    const newest = Q.length ? Q[Q.length - 1].time : this.shown,
+      held = cap <= 0;
+    // the silence a stopped battle thread is judged by counts only while the battle should be running: a pause, a
+    // step arriving or a break in page frames (menus, another window) starts it again
+    if (held || gap > 1000 || (this.arrivedAt || 0) > (this.quietFrom || 0)) this.quietFrom = now;
+    const r = (this.arrival ||= { at: now, time: newest, rate: cap < Infinity ? cap : g.speed || 1, cap });
+    if (held || cap > r.cap) {
+      // paused, or sped up: start the new pace from the chosen speed and let the arrivals correct it
+      r.at = now;
+      r.time = newest;
+      if (!held) r.rate = cap;
+    } else if (now - r.at >= 300) {
+      r.rate += ((newest - r.time) / ((now - r.at) / 1000) - r.rate) * 0.4;
+      r.at = now;
+      r.time = newest;
+    }
+    r.cap = cap;
+    const pace = held ? 0 : Math.max(0, Math.min(cap, r.rate));
     if (this.clock === undefined) this.clock = Q[0].time - TICK;
-    const lag = newest - this.clock;
-    if (lag > LAG_MAX) this.clock = newest - LAG;
-    else this.clock += real * rate * (1 + Math.max(-0.15, Math.min(0.15, (lag - LAG) / (8 * TICK))));
-    if (Q.length && Q[0].time - TICK <= this.clock) {
+    const lag = newest - this.clock,
+      // nothing new for several step intervals: the battle ended or stalled, so show what is here
+      idle = !held && Q.length && now - (this.arrivedAt || now) > Math.max(500, (4000 * TICK) / Math.max(pace, 0.01));
+    if (idle) this.clock = newest;
+    else if (lag > LAG_MAX) this.clock = newest - LAG;
+    else this.clock += dt * pace * (1 + Math.max(-0.5, Math.min(0.5, (lag - LAG) / (4 * TICK))));
+    if (this.clock > newest) this.clock = newest;
+    if (Q.length && Q[0].time - TICK <= this.clock + 1e-6) {
       const t = performance.now();
       let n = 0;
-      while (Q.length && Q[0].time - TICK <= this.clock) {
+      while (Q.length && Q[0].time - TICK <= this.clock + 1e-6) {
         const m = Q.shift();
         g.settle();
         this.apply(m);
@@ -281,10 +351,26 @@ export class SpaceMirror {
         this.shown = m.time;
         n++;
       }
-      this.worker.postMessage({ k: 'seen', n });
+      if (single) this.worker.postMessage({ k: 'seen', n });
       this.lastAt = performance.now();
       this.stats.applyMs += this.lastAt - t;
     }
+    // Everything here is shown, the battle runs and nothing holds it, yet no step for ten seconds: the battle thread
+    // has stopped. Say so instead of leaving a frozen battle.
+    if (single && !held && !Q.length && !this.heldFor && !g.over && now - this.quietFrom > 10000) {
+      if (!this.silent) {
+        this.silent = true;
+        console.error('space worker: no battle step for ' + Math.round((now - this.quietFrom) / 1000) + ' s at game time ' + this.shown);
+        g.message?.('The battle stopped responding. Please save a battle report and send it to us.', 'bad');
+        // whether the battle thread still answers tells a thread that waits for something from one that is stuck in
+        // its own work; the answer goes in the log so a bug report has it
+        this.ping(3000).then(state =>
+          state
+            ? console.error('space worker: the battle thread answers but does not step:', JSON.stringify(state))
+            : console.error('space worker: the battle thread does not answer: it is stuck in a step or a job thread')
+        );
+      }
+    } else this.silent = false;
     g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.shown + TICK) / TICK)));
   }
 
@@ -342,9 +428,40 @@ export class SpaceMirror {
     this.pump();
   }
 
+  // The battle thread's player by id: Neutral, a fighting player, or a bystander a story script brought in.
+  playerById(id, missing = this.world.neutral) {
+    const w = this.world;
+    if (id === -1) return w.neutral;
+    return (id >= 0 ? w.players : w.bystanders || []).find(p => p.id === id) || missing;
+  }
+
+  // Players and teams as the battle thread has them (see SpaceRecorder.recordRoster).
+  applyRoster({ teams, players }) {
+    const w = this.world;
+    for (const [id, faction] of teams) if (!w.teams.some(t => t.id === id)) w.addTeam(new Team(id, faction));
+    for (const [id, teamId, teamFaction, faction] of players) {
+      const team =
+        w.teams.find(t => t.id === teamId) || (w.bystanders || []).map(p => p.team).find(t => t.id === teamId) || new Team(teamId, teamFaction);
+      let player = this.playerById(id, null);
+      if (!player) {
+        player = new Player(id, team, { credits: 0, name: faction });
+        if (db.faction(faction)) {
+          player.faction = db.faction(faction);
+          player.factionName = player.faction.name;
+        }
+        if (id >= 0) w.addPlayer(player);
+        else (w.bystanders ||= []).push(player);
+      } else if (player.team !== team) {
+        player.team.players = player.team.players.filter(other => other !== player);
+        player.team = team;
+        team.players.push(player);
+      }
+    }
+  }
+
   applyProps(m) {
     const w = this.world,
-      player = id => (id < 0 ? w.neutral : w.players.find(p => p.id === id) || w.neutral),
+      player = id => this.playerById(id),
       order = o =>
         o
           ? { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target: o[3] >= 0 ? this.byW.get(o[3]) || null : null }
@@ -438,9 +555,10 @@ export class SpaceMirror {
     if (m.stepPhases !== undefined) st.stepPhases = m.stepPhases;
     if (m.jobs) st.jobs = m.jobs;
     w.time = m.time;
+    if (m.roster) this.applyRoster(m.roster);
     for (const s of m.spawns) {
       const ty = db.type(s.type),
-        owner = s.player < 0 ? w.neutral : w.players.find(p => p.id === s.player);
+        owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
       const en = w.spawn(ty, owner, s.x, s.y, s.heading);
       if (!en) continue;
@@ -542,9 +660,17 @@ export class SpaceMirror {
       if (e.isSquad) e.dead = true;
       else w.removeUnit(e);
     }
+    // The battle thread sends a hardpoint only when it changed (see SpaceRecorder), a unit's hardpoints and abilities
+    // one after the other: the unit is looked up once for each run.
     const H = m.points;
+    let lastId = -1,
+      lastUnit = null;
     for (let o = 0; o < H.length; o += POINT) {
-      const u = this.byW.get(H[o]),
+      if (H[o] !== lastId) {
+        lastId = H[o];
+        lastUnit = this.byW.get(lastId);
+      }
+      const u = lastUnit,
         hp = u && !u.dead && u.hardpoints && u.hardpoints[H[o + 1]];
       if (!hp) continue;
       if (!H[o + 2] && hp.alive) this.hardpointLost(u, hp);
@@ -559,6 +685,11 @@ export class SpaceMirror {
     for (const [wid, child, a, b] of m.pads || []) {
       const e = this.byW.get(wid);
       if (!e || e.dead) continue;
+      if (child === -5) {
+        e.viewSees = a === 1;
+        e.viewOwner = b >= 0 ? w.players.find(p => p.id === b) || null : null;
+        continue;
+      }
       if (child === -4) {
         e.construction ||= { result: db.type(e.type.str('Tactical_Buildable_Constructed')) };
         e.construction.left = a;
@@ -572,8 +703,13 @@ export class SpaceMirror {
       if (e.obj) e.obj.visible = !c || !e.type.bool('Hides_When_Built_On', true);
     }
     const A = m.abilities;
+    lastId = -1;
     for (let o = 0; o < A.length; o += ABILITY) {
-      const u = this.byW.get(A[o]),
+      if (A[o] !== lastId) {
+        lastId = A[o];
+        lastUnit = this.byW.get(lastId);
+      }
+      const u = lastUnit,
         st = u && u.abilities && u.abilities[A[o + 1]];
       if (!st) continue;
       st.active = !!(A[o + 2] & 1);
@@ -703,7 +839,7 @@ export class SpaceMirror {
     if (a === null || typeof a !== 'object') return a;
     if (a.$w !== undefined) return this.world;
     if (a.$u !== undefined) return this.byW.get(a.$u);
-    if (a.$pl !== undefined) return a.$pl < 0 ? this.world.neutral : this.world.players.find(p => p.id === a.$pl);
+    if (a.$pl !== undefined) return this.playerById(a.$pl, undefined);
     if (a.$tm !== undefined) return this.world.teams.find(t => t.id === a.$tm) || null;
     if (a.$t !== undefined) return db.type(a.$t) || null;
     if (a.$v) return new THREE.Vector3(a.$v[0], a.$v[1], a.$v[2]);
