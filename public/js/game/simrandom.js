@@ -2,7 +2,8 @@ let a = 0,
   b = 0,
   c = 0,
   d = 0,
-  draws = 0;
+  draws = 0,
+  seedValue = 0;
 
 export function simRandom() {
   a |= 0;
@@ -20,6 +21,7 @@ export function simRandom() {
 }
 
 export function seedSim(seed) {
+  seedValue = seed >>> 0;
   a = 0x9e3779b9;
   b = 0x243f6a88;
   c = 0xb7e15162;
@@ -30,6 +32,7 @@ export function seedSim(seed) {
 
 export const simRandomState = () => [a >>> 0, b >>> 0, c >>> 0, d >>> 0];
 export const simRandomDraws = () => draws;
+export const simSeed = () => seedValue;
 export function setSimRandomState(s) {
   [a, b, c, d] = s;
 }

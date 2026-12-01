@@ -398,10 +398,11 @@ export const fieldPassed = (f, through) =>
   !!through && ((f.asteroid && (through & 4) !== 0) || (f.ion && (through & 8) !== 0) || (f.nebula && (through & 16) !== 0));
 
 // A squadron guarding a ship that is moved with the fleet goes back to guarding that ship when it arrives (ours).
-function keepGuard(e, o) {
+// Only a ship in the same move counts: a squadron sent off on its own stays where it was sent, as in the original.
+function keepGuard(e, o, movers) {
   if (!e.isSquad) return;
   const was = e.order.kind === 'guard' ? e.order.target : e.order.guard;
-  if (was && !was.dead && !was.isSquad) o.guard = was;
+  if (was && !was.dead && !was.isSquad && movers.includes(was)) o.guard = was;
 }
 
 // rush (a double-click move or attack-move, ours): every ship and squadron heads for its own spot at full speed,
@@ -423,7 +424,7 @@ export function orderMove(entities, x, y, attackMove = false, waypoint = false, 
     movers.forEach((e, i) => {
       const leg = { kind, x: slots[i].x, y: slots[i].y, pace: speeds[i], group: movers.length };
       if (through) leg.through = through;
-      keepGuard(e, leg);
+      keepGuard(e, leg, movers);
       if (moving(e)) (e.queue ||= []).push(leg);
       else e.setOrder(leg);
     });
@@ -441,7 +442,7 @@ export function orderMove(entities, x, y, attackMove = false, waypoint = false, 
     const o = { kind, x: slots[i].x, y: slots[i].y, pace: speeds[i], group: movers.length };
     if (through) o.through = through;
     if (wings.has(e)) o.wing = wings.get(e);
-    keepGuard(e, o);
+    keepGuard(e, o, movers);
     if (starts.has(e)) o.startAt = starts.get(e);
     e.setOrder(o);
   });
@@ -458,7 +459,7 @@ export function orderPlaced(placed, face, attackMove = false) {
   placed.forEach((o, i) => {
     const ord = { kind, x: o.x, y: o.y, pace: speeds[i], group: placed.length, ...(o.e.isSquad ? {} : { face }) };
     if (wings.has(o.e)) ord.wing = wings.get(o.e);
-    keepGuard(o.e, ord);
+    keepGuard(o.e, ord, movers);
     if (starts.has(o.e)) ord.startAt = starts.get(o.e);
     o.e.setOrder(ord);
   });
@@ -817,8 +818,12 @@ export function attackSlots(ships, target, through = 0, maxEta) {
           hi = mid - 1;
         }
       }
-      if (!k) d = (lastOut ?? d) - 200;
-      else {
+      if (!k) {
+        // a ring that fits no one moves inward. The minimum attack distance can push the ring back out to where it
+        // was (an attack on a ship flown off the map, every spot outside), so step in at least 200 each time
+        const next = (lastOut ?? d) - 200;
+        d = next < d ? next : d - 200;
+      } else {
         for (const [e, p] of got.places) {
           out.set(e, { offset: { x: p.x - T.x, y: p.y - T.y }, pace: pace(e), meetAt });
           placed.push(e);

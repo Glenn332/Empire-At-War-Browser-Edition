@@ -232,7 +232,12 @@ const simOnly = {
     'travel'
   ]
 };
-const IGNORE = new Set([...simOnly.unit.flatMap(k => ['Unit.' + k, 'Fighter.' + k]), ...simOnly.squad.map(k => 'Squad.' + k)]);
+// The unit names are dealt and shown by the page only; the battle worker keeps none of its own.
+const pageOnly = ['unitName'];
+const IGNORE = new Set([
+  ...[...simOnly.unit, ...pageOnly].flatMap(k => ['Unit.' + k, 'Fighter.' + k]),
+  ...[...simOnly.squad, ...pageOnly].map(k => 'Squad.' + k)
+]);
 
 const diffs = new Map();
 const note = (key, msg) => {

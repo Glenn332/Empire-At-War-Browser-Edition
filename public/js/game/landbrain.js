@@ -427,12 +427,14 @@ export function loadHintSets() {
 }
 
 const BRAINS = new Map();
-export async function loadBrain(faction = null) {
-  const sets = (faction && (await aiSets(faction))) || SETS,
+// playerTypeName: an AI player type a story script handed the side to (SWITCH_CONTROL) instead of its faction's own
+export async function loadBrain(faction = null, playerTypeName = null) {
+  const named = playerTypeName ? await aiPlayerType(playerTypeName) : null;
+  const sets = named?.sets || (faction && (await aiSets(faction))) || SETS,
     key = sets.join(' ');
   if (!BRAINS.has(key)) BRAINS.set(key, readBrain(FILES, sets));
   const brain = await BRAINS.get(key),
-    p = faction ? await aiPlayer(faction) : null,
+    p = named || (faction ? await aiPlayer(faction) : null),
     hints = (await loadHintSets().catch(() => null))?.get('TEST_HINT_SET') || null;
   return Object.assign(Object.create(brain), { player: p ? { land: p.templates.land, ext: p.ext, adjust: p.adjust } : null, sleep: 1, hints });
 }

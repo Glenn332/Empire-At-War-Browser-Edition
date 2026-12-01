@@ -207,6 +207,7 @@ export class UI {
     this.pings = [];
     this.rightTwice = new DoubleClick();
     this.mapTwice = new DoubleClick();
+    this.midTwice = new DoubleClick();
     this.lastAlert = -100;
     this.placing = null;
     this.reinSig = null;
@@ -393,8 +394,21 @@ export class UI {
       }
     } else if (e.button === 1) {
       e.preventDefault();
-      if (!orbit) this.panDrag = { x: m.x, y: m.y };
+      // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+      if (this.midTwice.hit(m.x, m.y)) this.resetAngle();
+      else if (!orbit) this.panDrag = { x: m.x, y: m.y };
     }
+  }
+
+  // Turns and tilts the camera back to where the battle started it, keeping the zoom and the spot it looks at.
+  resetAngle() {
+    const rig = this.r.rig,
+      h = rig.home;
+    if (!h) return;
+    this.turnDrag = this.panDrag = null;
+    rig.yaw = h.yaw;
+    rig.pitch = h.pitch;
+    rig.clamp();
   }
 
   mouseMove(e) {
@@ -1791,6 +1805,8 @@ export class UI {
       if (m.y < edge) py += 1;
       else if (m.y > this.r.height - edge) py -= 1;
     }
+    // a story's SCROLL_LOCK holds the camera still
+    if (this.game.scrollLocked) px = py = 0;
     if (this.direct) {
       px = py = 0;
       this.driveDirect();
@@ -1960,11 +1976,16 @@ export class UI {
         const w = overlayBarWidth(s, hasIcon, r, size, grabHealth),
           x = p.x - w / 2,
           y = hasIcon ? p.y + size / 2 + 9 : p.y - r - 9;
-        g.fillStyle = 'rgba(0,0,0,0.6)';
-        g.fillRect(x - 1, y - 1, w + 2, 5);
-        const f = s.healthFrac;
-        g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-        g.fillRect(x, y, w * f, 3);
+        // As in the original game, only the selection and the unit under the cursor show health and shield bars,
+        // full health or not; GUI_Hide_Health_Bar hides a selected unit's bars until the cursor is on it.
+        const showsBars = s === this.hover || (s.selected && !s.type.bool('GUI_Hide_Health_Bar'));
+        if (showsBars) {
+          g.fillStyle = 'rgba(0,0,0,0.6)';
+          g.fillRect(x - 1, y - 1, w + 2, 5);
+          const f = s.healthFrac;
+          g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
+          g.fillRect(x, y, w * f, 3);
+        }
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),
             name = a && abilityIconName(a.def.kind, a.def.icon),
@@ -1985,7 +2006,7 @@ export class UI {
             g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, fx, Math.round(y + 3 - fh), fw, fh);
           }
         }
-        if (!s.isSquad && s.maxShield > 0) {
+        if (showsBars && !s.isSquad && s.maxShield > 0) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y - 6, w + 2, 4);
           g.fillStyle = '#4fb3ff';
@@ -2074,8 +2095,9 @@ export class UI {
       h.worldPos(w);
       this.r.project(w.x, w.y, w.z, p);
       if (p.behind) return;
+      // A hardpoint shows its health by its reticle's tint, as in the original game; the bar under it is a tweak.
       const f = h.health / h.maxHealth;
-      const color = f > 0.5 ? '#6be675' : f > 0.25 ? '#f2c744' : '#ff5a4d';
+      const color = f >= 0.66 ? '#6be675' : f >= 0.33 ? '#f2c744' : '#ff5a4d';
       const img = reticle(h.kind, isTracked || focus, color);
       const s = focus ? 38 : isTracked ? 34 : 26;
       if (img) {
@@ -2087,11 +2109,13 @@ export class UI {
         g.lineWidth = 1.5;
         g.strokeRect(p.x - s / 3, p.y - s / 3, s / 1.5, s / 1.5);
       }
-      const bw = s * 0.8;
-      g.fillStyle = 'rgba(0,0,0,0.65)';
-      g.fillRect(p.x - bw / 2 - 1, p.y + s / 2, bw + 2, 4);
-      g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-      g.fillRect(p.x - bw / 2, p.y + s / 2 + 1, bw * f, 2);
+      if (globalThis.showHardpointBars) {
+        const barWidth = s * 0.8;
+        g.fillStyle = 'rgba(0,0,0,0.65)';
+        g.fillRect(p.x - barWidth / 2 - 1, p.y + s / 2, barWidth + 2, 4);
+        g.fillStyle = color;
+        g.fillRect(p.x - barWidth / 2, p.y + s / 2 + 1, barWidth * f, 2);
+      }
       if (focus) {
         g.font = 'bold 12px "Segoe UI", sans-serif';
         g.textAlign = 'center';

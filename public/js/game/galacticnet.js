@@ -2,6 +2,7 @@ import { panelOffer, closeOffer } from './panelside.js';
 import { Lockstep, TURN } from './netgame.js';
 import { ticker } from '../net.js';
 import { simRandomState } from './simrandom.js';
+import { galaxyPart } from './desyncreport.js';
 import { db } from '../gamedata.js';
 import { snapshot, putSave } from './savegame.js';
 import { embarkLayoutCompany, landLayoutCompany } from './baselayoutdata.js';
@@ -19,14 +20,23 @@ import { setPopCaps } from './campaignsettings.js';
 export const GTICK = 1 / 30;
 const key = x => String(x || '').toUpperCase();
 
-export function galaxyHash(game) {
+// keep (a desync check turn): also a hash of each part on its own (the time and random numbers, each player, planet
+// and fleet), so a desync report can name what differed; the whole hash stays the same either way
+export function galaxyHash(game, keep = null) {
   const g = game.galaxy;
-  let h = 0x811c9dc5 | 0;
+  let h = 0x811c9dc5 | 0,
+    p = 0,
+    part = null;
   const f64 = new Float64Array(1),
     u32 = new Uint32Array(f64.buffer);
-  const mixInt = v => {
-    h = Math.imul(h ^ (v | 0), 0x01000193);
-  };
+  const mixInt = keep
+    ? v => {
+        h = Math.imul(h ^ (v | 0), 0x01000193);
+        p = Math.imul(p ^ (v | 0), 0x01000193);
+      }
+    : v => {
+        h = Math.imul(h ^ (v | 0), 0x01000193);
+      };
   const mix = v => {
     f64[0] = v || 0;
     mixInt(u32[0]);
@@ -37,29 +47,43 @@ export function galaxyHash(game) {
     mixInt(s.length);
     for (let i = 0; i < s.length; i++) mixInt(s.charCodeAt(i));
   };
+  const begin = label => {
+    if (!keep) return;
+    if (part !== null) {
+      keep.ids.push(part);
+      keep.hs.push(p >>> 0);
+    }
+    part = label;
+    p = 0x811c9dc5 | 0;
+  };
+  begin('time');
   mix(g.time);
   for (const x of simRandomState()) mixInt(x);
-  for (const p of g.players) {
-    mixStr(p.faction);
-    mix(p.credits);
-    mixInt(p.tech);
-    mixStr(p.ai);
+  for (const pl of g.players) {
+    begin(galaxyPart.player(pl));
+    mixStr(pl.faction);
+    mix(pl.credits);
+    mixInt(pl.tech);
+    mixStr(pl.ai);
   }
-  for (const p of g.planets) {
-    mixStr(p.owner);
-    mixStr(p.station?.name);
-    mixInt(p.spaceLevel);
-    mixInt(p.garrison.length);
-    mixInt(p.groundStructures.length);
-    mixInt(p.orbitalStructures.length);
+  for (const pl of g.planets) {
+    begin(galaxyPart.planet(pl));
+    mixStr(pl.owner);
+    mixStr(pl.station?.name);
+    mixInt(pl.spaceLevel);
+    mixInt(pl.garrison.length);
+    mixInt(pl.groundStructures.length);
+    mixInt(pl.orbitalStructures.length);
     for (const k of ['space', 'ground'])
-      for (const q of p.production[k]) {
+      for (const q of pl.production[k]) {
         mixStr(q.type?.name);
         mix(q.left);
       }
   }
+  begin('fleet count');
   mixInt(g.fleets.length);
-  for (const f of g.fleets) {
+  g.fleets.forEach((f, i) => {
+    begin(galaxyPart.fleet(f, i));
     mixInt(f.nid);
     mixStr(f.owner);
     mixInt(f.planet);
@@ -70,7 +94,8 @@ export function galaxyHash(game) {
       mix(f.pos[0]);
       mix(f.pos[1]);
     }
-  }
+  });
+  begin(null);
   return h >>> 0;
 }
 

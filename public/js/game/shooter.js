@@ -458,6 +458,9 @@ const SHOOTER_CSS = `
 .sh-card:hover:not(.locked) { color: var(--sh-text); background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.3); }
 .sh-card.on { color: var(--sh-text); background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.75); box-shadow: inset 0 -2px 0 var(--sh-text); }
 .sh-icon { width: calc(54px * var(--eaw-k, 1)); height: calc(54px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+.sh-group { grid-column: 1 / -1; margin-top: 8px; padding-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,.14); font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-group:first-child { margin-top: 0; }
+.sh-group:empty { margin-top: 2px; }
 .sh-cname { max-width: 100%; text-align: center; line-height: 1.25; min-height: 2.5em; overflow-wrap: anywhere; }
 .sh-cost { font: 600 calc(9px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; color: var(--sh-dim); opacity: .8; }
 .sh-detail { display: flex; gap: 16px; margin-top: 14px; padding: 12px 14px; background: rgba(255,255,255,.035); border-left: 2px solid var(--sh-text); }
@@ -520,6 +523,8 @@ export class Shooter {
     this.game = game;
     this.world = game.world;
     this.me = game.me;
+    // Set now, not on the first tick: the start forces' company spawners run their scripts before that.
+    if (this.world) this.world.onScriptSpawn = (q, by, made) => this.scriptSpawned(q, by, made);
     this.body = null;
     this.rideQ = null;
     this.state = 'deploy';
@@ -582,6 +587,12 @@ export class Shooter {
     this.remotes = new Map();
     this.peerDealt = new WeakMap();
     this.bornOf = new WeakMap();
+    this.siblingOf = new WeakMap();
+    this.madeBy = new WeakMap();
+    this.sizedBy = new WeakSet();
+    this.studied = new WeakSet();
+    this.mute = new WeakSet();
+    this.spent = new Set();
     this.kept = new WeakSet();
     this.pendingDummies = [];
     this.singles = new WeakSet();
@@ -738,8 +749,15 @@ export class Shooter {
   }
 
   made(q) {
+    for (const m of q.members) this.veil(m);
     if (this.netClient) return;
     this.learnDummy(q);
+    this.learnSibling(q);
+    if (this.mute.has(q) && q.members[0]) {
+      this.mute.delete(q);
+      this.discard(q);
+      return;
+    }
     if (this.extra(q) || this.trim(q)) return;
     const u = q.members[0];
     for (const m of q.members) {
@@ -762,12 +780,40 @@ export class Shooter {
     return v;
   }
 
-  scriptSpawned(q, by) {
+  scriptSpawned(q, by, made = null) {
     const lead = by.members ? by.members[0] : by,
       t = by.scriptType || (lead && lead.type) || by.type;
     if (!this.isDummy(t)) return;
-    this.bornOf.set(q, { t, by: by.squad || by });
+    const from = by.squad || by;
+    // A company spawner that has made its company is done: Battlefront gives it no part to play after that.
+    if (from.members && !from.members.some(m => m.structure)) this.spent.add(from);
+    if (this.studied.has(from)) {
+      for (const sq of made || [q]) {
+        this.siblingOf.set(sq, t);
+        this.learnSibling(sq);
+        if (sq.members[0]) this.discard(sq);
+        else this.mute.add(sq);
+      }
+      return;
+    }
+    this.bornOf.set(q, { t, by: from });
+    this.madeBy.set(from, (made || [q]).slice());
+    // The rest of the company the script made: only their soldier kinds are learned.
+    for (const sq of made || [])
+      if (sq !== q) {
+        this.siblingOf.set(sq, t);
+        if (sq.members[0]) this.learnSibling(sq);
+      }
     if (q.members[0]) this.learnDummy(q);
+  }
+
+  learnSibling(q) {
+    const t = this.siblingOf.get(q);
+    if (!t || !q.members[0]) return;
+    this.siblingOf.delete(q);
+    let L = this.dummyOf.get(t);
+    if (!L) this.dummyOf.set(t, (L = new Map()));
+    for (const x of q.members) if (!x.structure && !this.isDummy(x.type)) L.set(x.type, (L.get(x.type) || 0) + 1);
   }
 
   learnDummy(q) {
@@ -781,7 +827,9 @@ export class Shooter {
     if (byGid) C.byUnit.set(m, byGid);
     let L = this.dummyOf.get(b.t);
     if (!L) this.dummyOf.set(b.t, (L = new Map()));
-    L.set(m.type, (L.get(m.type) || 0) + 1);
+    // Every soldier the spawner's company makes, not only the lead: a platoon of sergeant, riflemen and
+    // rocketeers offers each of them as a class.
+    for (const x of q.members) if (!x.structure && !this.isDummy(x.type)) L.set(x.type, (L.get(x.type) || 0) + 1);
     const now = this.world.time;
     this.pendingDummies = this.pendingDummies.filter(p => now < p.until);
     const p = this.pendingDummies.find(p => p.take && p.by === b.by);
@@ -810,6 +858,39 @@ export class Shooter {
     return best;
   }
 
+  // One class card per kind of soldier a company holds (a platoon of sergeant, riflemen and rocketeers
+  // gives three cards), so the player picks the soldier itself. Companies of one kind, vehicles and
+  // spawners whose soldiers are not known yet keep a single card.
+  splitCard(base, units, lead) {
+    const kinds = [];
+    if (base.foot)
+      for (const u of units || [])
+        if (u && !kinds.includes(u) && !this.isDummy(u) && /infantry/i.test(u.str('MovementClass')) && !inCategory(u, 'HERO') && !inCategory(u, 'VEHICLE') && !u.bool('Is_Named_Hero')) kinds.push(u);
+    if (kinds.length < 2) return [[base.gid ? 'gid:' + base.gid : base.company.name, { ...base, unit: lead, units }]];
+    return kinds.map(u => [(base.gid ? 'gid:' + base.gid : base.company.name) + '>' + u.name, { ...base, unit: u, units: [u] }]);
+  }
+
+  addCards(out, base, units, lead) {
+    for (const [key, c] of this.splitCard(base, units, lead)) {
+      if (out.has(key)) continue;
+      // The same soldier offered by two companies shows once.
+      if (!base.gid && c.units.length === 1 && c.unit !== c.dummy && [...out.values()].some(x => x.unit === c.unit && !x.hero && !x.vehicle)) continue;
+      out.set(key, c);
+    }
+  }
+
+  // Two soldiers of one company with the same name (a rifleman and a grenade variant) get the part of the
+  // type name that tells them apart.
+  cardLabel(c, cls) {
+    const name = this.cardName(c);
+    if (c.hero || c.heroSpawn || c.vehicle) return name;
+    const twins = cls.filter(x => x !== c && x.company === c.company && !x.hero && !x.heroSpawn && !x.vehicle && this.cardName(x) === name);
+    if (!twins.length) return name;
+    const sets = twins.map(x => new Set(x.unit.name.toLowerCase().split('_'))),
+      extra = c.unit.name.split('_').filter(p => p && sets.every(S => !S.has(p.toLowerCase())));
+    return extra.length ? `${name} (${extra.join(' ')})` : name;
+  }
+
   cardName(c) {
     return c.dummy && c.unit === c.dummy ? this.nameOf(c.company) : this.nameOf(c.unit);
   }
@@ -819,6 +900,9 @@ export class Shooter {
       m = q.members[0];
     if (this.spawning || this.kept.has(q) || !m || q.side < 0 || q.side === w.wild || q.native || q.structure || m.structure || !(m.speed > 0)) return false;
     if (inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) return false;
+    // A company spawner takes no soldier slot; trimming it would lose its whole company. The soldiers it makes
+    // are trimmed like any others.
+    if (this.isDummy(m.type)) return false;
     if (m.foot) {
       const queued = this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
       if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + queued <= this.fieldCap(q.side)) return false;
@@ -841,18 +925,36 @@ export class Shooter {
   }
 
   probe(c, side) {
-    const d = c.dummy;
-    if (!d || c.unit !== d || this.realOf(d)) return;
-    const seen = (this.probing ||= new Set());
-    if (seen.has(d)) return;
-    seen.add(d);
+    if (c.dummy && c.unit === c.dummy) this.study(c.dummy, side);
+  }
+
+  // Learns which soldiers a company spawner makes without anyone seeing it: the spawner is spawned hidden
+  // at the side's base, and whatever its script makes is read and removed before it is drawn.
+  study(d, side) {
+    if (!d || this.realTypes(d) || this.netClient) return;
+    const seen = (this.probing ||= new Set()),
+      key = d.name + '@' + side;
+    if (seen.has(key)) return;
+    seen.add(key);
     const w = this.world,
       h = this.home(side) || this.hq(side);
-    if (!h) return;
+    if (!h) return seen.delete(key);
     const o = w.nearestOpen(h.x, h.y) || h;
-    Promise.resolve(this.spawnKept(d.name, o.x, o.y, 0, side))
-      .then(q => this.single(q))
-      .catch(() => null);
+    w.spawning = null;
+    Promise.resolve(w.spawn(d.name, o.x, o.y, 0, side)).catch(() => null);
+    for (const q of w.spawning || []) {
+      this.kept.add(q);
+      this.studied.add(q);
+      for (const m of q.members) this.veil(m);
+    }
+  }
+
+  // A company spawner has no body to show: it stays hidden and out of targeting until it is removed.
+  veil(m) {
+    if (!m || m.structure || !this.isDummy(m.type)) return;
+    m.netHidden = true;
+    m.untargetable = true;
+    if (m.holder) m.holder.visible = false;
   }
 
   single(q) {
@@ -1174,7 +1276,7 @@ export class Shooter {
       cb = this.game.setup.campaign,
       book = this.game.invasionBook;
     if (!C || C.ready || !cb || !book || book.pending) return;
-    const mult = +globalThis.shooterConquest > 0 ? +globalThis.shooterConquest : CONQUEST.mult;
+    const mult = this.conquestMult();
     for (const sideRec of [cb.attacker, cb.defender]) {
       for (const rec of sideRec.units || []) {
         const t = db.type(rec.type);
@@ -1213,9 +1315,28 @@ export class Shooter {
       book = this.game.invasionBook;
     if (!C?.ready || !book) return;
     for (const [gid, squads] of book.companies) {
-      if (!C.pools.has(gid)) continue;
-      for (const q of squads || []) for (const m of q.members) if (!C.byUnit.has(m)) C.byUnit.set(m, gid);
+      const P = C.pools.get(gid);
+      if (!P) continue;
+      for (const q of squads || []) {
+        for (const m of q.members) if (!C.byUnit.has(m)) C.byUnit.set(m, gid);
+        // A company that arrives as a spawner: the soldiers its script made belong to the same company, and the
+        // company is as big as what was made (the data lists one spawner, so the pool started at one soldier).
+        const made = this.madeBy.get(q);
+        if (!made) continue;
+        for (const sq of made) for (const m of sq.members) if (!C.byUnit.has(m) && !this.isDummy(m.type)) C.byUnit.set(m, gid);
+        if (this.sizedBy.has(q) || !made.every(sq => sq.members.length || sq.dead || sq.scriptDespawned)) continue;
+        this.sizedBy.add(q);
+        const extra = made.reduce((a, sq) => a + Math.max(1, sq.expected || sq.members.length || 1), 0) - 1;
+        if (extra > 0) {
+          P.size += extra;
+          P.lives += Math.round(extra * this.conquestMult());
+        }
+      }
     }
+  }
+
+  conquestMult() {
+    return +globalThis.shooterConquest > 0 ? +globalThis.shooterConquest : CONQUEST.mult;
   }
 
   conquestTally() {
@@ -1244,6 +1365,13 @@ export class Shooter {
     for (let s = 0; s < T.length; s++) if (sum.has(this.ticketTeam(s))) T[s] = sum.get(this.ticketTeam(s));
   }
 
+  // A pool's soldiers, with its spawner swapped for the soldiers its script was seen to make.
+  poolUnits(P) {
+    if (!P.dummy) return P.units;
+    const real = this.realTypes(P.dummy);
+    return real ? [...P.units.filter(u => u !== P.dummy && !this.isDummy(u)), ...real] : P.units;
+  }
+
   conquestClasses(side) {
     const C = this.conquest,
       out = [];
@@ -1252,15 +1380,19 @@ export class Shooter {
       if (P.side !== side) continue;
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
       if (spare <= 0) continue;
-      const k = P.units[0];
-      out.push({ company: P.type, unit: k, units: P.units, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy });
+      const units = this.poolUnits(P);
+      for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) out.push(c);
     }
     return out;
   }
 
   crewType(side) {
     const C = this.conquest;
-    for (const P of C?.pools.values() || []) if (P.side === side && P.units[0]) return P.units[0];
+    for (const P of C?.pools.values() || []) {
+      if (P.side !== side) continue;
+      const k = this.poolUnits(P).find(u => !this.isDummy(u));
+      if (k) return k;
+    }
     const faction = String(this.game.factions[side] || '').toUpperCase();
     let best = null,
       bc = Infinity;
@@ -1313,6 +1445,25 @@ export class Shooter {
     q.members.length = 0;
   }
 
+  // What each company spawner was seen to make, for clients, which run no scripts: [spawner, [soldier, count]...].
+  netDummyRows() {
+    if (!this.dummyOf.size) return null;
+    return [...this.dummyOf].map(([t, L]) => [t.name, ...[...L].map(([k, n]) => [k.name, n])]);
+  }
+
+  learnNet(rows) {
+    for (const row of rows) {
+      const t = Array.isArray(row) && db.type(String(row[0]));
+      if (!t) continue;
+      const L = new Map();
+      for (const [name, n] of row.slice(1)) {
+        const k = db.type(String(name));
+        if (k) L.set(k, +n || 1);
+      }
+      if (L.size) this.dummyOf.set(t, L);
+    }
+  }
+
   netClassRows() {
     const C = this.conquest,
       out = {};
@@ -1320,7 +1471,8 @@ export class Shooter {
     for (const P of C.pools.values()) {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
       if (spare <= 0 || !P.units[0]) continue;
-      (out[P.side] ||= []).push([P.type.name, P.units[0].name, spare, P.gid]);
+      const units = this.poolUnits(P);
+      for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) (out[P.side] ||= []).push([P.type.name, c.unit.name, spare, P.gid]);
     }
     return out;
   }
@@ -4437,6 +4589,10 @@ export class Shooter {
 
   tick(dt) {
     const w = this.world;
+    for (const q of this.spent) if (!this.pendingDummies.some(p => p.take && p.by === q)) {
+      this.spent.delete(q);
+      if (!q.dead && q.members.length) this.discard(q);
+    }
     if (!this.padsDone && w.points.length) {
       this.padsDone = true;
       this.easySlopes();
@@ -4453,7 +4609,6 @@ export class Shooter {
         this.impact(s);
       };
       this.hook();
-      w.onScriptSpawn = (q, by) => this.scriptSpawned(q, by);
       w.noGarrison = q => this.playerHeld(q);
       const shotWas = w.onShot;
       w.onShot = s => {
@@ -5036,16 +5191,16 @@ export class Shooter {
         for (const [cname, uname, spare, gid] of netCls) {
           const t = db.type(cname),
             k = db.type(uname);
-          if (t && k) out.set('gid:' + gid, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
+          if (t && k && !out.has('gid:' + gid + '>' + uname)) out.set('gid:' + gid + '>' + uname, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
         }
-      else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid, c);
+      else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
       for (const q of w.squads) {
         const m = q.members[0];
         if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
         if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
         out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
       }
-      return [...out.values()];
+      return this.studyCards([...out.values()], side);
     }
     for (const u of w.units) {
       if (u.dead || !u.structure || !w.ally(u.side, side)) continue;
@@ -5065,7 +5220,7 @@ export class Shooter {
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
-        out.set(t.name, { company: t, unit: real || k, units: dummy ? this.realTypes(dummy) || kinds : kinds, foot, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy });
+        this.addCards(out, { company: t, foot, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy }, dummy ? this.realTypes(dummy) || kinds : kinds, real || k);
       }
     }
     const buildsInfantry = [...out.values()].some(c => c.foot);
@@ -5096,7 +5251,7 @@ export class Shooter {
           k = kinds[0],
           dummy = this.isDummy(k) ? k : null,
           real = dummy ? this.realOf(dummy) : null;
-        out.set(t.name, { company: t, unit: real || k, units: dummy ? this.realTypes(dummy) || kinds : kinds, foot: true, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy });
+        this.addCards(out, { company: t, foot: true, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy }, dummy ? this.realTypes(dummy) || kinds : kinds, real || k);
       }
     // Still none (a faction whose data trains no infantry): the kinds of soldier the side has on the field.
     if (![...out.values()].some(c => c.foot && !c.hero))
@@ -5105,7 +5260,20 @@ export class Shooter {
         if (q.side !== side || !m || !m.foot || !(m.speed > 0) || this.isDummy(m.type) || inCategory(m.type, 'STRUCTURE') || inCategory(m.type, 'HERO') || out.has(m.type.name)) continue;
         out.set(m.type.name, { company: q.type, unit: m.type, units: [m.type], foot: true, cost: 0 });
       }
-    return [...out.values()];
+    return this.studyCards([...out.values()], side);
+  }
+
+  // Platoons whose soldiers are not known yet are studied in the background; their card shows once they are.
+  studyCards(list, side) {
+    let open = false;
+    for (const c of list)
+      if (c.dummy && c.unit === c.dummy) {
+        this.study(c.dummy, side);
+        open = true;
+      }
+    if (!open) return list;
+    const known = list.filter(c => !(c.dummy && c.unit === c.dummy));
+    return known.some(c => c.foot && !c.hero && !c.heroSpawn) ? known : list;
   }
 
   factionCompanies(faction) {
@@ -6284,7 +6452,7 @@ export class Shooter {
     const N = this.game.shooterNet;
     if (!N || this.spawning) return;
     this.spawning = true;
-    const u = await N.requestDeploy(c.company.name, p.x, p.y);
+    const u = await N.requestDeploy(c.company.name, p.x, p.y, 0, c.unit?.name || '');
     this.spawning = false;
     if (!u || u.dead || this.state === 'alive') {
       if (!u) this.flash('Could not deploy');
@@ -6342,7 +6510,7 @@ export class Shooter {
     return i >= 0 ? i : this.me;
   }
 
-  async remoteDeploy(peer, name, x, y, vid = 0, notify = null) {
+  async remoteDeploy(peer, name, x, y, vid = 0, notify = null, unit = '') {
     const w = this.world,
       side = this.peerSide(peer),
       had = this.remotes.get(peer);
@@ -6370,7 +6538,8 @@ export class Shooter {
       if (!q.dead && !q.crew.in) this.remoteEnter(peer, v);
       return u;
     }
-    const c = this.classes(side).find(k => k.company.name === name && !k.vehicle);
+    const mine = this.classes(side).filter(k => k.company.name === name && !k.vehicle),
+      c = mine.find(k => k.unit?.name === unit) || mine[Math.floor(simRandom() * mine.length)];
     if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (this.tickets && this.tickets[side] <= 0) return null;
     const hero = !!(c.hero || c.heroSpawn);
@@ -7369,11 +7538,19 @@ export class Shooter {
       this.eject(bot, q, false);
       return bot;
     }
-    const t = foot ? foot.unit : this.crewType(side);
-    if (!t || !v) return null;
+    if (!v) return null;
     const a = v.heading + Math.PI / 2,
-      o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y },
-      sq = await w.spawn(t.name, o.x, o.y, v.heading, side);
+      o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y };
+    // A company spawner is no body: it has no model and cannot be hit. Take a soldier its script makes.
+    let t = foot ? foot.unit : null;
+    if (t && this.isDummy(t)) {
+      const real = this.realTypes(t);
+      if (!real) return (await this.spawnClassRaw(foot, o, v.heading, side))?.members[0] || null;
+      t = real[Math.floor(simRandom() * real.length)];
+    }
+    t ||= this.crewType(side);
+    if (!t) return null;
+    const sq = await w.spawn(t.name, o.x, o.y, v.heading, side);
     return (sq && sq.members[0]) || null;
   }
 
@@ -9416,13 +9593,24 @@ export class Shooter {
       this.listKey = key;
       this.title.textContent = this.state === 'dead' ? (this.killerName ? `Killed by ${this.killerName}` : 'You were killed') : 'Deploy';
       this.list.textContent = '';
+      // Soldiers of one company (a platoon split into its soldiers) sit under its name.
+      const mates = c => (c.hero || c.heroSpawn || c.vehicle ? 1 : cls.filter(x => x.company === c.company && !x.hero && !x.heroSpawn && !x.vehicle).length);
+      let group = null;
       for (const c of cls) {
+        const split = mates(c) > 1 ? c.company : null;
+        if (split !== group && (split || group)) {
+          const h = document.createElement('div');
+          h.className = 'sh-group';
+          if (split) h.textContent = this.nameOf(split);
+          this.list.appendChild(h);
+        }
+        group = split;
         const b = document.createElement('button');
         const heroic = c.hero || c.heroSpawn;
         b.className = 'sh-card' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
-        b.querySelector('.sh-cname').textContent = this.cardName(c);
+        b.querySelector('.sh-cname').textContent = this.cardLabel(c, cls);
         b.querySelector('.sh-cost').textContent = heroic ? (heroOk ? 'Hero' : `${this.heroAt} points`) : c.vehicle ? 'Vehicle' : this.tickets ? 'Free' : `${c.cost} credits`;
         b.onclick = () => {
           this.pick = c;
@@ -9434,7 +9622,7 @@ export class Shooter {
       if (c) {
         const icon = this.iconOf(c.unit);
         this.portrait.style.backgroundImage = icon ? `url('${icon}')` : 'none';
-        this.dname.textContent = this.cardName(c);
+        this.dname.textContent = this.cardLabel(c, cls);
         this.dkind.textContent = c.hero
           ? 'Hero - takes over the hero where it stands, health drains over time and kills restore it'
           : c.heroSpawn

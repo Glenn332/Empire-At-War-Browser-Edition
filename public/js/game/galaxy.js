@@ -8,6 +8,7 @@ import { setDiplomacy } from './galacticrelation.js';
 import { overrideState } from './abilityoverride.js';
 import { unlockBelowTech } from './galacticproduction.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { unitNameFor, unitNamesState, restoreUnitNames } from './unitnames.js';
 
 let orbitListener = null;
 export function onOrbit(fn) {
@@ -328,6 +329,16 @@ export function stampIds(g) {
   g.nextId = next;
 }
 
+// Every galactic object of a type with a name list gets its name once, the first step it exists, in the same order
+// on every machine; null marks one that was looked at and has none.
+export function nameGalacticUnits(g) {
+  const name = x => {
+    if (x.unitName === undefined) x.unitName = unitNameFor(x.type);
+  };
+  for (const f of g.fleets) for (const u of f.units) name(u);
+  for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) name(u);
+}
+
 export function snapshotGalaxy(g) {
   const n = t => (t ? t.name : null),
     list = l =>
@@ -338,6 +349,7 @@ export function snapshotGalaxy(g) {
         {
           checkContestedSpace: x.checkContestedSpace,
           ...(x.nid ? { nid: x.nid } : {}),
+          ...(x.unitName ? { unitName: x.unitName } : {}),
           ...(x.detectNext ? { detectNext: { ...x.detectNext } } : {}),
           ...(Number.isInteger(x.guiIndex) ? { guiIndex: x.guiIndex } : {}),
           ...(x.speedScale ? { speedScale: x.speedScale } : {}),
@@ -349,6 +361,7 @@ export function snapshotGalaxy(g) {
     ...(g.humans ? { humans: g.humans.slice() } : {}),
     time: g.time || 0,
     ...(g.nextId ? { nextId: g.nextId } : {}),
+    unitNames: unitNamesState(),
     sabotageOff: !!g.sabotageOff,
     victoryMovies: !!g.victoryMovies,
     fiscal: g.fiscal ? { ...g.fiscal } : null,
@@ -496,7 +509,9 @@ export function snapshotGalaxy(g) {
         {
           checkContestedSpace: u.checkContestedSpace,
           ...(u.nid ? { nid: u.nid } : {}),
+          ...(u.unitName ? { unitName: u.unitName } : {}),
           ...(u.raiding ? { raiding: true } : {}),
+          ...(u.owner ? { owner: u.owner } : {}),
           ...(u.pathfinder ? { pathfinder: true } : {}),
           ...(Number.isInteger(u.guiIndex) ? { guiIndex: u.guiIndex } : {}),
           ...(u.speedScale ? { speedScale: u.speedScale } : {}),
@@ -518,6 +533,7 @@ export function applyGalaxy(g, s) {
   const t = name => (name ? db.type(name) || null : null),
     list = l => l.map(([n, owner, markerId = -1, flags = {}]) => ({ type: t(n), owner, markerId, ...flags })).filter(x => x.type);
   g.time = s.time || 0;
+  restoreUnitNames(s.unitNames);
   if (s.nextId) g.nextId = s.nextId;
   else delete g.nextId;
   g.diplomacy = s.diplomacy ? { ...s.diplomacy } : undefined;

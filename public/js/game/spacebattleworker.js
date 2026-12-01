@@ -10,6 +10,7 @@ import { TacticalMarker } from './tacticalobjects.js';
 import { restore, snapshot } from './savegame.js';
 import { restoreBattleScripts } from './tacticalsave.js';
 import { preloadModels, getModelData } from '../model.js';
+import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
@@ -27,12 +28,39 @@ import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
 
+keepPositionsOnly();
+
 const TICK = 1 / 30;
 const AI_STEP_MS = 4,
   AI_STEP_WORK = 80,
   AHEAD = 15,
   CHECK_EVERY = 300,
   REPLAY_SPEED = 16;
+// The battle thread's errors and warnings also go to the page: a worker's own console is in neither the page's log
+// nor a bug report, so a battle that went wrong here left no trace in either.
+const logText = v => {
+  if (v instanceof Error) return v.stack || String(v);
+  if (v && typeof v === 'object') {
+    try {
+      return JSON.stringify(v).slice(0, 500);
+    } catch {
+      return String(v);
+    }
+  }
+  return String(v);
+};
+for (const level of ['error', 'warn']) {
+  const own = console[level].bind(console);
+  let told = 0;
+  console[level] = (...a) => {
+    own(...a);
+    if (told >= 200) return;
+    told++;
+    try {
+      postMessage({ k: 'log', level, text: a.map(logText).join(' ') });
+    } catch {}
+  };
+}
 const nothing = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), apply: () => undefined });
 
 const CLIP_KINDS = ['IDLE', 'DIE', 'DEPLOY', 'UNDEPLOY', 'BUILD'];
@@ -326,6 +354,15 @@ async function minds(w, m, map, events, thing, refs) {
       scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
   };
   for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName).catch(() => null));
+  // a faction a story script brings into the battle under a computer player type (ScriptHost.inBattle)
+  game.addComputerPlayer = player => {
+    const ai = new SkirmishAI(w, player, player.difficulty || 'medium');
+    ais.push(ai);
+    aiFreeStore(player.factionName, player.aiPlayerType)
+      .then(fs => freeStore(ai, fs))
+      .catch(() => {});
+    return ai;
+  };
   const takeovers = new Map();
   if (m.net)
     for (const p of w.players.filter(p => p.human))
@@ -517,6 +554,7 @@ async function run(m) {
     stepMs += performance.now() - s;
     steps++;
     const recordFrom = performance.now();
+    let sent = false;
     guard(said, 'sending the step', () => {
       const { message, transfer } = stepRecord(w, rec, spawns, events);
       message.hash = hash;
@@ -534,6 +572,7 @@ async function run(m) {
       }
       message.jobs = steps % 30 === 0 && w.ahead ? w.ahead.report() : undefined;
       send(postMessage, message, transfer, said);
+      sent = true;
     });
     phaseMs.record += performance.now() - recordFrom;
     if (steps % 30 === 0) stepMs = 0;
@@ -543,6 +582,7 @@ async function run(m) {
       commands.length = 0;
       postMessage({ k: 'replayed', step: steps, checked: recording.checked, drift: recording.drift });
     }
+    return sent;
   };
   const held = [];
   let heldFor = null;
@@ -613,7 +653,26 @@ async function run(m) {
       stepInput({ k: 'viewer', id: c.id }, () => (w.viewer = w.players.find(p => p.id === c.id) || null));
     } else if (c.k === 'story') campaign?.input(c);
     else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
-    else if (c.k === 'replaylog') {
+    else if (c.k === 'ping') {
+      postMessage({
+        k: 'pong',
+        id: c.id,
+        state: {
+          steps,
+          time: w.time,
+          paused,
+          speed,
+          unseen,
+          waiting,
+          routesPending,
+          artPending,
+          heldFor,
+          held: held.length,
+          artLoading: w.artLoading?.size || 0,
+          routesReady: w.paths ? w.paths.ready() : null
+        }
+      });
+    } else if (c.k === 'replaylog') {
       postMessage({ k: 'replaylog', id: c.id, step: steps, inputs: recording ? recording.inputs : null, checks: recording ? recording.checks : null });
     }
     else if (c.k === 'jobs') {
@@ -677,8 +736,9 @@ async function run(m) {
         heldFor = null;
         postMessage({ k: 'held', why: null });
       }
-      step(commands.splice(0), false);
-      unseen++;
+      // only a step the page got is waited on: one that could not be sent is never shown, so counting it would
+      // leave this thread waiting for the page for good once fifteen were lost
+      if (step(commands.splice(0), false)) unseen++;
       next += (TICK * 1000) / rate;
       n++;
     }

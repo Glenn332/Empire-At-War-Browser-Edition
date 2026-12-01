@@ -44,8 +44,8 @@ export const ACTIONS = [
   })),
   { id: 'ROTATE_LEFT', page: 5, extra: { col: 1, row: 0 }, label: 'Rotate Camera Left', keys: ['KeyQ'] },
   { id: 'ROTATE_RIGHT', page: 5, extra: { col: 1, row: 1 }, label: 'Rotate Camera Right', keys: ['KeyE'] },
-  { id: 'TILT_UP', page: 5, extra: { col: 1, row: 2 }, label: 'Tilt Camera Up', keys: [] },
-  { id: 'TILT_DOWN', page: 5, extra: { col: 1, row: 3 }, label: 'Tilt Camera Down', keys: [] },
+  { id: 'TILT_UP', page: 5, extra: { col: 1, row: 2 }, label: 'Tilt Camera Up', keys: ['KeyI'] },
+  { id: 'TILT_DOWN', page: 5, extra: { col: 1, row: 3 }, label: 'Tilt Camera Down', keys: ['KeyK'] },
   { id: 'DIRECT_CONTROL', page: 5, extra: { col: 1, row: 4 }, label: 'Direct Control', keys: ['KeyV'] },
   { id: 'TOGGLE_HUD', page: 5, extra: { col: 1, row: 5 }, label: 'Hide / Show HUD', keys: ['KeyH'] },
   { id: 'DIRECT_VIEW', page: 5, extra: { col: 1, row: 6 }, label: 'Direct Control View', keys: ['KeyB'] },
@@ -67,6 +67,9 @@ export const ACTIONS = [
   { id: 'SHOOTER_OVERLORD', page: 5, extra: { col: 0, row: 15 }, label: 'Battlefront: Tactical View', keys: ['KeyL'] },
   { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
   { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] },
+  // galactic map: step the selection through the player's own planets
+  { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
+  { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
   { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true }
 ];
@@ -354,7 +357,7 @@ export function scrollScale(mode = 'Tactical') {
 const edgeWatchers = new Set();
 export const onEdgePan = f => edgeWatchers.add(f);
 // options set in another frame (the multiplayer galaxy and its battles run in frames)
-if (typeof window !== 'undefined')
+if (typeof addEventListener === 'function')
   addEventListener('storage', e => {
     if (e.key === 'swr-scroll-speed') scrollSlider = null;
     if (e.key !== 'swr-edge-pan') return;

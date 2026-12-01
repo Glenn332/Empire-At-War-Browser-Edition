@@ -6,6 +6,7 @@ import { getModelData, buildModel } from '../model.js';
 import { HYPER, LOGIC_FPS, spaceHullHealth } from './sim.js';
 import { MOD } from './combatmods.js';
 import { simRandom } from './simrandom.js';
+import { takeUnitName } from './unitnames.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 
 const CLASS = s => {
@@ -326,11 +327,25 @@ function placeAtMarker(unit, marker) {
   unit.syncObj?.();
 }
 
+const markerName = type => type.name.toUpperCase().replace(/[\s_]+/g, ' ');
+
 export function markers(map, name) {
   const want = name.toUpperCase().replace(/[\s_]+/g, ' ');
   return map.objects
-    .filter(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === want)
+    .filter(o => markerName(o.type) === want)
     .map(o => ({ x: o.pos[0], y: o.pos[1], z: o.pos[2] || 0, heading: (o.rot[2] * Math.PI) / 180 }));
+}
+
+// The attacker's entry markers belong to the attacking player, so story scripts counting that player's objects
+// (Find_All_Objects_Of_Type(player)) count them too, as in the original game. Thrawn's Revenge's Katana Fleet battle
+// reads "fewer than two objects" as "the player never arrived". Other markers stay neutral.
+export function giveEntryMarkersToAttacker(world, cb) {
+  const team = world.teams[cb?.attacker?.team];
+  const attacker = team && (world.players.find(p => p.team === team && p.human) || world.players.find(p => p.team === team));
+  if (!attacker || !world.mapObjects) return;
+  for (const list of world.mapObjects.values())
+    for (const object of list)
+      if (object?.mapMarker && markerName(object.type) === 'ATTACKER ENTRY POSITION') object.player = attacker;
 }
 
 export function campaignIntro(game) {
@@ -457,7 +472,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     y: -defend.y || 0
   };
   {
-    const m = map.objects.find(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === 'ATTACKER ENTRY POSITION');
+    const m = map.objects.find(o => markerName(o.type) === 'ATTACKER ENTRY POSITION');
     const p = ((m?.rot[1] || 0) * Math.PI) / 180,
       y = ((m?.rot[2] || 0) * Math.PI) / 180;
     w.retreatDir = { x: -Math.cos(p) * Math.cos(y), y: -Math.cos(p) * Math.sin(y), z: Math.sin(p) };
@@ -502,6 +517,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       if (u.companyType) companies.push([u.companyType, e]);
       if (hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
+      takeUnitName(e, u.unitName);
     }
     const flagship = lead ? pickFlagship(spawned) : null;
     if (flagship && (aboard.length || companies.some(([c]) => c.list('Company_Units').some(n => flagshipRider(db.type(n))))))
@@ -530,6 +546,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       }
       if (!flagship && hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
+      takeUnitName(e, u.unitName);
     }
     for (const u of waiting) {
       p.reinforcements.push(u.type);
@@ -560,6 +577,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       at = orbital[i],
       e = t && at && w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
     if (n.gid) book.orbital.set(n.gid, e || null);
+    takeUnitName(e, n.unitName);
   });
   side(d, defend, Math.atan2(entry.y - defend.y, entry.x - defend.x), false);
   side(cb.attacker, entry, Math.atan2(defend.y - entry.y, defend.x - entry.x), true);

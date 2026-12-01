@@ -6,7 +6,7 @@ import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from 
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { openInstantBattle } from './instantmenu.js';
-import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar } from './dynamicmap.js';
+import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
 import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
@@ -581,12 +581,18 @@ export async function openMultiplayer({
     if (failed) say('The game list could not be reached: ' + failed.message);
     else if (!games.length) say(T('TEXT_LAN_NO_GAMES', 'No games are open. Host one, or wait for one to appear.'));
   };
+  // each list fetch is a paid lobby-service request: skip it while the page is hidden and catch up when it's shown
+  const onShown = () => !document.hidden && refresh();
   const stop = () => {
     clearInterval(timer);
+    document.removeEventListener('visibilitychange', onShown);
     hall.close();
     dlg.close();
   };
-  if (!priv) timer = setInterval(refresh, 5000);
+  if (!priv) {
+    timer = setInterval(() => !document.hidden && refresh(), 10000);
+    document.addEventListener('visibilitychange', onShown);
+  }
   refresh();
 
   const enter = async (gameId, host, options = null, password = '') => {
@@ -1415,6 +1421,7 @@ async function openStaging(args) {
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker')
     };
     note.textContent = 'Sending the saved game to the players...';
+    await shareDynamicMap(setup);
     const save = await packSave(snap);
     net.setListing(null);
     net.broadcast({ k: 'start', setup, save });
@@ -1754,7 +1761,9 @@ async function openStaging(args) {
     net.setListing(null);
     leave(null);
   });
-  dlg.on(K.start, () => {
+  let building = false;
+  dlg.on(K.start, async () => {
+    if (building) return;
     if (!host) {
       const s = slots[mine()];
       net.send(0, { k: 'ready', on: !(s && s.ready) });
@@ -1881,6 +1890,19 @@ async function openStaging(args) {
       ),
       ...(watchers.length ? { spectators: watchers.map(s => s.peer), spectatorNames: watchers.map(s => s.name) } : {})
     };
+    if (isDynamic(setup.mapFile)) {
+      building = true;
+      note.textContent = 'Building the map...';
+      try {
+        await shareDynamicMap(setup);
+      } catch (e) {
+        note.textContent = 'The map could not be built: ' + e.message;
+        return;
+      } finally {
+        building = false;
+      }
+      note.textContent = '';
+    }
     net.setListing(null);
     net.broadcast({ k: 'start', setup });
     begin(setup);

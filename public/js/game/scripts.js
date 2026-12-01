@@ -22,7 +22,7 @@ const settable = (o, k) => {
   return true;
 };
 const NATIVES =
-  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
+  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Start_Cinematic_Mode End_Cinematic_Mode Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
     ' '
   );
 
@@ -168,9 +168,14 @@ export class ScriptHost {
       const before = this.world.onEvent;
       this.world.onEvent = (kind, data) => {
         before.call(this.world, kind, data);
-        if (kind === 'killed' && this.story)
+        if (kind === 'killed' && this.story) {
           for (const t of new Set([data.unit?.type?.name, data.unit?.squad?.type?.name].filter(Boolean)))
             this.story.signal('STORY_TACTICAL_DESTROY', t);
+          // a squadron's team container dies with the last of its fighters
+          const squad = data.unit?.squad;
+          if (squad?.teamType && !squad.fighters?.some(f => f !== data.unit && !f.dead))
+            this.story.signal('STORY_TACTICAL_DESTROY', squad.teamType.name);
+        }
       };
     }
     if (!this.land)
@@ -407,11 +412,76 @@ export class ScriptHost {
     else this.world.onEvent?.(kind, data);
   }
   relate(p, q, ally) {
+    p = this.present(p);
+    q = this.present(q);
     if (!p || !q || p === q) return;
     (p.relations ||= new Map()).set(q, ally);
-    const back = q.relations?.get(p);
+    // A faction with no player in this battle only records the relation; it takes sides once a script gives it units.
+    if (!this.fightingPlayer(p) || !this.fightingPlayer(q)) return;
+    const back = q.relations?.get(p) ?? (p.standsFor ? q.relations?.get(p.standsFor) : undefined);
     if (ally && back === true && p.team !== q.team) this.cmd.joinTeam?.(q, p);
     else if (!ally && p.team === q.team) this.cmd.leaveTeam?.(q);
+  }
+  fightingPlayer(p) {
+    return !p.absent && p.id >= 0;
+  }
+  // The sides a campaign faction is allied with both ways (Make_Ally from it and to it).
+  alliedSides(p) {
+    return new Set(
+      [...(p.relations || [])]
+        .filter(([other, ally]) => ally && this.fightingPlayer(other) && other.relations?.get(p) === true)
+        .map(([other]) => other.team)
+    );
+  }
+  // A land battle has a fixed set of sides plus the Hostile player (an enemy of all) and Neutral, so a faction a
+  // script brings in plays as Hostile when allied with no one and stands by as Neutral otherwise.
+  landStandIn(p, sides) {
+    const w = this.world,
+      player = sides.size ? w.neutral : w.hostile;
+    if (!player) return null;
+    p.battlePlayer = player;
+    return player;
+  }
+  // The battle player of a campaign faction, once it has one (see inBattle).
+  present(p) {
+    return p?.absent ? p.battlePlayer || p : p;
+  }
+  // A faction that is in the campaign but brought no forces has no player in the battle until a script gives it units
+  // (Spawn_Unit, Change_Owner...). It then gets one, siding as the script's alliances say: with the one side it is
+  // allied with, on a team of its own when allied with no one (an enemy of all), or as a bystander that neither
+  // attacks nor is attacked when allied with both sides (Thrawn's Revenge's Katana Fleet allies its Warlords with the
+  // player and the enemy).
+  inBattle(p) {
+    if (!p?.absent) return p;
+    if (p.battlePlayer) return p.battlePlayer;
+    const sides = this.alliedSides(p);
+    if (this.land) return this.landStandIn(p, sides);
+    const w = this.world,
+      neutral = w.neutral;
+    if (!neutral?.team || !w.addPlayer || !w.addTeam) return null;
+    const PlayerType = neutral.constructor,
+      TeamType = neutral.team.constructor;
+    let player;
+    if (sides.size > 1) {
+      const id = -2 - (w.bystanders ||= []).length;
+      player = new PlayerType(id, new TeamType(id, p.factionName));
+      w.bystanders.push(player);
+    } else {
+      const team = sides.size ? [...sides][0] : w.addTeam(new TeamType(w.teams.length, p.factionName));
+      player = w.addPlayer(new PlayerType(w.players.length, team, { credits: 0, name: p.factionName }));
+    }
+    player.faction = p.faction;
+    player.factionName = p.factionName;
+    player.standsFor = p;
+    player.relations = new Map(p.relations || []);
+    p.battlePlayer = player;
+    this.wrapped.set(player, this.player(p));
+    const playerType = player.id >= 0 && this.story?.controlFor?.(p.factionName);
+    if (playerType) {
+      player.aiPlayerType = playerType;
+      this.game.addComputerPlayer?.(player);
+    }
+    return player;
   }
   absent(kind) {
     return name =>
@@ -1100,7 +1170,7 @@ export class ScriptHost {
         }
       },
       Change_Owner: o => {
-        const p = o && o.__player;
+        const p = self.inBattle(o && o.__player);
         if (!p) return;
         if (self.cmd.owner) return self.cmd.owner(e, p);
         for (const u of members()) u.player = p;
@@ -1347,6 +1417,9 @@ export class ScriptHost {
       };
       step();
     });
+    // The game camera's free cinematic mode (AotR's Zhar intro enters and leaves it at once): we have no such mode to
+    // enter; End_Cinematic_Mode below, or the linked presentation's, ends what the scripts started.
+    vm.global('Start_Cinematic_Mode', () => {});
     if (!this.game.setup?.linkedTactical) {
       vm.global('Fade_On', () => {});
       vm.global('Fade_Off', () => {});
@@ -1403,7 +1476,8 @@ export class ScriptHost {
       const x = this.wrap(this.of(o));
       if (x && x.Hide) x.Hide(on !== 0 && on !== false);
     });
-    vm.global('Check_Story_Flag', () => false);
+    // A story's TRIGGER_AI in a battle reaches the AI scripts of that faction here, as on the galaxy.
+    vm.global('Check_Story_Flag', (player, name, target, clear) => !!this.story?.checkAIFlag?.(player, name, target, clear));
     vm.global('Get_Story_Plot', name => this.story?.plotWrapper(name));
     vm.global('Story_Event', name => this.story?.signal('STORY_AI_NOTIFICATION', name));
     vm.global('FindPlanet', {
@@ -1463,7 +1537,7 @@ export class ScriptHost {
       args.length === 1 && typeof args[0] === 'string' ? hintedObjects(this, null, args[0]).map(o => this.wrap(o)) : undefined
     );
     const typeOf = n => (n && n.__type) || db.type(String(n || ''));
-    const playerOf = n => (n && n.__player) || null;
+    const playerOf = n => this.present((n && n.__player) || null);
     const live = () => [...w.selectables()].filter(e => !gone(e));
     const objects = () => {
       if (this.land || !w.squads) return [...live(), ...scriptMarkers(w).filter(m => !m.dead)];
@@ -1475,7 +1549,13 @@ export class ScriptHost {
       for (const m of scriptMarkers(w)) if (!m.dead) out.push(m);
       return out;
     };
-    const ofType = (e, t) => e.type === t || e.scriptType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
+    const ofType = (e, t) =>
+      e.type === t || e.scriptType === t || e.teamType === t || (!e.isSquad || this.land ? lead(e) && lead(e).type === t : false);
+    // for story rewards: the wrapped objects of a type, in the order Find_All_Objects_Of_Type gives them
+    this.objectsOfType = name => {
+      const t = typeOf(name);
+      return t ? objects().filter(e => ofType(e, t)).map(e => this.wrap(e)) : [];
+    };
     vm.global('Hide_Sub_Object', (o, hide, name) => {
       const e = this.of(o),
         want = String(name || '').toUpperCase(),
@@ -1570,7 +1650,7 @@ export class ScriptHost {
         this.values.set(String(k), v);
       }
     });
-    vm.global('Find_Player', name => {
+    const findPlayer = (this.findPlayer = name => {
       const n = String(name || '').toUpperCase();
       if (n === 'LOCAL') return this.player(this.game.setup?.net ? w.players.find(p => p.human) || this.game.human : this.game.human);
       if (n === 'NEUTRAL') return this.player(w.neutral);
@@ -1582,6 +1662,7 @@ export class ScriptHost {
           (n === 'HOSTILE' ? w.neutral : null)
       );
     });
+    vm.global('Find_Player', findPlayer);
     vm.global('Evaluate_In_Galactic_Context', (name, player) => {
       const table = this.game.setup?.campaign?.galacticPerceptions,
         p = player && player.__player;
@@ -1619,7 +1700,7 @@ export class ScriptHost {
       const t = typeOf(vm.get(1, L)),
         where = vm.get(2, L),
         at = this.at(where),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       const now = () => {
         if (!t || !at || !p) return [];
         const from = this.of(where),
@@ -1658,7 +1739,7 @@ export class ScriptHost {
     const createObject = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
@@ -1678,8 +1759,17 @@ export class ScriptHost {
     };
     const reinforceUnit = L => {
       const t = typeOf(vm.get(1, L)),
-        at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        where = vm.get(2, L),
+        at = this.at(where),
+        p = this.inBattle(playerOf(vm.get(3, L)));
+      // With true/false for the position the unit does not drop in: it joins the player's reinforcement pool (the
+      // original puts it in the conflict's galactic fleet), for Spawn_From_Reinforcement_Pool or the player to bring in.
+      // AotR's Endor (Empire) adds the Executor this way and takes it straight out of the pool.
+      if (t && p && typeof where === 'boolean') {
+        (p.reinforcements ||= []).push(t);
+        vm.push(undefined, L);
+        return 1;
+      }
       if (!t || !at || !p) {
         vm.push(undefined, L);
         return 1;
@@ -1692,7 +1782,7 @@ export class ScriptHost {
     const fromPool = L => {
       const t = typeOf(vm.get(1, L)),
         at = this.at(vm.get(2, L)),
-        p = playerOf(vm.get(3, L));
+        p = this.inBattle(playerOf(vm.get(3, L)));
       const pool = p && (p.reinforcements || []),
         i = t && pool ? pool.findIndex(x => (x?.type || x) === t) : -1;
       if (!t || !at || !p || i < 0) {

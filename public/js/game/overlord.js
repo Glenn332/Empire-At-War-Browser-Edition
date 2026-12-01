@@ -300,8 +300,9 @@ export class Overlord {
       v.x += (p.x - v.x) * k;
       v.y += (p.y - v.y) * k;
     }
+    const off = g.viewTilt ? v.pitch - g.viewTilt(v.dist) : 0;
     v.dist = nd;
-    if (g.viewTilt) v.pitch = g.viewTilt(nd);
+    if (g.viewTilt) v.pitch = g.viewPitch ? g.viewPitch(g.viewTilt(nd) + off) : g.viewTilt(nd);
     return true;
   }
 

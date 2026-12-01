@@ -1,6 +1,7 @@
 import { setAbilityOverride } from './abilityoverride.js';
 import { db } from '../gamedata.js';
 import { changeController } from './galacticpolitics.js';
+import { changeGalacticOwner } from './galacticowner.js';
 import { obliterate } from './galacticobliterate.js';
 import { visibilityLevel } from './galacticfog.js';
 import { adjustCredits } from './galacticeconomy.js';
@@ -90,14 +91,11 @@ export function galacticStoryReward(host, e) {
       const list = objectsOfType(p[0]),
         n = present(p[2]) ? (atoi(p[2]) === 0 ? list.length : Math.min(atoi(p[2]), list.length)) : Math.min(1, list.length);
       for (const o of list.slice(0, n)) {
-        const record = o.record || o,
-          at = o.planet;
-        if (at && at.garrison?.includes(record)) record.owner = faction;
-        else if (at) {
-          host.despawn(o);
-          host.spawn(host.type(record.type), host.planet(at), host.player(faction));
-        }
+        if (!o.planet) continue;
+        changeGalacticOwner(game, o.record || o, faction);
+        o.owner = faction;
       }
+      host.objectCache = null;
       return true;
     }
     case 'SELECT_PLANET': {

@@ -12,6 +12,7 @@ import { heightAt, CELL, paveTerrain } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 import { surfaceAt, surfaceStatus, surfaceLight, surfaceEffect, NO_SURFACE, SURFACE_KEY } from './landsurface.js';
 import { CombatMods, MOD, combatBonus, LAND, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
+import { powerOn } from './battlepowers.js';
 import { animKinds } from './animkinds.js';
 import { tacticalCost, padCost, tacticalRules } from './tacticalrules.js';
 import { LandPaths } from './landpath.js';
@@ -32,6 +33,7 @@ import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from '.
 import { isSpawner } from './landgarrison.js';
 import { collisionOf, collisionBoxOf, meshHit, shapeOf } from './collmesh.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
+import { unitNameFor } from './unitnames.js';
 import {
   CAT,
   categoryOf,
@@ -372,12 +374,20 @@ function liftOf(holder, B, M, first) {
   return best;
 }
 
-function hardpointFacing(inst, h) {
+// A mobile unit's weapon that comes with Model_To_Attach (an infantry rifle on the hand bone) has its fire bone on the
+// attached model, and the attachment bone's place beside the body says nothing about where it points: such a weapon
+// faces the unit's front, which the unit turns toward what it shoots. Infantry carry the rifle in the hand even when
+// their own body has a bone named like the rifle's fire bone (Awakening of the Rebellion's trooper has MuzzleA_00 at the
+// hand, pointing sideways), so for them the attached model decides; a vehicle's attached gun keeps its bone's facing.
+// The same holds for an infantry weapon without an attached model (a thrown grenade from the hand bone): the hand
+// points sideways at rest and the attack animation brings it round to the target, so the weapon faces the front.
+function hardpointFacing(inst, h, mobile = false, infantry = false) {
   if (!inst || !inst.bone) return 0;
   inst.root.updateMatrixWorld(true);
   _hi.copy(inst.root.matrixWorld).invert();
   const fire = inst.bone(h.str('Fire_Bone_A')),
     at = inst.bone(h.str('Attachment_Bone')) || fire;
+  if (mobile && !h.bool('Is_Turret') && (infantry || (!fire && h.str('Model_To_Attach')))) return 0;
   if (h.bool('Is_Turret') && at) {
     const e = _hm.multiplyMatrices(_hi, at.matrixWorld).elements;
     if (Math.abs(e[4]) + Math.abs(e[5]) > 0.01) return Math.atan2(-e[4], e[5]);
@@ -461,6 +471,7 @@ class LandEnergy {
 class LandUnit {
   constructor() {
     this.type = undefined;
+    this.unitName = undefined;
     this.squad = undefined;
     this.off = undefined;
     this.holder = undefined;
@@ -721,7 +732,11 @@ class LandUnit {
     this.baseRange = v;
   }
 }
-export const landUnit = fields => Object.assign(new LandUnit(), fields);
+export const landUnit = fields => {
+  const unit = Object.assign(new LandUnit(), fields);
+  if (unit.unitName === undefined) unit.unitName = unitNameFor(unit.type);
+  return unit;
+};
 // the sharing tags of an Income_Stream_Ability; a stream that carries none of them leaves split undefined
 export const incomeSplit = inc => {
   const yes = k => /^(yes|true)$/i.test(inc.val(k).trim());
@@ -994,6 +1009,16 @@ const reversedModifiers = t => {
 };
 export const landPop = t =>
   t.has('Land_Override_Population_Value') ? t.num('Land_Override_Population_Value', 0) : t.num('Population_Value', 0);
+const companySizes = new Map();
+// Each member of a company carries an equal share of the company's population; a member of the company's own type
+// carries all of it. A company whose type has population 0 (a script's dummy company) adds nothing.
+export const memberPopShare = (companyType, memberType) => {
+  const pop = landPop(companyType);
+  if (!pop || memberType === companyType) return pop;
+  let size = companySizes.get(companyType);
+  if (size === undefined) companySizes.set(companyType, (size = companyType.list('Company_Units').length));
+  return size ? pop / size : pop;
+};
 export const timeOf = t => t.num('Tactical_Build_Time_Seconds', 10);
 
 export class LandWorld {
@@ -1058,7 +1083,8 @@ export class LandWorld {
     this.hostilePlayer = null;
     this.lostSources = new Set();
     this.campaignAttacker = -1;
-    this.campaignGarrison = new Set();
+    // companies let out by a structure's spawn squadron; they take no population
+    this.uncountedCompanies = new Set();
     this.onTransportOut = null;
     this.garrisons = new Map();
     this.garrisonBusy = 0;
@@ -1252,6 +1278,7 @@ export class LandWorld {
     for (let i = 0; i < h.defs.length; i++) {
       const d = h.defs[i];
       if (u === h.host && !d.self) continue;
+      if ((d.initially === false || this.powerOverrides) && !powerOn(this, this.factions[h.side], h.type.name, d.name, d.initially !== false)) continue;
       if (!bonusTypeFits(d, u.type)) continue;
       if (!bonusOwnerFits(d, u.side >= 0 ? this.factions[u.side] : '', this.ally(h.side, u.side))) continue;
       for (const [t, v] of d.mods) {
@@ -1262,6 +1289,17 @@ export class LandWorld {
       }
     }
     if (hit && h.hit) h.hit.push(u);
+  }
+  // A story power switched a bonus of this type on or off: its holders take their bonuses back and give them again.
+  refreshBonuses(type) {
+    for (const h of this.bonusHolders) {
+      if (h.type !== type) continue;
+      if (h.hit) {
+        for (const u of h.hit) if (!u.dead) for (const k of h.keys) this.dropCombatMod(u, k);
+        h.hit.length = 0;
+      } else for (const u of this.units) if (!u.dead) for (const k of h.keys) this.dropCombatMod(u, k);
+      if (!(h.host && (h.host.dead || h.host.gone))) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
+    }
   }
   syncCombatBonuses() {
     const units = this.units,
@@ -1487,6 +1525,12 @@ export class LandWorld {
     }
     return room + i * 4;
   }
+  // A unit standing on blocked ground (a member of a team that spawned inside a structure and was given a new order
+  // before it was out) could take no step at all: it may walk on while it heads for open ground.
+  leavingBlocked(u, aim, can) {
+    return !can(u.x, u.y) && can(aim.x, aim.y);
+  }
+
   freeOk(x, y) {
     if (!this.shooter) return true;
     const ix = Math.round(x / CELL),
@@ -1599,7 +1643,7 @@ export class LandWorld {
     return null;
   }
 
-  nearestFree(u) {
+  nearestFree(u, need = 1) {
     const n = this.n,
       taken = new Set();
     for (const v of this.units)
@@ -1608,7 +1652,7 @@ export class LandWorld {
           iy = Math.round(v.y / CELL);
         if (Math.abs(v.x - ix * CELL) < 1 && Math.abs(v.y - iy * CELL) < 1) taken.add(iy * n + ix);
       }
-    return this.nearestOpen(u.x, u.y, 1, taken) || this.nearestOpen(u.x, u.y);
+    return this.nearestOpen(u.x, u.y, need, taken) || this.nearestOpen(u.x, u.y, need) || (need > 1 ? this.nearestFree(u) : null);
   }
 
   route(ax, ay, bx, by, need = 1, opt = null) {
@@ -2103,8 +2147,11 @@ export class LandWorld {
       later = (this.toRepath ||= new Set());
     for (const u of this.units) {
       if (u.dead || u.structure || u.flies) continue;
-      if ((!area || this.inArea(area, u.x, u.y)) && !this.isOpen(u.x, u.y)) {
-        const o = this.nearestFree(u);
+      // a vehicle is moved off by its own size, so one whose body a new structure covers does not stay inside it
+      // only because its centre is still on open ground or just outside the structure's cells
+      const size = area ? Math.hypot(hardExtent(u, 'X'), hardExtent(u, 'Y')) : 0;
+      if ((!area || this.inArea(area, u.x, u.y, size)) && !this.isOpen(u.x, u.y, u.need || 1)) {
+        const o = this.nearestFree(u, u.need || 1);
         if (o) {
           u.x = o.x;
           u.y = o.y;
@@ -2179,8 +2226,8 @@ export class LandWorld {
     }
     return { x0: x0 - CELL, y0: y0 - CELL, x1: x1 + CELL, y1: y1 + CELL };
   }
-  inArea(a, x, y) {
-    return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1;
+  inArea(a, x, y, margin = 0) {
+    return x >= a.x0 - margin && x <= a.x1 + margin && y >= a.y0 - margin && y <= a.y1 + margin;
   }
   crossesArea(a, x, y, path) {
     let px = x,
@@ -2575,15 +2622,17 @@ export class LandWorld {
   }
   popUsed(side) {
     if (this.shooter) return this.shooter.popUsed(side);
-    const seen = new Set();
-    let n = 0;
-    for (const q of this.squads) {
-      if (q.side !== side || !q.members.length || q.structure || q.native || this.campaignGarrison.has(q.company) || seen.has(q.company))
+    let total = 0;
+    for (const squad of this.squads) {
+      if (squad.side !== side || squad.structure || squad.native || this.uncountedCompanies.has(squad.company)) continue;
+      if (squad.arriving) {
+        total += landPop(squad.type);
         continue;
-      if (q.company !== undefined) seen.add(q.company);
-      n += landPop(q.type);
+      }
+      for (const member of squad.members) if (!member.dead) total += memberPopShare(squad.type, member.type);
     }
-    return n;
+    const whole = Math.floor(total);
+    return total - whole > db.constants.num('Allow_Reinforcement_Percentage_Normalized', 0) ? whole + 1 : whole;
   }
   popPlanned(side) {
     let n = this.popUsed(side) + this.ready[side].reduce((a, t) => a + this.popOf(t), 0);
@@ -3829,7 +3878,8 @@ export class LandWorld {
     }
     for (const u of this.units) {
       if (!u.structure || u.dead || u.side < 0) continue;
-      if (u.income && !this.shooter && !(u.income.skirmish && this.campaign) && (u.income.timer += dt) >= u.income.every) {
+      // a map structure of the wild side (neutral or hostile) earns for no one
+      if (u.income && u.side < this.wild && !this.shooter && !(u.income.skirmish && this.campaign) && (u.income.timer += dt) >= u.income.every) {
         u.income.timer -= u.income.every;
         for (const [s, part] of this.incomeShares(u)) {
           const g = u.income.value * part * this.incomeMod(u, s) * this.mods[s].credit;
@@ -4373,7 +4423,7 @@ export class LandWorld {
             const h = db.hardpoint(name),
               P = h && db.type(h.str('Fire_Projectile_Type'));
             if (!P) continue;
-            (u.guns ||= []).push(this.hardpointGun(u, inst, name, h, P));
+            (u.guns ||= []).push(this.hardpointGun(u, inst, name, h, P, true));
           }
         for (const g of u.guns || [])
           if (g.turret && !g.turret.bone && inst.bone) {
@@ -4684,11 +4734,22 @@ export class LandWorld {
       c = Math.cos(heading),
       s = Math.sin(heading),
       placed = [];
+    // others are kept clear of where they will stand, not where they are now: a unit still walking out of the same
+    // structure would otherwise be given the same spot and the two stop short of each other in the doorway
+    const standsAt = body => body.path?.[body.path.length - 1] || body;
     for (const q of this.squads) {
       if (made.includes(q) || q.structure || !q.members.length) continue;
-      const b = q.box || q.members[0];
-      if ((b.x - x) ** 2 + (b.y - y) ** 2 > (S + 400) ** 2) continue;
-      placed.push({ x: b.x, y: b.y, r: q.box ? q.box.slack + 15 : Math.max(10, q.members[0].hitRadius || 0) });
+      if (q.box) {
+        const at = standsAt(q.box);
+        if ((at.x - x) ** 2 + (at.y - y) ** 2 <= (S + 400) ** 2) placed.push({ x: at.x, y: at.y, r: q.box.slack + 15 });
+        continue;
+      }
+      for (const u of q.members) {
+        if (u.dead || u.inside || u.flies) continue;
+        const at = standsAt(u);
+        if ((at.x - x) ** 2 + (at.y - y) ** 2 <= (S + 400) ** 2)
+          placed.push({ x: at.x, y: at.y, r: Math.max(10, u.hitRadius || 0, Math.hypot(hardExtent(u, 'X'), hardExtent(u, 'Y'))) });
+      }
     }
     entries.forEach((e, i) => {
       const r = Math.floor(i / per),
@@ -4699,7 +4760,9 @@ export class LandWorld {
         gy = y + s * fx + c * fy,
         need = Math.max(...e.units.map(u => u.need || 1)),
         room = Math.min(e.cx, e.cy) / 2,
-        free = (px, py) => this.isOpen(px, py, need) && !placed.some(p => (p.x - px) ** 2 + (p.y - py) ** 2 < (p.r + room) ** 2);
+        // kept as far apart as unit collisions keep them, so none is sent to a spot another already stands on
+        reach = Math.hypot(e.cx, e.cy) / 2,
+        free = (px, py) => this.isOpen(px, py, need) && !placed.some(p => (p.x - px) ** 2 + (p.y - py) ** 2 < (p.r + reach) ** 2);
       let at = null;
       for (let ring = 0; !at && ring <= 6; ring++)
         for (let k = 0; k < (ring ? 8 * ring : 1) && !at; k++) {
@@ -4709,7 +4772,7 @@ export class LandWorld {
           if (free(px, py)) at = { x: px, y: py };
         }
       at ||= this.nearestOpen(gx, gy, need) || { x: gx, y: gy };
-      placed.push({ x: at.x, y: at.y, r: room });
+      placed.push({ x: at.x, y: at.y, r: reach });
       const mx = e.units.reduce((a, u) => a + u.x, 0) / e.units.length,
         my = e.units.reduce((a, u) => a + u.y, 0) / e.units.length,
         walk = from && e.units.every(u => !u.flies && u.speed > 0),
@@ -5115,7 +5178,7 @@ export class LandWorld {
   }
 
   // One gun per weapon hardpoint, each with its own cone, turret and target, shared by units and structures.
-  hardpointGun(u, inst, name, h, P) {
+  hardpointGun(u, inst, name, h, P, mobile = false) {
     const muzzle = b => {
       const bone = inst.bone(b);
       return bone
@@ -5149,7 +5212,7 @@ export class LandWorld {
       scanAt: 0,
       onHead: false,
       cone: h.num('Fire_Cone_Width', 360) * DEG,
-      facing: hardpointFacing(inst, h),
+      facing: hardpointFacing(inst, h, mobile, mobile && u?.kind === 'INFANTRY'),
       hp: name,
       fireSfx: h.str('Fire_SFXEvent').trim(),
       turret: h.bool('Is_Turret')
@@ -5324,6 +5387,8 @@ export class LandWorld {
   }
 
   pickFoe(u, among, reach, gun, skip, auto = false) {
+    // Prevent_Opportunity_Fire also keeps the unit itself from picking targets of opportunity
+    if (auto && u.noOpportunity) return null;
     const aa = (u.antiAir ??= !!(
       u.flies ||
       (u.ranks ? u.ranks.AIR < 9999 : /ANTIAIR/i.test(u.type.str('CategoryMask').replace(/\s/g, '')) || /ANTI_AIR/i.test(u.type.name))
@@ -5689,8 +5754,6 @@ export class LandWorld {
 
   hurt(u, amount, from, how = '', shot = null) {
     if (u.dead || u.invulnUntil > this.time || u.limbo) return;
-    if (u.noOpportunity) u.noOpportunity = false;
-    if (from?.noOpportunity) from.noOpportunity = false;
     if (this.retreatState?.list.has(u)) {
       if (this.retreatState.phase === 'flight') return;
       amount *= this.retreatState.damaged(u.side);
@@ -7799,7 +7862,7 @@ export class LandWorld {
     if (!box.path.length) u.freeLeg = false;
     const sh = this.shooter && u.foot ? this.shooter : null,
       can = (x, y) => (sh ? sh.footOk(u, x, y, (u.need & ~3) | 1) : this.isOpen(x, y, (u.need & ~3) | 1));
-    if ((!sh && u.freeLeg && this.freeOk(fx, fy)) || can(fx, fy)) {
+    if ((!sh && u.freeLeg && this.freeOk(fx, fy)) || can(fx, fy) || (!sh && this.leavingBlocked(u, aim, can))) {
       u.x = fx;
       u.y = fy;
     } else if (go > 0 && can(sx, sy)) {
@@ -9521,7 +9584,7 @@ export class LandWorld {
             can = (x, y) => (sh ? sh.footOk(u, x, y, (u.need & ~3) | 1) : this.isOpen(x, y, (u.need & ~3) | 1)),
             gx = u.x + (dx / d) * go,
             gy = u.y + (dy / d) * go;
-          if (u.flies || (!sh && next.free && this.freeOk(fx, fy)) || can(fx, fy)) {
+          if (u.flies || (!sh && next.free && this.freeOk(fx, fy)) || can(fx, fy) || (!sh && this.leavingBlocked(u, next, can))) {
             u.x = fx;
             u.y = fy;
             u.blockFails = 0;

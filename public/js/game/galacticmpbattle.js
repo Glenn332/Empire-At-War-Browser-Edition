@@ -1,5 +1,10 @@
 import { db } from '../gamedata.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
+import { linkedTacticalSetup, linkedMapLoaded, finishLinkedTactical } from './linktactical.js';
+import { resolveNetLinked } from './linkednet.js';
+import { snapshotGalaxy } from './galaxy.js';
+import { plainGlobalValues } from './globalvalues.js';
+import { plainGalaxyRewards, plainPowers } from './battlepowers.js';
 
 const key = x => String(x || '').toUpperCase();
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -90,6 +95,19 @@ export function checkedResult(galaxy, b, r) {
         : { credits, ai: false };
     }
   }
+  // a story battle (LINK_TACTICAL) also hands back the story flags its plots set and the GlobalValue entries
+  if (b.linkedSession) {
+    if (Array.isArray(r.storyFlags))
+      out.storyFlags = r.storyFlags
+        .filter(e => Array.isArray(e) && typeof e[0] === 'string' && ['number', 'string', 'boolean'].includes(typeof e[1]))
+        .map(e => [e[0].slice(0, 128), e[1]])
+        .slice(0, 1024);
+    if (r.globalValues && typeof r.globalValues === 'object') out.globalValues = plainGlobalValues(Object.entries(r.globalValues));
+    if (Array.isArray(r.markedDead)) out.markedDead = r.markedDead.filter(id => typeof id === 'string' && roster.has(id)).slice(0, 1024);
+  }
+  // story powers and the galaxy's share of battle story rewards, from any battle
+  if (r.powers && typeof r.powers === 'object') out.powers = plainPowers(r.powers);
+  if (Array.isArray(r.galaxyRewards)) out.galaxyRewards = plainGalaxyRewards(r.galaxyRewards);
   // story events the battle held back (a lost mission); nothing else is ever replayed from these
   if (Array.isArray(r.storyDelayed))
     out.storyDelayed = r.storyDelayed
@@ -151,7 +169,8 @@ export class MpBattles {
     const humans = this.humansOf(b),
       net = game.setup.net;
     b.humans = humans;
-    b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
+    if (b.linked) this.linkedSetup(b);
+    else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
     if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {
@@ -182,6 +201,19 @@ export class MpBattles {
     this.current = b;
   }
 
+  // A story battle (LINK_TACTICAL) with people on it is played like any other multiplayer battle, on the map and plots
+  // the story named; every machine builds the same setup in the same lockstep step.
+  linkedSetup(b) {
+    const game = this.game,
+      request = b.linked,
+      session = linkedTacticalSetup(game, request);
+    linkedMapLoaded(game.story, request);
+    session.setup.campaign.storyPlots = game.story?.startTactical(game.galaxy.planets[request.planet], request.mode === 'space') || [];
+    session.setup.campaign.galaxy = snapshotGalaxy(game.galaxy);
+    b.linkedSession = session;
+    b.setup = session.setup;
+  }
+
   left(faction, pid, gone = true) {
     const game = this.game,
       b = this.current;
@@ -202,6 +234,13 @@ export class MpBattles {
     this.current = null;
     game.battle = null;
     if (game.fadeEl) game.fadeEl.style.opacity = '0';
+    if (b.linkedSession) {
+      // a story battle nobody can finish resolves as multiplayer always did: won by the side whose story asked for it
+      game.pendingLinkedTactical = b.linked;
+      resolveNetLinked(game);
+      game.syncFleetViews();
+      return;
+    }
     game.battles.resolveFor({
       p: b.p,
       attacker: b.attacker,
@@ -338,13 +377,25 @@ export class MpBattles {
     this.current = null;
     game.battle = null;
     if (game.fadeEl) game.fadeEl.style.opacity = '0';
-    game.applyResult(r);
+    if (b.linkedSession) this.finishLinked(b, r);
+    else game.applyResult(r);
     game.galacticBattleChanged();
     game.ai?.invalidate();
     game.syncFleetViews();
     game.ui?.refresh();
     game.overview?.refresh();
     game.radar?.refresh();
+  }
+
+  finishLinked(b, r) {
+    const game = this.game,
+      request = b.linked,
+      winning = r.winner === 'attacker' ? request.attacker : request.defender,
+      plot = b.setup.tacticalStoryPlot || request.plot;
+    // the side whose story asked for the battle lost it: its plots hear STORY_MISSION_LOST, as when playing alone
+    if (plot && key(winning) !== key(request.player)) game.story?.queueDelayed({ type: 'STORY_MISSION_LOST', name: plot });
+    finishLinkedTactical(game, b.linkedSession, r);
+    game.mergeFleets?.();
   }
 
   closeFrame(b) {

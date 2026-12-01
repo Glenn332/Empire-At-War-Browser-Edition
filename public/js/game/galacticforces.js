@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { forceKind } from './galaxy.js';
+import { shipOwner } from './galacticowner.js';
 const KEYS = new Map(),
   key = x => {
     if (typeof x !== 'string') return String(x || '').toUpperCase();
@@ -150,11 +151,12 @@ export class GalacticForces {
       for (const u of fleet.units)
         if (!u.dead) {
           const type = u.carries || u.type,
-            planet = g.planets[fleet.planet] || null;
-          this.units.push({ record: u, type, owner: fleet.owner, planet, fleet });
+            planet = g.planets[fleet.planet] || null,
+            owner = shipOwner(u, fleet);
+          this.units.push({ record: u, type, owner, planet, fleet });
           if (planet && !fleet.leg) {
-            add(this.space[planet.index], type, fleet.owner, 1, u);
-            spawns(type, fleet.owner, planet.index);
+            add(this.space[planet.index], type, owner, 1, u);
+            spawns(type, owner, planet.index);
           }
         }
     this.objects = this.units.slice();

@@ -67,7 +67,7 @@ struct State {
     foc: Option<Arc<Opened>>,
     eaw: Option<Option<Arc<Opened>>>,
     sources: Vec<Source>,
-    local: Vec<String>,
+    local: Vec<PathBuf>,
 }
 
 impl State {
@@ -82,12 +82,12 @@ impl State {
     }
 }
 
-fn canonical(p: &Path) -> Option<String> {
-    let c = std::fs::canonicalize(p)
-        .ok()?
-        .to_string_lossy()
-        .to_lowercase();
-    Some(c.strip_prefix(r"\\?\").map(String::from).unwrap_or(c))
+fn canonical(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok()
+}
+
+fn inside_roots(p: &Path, roots: &[PathBuf]) -> bool {
+    canonical(p).is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
 }
 
 fn workshop_names(ids: &[String]) -> serde_json::Map<String, serde_json::Value> {
@@ -335,13 +335,7 @@ impl Server {
 
     fn may_read(&self, p: &Path) -> bool {
         let st = self.state.read().unwrap();
-        canonical(p).is_some_and(|c| {
-            st.local.iter().any(|r| {
-                c == *r
-                    || c.strip_prefix(r.as_str())
-                        .is_some_and(|rest| rest.starts_with(['\\', '/']))
-            })
-        })
+        inside_roots(p, &st.local)
     }
 
     fn game_for(&self, q: &[(String, String)]) -> Option<Arc<Opened>> {
@@ -897,7 +891,8 @@ impl Server {
                                 Some(serde_json::json!([
                                     e.file_name().to_string_lossy(),
                                     m.is_dir(),
-                                    if m.is_dir() { 0 } else { m.len() }
+                                    if m.is_dir() { 0 } else { m.len() },
+                                    e.path().to_string_lossy()
                                 ]))
                             })
                             .collect();
@@ -1105,32 +1100,10 @@ pub fn run() {
                 let full = w.is_fullscreen().unwrap_or(false);
                 cursorclip::set_fullscreen(full);
                 sync_grab(w);
-                if let (Ok(Some(m)), Ok(h)) = (w.current_monitor(), w.hwnd()) {
-                    let h = h.0 as isize;
-                    // in fullscreen the window is kept where fullscreen_rect puts it, whatever
-                    // moved it (entering fullscreen, Alt+Tab, a monitor or resolution change)
-                    if full {
-                        let others: Vec<_> = w
-                            .available_monitors()
-                            .unwrap_or_default()
-                            .iter()
-                            .filter(|o| o.position() != m.position())
-                            .map(|o| (*o.position(), *o.size()))
-                            .collect();
-                        let want = fullscreen_rect(*m.position(), *m.size(), &others);
-                        let now = match (w.outer_position(), w.outer_size()) {
-                            (Ok(p), Ok(s)) => (p.x, p.y, s.width as i32, s.height as i32),
-                            _ => want,
-                        };
-                        if now != want {
-                            cursorclip::log(format!(
-                                "fullscreen window at {now:?}, placed at {want:?}"
-                            ));
-                            place_window(h, want);
-                        }
-                    }
+                // tao's fullscreen fits the window exactly to the monitor; the taskbar is told
+                if let Ok(h) = w.hwnd() {
                     if full != TASKBAR_FULL.swap(full, Ordering::Relaxed) {
-                        mark_fullscreen(h, full);
+                        mark_fullscreen(h.0 as isize, full);
                     }
                 }
             }
@@ -1188,64 +1161,6 @@ fn open_invite(app: &AppHandle, args: &[String]) {
     }
 }
 
-/// Where the fullscreen window goes. A window exactly the size of the monitor gets scanned
-/// out directly, and some drivers stop drawing the mouse there after Alt+Tab, so the window
-/// reaches one pixel past an edge of the monitor instead: the whole screen still shows the
-/// game and the mouse reaches every edge. The edge picked has no other monitor beside it, so
-/// nothing shows there; with monitors on all four sides it stays one pixel short instead.
-#[cfg(windows)]
-fn fullscreen_rect(
-    at: tauri::PhysicalPosition<i32>,
-    size: tauri::PhysicalSize<u32>,
-    others: &[(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)],
-) -> (i32, i32, i32, i32) {
-    let (x0, y0) = (at.x, at.y);
-    let (x1, y1) = (x0 + size.width as i32, y0 + size.height as i32);
-    let side = |o: &(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)| {
-        let (ox0, oy0) = (o.0.x, o.0.y);
-        let (ox1, oy1) = (ox0 + o.1.width as i32, oy0 + o.1.height as i32);
-        let across = ox0 < x1 && ox1 > x0;
-        let along = oy0 < y1 && oy1 > y0;
-        [
-            across && oy0 == y1,
-            across && oy1 == y0,
-            along && ox0 == x1,
-            along && ox1 == x0,
-        ]
-    };
-    let mut taken = [false; 4];
-    for o in others {
-        for (t, s) in taken.iter_mut().zip(side(o)) {
-            *t |= s;
-        }
-    }
-    let (w, ht) = (x1 - x0, y1 - y0);
-    match taken.iter().position(|t| !t) {
-        Some(1) => (x0, y0 - 1, w, ht + 1),
-        Some(2) => (x0, y0, w + 1, ht),
-        Some(3) => (x0 - 1, y0, w + 1, ht),
-        Some(_) => (x0, y0, w, ht + 1),
-        None => (x0, y0, w, ht - 1),
-    }
-}
-
-#[cfg(windows)]
-fn place_window(h: isize, (x, y, w, ht): (i32, i32, i32, i32)) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
-    unsafe {
-        let _ = SetWindowPos(
-            HWND(h as _),
-            None,
-            x,
-            y,
-            w,
-            ht,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
-}
-
 /// tao clips the mouse too when its grab is on, and lets go of any clip when it is off, so
 /// its grab follows ours: on whenever the page's choice applies, whichever window is in front.
 #[cfg(windows)]
@@ -1272,5 +1187,35 @@ fn mark_fullscreen(h: isize, on: bool) {
                 let _ = list.MarkFullscreenWindow(HWND(h as _), on);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod local_path_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_containment_rejects_siblings_and_traversal() {
+        let base = std::env::temp_dir().join(format!("eaw-path-test-{}", std::process::id()));
+        let root = base.join("Mods avec espaces");
+        let sibling = base.join("Mods avec espaces-other");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let roots = vec![canonical(&root).unwrap()];
+        assert!(inside_roots(&root.join("Data"), &roots));
+        assert!(!inside_roots(&sibling, &roots));
+        assert!(!inside_roots(&root.join("..").join("Mods avec espaces-other"), &roots));
+        assert!(!inside_roots(&root.join("missing"), &roots));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&sibling, root.join("escape")).unwrap();
+            assert!(!inside_roots(&root.join("escape"), &roots));
+            let case_sibling = base.join("mods avec espaces");
+            if !case_sibling.exists() {
+                std::fs::create_dir(&case_sibling).unwrap();
+                assert!(!inside_roots(&case_sibling, &roots));
+            }
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

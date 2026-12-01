@@ -102,6 +102,11 @@ export function collides(W, a, b) {
   return true;
 }
 
+// A unit standing where it could not step, inside a structure (a garrison walking out of the building that spawned it,
+// a vehicle a structure was finished over), can neither be routed round nor stand aside there: a contact would hold it
+// at a standstill for good. It takes part in collisions again once it is back on open ground.
+const insideBlocked = (W, u, x, y) => !W.isOpen(x, y, ((u.need || 1) & ~3) | 1);
+
 function gather(W) {
   const out = [];
   for (const u of W.units) {
@@ -112,6 +117,7 @@ function gather(W) {
     }
     if (u.dead || u.structure || u.flies || u.inside || u.flight || u.rope || u.cinematicTransport || u.scriptHidden || !u.squad) continue;
     if (u.squad.box && u.slot) continue;
+    if (insideBlocked(W, u, u.x, u.y)) continue;
     const cls = (u.ccls ??= collisionClass(u.type));
     if (cls < 5) continue;
     const b =
@@ -147,7 +153,7 @@ function gather(W) {
     const box = q.box;
     if (!box || !q.members.length || q.dead) continue;
     const u = q.members.find(m => !m.dead && !m.inside);
-    if (!u || u.flies) continue;
+    if (!u || u.flies || insideBlocked(W, u, box.x, box.y)) continue;
     const b =
       q.cb ||
       (q.cb = {
@@ -861,7 +867,30 @@ function goalBlocked(W, s, m, goal, flags, linked, grow, extra, T) {
   return false;
 }
 
+// The way round is searched over ground open at the mover's own size. A mover standing closer to a structure than
+// that (a vehicle just out of the door of the building that made it) starts the search from the nearest ground
+// open at its size within its own reach and drives there first; otherwise it could never go round anything and
+// would wait in the doorway for good. Our own addition.
 function goRound(W, c, s, m, near, flags, T, mode = 4) {
+  if (W.isOpen(s.x, s.y, s.need)) return roundFrom(W, c, s, m, near, flags, T, mode);
+  const open = W.nearestOpen(s.x, s.y, s.need);
+  if (!open || Math.hypot(open.x - s.x, open.y - s.y) > radius(s) + CELL) return false;
+  const x = s.x,
+    y = s.y;
+  s.x = open.x;
+  s.y = open.y;
+  let found = false;
+  try {
+    found = roundFrom(W, c, s, m, near, flags, T, mode);
+  } finally {
+    s.x = x;
+    s.y = y;
+  }
+  if (found) s.path.unshift({ x: open.x, y: open.y, round: true });
+  return found;
+}
+
+function roundFrom(W, c, s, m, near, flags, T, mode) {
   for (let i = s.path.length - 1; i >= 0; i--) if (s.path[i].round && i < s.path.length - 1) s.path.splice(i, 1);
   if (!s.path.length || !(s.max > 0)) return false;
   const bodies = W.ccBodies,
@@ -1227,6 +1256,9 @@ function beginMM(W, c, T) {
 // When that fails, the contact ends (an attack) and is found again a few frames later, so the failed search would
 // repeat several times a second: it is tried again only after the second a waiting contact waits to be re-decided.
 const ROUND_AGAIN_WAIT = 1;
+// A mover still waiting behind a standing unit after this many seconds (a crowd that leaves it no way round and no
+// room to stand aside) gives up its move and stops where it is, instead of waiting for good. Our own addition.
+const GIVE_UP_WAIT = 10;
 const roundAgainKey = (A, B) => A.id * 1e6 + B.id;
 function roundAgainDue(W, A, B) {
   const until = W.roundAgainUntil?.get(roundAgainKey(A, B));
@@ -1271,6 +1303,9 @@ function classifyMS(W, c, bodies, T) {
       return;
     }
   }
+  // a friend that cannot make room stands where the mover is going (several squads sent to the same point): the
+  // mover stops short of it, as it would of a unit of its own class, rather than wait for a place that stays taken
+  if (friend && endsOn(A, B) && stopShort(A, B)) return;
   c.state = MS.LATER;
 }
 
@@ -1548,6 +1583,9 @@ export function tickCollisions(W) {
     if (c.kind === 'mm') {
       const { master: M, slave: S } = c;
       if (c.state === MM.LATER) {
+        // a wait between two movers ends when either stops: a standing one is met again as a mover against a
+        // standing unit, which can go round it, have it stand aside or stop short
+        if (!(c.a.moving && c.b.moving)) continue;
         if (W.time >= c.until) decide(W, c, bodies, T);
       } else {
         if (c.state === MM.PATH_AROUND) {
@@ -1578,6 +1616,11 @@ export function tickCollisions(W) {
         if (W.time >= c.clock) {
           c.clock = W.time + 1;
           decide(W, c, bodies, T);
+        }
+        if (c.state === MS.LATER && W.time - c.start >= GIVE_UP_WAIT) {
+          A.path.length = 0;
+          c.state = MS.RESOLVED;
+          continue;
         }
       } else if (look) {
         const far = A.max * (Math.max(T, A.mpi) + (crushes(W, A, B) ? 1.5 : 0));

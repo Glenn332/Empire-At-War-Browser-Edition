@@ -28,6 +28,11 @@ import { LandUI, sidePlayersOf } from './landhud.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
 import { landBarWidth } from './healthbars.js';
+// The bar over a squad of soldiers, its thickness, and how fast bars grow as the camera closes in: measured on the
+// original game's bars at two zoom levels (our own fit).
+const SQUAD_BAR_WIDTH = 22,
+  BAR_THICKNESS = 1.6,
+  BAR_GROWTH_POWER = 0.6;
 import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
 import { openRetryDialog } from './retrydialog.js';
@@ -76,6 +81,7 @@ import { categoryOf, CAT } from './projflight.js';
 import { placeLandInvasion, invasionWinner, landInvasionResult, invasionStructureDeath, restoreSheltered } from './campaignland.js';
 import { campaignSetup } from './savegame.js';
 import { trySaveBattleScripts, restoreBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
+import { plainGlobalValues } from './globalvalues.js';
 
 async function landCamera() {
   const own = {
@@ -137,7 +143,8 @@ import { stageStart } from './transit.js';
 import { stepDualFlash, tutorialFx } from './tutorialrewards.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
 import { loadALA, animName, AnimState } from '../ala.js';
-import { simRandom, seedSim, simRandomState } from './simrandom.js';
+import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
+import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import { executeLand } from './landcommands.js';
@@ -152,6 +159,7 @@ import { pressed, held, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, 
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { TacticalMovies } from './tacticalmovies.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -312,6 +320,7 @@ export class LandGame {
       resetBrainIds();
       seedSim(setup.seed >>> 0);
     }
+    if (!setup.campaign) startUnitNames(setup.seed ?? simSeed());
     const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
     const human =
       (netMe !== undefined && setup.players.find(p => p.human && (p.peer === netMe || p.peers?.includes(netMe)))) ||
@@ -807,6 +816,26 @@ export class LandGame {
     await loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e));
     await loadClashes().catch(() => null);
     this.brains = await Promise.all(this.factions.map(f => loadBrain(f).catch(() => null)));
+    // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
+    this.playStoryMovie = (name, done) => {
+      const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
+      // a full-screen movie over the command bar; the battle waits for it, as the original's movie mode does
+      movies.canvas.style.zIndex = '70';
+      movies.play(name, { skippable: true, pause: !this.setup?.net });
+      movies.onFinish = typeof done === 'function' ? done : null;
+      return true;
+    };
+    // a story script hands a computer-run side to another AI player type (SWITCH_CONTROL)
+    this.switchLandControl = (side, playerTypeName) => {
+      if (!this.ai?.[side] || this.players[side]?.human) return false;
+      this.ai[side].playerType = playerTypeName;
+      loadBrain(this.factions[side], playerTypeName)
+        .then(brain => {
+          if (brain) this.brains[side] = brain;
+        })
+        .catch(() => {});
+      return true;
+    };
     this.goals = new URLSearchParams(location.search).has('oldai') ? null : new LandGoals(this);
     world.setWeather(env && env.weather);
     this.players.forEach((p, i) => {
@@ -1002,6 +1031,8 @@ export class LandGame {
       );
     if (setup.campaign) await loadBlackMarket();
     if (setup.campaign) world.market = this.factions.map(f => setup.campaign.blackMarket?.[f] || []);
+    if (setup.campaign?.abilityOverrides && Object.keys(setup.campaign.abilityOverrides).length)
+      world.powerOverrides = JSON.parse(JSON.stringify(setup.campaign.abilityOverrides));
     if (setup.campaign) world.defenderSide = setup.campaign.defender.side;
     setupBombard(world, setup.campaign || null);
     if (setup.campaign) {
@@ -2050,6 +2081,16 @@ export class LandGame {
     (this.track ||= new TrackCam(this.renderer.domElement, () => this.endTrack())).start(whole);
   }
 
+  // How far from the look point things are drawn: out to where the top of the view meets the ground, so a low tilt
+  // keeps the far hills and mountains it looks at, and everything when the view reaches the horizon.
+  // The frustum test still culls what is off screen.
+  lookReach(v) {
+    const base = v.dist * 2.5 + 300,
+      top = v.pitch - ((this.camera?.fov || 55) * DEG) / 2;
+    if (top < 0.05) return Infinity;
+    return Math.max(base, (Math.sin(v.pitch) * v.dist) / Math.tan(top) - Math.cos(v.pitch) * v.dist + 1000);
+  }
+
   endTrack() {
     if (!this.direct) this.following = null;
     if (!this.track?.on) return;
@@ -2601,10 +2642,25 @@ export class LandGame {
         if (d <= k[i][0]) return (k[i - 1][1] + ((k[i][1] - k[i - 1][1]) * Math.max(0, d - k[i - 1][0])) / (k[i][0] - k[i - 1][0])) * DEG;
       return far[1] * DEG;
     };
+    // The zoom reaches well past the map's camera spline both ways (closer in than its nearest step, out to three
+    // times its farthest), and the pitch keeps following the spline's ends beyond them.
+    const distLo = k[0][0] * 0.25,
+      distHi = far[0] * 3;
     v.dist = Math.min(far[0], Math.max(k[0][0], v.dist));
     v.pitch = tilt(v.dist);
     this.viewTilt = tilt;
-    this.viewDist = d => Math.min(far[0], Math.max(k[0][0], d));
+    this.viewDist = d => Math.min(distHi, Math.max(distLo, d));
+    // The player's own tilt (Tilt Camera Up / Down keys, or the turn / tilt drag) rides on top of the zoom's pitch
+    // and runs from just above the horizon to straight down, whatever the zoom.
+    const pitchLo = 3 * DEG,
+      pitchHi = 89 * DEG;
+    const pitchOf = p => Math.min(pitchHi, Math.max(pitchLo, p));
+    this.viewPitch = pitchOf;
+    const zoomTo = d => {
+      const off = v.pitch - tilt(v.dist);
+      v.dist = d;
+      v.pitch = pitchOf(tilt(d) + off);
+    };
     elListen(
       'wheel',
       e => {
@@ -2624,15 +2680,14 @@ export class LandGame {
           return;
         }
         if (this.track?.on) {
-          v.dist = Math.min(far[0], Math.max(k[0][0] * 0.25, v.dist * Math.exp(e.deltaY * 0.0011)));
+          v.dist = this.viewDist(v.dist * Math.exp(e.deltaY * 0.0011));
           return;
         }
         if (ui.placing && globalThis.reinforceTurn !== false) {
           ui.placeTurn = (ui.placeTurn || 0) + Math.sign(e.deltaY) * WHEEL_TURN;
           return;
         }
-        v.dist = Math.min(far[0], Math.max(k[0][0], v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
-        v.pitch = tilt(v.dist);
+        zoomTo(this.viewDist(v.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
       },
       { passive: true }
     );
@@ -2678,13 +2733,14 @@ export class LandGame {
       }
       if (!this.controlsLocked && (tilting || (this.turnDrag === true && e.buttons & 3))) v.yaw -= e.movementX * 0.005;
       if (!this.controlsLocked && tilting)
-        v.pitch = Math.min(far[1] * DEG, Math.max(k[0][1] * DEG, v.pitch + e.movementY * 0.005));
+        v.pitch = pitchOf(v.pitch + e.movementY * 0.005);
     });
     const send = (x, y, mode = '', twice = false) => {
       if (this.controlsLocked) return;
       issue(this.unitAt(x, y), this.groundAt(x, y), mode, twice);
     };
     const rightTwice = new DoubleClick();
+    const midTwice = new DoubleClick();
     // A right click on the minimap (or a click there with a move order armed) sends the selection to that spot of the map,
     // the way a right click on the ground does.
     this.mapOrder = (x, y, mode = '', twice = false) => {
@@ -2778,6 +2834,16 @@ export class LandGame {
       this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
       if (e.button === 1) {
         e.preventDefault();
+        // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+        if (midTwice.hit(e.clientX, e.clientY) && this.viewHome) {
+          v.yaw = this.viewHome.yaw;
+          v.pitch = tilt(v.dist);
+          this.ctrlTurn = null;
+          this.turnDrag = false;
+          this.midPan = false;
+          this.down = null;
+          return;
+        }
         this.midPan = !orbit && !ui.placing;
       }
       if (bothButtonsRotate() && (e.buttons & 3) === 3 && !ui.placing) {
@@ -3288,10 +3354,16 @@ export class LandGame {
         f = Math.max(-1, Math.min(1, f));
         r = Math.max(-1, Math.min(1, r));
       }
+      // a story's SCROLL_LOCK holds the camera still
+      if (this.scrollLocked) f = r = 0;
       v.x += (fx * f + fy * r) * sp;
       v.y += (fy * f - fx * r) * sp;
       if (held(k, 'ROTATE_LEFT')) v.yaw -= real * 1.2;
       if (held(k, 'ROTATE_RIGHT')) v.yaw += real * 1.2;
+      if (this.viewPitch && !this.track?.on && !this.chase?.on) {
+        const t = (held(k, 'TILT_DOWN') ? 1 : 0) - (held(k, 'TILT_UP') ? 1 : 0);
+        if (t) v.pitch = this.viewPitch(v.pitch + t * real * 0.9);
+      }
       const fq = this.following;
       if (fq && (fq.dead || !fq.members?.length || f || r)) this.following = null;
       else if (fq) {
@@ -3308,7 +3380,7 @@ export class LandGame {
     w.look =
       this.warming || this.tacticalCinematics?.on || this.cine?.on
         ? null
-        : { x: v.x, y: v.y, r: v.dist * 2.5 + 300 + (this.chase?.active ? 3000 : 0) };
+        : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
     if (this.lock) this.lockFrame(real);
@@ -3431,7 +3503,11 @@ export class LandGame {
         a = w.weather.fog || 0;
       if (this.environmentFogEnabled !== false && F && F.on && F.end > 0) {
         lighting.fogTint.value.setRGB(...F.color);
-        lighting.fogRange.value.set((1 - a) * F.start + a * (F.end - 0.0001), F.end);
+        // Zoomed out past the map's farthest camera step, the fog moves out with the camera, so the far view
+        // looks the way the farthest zoom does instead of fading into a flat sheet.
+        const st = this.cam?.steps,
+          s = st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1;
+        lighting.fogRange.value.set(((1 - a) * F.start + a * (F.end - 0.0001)) * s, F.end * s);
       } else lighting.fogRange.value.set(0, 0);
     }
     {
@@ -4230,7 +4306,7 @@ export class LandGame {
   }
 
   canRetreat() {
-    return !!this.invasionBook && !this.setup.linkedTactical && !this.spectator && !this.over && this.tacticalWinner === undefined;
+    return !!this.invasionBook && !this.spectator && !this.over && this.tacticalWinner === undefined;
   }
   retreatClicked() {
     if (!this.canRetreat()) return;
@@ -4255,7 +4331,7 @@ export class LandGame {
     const mine = side => w.units.filter(u => !u.dead && u.side === side);
     return new RetreatCoordinator({
       prefix: 'Land',
-      campaign: !!this.invasionBook && !this.setup.linkedTactical,
+      campaign: !!this.invasionBook,
       skirmishRules: () => !!cb?.skirmishRules || !!this.skirmishRules,
       principals: cb?.sides || null,
       time: () => w.time,
@@ -4523,6 +4599,9 @@ export class LandGame {
           won ? this.me : this.players.findIndex(p => p.team !== this.myTeam)
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
+      if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
+      if (this.campaignOutcome && this.world.powerOverrides) this.campaignOutcome.powers = this.world.powerOverrides;
+      if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
       if (ownEnd) {
@@ -4553,7 +4632,13 @@ export class LandGame {
         return;
       }
       this.returned = true;
-      mpBattleParent().mpBattles.returned(this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [] });
+      mpBattleParent().mpBattles.returned(
+        this.campaignOutcome && {
+          ...this.campaignOutcome,
+          storyDelayed: this.storyDelayed || [],
+          ...(this.setup.linkedTactical ? { storyFlags: this.tacticalStory?.flags?.snapshot?.() || [] } : {})
+        }
+      );
       return;
     }
     if (this.tacticalStory) cb.galaxy.storyFlags = this.tacticalStory.flags.snapshot();
@@ -4616,6 +4701,41 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
+  // Every unit of the player's side of a type with a Highlight_Blob_Material_Name carries that mark on the ground under
+  // it, selected or not, turned with the unit, as large as its shadow blob and as flat on the ground; enemies show none,
+  // as in the original game.
+  drawHighlights(rings) {
+    const w = this.world,
+      me = this.me;
+    for (const u of w.units) {
+      if (u.dead || u.inside || u.seen === false || u.side < 0 || !w.ally(u.side, me) || (u.holder && !u.holder.visible)) continue;
+      const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
+      if (!name || !u.shadow) continue;
+      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y), Math.max(u.shadow[0], u.shadow[1]), u.heading || 0);
+    }
+  }
+
+  // A team draws one ring about its members when the team itself has a Select_Box_Scale (Thrawn's Revenge's and the
+  // base game's infantry squads); a team without one shows each member's own ring (Awakening of the Rebellion's), as
+  // seen in the original game.
+  teamRing(q) {
+    const tm = this.teamMark(q);
+    return tm && tm.type.num('Select_Box_Scale', 0) > 0 ? tm : null;
+  }
+
+  // A selected unit of the player's side that heals others shows each Force_Healing_Ability's
+  // Heal_Range_Blob_Material over the area it mends, as wide as twice its Heal_Range.
+  drawHealRanges(rings) {
+    const me = this.me;
+    for (const u of this.world.units) {
+      if (!u.squad.selected || u.dead || u.inside || u.side !== me) continue;
+      const ranges = (u.type._healRanges ??= (u.type.sub ? u.type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : [])
+        .map(a => ({ blob: a.val('Heal_Range_Blob_Material').trim().toUpperCase(), range: a.num('Heal_Range', 0) }))
+        .filter(h => h.blob && h.range > 0));
+      for (const h of ranges) rings.addBlob(h.blob, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, h.range * 2);
+    }
+  }
+
   drawMarks() {
     const w = this.world,
       scene = this.scene,
@@ -4630,11 +4750,11 @@ export class LandGame {
       for (const u of this.endScreen || this.track?.on ? [] : w.units) {
         if (!u.squad.selected || u.dead || u.inside) continue;
         const own = u.side === me;
-        const tm = this.teamMark(u.squad);
+        const tm = this.teamRing(u.squad);
         if (tm) {
           if (!teams.has(u.squad)) {
             teams.add(u.squad);
-            R.add(tm.x, tm.y, tm.z + 0.6 + (tm.type.num('Select_Box_Z_Adjust', 0) || 0), tm.size, 0, own, tm.type);
+            R.add(tm.x, tm.y, heightAt(this.terrain, tm.x, tm.y), tm.size, 0, own, tm.type);
           }
           continue;
         }
@@ -4642,7 +4762,12 @@ export class LandGame {
           size =
             t.num('Select_Box_Scale', 0) ||
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
-        R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
+        // on land a selection ring is a mark on the ground under the unit, like its highlight mark
+        R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t);
+      }
+      if (!this.endScreen && !this.track?.on) {
+        this.drawHighlights(R);
+        this.drawHealRanges(R);
       }
       R.end();
     }
@@ -4959,6 +5084,20 @@ export class LandGame {
       p.set(x, y, z).project(cam);
       return p.z < 1 ? [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight] : null;
     };
+    // Bars grow as the camera closes in, never below Min_Health_Bar_Scale (GameConstants.xml). The curve is our own
+    // fit to the original game's bars: Land_Health_Bar_Scale over the camera's distance, to the power BAR_GROWTH_POWER,
+    // gives the bar sizes measured in the original both zoomed out and close up.
+    const barNear = db.constants.num('Land_Health_Bar_Scale', 500),
+      barLeast = db.constants.num('Min_Health_Bar_Scale', 1);
+    const barGrowth = (x, y, z) =>
+      Math.max(barLeast, (barNear / Math.max(1, Math.hypot(cam.position.x - x, cam.position.y - y, cam.position.z - z))) ** BAR_GROWTH_POWER);
+    const barThickness = grow => Math.max(3, Math.round(BAR_THICKNESS * grow));
+    const healthBar = (x, y, wd, thick, f, color) => {
+      g.fillStyle = 'rgba(0,0,0,.7)';
+      g.fillRect(x - wd / 2 - 1, y - 1, wd + 2, thick + 2);
+      g.fillStyle = color;
+      g.fillRect(x - wd / 2, y, wd * f, thick);
+    };
     const atlas = iconAtlas(),
       iz = Math.max(18, Math.round(24 * Math.min(innerHeight / 768, innerWidth / 1024)));
     const abilityMark = (q, x, y) => {
@@ -4976,42 +5115,60 @@ export class LandGame {
         ih = Math.max(1, Math.round(rect.h * uiScale));
       g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - wd / 2 - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
     };
+    const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
+    // one unit's own bar (and shield bar) over it, at its screen point s
+    const unitBar = (u, s, barZ) => {
+      const grow = barGrowth(u.x, u.y, barZ),
+        thick = barThickness(grow),
+        wd = Math.round(landBarWidth(u) * grow),
+        f = Math.max(0, u.health / u.maxHealth);
+      healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
+      if (u.maxShield) {
+        const shieldThick = Math.max(2, Math.round(2 * grow));
+        g.fillStyle = 'rgba(0,0,0,.7)';
+        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
+        g.fillStyle = '#4aa8ff';
+        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
+      }
+      return wd;
+    };
+    // Bars show only over what is selected and over the unit under the mouse, damaged or not: the soldier under the
+    // mouse shows his own bar while his squad is not selected, and a selected squad shows the squad's bar, as in the
+    // original game.
+    const hovered = this.ui.hoverMember && !this.ui.hoverMember.squad.selected ? this.ui.hoverMember : null;
     const teamBars = new Set();
     for (const u of w.units) {
       if (u.dead || u.seen === false || u.inside) continue;
       const tm = this.teamMark(u.squad);
       if (tm) {
+        if (u === hovered) {
+          const barZ = u.z + u.aimZ * 2.2 + 4,
+            s = at(u.x, u.y, barZ);
+          if (s) unitBar(u, s, barZ);
+        }
         if (teamBars.has(u.squad)) continue;
         teamBars.add(u.squad);
         const f = u.squad.healthFrac;
-        if (!u.squad.selected && f >= 1) continue;
-        const s = at(tm.x, tm.y, tm.z + tm.top * 2.2 + 8);
+        if (!u.squad.selected) continue;
+        const barZ = tm.z + tm.top * 2.2 + 8,
+          s = at(tm.x, tm.y, barZ);
         if (!s) continue;
-        const wd = 44;
-        g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(s[0] - wd / 2 - 1, s[1] - 1, wd + 2, 5);
-        g.fillStyle = w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535';
-        g.fillRect(s[0] - wd / 2, s[1], wd * f, 3);
+        const grow = barGrowth(tm.x, tm.y, barZ),
+          wd = Math.round(SQUAD_BAR_WIDTH * uiScale * grow);
+        healthBar(s[0], s[1], wd, barThickness(grow), f, barColor(u, f));
         surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], wd);
         abilityMark(u.squad, s[0], s[1]);
         continue;
       }
-      const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad);
-      if (!pips && !u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const s = at(u.x, u.y, u.z + u.aimZ * 2.2 + 4);
+      const pips = u.slots > 0 && (u.squad.selected || this.ui.hover === u.squad),
+        shown = u.squad.selected || u === hovered;
+      if (!pips && !shown) continue;
+      const barZ = u.z + u.aimZ * 2.2 + 4,
+        s = at(u.x, u.y, barZ);
       if (!s) continue;
       if (pips) this.garrisonPips(g, u, s[0], s[1] - 2);
-      if (!u.squad.selected && u.health >= u.maxHealth && u.shield >= u.maxShield) continue;
-      const wd = landBarWidth(u),
-        f = Math.max(0, u.health / u.maxHealth);
-      g.fillStyle = 'rgba(0,0,0,.7)';
-      g.fillRect(s[0] - wd / 2 - 1, s[1] - 1, wd + 2, u.maxShield ? 8 : 5);
-      g.fillStyle = w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535';
-      g.fillRect(s[0] - wd / 2, s[1], wd * f, 3);
-      if (u.maxShield) {
-        g.fillStyle = '#4aa8ff';
-        g.fillRect(s[0] - wd / 2, s[1] + 4, wd * Math.max(0, u.shield / u.maxShield), 2);
-      }
+      if (!shown) continue;
+      const wd = unitBar(u, s, barZ);
       surfaceMark(u.surfaceIcon, s[0], s[1], wd);
       if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
     }

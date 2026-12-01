@@ -1,3 +1,5 @@
+import { simRandomState } from './simrandom.js';
+
 const F64 = new Float64Array(1),
   U32 = new Uint32Array(F64.buffer);
 
@@ -12,7 +14,22 @@ export function unitHash(values) {
 }
 
 const FIELDS = ['x', 'y', 'z', 'heading', 'speed', 'health', 'shield'];
-const SKIP = new Set(['camera', 'groups', 'selection', 'name', 'saved', 'multiplayer', 'view', 'summary', 'speed']);
+const SKIP = new Set([
+  'camera',
+  'groups',
+  'selection',
+  'name',
+  'saved',
+  'multiplayer',
+  'view',
+  'summary',
+  'speed',
+  // a galaxy's own screen: filters and advisor hints are each player's
+  'displayFilters',
+  'advisorHints',
+  'advisorHintIndex',
+  'advisorHintFrame'
+]);
 const MAX = 40;
 
 export function unitDetail(world) {
@@ -36,6 +53,47 @@ export function unitDetail(world) {
   (world.units || []).forEach((u, i) => add(u, false, i));
   (world.squads || []).forEach((s, i) => {
     if (!s.dead) add(s, true, i);
+  });
+  return out;
+}
+
+// the names a desync report gives the parts of the galaxy (galaxyHash keep, galaxyDetail)
+export const galaxyPart = {
+  player: pl => 'player ' + pl.faction,
+  planet: pl => `planet ${pl.index} ${pl.name || ''}`.trim(),
+  fleet: (f, i) => (Number.isInteger(f.nid) ? 'fleet n' + f.nid : 'fleet #' + i)
+};
+
+const plainNum = v => (typeof v === 'number' ? (Number.isFinite(v) ? v : String(v)) : (v ?? null));
+const typeName = u => u?.type?.name || null;
+
+// What a desync report compares between the machines: the hashed fields of each part, and a little around them
+export function galaxyDetail(game) {
+  const g = game.galaxy,
+    out = {};
+  out.time = { time: g.time, nextId: plainNum(g.nextId), random: [...simRandomState()] };
+  for (const pl of g.players)
+    out[galaxyPart.player(pl)] = { credits: plainNum(pl.credits), tech: pl.tech, ai: pl.ai ?? null };
+  for (const pl of g.planets)
+    out[galaxyPart.planet(pl)] = {
+      owner: pl.owner ?? null,
+      station: pl.station?.name ?? null,
+      spaceLevel: pl.spaceLevel ?? null,
+      garrison: pl.garrison.map(typeName),
+      groundStructures: pl.groundStructures.map(typeName),
+      orbitalStructures: pl.orbitalStructures.map(typeName),
+      space: pl.production.space.map(q => [typeName(q), plainNum(q.left)]),
+      ground: pl.production.ground.map(q => [typeName(q), plainNum(q.left)])
+    };
+  out['fleet count'] = { fleets: g.fleets.length };
+  g.fleets.forEach((f, i) => {
+    out[galaxyPart.fleet(f, i)] = {
+      owner: f.owner ?? null,
+      planet: f.planet ?? null,
+      dest: f.dest ?? null,
+      pos: f.pos ? [plainNum(f.pos[0]), plainNum(f.pos[1])] : null,
+      units: f.units.map(typeName)
+    };
   });
   return out;
 }
@@ -171,5 +229,68 @@ export function compareReports(mine, theirs, who) {
     L.push(`saved battle state: ${out.length ? out.length + (out.length >= MAX ? '+' : '') + ' differences' : 'the same'}`);
     for (const d of out) L.push('  ' + d);
   } else L.push('saved battle state: not taken on ' + (mine.save ? who : 'the host'));
+  return L.join('\n');
+}
+
+// A galaxy's desync report: which parts (players, planets, fleets) differed at the check, what they hold now on both
+// machines, the random numbers, the orders, and what else in the saved galaxy differs.
+export function compareGalaxyReports(mine, theirs, who) {
+  const L = [];
+  L.push(
+    `[desync report] galaxy, host / ${who}: the state check at turn ${mine.bad} differed; both sides recorded at turn ${mine.at}${
+      mine.at !== theirs.at ? ` (${who} at turn ${theirs.at}!)` : ''
+    }`
+  );
+  const r1 = mine.rng,
+    r2 = theirs.rng;
+  if (r1 && r2) {
+    const same = JSON.stringify(r1.state) === JSON.stringify(r2.state);
+    L.push(
+      `random numbers drawn: ${r1.draws} / ${r2.draws}${
+        r1.draws !== r2.draws ? ` (${who} drew ${r2.draws - r1.draws > 0 ? '+' : ''}${r2.draws - r1.draws}: code ran on one side only)` : ''
+      }; generator ${same ? 'the same' : 'different'}`
+    );
+  }
+  const k1 = mine.record,
+    k2 = theirs.record;
+  let apart = [];
+  if (k1 && k2) {
+    const a = new Map(k1.ids.map((id, i) => [id, k1.hs[i]])),
+      b = new Map(k2.ids.map((id, i) => [id, k2.hs[i]]));
+    apart = [...a.keys()].filter(id => b.has(id) && a.get(id) !== b.get(id));
+    const onlyA = [...a.keys()].filter(id => !b.has(id)),
+      onlyB = [...b.keys()].filter(id => !a.has(id));
+    L.push(
+      `parts at the check (turn ${mine.bad}): ${a.size} / ${b.size}, ${apart.length} differ` +
+        (apart.length ? ': ' + apart.slice(0, 12).join(', ') + (apart.length > 12 ? ', ...' : '') : '') +
+        (onlyA.length ? `; only on the host: ${onlyA.slice(0, 8).join(', ')}` : '') +
+        (onlyB.length ? `; only on ${who}: ${onlyB.slice(0, 8).join(', ')}` : '')
+    );
+  } else L.push('parts at the check: no record (the check turn was too long ago)');
+  const g1 = mine.galaxy || {},
+    g2 = theirs.galaxy || {};
+  const out = [];
+  // the parts the check named first, then any other that differs now
+  const keys = [...new Set([...apart, ...Object.keys(g1), ...Object.keys(g2)])];
+  for (const k of keys) {
+    if (out.length >= MAX) break;
+    if (!(k in g2)) out.push(`${k}: only on the host`);
+    else if (!(k in g1)) out.push(`${k}: only on ${who}`);
+    else diffTree(g1[k], g2[k], k, out, null);
+  }
+  L.push(`galaxy at turn ${mine.at}: ${out.length ? out.length + (out.length >= MAX ? '+' : '') + ' differences' : 'the same'}`);
+  for (const d of out) L.push('  ' + d);
+  const o = sameList(mine.orders, theirs.orders, x => x[0]);
+  L.push(
+    o
+      ? `orders: first difference at turn ${(o.x || o.y)[0]}: ${show(o.x)} / ${show(o.y)} (lockstep delivered different orders)`
+      : `orders: the same (${(mine.orders || []).length} in the last turns)`
+  );
+  if (mine.save && theirs.save) {
+    const diffs = [];
+    diffTree(mine.save.galaxy || mine.save, theirs.save.galaxy || theirs.save, '', diffs, null);
+    L.push(`saved galaxy: ${diffs.length ? diffs.length + (diffs.length >= MAX ? '+' : '') + ' differences' : 'the same'}`);
+    for (const d of diffs) L.push('  ' + d);
+  } else L.push('saved galaxy: not taken on ' + (mine.save ? who : 'the host'));
   return L.join('\n');
 }

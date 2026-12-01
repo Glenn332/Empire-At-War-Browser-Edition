@@ -28,9 +28,25 @@ export function redactPaths(text) {
     .replace(/(\/(?:home|Users)\/)[^/"'\s<>|]+/g, '$1<user>');
 }
 
+// A game object type (an XML entry) is written as its name: written out it is a deep tree, and the battle setup
+// names the same type for many units.
+const isObjectType = item => typeof item.tag === 'string' && typeof item.name === 'string' && item.props instanceof Map;
+
 function safeJson(value, { depth = 8, maxArray = 2000 } = {}) {
-  const seen = new WeakSet();
+  // only the objects on the way down are open: one met again there is a loop, while one met again elsewhere (the
+  // same type for many units) is written again
+  const open = new WeakSet();
   const walk = (item, level) => {
+    if (item === null || typeof item !== 'object') return shape(item, level);
+    if (open.has(item)) return '[circular]';
+    open.add(item);
+    try {
+      return shape(item, level);
+    } finally {
+      open.delete(item);
+    }
+  };
+  const shape = (item, level) => {
     if (item === null || item === undefined) return item ?? null;
     const kind = typeof item;
     if (kind === 'number') return Number.isFinite(item) ? item : String(item);
@@ -40,9 +56,8 @@ function safeJson(value, { depth = 8, maxArray = 2000 } = {}) {
     if (item instanceof Error) return { error: item.name, message: item.message, stack: item.stack };
     if (ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return `[${item.constructor.name} of ${item.byteLength} bytes]`;
     if (typeof Element !== 'undefined' && item instanceof Element) return `<${item.tagName.toLowerCase()}>`;
-    if (seen.has(item)) return '[circular]';
+    if (isObjectType(item)) return item.name;
     if (level >= depth) return Array.isArray(item) ? `[array of ${item.length}]` : '[object]';
-    seen.add(item);
     if (item instanceof Map) return { map: walk([...item].slice(0, maxArray), level + 1) };
     if (item instanceof Set) return { set: walk([...item].slice(0, maxArray), level + 1) };
     if (Array.isArray(item)) {
@@ -271,42 +286,83 @@ function gameState(game) {
   };
 }
 
+// a galaxy keeps its lockstep on its network (game.net.lock), a battle on itself
+const lockOf = game => game?.lock || game?.net?.lock || null;
+
+// A battle in a multiplayer galaxy runs in a frame over the galaxy, which runs in a frame of its own: a report made in
+// the battle also says how the galaxy (and anything around it) stands, and keeps its desync reports.
+function outerMultiplayer(own) {
+  const out = [],
+    seen = new Set([own, window.desyncReports]);
+  let w = window;
+  for (let depth = 0; depth < 4 && w.parent && w.parent !== w; depth++) {
+    w = w.parent;
+    try {
+      // a page around a galaxy can hold the same game: list each lockstep and set of reports once
+      const game = w.game,
+        lock = seen.has(lockOf(game)) ? null : lockOf(game),
+        reports = (!seen.has(w.desyncReports) && w.desyncReports) || [];
+      seen.add(lock).add(w.desyncReports);
+      if (!lock && !reports.length) continue;
+      out.push({
+        page: w.location.pathname + w.location.search,
+        mode: gameMode(game),
+        time: game?.galaxy?.time ?? game?.world?.time ?? null,
+        reports: reports.map(report => report.text),
+        lockstep: lock ? lockInfo(game, lock) : null
+      });
+    } catch {
+      break;
+    }
+  }
+  return out;
+}
+
+function lockInfo(game, lock) {
+  return {
+    me: lock.me,
+    host: lock.host,
+    epoch: lock.epoch,
+    tick: lock.tick,
+    started: lock.started,
+    desynced: !!lock.desynced,
+    desyncAt: lock.desyncAt ?? null,
+    lost: !!lock.lost,
+    peers: lock.peers,
+    gone: [...(lock.gone || [])],
+    players: Object.fromEntries([...(lock.playerOf || [])].map(([peer, player]) => [peer, lock.player?.(player)?.name || player])),
+    stats: (() => {
+      try {
+        return lock.netStats(game.stepSec || 1 / 30);
+      } catch {
+        return null;
+      }
+    })(),
+    stalls: (() => {
+      try {
+        return lock.stalls?.report(true);
+      } catch {
+        return null;
+      }
+    })(),
+    recentHashes: Object.fromEntries(lock.hashes || []),
+    hashLog: lock.log,
+    orders: lock.orderLog,
+    reportText: lock.reportText || null
+  };
+}
+
+const lockLine = l => `yes, ${l.host ? 'host' : 'client'}, turn ${l.tick}${l.desynced ? `, DESYNCED${l.desyncAt != null ? ` at check turn ${l.desyncAt}` : ''}` : ''}`;
+
 async function multiplayerInfo(game) {
-  const lock = game?.lock;
+  const lock = lockOf(game);
   const reports = window.desyncReports || [];
-  if (!lock && !reports.length) return null;
+  const outer = outerMultiplayer(lock);
+  if (!lock && !reports.length && !outer.length) return null;
   const out = { reports: reports.map(report => report.text) };
+  if (outer.length) out.outer = outer;
   if (lock) {
-    out.lockstep = {
-      me: lock.me,
-      host: lock.host,
-      epoch: lock.epoch,
-      tick: lock.tick,
-      started: lock.started,
-      desynced: !!lock.desynced,
-      lost: !!lock.lost,
-      peers: lock.peers,
-      gone: [...(lock.gone || [])],
-      players: Object.fromEntries([...(lock.playerOf || [])].map(([peer, player]) => [peer, lock.player?.(player)?.name || player])),
-      stats: (() => {
-        try {
-          return lock.netStats(game.stepSec || 1 / 30);
-        } catch {
-          return null;
-        }
-      })(),
-      stalls: (() => {
-        try {
-          return lock.stalls?.report(true);
-        } catch {
-          return null;
-        }
-      })(),
-      recentHashes: Object.fromEntries(lock.hashes || []),
-      hashLog: lock.log,
-      orders: lock.orderLog,
-      reportText: lock.reportText || null
-    };
+    out.lockstep = lockInfo(game, lock);
     out.unitsNow = await currentUnits(game, lock);
   }
   return out;
@@ -341,7 +397,14 @@ async function saveGameFile(game) {
   if (!game || gameMode(game) === 'menu' || game.tacticalCinematics?.on) return null;
   try {
     const { snapshotNow } = await import('./game/savegame.js');
-    const snapshot = await withTimeout(snapshotNow(game, 'Bug report'), SAVE_TIMEOUT_MS);
+    const asked = Promise.resolve()
+      .then(() => snapshotNow(game, 'Bug report'))
+      .catch(error => {
+        console.warn('[bug report] the game could not be saved', error);
+        return null;
+      });
+    const snapshot = await withTimeout(asked, SAVE_TIMEOUT_MS, undefined);
+    if (snapshot === undefined) console.warn(`[bug report] the game did not answer a save within ${SAVE_TIMEOUT_MS / 1000} s`);
     return snapshot ? JSON.stringify(snapshot) : null;
   } catch (error) {
     console.warn('[bug report] the game could not be saved', error);
@@ -467,8 +530,9 @@ function summaryText({ created, game, system, app, content, multiplayer, picture
     `Window: ${system.window.width}x${system.window.height} at ${system.window.devicePixelRatio}x, screen ${system.screen.width}x${system.screen.height}`,
     `Game and mods: ${content.description || 'not recorded'}`,
     `Mode: ${state.mode}${state.setup?.mapFile || state.setup?.map ? `  map ${state.setup.mapFile || state.setup.map}` : ''}${state.time != null ? `  game time ${Number(state.time).toFixed(1)}` : ''}${state.paused ? '  paused' : ''}${state.over ? '  over' : ''}`,
-    `Multiplayer: ${multiplayer ? (multiplayer.lockstep ? `yes, ${multiplayer.lockstep.host ? 'host' : 'client'}, turn ${multiplayer.lockstep.tick}${multiplayer.lockstep.desynced ? ', DESYNCED' : ''}` : 'no game, earlier desync reports kept') : 'no'}`,
-    `Desync reports: ${multiplayer?.reports?.length || 0}`,
+    `Multiplayer: ${multiplayer ? (multiplayer.lockstep ? lockLine(multiplayer.lockstep) : multiplayer.outer?.length ? 'only around this page' : 'no game, earlier desync reports kept') : 'no'}`,
+    ...(multiplayer?.outer || []).map(o => `  ${o.mode === 'galactic' ? 'Galaxy' : 'Around it'} (${o.page}): ${o.lockstep ? lockLine(o.lockstep) : 'no game'}, desync reports ${o.reports.length}`),
+    `Desync reports: ${multiplayer?.reports?.length || 0}${(multiplayer?.outer || []).some(o => o.reports.length) ? ' (more around this page, see multiplayer.json)' : ''}`,
     `Console: ${Object.entries(window.swrConsoleLog?.counts || {}).map(([level, count]) => `${count} ${level}`).join(', ') || 'not recorded'}`,
     `Screenshot: ${picture ? 'included' : 'not included (screen capture was declined or is not available)'}`,
     `Save game: ${save ? 'included (savegame.swrsave, load it from Load Game)' : 'not included'}`,
@@ -512,6 +576,11 @@ export async function createBugReport({ game = window.game, hideDuringCapture = 
   if (multiplayer) {
     files.push({ name: 'multiplayer.json', data: safeJson(multiplayer, { depth: 10, maxArray: 20000 }) });
     multiplayer.reports.forEach((text, i) => files.push({ name: `desync-${i + 1}.txt`, data: text + '\n' }));
+    (multiplayer.outer || []).forEach((o, k) =>
+      o.reports.forEach((text, i) =>
+        files.push({ name: `desync-${o.mode === 'galactic' ? 'galaxy' : 'outer' + (k + 1)}-${i + 1}.txt`, data: text + '\n' })
+      )
+    );
     (window.desyncReports || []).forEach((report, i) => {
       if (report.raw) files.push({ name: `desync-${i + 1}-data.json`, data: safeJson(report.raw, { depth: 12, maxArray: 20000 }) });
     });

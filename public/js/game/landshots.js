@@ -89,7 +89,6 @@ export class Shots {
           let holder = pool.pop();
           if (!holder) {
             holder = new THREE.Group();
-            holder.scale.setScalar(L.scale);
             loadModel(L.file)
               .then(inst => {
                 if (inst) holder.add(inst.root);
@@ -97,6 +96,8 @@ export class Shots {
               .catch(() => {});
             this.scene.add(holder);
           }
+          // holders are pooled by model file, and projectiles sharing a model differ in Scale_Factor
+          holder.scale.setScalar(L.scale);
           holder.visible = true;
           it = { holder, file: L.file };
         }

@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { hardpointModes } from './firemodes.js';
 import { simRandom } from './simrandom.js';
 import { abilityLocked } from './blackmarket.js';
+import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { MOD } from './combatmods.js';
 import { abilityText } from './abilitytext.js';
@@ -429,6 +430,7 @@ export function useAbility(world, q, kind, tgt = null) {
   if (abilityLocked(world.campaign, def, world.marketOf(q))) return 'Must be bought on the Black Market';
   // Battlefront has no Take Cover: soldiers' damage is the same for everyone.
   if (world.shooter && kind === 'SPREAD_OUT' && !st.active) return 'Not available';
+  if (world.powerOverrides && [q.type, c.type].some(t => powerSwitchedOff(world, world.factions?.[q.side], t, def))) return 'Not available';
   if (FORCE.has(kind) && c.noForce > world.time) return 'The Force cannot be used here';
   if (def.toggle && kind === 'DEPLOY' && st.active && q.members.some(u => u.padSite && (u.padSite.structure || u.padSite.building)))
     return 'Something stands on it';
@@ -1079,6 +1081,8 @@ function start(world, q, st, c, tgt) {
       blast(world, def.blast, c.x, c.y, side);
       break;
     case 'MAXIMUM_FIREPOWER': {
+      // the one thing besides a script that lifts Prevent_Opportunity_Fire in the original game
+      c.noOpportunity = false;
       const P = db.type(ab.val('Projectile_Types_Override'));
       fx(world, sv('Owner_Particle_Effect'), c, c.aimZ);
       if (P && c.weapon && !c.fullPower) {

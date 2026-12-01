@@ -167,11 +167,14 @@ function allSourceDefs(type) {
     unique = new Set([type.str('Unique_Space_Unit'), type.str('Unique_Ground_Unit')].map(s => s.trim().toUpperCase()).filter(Boolean));
   abilities.forEach((node, index) => {
     const b = combatBonus(node);
-    if (!b.mods.length || /^(no|false)$/i.test(node.val('Initially_Enabled').trim())) return;
+    if (!b.mods.length) return;
     const modes = STYLE_MODES[node.val('Activation_Style').trim().toUpperCase() || 'COMBAT_AUTOMATIC'] || 0;
     const def = {
       node,
       index,
+      // an ability that starts switched off stays a source: a story power (NEW_POWER_FOR_ALL) can switch it on
+      name: (node.attrs.Name || '').trim(),
+      initially: !/^(no|false)$/i.test(node.val('Initially_Enabled').trim()),
       key: b.key,
       mods: b.mods,
       types: new Set(words(node.val('Applicable_Unit_Types'))),

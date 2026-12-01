@@ -14,6 +14,7 @@ const { loadPrioritySets, namedSet } = await import('../public/js/game/prioritie
 await loadPrioritySets();
 const { LandWorld, LandSquad, landUnit } = await import('../public/js/game/land.js');
 const { ALL_MODES } = await import('../public/js/game/firemodes.js');
+const THREE = await import('../public/vendor/three/build/three.module.js');
 
 const newWorld = () =>
   Object.assign(Object.create(LandWorld.prototype), { team: [0, 1], wild: 3, time: 1, aiSuspended: false, units: [], squads: [] });
@@ -217,21 +218,28 @@ rifle.x = 400 - 135;
 world.advance(rifle.squad);
 assert.equal(goal, null, 'Already inside that: no move');
 
-// 8. A structure with no Projectile_Types is armed from its hard points.
+// 8. A structure with no Projectile_Types is armed from its hard points: every weapon hard point is a gun of its own
+// (not only the first), and the structure's range is the longest of theirs.
 const hpType = [...db.types.values()].find(t =>
   t.list('HardPoints').some(n => db.hardpoint(n) && db.type(db.hardpoint(n).str('Fire_Projectile_Type')))
 );
 assert(hpType, 'a stock type with weapon hard points');
-const first = hpType
+const armed = hpType
   .list('HardPoints')
-  .map(n => db.hardpoint(n))
-  .find(h => h && db.type(h.str('Fire_Projectile_Type')));
+  .map(n => [n, db.hardpoint(n)])
+  .filter(([, h]) => h && db.type(h.str('Fire_Projectile_Type')));
 const post = { type: hpType, weapons: [], weapon: null, range: 123 };
-world.armHardPoints(post, hpType, { bone: () => null, meshByName: new Map() });
-assert(post.weapon, 'the first weapon hard point becomes the weapon');
-assert.equal(post.weapon.proj, db.type(first.str('Fire_Projectile_Type')));
-assert.equal(post.range, first.num('Fire_Range_Distance', 123));
-assert.equal(post.weapon.pulses, Math.max(1, first.num('Fire_Pulse_Count', 1)));
+// a model instance as loadModel makes one: its root, no bones named by the hard points, no meshes
+world.armHardPoints(post, hpType, { root: new THREE.Object3D(), bone: () => null, meshByName: new Map() });
+assert.equal(post.weapon, null, 'the hard points do not become the structure weapon');
+assert.equal(post.guns?.length, armed.length, 'one gun per weapon hard point');
+armed.forEach(([name, h], i) => {
+  const g = post.guns[i];
+  assert.equal(g.hp, name);
+  assert.equal(g.proj, db.type(h.str('Fire_Projectile_Type')));
+  assert.equal(g.pulses, Math.max(1, h.num('Fire_Pulse_Count', 1)));
+});
+assert.equal(post.range, Math.max(...post.guns.map(g => g.range)), 'the range is the longest gun');
 
 // 9. Fire modes: a hard point that does not fire in rocket mode holds while that mode is on, and the other way round.
 world = newWorld();

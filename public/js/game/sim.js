@@ -48,7 +48,9 @@ import {
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
 import { basisOf } from '../particlesim.js';
+import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
+import { powerOn } from './battlepowers.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -254,6 +256,27 @@ export function footprintOf(type) {
   return r || 40;
 }
 
+// A build pad raises what it builds in place. Besides pads without health of their own and types named as pads, any
+// object whose build lists hold under-construction types (Tactical_Buildable_Constructed) is one, such as a mod's
+// orbital turret station that inherits a satellite pad under another name.
+const buildPadTypes = new WeakMap();
+export function isBuildPadType(type, behaviors = type.behaviors()) {
+  if (type.name.toUpperCase().endsWith('_PAD')) return true;
+  if (!behaviors.has('TACTICAL_BUILD_OBJECTS')) return false;
+  if (!type.has('Tactical_Health')) return true;
+  let pad = buildPadTypes.get(type);
+  if (pad === undefined) {
+    pad = ['Tactical_Buildable_Objects_Campaign', 'Tactical_Buildable_Objects_Multiplayer'].some(tag =>
+      type
+        .list(tag)
+        .flatMap(entry => entry.split(/[\s,]+/))
+        .some(name => !!name && !db.faction(name) && !!db.type(name)?.has('Tactical_Buildable_Constructed'))
+    );
+    buildPadTypes.set(type, pad);
+  }
+  return pad;
+}
+
 export function buildListFor(type, factionName) {
   const out = [];
   let current = null;
@@ -417,6 +440,34 @@ const castsShadow = m => {
   if (v === undefined) shadowModels.set(m, (v = !!m.meshes?.some(x => x.subs?.some(s => /shadowvolume/i.test(s.material?.shader || '')))));
   return v;
 };
+// A point given in a unit's own frame (forward, left, up) placed in the world where the drawn model has it: leaned
+// by the unit's bank, tilted by its pitch, then turned to the heading (the unit's own heading unless one is given).
+// Hardpoints fire from here and are hit here, so a banking ship's guns stay on its hull.
+export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading) {
+  const roll = unit.roll || 0,
+    pitch = unit.pitch || 0;
+  if (roll) {
+    const cosRoll = Math.cos(roll),
+      sinRoll = Math.sin(roll),
+      leaned = left * cosRoll + up * sinRoll;
+    up = up * cosRoll - left * sinRoll;
+    left = leaned;
+  }
+  if (pitch) {
+    const cosPitch = Math.cos(pitch),
+      sinPitch = Math.sin(pitch),
+      tilted = forward * cosPitch - up * sinPitch;
+    up = forward * sinPitch + up * cosPitch;
+    forward = tilted;
+  }
+  const c = Math.cos(heading),
+    s = Math.sin(heading);
+  out.x = unit.x + c * forward - s * left;
+  out.y = unit.y + s * forward + c * left;
+  out.z = (unit.z || 0) + up;
+  return out;
+}
+
 export function bankIntoTurn(unit, turn, turnRate, dt) {
   const bank = unit.bankAngle;
   if (!(dt > 0)) return;
@@ -627,14 +678,8 @@ class Hardpoint {
     this.repairers = null;
   }
   worldPos(out) {
-    const u = this.unit,
-      c = Math.cos(u.heading),
-      s = Math.sin(u.heading),
-      l = this.local;
-    out.x = u.x + c * l.x - s * l.y;
-    out.y = u.y + s * l.x + c * l.y;
-    out.z = u.z + l.z;
-    return out;
+    const local = this.local;
+    return placeOnUnit(this.unit, local.x, local.y, local.z, out);
   }
 }
 
@@ -649,6 +694,7 @@ export class Unit {
     this.world = world;
     this.id = nextId++;
     this.type = type;
+    this.unitName = unitNameFor(type);
     this.player = player;
     this.x = x;
     this.y = y;
@@ -662,7 +708,7 @@ export class Unit {
     this.revealsFiring = beh.has('REVEAL');
     this.isFighter = beh.has('FIGHTER_LOCOMOTOR');
     this.isMobile = this.isFighter || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
-    this.isPad = (beh.has('TACTICAL_BUILD_OBJECTS') && !type.has('Tactical_Health')) || type.name.toUpperCase().endsWith('_PAD');
+    this.isPad = isBuildPadType(type, beh);
     this.isStation = type.tag.toLowerCase() === 'starbase';
     if (beh.has('BUZZ_DROIDS')) {
       this.isMobile = true;
@@ -1686,7 +1732,8 @@ const NO_EULER = () => {};
 const _m1 = new THREE.Matrix4(),
   _m2 = new THREE.Matrix4(),
   _m3 = new THREE.Matrix4();
-const _fl = { x: 0, y: 0, z: 0 };
+const _fl = { x: 0, y: 0, z: 0 },
+  _firePoint = { x: 0, y: 0, z: 0 };
 const _arc = { cos: 1, sin: 0, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
 const _p = { x: 0, y: 0, z: 0 },
   _p2 = { x: 0, y: 0, z: 0 },
@@ -1854,12 +1901,22 @@ function createdTeam(type) {
   return team && isSquadronType(team) && teamLeaderType(team) === type ? team : null;
 }
 
+// The team a squadron flies as when its Create_Team_Type is a container rather than a squadron (AotR's
+// Rogue_Squadron_Space_story makes Rogue_Squadron_Space_Story_Container): scripts and story events name that team.
+function squadronTeam(type) {
+  const name = type.str('Create_Team_Type').trim(),
+    team = name && db.type(name);
+  return team && team !== type && !isSquadronType(team) ? team : null;
+}
+
 export class Squad {
   constructor(world, type, player, x, y, heading) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
+    this.unitName = unitNameFor(type);
     this.teamOf = teamLeaderType(type);
+    this.teamType = squadronTeam(type);
     this.player = player;
     this.x = x;
     this.y = y;
@@ -2223,6 +2280,7 @@ export class World {
       const d = h.defs[i];
       if (u === h.host && !d.self && !h.carried) continue;
       if (h.hosts && !d.self && h.hosts.has(u) && h.hosts.size < 2) continue;
+      if ((d.initially === false || this.powerOverrides) && !powerOn(this, h.owner.factionName, h.type.name, d.name, d.initially !== false)) continue;
       if (!bonusTypeFits(d, u.type, h.alias && u.type.parent ? u.type.parent.name.toUpperCase() : '')) continue;
       if (!bonusOwnerFits(d, u.player.factionName, h.owner.team === u.player.team)) continue;
       const m = (u.cmods ||= new CombatMods());
@@ -2237,6 +2295,24 @@ export class World {
       h.hit.push(u);
     }
     u.applyBonuses();
+  }
+
+  // A story power switched a bonus of this type on or off: every holder of it takes its bonuses back and gives
+  // them again under the new switch.
+  refreshBonuses(type) {
+    for (const h of this.bonusHolders) {
+      if (h.type !== type) continue;
+      const hit = h.hosts ? [...h.hit] : h.hit || [];
+      for (const u of hit) {
+        if (u.dead || !u.cmods) continue;
+        let gone = false;
+        for (const k of h.keys) if (u.cmods.drop(k)) gone = true;
+        if (gone) u.applyBonuses();
+      }
+      if (h.hosts) h.hit.clear();
+      else if (h.hit) h.hit = [];
+      if (h.hosts ? h.hosts.size > 0 : !h.host || !h.host.dead) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
+    }
   }
 
   tickBonuses() {
@@ -2955,8 +3031,6 @@ export class World {
     } = {}
   ) {
     if (target.dead || inJump(target) || target.invulnerable || target.limbo) return;
-    if (target.noOpportunity) target.noOpportunity = false;
-    if (attacker?.noOpportunity) attacker.noOpportunity = false;
     const retreating = this.retreatState?.list.has(target);
     if (retreating) {
       if (this.retreatState.phase === 'flight') return;
@@ -4493,10 +4567,10 @@ export class World {
       return out;
     }
     const pad = range + UNIT_PAD,
-      x0 = Math.floor((at.x - pad) / UNIT_CELL),
-      x1 = Math.floor((at.x + pad) / UNIT_CELL),
-      y0 = Math.floor((at.y - pad) / UNIT_CELL),
-      y1 = Math.floor((at.y + pad) / UNIT_CELL);
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4573,10 +4647,10 @@ export class World {
     // Every unit sits in exactly one cell, so visiting each cell once visits each unit once.
     const gather = (at, range) => {
       const pad = range + reach,
-        x0 = Math.floor((at.x - pad) / UNIT_CELL),
-        x1 = Math.floor((at.x + pad) / UNIT_CELL),
-        y0 = Math.floor((at.y - pad) / UNIT_CELL),
-        y1 = Math.floor((at.y + pad) / UNIT_CELL);
+        x0 = Math.max(this.unitGridCells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+        x1 = Math.min(this.unitGridCells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+        y0 = Math.max(this.unitGridCells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+        y1 = Math.min(this.unitGridCells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
       for (let cellX = x0; cellX <= x1; cellX++)
         for (let cellY = y0; cellY <= y1; cellY++) {
           const key = cellX * 65536 + cellY;
@@ -4607,10 +4681,10 @@ export class World {
       return sk.best;
     }
     const pad = p.scan + UNIT_PAD,
-      x0 = Math.floor((p.x - pad) / UNIT_CELL),
-      x1 = Math.floor((p.x + pad) / UNIT_CELL),
-      y0 = Math.floor((p.y - pad) / UNIT_CELL),
-      y1 = Math.floor((p.y + pad) / UNIT_CELL);
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((p.x - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((p.x + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((p.y - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((p.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4653,10 +4727,10 @@ export class World {
       for (let i = this.unitGridN; i < this.units.length; i++) take(this.units[i]);
     } else if (ug && this.unitGridN <= this.units.length) {
       const pad = range + UNIT_PAD,
-        x0 = Math.floor((u.x - pad) / UNIT_CELL),
-        x1 = Math.floor((u.x + pad) / UNIT_CELL),
-        y0 = Math.floor((u.y - pad) / UNIT_CELL),
-        y1 = Math.floor((u.y + pad) / UNIT_CELL);
+        x0 = Math.max(this.unitGridCells.minX, Math.floor((u.x - pad) / UNIT_CELL)),
+        x1 = Math.min(this.unitGridCells.maxX, Math.floor((u.x + pad) / UNIT_CELL)),
+        y0 = Math.max(this.unitGridCells.minY, Math.floor((u.y - pad) / UNIT_CELL)),
+        y1 = Math.min(this.unitGridCells.maxY, Math.floor((u.y + pad) / UNIT_CELL));
       for (let ix = x0; ix <= x1; ix++)
         for (let iy = y0; iy <= y1; iy++) {
           const l = ug.get(ix * 65536 + iy);
@@ -4669,6 +4743,12 @@ export class World {
     const ord = u.order;
     if (ord.kind === 'attack' && ord.target && this.resolveTarget(ord.target) && !this.befriended(u, ord.target)) {
       u.target = this.resolveTarget(ord.target);
+      return;
+    }
+    // Prevent_Opportunity_Fire: as in the original game the flag also stops the unit picking targets itself, not
+    // only others picking it (AotR's Zhar: Sabra must not open fire on the convoy she hides in)
+    if (u.noOpportunity) {
+      u.target = null;
       return;
     }
     const reach = u.type.num('Targeting_Max_Attack_Distance', 0) || u.maxRange,
@@ -5235,7 +5315,8 @@ export class World {
         hp.pulsesLeft = hp.pulses;
         hp.pulseTimer = 0;
       }
-      let fired = !!hp.target && !hp.target.dead && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
+      let fired =
+        !!hp.target && !hp.target.dead && (!hp.target.free || !!u.direct) && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
       if (!fired) {
         const o = this.hardpointTarget(u, hp);
         if (o && o !== hp.target) {
@@ -5289,7 +5370,7 @@ export class World {
     let t = u.target && !u.target.dead ? u.target : null;
     const reach = tt => (w.range + tt.hitRadius) ** 2;
     if (t && dist2(u, t) > reach(t)) t = null;
-    if (!t) {
+    if (!t && !u.noOpportunity) {
       let bd = Infinity;
       for (const o of u.enemies) {
         if (o.dead) continue;
@@ -5420,9 +5501,7 @@ export class World {
       oz = F ? F.oz : o.z || 0;
     arc.cos = c;
     arc.sin = s;
-    arc.x = u.x + c * ox - s * oy;
-    arc.y = u.y + s * ox + c * oy;
-    arc.z = (u.z || 0) + oz;
+    placeOnUnit(u, ox, oy, oz, arc, h);
     arc.frame = F;
     arc.cosFacing = F ? 1 : Math.cos(hp.facing);
     arc.sinFacing = F ? 0 : Math.sin(hp.facing);
@@ -5491,9 +5570,13 @@ export class World {
       const a = u.direct.firing && u.direct.target;
       return a && !a.dead && this.canBear(u, hp, a) ? a : null;
     }
+    // A free-aim point from direct control is no enemy: once control ends the hardpoint lets go of it.
+    if (hp.target && hp.target.free) hp.target = hp.targetHp = null;
     const D = hp.def,
       ord = u.order.kind === 'attack' && u.target && !u.target.dead && this.resolveTarget(u.order.target) === u.target ? u.target : null;
     if (ord && this.canBear(u, hp, ord)) return ord;
+    // Prevent_Opportunity_Fire: the unit picks no target of opportunity of its own, its hardpoints included
+    if (u.noOpportunity) return null;
     hp.rules ??= {
       manual: D.bool('Requires_Manual_Target_Assignment'),
       idle: D.bool('Allow_Opportunity_Fire_When_Idle', true),
@@ -5551,11 +5634,7 @@ export class World {
       f.z = a0.z + (b0.z - a0.z) * r();
       fl = f;
     }
-    const c = Math.cos(u.heading),
-      s = Math.sin(u.heading);
-    const x = u.x + c * fl.x - s * fl.y,
-      y = u.y + s * fl.x + c * fl.y,
-      z = u.z + fl.z;
+    const { x, y, z } = placeOnUnit(u, fl.x, fl.y, fl.z, _firePoint);
     const T = hp.target,
       th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
     const ok = this.launch(
@@ -5965,8 +6044,7 @@ export class World {
     if (!inRange(e.isSquad ? lead : e, t, st.def.range)) return;
     e.pendingAbility = null;
     ord.reach = 0;
-    const why = useAbility(this, e, p.kind, true, t);
-    if (!why && st.def.sfxOn) this.audio.playFor(e.player, st.def.sfxOn);
+    useAbility(this, e, p.kind, true, t);
   }
 
   shotEnded(p) {
@@ -6838,13 +6916,17 @@ export class World {
   }
 
   dogEnemy(s) {
+    // Prevent_Opportunity_Fire holds in a dogfight too: such a squadron neither picks nor is picked
+    if (s.noOpportunity || s.fighters[0]?.noOpportunity) return null;
     const l = this.dogGrid().cells.get(s.dogKey);
-    if (l) for (const e of l) if (!e.dead && e.fighters.length && e.player.team !== s.player.team) return e;
+    if (l)
+      for (const e of l)
+        if (!e.dead && e.fighters.length && e.player.team !== s.player.team && !e.noOpportunity && !e.fighters[0]?.noOpportunity) return e;
     return null;
   }
 
   dogAnswer(t, by) {
-    if (!t.fighters[0] || t.order.kind === 'move' || t.direct || t.isActive('ION_CANNON_SHOT') || t.isActive('LUCKY_SHOT')) return;
+    if (!t.fighters[0] || t.noOpportunity || t.fighters[0].noOpportunity || t.order.kind === 'move' || t.direct || t.isActive('ION_CANNON_SHOT') || t.isActive('LUCKY_SHOT')) return;
     const tt = t.target || t.fireTarget;
     if (tt && !tt.dead && tt.isSquad) return;
     this.autoAttack(t, by);
@@ -6971,7 +7053,7 @@ export class World {
         s.homeOf = ord;
         s.home = { x: lead.x, y: lead.y };
       }
-      tgt = this.squadPick(s, lead, tgt);
+      tgt = s.noOpportunity || lead.noOpportunity ? null : this.squadPick(s, lead, tgt);
     }
     if (s.fireTarget && (s.fireTarget.dead || (s.fireTarget.isSquad && !s.fireTarget.fighters.length))) s.fireTarget = null;
     s.target = tgt;

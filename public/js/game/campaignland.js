@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { markers } from './campaignbattle.js';
+import { takeUnitName } from './unitnames.js';
 import { tickGarrisons } from './landgarrison.js';
 import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
 
@@ -41,8 +42,13 @@ function staysInTransport(t) {
 }
 
 function remember(book, gid, squad) {
-  book.companies.set(gid, squad ? squad.mates || [squad] : []);
+  const squads = squad ? squad.mates || [squad] : [];
+  book.companies.set(gid, squads);
+  takeUnitName(squads, book.names?.get(gid));
 }
+
+// The names the galactic objects bring into the battle, by their record.
+const recordNames = records => new Map(records.filter(record => record && record.unitName).map(record => [record.gid, record.unitName]));
 
 export function structureMarkers(map, type) {
   const compatible = map.objects.filter(o =>
@@ -95,7 +101,8 @@ export async function placeLandInvasion(w, map, cb) {
     absent: [],
     planetType: db.type(cb.planetType),
     anchors: { [a.side]: entry, [d.side]: defend },
-    contained: new Map()
+    contained: new Map(),
+    names: recordNames([...(a.units || []), ...(d.units || []), ...(d.structures || [])])
   };
   book.persistent = new Map();
   book.records = [];
@@ -161,6 +168,7 @@ export async function placeLandInvasion(w, map, cb) {
     if (!additional && u) {
       const objects = book.structures.get(record.gid) || [];
       objects.push(u);
+      takeUnitName(u, record.unitName);
       book.structures.set(record.gid, objects);
       if (other) {
         book.replacements.set(u, record.gid);
