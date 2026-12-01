@@ -1173,8 +1173,9 @@ const laserOut = `
 const laserOverOut = `
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let t = textureSample(mapT, mapS, v.vUv);
-  let a = clamp(max(t.a, max(t.r, max(t.g, t.b))), 0.0, 1.0);
-  return vec4f(min(vec3f(1.0), (t.rgb * 0.35 + 0.65) * v.vTint * 1.25) * a, a);
+  let c = t.rgb * v.vTint * t.a; let m = max(c.r, max(c.g, c.b));
+  let a = clamp(m * 1.6, 0.0, 1.0);
+  return vec4f(c / max(m, 1e-3) * a, a);
 }`;
 const beamSpec = {
   name: 'laserBeam',

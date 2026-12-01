@@ -69,8 +69,8 @@ export class LaserBatch {
       vertexShader: vertex,
       fragmentShader: over
         ? `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
-        void main() { vec4 t = texture2D(map, vUv); float a = clamp(max(t.a, max(t.r, max(t.g, t.b))), 0.0, 1.0);
-          gl_FragColor = vec4(min(vec3(1.0), (t.rgb * 0.35 + 0.65) * vTint * 1.25) * a, a); }`
+        void main() { vec4 t = texture2D(map, vUv); vec3 c = t.rgb * vTint * t.a; float m = max(c.r, max(c.g, c.b));
+          float a = clamp(m * 1.6, 0.0, 1.0); gl_FragColor = vec4(c / max(m, 1e-3) * a, a); }`
         : `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
         void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(t.rgb * vTint * t.a, 1.0); }`,
       transparent: true,
