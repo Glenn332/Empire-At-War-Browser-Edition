@@ -2147,7 +2147,7 @@ class Game {
 
   async endLoading() {
     window.loadLog?.push([Math.round(performance.now()), 'Loaded', diag.preloaded]);
-    const direct = this.setup.benchmark || this.setup.restore || this.setup.direct || this.setup.net;
+    const direct = this.setup.benchmark || this.setup.restore || this.setup.direct || this.setup.net || this.setup.shooterNet;
     await endLoadScreen({
       direct,
       hold: on => {

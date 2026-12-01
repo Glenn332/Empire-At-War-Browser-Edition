@@ -44,8 +44,9 @@ const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
 const VOLLEY = { every: 22, settle: 1.5 };
-// a ship left by its captain levels out at this rate (1/s, exponential) and is level below `done` radians
-const SETTLE = { rate: 1.6, done: 0.002 };
+// a ship left by its captain keeps its attitude until it moves faster than `moving` (units/s), then levels out at
+// this rate (1/s, exponential) and is level below `done` radians
+const SETTLE = { rate: 1.6, done: 0.002, moving: 4 };
 const FLEET = { reach: 4000, hold: 60 };
 const INTRO = { ms: 8500 };
 const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
@@ -1682,8 +1683,8 @@ export class SpaceShooter {
     if (e.isSquad) this.director.wingmen(3);
   }
 
-  // Ships left by their captain ease from the attitude they were flown at back to their own pose: the drawn pitch and
-  // roll offsets shrink each frame (about two seconds to level), then the ship is drawn from its own pose again.
+  // Ships left by their captain keep the attitude they were flown at while they lie still; once they get under way
+  // the drawn pitch and roll offsets ease back (about two seconds to level) and the ship is drawn from its own pose.
   settle(real) {
     const k = 1 - Math.exp(-real * SETTLE.rate);
     for (const [u, s] of this.settling) {
@@ -1691,6 +1692,11 @@ export class SpaceShooter {
         this.settling.delete(u);
         continue;
       }
+      if (!s.moving && !((u.speed || 0) > SETTLE.moving)) {
+        u.view = { heading: u.heading || 0, pitch: (u.pitch || 0) + s.pitch, roll: (u.roll || 0) + s.roll };
+        continue;
+      }
+      s.moving = true;
       s.pitch -= s.pitch * k;
       s.roll -= s.roll * k;
       if (Math.abs(s.pitch) < SETTLE.done && Math.abs(s.roll) < SETTLE.done) {

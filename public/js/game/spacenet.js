@@ -619,7 +619,8 @@ export class SpaceNet {
     if (s.me && now - this.poseAt >= NET.pose * 1000) {
       this.poseAt = now;
       const m = s.me;
-      this.session.sendFast(0, { k: 'ss-pose', id: this.hostId(m), p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0] });
+      const S = this.session;
+      (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(0, { k: 'ss-pose', id: this.hostId(m), p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0] });
       const T = s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0,
         key = T + ':' + (s.focus ? 1 : 0) + ':' + (s.fireAtWill ? 1 : 0);
       if (key !== this.aimKey) {

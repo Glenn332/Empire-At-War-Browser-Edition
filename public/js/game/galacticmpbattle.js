@@ -142,6 +142,11 @@ export function channel(session, tag) {
     send(to, m) {
       session.send(to, { k: tag, m });
     },
+    // unordered and unreliable where the link allows it (Battlefront poses), else as send
+    sendFast(to, m) {
+      if (session.sendFast) session.sendFast(to, { k: tag, m });
+      else session.send(to, { k: tag, m });
+    },
     broadcast(m, except) {
       session.broadcast({ k: tag, m }, except);
     },
