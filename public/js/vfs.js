@@ -160,6 +160,12 @@ export const loadedMods = () => overlay.then(o => (o ? o.names : []));
 export function fetchGameFile(path) {
   return overlay.then(o => (o ? o.readGame(keyOf(path)) : undefined)).then(b => (b !== undefined ? b : fetchOff(url(path))));
 }
+// The original game's copy of a file, without any mod's (undefined or null when the game has none).
+export function fetchBaseFile(path) {
+  return overlay
+    .then(o => (o ? o.readGame(keyOf(path)) : undefined))
+    .then(b => (b !== undefined ? b : fetchOff(url(path).replace(/(\?|$)/, m => (m ? '?base&' : '?base')))));
+}
 export async function modInfo(path) {
   const o = await overlay,
     mine = o ? await o.infoFor(keyOf(path)) : undefined;

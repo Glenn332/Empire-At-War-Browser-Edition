@@ -1,4 +1,5 @@
 import { expansion } from '../edition.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
 import { switchTarget } from './switchsides.js';
@@ -4324,6 +4325,7 @@ export class GalacticGame {
       if (f.leg && inst?.billboards.length) updateBillboards(inst, this.camera);
     }
     (this.fleetLines ||= new FleetLines(this.scene)).update(this.galaxy, this.me, o => this.factionColor(o));
+    refreshModEffects();
     for (let i = 0; i < this.planetViews.length; i++) {
       const pv = this.planetViews[i];
       if (!pv?.inst) continue;
