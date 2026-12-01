@@ -140,7 +140,7 @@ export class SpaceDirector {
     }
     for (const u of w.units) {
       const S = !u.dead && sides.get(u.player.team);
-      if (S && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass) && u.hasWeapons && !S.seen.includes(u.type)) S.seen.push(u.type);
+      if (S && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass) && u.hasWeapons && shipType(u.type) && !S.seen.includes(u.type)) S.seen.push(u.type);
     }
     this.sides = sides;
     this.hangars = new Map();
@@ -548,7 +548,9 @@ export class SpaceDirector {
         for (const t of buildListFor(b, p.factionName)) if (shipType(t)) out.add(t);
       }
     }
-    for (const t of S.seen) out.add(t);
+    // Types seen on the field count too, but never a hero: the side's AI may buy its unique ships, and the
+    // director must not copy them.
+    for (const t of S.seen) if (shipType(t)) out.add(t);
     return [...out];
   }
 
