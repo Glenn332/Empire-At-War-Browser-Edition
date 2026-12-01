@@ -39,10 +39,10 @@ export const SPACE = {
   // the fleets' half width, in space units
   span: 1800,
   // bolts are drawn this much wider than in space: thin bolts are lost against a bright daytime sky
-  boltWidth: 1.7,
+  boltWidth: 1,
   boltLength: 1,
   // fighter bolts are small for the distance the battle is watched from: drawn this much longer and wider
-  fighterBolt: { length: 2.5, width: 4 },
+  fighterBolt: { length: 1, width: 1 },
   tick: 1 / 30,
   maxSteps: 3,
   // ticks a late joiner (or a slow frame) catches up per frame; the host checks clients run the same battle
