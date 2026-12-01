@@ -6,12 +6,17 @@
 import { db } from '../gamedata.js';
 import { NetSession } from '../net.js';
 import { Unit } from './sim.js';
-import { SpaceRecorder, UNIT } from './spacerecord.js';
+import { SpaceRecorder, UNIT, SHOT as SHOT_ROW } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
+import { SpaceShooter, VOLLEY } from './spaceshooter.js';
+import { refreshMods } from './abilities.js';
+import { Hangar } from './hangar.js';
+
+const SS = SpaceShooter.prototype;
 
 // The battle steps 30 times a second; the host sends every second step. Client poses go 20 times a second.
-const NET = { every: 2, pose: 1 / 20, ready: 2 };
+const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30 };
 const TICK = 1 / 30;
 
 const enc = a => {
@@ -27,6 +32,63 @@ const dec = s => {
   return new Float32Array(b.buffer);
 };
 const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
+
+// A unit row packed for the network in 41 bytes instead of 64: places to a sixteenth of a unit, angles and shares
+// in 16 bits. The page unpacks it back into the record's row of floats.
+const ROW = 41,
+  ANG = 32767 / Math.PI,
+  bin = n => new DataView(new ArrayBuffer(n));
+const angOut = a => Math.round(Math.atan2(Math.sin(a), Math.cos(a)) * ANG);
+function packRow(D, o, U, u) {
+  D.setUint32(o, U[u]);
+  D.setUint8(o + 4, U[u + 1] & 255);
+  D.setInt32(o + 5, Math.round(U[u + 2] * 16));
+  D.setInt32(o + 9, Math.round(U[u + 3] * 16));
+  D.setInt32(o + 13, Math.round(U[u + 4] * 16));
+  D.setInt16(o + 17, angOut(U[u + 5]));
+  D.setInt16(o + 19, angOut(U[u + 6]));
+  D.setInt16(o + 21, angOut(U[u + 7]));
+  D.setUint16(o + 23, Math.round(Math.max(0, Math.min(2, U[u + 8])) * 32767));
+  D.setUint16(o + 25, Math.round(Math.max(0, Math.min(2, U[u + 9])) * 32767));
+  D.setUint16(o + 27, Math.round(Math.max(0, Math.min(8191, U[u + 10])) * 8));
+  D.setUint8(o + 29, Math.round(Math.max(0, Math.min(1, U[u + 11])) * 255));
+  D.setUint8(o + 30, Math.round(Math.max(0, Math.min(1, U[u + 12])) * 255));
+  D.setUint32(o + 31, U[u + 13] >>> 0);
+  D.setInt32(o + 35, U[u + 14]);
+  const aim = U[u + 15];
+  D.setInt16(o + 39, aim !== aim ? -32768 : angOut(aim));
+}
+function unpackRow(D, o, out) {
+  out[0] = D.getUint32(o);
+  out[1] = D.getUint8(o + 4);
+  out[2] = D.getInt32(o + 5) / 16;
+  out[3] = D.getInt32(o + 9) / 16;
+  out[4] = D.getInt32(o + 13) / 16;
+  out[5] = D.getInt16(o + 17) / ANG;
+  out[6] = D.getInt16(o + 19) / ANG;
+  out[7] = D.getInt16(o + 21) / ANG;
+  out[8] = D.getUint16(o + 23) / 32767;
+  out[9] = D.getUint16(o + 25) / 32767;
+  out[10] = D.getUint16(o + 27) / 8;
+  out[11] = D.getUint8(o + 29) / 255;
+  out[12] = D.getUint8(o + 30) / 255;
+  out[13] = D.getUint32(o + 31);
+  out[14] = D.getInt32(o + 35);
+  const aim = D.getInt16(o + 39);
+  out[15] = aim === -32768 ? NaN : aim / ANG;
+  return out;
+}
+const encBytes = u8 => {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const decBytes = s => {
+  const bin = atob(s || ''),
+    b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  return b;
+};
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const spot = (x, y, z) => ({
   x,
@@ -72,9 +134,31 @@ class RemotePilot {
     this.focus = true;
     this.fireAtWill = true;
     this.out = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null };
+    this.world = net.world;
+    this.game = { human: e.player };
+    this.fleet = new Map();
+    this.fleetKind = '';
+    this.fleetUntil = 0;
+    this.volleyAt = -1e9;
+    this.volleyOwed = [];
+    this.sub = -1;
+    this.cam = { shake: 0 };
+    this.sys = this.me.maxShield > 0 ? 3 : 2;
+    this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
+    this.status = null;
   }
 
+  // what the shooter says and plays is for the player's own page
+  say() {}
+  voice() {}
+  sound() {}
+  tone() {}
+
   place(u, dt) {
+    if (this.volleyOwed.length && this.world.time >= this.volleyAt + VOLLEY.settle) {
+      for (const [hp, owed] of this.volleyOwed) if (hp.alive) hp.cooldown += owed;
+      this.volleyOwed.length = 0;
+    }
     const p = this.pose;
     if (!p) return;
     const k = Math.min(1, dt * 18);
@@ -137,7 +221,30 @@ class RemotePilot {
     if (T && !T.dead && this.focus && w.canBear(u, hp, T) && !w.restricted(hp, T)) return T;
     return this.fireAtWill ? undefined : null;
   }
+
+  // Missiles locked on the craft lose their lock (the player's page shows the flares).
+  countermeasure() {
+    for (const p of this.world.projectiles)
+      if (p.homing && p.target === this.me && !p.dead) {
+        p.target = null;
+        p.targetHp = null;
+        p.scan = 0;
+      }
+  }
+
+  letGo() {
+    this.freeFleet();
+    this.volleyOwed.length = 0;
+    const u = this.me;
+    if (this.status && u) {
+      const i = u.statuses.indexOf(this.status);
+      if (i >= 0) u.statuses.splice(i, 1);
+      this.status = null;
+      refreshMods(u);
+    }
+  }
 }
+for (const k of ['volley', 'fleetOrder', 'freeFleet', 'fleetStep', 'subHp', 'applyPower']) RemotePilot.prototype[k] = SS[k];
 
 export class SpaceNet {
   constructor(game, cfg) {
@@ -155,6 +262,10 @@ export class SpaceNet {
     this.poseAt = 0;
     this.own = null;
     this.sentBytes = 0;
+    this.looks = new Map();
+    this.bolts = [];
+    this.boltN = 0;
+    this.records = 0;
   }
 
   async start() {
@@ -308,8 +419,10 @@ export class SpaceNet {
       const e = this.find(m.id),
         u = leadOf(e),
         p = this.playerOf(from);
-      const ok = !!(e && u && !u.dead && !e.pilot && e.player.team === p.team);
-      if (ok) this.take(from, e);
+      const R = this.remote.get(from),
+        mine = !!(R && e && R.ent === e),
+        ok = mine || !!(e && u && !u.dead && !e.pilot && e.player.team === p.team);
+      if (ok && !mine) this.take(from, e);
       S.send(from, { k: 'ss-took', id: m.id, ok });
     } else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
@@ -322,6 +435,73 @@ export class SpaceNet {
       R.focus = !!m.f;
       R.fireAtWill = m.w !== 0;
     } else if (m.k === 'ss-l') this.remoteLaunch(from, m);
+    else if (m.k === 'ss-do') this.remoteDo(from, m);
+    else if (m.k === 'ss-board') this.remoteBoard(from);
+  }
+
+  // What another player did with their craft: run on the host, where the battle is.
+  remoteDo(peer, m) {
+    const R = this.remote.get(peer),
+      w = this.world;
+    if (!R || !R.me || R.me.dead) return;
+    const T = m.t ? this.find(m.t) : null;
+    if (m.a === 'volley' || m.a === 'fleet') {
+      R.target = T && !T.dead ? T : null;
+      R.sub = Number.isInteger(m.sub) ? m.sub : -1;
+      if (m.a === 'volley') R.volley();
+      else R.fleetOrder(String(m.kind));
+    } else if (m.a === 'pow' && Array.isArray(m.p) && m.p.length === R.pow.length) {
+      R.pow = m.p.map(v => Math.max(0, Math.min(4, +v || 0)));
+      R.applyPower();
+    } else if (m.a === 'cm') R.countermeasure();
+    else if (m.a === 'ab' && typeof m.kind === 'string') {
+      const at = T || (Array.isArray(m.p) ? { x: +m.p[0], y: +m.p[1] } : undefined);
+      w.useAbility(R.ent, m.kind, !!m.on, at);
+    } else if (m.a === 'hurt' && m.d > 0) {
+      const u = R.me;
+      w.damage(u, Math.min(+m.d, (u.maxHealth + (u.maxShield || 0)) * 0.5), { damageType: 'Damage_Default', attacker: null, x: u.x, y: u.y, z: u.z });
+    }
+  }
+
+  // A player launches from their side's hangar: the craft on a ready pad becomes theirs, sitting on the pad.
+  remoteBoard(peer) {
+    const w = this.world,
+      p = this.playerOf(peer),
+      D = this.game.spaceShooter?.director,
+      H = D && D.hangarOf(p.team),
+      i = H ? H.slots.findIndex((sl, k) => H.ready(k)) : -1;
+    if (i < 0) {
+      this.session.send(peer, { k: 'ss-boarded', ok: false });
+      return;
+    }
+    const sl = H.slots[i],
+      at = H.padWorld(i),
+      q = w.spawn(sl.type, p, at.x, at.y, H.yaw);
+    if (!q || !q.isSquad || !q.fighters[0]) {
+      this.session.send(peer, { k: 'ss-boarded', ok: false });
+      return;
+    }
+    for (const f of q.fighters) {
+      f.z = at.z;
+      f.speed = 0;
+      f.pitch = 0;
+      f.roll = 0;
+    }
+    H.handoff(i, q.fighters);
+    this.take(peer, q);
+    this.session.send(peer, { k: 'ss-boarded', ok: true, id: q.id, i });
+  }
+
+  // Each player's hangar: what stands on its pads, once a second.
+  sendHangars() {
+    const D = this.game.spaceShooter?.director;
+    if (!D) return;
+    for (const peer of this.peers) {
+      const team = this.playerOf(peer).team,
+        H = D.hangarOf(team);
+      if (!H) continue;
+      this.session.send(peer, { k: 'ss-hg', st: H.station.id, F: H.F, s: H.slots.map((sl, k) => [sl.type ? sl.type.name : '', H.ready(k) ? 1 : 0]) });
+    }
   }
 
   find(id) {
@@ -343,6 +523,7 @@ export class SpaceNet {
     D?.claim(e);
     e.setOrder({ kind: 'idle', now: true });
     R.prevNoAI = e.noAI;
+    R.applyPower();
     e.noAI = true;
     e.pilot = R;
     if (u !== e) u.pilot = R;
@@ -358,6 +539,7 @@ export class SpaceNet {
     const R = this.remote.get(peer);
     if (!R) return;
     this.remote.delete(peer);
+    R.letGo();
     const e = R.ent,
       u = R.me;
     if (e.pilot === R) e.pilot = null;
@@ -391,8 +573,80 @@ export class SpaceNet {
     w.launch(proj, u, tgt, th, P[0], P[1], P[2], m.d, 0, m.o || {});
   }
 
+  // Unit rows: every id in order, but only the rows that changed since they were last sent (stations, props and
+  // wrecks mostly stand still). A keyframe sends all of them.
+  packUnits(U, key) {
+    const last = (this.lastU ||= new Map()),
+      n = U.length / UNIT,
+      ids = new Float32Array(n),
+      all = bin(n * ROW),
+      bytes = new Uint8Array(all.buffer),
+      keep = [];
+    for (let i = 0, o = 0; i < n; i++, o += UNIT) {
+      const id = U[o];
+      ids[i] = id;
+      packRow(all, i * ROW, U, o);
+      // a squadron's place is its lead fighter's: the page takes it from there
+      if (U[o + 1] & 16) bytes.fill(0, i * ROW + 5, i * ROW + 23);
+      const row = bytes.subarray(i * ROW, (i + 1) * ROW),
+        prev = last.get(id);
+      let same = !key && !!prev;
+      if (same)
+        for (let k = 4; k < ROW; k++)
+          if (row[k] !== prev[k]) {
+            same = false;
+            break;
+          }
+      if (same) continue;
+      last.set(id, row.slice());
+      keep.push(i);
+    }
+    if (key) {
+      const live = new Set(ids);
+      for (const id of last.keys()) if (!live.has(id)) last.delete(id);
+    }
+    const out = new Uint8Array(keep.length * ROW);
+    keep.forEach((i, k) => out.set(bytes.subarray(i * ROW, (i + 1) * ROW), k * ROW));
+    // the list of ids goes again only when units came or went
+    const L = this.lastIds;
+    let same = !key && !!L && L.length === ids.length;
+    if (same)
+      for (let i = 0; i < ids.length; i++)
+        if (L[i] !== ids[i]) {
+          same = false;
+          break;
+        }
+    this.lastIds = ids;
+    return { ids: same ? null : ids, rows: out };
+  }
+
+  // Shot rows: a shot flying straight is sent when it is new; the page moves it on by its velocity. Homing shots,
+  // which turn, are sent every time.
+  packShots(S, key) {
+    const last = (this.lastS ||= new Map()),
+      n = S.length / SHOT_ROW,
+      ids = new Float32Array(n),
+      rows = [];
+    for (let i = 0, o = 0; i < n; i++, o += SHOT_ROW) {
+      const id = S[o];
+      ids[i] = id;
+      const prev = last.get(id);
+      if (!key && prev && prev[0] === S[o + 4] && prev[1] === S[o + 5] && prev[2] === S[o + 6] && prev[3] === S[o + 8]) continue;
+      last.set(id, [S[o + 4], S[o + 5], S[o + 6], S[o + 8]]);
+      rows.push(S.slice(o, o + SHOT_ROW));
+    }
+    if (key || last.size > n * 2 + 256) {
+      const live = new Set(ids);
+      for (const id of last.keys()) if (!live.has(id)) last.delete(id);
+    }
+    const out = new Float32Array(rows.length * SHOT_ROW);
+    rows.forEach((r, i) => out.set(r, i * SHOT_ROW));
+    return { ids, rows: out };
+  }
+
   // A page that joins needs everything: clear what the recorder thinks the pages already have.
   resend() {
+    this.keyNext = true;
     const r = this.rec;
     if (!r) return;
     r.sent.clear();
@@ -409,6 +663,8 @@ export class SpaceNet {
         this.session.send(peer, { k: 'ss-died', by: 0 });
         this.free(peer);
       }
+    for (const R of this.remote.values()) R.fleetStep();
+    if (this.steps % NET.hangar === 0) this.sendHangars();
     if (!this.rec || ++this.steps % NET.every) return;
     if (!this.peers.size) {
       this.events.length = 0;
@@ -416,12 +672,26 @@ export class SpaceNet {
       return;
     }
     const { message } = stepRecord(this.world, this.rec, this.spawns, this.events);
+    const key = this.keyNext || ++this.records % NET.key === 0;
+    this.keyNext = false;
+    const U = this.packUnits(message.units, key),
+      S = this.packShots(message.shots, key);
+    // players, build queues and pads go again only when they changed; the page keeps the last ones
+    const sent = (this.sentLists ||= {});
+    for (const f of ['players', 'queues', 'pads']) {
+      const j = JSON.stringify(message[f] || []);
+      if (!key && sent[f] === j) message[f] = undefined;
+      else sent[f] = j;
+    }
     const out = {
       k: 'ss-step',
       m: {
         ...message,
-        units: enc(message.units),
-        shots: enc(message.shots),
+        key: key ? 1 : 0,
+        ui: U.ids ? enc(U.ids) : '',
+        units: encBytes(U.rows),
+        si: enc(S.ids),
+        shots: enc(S.rows),
         points: enc(message.points),
         abilities: enc(message.abilities)
       }
@@ -462,8 +732,15 @@ export class SpaceNet {
     else if (m.k === 'ss-step') {
       if (!this.started) return;
       const r = m.m;
-      r.units = dec(r.units);
-      r.shots = dec(r.shots);
+      if (r.ui) this.ids = dec(r.ui);
+      const keep = (this.lists ||= { players: [], queues: [], pads: [] });
+      for (const f of ['players', 'queues', 'pads']) {
+        if (r[f] === undefined) r[f] = keep[f];
+        else keep[f] = r[f];
+      }
+      r.units = this.unpackUnits(this.ids || new Float32Array(0), decBytes(r.units), r.key);
+      r.shots = this.unpackShots(dec(r.si), dec(r.shots), r.key, r.time);
+      for (const f of r.fresh || []) if (!f.missile && !this.looks.has(f.def)) this.looks.set(f.def, f);
       r.points = dec(r.points);
       r.abilities = dec(r.abilities);
       this.mirror.queue.push(r);
@@ -481,11 +758,86 @@ export class SpaceNet {
       const from = m.f ? this.mirror.byW.get(m.f) : null;
       if (from) s.hurtBy = from;
       s.hurt(m.l, !!m.s, { from, x: m.x, y: m.y, z: m.z });
-    } else if (m.k === 'ss-died' && s && s.me) {
+    } else if (m.k === 'ss-boarded') {
+      this.boarding = false;
+      if (!m.ok) s?.say('No craft ready in the hangar', '#ff6a5a', 1.6);
+      else {
+        this.boardId = m.id;
+        if (this.H && this.H.slots[m.i]) this.H.handoff(m.i, []);
+      }
+    } else if (m.k === 'ss-hg') this.hangar(m);
+    else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
       if (by) s.hurtBy = by;
       this.lose();
     }
+  }
+
+  unpackUnits(ids, bytes, key) {
+    const cache = (this.cu ||= new Map()),
+      D = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let o = 0; o + ROW <= bytes.length; o += ROW) {
+      const row = unpackRow(D, o, new Float32Array(UNIT));
+      cache.set(row[0], row);
+    }
+    const out = new Float32Array(ids.length * UNIT),
+      mir = this.mirror;
+    let n = 0;
+    for (const id of ids) {
+      const row = cache.get(id);
+      if (!row) continue;
+      const o = n * UNIT;
+      out.set(row, o);
+      // a squadron row comes without a place: its lead fighter's
+      if (row[1] & 16) {
+        const q = mir.byW.get(id),
+          f = q && q.fighters && q.fighters.find(x => !x.dead),
+          fr = f && cache.get(mir.toW.get(f));
+        if (fr) {
+          out[o + 2] = fr[2];
+          out[o + 3] = fr[3];
+          out[o + 4] = fr[4];
+          out[o + 5] = fr[5];
+        } else if (q) {
+          out[o + 2] = q.x;
+          out[o + 3] = q.y;
+          out[o + 5] = q.heading || 0;
+        }
+      }
+      n++;
+    }
+    if (key) {
+      const live = new Set(ids);
+      for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
+    }
+    return out.subarray(0, n * UNIT);
+  }
+
+  unpackShots(ids, rows, key, time) {
+    const cache = (this.cs ||= new Map());
+    for (let o = 0; o < rows.length; o += SHOT_ROW) cache.set(rows[o], { row: rows.slice(o, o + SHOT_ROW), t: time });
+    const out = new Float32Array(ids.length * SHOT_ROW);
+    let n = 0;
+    for (const id of ids) {
+      const c = cache.get(id);
+      if (!c) continue;
+      const r = c.row,
+        dt = time - c.t;
+      if (dt > 0) {
+        r[1] += r[4] * dt;
+        r[2] += r[5] * dt;
+        r[3] += r[6] * dt;
+        r[7] += dt;
+        c.t = time;
+      }
+      out.set(r, n * SHOT_ROW);
+      n++;
+    }
+    if (key || cache.size > ids.length * 2 + 256) {
+      const live = new Set(ids);
+      for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
+    }
+    return out.subarray(0, n * SHOT_ROW);
   }
 
   // The host's battle as it is when this page joins: match the map's objects, drop what this page made on its own,
@@ -536,6 +888,86 @@ export class SpaceNet {
     }
   }
 
+  // The side's hangar as on the host: the same shell beside the same station, the pads stocked as there.
+  hangar(m) {
+    const w = this.world,
+      s = this.game.spaceShooter,
+      D = s && s.director;
+    if (!D) return;
+    if (!this.H || this.H.gone) {
+      const st = this.mirror.byW.get(m.st);
+      if (!st || st.dead) return;
+      const crafts = [...new Set(m.s.map(x => x[0]).filter(Boolean))].map(n => db.type(n)).filter(Boolean);
+      if (!crafts.length) return;
+      this.H = new Hangar(w, st, crafts, m.F || 30);
+      this.H.order = crafts;
+      this.H.crew = [];
+      D.hangars = new Map([[this.game.human.team, this.H]]);
+    }
+    const H = this.H;
+    m.s.forEach(([name, ready], i) => {
+      const sl = H.slots[i];
+      if (!sl) return;
+      const have = sl.type ? sl.type.name : '';
+      if (have !== name) {
+        if (name) {
+          const t = db.type(name);
+          if (t) H.stock(i, t);
+        } else H.clear(i);
+      }
+      sl.busy = ready || !sl.type ? null : 'host';
+    });
+  }
+
+  // Shooter hooks on a client: what the player does with the craft goes to the host.
+  attach(s) {
+    const w = this.world,
+      send = (a, x = {}) => {
+        if (this.own !== null) this.session.send(0, { k: 'ss-do', a, ...x });
+      },
+      aim = () => ({ t: s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0, sub: s.sub });
+    w.launch = (...a) => this.launch(...a);
+    w.damage = (t, amount) => {
+      if (t && t === s.me) send('hurt', { d: amount });
+    };
+    w.useAbility = (e, kind, on, at) => {
+      if (e !== s.ent && e !== s.me) return undefined;
+      const tid = at && !at.free && this.hostId(at);
+      send('ab', { kind, on: !!on, t: tid || 0, p: !tid && at && at.x !== undefined ? [at.x, at.y] : undefined });
+      return undefined;
+    };
+    s.volley = () => {
+      const was = s.volleyAt;
+      SS.volley.call(s);
+      if (s.volleyAt !== was) send('volley', aim());
+    };
+    s.fleetOrder = kind => {
+      SS.fleetOrder.call(s, kind);
+      send('fleet', { kind, ...aim() });
+    };
+    s.countermeasure = () => {
+      const was = s.cm;
+      SS.countermeasure.call(s);
+      if (s.cm > was) send('cm');
+    };
+    s.applyPower = () => {
+      SS.applyPower.call(s);
+      send('pow', { p: s.pow.slice() });
+    };
+    s.launch = () => {
+      if (s.state === 'deploy' && s.pick && s.pick.isHangar) {
+        if (!this.boarding) {
+          this.boarding = true;
+          this.session.send(0, { k: 'ss-board' });
+          s.say('Launching from the hangar', '#9fd6ff', 1.2);
+        }
+        return;
+      }
+      SS.launch.call(s);
+    };
+    this.shooter = s;
+  }
+
   // The client's shooter took a craft: ask the host for it and fly it here from now on.
   claim(e) {
     const id = this.hostId(e);
@@ -548,6 +980,8 @@ export class SpaceNet {
     this.mirror.netOwn.add(u);
     if (u !== e) this.mirror.netOwn.add(e);
     this.session.send(0, { k: 'ss-take', id });
+    const s = this.game.spaceShooter;
+    if (s && s.pow) this.session.send(0, { k: 'ss-do', a: 'pow', p: s.pow.slice() });
   }
 
   forget() {
@@ -577,6 +1011,7 @@ export class SpaceNet {
   launch(proj, shooter, target, th, x, y, z, damageType, _, opts) {
     const s = this.game.spaceShooter;
     if (!s || shooter !== s.me || this.own === null) return false;
+    this.bolt(proj, x, y, z, target, opts);
     const tid = target && !target.free ? this.hostId(target) : 0,
       hi = th && target && target.hardpoints ? target.hardpoints.indexOf(th) + 1 : 0;
     this.session.send(0, {
@@ -593,6 +1028,67 @@ export class SpaceNet {
     return true;
   }
 
+  // A bolt for the player's own shot, drawn at once on this page; the host's copy of it is not drawn.
+  bolt(proj, x, y, z, target, opts) {
+    const look = this.looks.get(proj.name);
+    if (!look || !target) return;
+    let dx = target.x - x,
+      dy = target.y - y,
+      dz = (target.z || 0) - z;
+    const d = Math.hypot(dx, dy, dz) || 1,
+      v = look.speed || 1;
+    dx /= d;
+    dy /= d;
+    dz /= d;
+    const range = (opts && opts.range) || d * 1.2;
+    this.bolts.push({
+      id: -++this.boltN,
+      def: proj,
+      x,
+      y,
+      z,
+      vx: dx * v,
+      vy: dy * v,
+      vz: dz * v,
+      speed: v,
+      width: look.width,
+      length: look.length,
+      r: look.r,
+      g: look.g,
+      b: look.b,
+      missile: false,
+      age: 0,
+      hidden: false,
+      fxs: null,
+      fxSeen: 0,
+      local: true,
+      life: range / v,
+      aim: target.free ? null : target
+    });
+  }
+
+  // After the mirror's frame: move the own bolts, hide the host's copies of them, keep the hangar's hand-offs going.
+  afterMirror(real) {
+    const w = this.world,
+      own = this.hostId(this.game.spaceShooter?.me) || this.lastOwnId || 0;
+    if (own) this.lastOwnId = own;
+    const B = this.bolts;
+    for (let i = B.length - 1; i >= 0; i--) {
+      const b = B[i];
+      b.x += b.vx * real;
+      b.y += b.vy * real;
+      b.z += b.vz * real;
+      b.age += real;
+      const T = b.aim,
+        hit = T && !T.dead && (T.x - b.x) ** 2 + (T.y - b.y) ** 2 + ((T.z || 0) - b.z) ** 2 < Math.max(12, T.hitRadius || 0) ** 2;
+      if (b.age > b.life || hit) B.splice(i, 1);
+    }
+    const list = w.projectiles.filter(p => !p.local && !(own && p.from === own && p.def && this.looks.has(p.def.name)));
+    for (const b of B) list.push(b);
+    w.projectiles = list;
+    this.H?.tick(real);
+  }
+
   // Every page frame on a client: fly the own craft on this page's clock and tell the host where it is.
   clientFrame(real) {
     const g = this.game,
@@ -601,6 +1097,13 @@ export class SpaceNet {
     if (this.ended && !g.over) {
       g.gameOver(this.world.teams.find(t => t.id === this.ended.winner) || null);
       return;
+    }
+    if (this.boardId !== undefined && this.boardId !== null) {
+      const e = this.mirror.byW.get(this.boardId);
+      if (e && !e.dead && s.state === 'deploy') {
+        this.boardId = null;
+        s.take(e);
+      }
     }
     const u = s.me;
     if (u && u.dead && u === this.ownUnit) this.lose();

@@ -44,6 +44,7 @@ const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
 const VOLLEY = { every: 22, settle: 1.5 };
+export { VOLLEY };
 // a ship left by its captain keeps its attitude until it moves faster than `moving` (units/s), then blends into its
 // own pose at this rate (1/s, exponential); below `done` it is drawn from its own pose again
 const SETTLE = { rate: 1.6, done: 0.002, moving: 4 };

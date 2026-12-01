@@ -741,7 +741,7 @@ class Game {
       await this.spaceNet.start();
       if (this.netClient) {
         this.mirror = this.spaceNet.mirror;
-        world.launch = (...a) => this.spaceNet.launch(...a);
+        this.spaceNet.attach(this.spaceShooter);
       }
     }
     this.last = performance.now();
@@ -2352,6 +2352,7 @@ class Game {
     if (this.mirror) {
       this.spaceNet?.clientFrame(real);
       this.mirror.frame(real);
+      this.spaceNet?.afterMirror(real);
       diag.lap('logic');
     } else if (this.lock) this.lockFrame(real);
     else if (!this.paused && !this.tacticalMovies?.pausesMode) {
