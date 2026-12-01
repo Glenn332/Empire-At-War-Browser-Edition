@@ -191,6 +191,27 @@ function scrollVelocity(v, tx, ty, accel, decel) {
   if (Math.abs(v.x) < 0.1 && Math.abs(v.y) < 0.1) v.x = v.y = 0;
 }
 
+// The game's EvaluateInGalacticContext script reads galactic perceptions from inside a battle fought for a campaign
+// and works nowhere else, so an equation that reaches it (itself or through another equation) has no galactic value.
+const TACTICAL_CONTEXT_SCRIPT = 'SCRIPT_EVALUATEINGALACTICCONTEXT';
+function needsTacticalContext(equations, name, memo) {
+  if (memo.has(name)) return memo.get(name);
+  memo.set(name, false);
+  const reaches = node => {
+    if (!Array.isArray(node)) return false;
+    if (node[0] === 'see') {
+      const seen = String(node[1]).toUpperCase(),
+        script = seen.split('.')[0];
+      if (script === TACTICAL_CONTEXT_SCRIPT) return true;
+      return equations.has(seen) && needsTacticalContext(equations, seen, memo);
+    }
+    return node.slice(1).some(reaches);
+  };
+  const result = reaches(equations.get(name));
+  memo.set(name, result);
+  return result;
+}
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -3029,8 +3050,10 @@ export class GalacticGame {
     for (const player of this.galaxy.players) {
       const brain = this.ai.controllers.get(String(player.faction || '').toUpperCase())?.brain || this.ai.shared;
       if (!brain) continue;
-      const values = {};
+      const values = {},
+        tacticalOnly = new Map();
       for (const name of brain.eq.keys()) {
+        if (needsTacticalContext(brain.eq, name, tacticalOnly)) continue;
         try {
           const v = this.ai.evaluate(name, player.faction, planet);
           if (Number.isFinite(v)) values[name] = v;

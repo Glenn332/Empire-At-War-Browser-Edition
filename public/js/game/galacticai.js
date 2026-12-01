@@ -322,6 +322,7 @@ export class GalacticMind extends Reason {
     const typeSet = (binding.typeSet ||= new Set(types));
     if (name === 'GAME.AGE') return g.time;
     if (name === 'GAME.ISSTORYCAMPAIGN') return +g.campaign.bool('Is_Story_Campaign');
+    if (name === 'GAME.ISCAMPAIGNGAME') return 1;
     if (name === 'VARIABLE_TARGET.MARKUP') return this.ai.plans.markups.get(c.player.faction)?.get(p) || 0;
     if (name === 'VARIABLE_SELF.MARKUP') return this.ai.plans.markups.get(c.player.faction)?.get(c.player.faction) || 0;
     const script = nameMatch(NAME_RE[1], name);
