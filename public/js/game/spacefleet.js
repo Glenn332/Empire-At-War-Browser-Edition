@@ -31,6 +31,19 @@ const POOLS = [
   { key: 'capital', classes: new Set(['CAPITAL', 'SUPER']), cap: C => C.capitals, wide: true }
 ];
 let BASES = null;
+// A fighter or bomber (or a squadron of them): the craft the director keeps at the quota and the player flies.
+const craftType = t => {
+  const m = unitTypeOf(t);
+  if (!m || !m.behaviors().has('FIGHTER_LOCOMOTOR')) return false;
+  const c = sizeClass(m);
+  return c === 'FIGHTER' || c === 'BOMBER';
+};
+// Fighters a type puts on the field: the members of a squadron, 1 for a lone fighter, 0 for anything else.
+const fightersIn = t => {
+  if (!t) return 0;
+  if (isSquadronType(t)) return Math.max(1, t.list('Squadron_Units').length);
+  return t.behaviors().has('FIGHTER_LOCOMOTOR') ? 1 : 0;
+};
 const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
 const shipType = t => {
   if (isSquadronType(t) || isCompanyType(t) || isUpgradeType(t) || t.bool('Is_Named_Hero')) return false;
@@ -67,9 +80,13 @@ export const isDecor = u => {
   const t = u.type;
   if (t._decor === undefined) {
     const b = t.behaviors();
-    t._decor = !t.bool('Victory_Relevant', true) && !b.has('CAPTURE_POINT') && !b.has('TACTICAL_BUILD_OBJECTS') && !t.has('Spawned_Squadron_Location_Flyout_Distances');
+    t._decorKind = !b.has('CAPTURE_POINT') && !b.has('TACTICAL_BUILD_OBJECTS') && !t.has('Spawned_Squadron_Location_Flyout_Distances');
+    // Unarmed obstacle props (docks, wrecks) count as scenery even when a mod leaves Victory_Relevant unset.
+    t._decor = t._decorKind && (!t.bool('Victory_Relevant', true) || b.has('SPACE_OBSTACLE'));
   }
-  return t._decor && !(u.garrison && u.garrison.length) && !(u.buildList && u.buildList.length);
+  // Some mods give the map's props to a map-side faction of their own (Halo's "Sarlacc") instead of Neutral.
+  const decor = t._decor || (t._decorKind && !!(u.player && u.player.team && u.player.team.mapSide));
+  return decor && !(u.garrison && u.garrison.length) && !(u.buildList && u.buildList.length);
 };
 
 export const fleetCfg = () => ({
@@ -108,6 +125,7 @@ export class SpaceDirector {
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);
     this.w.carrierGate = u => this.carrierGate(u);
+    this.w.buildGate = (p, type) => this.buildGate(p, type);
     this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
     this.w.fighterSpin = SKILL.spin[0];
@@ -125,8 +143,10 @@ export class SpaceDirector {
       if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.ticketStart, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, navyFull: false }));
       S.players.push(p);
     }
+    // Only fighter and bomber craft fill the quota and the hangar. Some mods garrison their stations with
+    // corvettes or frigates (Halo's UNSC station launches Bucklers and Stalwarts), which stay the station's own.
     const add = (S, t, n = 1) => {
-      if (!t) return;
+      if (!t || !craftType(t)) return;
       for (let i = 0; i < n; i++) S.types.push(t);
     };
     for (const u of w.units) {
@@ -137,6 +157,19 @@ export class SpaceDirector {
     for (const q of w.squads) {
       const S = !q.dead && sides.get(q.player.team);
       if (S && !S.types.includes(q.type)) add(S, q.type, q.isBomber ? 1 : 2);
+    }
+    // A side whose station launches no craft gets the fighter squadrons its station family can build.
+    for (const S of sides.values()) {
+      if (S.types.length) continue;
+      for (const u of w.units) {
+        if (u.dead || !u.isStation || u.player.team !== S.team) continue;
+        const pre = u.type.name.replace(/\d+$/, ''),
+          p = S.players.includes(u.player) ? u.player : S.players[0];
+        for (const b of basesOf()) {
+          if (b.name.replace(/\d+$/, '') !== pre) continue;
+          for (const t of buildListFor(b, p.factionName)) if (isSquadronType(t) && !S.types.includes(t)) add(S, t, t.bool('Is_Bomber') ? 1 : 2);
+        }
+      }
     }
     for (const u of w.units) {
       const S = !u.dead && sides.get(u.player.team);
@@ -1048,10 +1081,30 @@ export class SpaceDirector {
   carrierGate(u) {
     const S = this.sides && this.sides.get(u.player.team);
     if (S && S.full && S.tickets <= 0) return false;
-    return !S || this.count(S) < (this.cap || fleetCfg().cap);
+    if (!S) return true;
+    // Mods fly squadrons of up to 16 fighters, so the whole next squadron has to fit under the quota.
+    let n = 1;
+    for (const g of u.garrison || []) if (g.live.length < g.want && g.remaining !== 0) n = Math.max(n, fightersIn(g.type));
+    return this.count(S) + n <= (this.cap || fleetCfg().cap);
+  }
+
+  // The sides' AIs buy and bring in fighter squadrons only while the whole squadron fits under the quota; the
+  // director tops the field up itself, so an AI that favours fighters cannot outnumber the other side.
+  buildGate(p, type) {
+    const n = fightersIn(type),
+      S = n && this.sides && p.team && this.sides.get(p.team);
+    if (!S) return null;
+    return this.count(S) + n > (this.cap || fleetCfg().cap) ? 'Fighter quota reached' : null;
   }
 
   orderGate(u, order) {
+    // A flight the director sent after an enemy keeps going until that enemy is gone: mod scripts that keep a
+    // station's squadrons at home (the Remake's shipyard spawners re-issue guard and move orders every few
+    // seconds) would otherwise pull it back before it ever meets the other side. Attack orders still pass.
+    if (u.isSquad) {
+      const F = this.flightOf && this.flightOf.get(u);
+      return !(F && F.lead === u && order.kind !== 'attack' && !order.now && !this.bypass && F.prey && !F.prey.dead);
+    }
     if (u.isFighter || !u.isMobile || order.now || this.bypass) {
       u.orderAt = this.w.time;
       return true;
@@ -1135,6 +1188,7 @@ export class SpaceDirector {
     this.w.turnWeight = null;
     this.w.orderGate = null;
     this.w.carrierGate = null;
+    this.w.buildGate = null;
     this.w.detour = null;
     this.w.noLoops = false;
     this.w.fighterSpin = 0;

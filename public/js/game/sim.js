@@ -2292,6 +2292,7 @@ export class Squad {
   }
   setOrder(order, keepQueue = false) {
     if (this.pilot || (this.held && !order.held)) return;
+    if (this.world.orderGate && !this.world.orderGate(this, order)) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;
@@ -2868,6 +2869,9 @@ export class World {
       if (pop > 0 && p.pop + pop + this.queuedPop(p) > p.popCap) return 'Population cap reached';
     }
     if (p.lockedTech && p.lockedTech.has(type)) return 'Not available';
+    // A game mode may hold some types back (Battlefront mode keeps fighter numbers at its quota).
+    const held = this.buildGate ? this.buildGate(p, type) : null;
+    if (held) return held;
     if (p.human && !builder.isPad && builder.buildQueues) {
       const q = builder.buildQueues.get(p.id + ':' + type.str('Tactical_Production_Queue', 'Tactical_Units'));
       if (q && q.length >= db.constants.num('Max_Build_Queue', 5)) return 'Build queue full';
@@ -2997,6 +3001,7 @@ export class World {
       return null;
     }
     if (this.popRoom(p) < reinforcePop(type)) return null;
+    if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
     for (let i = 0; i < 10; i++) {
       const a = th + i * 0.6283185;
