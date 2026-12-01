@@ -20,6 +20,9 @@ const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
+// Smooth weaves instead of random hops: a side-to-side S with a slower up-and-down under it. Period (seconds) and
+// width by pilot skill (rookie, veteran, ace); a fighter you have targeted weaves slower and narrower.
+const WEAVE = { period: [7.5, 5.5, 3.6], side: [0.7, 1, 1.35], lift: 0.45, calmPeriod: 1.4, calmSide: 0.6 };
 const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 // Captained ships carry their size: turning, pitching and rolling build up and settle over `spin` seconds
 // (corvette near the low end, star destroyer near the top), and speed changes ramp their thrust in and out.
@@ -110,7 +113,7 @@ const GROUPS = [
 ];
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.5, v: 2 };
+const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.5, skill: 0.5, v: 2 };
 try {
   const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
   if (!(saved.v >= 2)) {
@@ -280,6 +283,70 @@ const CSS = `
 ${MENU_CSS}
 .ss-resume { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); z-index: 62; padding: 9px 40px; font: 600 13px ${FONT}; letter-spacing: .2em; color: #eef3f8; text-shadow: 0 1px 2px rgba(0,0,0,.9); background: linear-gradient(90deg, rgba(6,10,16,0), rgba(6,10,16,.6) 20%, rgba(6,10,16,.6) 80%, rgba(6,10,16,0)); pointer-events: none; text-transform: uppercase; }
 `;
+
+// Where a segment first enters an obstacle's look box (0..1), -1 for a miss, -2 when it starts inside; the
+// collision mesh answers for units without a box. Same model-space test as the fighter flight step.
+const _lm0 = { x: 0, y: 0, z: 0 },
+  _lm1 = { x: 0, y: 0, z: 0 };
+function toModel(o, x, y, z, out) {
+  const k = 1 / (o.scale || 1),
+    a = -((o.heading || 0) + Math.PI / 2),
+    c = Math.cos(a),
+    s = Math.sin(a),
+    P = o.pitch || 0,
+    R = o.roll || 0;
+  x -= o.x;
+  y -= o.y;
+  z -= o.z || 0;
+  let X = x * c - y * s,
+    Y = x * s + y * c,
+    Z = z;
+  if (P) {
+    const cp = Math.cos(P),
+      sp = Math.sin(P),
+      y2 = Y * cp - Z * sp;
+    Z = Y * sp + Z * cp;
+    Y = y2;
+  }
+  if (R) {
+    const cr = Math.cos(-R),
+      sr = Math.sin(-R),
+      x2 = X * cr + Z * sr;
+    Z = -X * sr + Z * cr;
+    X = x2;
+  }
+  out.x = X * k;
+  out.y = Y * k;
+  out.z = Z * k;
+  return out;
+}
+function lookStep(w, o, x0, y0, z0, x1, y1, z1) {
+  const B = o.lookBox;
+  if (!B) return o.coll ? w.meshStep(o, x0, y0, z0, x1, y1, z1, true) : -1;
+  toModel(o, x0, y0, z0, _lm0);
+  toModel(o, x1, y1, z1, _lm1);
+  const ox = _lm0.x,
+    oy = _lm0.y,
+    oz = _lm0.z;
+  if (ox >= B[0] && ox <= B[3] && oy >= B[1] && oy <= B[4] && oz >= B[2] && oz <= B[5]) return -2;
+  const d = [_lm1.x - ox, _lm1.y - oy, _lm1.z - oz],
+    p = [ox, oy, oz];
+  let t0 = 0,
+    t1 = 1;
+  for (let k = 0; k < 3; k++) {
+    if (Math.abs(d[k]) < 1e-12) {
+      if (p[k] < B[k] || p[k] > B[k + 3]) return -1;
+      continue;
+    }
+    let a = (B[k] - p[k]) / d[k],
+      c = (B[k + 3] - p[k]) / d[k];
+    if (a > c) [a, c] = [c, a];
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return -1;
+  }
+  return t0 < 1 ? t0 : -1;
+}
 
 const FOOT_HELP = [
   ['W A S D', 'Walk'],
@@ -2907,14 +2974,14 @@ export class SpaceShooter {
         inside.delete(o);
         continue;
       }
-      if (w.lookStep(o, u.x, u.y, u.z, u.x, u.y, u.z + 0.01) === -2) {
+      if (lookStep(w, o, u.x, u.y, u.z, u.x, u.y, u.z + 0.01) === -2) {
         if (inside.has(o) || !o.coll) {
           inside.add(o);
           continue;
         }
       } else inside.delete(o);
       if (inside.has(o)) continue;
-      const t = o.coll ? w.meshStep(o, u.x, u.y, u.z, ex, ey, ez, true) : w.lookStep(o, u.x, u.y, u.z, ex, ey, ez);
+      const t = o.coll ? w.meshStep(o, u.x, u.y, u.z, ex, ey, ez, true) : lookStep(w, o, u.x, u.y, u.z, ex, ey, ez);
       if (t >= 0) return o;
     }
     return null;
@@ -3240,7 +3307,7 @@ export class SpaceShooter {
     const near = G.get(Math.floor(nx / 1024) * 65536 + Math.floor(ny / 1024));
     if (!near) return null;
     const foot = (o, x, y) => {
-      if (!(o.halfLen > 0)) return o.lookBox ? w.lookStep(o, x, y, u.z, x, y, u.z + 0.01) === -2 : false;
+      if (!(o.halfLen > 0)) return o.lookBox ? lookStep(w, o, x, y, u.z, x, y, u.z + 0.01) === -2 : false;
       const c = Math.cos(-o.heading),
         sn = Math.sin(-o.heading),
         dx = x - o.x,
@@ -3784,6 +3851,14 @@ export class SpaceShooter {
       A.phase = 'extend';
       A.until = now + ATK.extend;
       A.dir = Math.random() < 0.5 ? -1 : 1;
+      // Pick the extend point once: fly out past the target and peel off to one side, then turn back.
+      const p = u.pitch || 0,
+        c = Math.cos(p),
+        fx = Math.cos(u.heading) * c,
+        fy = Math.sin(u.heading) * c;
+      A.ex = u.x + fx * 1700 - fy * 600 * A.dir;
+      A.ey = u.y + fy * 1700 + fx * 600 * A.dir;
+      A.ez = (u.z || 0) + Math.sin(p) * 800 + 200 * A.dir;
       this.attackers.delete(u);
     }
     const E = A.out,
@@ -3791,13 +3866,9 @@ export class SpaceShooter {
     if (A.phase === 'extend') {
       if (now < A.until) {
         st.mode = 'break';
-        const p = u.pitch || 0,
-          c = Math.cos(p),
-          fx = Math.cos(u.heading) * c,
-          fy = Math.sin(u.heading) * c;
-        E.x = u.x + fx * 700 - fy * 320 * A.dir;
-        E.y = u.y + fy * 700 + fx * 320 * A.dir;
-        E.z = (u.z || 0) + Math.sin(p) * 700 + 120 * A.dir;
+        E.x = A.ex;
+        E.y = A.ey;
+        E.z = A.ez;
         E.v = top;
         return E;
       }
@@ -3842,28 +3913,25 @@ export class SpaceShooter {
     if ((dx * _f.x + dy * _f.y + dz * _f.z) / d < Math.cos(EVADE.cone)) return null;
     const w = this.world,
       calm = u === this.target,
-      phase = Math.floor((w.time + (u.id % 7) * 0.31) / (calm ? CALM.every : EVADE.every));
-    let J = this.jinks.get(u);
-    if (!J) this.jinks.set(u, (J = { phase: -1, x: 0, y: 0, z: 0 }));
-    if (J.phase !== phase || (J.x - u.x) ** 2 + (J.y - u.y) ** 2 + (J.z - (u.z || 0)) ** 2 < EVADE.near * EVADE.near) {
-      J.phase = phase;
-      const h = Math.sin(phase * 12.9898 + u.id * 78.233) * 43758.5453,
-        a = (h - Math.floor(h)) * Math.PI * 2;
-      velOf(u, _v);
-      const fl = _v.length();
-      if (fl > 1) _v.divideScalar(fl);
-      else _v.set(Math.cos(u.heading), Math.sin(u.heading), 0);
-      _l.crossVectors(_v, Z);
-      if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
-      _l.normalize();
-      _u.crossVectors(_l, _v).normalize();
-      const side = EVADE.side * (calm ? CALM.side : 1),
-        cs = Math.cos(a) * side,
-        sn = Math.sin(a) * side * 0.6;
-      J.x = u.x + _v.x * EVADE.ahead + _l.x * cs + _u.x * sn;
-      J.y = u.y + _v.y * EVADE.ahead + _l.y * cs + _u.y * sn;
-      J.z = (u.z || 0) + _v.z * EVADE.ahead + _l.z * cs + _u.z * sn;
-    }
+      sk = (u.fstate && u.fstate.skill) || 0,
+      period = WEAVE.period[sk] * (calm ? WEAVE.calmPeriod : 1),
+      side = EVADE.side * WEAVE.side[sk] * (calm ? WEAVE.calmSide : 1),
+      ph = ((w.time + (u.id % 13) * 0.77) / period) * Math.PI * 2;
+    velOf(u, _v);
+    const fl = _v.length();
+    if (fl > 1) _v.divideScalar(fl);
+    else _v.set(Math.cos(u.heading), Math.sin(u.heading), 0);
+    _l.crossVectors(_v, Z);
+    if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
+    _l.normalize();
+    _u.crossVectors(_l, _v).normalize();
+    const cs = Math.sin(ph) * side,
+      sn = Math.sin(ph * 0.5 + (u.id % 5)) * side * WEAVE.lift;
+    const J = this.jinks.get(u) || { x: 0, y: 0, z: 0 };
+    this.jinks.set(u, J);
+    J.x = u.x + _v.x * EVADE.ahead + _l.x * cs + _u.x * sn;
+    J.y = u.y + _v.y * EVADE.ahead + _l.y * cs + _u.y * sn;
+    J.z = (u.z || 0) + _v.z * EVADE.ahead + _l.z * cs + _u.z * sn;
     const E = this.evadeOut;
     E.x = J.x;
     E.y = J.y;
@@ -3995,10 +4063,24 @@ export class SpaceShooter {
     cam.lookAt(p);
   }
 
+  // The HUD panels are laid out for a 1280 by 720 screen and scale with it, as the land HUD does; marks that sit
+  // on things in the world (brackets, pips, hit marks, the reticle) keep their size.
+  uiScale(W, H) {
+    return clamp(Math.min(W / 1280, H / 720), 0.55, 1.5);
+  }
+
+  scaled(g, W, H, draw) {
+    const k = this.uiScale(W, H);
+    g.save();
+    g.scale(k, k);
+    draw(W / k, H / k);
+    g.restore();
+  }
+
   overlay(g) {
     if (this.state === 'intro') return !!this.introAt;
     if (this.state === 'foot') {
-      this.drawFoot(g, this.r.width, this.r.height);
+      this.scaled(g, this.r.width, this.r.height, (w, h) => this.drawFoot(g, w, h));
       return true;
     }
     if (this.state !== 'fly' && this.state !== 'dead') return false;
@@ -4009,9 +4091,11 @@ export class SpaceShooter {
     g.lineJoin = 'round';
     if (this.state === 'dead') {
       this.drawPain(g, W, H);
-      label(g, 'Shot down', W / 2, H * 0.42, { size: 28, color: COL.foeHot, align: 'center', spacing: 0.2 });
-      if (this.killer) label(g, this.killer, W / 2, H * 0.42 + 34, { size: 13, color: COL.dim, align: 'center', spacing: 0.16 });
-      this.drawFeed(g, W, H);
+      this.scaled(g, W, H, (w, h) => {
+        label(g, 'Shot down', w / 2, h * 0.42, { size: 28, color: COL.foeHot, align: 'center', spacing: 0.2 });
+        if (this.killer) label(g, this.killer, w / 2, h * 0.42 + 34, { size: 13, color: COL.dim, align: 'center', spacing: 0.16 });
+        this.drawFeed(g, w, h);
+      });
       g.restore();
       return true;
     }
@@ -4024,24 +4108,26 @@ export class SpaceShooter {
     this.drawMarkers(g, W, H);
     if (this.kind === 'fighter') this.drawFighterHud(g, W, H);
     else {
-      this.drawShipHud(g, W, H);
+      this.scaled(g, W, H, (w, h) => this.drawShipHud(g, w, h));
       this.drawHitMarks(g, W / 2, H / 2);
     }
-    this.drawBounds(g, W, H);
-    this.drawDock(g, W, H);
-    this.drawTargetPanel(g, W, H);
-    this.drawRadar(g, W, H);
-    this.drawStatus(g, W, H);
-    this.drawWeapons(g, W, H);
-    this.drawPower(g, W, H);
-    this.drawAbilities(g, W, H);
     this.drawHurtArcs(g, W, H);
     this.drawKillMarks(g, W, H);
-    this.drawPopups(g, W, H);
-    this.drawFeed(g, W, H);
-    this.drawWarnings(g, W, H);
     this.drawPain(g, W, H);
-    this.drawTickets(g);
+    this.scaled(g, W, H, (w, h) => {
+      this.drawBounds(g, w, h);
+      this.drawDock(g, w, h);
+      this.drawTargetPanel(g, w, h);
+      this.drawRadar(g, w, h);
+      this.drawStatus(g, w, h);
+      this.drawWeapons(g, w, h);
+      this.drawPower(g, w, h);
+      this.drawAbilities(g, w, h);
+      this.drawPopups(g, w, h);
+      this.drawFeed(g, w, h);
+      this.drawWarnings(g, w, h);
+      this.drawTickets(g);
+    });
     g.restore();
     return true;
   }
@@ -4256,6 +4342,11 @@ export class SpaceShooter {
       g.stroke();
       g.fill();
       if (!fighter && d < reach * 0.35) label(g, o.name, _s.x, _s.y - r - 6, { size: 9, color: col, align: 'center', spacing: 0.1 });
+      if (foe && o.isFighter && o.fstate && o.fstate.skill === 2) {
+        g.globalAlpha = Math.max(a, 0.8);
+        label(g, 'Ace', _s.x, _s.y - r - 6, { size: 8, color: COL.warn, align: 'center', spacing: 0.12 });
+        g.globalAlpha = a;
+      }
       if (foe && o.squad && o.squad.target === this.ent) {
         g.fillStyle = COL.foe;
         g.beginPath();
@@ -4450,7 +4541,7 @@ export class SpaceShooter {
     g.beginPath();
     g.arc(px, py, 3, 0, Math.PI * 2);
     g.fill();
-    this.drawGauges(g, W, H);
+    this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
   }
 
   drawGauges(g, W, H) {

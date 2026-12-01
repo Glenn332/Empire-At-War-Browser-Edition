@@ -2085,7 +2085,11 @@ export class Squad {
         lock: undefined,
         dog: undefined,
         move: undefined,
-        fireAt: null
+        fireAt: null,
+        yawRate: 0,
+        spin: 0,
+        skill: 0,
+        tg: undefined
       };
       this.fighters.push(u);
       world.units.push(u);
@@ -7617,6 +7621,34 @@ export class World {
     out.x = o.x;
     out.y = o.y;
     out.z = o.z;
+    if (this.smoothTail) {
+      // Battlefront mode: chase where the partner will be, and let the chase point drift rather than jump, so a
+      // weaving target does not set the whole furball twitching.
+      const d = Math.hypot(o.x - u.x, o.y - u.y, o.z - u.z),
+        t = Math.min(1.2, d / Math.max(60, u.speed || 60)),
+        c = Math.cos(o.heading || 0),
+        s = Math.sin(o.heading || 0),
+        p = Math.cos(o.pitch || 0),
+        sp = o.speed || 0;
+      out.x += c * p * sp * t;
+      out.y += s * p * sp * t;
+      out.z += Math.sin(o.pitch || 0) * sp * t;
+      const st = u.fstate,
+        g = st.tg || (st.tg = { x: out.x, y: out.y, z: out.z, o });
+      if (g.o !== o) {
+        g.o = o;
+        g.x = out.x;
+        g.y = out.y;
+        g.z = out.z;
+      }
+      const k = Math.min(1, (3 / LOGIC_FPS) * this.smoothTail);
+      g.x += (out.x - g.x) * k;
+      g.y += (out.y - g.y) * k;
+      g.z += (out.z - g.z) * k;
+      out.x = g.x;
+      out.y = g.y;
+      out.z = g.z;
+    }
     out.v = (o.x - u.x) ** 2 + (o.y - u.y) ** 2 + (o.z - u.z) ** 2 < mf * mf ? low : o.speed;
     return out;
   }

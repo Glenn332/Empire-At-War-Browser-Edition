@@ -403,6 +403,7 @@ function buildSettings(ss) {
   check('Aim assist', () => C.assist, cfg('assist', 'optSpaceAssist'));
   range('Sticky aim strength', 0, 200, 10, () => Math.round((C.sticky ?? 0.5) * 100), cfg('sticky', 'optSpaceSticky', 100), v => (v ? `${v}%` : 'Off'));
   group('Battle');
+  range('Enemy pilot skill', 0, 100, 10, () => Math.round((C.skill ?? 0.5) * 100), cfg('skill', 'optSpaceSkill', 100), v => (v <= 20 ? `Rookies ${v}%` : v >= 80 ? `Aces ${v}%` : `${v}%`));
   range('Fighters per side', 10, 150, 5, () => Math.round(+globalThis.spaceShooterCap || 50), global('spaceShooterCap', 'swr-space-cap', 'optSpaceCap'), v => String(v));
   range('Warships per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 6), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));
   range('Tickets', 100, 4000, 50, () => Math.round(+globalThis.spaceShooterTickets || 1200), global('spaceShooterTickets', 'swr-space-tickets', 'optSpaceTickets'), v => String(v));

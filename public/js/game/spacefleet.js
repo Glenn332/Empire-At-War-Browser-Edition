@@ -4,6 +4,13 @@ import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
+// AI pilots: rookies swing into turns slowly and weave lazily, aces turn crisply and weave hard. `share` gives the
+// veteran and ace odds at the lowest and highest Enemy pilot skill setting.
+export const SKILL = {
+  spin: [0.55, 0.42, 0.3],
+  vet: [0.1, 0.4],
+  ace: [0.02, 0.2]
+};
 const FILL = { every: 0.6, out: 260 };
 const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
@@ -86,6 +93,8 @@ export class SpaceDirector {
     this.w.orderGate = (u, order) => this.orderGate(u, order);
     this.w.detour = (u, gx, gy, gz) => this.detour(u, gx, gy, gz);
     this.w.noLoops = true;
+    this.w.fighterSpin = SKILL.spin[0];
+    this.w.smoothTail = 1;
     this.w.rollScale = PACE.roll;
     this.w.liftScale = PACE.lift;
   }
@@ -309,6 +318,15 @@ export class SpaceDirector {
         continue;
       }
       this.baseTurn.set(u, u.turnRate);
+      if (u.fstate) {
+        const k = clamp((this.s && this.s.cfg ? this.s.cfg.skill ?? 0.5 : 0.5), 0, 1),
+          ace = SKILL.ace[0] + (SKILL.ace[1] - SKILL.ace[0]) * k,
+          vet = SKILL.vet[0] + (SKILL.vet[1] - SKILL.vet[0]) * k,
+          h = Math.sin(u.id * 91.17 + 7.3) * 43758.5453,
+          r = h - Math.floor(h);
+        u.fstate.skill = r < ace ? 2 : r < ace + vet ? 1 : 0;
+        u.fstate.spin = SKILL.spin[u.fstate.skill];
+      }
       u.maxSpeed *= PACE.speed;
       u.minSpeed *= PACE.speed;
       u.turnRate *= PACE.turn;
@@ -937,6 +955,8 @@ export class SpaceDirector {
     this.w.orderGate = null;
     this.w.detour = null;
     this.w.noLoops = false;
+    this.w.fighterSpin = 0;
+    this.w.smoothTail = 0;
     this.w.rollScale = 1;
     this.w.liftScale = 1;
   }
