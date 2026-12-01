@@ -9,6 +9,8 @@ mod discord;
 mod fonts;
 mod gog;
 mod invite;
+#[cfg(desktop)]
+mod lan;
 mod nightly;
 mod procstats;
 mod report;
@@ -654,6 +656,12 @@ impl Server {
                 Err(error) => text(400, &error),
             };
         }
+        if p == "/api/lan/info" {
+            #[cfg(desktop)]
+            return json(&lan::info());
+            #[cfg(mobile)]
+            return json(&serde_json::json!({ "ok": false }));
+        }
         if p == "/api/app" {
             let i = app.package_info();
             return json(&serde_json::json!({ "name": i.name, "version": i.version.to_string() }));
@@ -1110,6 +1118,8 @@ pub fn run() {
         })
         .setup(move |app| {
             audio::name_sessions("Empire at War Browser Edition");
+            #[cfg(desktop)]
+            lan::start(app.package_info().version.to_string());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                 .title("Empire at War Browser Edition")
                 .inner_size(1600.0, 900.0)

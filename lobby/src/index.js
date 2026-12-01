@@ -58,7 +58,12 @@ const cors = (req, env) => {
     .split(',')
     .map(s => s.trim())
     .filter(Boolean);
-  const ok = !origin || allowed.some(a => allows(a, origin)) || /^https?:\/\/(localhost|127\.0\.0\.1|swr\.localhost)(:\d+)?$/.test(origin);
+  const ok =
+    !origin ||
+    allowed.some(a => allows(a, origin)) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1|swr\.localhost)(:\d+)?$/.test(origin) ||
+    origin === 'swr://localhost';
+  // swr://localhost: the macOS app's page (WKWebView keeps the custom scheme where WebView2 maps it to http://swr.localhost)
   return { ok, headers: ok && origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {} };
 };
 

@@ -1,4 +1,5 @@
 import { LOBBY } from './deploy.js';
+import { inApp } from './platform.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const DIRECT_TIMEOUT = 8000;
@@ -46,8 +47,40 @@ export function lobbyUrl() {
   return LOBBY;
 }
 
+// The desktop app runs a small server of its own (src-tauri/src/lan.rs): it hosts LAN games, and it passes
+// the internet lobby's traffic on, so the macOS app (page origin swr://localhost) reaches the lobby exactly as
+// the Windows app (http://swr.localhost) does.
+export async function lanInfo() {
+  const r = await fetch('/api/lan/info', { cache: 'no-store' });
+  if (!r.ok) throw new Error('LAN service: ' + r.status);
+  return r.json();
+}
+let bridgePort = 0;
+let bridgeAsk = null;
+export function bridgeReady() {
+  if (!inApp()) return Promise.resolve(0);
+  if (bridgePort) return Promise.resolve(bridgePort);
+  // the server binds its port while the page loads: give it a few seconds
+  return (bridgeAsk ||= (async () => {
+    for (let i = 0; i < 20 && !bridgePort; i++) {
+      try {
+        const info = await lanInfo();
+        if (info.ok && info.port) bridgePort = info.port;
+      } catch {}
+      if (!bridgePort) await new Promise(r => setTimeout(r, 250));
+    }
+    bridgeAsk = null;
+    return bridgePort;
+  })());
+}
+// where a lobby is really reached: the official lobby goes through the app's bridge when there is one
+export function transport(base = lobbyUrl()) {
+  return inApp() && bridgePort && base === LOBBY ? `http://127.0.0.1:${bridgePort}/cloud` : base;
+}
+
 export async function listGames() {
-  const r = await fetch(lobbyUrl() + '/lobbies', { cache: 'no-store' });
+  await bridgeReady();
+  const r = await fetch(transport() + '/lobbies', { cache: 'no-store' });
   if (!r.ok) throw new Error('lobby service: ' + r.status);
   return r.json();
 }
@@ -114,7 +147,8 @@ class Link {
     this.peer = peer;
     this.mode = 'connecting';
     this.queue = [];
-    this.pc = new RTCPeerConnection({ iceServers: STUN });
+    // on a LAN the two machines see each other: no STUN, and the relay (the host's app) is close if it's needed
+    this.pc = new RTCPeerConnection({ iceServers: session.local ? [] : STUN });
     this.pc.onicecandidate = e => {
       if (e.candidate) this.signal({ ice: e.candidate.toJSON() });
     };
@@ -134,9 +168,12 @@ class Link {
     } else {
       this.pc.ondatachannel = e => (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel));
     }
-    this.timer = setTimeout(() => {
-      if (this.mode === 'connecting') this.useRelay();
-    }, DIRECT_TIMEOUT);
+    this.timer = setTimeout(
+      () => {
+        if (this.mode === 'connecting') this.useRelay();
+      },
+      session.local ? DIRECT_TIMEOUT / 2 : DIRECT_TIMEOUT
+    );
   }
 
   signal(d) {
@@ -260,7 +297,11 @@ export class NetSession extends Emitter {
     this.tries = new Map();
   }
 
-  connect(gameId, { host, name, gated = false }) {
+  // server: a LAN game's lobby, the host's app (http://<address>:<port>); without it, the internet lobby
+  async connect(gameId, { host, name, gated = false, server = null }) {
+    this.server = server ? String(server).replace(/\/$/, '') : null;
+    this.local = !!this.server;
+    if (!this.local) await bridgeReady();
     this.host = !!host;
     this.gated = this.host && !!gated;
     this.gameId = gameId;
@@ -272,7 +313,7 @@ export class NetSession extends Emitter {
   }
 
   open(resolve = null, reject = null) {
-    const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
+    const base = (this.server || transport()).replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
     const url =
       base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
     const ws = (this.ws = new WebSocket(url));
@@ -463,15 +504,18 @@ export class NetSession extends Emitter {
 }
 
 export class Hall extends Emitter {
-  constructor(name) {
+  // lan: the hall of the local network (the app's own server) rather than the internet one
+  constructor(name, { lan = false } = {}) {
     super();
     this.name = name;
+    this.lan = lan;
     this.closed = false;
-    this.connect();
+    bridgeReady().then(() => this.connect());
   }
   connect() {
     if (this.closed) return;
-    const ws = (this.ws = new WebSocket(lobbyUrl().replace(/^http/, 'ws') + '/hall?name=' + encodeURIComponent(this.name)));
+    const base = this.lan ? `http://127.0.0.1:${bridgePort}` : transport();
+    const ws = (this.ws = new WebSocket(base.replace(/^http/, 'ws') + '/hall?name=' + encodeURIComponent(this.name)));
     ws.onmessage = e => {
       let m;
       try {
