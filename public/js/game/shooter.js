@@ -3465,6 +3465,8 @@ export class Shooter {
     }
     const list = this.dmgNums;
     if (list && list.length) {
+      // the camera was placed this frame: bring its view matrix up to date before projecting (drawTags does the same)
+      cam.updateMatrixWorld();
       const W = innerWidth,
         H = innerHeight;
       for (let i = list.length - 1; i >= 0; i--) {
