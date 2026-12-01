@@ -763,6 +763,7 @@ export class SpaceNet {
       if (!m.ok) s?.say('No craft ready in the hangar', '#ff6a5a', 1.6);
       else {
         this.boardId = m.id;
+        this.boardSlot = m.i;
         if (this.H && this.H.slots[m.i]) this.H.handoff(m.i, []);
       }
     } else if (m.k === 'ss-hg') this.hangar(m);
@@ -1103,6 +1104,15 @@ export class SpaceNet {
       if (e && !e.dead && s.state === 'deploy') {
         this.boardId = null;
         s.take(e);
+        // lift off the pad and out of the hangar mouth, as a craft boarded on the host does
+        const H = this.H,
+          sl = H && H.slots[this.boardSlot];
+        if (sl && s.me) {
+          const cam = s.r.camera,
+            lz = sl.rest || H.F * 0.2;
+          s.home = { H, i: this.boardSlot };
+          s.lift = { H, i: this.boardSlot, t: 0, lx: sl.x, ly: sl.y, lz, z0: lz, v: 0, cam0: { p: cam.position.clone(), q: cam.quaternion.clone() } };
+        }
       }
     }
     const u = s.me;
