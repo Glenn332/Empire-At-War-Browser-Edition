@@ -5,7 +5,7 @@
 // where it is and what it fires; the host puts the craft there, launches its shots and deals all the damage.
 import { db } from '../gamedata.js';
 import { NetSession } from '../net.js';
-import { Unit } from './sim.js';
+import { Unit, Squad } from './sim.js';
 import { SpaceRecorder, UNIT, SHOT as SHOT_ROW } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
@@ -317,6 +317,13 @@ export class SpaceNet {
       const en = spawn.apply(w, a);
       if (en) sp.push(this.spawnRec(en));
       return en;
+    };
+    // Battlefront mode flies a squadron's fighters as single-fighter squadrons: the pages split theirs the same way
+    const split = w.splitSquad;
+    w.splitSquad = q => {
+      const out = split.call(w, q);
+      if (out && out.length) ev.push(['net', 'split', [q.id, out.map(n => [n.id, n.fighters[0] ? n.fighters[0].id : 0])]]);
+      return out;
     };
     const play = Unit.prototype.playAnim,
       rest = Unit.prototype.restPose;
@@ -714,6 +721,20 @@ export class SpaceNet {
     mirror.tick = TICK * NET.every;
     mirror.netOwn = new Set();
     this.mirror = mirror;
+    // the host's own events ('net') are played right after their record: a squadron that arrived and split in the
+    // same step is on this page by then
+    const apply = mirror.apply.bind(mirror);
+    mirror.apply = m => {
+      const mine = [];
+      if (m.events && m.events.length) {
+        const rest = [];
+        for (const e of m.events) (e[0] === 'net' ? mine : rest).push(e);
+        m.events = rest;
+      }
+      const r = apply(m);
+      for (const e of mine) this.netEvent(e[1], e[2]);
+      return r;
+    };
   }
 
   fromMirror(m) {
@@ -841,6 +862,35 @@ export class SpaceNet {
     return out.subarray(0, n * SHOT_ROW);
   }
 
+  netEvent(name, a) {
+    if (name !== 'split' || !Array.isArray(a)) return;
+    const w = this.world,
+      mir = this.mirror,
+      q = mir.byW.get(a[0]);
+    if (!q || !q.isSquad) return;
+    for (const [qid, fid] of a[1] || []) {
+      if (mir.byW.has(qid)) continue;
+      const f = mir.byW.get(fid);
+      if (!f || f.dead) continue;
+      const from = f.squad || q,
+        i = from.fighters.indexOf(f);
+      if (i >= 0) from.fighters.splice(i, 1);
+      const n = new Squad(w, q.type, q.player, f.x, f.y, f.heading, true);
+      n.fighters.push(f);
+      f.squad = n;
+      f.member = 0;
+      n.size = 1;
+      n.speed = f.maxSpeed;
+      n.sizeClass = f.sizeClass;
+      n.carrier = q.carrier;
+      n.noAI = true;
+      w.squads.push(n);
+      mir.match(qid, n);
+      (q.split ||= []).push(n);
+    }
+    q.size = Math.max(1, q.fighters.length);
+  }
+
   // The host's battle as it is when this page joins: match the map's objects, drop what this page made on its own,
   // put down everything else.
   begin(m) {
@@ -858,9 +908,13 @@ export class SpaceNet {
       mir.match(hid, u);
       keep.add(u);
     }
-    for (const q of [...w.squads]) if (!q.dead) for (const f of [...q.fighters]) if (!f.dead) w.removeUnit(f);
+    for (const q of [...w.squads]) {
+      for (const f of [...q.fighters]) if (!f.dead) w.removeUnit(f);
+      q.fighters.length = 0;
+      q.dead = true;
+    }
     for (const u of [...w.units]) if (!keep.has(u) && !u.dead) w.removeUnit(u);
-    w.squads = w.squads.filter(q => !q.dead && q.fighters.length);
+    w.squads = [];
     for (const s of m.list) this.place(s);
     const me = w.players.find(p => p.id === m.me);
     if (me && me !== g.human) {
