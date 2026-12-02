@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { openGame } from './megfs.mjs';
 
 // A destroyed hardpoint of the player's ship asks the audio for its SFXEvent_Hardpoint_Destroyed line and says
-// whether the hardpoint was a weapon, which "Fewer weapon-loss announcements" (Tweaks) goes by.
+// the hardpoint's kind, which "Limit repeated hardpoint-loss announcements" (Tweaks) goes by.
 let gameDir = process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
 for (let up = new URL('../../../', import.meta.url); !existsSync(gameDir) && up.pathname.split('/').length > 3; up = new URL('../', up))
   gameDir = fileURLToPath(new URL('Star Wars Empire at War', up));
@@ -47,7 +47,7 @@ const T = n => {
 const nothing = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), apply: () => undefined });
 const heard = [];
 const audio = new Proxy(
-  { hardpointLost: (player, name, from, weapon) => heard.push({ player, name, from, weapon }) },
+  { hardpointLost: (player, name, from, kind) => heard.push({ player, name, from, kind }) },
   { get: (t, k) => t[k] || nothing[k] }
 );
 
@@ -76,12 +76,12 @@ w.destroyHardpoint(mc, first(mc, 'HARD_POINT_WEAPON_LASER'), null);
 // Plain values only: a failed deepEqual prints both sides in full (Node inspects them with no array limit), and a
 // player or unit reaches the whole world, its scene and every loaded model.
 assert.deepEqual(
-  heard.map(h => [h.player === empire, h.name, h.from === sd, h.weapon]),
+  heard.map(h => [h.player === empire, h.name, h.from === sd, h.kind]),
   [
-    [true, line(sd, 'HARD_POINT_WEAPON_LASER'), true, true],
-    [true, line(sd, 'HARD_POINT_ENGINE'), true, false]
+    [true, line(sd, 'HARD_POINT_WEAPON_LASER'), true, 'HARD_POINT_WEAPON_LASER'],
+    [true, line(sd, 'HARD_POINT_ENGINE'), true, 'HARD_POINT_ENGINE']
   ],
-  "the player's own turbolaser is a weapon, the engine is not, and the computer's ship says nothing"
+  "the player's own ship names each lost hardpoint's kind, and the computer's ship says nothing"
 );
 
-console.log('hardpoint loss: the line, the ship and whether it was a weapon go to the audio');
+console.log('hardpoint loss: the line, the ship and the hardpoint kind go to the audio');
