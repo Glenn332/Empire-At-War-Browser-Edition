@@ -59,13 +59,22 @@ pause.onclick = () => {
 };
 ui.click('b_play_pause', true);
 assert.equal(silentForced, true, 'A forced native click while paused is marked silent');
-let virtualPauses = 0;
+let virtualPauses = 0,
+  commit = null,
+  committed = 0;
 const soundCount = sounds.length;
-game.scriptPauseToggle = () => (++virtualPauses, true);
+pause.onclick = () => committed++;
+game.scriptPauseToggle = done => (++virtualPauses, (commit = done), true);
 ui.click('b_play_pause', true);
 assert.equal(virtualPauses, 1);
-assert.equal(game.paused, true, 'A virtual pause leaves the galaxy paused');
+assert.equal(game.paused, true, 'A pause trial leaves the galaxy paused');
 assert.equal(sounds.length, soundCount, 'and does not press or sound the native button');
+assert.equal(committed, 0);
+assert.equal(typeof commit, 'function', 'the trial gets the real press to carry out if the script never takes it back');
+commit();
+assert.equal(committed, 1, 'committing presses the native button once');
+assert.deepEqual(signals, ['B_PLAY_PAUSE'], 'as a forced press, with no story signal');
+assert.equal(ui.forcedNativeDepth, 0);
 delete game.scriptPauseToggle;
 pause.onclick = () => {
   game.paused = !game.paused;

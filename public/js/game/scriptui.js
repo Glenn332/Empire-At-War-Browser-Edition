@@ -384,10 +384,7 @@ export class ScriptUI {
     // player's screen only; the other players keep their own filters.
     const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
-    // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: keep the galaxy
-    // paused instead of flashing the pause shell, sounds and music.
-    if (forced && key === 'B_PLAY_PAUSE' && this.game.scriptPauseToggle?.()) return true;
-    if (native) {
+    const pressNative = () => {
       this.forcedNativeDepth++;
       const silent = this.game.scriptClickSilent;
       if (this.game.paused) this.game.scriptClickSilent = true;
@@ -397,6 +394,13 @@ export class ScriptUI {
         this.forcedNativeDepth--;
         this.game.scriptClickSilent = silent;
       }
+    };
+    // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: the galaxy stays
+    // paused while the script gets a short trial, and the press is carried out for real if the script does not take it
+    // back (GalacticGame.scriptPauseToggle).
+    if (native && forced && key === 'B_PLAY_PAUSE' && this.game.scriptPauseToggle?.(pressNative)) return true;
+    if (native) {
+      pressNative();
       return true;
     }
     if (!forced && !net) this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
