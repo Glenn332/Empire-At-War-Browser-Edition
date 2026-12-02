@@ -47,6 +47,7 @@ import {
 } from './projflight.js';
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
+import { formation, slotAt, laidOut } from './placelayout.js';
 import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
@@ -264,6 +265,33 @@ export function footprintOf(type) {
   }
   if (r > 0 || !type.str('Space_Model_Name')) type._footprint = r || 40;
   return r || 40;
+}
+
+// The room a unit of a group called in together takes: a circle round its origin that holds the whole model, a
+// squadron's fighters at their offsets, or a company's ships on one spot.
+function callInRadius(type) {
+  if (isSquadronType(type)) {
+    const offsets = type.tuples('Squadron_Offsets');
+    return Math.max(
+      40,
+      ...type.list('Squadron_Units').map((n, i) => {
+        const t = db.type(n),
+          o = offsets[i] || [];
+        return t ? Math.hypot(+o[0] || 0, +o[1] || 0) + footprintOf(t) : 0;
+      })
+    );
+  }
+  if (isCompanyType(type)) return Math.max(40, ...companySpaceUnits(type).map(callInRadius));
+  return Math.max(40, footprintOf(type));
+}
+
+// A spot for every unit waiting in a call-in pool: the formation of the player's reinforcement hand round the call-in
+// point, facing the way the ships arrive, with the gap the hand leaves between them.
+function callInSlots(pool, at, heading) {
+  const list = pool.filter(e => e && e.type),
+    types = list.map(e => e.type);
+  const { pts } = laidOut(types, types.map(callInRadius), 0, r => formation(r, 30).map(o => slotAt(o, at.x, at.y, heading)));
+  return new Map(list.map((e, i) => [e, pts[i]]));
 }
 
 // A build pad raises what it builds in place. Besides pads without health of their own and types named as pads, any
@@ -3013,10 +3041,15 @@ export class World {
     if (this.popRoom(p) < reinforcePop(type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
+    // The units of one call-in come down in the hand's formation, each in its own slot round the call-in point. One
+    // after another on the point itself, each landed on the one before: a ship still coming out of hyperspace does
+    // not block the arrival test. A blocked slot is searched round as the point was.
+    st.slots ||= callInSlots(pool, at, th);
+    const home = st.slots.get(entry) || at;
     for (let i = 0; i < 10; i++) {
       const a = th + i * 0.6283185;
-      const x = Math.min(this.max.x, Math.max(this.min.x, at.x - Math.cos(a) * st.r));
-      const y = Math.min(this.max.y, Math.max(this.min.y, at.y - Math.sin(a) * st.r));
+      const x = Math.min(this.max.x, Math.max(this.min.x, home.x - Math.cos(a) * st.r));
+      const y = Math.min(this.max.y, Math.max(this.min.y, home.y - Math.sin(a) * st.r));
       if (!this.cantReinforce(p, x, y, footprintOf(type), type, th)) {
         pool.pop();
         const k = p.reinforcements.indexOf(type),
