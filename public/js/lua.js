@@ -106,7 +106,7 @@ end
 function getfenv() return _G end
 `;
 
-const RUN_LIMIT = 1e9,
+const RUN_LIMIT = 5e7,
   RUN_EVERY = 100e3,
   CIST_OAH = 1,
   CIST_YPCALL = 16,

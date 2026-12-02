@@ -20,21 +20,9 @@ const { loadCampaignData, startingGalaxy, isHumanFaction } = await import('../pu
   { GalacticStoryHost } = await import('../public/js/game/galacticstory.js'),
   { GalacticAI } = await import('../public/js/game/galacticai.js'),
   { pauseGalactic } = await import('../public/js/game/galacticpause.js'),
-  { loadHeroAttach, heroAttachRefused } = await import('../public/js/game/heroattach.js'),
+  { typesPresent } = await import('../public/js/game/evaluatetypelist.js'),
   { seedSim } = await import('../public/js/game/simrandom.js');
 seedSim(20261124);
-
-// 1. heroattach.js reads Min/MaxPlanAttachCost from the hero scripts (the regex lost its backslashes).
-await loadHeroAttach();
-{
-  let refusing = 0;
-  for (const t of db.types.values()) {
-    if (heroAttachRefused(t, 1)) refusing++;
-  }
-  assert(refusing > 0, 'a hero script with MinPlanAttachCost refuses a plan that costs 1 credit');
-  const tooBig = [...db.types.values()].filter(t => heroAttachRefused(t, 1e12) && !heroAttachRefused(t, 1));
-  assert(tooBig.length >= 0);
-}
 
 const data = await loadCampaignData(),
   campaign = data.campaigns.get('KNOWNSMALL_ERA_1_EMPIRE') || [...data.campaigns.values()][0],
@@ -177,6 +165,28 @@ neutralPlanet.owner = null;
 {
   assert.equal(story.ownerPlayer(null).Is_Neutral(), true);
   assert.equal(story.ownerPlayer(galaxy.active).Is_Neutral(), false);
+}
+
+// 8. EvaluateTypeList answers each entry of a weighted type list, in the order the script gave them, for what the
+// opponents of the player have at the target; categories and unit types both count.
+{
+  const { factionRelated } = await import('../public/js/game/galacticforces.js'),
+    opposes = (faction, owner) => factionRelated(faction, owner, false),
+    fleet = galaxy.fleets.find(f => !f.leg && f.units.length && galaxy.players.some(p => opposes(p.faction, f.owner))),
+    planet = galaxy.planets[fleet.planet],
+    opponent = galaxy.players.map(p => p.faction).find(f => opposes(f, fleet.owner)),
+    shipType = fleet.units[0].type,
+    list = ai.plans.weighted();
+  list.Parse(['Fighter', shipType.name, 'Super'], [2, 5, 1]);
+  assert.deepEqual(
+    list.__order.map(entry => entry.type?.name || entry.category),
+    ['FIGHTER', shipType.name, 'SUPER'],
+    'the entries keep their order and their category names'
+  );
+  const answer = typesPresent(galaxy, opponent, planet, list);
+  assert.equal(answer.length, 3);
+  assert.equal(answer[1], true, 'a listed unit type of the fleet in orbit is found for its opponent');
+  assert.deepEqual(typesPresent(galaxy, fleet.owner, planet, list)[1], false, 'own units do not count');
 }
 console.log('ok');
 process.exit(0);

@@ -90,8 +90,19 @@ function serveStatic(req, res, rel) {
   });
 }
 
-const games = { foc: game && { game, fonts: new NativeFonts(game) }, eaw: null };
+const games = { foc: game && { game, fonts: new NativeFonts(game) }, eaw: null, baseFoc: null, baseEaw: null };
+// ?base: the install's own file, without the mounted mods (to tell a mod's changed file from a copy of the original)
+function baseGameFor(url) {
+  const eaw = url.searchParams.get('game') === 'eaw',
+    slot = eaw ? 'baseEaw' : 'baseFoc';
+  if (!games[slot]) {
+    const g = openGame(GAME, [], eaw ? { expansion: false } : undefined);
+    games[slot] = { game: g, fonts: null };
+  }
+  return games[slot];
+}
 function gameFor(url) {
+  if (game && MODS.length && url.searchParams.has('base')) return baseGameFor(url);
   if (!game || url.searchParams.get('game') !== 'eaw') return games.foc;
   if (!games.eaw) {
     const g = openGame(GAME, MODS, { expansion: false });

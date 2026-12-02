@@ -1,4 +1,4 @@
-import { heroAttachRefused } from './heroattach.js';
+import { typesPresent } from './evaluatetypelist.js';
 import { simRandom } from './simrandom.js';
 import { db, isCategoryList } from '../gamedata.js';
 import { forceKind, placeStartingForce } from './galaxy.js';
@@ -222,15 +222,19 @@ export class GalacticPlanning {
   weighted() {
     const types = [],
       kinds = [],
+      order = [],
       add = (name, weight) => {
-        const t = name?.__type || db.type(String(name));
-        (t ? types : kinds).push([t || key(name), +weight || 0]);
+        const t = name?.__type || db.type(String(name)),
+          value = +weight || 0;
+        (t ? types : kinds).push([t || key(name), value]);
+        order.push(t ? { type: t, weight: value } : { category: key(name), weight: value });
       };
     return {
       __wrap: true,
       __name: 'WeightedTypeList',
       __weighted: types,
       __kinds: kinds,
+      __order: order,
       Is_Valid: () => true,
       Add_Type: add,
       Parse: (names, weights) => {
@@ -256,6 +260,8 @@ export class GalacticPlanning {
       WeightedTypeList: { __wrap: true, Create: () => this.weighted() },
       EvaluatePerception: (name, owner, target) =>
         this.ai.evaluate(name, owner?.__faction || inst.ai?.player.faction, target?.__planet || target?.__object?.planet),
+      EvaluateTypeList: (owner, target, list) =>
+        typesPresent(game.galaxy, owner?.__faction || inst.ai?.player.faction, target?.__planet || target?.__object?.planet, list),
       GetCurrentTime: {
         __wrap: true,
         __name: 'GetCurrentTime',
@@ -905,13 +911,15 @@ export class GalacticPlanning {
       ),
       candidates = [];
     const heroes = def.forces.some(f => !f.flags.has('DENYHEROATTACH')),
-      hero = t => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero');
+      hero = t => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'),
+      // a hero whose own type carries a Lua script joins only magic plans, as in the original game
+      ownScript = t => !!t.str('Lua_Script').trim();
     const existing = cache.entries.filter(
       e =>
         (e.type.bool('Is_Named_Hero') || (def.freeStore && !def.magic)) &&
         (heroes || !hero(e.type)) &&
         !(hero(e.type) && this.reservations.get(e.record)?.def?.magic) &&
-        !options.refused?.has(e.type) &&
+        !(hero(e.type) && ownScript(e.type) && !def.magic) &&
         (!this.reservations.has(e.record) || options.all)
     );
     for (const e of existing) {
@@ -1151,9 +1159,6 @@ export class GalacticPlanning {
     for (const T of [main, escort])
       if (T && picked.length && (!sat(T) || [...T.domains].some(d => T.total[d] > 0 && T.left[d] / T.total[d] > threshold))) return null;
     if (!def.magic && !controller.budget.admits(category, cost, horizon, limit)) return null;
-    const refused = picked.filter(e => !e.production && hero(e.type) && heroAttachRefused(e.type, allCost)).map(e => e.type);
-    if (refused.length && !options.refused) return this.solve(controller, name, target, { ...options, refused: new Set(refused) });
-    if (refused.length) return null;
     if (!def.magic && goal?.buildDelay > 0) {
       const base = picked.reduce((n, e) => n + (e.production ? e.type.num('Build_Time_Seconds', 0) : 0), 0),
         tolerance = base * (controller.adjustment?.build?.galactic ?? 1) * goal.buildDelay;

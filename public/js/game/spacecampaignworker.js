@@ -191,6 +191,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
   );
   restoreTacticalSuperweapons(w, save.battle?.superweapons, thing);
   let weaponsShown = '';
+  let pendingWinner = null;
   game.tacticalVictory.notify = result => {
     if (result.retry) {
       events.push(['game', 'campaignWinner', [plain(result.team), !!result.suppressNotice, null, false]]);
@@ -198,9 +199,10 @@ export async function campaignBattle(game, m, refs, thing, events) {
     }
     w.onEvent('storyVictory', result);
     game.tacticalStory?.signal('STORY_VICTORY', result.team.factionName);
-    // The page reports the victory to a linked mission's galaxy, which may hand back story flags.
-    const flags = game.tacticalStory?.flags?.snapshot?.() || [];
-    events.push(['game', 'campaignWinner', [plain(result.team), !!result.suppressNotice, flags, true]]);
+    // The page reports the victory to a linked mission's galaxy, which hands back story flags. The flags go out at the
+    // next step, after the story has answered the victory: AotR's Zhar sets Zhar_Victory in a trigger that follows its
+    // VICTORY reward, and flags taken here would have the galaxy's copy overwrite it.
+    pendingWinner = result;
   };
   game.retreat = spaceRetreat(game, cb);
   if (save.battle?.retreat) game.retreat.restore(save.battle.retreat, thing);
@@ -244,6 +246,12 @@ export async function campaignBattle(game, m, refs, thing, events) {
       if (c.escape) game.scripts?.storyEscape?.();
     },
     step() {
+      if (pendingWinner) {
+        const result = pendingWinner,
+          flags = game.tacticalStory?.flags?.snapshot?.() || [];
+        pendingWinner = null;
+        events.push(['game', 'campaignWinner', [plain(result.team), !!result.suppressNotice, flags, true]]);
+      }
       const outcome = campaignVictoryStep(game);
       if (outcome) {
         if (w.tacticalSessions) outcome.credits = tacticalCredits(w);

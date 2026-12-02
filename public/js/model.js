@@ -9,6 +9,7 @@ import { fetchBinary } from './vfs.js';
 import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
+import { loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
 noShadow.compareFunction = THREE.LessEqualCompare;
@@ -768,7 +769,62 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   if (skinned && !alpha) skinBatchable.add(m);
   materialCache.set(key, m);
   hideWithoutShader(shader, m);
+  // (lit surfaces: the sky, glows and additive effects keep their own programs)
+  if (!skinned && !unlit) useModEffect(m, shader, p, format, teamColor);
   return m;
+}
+
+// A mod's changed copy of this shader draws the material as the mod made it (d3d9/material.js); our own program
+// until the effect has loaded, or when it is one the translation does not run.
+function useModEffect(m, shader, params, format, teamColor) {
+  const detail = gfx.shader | 0;
+  const compiled = modEffectNow(shader, detail);
+  if (compiled) applyModEffect(m, compiled, params, format, teamColor);
+  else if (compiled === undefined)
+    loadModEffect(shader, detail).then(loaded => {
+      if (loaded) applyModEffect(m, loaded, params, format, teamColor);
+    });
+}
+
+function applyModEffect(m, compiled, params, format, teamColor) {
+  const vertexColor = format.endsWith('C');
+  const sources = {
+    white: whiteTexture,
+    black: blackTexture,
+    load: loadTexture,
+    sky: () => skyAtlas.value,
+    fow: () => lighting.fowMap.value
+  };
+  const ours = m.uniforms;
+  m.uniforms = {
+    ...effectUniforms(compiled, params, teamColor, vertexColor, lighting, planetClock, sources),
+    tint: ours.tint,
+    opacity: ours.opacity,
+    glow: ours.glow,
+    ghost: ours.ghost,
+    dissolve: ours.dissolve,
+    alphaRef: ours.alphaRef,
+    uvScroll: ours.uvScroll,
+    colorization: ours.colorization,
+    diffuse: ours.diffuse,
+    map: ours.map,
+    fogTint: lighting.fogTint,
+    fogRange: lighting.fogRange,
+    sunDir: lighting.sunDir,
+    fillDir: lighting.fillDir,
+    fillDir2: lighting.fillDir2
+  };
+  m.vertexShader = compiled.glsl.vertexShader;
+  m.fragmentShader = compiled.glsl.fragmentShader;
+  m.defines = { D3D9_EFFECT: compiled.id * 2 + (vertexColor ? 1 : 0), ...(vertexColor ? { USE_VCOLOR: 1 } : {}) };
+  m.userData.depthOk = false;
+  m.userData.modEffect = compiled.shader;
+  m.clone = function () {
+    const copy = THREE.ShaderMaterial.prototype.clone.call(this);
+    applyModEffect(copy, compiled, params, format, teamColor);
+    return copy;
+  };
+  m.needsUpdate = true;
 }
 
 const shaderFound = new Map();
@@ -1400,9 +1456,19 @@ export async function preloadModels(names, onProgress = () => {}) {
     list.map(async n => {
       const data = await loadALO(n).catch(() => null);
       ready.set(n, data && !data.isParticle ? data : null);
+      if (data && !data.isParticle) await loadEffectsOf(data);
       onProgress(++done, list.length);
     })
   );
+}
+
+// A mod's changed shaders a model draws with, loaded before its materials are made.
+function loadEffectsOf(model) {
+  // (the battle thread builds its models without materials)
+  if (typeof document === 'undefined') return null;
+  const shaders = new Set();
+  for (const mesh of model.meshes || []) for (const sub of mesh.subs || []) if (sub.material?.shader) shaders.add(sub.material.shader);
+  return Promise.all([...shaders].map(shader => loadModEffect(shader, gfx.shader | 0)));
 }
 
 export function getModelData(name) {

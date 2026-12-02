@@ -1,4 +1,5 @@
 import { expansion } from '../edition.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
 import { switchTarget } from './switchsides.js';
@@ -191,6 +192,27 @@ function scrollVelocity(v, tx, ty, accel, decel) {
   if (Math.abs(v.x) < 0.1 && Math.abs(v.y) < 0.1) v.x = v.y = 0;
 }
 
+// The game's EvaluateInGalacticContext script reads galactic perceptions from inside a battle fought for a campaign
+// and works nowhere else, so an equation that reaches it (itself or through another equation) has no galactic value.
+const TACTICAL_CONTEXT_SCRIPT = 'SCRIPT_EVALUATEINGALACTICCONTEXT';
+function needsTacticalContext(equations, name, memo) {
+  if (memo.has(name)) return memo.get(name);
+  memo.set(name, false);
+  const reaches = node => {
+    if (!Array.isArray(node)) return false;
+    if (node[0] === 'see') {
+      const seen = String(node[1]).toUpperCase(),
+        script = seen.split('.')[0];
+      if (script === TACTICAL_CONTEXT_SCRIPT) return true;
+      return equations.has(seen) && needsTacticalContext(equations, seen, memo);
+    }
+    return node.slice(1).some(reaches);
+  };
+  const result = reaches(equations.get(name));
+  memo.set(name, result);
+  return result;
+}
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -199,6 +221,11 @@ export class GalacticGame {
     this.paused = false;
     this.galacticPauseCount = 0;
     this.userPaused = false;
+    this.scriptPauseBypass = false;
+    this.scriptPauseBypassTime = 0;
+    this.scriptPauseCommit = null;
+    this.scriptClickAt = 0;
+    this.scriptClickSilent = false;
     this.fastForward = false;
     this.over = false;
     this.galactic = true;
@@ -889,6 +916,46 @@ export class GalacticGame {
     if (this.net) return;
     this.setFastForward(false);
     userPauseGalactic(this, on);
+  }
+  // A UI script that has to let its own threads run may force the pause button while the galaxy is paused (Age of
+  // Legends' build filters do: it presses pause, lets its filter thread sleep a moment, then presses pause again). A
+  // forced press soon after a paused UI click starts a trial instead of unpausing: only the story's Lua clock runs
+  // (runScriptPauseBypass). If the script presses pause again within that second the two presses cancel and the galaxy
+  // never left its pause; if it does not, the script meant to unpause and commit() carries out the real press.
+  scriptPauseToggle(commit) {
+    if (this.net || !this.paused) return false;
+    if (this.scriptPauseBypass) {
+      this.scriptPauseBypass = false;
+      this.scriptPauseBypassTime = 0;
+      this.scriptPauseCommit = null;
+      return true;
+    }
+    if (!this.scriptClickAt || performance.now() - this.scriptClickAt >= 2000) return false;
+    this.scriptPauseBypass = true;
+    this.scriptPauseBypassTime = 0;
+    this.scriptPauseCommit = commit || null;
+    return true;
+  }
+  endScriptPauseBypass() {
+    this.scriptPauseBypass = false;
+    this.scriptPauseBypassTime = 0;
+    this.scriptPauseCommit = null;
+    this.scriptClickAt = 0;
+  }
+  // Settles a pause trial within the frame: the Lua clock runs alone in logic ticks until the script presses pause again
+  // or a second has gone by. XML timers (STORY_ELAPSED, objective timeouts) and the galaxy see none of it, and the Lua
+  // clock gives the time back once the galaxy runs again (GalacticStory.advanceScriptClock).
+  runScriptPauseBypass() {
+    const story = this.story;
+    while (story && this.scriptPauseBypass && this.paused && !this.storyMovie?.pausesMode && this.scriptPauseBypassTime < 1 - 1e-6) {
+      story.advanceScriptClock?.(1 / 30);
+      story.update(0, true, 1 / 30);
+      this.scriptPauseBypassTime += 1 / 30;
+    }
+    if (!this.scriptPauseBypass || !this.paused) return;
+    const commit = this.scriptPauseCommit;
+    this.endScriptPauseBypass();
+    commit?.();
   }
   toggleMenu() {
     this.setFastForward(false);
@@ -1768,6 +1835,16 @@ export class GalacticGame {
         e.preventDefault();
         this.setUserPaused(!this.userPaused);
         this.ui?.refresh?.();
+        // story scripts hear the key as a press of the pause button, as long as that button would take a press (Age of
+        // Legends tracks its own pause state from these clicks); the key itself works and stays silent as before
+        const b = this.ui?.pauseButton;
+        if (
+          b &&
+          !b.classList.contains('dis') &&
+          this.scriptUI?.states?.get('B_PLAY_PAUSE')?.enabled !== false &&
+          !this.storyButtonsOff?.has('B_PLAY_PAUSE')
+        )
+          this.story?.clickGUI?.('B_PLAY_PAUSE');
       }
     });
     addEventListener('keyup', e => this.keys.delete(e.code));
@@ -3029,8 +3106,10 @@ export class GalacticGame {
     for (const player of this.galaxy.players) {
       const brain = this.ai.controllers.get(String(player.faction || '').toUpperCase())?.brain || this.ai.shared;
       if (!brain) continue;
-      const values = {};
+      const values = {},
+        tacticalOnly = new Map();
       for (const name of brain.eq.keys()) {
+        if (needsTacticalContext(brain.eq, name, tacticalOnly)) continue;
         try {
           const v = this.ai.evaluate(name, player.faction, planet);
           if (Number.isFinite(v)) values[name] = v;
@@ -3832,6 +3911,19 @@ export class GalacticGame {
     return (this._scroll ||= { x: 0, y: 0 });
   }
 
+  // The scripts run on game time, so their waits and timers stop with the galaxy, but they are still serviced:
+  // an XML click can run a mod's handler while paused, and a paused click services them at once.
+  updateStory(real) {
+    if (!this.paused && (this.scriptPauseBypass || this.scriptClickAt)) this.endScriptPauseBypass();
+    const recentClick = this.paused && !!this.scriptClickAt && performance.now() - this.scriptClickAt < 500,
+      storyTime = !this.paused && !this.storyMovie?.pausesMode ? real * this.rate : 0;
+    this.story?.update(storyTime, recentClick, real);
+    const trial = this.paused && this.scriptPauseBypass;
+    if (trial) this.runScriptPauseBypass();
+    // The build bar otherwise refreshes every quarter second, which would put back the delay this just removed.
+    if (recentClick || trial) this.hudTimer = 0;
+  }
+
   frame(now) {
     if (this.modeSuspended) return;
     requestAnimationFrame(this.frame);
@@ -3939,9 +4031,7 @@ export class GalacticGame {
     if (this.battle && !this.net && this.advanceBattle(real)) return;
     if (this.net) this.net.pump();
     else if (!this.over) {
-      // the story scripts run on game time, so they stop with the galaxy (XML events such as clicks still fire)
-      const storyTime = this.paused || this.storyMovie?.pausesMode ? 0 : real * this.rate;
-      this.story?.update(storyTime, false, storyTime);
+      this.updateStory(real);
       storyMoviesDone(this.story);
       this.pendingBattle?.tick?.();
     }
@@ -4120,10 +4210,16 @@ export class GalacticGame {
     return true;
   }
 
+  // A paused script still handles GUI events in lockstep (a mod may unpause itself for a click); other holds stop it.
+  // Every machine runs the same ticks, so this stays in step; the pause trial above is single player only.
+  updateStoryNet(dt, held) {
+    this.story?.update(held ? 0 : dt, false, this.paused || !held ? 1 / LOGIC_FPS : 0);
+  }
+
   netStep(dt) {
     if (this.over) return;
     const held = this.paused || this.busy || this.held;
-    this.story?.update(held ? 0 : dt, false, held ? 0 : 1 / LOGIC_FPS);
+    this.updateStoryNet(dt, held);
     storyMoviesDone(this.story);
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
     if (this.pendingLinkedTactical) this.startNetLinked();
@@ -4301,6 +4397,7 @@ export class GalacticGame {
       if (f.leg && inst?.billboards.length) updateBillboards(inst, this.camera);
     }
     (this.fleetLines ||= new FleetLines(this.scene)).update(this.galaxy, this.me, o => this.factionColor(o));
+    refreshModEffects();
     for (let i = 0; i < this.planetViews.length; i++) {
       const pv = this.planetViews[i];
       if (!pv?.inst) continue;

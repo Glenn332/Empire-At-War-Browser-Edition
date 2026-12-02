@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
@@ -18,6 +19,7 @@ import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
+import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
@@ -1362,7 +1364,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type.num('Scale_Factor', u.scale));
+    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);
@@ -1594,14 +1596,16 @@ export class Renderer {
           sys.release();
           return true;
         }
-        const c = Math.cos(u.heading),
-          s = Math.sin(u.heading);
-        const ro = u.roll || 0,
+        // A piloted craft can be drawn with a blended or banked orientation (u.view); its effects follow the drawing.
+        const V = u.view || u,
+          c = Math.cos(V.heading),
+          s = Math.sin(V.heading);
+        const ro = V.roll || 0,
           cr = Math.cos(ro),
           sr = Math.sin(ro),
           ly = l.y * cr + l.z * sr,
           rz = l.z * cr - l.y * sr;
-        const pi = u.pitch || 0,
+        const pi = V.pitch || 0,
           cp = Math.cos(pi),
           sp = Math.sin(pi),
           lx = l.x * cp - rz * sp,
@@ -1609,8 +1613,9 @@ export class Renderer {
         f.x = u.x + c * lx - s * ly;
         f.y = u.y + s * lx + c * ly;
         f.z = u.z + lz;
-        f.rot = u.heading + Math.PI / 2;
+        f.rot = V.heading + Math.PI / 2;
         f.roll = ro;
+        f.pitch = pi;
         // An effect on the model's bones is as large as the model (Scale_Factor).
         f.scale = u.scale || 1;
         f.vx = c * u.speed * cp;
@@ -1784,10 +1789,31 @@ export class Renderer {
     this.spawnParticle(x, y, z, 0, 0, 0, size * 0.3, size * 2, 0.8, c.r, c.g, c.b, 1.2);
   }
 
+  poseTurret(t) {
+    _tq.setFromAxisAngle(_up, t.yaw);
+    t.bone.quaternion.copy(t.rest).multiply(_tq);
+    if (t.tilt) {
+      _tq.setFromAxisAngle(t.axis, t.pitch);
+      if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
+      else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
+    }
+  }
+
   aimTurrets(u, dt) {
     let moved = null,
       one = null;
     for (const t of u.turrets) {
+      // A turret hardpoint the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
+      const held = t.hp && t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null;
+      if (held) {
+        if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
+        t.yaw = held.yaw;
+        t.pitch = held.pitch;
+        this.poseTurret(t);
+        if (!one) one = t.inst;
+        else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
+        continue;
+      }
       let want = 0,
         lift = 0;
       const tg = t.hp
@@ -1798,9 +1824,17 @@ export class Renderer {
           ? u.target
           : null;
       if (tg) {
-        want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
-        const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
-        lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        if (t.hp && (u.pitch || Math.abs(u.roll || 0) > 0.05)) {
+          const l = t.hp.local;
+          unitOut(u, l.x, l.y, l.z || 0, _tl);
+          unitIn(u, tg.x - (u.x + _tl.x), tg.y - (u.y + _tl.y), (tg.z || 0) - (u.z + _tl.z), _tl);
+          want = Math.atan2(_tl.y, _tl.x) - t.hp.facing;
+          lift = Math.atan2(_tl.z, Math.max(1, Math.hypot(_tl.x, _tl.y)));
+        } else {
+          want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
+          const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
+          lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        }
       }
       want = ((((want + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
       if (t.yawLimit < Math.PI) want = Math.max(-t.yawLimit, Math.min(t.yawLimit, want));
@@ -1816,13 +1850,7 @@ export class Renderer {
       const step = t.speed * dt;
       t.yaw += Math.max(-step, Math.min(step, d));
       t.pitch += Math.max(-step, Math.min(step, dp));
-      _tq.setFromAxisAngle(_up, t.yaw);
-      t.bone.quaternion.copy(t.rest).multiply(_tq);
-      if (t.tilt) {
-        _tq.setFromAxisAngle(t.axis, t.pitch);
-        if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
-        else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
-      }
+      this.poseTurret(t);
       if (!one) one = t.inst;
       else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
     }
@@ -2135,19 +2163,25 @@ export class Renderer {
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
         if (u.isMobile && !u.hyper && u.engineGlows.length) {
-          const c = Math.cos(u.heading),
-            s = Math.sin(u.heading);
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
-          const ro = u.roll || 0,
+          const V = u.view || u,
+            c = Math.cos(V.heading),
+            s = Math.sin(V.heading),
+            ro = V.roll || 0,
             cro = Math.cos(ro),
-            sro = Math.sin(ro);
+            sro = Math.sin(ro),
+            pit = V.pitch || 0,
+            cpi = Math.cos(pit),
+            spi = Math.sin(pit);
           for (const g of u.engineGlows) {
             if (g.hp && !g.hp.alive) continue;
             const l = g.local,
               size = Math.max(6, u.visualRadius * 0.16) * g.size * thrust;
             const ly = l.y * cro + l.z * sro,
-              lz = l.z * cro - l.y * sro;
-            sp.add(u.x + c * l.x - s * ly, u.y + s * l.x + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
+              rz = l.z * cro - l.y * sro,
+              lx = pit ? l.x * cpi - rz * spi : l.x,
+              lz = pit ? l.x * spi + rz * cpi : rz;
+            sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
         if (!u.smokingPoints) continue;
@@ -2265,6 +2299,7 @@ export class Renderer {
     r.autoClear = false;
     this.updateShadows(world, r);
     diag.lap('shadows');
+    refreshModEffects();
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());
@@ -2439,7 +2474,8 @@ const _frustum = new THREE.Frustum(),
   _shadowCentre = new THREE.Vector3(),
   _shadowPoint = new THREE.Vector3();
 const _tq = new THREE.Quaternion(),
-  _up = new THREE.Vector3(0, 0, 1);
+  _up = new THREE.Vector3(0, 0, 1),
+  _tl = { x: 0, y: 0, z: 0 };
 const _sq = new THREE.Quaternion(),
   _sr = new THREE.Quaternion(),
   _sX = new THREE.Vector3(1, 0, 0),

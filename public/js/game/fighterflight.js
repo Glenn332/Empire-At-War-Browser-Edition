@@ -47,7 +47,11 @@ export const F = {
   LOOP: 23,
   AVOID: 24,
   FLIPPED: 25,
-  STRIDE: 26
+  // Battlefront mode gives AI fighters weight: SPIN is the time to reach the full turn rate (0 keeps the snap
+  // turn), YAW_RATE the turn rate carried from step to step.
+  SPIN: 26,
+  YAW_RATE: 27,
+  STRIDE: 28
 };
 
 // One row per obstacle in the probe grid, with its pose at the start of the move.
@@ -328,6 +332,18 @@ export function flyRow(scene, row, tx, ty, tz, want) {
       loop = NaN;
       fi[row + F.FLIPPED] = 1;
     }
+  } else if (fi[row + F.SPIN] > 0) {
+    // Weighted turn: the rate builds over SPIN seconds and is held below what still stops on the goal bearing,
+    // and the bank follows the rate, so the fighter swings into and out of a turn instead of snapping.
+    const top = turnRate * k,
+      accel = top / fi[row + F.SPIN];
+    let rate = fi[row + F.YAW_RATE] || 0;
+    const want = Math.sign(err) * Math.min(top, Math.abs(err) * 2.5, Math.sqrt(2 * accel * Math.abs(err)));
+    rate += clamp(want - rate, -accel * dt, accel * dt);
+    heading = wrapAngle(heading + rate * dt);
+    fi[row + F.YAW_RATE] = rate;
+    const bank = (fi[row + F.BANK] * rate) / Math.max(1e-6, top);
+    roll += clamp(bank - roll, -rollRate * dt, rollRate * dt);
   } else {
     if (Math.abs(err - (turnRate * wrapAngle(roll)) / rollRate) > Math.PI) err -= Math.sign(err) * 2 * Math.PI;
     const bank = clamp(err, -fi[row + F.BANK], fi[row + F.BANK]);
