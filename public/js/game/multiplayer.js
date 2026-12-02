@@ -753,6 +753,22 @@ export async function openMultiplayer({
   return true;
 }
 
+// the host may keep a conquest listed and open while it runs: players take the open factions
+function hotJoinBox(dlg, st) {
+  const box = dlg.ctl('IDC_ALLOW_RANDOM_EVENTS');
+  if (!box) return;
+  if (!dlg.ctl('IDC_SWR_HOT_JOIN')) {
+    const top = parseFloat(box.style.top) || 0,
+      step = Math.max(20, (parseFloat(box.style.height) || 0) * 1.8),
+      rows = dlg.ctl('IDC_SWR_GROUND_AUTORESOLVE') ? 2 : 1;
+    dlg.clone('IDC_ALLOW_RANDOM_EVENTS', 'IDC_SWR_HOT_JOIN', null, top + (box.parentNode?._top || 0) + step * rows);
+  }
+  dlg.setText('IDC_SWR_HOT_JOIN', 'Hot join');
+  dlg.check('IDC_SWR_HOT_JOIN', !!st.hotjoin, on => {
+    st.hotjoin = on;
+  });
+}
+
 async function campaignOptions(st, campaign) {
   const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG',
     dlg = await openDialog(id, { ...SCREEN, ...popCapRowsLayout((await loadDialogs())?.dialogs.get(id)) });
@@ -813,6 +829,7 @@ async function campaignOptions(st, campaign) {
       }
     );
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
+    hotJoinBox(dlg, st);
     popCapSliders(dlg, st);
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
@@ -1180,7 +1197,7 @@ async function openStaging(args) {
     for (const s of slots) if (s.peer !== 0) s.ready = false;
   };
   const spaceTeams = () => !campaign() && !isLand(st.mapFile);
-  const hotjoinOn = () => !campaign() && !!st.hotjoin;
+  const hotjoinOn = () => !!st.hotjoin;
   const teamCount = () => (spaceTeams() ? MAX_TEAMS : 2);
   const usedTeams = () =>
     [...new Set(slots.filter(s => s.kind !== 'closed' && s.kind !== 'open' && s.team !== SPECTATOR_TEAM).map(s => s.team))].sort(
@@ -1285,7 +1302,7 @@ async function openStaging(args) {
         if (!m.save) begin(m.setup);
         else
           unpackSave(m.save).then(
-            snap => begin({ ...m.setup, restore: snap }, +m.epoch || 0),
+            snap => begin({ ...m.setup, restore: snap.mode === 'galactic' ? snap.galaxy : snap }, +m.epoch || 0, +m.gen || 0),
             e => leave('The battle could not be read: ' + e.message)
           );
       } else if (m.k === 'start') {
@@ -1708,7 +1725,7 @@ async function openStaging(args) {
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
       rows.push(['Battlefront mode', st.shooter ? yes : no]);
-      if (!campaign()) rows.push(['Hot join', st.hotjoin ? yes : no]);
+      rows.push(['Hot join', st.hotjoin ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -1843,6 +1860,9 @@ async function openStaging(args) {
         note.textContent = `${fLabel(clash.faction)} already has a player. Give the computer player a side of its own.`;
         return;
       }
+      // hot join: an open slot's faction is played by the computer until someone takes it
+      const openSides = hotjoinOn() ? slots.filter(s => s.kind === 'open' && !held.has(sideOf(s)) && held.add(sideOf(s))) : [];
+      const seated = [...players, ...openSides];
       note.textContent = '';
       const variant = campaignVariant(entry, players.find(s => s.peer === 0)?.faction || players[0].faction);
       const humanTypes = entry.variants
@@ -1867,6 +1887,7 @@ async function openStaging(args) {
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
         ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
+        ...(hotjoinOn() ? { hotjoin: true } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
         options: {
           credits: st.credits,
@@ -1878,12 +1899,18 @@ async function openStaging(args) {
           landPopCap: st.landPopCap || 0,
           spacePopCap: st.spacePopCap || 0
         },
-        players: players.map(s =>
+        players: seated.map(s =>
           s.kind === 'human'
             ? { human: true, peer: s.peer, name: s.name, faction: entry.menu || s.faction, color: s.color }
-            : { human: false, faction: s.faction, difficulty: s.kind, color: s.color }
+            : { human: false, faction: s.faction, difficulty: s.kind === 'open' ? 'medium' : s.kind, color: s.color }
         )
       };
+      if (setup.hotjoin)
+        hotSeats = seated.flatMap((s, player) =>
+          s.kind === 'human' || s.kind === 'open'
+            ? [{ player, peer: s.kind === 'human' ? s.peer : null, name: s.kind === 'human' ? s.name : '', was: '', team: s.team, color: s.color, faction: s.faction }]
+            : []
+        );
       net.setListing(null);
       net.broadcast({ k: 'start', setup });
       begin(setup);
@@ -1949,7 +1976,7 @@ async function openStaging(args) {
 
   let started = false,
     hotSeats = null;
-  const begin = (setup, epoch = 0) => {
+  const begin = (setup, epoch = 0, galaxyGen = 0) => {
     if (started) return;
     started = true;
     const hot = host && setup.hotjoin && hotSeats;
@@ -1969,6 +1996,7 @@ async function openStaging(args) {
     if (setup.spectators) link.spectators = setup.spectators;
     if (hot) Object.assign(link, hotJoin);
     if (epoch) link.epoch = epoch;
+    if (galaxyGen) link.galaxyGen = galaxyGen;
     launch({ ...setup, net: link });
   };
 

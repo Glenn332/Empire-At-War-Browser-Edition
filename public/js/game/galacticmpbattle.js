@@ -130,6 +130,10 @@ export function channel(session, tag) {
     get id() {
       return session.id;
     },
+    // the lobby connection itself (hot join listens and lists there)
+    get raw() {
+      return session.raw || session;
+    },
     on(ev, fn) {
       if (ev === 'message')
         return sub(

@@ -1,15 +1,21 @@
 import { channel } from './galacticmpbattle.js';
 import { ownCopy } from './plainobject.js';
 
+// What a galaxy hands the next one besides its setup: the lockstep epoch, who has left, the game speed and the hot
+// join seats (kept by reference: they are this window's).
+const carried = net => (net ? { epoch: net.epoch, gone: net.gone, speed: net.speed, hot: net.hot } : {});
+
 export function startGalaxyFrame(setup) {
   const session = setup.net.session,
     me = setup.net.me;
-  const host = (window.mpGalaxy = { gen: 0, frame: null, setup: null, link: null });
-  const open = s => {
+  // a player joining a running galaxy starts on the channel the other players are on
+  const host = (window.mpGalaxy = { gen: setup.net.galaxyGen | 0, frame: null, setup: null, link: null });
+  const open = (s, carry) => {
     const gen = host.gen++,
       link = channel(session, 'g' + gen);
     host.link = link;
-    host.setup = { ...s, net: { session: link, me } };
+    // a galaxy put back on the host's (hot join) opens again in a new window, on the next channel
+    host.setup = { ...s, net: { session: link, me, relaunch: next => host.next(next), ...carry } };
     const frame = (host.frame = document.createElement('iframe'));
     frame.title = 'Galactic conquest';
     frame.allow = 'autoplay';
@@ -23,7 +29,8 @@ export function startGalaxyFrame(setup) {
   host.next = s => {
     // the next campaign's setup comes from the old galaxy window: copy it here, or the new galaxy would keep the old
     // window (and every game data table it loaded) alive through it
-    s = ownCopy(s);
+    const carry = carried(s.net);
+    s = ownCopy({ ...s, net: undefined });
     const old = host.frame,
       oldLink = host.link,
       game = old?.contentWindow?.game;
@@ -43,13 +50,13 @@ export function startGalaxyFrame(setup) {
     oldLink?.close();
     setTimeout(() => {
       old?.remove();
-      open(s);
+      open(s, carry);
     }, 0);
   };
   try {
     Object.defineProperty(window, 'game', { configurable: true, get: () => host.frame?.contentWindow?.game });
   } catch {}
-  open(setup);
+  open(setup, carried(setup.net));
   return host;
 }
 

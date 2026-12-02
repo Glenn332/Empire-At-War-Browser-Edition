@@ -120,7 +120,7 @@ export class HotJoin {
     this.names.set(from, String(m.name || 'Player').slice(0, 24));
     this.session.admit(from);
     this.showSlots(from);
-    this.session.send(from, { k: 'chat', name: '', text: 'The battle is running: take an open slot to join it.' });
+    this.session.send(from, { k: 'chat', name: '', text: 'The game is running: take an open slot to join it.' });
   }
 
   slotRows() {
@@ -181,7 +181,8 @@ export class HotJoin {
   check() {
     const g = this.game;
     if (this.session.relaunching) return;
-    if (g.modeSuspended) return this.dispose();
+    // a galaxy window is also put away when a campaign moves on; the host leaving a galaxy leaves the page
+    if (g.modeSuspended && !g.galactic) return this.dispose();
     if (g.over && this.open) this.close();
   }
 
