@@ -5,7 +5,10 @@ import { AnimState } from '../ala.js';
 import { TroopBay, bayExit } from './troopbay.js';
 import { buildsFor, isHeroCompany } from './land.js';
 
-const WAVE = { every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], linger: 2.5, out: 12 },
+// A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
+// longest flight (s)
+const LAUNCH = { speed: 320, min: 4, max: 14 };
+const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], linger: 2.5, out: 12 },
   ROOM = { send: 0.1, shake: 0.012, fov: 70 },
   _c = new THREE.Vector3(),
   _p = new THREE.Vector3(),
@@ -70,10 +73,17 @@ export class ShuttleWaves {
     return null;
   }
 
-  flight(side, z, o, launched) {
+  // The way a side's shuttles face when landing at zone z (their landing clip comes in along it): away from the
+  // side's capital ship overhead when the sky battle has one, else toward the middle of the map. Spot choice, ramp
+  // clearance and the flight all use it.
+  faceFor(side, z) {
     const w = this.sh.world,
-      face = Math.atan2(w.n * 10 - z.y, w.n * 10 - z.x),
-      F = { key: ++this.key, side, z, face, o, load: [], launched, landed: false, inside: new Map(), pos: new Map(), stood: new Set(), t: null, bots: 0 };
+      cap = this.sh.sky?.caps?.find(c => c.side === side);
+    return cap ? Math.atan2(z.y - cap.p.y, z.x - cap.p.x) : Math.atan2(w.n * 10 - z.y, w.n * 10 - z.x);
+  }
+
+  flight(side, z, o, launched, face = this.faceFor(side, z)) {
+    const F = { key: ++this.key, side, z, face, o, load: [], launched, landed: false, inside: new Map(), pos: new Map(), stood: new Set(), t: null, bots: 0 };
     this.flights.set(F.key, F);
     return F;
   }
@@ -89,8 +99,8 @@ export class ShuttleWaves {
     if (!F) {
       const w = this.sh.world,
         early = [...this.flights.values()].filter(f => f.side === e.side && !f.launched).length,
-        face = Math.atan2(w.n * 10 - z.y, w.n * 10 - z.x);
-      F = this.flight(e.side, z, this.spot(z, face, this.takenSpots(), false), false);
+        face = this.faceFor(e.side, z);
+      F = this.flight(e.side, z, this.spot(z, face, this.takenSpots(), false), false, face);
       this.seat(F, e);
       const q = this.queues[e.side];
       for (let i = 0; i < q.length && F.load.length < WAVE.cap; )
@@ -127,6 +137,7 @@ export class ShuttleWaves {
     const w = this.sh.world,
       now = w.time;
     this.clock();
+    for (const F of this.flights.values()) if (F.t && F.t.stage === 'land') this.stepLaunch(F.t);
     for (let s = 0; s < this.queues.length; s++) {
       if (now < this.next[s]) continue;
       this.next[s] += WAVE.every;
@@ -287,11 +298,11 @@ export class ShuttleWaves {
       const loads = [];
       for (let k = 0; k < g.foot.length; k += WAVE.cap) loads.push(g.foot.slice(k, k + WAVE.cap));
       for (const e of g.car) loads.push([e]);
-      const base = Math.atan2(w.n * 10 - z.y, w.n * 10 - z.x);
+      const base = this.faceFor(side, z);
       for (const load of loads) {
         const o = this.spot(z, base, taken, load[0].car);
         taken.push({ x: o.x, y: o.y, face: base });
-        const F = this.flight(side, z, o, true);
+        const F = this.flight(side, z, o, true, base);
         for (const e of load) this.seat(F, e);
         this.fly(F, i++ * WAVE.gap);
       }
@@ -300,7 +311,9 @@ export class ShuttleWaves {
 
   spot(z, base, taken, car) {
     const w = this.sh.world,
-      D = Math.max(WAVE.space, this.space || 0),
+      // spacing grows with the biggest transport, but not so far that every spot near the zone is ruled out and the
+      // drop lands half way to the middle of the map (a big landing craft's bounds gave 234)
+      D = Math.min(Math.max(WAVE.space, this.space || 0), WAVE.space * WAVE.maxSpace),
       lane = (p, x, y) => {
         const f = p.face ?? base,
           dx = x - p.x,
@@ -322,14 +335,38 @@ export class ShuttleWaves {
         tries.push([Math.cos(a) * D * k, Math.sin(a) * D * k]);
       }
     }
+    // never right on the map's edge, where troops end up stranded behind the base: no nearer it than WAVE.edge, or
+    // than the zone itself where that is nearer (a pad by the edge still lands its shuttles round it)
+    const side = (w.n - 1) * 20,
+      edgeOf = (x, y) => Math.min(x, y, side - x, side - y),
+      keep = Math.min(WAVE.edge, edgeOf(z.x, z.y)),
+      inside = (x, y) => edgeOf(x, y) >= keep;
     for (const ramp of [true, false])
       for (const [dx, dy] of tries) {
         const o = w.nearestOpen(z.x + dx, z.y + dy, car ? 3 : 1);
-        if (o && free(o.x, o.y) && (!ramp || this.rampClear(o.x, o.y, base))) return { x: o.x, y: o.y };
+        if (o && inside(o.x, o.y) && free(o.x, o.y) && (!ramp || this.rampClear(o.x, o.y, base))) return { x: o.x, y: o.y };
       }
-    const a = Math.random() * Math.PI * 2,
+    // every near spot taken: further rings, all the way round, those toward the middle of the map first
+    const mid = side / 2;
+    for (let k = WAVE.rings.length + 1; k <= WAVE.rings.length + 4; k++) {
+      const ring = [];
+      for (let j = 0, n = 8 * k; j < n; j++) {
+        const a = (j / n) * Math.PI * 2,
+          x = z.x + Math.cos(a) * D * k,
+          y = z.y + Math.sin(a) * D * k;
+        ring.push([Math.hypot(x - mid, y - mid), x, y]);
+      }
+      ring.sort((p, q) => p[0] - q[0]);
+      for (const [, x, y] of ring) {
+        const o = w.nearestOpen(x, y, car ? 3 : 1);
+        if (o && inside(o.x, o.y) && free(o.x, o.y)) return { x: o.x, y: o.y };
+      }
+    }
+    const dx = mid - z.x,
+      dy = mid - z.y,
+      d = Math.hypot(dx, dy) || 1,
       r = D * (WAVE.rings.length + 1);
-    return w.nearestOpen(z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, car ? 3 : 1) || { x: z.x + Math.cos(a) * r, y: z.y + Math.sin(a) * r };
+    return w.nearestOpen(z.x + (dx / d) * r, z.y + (dy / d) * r, car ? 3 : 1) || { x: z.x + (dx / d) * r, y: z.y + (dy / d) * r };
   }
 
   rampClear(x, y, face) {
@@ -389,6 +426,12 @@ export class ShuttleWaves {
     if (e.who === 'me') {
       this.endRoom();
       if (sh.state !== 'alive') sh.boarded(e, u);
+      // Already playing another body by the time this shuttle landed: this one joins the fight as a bot
+      // instead of standing at the landing zone with no orders.
+      else if (u && u !== sh.body && u.squad) {
+        u.squad.noAI = false;
+        u.squad.selectable = true;
+      }
     } else if (e.who !== 'bot' && e.resolve) e.resolve(u);
   }
 
@@ -899,6 +942,7 @@ export class ShuttleWaves {
     this.shield();
     for (const [key, V] of this.visuals) {
       if (!V.ready) continue;
+      if (V.stage === 'land') this.stepLaunch(V);
       if (V.hold > 0) {
         V.hold -= dt;
         continue;
@@ -918,6 +962,78 @@ export class ShuttleWaves {
         if (this.room && this.room.key === key) this.endRoom();
       }
     }
+  }
+
+  // While a shuttle waits to land it sits under its side's capital ship, then flies down to the start of its
+  // landing clip in time for the clip to begin (the wait grows if the flight needs longer). C carries holder, hold
+  // (seconds left), side and inst, posed at the clip's first frame.
+  stepLaunch(C) {
+    if (C.launch === null || !C.holder || !C.inst) return;
+    const W = new THREE.Vector3();
+    if (!C.launch) {
+      const sky = this.sh.sky,
+        from = sky && sky.caps.some(c => c.side === C.side) ? sky.launchPoint(C.side) : null;
+      if (!from || !(C.hold > 0)) {
+        C.launch = null;
+        return;
+      }
+      C.holder.updateMatrixWorld(true);
+      // the whole shuttle hangs below the launch point: its top meets it, centred under it
+      const box = new THREE.Box3().setFromObject(C.holder),
+        c0 = box.isEmpty() ? this.centroid(C, new THREE.Vector3()) : new THREE.Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, box.max.z),
+        off = from.sub(c0),
+        // how far the landing clip itself comes down (its first frame to its last)
+        drop = this.clipDrop(C),
+        // the flight never climbs: a launch point below the clip's start keeps its height, and the difference is
+        // carried into the clip and given up as the clip comes down
+        keep = Math.max(-drop * 0.8, Math.min(0, off.z)),
+        dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, Math.hypot(off.x, off.y, off.z - keep) / LAUNCH.speed));
+      if (C.hold < dur) C.hold = dur;
+      C.launch = { base: C.holder.position.clone(), off, keep, dur, drop, cz0: this.centroid(C, W).z };
+    }
+    const L = C.launch;
+    if (C.hold > 0) {
+      const k = C.hold > L.dur ? 0 : 1 - C.hold / L.dur,
+        e = k * k * (3 - 2 * k);
+      C.holder.position.set(L.base.x + L.off.x * (1 - e), L.base.y + L.off.y * (1 - e), L.base.z + L.off.z + (L.keep - L.off.z) * e);
+      C.holder.updateMatrixWorld(true);
+      return;
+    }
+    // in the landing clip: the kept height fades in step with the clip's own descent
+    let left = 0;
+    if (L.keep < 0 && L.drop > 1) {
+      const cz = this.centroid(C, W).z - (C.holder.position.z - L.base.z),
+        frac = Math.max(0, Math.min(1, (L.cz0 - cz) / L.drop));
+      left = L.keep * (1 - frac);
+    }
+    C.holder.position.set(L.base.x, L.base.y, L.base.z + left);
+    C.holder.updateMatrixWorld(true);
+    if (left > -0.5) {
+      C.holder.position.copy(L.base);
+      C.holder.updateMatrixWorld(true);
+      C.launch = null;
+    }
+  }
+
+  // How far a craft's landing clip descends from its first frame to its last (centroid height).
+  clipDrop(C) {
+    const clip = C.anim?.anim || C.landClip;
+    if (!clip) return 0;
+    const W = new THREE.Vector3();
+    C.holder.updateMatrixWorld(true);
+    const z0 = this.centroid(C, W).z,
+      S = new AnimState(C.inst, clip, {});
+    S.seek(0.9999);
+    S.pose();
+    C.holder.updateMatrixWorld(true);
+    const z1 = this.centroid(C, W).z;
+    if (C.anim) C.anim.pose();
+    else {
+      S.seek(0);
+      S.pose();
+    }
+    C.holder.updateMatrixWorld(true);
+    return Math.max(0, z0 - z1);
   }
 
   dispose() {

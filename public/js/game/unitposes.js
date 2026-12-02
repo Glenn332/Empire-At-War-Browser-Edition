@@ -92,7 +92,7 @@ export class UnitPoses {
       values[row + CURRENT + 2] = unit.z;
       values[row + CURRENT + HEADING] = unit.heading;
       values[row + CURRENT + ROLL] = roll;
-      if (!unit.isFighter) continue;
+      // Fighters climb and dive; in Battlefront mode capital ships pitch their nose too, so every unit keeps its pitch.
       const pitch = unit.pitch || 0;
       values[row + PREVIOUS_PITCH] = first ? pitch : values[row + CURRENT_PITCH];
       values[row + CURRENT_PITCH] = pitch;

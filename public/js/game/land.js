@@ -770,6 +770,8 @@ export class LandSquad {
     this.forming = undefined;
     this.expected = undefined;
     this.mates = undefined;
+    // the members the squad was made with, kept after some of them die
+    this.roster = undefined;
     this.fsKind = undefined;
     this.isTypes = undefined;
     this.ckinds = undefined;
@@ -4433,10 +4435,20 @@ export class LandWorld {
               g.turret.base = b.quaternion.clone();
             }
           }
-        const lone =
-          u.guns && !u.weapon && !u.turret
+        // A lone forward hardpoint gun becomes the unit's weapon. In Battlefront a soldier always carries its
+        // blaster as a weapon even when the mod gives it a turning upper body (a turret bone) or hangs the gun
+        // model on the hand (its rest pose points anywhere: the soldier rig aims it), so players and bots fire it
+        // like any other soldier's gun: the forward gun, or else the first one that shoots bolts.
+        const carried = this.shooter && u.kind === 'INFANTRY';
+        let lone =
+          u.guns && !u.weapon && (!u.turret || carried)
             ? u.guns.findIndex(g => !g.turret && Math.abs(g.facing) < 30 * DEG && (!rocket || g.modes & 1))
             : -1;
+        if (lone < 0 && carried && u.guns && !u.weapon)
+          lone = u.guns.findIndex(g => {
+            const c = categoryOf(g.proj);
+            return !g.turret && g.speed > 0 && c !== CAT.GRENADE && c !== CAT.LIGHT_SABER && (!rocket || g.modes & 1);
+          });
         if (lone >= 0) {
           u.weapon = u.guns.splice(lone, 1)[0];
           if (!u.guns.length) u.guns = null;
@@ -4539,6 +4551,8 @@ export class LandWorld {
         u.ghost = inst.meshByName.get('STEALTH') || null;
         if (u.ghost) u.ghost.visible = false;
         u.foot = /infantry/i.test(t.str('MovementClass')) || inCategory(t, 'INFANTRY');
+        // In the shooter every soldier on foot takes posts, also a foot class the data files as a vehicle.
+        if (this.shooter && u.foot && !u.flies) u.captures = true;
         u.body = u.foot ? 5.5 : Math.min(30, Math.max(12, u.hitRadius * 0.9));
         const span = inst.box ? Math.max(inst.box.max.x - inst.box.min.x, inst.box.max.y - inst.box.min.y) * holder.scale.x : Infinity;
         u.need = this.needOf(t.str('MovementClass'), u.foot || span <= CELL ? 1 : 2);
@@ -4640,6 +4654,7 @@ export class LandWorld {
           squad.members.reduce((a, u) => a + u.maxHealth, 0)
         );
         squad.mates = made;
+        squad.roster = squad.members.map(u => ({ type: u.type.name, ...(u.rider ? { rider: u.rider.name } : {}), o: [u.off.x, u.off.y] }));
         this.squads.push(squad);
       }
       if (type.has('Company_Units') && made[0])
@@ -5029,6 +5044,7 @@ export class LandWorld {
   }
 
   retaliate(u, from) {
+    if (this.calmSides?.has(u.side)) return;
     const q = u.squad,
       t = u.type,
       lb = t.str('LandBehavior') + ' ' + t.str('Behavior'),
@@ -5339,7 +5355,7 @@ export class LandWorld {
   }
 
   nearestFoe(u, among, reach, gun = null) {
-    if (this.aiSuspended && among === this.units) return null;
+    if ((this.aiSuspended || this.calmSides?.has(u.side)) && among === this.units) return null;
     if (u.retreating) return null;
     const auto = among === this.units;
     if (auto && u.x !== undefined) among = this.foesNear(u.x, u.y, reach + this.edgeMost());
@@ -5748,12 +5764,16 @@ export class LandWorld {
     }
     if (shot && !this.shooter && from && from.type && !(from.mod && from.mod.noDiminish) && normalDamage(shot))
       amount *= diminishedHit(u, this.time);
-    if (this.shooter) amount *= this.shooter.footTaken(u);
-    amount *=
-      (from instanceof LandUnit && !from.dead ? this.combatFactor(from, MOD.DAMAGE) : 1) *
-      (2 - this.combatFactor(u, MOD.DEFENSE)) *
-      (u.mod ? u.mod.taken : 1) *
-      (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
+    // Battlefront soldier-on-soldier blaster hits arrive already fixed; nothing scales them further.
+    if (how !== 'fixed') {
+      if (this.shooter) amount *= this.shooter.footTaken(u);
+      amount *=
+        (from instanceof LandUnit && !from.dead ? this.combatFactor(from, MOD.DAMAGE) : 1) *
+        // Battlefront: armor research does not shrink damage to soldiers.
+        (this.shooter && u.kind === 'INFANTRY' ? 1 : 2 - this.combatFactor(u, MOD.DEFENSE)) *
+        (u.mod ? u.mod.taken : 1) *
+        (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
+    }
     if (shot)
       this.projectileMods?.apply(this.time, u, shot, (x, pm, fresh) => {
         this.addCombatMod(x, pm.type, pm.key, pm, pm.value);
@@ -5882,6 +5902,7 @@ export class LandWorld {
   }
 
   fire(u, t, w = u.weapon) {
+    if (this.shooter && this.shooter.holdsFire(u, t)) return false;
     let sx = u.x,
       sy = u.y,
       z0 = u.z + u.aimZ;
@@ -6114,7 +6135,7 @@ export class LandWorld {
     let tg = null;
     if (w && !(u.cloaked && !foe)) {
       w.cooldown -= dt;
-      const free = !this.aiSuspended && (!u.path.length || sq.march);
+      const free = !this.aiSuspended && !this.calmSides?.has(u.side) && (!u.path.length || sq.march);
       tg =
         u.target &&
         !u.target.dead &&
@@ -6506,6 +6527,7 @@ export class LandWorld {
     sw.blastR ??= sw.proj.num('Projectile_Blast_Area_Range', 0);
     sw.blastD ??= sw.proj.num('Projectile_Blast_Area_Damage', 0);
     if (!(sw.blastR > 0 && sw.blastD > 0) || s.dud) return;
+    if (this.onBlast) this.onBlast(x, y, s.z, sw.blastR, sw.proj, s, hit);
     sw.blastTiers ??= sw.proj.bool('Projectile_Blast_Area_Dropoff') ? sw.proj.num('Projectile_Blast_Area_Dropoff_Tiers', 5) : 0;
     sw.blastMax ??= sw.proj.num('Projectile_Blast_Area_Max_Victims', 5000);
     const r2 = sw.blastR * sw.blastR,
@@ -6528,20 +6550,25 @@ export class LandWorld {
 
   shotEnds(s, hit) {
     s.struck = hit || null;
+    if (this.onStrike) this.onStrike(s, hit);
     const blocked = !!hit && !!this.shooter && !this.shotMeets(hit, s);
     if (hit && !blocked) {
       if (!hit.spot) hit.lastDamage = s.w.damageType;
-      if (!this.deflects(hit, s))
-        this.hurt(
-          hit,
-          this.shotDamage(s) *
-            db.damageMod(s.w.damageType, hit.armor) *
-            this.absorbs(hit, s) *
-            (this.shooter ? this.shooter.hitScale(s, hit) : 1),
-          s.from,
-          '',
-          s.w.proj
-        );
+      if (!this.deflects(hit, s)) {
+        const fixed = this.shooter ? this.shooter.fixedHit(s, hit) : null;
+        if (fixed !== null) this.hurt(hit, fixed, s.from, 'fixed', s.w.proj);
+        else
+          this.hurt(
+            hit,
+            this.shotDamage(s) *
+              db.damageMod(s.w.damageType, hit.armor) *
+              this.absorbs(hit, s) *
+              (this.shooter ? this.shooter.hitScale(s, hit) : 1),
+            s.from,
+            '',
+            s.w.proj
+          );
+      }
     } else if (!hit) this.misses = (this.misses || 0) + 1;
     this.shotBlast(s, s.x, s.y, hit);
     if (s.onLand) s.onLand(s);
@@ -6551,7 +6578,7 @@ export class LandWorld {
   }
 
   fireGuns(u, dt) {
-    if (this.aiSuspended) return;
+    if (this.aiSuspended || this.calmSides?.has(u.side)) return;
     if (this.shooter && !this.shooter.manned(u)) return;
     let hidden = null,
       hideG = null,
@@ -6671,7 +6698,7 @@ export class LandWorld {
       u.target = null;
       return true;
     }
-    if (this.aiSuspended && !u.squad.foe) {
+    if ((this.aiSuspended || this.calmSides?.has(u.side)) && !u.squad.foe) {
       u.target = null;
       return false;
     }
@@ -7112,6 +7139,7 @@ export class LandWorld {
     if (
       this.poseCache &&
       !u.pilot &&
+      !u.rigged &&
       !(u.turret?.kick && this.time - u.turret.kick.at < BARREL_KICK.snap + BARREL_KICK.back) &&
       cachedPose(u, dt, this)
     ) {
@@ -9348,7 +9376,9 @@ export class LandWorld {
         continue;
       }
       if (u.dead) {
-        if (u.anim) {
+        // a ragdoll owns the skeleton: a death clip that finished loading late must not pose it
+        if (u.anim && u.ragdoll) u.anim = null;
+        else if (u.anim) {
           const l = this.look,
             seen = !l || (u.holder.visible && (u.x - l.x) ** 2 + (u.y - l.y) ** 2 <= l.r * l.r && (!l.see || l.see(u, POSE_MARGIN)));
           const posed = t => (this.poseCache && cachedPose(u, t, this)) || (t ? u.anim.step(t) : u.anim.pose(), true);
@@ -9451,7 +9481,11 @@ export class LandWorld {
       if (u.rooted) u.path = [];
       if (u.guns && u.side >= 0 && !(u.cloaked && !u.squad.foe)) this.fireGuns(u, dt);
       if (u.turret && !u.weapon && u.guns) this.aimHead(u, dt);
+      const fx0 = u.x,
+        fy0 = u.y;
       if (this.fight(u, dt)) {
+        // A unit that stopped to fight keeps no stale speed from its last move (fire checks read it).
+        if (u.x === fx0 && u.y === fy0) u.v = 0;
         if (u.hoverH > 0) this.hoverStep(u, dt, false);
         u.z = u.scriptZ ?? heightAt(this.terrain, u.x, u.y) + u.lift + u.hoverZ;
         u.holder.position.set(u.x, u.y, u.z);

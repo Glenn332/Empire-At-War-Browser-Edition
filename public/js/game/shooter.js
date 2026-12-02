@@ -24,6 +24,26 @@ import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
 import { TERRAIN } from './landtables.js';
 import { thiefOut } from './landabilities.js';
+import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
+import { Ragdolls, RAG } from './ragdoll.js';
+import { DigMesh, craterFor } from './terraindig.js';
+import { SkyWar } from './skywar.js';
+import { LaserBatch } from './laser.js';
+import { groundKind } from './landdecals.js';
+import { Wrecks, WRECK } from './landwreck.js';
+import { poseOf } from './skybattle.js';
+
+// a seeded random source (the same numbers for the same seed on every screen)
+function seededRandom(seed) {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 // Company spawners and other unselectable script objects, by type: never soldiers.
 const DUMMY_TYPES = new WeakMap();
@@ -42,28 +62,50 @@ const REACH = 1600,
   MOD_KEY = 917001,
   RANGE_UP = { INFANTRY: 1.5, VEHICLE: 1, AIR: 0.5 },
   VISION = 1.4,
+  // Bots with a melee weapon (whose reach is no vision at all) look for foes within `seek`, charge them, and
+  // re-aim the charge every `repath` s, without side-hops or cover on the way in.
+  BOT_MELEE = { seek: 300, repath: 1 },
+  // A team out of reinforcements fights on with what it has standing, but for at most `limit` s: then it is beaten
+  // (with both teams out, the one with fewer standing, or on a tie the one out first). Meanwhile every bot hunts
+  // the nearest foe instead of going for posts, so the last stand is fought, not waited out at the two bases.
+  LAST_STAND = { limit: 90 },
+  // A bot off on its own picks the post to take by distance, `held` times as far for one the enemy holds (a free
+  // post first), and `crowd` further for each teammate already there or on the way (within `near`), so a side
+  // spreads over the posts instead of all running at the nearest, often the enemy's stronghold.
+  OBJECTIVE = { held: 1.35, crowd: 60, near: 250 },
   IDLE_GO = 1.5,
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
   AIR = { slow: 0.35, cruise: 0.7, accel: 0.8, floor: 12, ceil: 380, climb: 0.9, lift: 0.6, roll: 0.9, look: 60 },
   RADAR = { size: 170, range: 900 },
-  ADS_SPEED = 0.65,
+  // Aiming down the sights is slow; firing from the hip keeps most of the pace.
+  ADS_SPEED = 0.55,
+  HIP_SPEED = 0.9,
   HOME = { reach: 420, out: 70, tries: 12 },
   FIELD_CAP = 50,
   HEAT = { burst: 3.5, cool: 0.55, delay: 0.3, unlock: 0.25, minShots: 6 },
   AMMO = { rocket: 6, grenade: 4, refill: 2.5, reload: 3 },
+  CELL_SWAP = { time: 1.3, min: 0.35 },
+  // Soldiers near the camera get the full-body rig too: within range, up to max of them, picked a few times a second.
+  // hipSpeed: how fast (units/s) a bot must move before its hips turn into the move; hipRate: how fast they turn
+  BOT_RIG = { range: 320, keep: 1.2, max: 18, pick: 0.3, fits: 4, ready: 1.5, hipSpeed: 6, hipRate: 8, hipEvery: 0.15 },
   REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
-  DODGE = { speed: 2.6, time: 0.32, cool: 1.4 },
+  // With the full-body rig the dodge is a dive roll: roll seconds, distance in seconds of the soldier's speed.
+  DODGE = { speed: 2.6, time: 0.32, cool: 1.4, roll: ROLL_TIME, dist: 0.85 },
   SPRINT_FOV = 8,
   MARKERS = { fade: 140, names: 220, maxFeed: 5, feedLife: 6, feedNear: 700 },
-  COMPASS = { w: 460, h: 30, span: Math.PI * 0.9 },
+  COMPASS = { w: 460, h: 30, span: Math.PI * 0.9, font: '600 13px Bahnschrift,"Segoe UI",sans-serif', small: '600 11px Bahnschrift,"Segoe UI",sans-serif' },
   INTRO = { ms: 7000 },
   LOW_TICKETS = 0.2,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
   INCOME_PER_MIN = 2000,
   BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12, maxVehicles: 6 },
+  // Both sides field specialists (any foot class well above the side's basic trooper in cost) at the same
+  // rate, and vehicles by tier at the same odds: light, medium and heavy by cost per unit.
+  SPECIALIST = { share: 0.2, basic: 1.6 },
+  VEHICLE_TIER = { light: 300, medium: 800, odds: [0.6, 0.3, 0.1] },
   ALLY_TAGS = { range: 700, size: 4.5, min: 2.2 },
   RECOIL = 0.09,
   FP_TILT = { min: -0.1, max: 0.45 },
@@ -78,8 +120,14 @@ const REACH = 1600,
   CONQUEST = { mult: 2, crewMax: 30 },
   GUN_POSE = { face: 0.3, hold: 1.2 },
   SLOT_ROUTE = { every: 1.5 },
+  // A crew claim that gets no closer than this (units) in this long (seconds) is given up.
+  CREW_STALL = { gain: 10, after: 8 },
+  // Soldiers with no headway toward their slot for this long look for a walkable way round (units).
+  STUCK = { after: 1.5, near: 10, step: 8, reach: 56 },
+  // How far a soldier walled into ground with no route out may hop to free itself (units).
+  TRAP = { step: 10, reach: 80 },
   BAY_LIGHT = { tilt: -0.45, side: 0.2 },
-  ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
+  ROCK = { cell: 8, minH: 12, minW: 20, steps: 4, maxSteps: 160, climb: 7, wall: 10, foot: 6, steep: 0.6, headroom: 22, closeHits: 1, keep: 1 },
   CATCHUP = { delay: 4 },
   SHORT = { range: 80, weight: 0.15 },
   RAPID = { rate: 3.5, damage: 1 / 3 },
@@ -93,13 +141,13 @@ const REACH = 1600,
   REPOS = { hits: 3, still: 7, moved: 15, rings: [35, 60, 90], turns: [0, 0.5, -0.5, 1, -1, 1.5, -1.5], wait: 4 },
   SQUAD_ICON = { reach: 900, up: 1.5, size: 9 },
   WATCH = { back: 34, up: 16, side: 9, swap: 20, ease: 4 },
-  SHADOW = { half: 700, ahead: 0.35 },
+  // skyFar: how far up the sun the shadow camera stands while ships fly overhead, so their shadows are cast
+  SHADOW = { half: 700, ahead: 0.35, skyFar: 5000 },
   GLOW = { slots: 8, reach: 700, radius: 38, power: 0.9, blast: 110, blastPower: 1.6, blastTime: 0.18 },
   OCCLUDE = { slots: 16, reach: 320, foot: 7, footPower: 0.45, car: 1.3, carPower: 0.55 },
   GRADE = { bloom: 0.4, cutoff: 0.96, sun: 0.12, sat: 1.08, contrast: 1.06, vignette: 0.22, focus: 6, motion: 0.35, motionMax: 0.02 },
   CLUTTER = { maxR: 18, copies: 2, ring: [18, 55], reach: 650, max: 450, tick: 1 },
   DAMAGE_FX = { smoke: 0.5, fire: 0.25, every: 0.35, reach: 1600, smokeFx: 'Smoke_Medium_Land', fireFx: 'Environmental_Fire_Damage_Particles', bigFx: 'Smoke_Big_Land' },
-  WRECK = { time: 25, fade: 2.5 },
   FEEL = { roll: 0.07, pitch: 0.07, max: 0.12, sway: 0.035, stride: 40, shake: 0.5, settle: 5 },
   BOOST = { speed: 1.6, fov: 10, roll: 0.75, side: 1.3 },
   WARN = { beep: 0.6 },
@@ -115,7 +163,8 @@ const REACH = 1600,
   ARTY_CAM = { perRad: 600, back: 140, backK: 0.3, up: 0.75, ease: 5, blend: 3.5, lift: 0.35, tilt: 0.2 },
   GRENADE = { count: 2, speed: 1.3, radius: 2.2, damage: 4, refill: 6, arc: 28, reach: 0.92 },
   LOCK = { cone: 0.09, time: 1.2, damage: 1.5, reach: 1.1 },
-  SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18 },
+  // Scout sniper scope; other rifles get a lighter scope with the mouse wheel while aiming down the sights.
+  SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18, rifleFov: 14, rifleSens: 0.22 },
   HEAVY = { heat: 0.55 },
   HERO = { points: 1500, drain: 1 / 150, kill: 0.08, landingWait: 90 },
   SQUAD_SPAWN = { calm: 5, max: 4 },
@@ -139,26 +188,99 @@ const REACH = 1600,
   TEAM = { size: 4, join: 450, tick: 2, bound: 260, swap: 4, slot: 24, follow: 45, hop: [40, 75], guard: 350, look: 300, reroute: 80, routeAge: 12, offRoute: 140 },
   SUPP = { near: 26, add: 0.3, decay: 2.5, cover: 0.55, aim: 2 },
   ACC = { base: 0.012, tSpeed: 60, own: 40, settle: 0.35, settleT: 2.5 },
-  VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5 },
-  RETREAT = { below: 0.3, until: 0.75, time: 25 },
-  HEAD = 2,
+  VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5, within: 0.85 },
+  // A bot-flown gunship's attack runs: a new run every few seconds while idle, aimed past the target so it
+  // overflies it and turns back rather than hovering on top.
+  FLY_RUN = { every: 4, past: 250, reach: 2500 },
+  // The foe under the crosshair: name and health at the top of the screen, kept a moment after the aim leaves it (ms).
+  TARGET_HUD = { linger: 600 },
+  // Music heat: what each event adds, how fast it cools (s), and the floors that keep the battle music going.
+  MUSIC = { shot: 0.012, blast: 0.12, hurt: 0.2, kill: 0.1, cool: 8, lowTickets: 0.25, stakes: 0.55, post: 0.45 },
+  // clear: no foe within this many weapon ranges before a wounded bot goes to heal; near: a foe this close (or a
+  // hit in the last `hit` seconds) turns it back to fight
+  RETREAT = { below: 0.3, until: 0.75, time: 25, clear: 1.3, near: 0.7, hit: 3 },
+  HEAD = 1.5,
+  // Players hit a little harder than bots: a soldier falls to 9 of a player's blaster hits instead of 10.
+  PLAYER_EDGE = 1.15,
+  // How far the hips turn into a move while aiming (radians); the chest twists back to the aim.
+  HIP_TURN = 0.95,
+  // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
+  // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
+  FOOT_HIT = { hits: 10 },
+  // A melee strike (blade, fists) from a soldier into a soldier: this many to kill (a combo's finisher hits
+  // MELEE.finisher harder). Melee weapons' own data damage is often nothing, the strike being their only use.
+  MELEE_HIT = { hits: 3 },
+  // A vehicle, walker, gunship or turret firing straight at a soldier: the same number of hits to kill whatever
+  // the vehicle or faction.
+  VEHICLE_HIT = { hits: 4 },
   HEAD_FROM = 0.8,
   SIGHT_TTL = 0.4,
-  SPREAD = { still: 0.005, walk: 0.016, run: 0.03, air: 0.04, crouch: 0.6, zoom: 0.5, bloom: 0.03, cool: 0.1, max: 0.02 };
+  // Shot spread (radians) by stance, times `crouch` crouched and `zoom` aimed; firing adds `bloom` a second up to
+  // `max`, recovering `cool` a second. Tight, as in modern shooters: the first shots go where the reticle is, a long
+  // burst opens a little, and the view kick (KICK) is what sells the recoil.
+  SPREAD = { still: 0.004, walk: 0.01, run: 0.02, air: 0.032, crouch: 0.6, zoom: 0.5, bloom: 0.02, cool: 0.06, max: 0.008 },
+  // The reticle: its shapes, and colours with their CSS colour; drawn round the spread (at least `gap` px from the
+  // middle times the size setting, at most `gapMax`), arms `arm` px long, lines `line` px thick, the dot `dot` across.
+  RETICLE = {
+    shapes: [
+      ['cross', 'Cross'],
+      ['crossdot', 'Cross with dot'],
+      ['tcross', 'T'],
+      ['ring', 'Ring'],
+      ['ringdot', 'Ring with dot'],
+      ['brackets', 'Brackets'],
+      ['chevron', 'Chevron'],
+      ['dot', 'Dot']
+    ],
+    colors: [
+      ['white', 'White', '#ffffff'],
+      ['green', 'Green', '#5cff72'],
+      ['yellow', 'Yellow', '#ffe14a'],
+      ['cyan', 'Cyan', '#52e6ff'],
+      ['magenta', 'Magenta', '#ff5ce6'],
+      ['red', 'Red', '#ff4a3a']
+    ],
+    hero: '#7cc7ff',
+    gap: 3,
+    gapMax: 46,
+    arm: 6,
+    line: 2,
+    dot: 2.2
+  },
+  // Mouse aim assist (a setting, off by default): the aim turns `slow` as fast while it is over or near a foe, and
+  // aiming down the sights pulls `snap` of the way onto a seen foe within `cone` radians.
+  MOUSE_ASSIST = { slow: 0.62, snap: 0.55, cone: 0.12, every: 30 },
+  // Hit sounds: at most one tick every `gap` ms.
+  HIT_SOUND = { gap: 45 },
+  // Damage numbers: rise `rise` px over `life` ms, hits on one target within `stack` ms add up in one number.
+  DMG_NUM = { life: 850, rise: 34, stack: 350, max: 24 },
+  // The player's own bolts drawn `long` times longer, `wide` times wider and `bright` times brighter.
+  BOLT_LOOK = { long: 1.5, wide: 1.4, bright: 1.8 },
+  // The muzzle flash: `size` world units across, for `time` ms.
+  MUZZLE_FLASH = { size: 4.2, time: 55 },
+  // Impacts: shots landing within `reach` of the eye (the player's own anywhere) throw sparks (`metal` off a vehicle
+  // or building, `armor` off a soldier, `hard` off hard ground, `soft` off dirt or grass, times `others` for other
+  // shooters'), the ground's own puff (the game's projectile surface table), a scorch (`scorch` of them), and the
+  // player's a ricochet sound `ricochet` of the time.
+  IMPACT = { reach: 260, others: 0.5, metal: 14, armor: 6, hard: 7, soft: 3, scorch: 0.7, ricochet: 0.35, max: 360, gravity: 260 };
 
 const PALETTES = {
   normal: { enemy: '#ff5040', enemyRGB: '255,80,64', enemySoft: '#ff7a64', ally: '#5fb3ff', allyRGB: '95,179,255', allySoft: '#7cc7ff', friend: '#4fd06a', friendRGB: '70,235,110' },
   safe: { enemy: '#ff9f1a', enemyRGB: '255,159,26', enemySoft: '#ffb85c', ally: '#4aa8ff', allyRGB: '74,168,255', allySoft: '#8cc8ff', friend: '#5ad1ff', friendRGB: '90,209,255' }
 };
 const PAL = { ...PALETTES.normal };
+const _mf = new THREE.Vector3(),
+  _dn = new THREE.Vector3();
 function usePalette(safe) {
   Object.assign(PAL, safe ? PALETTES.safe : PALETTES.normal);
   const r = document.documentElement.style;
   r.setProperty('--sh-ally-soft', PAL.allySoft);
   r.setProperty('--sh-enemy-soft', PAL.enemySoft);
+  r.setProperty('--sh-friend', PAL.friend);
+  r.setProperty('--sh-enemy', PAL.enemy);
 }
 const CFG_KEY = 'swr-shooter-settings',
-  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'ring', bob: true, colorblind: false, assist: true, shuttle: true };
+  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'cross', crossColor: 'white', crossSize: 1, crossDot: true, mouseAssist: false, dmgNumbers: true, bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
 function loadCfg() {
   let got = {};
   try {
@@ -186,149 +308,189 @@ const RIDE_CAM = { tall: 1.6, back: 1.9, side: 0.32, lift: 1.12, eye: 1.04, ahea
 const SHOOTER_CSS = `
 .sh-hit { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; opacity: 0; transition: opacity .18s ease-out; filter: drop-shadow(0 0 1px #000); }
 .sh-hit.pop { animation: sh-pop .14s ease-out; }
+.sh-dmg { position: absolute; left: 0; top: 0; font: 700 calc(15px * var(--eaw-k, 1)) var(--sh-ui); color: #fff; text-shadow: 0 1px 2px #000, 0 0 5px rgba(0,0,0,.65); white-space: nowrap; pointer-events: none; will-change: transform, opacity; }
+.sh-dmg.head { color: #ffd23a; font-size: calc(18px * var(--eaw-k, 1)); }
+.sh-dmg.kill { color: #ff5a3c; font-size: calc(19px * var(--eaw-k, 1)); }
 .sh-hit.kill svg { transform: scale(1.2); }
 @keyframes sh-pop { from { transform: scale(1.35); } to { transform: scale(1); } }
-.sh-banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 55; pointer-events: none; font: 400 calc(26px * var(--eaw-k, 1)) var(--eaw-bold); color: rgb(225,70,45); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; opacity: 0; white-space: nowrap; }
 .sh-banner.show { animation: sh-fade 3.2s linear forwards; }
 @keyframes sh-fade { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
-.sh-cap { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(330px * var(--eaw-k, 1)); padding: 4px 10px 6px; text-align: center; }
-.sh-cap-t { margin-bottom: 4px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-cap-bar { width: 100%; }
-.sh-cap-bar i { transition: width .2s linear; }
 .sh-vig { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(150,0,0,.5) 85%, rgba(110,0,0,.8) 100%); }
-.sh-wpn { position: absolute; right: 222px; bottom: 26px; width: calc(250px * var(--eaw-k, 1)); padding: 4px 10px 6px; }
-.sh-wpn-n { font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 4px; }
-.sh-wpn-bar { width: 100%; }
-.sh-wpn-s, .sh-wpn-x { margin-top: 3px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-wpn-x { color: var(--eaw-dim); }
-.sh-wpn.hot .sh-wpn-s { color: rgb(235,80,50); animation: sh-blink .5s steps(2) infinite; }
-@keyframes sh-blink { 50% { opacity: .4; } }
-.sh-pop { position: absolute; left: 50%; top: 50%; margin: -52px 0 0 22px; font: 400 calc(16px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 #000; pointer-events: none; animation: sh-pop-up .9s linear forwards; }
-.sh-pop.assist { color: var(--eaw-cream); font-size: calc(13px * var(--eaw-k, 1)); }
-.sh-pop.kill { color: var(--eaw-gold); }
 @keyframes sh-pop-up { 0% { opacity: 0; transform: translateY(4px); } 12% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-22px); } }
-.sh-compass { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); width: 460px; height: 30px; background: rgba(0,0,0,.35); }
-.sh-ctl-tip { position: absolute; right: 18px; top: 14px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; opacity: .85; }
-.sh-ctl-tip b { display: inline-block; min-width: 1.4em; margin-right: 6px; padding: 0 5px; text-align: center; font-weight: 400; color: var(--eaw-gold); border: 1px solid rgba(214,180,90,.7); background: rgba(0,0,0,.45); }
-.sh-feed { position: absolute; right: 18px; top: calc(22px + 24px * var(--eaw-k, 1)); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); text-shadow: 1px 1px 0 #000; }
-.sh-feed-row { padding: 1px 8px; background: rgba(0,0,0,.45); }
-.sh-feed-row.mine { background: rgba(80,70,0,.55); }
-.sh-feed-row i { font-style: normal; color: var(--eaw-cream); margin: 0 7px; opacity: .75; }
-.sh-ann { position: fixed; left: 50%; top: 168px; transform: translateX(-50%); z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; }
-.sh-ann-row { font: 400 calc(15px * var(--eaw-k, 1)) var(--eaw-bold); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; animation: sh-fade 4s linear forwards; }
-.sh-ann-row.good { color: var(--sh-ally-soft, #7cc7ff); } .sh-ann-row.bad { color: var(--sh-enemy-soft, #ff7a64); } .sh-ann-row.info { color: var(--eaw-gold); }
-.sh-bigmap { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); pointer-events: none; }
-.sh-bigmap-box { padding: 0 6px 6px; }
-.sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 6px; }
-.sh-intro { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 14vh; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.4), transparent 22%, transparent 64%, rgba(0,0,0,.55)); }
-.sh-intro-t { font: 400 calc(46px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 2px 2px 0 rgba(0,0,0,.75); animation: sh-fade-in 1s linear; }
-.sh-intro-s { margin-top: 6px; font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; }
-.sh-intro-c { margin-top: 16px; font: 400 calc(17px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-cream); text-shadow: 1px 1px 0 #000; }
-.sh-intro-k { margin-top: 8px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-@keyframes sh-fade-in { from { opacity: 0; } to { opacity: 1; } }
-.sh-end { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); }
-.sh-frame.sh-end-box { width: min(calc(1000px * var(--eaw-k, 1)), 96vw); }
-.sh-end-body { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 10px 6px 12px; }
-.sh-end-body canvas { width: 100%; height: auto; display: block; }
-.sh-end-you { margin-top: 10px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-tbl { width: 100%; border-collapse: collapse; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); color: #fff; }
-.sh-tbl th { text-align: left; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); padding: 3px 6px; border-bottom: 1px solid rgba(195,171,2,.45); }
-.sh-tbl td { padding: 3px 6px; border-bottom: 1px solid rgba(255,255,255,.06); }
-.sh-tbl tr.me td { background: rgba(195,171,2,.18); }
-.sh-tbl td:not(:first-child), .sh-tbl th:not(:first-child) { text-align: right; }
-.sh-end-aw div { margin: 3px 0; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-end .sh-foot { padding: 6px 6px 2px; }
-.sh-ret-rocket { border-radius: 3px !important; border-style: dashed !important; }
-.sh-ret-scout { border-width: 1px !important; }
-.sh-ret-scout::before { content: ''; position: absolute; left: 50%; top: -9px; bottom: -9px; width: 1px; background: rgba(255,215,106,.85); }
-.sh-ret-scout::after { content: ''; position: absolute; top: 50%; left: -9px; right: -9px; height: 1px; background: rgba(255,215,106,.85); }
-.sh-ret-heavy { border-width: 4px !important; border-style: double !important; }
-.sh-ret-hero { border-color: rgba(124,199,255,.95) !important; }
 .sh-scope { position: fixed; inset: 0; z-index: 39; pointer-events: none; display: none; background: radial-gradient(circle at center, transparent 0, transparent 34vmin, rgba(0,0,0,.94) calc(34vmin + 2px)); }
 .sh-scope::before { content: ''; position: absolute; left: 50%; top: 16vmin; bottom: 16vmin; width: 1px; background: rgba(0,0,0,.85); }
 .sh-scope::after { content: ''; position: absolute; top: 50%; left: calc(50% - 34vmin); right: calc(50% - 34vmin); height: 1px; background: rgba(0,0,0,.85); }
-.sh-card.ride::after, .sh-card.hero::after { position: absolute; top: 3px; right: 5px; font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 #000; }
+:root { --sh-ui: "Bahnschrift", "DIN Alternate", "Rajdhani", "Segoe UI", system-ui, sans-serif; --sh-text: #eef3f8; --sh-dim: rgba(225,234,244,.62); --sh-glass: rgba(6,10,16,.62); --sh-track: rgba(255,255,255,.14); --sh-shade: 0 1px 2px rgba(0,0,0,.9), 0 0 6px rgba(0,0,0,.45); }
+.sh-ui-label { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); font-stretch: 87.5%; letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-meter { position: relative; height: calc(6px * var(--eaw-k, 1)); background: var(--sh-track); overflow: hidden; }
+.sh-meter > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; width: 100%; background: var(--sh-text); transition: width .12s linear, background-color .2s; }
+.sh-meter.seg { background: rgba(255,255,255,.2); -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); mask-image: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); }
+.sh-meter.thin { height: calc(3px * var(--eaw-k, 1)); }
+.sh-banner { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); z-index: 55; pointer-events: none; font: 600 calc(28px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-enemy, #ff5040); text-shadow: var(--sh-shade); opacity: 0; white-space: nowrap; }
+.sh-me { position: absolute; left: 28px; bottom: 28px; width: calc(270px * var(--eaw-k, 1)); padding: 10px 18px 12px 16px; background: linear-gradient(90deg, var(--sh-glass), rgba(6,10,16,.35) 70%, rgba(6,10,16,0)); border-left: 2px solid var(--sh-text); }
+.sh-me-n { margin-bottom: 6px; }
+.sh-me-row { display: flex; align-items: center; gap: 12px; }
+.sh-me-hp { min-width: 2.2em; font: 600 calc(30px * var(--eaw-k, 1))/1 var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); text-shadow: var(--sh-shade); }
+.sh-me-hp.low { color: var(--sh-enemy, #ff5040); }
+.sh-me-meters { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.sh-me-s { margin-top: 8px; font-size: calc(10px * var(--eaw-k, 1)); white-space: pre; }
+.sh-wpn { position: absolute; right: 214px; bottom: 28px; width: calc(250px * var(--eaw-k, 1)); padding: 10px 16px 12px 18px; display: flex; flex-direction: column; align-items: flex-end; text-align: right; background: linear-gradient(270deg, var(--sh-glass), rgba(6,10,16,.35) 70%, rgba(6,10,16,0)); border-right: 2px solid var(--sh-text); }
+.sh-wpn-n { order: 0; }
+.sh-wpn-s { order: 1; margin: 4px 0 7px; font: 600 calc(24px * var(--eaw-k, 1))/1 var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .04em; color: var(--sh-text); text-shadow: var(--sh-shade); white-space: nowrap; }
+.sh-wpn-bar { order: 2; width: 100%; }
+.sh-wpn-x { order: 3; margin-top: 6px; font-size: calc(10px * var(--eaw-k, 1)); letter-spacing: .1em; }
+.sh-wpn-x:empty { display: none; }
+.sh-wpn.heat .sh-wpn-s::before { content: 'Heat'; margin-right: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); vertical-align: middle; }
+.sh-wpn.hot .sh-wpn-s { color: var(--sh-enemy, #ff5040); animation: sh-blink .5s steps(2) infinite; }
+@keyframes sh-blink { 50% { opacity: .4; } }
+.sh-pop { position: absolute; left: 50%; top: 50%; margin: -52px 0 0 24px; font: 600 calc(15px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); pointer-events: none; animation: sh-pop-up .9s linear forwards; }
+.sh-pop.assist { color: var(--sh-dim); font-size: calc(12px * var(--eaw-k, 1)); }
+.sh-pop.kill { color: #ffd76a; }
+.sh-compass { position: absolute; left: 50%; top: 54px; transform: translateX(-50%); width: 460px; height: 30px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+.sh-ctl-tip { position: absolute; right: 28px; top: 16px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-ctl-tip b { display: inline-block; min-width: 1.5em; margin-right: 8px; padding: 1px 5px; text-align: center; font-weight: 600; color: var(--sh-text); border: 1px solid rgba(255,255,255,.45); border-radius: 2px; background: rgba(6,10,16,.45); }
+.sh-feed { position: absolute; right: 28px; top: calc(26px + 24px * var(--eaw-k, 1)); display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .04em; text-shadow: 0 1px 2px rgba(0,0,0,.85); }
+.sh-feed-row { padding: 3px 10px 3px 26px; background: linear-gradient(270deg, rgba(6,10,16,.6), rgba(6,10,16,.35) 70%, rgba(6,10,16,0)); }
+.sh-feed-row.mine { border-right: 2px solid var(--sh-text); }
+.sh-feed-row i { font-style: normal; color: var(--sh-dim); margin: 0 8px; }
+.sh-ann { position: fixed; left: 50%; top: 168px; transform: translateX(-50%); z-index: 45; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.sh-ann-row { font: 600 calc(14px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; text-shadow: var(--sh-shade); animation: sh-fade 4s linear forwards; }
+.sh-ann-row.good { color: var(--sh-ally-soft, #7cc7ff); } .sh-ann-row.bad { color: var(--sh-enemy-soft, #ff7a64); } .sh-ann-row.info { color: var(--sh-text); }
+.sh-cap { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(320px * var(--eaw-k, 1)); padding: 7px 46px 9px; text-align: center; background: linear-gradient(90deg, rgba(6,10,16,0), rgba(6,10,16,.55) 22%, rgba(6,10,16,.55) 78%, rgba(6,10,16,0)); }
+.sh-cap-t { margin-bottom: 6px; }
+.sh-cap-bar i { transition: width .2s linear; }
+.sh-tgt { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); width: calc(230px * var(--eaw-k, 1)); display: none; text-align: center; }
+.sh-tgt-n { margin-bottom: 5px; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-enemy-soft, #ff7a64); text-shadow: var(--sh-shade); white-space: nowrap; }
+.sh-tgt.ally .sh-tgt-n { color: var(--sh-friend, #4fd06a); }
+.sh-tgt-on .sh-cap { top: calc(100px + 34px * var(--eaw-k, 1)); }
+.sh-tgt-sh { margin-top: 2px; }
+.sh-tgt-sh > i { background: #6cc8ff; }
+.sh-vhud { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: calc(320px * var(--eaw-k, 1)); padding: 10px 40px 12px; background: linear-gradient(90deg, rgba(6,10,16,0), var(--sh-glass) 16%, var(--sh-glass) 84%, rgba(6,10,16,0)); }
+.sh-vh-n { margin-bottom: 6px; text-align: center; color: var(--sh-text); }
+.sh-vh-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.sh-vh-row span { width: calc(58px * var(--eaw-k, 1)); font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-vh-row .sh-meter { flex: 1; }
+.sh-vh-rd { display: flex; align-items: center; gap: 3px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); color: var(--sh-text); white-space: nowrap; }
+.sh-vh-rd i { width: calc(4px * var(--eaw-k, 1)); height: calc(10px * var(--eaw-k, 1)); background: var(--sh-track); }
+.sh-vh-rd i.on { background: var(--sh-text); }
+.sh-vh-row i.s { background: #6cc8ff; }
+.sh-vh-info { margin-top: 6px; text-align: center; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-dim); }
+.sh-vh-warn { display: none; margin-top: 6px; text-align: center; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-enemy, #ff5040); text-shadow: var(--sh-shade); animation: sh-blink .5s steps(1) infinite; }
+.sh-hints { position: fixed; right: 28px; top: 120px; z-index: 46; padding: 12px 18px 12px; pointer-events: none; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid var(--sh-text); }
+.sh-hints-t { margin-bottom: 8px; font: 600 calc(14px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-text); }
+.sh-hints table { border-collapse: collapse; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); color: var(--sh-text); }
+.sh-hints td { padding: 3px 14px 3px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.sh-hints td:first-child { font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-hints td:last-child { color: var(--sh-dim); }
+.sh-hints-k { margin-top: 8px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-tickets { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 45; display: flex; pointer-events: none; white-space: nowrap; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-tickets span { display: flex; align-items: center; gap: 12px; padding: 5px 16px; }
+.sh-tickets span:first-child { background: linear-gradient(270deg, var(--sh-glass), rgba(6,10,16,0)); }
+.sh-tickets span:last-child { flex-direction: row-reverse; background: linear-gradient(90deg, var(--sh-glass), rgba(6,10,16,0)); }
+.sh-tickets span:only-child { flex-direction: row; background: var(--sh-glass); }
+.sh-tickets span + span { border-left: 1px solid rgba(255,255,255,.3); }
+.sh-tickets b { font: 600 calc(22px * var(--eaw-k, 1))/1 var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--sh-enemy-soft, #ff7a64); }
+.sh-tickets span.mine b { color: var(--sh-ally-soft, #7cc7ff); }
+.sh-hudtext { font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); }
+.sh-credit { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-radar { border-radius: 50%; background: rgba(6,10,16,.5); box-shadow: 0 0 0 1px rgba(255,255,255,.4), 0 0 0 4px rgba(6,10,16,.35), 0 4px 18px rgba(0,0,0,.4); }
+.sh-panel { position: relative; box-sizing: border-box; padding: calc(20px * var(--eaw-k, 1)) calc(24px * var(--eaw-k, 1)) calc(20px * var(--eaw-k, 1)); background: linear-gradient(180deg, rgba(14,20,28,.94), rgba(6,10,16,.92)); border-top: 2px solid var(--sh-text); box-shadow: 0 24px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); color: var(--sh-text); font-family: var(--sh-ui); }
+.sh-btn { appearance: none; box-sizing: border-box; flex: none; height: calc(36px * var(--eaw-k, 1)); min-width: calc(120px * var(--eaw-k, 1)); padding: 0 calc(20px * var(--eaw-k, 1)); cursor: pointer; white-space: nowrap; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-text); background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.28); border-radius: 0; transition: background .12s, border-color .12s, color .12s; }
+.sh-btn:hover:not(:disabled) { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.8); }
+.sh-btn:active:not(:disabled) { background: rgba(255,255,255,.22); }
+.sh-btn:disabled { cursor: default; opacity: .38; }
+.sh-btn.sh-go { color: #0a0f16; background: var(--sh-text); border-color: var(--sh-text); }
+.sh-btn.sh-go:hover:not(:disabled) { background: #fff; border-color: #fff; }
+.sh-btn.sh-go:disabled { color: var(--sh-dim); background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.2); opacity: 1; }
+.sh-in { appearance: none; box-sizing: border-box; height: calc(30px * var(--eaw-k, 1)); padding: 0 28px 0 10px; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .08em; color: var(--sh-text); border: 1px solid rgba(255,255,255,.25); border-radius: 0; cursor: pointer; background: rgba(255,255,255,.05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23eef3f8' stroke-width='1.5'/%3E%3C/svg%3E") right 10px center no-repeat; }
+.sh-in:hover { border-color: rgba(255,255,255,.7); }
+.sh-in option { color: var(--sh-text); background: #0b1118; }
+.sh-range { appearance: none; height: 18px; margin: 0; background: transparent; cursor: pointer; }
+.sh-range::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(90deg, var(--sh-text) var(--fill, 50%), rgba(255,255,255,.18) var(--fill, 50%)); }
+.sh-range::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4.5px; background: var(--sh-text); border-radius: 50%; box-shadow: 0 0 0 3px rgba(238,243,248,.18); }
+.sh-range::-moz-range-track { height: 3px; background: rgba(255,255,255,.18); }
+.sh-range::-moz-range-progress { height: 3px; background: var(--sh-text); }
+.sh-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; background: var(--sh-text); border-radius: 50%; }
+.sh-check { appearance: none; position: relative; margin: 0; width: calc(34px * var(--eaw-k, 1)); height: calc(18px * var(--eaw-k, 1)); cursor: pointer; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); border-radius: 9px; transition: background .15s; }
+.sh-check::after { content: ''; position: absolute; top: 2px; left: 2px; width: calc(12px * var(--eaw-k, 1)); height: calc(12px * var(--eaw-k, 1)); border-radius: 50%; background: var(--sh-dim); transition: left .15s, background .15s; }
+.sh-check:checked { background: rgba(238,243,248,.85); border-color: var(--sh-text); }
+.sh-check:checked::after { left: calc(100% - 14px * var(--eaw-k, 1)); background: #0a0f16; }
+.sh-bigmap { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.55); pointer-events: none; }
+.sh-bigmap-box { padding-top: calc(14px * var(--eaw-k, 1)); }
+.sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 10px; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
+.sh-intro { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 14vh; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.45), transparent 22%, transparent 60%, rgba(0,0,0,.6)); font-family: var(--sh-ui); }
+.sh-intro-t { font: 600 calc(48px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .3em; text-transform: uppercase; color: var(--sh-text); text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: sh-fade-in 1s linear; }
+.sh-intro-s { margin-top: 10px; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .24em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
+.sh-intro-c { margin-top: 18px; font: 600 calc(28px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); text-shadow: var(--sh-shade); }
+.sh-intro-k { margin-top: 10px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
+@keyframes sh-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.sh-end { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.65); }
+.sh-panel.sh-end-box { width: min(calc(1000px * var(--eaw-k, 1)), 96vw); }
+.sh-end-body { display: grid; grid-template-columns: 1fr 1fr; gap: calc(28px * var(--eaw-k, 1)); padding: 6px 0 4px; }
+.sh-end-graph { line-height: 0; box-shadow: 0 0 0 1px rgba(255,255,255,.1); }
+.sh-end-body canvas { width: 100%; height: auto; display: block; }
+.sh-end-you { margin-top: 12px; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .06em; color: var(--sh-dim); }
+.sh-end-aw div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.07); font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .06em; color: var(--sh-text); }
+.sh-end .sh-foot { padding-top: calc(18px * var(--eaw-k, 1)); }
+.sh-tbl { width: 100%; border-collapse: collapse; font: 600 calc(12px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); }
+.sh-tbl th { text-align: left; padding: 4px 8px 6px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); border-bottom: 1px solid rgba(255,255,255,.22); }
+.sh-tbl td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.sh-tbl tr.me td { background: rgba(255,255,255,.09); }
+.sh-tbl tr.me td:first-child { box-shadow: inset 2px 0 0 var(--sh-text); }
+.sh-tbl td:not(:first-child), .sh-tbl th:not(:first-child) { text-align: right; }
+.sh-card.ride::after, .sh-card.hero::after { position: absolute; top: 5px; right: 6px; padding: 1px 5px; font: 600 calc(8px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: #0a0f16; background: var(--sh-text); }
 .sh-card.ride::after { content: 'Ride'; }
-.sh-card.hero::after { content: 'Hero'; }
-.sh-card.locked { opacity: .45; }
-.sh-vhud { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: calc(300px * var(--eaw-k, 1)); padding: 4px 10px 6px; }
-.sh-vh-n { font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 4px; }
-.sh-vh-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-.sh-vh-row span { width: calc(64px * var(--eaw-k, 1)); font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
-.sh-vh-row .sh-bar { flex: 1; }
-.sh-vh-rd { display: flex; align-items: center; gap: 3px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); color: var(--eaw-cream); white-space: nowrap; }
-.sh-vh-rd i { width: calc(5px * var(--eaw-k, 1)); height: calc(10px * var(--eaw-k, 1)); background: rgba(255,215,106,0.25); border: 1px solid rgba(255,215,106,0.6); }
-.sh-vh-rd i.on { background: #ffd76a; }
-.sh-vh-row i.s { filter: hue-rotate(170deg) saturate(1.4); }
-.sh-vh-info { margin-top: 4px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-vh-warn { display: none; margin-top: 5px; text-align: center; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: rgb(235,80,50); text-shadow: 1px 1px 0 #000; animation: sh-blink .5s steps(1) infinite; }
-.sh-ch-dot { border-color: transparent !important; }
-.sh-ch-cross { border-color: transparent !important; }
-.sh-ch-cross::before { content: ''; position: absolute; left: 50%; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: rgba(255,215,106,.85); box-shadow: 0 0 2px #000; }
-.sh-ch-cross::after { content: ''; position: absolute; top: 50%; left: -6px; right: -6px; height: 2px; margin-top: -1px; background: rgba(255,215,106,.85); box-shadow: 0 0 2px #000; }
-.sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
-.sh-frame.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); }
-.sh-set-body { padding: 8px 6px 4px; display: flex; flex-direction: column; gap: 7px; }
-.sh-set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: calc(24px * var(--eaw-k, 1)); font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
-.sh-set-row .eaw-select { width: calc(200px * var(--eaw-k, 1)); }
-.sh-set-range { display: flex; align-items: center; gap: 10px; }
-.sh-set-range input { width: calc(200px * var(--eaw-k, 1)); }
-.sh-set-range b { width: calc(62px * var(--eaw-k, 1)); text-align: right; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-list); color: #fff; }
-.sh-set .sh-foot { padding: 10px 6px 2px; }
+.sh-card.hero::after { content: 'Hero'; background: #ffd76a; }
+.sh-card.locked { opacity: .4; }
+.sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.6); }
+.sh-panel.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); max-height: 94vh; display: flex; flex-direction: column; }
+.sh-set-body { padding: 4px 6px 2px 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.sh-set-body, .sh-cards, .sh-panel { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
+.sh-set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: calc(34px * var(--eaw-k, 1)); flex: none; border-bottom: 1px solid rgba(255,255,255,.06); font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-set-row:hover { color: var(--sh-text); }
+.sh-set-row .sh-in { width: calc(200px * var(--eaw-k, 1)); }
+.sh-set-range { display: flex; align-items: center; gap: 12px; }
+.sh-set-range input { width: calc(190px * var(--eaw-k, 1)); }
+.sh-set-range b { width: calc(62px * var(--eaw-k, 1)); text-align: right; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .02em; text-transform: none; color: var(--sh-text); }
+.sh-set .sh-foot { padding-top: calc(16px * var(--eaw-k, 1)); }
 .sh-setbtn { margin: 0; }
-.sh-tip { padding: 0 6px 6px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-.sh-hints { position: fixed; right: 18px; top: 120px; z-index: 46; padding: 4px 12px 8px; pointer-events: none; }
-.sh-hints-t { font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 5px; }
-.sh-hints table { font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-list); color: #fff; }
-.sh-hints td { padding: 2px 12px 2px 0; }
-.sh-hints td:first-child { font-family: var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-hints td:last-child { color: var(--eaw-dim); }
-.sh-hints-k { margin-top: 6px; font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
-.sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); }
-.sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
-.sh-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 6px 8px; }
-.sh-title { font: 400 calc(24px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 rgba(0,0,0,.6); }
-.sh-sub { font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
-.sh-body { display: flex; gap: calc(18px * var(--eaw-k, 1)); padding: 4px 6px 6px; }
+.sh-tip { padding: 10px 0 0; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .04em; color: var(--sh-dim); }
+.sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(2,4,8,.35), rgba(2,4,8,.7)); }
+.sh-panel.sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
+.sh-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding-bottom: calc(14px * var(--eaw-k, 1)); margin-bottom: calc(14px * var(--eaw-k, 1)); border-bottom: 1px solid rgba(255,255,255,.1); }
+.sh-title { font: 600 calc(24px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .22em; text-transform: uppercase; color: var(--sh-text); }
+.sh-sub { font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-body { display: flex; gap: calc(24px * var(--eaw-k, 1)); }
 .sh-mapbox { flex: 0 0 auto; width: min(calc(500px * var(--eaw-k, 1)), 44vw); }
-.sh-mapwrap { line-height: 0; width: 100%; }
-.sh-map { display: block; width: 100%; height: auto; aspect-ratio: 1; }
-.sh-maphint { margin-top: 6px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-dim); }
+.sh-mapwrap { line-height: 0; width: 100%; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+.sh-map { display: block; width: 100%; height: auto; aspect-ratio: 1; cursor: pointer; }
+.sh-maphint { margin-top: 10px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); }
 .sh-side { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
-.sh-label { font: 400 calc(14px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); margin-bottom: 6px; }
-.sh-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(136px * var(--eaw-k, 1)), 1fr)); gap: calc(6px * var(--eaw-k, 1)); max-height: calc(272px * var(--eaw-k, 1)); overflow: auto; }
-.sh-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px 5px; cursor: pointer; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .05em; color: var(--eaw-cream); }
-.sh-card:hover:not(.locked) { filter: brightness(1.25); }
-.sh-card.on { outline: 2px solid var(--eaw-gold); outline-offset: -1px; filter: brightness(1.3); }
-.sh-icon { width: calc(54px * var(--eaw-k, 1)); height: calc(54px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; outline: 1px solid rgba(195,171,2,.55); }
-.sh-group { grid-column: 1 / -1; margin-top: 4px; padding-bottom: 2px; border-bottom: 1px solid rgba(195,171,2,.35); font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-bold); letter-spacing: .06em; color: var(--eaw-gold); }
+.sh-label { margin-bottom: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(128px * var(--eaw-k, 1)), 1fr)); gap: calc(6px * var(--eaw-k, 1)); max-height: calc(272px * var(--eaw-k, 1)); overflow: auto; padding-right: 2px; }
+.sh-card { appearance: none; position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px 8px; cursor: pointer; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--sh-dim); background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.09); border-radius: 0; transition: background .12s, border-color .12s, color .12s; }
+.sh-card:hover:not(.locked) { color: var(--sh-text); background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.3); }
+.sh-card.on { color: var(--sh-text); background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.75); box-shadow: inset 0 -2px 0 var(--sh-text); }
+.sh-icon { width: calc(54px * var(--eaw-k, 1)); height: calc(54px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+.sh-group { grid-column: 1 / -1; margin-top: 8px; padding-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,.14); font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .18em; text-transform: uppercase; color: var(--sh-dim); }
 .sh-group:first-child { margin-top: 0; }
 .sh-group:empty { margin-top: 2px; }
-.sh-cname { max-width: 100%; text-align: center; line-height: 1.2; min-height: 2.4em; overflow-wrap: anywhere; }
-.sh-cost { font: 400 calc(10px * var(--eaw-k, 1)) var(--eaw-list); color: var(--eaw-gold); }
-.sh-detail { display: flex; gap: 12px; margin-top: 10px; padding: 6px 8px; }
-.sh-portrait { flex: 0 0 calc(92px * var(--eaw-k, 1)); height: calc(92px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; outline: 1px solid rgba(195,171,2,.6); }
+.sh-cname { max-width: 100%; text-align: center; line-height: 1.25; min-height: 2.5em; overflow-wrap: anywhere; }
+.sh-cost { font: 600 calc(9px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; color: var(--sh-dim); opacity: .8; }
+.sh-detail { display: flex; gap: 16px; margin-top: 14px; padding: 12px 14px; background: rgba(255,255,255,.035); border-left: 2px solid var(--sh-text); }
+.sh-portrait { flex: 0 0 calc(92px * var(--eaw-k, 1)); height: calc(92px * var(--eaw-k, 1)); background: #000 center / cover no-repeat; box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
 .sh-dtext { flex: 1 1 auto; min-width: 0; }
-.sh-dname { font: 400 calc(16px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); overflow-wrap: anywhere; }
-.sh-dkind { margin: 2px 0 7px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-stat { display: flex; align-items: center; gap: 8px; margin: 4px 0; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
+.sh-dname { font: 600 calc(17px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-text); overflow-wrap: anywhere; }
+.sh-dkind { margin: 3px 0 10px; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .03em; color: var(--sh-dim); }
+.sh-stat { display: flex; align-items: center; gap: 10px; margin: 6px 0; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); }
 .sh-stat span { flex: 0 0 calc(84px * var(--eaw-k, 1)); }
-.sh-stat .sh-bar { flex: 1 1 auto; }
-.sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(12px * var(--eaw-k, 1)); }
-.sh-status { flex: 1 1 auto; min-width: 0; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
+.sh-stat .sh-meter { flex: 1 1 auto; height: calc(4px * var(--eaw-k, 1)); }
+.sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(14px * var(--eaw-k, 1)); }
+.sh-status { flex: 1 1 auto; min-width: 0; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
 .sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
-.sh-tickets { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 45; display: flex; gap: 18px; padding: 3px 14px 4px; pointer-events: none; white-space: nowrap; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-cream); }
-.sh-tickets span.mine { color: var(--eaw-gold); }
-.sh-tickets b { font: 400 1em var(--eaw-list); margin-left: 6px; color: #fff; }
-.sh-me { position: absolute; left: 22px; bottom: 22px; width: calc(250px * var(--eaw-k, 1)); padding: 4px 10px 6px; }
-.sh-me-n { margin-bottom: 4px; font: 400 calc(13px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); }
-.sh-me .eaw-bar { margin-top: 3px; }
-.sh-me-s { margin-top: 5px; font: 400 calc(11px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-hudtext { font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; }
-.sh-credit { font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-bold); color: var(--eaw-gold); text-shadow: 1px 1px 0 #000; }
-.sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(460px * var(--eaw-k, 1)); padding: 0 6px 8px; display: none; pointer-events: none; }
-.sh-board-line { margin-top: 8px; font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .06em; color: var(--eaw-cream); }
-.sh-radar { border-radius: 50%; background: rgba(0,0,0,.55); box-shadow: 0 0 0 2px rgba(195,171,2,.75), 0 0 0 3px rgba(0,0,0,.8); }
+.sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(500px * var(--eaw-k, 1)); display: none; pointer-events: none; }
+.sh-board .sh-title { margin-bottom: 12px; }
+.sh-board-line { margin-top: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-dim); }
 `;
 
 const _fwd = new THREE.Vector3(),
@@ -470,6 +632,7 @@ export class Shooter {
     this.padWas = [];
     this.padOn = false;
     this.padMove = { f: 0, s: 0, run: false };
+    this.carriers = new Map();
     this.tipAt = 0;
     this.tipN = Math.floor(Math.random() * TIPS.length);
     this.hinted = false;
@@ -539,7 +702,7 @@ export class Shooter {
     this.introAt = 0;
     this.introUntil = 0;
     this.caps = 0;
-    this.gun = { kind: 'heat', heat: 0, hot: false, lastShot: -9, per: 0.1, ammo: 0, max: 0, refillAt: 0, reloadAt: 0, kick: KICK.heat };
+    this.gun = { kind: 'heat', heat: 0, hot: false, lastShot: -9, per: 0.1, ammo: 0, max: 0, refillAt: 0, reloadAt: 0, swapAt: 0, kick: KICK.heat };
     this.kickDebt = 0;
     this.pain = 0;
     this.beatAt = 0;
@@ -864,6 +1027,13 @@ export class Shooter {
 
   shotFired(s) {
     const u = s.from;
+    if (u && this.body && this.mine(u)) this.muzzleFlash(s);
+    if (u && !u.structure) this.stirMusic(MUSIC.shot, s.x, s.y);
+    const BR = this.botRigs;
+    if (BR && u) {
+      BR.fired.set(u, this.world.time);
+      BR.live.get(u)?.kick(KICK.heat);
+    }
     if (!u || u.dead || s.w !== u.weapon || !this.antiArmor(u) || !this.aiShooter(u)) return;
     const left = Math.max(0, this.rocketsLeft(u) - 1);
     this.ammoOf.set(u, left);
@@ -912,8 +1082,8 @@ export class Shooter {
     const aiming = mel ? !!sw || P.zoom || P.fire : P.fire || P.zoom;
     const sp =
       u.speed *
-      (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : aiming ? ADS_SPEED : 1) *
-      (P.crouch ? 0.45 : 1),
+      (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : P.zoom ? ADS_SPEED : aiming ? HIP_SPEED : 1) *
+      (P.crouch ? (this.rig ? 0.38 : 0.45) : 1),
       cy = Math.cos(P.yaw),
       sy = Math.sin(P.yaw),
       need = (u.need & ~3) | 1;
@@ -926,11 +1096,23 @@ export class Shooter {
         const l = Math.hypot(f, s) || 1,
           mf = f || s ? f / l : 0,
           ms = f || s ? s / l : 1;
-        P.dash = { t: DODGE.time, x: cy * mf + sy * ms, y: sy * mf - cy * ms };
-        this.dip = Math.max(this.dip, this.eye * 0.35);
+        if (this.rig && this.cfg.rig !== false) P.dash = { t: 0, dur: DODGE.roll, roll: true, x: cy * mf + sy * ms, y: sy * mf - cy * ms };
+        else {
+          P.dash = { t: DODGE.time, x: cy * mf + sy * ms, y: sy * mf - cy * ms };
+          this.dip = Math.max(this.dip, this.eye * 0.35);
+        }
       }
     }
-    if (P.dash) {
+    if (P.dash?.roll) {
+      // Moves along the roll's own travel: a fast dive, a slower roll, the get-up.
+      const D = P.dash,
+        k0 = D.t / D.dur;
+      D.t = Math.min(D.dur, D.t + dt);
+      const v = u.speed * DODGE.dist * (rollTravel(D.t / D.dur) - rollTravel(k0));
+      dx = D.x * v;
+      dy = D.y * v;
+      if (D.t >= D.dur) P.dash = null;
+    } else if (P.dash) {
       const v = u.speed * DODGE.speed * dt;
       dx = P.dash.x * v;
       dy = P.dash.y * v;
@@ -953,7 +1135,13 @@ export class Shooter {
         const md = Math.atan2(dy, dx),
           face = ws ? sw.face : P.yaw,
           rel = wrap(md - face);
-        want = ws || aiming || fp ? (Math.abs(rel) > 2.2 ? face : face + Math.max(-1, Math.min(1, rel))) : md;
+        // With the full-body rig the hips turn well into a sideways move (the legs take a diagonal step instead of a
+        // crab shuffle) and the chest twists back to the aim; moving mostly backwards they turn the other way, so
+        // the legs backpedal straight.
+        const turnIn = this.rig && !ws ? HIP_TURN : 1,
+          back = this.rig && !ws && Math.abs(rel) > Math.PI / 2 + 0.1,
+          twist = back ? rel - Math.sign(rel) * Math.PI : rel;
+        want = ws || aiming || fp ? (!this.rig && Math.abs(rel) > 2.2 ? face : face + Math.max(-turnIn, Math.min(turnIn, twist))) : md;
       }
       const da = wrap(want - u.heading),
         st = (sw ? MELEE.turn : 10) * dt;
@@ -1325,18 +1513,51 @@ export class Shooter {
 
   lastStand() {
     const T = this.tickets,
-      w = this.world;
+      w = this.world,
+      now = w.time;
     if (!T) return;
+    const since = (this.standSince ||= new Map()),
+      standingOf = team => w.units.filter(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native).length;
     for (let side = 0; side < T.length; side++) {
       if (T[side] > 0) continue;
       const team = w.team[side];
       if (team === undefined || w.beaten.has(team)) continue;
       if (T.some((t, s) => s !== side && w.team[s] === team && t > 0)) continue;
-      const standing = w.units.some(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native);
+      if (!since.has(team)) since.set(team, now);
+      const standing = standingOf(team) > 0;
       const landing = w.transports.some(t => t.stage === 'land' && w.team[t.side] === team);
       if (standing || landing || (this.spawningN[side] || 0) > 0) continue;
       this.beat(team);
     }
+    // out of time (see LAST_STAND), while another team is still in it
+    for (const [team, at] of since) {
+      if (w.beaten.has(team) || now - at < LAST_STAND.limit) continue;
+      if (!w.team.slice(0, w.playerSides ?? w.team.length).some(t => t !== undefined && t !== team && !w.beaten.has(t))) continue;
+      const other = [...since.keys()].find(t => t !== team && !w.beaten.has(t));
+      if (other !== undefined) {
+        const a = standingOf(team),
+          b = standingOf(other);
+        if (a > b || (a === b && at > since.get(other))) continue;
+      }
+      this.beat(team);
+    }
+  }
+
+  // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing.
+  huntGoal(u) {
+    if (!this.standSince?.size) return null;
+    const w = this.world;
+    let best = null,
+      bd = Infinity;
+    for (const e of w.units) {
+      if (e.dead || e.gone || e.inside || e.side < 0 || e.structure || e.squad?.native || !w.enemy(u, e)) continue;
+      const d = Math.hypot(e.x - u.x, e.y - u.y);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null;
   }
 
   beat(team) {
@@ -1370,7 +1591,7 @@ export class Shooter {
 
   ticketBar() {
     const e = (this.ticketEl = document.createElement('div'));
-    e.className = 'sh-tickets eaw-frame-s';
+    e.className = 'sh-tickets';
     document.body.appendChild(e);
   }
 
@@ -1587,7 +1808,10 @@ export class Shooter {
     const n = w.shots.length;
     w.fire(u, t, wp);
     const shot = w.shots.length > n ? w.shots[w.shots.length - 1] : null;
-    if (shot && S.last) shot.damage *= MELEE.finisher;
+    if (shot && S.last) {
+      shot.damage *= MELEE.finisher;
+      shot.finisher = true;
+    }
     this.shake = Math.max(this.shake, MELEE.shake * (S.last ? 1.6 : 1));
     this.dip = Math.max(this.dip, this.eye * MELEE.dip);
   }
@@ -1684,8 +1908,10 @@ export class Shooter {
           }
         }
       }
+      // Wounded bots go to heal only once they are out of the fight, and turn to fight again when attacked or met
+      // up close on the way: they never break off a duel.
       if (st.mode === 'retreat') {
-        if ((u.health >= u.maxHealth * RETREAT.until && this.rocketsLeft(u) >= AMMO.rocket) || now >= st.until) st.mode = '';
+        if ((u.health >= u.maxHealth * RETREAT.until && this.rocketsLeft(u) >= AMMO.rocket) || now >= st.until || this.engaged(u, now, RETREAT.near)) st.mode = '';
         else {
           if (!walking && !this.inHealZone(u) && now >= st.retryAt) {
             st.retryAt = now + 2;
@@ -1694,7 +1920,7 @@ export class Shooter {
           }
           continue;
         }
-      } else if (u.health < u.maxHealth * RETREAT.below && now >= st.retreatAt && !this.inHealZone(u)) {
+      } else if (u.health < u.maxHealth * RETREAT.below && now >= st.retreatAt && !this.inHealZone(u) && !this.engaged(u, now, RETREAT.clear)) {
         const h = this.healSpot(u);
         if (h && Math.hypot(h.x - u.x, h.y - u.y) > 80) {
           st.mode = 'retreat';
@@ -1746,6 +1972,8 @@ export class Shooter {
       } else st.idleSince = now;
       const t = u.target;
       if (!t || t.dead || u.path.length || now < st.next) continue;
+      // (a melee bot keeps charging)
+      if (this.meleeOf(u)) continue;
       const K = this.skill(sq.side);
       if (((now - (u.lastHit ?? -9) < COVER.hurt && u.health < u.maxHealth * COVER.health) || this.suppressed(u) > SUPP.cover) && now >= st.covered && Math.random() < K.cover) {
         st.covered = now + 12;
@@ -2000,6 +2228,17 @@ export class Shooter {
     return this.world.nearestOpen(best.x + Math.cos(a) * r, best.y + Math.sin(a) * r, (u.need & ~3) | 1) || best;
   }
 
+  // In a fight: hit in the last few seconds, or a living foe within `reach` times its weapon range.
+  engaged(u, now, reach) {
+    if (now - (u.lastHit ?? -99) < RETREAT.hit) return true;
+    const R = (u.range || 150) * reach,
+      t = u.target;
+    if (t && !t.dead && Math.hypot(t.x - u.x, t.y - u.y) < R) return true;
+    const w = this.world;
+    for (const e of w.foesNear ? w.foesNear(u.x, u.y, R) : []) if (!e.dead && !e.inside && !e.structure && w.enemy(u, e) && Math.hypot(e.x - u.x, e.y - u.y) < R) return true;
+    return false;
+  }
+
   antiArmor(u) {
     const t = u.type;
     let v = this.armorKill.get(t);
@@ -2155,6 +2394,8 @@ export class Shooter {
       if (!T) this.teams.push((T = { side: u.side, lead: u, mates: [], post: null, role: '', prey: null, spot: null, moveAt: 0, swapAt: 0, phase: 0, n: ++this.teamN, fails: 0, avoid: null, sx: u.x, sy: u.y, sAt: this.world.time, pushFoe: 0 }));
       T.mates.push(u);
       this.teamOf.set(u, T);
+      // Bots fire their blasters at the players' rate, so soldiers deal and take the same damage over time.
+      this.rapid(u);
     }
     for (const T of this.teams) {
       if (T.mates.length !== 1) continue;
@@ -2401,6 +2642,7 @@ export class Shooter {
         if (!there && (!dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
           const b = this.boundTo(L, goal.x, goal.y, T);
           if (b && this.send(L.squad, b.x, b.y, null, 0.5)) T.fails = 0;
+          else if (this.freeTrapped(L, goal)) T.fails = 0;
           else if (++T.fails >= STALL.fails) {
             this.giveUp(T);
             continue;
@@ -2508,8 +2750,12 @@ export class Shooter {
         vs.later = null;
         if (L) this.vorder(q, L[0], L[1]);
       }
+      if (v.flies) {
+        this.flyRun(q, v, vs, now);
+        continue;
+      }
       const t = v.target && !v.target.dead && !v.target.inside ? v.target : null;
-      if (!t || v.flies || now < vs.halt) continue;
+      if (!t || now < vs.halt) continue;
       const d = Math.hypot(t.x - v.x, t.y - v.y);
       if (this.fastCar(v)) {
         if (d > v.range * 1.6) continue;
@@ -2522,7 +2768,7 @@ export class Shooter {
         this.vorder(q, o.x, o.y);
         vs.halt = now + VEH.run;
         vs.held = true;
-      } else if (now >= vs.gap && this.destOf(v) && d <= v.range && this.sees(v, t)) {
+      } else if (now >= vs.gap && this.destOf(v) && d <= this.standOff(v, t) && this.sees(v, t)) {
         const p = this.destOf(v);
         vs.later = p ? [p.x, p.y] : null;
         vs.halt = now + VEH.halt;
@@ -2533,15 +2779,25 @@ export class Shooter {
     }
   }
 
+  // How far off a bot's vehicle stops to fight: its own reach, but no further than its target's (VEH.within of it),
+  // so what it shoots can shoot back; a vehicle that outranges rifles would otherwise shell soldiers from where no
+  // soldier can touch it.
+  standOff(v, t) {
+    const r = t.range > 0 ? t.range * VEH.within : v.range;
+    return Math.max(v.range * 0.4, Math.min(v.range, r));
+  }
+
   combat(sq, u, st, now) {
     const w = this.world,
       R = u.range,
-      V = R * VISION,
+      mel = !!this.meleeOf(u),
+      V = mel ? Math.max(R * VISION, BOT_MELEE.seek) : R * VISION,
       cur = u.target && !u.target.dead && !u.target.inside ? u.target : null,
       anti = this.antiArmor(u),
       near = [];
     for (const e of w.foesNear(u.x, u.y, V)) {
       if (e.dead || e.inside || e.side < 0 || e.cloaked || !w.enemy(u, e) || !w.targetEnemy(u, e)) continue;
+      if (!anti && this.harmless(e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d <= V) near.push([d, e]);
     }
@@ -2588,7 +2844,7 @@ export class Shooter {
     else st.blindAt ||= now;
     const blind = !sees && now - st.blindAt >= CALM.blind;
     if ((d > R * 0.95 || blind) && now >= (st.chaseAt || 0) && u.speed > 0) {
-      st.chaseAt = now + 2.5;
+      st.chaseAt = now + (mel ? BOT_MELEE.repath : 2.5);
       if (d <= R * 0.95 && now >= (st.reposAt || 0) && this.reposition(sq, u, st, best, now)) return true;
       const k = Math.max(0, d - R * 0.7) / Math.max(1, d),
         x = u.x + (best.x - u.x) * (d > R * 0.95 ? k : 0.5),
@@ -2609,6 +2865,21 @@ export class Shooter {
     return true;
   }
 
+  // Nothing else gives a bot pilot's flyer orders (the side's army orders leave flyers out), so an idle one
+  // makes attack runs at the nearest foe, or at the nearest post it does not hold.
+  flyRun(q, v, vs, now) {
+    if (now < (vs.runAt || 0) || v.path.length > 1) return;
+    vs.runAt = now + FLY_RUN.every;
+    const f = this.nearestFoe(v),
+      t = f && Math.hypot(f.x - v.x, f.y - v.y) <= FLY_RUN.reach ? f : this.objective(v) || f;
+    if (!t) return;
+    const d = Math.hypot(t.x - v.x, t.y - v.y) || 1,
+      top = (this.world.n - 1) * 20,
+      x = Math.max(20, Math.min(top - 20, t.x + ((t.x - v.x) / d) * FLY_RUN.past)),
+      y = Math.max(20, Math.min(top - 20, t.y + ((t.y - v.y) / d) * FLY_RUN.past));
+    this.vorder(q, x, y);
+  }
+
   nearestFoe(u) {
     const w = this.world;
     let best = null,
@@ -2625,12 +2896,21 @@ export class Shooter {
   }
 
   objective(u) {
-    const w = this.world;
+    const hunt = this.huntGoal(u);
+    if (hunt) return hunt;
+    const w = this.world,
+      O = OBJECTIVE;
     let best = null,
       bd = Infinity;
     for (const p of w.points) {
       if (p.locked || (p.side >= 0 && w.ally(p.side, u.side))) continue;
-      const d = Math.hypot(p.x - u.x, p.y - u.y);
+      let crowd = 0;
+      for (const m of w.units) {
+        if (m === u || m.dead || m.inside || !m.captures || m.side < 0 || !w.ally(m.side, u.side)) continue;
+        const at = this.destOf(m) || m;
+        if (Math.abs(at.x - p.x) < O.near && Math.abs(at.y - p.y) < O.near) crowd++;
+      }
+      const d = Math.hypot(p.x - u.x, p.y - u.y) * (p.side >= 0 ? O.held : 1) + crowd * O.crowd;
       if (d < bd) {
         bd = d;
         best = p;
@@ -2807,18 +3087,37 @@ export class Shooter {
     return k;
   }
 
+  // Fixed damage for a regular bolt into a non-hero soldier, from another soldier (FOOT_HIT) or from a vehicle,
+  // gunship or turret (VEHICLE_HIT); null for anything else (heroes, rockets, grenades, splash), headshot and
+  // scope bonuses included.
+  fixedHit(s, hit) {
+    const f = s.from;
+    // Any soldier on foot that is not a hero (Dark Troopers count, though their data gives them vehicle armor).
+    const soldier = u => u.foot && !u.structure && !u.flies && !inCategory(u.type, 'HERO') && !u.type.bool('Is_Named_Hero');
+    if (!f || !hit || !soldier(hit)) return null;
+    // Vehicles, gunships and defensive structures (turrets, towers) alike.
+    const vehicle = !f.foot && (f.structure || f.kind === 'VEHICLE' || f.kind === 'AIR');
+    if (!soldier(f) && !vehicle) return null;
+    if (!vehicle && this.meleeOf(f)) return (hit.maxHealth / MELEE_HIT.hits) * (s.finisher ? MELEE.finisher : 1) * (f === this.body || f.remote ? PLAYER_EDGE : 1);
+    const P = s.w && s.w.proj,
+      cat = P ? categoryOf(P) : CAT.DEFAULT;
+    if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return null;
+    return (hit.maxHealth / (vehicle ? VEHICLE_HIT.hits : FOOT_HIT.hits)) * this.hitScale(s, hit);
+  }
+
   hitScale(s, hit) {
     const b = this.body;
     if (s.from && s.from.remote) {
-      if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
+      if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return PLAYER_EDGE;
       s.head = true;
-      return HEAD;
+      return HEAD * PLAYER_EDGE;
     }
     if (!b || s.from !== b) return 1;
-    let k = this.scopedShots.has(s) ? SCOPE.damage : 1;
+    let k = (this.scopedShots.has(s) ? SCOPE.damage : 1) * PLAYER_EDGE;
     if (this.role === 'rocket' && !soldier(hit) && !hit.structure) k *= LOCK.damage;
     if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
+    s.headshot = true;
     this.stats.heads++;
     return HEAD * k;
   }
@@ -2888,7 +3187,308 @@ export class Shooter {
   }
 
   reticle() {
-    this.cross.className = `sh-ret sh-ret-${this.role} sh-ch-${this.cfg.crosshair}`;
+    this.retKey = '';
+  }
+
+  // The reticle drawn round the shot spread (gap: px from the middle to where the spread ends), in the player's
+  // shape, colour and size, with the class's mark on it (a rocket's dashes, a heavy's thicker lines, a scout's
+  // thinner ones, a hero's tint). Redrawn only when something in it changes.
+  drawReticle(gap) {
+    const C = this.cfg,
+      R = RETICLE,
+      k = Math.max(0.5, Math.min(2, +C.crossSize || 1)),
+      shape = R.shapes.some(s => s[0] === C.crosshair) ? C.crosshair : 'cross',
+      g = Math.max(R.gap * k, Math.min(R.gapMax, gap)),
+      over = this.aimState(),
+      key = `${shape}|${C.crossColor}|${k}|${C.crossDot}|${this.role}|${g.toFixed(1)}|${over}|${PAL.enemy}`;
+    if (key === this.retKey) return;
+    this.retKey = key;
+    const named = R.colors.find(c => c[0] === C.crossColor),
+      col = over === 'foe' ? PAL.enemy : over === 'friend' ? PAL.friend : this.role === 'hero' && (!named || named[0] === 'white') ? R.hero : (named || R.colors[0])[2],
+      t = R.line * k * (this.role === 'heavy' ? 1.4 : this.role === 'scout' ? 0.75 : 1),
+      L = R.arm * k,
+      dash = this.role === 'rocket' ? ` stroke-dasharray="${(3 * k).toFixed(1)} ${(2.5 * k).toFixed(1)}"` : '',
+      parts = [],
+      f = v => v.toFixed(2),
+      line = (x1, y1, x2, y2) => parts.push(`<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}"/>`),
+      arc = (r, a0, a1) => {
+        const p = a => `${f(r * Math.cos(a))} ${f(r * Math.sin(a))}`;
+        parts.push(`<path d="M ${p(a0)} A ${f(r)} ${f(r)} 0 0 1 ${p(a1)}"/>`);
+      };
+    let dot = C.crossDot !== false;
+    if (shape === 'cross' || shape === 'crossdot' || shape === 'tcross') {
+      line(g, 0, g + L, 0);
+      line(-g, 0, -g - L, 0);
+      line(0, g, 0, g + L);
+      if (shape !== 'tcross') line(0, -g, 0, -g - L);
+      if (shape === 'crossdot') dot = true;
+    } else if (shape === 'ring' || shape === 'ringdot') {
+      parts.push(`<circle r="${f(g + t / 2)}"/>`);
+      if (shape === 'ringdot') dot = true;
+    } else if (shape === 'brackets') {
+      const r = g + t / 2 + 1,
+        w = 0.42;
+      for (let i = 0; i < 4; i++) arc(r, (i + 0.5) * (Math.PI / 2) - w, (i + 0.5) * (Math.PI / 2) + w);
+    } else if (shape === 'chevron') {
+      const y = g + t / 2;
+      parts.push(`<polyline points="${f(-L)} ${f(y + L * 0.8)} 0 ${f(y)} ${f(L)} ${f(y + L * 0.8)}"/>`);
+    } else dot = true;
+    // over a friend: a slash through it (hold fire)
+    if (over === 'friend') line(-(g + L) * 0.72, (g + L) * 0.72, (g + L) * 0.72, -(g + L) * 0.72);
+    const s = Math.ceil(2 * (g + L + t + 4)),
+      h = s / 2,
+      shapes = parts.join(''),
+      d = R.dot * k * (shape === 'dot' ? 1.5 : 1),
+      dots = dot ? `<circle r="${f(d / 2 + 1)}" fill="rgba(0,0,0,.55)"/><circle r="${f(d / 2)}" fill="${col}"/>` : '';
+    this.cross.style.width = this.cross.style.height = `${s}px`;
+    this.cross.style.margin = `${-h}px 0 0 ${-h}px`;
+    this.cross.innerHTML =
+      `<svg width="${s}" height="${s}" viewBox="${-h} ${-h} ${s} ${s}" fill="none" style="display:block">` +
+      `<g stroke="rgba(0,0,0,.55)" stroke-width="${f(t + 2)}"${dash}>${shapes}</g>` +
+      `<g stroke="${col}" stroke-width="${f(t)}"${dash}>${shapes}</g>${dots}</svg>`;
+  }
+
+  // What the aim is on: 'foe' (a seen enemy), 'friend' (one of ours) or ''.
+  aimState() {
+    const b = this.body,
+      h = this.aimHit,
+      w = this.world;
+    if (!b || b.dead || !h || h.dead || h.side < 0 || h.squad?.native) return '';
+    if (w.enemy(b, h)) return h.cloaked ? '' : 'foe';
+    return w.ally(b.side, h.side) ? 'friend' : '';
+  }
+
+  // Mouse aim assist: is a foe under or near the aim (asked at most every MOUSE_ASSIST.every ms)?
+  assistNow() {
+    const now = performance.now();
+    if (now - (this.assistAt || 0) < MOUSE_ASSIST.every) return this.assistWas;
+    this.assistAt = now;
+    return (this.assistWas = this.assistTarget());
+  }
+
+  // Aiming down the sights pulls the aim part of the way onto the seen foe nearest it (within MOUSE_ASSIST.cone).
+  aimSnap() {
+    const b = this.body,
+      E = this.eyeAt,
+      w = this.world,
+      M = MOUSE_ASSIST;
+    if (!b || b.dead || !E || this.seatOf()) return;
+    const cy = Math.cos(this.yaw),
+      sy = Math.sin(this.yaw),
+      cp = Math.cos(this.pitch),
+      sp = Math.sin(this.pitch);
+    let best = null,
+      ba = M.cone;
+    for (const e of w.foesNear(b.x, b.y, (b.range || 400) * 1.2)) {
+      if (e.dead || e.inside || e.side < 0 || e.cloaked || !w.enemy(b, e)) continue;
+      const dx = e.x - E.x,
+        dy = e.y - E.y,
+        dz = e.z + (soldier(e) ? this.heightOf(e) * 0.7 : Math.max(e.aimZ || 0, 6)) - E.z,
+        l = Math.hypot(dx, dy, dz);
+      if (l < 1) continue;
+      const a = Math.acos(Math.max(-1, Math.min(1, (dx * cy * cp + dy * sy * cp + dz * sp) / l)));
+      if (a < ba && this.sees(b, e)) {
+        ba = a;
+        best = [dx, dy, dz];
+      }
+    }
+    if (!best) return;
+    const [dx, dy, dz] = best;
+    this.yaw = wrap(this.yaw + wrap(Math.atan2(dy, dx) - this.yaw) * M.snap);
+    this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch + (Math.atan2(dz, Math.hypot(dx, dy)) - this.pitch) * M.snap));
+  }
+
+  // A damage number over what the player hit (a setting, on by default); hits on one target in quick succession
+  // add up in one number.
+  damageNumber(u, amount) {
+    if (!(amount > 0) || this.cfg.dmgNumbers === false) return;
+    const now = performance.now(),
+      list = (this.dmgNums ||= []),
+      head = now < this.headUntil && now > this.headUntil - 380 && soldier(u),
+      kill = u.dead;
+    let n = list.find(d => d.u === u && now - d.at < DMG_NUM.stack);
+    if (!n) {
+      if (list.length >= DMG_NUM.max) list.shift().el.remove();
+      const el = document.createElement('div');
+      el.className = 'sh-dmg';
+      (this.dmgLayer ||= Object.assign(this.hud.appendChild(document.createElement('div')), { style: 'position:absolute;inset:0;pointer-events:none;overflow:hidden' })).appendChild(el);
+      n = { u, el, sum: 0, x: u.x, y: u.y, z: u.z + (soldier(u) ? this.heightOf(u) * 0.95 : Math.max(u.aimZ || 0, 6) * 1.6), jx: (Math.random() - 0.5) * 18 };
+      list.push(n);
+    }
+    n.sum += amount;
+    n.at = now;
+    n.head ||= head;
+    n.kill ||= kill;
+    n.el.textContent = String(Math.max(1, Math.round(n.sum)));
+    n.el.className = `sh-dmg${n.kill ? ' kill' : n.head ? ' head' : ''}`;
+  }
+
+  // The muzzle flash of a shot the player fired: a bright star at the gun's muzzle, in the bolt's colour.
+  muzzleFlash(s) {
+    const T = this.twist,
+      g = this.game,
+      P = s.w && s.w.proj;
+    if (!P || this.rideQ || this.gunQ || this.post || !g.scene) return;
+    const c = categoryOf(P);
+    if (c === CAT.GRENADE || c === CAT.BOMB || c === CAT.LIGHT_SABER) return;
+    if (!this.flashTex) {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 64;
+      const x = cv.getContext('2d'),
+        r = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      r.addColorStop(0, 'rgba(255,255,255,1)');
+      r.addColorStop(0.18, 'rgba(255,255,255,.9)');
+      r.addColorStop(0.45, 'rgba(255,255,255,.28)');
+      r.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = r;
+      x.fillRect(0, 0, 64, 64);
+      // four short rays
+      x.globalCompositeOperation = 'lighter';
+      x.fillStyle = 'rgba(255,255,255,.55)';
+      x.fillRect(4, 30, 56, 4);
+      x.fillRect(30, 4, 4, 56);
+      this.flashTex = new THREE.CanvasTexture(cv);
+      this.flashTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const sp = (this.flashPool ||= []).find(f => !f.visible) || this.newFlash();
+    if (!sp) return;
+    const t = this.tintOf(P),
+      at = T.muzzle && T.muzzle.parent && this.body?.holder?.visible !== false ? T.muzzle.getWorldPosition(_mf) : _mf.set(s.x, s.y, s.z ?? this.body.z + 8);
+    sp.position.copy(at);
+    sp.material.color.setRGB(0.45 + t[0] * 0.75, 0.45 + t[1] * 0.75, 0.45 + t[2] * 0.75);
+    sp.material.rotation = Math.random() * Math.PI;
+    sp.material.opacity = 1;
+    sp.scale.setScalar(MUZZLE_FLASH.size * (0.8 + Math.random() * 0.4));
+    sp.visible = true;
+    sp.userData.until = performance.now() + MUZZLE_FLASH.time;
+  }
+
+  newFlash() {
+    if (this.flashPool.length >= 6) return null;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.renderOrder = 7;
+    sp.visible = false;
+    this.game.scene.add(sp);
+    this.flashPool.push(sp);
+    return sp;
+  }
+
+  // A shot landing: sparks off what it hit, and off the ground the ground's own puff and a scorch (see IMPACT).
+  hitFx(s) {
+    const P = s.w && s.w.proj,
+      E = this.eyeAt,
+      g = this.game,
+      w = this.world;
+    if (!P || s.expired || (!s.struck && !s.ground)) return;
+    const c = categoryOf(P);
+    if (c === CAT.ROCKET || c === CAT.MPTL_ROCKET || c === CAT.MISSILE || c === CAT.GRENADE || c === CAT.BOMB || c === CAT.LIGHT_SABER) return;
+    const x = s.ax ?? s.x,
+      y = s.ay ?? s.y,
+      mine = !!s.from && this.mine(s.from);
+    if (!mine && (!E || (x - E.x) ** 2 + (y - E.y) ** 2 > IMPACT.reach * IMPACT.reach)) return;
+    const k = mine ? 1 : IMPACT.others,
+      t = this.tintOf(P),
+      hit = s.struck;
+    if (hit) {
+      const z = s.z ?? hit.z + 6;
+      this.sparks(x, y, z, Math.round((soldier(hit) ? IMPACT.armor : IMPACT.metal) * k), t, soldier(hit) ? 0.7 : 1.15);
+      return;
+    }
+    const z = heightAt(w.terrain, x, y),
+      kind = groundKind(w, x, y),
+      D = g.decals;
+    if (kind !== 'water' && kind !== 'snow') this.sparks(x, y, z + 0.4, Math.round((kind === 'concrete' ? IMPACT.hard : IMPACT.soft) * k), t, 0.8);
+    if (!D) return;
+    if (Math.random() < IMPACT.scorch * (mine ? 1 : 0.6)) D.surface('EXPLOSION_SCORCH_MARK_TINY', x, y);
+    const e = D.surface(s.from && soldier(s.from) ? 'PROJECTILE_INFANTRY' : 'PROJECTILE', x, y),
+      file = e && e.particle ? db.type(e.particle)?.str('Land_Model_Name') : '',
+      fx = g.fx;
+    if (file && fx && fx.systems.length < 280 && fx.ready(file)) fx.burst(file, x, y, z + 0.5, mine ? 1 : 0.8);
+    if (mine && e && e.sound && Math.random() < IMPACT.ricochet) g.audio?.play(e.sound, x, y);
+  }
+
+  // n sparks flying off (x, y, z), hot white going to the bolt's colour t, `big` their size and speed.
+  sparks(x, y, z, n, t, big) {
+    const S = (this.sparkList ||= []);
+    for (let i = 0; i < n && S.length < IMPACT.max; i++) {
+      const a = Math.random() * Math.PI * 2,
+        up = 0.25 + Math.random() * 0.75,
+        v = (40 + Math.random() * 90) * big,
+        h = Math.sqrt(1 - up * up);
+      S.push({ x, y, z, vx: Math.cos(a) * h * v, vy: Math.sin(a) * h * v, vz: up * v, age: 0, life: 0.12 + Math.random() * 0.25, big, t });
+    }
+  }
+
+  // Per frame: sparks, muzzle flashes and damage numbers.
+  feelFx(dt, cam) {
+    const now = performance.now();
+    for (const f of this.flashPool || []) {
+      if (!f.visible) continue;
+      const left = (f.userData.until - now) / MUZZLE_FLASH.time;
+      if (left <= 0) f.visible = false;
+      else f.material.opacity = Math.min(1, left * 1.6);
+    }
+    const S = this.sparkList;
+    if (S && (S.length || this.sparkBatch)) {
+      if (!this.sparkBatch) {
+        this.sparkBatch = new LaserBatch(IMPACT.max, false);
+        this.game.scene.add(this.sparkBatch.mesh);
+      }
+      const B = this.sparkBatch,
+        u = B.mesh.material.uniforms,
+        span = 1 / Math.max(1, cam.far - cam.near),
+        L = (this.sparkLook ||= { kite: false, u: 0.5, v: 0, size: 0.25, r: 1, g: 1, b: 1 });
+      if (u?.depthSpan) u.depthSpan.value.set(span, cam.near * span);
+      if (u?.zScale) u.zScale.value = 1;
+      B.begin();
+      for (let i = S.length - 1; i >= 0; i--) {
+        const p = S[i];
+        p.age += dt;
+        if (p.age >= p.life) {
+          S[i] = S[S.length - 1];
+          S.pop();
+          continue;
+        }
+        p.vz -= IMPACT.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        const sp = Math.hypot(p.vx, p.vy, p.vz) || 1,
+          f = 1 - p.age / p.life,
+          hot = Math.min(1, f * 1.6);
+        L.r = (1.6 * hot + p.t[0] * (1 - hot)) * f * 1.6;
+        L.g = (1.25 * hot + p.t[1] * 0.8 * (1 - hot)) * f * 1.6;
+        L.b = (0.8 * hot + p.t[2] * 0.6 * (1 - hot)) * f * 1.6;
+        B.add(p.x, p.y, p.z, p.vx / sp, p.vy / sp, p.vz / sp, Math.min(4, sp * 0.022) * p.big, 0.16 * p.big, L);
+      }
+      B.end();
+    }
+    const list = this.dmgNums;
+    if (list && list.length) {
+      // the camera was placed this frame: bring its view matrix up to date before projecting (drawTags does the same)
+      cam.updateMatrixWorld();
+      const W = innerWidth,
+        H = innerHeight;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const d = list[i],
+          age = (now - d.at) / DMG_NUM.life;
+        if (age >= 1) {
+          d.el.remove();
+          list.splice(i, 1);
+          continue;
+        }
+        _dn.set(d.x, d.y, d.z).project(cam);
+        if (_dn.z > 1 || _dn.z < -1) {
+          d.el.style.opacity = '0';
+          continue;
+        }
+        const px = ((_dn.x + 1) / 2) * W + d.jx,
+          py = ((1 - _dn.y) / 2) * H - age * DMG_NUM.rise,
+          pop = 1 + Math.max(0, 0.35 - (now - d.at) / 300);
+        d.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -50%) scale(${pop.toFixed(2)})`;
+        d.el.style.opacity = String(Math.min(1, (1 - age) * 3));
+      }
+    }
   }
 
   saveCfg() {
@@ -2901,7 +3501,7 @@ export class Shooter {
     const C = this.cfg;
     C[key] = value;
     if (key === 'view') this.third = value !== 'first';
-    if (key === 'crosshair') this.reticle();
+    if (key === 'crosshair' || key.startsWith('cross')) this.reticle();
     if (key === 'colorblind') {
       usePalette(value);
       this.feedDirty = true;
@@ -2922,10 +3522,11 @@ export class Shooter {
   }
 
   buildSettings() {
+    const rangeFill = i => i.style.setProperty('--fill', `${((i.value - i.min) / (i.max - i.min || 1)) * 100}%`);
     const E = (this.setEl = document.createElement('div'));
     E.className = 'sh-set';
     E.style.display = 'none';
-    E.innerHTML = '<div class="sh-frame sh-set-box eaw-frame"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-go eaw-btn">Done</button></div></div>';
+    E.innerHTML = '<div class="sh-panel sh-set-box"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-btn sh-go">Done</button></div></div>';
     document.body.appendChild(E);
     const body = E.querySelector('.sh-set-body'),
       C = this.cfg;
@@ -2944,15 +3545,17 @@ export class Shooter {
         v = document.createElement('b');
       wrapEl.className = 'sh-set-range';
       i.type = 'range';
-      i.className = 'eaw-range';
+      i.className = 'sh-range';
       i.min = min;
       i.max = max;
       i.step = step;
       i.value = C[key];
       v.textContent = fmt(C[key]);
+      rangeFill(i);
       i.oninput = () => {
         this.setCfg(key, +i.value);
         v.textContent = fmt(+i.value);
+        rangeFill(i);
       };
       wrapEl.append(i, v);
       row(label, wrapEl);
@@ -2960,14 +3563,14 @@ export class Shooter {
     const check = (label, get, set) => {
       const i = document.createElement('input');
       i.type = 'checkbox';
-      i.className = 'eaw-check';
+      i.className = 'sh-check';
       i.checked = get();
       i.onchange = () => set(i.checked);
       row(label, i);
     };
     const pick = (label, key, opts) => {
       const i = document.createElement('select');
-      i.className = 'eaw-select';
+      i.className = 'sh-in';
       for (const [v, t] of opts) {
         const o = document.createElement('option');
         o.value = v;
@@ -2986,13 +3589,23 @@ export class Shooter {
       ['third', 'Third person'],
       ['first', 'First person']
     ]);
-    pick('Crosshair', 'crosshair', [
-      ['ring', 'Ring'],
-      ['dot', 'Dot'],
-      ['cross', 'Cross']
-    ]);
+    pick('Reticle shape', 'crosshair', RETICLE.shapes);
+    pick(
+      'Reticle colour',
+      'crossColor',
+      RETICLE.colors.map(([v, t]) => [v, t])
+    );
+    range('Reticle size', 'crossSize', 0.6, 1.8, 0.05, v => `${v.toFixed(2)}x`);
+    check('Reticle centre dot', () => C.crossDot !== false, v => this.setCfg('crossDot', v));
+    check('Damage numbers', () => C.dmgNumbers !== false, v => this.setCfg('dmgNumbers', v));
+    check('Mouse aim assist', () => !!C.mouseAssist, v => this.setCfg('mouseAssist', v));
     check('Head bob', () => C.bob, v => this.setCfg('bob', v));
+    check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
     check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
+    check('Air battle overhead', () => C.sky !== false, v => {
+      this.setCfg('sky', v);
+      this.sky?.setOn(v);
+    });
     const level = (label, name, key, id) => {
       const wrapEl = document.createElement('div'),
         i = document.createElement('input'),
@@ -3001,13 +3614,15 @@ export class Shooter {
         txt = n => (n > 0 ? `${n}%` : 'Off');
       wrapEl.className = 'sh-set-range';
       i.type = 'range';
-      i.className = 'eaw-range';
+      i.className = 'sh-range';
       i.min = 0;
       i.max = 100;
       i.step = 5;
       i.value = now;
       v.textContent = txt(now);
+      rangeFill(i);
       i.oninput = () => {
+        rangeFill(i);
         const n = +i.value;
         globalThis[name] = n / 100;
         v.textContent = txt(n);
@@ -3160,14 +3775,15 @@ export class Shooter {
     this.hintEl?.close?.();
     const K = id => this.keyText(id),
       E = document.createElement('div');
-    E.className = 'sh-hints eaw-frame-s';
+    E.className = 'sh-hints';
     const rows = [
       ['Move', `${K('SCROLL_UP')} ${K('SCROLL_LEFT')} ${K('SCROLL_DOWN')} ${K('SCROLL_RIGHT')}`, 'Left stick'],
       ['Look, fire, aim', 'Mouse, left and right button', 'Right stick, RT, LT'],
       ['Sprint, crouch, jump', `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
       ['Dodge', K('SHOOTER_DODGE'), 'RB'],
+      ['Scope in / out', 'Wheel up / down while aiming', ''],
       ['Thermal detonator', `hold ${K('SHOOTER_GRENADE')}`, 'hold LB'],
-      ['Reload', K('SHOOTER_RELOAD'), 'automatic when empty'],
+      ['Reload / cell swap', K('SHOOTER_RELOAD'), 'automatic when empty or overheated'],
       ['Enter or leave', K('SHOOTER_ENTER'), 'X'],
       ['Abilities', `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, 'D-pad'],
       ['View, map, scores', `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, 'Y, D-pad down, View'],
@@ -3292,7 +3908,7 @@ export class Shooter {
       tx = (2 * half) / Math.max(1, size),
       x = this.eyeAt.x + Math.cos(this.yaw) * half * SHADOW.ahead,
       y = this.eyeAt.y + Math.sin(this.yaw) * half * SHADOW.ahead;
-    return { x: Math.round(x / tx) * tx, y: Math.round(y / tx) * tx, half };
+    return { x: Math.round(x / tx) * tx, y: Math.round(y / tx) * tx, half, far: this.sky?.space?.ready && this.sky.on ? SHADOW.skyFar : undefined };
   }
 
   flashAt(s) {
@@ -3512,7 +4128,8 @@ export class Shooter {
   damageFx() {
     const w = this.world,
       now = w.time,
-      at = this.eyeAt,
+      // the player's eye, or the camera while there is none (deploying, dead, watching)
+      at = this.state === 'alive' || !this.game.camera ? this.eyeAt : this.game.camera.position,
       R = DAMAGE_FX.reach,
       fx = name => (db.type(name) ? name : '');
     if (!w.onFx) return;
@@ -3530,21 +4147,42 @@ export class Shooter {
       if (N.smoke || own) w.onFx(own || N.smoke, rx, ry, top);
       if (u.health < u.maxHealth * DAMAGE_FX.fire && N.fire) w.onFx(N.fire, rx, ry, top - 2);
     }
-    this.wrecks = this.wrecks.filter(r => now < r.until);
+    this.wrecks = this.wrecks.filter(r => now < r.smoke && !(r.u && r.u.gone));
     for (const r of this.wrecks) {
+      // a death clip that loads late sets its own lie time: the wreck still stays its full time
+      if (r.u && r.u.died !== undefined && r.u.lieFor !== Infinity && !(r.u.lieFor >= WRECK.life)) r.u.lieFor = WRECK.life;
       if (Math.abs(r.x - at.x) > R || Math.abs(r.y - at.y) > R) continue;
-      if (N.fire && now < r.until - WRECK.fade * 2) w.onFx(N.fire, r.x, r.y, r.z);
-      if (N.big || N.smoke) w.onFx(N.big || N.smoke, r.x, r.y, r.z + 4);
+      if (N.fire && now < r.fire) w.onFx(N.fire, r.x, r.y, r.z);
+      if (N.big || N.smoke) w.onFx(now < r.fire ? N.big || N.smoke : N.smoke || N.big, r.x, r.y, r.z + 4);
     }
   }
 
+  // A wreck came to rest here: the host sends its pose so every screen has it lying the same way.
+  wreckSettled(u) {
+    const N = this.game.shooterNet;
+    if (N?.role !== 'host' || !u.holder) return;
+    const key = u.skyKey || (N.ids.has(u) ? 'v' + N.ids.get(u) : '');
+    if (key) N.wreckRest(key, poseOf(u.holder));
+  }
+
+  isWreck(u) {
+    return !(u.structure || u.foot || u.flies || u.side < 0 || (u.kind !== 'VEHICLE' && u.kind !== 'AIR') || !(u.speed > 0));
+  }
+
+  // A killed vehicle stays as a wreck for WRECK.life seconds: burning, then smoking, then just lying there.
   wrecked(u) {
-    if (u.structure || u.foot || u.flies || u.side < 0 || (u.kind !== 'VEHICLE' && u.kind !== 'AIR') || !(u.speed > 0)) return;
+    if (!this.isWreck(u) || u.wreckAt !== undefined) return;
     const w = this.world;
+    u.wreckAt = w.time;
     if (u.vanish) u.vanish = false;
-    if (u.lieFor !== Infinity) u.lieFor = Math.max(u.lieFor || 0, WRECK.time);
+    if (u.lieFor !== Infinity) u.lieFor = Math.max(u.lieFor || 0, WRECK.life);
     u.fadeTime = Math.max(u.fadeTime || 0, WRECK.fade);
-    this.wrecks.push({ x: u.x, y: u.y, z: heightAt(w.terrain, u.x, u.y) + Math.max(4, (u.aimZ || 6) * 0.6), until: w.time + WRECK.time });
+    this.addWreckFx(u.x, u.y, heightAt(w.terrain, u.x, u.y) + Math.max(4, (u.aimZ || 6) * 0.6), u);
+  }
+
+  addWreckFx(x, y, z, u = null) {
+    const t = this.world.time;
+    this.wrecks.push({ u, x, y, z, fire: t + WRECK.fire, smoke: t + WRECK.smoke });
   }
 
   vehicleWarning(v) {
@@ -3665,12 +4303,13 @@ export class Shooter {
     return true;
   }
 
-  route(g, x, y) {
+  // z: the sound's height when it is not on the ground (an aircraft overhead)
+  route(g, x, y, zAt) {
     const A = this.game.audio,
       ctx = A.ctx,
       E = this.ear,
       T = this.world.terrain,
-      z = heightAt(T, x, y) + 6,
+      z = zAt ?? heightAt(T, x, y) + 6,
       d = Math.hypot(x - E.x, y - E.y, z - E.z);
     if (!Number.isFinite(d)) {
       g.connect(A.master);
@@ -3931,11 +4570,13 @@ export class Shooter {
   }
 
   creditKill(u) {
+    this.stirMusic(MUSIC.kill);
     const b = this.body,
       now = performance.now(),
       pts = soldier(u) ? SCORE.foot : SCORE.car;
     if (this.role === 'hero' && b && !b.dead) b.health = Math.min(b.maxHealth, b.health + b.maxHealth * HERO.kill);
     this.killUntil = now + 900;
+    this.sfx('kill');
     this.kills++;
     this.matchScore += pts;
     this.popup(`${now < this.headUntil && soldier(u) ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
@@ -3966,6 +4607,59 @@ export class Shooter {
     }
   }
 
+  // Ragdolls and craters: what struck a soldier, a body for every soldier that dies, and a crater for every
+  // ground blast. Runs on the host and on clients (which skip the sim tick).
+  hookBodies() {
+    if (this.rags) return;
+    const w = this.world;
+    this.rags = new Ragdolls((x, y, z) => {
+      const g = heightAt(w.terrain, x, y),
+        r = this.rockAt(x, y);
+      return r > g && z > r - 8 ? r : g;
+    });
+    // A client learns of a death from the host a moment after its own replay of the shot, so the last bolt
+    // into each soldier and the last few blasts are kept for a short while.
+    w.onStrike = (s, hit) => {
+      const f = s.from;
+      this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
+      if (hit && !hit.structure) hit.struckBy = this.strike;
+    };
+    w.onBlast = (x, y, z, r, P, s, hit) => {
+      this.strike = { t: w.time, blast: { x, y, z, r } };
+      this.stirMusic(MUSIC.blast, x, y);
+      const B = (this.blasts ||= []);
+      B.push(this.strike);
+      if (B.length > 16) B.shift();
+      this.blastCrater(x, y, z, r, P, hit);
+    };
+    const die = w.die;
+    w.die = (u, how) => {
+      const r = die.call(w, u, how);
+      this.ragdollFor(u, how);
+      if (this.isWreck(u) && u.holder && !u.gone) {
+        this.wrecked(u);
+        // in multiplayer the crumple is seeded by the unit, the host sends the throw and then the resting pose
+        const N = this.game.shooterNet,
+          id = N?.ids?.get(u),
+          body = (this.wreckBodies ||= new Wrecks(this)).start(u, this.strikeFor(u), id !== undefined ? seededRandom(id * 7919 + 17) : Math.random);
+        if (N && id !== undefined) {
+          N.wreckThrow(u, body);
+          const V = N.vehThrows?.get(id),
+            P = N.vehPoses?.get(id);
+          if (V) {
+            N.vehThrows.delete(id);
+            N.thrown(id, V);
+          }
+          if (P) {
+            N.vehPoses.delete(id);
+            this.wreckBodies.pose(u, P);
+          }
+        }
+      }
+      return r;
+    };
+  }
+
   tick(dt) {
     const w = this.world;
     for (const q of this.spent) if (!this.pendingDummies.some(p => p.take && p.by === q)) {
@@ -3974,11 +4668,14 @@ export class Shooter {
     }
     if (!this.padsDone && w.points.length) {
       this.padsDone = true;
+      this.easySlopes();
       this.padLayer();
       this.rockLayer();
     }
     if (!this.hooked) {
       this.hooked = true;
+      // the player's own bolts drawn bolder
+      if (this.game.shotLooks) this.game.shotLooks.boost = s => (s.from && this.body && this.mine(s.from) ? BOLT_LOOK : null);
       const prev = w.onImpact;
       w.onImpact = s => {
         if (prev) prev(s);
@@ -3996,6 +4693,7 @@ export class Shooter {
         if (cap) cap(pt, was);
         this.captured(pt, was);
       };
+      this.hookBodies();
       const hurt = w.hurt;
       w.hurt = (u, amount, from, how, shot) => {
         if (amount > 0) {
@@ -4004,10 +4702,14 @@ export class Shooter {
           if (!u.dead && from) this.react(u, from.inside && from.inside.x !== undefined && !from.gunner ? from.inside : from);
         }
         const hp0 = u.health,
+          sh0 = u.shield || 0,
           mineHit = amount > 0 && !!from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && !u.structure,
           peerHit = amount > 0 && from?.remote && u.side >= 0 && !w.ally(u.side, from.side) && !u.structure ? from.remote.peer : null;
         const r = hurt.call(w, u, amount, from, how, shot);
-        if (mineHit) this.dealt.set(u, (this.dealt.get(u) || 0) + Math.max(0, hp0 - Math.max(0, u.health)));
+        if (mineHit) {
+          this.dealt.set(u, (this.dealt.get(u) || 0) + Math.max(0, hp0 - Math.max(0, u.health)));
+          this.damageNumber(u, hp0 + sh0 - Math.max(0, u.health) - (u.shield || 0));
+        }
         if (peerHit !== null) {
           let D = this.peerDealt.get(u);
           if (!D) this.peerDealt.set(u, (D = new Map()));
@@ -4072,6 +4774,7 @@ export class Shooter {
         if (!gc.dead && !gc.inside) gc.squad.noAI = false;
         C.gunClaim = null;
       }
+      if (C.gunClaim && this.crewStalled(C, C.gunClaim, q)) C.gunClaim = null;
       if (C.gunClaim) {
         const v = q.members[0],
           c = C.gunClaim;
@@ -4090,6 +4793,7 @@ export class Shooter {
       }
       const c = C.claim;
       if (c && (c.dead || c.inside || c.pilot)) C.claim = null;
+      if (C.claim && this.crewStalled(C, c, q)) C.claim = null;
       if (!C.claim) continue;
       const v = q.members[0],
         d = Math.hypot(c.x - v.x, c.y - v.y);
@@ -4210,6 +4914,30 @@ export class Shooter {
     this.drawTickets();
   }
 
+  // A bot walking to crew a vehicle that makes no headway (blocked ground) is handed back to the AI and not
+  // asked by that vehicle again; otherwise it would stand there with no orders for good.
+  crewStalled(C, c, q) {
+    const v = q.members[0],
+      w = this.world;
+    if (!v || c.dead) return false;
+    const d = Math.hypot(c.x - v.x, c.y - v.y),
+      P = C.prog;
+    if (!P || P.u !== c) {
+      C.prog = { u: c, d, t: w.time };
+      return false;
+    }
+    if (d < P.d - CREW_STALL.gain) {
+      P.d = d;
+      P.t = w.time;
+      return false;
+    }
+    if (w.time - P.t < CREW_STALL.after) return false;
+    c.squad.noAI = false;
+    (C.skip ||= new WeakSet()).add(c);
+    C.prog = null;
+    return true;
+  }
+
   claimCrews() {
     const w = this.world,
       taken = new Set();
@@ -4228,7 +4956,7 @@ export class Shooter {
       for (const s of w.squads) {
         const m = s.members[0];
         if (s.side !== q.side || s.members.length !== 1 || !m || m.dead || m.inside || m.pilot || !soldier(m)) continue;
-        if (s.noAI || s.entering || s.arriving || taken.has(m) || inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) continue;
+        if (s.noAI || s.entering || s.arriving || taken.has(m) || C.skip?.has(m) || inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero')) continue;
         const d = Math.hypot(m.x - v.x, m.y - v.y);
         if (d < bd) {
           bd = d;
@@ -4260,7 +4988,16 @@ export class Shooter {
       q.crew.in = u;
       q.crew.claim = null;
     }
-    if (u !== this.body) q.noAI = false;
+    if (u !== this.body) {
+      q.noAI = false;
+      // drive off at once toward the nearest post to take (the side AI only picks the vehicle up on its next plan,
+      // which left a freshly crewed vehicle parked for ten seconds or more)
+      const o = !v.flies && !this.destOf(v) ? this.objective(v) : null;
+      if (o) {
+        const at = this.world.nearestOpen(o.x, o.y, v.need) || o;
+        this.vorder(q, at.x, at.y);
+      }
+    }
   }
 
   seat(u, q) {
@@ -4551,7 +5288,8 @@ export class Shooter {
         const dummy = this.isDummy(k) ? k : null,
           real = dummy ? this.realOf(dummy) : null,
           shape = real || k,
-          foot = /infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'VEHICLE');
+          // Anything that walks as infantry fights on foot, armored troopers (vehicle armor) included.
+          foot = /infantry/i.test(shape.str('MovementClass'));
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
@@ -4666,6 +5404,63 @@ export class Shooter {
     }
   }
 
+  // A bot's foot class: a specialist at the same share on every side, otherwise one of the basic troopers
+  // (classes close to the cheapest in cost); within each, cheaper and longer-ranged classes more often.
+  footOf(all) {
+    // A melee class cannot keep up in a bot's firefight (it is shot down crossing open ground): bots take one only
+    // when the side has no ranged class at all, free ones included.
+    const shooters = all.filter(c => this.reachOfClass(c) >= SHORT.range),
+      feet = shooters.length ? shooters : all,
+      min = Math.min(...feet.map(c => c.cost || 0)),
+      basic = feet.filter(c => (c.cost || 0) <= Math.max(min * SPECIALIST.basic, min + 10)),
+      allSpecial = feet.filter(c => !basic.includes(c)),
+      ranged = allSpecial.filter(c => this.reachOfClass(c) >= SHORT.range),
+      special = ranged.length ? ranged : allSpecial,
+      from = special.length && Math.random() < SPECIALIST.share ? special : basic,
+      wt = from.map(c => (1 / Math.sqrt((c.cost || 0) + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
+      sum = wt.reduce((a, b) => a + b, 0);
+    let r = Math.random() * sum;
+    for (let i = 0; i < from.length; i++) if ((r -= wt[i]) <= 0) return from[i];
+    return from[from.length - 1];
+  }
+
+  // A bot's vehicle: the tier (light, medium, heavy by cost per unit) at the same odds for every side, then a
+  // vehicle of that tier; a side with nothing in the tier takes the nearest tier it has.
+  vehicleOf(cars) {
+    const V = VEHICLE_TIER,
+      tier = c => ((c.cost || 0) <= V.light ? 0 : (c.cost || 0) <= V.medium ? 1 : 2),
+      by = [[], [], []];
+    for (const c of cars) by[tier(c)].push(c);
+    let r = Math.random(),
+      want = 0;
+    while (want < 2 && (r -= V.odds[want]) > 0) want++;
+    for (const d of [0, -1, 1, -2, 2]) {
+      const list = by[want + d];
+      if (list && list.length) return list[Math.floor(Math.random() * list.length)];
+    }
+    return cars[Math.floor(Math.random() * cars.length)];
+  }
+
+  // Battlefront: a vehicle that carries troops inside (a garrison transport: GARRISON_VEHICLE or GARRISON_HOVER;
+  // GARRISON_UNIT only means a unit can board one) does not fire on soldiers.
+  // A bot rifleman does not stop to shoot a structure that cannot hurt anyone (a hut, a barracks, a factory):
+  // only rocket troopers take those on.
+  holdsFire(u, t) {
+    if (!u || !t) return false;
+    if (u.foot && t.structure) return this.bots.has(u) && this.harmless(t) && !this.antiArmor(u);
+    if (u.foot || u.structure || !t.foot || t.structure) return false;
+    let v = this.carriers.get(u.type);
+    if (v === undefined) this.carriers.set(u.type, (v = /\bGARRISON_(VEHICLE|HOVER)\b/i.test(u.type.str('LandBehavior') + ' ' + u.type.str('Behavior'))));
+    return v;
+  }
+
+  // A structure with no gun of its own, nobody firing from inside and no post under it (one built on a post
+  // keeps that post until it falls, so it is still worth shooting).
+  harmless(e) {
+    if (!e.structure || e.weapon || (e.weapons && e.weapons.length) || (e.guns && e.guns.length) || (e.holds && e.holds.length)) return false;
+    return !this.world.sites.some(s => s.point && s.structure === e);
+  }
+
   respawnOne(s) {
     const w = this.world,
       now = w.time;
@@ -4683,7 +5478,8 @@ export class Shooter {
     // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
     let rides = this.carsComing[s] || 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
-    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = cars[Math.floor(Math.random() * cars.length)];
+    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
+    else if (!feet.some(c => c.gid)) pick = this.footOf(feet);
     else {
       const wt = feet.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
         sum = wt.reduce((a, b) => a + b, 0);
@@ -4817,7 +5613,9 @@ export class Shooter {
       W = Math.ceil(side / C) + 1,
       a = new Float32Array(W * W).fill(-Infinity),
       lo = new Float32Array(W * W).fill(Infinity),
-      flat = this.liftedOver ? null : new Float32Array(W * W).fill(Infinity);
+      flat = this.liftedOver ? null : new Float32Array(W * W).fill(Infinity),
+      top = new Float32Array(W * W).fill(-Infinity);
+    T.rockTop = null;
     let any = false;
     const solids = [];
     for (const p of g.props || []) if (!p.clutter && !p.scriptHidden && p.grp && p.grp.parent === g.scene) solids.push(p.grp);
@@ -4828,10 +5626,14 @@ export class Shooter {
         solids.push(u.holder);
         if (u.dome?.meshes) domes.set(u.holder, u.dome.meshes);
       }
+    // wrecks of vehicles and crashed craft: walls like rocks, with a top a soldier can climb if it is low enough
+    const wrecks = solids.length;
+    for (const h of this.wreckBodies ? this.wreckBodies.holders() : []) solids.push(h);
     let n = 0;
     const cache = (this.rockCache ||= new WeakMap());
     for (const grp of solids) {
-      const prop = n++ < props;
+      const prop = n < props ? true : n >= wrecks ? 'wreck' : false;
+      n++;
       let c = cache.get(grp);
       if (!c || flat) {
         c = this.rockMarks(grp, prop, domes, flat, W, C);
@@ -4843,7 +5645,9 @@ export class Shooter {
         if (c.hi[q] > a[k]) a[k] = c.hi[q];
         if (c.lo[q] < lo[k]) lo[k] = c.lo[q];
       }
+      for (let q = 0; q < (c.sk ? c.sk.length : 0); q++) if (c.sz[q] > top[c.sk[q]]) top[c.sk[q]] = c.sz[q];
     }
+    this.rockGround(top, a, lo, W, C);
     for (let k = 0; k < a.length; k++) {
       if (a[k] === -Infinity) continue;
       const i = k % W,
@@ -4864,6 +5668,35 @@ export class Shooter {
     this.rocksDirty = false;
   }
 
+  // Rock faces a soldier can walk on become ground (heightAt reads terrain.rockTop): the cells reached from the
+  // terrain by steps no higher than ROCK.climb, so hills and ramps of rock are climbed, while tops behind a
+  // steep wall and overhangs (walked under) are left out.
+  rockGround(top, a, lo, W, C) {
+    const T = this.world.terrain,
+      g = k => heightAt(T, ((k % W) + 0.5) * C, (((k / W) | 0) + 0.5) * C),
+      wall = k => a[k] !== -Infinity && a[k] > g(k) + ROCK.wall && lo[k] < g(k) + ROCK.foot,
+      out = new Float32Array(W * W).fill(-Infinity),
+      queue = [];
+    for (let k = 0; k < top.length; k++)
+      if (top[k] !== -Infinity && top[k] - g(k) > 1 && top[k] - g(k) <= ROCK.climb && !wall(k)) {
+        out[k] = top[k];
+        queue.push(k);
+      }
+    while (queue.length) {
+      const k = queue.pop(),
+        i = k % W,
+        j = (k / W) | 0;
+      for (const n of [i > 0 ? k - 1 : -1, i < W - 1 ? k + 1 : -1, j > 0 ? k - W : -1, j < W - 1 ? k + W : -1]) {
+        if (n < 0 || out[n] !== -Infinity || top[n] === -Infinity || Math.abs(top[n] - out[k]) > ROCK.climb || wall(n)) continue;
+        out[n] = top[n];
+        queue.push(n);
+      }
+    }
+    let any = false;
+    for (let k = 0; k < out.length && !any; k++) if (out[k] !== -Infinity) any = true;
+    T.rockTop = any ? { cell: C, w: W, a: out } : null;
+  }
+
   rockMarks(grp, prop, domes, flat, W, C) {
     const T = this.world.terrain,
       box = new THREE.Box3(),
@@ -4872,7 +5705,8 @@ export class Shooter {
       D = new THREE.Vector3(),
       P = new THREE.Vector3(),
       cells = new Map(),
-      out = { any: false, k: [], hi: [], lo: [] },
+      surf = new Map(),
+      out = { any: false, k: [], hi: [], lo: [], sk: [], sz: [] },
       mark = (x, y, z) => {
         const i = Math.floor(x / C),
           j = Math.floor(y / C);
@@ -4890,7 +5724,7 @@ export class Shooter {
     box.setFromObject(p.grp);
     if (box.isEmpty()) return out;
     const ground = heightAt(T, (box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2);
-    if (box.max.z - ground < (prop ? ROCK.minH : ROCK.minH * 0.6) || Math.max(box.max.x - box.min.x, box.max.y - box.min.y) < (prop ? ROCK.minW : ROCK.minW * 0.4)) return out;
+    if (box.max.z - ground < (prop === true ? ROCK.minH : ROCK.minH * 0.6) || Math.max(box.max.x - box.min.x, box.max.y - box.min.y) < (prop === true ? ROCK.minW : ROCK.minW * 0.4)) return out;
     const skip = new Set(domes.get(grp) || []);
     p.grp.traverse(o => {
       if (!o.isMesh || !o.visible || !o.geometry || !o.geometry.attributes.position || skip.has(o) || [].concat(o.material || []).some(m => m && m.transparent)) return;
@@ -4917,9 +5751,10 @@ export class Shooter {
           nl = Math.hypot(nx, ny, nz);
         if (!(nl > 1e-6)) continue;
         const steep = Math.abs(nz) / nl <= ROCK.steep;
-        if (!steep && !flat) continue;
+        // samples closer together than a cell, even on a big mesa wall, or the wall gets one-cell gaps a soldier
+        // can slip through (the old cap of 32 steps left 14-unit gaps on 450-unit faces)
         const span = Math.max(A.distanceTo(B), B.distanceTo(D), D.distanceTo(A)),
-          m = Math.max(1, Math.min(ROCK.steps * 8, Math.ceil(span / (C * 0.6))));
+          m = Math.max(1, Math.min(ROCK.maxSteps, Math.ceil(span / (C * 0.6))));
         if (!steep) {
           for (let u = 0; u <= m; u++)
             for (let v = 0; u + v <= m; v++) {
@@ -4929,7 +5764,15 @@ export class Shooter {
                 .addScaledVector(D, v / m);
               const i = Math.floor(P.x / C),
                 j = Math.floor(P.y / C);
-              if (i >= 0 && j >= 0 && i < W && j < W && P.z < flat[j * W + i]) flat[j * W + i] = P.z;
+              if (flat && i >= 0 && j >= 0 && i < W && j < W && P.z < flat[j * W + i]) flat[j * W + i] = P.z;
+              // a wreck is one solid block, its top included
+              if (prop === 'wreck') mark(P.x, P.y, P.z);
+              // a rock's sloped and flat faces: ground a soldier can stand on, if it can be climbed from the ground
+              else if (prop && i >= 0 && j >= 0 && i < W && j < W) {
+                const k = j * W + i,
+                  e = surf.get(k);
+                if (e === undefined || P.z > e) surf.set(k, P.z);
+              }
             }
           continue;
         }
@@ -4945,9 +5788,22 @@ export class Shooter {
       out.any = true;
     });
     for (const [k, e] of cells) {
+      // a low wreck (a hover tank on its belly) still stops soldiers: as high as a wall at least
+      // and solid down to the ground: no walking (or shooting) under a hull lying on a slope
+      if (prop === 'wreck') {
+        const g = heightAt(T, ((k % W) + 0.5) * C, (((k / W) | 0) + 0.5) * C);
+        if (e[0] > g + 3) {
+          e[0] = Math.max(e[0], g + ROCK.wall + 0.5);
+          e[1] = Math.min(e[1], g);
+        }
+      }
       out.k.push(k);
       out.hi.push(e[0]);
       out.lo.push(e[1]);
+    }
+    for (const [k, z] of surf) {
+      out.sk.push(k);
+      out.sz.push(z);
     }
     return out;
   }
@@ -5200,10 +6056,28 @@ export class Shooter {
           pt.x = u.x;
           pt.y = u.y;
         }
+        // Slot and the way back to the formation are both in a wall (fine wall cells at base edges the
+        // coarse path ignores). Standing still here leaves the formation waiting for this member for good,
+        // so walk around to where the formation is heading.
+        const B = u.squad && u.squad.box,
+          goal = B && B.path.length ? B.path[B.path.length > 1 ? 1 : 0] : null,
+          now = w.time;
+        if (goal && !u.detour && now >= (u.slotRouteAt || 0)) {
+          u.slotRouteAt = now + SLOT_ROUTE.every;
+          const from = w.isOpen(u.x, u.y, need) ? null : this.outOfWall(u, need) || w.nearestOpen(u.x, u.y, need),
+            a = from || u,
+            way = w.route(a.x, a.y, goal.x, goal.y, need);
+          if (way && way.length) {
+            const pts = way.map(p => ({ x: p.x, y: p.y }));
+            if (from) pts.unshift({ x: from.x, y: from.y });
+            u.detour = pts;
+          }
+        }
         return;
       }
     }
     const now = w.time;
+    if (this.unstick(u, pt, need, now)) return;
     if (u.detour || now < (u.slotRouteAt || 0) || Math.hypot(pt.x - u.x, pt.y - u.y) < 12 || this.lineOk(u, pt.x, pt.y, need)) return;
     u.slotRouteAt = now + SLOT_ROUTE.every;
     const from = w.isOpen(u.x, u.y, need) ? null : this.outOfWall(u, need) || w.nearestOpen(u.x, u.y, need),
@@ -5213,6 +6087,70 @@ export class Shooter {
     const pts = way.map(p => ({ x: p.x, y: p.y }));
     if (from) pts.unshift({ x: from.x, y: from.y });
     u.detour = pts;
+  }
+
+  // A soldier that makes no headway toward its slot is pressing into ground the coarse route crosses but
+  // the fine step check refuses (prop footprints, base edges). After a moment it looks for a nearby spot it
+  // can walk to, from which the route on is walkable too, and detours through it.
+  unstick(u, pt, need, now) {
+    const S = (u.stk ||= { x: u.x, y: u.y, t: now });
+    if (Math.hypot(u.x - S.x, u.y - S.y) > 4) {
+      S.x = u.x;
+      S.y = u.y;
+      S.t = now;
+      return false;
+    }
+    const goal = u.detour ? u.detour[u.detour.length - 1] : pt;
+    if (now - S.t < STUCK.after || Math.hypot(goal.x - u.x, goal.y - u.y) < STUCK.near) return false;
+    S.t = now;
+    const w = this.world,
+      at = (x, y) => {
+        const v = Object.create(u);
+        v.x = x;
+        v.y = y;
+        return v;
+      };
+    for (let r = STUCK.step; r <= STUCK.reach; r += STUCK.step)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + Math.atan2(goal.y - u.y, goal.x - u.x),
+          x = u.x + Math.cos(a) * r,
+          y = u.y + Math.sin(a) * r;
+        if (!this.footOk(u, x, y, need) || !this.lineOk(u, x, y, need)) continue;
+        const way = w.route(x, y, goal.x, goal.y, need) || [],
+          first = way[0] || goal;
+        if (!this.lineOk(at(x, y), first.x, first.y, need)) continue;
+        u.detour = [{ x, y }, ...way.map(p => ({ x: p.x, y: p.y }))];
+        if (!way.length) u.detour.push({ x: goal.x, y: goal.y });
+        u.slotRouteAt = now + SLOT_ROUTE.every;
+        return true;
+      }
+    return this.freeTrapped(u, goal);
+  }
+
+  // A soldier on a patch of ground with no route out at all (an open cell walled in by closed ones) hops to
+  // the nearest spot within reach that does have a route to where it is going.
+  freeTrapped(u, goal) {
+    const w = this.world,
+      need = (u.need & ~3) | 1;
+    if (w.route(u.x, u.y, goal.x, goal.y, need)) return false;
+    for (let r = TRAP.step; r <= TRAP.reach; r += TRAP.step)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + Math.atan2(goal.y - u.y, goal.x - u.x),
+          x = u.x + Math.cos(a) * r,
+          y = u.y + Math.sin(a) * r;
+        if (!w.isOpen(x, y, need) || !this.footOk(u, x, y, need) || !w.route(x, y, goal.x, goal.y, need)) continue;
+        u.x = x;
+        u.y = y;
+        u.path.length = 0;
+        u.detour = null;
+        if (u.stk) {
+          u.stk.x = x;
+          u.stk.y = y;
+          u.stk.t = w.time;
+        }
+        return true;
+      }
+    return false;
   }
 
   outOfWall(u, need) {
@@ -5883,6 +6821,7 @@ export class Shooter {
       pts = Math.max(0, Math.min(1000, +m.pts || 0));
     if (m.c === 'kill') {
       this.killUntil = now + 900;
+      this.sfx('kill');
       this.kills++;
       this.matchScore += pts;
       if (m.head) this.stats.heads++;
@@ -6021,6 +6960,9 @@ export class Shooter {
 
   untwist() {
     const T = this.twist;
+    this.rig?.dispose();
+    this.rig = null;
+    this.rigLive = false;
     if (T.head) T.head.scale.setScalar(1);
     if (this.body && this.body.inst) {
       this.body.inst.skinMask = null;
@@ -6110,6 +7052,11 @@ export class Shooter {
       if (T.mask) for (const bn of T.mask) for (const c of bn.children) if (!all.has(c) && c.visible) T.rigid.push(c);
     }
     T.fixYaw = T.fixPitch = 0;
+    this.rig?.dispose();
+    this.rig = null;
+    this.rigFor = null;
+    this.rigLive = false;
+    this.rigM = null;
     T.calib = null;
     T.heads = null;
     T.headNow = 0;
@@ -6124,12 +7071,49 @@ export class Shooter {
     this.hints();
   }
 
+  // The foe under the crosshair, shown at the top of the screen with its name and health, as in the classic
+  // Battlefront games.
+  targetHud(off = false) {
+    const b = this.body,
+      w = this.world,
+      h = this.aimHit,
+      now = performance.now();
+    if (!off && b && !b.dead && h && !h.dead && h.side >= 0 && !h.squad?.native && (w.enemy(b, h) ? !h.cloaked : w.ally(b.side, h.side))) {
+      this.tgtU = h;
+      this.tgtUntil = now + TARGET_HUD.linger;
+    }
+    const u = this.tgtU;
+    if (off || !u || u.dead || u.gone || now > this.tgtUntil) {
+      this.tgtU = null;
+      if (this.tgtEl.style.display !== 'none') {
+        this.tgtEl.style.display = 'none';
+        this.hud.classList.remove('sh-tgt-on');
+      }
+      return;
+    }
+    if (this.tgtEl.style.display !== 'block') {
+      this.tgtEl.style.display = 'block';
+      this.hud.classList.add('sh-tgt-on');
+    }
+    const friend = !!b && !w.enemy(b, u);
+    this.tgtEl.classList.toggle('ally', friend);
+    const name = this.nameFor(u);
+    if (this.tgtN.textContent !== name) this.tgtN.textContent = name;
+    const hp = u.maxHealth > 0 ? Math.max(0, Math.min(1, u.health / u.maxHealth)) : 0;
+    this.tgtHp.style.width = `${(hp * 100).toFixed(1)}%`;
+    this.tgtHp.style.background = friend ? PAL.friend : PAL.enemy;
+    const sh = u.maxShield > 0;
+    this.tgtShRow.style.display = sh ? 'block' : 'none';
+    if (sh) this.tgtSh.style.width = `${(Math.max(0, Math.min(1, (u.shield || 0) / u.maxShield)) * 100).toFixed(1)}%`;
+  }
+
   died() {
+    this.targetHud(true);
     const fell = this.body;
     if (fell) this.fellAt = { x: fell.x, y: fell.y, z: fell.z + this.eye * 0.5 };
     const k = this.lastHitBy;
     this.killer = k && this.world.time - (this.lastHitAt || -99) < 4 && k.x !== undefined ? k : null;
-    this.killerName = this.killer ? this.nameOf(this.killer.type) : '';
+    this.killerName = this.killer ? this.nameOf(this.killer.type) : this.airBy && this.world.time - this.airBy.t < 4 ? this.airBy.name : '';
     this.deathCam = null;
     this.leave(true);
     this.untwist();
@@ -6141,6 +7125,11 @@ export class Shooter {
     if (this.body) this.body.pilot = undefined;
     this.body = null;
     this.fire = this.zoom = false;
+    // Dying drops the scope: the death camera and the respawn shuttle use the normal view.
+    this.scopeIn = false;
+    this.scopeEl.style.display = 'none';
+    this.fovNow = this.cfg.fov;
+    if (this.game.camera) this.setFov(this.game.camera, this.cfg.fov, 1);
     this.crouched = false;
     this.hud.style.display = 'none';
     if (document.pointerLockElement) document.exitPointerLock?.();
@@ -6255,6 +7244,7 @@ export class Shooter {
       if (!g.ammo) this.reload();
     }
     const k = g.kick * (this.zoom ? 0.6 : 1) * (this.P.crouch ? 0.7 : 1);
+    this.rig?.kick(k);
     this.pitch = Math.min(1.35, this.pitch + k);
     this.kickDebt += k;
     this.yaw = wrap(this.yaw + (Math.random() - 0.5) * k * KICK.yaw);
@@ -6270,6 +7260,8 @@ export class Shooter {
     g.lastShot = -9;
     g.refillAt = 0;
     g.reloadAt = 0;
+    g.swapAt = 0;
+    this.rigM = null;
     g.name = this.nameOf(u.type);
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) {
       g.kind = 'ammo';
@@ -6285,7 +7277,32 @@ export class Shooter {
     }
   }
 
+  // Every regular rifleman reaches as far as the longest-ranged basic trooper of any side, so no faction opens
+  // every firefight first; snipers and melee troopers (well outside that range) keep their own.
+  evenRange(u) {
+    if (!u || !u.foot || !u.weapon || u.evenRange || this.footTaken(u) === 1) return;
+    u.evenRange = true;
+    const P = u.weapon.proj,
+      cat = P ? categoryOf(P) : CAT.DEFAULT;
+    if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return;
+    if (this.footRange === undefined) {
+      this.footRange = 0;
+      for (let side = 0; side < this.game.factions.length; side++) {
+        const feet = this.classes(side).filter(c => c.foot && !c.hero && c.unit);
+        if (!feet.length) continue;
+        const min = Math.min(...feet.map(c => c.cost || 0));
+        for (const c of feet) if ((c.cost || 0) <= Math.max(min * SPECIALIST.basic, min + 10)) this.footRange = Math.max(this.footRange, c.unit.num('Targeting_Max_Attack_Distance', 0));
+      }
+    }
+    const R = this.footRange,
+      base = u.baseRange || 0;
+    if (!(R > 0) || base >= R || base < R * 0.75) return;
+    if (u.weapon.reach === base) u.weapon.reach = R;
+    u.range = R;
+  }
+
   rapid(u) {
+    this.evenRange(u);
     const w = this.world;
     if (!u || !u.weapon || !u.foot || u.rapid || this.meleeOf(u)) return;
     const P = u.weapon.proj,
@@ -6298,11 +7315,18 @@ export class Shooter {
 
   canFire() {
     const g = this.gun;
-    return g.kind === 'heat' ? !g.hot : g.ammo > 0 && !g.reloadAt;
+    if (this.P.dash?.roll) return false;
+    return g.kind === 'heat' ? !g.hot && !g.swapAt : g.ammo > 0 && !g.reloadAt;
   }
 
   reload() {
     const g = this.gun;
+    if (g.kind === 'heat') {
+      if (g.hot || g.swapAt || g.heat < CELL_SWAP.min || this.melee) return;
+      g.swapAt = this.world.time + CELL_SWAP.time;
+      this.sfx('reload');
+      return;
+    }
     if (g.kind !== 'ammo' || g.reloadAt || g.ammo >= g.max || this.melee) return;
     g.reloadAt = this.world.time + AMMO.reload;
     g.refillAt = 0;
@@ -6320,6 +7344,12 @@ export class Shooter {
     const g = this.gun,
       w = this.world;
     if (g.kind === 'heat') {
+      if (g.swapAt && w.time >= g.swapAt) {
+        g.swapAt = 0;
+        g.heat = 0;
+        g.hot = false;
+        this.sfx('loaded');
+      }
       if (w.time - g.lastShot > HEAT.delay) g.heat = Math.max(0, g.heat - HEAT.cool * dt * (g.hot ? 0.8 : 1));
       if (g.hot && g.heat <= HEAT.unlock) g.hot = false;
     } else if (g.reloadAt) {
@@ -6350,6 +7380,29 @@ export class Shooter {
       this.heroSaid = true;
       this.announce('Hero unlocked - choose one at your next deploy', 'good');
     }
+  }
+
+  // The map's STEEP marks cover whole hillsides the player walks up. Bots and vehicles may cross them too where
+  // the slope is within what a vehicle (WALK.drive: plain ground) or a soldier (WALK.slope: infantry-only ground)
+  // can climb; the real cliffs stay STEEP.
+  easySlopes() {
+    const w = this.world,
+      T = w.terrain,
+      n = w.n,
+      K = [w.kind, w.baseKind].filter(Boolean);
+    let changed = 0;
+    for (let i = 0; i < n * n; i++) {
+      if (!(w.kind[i] & TERRAIN.STEEP)) continue;
+      const x = (i % n) * 20,
+        y = ((i / n) | 0) * 20;
+      let s = 0;
+      for (const [dx, dy] of [[10, 0], [0, 10], [7, 7], [7, -7]]) s = Math.max(s, Math.abs(heightAt(T, x + dx, y + dy) - heightAt(T, x - dx, y - dy)) / 20);
+      if (s > WALK.slope) continue;
+      for (const k of K) if (k[i] & TERRAIN.STEEP) k[i] = (k[i] & ~TERRAIN.STEEP) | (s <= WALK.drive ? 0 : TERRAIN.INFANTRYONLY) || TERRAIN.CLEAR;
+      changed++;
+    }
+    if (changed) w.groundChanged();
+    return changed;
   }
 
   driveOk(u, x, y) {
@@ -7069,6 +8122,21 @@ export class Shooter {
       tone(1350, 0.06, 'square', 0.07);
       tone(1350, 0.06, 'square', 0.07, 0.11);
     }
+    else if (kind === 'hit') {
+      // a crisp tick
+      tone(2600, 0.035, 'triangle', 0.13);
+      noise(0.025, 0.16, 5200);
+    } else if (kind === 'head') {
+      // a brighter ring with a metallic edge
+      tone(3400, 0.07, 'sine', 0.14);
+      tone(5100, 0.09, 'sine', 0.08, 0.012);
+      noise(0.03, 0.2, 7200);
+    } else if (kind === 'kill') {
+      // a low thunk under a short chime
+      tone(190, 0.13, 'sine', 0.38, 0, 85);
+      tone(1250, 0.16, 'triangle', 0.1, 0.03);
+      tone(1870, 0.22, 'sine', 0.08, 0.07);
+    }
     else if (kind === 'empty') tone(320, 0.03, 'square', 0.06);
     else if (kind === 'reload') {
       noise(0.08, 0.3, 1400);
@@ -7086,6 +8154,7 @@ export class Shooter {
   hurtMe(amount) {
     const b = this.body;
     if (!b || !(amount > 0)) return;
+    this.stirMusic(MUSIC.hurt);
     if (this.game.music) this.game.music.fought = this.world.time;
     this.pain = Math.min(1, this.pain + 0.25 + (amount / Math.max(1, b.maxHealth)) * 2);
   }
@@ -7094,11 +8163,16 @@ export class Shooter {
     this.nearMiss(s);
     this.shotLanded(s);
     this.flashAt(s);
+    this.hitFx(s);
     const b = this.body;
     if (!b || !s.struck || s.struck.side < 0 || !this.world.enemy(b, s.struck)) return;
     if (!this.mine(s.from)) return;
     const now = performance.now();
     this.hitUntil = now + 120;
+    // heard: a tick per hit, a ring for a headshot (the kill has its own sound)
+    if (now < this.killUntil - 800 || now - (this.hitHeard || 0) < HIT_SOUND.gap) return;
+    this.hitHeard = now;
+    this.sfx(s.headshot || (now < this.headUntil && now > this.headUntil - 380) ? 'head' : 'hit');
   }
 
   owns(e) {
@@ -7120,6 +8194,7 @@ export class Shooter {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
+      if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
       if (!this.owns(e)) return;
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
@@ -7190,6 +8265,8 @@ export class Shooter {
     });
     on('keyup', e => {
       this.keys.delete(e.code);
+      // Releasing Alt on its own would move focus to the browser's menu.
+      if (/^Alt/.test(e.code) && this.state === 'alive') e.preventDefault();
       if (!held(this.keys, 'SHOOTER_SCORES')) this.scoreEl.style.display = 'none';
       if (this.nadeHeld && !held(this.keys, 'SHOOTER_GRENADE')) {
         this.nadeHeld = false;
@@ -7201,9 +8278,11 @@ export class Shooter {
       if ((this.state !== 'alive' && !this.waves?.inRoom()) || document.pointerLockElement !== this.canvas()) return;
       e.stopImmediatePropagation();
       const C = this.cfg,
-        k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : 0.45) * C.ads : 1) * C.sens;
-      this.yaw = wrap(this.yaw - e.movementX * SENS * k);
-      this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * (C.invert ? -1 : 1)));
+        k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : this.scopeIn && !this.seatOf() ? SCOPE.rifleSens : 0.45) * C.ads : 1) * C.sens;
+      // mouse aim assist (a setting): slower over or near a foe
+      const a = C.mouseAssist && this.state === 'alive' && !this.seatOf() && this.assistNow() ? MOUSE_ASSIST.slow : 1;
+      this.yaw = wrap(this.yaw - e.movementX * SENS * k * a);
+      this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * a * (C.invert ? -1 : 1)));
     });
     on('mousedown', e => {
       if (this.introUntil > performance.now()) this.introUntil = 0;
@@ -7212,13 +8291,18 @@ export class Shooter {
       if (e.target !== this.canvas()) return;
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (this.state !== 'alive') return;
+      // (in the shuttle's troop bay too: a click takes the mouse back after the menu)
+      if (this.state !== 'alive' && !this.waves?.inRoom()) return;
       if (document.pointerLockElement !== this.canvas()) {
         this.lock();
         return;
       }
+      if (this.state !== 'alive') return;
       if (e.button === 0) this.fire = true;
-      if (e.button === 2) this.zoom = true;
+      if (e.button === 2) {
+        if (!this.zoom && this.cfg.mouseAssist) this.aimSnap();
+        this.zoom = true;
+      }
     });
     on('mouseup', e => {
       if (e.button === 0) this.fire = false;
@@ -7227,6 +8311,13 @@ export class Shooter {
     });
     on('wheel', e => {
       if (!this.owns(e)) return;
+      // Aiming down the sights: wheel up looks through the scope, wheel down comes back out.
+      if (this.state === 'alive' && this.zoom && !this.seatOf() && !this.melee && e.deltaY) {
+        this.scopeIn = e.deltaY < 0;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
       if (this.state === 'alive') {
         e.stopImmediatePropagation();
         this.ov?.wheelAlive(e);
@@ -7246,10 +8337,26 @@ export class Shooter {
         if (document.pointerLockElement !== this.canvas()) {
           this.fire = this.zoom = false;
           this.keys.clear();
+          this.lostLock();
         }
       },
       { signal: g.life.signal }
     );
+  }
+
+  // The mouse was let go while playing: the browser takes the first Escape for that (the page never sees it), so
+  // the game menu opens here, as it would on Escape. Not when we let it go ourselves (settings, death, the end),
+  // nor when the Escape reached the page (the game's own handler opens the menu then).
+  lostLock() {
+    const g = this.game;
+    if (this.gone || g.over || g.menus?.open || (this.state !== 'alive' && !this.waves?.inRoom())) return;
+    if (this.setEl && this.setEl.style.display !== 'none') return;
+    if (performance.now() - (this.escAt || 0) < 400) return;
+    setTimeout(() => {
+      if (document.pointerLockElement === this.canvas() || g.menus?.open || g.over || this.gone) return;
+      if (performance.now() - (this.escAt || 0) < 400) return;
+      g.toggleMenu?.();
+    }, 60);
   }
 
   aimRay(o, d) {
@@ -7304,6 +8411,322 @@ export class Shooter {
       this.frameCore(real, cam);
     }
     this.ov?.after(cam);
+    this.stepBotRigs(real, cam);
+    this.hookBodies();
+    const t = this.world.time,
+      dt = Math.min(0.1, t - (this.ragT ?? t));
+    if (this.rags) this.rags.step(dt);
+    this.ragT = t;
+    if (this.wreckBodies) {
+      this.wreckBodies.step(dt);
+      // a wreck that settled or went away changes the rock grid (walls for soldiers and shots)
+      if (this.wreckBodies.dirty && this.padsDone && t >= (this.wreckGridAt || 0)) {
+        this.wreckBodies.dirty = false;
+        this.wreckGridAt = t + 0.5;
+        this.rockLayer();
+      }
+    }
+    this.digs?.flush();
+    if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
+    this.sky?.step(dt, this.game.camera);
+    this.musicStep(dt);
+  }
+
+  // How hot the fight is around the player, 0 to 1: shots and blasts nearby, hits taken, kills, air strikes.
+  // It cools over a few seconds; low tickets or a post changing hands nearby keep it up. The music follows it.
+  stirMusic(k, x, y) {
+    if (x !== undefined) {
+      const b = this.body || this.fellAt;
+      if (!b || Math.hypot(b.x - x, b.y - y) > AUDIO.fight) return;
+    }
+    this.heat = Math.min(1, (this.heat || 0) + k);
+    if (k >= 0.05 && this.game.music) this.game.music.fought = this.world.time;
+  }
+
+  musicStep(dt) {
+    if (!(dt > 0)) return;
+    let H = (this.heat || 0) * Math.exp(-dt / MUSIC.cool);
+    const T = this.tickets;
+    if (T && T.length) {
+      this.tickets0 = Math.max(this.tickets0 || 0, ...T);
+      if (Math.min(...T) < this.tickets0 * MUSIC.lowTickets) H = Math.max(H, MUSIC.stakes);
+    }
+    if (this.cap && this.cap.style.display !== 'none' && this.capT && /capturing|contested/i.test(this.capT.textContent)) H = Math.max(H, MUSIC.post);
+    this.heat = H;
+  }
+
+  // A soldier that dies near the camera falls as a ragdoll, pushed by what killed it. Special deaths (force
+  // powers, crushing, death models of their own) keep their clips.
+  ragdollFor(u, how) {
+    if (!this.rags || !u.foot || u.flies || u.structure || !u.inst || u.gone) return;
+    if (how && how !== 'fixed') return;
+    const c = u.deathClone;
+    if (c && (c.str('Specific_Death_Anim_Type') || (c.str('Land_Model_Name') && c.str('Land_Model_Name').toUpperCase() !== u.type.str('Land_Model_Name').toUpperCase()))) return;
+    const cam = this.game.camera?.position;
+    if (cam && Math.hypot(u.x - cam.x, u.y - cam.y) > RAG.range) return;
+    this.rags.start(u, this.strikeFor(u));
+  }
+
+  // The bolt or blast that killed u: this frame's, the last bolt into it, or a blast it stood in.
+  strikeFor(u) {
+    const w = this.world,
+      fresh = S => !!S && w.time - S.t <= RAG.recent;
+    let S = this.strike && this.strike.t === w.time ? this.strike : null;
+    if (!S && fresh(u.struckBy)) S = u.struckBy;
+    if (!S)
+      for (let i = (this.blasts || []).length - 1; i >= 0 && !S; i--) {
+        const B = this.blasts[i];
+        if (fresh(B) && Math.hypot(B.blast.x - u.x, B.blast.y - u.y) <= B.blast.r * 1.2 + (u.hitRadius || 0)) S = B;
+      }
+    return S;
+  }
+
+  // A blast on the ground digs a crater (on the host; clients get the host's craters).
+  blastCrater(x, y, z, r, P, hit) {
+    if (this.netClient) return;
+    const w = this.world,
+      T = w.terrain,
+      g = heightAt(T, x, y);
+    if (z !== undefined && z > g + Math.max(6, r * 0.5)) return;
+    if (hit && (hit.structure || hit.flies)) return;
+    const cat = P ? categoryOf(P) : CAT.DEFAULT;
+    if (cat === CAT.LIGHT_SABER) return;
+    const c = craterFor(r, cat === CAT.LASER || cat === CAT.DEFAULT ? 'laser' : 'blast');
+    if (c) this.digCrater(x, y, c[0], c[1]);
+  }
+
+  // Digs a crater of radius R and depth D where the ground allows it (not in water, on rocks or under buildings),
+  // on the host, and sends it to clients.
+  digCrater(x, y, R, D) {
+    if (this.netClient) return;
+    const w = this.world,
+      T = w.terrain,
+      g = heightAt(T, x, y);
+    if (T.water && T.water.on && g < T.water.level + 1) return;
+    if (this.rockAt(x, y) > g + 2) return;
+    for (const o of w.units) if (o.structure && !o.dead && Math.hypot(o.x - x, o.y - y) < R * 0.8 + (o.hitRadius || 0)) return;
+    // whole units and the sent precision, so clients dig exactly the host's crater
+    const C = [Math.round(x), Math.round(y), +R.toFixed(1), +D.toFixed(2)];
+    this.applyCrater(C);
+    this.game.shooterNet?.crater(...C);
+  }
+
+  // Damage from an air strike; the kill feed and the death screen name the craft.
+  airHurt(u, amount, side, name, P) {
+    const n0 = this.feed.length;
+    if (u === this.body) this.airBy = { name, t: this.world.time };
+    this.world.hurt(u, amount, null, '', P);
+    if (u.dead && this.feed.length > n0) {
+      const f = this.feed[this.feed.length - 1];
+      if (!f.a) {
+        f.a = name;
+        f.as = side;
+        this.feedDirty = true;
+      }
+    }
+  }
+
+  applyCrater(c) {
+    const g = this.game,
+      w = this.world,
+      T = w.terrain;
+    if (!g.ground || !(c && c.length >= 4)) return;
+    if (!this.digs) this.digs = new DigMesh(T, g.ground);
+    const x = +c[0],
+      y = +c[1],
+      R = +c[2];
+    // small props and grass around the crater: how high each stood over the old ground
+    const near = [];
+    for (const p of g.props || []) {
+      if (p.scriptHidden || !p.grp || !p.inst || (p.inst.skins && p.inst.skins.length) || (g.propAnims || []).some(a => a.grp === p.grp)) continue;
+      const r = (p.inst.radius || 0) * p.grp.scale.x;
+      if (!(r > 0) || r > CLUTTER.maxR) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d > R * 1.4 + r) continue;
+      near.push([p, d, p.grp.position.z - heightAt(T, p.x, p.y)]);
+    }
+    this.digs.dig(x, y, R, +c[3]);
+    // inside the bowl they are blown away, around it they settle on the new ground
+    for (const [p, d, lift] of near) {
+      if (d < R * 0.8) {
+        p.scriptHidden = true;
+        p.grp.visible = false;
+        if (!p.clutter) this.rocksDirty = true;
+        continue;
+      }
+      const G = p.grp;
+      G.position.z = heightAt(T, p.x, p.y) + lift;
+      G.updateMatrix();
+      G.matrixWorld.copy(G.matrix);
+      if (G.parent && G.parent !== g.scene) G.matrixWorld.premultiply(G.parent.matrixWorld);
+      G.traverse(o => {
+        if (o !== G) o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix);
+      });
+    }
+    g.decals?.dug(x, y, R);
+  }
+
+  craterList() {
+    return this.digs ? this.digs.craters : [];
+  }
+
+  // Full-body rig for the soldiers closest to the camera (bots and other players); the rest keep their clips.
+  stepBotRigs(real, cam) {
+    const B = (this.botRigs ||= { live: new Map(), rigs: new WeakMap(), bad: new Set(), fired: new WeakMap(), at: 0, I: null, aim: { x: 0, y: 0, z: 0 } });
+    const now = performance.now();
+    if (this.cfg.rig === false) for (const R of B.live.values()) R.out = true;
+    else if (now >= B.at) {
+      B.at = now + BOT_RIG.pick * 1000;
+      this.pickBotRigs(cam);
+    }
+    for (const [u, R] of B.live) {
+      if (!this.botRigOk(u)) {
+        this.dropBotRig(u);
+        continue;
+      }
+      const I = this.botRigInput(u, R, real);
+      this.botHips(u, R, I, real);
+      R.solve(I);
+      u.inst.syncFromBones();
+      if (R.out && R.w <= 0) this.dropBotRig(u);
+    }
+  }
+
+  // A bot moving while it aims turns its hips into the move like the player (the legs step instead of
+  // crab-shuffling) and its chest twists back to the target. Only the drawn body turns: the bot's facing, which
+  // decides when it may fire, stays on the target.
+  botHips(u, R, I, dt) {
+    if (dt > 0) {
+      // the move over the last stretch of time (frames can pass without the bot moving)
+      const px = R.hipX ?? u.x,
+        py = R.hipY ?? u.y;
+      R.hipT = (R.hipT || 0) + dt;
+      if (R.hipT >= BOT_RIG.hipEvery) {
+        R.hipV = Math.hypot(u.x - px, u.y - py) / R.hipT;
+        R.hipA = Math.atan2(u.y - py, u.x - px);
+        R.hipX = u.x;
+        R.hipY = u.y;
+        R.hipT = 0;
+      }
+    }
+    let want = 0;
+    if (dt > 0 && I.aimPoint && (R.hipV || 0) > BOT_RIG.hipSpeed) {
+      const rel = wrap(R.hipA - u.heading),
+        twist = Math.abs(rel) > Math.PI / 2 + 0.1 ? rel - Math.sign(rel) * Math.PI : rel;
+      want = Math.max(-HIP_TURN, Math.min(HIP_TURN, twist));
+    }
+    if (dt > 0) R.hip = (R.hip || 0) + (want - (R.hip || 0)) * Math.min(1, dt * BOT_RIG.hipRate);
+    if (Math.abs(R.hip) < 1e-3 || u.fixedHeading) return;
+    u.holder.rotation.z = u.heading + Math.PI / 2 + R.hip;
+    u.holder.updateMatrixWorld(true);
+    I.heading = u.heading + R.hip;
+  }
+
+  botRigOk(u) {
+    return !!(u.foot && !u.dead && !u.gone && !u.inside && u.inst && u.holder && u.holder.visible !== false && u !== this.body && !u.pilot && !u.flies && !(u.cast > this.world.time) && !this.meleeOf(u));
+  }
+
+  pickBotRigs(cam) {
+    const B = this.botRigs,
+      w = this.world,
+      cx = cam.position.x,
+      cy = cam.position.y,
+      fx = -cam.matrixWorld.elements[8],
+      fy = -cam.matrixWorld.elements[9],
+      fl = Math.hypot(fx, fy) || 1,
+      r = BOT_RIG.range,
+      list = [];
+    for (const u of w.units) {
+      if (!this.botRigOk(u) || B.bad.has(u.type)) continue;
+      const dx = u.x - cx,
+        dy = u.y - cy,
+        d = Math.hypot(dx, dy),
+        live = B.live.has(u);
+      if (d > r * (live ? BOT_RIG.keep : 1)) continue;
+      if ((dx * fx + dy * fy) / fl < -Math.min(d, 40)) continue;
+      list.push({ u, d: live ? d * 0.8 : d });
+    }
+    list.sort((a, b) => a.d - b.d);
+    const want = new Set();
+    let fits = 0;
+    for (const { u } of list) {
+      if (want.size >= BOT_RIG.max) break;
+      if (B.live.has(u)) {
+        B.live.get(u).out = false;
+        want.add(u);
+        continue;
+      }
+      let R = B.rigs.get(u);
+      if (R === undefined) {
+        if (fits >= BOT_RIG.fits) continue;
+        const aim = animClip(u.type, 'ATTACKIDLE') || animClip(u.type, 'IDLE');
+        if (!aim) continue;
+        fits++;
+        settlePose(u.inst);
+        R = SoldierRig.fit(u, { idle: animClip(u.type, 'IDLE'), aim, height: this.heightOf(u) });
+        B.rigs.set(u, R);
+        if (!R) B.bad.add(u.type);
+      }
+      if (!R) continue;
+      settlePose(u.inst);
+      R.reset();
+      R.out = false;
+      u.rigged = true;
+      B.live.set(u, R);
+      want.add(u);
+    }
+    // Out of range: fade back to the clips before letting go.
+    for (const [u, R] of B.live) if (!want.has(u)) R.out = true;
+  }
+
+  dropBotRig(u) {
+    const B = this.botRigs,
+      R = B.live.get(u);
+    if (R && (u.dead || u.gone)) {
+      R.dispose();
+      B.rigs.delete(u);
+    } else R?.hideProps();
+    B.live.delete(u);
+    u.rigged = false;
+  }
+
+  botRigInput(u, R, real) {
+    const B = this.botRigs,
+      w = this.world,
+      wt = w.time,
+      a = this.aimOf.get(u),
+      cand = a && a.t ? a.t : u.target,
+      t = cand && !cand.dead && cand.x !== undefined ? cand : null,
+      kind = (u.remote && u.remote.kind) || u.animKind || '',
+      I = (B.I ||= { ground: (x, y) => heightAt(w.terrain, x, y), sprint: false, ads: false, air: false, fp: false, cam: null, dip: 0 });
+    let yaw = u.heading,
+      pitch = 0,
+      aimP = null;
+    if (t) {
+      const tz = (t.z || 0) + (soldier(t) ? this.heightOf(t) * 0.6 : (t.aimZ || t.hitRadius || 0) * 0.6),
+        dx = t.x - u.x,
+        dy = t.y - u.y,
+        d = Math.hypot(dx, dy) || 1;
+      yaw = Math.atan2(dy, dx);
+      pitch = Math.atan2(tz - (u.z + (R.height || 10) * (R.sc || 1) * 0.75), d);
+      aimP = B.aim;
+      aimP.x = t.x;
+      aimP.y = t.y;
+      aimP.z = tz;
+    }
+    const rl = this.reloadOf.get(u);
+    I.dt = real;
+    I.yaw = yaw;
+    I.pitch = pitch;
+    I.heading = u.heading;
+    I.crouch = /CROUCH/.test(kind);
+    I.ready = !!t && (wt - (B.fired.get(u) ?? -9) < BOT_RIG.ready || /ATTACK|FIRE/.test(kind) || !!(a && a.t === t && wt >= a.at));
+    I.aimPoint = aimP;
+    I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / AMMO.reload } : null;
+    I.fadeTo = R.out ? 0 : 1;
+    // Engaging someone: rifle up at the shoulder with the sight at the eye, standing or advancing.
+    I.ads = I.ready;
+    return I;
   }
 
   frameCore(real, cam) {
@@ -7396,7 +8819,8 @@ export class Shooter {
       cp = Math.cos(this.pitch),
       sp = Math.sin(this.pitch);
     const d = _v.set(cy * cp, sy * cp, sp);
-    const scoped = !seat && this.zoom && this.role === 'scout',
+    if (!this.zoom || seat || this.melee) this.scopeIn = false;
+    const scoped = !seat && this.zoom && (this.role === 'scout' || this.scopeIn),
       pk = this.ov ? this.ov.pull * this.ov.pull : 0,
       fp = !seat && (!this.third || scoped) && pk < 0.02 && !this.melee;
     {
@@ -7455,6 +8879,14 @@ export class Shooter {
         hs = Math.sin(b.heading);
       G.z = G.z === null || Math.abs(want - G.z) > G.top * 0.5 ? want : G.z + (want - G.z) * Math.min(1, real * RIDE_CAM.settle);
       cam.position.set(b.x + hc * ahead, b.y + hs * ahead, G.z);
+    } else if (fp && this.rigLive && this.rig?.eyeOk) {
+      const R = this.rig,
+        e = this.cfg.bob ? R.eyeRel : R.eyeRelStill,
+        a = b.heading + Math.PI / 2,
+        c = Math.cos(a),
+        s = Math.sin(a),
+        k = R.sc || 1;
+      cam.position.set(b.x + (e.x * c - e.y * s) * k, b.y + (e.x * s + e.y * c) * k, bz + e.z * k - this.dip);
     } else if (fp) {
       const h = this.eye / 0.9,
         back = h * FP_EYE.back,
@@ -7495,17 +8927,27 @@ export class Shooter {
     if (cam.position.z < floor) cam.position.z = floor;
     cam.up.set(0, 0, 1);
     cam.lookAt(cam.position.x + d.x, cam.position.y + d.y, cam.position.z + d.z);
+    // First person dodge roll: the view dips and tilts with the roll instead of turning over.
+    if (fp && this.rigLive && this.rig?.rollW > 0) {
+      cam.rotateX(this.rig.camTilt.pitch);
+      cam.rotateZ(this.rig.camTilt.roll);
+    }
     {
       const boosting = !!seat && this.A.boost && this.rideQ && this.rideQ.members[0]?.pilot === this.A,
-        want = this.zoom && !(this.melee && !seat) ? (scoped ? SCOPE.fov : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
+        want = this.zoom && !(this.melee && !seat) ? (scoped ? (this.role === 'scout' ? SCOPE.fov : SCOPE.rifleFov) : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
       this.fovNow += (want - this.fovNow) * Math.min(1, real * 10);
       this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
     }
     b.holder.visible = !b.inside;
     this.eyeAt.copy(cam.position);
     this.pose(b, fp && !this.big);
-    if (scoped) b.holder.visible = false;
+    if (scoped) {
+      b.holder.visible = false;
+      this.rig?.hideProps();
+    }
     this.scopeEl.style.display = scoped ? 'block' : 'none';
+    // the scope has its own crosshair
+    this.cross.style.visibility = scoped ? 'hidden' : '';
     this.feedGround();
     if (w.time >= this.clutterAt) {
       this.clutterAt = w.time + CLUTTER.tick;
@@ -7514,6 +8956,7 @@ export class Shooter {
     this.lockOn(real, d);
     if (overWant) this.aimHit = null;
     else this.aimRay(cam.position, d);
+    this.targetHud();
     P.spot = this.aim;
     P.fire = !seat && this.fire;
     if (ride && ride.direct) {
@@ -7531,6 +8974,7 @@ export class Shooter {
     v.dist = 1300;
     (this.lastCam ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() }).p.copy(cam.position);
     this.lastCam.q.copy(cam.quaternion);
+    this.feelFx(real, cam);
     this.drawHud();
     this.drawTags(cam);
   }
@@ -7554,6 +8998,8 @@ export class Shooter {
         if (L.pos0 && L.bone.position.equals(L.pos1)) L.bone.position.copy(L.pos0);
       }
     T.live.length = 0;
+    this.rigLive = false;
+    if (this.rigPose(u, fp)) return;
     const base = u.anim && u.anim.anim;
     if (fp && base && T.head && !u.inside) {
       const heads = (T.heads ||= new Map());
@@ -7660,6 +9106,70 @@ export class Shooter {
     if (B || T.head || T.arms.length) u.inst.syncFromBones();
   }
 
+  // Our own full-body animation for the player's soldier; false when the model cannot use it.
+  rigPose(u, fp) {
+    // Melee swings and the setting switch hand the body back to its clips with a crossfade.
+    const soft = this.cfg.rig === false || this.melee;
+    if (u.inside || this.big || u !== this.body || (soft && !(this.rig && this.rigFor === u && this.rig.w > 0))) {
+      this.rig?.hideProps();
+      return false;
+    }
+    if (this.rigFor !== u) {
+      this.rig?.dispose();
+      const idle = animClip(u.type, 'IDLE'),
+        aim = animClip(u.type, 'ATTACKIDLE') || animClip(u.type, 'IDLE');
+      if (!aim) return false;
+      this.rigFor = u;
+      this.rig = SoldierRig.fit(u, { idle, aim, height: this.eye / 0.9 });
+    }
+    const R = this.rig;
+    if (!R) return false;
+    const P = this.P,
+      g = this.gun,
+      w = this.world,
+      t = w.time,
+      ready = !!(this.fire || this.zoom || t - g.lastShot < 1.2 || this.nadeHeld);
+    R.solve({
+      dt: this.realDt || 0,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      heading: u.heading,
+      crouch: !!P.crouch,
+      sprint: !!(P.run && P.f > 0 && !this.zoom && !this.fire),
+      ads: !!this.zoom,
+      ready,
+      air: P.h > 0,
+      fp,
+      cam: this.game.camera,
+      aimPoint: this.aim && !(this.aim.x === 0 && this.aim.y === 0) ? this.aim : null,
+      move: this.rigMove(),
+      roll: P.dash?.roll ? { k: P.dash.t / P.dash.dur, x: P.dash.x, y: P.dash.y } : null,
+      dip: this.dip,
+      ground: (x, y) => heightAt(w.terrain, x, y),
+      fadeTo: soft ? 0 : 1
+    });
+    this.rigLive = fp && !soft && R.w > 0.5;
+    u.inst.syncFromBones();
+    return true;
+  }
+
+  // The keyframed move the rig plays now: grenade throw, rocket reload or power-cell swap.
+  rigMove() {
+    const t = this.world.time,
+      g = this.gun;
+    let M = this.rigM;
+    if (M && t - M.t0 >= M.dur) M = this.rigM = null;
+    const tk = (t - this.throwAt) / THROW.time;
+    if (tk >= 0 && tk <= 1) return { kind: 'throw', k: tk };
+    if (!M) {
+      if (g.kind === 'ammo' && g.reloadAt) M = { kind: 'rocket', t0: g.reloadAt - AMMO.reload, dur: AMMO.reload };
+      else if (g.kind === 'heat' && g.swapAt) M = { kind: 'cell', t0: g.swapAt - CELL_SWAP.time, dur: CELL_SWAP.time };
+      else if (g.kind === 'heat' && g.hot) M = { kind: 'cell', t0: t, dur: HEAT.delay + Math.max(0.4, g.heat - HEAT.unlock) / (HEAT.cool * 0.8) };
+      this.rigM = M;
+    }
+    return M ? { kind: M.kind, k: (t - M.t0) / M.dur } : null;
+  }
+
   barrelBone(T) {
     if (T.gunRoot !== T.muzzle || !T.anchor) return T.muzzle.parent;
     let held = null;
@@ -7677,10 +9187,10 @@ export class Shooter {
       won = w.winner === g.myTeam,
       el = document.createElement('div');
     el.className = 'sh-end';
-    el.innerHTML = `<div class="sh-frame sh-end-box eaw-frame"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
-      <div class="sh-end-body"><div><div class="sh-label">Reinforcements</div><div class="eaw-frame-s" style="line-height:0"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
+    el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
+      <div class="sh-end-body"><div><div class="sh-label">Reinforcements</div><div class="sh-end-graph"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
       <div><div class="sh-label">Top Soldiers</div><table class="sh-end-t sh-tbl"></table><div class="sh-label" style="margin-top:12px">Awards</div><div class="sh-end-aw"></div></div></div>
-      <div class="sh-foot"><div></div><button class="sh-go eaw-btn">Continue</button></div></div>`;
+      <div class="sh-foot"><div></div><button class="sh-btn sh-go">Continue</button></div></div>`;
     el.querySelector('.sh-title').textContent = this.endTitle || (won ? 'Victory' : 'Defeat');
     el.querySelector('.sh-sub').textContent = this.tickets ? this.teamTickets().map(e => `${e.label} ${e.t}`).join('   ') : g.factions.join('   ');
     el.querySelector('.sh-end-pl').replaceChildren(...this.rowsTable(this.playerTable()));
@@ -7707,8 +9217,12 @@ export class Shooter {
         ['Point taker', best('caps'), 'caps']
       ];
     for (const [title, r, key] of list) {
-      const d = document.createElement('div');
-      d.textContent = r ? `${title}: ${r.name} (${r[key]})` : `${title}: -`;
+      const d = document.createElement('div'),
+        a = document.createElement('span'),
+        v = document.createElement('span');
+      a.textContent = title;
+      v.textContent = r ? `${r.name} (${r[key]})` : '-';
+      d.append(a, v);
       aw.appendChild(d);
     }
     const cv = el.querySelector('canvas'),
@@ -7772,17 +9286,12 @@ export class Shooter {
       document.head.appendChild(st);
     }
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
-    this.cross = el(
-      'div',
-      'position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:2px solid rgba(255,215,106,.85);box-shadow:0 0 2px #000',
-      this.hud
-    );
-    this.dot = el('div', 'position:absolute;left:50%;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;background:#ffd76a', this.hud);
+    this.cross = el('div', 'position:absolute;left:50%;top:50%;line-height:0', this.hud);
     this.vhud = el('div', '', this.hud);
-    this.vhud.className = 'sh-vhud eaw-frame-s';
+    this.vhud.className = 'sh-vhud';
     this.vhud.style.display = 'none';
     this.vhud.innerHTML =
-      '<div class="sh-vh-n"></div><div class="sh-vh-row"><span>Hull</span><div class="sh-bar eaw-bar"><i class="h"></i></div></div><div class="sh-vh-row s"><span>Shield</span><div class="sh-bar eaw-bar"><i class="s"></i></div></div><div class="sh-vh-row"><span>Weapon</span><div class="sh-bar eaw-bar"><i class="w"></i></div><b class="sh-vh-rd"></b></div><div class="sh-vh-info"></div><div class="sh-vh-warn"></div>';
+      '<div class="sh-vh-n sh-ui-label"></div><div class="sh-vh-row"><span>Hull</span><div class="sh-meter"><i class="h"></i></div></div><div class="sh-vh-row s"><span>Shield</span><div class="sh-meter"><i class="s"></i></div></div><div class="sh-vh-row"><span>Weapon</span><div class="sh-meter"><i class="w"></i></div><b class="sh-vh-rd"></b></div><div class="sh-vh-info"></div><div class="sh-vh-warn"></div>';
     this.vhN = this.vhud.querySelector('.sh-vh-n');
     this.vhHull = this.vhud.querySelector('i.h');
     this.vhSh = this.vhud.querySelector('i.s');
@@ -7791,6 +9300,15 @@ export class Shooter {
     this.vhRd = this.vhud.querySelector('.sh-vh-rd');
     this.vhInfo = this.vhud.querySelector('.sh-vh-info');
     this.vhWarn = this.vhud.querySelector('.sh-vh-warn');
+    this.tgtEl = el('div', '', this.hud);
+    this.tgtEl.className = 'sh-tgt';
+    this.tgtEl.innerHTML = '<div class="sh-tgt-n"></div><div class="sh-meter seg"><i></i></div><div class="sh-tgt-sh sh-meter thin"><i></i></div>';
+    this.tgtN = this.tgtEl.querySelector('.sh-tgt-n');
+    this.tgtHp = this.tgtEl.querySelector('.seg > i');
+    this.tgtShRow = this.tgtEl.querySelector('.sh-tgt-sh');
+    this.tgtSh = this.tgtShRow.querySelector('i');
+    this.tgtU = null;
+    this.tgtUntil = 0;
     this.scopeEl = el('div', '', document.body);
     this.scopeEl.className = 'sh-scope';
     this.wpnX = null;
@@ -7807,7 +9325,7 @@ export class Shooter {
     this.bigMap = el('div', '', document.body);
     this.bigMap.className = 'sh-bigmap';
     this.bigMap.style.display = 'none';
-    this.bigMap.innerHTML = '<div class="sh-bigmap-box eaw-frame"><div class="sh-title">Battlefield</div><canvas width="760" height="760"></canvas><div class="sh-maphint">M to close</div></div>';
+    this.bigMap.innerHTML = '<div class="sh-panel sh-bigmap-box"><div class="sh-title">Battlefield</div><canvas width="760" height="760"></canvas><div class="sh-maphint">M to close</div></div>';
     this.bigCv = this.bigMap.querySelector('canvas');
     this.introEl = el('div', '', document.body);
     this.introEl.className = 'sh-intro';
@@ -7815,13 +9333,13 @@ export class Shooter {
     this.vig = el('div', '', this.hud);
     this.vig.className = 'sh-vig';
     this.wpn = el('div', '', this.hud);
-    this.wpn.className = 'sh-wpn eaw-frame-s';
-    this.wpn.innerHTML = '<div class="sh-wpn-n"></div><div class="sh-wpn-bar eaw-bar"><i></i></div><div class="sh-wpn-s"></div>';
+    this.wpn.className = 'sh-wpn';
+    this.wpn.innerHTML = '<div class="sh-wpn-n sh-ui-label"></div><div class="sh-wpn-bar sh-meter"><i></i></div><div class="sh-wpn-s"></div>';
     this.wpnN = this.wpn.querySelector('.sh-wpn-n');
     this.wpnBar = this.wpn.querySelector('i');
     this.wpnS = this.wpn.querySelector('.sh-wpn-s');
     this.wpnX = el('div', '', this.wpn);
-    this.wpnX.className = 'sh-wpn-x';
+    this.wpnX.className = 'sh-wpn-x sh-ui-label';
     this.mark = el('div', '', this.hud);
     this.mark.className = 'sh-hit';
     this.mark.innerHTML =
@@ -7836,58 +9354,65 @@ export class Shooter {
       )
     );
     this.bars = el('div', '', this.hud);
-    this.bars.className = 'sh-me eaw-frame-s';
+    this.bars.className = 'sh-me';
     this.name = el('div', '', this.bars);
-    this.name.className = 'sh-me-n';
-    const bar = color => {
-      const o = el('div', '', this.bars);
-      o.className = 'eaw-bar';
+    this.name.className = 'sh-me-n sh-ui-label';
+    const row = el('div', '', this.bars);
+    row.className = 'sh-me-row';
+    this.hpNum = el('b', '', row);
+    this.hpNum.className = 'sh-me-hp';
+    const meters = el('div', '', row);
+    meters.className = 'sh-me-meters';
+    const bar = (cls, color) => {
+      const o = el('div', '', meters);
+      o.className = cls;
       return el('i', `width:100%;background:${color}`, o);
     };
-    this.hpBar = bar('#5fd35f');
-    this.shBar = bar('#5fb3ff');
+    // Ten segments: a soldier takes ten blaster hits.
+    this.hpBar = bar('sh-meter seg', '#eef3f8');
+    this.shBar = bar('sh-meter thin', '#6cc8ff');
     this.shBar.parentElement.style.display = 'none';
     this.score = el('div', '', this.bars);
-    this.score.className = 'sh-me-s';
+    this.score.className = 'sh-me-s sh-ui-label';
     this.hint = el('div', 'position:absolute;left:50%;top:62%;transform:translateX(-50%)', this.hud);
     this.hint.className = 'sh-hudtext';
     this.tip = el('div', 'position:absolute;left:50%;top:86px;transform:translateX(-50%);white-space:nowrap', this.hud);
     this.tip.className = 'sh-hudtext';
-    this.credit = el('div', 'position:absolute;right:24px;bottom:24px', this.hud);
+    this.credit = el('div', `position:absolute;right:28px;bottom:${28 + RADAR.size + 10}px;width:${RADAR.size}px;text-align:center`, this.hud);
     this.credit.className = 'sh-credit';
     this.radar = el(
       'canvas',
-      `position:absolute;right:20px;bottom:50px;width:${RADAR.size}px;height:${RADAR.size}px`,
+      `position:absolute;right:28px;bottom:28px;width:${RADAR.size}px;height:${RADAR.size}px`,
       this.hud
     );
     this.radar.className = 'sh-radar';
     this.radar.width = this.radar.height = RADAR.size;
     this.tagCv = el('canvas', 'position:absolute;inset:0;width:100%;height:100%', this.hud);
     this.cap = el('div', '', this.hud);
-    this.cap.className = 'sh-cap eaw-frame-s';
-    this.cap.innerHTML = '<div class="sh-cap-t"></div><div class="sh-cap-bar eaw-bar"><i></i></div>';
+    this.cap.className = 'sh-cap';
+    this.cap.innerHTML = '<div class="sh-cap-t sh-ui-label"></div><div class="sh-cap-bar sh-meter thin"><i></i></div>';
     this.capT = this.cap.querySelector('.sh-cap-t');
     this.capBar = this.cap.querySelector('i');
     this.abil = el('div', 'position:absolute;left:22px;bottom:122px;line-height:18px', this.hud);
     this.abil.className = 'sh-hudtext';
     this.scoreEl = el('div', '');
-    this.scoreEl.className = 'sh-board eaw-frame';
+    this.scoreEl.className = 'sh-board sh-panel';
     this.panel = el('div', '');
     this.panel.className = 'sh-deploy';
     this.panel.style.display = 'none';
     this.panel.innerHTML = `
-      <div class="sh-frame eaw-frame">
+      <div class="sh-frame sh-panel">
         <div class="sh-head"><div class="sh-title">Deploy</div><div class="sh-sub"></div></div>
         <div class="sh-body">
-          <div class="sh-mapbox"><div class="sh-mapwrap eaw-frame-s"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint">Click a reinforcement point you hold to spawn there</div></div>
+          <div class="sh-mapbox"><div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint">Click a reinforcement point you hold to spawn there</div></div>
           <div class="sh-side">
             <div class="sh-label">Soldier</div>
             <div class="sh-cards"></div>
-            <div class="sh-detail eaw-frame-s">
+            <div class="sh-detail">
               <div class="sh-portrait"></div>
               <div class="sh-dtext"><div class="sh-dname"></div><div class="sh-dkind"></div><div class="sh-stats"></div></div>
             </div>
-            <div class="sh-foot"><div class="sh-status"></div><button class="sh-ai eaw-btn">Send In as AI</button><button class="sh-go eaw-btn">Deploy</button></div>
+            <div class="sh-foot"><div class="sh-status"></div><button class="sh-btn sh-ai">Send In as AI</button><button class="sh-btn sh-go">Deploy</button></div>
           </div>
         </div>
       </div>`;
@@ -7982,7 +9507,7 @@ export class Shooter {
       x.fillStyle = 'rgba(0,0,0,0.3)';
       x.fillRect(0, 0, F.W, F.W);
     }
-    x.strokeStyle = 'rgba(255,215,106,0.08)';
+    x.strokeStyle = 'rgba(255,255,255,0.06)';
     x.lineWidth = 1;
     for (let i = 1; i < 8; i++) {
       const v = (F.W / 8) * i;
@@ -8012,13 +9537,13 @@ export class Shooter {
       if (spawn) {
         const r = sel ? 13 : hov ? 12 : 10;
         if (sel) {
-          x.strokeStyle = `rgba(255,215,106,${0.5 + 0.5 * Math.sin(t * 5)})`;
+          x.strokeStyle = `rgba(238,243,248,${0.5 + 0.5 * Math.sin(t * 5)})`;
           x.lineWidth = 2;
           x.beginPath();
           x.arc(px, py, r + 6 + 3 * Math.sin(t * 5), 0, Math.PI * 2);
           x.stroke();
         }
-        x.fillStyle = sel ? '#ffd76a' : p.squad ? `rgba(${PAL.allyRGB},0.95)` : 'rgba(80,200,120,0.95)';
+        x.fillStyle = sel ? '#eef3f8' : p.squad ? `rgba(${PAL.allyRGB},0.95)` : 'rgba(80,200,120,0.95)';
         x.strokeStyle = '#05080b';
         x.lineWidth = 2;
         x.beginPath();
@@ -8026,7 +9551,7 @@ export class Shooter {
         x.fill();
         x.stroke();
         x.fillStyle = '#05080b';
-        x.font = 'bold 12px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+        x.font = 'bold 12px Bahnschrift,"Segoe UI",sans-serif';
         x.textAlign = 'center';
         x.textBaseline = 'middle';
         x.fillText(p.home ? 'H' : p.squad ? 'S' + p.n : this.letterOf(p) || String(mine.indexOf(p) + 1), px, py + 0.5);
@@ -8041,7 +9566,7 @@ export class Shooter {
         x.fill();
         if (p.reinforce) {
           x.fillStyle = '#05080b';
-          x.font = 'bold 9px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+          x.font = 'bold 9px Bahnschrift,"Segoe UI",sans-serif';
           x.textAlign = 'center';
           x.textBaseline = 'middle';
           x.fillText(this.letterOf(p), px, py + 0.5);
@@ -8056,7 +9581,7 @@ export class Shooter {
       x.save();
       x.translate(px, py);
       x.rotate(a);
-      x.fillStyle = '#ffd76a';
+      x.fillStyle = '#eef3f8';
       x.strokeStyle = '#05080b';
       x.lineWidth = 2;
       x.beginPath();
@@ -8090,7 +9615,7 @@ export class Shooter {
           py = F.Y(u.y),
           ally = w.ally(u.side, this.me);
         this.playerMark(x, px, py, ally, 7);
-        x.font = '700 12px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+        x.font = '700 12px Bahnschrift,"Segoe UI",sans-serif';
         x.textAlign = 'left';
         x.textBaseline = 'middle';
         const tw = x.measureText(p.n).width;
@@ -8158,7 +9683,7 @@ export class Shooter {
         group = split;
         const b = document.createElement('button');
         const heroic = c.hero || c.heroSpawn;
-        b.className = 'sh-card eaw-frame-s' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
+        b.className = 'sh-card' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
         b.querySelector('.sh-cname').textContent = this.cardLabel(c, cls);
@@ -8194,7 +9719,7 @@ export class Shooter {
           const max = Math.max(1e-6, ...all.map(s => s[key2])),
             row = document.createElement('div');
           row.className = 'sh-stat';
-          row.innerHTML = '<span></span><div class="sh-bar eaw-bar"><i></i></div>';
+          row.innerHTML = '<span></span><div class="sh-meter"><i></i></div>';
           row.querySelector('span').textContent = label;
           row.querySelector('i').style.width = `${Math.round((mine[key2] / max) * 100)}%`;
           this.statBars.appendChild(row);
@@ -8220,13 +9745,13 @@ export class Shooter {
       this.tipEl.textContent = `Tip: ${TIPS[this.tipN]}`;
       foot.parentElement.insertBefore(this.tipEl, foot);
       const b = document.createElement('button');
-      b.className = 'sh-setbtn eaw-btn';
+      b.className = 'sh-btn sh-setbtn';
       b.textContent = 'Settings';
       b.onclick = () => this.openSettings();
       foot.insertBefore(b, this.goAI);
       if (this.ov?.on) {
         const t = document.createElement('button');
-        t.className = 'sh-setbtn eaw-btn';
+        t.className = 'sh-btn sh-setbtn';
         t.textContent = 'Tactical View';
         t.title = `${this.ov.key()}: command your squads from the tactical view`;
         t.onclick = () => this.ov.keyPress();
@@ -8277,11 +9802,17 @@ export class Shooter {
     this.name.textContent = this.nameOf(u.type);
     const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> Show controls`;
     if (this.controlsTip.innerHTML !== tip) this.controlsTip.innerHTML = tip;
-    this.hpBar.style.width = `${Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))) * 100}%`;
+    const hpK = Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))),
+      low = hpK < 0.3,
+      hpT = String(Math.ceil(Math.max(0, u.health)));
+    this.hpBar.style.width = `${hpK * 100}%`;
+    this.hpBar.style.background = low ? PAL.enemy : '#eef3f8';
+    if (this.hpNum.textContent !== hpT) this.hpNum.textContent = hpT;
+    this.hpNum.classList.toggle('low', low);
     const sh = u.maxShield > 0;
     this.shBar.parentElement.style.display = sh ? 'block' : 'none';
     if (sh) this.shBar.style.width = `${Math.max(0, Math.min(1, u.shield / u.maxShield)) * 100}%`;
-    this.score.textContent = `Kills ${this.kills}   Deaths ${this.deaths}   Score ${this.matchScore}`;
+    this.score.textContent = `Kills ${this.kills}     Deaths ${this.deaths}     Score ${this.matchScore}`;
     this.credit.textContent = this.tickets ? `Tickets ${this.tickets[this.me]}` : `Credits ${Math.floor(this.world.credits[this.me])}`;
     {
       const hit = Math.max(this.hitUntil, this.killUntil, this.headUntil);
@@ -8298,9 +9829,8 @@ export class Shooter {
     }
     const cam = this.game.camera,
       focal = innerHeight / 2 / Math.tan((cam.fov * Math.PI) / 360),
-      size = ride ? 22 : Math.max(10, Math.min(120, 2 * Math.tan(this.spread) * focal + 8));
-    this.cross.style.width = this.cross.style.height = `${size}px`;
-    this.cross.style.margin = `${-size / 2}px 0 0 ${-size / 2}px`;
+      gap = ride ? 8 : Math.tan(this.spread) * focal;
+    this.drawReticle(gap);
     const marks = this.hurtMarks;
     for (let i = 0; i < this.arcs.length; i++) {
       const m = marks[i],
@@ -8525,7 +10055,7 @@ export class Shooter {
     const g = this.gun,
       b = this.body,
       seat = this.rideQ || this.gunQ;
-    this.wpn.style.display = seat ? 'none' : 'block';
+    this.wpn.style.display = seat ? 'none' : '';
     if (!seat) {
       if (this.wpnN.textContent !== g.name) this.wpnN.textContent = g.name || '';
       if (this.melee && b && b.weapon) {
@@ -8536,13 +10066,14 @@ export class Shooter {
         this.wpnBar.style.background = S && S.last ? '#ffa040' : '';
         const t = S ? (S.last ? 'FINISHER' : `COMBO ${S.idx + 1}`) : b.blockBoost ? 'GUARD' : 'READY';
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
-        this.wpn.classList.remove('hot');
+        this.wpn.classList.remove('hot', 'heat');
       } else if (g.kind === 'heat') {
         this.wpnBar.style.width = `${Math.round(g.heat * 100)}%`;
         this.wpnBar.style.background = g.hot ? '#ff4a32' : g.heat > 0.7 ? '#ffa040' : '';
-        const t = g.hot ? 'OVERHEATED' : 'HEAT';
+        const t = g.hot ? 'OVERHEATED' : g.swapAt ? 'SWAPPING CELL' : `${Math.round(g.heat * 100)}%`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', g.hot);
+        this.wpn.classList.toggle('heat', !g.hot && !g.swapAt);
       } else {
         const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / AMMO.reload : 0;
         this.wpnBar.style.width = `${Math.round((g.reloadAt ? R : g.ammo / Math.max(1, g.max)) * 100)}%`;
@@ -8550,6 +10081,7 @@ export class Shooter {
         const t = g.reloadAt ? 'RELOADING' : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? '  restocking' : ''}`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', !g.ammo && !g.reloadAt);
+        this.wpn.classList.remove('heat');
       }
       const extra = this.melee
         ? 'Click to swing, hold to chain a combo, right mouse to guard'
@@ -8595,12 +10127,12 @@ export class Shooter {
       if (px < 0 || px > W) continue;
       const card = { 90: 'N', 0: 'E', 270: 'S', 180: 'W' }[deg];
       if (card) {
-        x.fillStyle = '#ffd76a';
-        x.font = 'bold 13px "EmpireAtWar-Bold","Segoe UI",sans-serif';
-        x.fillText(card, px, H / 2 + 1);
+        x.fillStyle = '#eef3f8';
+        x.font = COMPASS.font;
+        x.fillText(card, px, H / 2 + 2);
       } else {
-        x.fillStyle = 'rgba(232,220,184,0.55)';
-        x.fillRect(px - 0.5, deg % 45 ? H - 8 : H - 12, 1, deg % 45 ? 6 : 10);
+        x.fillStyle = deg % 45 ? 'rgba(238,243,248,0.35)' : 'rgba(238,243,248,0.7)';
+        x.fillRect(px - 0.5, deg % 45 ? H - 7 : H - 11, 1, deg % 45 ? 5 : 9);
       }
     }
     for (const p of w.points) {
@@ -8608,7 +10140,7 @@ export class Shooter {
       const px = toX(Math.atan2(p.y - at.y, p.x - at.x));
       if (px < 8 || px > W - 8) continue;
       x.fillStyle = p.side < 0 ? '#bbb' : w.ally(p.side, this.me) ? PAL.ally : PAL.enemy;
-      x.font = 'bold 11px "EmpireAtWar-Bold","Segoe UI",sans-serif';
+      x.font = COMPASS.small;
       x.fillText(this.letterOf(p), px, 7);
     }
     const now = performance.now();
@@ -8623,8 +10155,12 @@ export class Shooter {
       x.lineTo(px + 5, H - 10);
       x.fill();
     }
-    x.fillStyle = '#ffd76a';
-    x.fillRect(W / 2 - 1, 0, 2, 5);
+    x.fillStyle = '#eef3f8';
+    x.beginPath();
+    x.moveTo(W / 2 - 4, 0);
+    x.lineTo(W / 2 + 4, 0);
+    x.lineTo(W / 2, 5);
+    x.fill();
   }
 
   drawFeed(now) {
@@ -8910,9 +10446,21 @@ export class Shooter {
 
   dispose() {
     this.waves?.dispose();
+    if (this.game.shotLooks) this.game.shotLooks.boost = null;
+    for (const f of this.flashPool || []) f.parent?.remove(f);
+    this.sparkBatch?.mesh.parent?.remove(this.sparkBatch.mesh);
+    this.dmgLayer?.remove();
     if (this.game.audio) this.game.audio.falloff = 1;
     setParticleDepth(false);
-    if (this.world?.terrain) this.world.terrain.padTop = null;
+    if (this.world?.terrain) {
+      this.world.terrain.padTop = null;
+      this.world.terrain.dig = null;
+      this.world.terrain.rockTop = null;
+    }
+    this.digs?.dispose();
+    this.rags?.clear();
+    this.wreckBodies?.clear();
+    this.sky?.dispose();
     document.body.classList.remove('shooter-on');
     this.hud.remove();
     this.panel.remove();

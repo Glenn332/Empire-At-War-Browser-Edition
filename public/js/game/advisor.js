@@ -59,7 +59,7 @@ export class Advisor {
 
   update(dt) {
     const g = this.game;
-    if (!this.enabled || g.over || g.setup.benchmark || g.setup.attract) return;
+    if (!this.enabled || g.over || g.setup.benchmark || g.setup.attract || g.spaceShooter || g.setup.sandbox) return;
     if (g.advisorEnabled?.[String(g.human?.factionName || '').toUpperCase()] === false) return;
     this.timer -= dt;
     if (this.timer > 0) return;

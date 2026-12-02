@@ -312,6 +312,14 @@ function readObjects(root, into, pendingVariants) {
           let arr = t.subs.get(key);
           if (!arr) t.subs.set(key, (arr = []));
           arr.push(c);
+          // A mod may wrap a value list in one more copy of its tag, as Thrawn's Revenge does for the Eclipse:
+          // <HardPoints><HardPoints>HP_...</HardPoints></HardPoints>. The original engine reads the names anyway.
+          for (const inner of c.all(key)) {
+            if (inner.children.length || !inner.text.trim()) continue;
+            let values = t.props.get(key);
+            if (!values) t.props.set(key, (values = []));
+            values.push(inner.text.trim());
+          }
         } else {
           let arr = t.props.get(key);
           if (!arr) t.props.set(key, (arr = []));

@@ -185,8 +185,8 @@ export class FighterMoves {
       fi[row + F.SPEED] = u.speed;
       fi[row + F.TURN_RATE] = u.turnRate;
       fi[row + F.ACCEL] = u.accel === undefined ? NaN : u.accel;
-      fi[row + F.LIFT] = fly.lift;
-      fi[row + F.ROLL_RATE] = fly.roll;
+      fi[row + F.LIFT] = fly.lift * (w.liftScale || 1);
+      fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);
       fi[row + F.THRUST] = fly.thrust;
       fi[row + F.BANK] = fly.bank;
       fi[row + F.GOAL_X] = r.goalX;
@@ -196,11 +196,13 @@ export class FighterMoves {
       fi[row + F.WANT] = r.want;
       fi[row + F.WANT_IF_HIT] = r.wantIfHit;
       fi[row + F.TURN_FACTOR] = r.turnFactor;
-      fi[row + F.LOOP_ALLOWED] = r.loopAllowed;
+      fi[row + F.LOOP_ALLOWED] = w.noLoops ? 0 : r.loopAllowed;
       fi[row + F.LEADER] = r.leader;
       fi[row + F.LOOP] = st.loop === undefined ? NaN : st.loop;
       fi[row + F.AVOID] = st.avoid === undefined ? NaN : st.avoid;
       fi[row + F.FLIPPED] = 0;
+      fi[row + F.SPIN] = w.fighterSpin ? st.spin || w.fighterSpin : 0;
+      fi[row + F.YAW_RATE] = st.yawRate || 0;
     }
   }
 
@@ -223,6 +225,7 @@ export class FighterMoves {
       st.loop = loop === loop ? loop : undefined;
       st.avoid = avoid === avoid ? avoid : undefined;
       if (fi[row + F.FLIPPED]) u.flip = true;
+      st.yawRate = fi[row + F.YAW_RATE];
       u.syncObj();
     }
   }

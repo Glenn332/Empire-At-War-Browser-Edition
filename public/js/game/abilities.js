@@ -344,6 +344,7 @@ export function refreshMods(u) {
     m.damageTaken *= s.damageTaken ?? 1;
     m.damageDealt *= s.damageDealt ?? 1;
     m.weaponDelay *= s.weaponDelay ?? 1;
+    m.shieldRegen *= s.shieldRegen ?? 1;
   }
   u.cloaked = u.abilities.some(st => st.active && st.def.kind === 'STEALTH');
 }

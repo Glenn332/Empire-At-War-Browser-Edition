@@ -103,20 +103,49 @@ export class Decals {
   }
 
   put(x, y, w, h, angle, { uv, strength, bump, tex = 0 }, fade) {
-    const T = this.world.terrain,
-      i = this.next;
+    const i = this.next;
     this.next = (this.next + 1) % MAX;
     this.mesh.count = Math.max(this.mesh.count, i + 1);
-    const d = Math.max(4, Math.min(w, h) * 0.35);
+    this.seat(i, x, y, w, h, angle);
+    this.uvRect.setXYZW(i, uv[0], uv[1], uv[2], uv[3]);
+    this.look.setXYZ(i, strength, bump ? 1 : 0, tex);
+    this.marks[i] = { strength, ...fade, x, y, w, h, angle };
+    this.mesh.instanceMatrix.needsUpdate = this.uvRect.needsUpdate = this.look.needsUpdate = true;
+  }
+
+  // Lays decal i flat on the ground at (x, y), tilted to the slope.
+  seat(i, x, y, w, h, angle) {
+    const T = this.world.terrain,
+      d = Math.max(4, Math.min(w, h) * 0.35);
     const gx = (heightAt(T, x + d, y) - heightAt(T, x - d, y)) / (2 * d),
       gy = (heightAt(T, x, y + d) - heightAt(T, x, y - d)) / (2 * d);
     this.up.set(-gx, -gy, 1).normalize();
     this.q.setFromUnitVectors(this.Z, this.up).multiply(this.qz.setFromAxisAngle(this.Z, angle));
     this.mesh.setMatrixAt(i, this.m.compose(this.p.set(x, y, heightAt(T, x, y) + 0.35), this.q, this.s.set(w, h, 1)));
-    this.uvRect.setXYZW(i, uv[0], uv[1], uv[2], uv[3]);
-    this.look.setXYZ(i, strength, bump ? 1 : 0, tex);
-    this.marks[i] = { strength, ...fade };
-    this.mesh.instanceMatrix.needsUpdate = this.uvRect.needsUpdate = this.look.needsUpdate = true;
+  }
+
+  // The ground was dug out around (x, y): marks inside the bowl are blown away, marks near it settle on the new ground.
+  dug(x, y, R) {
+    let moved = false,
+      faded = false;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const m = this.marks[i];
+      if (!m || m.gone || m.x === undefined) continue;
+      // the blast's own scorch (stamped just now, or before the host's crater reached a client) stays
+      if (m.born !== undefined && this.world.time - m.born < 1.5) continue;
+      const d = Math.hypot(m.x - x, m.y - y);
+      if (d - Math.max(m.w, m.h) / 2 > R * 1.4) continue;
+      if (d < R * 0.85) {
+        m.gone = true;
+        this.look.setX(i, 0);
+        faded = true;
+      } else {
+        this.seat(i, m.x, m.y, m.w, m.h, m.angle);
+        moved = true;
+      }
+    }
+    if (moved) this.mesh.instanceMatrix.needsUpdate = true;
+    if (faded) this.look.needsUpdate = true;
   }
 
   stamp(name, x, y, heading = 0) {

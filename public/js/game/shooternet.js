@@ -169,7 +169,8 @@ export class ShooterNet {
         const r = this.squadRec(q, q.type?.name, seen);
         if (r) roster.push(r);
       }
-      this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec() });
+      const sky = this.game.shooter?.sky?.space;
+      this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.shooter?.craterList() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
       this.peers.add(from);
       for (const id of this.byId.keys()) this.sent.delete(id);
     }
@@ -433,9 +434,16 @@ export class ShooterNet {
   async roster(m) {
     const w = this.world,
       claimed = new Set();
+    if (Array.isArray(m.cr) && !this.cratersIn) {
+      this.cratersIn = true;
+      for (const c of m.cr.slice(0, 4000)) this.game.shooter?.applyCrater(c);
+    }
     this.hostT = m.t;
     this.recvAt = performance.now();
     this.clock = m.t - SNAP.delay;
+    // the space battle overhead: the host's, and where its wreck pieces lie
+    if (m.sky && typeof m.sky === 'object') this.skyInfo = m.sky;
+    if (Array.isArray(m.wk)) for (const e of m.wk.slice(0, 2000)) if (Array.isArray(e)) this.wreckPose(String(e[0]), e.slice(1).map(Number));
     const pending = [];
     for (const r of m.r) {
       const lead = r.m[0],
@@ -589,9 +597,67 @@ export class ShooterNet {
     });
   }
 
+  // The host tells clients about each strafing run (they fly the same run; the host deals the damage).
+  air(ev) {
+    if (this.role === 'host' && this.peers.size) this.events.push(['air', ...ev]);
+  }
+
+  // The host tells clients the space battle every screen runs over the battlefield.
+  skyStart(info) {
+    this.skyInfo = info;
+    if (this.role === 'host' && this.peers.size) this.events.push(['sky', info]);
+  }
+
+  // A wreck at rest (key: 'v' + unit id for a vehicle, the piece's key for a space battle wreck), on the host: sent
+  // so every screen has it lying the same way. On a client: placed now or as soon as it is there.
+  wreckRest(key, P) {
+    if (this.role === 'host' && this.peers.size) this.events.push(['wp', key, ...P]);
+  }
+
+  wreckPose(key, P) {
+    const sh = this.game.shooter;
+    if (key[0] === 'v') {
+      const u = this.byId.get(+key.slice(1));
+      if (u && sh?.wreckBodies) sh.wreckBodies.pose(u, P);
+      else (this.vehPoses ||= new Map()).set(+key.slice(1), P);
+      return;
+    }
+    const sky = sh?.sky?.space;
+    if (sky?.ready) sky.poseFor(key, P);
+    else (this.skyPoses ||= []).push([key, P]);
+  }
+
+  // The host's throw of a killed vehicle ([vx, vy, vz, wx, wy, wz]), so its wreck flies the same way everywhere.
+  wreckThrow(u, body) {
+    if (this.role !== 'host' || !this.peers.size || !this.ids.has(u) || !body) return;
+    const r = v => Math.round(v * 100) / 100;
+    this.events.push(['wv', this.ids.get(u), r(body.v.x), r(body.v.y), r(body.v.z), r(body.w.x), r(body.w.y), r(body.w.z)]);
+  }
+
+  thrown(id, V) {
+    const u = this.byId.get(id),
+      body = u && this.game.shooter?.wreckBodies?.bodyOf(u);
+    if (body && V.length >= 6 && V.every(Number.isFinite)) {
+      body.v.set(V[0], V[1], V[2]);
+      body.w.set(V[3], V[4], V[5]);
+      body.anim = false;
+    } else if (u && !u.dead) (this.vehThrows ||= new Map()).set(id, V);
+  }
+
+  // The host tells clients about each crater it digs.
+  crater(x, y, R, D) {
+    if (this.role === 'host' && this.peers.size) this.events.push(['cr', Math.round(x), Math.round(y), +R.toFixed(1), +D.toFixed(2)]);
+  }
+
   event(ev, at) {
     const w = this.world;
-    if (ev[0] === 'sp') this.spawnRec(ev[1]);
+    if (ev[0] === 'cr') this.game.shooter?.applyCrater(ev.slice(1));
+    else if (ev[0] === 'air') this.game.shooter?.sky?.startRun(ev.slice(1));
+    else if (ev[0] === 'sky' && ev[1] && typeof ev[1] === 'object') this.skyInfo = ev[1];
+    else if (ev[0] === 'skyh') this.game.shooter?.sky?.space?.hostHash(+ev[1], +ev[2]);
+    else if (ev[0] === 'wp') this.wreckPose(String(ev[1]), ev.slice(2).map(Number));
+    else if (ev[0] === 'wv') this.thrown(+ev[1], ev.slice(2).map(Number));
+    else if (ev[0] === 'sp') this.spawnRec(ev[1]);
     else if (ev[0] === 'shut') this.game.shooter?.waves?.visual(ev);
     else if (ev[0] === 'seat') this.game.shooter?.waves?.netSeats(+ev[1], ev[2]);
     else if (ev[0] === 'stand') this.game.shooter?.waves?.netStand(+ev[1], String(ev[2]));

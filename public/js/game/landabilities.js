@@ -303,6 +303,7 @@ export function blast(world, P, x, y, side, on = null) {
   const dmg = P.num('Projectile_Blast_Area_Damage', 0),
     r = P.num('Projectile_Blast_Area_Range', 0);
   if (dmg > 0 && r > 0) {
+    if (world.onBlast) world.onBlast(x, y, at.z, r, P, null, null);
     const tiers = P.bool('Projectile_Blast_Area_Dropoff') ? Math.max(1, P.num('Projectile_Blast_Area_Dropoff_Tiers', 3)) : 0;
     const inner = P.str('Internal_Damage_Type').trim();
     for (const u of near(world, x, y, r, u => world.blastReaches(u, side, P))) {
@@ -427,6 +428,8 @@ export function useAbility(world, q, kind, tgt = null) {
     c = casterOf(q, kind);
   if (!c) return 'Not available';
   if (abilityLocked(world.campaign, def, world.marketOf(q))) return 'Must be bought on the Black Market';
+  // Battlefront has no Take Cover: soldiers' damage is the same for everyone.
+  if (world.shooter && kind === 'SPREAD_OUT' && !st.active) return 'Not available';
   if (world.powerOverrides && [q.type, c.type].some(t => powerSwitchedOff(world, world.factions?.[q.side], t, def))) return 'Not available';
   if (FORCE.has(kind) && c.noForce > world.time) return 'The Force cannot be used here';
   if (def.toggle && kind === 'DEPLOY' && st.active && q.members.some(u => u.padSite && (u.padSite.structure || u.padSite.building)))

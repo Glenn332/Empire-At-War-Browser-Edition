@@ -40,6 +40,7 @@
     />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="instant.css" />
+    <link rel="stylesheet" href="sandbox.css" />
     <link rel="stylesheet" href="spectator.css" />
     <script type="importmap">
       { "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
@@ -234,6 +235,54 @@
         </div>
         <div class="row">
           <label for="optClearShots">Land units move to get a clear shot</label><input id="optClearShots" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="optSpaceShooter">Battlefront mode (space battles)</label><input id="optSpaceShooter" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="optSpaceCap">Fighters per side</label><input id="optSpaceCap" type="range" min="10" max="150" step="5" />
+        </div>
+        <div class="row">
+          <label for="optSpaceShips">Frigates per side</label><input id="optSpaceShips" type="range" min="0" max="20" step="1" />
+        </div>
+        <div class="row">
+          <label for="optSpaceCapitals">Capital ships per side</label><input id="optSpaceCapitals" type="range" min="0" max="10" step="1" />
+        </div>
+        <div class="row">
+          <label for="optSpaceTickets">Space tickets</label><input id="optSpaceTickets" type="range" min="100" max="4000" step="50" />
+        </div>
+        <div class="row">
+          <label for="optSpaceSens">Space: mouse sensitivity</label><input id="optSpaceSens" type="range" min="30" max="250" step="5" />
+        </div>
+        <div class="row">
+          <label for="optSpaceInvert">Space: invert mouse</label><input id="optSpaceInvert" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="optSpaceRoll">Space: mouse left and right rolls</label><input id="optSpaceRoll" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="optSpaceCentre">Space: stick centring</label><input id="optSpaceCentre" type="range" min="0" max="30" step="1" />
+        </div>
+        <div class="row">
+          <label for="optSpaceCam">Space: camera distance</label><input id="optSpaceCam" type="range" min="60" max="200" step="5" />
+        </div>
+        <div class="row">
+          <label for="optSpaceAssist">Space: aim assist</label><input id="optSpaceAssist" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="optSpaceOverlord">Space: overlord mode</label><input id="optSpaceOverlord" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="optSpaceSticky">Space: sticky aim strength</label><input id="optSpaceSticky" type="range" min="0" max="200" step="10" />
+        </div>
+        <div class="row">
+          <label for="optSpaceSpeed">Space: fighter speed</label><input id="optSpaceSpeed" type="range" min="50" max="200" step="5" />
+        </div>
+        <div class="row">
+          <label for="optSpaceSize">Space: fighter size</label><input id="optSpaceSize" type="range" min="100" max="400" step="25" />
+        </div>
+        <div class="row">
+          <label for="optSpaceSkill">Space: enemy pilot skill</label><input id="optSpaceSkill" type="range" min="0" max="100" step="10" />
         </div>
         <div class="row">
           <label for="optPlanetFinder">Planet finder and events panel (galactic conquest)</label><input id="optPlanetFinder" type="checkbox" />

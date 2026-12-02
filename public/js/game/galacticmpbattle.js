@@ -142,6 +142,11 @@ export function channel(session, tag) {
     send(to, m) {
       session.send(to, { k: tag, m });
     },
+    // unordered and unreliable where the link allows it (Battlefront poses), else as send
+    sendFast(to, m) {
+      if (session.sendFast) session.sendFast(to, { k: tag, m });
+      else session.send(to, { k: tag, m });
+    },
     broadcast(m, except) {
       session.broadcast({ k: tag, m }, except);
     },
@@ -172,6 +177,10 @@ export class MpBattles {
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
     if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
+    if (b.mode !== 'land' && game.setup.spaceShooter) {
+      b.setup.spaceShooter = true;
+      if (game.setup.craftScale) b.setup.craftScale = game.setup.craftScale;
+    }
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {
       const peers = f => game.setup.players.filter(p => p.human && !p.left && key(p.faction) === key(f)).map(p => p.peer);
@@ -188,7 +197,7 @@ export class MpBattles {
       b.setup.spectatorNames = watching.map(p => p.name);
       b.spectator = b.setup.spectators.includes(net.me);
       b.local = b.local || b.spectator;
-      if (b.local && b.setup.shooter)
+      if (b.local && (b.setup.shooter || b.setup.spaceShooter))
         b.setup.shooterNet = {
           role: net.me === 0 ? 'host' : 'client',
           session: channel(net.session, b.tag),
@@ -312,7 +321,9 @@ export class MpBattles {
       b = this.current;
     if (!b || b.id !== id || b.done) return;
     const peer = game.setup.players?.[pid]?.peer;
-    if (b.setup?.shooter ? peer !== 0 : !b.humans.some(f => key(f) === key(faction))) return;
+    // a Battlefront battle runs on the host alone: only its report counts
+    const hostRun = !!(b.setup?.shooter || b.setup?.spaceShooter);
+    if (hostRun ? peer !== 0 : !b.humans.some(f => key(f) === key(faction))) return;
     let v = null;
     try {
       v = checkedResult(game.galaxy, b, r);
@@ -326,7 +337,7 @@ export class MpBattles {
       b.refused = (b.refused || 0) + 1;
       return this.settle(b);
     }
-    if (b.setup?.shooter) return this.finish(b, v);
+    if (hostRun) return this.finish(b, v);
     const reports = (b.reports ||= new Map()),
       report = { faction: key(faction), peer, r: v, digest: JSON.stringify(v) };
     if (!reports.has(report.faction)) reports.set(report.faction, report);
