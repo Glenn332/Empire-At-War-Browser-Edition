@@ -640,9 +640,11 @@ export async function openMultiplayer({
     storeName(myName());
     const net = new NetSession();
     if (lan && !server) server = `http://127.0.0.1:${lanPort}`;
+    say(host ? 'Opening the game…' : 'Connecting to the game…');
     try {
       await net.connect(gameId, { host, name: myName(), gated: true, server });
     } catch (e) {
+      net.close();
       busy = false;
       say((host ? 'Could not open the game: ' : 'Could not join: ') + e.message);
       if (lan && !host) say('Check that both computers are on the same network and that the firewall lets the app in.');
@@ -700,7 +702,7 @@ export async function openMultiplayer({
     const open = (found.games || []).filter(g => !g.started);
     if (!open.length) return say(`${found.name || 'That player'} answered, but hosts no game yet.`);
     const g = open[0];
-    if (g.version !== version || g.mod !== data) return say('That game runs a different version of the game or its data.');
+    if (g.version !== version || g.mod !== data) return detailLines(g, { version, data }).forEach(say);
     let pw = '';
     if (g.locked) {
       pw = await askPassword();
@@ -728,7 +730,7 @@ export async function openMultiplayer({
       return;
     }
     if (picked.version !== version || picked.mod !== data) {
-      say('That game runs a different version of the game or its data.');
+      detailLines(picked, { version, data }).forEach(say);
       return;
     }
     if (picked.players >= picked.slots) {

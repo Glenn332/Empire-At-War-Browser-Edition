@@ -98,7 +98,11 @@ export function describeListing(g, ours = {}) {
 
 export function detailLines(g, ours = {}) {
   const d = describeListing(g, ours);
-  const lines = [`${g.name}: ${d.label}, content #${d.hash}${d.can ? ' (matches yours, you can join)' : ' (differs from yours)'}`];
+  const lines = [`${g.name}: ${d.label}, content #${d.hash}${d.can ? ' (version and game data match; a connection is still required)' : ' (differs from yours)'}`];
+  if (!d.can && ours.version !== undefined) {
+    if (g?.version !== ours.version) lines.push(`App build differs: host ${g?.version || 'unknown'}, yours ${ours.version || 'unknown'}.`);
+    if (g?.mod !== ours.data) lines.push(`Game data fingerprint differs: host ${g?.mod || 'unknown'}, yours ${ours.data || 'unknown'}. Check edition, loaded mods and load order.`);
+  }
   if (d.mods.length) lines.push('Workshop mods needed: ' + d.mods.map(m => `${m.name || 'mod'} (workshop ${m.id}${m.v ? ' ' + m.v : ''})`).join(', '));
   if (d.local) lines.push(d.names.length ? `Local mods (listed by the host): ${d.names.join(', ')}` : `${d.local} local mod${d.local > 1 ? 's' : ''} (names not shared by the host)`);
   if (d.mh) lines.push(`Mod list #${d.mh}`);

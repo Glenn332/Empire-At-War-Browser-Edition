@@ -70,6 +70,63 @@ open.broadcast({ k: 'x' });
 assert.deepEqual(any, ['sh-hello', 'to3:x']);
 open.close();
 
+{
+  const messages = [], session = host(true, messages);
+  session.ws = { readyState: 1, send() {}, close() {} };
+  session.control({ t: 'join', id: 7, name: 'Guest' });
+  const link = session.links.get(7);
+  link.ready('direct');
+  link.pc.connectionState = 'failed';
+  link.pc.onconnectionstatechange();
+  assert.equal(session.linkMode(7), 'relay', 'a failed direct connection falls back instead of dropping the guest');
+  assert.ok(messages.some(m => m.t === 'to' && m.to === 7 && m.d.relay));
+  session.close();
+}
+
+// Some WebViews cannot create an RTCPeerConnection. Joining must still use the lobby relay.
+{
+  const saved = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = class { constructor() { throw new Error('unavailable'); } };
+  const relayMessages = [], session = host(true, relayMessages);
+  session.control({ t: 'join', id: 8, name: 'Guest' });
+  await Promise.resolve();
+  assert.equal(session.linkMode(8), 'relay');
+  assert.deepEqual(relayMessages[0], { t: 'to', to: 8, d: { relay: true } });
+  session.close();
+  globalThis.RTCPeerConnection = saved;
+}
+{
+  const saved = globalThis.WebSocket;
+  let closed = false;
+  globalThis.WebSocket = class {
+    constructor() { this.readyState = 0; }
+    close() { closed = true; }
+  };
+  const session = new NetSession();
+  await assert.rejects(session.connect('room123', { host: false, name: 'Guest', server: 'http://127.0.0.1:47810', timeoutMs: 5 }), /timed out/);
+  assert.equal(closed, true, 'a stalled LAN connection is closed instead of leaving Join stuck');
+  globalThis.WebSocket = saved;
+}
+{
+  const savedSocket = globalThis.WebSocket, savedRtc = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = class { constructor() { throw new Error('unavailable'); } };
+  globalThis.WebSocket = class {
+    constructor() { this.readyState = 1; this.sent = []; }
+    send(value) { this.sent.push(JSON.parse(value)); }
+    close() {}
+  };
+  const session = new NetSession();
+  const connected = session.connect('room123', { host: false, name: 'Guest', server: 'http://127.0.0.1:47810' });
+  session.ws.onmessage({ data: JSON.stringify({ t: 'welcome', id: 1, token: 'token' }) });
+  await connected;
+  session.send(0, { k: 'hello' });
+  assert.equal(session.linkMode(0), 'relay', 'a guest without WebRTC also enters relay mode');
+  assert.ok(session.ws.sent.some(m => m.d?.m && JSON.parse(m.d.m).k === 'hello'));
+  session.close();
+  globalThis.WebSocket = savedSocket;
+  globalThis.RTCPeerConnection = savedRtc;
+}
+
 // a ?lobby= link: kept on a local page, asked about anywhere else
 const { LOBBY } = await import('../public/js/deploy.js');
 let asked = 0;
@@ -88,4 +145,10 @@ assert.equal(
 );
 assert.equal(await lobbyWith('?lobby=javascript:alert(1)', 'playeaw.com', true, 4), LOBBY, 'only http(s) lobby servers');
 assert.equal(asked, 2);
+globalThis.window = { __TAURI_INTERNALS__: {} };
+assert.equal(await lobbyWith('', 'localhost', false, 5), LOBBY, 'macOS app custom origin uses the official lobby');
+assert.equal(await lobbyWith('', 'swr.localhost', false, 6), LOBBY, 'Windows app uses the official lobby');
+assert.equal(await lobbyWith('?lobby=https://untrusted.example', 'localhost', false, 7), LOBBY, 'macOS app confirms custom lobby links');
+assert.equal(asked, 3);
+delete globalThis.window;
 console.log('net admission ok');

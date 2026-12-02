@@ -54,9 +54,9 @@ async fn save_bug_report(app: AppHandle, name: String, data: String) -> Result<O
     }
     report::save(&app, &name, &bytes)
 }
-// the page needs inline and eval'd script (its own pages, Lua glue); it may reach any https or wss lobby
-// (custom ones too) and GitHub's release feed, but it can't be framed or post forms elsewhere
-const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://storage.ko-fi.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' data: blob: https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; frame-src 'self' blob: https://ko-fi.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'";
+// LAN hosts have dynamic addresses, so connect-src must permit HTTP and WebSocket connections to them.
+// Script, frame and form destinations remain separately restricted.
+const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://storage.ko-fi.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' data: blob: https: wss: http: ws:; frame-src 'self' blob: https://ko-fi.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'";
 
 struct Opened {
     game: Arc<View>,
@@ -807,12 +807,13 @@ impl Server {
                 if let Some(on) = arg("on") {
                     let on = on == "1";
                     if on != win.is_fullscreen().unwrap_or(false) {
-                        let _ = win.set_fullscreen(on);
+                        if let Err(e) = win.set_fullscreen(on) {
+                            return text(500, &format!("fullscreen: {e}"));
+                        }
                     }
                 }
-                return json(
-                    &serde_json::json!({ "fullscreen": win.is_fullscreen().unwrap_or(false) }),
-                );
+                let body = serde_json::to_vec(&serde_json::json!({ "fullscreen": win.is_fullscreen().unwrap_or(false) })).unwrap();
+                return send(200, body, "application/json", &[("Cache-Control", "no-store")]);
             }
             return json(&serde_json::json!({ "fullscreen": false }));
         }

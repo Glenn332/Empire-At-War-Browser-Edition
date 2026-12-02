@@ -150,7 +150,10 @@ assert.notEqual(C.contentHash('1', '2x'), C.contentHash('12', 'x'), 'the pair is
   assert.equal(many.mods.length, C.MAX_MODS);
   const lines = C.detailLines({ name: 'G', version: 'v', mod: 'm', content: l }, { version: 'v', data: 'm' });
   assert.match(lines[0], /FoC \+ mods \(4\)/);
-  assert.match(lines[0], /you can join/);
+  assert.match(lines[0], /connection is still required/);
+  const different = C.detailLines({ name: 'G', version: 'host-build', mod: 'host-data' }, { version: 'client-build', data: 'client-data' });
+  assert.ok(different.some(x => /App build differs: host host-build, yours client-build/.test(x)));
+  assert.ok(different.some(x => /fingerprint differs: host host-data, yours client-data/.test(x)));
   assert.ok(lines.some(x => /workshop 1125571106/.test(x)));
   assert.ok(lines.some(x => /2 local mods \(names not shared/.test(x)));
   assert.ok(!lines.join('\n').includes('secret'));

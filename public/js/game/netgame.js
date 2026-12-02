@@ -1,13 +1,19 @@
 import { db } from '../gamedata.js';
+import { BUILD } from '../build.js';
+import { inApp } from '../platform.js';
+import { contentNow } from '../content.js';
 import { execute } from './commands.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
-import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
+import { unitHash, unitDetail, hashNumber, hashCheckpoint, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
 
 export const TURN = 3;
 export const CHAT_MAX = 160;
 
 export function chatText(from, text, team) {
-  const where = team && from.spectator ? '(Spectators)' : db.t(team ? 'TEXT_CHAT_MESSAGE_TEAM' : 'TEXT_CHAT_MESSAGE_ALL') || (team ? '(Team)' : '(All)');
+  const where =
+    team && from.spectator
+      ? '(Spectators)'
+      : db.t(team ? 'TEXT_CHAT_MESSAGE_TEAM' : 'TEXT_CHAT_MESSAGE_ALL') || (team ? '(Team)' : '(All)');
   return `${from.name}${where}: ${text}`;
 }
 const SPECTATOR_COLOR = '#c3ab02';
@@ -36,11 +42,12 @@ const F64 = new Float64Array(1),
 
 export function stateHash(world, keep = null) {
   let h = 0x811c9dc5 | 0;
+  const tolerant = inApp() || globalThis.SWR_DESKTOP_APP === true;
   const mixInt = v => {
     h = Math.imul(h ^ (v | 0), 0x01000193);
   };
   const mix = v => {
-    F64[0] = v || 0;
+    F64[0] = tolerant ? hashNumber(v) : v || 0;
     mixInt(U32[0]);
     mixInt(U32[1]);
   };
@@ -53,7 +60,7 @@ export function stateHash(world, keep = null) {
   mixInt(world.units.length);
   mixInt(world.projectiles.length);
   for (const u of world.units) {
-    const g = unitHash([u.x, u.y, u.heading, u.health, u.shield]);
+    const g = unitHash([u.x, u.y, u.heading, u.health, u.shield], tolerant);
     mixInt(u.id);
     mixInt(g);
     if (keep) {
@@ -252,10 +259,12 @@ export class Lockstep {
       const pid = this.playerOf.get(from);
       if (m.k === 'cmd' && pid !== undefined && !this.gone.has(from) && m.cmd && typeof m.cmd.c === 'string') {
         // a peer flooding orders could stall every machine: keep a turn's worth that a person could give, of a sane size
-        if (this.collected.filter(([p]) => p === pid).length < MAX_TURN_CMDS && JSON.stringify(m.cmd).length <= (m.cmd.c === 'result' ? MAX_RESULT_CHARS : MAX_CMD_CHARS))
+        if (
+          this.collected.filter(([p]) => p === pid).length < MAX_TURN_CMDS &&
+          JSON.stringify(m.cmd).length <= (m.cmd.c === 'result' ? MAX_RESULT_CHARS : MAX_CMD_CHARS)
+        )
           this.collected.push([pid, m.cmd]);
-      }
-      else if (m.k === 'loaded') {
+      } else if (m.k === 'loaded') {
         this.loaded.add(from);
         if (this.started) this.tx(from, { k: 'go' });
         else this.checkLoaded();
@@ -369,6 +378,7 @@ export class Lockstep {
     const report = this.canReport();
     if (report) import('./savegame.js').then(m => (this.saveMod = m));
     if (this.host && report) {
+      if (inApp()) this.reportPromise = new Promise(resolve => (this.resolveReport = resolve));
       this.reportFor = { n, peers: new Set(this.peers.filter(p => !this.gone.has(p))), got: new Map(), mine: null };
       this.collected.push([this.hostPlayer, { c: 'desyncdump', n }]);
       this.reportTimer = setTimeout(() => this.finishReport(), REPORT_WAIT);
@@ -390,7 +400,30 @@ export class Lockstep {
   dump(bad, at) {
     const g = this.game,
       M = this.saveMod;
-    const rec = { bad, at, orders: this.orderLog.slice() };
+    const content = contentNow();
+    const rec = {
+      bad,
+      at,
+      orders: this.orderLog.slice(),
+      runtime: inApp()
+        ? {
+            build: BUILD,
+            userAgent: globalThis.navigator?.userAgent || null,
+            platform: globalThis.navigator?.platform || null,
+            cores: globalThis.navigator?.hardwareConcurrency || null,
+            role: this.host ? 'host' : 'guest',
+            epoch: this.epoch,
+            tick: this.tick,
+            network: this.session.diagnostics?.() || null,
+            content: content
+              ? {
+                  edition: content.edition,
+                  mods: (content.mods || []).map(m => ({ workshop: m.workshop, version: m.version, files: m.files }))
+                }
+              : null
+          }
+        : undefined
+    };
     let diagP = null,
       saveP = null;
     try {
@@ -405,7 +438,7 @@ export class Lockstep {
         rec.units = unitDetail(g.world);
         rec.rng = { draws: simRandomDraws(), state: simRandomState() };
         const k = this.unitLog.find(k => k.n === bad);
-        rec.record = k ? { ids: k.ids, hs: k.hs } : null;
+        rec.record = k || null;
         rec.routes = g.world.paths?.routeLog ? g.world.paths.routeLog.slice() : null;
       }
     } catch (e) {
@@ -458,6 +491,8 @@ export class Lockstep {
     const text = parts.join('\n\n');
     this.reportText = text;
     this.showReport(text, R);
+    this.resolveReport?.();
+    this.resolveReport = null;
     if (this.canResync()) this.wantResync = true;
     else this.bc({ k: 'desynctext', text });
   }
@@ -591,6 +626,7 @@ export class Lockstep {
         const keep = { n, ids: [], hs: [] };
         const h = this.game.hashState ? this.game.hashState(keep) : stateHash(this.game.world, keep);
         if (!this.game.mirror) {
+          if (inApp() && this.game.world) hashCheckpoint(this.game.world, keep);
           this.unitLog.push(keep);
           if (this.unitLog.length > 6) this.unitLog.shift();
         }

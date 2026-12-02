@@ -63,10 +63,16 @@ function announceAppFullscreen(on) {
 
 function setAppFullscreen(on) {
   if (!topFrame()) return appHost()?.set(on);
-  return fetch('api/fullscreen?on=' + (on ? 1 : 0))
-    .then(r => r.json())
+  return fetch('api/fullscreen?on=' + (on ? 1 : 0), { cache: 'no-store' })
+    .then(r => {
+      if (!r.ok) throw new Error('window request failed (' + r.status + ')');
+      return r.json();
+    })
     .then(s => announceAppFullscreen(!!s.fullscreen))
-    .catch(e => console.warn('fullscreen:', e.message));
+    .catch(e => {
+      rememberFullscreen(appFull);
+      console.warn('fullscreen:', e.message);
+    });
 }
 
 // a line for the app's window log, which bug reports carry

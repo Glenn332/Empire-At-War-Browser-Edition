@@ -1,12 +1,23 @@
-import { simRandomState } from './simrandom.js';
+import { simRandomState, simRandomDraws } from './simrandom.js';
 
 const F64 = new Float64Array(1),
   U32 = new Uint32Array(F64.buffer);
 
-export function unitHash(values) {
+// JavaScript engines are allowed to differ in the last bits of transcendental
+// math (sin/cos/atan2). WebKit on macOS and Chromium on Windows consequently
+// produce tiny differences in headings and positions for the same lockstep
+// battle. Keep the comparison much finer than a visible/gameplay difference,
+// while not treating that engine noise as a desync.
+export const HASH_QUANTUM = 1e-6;
+export const hashNumber = value => {
+  if (!Number.isFinite(value) || !value) return value || 0;
+  return Math.round(value / HASH_QUANTUM) * HASH_QUANTUM || 0;
+};
+
+export function unitHash(values, tolerant = false) {
   let g = 0x811c9dc5 | 0;
   for (const v of values) {
-    F64[0] = v || 0;
+    F64[0] = tolerant ? hashNumber(v) : v || 0;
     g = Math.imul(g ^ U32[0], 0x01000193);
     g = Math.imul(g ^ U32[1], 0x01000193);
   }
@@ -57,6 +68,16 @@ export function unitDetail(world) {
   return out;
 }
 
+// Capture values at the hash check, before later commands change the world.
+export function hashCheckpoint(world, record) {
+  record.units = unitDetail(world);
+  record.time = world.time;
+  record.rng = { draws: simRandomDraws(), state: simRandomState() };
+  record.players = world.players.map(p => ({ id: p.id, credits: p.credits }));
+  record.unitCount = world.units.length;
+  record.projectileCount = world.projectiles.length;
+}
+
 // the names a desync report gives the parts of the galaxy (galaxyHash keep, galaxyDetail)
 export const galaxyPart = {
   player: pl => 'player ' + pl.faction,
@@ -72,8 +93,7 @@ export function galaxyDetail(game) {
   const g = game.galaxy,
     out = {};
   out.time = { time: g.time, nextId: plainNum(g.nextId), random: [...simRandomState()] };
-  for (const pl of g.players)
-    out[galaxyPart.player(pl)] = { credits: plainNum(pl.credits), tech: pl.tech, ai: pl.ai ?? null };
+  for (const pl of g.players) out[galaxyPart.player(pl)] = { credits: plainNum(pl.credits), tech: pl.tech, ai: pl.ai ?? null };
   for (const pl of g.planets)
     out[galaxyPart.planet(pl)] = {
       owner: pl.owner ?? null,
@@ -102,7 +122,7 @@ const COLS = ['dead', ...FIELDS, 'order', 'order x', 'order y', 'target', 'squad
 
 const show = v => {
   if (v === undefined) return 'missing';
-  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(+v.toPrecision(12));
+  if (typeof v === 'number') return String(v);
   const s = JSON.stringify(v);
   return s && s.length > 80 ? s.slice(0, 77) + '...' : s;
 };

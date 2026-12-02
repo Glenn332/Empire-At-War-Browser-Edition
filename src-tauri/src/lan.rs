@@ -627,6 +627,56 @@ async fn cloud(s: TcpStream, rest: String) {
     }
 }
 
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mac_host_and_windows_guest_can_exchange_relay_messages() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (socket, addr) = listener.accept().await.unwrap();
+                tokio::spawn(connection(socket, addr));
+            }
+        });
+        let open = |role: &str, origin: &str| {
+            let mut req = format!("ws://127.0.0.1:{port}/lobby/testlan123?role={role}&name=Player")
+                .into_client_request().unwrap();
+            req.headers_mut().insert("Origin", origin.parse().unwrap());
+            req
+        };
+        let (mut host, _) = tokio_tungstenite::connect_async(open("host", "swr://localhost")).await.unwrap();
+        let receive = |message: Message| serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap();
+        assert_eq!(receive(host.next().await.unwrap().unwrap())["t"], "welcome");
+        let (mut guest, _) = tokio_tungstenite::connect_async(open("join", "http://swr.localhost")).await.unwrap();
+        let welcome = receive(guest.next().await.unwrap().unwrap());
+        assert_eq!(welcome["t"], "welcome");
+        let join = receive(host.next().await.unwrap().unwrap());
+        assert_eq!(join["id"], welcome["id"]);
+        guest.send(text(&json!({"t":"to","to":0,"d":{"m":"hello"}}))).await.unwrap();
+        let forwarded = receive(host.next().await.unwrap().unwrap());
+        assert_eq!(forwarded["from"], welcome["id"]);
+        assert_eq!(forwarded["d"]["m"], "hello");
+        host.send(text(&json!({"t":"to","to":welcome["id"],"d":{"m":"state"}}))).await.unwrap();
+        assert_eq!(receive(guest.next().await.unwrap().unwrap())["d"]["m"], "state");
+        // Keep both sockets active across several beacon intervals; neither side should be dropped.
+        for n in 0..12 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            guest.send(text(&json!({"t":"to","to":0,"d":{"n":n}}))).await.unwrap();
+            let msg = timeout(Duration::from_secs(2), host.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(receive(msg)["d"]["n"], n);
+            host.send(text(&json!({"t":"to","to":welcome["id"],"d":{"n":n}}))).await.unwrap();
+            let msg = timeout(Duration::from_secs(2), guest.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(receive(msg)["d"]["n"], n);
+        }
+        let _ = guest.close(None).await;
+        let _ = host.close(None).await;
+        server.await.unwrap();
+    }
+}
+
 // ---- the LAN hall: who is on the network, and a chat everyone on it reads ----
 
 fn hall_players(st: &State) -> Value {

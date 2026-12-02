@@ -12,15 +12,17 @@ const WORKER_TIMEOUT_MS = 4000;
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
-const withTimeout = (promise, ms, fallback = null) => Promise.race([Promise.resolve(promise).catch(() => fallback), pause(ms).then(() => fallback)]);
+const withTimeout = (promise, ms, fallback = null) =>
+  Promise.race([Promise.resolve(promise).catch(() => fallback), pause(ms).then(() => fallback)]);
 
-const nextFrame = () => new Promise(done => {
-  const timer = setTimeout(done, 120);
-  requestAnimationFrame(() => {
-    clearTimeout(timer);
-    done();
+const nextFrame = () =>
+  new Promise(done => {
+    const timer = setTimeout(done, 120);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      done();
+    });
   });
-});
 
 export function redactPaths(text) {
   return text
@@ -143,7 +145,8 @@ async function webgpuAdapter(powerPreference) {
   }
 }
 
-const adapterName = adapter => (adapter ? [adapter.vendor, adapter.architecture, adapter.description].filter(Boolean).join(' ') || 'unnamed' : 'none');
+const adapterName = adapter =>
+  adapter ? [adapter.vendor, adapter.architecture, adapter.description].filter(Boolean).join(' ') || 'unnamed' : 'none';
 
 async function webgpuInfo() {
   if (!navigator.gpu) return { available: false };
@@ -180,7 +183,13 @@ async function systemInfo() {
     languages: navigator.languages,
     cores: navigator.hardwareConcurrency,
     deviceMemoryGB: navigator.deviceMemory ?? null,
-    screen: { width: screen.width, height: screen.height, availWidth: screen.availWidth, availHeight: screen.availHeight, colorDepth: screen.colorDepth },
+    screen: {
+      width: screen.width,
+      height: screen.height,
+      availWidth: screen.availWidth,
+      availHeight: screen.availHeight,
+      colorDepth: screen.colorDepth
+    },
     window: { width: innerWidth, height: innerHeight, devicePixelRatio, fullscreen: fullscreen(), visible: document.visibilityState },
     heapMB: memory ? { used: Math.round(memory.usedJSHeapSize / 1048576), limit: Math.round(memory.jsHeapSizeLimit / 1048576) } : null,
     storageMB: storage ? { used: Math.round((storage.usage || 0) / 1048576), quota: Math.round((storage.quota || 0) / 1048576) } : null,
@@ -248,7 +257,9 @@ function storedSettings() {
 const shortLabel = value => (value && typeof value === 'object' ? (value.name ?? value.id ?? '[object]') : value);
 
 function plainFields(object) {
-  return Object.fromEntries(Object.entries(object).filter(([, value]) => value === null || typeof value !== 'object' || Array.isArray(value)));
+  return Object.fromEntries(
+    Object.entries(object).filter(([, value]) => value === null || typeof value !== 'object' || Array.isArray(value))
+  );
 }
 
 function gameMode(game) {
@@ -352,18 +363,31 @@ function lockInfo(game, lock) {
   };
 }
 
-const lockLine = l => `yes, ${l.host ? 'host' : 'client'}, turn ${l.tick}${l.desynced ? `, DESYNCED${l.desyncAt != null ? ` at check turn ${l.desyncAt}` : ''}` : ''}`;
+const lockLine = l =>
+  `yes, ${l.host ? 'host' : 'client'}, turn ${l.tick}${l.desynced ? `, DESYNCED${l.desyncAt != null ? ` at check turn ${l.desyncAt}` : ''}` : ''}`;
 
 async function multiplayerInfo(game) {
-  const lock = lockOf(game);
+  const initialLock = lockOf(game);
+  let diagnosticWait = 'no pending report';
+  if (inApp() && initialLock?.reportPromise) {
+    diagnosticWait = await withTimeout(
+      initialLock.reportPromise.then(() => 'complete'),
+      18000,
+      'timed out waiting for peer reports'
+    );
+  }
+  const currentGame = window.game || game;
+  const lock = lockOf(currentGame) || initialLock;
   const reports = window.desyncReports || [];
   const outer = outerMultiplayer(lock);
   if (!lock && !reports.length && !outer.length) return null;
-  const out = { reports: reports.map(report => report.text) };
+  const out = { diagnosticWait, reports: reports.map(report => report.text) };
+  if (initialLock && initialLock !== lock) out.previousLockstep = lockInfo(game, initialLock);
   if (outer.length) out.outer = outer;
   if (lock) {
-    out.lockstep = lockInfo(game, lock);
-    out.unitsNow = await currentUnits(game, lock);
+    out.lockstep = lockInfo(currentGame, lock);
+    out.network = lock.session?.diagnostics?.() || null;
+    out.unitsNow = await currentUnits(currentGame, lock);
   }
   return out;
 }
@@ -450,7 +474,11 @@ async function frameFromStream(stream) {
   try {
     await withTimeout(video.play(), 3000);
     await withTimeout(
-      new Promise(done => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(() => done()) : video.addEventListener('loadeddata', done, { once: true }))),
+      new Promise(done =>
+        video.requestVideoFrameCallback
+          ? video.requestVideoFrameCallback(() => done())
+          : video.addEventListener('loadeddata', done, { once: true })
+      ),
       3000
     );
     await pause(200);
@@ -486,21 +514,27 @@ async function captureScreen(tabCapture, hideDuringCapture) {
 
 function gpuLine(webgpu) {
   if (!webgpu?.available) return 'not available';
-  if (webgpu.twoGpus) return `two GPUs: high performance ${adapterName(webgpu.highPerformance)}, power saving ${adapterName(webgpu.lowPower)}`;
+  if (webgpu.twoGpus)
+    return `two GPUs: high performance ${adapterName(webgpu.highPerformance)}, power saving ${adapterName(webgpu.lowPower)}`;
   return adapterName(webgpu.highPerformance);
 }
 
 function powerLine(battery, power) {
   const parts = [];
   if (power?.hasBattery === false) parts.push('no battery');
-  else if (power && power.pluggedIn != null) parts.push(power.pluggedIn ? 'plugged in' : `on battery${power.batteryPercent != null ? ' ' + power.batteryPercent + '%' : ''}`);
-  else if (battery) parts.push(battery.charging ? (battery.level >= 100 ? 'plugged in or no battery' : `charging ${battery.level}%`) : `on battery ${battery.level}%`);
+  else if (power && power.pluggedIn != null)
+    parts.push(power.pluggedIn ? 'plugged in' : `on battery${power.batteryPercent != null ? ' ' + power.batteryPercent + '%' : ''}`);
+  else if (battery)
+    parts.push(
+      battery.charging ? (battery.level >= 100 ? 'plugged in or no battery' : `charging ${battery.level}%`) : `on battery ${battery.level}%`
+    );
   else parts.push('battery not reported');
   if (power?.batterySaver) parts.push('battery saver on');
   const mode = power ? (power.pluggedIn === false ? power.powerModeOnBattery : power.powerModePluggedIn) : null;
   if (mode) parts.push(`Windows power mode ${mode}`);
   for (const preference of power?.gpuPreferences || [])
-    if (preference.gpu !== 'not set') parts.push(`${preference.program === 'DirectXUserGlobalSettings' ? 'default' : preference.program} GPU setting ${preference.gpu}`);
+    if (preference.gpu !== 'not set')
+      parts.push(`${preference.program === 'DirectXUserGlobalSettings' ? 'default' : preference.program} GPU setting ${preference.gpu}`);
   return parts.join(', ');
 }
 
@@ -531,9 +565,16 @@ function summaryText({ created, game, system, app, content, multiplayer, picture
     `Game and mods: ${content.description || 'not recorded'}`,
     `Mode: ${state.mode}${state.setup?.mapFile || state.setup?.map ? `  map ${state.setup.mapFile || state.setup.map}` : ''}${state.time != null ? `  game time ${Number(state.time).toFixed(1)}` : ''}${state.paused ? '  paused' : ''}${state.over ? '  over' : ''}`,
     `Multiplayer: ${multiplayer ? (multiplayer.lockstep ? lockLine(multiplayer.lockstep) : multiplayer.outer?.length ? 'only around this page' : 'no game, earlier desync reports kept') : 'no'}`,
-    ...(multiplayer?.outer || []).map(o => `  ${o.mode === 'galactic' ? 'Galaxy' : 'Around it'} (${o.page}): ${o.lockstep ? lockLine(o.lockstep) : 'no game'}, desync reports ${o.reports.length}`),
+    ...(multiplayer?.outer || []).map(
+      o =>
+        `  ${o.mode === 'galactic' ? 'Galaxy' : 'Around it'} (${o.page}): ${o.lockstep ? lockLine(o.lockstep) : 'no game'}, desync reports ${o.reports.length}`
+    ),
     `Desync reports: ${multiplayer?.reports?.length || 0}${(multiplayer?.outer || []).some(o => o.reports.length) ? ' (more around this page, see multiplayer.json)' : ''}`,
-    `Console: ${Object.entries(window.swrConsoleLog?.counts || {}).map(([level, count]) => `${count} ${level}`).join(', ') || 'not recorded'}`,
+    `Console: ${
+      Object.entries(window.swrConsoleLog?.counts || {})
+        .map(([level, count]) => `${count} ${level}`)
+        .join(', ') || 'not recorded'
+    }`,
     `Screenshot: ${picture ? 'included' : 'not included (screen capture was declined or is not available)'}`,
     `Save game: ${save ? 'included (savegame.swrsave, load it from Load Game)' : 'not included'}`,
     `Replay: ${replayLine(replay)}`,
@@ -574,7 +615,10 @@ export async function createBugReport({ game = window.game, hideDuringCapture = 
     { name: 'performance.json', data: safeJson(performanceReport) }
   ];
   if (multiplayer) {
-    files.push({ name: 'multiplayer.json', data: safeJson(multiplayer, { depth: 10, maxArray: 20000 }) });
+    files.push({
+      name: 'multiplayer.json',
+      data: safeJson(multiplayer, inApp() ? { depth: 64, maxArray: Infinity } : { depth: 10, maxArray: 20000 })
+    });
     multiplayer.reports.forEach((text, i) => files.push({ name: `desync-${i + 1}.txt`, data: text + '\n' }));
     (multiplayer.outer || []).forEach((o, k) =>
       o.reports.forEach((text, i) =>
@@ -582,7 +626,11 @@ export async function createBugReport({ game = window.game, hideDuringCapture = 
       )
     );
     (window.desyncReports || []).forEach((report, i) => {
-      if (report.raw) files.push({ name: `desync-${i + 1}-data.json`, data: safeJson(report.raw, { depth: 12, maxArray: 20000 }) });
+      if (report.raw)
+        files.push({
+          name: `desync-${i + 1}-data.json`,
+          data: safeJson(report.raw, inApp() ? { depth: 64, maxArray: Infinity } : { depth: 12, maxArray: 20000 })
+        });
     });
   }
   for (const file of files) if (typeof file.data === 'string') file.data = redactPaths(file.data);
@@ -625,7 +673,10 @@ function saveInBrowser(name, blob) {
 export async function saveBugReport(options = {}) {
   const report = await createBugReport(options);
   const result = inApp() ? await saveInApp(report.name, report.blob) : saveInBrowser(report.name, report.blob);
-  console.info('[bug report]', result.saved ? `saved ${result.where || report.name} (${Math.round(report.blob.size / 1024)} KB)` : 'not saved');
+  console.info(
+    '[bug report]',
+    result.saved ? `saved ${result.where || report.name} (${Math.round(report.blob.size / 1024)} KB)` : 'not saved'
+  );
   return { ...result, name: report.name, picture: report.picture };
 }
 

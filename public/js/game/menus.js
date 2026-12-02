@@ -1020,6 +1020,19 @@ export class Menus {
       if (window.game?.galactic && window.game.renderer.getPixelRatio() !== pixelRatio()) window.game.fit();
     };
     const levels = await presets();
+    const wide = dlg.ctl('IDC_WIDESCREEN');
+    const showWide = () => {
+      if (!dlg.veil.isConnected) return removeEventListener('resize', showWide);
+      dlg.check('IDC_WIDESCREEN', innerHeight > 0 && innerWidth / innerHeight > 4 / 3 + 0.01, () => {});
+      if (wide) wide.tabIndex = -1;
+    };
+    if (wide) {
+      dlg.setText('IDC_WIDESCREEN', 'Widescreen (auto)');
+      wide.title = 'Widescreen follows the window or display aspect ratio automatically. Choose a widescreen resolution or use fullscreen.';
+      wide.setAttribute('aria-disabled', 'true');
+      addEventListener('resize', showWide);
+      showWide();
+    }
     const dpr = Math.min(devicePixelRatio, 2),
       scales = [1, 0.85, 0.75, 0.66, 0.5];
     let res = null,
@@ -1097,12 +1110,15 @@ export class Menus {
         gfx.fpsCap = on ? 60 : 0;
         apply();
       });
-      dlg.check('IDC_WINDOWED_MODE', !fullscreen(), on => {
+      const setWindowed = on => {
         try {
-          if (on) exitFullscreen();
-          else enterFullscreen();
+          const result = on ? exitFullscreen() : enterFullscreen();
+          if (inApp()) Promise.resolve(result).then(() => {
+            if (dlg.veil.isConnected) dlg.check('IDC_WINDOWED_MODE', !fullscreen(), setWindowed);
+          });
         } catch {}
-      });
+      };
+      dlg.check('IDC_WINDOWED_MODE', !fullscreen(), setWindowed);
     };
     show();
     if (levels.length < 2) dlg.enable('IDC_DETAIL_LEVEL_SLIDER', false);

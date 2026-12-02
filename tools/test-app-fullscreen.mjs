@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+
+globalThis.addEventListener = () => {};
+globalThis.document = { addEventListener() {}, dispatchEvent() {}, documentElement: {}, visibilityState: 'visible' };
+globalThis.window = { __TAURI_INTERNALS__: {}, addEventListener() {}, document };
+window.top = window;
+globalThis.frames = [];
+globalThis.Element = class {};
+const stored = new Map();
+globalThis.localStorage = { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) };
+const requests = [];
+let state = false, fail = false;
+globalThis.fetch = async (url, options) => {
+  requests.push({ url, options });
+  if (fail) return { ok: false, status: 500 };
+  state = url.endsWith('on=1');
+  return { ok: true, json: async () => ({ fullscreen: state }) };
+};
+const { enterFullscreen, exitFullscreen, fullscreen } = await import('../public/js/pointertrap.js');
+await enterFullscreen();
+assert.equal(fullscreen(), true);
+await exitFullscreen();
+assert.equal(fullscreen(), false);
+await enterFullscreen();
+assert.equal(fullscreen(), true, 'repeating the request must contact the window again');
+assert.equal(requests.length, 3);
+assert.ok(requests.every(r => r.options.cache === 'no-store'));
+fail = true;
+const warn = console.warn;
+console.warn = () => {};
+await exitFullscreen();
+console.warn = warn;
+assert.equal(fullscreen(), true, 'a failed request must not claim the window changed');
+assert.equal(stored.get('swr-fullscreen'), '1', 'a failed request preserves the actual state');
+console.log('desktop fullscreen: ok');
