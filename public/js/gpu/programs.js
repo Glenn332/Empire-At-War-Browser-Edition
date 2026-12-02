@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { env } from './env.js';
+import { MAX_TEXTURES, MAX_REGISTERS } from '../d3d9/limits.js';
 
 export const PASS_WGSL = `
 struct Pass {
@@ -86,12 +87,7 @@ const LIGHTING_KEYS = [
   'fowSide'
 ];
 
-function modelCode(D, instanced, depth, turned = false) {
-  const L = [];
-  const on = k => !!D[k];
-  L.push(
-    PASS_WGSL,
-    `
+export const MODEL_DRAW_WGSL = `
 struct Draw {
   model: mat4x4f, modelView: mat4x4f,
   colorization: vec4f, tint: vec4f,
@@ -102,13 +98,22 @@ struct Draw {
   ghost: f32, dissolve: f32, time: f32, detailScale: f32,
   instBase: u32, tintBase: u32, boneBase: u32, alphaRef: f32,
 }
+@group(2) @binding(0) var<uniform> D: Draw;
+`;
+
+function modelCode(D, instanced, depth, turned = false) {
+  const L = [];
+  const on = k => !!D[k];
+  L.push(
+    PASS_WGSL,
+    MODEL_DRAW_WGSL,
+    `
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var normalT: texture_2d<f32>;
 @group(1) @binding(3) var normalS: sampler;
 @group(1) @binding(4) var glossT: texture_2d<f32>;
 @group(1) @binding(5) var glossS: sampler;
-@group(2) @binding(0) var<uniform> D: Draw;
 `
   );
   if (on('REFLECT'))
@@ -435,6 +440,44 @@ const model = {
     if (m.defines.INSTSKIN) return U.boneTex && U.boneTex.value ? U.boneTex.value.image.data : null;
     return U.boneMatrices && U.boneMatrices.value;
   }
+};
+
+// A mod's own compiled effect, translated (d3d9/material.js). The material carries all of it (its WGSL, constant
+// registers and textures as uniforms), so a renderer in a worker draws it as well: the model's draw block and
+// instances, the registers in a block of their own.
+const d3d9Effect = {
+  name: 'd3d9Effect',
+  match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
+  light: model.light,
+  key: (m, instanced) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : ''),
+  code: (m, instanced) => (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
+  attributes(m) {
+    const vertex = [
+      ['position', 3, 0],
+      ['normal', 3, 1],
+      ['uv', 2, 2],
+      ['tangent', 3, 3],
+      ['binormal', 3, 4]
+    ];
+    if (m.defines.USE_VCOLOR) vertex.push(['color', 4, 5]);
+    return { vertex, instance: [] };
+  },
+  storage: true,
+  modelView: false,
+  bones: () => false,
+  layout: [
+    ...Array.from({ length: MAX_TEXTURES }, (_, slot) => texBinding(slot * 2)).flat(),
+    { binding: MAX_TEXTURES * 2, visibility: 3, buffer: { type: 'uniform' } }
+  ],
+  textures: m => Array.from({ length: MAX_TEXTURES }, (_, slot) => m.uniforms['sw_tex' + slot]?.value || null),
+  block: {
+    size: 2 * MAX_REGISTERS * 16,
+    fill(m, f32) {
+      f32.set(m.uniforms.sw_vc.value, 0);
+      f32.set(m.uniforms.sw_pc.value, MAX_REGISTERS * 4);
+    }
+  },
+  params: model.params
 };
 
 const TERRAIN_SLOTS = 64;
@@ -1297,6 +1340,7 @@ fn bayLit(wp: vec3f, n: vec3f) -> f32 {
 });
 
 export const families = [
+  d3d9Effect,
   model,
   modelReflect,
   terrain,

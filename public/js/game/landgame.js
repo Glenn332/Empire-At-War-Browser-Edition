@@ -14,6 +14,7 @@ import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation, landPop } from './land.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
@@ -3595,6 +3596,7 @@ export class LandGame {
     for (const f of this.skyTick) f(dt);
     const R = this.gpuOn ? this.gpu : this.renderer;
     this.refreshSkyAtlas(R);
+    refreshModEffects();
     const skip = R.isMirror && R.behind();
     R.autoClear = false;
     const draw = eye => {

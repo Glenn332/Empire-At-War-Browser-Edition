@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
@@ -2298,6 +2299,7 @@ export class Renderer {
     r.autoClear = false;
     this.updateShadows(world, r);
     diag.lap('shadows');
+    refreshModEffects();
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());

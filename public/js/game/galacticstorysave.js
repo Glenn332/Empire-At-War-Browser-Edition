@@ -259,6 +259,7 @@ function writeStory(host, objects) {
   const out = {
     v: STORY_SAVE_VERSION,
     time: host.time,
+    scriptLead: host.scriptLead || 0,
     serviceTime: host.serviceTime,
     lastLogicTick: host.lastLogicTick,
     storyGoalId: host.storyGoalId,
@@ -320,6 +321,7 @@ export async function restoreStory(host, data) {
     persist = host.persist;
   if (data.v !== STORY_SAVE_VERSION) throw new Error('this save was written by another version of the story');
   host.time = data.time;
+  host.scriptLead = +data.scriptLead || 0;
   host.serviceTime = data.serviceTime;
   host.lastLogicTick = data.lastLogicTick;
   host.storyGoalId = data.storyGoalId;
