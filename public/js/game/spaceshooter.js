@@ -460,7 +460,7 @@ const X = new THREE.Vector3(1, 0, 0),
 export const spaceShooterWanted = setup => {
   const q = new URLSearchParams(location.search);
   if (q.has('nospaceshooter')) return false;
-  if (setup.net || setup.campaign?.linked || setup.attract || setup.linkedTactical || setup.spectate || setup.restore) return false;
+  if (setup.net || setup.campaign?.linked || setup.attract || setup.linkedTactical || setup.spectate || setup.restore || setup.sandbox) return false;
   if (setup.benchmark && !q.has('spaceshooter')) return false;
   return q.has('spaceshooter') || !!globalThis.spaceShooterMode || !!setup.spaceShooter;
 };
