@@ -335,9 +335,12 @@ export class ShuttleWaves {
         tries.push([Math.cos(a) * D * k, Math.sin(a) * D * k]);
       }
     }
-    // never right on the map's edge, where troops end up stranded behind the base
+    // never right on the map's edge, where troops end up stranded behind the base: no nearer it than WAVE.edge, or
+    // than the zone itself where that is nearer (a pad by the edge still lands its shuttles round it)
     const side = (w.n - 1) * 20,
-      inside = (x, y) => Math.min(x, y, side - x, side - y) >= WAVE.edge;
+      edgeOf = (x, y) => Math.min(x, y, side - x, side - y),
+      keep = Math.min(WAVE.edge, edgeOf(z.x, z.y)),
+      inside = (x, y) => edgeOf(x, y) >= keep;
     for (const ramp of [true, false])
       for (const [dx, dy] of tries) {
         const o = w.nearestOpen(z.x + dx, z.y + dy, car ? 3 : 1);
