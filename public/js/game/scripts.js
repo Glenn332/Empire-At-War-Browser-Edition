@@ -2672,7 +2672,7 @@ export class ScriptHost {
     for (let i = 0; i < n; i++) {
       const inst = list[(first + i) % n];
       if (budget < Infinity && performance.now() - t0 > budget) break;
-      if (inst.story || (w.aiSuspended && (inst.plan || inst.fs))) continue;
+      if (inst.story || ((w.aiSuspended || this.commanderIdle?.(inst.player || inst.ai?.player)) && (inst.plan || inst.fs))) continue;
       if (inst.state === 'new') {
         if (started < 2 && !this.fetching && this.start(inst)) {
           started++;

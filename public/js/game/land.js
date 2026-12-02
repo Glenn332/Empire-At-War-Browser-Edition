@@ -770,6 +770,8 @@ export class LandSquad {
     this.forming = undefined;
     this.expected = undefined;
     this.mates = undefined;
+    // the members the squad was made with, kept after some of them die
+    this.roster = undefined;
     this.fsKind = undefined;
     this.isTypes = undefined;
     this.ckinds = undefined;
@@ -4652,6 +4654,7 @@ export class LandWorld {
           squad.members.reduce((a, u) => a + u.maxHealth, 0)
         );
         squad.mates = made;
+        squad.roster = squad.members.map(u => ({ type: u.type.name, ...(u.rider ? { rider: u.rider.name } : {}), o: [u.off.x, u.off.y] }));
         this.squads.push(squad);
       }
       if (type.has('Company_Units') && made[0])
@@ -5041,6 +5044,7 @@ export class LandWorld {
   }
 
   retaliate(u, from) {
+    if (this.calmSides?.has(u.side)) return;
     const q = u.squad,
       t = u.type,
       lb = t.str('LandBehavior') + ' ' + t.str('Behavior'),
@@ -5351,7 +5355,7 @@ export class LandWorld {
   }
 
   nearestFoe(u, among, reach, gun = null) {
-    if (this.aiSuspended && among === this.units) return null;
+    if ((this.aiSuspended || this.calmSides?.has(u.side)) && among === this.units) return null;
     if (u.retreating) return null;
     const auto = among === this.units;
     if (auto && u.x !== undefined) among = this.foesNear(u.x, u.y, reach + this.edgeMost());
@@ -6131,7 +6135,7 @@ export class LandWorld {
     let tg = null;
     if (w && !(u.cloaked && !foe)) {
       w.cooldown -= dt;
-      const free = !this.aiSuspended && (!u.path.length || sq.march);
+      const free = !this.aiSuspended && !this.calmSides?.has(u.side) && (!u.path.length || sq.march);
       tg =
         u.target &&
         !u.target.dead &&
@@ -6574,7 +6578,7 @@ export class LandWorld {
   }
 
   fireGuns(u, dt) {
-    if (this.aiSuspended) return;
+    if (this.aiSuspended || this.calmSides?.has(u.side)) return;
     if (this.shooter && !this.shooter.manned(u)) return;
     let hidden = null,
       hideG = null,
@@ -6694,7 +6698,7 @@ export class LandWorld {
       u.target = null;
       return true;
     }
-    if (this.aiSuspended && !u.squad.foe) {
+    if ((this.aiSuspended || this.calmSides?.has(u.side)) && !u.squad.foe) {
       u.target = null;
       return false;
     }

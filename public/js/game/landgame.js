@@ -8,6 +8,7 @@ import { mpBattleParent } from './galacticmpbattle.js';
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
+import { Sandbox, landSandboxWorld } from './sandbox.js';
 import { loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
@@ -883,6 +884,8 @@ export class LandGame {
             const { pt } = await world.addCapturePoint(o);
             pt.hostile = hostileOwner(o.type, o);
             world.mapObjects.set(mapIndex, [{ point: pt }]);
+          } else if (setup.sandbox && team) {
+            // a sandbox starts with no bases or team points: the player places what the battle needs
           } else if (team && /^REINFORCEMENT_POINT/i.test(team[2]) && db.type(team[2])) {
             if (side >= 0) await world.addPoint(o, side, db.type(team[2]));
           } else if (team && o.type.has('Marker_For_Specific_Object_Type')) {
@@ -951,50 +954,7 @@ export class LandGame {
             }
           } else if (beh(o.type).has('WALL') && (await addWall(world, o))) {
           } else if (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o))) {
-          } else {
-            const file = o.type.str('Land_Model_Name');
-            if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
-              const inst = await loadModel(file).catch(() => null);
-              if (inst) {
-                const grp = new THREE.Group();
-                grp.add(inst.root);
-                grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
-                placeRotation(grp, o.rot);
-                grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
-                scene.add(grp);
-                grp.userData.casts = true;
-                {
-                  const ghost = inst.meshByName.get('STEALTH');
-                  if (ghost) ghost.visible = false;
-                }
-                const idle = beh(o.type).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
-                if (idle) (this.propAnims ||= []).push(this.propEntry(grp, inst, new AnimState(inst, idle, { loop: true, speed: o.type.num('Idle_Anim_00_Rate_Mod', 1) })));
-                grp.updateMatrixWorld(true);
-                if (!idle) {
-                  grp.traverse(x => {
-                    x.matrixAutoUpdate = false;
-                  });
-                  grp.matrixWorldAutoUpdate = false;
-                }
-                const entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false };
-                (this.props ||= []).push(entry);
-                world.bonusSource(o.type, side);
-                if (o.hint) {
-                  const prop = new TacticalMarker(o, () => world.sidePlayers[world.wild]);
-                  prop.members = [entry];
-                  prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
-                  world.mapObjects.set(mapIndex, [prop]);
-                }
-                if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
-                  const cells = [],
-                    c = world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
-                  const prop = world.mapObjects.get(mapIndex)?.[0]?.prop;
-                  if (prop) prop.cells = cells;
-                  if (c) (this.propBlocks ||= new Map()).set(o.type.name, (this.propBlocks.get(o.type.name) || 0) + c);
-                }
-              }
-            }
-          }
+          } else await this.addProp(o, side, mapIndex);
         } catch (e) {
           console.warn('map object', name, e);
         }
@@ -1060,7 +1020,7 @@ export class LandGame {
           return this.loadedLand.squads[q]?.members[m] || null;
         });
     } else if (save) this.loadedLand = await this.landRestore(save);
-    else if (this.netRole !== 'client')
+    else if (this.netRole !== 'client' && !setup.sandbox)
       await Promise.all(
         sides.flatMap(side => {
           const enemy = sides.find(o => !world.ally(o, side)) ?? side,
@@ -1374,8 +1334,93 @@ export class LandGame {
     this.bench?.restart();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
-    if (!setup.campaign)
+    if (setup.sandbox) {
+      this.say('Sandbox');
+      this.sandbox = new Sandbox(this, landSandboxWorld(this));
+    } else if (!setup.campaign)
       this.say('Take reinforcement points with infantry, build from your command centre, destroy the enemy command centre');
+  }
+
+  // A map prop: its model placed as the map has it, an idle animation when it has one, and the ground it blocks.
+  // Map objects and props the sandbox places both come here; mapIndex is -1 for a sandbox prop. Returns the entry.
+  async addProp(o, side = -1, mapIndex = -1) {
+    let entry = null;
+    const file = o.type.str('Land_Model_Name');
+    if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
+      const inst = await loadModel(file).catch(() => null);
+      if (inst) {
+        const grp = new THREE.Group();
+        grp.add(inst.root);
+        grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
+        placeRotation(grp, o.rot);
+        grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
+        this.scene.add(grp);
+        grp.userData.casts = true;
+        {
+          const ghost = inst.meshByName.get('STEALTH');
+          if (ghost) ghost.visible = false;
+        }
+        const idle = beh(o.type).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
+        if (idle) (this.propAnims ||= []).push(this.propEntry(grp, inst, new AnimState(inst, idle, { loop: true, speed: o.type.num('Idle_Anim_00_Rate_Mod', 1) })));
+        grp.updateMatrixWorld(true);
+        if (!idle) {
+          grp.traverse(x => {
+            x.matrixAutoUpdate = false;
+          });
+          grp.matrixWorldAutoUpdate = false;
+        }
+        entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false, cells: null, removed: false, type: o.type, rot: [...(o.rot || [0, 0, 0])], scale: o.scale || 1 };
+        (this.props ||= []).push(entry);
+        this.world.bonusSource(o.type, side);
+        if (o.hint) {
+          const prop = new TacticalMarker(o, () => this.world.sidePlayers[this.world.wild]);
+          prop.members = [entry];
+          prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
+          this.world.mapObjects.set(mapIndex, [prop]);
+        }
+        if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
+          const cells = [],
+            c = this.world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
+          entry.cells = cells;
+          const prop = this.world.mapObjects.get(mapIndex)?.[0]?.prop;
+          if (prop) prop.cells = cells;
+          if (c) (this.propBlocks ||= new Map()).set(o.type.name, (this.propBlocks.get(o.type.name) || 0) + c);
+        }
+      }
+    }
+    return entry;
+  }
+
+  // Moves a prop (sandbox editing): its model to the spot and turn given, and, when block is set, the ground it holds
+  // with it. A drag moves only the model and blocks once when it is let go.
+  async moveProp(entry, x, y, turn = entry.rot?.[2] ?? 0, block = true) {
+    const z = heightAt(this.terrain, x, y);
+    entry.x = x;
+    entry.y = y;
+    entry.rot = [entry.rot?.[0] ?? 0, entry.rot?.[1] ?? 0, turn];
+    entry.grp.position.set(x, y, z);
+    placeRotation(entry.grp, entry.rot);
+    // a still prop keeps its world matrix fixed for drawing; it is worked out again once for the new place
+    const fixed = entry.grp.matrixWorldAutoUpdate;
+    entry.grp.matrixWorldAutoUpdate = true;
+    entry.grp.updateMatrix();
+    entry.grp.updateMatrixWorld(true);
+    entry.grp.matrixWorldAutoUpdate = fixed;
+    if (!block) return;
+    if (entry.cells?.length) this.world.vacate(entry.cells);
+    entry.cells = [];
+    const type = entry.type;
+    if (type && (beh(type).has('LAND_OBSTACLE') || beh(type).has('WALL')))
+      this.world.blockObstacle({ type, pos: [x, y, z], rot: entry.rot, scale: entry.scale || 1 }, await loadALO(type.str('Land_Model_Name')).catch(() => null), entry.cells);
+  }
+
+  removeProp(entry) {
+    this.scene.remove(entry.grp);
+    if (entry.cells?.length) this.world.vacate(entry.cells);
+    entry.cells = [];
+    entry.removed = true;
+    this.props = (this.props || []).filter(prop => prop !== entry);
+    this.propAnims = (this.propAnims || []).filter(anim => anim.grp !== entry.grp);
   }
 
   landSnapshot(name, { version, build }) {
@@ -2427,7 +2472,13 @@ export class LandGame {
     return g;
   }
 
-  landGhost(type, scene) {
+  // A unit's own model, for a ghost where it does not come down in a landing craft (sandbox placement).
+  ownLook(type) {
+    const body = type.has('Land_Model_Name') ? type : db.type(type.list('Company_Units').find(name => db.type(name)?.has('Land_Model_Name')) || '');
+    return body ? { file: body.str('Land_Model_Name'), scale: body.num('Scale_Factor', 1) } : null;
+  }
+
+  landGhost(type, scene, own = false) {
     this.ghostMat ||= new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -2438,7 +2489,7 @@ export class LandGame {
         'uniform vec3 tint; varying vec3 vN, vP; void main() { float f = abs(dot(normalize(vN), normalize(cameraPosition - vP))); gl_FragColor = vec4(tint * (0.55 + 0.75 * (1.0 - f)), 0.3 + 0.4 * (1.0 - f)); }'
     });
     const mat = this.ghostMat.clone(),
-      c = this.world.craftOf(type.name),
+      c = own ? this.ownLook(type) : this.world.craftOf(type.name),
       holder = new THREE.Group();
     const gh = { type, holder, mat, r: 0 };
     holder.visible = false;
@@ -2495,7 +2546,7 @@ export class LandGame {
     let extra = 0;
     return list.map((t, i) => {
       const p = pts[i];
-      p.why = w.cantReinforce(this.me, t.name, p.x, p.y, extra);
+      p.why = this.ui.placeCustom ? '' : w.cantReinforce(this.me, t.name, p.x, p.y, extra);
       extra += w.popOf(t);
       return p;
     });
@@ -2507,8 +2558,7 @@ export class LandGame {
       elListen = (ev, fn, opts) => el.addEventListener(ev, fn, { ...(typeof opts === 'boolean' ? { capture: opts } : opts), signal: this.life.signal }),
       v = this.view,
       ui = this.ui,
-      w = this.world,
-      me = this.me;
+      w = this.world;
     const addEventListener = (ev, fn, opts) => this.listen(ev, this.setup.attract && ev !== 'resize' ? () => {} : fn, opts);
     addEventListener('keydown', e => {
       if (
@@ -2757,7 +2807,7 @@ export class LandGame {
       return true;
     };
     const issue = (foe, g, mode = '', twice = false) => {
-      const attack = foe && !w.ally(foe.side, me) && !foe.dead;
+      const attack = foe && !w.ally(foe.side, this.me) && !foe.dead;
       // A double right-click on the ground sends every squad at its own top speed, not the group's shared pace.
       twice = twice && !attack && !mode && !!g;
       let spoke = false;
@@ -2802,6 +2852,15 @@ export class LandGame {
         this.audio.play('GUI_Bad_Sound');
         ui.placing = null;
         this.hudTimer = 0;
+        return;
+      }
+      // A sandbox placement hands the spots over, and stays on for another click when it says so.
+      if (ui.placeCustom) {
+        const keep = ui.placeCustom.onPlace(
+          list.map((type, i) => ({ type, x: at[i].x, y: at[i].y })),
+          this.placeFace || 0
+        );
+        if (!keep) ui.placing = ui.placeList = ui.placeCustom = null;
         return;
       }
       list.forEach((t, i) => this.command({ c: 'reinforce', type: t.name, x: at[i].x, y: at[i].y, h: this.placeFace || 0 }));
@@ -2886,7 +2945,7 @@ export class LandGame {
         const p = this.proj || (this.proj = new THREE.Vector3()),
           hit = new Set();
         for (const u of w.units) {
-          if (u.dead || u.side !== me || u.structure || u.inside || u.squad.native || u.squad.selectable === false) continue;
+          if (u.dead || u.side !== this.me || u.structure || u.inside || u.squad.native || u.squad.selectable === false) continue;
           p.set(u.x, u.y, u.z + 4).project(this.camera);
           const sx = ((p.x + 1) / 2) * innerWidth,
             sy = ((1 - p.y) / 2) * innerHeight;
@@ -2927,7 +2986,7 @@ export class LandGame {
         const pad = !u && g ? ui.padAt(g.x, g.y) : null;
         if (u && !u.dead && !u.squad.craft) {
           const now = performance.now(),
-            twice = this.lastPick && now - this.lastPick.t < 400 && this.lastPick.type === u.squad.type && u.side === me && !u.structure;
+            twice = this.lastPick && now - this.lastPick.t < 400 && this.lastPick.type === u.squad.type && u.side === this.me && !u.structure;
           this.lastPick = { t: now, type: u.squad.type };
           if (twice) {
             ui.select(
@@ -2935,10 +2994,10 @@ export class LandGame {
               e.shiftKey
             );
             this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
-          } else if (u.side === me || (u.structure && w.ally(u.side, me))) {
+          } else if (u.side === this.me || (u.structure && w.ally(u.side, this.me))) {
             ui.select([u.squad], e.shiftKey && ui.mine().length === ui.selection.length);
             this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
-          } else if (u.side < 0 || w.ally(u.side, me)) ui.select([u.squad]);
+          } else if (u.side < 0 || w.ally(u.side, this.me)) ui.select([u.squad]);
         } else if (pad) ui.select([pad]);
         else if (!e.shiftKey) ui.select([]);
       } else if (e.button === 2) {
@@ -2965,7 +3024,7 @@ export class LandGame {
           if (on && ui.canLeave(on)) {
             if (w.canExit(on)) ui.leave(on);
             else this.audio.play('GUI_Bad_Sound');
-          } else if (on && w.ally(on.side, me) && on.slots && ui.movers().length) ui.enter(on);
+          } else if (on && w.ally(on.side, this.me) && on.slots && ui.movers().length) ui.enter(on);
           else send(cx, cy, '', rightTwice.hit(e.clientX, e.clientY));
         }
       }
@@ -3255,6 +3314,7 @@ export class LandGame {
     this.shooter?.tick(dt);
     this.players.forEach((p, i) => {
       if ((p.human && !(this.shooter && i === this.me)) || w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
+      if (this.sandbox?.commanderIdle(i)) return;
       const ai = this.ai[i];
       const led = this.goals ? this.goals.tick(i, dt) : false;
       ai.led = led;
@@ -3317,7 +3377,7 @@ export class LandGame {
         this.spectatorView?.finished(w.winner);
         this.end(true);
       }
-    } else if (!this.over && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
+    } else if (!this.over && !this.sandbox && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
       if (this.lock && w.winner === undefined) this.knockedOut();
       else this.end(w.winner === this.myTeam);
     }
@@ -4756,7 +4816,7 @@ export class LandGame {
         if (tm) {
           if (!teams.has(u.squad)) {
             teams.add(u.squad);
-            R.add(tm.x, tm.y, heightAt(this.terrain, tm.x, tm.y), tm.size, 0, own, tm.type);
+            R.add(tm.x, tm.y, heightAt(this.terrain, tm.x, tm.y), tm.size, 0, own, tm.type, u.side);
           }
           continue;
         }
@@ -4765,7 +4825,7 @@ export class LandGame {
             t.num('Select_Box_Scale', 0) ||
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
         // on land a selection ring is a mark on the ground under the unit, like its highlight mark
-        R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t);
+        R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t, u.side);
       }
       if (!this.endScreen && !this.track?.on) {
         this.drawHighlights(R);
@@ -4913,7 +4973,7 @@ export class LandGame {
       for (let i = 0; i < list.length; i++)
         if (!G[i] || G[i].type !== list[i]) {
           if (G[i]) scene.remove(G[i].holder);
-          G[i] = this.landGhost(list[i], scene);
+          G[i] = this.landGhost(list[i], scene, !!ui.placeCustom);
         }
       const m = ui.mouse,
         g2 = list.length && (m.inside || ui.dragPlace) ? this.groundAt(m.x, m.y) : null;
@@ -5002,7 +5062,7 @@ export class LandGame {
     this.zoneGeo ||= new THREE.RingGeometry(0.985, 1, 64);
     this.zoneMat ||= new THREE.MeshBasicMaterial({ color: 0xffd421, transparent: true, opacity: 0.8, depthTest: false });
     k = 0;
-    if (this.ui.placing)
+    if (this.ui.placing && !this.ui.placeCustom)
       for (const p of w.points) {
         if (!(p.side >= 0 && w.ally(p.side, me)) || !p.reinforce) continue;
         const z = this.zones[k] || (this.zones[k] = new THREE.Mesh(this.zoneGeo, this.zoneMat));
