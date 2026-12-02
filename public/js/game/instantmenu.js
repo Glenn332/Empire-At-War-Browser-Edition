@@ -186,20 +186,21 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   };
 
   const humans = () => players.filter(p => p.kind === 'human');
+  const listingMeta = () => ({
+    name: mp.gameName,
+    host: mp.name,
+    map: st.mapFile,
+    mode: 'instant',
+    locked: !!mp.password,
+    players: humans().length,
+    slots: players.filter(p => p.kind === 'human' || p.kind === 'open').length,
+    version: mp.version,
+    mod: mp.data,
+    content: listingContent(contentNow(), { listLocal: listLocalPref() })
+  });
   const listing = () => {
     if (!net || !host || mp.kind === 'lan') return;
-    net.setListing({
-      name: mp.gameName,
-      host: mp.name,
-      map: st.mapFile,
-      mode: 'instant',
-      locked: !!mp.password,
-      players: humans().length,
-      slots: players.filter(p => p.kind === 'human' || p.kind === 'open').length,
-      version: mp.version,
-      mod: mp.data,
-      content: listingContent(contentNow(), { listLocal: listLocalPref() })
-    });
+    net.setListing(listingMeta());
   };
   const publish = () => {
     if (!net || !host) return;
@@ -408,7 +409,14 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     } else st.turn = Math.random() * Math.PI * 2;
     changed(null, true);
   });
+  // multiplayer: the host may keep the game listed and open while the battle runs; open seats fight as computer fleets
+  const hotBtn = button('', () => {
+    st.hotjoin = !st.hotjoin;
+    drawOpts();
+    changed(null, true);
+  });
   mapOpts.append(fogBtn, spinBtn);
+  if (net) mapOpts.append(hotBtn);
   const dynOpts = el('div', 'ib-tools ib-mapopts ib-dynopts');
   const sizeBtns = DYNAMIC_SIZES.map(s =>
     button(s.label, () => {
@@ -432,6 +440,8 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const drawOpts = () => {
     fogBtn.textContent = st.fog ? 'Fog of War: On' : 'Fog of War: Off';
     fogBtn.classList.toggle('on', st.fog);
+    hotBtn.textContent = st.hotjoin ? 'Hot Join: On' : 'Hot Join: Off';
+    hotBtn.classList.toggle('on', !!st.hotjoin);
     const dyn = isDynamic(st.mapFile);
     dynOpts.classList.toggle('hidden', !dyn);
     seeds.update();
@@ -860,7 +870,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   };
 
   const drawHost = () => {
-    for (const b of [applyAll, fogBtn, spinBtn, ...sizeBtns]) b.disabled = !host;
+    for (const b of [applyAll, fogBtn, spinBtn, hotBtn, ...sizeBtns]) b.disabled = !host;
     seeds.update();
     budgetIn.disabled = !host;
     if (!typing(budgetIn)) budgetIn.value = st.budget;
@@ -924,7 +934,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   let building = false;
   async function launch() {
     if (building) return;
-    const used = teamsUsed();
+    // hot join: every open seat goes into the battle as a computer fleet that a joining player takes over
+    const hot = !!(net && host && st.hotjoin);
+    if (hot) for (const p of players) if (p.kind === 'open' && !watching(p) && !p.army.length) p.army = randomArmy(rosterOf(p), p.budget);
+    const inBattle = p => (p.kind !== 'open' || hot) && !watching(p);
+    const used = [...new Set(players.filter(inBattle).map(p => p.team))].sort((a, b) => a - b);
     if (used.length < 2) {
       error.textContent = 'At least two teams are needed for a battle.';
       return;
@@ -941,9 +955,9 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       return;
     }
     const index = new Map(used.map((t, k) => [t, k]));
-    const teamFactions = used.map(t => players.find(p => p.team === t && p.kind !== 'open').faction);
+    const teamFactions = used.map(t => players.find(p => p.team === t && inBattle(p)).faction);
     const all = colors();
-    const fleets = players.map((p, i) => ({ p, color: all[i] })).filter(({ p }) => p.kind !== 'open' && !watching(p));
+    const fleets = players.map((p, i) => ({ p, color: all[i] })).filter(({ p }) => inBattle(p));
     const watchers = players.filter(p => p.kind === 'human' && watching(p));
     const setup = {
       mode: 'space',
@@ -958,8 +972,9 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
           ? { human: true, team: index.get(p.team), color, auto: false }
           : p.kind === 'human'
             ? { human: true, peer: p.peer, name: p.name, team: index.get(p.team), color, auto: false }
-            : { human: false, team: index.get(p.team), difficulty: p.kind, color, auto: false }
+            : { human: false, team: index.get(p.team), difficulty: p.kind === 'open' ? 'medium' : p.kind, color, auto: false }
       ),
+      ...(hot ? { hotjoin: true } : {}),
       instant: { turn: entryTurn(), armies: fleets.map(({ p }) => p.army.slice()) },
       ...(players.some(p => p.kind === 'you' && watching(p)) ? { spectate: true } : {}),
       ...(watchers.length ? { spectators: watchers.map(p => p.peer), spectatorNames: watchers.map(p => p.name) } : {})
@@ -981,13 +996,29 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         error.textContent = '';
       }
       net.setListing(null);
-      net.lock(true);
+      if (!hot) net.lock(true);
       net.broadcast({ k: 'start', setup });
       mp.started?.({ st: { ...st }, players: JSON.parse(JSON.stringify(players)) });
     }
+    const hotJoin = hot ? hotJoinFor(fleets, teamFactions, used) : null;
     close(true);
     audio?.unlock?.();
-    start(setup);
+    start(setup, hotJoin);
+  }
+
+  // The seats a joining player can take (every player's and open seat's fleet) and how the staging screen shows them.
+  function hotJoinFor(fleets, teamFactions, used) {
+    const seats = [];
+    fleets.forEach(({ p, color }, player) => {
+      if (p.kind !== 'human' && p.kind !== 'open') return;
+      const human = p.kind === 'human';
+      seats.push({ player, peer: human ? p.peer : null, name: human ? p.name : '', was: '', team: p.team, color, faction: p.faction });
+    });
+    const byTeam = [];
+    used.forEach((team, k) => (byTeam[team] = teamFactions[k]));
+    for (let t = 0; t < byTeam.length; t++) byTeam[t] ||= teamFactions[0];
+    const stagingState = { type: 'space', name: mp.gameName, mapFile: st.mapFile, teamFactions: byTeam, credits: 0, popCap: 0, fog: st.fog, preBuilt: true, hotjoin: true };
+    return { seats, version: mp.version, data: mp.data, password: mp.password || '', st: stagingState, meta: mp.kind !== 'lan' ? listingMeta() : null };
   }
 
   if (net && host) {

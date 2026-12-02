@@ -1008,7 +1008,8 @@ async function openStaging(args) {
       maps: [...maps, ...customMaps.space.filter(m => !maps.includes(m)), ...dynamicMaps()],
       factions,
       audio,
-      start: setup => launch({ ...setup, net: setup.spectators ? { ...netFor(), spectators: setup.spectators } : netFor() }),
+      start: (setup, hot = null) =>
+        launch({ ...setup, net: { ...netFor(), ...(setup.spectators ? { spectators: setup.spectators } : {}), ...(hot ? { hot } : {}) } }),
       mp: {
         session: net,
         host,
