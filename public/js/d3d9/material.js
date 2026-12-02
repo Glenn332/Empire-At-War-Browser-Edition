@@ -79,6 +79,29 @@ export function loadModEffect(shader, detail) {
   }
   return entry.promise;
 }
+// A promise of the effect for `shader` translated whether or not a mod changed it (the parts of the game drawn with
+// a mod's own effect use the original game's for what goes with it, such as the fog of war over a translated ground),
+// or of null when it cannot be translated.
+export function loadGameEffect(shader, detail) {
+  const key = shader.toLowerCase() + '|' + detail + '|any';
+  let entry = effects.get(key);
+  if (!entry) {
+    entry = { ready: false, value: null, promise: null };
+    entry.promise = compileEffect(shader, detail, false)
+      .catch(error => {
+        console.warn('game shader', shader, error.message);
+        return null;
+      })
+      .then(value => {
+        entry.ready = true;
+        entry.value = value;
+        return value;
+      });
+    effects.set(key, entry);
+  }
+  return entry.promise;
+}
+
 // The compiled effect if it is already loaded: undefined while it loads, null for none.
 export function modEffectNow(shader, detail) {
   if (translationOff) return null;
@@ -86,7 +109,7 @@ export function modEffectNow(shader, detail) {
   return entry && entry.ready ? entry.value : undefined;
 }
 
-async function compileEffect(shader, detail) {
+async function compileEffect(shader, detail, ownOnly = true) {
   const file = shader.replace(/\.fx$/i, '.fxo');
   let path = null,
     bytes = null;
@@ -98,8 +121,10 @@ async function compileEffect(shader, detail) {
     }
   }
   if (!bytes) return null;
-  const original = await fetchBaseFile(path).catch(() => null);
-  if (original && (sameBytes(bytes, original) || !ownShader(bytes, original, detail))) return null;
+  if (ownOnly) {
+    const original = await fetchBaseFile(path).catch(() => null);
+    if (original && (sameBytes(bytes, original) || !ownShader(bytes, original, detail))) return null;
+  }
   return compileEffectBytes(bytes, shader, detail);
 }
 
@@ -229,6 +254,19 @@ function compilePass(effect, pass, shader) {
   };
   compiled.glsl = buildGlsl(compiled);
   return compiled;
+}
+
+// The effect drawn alpha blended by its own alpha where the caller sets the blending (the ground's layer passes: the
+// game blends them, the effect does not say so).
+const alphaBlended = new WeakMap();
+export function alphaBlendedEffect(compiled) {
+  let blended = alphaBlended.get(compiled);
+  if (!blended) {
+    blended = { ...compiled, id: nextEffectId++, blend: { kind: 'alpha', source: 5, target: 6 }, glsl: null, wgsl: new Map(), wgslTranslation: null };
+    blended.glsl = buildGlsl(blended);
+    alphaBlended.set(compiled, blended);
+  }
+  return blended;
 }
 
 // What one shader reads: its constant registers by where their values come from, its samplers, its bone palette, its
@@ -1403,6 +1441,7 @@ export function effectUniforms(compiled, params, teamColor, vertexColor, lightin
     else if (sampler?.semantic === 'FOW_TEXTURE') scene.push([uniform, sources.fow]);
     else if (sampler?.semantic === 'CLOUD_TEXTURE') scene.push([uniform, () => sources.clouds() || sources.white()]);
     else if (sampler?.cube) uniform.value = sources.black();
+    else if (sampler && params[sampler.texture]?.isTexture) uniform.value = params[sampler.texture];
     else if (sampler && typeof params[sampler.texture] === 'string' && params[sampler.texture]) uniform.value = sources.load(params[sampler.texture]);
     else uniform.value = sources.white();
     uniforms['sw_tex' + slot] = uniform;

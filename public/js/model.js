@@ -980,6 +980,14 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
   m.needsUpdate = true;
 }
 
+// A material drawn with a game effect outside a model (the ground's layers): `params` are its material values, by
+// parameter name (a texture by its file name or as a texture).
+export function gameEffectMaterial(compiled, params) {
+  const m = new THREE.ShaderMaterial({ vertexShader: '', fragmentShader: '', uniforms: effectDefaults(), defines: {} });
+  applyModEffect(m, compiled, params, 'NU2', null);
+  return m;
+}
+
 const shaderFound = new Map();
 function hideWithoutShader(shader, m) {
   if (!shader || SKIP.test(shader)) return;

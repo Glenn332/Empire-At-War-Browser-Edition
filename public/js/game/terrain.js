@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { lighting } from '../model.js';
+import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture } from '../dds.js';
+import { gfx } from '../gfx.js';
+import { loadModEffect, loadGameEffect, alphaBlendedEffect } from '../d3d9/material.js';
 
 export const CELL = 20;
 const TILE = 512;
@@ -456,6 +458,128 @@ function quadLayers(t, slot, quad) {
   return quad.map(i => slot.get(t.layerIndex[slot.has(t.layerIndex[i]) ? i : any]) ?? 0);
 }
 
+// The ground drawn with a mod's own terrain effect, as the original game draws it: a pass per layer in layer order,
+// each over the cells that layer touches, blended by the layer's blend texture (opaque at the vertices of that layer,
+// and at the cells whose lowest layer it is, so the first layer drawn covers the cell), then the fog of war pass.
+// Layer values as the game sets them: its textures, texture axes (diffuseTexU / V), material colours and shininess.
+function effectGround(t, normals, effect, fogEffect, used) {
+  const n = t.size,
+    count = n * n,
+    h = t.heights;
+  const position = new Float32Array(count * 3),
+    normal = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    position[i * 3] = (i % n) * CELL;
+    position[i * 3 + 1] = ((i / n) | 0) * CELL;
+    position[i * 3 + 2] = h[i];
+    normal.set(normals.subarray(i * 3, i * 3 + 3), i * 3);
+  }
+  // (the vertex streams translated effects take; the terrain effects read only position and normal)
+  const attributes = {
+    position: new THREE.BufferAttribute(position, 3),
+    normal: new THREE.BufferAttribute(normal, 3),
+    uv: new THREE.BufferAttribute(new Float32Array(count * 2), 2),
+    tangent: new THREE.BufferAttribute(new Float32Array(count * 3), 3),
+    binormal: new THREE.BufferAttribute(new Float32Array(count * 3), 3)
+  };
+  const geometryOf = () => {
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(attributes)) geometry.setAttribute(name, attribute);
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(((n - 1) * CELL) / 2, ((n - 1) * CELL) / 2, 0), n * CELL);
+    return geometry;
+  };
+  const group = new THREE.Group();
+  const layers = used.filter(i => !t.layers[i].hole);
+  const passIndex = new Map(layers.map((layer, k) => [layer, k]));
+  const passes = layers.map((layer, k) => {
+    const blend = new THREE.DataTexture(new Uint8Array(count * 4), n, n, THREE.RGBAFormat);
+    blend.magFilter = blend.minFilter = THREE.LinearFilter;
+    blend.wrapS = blend.wrapT = THREE.ClampToEdgeWrapping;
+    blend.colorSpace = THREE.NoColorSpace;
+    const L = t.layers[layer],
+      [U, V] = texturePlanes(L);
+    const material = gameEffectMaterial(alphaBlendedEffect(effect), {
+      diffuseTexture: L.texture,
+      normalTexture: L.bump || '',
+      blendTexture: blend,
+      diffuseTexU: U,
+      diffuseTexV: V,
+      blendTexScale: [1 / (CELL * n), 1 / (CELL * n)],
+      blendTexOffset: [0.5 / n, 0.5 / n],
+      materialDiffuse: [...(L.diffuse || [1, 1, 1]), 1],
+      materialSpecular: [...(L.specular || [1, 1, 1]), 1],
+      shininess: L.shininess ?? 32
+    });
+    // (each layer over the ones before it by its blend alpha)
+    // (drawn among the opaque objects, ahead of them: blending set outright, as "normal" blending is off there)
+    material.transparent = false;
+    material.blending = THREE.CustomBlending;
+    material.blendSrc = THREE.SrcAlphaFactor;
+    material.blendDst = THREE.OneMinusSrcAlphaFactor;
+    material.depthWrite = true;
+    material.depthFunc = THREE.LessEqualDepth;
+    const geometry = geometryOf();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -100 + k;
+    group.add(mesh);
+    return { blend, geometry };
+  });
+  let fogGeometry = null;
+  if (fogEffect) {
+    fogGeometry = geometryOf();
+    const fog = new THREE.Mesh(fogGeometry, gameEffectMaterial(fogEffect, {}));
+    fog.frustumCulled = false;
+    fog.renderOrder = -50;
+    group.add(fog);
+  }
+  // The blend textures and each layer's cells, from the layer of every vertex (again after paving).
+  const passOf = new Int32Array(count);
+  const rebuild = () => {
+    for (const pass of passes) pass.blend.image.data.fill(0);
+    const opaque = (pass, vertex) => passes[pass].blend.image.data.fill(255, vertex * 4, vertex * 4 + 4);
+    for (let i = 0; i < count; i++) {
+      const pass = passIndex.get(t.layerIndex[i]);
+      passOf[i] = pass === undefined ? -1 : pass;
+      if (pass !== undefined) opaque(pass, i);
+    }
+    const cells = passes.map(() => []),
+      all = [];
+    const corner = [0, 0, 0, 0];
+    const push = (list, a, n1) => list.push(a, a + 1, a + n1 + 1, a, a + n1 + 1, a + n1);
+    for (let y = 0; y < n - 1; y++)
+      for (let x = 0; x < n - 1; x++) {
+        const a = y * n + x;
+        corner[0] = passOf[a];
+        corner[1] = passOf[a + 1];
+        corner[2] = passOf[a + n];
+        corner[3] = passOf[a + n + 1];
+        let lowest = -1;
+        for (let k = 0; k < 4; k++) {
+          const pass = corner[k];
+          if (pass < 0) continue;
+          if (lowest < 0 || pass < lowest) lowest = pass;
+          // (each layer once per cell)
+          let seen = false;
+          for (let j = 0; j < k; j++) if (corner[j] === pass) seen = true;
+          if (!seen) push(cells[pass], a, n);
+        }
+        if (lowest < 0) continue;
+        opaque(lowest, a);
+        opaque(lowest, a + n);
+        push(all, a, n);
+      }
+    passes.forEach((pass, k) => {
+      pass.geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(cells[k]), 1));
+      pass.blend.needsUpdate = true;
+    });
+    if (fogGeometry) fogGeometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(all), 1));
+  };
+  rebuild();
+  group.userData.repave = rebuild;
+  return group;
+}
+
 export async function buildTerrain(t) {
   const n = t.size,
     h = t.heights;
@@ -585,8 +709,12 @@ export async function buildTerrain(t) {
   });
   lighting.cloudMap.value = mat.uniforms.clouds.value;
   lighting.cloudAt.value.copy(cloudAt);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false;
+  // (a mod's own terrain effect draws the ground; the apron round the map stays ours)
+  const detail = gfx.shader | 0;
+  const effect = await loadModEffect('Terrain/TerrainRenderBump.fx', detail);
+  const ground = effect ? effectGround(t, normals, effect, await loadGameEffect('Terrain/TerrainFogOfWar.fx', detail), used) : null;
+  const mesh = ground || new THREE.Mesh(geo, mat);
+  if (!ground) mesh.frustumCulled = false;
   mesh.add(buildApron(t, slot, mat));
   const drift = C.drift || [0, 0, 0];
   mesh.userData.tick = dt => {
@@ -594,7 +722,7 @@ export async function buildTerrain(t) {
     cloudAt.y += drift[1] * dt;
     lighting.cloudAt.value.copy(cloudAt);
   };
-  t.paint = { slot, triAt, geo };
+  t.paint = { slot, triAt, geo, repave: ground ? ground.userData.repave : null };
   return mesh;
 }
 
@@ -624,6 +752,7 @@ export function paveTerrain(t, cells, layer) {
     }
   }
   lay.needsUpdate = true;
+  if (P.repave) P.repave();
 }
 
 const WATER_VERT = `
