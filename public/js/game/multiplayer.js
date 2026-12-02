@@ -15,6 +15,7 @@ const hostCraftScale = () => {
 };
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { seatsFor } from './hotjoin.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
 import { startMarks } from './mapstarts.js';
@@ -550,7 +551,7 @@ export async function openMultiplayer({
     }
     let failed = null;
     try {
-      games = (await listGames()).filter(g => !g.started);
+      games = (await listGames()).filter(g => !g.started || g.hotjoin);
     } catch (e) {
       failed = e;
       games = [];
@@ -561,7 +562,7 @@ export async function openMultiplayer({
       key: g.id,
       label: g.name,
       parts: [
-        (g.locked ? '* ' : '') + g.name + (ours(g) ? '' : ' (other version)') + `  [${ids.get(g.id).label} #${ids.get(g.id).hash}]`,
+        (g.locked ? '* ' : '') + g.name + (g.started ? ' (in battle)' : '') + (ours(g) ? '' : ' (other version)') + `  [${ids.get(g.id).label} #${ids.get(g.id).hash}]`,
         typeLabel(g.mode),
         `${g.players}/${g.slots}`,
         g.mode === 'galactic' ? campaignName(g.map) : mapName(g.map),
@@ -1137,20 +1138,19 @@ async function openStaging(args) {
   };
 
   const humans = () => slots.filter(s => s.kind === 'human');
-  const listing = () =>
-    kind !== 'lan' &&
-    net.setListing({
-      name: st.name,
-      host: name,
-      map: st.mapFile,
-      mode: campaign() ? 'galactic' : st.type === 'control' ? 'control' : isLand(st.mapFile) ? 'land' : 'space',
-      locked: !!password,
-      players: humans().length,
-      slots: slots.filter(s => s.kind === 'human' || s.kind === 'open').length,
-      version,
-      mod: data,
-      content: listingContent(contentNow(), { listLocal: listLocalPref() })
-    });
+  const listingMeta = () => ({
+    name: st.name,
+    host: name,
+    map: st.mapFile,
+    mode: campaign() ? 'galactic' : st.type === 'control' ? 'control' : isLand(st.mapFile) ? 'land' : 'space',
+    locked: !!password,
+    players: humans().length,
+    slots: slots.filter(s => s.kind === 'human' || s.kind === 'open').length,
+    version,
+    mod: data,
+    content: listingContent(contentNow(), { listLocal: listLocalPref() })
+  });
+  const listing = () => kind !== 'lan' && net.setListing(listingMeta());
   const single = () => campaign() && !!campaignOf(st.mapFile)?.variants,
     menuEntry = () => campaign() && !!campaignOf(st.mapFile)?.menu;
   const lead = () => slots.find(s => s.kind === 'human' && s.peer === 0)?.faction;
@@ -1179,6 +1179,7 @@ async function openStaging(args) {
     for (const s of slots) if (s.peer !== 0) s.ready = false;
   };
   const spaceTeams = () => !campaign() && !isLand(st.mapFile);
+  const hotjoinOn = () => !campaign() && !!st.shooter && !!st.hotjoin;
   const teamCount = () => (spaceTeams() ? MAX_TEAMS : 2);
   const usedTeams = () =>
     [...new Set(slots.filter(s => s.kind !== 'closed' && s.kind !== 'open' && s.team !== SPECTATOR_TEAM).map(s => s.team))].sort(
@@ -1277,7 +1278,11 @@ async function openStaging(args) {
           else net.send(0, { k: 'hello', name, version, data, password: pw });
         });
       } else if (m.k === 'kicked') leave('The host removed you from the game.');
-      else if (m.k === 'start') {
+      else if (m.k === 'hot' && m.setup) {
+        // the host's battle is already running: load straight into it
+        note.textContent = 'Joining the battle...';
+        begin(m.setup);
+      } else if (m.k === 'start') {
         // only a game this player said it was ready for
         if (!slots.find(s => s.kind === 'human' && s.peer === net.id)?.ready) return;
         if (!m.save) begin(m.setup);
@@ -1290,7 +1295,12 @@ async function openStaging(args) {
         }
       }
     });
-    net.send(0, { k: 'hello', name, version, data, ...(password ? { password } : {}) });
+    // said again until the host answers: a hot-join host may still be loading its battle
+    const hello = () => net.send(0, { k: 'hello', name, version, data, ...(password ? { password } : {}) });
+    hello();
+    const helloAgain = setInterval(hello, 4000);
+    track('message', () => clearInterval(helloAgain));
+    offs.push(() => clearInterval(helloAgain));
   }
   const offClosed = track('closed', why => {
     if (!started) leave(why === 'host left' ? 'The host closed the game.' : 'The connection to the game was lost (' + why + ').');
@@ -1581,7 +1591,8 @@ async function openStaging(args) {
           .filter(([value]) => !(s.saved && value === 'closed'))
           .filter(([value]) => host || value === s.kind)
           .map(([value, label]) => ({ value, label: wasLabel(s, label) }));
-        const free = !!st.save && s.kind === 'open' && me >= 0;
+        // a saved game's slot, or an open slot of a running hot-join battle
+        const free = s.kind === 'open' && ((!!st.save && me >= 0) || (!host && !!st.hot));
         if (free) opts.push({ value: 'take', label: 'Take this slot' });
         dlg.combo(`IDC_PLAYER_NAME_${r}`, opts, s.kind, v => {
           if (v === 'take') {
@@ -1645,7 +1656,9 @@ async function openStaging(args) {
         s.team,
         v => change('team', v)
       );
-      for (const k of ['FACTION', 'COLOR', 'TEAM']) dlg.enable(`IDC_PLAYER_${k}_${r}`, filled && editable && !s.saved);
+      // with hot join the host sets up the open slots too: the side each joining player will take
+      const seatSetup = host && s.kind === 'open' && hotjoinOn();
+      for (const k of ['FACTION', 'COLOR', 'TEAM']) dlg.enable(`IDC_PLAYER_${k}_${r}`, (filled || seatSetup) && editable && !s.saved);
       for (const k of ['FACTION', 'COLOR']) dlg.show(`IDC_PLAYER_${k}_${r}`, s.team !== SPECTATOR_TEAM);
       if (menuEntry() && s.kind === 'human' && s.peer !== 0) dlg.enable(`IDC_PLAYER_FACTION_${r}`, false);
       if (campaign()) dlg.show(`IDC_PLAYER_TEAM_${r}`, false);
@@ -1689,6 +1702,7 @@ async function openStaging(args) {
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
       rows.push(['Battlefront mode', st.shooter ? yes : no]);
+      if (st.shooter) rows.push(['Hot join', st.hotjoin ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -1757,7 +1771,7 @@ async function openStaging(args) {
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (!host) return;
     if (campaign()) await campaignOptions(st, campaignOf(st.mapFile)?.campaign);
-    else await advancedOptions(st);
+    else await advancedOptions(st, { multiplayer: true });
     unready();
     publish();
   });
@@ -1871,6 +1885,10 @@ async function openStaging(args) {
     }
     const watchers = players.filter(s => s.kind === 'human' && s.team === SPECTATOR_TEAM);
     const fighters = players.filter(s => !watchers.includes(s));
+    // hot join: a team the host gave only open slots is played by the computer until players take them
+    if (hotjoinOn())
+      for (const s of slots)
+        if (s.kind === 'open' && s.team !== SPECTATOR_TEAM && !fighters.some(f => f.team === s.team)) fighters.push(s);
     const used = [...new Set(fighters.map(p => p.team))].sort((a, b) => a - b);
     if (used.length < 2 || (!spaceTeams() && used.some(t => t > 1))) {
       note.textContent = 'At least two teams need a player.';
@@ -1895,10 +1913,12 @@ async function openStaging(args) {
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
       // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
       ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
+      // the host keeps the game open: players take the open seats while the battle runs
+      ...(hotjoinOn() ? { hotjoin: true } : {}),
       players: fighters.map(s =>
         s.kind === 'human'
           ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false }
-          : { human: false, team: used.indexOf(s.team), difficulty: s.kind, color: s.color, auto: false }
+          : { human: false, team: used.indexOf(s.team), difficulty: s.kind === 'open' ? 'medium' : s.kind, color: s.color, auto: false }
       ),
       ...(watchers.length ? { spectators: watchers.map(s => s.peer), spectatorNames: watchers.map(s => s.name) } : {})
     };
@@ -1915,23 +1935,28 @@ async function openStaging(args) {
       }
       note.textContent = '';
     }
+    if (setup.hotjoin) hotSeats = seatsFor(slots.map(s => ({ ...s, faction: st.teamFactions[s.team] })), setup.players, used);
     net.setListing(null);
     net.broadcast({ k: 'start', setup });
     begin(setup);
   });
 
-  let started = false;
+  let started = false,
+    hotSeats = null;
   const begin = setup => {
     if (started) return;
     started = true;
-    if (host) net.lock(true);
+    const hot = host && setup.hotjoin && hotSeats;
+    if (host && !hot) net.lock(true);
     clearInterval(beat);
     for (const off of offs) off();
     dlg.close();
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
     if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
-      launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name } });
+      const stagingState = JSON.parse(JSON.stringify({ ...st, save: null }));
+      const hotJoin = hot ? { hot: { seats: hotSeats, version, data, password, st: stagingState, meta: kind !== 'lan' ? listingMeta() : null } } : {};
+      launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name, ...hotJoin } });
       return;
     }
     const link = !campaign() ? netFor() : { session: net, me: net.id, relaunch };

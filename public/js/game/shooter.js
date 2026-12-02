@@ -6582,7 +6582,7 @@ export class Shooter {
   }
 
   peerSide(peer) {
-    const i = this.game.players.findIndex(p => p.human && (p.peer === peer || p.peers?.includes(peer)));
+    const i = this.game.players.findIndex(p => (p.human && p.peer === peer) || p.peers?.includes(peer));
     return i >= 0 ? i : this.me;
   }
 

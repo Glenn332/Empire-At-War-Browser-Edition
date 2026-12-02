@@ -323,9 +323,9 @@ export class LandGame {
       seedSim(setup.seed >>> 0);
     }
     if (!setup.campaign) startUnitNames(setup.seed ?? simSeed());
-    const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
+    const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign || setup.hotjoin) ? setup.shooterNet.me : undefined;
     const human =
-      (netMe !== undefined && setup.players.find(p => p.human && (p.peer === netMe || p.peers?.includes(netMe)))) ||
+      (netMe !== undefined && setup.players.find(p => (p.human && p.peer === netMe) || p.peers?.includes(netMe))) ||
       setup.players.find(p => p.human) ||
       setup.players[0];
     this.observer = !!setup.spectate || (!setup.campaign && !!setup.net?.spectators?.includes(setup.net.me));

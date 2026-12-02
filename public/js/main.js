@@ -482,7 +482,8 @@ class Game {
       const sn = !this.setup.net && this.setup.shooterNet,
         netMe = this.setup.net ? this.setup.net.me : sn ? sn.me : undefined,
         mine = this.setup.net || (sn && (cfg.peer !== undefined || cfg.peers)) ? cfg.peer === netMe || !!cfg.peers?.includes(netMe) : true;
-      if (cfg.human && mine) this.human = p;
+      // a player who joined a running Battlefront battle plays on a seat's player, which may be a computer player
+      if ((cfg.human || (sn && cfg.peers?.includes(netMe))) && mine) this.human = p;
       else if (cfg.human && this.setup.net?.spectators?.includes(this.setup.net.me) && !this.human) {
         this.human = p;
         this.spectator = true;

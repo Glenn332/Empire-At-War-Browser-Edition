@@ -292,7 +292,8 @@ function cleanMeta(meta) {
     mod: s(meta.mod, 64),
     content: cleanContent(meta.content),
     locked: !!meta.locked,
-    started: !!meta.started
+    started: !!meta.started,
+    hotjoin: !!meta.hotjoin
   };
 }
 

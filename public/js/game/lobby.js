@@ -415,7 +415,7 @@ export async function openLobby({
   return true;
 }
 
-export async function advancedOptions(st) {
+export async function advancedOptions(st, { multiplayer = false } = {}) {
   const dlg = await openDialog('IDD_INTERNET_STAGING_DIALOG_ADVANCED_SKIRMISH_OPTIONS');
   if (!dlg) return;
   if (typeof st.shooter !== 'boolean') st.shooter = !!globalThis.shooterMode;
@@ -477,11 +477,30 @@ export async function advancedOptions(st) {
   gun.style.top = parseFloat(fog.style.top || like.y) + 30 + 'px';
   gun.lastChild.textContent = 'Battlefront mode';
   gun.classList.toggle('on', !!st.shooter);
+  // multiplayer Battlefront: the host may keep the game listed and open while the battle runs
+  const hot = multiplayer ? fog.cloneNode(true) : null;
+  const showHot = () => {
+    if (!hot) return;
+    hot.hidden = !st.shooter;
+    hot.classList.toggle('on', !!st.hotjoin);
+  };
   gun.onclick = () => {
     st.shooter = !st.shooter;
     gun.classList.toggle('on', st.shooter);
+    showHot();
   };
   dlg.el.appendChild(gun);
+  if (hot) {
+    hot.style.top = parseFloat(gun.style.top) + 30 + 'px';
+    hot.lastChild.textContent = 'Hot join';
+    hot.title = 'Keep the game listed during the battle: players take the open slots and load straight into it';
+    hot.onclick = () => {
+      st.hotjoin = !st.hotjoin;
+      showHot();
+    };
+    dlg.el.appendChild(hot);
+    showHot();
+  }
   show();
   return new Promise(done => {
     dlg.on('IDC_BUTTON_ACCEPT', () => {
@@ -499,7 +518,9 @@ export async function advancedOptions(st) {
       st.popCap = 0;
       st.fog = true;
       st.shooter = false;
+      st.hotjoin = false;
       gun.classList.toggle('on', false);
+      showHot();
       show();
     });
   });
