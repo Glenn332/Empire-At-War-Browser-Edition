@@ -2996,6 +2996,23 @@ async function boot() {
     };
   }
   {
+    const box = $('optQuietWeaponLoss');
+    let on = false;
+    try {
+      on = localStorage.getItem('swr-quiet-weapon-loss') === '1';
+    } catch {}
+    box.checked = on;
+    audio.quietWeaponLoss = on;
+    box.parentElement.title =
+      'Your fleet announces a lost turbolaser, ion cannon, missile or torpedo launcher at most once every 20 seconds. Lost engines, shield generators, hangars and ships are always announced.';
+    box.onchange = () => {
+      audio.quietWeaponLoss = box.checked;
+      try {
+        localStorage.setItem('swr-quiet-weapon-loss', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
     const box = $('optRecordBattles');
     let on = true;
     try {

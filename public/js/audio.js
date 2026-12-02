@@ -13,6 +13,7 @@ const MAX_HEARING_DISTANCE = 15000;
 const HEADPHONES_KEY = 'swr-audio-headphones';
 const VOICE_SATURATION = 1000;
 const VOICE_FLOOR = 0.2;
+const WEAPON_LOSS_QUIET = 20;
 
 const storedHeadphones = () => {
   try {
@@ -55,6 +56,8 @@ export class Audio {
     this.fadeOut = 0;
     this.human = null;
     this.voiceUntil = 0;
+    this.quietWeaponLoss = false;
+    this.weaponLossUntil = 0;
     this.total = 0;
     this.seq = new Map();
     this.groups = new Map();
@@ -229,6 +232,7 @@ export class Audio {
     this.hud = [];
     this.hudUntil = 0;
     this.voiceUntil = 0;
+    this.weaponLossUntil = 0;
     this.human = null;
     this.menuOnly = false;
     this.movieUp = false;
@@ -698,6 +702,20 @@ export class Audio {
   playFor(player, name, from) {
     if (player && player === this.human) return from ? this.playVoice(from, name) : this.play(name);
     return false;
+  }
+
+  // A hardpoint of one of the player's ships was destroyed. With "Fewer weapon-loss announcements" (Tweaks) the
+  // fleet announces a lost weapon (turbolaser, ion cannon, missile or torpedo launcher, mass driver) at most once in
+  // WEAPON_LOSS_QUIET seconds, while a big ship sheds its batteries one by one; a lost engine, shield generator,
+  // hangar or any other system is always announced.
+  hardpointLost(player, name, from, weapon) {
+    if (!(player && player === this.human)) return false;
+    if (weapon && this.quietWeaponLoss && this.ctx) {
+      const now = this.ctx.currentTime;
+      if (now < this.weaponLossUntil) return false;
+      this.weaponLossUntil = now + WEAPON_LOSS_QUIET;
+    }
+    return this.playFor(player, name, from);
   }
 
   isVoice(name) {
