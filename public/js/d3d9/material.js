@@ -502,6 +502,10 @@ function materialValue(parameter, constant, params, teamColor) {
 
 const shapeOf = (parameter, constant) => parameter || { rows: constant.rows, columns: constant.columns, elements: constant.elements };
 
+// Material values that change every frame (the water's sliding texture axes): with this key set in a material's
+// params, its tables are filled again each frame.
+export const CHANGING_VALUES = Symbol('changing values');
+
 // The CPU side of one material: its register tables, refreshed when the scene's lights change. A constant program
 // that runs in the shader gets its CPU inputs at the plan's inputBase in the same table.
 export function constantTables(compiled, params, teamColor, lighting, clock) {
@@ -523,7 +527,7 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     refreshClouds(lighting);
     const changed = refreshFrame(lighting);
     const frameState = frameOf(lighting);
-    if (!changed && tables.signature === frameState.signature && !stages.some(s => s.usesTime)) return;
+    if (!changed && tables.signature === frameState.signature && !params[CHANGING_VALUES] && !stages.some(s => s.usesTime)) return;
     tables.signature = frameState.signature;
     for (const stage of stages) {
       const plan = stage.plan;
@@ -777,6 +781,19 @@ function textureSlots(compiled) {
   return slots;
 }
 
+// The scene images the game renders for its water and ice: the reflection (the scene seen in the water) and the
+// refraction (the scene under it). The game reads them at screen positions with the top row first; our WebGL
+// targets hold the bottom row first, and our reflection is the mirror camera's own picture, left and right the
+// other way round.
+const SCENE_TARGETS = new Set(['REFLECTION', 'REFRACTION']);
+const TARGET_ROWS_TURNED = { glsl: true, wgsl: false };
+function targetCoordinates(coordinates, mode, semantic, wgsl) {
+  if (!SCENE_TARGETS.has(semantic)) return coordinates;
+  const across = semantic === 'REFLECTION' ? '1.0' : '0.0',
+    down = TARGET_ROWS_TURNED[wgsl ? 'wgsl' : 'glsl'] ? '1.0' : '0.0';
+  return `sw_target(${coordinates}, ${wgsl ? 'vec3f' : 'vec3'}(${across}, ${down}, ${mode === 'project' ? '1.0' : '0.0'}))`;
+}
+
 function sampleGlsl(slot, coordinates, mode, extra, kind) {
   const texture = 'sw_tex' + slot;
   if (kind === 'cube') return `sw_cube(${texture}, (${coordinates}).xyz, ${mode === 'lod' || mode === 'bias' ? extra : '0.0'})`;
@@ -832,6 +849,7 @@ function translationOptions(plan, language, source, slotOf, varyingsRead) {
     samplerKind: n => (plan.samplers.get(n)?.cube ? 'cube' : '2d'),
     sample: (sampler, coordinates, mode, extra, kind) => {
       const slot = slotOf(plan.stage + sampler);
+      coordinates = targetCoordinates(coordinates, mode, plan.samplers.get(sampler)?.semantic, wgsl);
       const sampled = wgsl ? sampleWgsl(slot, coordinates, mode, extra, kind, plan.stage) : sampleGlsl(slot, coordinates, mode, extra, kind);
       // (the fog of war texture: the game's is a colour, white where seen; ours holds how much is seen in red)
       return plan.samplers.get(sampler)?.semantic === 'FOW_TEXTURE' ? `sw_fow(${sampled})` : sampled;
@@ -930,6 +948,7 @@ function fixedStage(compiled, plan, language, perDraw, array, varyingsRead) {
           sample: (n, coordinates) => {
             const kind = plan.samplersUsed.get(n);
             const slot = compiled.slots.get('pixel' + n);
+            coordinates = targetCoordinates(coordinates, 'normal', plan.samplers.get(n)?.semantic, wgsl);
             const sampled = wgsl ? sampleWgsl(slot, coordinates, 'normal', '', kind, 'pixel') : sampleGlsl(slot, coordinates, 'normal', '', kind);
             return plan.samplers.get(n)?.semantic === 'FOW_TEXTURE' ? `sw_fow(${sampled})` : sampled;
           }
@@ -1078,6 +1097,7 @@ fn sw_cube(atlas: texture_2d<f32>, s: sampler, r: vec3f, level: f32) -> vec4f {
 const SHARED_GLSL = `
 vec4 objectTint(vec4 t) { return t.a < 0.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
 vec4 sw_fow(vec4 seen) { return vec4(vec3(mix(0.3, 1.0, seen.r)), 1.0); }
+vec4 sw_target(vec4 c, vec3 turn) { float edge = turn.z > 0.5 ? c.w : 1.0; return vec4(turn.x > 0.5 ? edge - c.x : c.x, turn.y > 0.5 ? edge - c.y : c.y, c.zw); }
 `;
 const PIXEL_GLSL = `
 uniform vec4 tint, lightScale;
@@ -1280,6 +1300,7 @@ fn sw_inverse(m: mat4x4f) -> mat4x4f {
 const SUPPORT_WGSL = `
 fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0); }
 fn sw_fow(seen: vec4f) -> vec4f { return vec4f(vec3f(mix(0.3, 1.0, seen.r)), 1.0); }
+fn sw_target(c: vec4f, turn: vec3f) -> vec4f { let edge = select(1.0, c.w, turn.z > 0.5); return vec4f(select(c.x, edge - c.x, turn.x > 0.5), select(c.y, edge - c.y, turn.y > 0.5), c.zw); }
 fn tinted(c: vec3f, t: vec4f) -> vec3f { return select(mix(c, t.rgb, t.a), c, t.a < 0.0); }
 fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, at)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
 fn bayer2(a0: vec2f) -> f32 { let a = floor(a0); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
@@ -1420,7 +1441,8 @@ export function refreshModEffects() {
 }
 
 // The uniforms a material drawn with `compiled` adds to ours. sources: { white(), black(), load(name), sky(), fow(),
-// clouds() } (the last three the scene's current textures).
+// clouds() } (the last three the scene's current textures); the reflection and refraction images are the material's
+// own (params.reflection / params.refraction, see SCENE_TARGETS).
 export function effectUniforms(compiled, params, teamColor, vertexColor, lighting, clock, sources) {
   const tables = constantTables(compiled, params, teamColor, lighting, clock);
   const wgsl = wgslUniforms(compiled, vertexColor);
@@ -1440,6 +1462,7 @@ export function effectUniforms(compiled, params, teamColor, vertexColor, lightin
     if (sampler?.semantic === 'SKY_CUBE_TEXTURE') scene.push([uniform, sources.sky]);
     else if (sampler?.semantic === 'FOW_TEXTURE') scene.push([uniform, sources.fow]);
     else if (sampler?.semantic === 'CLOUD_TEXTURE') scene.push([uniform, () => sources.clouds() || sources.white()]);
+    else if (SCENE_TARGETS.has(sampler?.semantic)) uniform.value = params[sampler.semantic.toLowerCase()] || sources.black();
     else if (sampler?.cube) uniform.value = sources.black();
     else if (sampler && params[sampler.texture]?.isTexture) uniform.value = params[sampler.texture];
     else if (sampler && typeof params[sampler.texture] === 'string' && params[sampler.texture]) uniform.value = sources.load(params[sampler.texture]);

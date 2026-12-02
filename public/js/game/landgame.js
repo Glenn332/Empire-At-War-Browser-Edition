@@ -758,7 +758,7 @@ export class LandGame {
     lighting.fowMap.value = fogTexture(t);
     lighting.fowSide.value = (t.size - 1) * CELL;
     scene.add(this.ground);
-    this.water = buildWater(t);
+    this.water = await buildWater(t);
     if (this.water) scene.add(this.water);
     await this.applyEnvironment(env);
 

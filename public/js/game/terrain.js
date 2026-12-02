@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture } from '../dds.js';
 import { gfx } from '../gfx.js';
-import { loadModEffect, loadGameEffect, alphaBlendedEffect } from '../d3d9/material.js';
+import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
 export const CELL = 20;
 const TILE = 512;
@@ -888,7 +888,119 @@ function mirrorOf(level) {
   };
 }
 
-export function buildWater(t) {
+// The scene under the water as the camera sees it (what a mod water effect bends by its refraction).
+function underOf() {
+  const target = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: true });
+  target.texture.minFilter = target.texture.magFilter = THREE.LinearFilter;
+  target.texture.colorSpace = THREE.NoColorSpace;
+  const size = new THREE.Vector2();
+  return {
+    target,
+    render(renderer, camera, draw) {
+      renderer.getDrawingBufferSize(size);
+      const w = Math.max(4, size.x >> 1),
+        h = Math.max(4, size.y >> 1);
+      if (target.width !== w || target.height !== h) target.setSize(w, h);
+      const was = renderer.getRenderTarget();
+      renderer.setRenderTarget(target);
+      renderer.state.buffers.depth.setMask(true);
+      renderer.clear();
+      draw(camera);
+      renderer.setRenderTarget(was);
+    }
+  };
+}
+
+// A texture's axes sliding as the game slides them: turned by the ripple's turn, `tile` across, moving at its speed
+// toward its heading (plus `aside`). U and V are the two rows the effects take, filled in place.
+function slideAxes(ripple, aside, time, U, V) {
+  const across = 1 / ripple.tile,
+    heading = ripple.heading + aside;
+  U[0] = Math.cos(ripple.turn) * across;
+  U[1] = Math.sin(ripple.turn) * across;
+  U[2] = 0;
+  U[3] = ripple.speed * Math.cos(heading) * time;
+  V[0] = 0;
+  V[1] = Math.cos(ripple.turn) * across;
+  V[2] = 0;
+  V[3] = ripple.speed * Math.sin(heading) * time;
+}
+
+// Water, lava or ice drawn with a mod's own effect, fed as the original game feeds it: the map's textures, colours,
+// bends and ripples (the first ripple slides the base texture, the second the crust or bump), the reflection and
+// the scene under the water, and a vertex colour whose alpha fades the water toward the shore.
+function effectWater(w, geo, effect, ripple, time, images) {
+  const count = geo.attributes.position.count,
+    depth = geo.attributes.depth.array;
+  const fade = w.fade ? 1 / w.fade : 0.1,
+    clamp = x => Math.min(1, Math.max(0, x));
+  const color = new Float32Array(count * 4),
+    normal = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    color.set([1, 1, 1, clamp(w.least + (1 - w.least) * clamp(depth[i] * fade))], i * 4);
+    normal[i * 3 + 2] = 1;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(color, 4));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  geo.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geo.setAttribute('binormal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  const file = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
+  const [first, second, third] = w.textures.map(file);
+  const tint = w.tint,
+    reflect = w.reflect;
+  const params = { [CHANGING_VALUES]: true };
+  const slides = [];
+  const slide = (name, which, aside = 0) => {
+    const U = (params[name + 'TexU'] = [0, 0, 0, 0]),
+      V = (params[name + 'TexV'] = [0, 0, 0, 0]);
+    slides.push(() => slideAxes(ripple(which), aside, time.value, U, V));
+  };
+  if (w.mode === 1) {
+    Object.assign(params, {
+      Bump0Texture: first,
+      Bump1Texture: first,
+      BaseTexture: second,
+      ReflectionDistortionScale: [w.bend * 0.02, w.bend * 0.02],
+      RefractionDistortionScale: [w.bendUnder * 0.02, w.bendUnder * 0.02],
+      WaterColor: [...tint, w.tintAlpha],
+      WaterReflectC: [...tint.map(c => c * reflect), 1],
+      WaterRefractC: [...tint.map(c => c * (1 - reflect)), 1],
+      reflection: images.reflection,
+      refraction: images.refraction
+    });
+    slide('Base', 0);
+    slide('Bump0', 0, Math.PI / 4);
+    slide('Bump1', 0, -Math.PI / 4);
+  } else if (w.mode === 2) {
+    Object.assign(params, { BaseTexture: first, CrustTexture: second, CrustBumpTexture: third, CrustSpecular: [...tint, 1] });
+    slide('Base', 0);
+    slide('Crust', 1);
+  } else {
+    Object.assign(params, {
+      IceTexture: first,
+      BumpTexture: second,
+      IceDiffuse: [...tint, 1],
+      IceReflectionDistortion: w.bend,
+      reflection: images.reflection
+    });
+    slide('Base', 0);
+    slide('Bump', 1);
+  }
+  const slideAll = () => {
+    for (const update of slides) update();
+  };
+  slideAll();
+  const mesh = new THREE.Mesh(geo, gameEffectMaterial(effect, params, 'NU2C'));
+  mesh.renderOrder = 1;
+  mesh.userData.slide = slideAll;
+  mesh.userData.values = params;
+  return mesh;
+}
+
+const WATER_EFFECTS = { 1: 'Terrain/TerrainWater.fx', 2: 'Terrain/TerrainLava.fx', 3: 'Terrain/TerrainIce.fx' };
+
+export async function buildWater(t) {
   const w = t.water;
   if (!w || !w.mode) return null;
   const n = t.size,
@@ -941,6 +1053,22 @@ export function buildWater(t) {
   const shore = { value: new THREE.Vector2(w.fade > 0 ? 1 / w.fade : 0.1, w.least) };
   const light = { sunDir: lighting.sunDir, sunColor: lighting.sunColor, ambient: lighting.ambient };
   const group = new THREE.Group();
+  let glass = null,
+    under = null,
+    sliding = null;
+  const effect = await loadModEffect(WATER_EFFECTS[w.mode] || WATER_EFFECTS[3], gfx.shader | 0);
+  if (effect) {
+    const reads = semantic => [effect, ...effect.extraPasses].some(pass => [...pass.pixel.samplers.values()].some(s => s.semantic === semantic));
+    if (reads('REFLECTION')) glass = mirrorOf(level);
+    if (reads('REFRACTION')) under = underOf();
+    const ripples = [0, 1].map(i => {
+      const r = layer(i);
+      return { tile: r.x, turn: r.y, speed: r.z, heading: r.w };
+    });
+    const mesh = effectWater(w, geo, effect, i => ripples[i], time, { reflection: glass?.target.texture, refraction: under?.target.texture });
+    sliding = mesh.userData.slide;
+    group.add(mesh);
+  }
   const add = (fragmentShader, uniforms, more = {}) => {
     const m = new THREE.Mesh(
       geo,
@@ -955,8 +1083,9 @@ export function buildWater(t) {
     group.add(m);
     return m;
   };
-  let glass = null;
-  if (w.mode === 1) {
+  if (effect) {
+    // (drawn by the mod's effect above)
+  } else if (w.mode === 1) {
     const k = Math.min(1, Math.max(0, w.reflect));
     glass = mirrorOf(level);
     add(
@@ -1006,9 +1135,10 @@ export function buildWater(t) {
   let turn = 0;
   group.userData.tick = dt => {
     time.value += dt;
+    if (sliding) sliding();
   };
   group.userData.mirror = (renderer, camera, draw) => {
-    if (!glass) return;
+    if (!glass && !under) return;
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (!frustum.intersectsBox(geo.boundingBox)) {
       turn = 0;
@@ -1016,7 +1146,8 @@ export function buildWater(t) {
     }
     if (turn++ & 1) return;
     group.visible = false;
-    glass.render(renderer, camera, draw);
+    if (glass) glass.render(renderer, camera, draw);
+    if (under) under.render(renderer, camera, draw);
     group.visible = true;
   };
   return group;

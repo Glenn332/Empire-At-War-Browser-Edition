@@ -980,11 +980,11 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
   m.needsUpdate = true;
 }
 
-// A material drawn with a game effect outside a model (the ground's layers): `params` are its material values, by
-// parameter name (a texture by its file name or as a texture).
-export function gameEffectMaterial(compiled, params) {
+// A material drawn with a game effect outside a model (the ground's layers, water, lava and ice): `params` are its material values, by
+// parameter name (a texture by its file name or as a texture); `format` 'NU2C' for a mesh with vertex colours.
+export function gameEffectMaterial(compiled, params, format = 'NU2') {
   const m = new THREE.ShaderMaterial({ vertexShader: '', fragmentShader: '', uniforms: effectDefaults(), defines: {} });
-  applyModEffect(m, compiled, params, 'NU2', null);
+  applyModEffect(m, compiled, params, format, null);
   return m;
 }
 

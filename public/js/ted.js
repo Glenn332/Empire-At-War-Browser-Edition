@@ -406,6 +406,9 @@ function parseTerrain(r, c) {
         level: f(21, 0),
         reflect: f(23, 0.5),
         bend: f(24, 0.5),
+        // (how far the bumps bend the view under the water, and the water colour's alpha)
+        bendUnder: f(25, 0.5),
+        tintAlpha: f(32, 0.5),
         tint: v3(26),
         glint: v3(27),
         textures: [str(29), str(30), head.has(31) && head.get(31).size > 4 ? str(31) : ''],
