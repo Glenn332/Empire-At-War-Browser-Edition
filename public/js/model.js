@@ -40,7 +40,10 @@ export const lighting = {
       return t;
     })()
   },
-  fowSide: { value: 0 }
+  fowSide: { value: 0 },
+  // the land map's cloud shadow texture and where it lies: (drift x, drift y, tile size), tile 0 for none
+  cloudMap: { value: null },
+  cloudAt: { value: new THREE.Vector3(0, 0, 0) }
 };
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
@@ -49,12 +52,12 @@ export const boltLights = {
 };
 gpuEnv.bolts = boltLights;
 const lightingAtStart = Object.fromEntries(
-  Object.entries(lighting).map(([k, u]) => [k, u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
+  Object.entries(lighting).map(([k, u]) => [k, u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
 );
 export function resetLighting() {
   for (const [k, v] of Object.entries(lightingAtStart)) {
     const u = lighting[k];
-    if (v?.isTexture || typeof v !== 'object') u.value = v;
+    if (v === null || v?.isTexture || typeof v !== 'object') u.value = v;
     else if (u.value?.constructor === v.constructor) u.value.copy(v);
     else u.value = v.clone();
   }
@@ -578,7 +581,8 @@ void main() {
 }`;
 export const programSources = { VERT, FRAG, DEPTH_FRAG };
 const depthTwins = new WeakMap();
-export function depthMaterial(m) {
+export function depthMaterial(material) {
+  const m = depthSources.get(material) || material;
   if (!m || !m.isShaderMaterial || !m.userData || !m.userData.depthOk || m.depthWrite === false || m.vertexShader !== VERT) return null;
   let d = depthTwins.get(m);
   if (d && (d.uniforms !== m.uniforms || d.defines !== m.defines)) d = null;
@@ -769,22 +773,59 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   if (skinned && !alpha) skinBatchable.add(m);
   materialCache.set(key, m);
   hideWithoutShader(shader, m);
-  // (lit surfaces: the sky, glows and additive effects keep their own programs)
-  if (!skinned && !unlit) useModEffect(m, shader, p, format, teamColor);
+  useModEffect(m, shader, p, format, teamColor, skinned);
   return m;
 }
 
 // A mod's changed copy of this shader draws the material as the mod made it (d3d9/material.js); our own program
 // until the effect has loaded, or when it is one the translation does not run.
-function useModEffect(m, shader, params, format, teamColor) {
+function useModEffect(m, shader, params, format, teamColor, skinned) {
   const detail = gfx.shader | 0;
+  // (an effect with a bone palette needs a skinned mesh, and one without it an unskinned one)
+  const fits = compiled => compiled && compiled.skinned === skinned;
   const compiled = modEffectNow(shader, detail);
-  if (compiled) applyModEffect(m, compiled, params, format, teamColor);
+  if (fits(compiled)) applyModEffect(m, compiled, params, format, teamColor);
   else if (compiled === undefined)
     loadModEffect(shader, detail).then(loaded => {
-      if (loaded) applyModEffect(m, loaded, params, format, teamColor);
+      if (fits(loaded)) applyModEffect(m, loaded, params, format, teamColor);
     });
 }
+
+// D3DBLEND numbers as three.js factors.
+const BLEND_FACTORS = [
+  null,
+  THREE.ZeroFactor,
+  THREE.OneFactor,
+  THREE.SrcColorFactor,
+  THREE.OneMinusSrcColorFactor,
+  THREE.SrcAlphaFactor,
+  THREE.OneMinusSrcAlphaFactor,
+  THREE.DstAlphaFactor,
+  THREE.OneMinusDstAlphaFactor,
+  THREE.DstColorFactor,
+  THREE.OneMinusDstColorFactor
+];
+
+// How a translated material blends and writes depth: by its pass states (the shader adds our fades for additive
+// and alpha blending, so those keep our usual factors).
+function applyEffectBlend(m, compiled) {
+  const { kind, source, target } = compiled.blend;
+  m.transparent = kind !== 'opaque';
+  m.depthWrite = compiled.depthWrite ?? kind === 'opaque';
+  m.userData.additive = kind === 'additive';
+  m.userData.alpha = kind === 'alpha' || kind === 'custom';
+  if (kind === 'opaque') m.blending = THREE.NoBlending;
+  else if (kind === 'alpha') m.blending = THREE.NormalBlending;
+  else {
+    m.blending = THREE.CustomBlending;
+    m.blendSrc = kind === 'additive' ? THREE.OneFactor : BLEND_FACTORS[source] ?? THREE.OneFactor;
+    m.blendDst = kind === 'additive' ? THREE.OneFactor : BLEND_FACTORS[target] ?? THREE.ZeroFactor;
+  }
+}
+
+// The materials a translated one draws its shadow with: our own program as it was before (much cheaper than the
+// effect, and its depth is the same).
+const depthSources = new WeakMap();
 
 function applyModEffect(m, compiled, params, format, teamColor) {
   const vertexColor = format.endsWith('C');
@@ -793,11 +834,25 @@ function applyModEffect(m, compiled, params, format, teamColor) {
     black: blackTexture,
     load: loadTexture,
     sky: () => skyAtlas.value,
-    fow: () => lighting.fowMap.value
+    fow: () => lighting.fowMap.value,
+    clouds: () => lighting.cloudMap.value
   };
   const ours = m.uniforms;
+  if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) {
+    const twin = THREE.ShaderMaterial.prototype.clone.call(m);
+    twin.uniforms = { ...twin.uniforms, ghost: ours.ghost, dissolve: ours.dissolve };
+    depthSources.set(m, twin);
+  }
   m.uniforms = {
     ...effectUniforms(compiled, params, teamColor, vertexColor, lighting, planetClock, sources),
+    ...boltLights,
+    shadowMap: lighting.shadowMap,
+    shadowMatrix: lighting.shadowMatrix,
+    shadowOn: lighting.shadowOn,
+    shadowTexel: lighting.shadowTexel,
+    shadowTint: lighting.shadowTint,
+    ...(ours.boneMatrices ? { boneMatrices: ours.boneMatrices } : {}),
+    ...(ours.boneTex ? { boneTex: ours.boneTex } : {}),
     tint: ours.tint,
     opacity: ours.opacity,
     glow: ours.glow,
@@ -816,7 +871,13 @@ function applyModEffect(m, compiled, params, format, teamColor) {
   };
   m.vertexShader = compiled.glsl.vertexShader;
   m.fragmentShader = compiled.glsl.fragmentShader;
-  m.defines = { D3D9_EFFECT: compiled.id * 2 + (vertexColor ? 1 : 0), ...(vertexColor ? { USE_VCOLOR: 1 } : {}) };
+  m.defines = {
+    D3D9_EFFECT: compiled.id * 2 + (vertexColor ? 1 : 0),
+    ...(vertexColor ? { USE_VCOLOR: 1 } : {}),
+    ...(m.defines.SKINNED ? { SKINNED: 1 } : {}),
+    ...(m.defines.INSTSKIN ? { INSTSKIN: 1 } : {})
+  };
+  applyEffectBlend(m, compiled);
   m.userData.depthOk = false;
   m.userData.modEffect = compiled.shader;
   m.clone = function () {

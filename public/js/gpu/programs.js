@@ -460,11 +460,13 @@ const d3d9Effect = {
       ['binormal', 3, 4]
     ];
     if (m.defines.USE_VCOLOR) vertex.push(['color', 4, 5]);
+    if (m.defines.SKINNED) vertex.push(['skinIndex', 4, 6], ['skinWeight', 4, 7]);
     return { vertex, instance: [] };
   },
   storage: true,
   modelView: false,
-  bones: () => false,
+  bones: m => !!(m.defines && m.defines.SKINNED),
+  boneSource: m => model.boneSource(m),
   layout: [
     ...Array.from({ length: MAX_TEXTURES }, (_, slot) => texBinding(slot * 2)).flat(),
     { binding: MAX_TEXTURES * 2, visibility: 3, buffer: { type: 'uniform' } }

@@ -28,7 +28,7 @@ function ownEffect(mine, theirs) {
 
 function translation(bytes, shader) {
   try {
-    return compileEffectBytes(new Uint8Array(bytes), shader, DETAIL) ? 'translates (lit, unskinned model surfaces use it)' : 'our program (fixed function or several passes)';
+    return compileEffectBytes(new Uint8Array(bytes), shader, DETAIL) ? 'translates' : 'our program (fixed function, or several drawing passes)';
   } catch (error) {
     return 'our program (' + error.message + ')';
   }

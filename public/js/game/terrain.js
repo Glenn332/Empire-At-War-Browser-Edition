@@ -583,6 +583,8 @@ export async function buildTerrain(t) {
       shadowTexel: lighting.shadowTexel
     }
   });
+  lighting.cloudMap.value = mat.uniforms.clouds.value;
+  lighting.cloudAt.value.copy(cloudAt);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.add(buildApron(t, slot, mat));
@@ -590,6 +592,7 @@ export async function buildTerrain(t) {
   mesh.userData.tick = dt => {
     cloudAt.x += drift[0] * dt;
     cloudAt.y += drift[1] * dt;
+    lighting.cloudAt.value.copy(cloudAt);
   };
   t.paint = { slot, triAt, geo };
   return mesh;
