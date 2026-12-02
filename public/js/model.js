@@ -408,9 +408,12 @@ function makePlanetMaterial(p) {
   const selected = planetEffectInfo().then(effect => {
     const technique = selectEffectTechnique(effect, detail, { validate: t => [0, 2, 3].includes(effectLOD(t.annotations.LOD)) });
     const lod = technique ? effectLOD(technique.annotations.LOD) : detail >= 3 ? 3 : detail >= 2 ? 2 : 0;
-    m.defines = definesFor(lod);
+    // (a planet drawn with a mod's own effect keeps that effect's program)
+    if (!m.userData.modEffect) {
+      m.defines = definesFor(lod);
+      m.needsUpdate = true;
+    }
     m.userData.planetTechnique = technique?.name || '';
-    m.needsUpdate = true;
     return { effect, technique, lod };
   });
   const tex = (name, sampler, stage) => {
@@ -675,6 +678,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
     m.userData.additive = false;
     m.userData.alpha = false;
     materialCache.set(key, m);
+    useModEffect(m, shader, p, format, teamColor, skinned, true);
     return m;
   }
   const additive = ADDITIVE.test(shader),
@@ -779,17 +783,56 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
 
 // A mod's changed copy of this shader draws the material as the mod made it (d3d9/material.js); our own program
 // until the effect has loaded, or when it is one the translation does not run.
-function useModEffect(m, shader, params, format, teamColor, skinned) {
+function useModEffect(m, shader, params, format, teamColor, skinned, planet = false) {
   const detail = gfx.shader | 0;
   // (an effect with a bone palette needs a skinned mesh, and one without it an unskinned one)
   const fits = compiled => compiled && compiled.skinned === skinned;
   const compiled = modEffectNow(shader, detail);
-  if (fits(compiled)) applyModEffect(m, compiled, params, format, teamColor);
+  if (fits(compiled)) applyModEffect(m, compiled, params, format, teamColor, planet);
   else if (compiled === undefined)
     loadModEffect(shader, detail).then(loaded => {
-      if (fits(loaded)) applyModEffect(m, loaded, params, format, teamColor);
+      if (fits(loaded)) applyModEffect(m, loaded, params, format, teamColor, planet);
     });
 }
+
+// The lights a planet is drawn with: the planets' own (the map's values as they are; the galaxy screens set them), the
+// fog and the rest as our model lighting has them.
+const planetLightSource = {
+  ...planetLighting,
+  mapColourScale: 1,
+  fogRange: lighting.fogRange,
+  fowSide: lighting.fowSide,
+  cloudMap: { value: null },
+  cloudAt: { value: new THREE.Vector3(0, 0, 0) }
+};
+
+// A planet texture at most `cap` texels across, as our planet program loads them (the galaxy map lifts the cap on
+// zoom).
+function cappedTexture(name) {
+  const source = loadTexture(name),
+    cap = planetCap;
+  if (!cap) return source;
+  const texture = capClone(source, cap);
+  texture.userData = { ...source.userData };
+  const ready = Promise.resolve(source.userData.ready).then(() => {
+    texture.copy(source);
+    capCopy(texture, cap);
+    texture.needsUpdate = true;
+    texture.userData.ready = ready;
+  });
+  texture.userData.ready = ready;
+  return texture;
+}
+
+// What our own programs read that a material made for another (a planet) may lack.
+const effectDefaults = () => ({
+  tint: { value: new THREE.Vector4(1, 1, 1, 0) },
+  opacity: { value: 1 },
+  glow: { value: 1 },
+  ghost: { value: 0 },
+  dissolve: { value: 0 },
+  alphaRef: { value: -1 }
+});
 
 // D3DBLEND numbers as three.js factors.
 const BLEND_FACTORS = [
@@ -805,6 +848,32 @@ const BLEND_FACTORS = [
   THREE.DstColorFactor,
   THREE.OneMinusDstColorFactor
 ];
+
+// D3DCMPFUNC (1 never .. 8 always) and D3DSTENCILOP (1 keep .. 8 decrement) as three.js values.
+const DEPTH_FUNCTIONS = [null, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDepth, THREE.LessEqualDepth, THREE.GreaterDepth, THREE.NotEqualDepth, THREE.GreaterEqualDepth, THREE.AlwaysDepth];
+const STENCIL_FUNCTIONS = [null, THREE.NeverStencilFunc, THREE.LessStencilFunc, THREE.EqualStencilFunc, THREE.LessEqualStencilFunc, THREE.GreaterStencilFunc, THREE.NotEqualStencilFunc, THREE.GreaterEqualStencilFunc, THREE.AlwaysStencilFunc];
+const STENCIL_OPERATIONS = [null, THREE.KeepStencilOp, THREE.ZeroStencilOp, THREE.ReplaceStencilOp, THREE.IncrementStencilOp, THREE.DecrementStencilOp, THREE.InvertStencilOp, THREE.IncrementWrapStencilOp, THREE.DecrementWrapStencilOp];
+// D3DRENDERSTATETYPE
+const RS = { zEnable: 7, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
+
+// The depth, colour write and stencil states a pass sets as plain values.
+function applyEffectStates(m, compiled) {
+  const states = compiled.renderStates;
+  const has = number => states.has(number);
+  if (has(RS.zEnable)) m.depthTest = !!states.get(RS.zEnable);
+  if (has(RS.zFunc)) m.depthFunc = DEPTH_FUNCTIONS[states.get(RS.zFunc)] ?? m.depthFunc;
+  if (has(RS.colorWriteEnable)) m.colorWrite = (states.get(RS.colorWriteEnable) & 7) !== 0;
+  if (states.get(RS.stencilEnable)) {
+    m.stencilWrite = true;
+    m.stencilFunc = STENCIL_FUNCTIONS[states.get(RS.stencilFunc) ?? 8] ?? THREE.AlwaysStencilFunc;
+    m.stencilRef = states.get(RS.stencilRef) ?? 0;
+    m.stencilFuncMask = states.get(RS.stencilMask) ?? 0xff;
+    m.stencilWriteMask = states.get(RS.stencilWriteMask) ?? 0xff;
+    m.stencilFail = STENCIL_OPERATIONS[states.get(RS.stencilFail) ?? 1] ?? THREE.KeepStencilOp;
+    m.stencilZFail = STENCIL_OPERATIONS[states.get(RS.stencilZFail) ?? 1] ?? THREE.KeepStencilOp;
+    m.stencilZPass = STENCIL_OPERATIONS[states.get(RS.stencilPass) ?? 1] ?? THREE.KeepStencilOp;
+  }
+}
 
 // How a translated material blends and writes depth: by its pass states (the shader adds our fades for additive
 // and alpha blending, so those keep our usual factors).
@@ -826,25 +895,44 @@ function applyEffectBlend(m, compiled) {
 // The materials a translated one draws its shadow with: our own program as it was before (much cheaper than the
 // effect, and its depth is the same).
 const depthSources = new WeakMap();
+// The materials of an effect's further passes, drawn after the material's own (buildModel adds them as meshes).
+const extraPassMaterials = new WeakMap();
 
-function applyModEffect(m, compiled, params, format, teamColor) {
+function applyModEffect(m, compiled, params, format, teamColor, planet = false) {
   const vertexColor = format.endsWith('C');
+  const lights = planet ? planetLightSource : lighting;
+  const loaded = [];
   const sources = {
     white: whiteTexture,
     black: blackTexture,
-    load: loadTexture,
+    load: name => {
+      const texture = planet ? cappedTexture(name) : loadTexture(name);
+      loaded.push(texture);
+      return texture;
+    },
     sky: () => skyAtlas.value,
     fow: () => lighting.fowMap.value,
     clouds: () => lighting.cloudMap.value
   };
   const ours = m.uniforms;
+  if (compiled.extraPasses?.length && !extraPassMaterials.has(m))
+    extraPassMaterials.set(
+      m,
+      compiled.extraPasses.map(pass => {
+        const copy = THREE.ShaderMaterial.prototype.clone.call(m);
+        applyModEffect(copy, pass, params, format, teamColor, planet);
+        return copy;
+      })
+    );
   if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) {
     const twin = THREE.ShaderMaterial.prototype.clone.call(m);
     twin.uniforms = { ...twin.uniforms, ghost: ours.ghost, dissolve: ours.dissolve };
     depthSources.set(m, twin);
   }
+  const defaults = effectDefaults();
   m.uniforms = {
-    ...effectUniforms(compiled, params, teamColor, vertexColor, lighting, planetClock, sources),
+    ...defaults,
+    ...effectUniforms(compiled, params, teamColor, vertexColor, lights, planetClock, sources),
     ...boltLights,
     shadowMap: lighting.shadowMap,
     shadowMatrix: lighting.shadowMatrix,
@@ -853,22 +941,25 @@ function applyModEffect(m, compiled, params, format, teamColor) {
     shadowTint: lighting.shadowTint,
     ...(ours.boneMatrices ? { boneMatrices: ours.boneMatrices } : {}),
     ...(ours.boneTex ? { boneTex: ours.boneTex } : {}),
-    tint: ours.tint,
-    opacity: ours.opacity,
-    glow: ours.glow,
-    ghost: ours.ghost,
-    dissolve: ours.dissolve,
-    alphaRef: ours.alphaRef,
-    uvScroll: ours.uvScroll,
-    colorization: ours.colorization,
-    diffuse: ours.diffuse,
-    map: ours.map,
+    tint: ours.tint || defaults.tint,
+    opacity: ours.opacity || defaults.opacity,
+    glow: ours.glow || defaults.glow,
+    ghost: ours.ghost || defaults.ghost,
+    dissolve: ours.dissolve || defaults.dissolve,
+    alphaRef: ours.alphaRef || defaults.alphaRef,
+    // (the object's fade, as the galaxy map sets it: times the effect's LIGHT_SCALE)
+    lightScale: { value: new THREE.Vector4(1, 1, 1, 1) },
+    ...(ours.uvScroll ? { uvScroll: ours.uvScroll } : {}),
+    ...(ours.colorization ? { colorization: ours.colorization } : {}),
+    ...(ours.diffuse ? { diffuse: ours.diffuse } : {}),
+    ...(ours.map ? { map: ours.map } : {}),
     fogTint: lighting.fogTint,
     fogRange: lighting.fogRange,
-    sunDir: lighting.sunDir,
-    fillDir: lighting.fillDir,
-    fillDir2: lighting.fillDir2
+    sunDir: lights.sunDir,
+    fillDir: lights.fillDir,
+    fillDir2: lights.fillDir2
   };
+  if (planet) m.userData.ready = Promise.all(loaded.map(texture => texture.userData.ready));
   m.vertexShader = compiled.glsl.vertexShader;
   m.fragmentShader = compiled.glsl.fragmentShader;
   m.defines = {
@@ -878,11 +969,12 @@ function applyModEffect(m, compiled, params, format, teamColor) {
     ...(m.defines.INSTSKIN ? { INSTSKIN: 1 } : {})
   };
   applyEffectBlend(m, compiled);
+  applyEffectStates(m, compiled);
   m.userData.depthOk = false;
   m.userData.modEffect = compiled.shader;
   m.clone = function () {
     const copy = THREE.ShaderMaterial.prototype.clone.call(this);
-    applyModEffect(copy, compiled, params, format, teamColor);
+    applyModEffect(copy, compiled, params, format, teamColor, planet);
     return copy;
   };
   m.needsUpdate = true;
@@ -1475,6 +1567,11 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       }
       if (obj.material.userData.additive) obj.renderOrder = 2;
       else if (obj.material.userData.alpha) obj.renderOrder = 1;
+      (extraPassMaterials.get(obj.material) || []).forEach((material, pass) => {
+        const next = new PartMesh(geo, material);
+        next.renderOrder = obj.renderOrder + pass + 1;
+        obj.add(next);
+      });
       group.add(obj);
       any = true;
       if (!mesh.hidden) {
@@ -1505,6 +1602,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
 export async function loadModel(name, opts) {
   const data = await loadALO(name);
   if (!data) return null;
+  if (!data.isParticle) await loadEffectsOf(data);
   return buildModel(data, opts);
 }
 

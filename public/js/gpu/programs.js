@@ -448,7 +448,8 @@ const model = {
 const d3d9Effect = {
   name: 'd3d9Effect',
   match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
-  light: model.light,
+  // (the pass lighting: the material's own light directions are in its block)
+  light: () => null,
   key: (m, instanced) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : ''),
   code: (m, instanced) => (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
   attributes(m) {
@@ -473,10 +474,16 @@ const d3d9Effect = {
   ],
   textures: m => Array.from({ length: MAX_TEXTURES }, (_, slot) => m.uniforms['sw_tex' + slot]?.value || null),
   block: {
-    size: 2 * MAX_REGISTERS * 16,
+    size: 2 * MAX_REGISTERS * 16 + 16 + 3 * 16,
     fill(m, f32) {
       f32.set(m.uniforms.sw_vc.value, 0);
       f32.set(m.uniforms.sw_pc.value, MAX_REGISTERS * 4);
+      const scale = m.uniforms.lightScale?.value;
+      f32.set(scale ? [scale.x, scale.y, scale.z, scale.w] : [1, 1, 1, 1], MAX_REGISTERS * 8);
+      ['sunDir', 'fillDir', 'fillDir2'].forEach((key, i) => {
+        const d = m.uniforms[key]?.value;
+        if (d) f32.set([d.x, d.y, d.z, 0], MAX_REGISTERS * 8 + 4 + i * 4);
+      });
     }
   },
   params: model.params

@@ -24,6 +24,7 @@ import {
 } from './effect.js';
 import { HELPERS, LANGUAGES, translateShader } from './translate.js';
 import { MAX_REGISTERS, MAX_TEXTURES } from './limits.js';
+import { readFixedState, fixedVertexLines, fixedPixelLines, stageCount, readsTexture } from './fixedfunction.js';
 import { PASS_WGSL, MODEL_DRAW_WGSL } from '../gpu/programs.js';
 
 const LOD = { FIXEDFUNCTION: 0, DX8: 1, DX8ATI: 2, DX9: 3 };
@@ -132,16 +133,17 @@ function ownShader(bytes, original, detail) {
 
 const setsShader = pass => pass.states.some(state => /^(vertex|pixel)Shader$/.test(stateInfo(state.operation).kind));
 
-// The effect in `bytes` translated for drawing at shader detail `detail`, or null when its technique there is not one
-// it can run (fixed function, several drawing passes). Passes that only put render states back (no shaders) are left
-// out. Throws for what it cannot translate.
+// The effect in `bytes` translated for drawing at shader detail `detail`, or null when it has no technique there that
+// draws. Its first drawing pass is the result; further ones are in its `extraPasses`, drawn after it in order. Passes
+// that only put render states back (no shaders) are left out. Throws for what it cannot translate.
 export function compileEffectBytes(bytes, shader, detail) {
   const effect = readEffect(bytes);
   const technique = pickTechnique(effect, detail);
   if (!technique) return null;
-  const drawing = technique.passes.filter(setsShader);
-  if (drawing.length !== 1) return null;
-  return compilePass(effect, drawing[0], shader);
+  const passes = technique.passes.filter(setsShader).map(pass => compilePass(effect, pass, shader));
+  if (!passes.length || passes.some(pass => !pass)) return null;
+  passes[0].extraPasses = passes.slice(1);
+  return passes[0];
 }
 
 function pickTechnique(effect, detail) {
@@ -197,13 +199,13 @@ function compilePass(effect, pass, shader) {
       if (value !== undefined) states.set(info.number, value);
     }
   }
-  // (fixed-function passes stay with our own drawing)
-  if (!vertexTokens || !pixelTokens || vertexTokens.length < 2 || pixelTokens.length < 2) return null;
-  const vertexProgram = decodeShader(vertexTokens),
-    pixelProgram = decodeShader(pixelTokens);
-  if (vertexProgram.stage !== 'vertex' || pixelProgram.stage !== 'pixel') return null;
-  const vertex = stagePlan(effect, vertexProgram, 'vertex'),
-    pixel = stagePlan(effect, pixelProgram, 'pixel');
+  const vertexProgram = vertexTokens && vertexTokens.length > 1 ? decodeShader(vertexTokens) : null,
+    pixelProgram = pixelTokens && pixelTokens.length > 1 ? decodeShader(pixelTokens) : null;
+  if ((vertexProgram && vertexProgram.stage !== 'vertex') || (pixelProgram && pixelProgram.stage !== 'pixel')) return null;
+  // (a stage without a shader is D3D9's fixed function)
+  const fixed = vertexProgram && pixelProgram ? null : readFixedState(effect, pass);
+  const vertex = vertexProgram ? stagePlan(effect, vertexProgram, 'vertex') : fixedPlan(effect, fixed, 'vertex'),
+    pixel = pixelProgram ? stagePlan(effect, pixelProgram, 'pixel') : fixedPlan(effect, fixed, 'pixel');
   if (pixel.palette) throw new Error('a pixel shader reading the bone palette');
   const name = shader.toLowerCase();
   const compiled = {
@@ -216,6 +218,8 @@ function compilePass(effect, pass, shader) {
     skinned: !!vertex.palette,
     vertex,
     pixel,
+    renderStates: states,
+    extraPasses: [],
     alphaTest: states.get(RenderState.alphaTestEnable) ? (states.get(RenderState.alphaFunc) ?? 8) : 0,
     alphaRef: states.get(RenderState.alphaRef) ?? 0,
     glsl: null,
@@ -234,7 +238,9 @@ function stagePlan(effect, program, stage) {
   const constants = table ? readConstantTable(table).constants : [];
   const plan = {
     program,
+    fixed: null,
     stage,
+    expressions: [],
     cpu: [],
     perDraw: new Map(),
     samplers: new Map(),
@@ -292,9 +298,70 @@ function samplerBinding(effect, sampler, constant) {
   };
 }
 
+// A fixed-function stage: its registers (vertex: the three lights as direction, diffuse and specular, the ambient,
+// the five material values; pixel: the texture factor), then the inputs of the expressions the pass sets its
+// material, ambient or texture factor with (run in the shader: they may read the object's light scale).
+const FIXED_LIGHTS = 0, FIXED_AMBIENT = 9, FIXED_MATERIAL = 10, FIXED_VERTEX_REGISTERS = 15;
+const FIXED_FACTOR = 0, FIXED_PIXEL_REGISTERS = 1;
+const RENDER_AMBIENT = 139, RENDER_TEXTURE_FACTOR = 60;
+
+function fixedPlan(effect, fixed, stage) {
+  const plan = {
+    program: null,
+    fixed,
+    stage,
+    expressions: [],
+    cpu: [],
+    perDraw: new Map(),
+    samplers: new Map(),
+    palette: null,
+    constantProgram: null,
+    constantProgramInputs: [],
+    constantProgramInShader: false,
+    inputBase: 0,
+    samplersUsed: new Map(),
+    registerCount: 1
+  };
+  const belongs = stage === 'vertex' ? x => x.kind === 'material' || x.number === RENDER_AMBIENT : x => x.kind === 'render' && x.number === RENDER_TEXTURE_FACTOR;
+  let base = stage === 'vertex' ? FIXED_VERTEX_REGISTERS : FIXED_PIXEL_REGISTERS;
+  for (const expression of fixed.expressions.filter(belongs)) {
+    const program = readConstantProgram(expression.words);
+    if (!program || !program.code.length) continue;
+    const inputs = program.inputs.constants
+      .filter(constant => constant.set === RegisterSet.float4)
+      .map(constant => {
+        const parameter = parameterByName(effect, constant.name);
+        const semantic = (parameter?.semantic || '').toUpperCase();
+        if (semantic === PALETTE) throw new Error('a state reading the bone palette');
+        return { constant, parameter, semantic };
+      });
+    plan.expressions.push({ ...expression, program, inputs, inputBase: base });
+    base += Math.ceil(program.inputComponents / 4);
+  }
+  plan.registerCount = Math.max(1, base);
+  if (plan.registerCount > MAX_REGISTERS) throw new Error('too many constant registers');
+  if (stage === 'pixel')
+    for (let n = 0; n < stageCount(fixed); n++) {
+      const st = fixed.stages[n];
+      if (!readsTexture(st)) continue;
+      plan.samplers.set(n, { name: 'stage' + n, texture: st.texture, semantic: st.textureSemantic, cube: st.cube });
+      plan.samplersUsed.set(n, st.cube ? 'cube' : '2d');
+    }
+  return plan;
+}
+
 // --- per-frame values the game supplies
 
-const frameState = { signature: NaN, sphAll: new Float32Array(48), sphFill: new Float32Array(48), lights: null, ambient: [0, 0, 0] };
+// The game values of one light source (our model lighting, or the planets'), worked out when its lights change.
+const frameStates = new WeakMap();
+function frameOf(lighting) {
+  let frame = frameStates.get(lighting);
+  if (!frame) {
+    frame = { signature: NaN, sphAll: new Float32Array(48), sphFill: new Float32Array(48), lights: null, ambient: [0, 0, 0], cloud: null, fog: null, fowSide: 0 };
+    frameStates.set(lighting, frame);
+  }
+  return frame;
+}
 
 // A spherical-harmonic light as the 4x4 irradiance matrices of Ramamoorthi and Hanrahan (one per colour channel):
 // E(n) = (n, 1) M (n, 1), from directional lights and an ambient term, in world space.
@@ -316,20 +383,22 @@ function sphMatrices(lights, ambient, out) {
   }
 }
 
-// The scene's lights as the game's effects take them. Our lighting holds the colours doubled (what our own shaders
-// expect); the effects get the map's values.
+// The scene's lights as the game's effects take them. Our model lighting holds the colours doubled (what our own
+// shaders expect; `mapColourScale` 0.5 brings them back), the planets' the map's values (scale 1).
 function refreshFrame(lighting) {
+  const frameState = frameOf(lighting);
   const values = [lighting.sunDir, lighting.sunColor, lighting.sunSpecular, lighting.fillDir, lighting.fillColor, lighting.fillDir2, lighting.fillColor2, lighting.ambient];
   let signature = 0;
   for (const v of values) signature = signature * 31 + (v.value.x ?? v.value.r) * 7 + (v.value.y ?? v.value.g) * 13 + (v.value.z ?? v.value.b) * 17;
-  signature += lighting.fogRange.value.x * 3 + lighting.fogRange.value.y * 5 + lighting.fowSide.value;
+  signature += lighting.fogRange.value.x * 3 + lighting.fogRange.value.y * 5 + lighting.fowSide.value + (lighting.mapColourScale ?? 0.5);
   if (signature === frameState.signature) return false;
   frameState.signature = signature;
   const direction = v => {
     const length = Math.hypot(v.x, v.y, v.z) || 1;
     return [v.x / length, v.y / length, v.z / length];
   };
-  const half = c => [c.r / 2, c.g / 2, c.b / 2];
+  const scale = lighting.mapColourScale ?? 0.5;
+  const half = c => [c.r * scale, c.g * scale, c.b * scale];
   frameState.lights = [
     { direction: direction(lighting.sunDir.value), color: half(lighting.sunColor.value), specular: [lighting.sunSpecular.value.r, lighting.sunSpecular.value.g, lighting.sunSpecular.value.b] },
     { direction: direction(lighting.fillDir.value), color: half(lighting.fillColor.value), specular: [0, 0, 0] },
@@ -346,12 +415,13 @@ function refreshFrame(lighting) {
 // The cloud shadows drift every frame: their place is read apart from the lights (only effects that read it refresh
 // for it).
 function refreshClouds(lighting) {
+  const frameState = frameOf(lighting);
   const at = lighting.cloudAt?.value;
   frameState.cloud = at && at.z > 0 && lighting.cloudMap?.value ? at : null;
 }
 
 // The value of a constant the game sets each frame, row-major, or null for a semantic it does not set this way.
-function frameValue(semantic, clock) {
+function frameValue(frameState, semantic, clock) {
   const light = /^DIR_LIGHT_(VEC|DIFFUSE|SPECULAR)_([0-2])$/.exec(semantic);
   if (light) {
     const l = frameState.lights[+light[2]];
@@ -407,17 +477,22 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
   const fill = (entries, table) => {
     for (const { constant, parameter, semantic } of entries) {
       if (perDrawSemantic(semantic)) continue;
-      const value = (semantic && frameValue(semantic, clock.value)) || materialValue(parameter, constant, params, teamColor);
+      const value = (semantic && frameValue(frameOf(lighting), semantic, clock.value)) || materialValue(parameter, constant, params, teamColor);
       packConstant(shapeOf(parameter, constant), value, constant, table);
     }
   };
   tables.refresh = () => {
     refreshClouds(lighting);
     const changed = refreshFrame(lighting);
+    const frameState = frameOf(lighting);
     if (!changed && tables.signature === frameState.signature && !stages.some(s => s.usesTime)) return;
     tables.signature = frameState.signature;
     for (const stage of stages) {
       const plan = stage.plan;
+      if (plan.fixed) {
+        fillFixed(plan, stage.table, fill, frameState);
+        continue;
+      }
       fill(plan.cpu, stage.table);
       if (!plan.constantProgram) continue;
       fill(plan.constantProgramInputs, stage.inputs);
@@ -426,6 +501,28 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     }
   };
   return tables;
+}
+
+// A fixed-function stage's registers: the scene's lights (towards the light, at the map's colours), the ambient, the
+// pass's plain material values and texture factor, and its expressions' inputs.
+function fillFixed(plan, table, fill, frameState) {
+  const put = (register, values) => {
+    for (let k = 0; k < 4; k++) table[register * 4 + k] = values[k] ?? 0;
+  };
+  if (plan.stage === 'vertex') {
+    frameState.lights.forEach((light, i) => {
+      put(FIXED_LIGHTS + i * 3, [...light.direction, 0]);
+      put(FIXED_LIGHTS + i * 3 + 1, [...light.color, 1]);
+      put(FIXED_LIGHTS + i * 3 + 2, [...light.specular, 1]);
+    });
+    put(FIXED_AMBIENT, [...frameState.ambient, 1]);
+    for (let n = 0; n < 5; n++) put(FIXED_MATERIAL + n, plan.fixed.material[n]);
+  } else put(FIXED_FACTOR, plan.fixed.textureFactor);
+  for (const expression of plan.expressions) {
+    const inputs = (expression.cpuInputs ||= new Float32Array(Math.max(4, expression.program.inputComponents)));
+    fill(expression.inputs, inputs);
+    table.set(inputs.subarray(0, Math.min(inputs.length, table.length - expression.inputBase * 4)), expression.inputBase * 4);
+  }
 }
 
 // --- per-draw constants, worked out in the shader
@@ -471,8 +568,9 @@ function perDrawExpression({ semantic, constant, offset }, wgsl, matrixName) {
   if (semantic === 'EYE_POSITION') return `${vec4}(${camera}, 1.0)`;
   if (semantic === 'EYE_OBJ_POSITION') return `(${inverseWorld} * ${vec4}(${camera}, 1.0))`;
   if (semantic === 'LIGHT_SCALE') return 'sw_lightScale';
-  const light = LIGHT_DIRECTIONS[+semantic.slice(-1)];
-  const direction = wgsl ? `P.${light}` : light;
+  const index = +semantic.slice(-1);
+  // (the material's own lights: a planet's are the planets')
+  const direction = wgsl ? `B.lightDir[${index}].xyz` : LIGHT_DIRECTIONS[index];
   return `${vec4}(normalize((${inverseWorld} * ${vec4}(${direction}, 0.0)).xyz), 0.0)`;
 }
 
@@ -496,6 +594,10 @@ function perDrawNeeds(plan) {
   if (plan.constantProgramInShader)
     for (const { constant, semantic } of plan.constantProgramInputs)
       if (perDrawSemantic(semantic)) for (let k = 0; k < constant.count; k++) needs.set('i' + (constant.index + k), { semantic, constant, offset: k });
+  plan.expressions.forEach((expression, e) => {
+    for (const { constant, semantic } of expression.inputs)
+      if (perDrawSemantic(semantic)) for (let k = 0; k < constant.count; k++) needs.set(`e${e}i${constant.index + k}`, { semantic, constant, offset: k });
+  });
   return needs;
 }
 
@@ -546,27 +648,28 @@ const CONSTANT_PROGRAM_WGSL = {
   movc: (a, b, c) => `select(${c}, ${b}, ${a} != 0.0)`
 };
 
-// The constant program as shader code: its outputs in "sw_q<register>" vec4s. `inputRegister(n)` is the vec4 the
+// A constant program as shader code: its outputs in "<prefix>q<register>" vec4s. `inputRegister(n)` is the vec4 the
 // program's input register n holds.
-function constantProgramCode(plan, wgsl, language, inputRegister) {
-  const program = plan.constantProgram;
+function constantProgramCode(program, wgsl, language, inputRegister, prefix = 'sw_') {
   const ops = wgsl ? CONSTANT_PROGRAM_WGSL : CONSTANT_PROGRAM_GLSL;
   const scalar = wgsl ? 'f32' : 'float';
   const declare = (name, value) => (wgsl ? `var ${name}: f32 = ${value};` : `${scalar} ${name} = ${value};`);
   const lines = [];
-  for (let k = 0; k < program.tempComponents; k++) lines.push(declare('sw_cpt' + k, '0.0'));
-  for (let k = 0; k < program.outputComponents; k++) lines.push(declare('sw_cpo' + k, '0.0'));
+  const temp = prefix + 'cpt',
+    out = prefix + 'cpo';
+  for (let k = 0; k < program.tempComponents; k++) lines.push(declare(temp + k, '0.0'));
+  for (let k = 0; k < program.outputComponents; k++) lines.push(declare(out + k, '0.0'));
   const operand = (o, component) => {
     if (o.relative) throw new Error('a constant program with relative addressing in the shader');
     const at = o.offset + component;
     switch (o.table) {
       case 'literal': return language.literal(program.literals[at] ?? 0);
       case 'input': return `(${inputRegister(at >> 2)}).${'xyzw'[at & 3]}`;
-      case 'temp': return 'sw_cpt' + at;
-      default: return 'sw_cpo' + at;
+      case 'temp': return temp + at;
+      default: return out + at;
     }
   };
-  const target = (o, component) => (o.table === 'temp' ? 'sw_cpt' : 'sw_cpo') + (o.offset + component);
+  const target = (o, component) => (o.table === 'temp' ? temp : out) + (o.offset + component);
   for (const instruction of program.code) {
     const { inputs, scalar: firstScalar, components, name, output } = instruction;
     if (output.relative) throw new Error('a constant program with relative addressing in the shader');
@@ -585,8 +688,8 @@ function constantProgramCode(plan, wgsl, language, inputRegister) {
   }
   const outputs = new Map();
   for (let register = 0; register * 4 < program.outputComponents; register++) {
-    const name = 'sw_q' + register;
-    const parts = [0, 1, 2, 3].map(c => (register * 4 + c < program.outputComponents ? 'sw_cpo' + (register * 4 + c) : '0.0'));
+    const name = prefix + 'q' + register;
+    const parts = [0, 1, 2, 3].map(c => (register * 4 + c < program.outputComponents ? out + (register * 4 + c) : '0.0'));
     lines.push(wgsl ? `let ${name} = vec4f(${parts.join(', ')});` : `vec4 ${name} = vec4(${parts.join(', ')});`);
     outputs.set(register, name);
   }
@@ -713,7 +816,8 @@ function translated(compiled, language) {
   if (!compiled.slots) {
     for (const plan of [compiled.vertex, compiled.pixel]) {
       const perDraw = perDrawValues(compiled, plan, false);
-      const outputs = plan.constantProgramInShader ? constantProgramCode(plan, false, LANGUAGES.glsl, () => 'vec4(0.0)').outputs : null;
+      if (plan.fixed) continue;
+      const outputs = plan.constantProgramInShader ? constantProgramCode(plan.constantProgram, false, LANGUAGES.glsl, () => 'vec4(0.0)').outputs : null;
       const first = translateShader(plan.program, translationOptions(plan, 'glsl', registerSource(plan, perDraw, outputs, false), () => 0, new Set()));
       plan.samplersUsed = first.samplers;
       if (plan.constantProgramInShader) {
@@ -730,8 +834,12 @@ function translated(compiled, language) {
     const array = wgsl ? (plan.stage === 'vertex' ? 'B.vc' : 'B.pc') : plan.stage === 'vertex' ? 'sw_vc' : 'sw_pc';
     let program = null;
     if (plan.constantProgramInShader)
-      program = constantProgramCode(plan, wgsl, LANGUAGES[language], n => perDraw.names.get('i' + n) || `${array}[${plan.inputBase + n}]`);
+      program = constantProgramCode(plan.constantProgram, wgsl, LANGUAGES[language], n => perDraw.names.get('i' + n) || `${array}[${plan.inputBase + n}]`);
     const varyingsRead = new Set();
+    if (plan.fixed) {
+      result[plan.stage] = fixedStage(compiled, plan, language, perDraw, array, varyingsRead);
+      continue;
+    }
     const translation = translateShader(
       plan.program,
       translationOptions(plan, language, registerSource(plan, perDraw, program?.outputs, wgsl), key => compiled.slots.get(key), varyingsRead)
@@ -741,9 +849,71 @@ function translated(compiled, language) {
   if (result.pixel.translation.writesDepth) throw new Error('a pixel shader writing depth');
   // (the pixel shader's in-shader inputs go after the registers it reads; so do the vertex shader's)
   for (const plan of [compiled.vertex, compiled.pixel])
-    if (plan.constantProgramInShader) result[plan.stage].count = plan.inputBase + Math.ceil(plan.constantProgram.inputComponents / 4);
+    if (plan.fixed) result[plan.stage].count = plan.registerCount;
+    else if (plan.constantProgramInShader) result[plan.stage].count = plan.inputBase + Math.ceil(plan.constantProgram.inputComponents / 4);
     else result[plan.stage].count = registerCount(result[plan.stage].translation, plan);
   return result;
+}
+
+// A fixed-function stage as the translation of a shader would be: its lines (the pass's expressions first) and what
+// it uses.
+function fixedStage(compiled, plan, language, perDraw, array, varyingsRead) {
+  const wgsl = language === 'wgsl';
+  const register = n => `${array}[${n}]`;
+  const lines = [];
+  const outputs = new Map();
+  plan.expressions.forEach((expression, e) => {
+    const code = constantProgramCode(expression.program, wgsl, LANGUAGES[language], n => perDraw.names.get(`e${e}i${n}`) || register(expression.inputBase + n), `sw_e${e}_`);
+    lines.push(...code.lines);
+    if (code.outputs.has(0)) outputs.set(expression.kind === 'material' ? 'm' + expression.number : 'r' + expression.number, code.outputs.get(0));
+  });
+  const varying = name => {
+    varyingsRead.add(name);
+    return (wgsl ? 'v.' : 'sw_in_') + name;
+  };
+  if (plan.stage === 'vertex') {
+    const parts = { direction: 0, diffuse: 1, specular: 2 };
+    const values = {
+      light: (i, part) => register(FIXED_LIGHTS + i * 3 + parts[part]),
+      ambient: outputs.get('r' + RENDER_AMBIENT) || register(FIXED_AMBIENT),
+      material: n => outputs.get('m' + n) || register(FIXED_MATERIAL + n)
+    };
+    lines.push(...fixedVertexLines(plan.fixed, values, wgsl, 'sw_hasVertexColor'));
+  } else {
+    const fixedVertex = !!compiled.vertex.fixed;
+    lines.push(
+      ...fixedPixelLines(
+        plan.fixed,
+        {
+          factor: outputs.get('r' + RENDER_TEXTURE_FACTOR) || register(FIXED_FACTOR),
+          coordinate: n => varying('t' + (fixedVertex ? n : plan.fixed.stages[n].texCoordIndex & 7)),
+          diffuse: varying('d0'),
+          specular: varying('d1'),
+          sample: (n, coordinates) => {
+            const kind = plan.samplersUsed.get(n);
+            const slot = compiled.slots.get('pixel' + n);
+            const sampled = wgsl ? sampleWgsl(slot, coordinates, 'normal', '', kind, 'pixel') : sampleGlsl(slot, coordinates, 'normal', '', kind);
+            return plan.samplers.get(n)?.semantic === 'FOW_TEXTURE' ? `sw_fow(${sampled})` : sampled;
+          }
+        },
+        wgsl
+      )
+    );
+  }
+  const translation = {
+    lines,
+    temps: new Set(),
+    textureRegisters: new Set(),
+    usesAddress: false,
+    usesLoop: false,
+    loopCounters: [],
+    usesPad: false,
+    relativeConstants: false,
+    highestConstant: plan.registerCount - 1,
+    samplers: plan.samplersUsed,
+    writesDepth: false
+  };
+  return { perDraw, program: null, translation, varyingsRead, count: plan.registerCount };
 }
 
 function locals(translation, wgsl) {
@@ -787,7 +957,7 @@ function finishPixel(compiled, wgsl) {
     fogTint = wgsl ? 'P.fogTint' : 'fogTint',
     worldPos = wgsl ? 'v.worldPos' : 'sw_in_worldPos',
     fragCoord = wgsl ? 'v.pos.xy' : 'gl_FragCoord.xy';
-  const output = compiled.pixel.program.major === 1 ? 'r0' : 'oC0';
+  const output = compiled.pixel.fixed ? 'current' : compiled.pixel.program.major === 1 ? 'r0' : 'oC0';
   lines.push(`${wgsl ? 'var' : 'vec4'} sw_color = clamp(${output}, ${vec4}(0.0), ${vec4}(1.0));`);
   if (compiled.alphaTest && compiled.alphaTest !== 8) {
     const operators = ['', 'false', '<', '==', '<=', '>', '!=', '>=', 'true'];
@@ -872,7 +1042,7 @@ vec4 objectTint(vec4 t) { return t.a < 0.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0);
 vec4 sw_fow(vec4 seen) { return vec4(vec3(mix(0.3, 1.0, seen.r)), 1.0); }
 `;
 const PIXEL_GLSL = `
-uniform vec4 tint;
+uniform vec4 tint, lightScale;
 uniform float opacity, glow, ghost, dissolve;
 uniform vec3 fogTint;
 uniform vec2 fogRange;
@@ -971,7 +1141,7 @@ function buildGlsl(compiled) {
   const writeVarying = name => {
     if (name === 'fog') return 'sw_in_fog = clamp(oFog.x, 0.0, 1.0);';
     const register = name[0] === 'd' ? 'oD' + name[1] : 'oT' + name[1];
-    return name[0] === 'd' && compiled.vertex.program.major < 3 ? `sw_in_${name} = clamp(${register}, 0.0, 1.0);` : `sw_in_${name} = ${register};`;
+    return name[0] === 'd' && compiled.vertex.program && compiled.vertex.program.major < 3 ? `sw_in_${name} = clamp(${register}, 0.0, 1.0);` : `sw_in_${name} = ${register};`;
   };
   const vertexShader = `
 attribute vec3 tangent;
@@ -987,7 +1157,7 @@ attribute vec4 skinWeight;
 attribute vec4 instanceTint;
 #endif
 uniform vec4 sw_vc[${vertexCount}];
-uniform vec4 tint;
+uniform vec4 tint, lightScale;
 uniform vec3 sunDir, fillDir, fillDir2;
 ${textures}
 ${varyingDeclarations(read, handed)}
@@ -1004,8 +1174,10 @@ void main() {
 #endif
 #ifdef USE_VCOLOR
   vec4 sw_vertexColor = color;
+  bool sw_hasVertexColor = true;
 #else
   vec4 sw_vertexColor = vec4(1.0);
+  bool sw_hasVertexColor = false;
 #endif
 #ifdef SKINNED
   vec4 sw_normal = vec4(normal, skinIndex.x), sw_blendIndex = skinIndex, sw_blendWeight = skinWeight;
@@ -1013,7 +1185,7 @@ void main() {
   vec4 sw_normal = vec4(normal, 1.0), sw_blendIndex = vec4(0.0), sw_blendWeight = vec4(1.0, 0.0, 0.0, 0.0);
 #endif
   ${palette ? 'sw_worldBase = sw_world;' : ''}
-  vec4 sw_lightScale = objectTint(tint) * objectTint(sw_instanceTint);
+  vec4 sw_lightScale = objectTint(tint) * objectTint(sw_instanceTint) * lightScale;
   ${vs.perDraw.lines.join('\n  ')}
   ${vs.program ? vs.program.lines.join('\n  ') : ''}
   vec4 oPos = vec4(0.0), oD0 = vec4(0.0), oD1 = vec4(0.0), oFog = vec4(1.0), oPts = vec4(0.0);
@@ -1035,7 +1207,7 @@ ${SHARED_GLSL}
 ${PIXEL_GLSL}
 ${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'sw_pc', pixelCount, false, null) : ''}
 void main() {
-  vec4 sw_lightScale = objectTint(tint) * objectTint(sw_in_tint);
+  vec4 sw_lightScale = objectTint(tint) * objectTint(sw_in_tint) * lightScale;
   ${ps.perDraw.lines.join('\n  ')}
   ${ps.program ? ps.program.lines.join('\n  ') : ''}
   vec4 oC0 = vec4(0.0);
@@ -1122,13 +1294,13 @@ function buildWgsl(compiled, instanced, vertexColor) {
   const writeVarying = name => {
     if (name === 'fog') return 'o.fog = clamp(oFog.x, 0.0, 1.0);';
     const register = name[0] === 'd' ? 'oD' + name[1] : 'oT' + name[1];
-    return name[0] === 'd' && compiled.vertex.program.major < 3 ? `o.${name} = clamp(${register}, vec4f(0.0), vec4f(1.0));` : `o.${name} = ${register};`;
+    return name[0] === 'd' && compiled.vertex.program && compiled.vertex.program.major < 3 ? `o.${name} = clamp(${register}, vec4f(0.0), vec4f(1.0));` : `o.${name} = ${register};`;
   };
   const textures = Array.from({ length: MAX_TEXTURES }, (_, slot) => `@group(1) @binding(${slot * 2}) var sw_tex${slot}: texture_2d<f32>;\n@group(1) @binding(${slot * 2 + 1}) var sw_smp${slot}: sampler;`).join('\n');
   return `diagnostic(off, derivative_uniformity);
 ${PASS_WGSL}
 ${MODEL_DRAW_WGSL}
-struct Block { vc: array<vec4f, ${MAX_REGISTERS}>, pc: array<vec4f, ${MAX_REGISTERS}> }
+struct Block { vc: array<vec4f, ${MAX_REGISTERS}>, pc: array<vec4f, ${MAX_REGISTERS}>, lightScale: vec4f, lightDir: array<vec4f, 3> }
 @group(1) @binding(${MAX_TEXTURES * 2}) var<uniform> B: Block;
 ${textures}
 ${HELPERS.wgsl}
@@ -1160,11 +1332,12 @@ struct VOut {
       : ''
   }
   let sw_vertexColor = ${vertexColor ? 'i.color' : 'vec4f(1.0)'};
+  let sw_hasVertexColor = ${vertexColor};
   let sw_normal = ${palette ? 'vec4f(i.normal, i.skinIndex.x)' : 'vec4f(i.normal, 1.0)'};
   let sw_blendIndex = ${palette ? 'i.skinIndex' : 'vec4f(0.0)'};
   let sw_blendWeight = ${palette ? 'i.skinWeight' : 'vec4f(1.0, 0.0, 0.0, 0.0)'};
   ${palette ? `sw_worldBase = sw_world;\n  sw_boneInstance = ${instanced ? 'i.ii' : '0u'};` : ''}
-  let sw_lightScale = objectTint(D.tint) * objectTint(sw_instanceTint);
+  let sw_lightScale = objectTint(D.tint) * objectTint(sw_instanceTint) * B.lightScale;
   ${vs.perDraw.lines.join('\n  ')}
   ${vs.program ? vs.program.lines.join('\n  ') : ''}
   var oPos = vec4f(0.0); var oD0 = vec4f(0.0); var oD1 = vec4f(0.0); var oFog = vec4f(1.0); var oPts = vec4f(0.0);
@@ -1179,7 +1352,7 @@ struct VOut {
   return o;
 }
 @fragment fn fs(v: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-  let sw_lightScale = objectTint(D.tint) * objectTint(v.tint);
+  let sw_lightScale = objectTint(D.tint) * objectTint(v.tint) * B.lightScale;
   ${ps.perDraw.lines.join('\n  ')}
   ${ps.program ? ps.program.lines.join('\n  ') : ''}
   var oC0 = vec4f(0.0);
