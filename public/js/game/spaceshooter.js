@@ -4481,8 +4481,14 @@ export class SpaceShooter {
       g.closePath();
       g.stroke();
       g.fill();
-      if (!fighter && d < reach * 0.35) label(g, o.name, _s.x, _s.y - r - 6, { size: 9, color: col, align: 'center', spacing: 0.1 });
-      if (foe && o.isFighter && o.fstate && o.fstate.skill === 2) {
+      // a craft another player flies carries their name, at any range the marker shows
+      const pilot = this.net ? this.net.pilotName(o) : null;
+      if (pilot) {
+        g.globalAlpha = Math.max(a, 0.85);
+        label(g, pilot, _s.x, _s.y - r - 6, { size: 10, color: foe ? COL.foe : COL.ally, align: 'center', spacing: 0.08 });
+        g.globalAlpha = a;
+      } else if (!fighter && d < reach * 0.35) label(g, o.name, _s.x, _s.y - r - 6, { size: 9, color: col, align: 'center', spacing: 0.1 });
+      if (!pilot && foe && o.isFighter && o.fstate && o.fstate.skill === 2) {
         g.globalAlpha = Math.max(a, 0.8);
         label(g, 'Ace', _s.x, _s.y - r - 6, { size: 8, color: COL.warn, align: 'center', spacing: 0.12 });
         g.globalAlpha = a;
@@ -4941,7 +4947,8 @@ export class SpaceShooter {
       h = 58 + (S ? 18 : 0) + rows * 16;
     glass(g, x - 40, y, w + 80, h, 'center');
     const foe = T.player.team !== u.player.team;
-    label(g, T.name, W / 2, y + 20, { size: 13, color: foe ? COL.foe : COL.ally, align: 'center' });
+    const pilot = this.net ? this.net.pilotName(T) : null;
+    label(g, pilot ? `${pilot}  \u00b7  ${T.name}` : T.name, W / 2, y + 20, { size: 13, color: foe ? COL.foe : COL.ally, align: 'center' });
     label(g, `${Math.round(Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z))} m`, x + w, y + 20, { size: 9, align: 'right' });
     meter(g, x + 30, y + 30, w - 60, 6, clamp(T.healthFrac, 0, 1), foe ? COL.foe : COL.ally, 10);
     if (T.maxShield > 0) meter(g, x + 30, y + 41, w - 60, 3, clamp(T.shield / T.maxShield, 0, 1), COL.shield);

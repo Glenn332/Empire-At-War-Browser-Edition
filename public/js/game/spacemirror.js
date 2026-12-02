@@ -622,6 +622,8 @@ export class SpaceMirror {
         if (!(flags & 16)) {
           if (e.maxHealth) e.health = U[o + 8] * e.maxHealth;
           if (e.maxShield) e.shield = U[o + 9] * e.maxShield;
+          // the pilot always sees their own craft (it may have been taken before the host's first row of it came)
+          e.seenBy = U[o + 13] | seeAll | (w.viewer ? w.viewer.bit : 0);
         }
         continue;
       }
