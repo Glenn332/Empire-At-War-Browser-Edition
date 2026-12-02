@@ -1,27 +1,31 @@
 import { fetchText } from './vfs.js';
 import { parseXML } from './xml.js';
 import { env } from './gpu/env.js';
+import { inApp } from './platform.js';
 
 const KEY = 'swr-gfx';
+// Retina and high-refresh displays can otherwise multiply both the pixels and frames rendered.
+// Keep explicit player settings in read() above these initial desktop defaults.
+const macApp = inApp() && typeof navigator !== 'undefined' && /Macintosh|Mac OS X/.test(navigator.userAgent || '');
 const OWN = {
   shadows: true,
   bloom: true,
   heat: true,
   flare: true,
   soft: true,
-  scale: 1,
+  scale: macApp ? 0.75 : 1,
   aa: true,
   supersample: 1,
   particle: 1,
   mesh: 1,
   texMip: 0,
   shader: 3,
-  shadow: 3,
+  shadow: macApp ? 2 : 3,
   shadowRange: 8,
   gamma: 0.5,
   level: -1,
   // frames per second the galaxy map and battles draw at most; 0 draws at the screen's own refresh rate
-  fpsCap: 0
+  fpsCap: macApp ? 60 : 0
 };
 
 function read() {

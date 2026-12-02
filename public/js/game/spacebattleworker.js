@@ -5,7 +5,8 @@ import { setTacticalRules } from './tacticalrules.js';
 import { loadMap } from '../ted.js';
 import { World, Player, Team, Unit, Squad, modelsForType, factionArtTypes, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
-import { unitDetail } from './desyncreport.js';
+import { unitDetail, hashCheckpoint } from './desyncreport.js';
+import { installSimMath } from './simmath.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { restore, snapshot } from './savegame.js';
 import { restoreBattleScripts } from './tacticalsave.js';
@@ -258,6 +259,8 @@ onmessage = async e => {
   globalThis.SWR_BASE = m.base;
   try {
     if (m.k === 'run') {
+      if (m.net && m.diagnosticApp) await installSimMath();
+      globalThis.SWR_DESKTOP_APP = !!m.diagnosticApp;
       globalThis.SWR_NOJOBS = !!m.nojobs;
       globalThis.SWR_SPAWN_JOBS = (sh, n) => postMessage({ k: 'spawnJobs', sh, n });
       globalThis.SWR_PAGE_ROUTES = !!m.pageroutes;
@@ -513,6 +516,7 @@ async function run(m) {
     if (wantHash) {
       const keep = { step: steps, ids: [], hs: [] };
       hash = stateHash(w, keep);
+      if (m.net && m.diagnosticApp) hashCheckpoint(w, keep);
       hashLog.push(keep);
       if (hashLog.length > 6) hashLog.shift();
     }
@@ -673,9 +677,14 @@ async function run(m) {
         }
       });
     } else if (c.k === 'replaylog') {
-      postMessage({ k: 'replaylog', id: c.id, step: steps, inputs: recording ? recording.inputs : null, checks: recording ? recording.checks : null });
-    }
-    else if (c.k === 'jobs') {
+      postMessage({
+        k: 'replaylog',
+        id: c.id,
+        step: steps,
+        inputs: recording ? recording.inputs : null,
+        checks: recording ? recording.checks : null
+      });
+    } else if (c.k === 'jobs') {
       if (w.ahead) w.ahead.on = !!c.on;
     } else if (c.k === 'resendAbilities') rec.sentAbilities.clear();
     else if (c.k === 'pace') {

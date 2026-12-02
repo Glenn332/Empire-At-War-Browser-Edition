@@ -6,37 +6,76 @@ const decodeTGA = buf => {
   return new ImageData(new Uint8ClampedArray(p.data.buffer), p.width, p.height);
 };
 
-function pixelsUrl(w, h, fill) {
-  const head = 14 + 108,
-    bytes = new Uint8Array(head + w * h * 4),
-    d = new DataView(bytes.buffer);
-  fill(bytes, head);
-  let seen = false;
-  for (let i = head + 3; i < bytes.length && !seen; i += 4) seen = bytes[i] !== 0;
-  if (!seen) {
-    const cv = document.createElement('canvas');
-    cv.width = w;
-    cv.height = h;
-    cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, head), w, h), 0, 0);
-    return cv.toDataURL();
-  }
-  d.setUint16(0, 0x4d42, true);
-  d.setUint32(2, bytes.length, true);
-  d.setUint32(10, head, true);
-  d.setUint32(14, 108, true);
-  d.setInt32(18, w, true);
-  d.setInt32(22, -h, true);
-  d.setUint16(26, 1, true);
-  d.setUint16(28, 32, true);
-  d.setUint32(30, 3, true);
-  d.setUint32(34, w * h * 4, true);
-  d.setUint32(54, 0x000000ff, true);
-  d.setUint32(58, 0x0000ff00, true);
-  d.setUint32(62, 0x00ff0000, true);
-  d.setUint32(66, 0xff000000, true);
-  d.setUint32(70, 0x73524742, true);
-  return 'data:image/bmp;base64,' + base64(bytes);
+// An icon as an uncompressed PNG, written by hand: quick to make, and every engine reads it. (It was a 32-bit
+// BITFIELDS BMP before, which Chromium decodes but macOS's ImageIO, and with it the macOS app's WebKit, does not:
+// every build-bar icon came out blank on the Mac.)
+const CRC = new Int32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c;
+});
+function crc32(bytes, from, to) {
+  let c = -1;
+  for (let i = from; i < to; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
 }
+
+function pixelsUrl(w, h, fill) {
+  const rgba = new Uint8Array(w * h * 4);
+  fill(rgba, 0);
+  const row = w * 4 + 1,
+    raw = h * row,
+    blocks = Math.max(1, Math.ceil(raw / 65535)),
+    zlen = 2 + raw + blocks * 5 + 4;
+  const out = new Uint8Array(8 + 25 + 12 + zlen + 12),
+    d = new DataView(out.buffer);
+  out.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  let o = 8;
+  const chunk = (type, len, write) => {
+    d.setUint32(o, len);
+    for (let i = 0; i < 4; i++) out[o + 4 + i] = type.charCodeAt(i);
+    write(o + 8);
+    d.setUint32(o + 8 + len, crc32(out, o + 4, o + 8 + len));
+    o += 12 + len;
+  };
+  chunk('IHDR', 13, at => {
+    d.setUint32(at, w);
+    d.setUint32(at + 4, h);
+    out.set([8, 6, 0, 0, 0], at + 8);
+  });
+  chunk('IDAT', zlen, at => {
+    out[at] = 0x78;
+    out[at + 1] = 0x01;
+    let p = at + 2,
+      a = 1,
+      b = 0,
+      left = raw,
+      src = 0;
+    // the scanlines (a 0 filter byte, then the row) in stored deflate blocks of at most 65535 bytes
+    let inRow = 0;
+    while (left > 0) {
+      const n = Math.min(65535, left);
+      left -= n;
+      out[p] = left ? 0 : 1;
+      d.setUint16(p + 1, n, true);
+      d.setUint16(p + 3, ~n & 0xffff, true);
+      p += 5;
+      for (let k = 0; k < n; k++) {
+        let v;
+        if (inRow === 0) v = 0;
+        else v = rgba[src++];
+        if (++inRow === row) inRow = 0;
+        out[p++] = v;
+        a = (a + v) % 65521;
+        b = (b + a) % 65521;
+      }
+    }
+    d.setUint32(p, ((b << 16) | a) >>> 0);
+  });
+  chunk('IEND', 0, () => {});
+  return 'data:image/png;base64,' + base64(out);
+}
+
 function base64(bytes) {
   if (bytes.toBase64) return bytes.toBase64();
   const parts = [];

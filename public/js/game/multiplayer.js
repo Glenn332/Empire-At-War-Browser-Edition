@@ -2,7 +2,7 @@ import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
-import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
+import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink, lanInfo } from '../net.js';
 
 // The host's space Battlefront Fighter size (Options, Tweaks), sent with the setup so every player's craft are the
 // size the host deals hits at.
@@ -96,10 +96,10 @@ export function parseJoinCode(text) {
   return m ? m[1] : null;
 }
 
-async function askJoinCode() {
+async function askJoinCode({ title = 'Join by Code', label = 'Code', example = 'qzbw4yqhd' } = {}) {
   const dlg = await openDialog('IDD_ENTER_GAME_PASSWORD_DIALOG', SCREEN);
   if (!dlg) {
-    const p = prompt('Enter the join code or invite link:');
+    const p = prompt(title === 'Join by Code' ? 'Enter the join code or invite link:' : `${title}:`);
     return p === null ? null : p;
   }
   const labels = [...dlg.el.querySelectorAll('[data-id="IDC_STATIC"]')];
@@ -108,19 +108,28 @@ async function askJoinCode() {
     if (el._setText) el._setText(text);
     else el.textContent = text;
   };
-  paint(labels[0], 'Join by Code');
-  paint(labels[1], 'Code');
+  paint(labels[0], title);
+  paint(labels[1], label);
   const box = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
   if (box) {
     box.maxLength = 300;
-    box.placeholder = 'qzbw4yqhd';
+    box.placeholder = example;
     box.spellcheck = false;
     box.focus();
   }
   dlg.setText('IDC_OK', 'Join');
   const cancel = dlg.def.controls.find(c => c.id === 'IDC_CANCEL_BUTTON'),
     ok = dlg.def.controls.find(c => c.id === 'IDC_OK');
-  const paste = cancel && ok && dlg.clone('IDC_CANCEL_BUTTON', 'IDC_SWR_PASTE_CODE', parseFloat(dlg.ctl('IDC_CANCEL_BUTTON').style.left) + (parseFloat(dlg.ctl('IDC_OK').style.left) - parseFloat(dlg.ctl('IDC_CANCEL_BUTTON').style.left)) / 2, null);
+  const paste =
+    cancel &&
+    ok &&
+    dlg.clone(
+      'IDC_CANCEL_BUTTON',
+      'IDC_SWR_PASTE_CODE',
+      parseFloat(dlg.ctl('IDC_CANCEL_BUTTON').style.left) +
+        (parseFloat(dlg.ctl('IDC_OK').style.left) - parseFloat(dlg.ctl('IDC_CANCEL_BUTTON').style.left)) / 2,
+      null
+    );
   if (paste) {
     paste.classList.remove('off');
     dlg.setText('IDC_SWR_PASTE_CODE', 'Paste');
@@ -133,14 +142,14 @@ async function askJoinCode() {
     const hint = () => {
       if (!box) return;
       box.value = '';
-      box.placeholder = 'Press Ctrl+V to paste';
+      box.placeholder = /Mac/i.test(navigator.platform || '') ? 'Press ⌘V to paste' : 'Press Ctrl+V to paste';
       box.focus();
     };
     dlg.on('IDC_SWR_PASTE_CODE', () => {
       if (!navigator.clipboard?.readText) return hint();
       navigator.clipboard.readText().then(text => {
         if (!box) return;
-        box.value = parseJoinCode(text) || text.trim();
+        box.value = (title === 'Join by Code' && parseJoinCode(text)) || text.trim();
         box.focus();
       }, hint);
     });
@@ -479,7 +488,11 @@ export async function openMultiplayer({
     if (lines.length > 100) lines.shift();
     show();
   };
-  const hall = new Hall(myName());
+  // the desktop app plays LAN games on the local network itself (src-tauri/src/lan.rs): the games of every app
+  // on the network are listed, and the host's app runs the game; in a browser LAN games stay private internet games
+  const lan = kind === 'lan' && inApp();
+  let lanPort = 0;
+  const hall = new Hall(myName(), { lan });
   hall.on('players', names =>
     dlg.list(
       'IDC_PLAYER_LIST',
@@ -532,7 +545,7 @@ export async function openMultiplayer({
     timer = 0,
     busy = false,
     shown = '';
-  const priv = kind === 'lan';
+  const priv = kind === 'lan' && !lan;
   const mapName = mapTitle;
   const campaigns = await multiplayerCampaigns();
   const campaignName = n => {
@@ -550,7 +563,20 @@ export async function openMultiplayer({
     }
     let failed = null;
     try {
-      games = (await listGames()).filter(g => !g.started);
+      if (lan) {
+        const info = await lanInfo();
+        lanPort = info.ok ? info.port : 0;
+        if (!lanPort) throw new Error('the LAN service is not running (another program may use ports 47810-47819)');
+        if (!shown) {
+          say(
+            info.addrs.length
+              ? `Your address on the network: ${info.addrs.map(a => a.ip).join(' or ')}. Games hosted on this network appear in the list by themselves.`
+              : 'This computer is not connected to a network.'
+          );
+          say('First time? Allow the app through the firewall when your system asks, or the other players cannot see you.');
+        }
+        games = info.games.filter(g => !g.started);
+      } else games = (await listGames()).filter(g => !g.started);
     } catch (e) {
       failed = e;
       games = [];
@@ -561,7 +587,13 @@ export async function openMultiplayer({
       key: g.id,
       label: g.name,
       parts: [
-        (g.locked ? '* ' : '') + g.name + (ours(g) ? '' : ' (other version)') + `  [${ids.get(g.id).label} #${ids.get(g.id).hash}]`,
+        (g.locked ? '* ' : '') +
+          g.name +
+          (g.mine ? ' (your game)' : '') +
+          (ours(g) ? '' : ' (other version)') +
+          (lan
+            ? `  ·  ${g.host || '?'} on ${g.platform === 'macos' ? 'Mac' : g.platform === 'windows' ? 'Windows' : g.platform || '?'}`
+            : `  [${ids.get(g.id).label} #${ids.get(g.id).hash}]`),
         typeLabel(g.mode),
         `${g.players}/${g.slots}`,
         g.mode === 'galactic' ? campaignName(g.map) : mapName(g.map),
@@ -588,7 +620,14 @@ export async function openMultiplayer({
     games.forEach((g, i) => els[i] && (els[i].title = detailLines(g, { version, data }).join('\n')));
     if (picked && games.some(g => g.id === picked.id)) list?.select(picked.id);
     else picked = null;
-    if (failed) say('The game list could not be reached: ' + failed.message);
+    if (lan) {
+      // larger, better spaced rows: the list is read from across the room as often as from the desk
+      const box = dlg.ctl('IDC_GAME_LIST');
+      if (box) box.style.fontSize = '1.12em';
+      for (const e of els) e.style.height = '1.8em';
+      for (const e of els) e.style.lineHeight = '1.8em';
+    }
+    if (failed) say((lan ? 'LAN: ' : 'The game list could not be reached: ') + failed.message);
     else if (!games.length) say(T('TEXT_LAN_NO_GAMES', 'No games are open. Host one, or wait for one to appear.'));
   };
   // each list fetch is a paid lobby-service request: skip it while the page is hidden and catch up when it's shown
@@ -600,21 +639,25 @@ export async function openMultiplayer({
     dlg.close();
   };
   if (!priv) {
-    timer = setInterval(() => !document.hidden && refresh(), 10000);
+    timer = setInterval(() => !document.hidden && refresh(), lan ? 2000 : 10000);
     document.addEventListener('visibilitychange', onShown);
   }
   refresh();
 
-  const enter = async (gameId, host, options = null, password = '') => {
+  const enter = async (gameId, host, options = null, password = '', server = null) => {
     if (busy) return;
     busy = true;
     storeName(myName());
     const net = new NetSession();
+    if (lan && !server) server = `http://127.0.0.1:${lanPort}`;
+    say(host ? 'Opening the game…' : 'Connecting to the game…');
     try {
-      await net.connect(gameId, { host, name: myName(), gated: true });
+      await net.connect(gameId, { host, name: myName(), gated: true, server });
     } catch (e) {
+      net.close();
       busy = false;
       say((host ? 'Could not open the game: ' : 'Could not join: ') + e.message);
+      if (lan && !host) say('Check that both computers are on the same network and that the firewall lets the app in.');
       return;
     }
     stop();
@@ -646,8 +689,40 @@ export async function openMultiplayer({
       back();
     }
   };
+  const byAddress = async () => {
+    const text = await askJoinCode({ title: 'Join by IP', label: 'Address', example: '192.168.1.20' });
+    const raw = String(text || '')
+      .trim()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '');
+    if (!raw) return;
+    const [addr, p] = raw.split(':'),
+      port = Number(p) || 47810;
+    if (!/^[A-Za-z0-9.-]+$/.test(addr)) return say('That is not a network address (for example 192.168.1.20).');
+    say(`Looking for the game at ${addr}:${port}…`);
+    let found;
+    try {
+      const ctl = new AbortController(),
+        t = setTimeout(() => ctl.abort(), 4000);
+      found = await fetch(`http://${addr}:${port}/info`, { cache: 'no-store', signal: ctl.signal }).then(r => r.json());
+      clearTimeout(t);
+    } catch {}
+    if (found?.app !== 'swr-lan')
+      return say(`No game app answered at ${addr}:${port}. Check the address, and that its firewall lets the app in.`);
+    const open = (found.games || []).filter(g => !g.started);
+    if (!open.length) return say(`${found.name || 'That player'} answered, but hosts no game yet.`);
+    const g = open[0];
+    if (g.version !== version || g.mod !== data) return detailLines(g, { version, data }).forEach(say);
+    let pw = '';
+    if (g.locked) {
+      pw = await askPassword();
+      if (pw === null) return;
+    }
+    enter(g.id, false, null, pw, `http://${addr}:${port}`);
+  };
   const byCode = async () => {
     if (busy) return;
+    if (lan) return byAddress();
     const text = await askJoinCode();
     if (text === null || !text.trim()) return;
     const id = parseJoinCode(text);
@@ -665,24 +740,30 @@ export async function openMultiplayer({
       return;
     }
     if (picked.version !== version || picked.mod !== data) {
-      say('That game runs a different version of the game or its data.');
+      detailLines(picked, { version, data }).forEach(say);
       return;
     }
     if (picked.players >= picked.slots) {
       say('That game is full.');
       return;
     }
+    if (picked.mine) {
+      say('That is your own game.');
+      return;
+    }
+    const server = lan ? `http://${picked.addr}:${picked.port}` : null;
     if (picked.locked) {
       const id = picked.id;
       askPassword().then(pw => {
-        if (pw !== null) enter(id, false, null, pw);
+        if (pw !== null) enter(id, false, null, pw, server);
       });
       return;
     }
-    enter(picked.id, false);
+    enter(picked.id, false, null, '', server);
   };
   dlg.on(K.host, async () => {
     if (busy) return;
+    if (lan && !lanPort) return say('The LAN service is not running, so a game cannot be hosted here.');
     const o = await hostOptions({ name: myName(), campaigns, landMaps, customMaps });
     if (o) enter(newGameId(), true, o);
   });
@@ -701,7 +782,9 @@ export async function openMultiplayer({
     (async () => {
       const listed = await listGames().catch(() => []);
       const g = Array.isArray(listed) ? listed.find(x => x && x.id === invited) : null;
-      const what = g ? `Join "${String(g.name).slice(0, 48)}", hosted by ${String(g.host).slice(0, 32)}?` : 'Join the game you were invited to?';
+      const what = g
+        ? `Join "${String(g.name).slice(0, 48)}", hosted by ${String(g.host).slice(0, 32)}?`
+        : 'Join the game you were invited to?';
       if (!(await confirmBox(what))) return;
       say('Joining the game you were invited to…');
       enter(invited, false);
@@ -713,7 +796,11 @@ export async function openMultiplayer({
     const anchor = dlg.ctl(K.join),
       f = dlg.ctl('IDC_SET_FILTER_BUTTON');
     const rowOf = (top, skip) =>
-      anchor ? [...anchor.parentNode.querySelectorAll('.dlg-btn')].filter(e => !skip.includes(e) && !e.hidden && Math.abs(px(e, 'top') - top) < 8) : [];
+      anchor
+        ? [...anchor.parentNode.querySelectorAll('.dlg-btn')].filter(
+            e => !skip.includes(e) && !e.hidden && Math.abs(px(e, 'top') - top) < 8
+          )
+        : [];
     let b = null;
     if (f && dlg.clone('IDC_SET_FILTER_BUTTON', 'IDC_SWR_JOIN_BY_CODE')) {
       f.hidden = true;
@@ -740,8 +827,9 @@ export async function openMultiplayer({
         next = Math.min(...row.map(e => px(e, 'left')).filter(x => x >= left + px(b, 'width')));
       const gap = Number.isFinite(prev) ? left - prev : 10,
         want = Math.max(...row.map(e => px(e, 'width')));
-      if (Number.isFinite(next) && Number.isFinite(want)) b.style.width = Math.max(px(b, 'width'), Math.min(want, next - gap - left)) + 'px';
-      dlg.setText('IDC_SWR_JOIN_BY_CODE', 'Join by Code');
+      if (Number.isFinite(next) && Number.isFinite(want))
+        b.style.width = Math.max(px(b, 'width'), Math.min(want, next - gap - left)) + 'px';
+      dlg.setText('IDC_SWR_JOIN_BY_CODE', lan ? 'Join by IP' : 'Join by Code');
       dlg.on('IDC_SWR_JOIN_BY_CODE', byCode);
     }
   }
@@ -1017,7 +1105,7 @@ async function openStaging(args) {
         data,
         kind,
         password: host ? options?.password || '' : '',
-        invites: host ? inviteLines(net.gameId, kind) : null,
+        invites: host && !net.local ? inviteLines(net.gameId, kind) : null,
         initial,
         resume: resumed,
         started: ib => {
@@ -1138,7 +1226,7 @@ async function openStaging(args) {
 
   const humans = () => slots.filter(s => s.kind === 'human');
   const listing = () =>
-    kind !== 'lan' &&
+    (kind !== 'lan' || net.local) &&
     net.setListing({
       name: st.name,
       host: name,
@@ -1943,13 +2031,15 @@ async function openStaging(args) {
     net.lock(false);
     publish();
   } else render();
-  const beat = host && kind !== 'lan' ? setInterval(listing, 30000) : 0;
+  const beat = host && (kind !== 'lan' || net.local) ? setInterval(listing, 30000) : 0;
   if (host && st.type === 'campaign' && !campaigns.some(c => !c.variants))
     addChat(
       '',
       'This game data has no multiplayer campaign: its single-player conquests are offered. Players on the host side play in co-op; other sides get the story of their own faction where the conquest has one.'
     );
-  if (host) {
+  if (host && net.local)
+    addChat('', 'Players on your network see this game in their LAN lobby. They can also use Join by IP with your address.');
+  else if (host) {
     for (const line of inviteLines(net.gameId, kind)) addChat('', line.text, line.copy);
   }
   return true;

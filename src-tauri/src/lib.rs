@@ -9,6 +9,8 @@ mod discord;
 mod fonts;
 mod gog;
 mod invite;
+#[cfg(desktop)]
+mod lan;
 mod nightly;
 mod procstats;
 mod report;
@@ -39,9 +41,22 @@ use vfs::{Game, View};
 const TAURI_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force_high_performance_gpu";
 const UNCAPPED: &str = "--disable-frame-rate-limit --disable-gpu-vsync";
-// the page needs inline and eval'd script (its own pages, Lua glue); it may reach any https or wss lobby
-// (custom ones too) and GitHub's release feed, but it can't be framed or post forms elsewhere
-const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://storage.ko-fi.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' data: blob: https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; frame-src 'self' blob: https://ko-fi.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'";
+// WKWebView does not reliably pass custom-scheme POST bodies to the scheme handler.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn save_bug_report(app: AppHandle, name: String, data: String) -> Result<Option<PathBuf>, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("invalid report data: {e}"))?;
+    if bytes.is_empty() {
+        return Err("the report is empty".into());
+    }
+    report::save(&app, &name, &bytes)
+}
+// LAN hosts have dynamic addresses, so connect-src must permit HTTP and WebSocket connections to them.
+// Script, frame and form destinations remain separately restricted.
+const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://storage.ko-fi.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' data: blob: https: wss: http: ws:; frame-src 'self' blob: https://ko-fi.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'";
 
 struct Opened {
     game: Arc<View>,
@@ -654,6 +669,12 @@ impl Server {
                 Err(error) => text(400, &error),
             };
         }
+        if p == "/api/lan/info" {
+            #[cfg(desktop)]
+            return json(&lan::info());
+            #[cfg(mobile)]
+            return json(&serde_json::json!({ "ok": false }));
+        }
         if p == "/api/app" {
             let i = app.package_info();
             return json(&serde_json::json!({ "name": i.name, "version": i.version.to_string() }));
@@ -786,12 +807,13 @@ impl Server {
                 if let Some(on) = arg("on") {
                     let on = on == "1";
                     if on != win.is_fullscreen().unwrap_or(false) {
-                        let _ = win.set_fullscreen(on);
+                        if let Err(e) = win.set_fullscreen(on) {
+                            return text(500, &format!("fullscreen: {e}"));
+                        }
                     }
                 }
-                return json(
-                    &serde_json::json!({ "fullscreen": win.is_fullscreen().unwrap_or(false) }),
-                );
+                let body = serde_json::to_vec(&serde_json::json!({ "fullscreen": win.is_fullscreen().unwrap_or(false) })).unwrap();
+                return send(200, body, "application/json", &[("Cache-Control", "no-store")]);
             }
             return json(&serde_json::json!({ "fullscreen": false }));
         }
@@ -855,6 +877,9 @@ impl Server {
             };
         }
         if p == "/api/save-report" {
+            if req.body().is_empty() {
+                return text(400, "the report is empty");
+            }
             let name = arg("name").unwrap_or_else(|| "bug-report.zip".into());
             return match report::save(app, &name, req.body()) {
                 Ok(path) => json(&serde_json::json!({ "path": path })),
@@ -1047,6 +1072,8 @@ pub fn run() {
     });
     let flags = format!("{flags} {}", std::env::var("SWR_ARGS").unwrap_or_default());
     let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![save_bug_report]);
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -1110,6 +1137,8 @@ pub fn run() {
         })
         .setup(move |app| {
             audio::name_sessions("Empire at War Browser Edition");
+            #[cfg(desktop)]
+            lan::start(app.package_info().version.to_string());
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                 .title("Empire at War Browser Edition")
                 .inner_size(1600.0, 900.0)

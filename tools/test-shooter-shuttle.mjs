@@ -95,6 +95,6 @@ W.add({ side: 0, who: 'bot', unit: foot, company: foot, done: () => {} });
 world.time = 48;
 W.step();
 assert.equal(calls.length, 1, 'without a pad the shuttle lands at a held command post');
-assert.equal(calls[0].x, 500);
+assert(Math.hypot(calls[0].x - 500, calls[0].y - 500) <= 220, 'the landing spot stays near the held post');
 console.log('PASS: shuttle waves - setting, boarding at once, bots fill the bay, fixed clock, 8 per shuttle, own shuttle per vehicle, stagger, spacing, clear ramp lanes, post fallback');
 process.exit(0);

@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { inApp } from '../platform.js';
 
 // The two occupation constants, read again only when another game's constants are loaded.
 const _occupationOf = { constants: null, radius: 1.2, turning: 0.2 };
@@ -33,7 +34,11 @@ export function formationSlots(entities, x, y) {
     }
     cx /= members.length;
     cy /= members.length;
-    members.sort((p, q) => Math.hypot(entities[p].x - cx, entities[p].y - cy) - Math.hypot(entities[q].x - cx, entities[q].y - cy));
+    // Equidistant members must keep their command order: last-bit differences
+    // between JavaScript engines otherwise swap their formation destinations.
+    const distance = i => Math.hypot(entities[i].x - cx, entities[i].y - cy);
+    const desktop = inApp() || globalThis.SWR_DESKTOP_APP === true;
+    members.sort((p, q) => desktop ? Math.round(distance(p) * 1e6) - Math.round(distance(q) * 1e6) || p - q : distance(p) - distance(q));
     const placed = [];
     members.forEach((i, k) => {
       const e = entities[i],

@@ -184,6 +184,15 @@ await loadIcons();
 const { db } = await import('../public/js/gamedata.js');
 db.t = key => (key === 'TEXT_LONG' ? 'Alpha beta gamma delta epsilon' : 'Close');
 const { openDialog } = await import('../public/js/game/dialogs.js');
+const scrolling = await openDialog('IDD_LAYOUT', {
+  scroll: { top: 90, bottom: 230 },
+  adjust: c => (c.id === 'IDC_IMAGE' ? { ...c, y: 250 } : null)
+});
+const pane = scrolling.el.querySelectorAll('.dlg-pane')[0];
+assert.equal(scrolling.ctl('IDC_IMAGE').parentNode, pane, 'A moved control stays inside the scrollable content');
+assert.equal(scrolling.ctl('IDC_IMAGE').style.top, '160px');
+assert.equal(scrolling.ctl('IDC_CLOSE').parentNode, scrolling.el, 'Footer buttons stay outside the scrolling content');
+scrolling.close();
 const dialog = await openDialog('IDD_LAYOUT', { nativeImages: true, nativeLists: true, nativeFonts: true });
 const label = dialog.ctl('IDC_LABEL'),
   list = dialog.ctl('IDC_LIST'),

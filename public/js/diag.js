@@ -50,6 +50,8 @@ export class Diag {
 
   attach(renderer, context) {
     this.info = renderer.info;
+    this.webgpuTiming = renderer.gpuTiming || null;
+    if (this.webgpuTiming) this.webgpuTiming.enabled = true;
     this.context = context;
     try {
       const gl = renderer.getContext(),
@@ -62,6 +64,8 @@ export class Diag {
   detach(renderer) {
     if (renderer && this.info !== renderer.info) return;
     this.info = null;
+    if (this.webgpuTiming) this.webgpuTiming.enabled = false;
+    this.webgpuTiming = null;
     this.context = () => ({});
     this.gpu = null;
   }
@@ -144,7 +148,7 @@ export class Diag {
       if (med && iv > med * 2.5 && iv - med > 12 && !document.hidden) this.record(iv, med, work);
       else if (med && iv > med * 1.6 && !document.hidden) {
         const top = [...this.stages].sort((a, b) => b[1] - a[1])[0];
-        const key = work > med && top ? top[0] : 'outside the game';
+        const key = work > med && top ? top[0] : 'unattributed (GPU, browser or scheduling)';
         const b = this.slow.by[key] || (this.slow.by[key] = { frames: 0, ms: 0 });
         b.frames++;
         b.ms = +(b.ms + iv).toFixed(1);
@@ -198,7 +202,7 @@ export class Diag {
     else if (slow && slow[1] > med * 1.5 && slow[1] > outside) cause = 'stage: ' + slow[0];
     else if (lateMs > 4 && lateMs > iv * 0.3) cause = 'file loaded mid-battle';
     else if (page && page.layout + page.forced > iv * 0.4) cause = 'page layout / paint (HUD elements)';
-    else cause = 'outside the game (browser)';
+    else cause = 'unattributed (GPU, browser or scheduling)';
     const h = {
       frame: this.frames,
       at: +((now - this.started) / 1000).toFixed(1),
@@ -230,9 +234,9 @@ export class Diag {
     }
     const secs = (performance.now() - this.started) / 1000;
     const average = Object.fromEntries([...this.total].map(([k, v]) => [k, +(v / this.frames).toFixed(2)]));
-    const gpu = this.gpuFrames
+    const gpu = this.webgpuTiming?.report() || (this.gpuFrames
       ? { averageMs: +(this.gpuTotal / this.gpuFrames).toFixed(2), worstMs: +this.gpuWorst.toFixed(1) }
-      : 'not available in this browser';
+      : 'not available in this browser');
     const lateLoads = this.tasks.map(t => ({ at: +((t.at - this.started) / 1000).toFixed(1), name: t.name, ms: t.ms }));
     const out = {
       gpu,

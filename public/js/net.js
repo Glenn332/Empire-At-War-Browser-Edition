@@ -1,4 +1,5 @@
 import { LOBBY } from './deploy.js';
+import { inApp } from './platform.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const DIRECT_TIMEOUT = 8000;
@@ -25,7 +26,7 @@ export function lobbyFromLink() {
   } catch {}
   if (!u || !/^https?:$/.test(u.protocol)) return null;
   const url = u.href.replace(/\/$/, '');
-  if (url === LOBBY || LOCAL.test(location.hostname) || LOCAL.test(u.hostname)) return (linkLobby = url);
+  if (url === LOBBY || (!inApp() && LOCAL.test(location.hostname)) || LOCAL.test(u.hostname)) return (linkLobby = url);
   let ok = false;
   try {
     ok = confirm(
@@ -42,12 +43,44 @@ export function lobbyUrl() {
     const s = localStorage.getItem('swr.lobby');
     if (s) return s.replace(/\/$/, '');
   } catch {}
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return 'http://localhost:8787';
+  if (!inApp() && LOCAL.test(location.hostname)) return 'http://localhost:8787';
   return LOBBY;
 }
 
+// The desktop app runs a small server of its own (src-tauri/src/lan.rs): it hosts LAN games, and it passes
+// the internet lobby's traffic on, so the macOS app (page origin swr://localhost) reaches the lobby exactly as
+// the Windows app (http://swr.localhost) does.
+export async function lanInfo() {
+  const r = await fetch('/api/lan/info', { cache: 'no-store' });
+  if (!r.ok) throw new Error('LAN service: ' + r.status);
+  return r.json();
+}
+let bridgePort = 0;
+let bridgeAsk = null;
+export function bridgeReady() {
+  if (!inApp()) return Promise.resolve(0);
+  if (bridgePort) return Promise.resolve(bridgePort);
+  // the server binds its port while the page loads: give it a few seconds
+  return (bridgeAsk ||= (async () => {
+    for (let i = 0; i < 20 && !bridgePort; i++) {
+      try {
+        const info = await lanInfo();
+        if (info.ok && info.port) bridgePort = info.port;
+      } catch {}
+      if (!bridgePort) await new Promise(r => setTimeout(r, 250));
+    }
+    bridgeAsk = null;
+    return bridgePort;
+  })());
+}
+// where a lobby is really reached: the official lobby goes through the app's bridge when there is one
+export function transport(base = lobbyUrl()) {
+  return inApp() && bridgePort && base === LOBBY ? `http://127.0.0.1:${bridgePort}/cloud` : base;
+}
+
 export async function listGames() {
-  const r = await fetch(lobbyUrl() + '/lobbies', { cache: 'no-store' });
+  await bridgeReady();
+  const r = await fetch(transport() + '/lobbies', { cache: 'no-store' });
   if (!r.ok) throw new Error('lobby service: ' + r.status);
   return r.json();
 }
@@ -114,14 +147,22 @@ class Link {
     this.peer = peer;
     this.mode = 'connecting';
     this.queue = [];
-    this.pc = new RTCPeerConnection({ iceServers: STUN });
+    // on a LAN the two machines see each other: no STUN, and the relay (the host's app) is close if it's needed
+    try {
+      this.pc = new RTCPeerConnection({ iceServers: session.local ? [] : STUN });
+    } catch (error) {
+      console.warn('[net] WebRTC unavailable; using lobby relay', error);
+      // The session installs this link after construction, before the relay handshake runs.
+      queueMicrotask(() => this.useRelay());
+      return;
+    }
     this.pc.onicecandidate = e => {
       if (e.candidate) this.signal({ ice: e.candidate.toJSON() });
     };
     this.pc.onconnectionstatechange = () => {
       const st = this.pc.connectionState;
       if (st === 'failed' && this.mode === 'connecting') this.useRelay();
-      else if ((st === 'failed' || st === 'closed') && this.mode === 'direct') this.session.lost(this.peer);
+      else if ((st === 'failed' || st === 'closed') && this.mode === 'direct') this.fallbackFromDirect();
     };
     if (initiator) {
       this.attach(this.pc.createDataChannel('game', { ordered: true }));
@@ -134,9 +175,12 @@ class Link {
     } else {
       this.pc.ondatachannel = e => (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel));
     }
-    this.timer = setTimeout(() => {
-      if (this.mode === 'connecting') this.useRelay();
-    }, DIRECT_TIMEOUT);
+    this.timer = setTimeout(
+      () => {
+        if (this.mode === 'connecting') this.useRelay();
+      },
+      session.local ? DIRECT_TIMEOUT / 2 : DIRECT_TIMEOUT
+    );
   }
 
   signal(d) {
@@ -144,6 +188,7 @@ class Link {
   }
 
   async onSignal(d) {
+    if (!this.pc) return;
     try {
       if (d.sdp) {
         await this.pc.setRemoteDescription(d.sdp);
@@ -167,7 +212,7 @@ class Link {
       if (m !== undefined) this.session.receive(this.peer, m);
     };
     dc.onclose = () => {
-      if (this.mode === 'direct') this.session.lost(this.peer);
+      if (this.mode === 'direct') this.fallbackFromDirect();
     };
   }
 
@@ -195,19 +240,27 @@ class Link {
     if (this.mode === 'connecting') return this.ready('relay');
     if (this.mode !== 'direct') return;
     this.mode = 'relay';
+    this.session.trace?.('link', { peer: this.peer, mode: 'relay' });
     try {
-      this.pc.close();
+      this.pc?.close();
     } catch {}
     this.session.emit('link', this.peer, 'relay');
+  }
+
+  fallbackFromDirect() {
+    if (this.session.ws?.readyState !== 1) return this.session.lost(this.peer);
+    this.session.out({ t: 'to', to: this.peer, d: { relay: true } });
+    this.forceRelay();
   }
 
   ready(mode) {
     if (this.mode !== 'connecting') return;
     clearTimeout(this.timer);
     this.mode = mode;
+    this.session.trace?.('link', { peer: this.peer, mode });
     if (mode === 'relay')
       try {
-        this.pc.close();
+        this.pc?.close();
       } catch {}
     for (const m of this.queue) this.send(m);
     this.queue = [];
@@ -238,7 +291,7 @@ class Link {
     clearTimeout(this.timer);
     try {
       this.dc?.close();
-      this.pc.close();
+      this.pc?.close();
     } catch {}
     this.mode = 'closed';
   }
@@ -258,9 +311,37 @@ export class NetSession extends Emitter {
     this.admitted = new Set();
     this.waits = new Map();
     this.tries = new Map();
+    this.traceEntries = [];
   }
 
-  connect(gameId, { host, name, gated = false }) {
+  trace(event, detail = {}) {
+    if (!inApp()) return;
+    this.traceEntries.push({ at: Date.now(), event, ...detail });
+    if (this.traceEntries.length > 512) this.traceEntries.shift();
+  }
+
+  diagnostics() {
+    return {
+      local: !!this.local,
+      host: !!this.host,
+      id: this.id,
+      links: [...this.links].map(([peer, link]) => ({
+        peer,
+        mode: link.mode,
+        connection: link.pc?.connectionState || null,
+        channel: link.dc?.readyState || null
+      })),
+      websocket: this.ws?.readyState ?? null,
+      events: this.traceEntries.slice()
+    };
+  }
+
+  // server: a LAN game's lobby, the host's app (http://<address>:<port>); without it, the internet lobby
+  async connect(gameId, { host, name, gated = false, server = null, timeoutMs = 20000 }) {
+    this.server = server ? String(server).replace(/\/$/, '') : null;
+    this.local = !!this.server;
+    this.trace('connect', { local: this.local, host: !!host });
+    if (!this.local) await bridgeReady();
     this.host = !!host;
     this.gated = this.host && !!gated;
     this.gameId = gameId;
@@ -268,17 +349,33 @@ export class NetSession extends Emitter {
     this.outbox = [];
     this.onHide = () => this.close();
     addEventListener('pagehide', this.onHide);
-    return new Promise((resolve, reject) => this.open(resolve, reject));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => fail(new Error('connection timed out; check the host address and firewall')), timeoutMs);
+      const fail = error => {
+        clearTimeout(timer);
+        this.close();
+        reject(error);
+      };
+      try {
+        this.open(id => {
+          clearTimeout(timer);
+          resolve(id);
+        }, fail);
+      } catch (error) {
+        fail(error);
+      }
+    });
   }
 
   open(resolve = null, reject = null) {
-    const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
+    const base = (this.server || transport()).replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
     const url =
       base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = e => {
       const msg = JSON.parse(e.data);
       if (msg.t === 'welcome') {
+        this.trace('welcome', { id: msg.id, resumed: this.id !== null });
         const first = this.id === null;
         this.id = msg.id;
         this.token = msg.token;
@@ -295,6 +392,7 @@ export class NetSession extends Emitter {
     };
     ws.onclose = e => {
       if (this.ws !== ws) return;
+      this.trace('websocket-close', { code: e.code });
       this.ping?.stop();
       this.ping = null;
       if (this.id === null) {
@@ -463,15 +561,18 @@ export class NetSession extends Emitter {
 }
 
 export class Hall extends Emitter {
-  constructor(name) {
+  // lan: the hall of the local network (the app's own server) rather than the internet one
+  constructor(name, { lan = false } = {}) {
     super();
     this.name = name;
+    this.lan = lan;
     this.closed = false;
-    this.connect();
+    bridgeReady().then(() => this.connect());
   }
   connect() {
     if (this.closed) return;
-    const ws = (this.ws = new WebSocket(lobbyUrl().replace(/^http/, 'ws') + '/hall?name=' + encodeURIComponent(this.name)));
+    const base = this.lan ? `http://127.0.0.1:${bridgePort}` : transport();
+    const ws = (this.ws = new WebSocket(base.replace(/^http/, 'ws') + '/hall?name=' + encodeURIComponent(this.name)));
     ws.onmessage = e => {
       let m;
       try {

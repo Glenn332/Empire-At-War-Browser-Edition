@@ -187,7 +187,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
 
   const humans = () => players.filter(p => p.kind === 'human');
   const listing = () => {
-    if (!net || !host || mp.kind === 'lan') return;
+    if (!net || !host || (mp.kind === 'lan' && !net.local)) return;
     net.setListing({
       name: mp.gameName,
       host: mp.name,
@@ -447,14 +447,14 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         ? 'You'
         : p.name || 'Player'
       : p.kind === 'you'
-      ? 'Your fleet'
-      : p.kind === 'human'
-        ? mine(p)
-          ? 'Your fleet'
-          : `${p.name}'s fleet`
-        : p.kind === 'open'
-          ? 'Open slot'
-          : `${AI_KINDS.find(k => k[0] === p.kind)[1]} ${i}`;
+        ? 'Your fleet'
+        : p.kind === 'human'
+          ? mine(p)
+            ? 'Your fleet'
+            : `${p.name}'s fleet`
+          : p.kind === 'open'
+            ? 'Open slot'
+            : `${AI_KINDS.find(k => k[0] === p.kind)[1]} ${i}`;
 
   const fleetRows = [];
   const typing = e => document.activeElement === e;
@@ -464,7 +464,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       edit = canEdit(p);
     const row = el(
       'div',
-      'ib-fleet' + (i === view.sel ? ' sel' : '') + (p.kind === 'open' ? ' open' : '') + (mine(p) ? ' mine' : '') + (watching(p) ? ' watch' : '')
+      'ib-fleet' +
+        (i === view.sel ? ' sel' : '') +
+        (p.kind === 'open' ? ' open' : '') +
+        (mine(p) ? ' mine' : '') +
+        (watching(p) ? ' watch' : '')
     );
     row.style.setProperty('--pc', colorOf(p, i));
     row.onclick = () => {
@@ -1060,7 +1064,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       }),
       net.on('closed', why => close(false, 'The connection to the game was lost (' + why + ').'))
     );
-    if (mp.kind !== 'lan') beat = setInterval(listing, 30000);
+    if (mp.kind !== 'lan' || net.local) beat = setInterval(listing, 30000);
   } else if (net) {
     offs.push(
       net.on('message', (from, m) => {

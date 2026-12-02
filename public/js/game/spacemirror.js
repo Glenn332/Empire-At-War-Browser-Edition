@@ -5,6 +5,7 @@ import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
 import { pageOverlay } from '../vfs.js';
+import { inApp } from '../platform.js';
 
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
@@ -72,8 +73,7 @@ export class SpaceMirror {
         const s = this.saves.get('p' + m.id);
         this.saves.delete('p' + m.id);
         s?.res(m.state);
-      }
-      else if (m.k === 'saved') {
+      } else if (m.k === 'saved') {
         const s = this.saves.get(m.id);
         this.saves.delete(m.id);
         if (s) {
@@ -109,6 +109,7 @@ export class SpaceMirror {
     this.worker.postMessage({
       ...start,
       k: 'run',
+      diagnosticApp: inApp(),
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs'),
       pageroutes: new URLSearchParams(location.search).has('pageroutes')
@@ -444,7 +445,9 @@ export class SpaceMirror {
     for (const [id, faction] of teams) if (!w.teams.some(t => t.id === id)) w.addTeam(new Team(id, faction));
     for (const [id, teamId, teamFaction, faction] of players) {
       const team =
-        w.teams.find(t => t.id === teamId) || (w.bystanders || []).map(p => p.team).find(t => t.id === teamId) || new Team(teamId, teamFaction);
+        w.teams.find(t => t.id === teamId) ||
+        (w.bystanders || []).map(p => p.team).find(t => t.id === teamId) ||
+        new Team(teamId, teamFaction);
       let player = this.playerById(id, null);
       if (!player) {
         player = new Player(id, team, { credits: 0, name: faction });
