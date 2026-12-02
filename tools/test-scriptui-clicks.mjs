@@ -53,6 +53,29 @@ assert.deepEqual(signals, [], 'Forced native activation retains callback and sou
 pause.click();
 assert.equal(game.paused, true);
 assert.deepEqual(signals, ['B_PLAY_PAUSE'], 'Real input emits one story signal after its callback');
+let silentForced = null;
+pause.onclick = () => {
+  silentForced = game.scriptClickSilent;
+};
+ui.click('b_play_pause', true);
+assert.equal(silentForced, true, 'A forced native click while paused is marked silent');
+let virtualPauses = 0,
+  commit = null,
+  committed = 0;
+const soundCount = sounds.length;
+pause.onclick = () => committed++;
+game.scriptPauseToggle = done => (++virtualPauses, (commit = done), true);
+ui.click('b_play_pause', true);
+assert.equal(virtualPauses, 1);
+assert.equal(game.paused, true, 'A pause trial leaves the galaxy paused');
+assert.equal(sounds.length, soundCount, 'and does not press or sound the native button');
+assert.equal(committed, 0);
+assert.equal(typeof commit, 'function', 'the trial gets the real press to carry out if the script never takes it back');
+commit();
+assert.equal(committed, 1, 'committing presses the native button once');
+assert.deepEqual(signals, ['B_PLAY_PAUSE'], 'as a forced press, with no story signal');
+assert.equal(ui.forcedNativeDepth, 0);
+delete game.scriptPauseToggle;
 pause.onclick = () => {
   game.paused = !game.paused;
   sounds.push('pause');
@@ -70,6 +93,7 @@ pause.onclick = () => {
 };
 assert.throws(() => ui.click('b_play_pause', true), /callback failed/);
 assert.equal(ui.forcedNativeDepth, 0, 'Callback failure restores input routing');
+assert(!game.scriptClickSilent, 'Callback failure restores sound routing');
 pause.onclick = () => {};
 pause.click();
 assert.equal(signals.length, 3);

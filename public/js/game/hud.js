@@ -708,7 +708,7 @@ export class CommandBar {
       if (!b.classList.contains('dis')) this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
     };
     b._press = () => {
-      this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
+      if (!this.game.scriptClickSilent) this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
       // story plots can wait on a command bar button (STORY_CLICK_GUI), as Thrawn's Revenge's Instant Action does
       this.game.tacticalStory?.clickGUI?.(name);
       if (onClick) onClick();
