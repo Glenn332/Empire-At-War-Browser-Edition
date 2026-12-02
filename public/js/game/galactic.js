@@ -220,6 +220,10 @@ export class GalacticGame {
     this.paused = false;
     this.galacticPauseCount = 0;
     this.userPaused = false;
+    this.scriptPauseBypass = false;
+    this.scriptPauseBypassTime = 0;
+    this.scriptClickAt = 0;
+    this.scriptClickSilent = false;
     this.fastForward = false;
     this.over = false;
     this.galactic = true;
@@ -910,6 +914,17 @@ export class GalacticGame {
     if (this.net) return;
     this.setFastForward(false);
     userPauseGalactic(this, on);
+  }
+  // A UI script that has to let its own threads run may force the pause button while the galaxy is paused (Age of
+  // Legends' build filters and Thrawn's Revenge's category filters do). Keep the galaxy paused and give only the story
+  // clock a short run instead, so the filter changes without the pause shell, music and click sounds flashing.
+  scriptPauseToggle() {
+    if (this.net) return false;
+    const recent = !!this.scriptClickAt && performance.now() - this.scriptClickAt < 2000;
+    if (!this.paused || (!this.scriptPauseBypass && !recent)) return false;
+    this.scriptPauseBypass = !this.scriptPauseBypass;
+    this.scriptPauseBypassTime = 0;
+    return true;
   }
   toggleMenu() {
     this.setFastForward(false);
@@ -1787,8 +1802,12 @@ export class GalacticGame {
       }
       if (pressed(e, 'PAUSE') && !this.net && !e.repeat) {
         e.preventDefault();
-        this.setUserPaused(!this.userPaused);
-        this.ui?.refresh?.();
+        // through the button, so story scripts hear the same click (Age of Legends tracks its own pause state this way)
+        if (this.ui?.pauseButton) this.ui.pauseButton.click();
+        else {
+          this.setUserPaused(!this.userPaused);
+          this.ui?.refresh?.();
+        }
       }
     });
     addEventListener('keyup', e => this.keys.delete(e.code));
@@ -3855,6 +3874,36 @@ export class GalacticGame {
     return (this._scroll ||= { x: 0, y: 0 });
   }
 
+  // The scripts run on game time, so their waits and timers stop with the galaxy, but they are still serviced:
+  // an XML click can run a mod's handler while paused. A filter script that forces the pause button only runs the
+  // story clock for a moment (scriptPauseToggle), so the galaxy itself stays paused.
+  updateStory(real) {
+    if (!this.paused) {
+      this.scriptPauseBypass = false;
+      this.scriptPauseBypassTime = 0;
+      this.scriptClickAt = 0;
+    }
+    const bypass = this.paused && this.scriptPauseBypass,
+      recentClick = this.paused && !!this.scriptClickAt && performance.now() - this.scriptClickAt < 500,
+      storyTime = (!this.paused || bypass) && !this.storyMovie?.pausesMode ? real * this.rate : 0;
+    this.story?.update(storyTime, bypass || recentClick, real);
+    if (bypass) {
+      if ((this.scriptPauseBypassTime += real) > 1) {
+        this.scriptPauseBypass = false;
+        this.scriptPauseBypassTime = 0;
+      }
+    } else if (this.scriptPauseBypass && this.paused && !this.storyMovie?.pausesMode) {
+      // A script that just asked for the pause bypass usually needs only a tenth of a second to change its filter:
+      // run that small slice now so the click takes effect in this frame instead of over the next several.
+      for (let i = 0; i < 6 && this.scriptPauseBypass && this.paused; i++) {
+        this.story?.update(1 / 30, true, 0);
+        this.scriptPauseBypassTime += 1 / 30;
+      }
+    }
+    // The build bar otherwise refreshes every quarter second, which would put back the delay this just removed.
+    if (recentClick || bypass || this.scriptPauseBypass) this.hudTimer = 0;
+  }
+
   frame(now) {
     if (this.modeSuspended) return;
     requestAnimationFrame(this.frame);
@@ -3962,9 +4011,7 @@ export class GalacticGame {
     if (this.battle && !this.net && this.advanceBattle(real)) return;
     if (this.net) this.net.pump();
     else if (!this.over) {
-      // the story scripts run on game time, so they stop with the galaxy (XML events such as clicks still fire)
-      const storyTime = this.paused || this.storyMovie?.pausesMode ? 0 : real * this.rate;
-      this.story?.update(storyTime, false, storyTime);
+      this.updateStory(real);
       storyMoviesDone(this.story);
       this.pendingBattle?.tick?.();
     }
@@ -4143,10 +4190,25 @@ export class GalacticGame {
     return true;
   }
 
+  // A paused script still handles GUI events in lockstep (a mod may unpause itself for a click); other holds stop it.
+  updateStoryNet(dt, held) {
+    if (!this.paused) {
+      this.scriptPauseBypass = false;
+      this.scriptPauseBypassTime = 0;
+      this.scriptClickAt = 0;
+    }
+    const bypass = this.paused && this.scriptPauseBypass;
+    this.story?.update(held && !bypass ? 0 : dt, false, this.paused || !held ? 1 / LOGIC_FPS : 0);
+    if (bypass && (this.scriptPauseBypassTime += dt) > 1) {
+      this.scriptPauseBypass = false;
+      this.scriptPauseBypassTime = 0;
+    }
+  }
+
   netStep(dt) {
     if (this.over) return;
     const held = this.paused || this.busy || this.held;
-    this.story?.update(held ? 0 : dt, false, held ? 0 : 1 / LOGIC_FPS);
+    this.updateStoryNet(dt, held);
     storyMoviesDone(this.story);
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
     if (this.pendingLinkedTactical) this.startNetLinked();

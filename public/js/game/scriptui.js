@@ -75,6 +75,7 @@ export class ScriptUI {
       );
       el.addEventListener('click', () => {
         if (!this.forcedNativeDepth && !el.disabled && !el.classList.contains('dis')) {
+          if (game.paused && String(name).toUpperCase() !== 'B_PLAY_PAUSE') game.scriptClickAt = performance.now();
           if (game.net) game.order({ c: 'ui', name, native: true });
           else game.story?.clickGUI(name);
         }
@@ -316,6 +317,7 @@ export class ScriptUI {
     // shown or hidden is each player's own view; whether the button works (enabled) is shared, so a click arriving from
     // another player is checked against that alone and runs the same everywhere
     if (!c || (!forced && ((!net && !s.visible) || !s.enabled))) return false;
+    if (!forced && !net && this.game.paused && key !== 'B_PLAY_PAUSE') this.game.scriptClickAt = performance.now();
     const own = !forced && !net && this.handlers?.get(key);
     if (own) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
@@ -382,12 +384,18 @@ export class ScriptUI {
     // player's screen only; the other players keep their own filters.
     const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
+    // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: keep the galaxy
+    // paused instead of flashing the pause shell, sounds and music.
+    if (forced && key === 'B_PLAY_PAUSE' && this.game.scriptPauseToggle?.()) return true;
     if (native) {
       this.forcedNativeDepth++;
+      const silent = this.game.scriptClickSilent;
+      if (this.game.paused) this.game.scriptClickSilent = true;
       try {
         native.click();
       } finally {
         this.forcedNativeDepth--;
+        this.game.scriptClickSilent = silent;
       }
       return true;
     }
