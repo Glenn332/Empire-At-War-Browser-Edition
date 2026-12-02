@@ -13,7 +13,26 @@ const MAX_HEARING_DISTANCE = 15000;
 const HEADPHONES_KEY = 'swr-audio-headphones';
 const VOICE_SATURATION = 1000;
 const VOICE_FLOOR = 0.2;
-const WEAPON_LOSS_QUIET = 20;
+
+// The kinds of lost hardpoint a player can have announced less often (Tweaks: "Limit repeated hardpoint-loss
+// announcements"). Each group keeps its own clock, so limiting the turbolasers never holds back an engine; a kind no
+// group names is one of the other systems. limit: ticked until the player chooses.
+export const LOSS_GROUPS = [
+  { id: 'lasers', label: 'Turbolasers and lasers', kinds: ['HARD_POINT_WEAPON_LASER'], limit: true },
+  { id: 'ion', label: 'Ion cannons', kinds: ['HARD_POINT_WEAPON_ION_CANNON'], limit: true },
+  {
+    id: 'launchers',
+    label: 'Missile and torpedo launchers',
+    kinds: ['HARD_POINT_WEAPON_MISSILE', 'HARD_POINT_WEAPON_TORPEDO'],
+    limit: true
+  },
+  { id: 'massdrivers', label: 'Mass drivers', kinds: ['HARD_POINT_WEAPON_MASS_DRIVER'], limit: true },
+  { id: 'engines', label: 'Engines', kinds: ['HARD_POINT_ENGINE'], limit: false },
+  { id: 'shields', label: 'Shield generators', kinds: ['HARD_POINT_SHIELD_GENERATOR'], limit: false },
+  { id: 'hangars', label: 'Hangars', kinds: ['HARD_POINT_FIGHTER_BAY'], limit: false },
+  { id: 'other', label: 'Other systems (tractor beams, gravity wells and the rest)', kinds: [], limit: false }
+];
+const lossGroup = kind => LOSS_GROUPS.find(g => g.kinds.includes(kind)) || LOSS_GROUPS[LOSS_GROUPS.length - 1];
 
 const storedHeadphones = () => {
   try {
@@ -56,8 +75,8 @@ export class Audio {
     this.fadeOut = 0;
     this.human = null;
     this.voiceUntil = 0;
-    this.quietWeaponLoss = false;
-    this.weaponLossUntil = 0;
+    this.lossLimit = { on: false, seconds: 20, groups: new Set(LOSS_GROUPS.filter(g => g.limit).map(g => g.id)) };
+    this.lossUntil = new Map();
     this.total = 0;
     this.seq = new Map();
     this.groups = new Map();
@@ -232,7 +251,7 @@ export class Audio {
     this.hud = [];
     this.hudUntil = 0;
     this.voiceUntil = 0;
-    this.weaponLossUntil = 0;
+    this.lossUntil.clear();
     this.human = null;
     this.menuOnly = false;
     this.movieUp = false;
@@ -704,16 +723,17 @@ export class Audio {
     return false;
   }
 
-  // A hardpoint of one of the player's ships was destroyed. With "Fewer weapon-loss announcements" (Tweaks) the
-  // fleet announces a lost weapon (turbolaser, ion cannon, missile or torpedo launcher, mass driver) at most once in
-  // WEAPON_LOSS_QUIET seconds, while a big ship sheds its batteries one by one; a lost engine, shield generator,
-  // hangar or any other system is always announced.
-  hardpointLost(player, name, from, weapon) {
+  // A hardpoint of one of the player's ships was destroyed. With "Limit repeated hardpoint-loss announcements"
+  // (Tweaks) on, each kind the player ticked (LOSS_GROUPS) is announced at most once in lossLimit.seconds across the
+  // fleet, while big ships shed their batteries one by one; the kinds left unticked are always announced.
+  hardpointLost(player, name, from, kind) {
     if (!(player && player === this.human)) return false;
-    if (weapon && this.quietWeaponLoss && this.ctx) {
+    const L = this.lossLimit,
+      group = lossGroup(String(kind || '').toUpperCase()).id;
+    if (L.on && L.groups.has(group) && this.ctx) {
       const now = this.ctx.currentTime;
-      if (now < this.weaponLossUntil) return false;
-      this.weaponLossUntil = now + WEAPON_LOSS_QUIET;
+      if (now < (this.lossUntil.get(group) ?? 0)) return false;
+      this.lossUntil.set(group, now + L.seconds);
     }
     return this.playFor(player, name, from);
   }
