@@ -18,17 +18,12 @@ const ship = (name, footprint) => ({
 const destroyer = ship('Destroyer', 480),
   corvette = ship('Corvette', 60);
 
-function callIn(types, { blocked = () => null, at = { x: 1000, y: -500 }, heading = 0 } = {}) {
-  const spawned = [],
-    p = {
-      factionName: 'Test',
-      faction: { str: () => '' },
-      reinforcements: [...types],
-      aiPool: []
-    };
-  const pool = types.map(type => ({ type, owner: 'plan' }));
-  p.aiPool.push(...pool);
-  const world = {
+// A battle as reinforceStep sees it. Every ship it brings in is still in hyperspace, on its way to where it was put
+// (hyper.tx, hyper.ty), as a ship is for the five seconds after a call-in.
+function battle({ blocked = () => null, heading = 0 } = {}) {
+  const units = [];
+  return {
+    units,
     min: { x: -20000, y: -20000 },
     max: { x: 20000, y: 20000 },
     popRoom: () => 999,
@@ -36,17 +31,30 @@ function callIn(types, { blocked = () => null, at = { x: 1000, y: -500 }, headin
     cantReinforce: (pl, x, y) => blocked(x, y),
     insidePrevention: () => false,
     spawn: (type, pl, x, y, h) => {
-      const e = { type, x, y, h };
-      spawned.push(e);
+      const e = { type, x, y, h, hyper: { tx: x, ty: y } };
+      units.push(e);
       return e;
     },
     bonusArrival() {},
     audio: { playFor() {} },
     onEvent() {}
   };
+}
+
+function callIn(types, opts = {}) {
+  const { world = battle(opts), at = { x: 1000, y: -500 } } = opts;
+  const p = {
+    factionName: 'Test',
+    faction: { str: () => '' },
+    reinforcements: [...types],
+    aiPool: []
+  };
+  const pool = types.map(type => ({ type, owner: 'plan' }));
+  p.aiPool.push(...pool);
+  const first = world.units.length;
   const st = { r: 0 };
   for (let tick = 0; tick < 200 && pool.length; tick++) World.prototype.reinforceStep.call(world, p, pool, at, st);
-  return { spawned, pool, p };
+  return { spawned: world.units.slice(first), pool, p };
 }
 
 const group = [destroyer, corvette, destroyer, corvette, corvette, corvette];
@@ -98,6 +106,23 @@ const dodged = callIn(group, {
 const moved = dodged.spawned.find(e => e.type === first.type && Math.abs(Math.hypot(e.x - first.x, e.y - first.y) - 500) < 1);
 assert(moved, 'the unit whose slot is blocked arrives on the ring 500 round it');
 assert.equal(dodged.spawned.length, group.length, 'and the rest of the group still arrives');
+
+// Two call-ins of one ship each at one point, the second while the first is still coming out of hyperspace (the
+// computer player's plans each bring their own ship in): the second does not come down on the first.
+{
+  const world = battle();
+  const [a] = callIn([destroyer], { world }).spawned,
+    [b] = callIn([destroyer], { world }).spawned;
+  assert.deepEqual([a.x, a.y], [1000, -500], 'the first ship lands on the call-in point');
+  const apart = Math.hypot(a.x - b.x, a.y - b.y);
+  assert(apart >= 2 * 480, `the second lands clear of the first, not on it (${apart.toFixed(0)} apart)`);
+  const [c] = callIn([corvette], { world }).spawned;
+  assert(Math.min(...[a, b].map(s => Math.hypot(s.x - c.x, s.y - c.y))) >= 480 + 60, 'and so does a third, smaller one');
+  // A ship that has landed is no longer in hyperspace: the arrival test proper (cantReinforce) is what keeps others off it.
+  for (const u of world.units) u.hyper = null;
+  const [d] = callIn([corvette], { world }).spawned;
+  assert.deepEqual([d.x, d.y], [1000, -500], 'once they have landed the point is left to the arrival test');
+}
 
 // Same call-in, same spots: the layout is part of the lockstep battle.
 assert.deepEqual(
