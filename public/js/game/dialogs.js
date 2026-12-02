@@ -943,8 +943,8 @@ export async function openDialog(
   const ctls = new Map(),
     sources = new Map(),
     refreshers = new Set(),
+    scrollControls = [],
     controlFont = (cid, kind, grow = false) => font(resource.controls.find(c => c.id === cid)?.fontOf || cid, kind, nativeFonts, id, grow);
-  const firstControl = el.children.length;
   for (const c0 of dlg.controls) {
     const c = (adjust && adjust(c0)) || c0;
     const text = /^TEXT_/.test(c.text) ? db.t(c.text) || '' : '';
@@ -1258,18 +1258,17 @@ export async function openDialog(
       d.hidden = true;
     }
     d.dataset.id = c.id;
+    if (scroll && c0.y >= scroll.top && c0.y < scroll.bottom) scrollControls.push(d);
     if (!ctls.has(c.id)) ctls.set(c.id, d);
     if (/^TEXT_/.test(c.text) && !sources.has(c.id)) sources.set(c.id, () => api._paintText(c.id, db.t(c.text)));
   }
   if (scroll) {
     const pane = box(el, 'dlg-pane', 0, scroll.top, dlg.w, scroll.bottom - scroll.top);
     pane._top = scroll.top;
-    for (const n of [...el.children].slice(firstControl, -1)) {
+    for (const n of scrollControls) {
       const y = parseFloat(n.style.top);
-      if (y >= scroll.top && y < scroll.bottom) {
-        n.style.top = y - scroll.top + 'px';
-        pane.appendChild(n);
-      }
+      n.style.top = y - scroll.top + 'px';
+      pane.appendChild(n);
     }
     box(pane, 'dlg-pane-end', 0, Math.max(0, ...[...pane.children].map(n => parseFloat(n.style.top) + parseFloat(n.style.height) || 0)) + 6, 1, 1);
   }
