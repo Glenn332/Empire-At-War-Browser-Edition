@@ -107,6 +107,23 @@ const moved = dodged.spawned.find(e => e.type === first.type && Math.abs(Math.hy
 assert(moved, 'the unit whose slot is blocked arrives on the ring 500 round it');
 assert.equal(dodged.spawned.length, group.length, 'and the rest of the group still arrives');
 
+// A ship pushed off its slot is no longer kept clear of the rest of its call-in by the formation. Here the first of two
+// destroyers finds its slot taken and can only come down on the ring point nearest the second's slot, 490 from it: the
+// second, still to come, then finds its own slot too close and searches round it.
+{
+  const [s1, s2] = callIn([destroyer, destroyer]).spawned;
+  const ring = Array.from({ length: 10 }, (_, i) => ({ x: s1.x - Math.cos(i * 0.6283185) * 500, y: s1.y - Math.sin(i * 0.6283185) * 500 }));
+  const near = ring.reduce((m, q) => (Math.hypot(q.x - s2.x, q.y - s2.y) < Math.hypot(m.x - s2.x, m.y - s2.y) ? q : m));
+  const pushed = callIn([destroyer, destroyer], {
+    blocked: (x, y) =>
+      Math.hypot(x - s1.x, y - s1.y) < 600 && Math.hypot(x - near.x, y - near.y) > 1 ? 'Something is in the way of the arrival' : null
+  }).spawned;
+  assert.equal(pushed.length, 2, 'both arrive');
+  assert(Math.hypot(pushed[0].x - near.x, pushed[0].y - near.y) < 1, 'the first is pushed off its slot to the one free ring point');
+  const apart = Math.hypot(pushed[0].x - pushed[1].x, pushed[0].y - pushed[1].y);
+  assert(apart >= 2 * 480, `and the second does not come down on it (${apart.toFixed(0)} apart)`);
+}
+
 // Two call-ins of one ship each at one point, the second while the first is still coming out of hyperspace (the
 // computer player's plans each bring their own ship in): the second does not come down on the first.
 {
