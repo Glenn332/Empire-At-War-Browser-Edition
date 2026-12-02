@@ -477,11 +477,10 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
   gun.style.top = parseFloat(fog.style.top || like.y) + 30 + 'px';
   gun.lastChild.textContent = 'Battlefront mode';
   gun.classList.toggle('on', !!st.shooter);
-  // multiplayer Battlefront: the host may keep the game listed and open while the battle runs
+  // multiplayer: the host may keep the game listed and open while the battle runs
   const hot = multiplayer ? fog.cloneNode(true) : null;
   const showHot = () => {
     if (!hot) return;
-    hot.hidden = !st.shooter;
     hot.classList.toggle('on', !!st.hotjoin);
   };
   gun.onclick = () => {

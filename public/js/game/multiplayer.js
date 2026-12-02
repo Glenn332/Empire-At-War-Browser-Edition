@@ -1179,7 +1179,7 @@ async function openStaging(args) {
     for (const s of slots) if (s.peer !== 0) s.ready = false;
   };
   const spaceTeams = () => !campaign() && !isLand(st.mapFile);
-  const hotjoinOn = () => !campaign() && !!st.shooter && !!st.hotjoin;
+  const hotjoinOn = () => !campaign() && !!st.hotjoin;
   const teamCount = () => (spaceTeams() ? MAX_TEAMS : 2);
   const usedTeams = () =>
     [...new Set(slots.filter(s => s.kind !== 'closed' && s.kind !== 'open' && s.team !== SPECTATOR_TEAM).map(s => s.team))].sort(
@@ -1279,9 +1279,14 @@ async function openStaging(args) {
         });
       } else if (m.k === 'kicked') leave('The host removed you from the game.');
       else if (m.k === 'hot' && m.setup) {
-        // the host's battle is already running: load straight into it
+        // the host's battle is already running: load straight into it (a lockstep battle comes with the host's save)
         note.textContent = 'Joining the battle...';
-        begin(m.setup);
+        if (!m.save) begin(m.setup);
+        else
+          unpackSave(m.save).then(
+            snap => begin({ ...m.setup, restore: snap }, +m.epoch || 0),
+            e => leave('The battle could not be read: ' + e.message)
+          );
       } else if (m.k === 'start') {
         // only a game this player said it was ready for
         if (!slots.find(s => s.kind === 'human' && s.peer === net.id)?.ready) return;
@@ -1702,7 +1707,7 @@ async function openStaging(args) {
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
       rows.push(['Battlefront mode', st.shooter ? yes : no]);
-      if (st.shooter) rows.push(['Hot join', st.hotjoin ? yes : no]);
+      if (!campaign()) rows.push(['Hot join', st.hotjoin ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -1943,10 +1948,12 @@ async function openStaging(args) {
 
   let started = false,
     hotSeats = null;
-  const begin = setup => {
+  const begin = (setup, epoch = 0) => {
     if (started) return;
     started = true;
     const hot = host && setup.hotjoin && hotSeats;
+    const stagingState = JSON.parse(JSON.stringify({ ...st, save: null }));
+    const hotJoin = hot ? { hot: { seats: hotSeats, version, data, password, st: stagingState, meta: kind !== 'lan' ? listingMeta() : null } } : {};
     if (host && !hot) net.lock(true);
     clearInterval(beat);
     for (const off of offs) off();
@@ -1954,13 +1961,13 @@ async function openStaging(args) {
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
     if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
-      const stagingState = JSON.parse(JSON.stringify({ ...st, save: null }));
-      const hotJoin = hot ? { hot: { seats: hotSeats, version, data, password, st: stagingState, meta: kind !== 'lan' ? listingMeta() : null } } : {};
       launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name, ...hotJoin } });
       return;
     }
     const link = !campaign() ? netFor() : { session: net, me: net.id, relaunch };
     if (setup.spectators) link.spectators = setup.spectators;
+    if (hot) Object.assign(link, hotJoin);
+    if (epoch) link.epoch = epoch;
     launch({ ...setup, net: link });
   };
 

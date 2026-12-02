@@ -1,6 +1,8 @@
-// Hot join for Battlefront battles (land and space): the host keeps the game listed while the battle runs. A player who
-// joins sees the battle's slots in the staging screen, takes an open one and loads straight into the running battle as
-// one more player on that slot's side. A player who leaves frees the slot again.
+// Hot join: the host keeps the game listed while the battle runs. A player who joins sees the battle's slots in the
+// staging screen, takes an open one and loads straight into the running battle on that slot's side. A player who
+// leaves frees the slot again. How a taken slot enters the battle depends on the mode (the binding): Battlefront
+// battles add the player to the running battle, lockstep battles put everyone back on the host's battle with the
+// slot's player now played by the one who took it.
 
 const LISTING_EVERY = 30000,
   WATCH_EVERY = 1000,
@@ -31,12 +33,31 @@ export function seatsFor(slots, players, usedTeams) {
   return seats;
 }
 
+// Battlefront (ShooterNet or SpaceNet on the host): the player joins as one more player of the slot's side.
+export function battlefrontBinding(net) {
+  return {
+    take(seat, peer, name) {
+      const player = net.game.setup.players[seat.player];
+      if (!player) return false;
+      player.peers = [...(player.peers || []), peer];
+      net.names?.set(peer, name);
+      net.session.send(peer, { k: 'hot', setup: net.setupFor() });
+      return true;
+    }
+  };
+}
+
 export class HotJoin {
-  // net: the battle's ShooterNet or SpaceNet (host side); hot: what the staging screen handed over
-  constructor(game, net, hot) {
+  // hot: what the staging screen handed over; the manager lives on it so it outlives a relaunched battle
+  static for(game, session, hot, binding) {
+    const manager = (hot.manager ||= new HotJoin(game, session, hot));
+    manager.attach(game, binding);
+    return manager;
+  }
+
+  constructor(game, session, hot) {
     this.game = game;
-    this.net = net;
-    this.session = net.session;
+    this.session = session;
     this.seats = hot.seats || [];
     this.version = hot.version;
     this.data = hot.data;
@@ -51,6 +72,12 @@ export class HotJoin {
     this.list();
     this.listTimer = setInterval(() => this.list(), LISTING_EVERY);
     this.watch = setInterval(() => this.check(), WATCH_EVERY);
+  }
+
+  attach(game, binding) {
+    this.game = game;
+    this.binding = binding;
+    this.session.relaunching = false;
   }
 
   taken() {
@@ -119,15 +146,11 @@ export class HotJoin {
   }
 
   take(seat, peer) {
-    const player = this.players()[seat.player];
-    if (!player) return;
     const name = this.names.get(peer) || 'Player';
+    if (!this.binding.take(seat, peer, name)) return this.showSlots(peer);
     this.browsing.delete(peer);
     seat.peer = peer;
     seat.name = name;
-    player.peers = [...(player.peers || []), peer];
-    this.net.names?.set(peer, name);
-    this.session.send(peer, { k: 'hot', setup: this.net.setupFor() });
     this.announce(`${name} joined the battle`);
     this.list();
     this.showAll();
@@ -138,8 +161,11 @@ export class HotJoin {
     this.names.delete(peer);
     const seat = this.seats.find(s => s.peer === peer);
     if (!seat) return;
-    const player = this.players()[seat.player];
-    if (player?.peers) player.peers = player.peers.filter(p => p !== peer);
+    if (this.binding.left) this.binding.left(seat, peer);
+    else {
+      const player = this.players()[seat.player];
+      if (player?.peers) player.peers = player.peers.filter(p => p !== peer);
+    }
     this.announce(`${seat.name || 'A player'} left the battle`);
     Object.assign(seat, { peer: null, was: seat.name, name: '' });
     this.list();
@@ -148,11 +174,13 @@ export class HotJoin {
 
   announce(text) {
     const g = this.game;
-    (g.shooter || g.spaceShooter)?.announce?.(text);
+    if (g.shooter || g.spaceShooter) (g.shooter || g.spaceShooter).announce?.(text);
+    else g.message?.(text);
   }
 
   check() {
     const g = this.game;
+    if (this.session.relaunching) return;
     if (g.modeSuspended) return this.dispose();
     if (g.over && this.open) this.close();
   }
@@ -175,11 +203,13 @@ export class HotJoin {
   }
 }
 
-// A player in a hot-join game leaves the game (and frees their seat) when they leave the battle.
+// A player in a hot-join game leaves the game (and frees their seat) when they leave the battle; a battle put back on
+// the host's (session.relaunching) hands the watch to the battle that replaces it.
 export function leaveWithBattle(game, session) {
+  session.relaunching = false;
   const watch = setInterval(() => {
     if (!game.modeSuspended) return;
     clearInterval(watch);
-    session.close();
+    if (!session.relaunching) session.close();
   }, WATCH_EVERY);
 }

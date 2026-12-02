@@ -12,7 +12,7 @@ import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, VOLLEY } from './spaceshooter.js';
 import { refreshMods } from './abilities.js';
 import { Hangar } from './hangar.js';
-import { HotJoin, leaveWithBattle } from './hotjoin.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -277,7 +277,7 @@ export class SpaceNet {
       S.on('message', (from, m) => this.hostMessage(from, m));
       S.on('join', (p, name) => this.names.set(p, String(name || 'Player ' + p).slice(0, 24)));
       S.on('leave', p => this.drop(p));
-      if (this.cfg.hot) this.hot = new HotJoin(this.game, this, this.cfg.hot);
+      if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);

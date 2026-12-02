@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { execute } from './commands.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
 import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
+import { HotJoin, leaveWithBattle } from './hotjoin.js';
 
 export const TURN = 3;
 export const CHAT_MAX = 160;
@@ -104,6 +105,10 @@ export class Lockstep {
       this.lost = true;
     });
     for (let n = 0; n < DELAY; n++) this.turns.set(n, []);
+    // hot join: players who took a slot wait here until the next turn puts everyone back on the host's battle
+    this.joins = [];
+    if (this.host && net.hot) this.hot = HotJoin.for(game, this.session, net.hot, this.hotBinding());
+    else if (!this.host && game.setup.hotjoin) leaveWithBattle(game, this.session);
     this.stalls = new StallLog(this);
     if (typeof window !== 'undefined') window.stallLog = this.stalls;
     this.pinger = setInterval(() => {
@@ -468,37 +473,69 @@ export class Lockstep {
   }
 
   canResync() {
-    const g = this.game,
-      s = g.setup || {};
-    return !!(
-      this.net.relaunch &&
-      g.world &&
-      !g.galactic &&
-      !g.over &&
-      !s.campaign &&
-      !s.linkedTactical &&
-      !this.noResync &&
-      (s.resyncs || 0) < MAX_RESYNCS
-    );
+    return this.canRelaunch() && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
   }
 
-  nextSetup() {
+  // the battle can be put back on a host snapshot: a skirmish battle that is still going
+  canRelaunch() {
+    const g = this.game,
+      s = g.setup || {};
+    return !!(this.net.relaunch && g.world && !g.galactic && !g.over && !s.campaign && !s.linkedTactical);
+  }
+
+  nextSetup(joins = null) {
     const { net, restore, keepReport, ...rest } = this.game.setup;
     const s = JSON.parse(JSON.stringify(rest));
-    s.resyncs = (s.resyncs || 0) + 1;
+    if (!joins) s.resyncs = (s.resyncs || 0) + 1;
     s.restoreSlot = -1;
+    // a player the computer took over stays the computer's in the relaunched battle
+    s.players.forEach((p, i) => {
+      if (p.human && this.player(i)?.human === false) {
+        p.human = false;
+        p.difficulty ||= 'medium';
+        delete p.peers;
+      }
+    });
+    for (const join of joins || []) this.seatJoin(s.players[join.player], join);
     return s;
   }
 
-  async sendState() {
+  // Hot join (host): a slot taken while the battle runs. The slot's player becomes the joining player's, or, when
+  // someone still plays it, the joining player plays it with them.
+  hotBinding() {
+    return {
+      take: (seat, peer, name) => {
+        if (!this.canRelaunch() || !this.game.setup.players[seat.player]) return false;
+        this.joins.push({ player: seat.player, peer, name });
+        return true;
+      },
+      // the leaving player's forces go to the computer through the 'left' order every machine runs
+      left: () => {}
+    };
+  }
+
+  seatJoin(p, { peer, name }) {
+    if (!p) return;
+    const live = [...(p.peers || [p.peer])].filter(x => x !== undefined && x !== null && (x === 0 || (this.peers.includes(x) && !this.gone.has(x))));
+    if (p.human && live.length) p.peers = [...live, peer];
+    else {
+      Object.assign(p, { human: true, peer, name });
+      delete p.peers;
+      delete p.left;
+    }
+  }
+
+  async sendState(joins = null) {
     try {
       const { snapshotNow, packSave } = await import('./savegame.js');
       const snap = await snapshotNow(this.game);
       const save = await packSave(snap);
       if (this.closed) return;
-      const setup = this.nextSetup(),
+      const setup = this.nextSetup(joins),
         to = this.epoch + 1;
-      this.session.broadcast({ k: 'resync', to, setup, save, report: this.reportText });
+      const joined = joins ? joins.map(j => j.name).join(', ') : '';
+      this.session.broadcast({ k: 'resync', to, setup, save, ...(joins ? { join: joined } : { report: this.reportText }) });
+      for (const j of joins || []) this.session.send(j.peer, { k: 'hot', setup, save, epoch: to });
       this.relaunch(setup, snap, to);
     } catch (e) {
       console.error('[lockstep] resync', e);
@@ -510,7 +547,8 @@ export class Lockstep {
     if (this.host || from !== 0 || this.closed || !(m.to > this.epoch) || !this.net.relaunch || !m.save || !m.setup) return;
     this.resyncing = true;
     if (typeof m.report === 'string' && m.report) this.showReport(m.report);
-    this.game.message("Loading the host's battle…", 'bad');
+    if (typeof m.join === 'string' && m.join) this.game.message(`${m.join.slice(0, 80)} joined the battle. Loading the host's battle…`);
+    else this.game.message("Loading the host's battle…", 'bad');
     import('./savegame.js')
       .then(({ unpackSave }) => unpackSave(m.save))
       .then(
@@ -545,6 +583,7 @@ export class Lockstep {
       console.warn('[lockstep] battle report', e);
     }
     this.close();
+    this.session.relaunching = true;
     this.net.relaunch({ ...setup, restore: snap, keepView: view, keepReport, net });
   }
 
@@ -565,6 +604,12 @@ export class Lockstep {
         this.resyncing = true;
         this.blocked = 'putting the battle back in agreement';
         this.sendState();
+        return false;
+      }
+      if (this.joins.length && this.host && this.canRelaunch()) {
+        this.resyncing = true;
+        this.blocked = 'bringing in a player';
+        this.sendState(this.joins.splice(0));
         return false;
       }
       if (this.host) {

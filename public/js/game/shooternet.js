@@ -1,6 +1,6 @@
 import { NetSession } from '../net.js';
 import { heightAt } from './terrain.js';
-import { HotJoin, leaveWithBattle } from './hotjoin.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
 const SNAP = { every: 1 / 15, delay: 0.15, keep: 12, drift: 0.5 },
   SEND = { every: 1 / 20, wait: 5 },
@@ -49,7 +49,7 @@ export class ShooterNet {
         this.release(p);
         this.stats.delete(p);
       });
-      if (this.cfg.hot) this.hot = new HotJoin(this.game, this, this.cfg.hot);
+      if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
