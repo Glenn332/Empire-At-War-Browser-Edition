@@ -8,6 +8,14 @@ import { leaveTo } from '../leaveguard.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
 
 const T = (id, fallback) => db.t(id) || fallback;
+
+// Skirmish starting credits range: GameConstants Min_/Max_Skirmish_Credits, with the maximum never below 15,000.
+export function skirmishCreditRange() {
+  const lo = Math.max(0, db.constants?.num('Min_Skirmish_Credits', 2000) ?? 2000),
+    hi = Math.max(15000, lo + 1000, db.constants?.num('Max_Skirmish_Credits', 15000) ?? 15000),
+    step = [500, 1000, 2500, 5000, 10000, 25000, 50000, 100000].find(n => (hi - lo) / n <= 400) || 250000;
+  return { lo, hi, step };
+}
 const POP_MAX = 10000,
   POP_STEP = 50,
   SETUP_KEY = 'swr-skirmish-setup';
@@ -420,10 +428,10 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
   if (!dlg) return;
   if (typeof st.shooter !== 'boolean') st.shooter = !!globalThis.shooterMode;
   const was = { ...st };
-  const LO = 2000,
-    HI = 15000,
-    toV = c => (c - LO) / (HI - LO),
-    toC = v => Math.round((LO + v * (HI - LO)) / 500) * 500;
+  const { lo: LO, hi: HI, step: STEP } = skirmishCreditRange(),
+    toV = c => Math.min(1, Math.max(0, (c - LO) / (HI - LO))),
+    toC = v => Math.min(HI, Math.max(LO, LO + Math.round((v * (HI - LO)) / STEP) * STEP));
+  st.credits = toC(toV(st.credits));
   const show = () => {
     dlg.slider('IDC_SKIRMISH_CREDITS_SLIDER', toV(st.credits), v => {
       st.credits = toC(v);
@@ -513,7 +521,7 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
       done(false);
     });
     dlg.on('IDC_DEFAULTS_BUTTON', () => {
-      st.credits = 6000;
+      st.credits = toC(toV(6000));
       st.popCap = 0;
       st.fog = true;
       st.shooter = false;

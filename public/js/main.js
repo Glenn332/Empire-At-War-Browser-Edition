@@ -69,7 +69,7 @@ import { TacticalMovies } from './game/tacticalmovies.js';
 import { loadPrioritySets } from './game/priorities.js';
 import { loadDialogs, openDialog } from './game/dialogs.js';
 import { Menus } from './game/menus.js';
-import { openLobby } from './game/lobby.js';
+import { openLobby, skirmishCreditRange } from './game/lobby.js';
 import { openMultiplayer } from './game/multiplayer.js';
 import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
@@ -2552,14 +2552,15 @@ async function boot() {
   );
   const getCredits = choices(
     $('pickCredits'),
-    [
-      [2000, '2,000'],
-      [4000, '4,000'],
-      [6000, '6,000'],
-      [8000, '8,000'],
-      [15000, '15,000']
-    ],
-    +(params.get('credits') || 6000)
+    (() => {
+      const { lo, hi } = skirmishCreditRange();
+      const picks = [...new Set([lo, 2000, 4000, 6000, 8000, 15000, 25000, 50000, 100000, hi])].filter(c => c >= lo && c <= hi);
+      return picks.sort((a, b) => a - b).map(c => [c, c.toLocaleString('en-US')]);
+    })(),
+    (() => {
+      const { lo, hi } = skirmishCreditRange();
+      return Math.min(hi, Math.max(lo, +(params.get('credits') || 6000)));
+    })()
   );
   const getPop = choices(
     $('pickPop'),
