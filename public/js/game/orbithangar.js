@@ -12,6 +12,10 @@ import { COL, label, keyTip } from './battlehud.js';
 //  - back, up, ahead: the lift-off camera (shares of the craft's size)
 export const WALK = { look: 0.0032, lift: 1.6, hover: 0.8, accel: 0.7, top: 0.85, clear: 3, fov: 70, back: 3.5, up: 1.4, ahead: 6 };
 
+// landing back on a pad, as in the space Battlefront: inside the hangar at no more than `speed` of the craft's top
+// speed, a glide of `glide` seconds to over the pad (turning to face the mouth) and `settle` seconds down onto it
+export const LAND = { speed: 0.55, glide: 1.8, settle: 1.2 };
+
 const _at = { x: 0, y: 0, z: 0 },
   _ahead = { x: 0, y: 0, z: 0 };
 
@@ -22,6 +26,7 @@ export class OrbitHangar {
     this.orbit = orbit;
     this.foot = null;
     this.lift = null;
+    this.landing = null;
     this.was = new Set();
   }
 
@@ -30,11 +35,12 @@ export class OrbitHangar {
   }
 
   // the side's station hangar with a craft ready on a pad, and the side's plan in the space battle
-  hangarOf(side) {
+  // (with `ready` false: whether or not a craft is ready)
+  hangarOf(side, ready = true) {
     const battle = this.orbit.battle,
       plan = battle?.plan.find(entry => entry.S.side === side),
       H = plan?.player && battle.director?.hangarOf?.(plan.player.team);
-    if (!H || H.gone || !H.slots.some((slot, i) => H.ready(i))) return null;
+    if (!H || H.gone || (ready && !H.slots.some((slot, i) => H.ready(i)))) return null;
     return { H, plan };
   }
 
@@ -43,18 +49,27 @@ export class OrbitHangar {
     const found = this.hangarOf(side),
       orbit = this.orbit;
     if (!found || orbit.phase !== 'land') return false;
-    const { H, plan } = found,
-      tall = H.F * FOOT.tall;
+    const { H, plan } = found;
     orbit.build();
     orbit.parked = null;
     orbit.openOrbitView();
-    orbit.phase = 'hangar';
     orbit.whiteness = 0;
-    H.group.visible = true;
-    this.foot = { H, plan, x: H.door.x + tall * 3, y: 0, yaw: 0, pitch: 0.18, face: 0, tall, near: -1, boom: 1, walker: new Walker(H.group, crewOf(plan.player.factionName), tall, plan.player.color) };
-    this.was.clear();
+    this.walkOn(H, plan, null);
     orbit.say('Hangar', `Walk to any fighter or bomber and press ${this.shooter.keyText('SHOOTER_ENTER')}`);
     return true;
+  }
+
+  // on foot in hangar H at `at` (hangar-local x, y, yaw), else by its back door
+  walkOn(H, plan, at) {
+    const tall = H.F * FOOT.tall;
+    this.end();
+    this.orbit.phase = 'hangar';
+    this.orbit.phaseTime = 0;
+    H.group.visible = true;
+    this.foot = { H, plan, x: at ? at.x : H.door.x + tall * 3, y: at ? at.y : 0, yaw: at ? at.yaw : 0, pitch: 0.18, face: at ? at.yaw : 0, tall, near: -1, boom: 1, walker: new Walker(H.group, crewOf(plan.player.factionName), tall, plan.player.color) };
+    this.was.clear();
+    // the key that landed may still be down
+    if (held(this.shooter.keys, 'SHOOTER_ENTER')) this.was.add('SHOOTER_ENTER');
   }
 
   end() {
@@ -249,7 +264,7 @@ export class OrbitHangar {
   // during the lift-off: behind and above the craft as the chase camera would be, but kept inside the hangar's
   // walls and roof (the chase camera eases on from here once the craft is out)
   liftCamera() {
-    const L = this.lift,
+    const L = this.lift || this.landing,
       orbit = this.orbit,
       craft = orbit.craft,
       camera = orbit.camera;
@@ -274,11 +289,122 @@ export class OrbitHangar {
     return true;
   }
 
-  // the craft is gone (shot down, or the player left space) before it was clear: free the pad
+  // the craft is gone (shot down, or the player left space) before it was clear or down: free the pad
   drop() {
-    if (this.lift?.slot.busy === 'player') this.lift.slot.busy = null;
+    for (const L of [this.lift, this.landing]) if (L?.slot.busy === 'player') L.slot.busy = null;
     this.lift = null;
+    this.landing = null;
     this.end();
+  }
+
+  // ---- landing back on a pad ----
+
+  // The pad the player's fighter may land on now: slow enough inside their side's hangar, an empty pad nearest it,
+  // else the nearest craft waiting on one (sent back to the stores). Null when not.
+  landPad(craft) {
+    const orbit = this.orbit;
+    if (!craft || craft.dead || orbit.command.ship || orbit.parked || this.lift || this.landing) return null;
+    const found = this.hangarOf(this.shooter.me, false);
+    if (!found) return null;
+    const { H } = found;
+    if (!H.inside(craft.x, craft.y, craft.z, -H.F * 0.2) || orbit.flight.speed > orbit.topSpeed() * LAND.speed) return null;
+    const at = H.toLocal(craft.x, craft.y, craft.z, {});
+    let best = -1,
+      bestScore = Infinity;
+    H.slots.forEach((slot, i) => {
+      if (slot.loading || slot.busy) return;
+      const score = (slot.x - at.x) ** 2 + (slot.y - at.y) ** 2 + (slot.type ? 1e12 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    });
+    return best >= 0 ? { ...found, i: best } : null;
+  }
+
+  // In orbit, each frame before the warship offer: a landing under way, or one asked for. True while landing (the
+  // enter key is then not the warship's).
+  landFrame() {
+    if (this.landing) return true;
+    const orbit = this.orbit,
+      pad = this.landPad(orbit.craft);
+    if (!pad || !orbit.command.pressed('SHOOTER_ENTER')) return false;
+    const { H, plan, i } = pad,
+      slot = H.slots[i],
+      craft = orbit.craft,
+      at = H.toLocal(craft.x, craft.y, craft.z, {});
+    if (slot.type) H.clear(i);
+    slot.busy = 'player';
+    this.landing = { H, plan, i, slot, t: 0, fx: at.x, fy: at.y, fz: at.z, heading: orbit.flight.heading, pitch: orbit.flight.pitch, x: at.x, y: at.y, z: at.z, rest: H.F * 0.35 };
+    orbit.say('Landing', '');
+    return true;
+  }
+
+  // the glide to over the pad and down onto it, stepped by the space battle through OrbitFlight.fighterStep
+  landStep(unit, dt) {
+    const L = this.landing,
+      H = L.H,
+      slot = L.slot,
+      orbit = this.orbit,
+      ease = k => k * k * (3 - 2 * k),
+      overZ = L.rest + H.F * 0.8;
+    L.t += dt;
+    let turn;
+    if (L.t < LAND.glide) {
+      const k = ease(L.t / LAND.glide);
+      L.x = L.fx + (slot.x - L.fx) * k;
+      L.y = L.fy + (slot.y - L.fy) * k;
+      L.z = L.fz + (overZ - L.fz) * k;
+      turn = k;
+    } else {
+      const k = ease(Math.min(1, (L.t - LAND.glide) / LAND.settle));
+      L.x = slot.x;
+      L.y = slot.y;
+      L.z = overZ + (L.rest - overZ) * k;
+      turn = 1;
+    }
+    const at = H.toWorld(L.x, L.y, L.z, _at),
+      heading = L.heading + Math.atan2(Math.sin(H.yaw - L.heading), Math.cos(H.yaw - L.heading)) * turn,
+      flight = orbit.flight;
+    unit.x = at.x;
+    unit.y = at.y;
+    unit.z = at.z;
+    unit.heading = flight.heading = heading;
+    unit.pitch = flight.pitch = L.pitch * (1 - turn);
+    unit.roll = flight.bank = 0;
+    unit.speed = flight.speed = 0;
+    flight.yawRate = flight.pitchRate = 0;
+    orbit.stick.x = orbit.stick.y = 0;
+    orbit.mouseX = orbit.mouseY = 0;
+    unit.syncObj();
+    if (L.t >= LAND.glide + LAND.settle) this.landed();
+  }
+
+  // down: the craft goes back on its pad (ready for anyone) and the player steps out beside it
+  landed() {
+    const L = this.landing,
+      orbit = this.orbit,
+      type = orbit.craft?.type;
+    this.landing = null;
+    orbit.removeCraft();
+    L.slot.busy = null;
+    if (type) L.H.stock(L.i, type);
+    this.walkOn(L.H, L.plan, { x: L.slot.x - L.H.F * 0.6, y: L.slot.y + L.H.F * 0.15, yaw: 0 });
+    orbit.say('Landed', 'Pick any craft to fly again');
+  }
+
+  // the orbit HUD's landing tip near the player's own hangar
+  paintDock(g, width, height, scale) {
+    const orbit = this.orbit,
+      craft = orbit.craft;
+    if (!craft || orbit.command.ship || this.lift) return;
+    const size = Math.round(13 * scale),
+      y = height * 0.68;
+    if (this.landing) return label(g, 'Landing', width / 2, y, { size, color: COL.text, align: 'center' });
+    const found = this.hangarOf(this.shooter.me, false);
+    if (!found || !found.H.inside(craft.x, craft.y, craft.z, found.H.F * 2)) return;
+    if (this.landPad(craft)) keyTip(g, this.shooter.keyText('SHOOTER_ENTER'), 'land on a pad', width / 2 - 60 * scale, y, { size });
+    else label(g, orbit.parked ? 'Your flier waits below' : 'Slow down to land', width / 2, y, { size, color: COL.text, align: 'center' });
   }
 
   paint(g, width, height, scale) {

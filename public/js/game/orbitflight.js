@@ -450,6 +450,11 @@ export class OrbitFlight {
     const craft = this.craft;
     if (!craft) return;
     if (craft.dead) return this.command.ship === craft ? this.command.leaveInSpace(true) : this.shotDown();
+    // landing back in the side's hangar (see orbithangar.js) takes the enter key before the warship offer
+    if (this.walk.landFrame()) {
+      this.burn = 0;
+      return;
+    }
     this.command.spaceFrame();
     if (this.command.ship) {
       this.burn = 0;
@@ -464,6 +469,7 @@ export class OrbitFlight {
     if (unit !== this.craft || this.phase !== 'orbit') return;
     // lifting off a hangar pad (see orbithangar.js)
     if (this.walk.lift) return this.walk.liftStep(unit, dt);
+    if (this.walk.landing) return this.walk.landStep(unit, dt);
     const T = ORBIT.turn,
       F = this.flight,
       keys = this.shooter.keys;
@@ -1095,7 +1101,7 @@ export class OrbitFlight {
       camera = this.camera;
     if (this.phase === 'ride') return this.placeRideCamera(real);
     if (this.phase === 'hangar') return this.walk.camera();
-    if (this.walk.lift && this.walk.liftCamera()) return;
+    if ((this.walk.lift || this.walk.landing) && this.walk.liftCamera()) return;
     if (!craft || !craft.obj) return;
     for (const view of [camera, this.backCamera])
       if (view.fov !== C.fov) {
@@ -1293,6 +1299,7 @@ export class OrbitFlight {
     this.paintCraft(g, height, scale);
     this.paintAltitude(g, width, height, scale);
     this.paintKeys(g, width, height, scale);
+    this.walk.paintDock(g, width, height, scale);
     this.command.paintOffer(g, width, height, scale);
   }
 
