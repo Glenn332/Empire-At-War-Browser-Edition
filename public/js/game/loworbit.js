@@ -16,6 +16,9 @@ export const LOW = {
   // its hull this high over the battlefield's middle, drawn this long (shares of the battlefield's side): a
   // capital ship a third of it, a frigate a fifth
   alt: 950,
+  // it climbs or sinks at `climb` to keep there, its underside `domeClear` over an enemy base shield
+  climb: 140,
+  domeClear: 250,
   length: { capital: 0.33, frigate: 0.2 },
   // coming down from where the space battle is drawn, and going back up
   descend: 9,
@@ -168,15 +171,26 @@ export class LowOrbit {
     return db.type(F?.list('Bombardment_Projectile')[0] || '') || null;
   }
 
-  // how high the hull hangs while down
-  lowZ() {
-    const sky = this.battle.sky;
-    return sky.ground(sky.center.x, sky.center.y) + LOW.alt;
+  // How high the hull hangs while down: `alt` over the battlefield's middle and over the ground below it, and its
+  // underside clear of any enemy base shield below (a ship inside the dome would be inside the shield).
+  hangZ(S) {
+    const sky = this.battle.sky,
+      w = this.land,
+      half = S.halfLength ?? 200,
+      below = S.below ?? 60;
+    let z = Math.max(sky.ground(sky.center.x, sky.center.y), sky.ground(S.x, S.y)) + LOW.alt;
+    for (const d of w.shields || []) {
+      if (w.ally(d.side, S.side)) continue;
+      const h = Math.max(0, Math.hypot(S.x - d.x, S.y - d.y) - half);
+      if (h >= d.r) continue;
+      z = Math.max(z, w.groundZ(d.x, d.y) + Math.sqrt(d.r * d.r - h * h) + below + LOW.domeClear);
+    }
+    return z;
   }
 
   step(S, dt) {
     S.t += dt;
-    const low = this.lowZ();
+    const low = this.hangZ(S);
     if (S.stage === 'descend') {
       const k = Math.min(1, S.t / LOW.descend),
         e = k * k * (3 - 2 * k);
@@ -188,7 +202,7 @@ export class LowOrbit {
         S.t = 0;
       }
     } else if (S.stage === 'down') {
-      S.z = low;
+      S.z += Math.max(-LOW.climb * dt, Math.min(LOW.climb * dt, low - S.z));
       this.move(S, dt, 1);
       this.guns(S);
       this.groundFire(S);
