@@ -1369,6 +1369,9 @@ class Game {
       this.renderer.addIdle(inst, o.type.str('Space_Model_Name'));
       if (inst.billboards.length) this.renderer.sceneryBillboards.push(inst);
     }
+    // (kept for modes that show the map's scenery their own way, e.g. a ride down to the planet, see orbitride.js)
+    const kept = { type: o.type, group: g, inst };
+    (this.scenery ||= []).push(kept);
     const particles = [];
     if (inst && effects)
       for (const px of inst.proxies || []) {
@@ -1396,6 +1399,7 @@ class Game {
       dead: false,
       remove: () => {
         this.renderer.scene.remove(g);
+        this.scenery = this.scenery.filter(a => a !== kept);
         for (const handle of particles) handle.stop();
         this.renderer.idlers = this.renderer.idlers.filter(a => a.inst !== inst);
         this.renderer.sceneryBillboards = this.renderer.sceneryBillboards.filter(a => a !== inst);

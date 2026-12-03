@@ -1,22 +1,27 @@
 import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
+import { SpaceFlight } from './orbitflight.js';
 
 // Orbital Battlefront: a fighter flown in the space battle (the Space Battlefront, see orbitlink.js) can dive down
 // to the land battle and climb back up, the same craft all the way.
 //  - down: flown nose down to the bottom of the space battle, the craft leaves it and comes out over the
 //    battlefield, under the place it is drawn in the sky above (see skybattle.js drawnOver), with its own wear
-//  - over the battlefield it flies as the land Battlefront flies its craft: the same model, guns, health and name,
-//    from the space craft's own type (landTypeOf)
+//  - over the battlefield it is the same model, guns, health and name, from the space craft's own type (landTypeOf),
+//    and the player flies it as in space, picking up where the dive left it (its pose, throttle and speed, see
+//    orbitflight.js)
 //  - up: held nose up at the fliers' ceiling, it leaves the battlefield and comes back into the space battle above
 //    the place it left, nose up, with its wear
 // DIVE: how near the bottom of the space battle (space units from its limit) the dive takes the craft down, how far
-// nose down it must be (radians), and where the hint first shows (space units from the limit)
+// nose down it must be (radians), where the hint first shows and where the planet's air starts (space units from
+// the limit: from there down the craft comes into it as a drop ship does on its way down, see orbitentry.js, and
+// out of it again climbing back up; at `edge` it is in the cloud the land battle is under at first), and how far
+// past the craft the eye keeps clear of the air (times the camera's distance to it)
 // CLIMB: how near the ceiling (world units) and how far nose up (the flier's pitch) the climb counts, how long it
 // must be held (s), and where the craft comes out in space (space units up from the bottom limit, its nose up, and
 // at least `inside` times the battle's turn-back margin in from its edges)
 
-const DIVE = { edge: 260, nose: -0.3, hint: 1100 };
+const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3 };
 const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 120, out: 500, pitch: 0.5, inside: 1.5 };
 
 const CUE_CSS = `
@@ -124,19 +129,31 @@ export class OrbitCraft {
 
   frame(dt) {
     if (this.busy || !this.link.ready || !this.battle) return this.cue(null);
-    if (this.link.inSpace) this.watchSpace();
-    else this.watchLand(dt);
+    if (this.link.inSpace) this.watchSpace(dt);
+    else {
+      this.link.entry.stop(this);
+      this.watchLand(dt);
+    }
   }
 
   // ---- down ----
 
-  watchSpace() {
+  watchSpace(dt) {
     const ss = this.link.space.spaceShooter,
       u = ss.me,
-      flying = ss.state === 'fly' && u && !u.dead && u.isFighter && !ss.lift;
-    if (!flying) return this.cue(null);
+      flying = ss.state === 'fly' && u && !u.dead && u.isFighter && !ss.lift,
+      E = this.link.entry;
+    if (!flying) {
+      E.stop(this);
+      return this.cue(null);
+    }
     const lim = ss.flightLimits.z,
-      below = lim + (u.z || 0);
+      below = lim + (u.z || 0),
+      k = clamp((DIVE.air - below) / (DIVE.air - DIVE.edge), 0, 1),
+      eye = ss.r.camera.position;
+    // into the planet's air on the way down (and out of it again climbing back up)
+    if (k > 0 && E.step(this, k, dt, Math.hypot(eye.x - u.x, eye.y - u.y, eye.z - (u.z || 0)) * DIVE.clear)) E.place(this, eye, u.heading || 0);
+    else E.stop(this);
     if (below < DIVE.edge && (u.pitch || 0) < DIVE.nose) return this.dive(ss, u);
     this.cue(below < DIVE.hint && (u.pitch || 0) < 0.1 ? 'The planet below: dive to fight over the surface' : null, 1 - below / DIVE.hint);
   }
@@ -155,15 +172,33 @@ export class OrbitCraft {
       at = { x: clamp(over.x, 200, top - 200), y: clamp(over.y, 200, top - 200) },
       heading = (u.heading || 0) + battle.theta,
       wear = { health: u.maxHealth > 0 ? u.health / u.maxHealth : 1, shield: u.maxShield > 0 ? (u.shield || 0) / u.maxShield : 1 },
-      from = { type: e?.isSquad ? e.type : u.type, name: e?.name || '' };
+      from = { type: e?.isSquad ? e.type : u.type, name: e?.name || '' },
+      F = this.link.space.world.flight(u),
+      fast = u.maxSpeed || 1,
+      fly = {
+        q: [ss.q.x, ss.q.y, ss.q.z, ss.q.w],
+        theta: battle.theta,
+        turn: ss.director.pilotTurn(u),
+        lift: F.lift,
+        roll: F.roll,
+        lo: u.minSpeed > 0 ? Math.min(u.minSpeed, fast * 0.6) / fast : 0.12,
+        throttle: ss.throttle,
+        speed: (u.speed || 0) / fast
+      };
     try {
-      const v = await this.flyIn(type, at, heading, wear);
+      const v = await this.flyIn(type, at, heading, wear, fly);
       if (!v) return;
       v.fromSpace = from;
       // out of the space battle: the craft left it (its copy over the battlefield goes quietly, see skymirror.js)
       u.leftSpace = true;
       ss.leave();
       this.link.space.world.removeUnit(u);
+      // down through the cloud on the land battle's side, the craft in front of the eye kept clear of it
+      this.link.entry.cloud(() => {
+        const cam = shooter.game.camera;
+        return cam && !v.dead ? Math.hypot(cam.position.x - v.x, cam.position.y - v.y, cam.position.z - (v.z || 0)) * DIVE.clear : 0;
+      });
+      this.link.entry.stop(this);
       this.link.goSurface();
       shooter.panel.style.display = 'none';
     } finally {
@@ -173,7 +208,7 @@ export class OrbitCraft {
 
   // The craft over the battlefield at `at`, the player in it as a deploy into a vehicle puts them in one (a pilot of
   // the side's first trooper class), high up and nose down.
-  async flyIn(type, at, heading, wear) {
+  async flyIn(type, at, heading, wear, fly) {
     const shooter = this.link.shooter,
       side = shooter.me,
       w = shooter.world,
@@ -194,6 +229,7 @@ export class OrbitCraft {
     v.health = Math.max(1, v.maxHealth * wear.health);
     if (v.maxShield > 0) v.shield = v.maxShield * wear.shield;
     shooter.possess(pilot.squad, pilot, false);
+    if (fly) v.handling = new SpaceFlight(fly);
     shooter.drive(squad);
     v.z = heightAt(w.terrain, v.x, v.y) + AIR.ceil;
     v.heading = heading;
@@ -283,6 +319,7 @@ export class OrbitCraft {
   }
 
   dispose() {
+    this.link.entry?.stop(this);
     for (const el of this.cues.values()) el.remove();
     this.cues.clear();
   }

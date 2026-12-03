@@ -12,6 +12,7 @@
 import { OrbitCraft } from './orbitcraft.js';
 import { OrbitAir } from './orbitair.js';
 import { OrbitRide } from './orbitride.js';
+import { OrbitEntry } from './orbitentry.js';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
 
@@ -52,6 +53,7 @@ export class OrbitLink {
     this.craft = new OrbitCraft(this);
     this.air = new OrbitAir(this);
     this.ride = new OrbitRide(this);
+    this.entry = new OrbitEntry(this);
     this.watching = false;
     this.open();
   }
@@ -128,15 +130,16 @@ export class OrbitLink {
     const doc = this.frameEl.contentDocument,
       script = doc.createElement('script');
     script.type = 'module';
-    script.textContent = `import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
+    script.textContent = `import * as THREE from 'three';
+import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
 import { orderMove } from '${new URL('./orders.js', import.meta.url).href}';
 import { TroopBay } from '${new URL('./troopbay.js', import.meta.url).href}';
 import { loadModel, lighting, planetLighting } from '${new URL('../model.js', import.meta.url).href}';
-window.orbitalSpace = { db, orderMove, TroopBay, loadModel, lighting, planetLighting };`;
+window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting };`;
     doc.head.appendChild(script);
   }
 
-  // those, once loaded: { db, orderMove, TroopBay, loadModel, lighting, planetLighting }
+  // those, once loaded: { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting }
   get lib() {
     return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }
@@ -220,6 +223,7 @@ window.orbitalSpace = { db, orderMove, TroopBay, loadModel, lighting, planetLigh
     this.craft.frame(dt);
     this.air.frame();
     this.ride.frame(dt);
+    this.entry.frame();
     const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
@@ -229,6 +233,7 @@ window.orbitalSpace = { db, orderMove, TroopBay, loadModel, lighting, planetLigh
     this.craft.dispose();
     this.air.dispose();
     this.ride.dispose();
+    this.entry.dispose();
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

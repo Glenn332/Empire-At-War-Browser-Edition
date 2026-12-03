@@ -1078,7 +1078,8 @@ export class Shooter {
   }
 
   pilotStep(u, dt) {
-    if (u.pilot === this.A) return this.airStep(u, dt);
+    // (a craft with handling of its own, e.g. one flown down from a space battle, see orbitflight.js, flies by it)
+    if (u.pilot === this.A) return u.handling && !this.A.land ? u.handling.step(u, dt, this) : this.airStep(u, dt);
     const w = this.world,
       P = u.pilot;
     u.path.length = 0;
@@ -3432,6 +3433,12 @@ export class Shooter {
     return !!v && !v.dead && v.flies && !!v.fromSpace && v.pilot === this.A;
   }
 
+  // The handling of its own of the craft the player flies (see orbitflight.js), while it flies; null when it has none.
+  ownHandling() {
+    const v = this.rideQ?.members[0];
+    return this.state === 'alive' && v && !v.dead && v.handling && v.pilot === this.A && !this.A.land ? v.handling : null;
+  }
+
   touchDown() {
     if (this.A.land) return;
     this.A.land = { t: 0 };
@@ -5173,7 +5180,9 @@ export class Shooter {
       A.yaw = lead.heading;
       lead.pilot = A;
       this.pitch = 0.15;
-      this.note(
+      if (lead.handling)
+        this.note(`${this.nameOf(lead.type)}: mouse to fly, A D roll, Q E turn, W S throttle, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_ENTER')} to set down`);
+      else this.note(
         `${this.nameOf(lead.type)}: mouse to steer and climb, W S speed, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_DODGE')} barrel roll, ${this.keyText('SHOOTER_JUMP')} ${this.keyText('SHOOTER_CROUCH')} up and down, ${this.keyText('SHOOTER_ENTER')} to get out`
       );
     } else {
@@ -8424,6 +8433,9 @@ export class Shooter {
         k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : this.scopeIn && !this.seatOf() ? SCOPE.rifleSens : 0.45) * C.ads : 1) * C.sens;
       // mouse aim assist (a setting): slower over or near a foe
       const a = C.mouseAssist && this.state === 'alive' && !this.seatOf() && this.assistNow() ? MOUSE_ASSIST.slow : 1;
+      // (a craft with handling of its own takes the mouse as its stick)
+      const own = this.ownHandling();
+      if (own) return own.mouse(e.movementX, e.movementY);
       this.yaw = wrap(this.yaw - e.movementX * SENS * k * a);
       this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * a * (C.invert ? -1 : 1)));
     });
@@ -8951,7 +8963,10 @@ export class Shooter {
         A.yaw = this.yaw;
         A.pitch = this.pitch;
         A.boost = held(k, 'SHOOTER_SPRINT') && f > 0;
-        if (P.dodge && !A.barrel) A.barrel = { t: 0, dir: s < 0 ? -1 : 1 };
+        if (lead.handling && !A.land) {
+          const yawKeys = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
+          lead.handling.input({ roll: s, yaw: yawKeys, faster: f > 0, slower: f < 0, boost: held(k, 'SHOOTER_SPRINT') }, real, null);
+        } else if (P.dodge && !A.barrel) A.barrel = { t: 0, dir: s < 0 ? -1 : 1 };
       }
       P.dodge = false;
     } else {
@@ -9074,8 +9089,12 @@ export class Shooter {
     this.shake *= Math.exp(-real * 8);
     const floor = heightAt(w.terrain, cam.position.x, cam.position.y) + 2;
     if (cam.position.z < floor) cam.position.z = floor;
-    cam.up.set(0, 0, 1);
-    cam.lookAt(cam.position.x + d.x, cam.position.y + d.y, cam.position.z + d.z);
+    const own = seat && this.ownHandling();
+    if (own) own.view(cam, d, real, seat, w.terrain);
+    else {
+      cam.up.set(0, 0, 1);
+      cam.lookAt(cam.position.x + d.x, cam.position.y + d.y, cam.position.z + d.z);
+    }
     // First person dodge roll: the view dips and tilts with the roll instead of turning over.
     if (fp && this.rigLive && this.rig?.rollW > 0) {
       cam.rotateX(this.rig.camTilt.pitch);

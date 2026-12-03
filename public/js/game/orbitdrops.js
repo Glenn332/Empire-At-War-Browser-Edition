@@ -30,6 +30,8 @@ export const DROP = {
   // warships drawn round it (land units)
   ride: 560,
   room: 90,
+  // a transport launched from a warship (or station) starts this far (space units) under its hull, clear of it
+  under: 40,
   // the landing shuttle takes over at least this high over the ground (land units): the last of the way down, out
   // of the cloud it came into at the end of its dive (see orbitride.js), is a long one
   entry: 2200
@@ -180,18 +182,34 @@ export class OrbitDrops {
         best = u;
       }
     }
-    if (best) return { x: best.x, y: best.y, z: best.z, jump: false };
+    if (best) return this.underHulls({ x: best.x, y: best.y, z: best.z || 0, jump: false }, to);
     const home = plan.home || this.battle.O,
       dx = home.x - to.x,
       dy = home.y - to.y,
       d = Math.hypot(dx, dy) || 1,
       w = space;
-    return {
+    return this.underHulls({
       x: Math.max(w.min.x + 200, Math.min(w.max.x - 200, to.x + (dx / d) * DROP.reach)),
       y: Math.max(w.min.y + 200, Math.min(w.max.y - 200, to.y + (dy / d) * DROP.reach)),
       z: 0,
       jump: true
-    };
+    }, to);
+  }
+
+  // A start under every hull over it or over the straight way from it to the drop's place (warships, stations,
+  // whoever's), so the transport flies under them, not through them: it takes its own size off that too when it is
+  // made (see launch).
+  underHulls(at, to) {
+    const dx = to.x - at.x,
+      dy = to.y - at.y,
+      len2 = dx * dx + dy * dy || 1;
+    for (const o of this.space.units) {
+      if (o.dead || o.isFighter || o.dropFor) continue;
+      const r = o.visualRadius || o.radius || 0,
+        k = Math.max(0, Math.min(1, ((o.x - at.x) * dx + (o.y - at.y) * dy) / len2));
+      if (r > 0 && Math.hypot(o.x - at.x - dx * k, o.y - at.y - dy * k) < r + DROP.under * 2) at.z = Math.min(at.z, (o.z || 0) - r - DROP.under);
+    }
+    return at;
   }
 
   // One step of the space battle (inside its tick; over an Orbital Battlefront each land frame, by the space
@@ -258,7 +276,7 @@ export class OrbitDrops {
       unit = this.space.spawn(this.spaceType(D.type), this.spacePlayer(D.plan), from.x, from.y, heading, from.jump ? { hyperspace: true } : {});
     if (unit) {
       if (unit.garrison) unit.garrison.length = 0;
-      if (!from.jump && from.z) unit.z = from.z;
+      if (from.z < 0) unit.z = from.z - (unit.visualRadius || unit.radius || 0);
       unit.dropFor = D;
       if (hold) {
         unit.noAI = true;
