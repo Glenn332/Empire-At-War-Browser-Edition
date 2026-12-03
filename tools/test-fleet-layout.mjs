@@ -1,3 +1,5 @@
+// The fleet formation (fleetlayout.js arrange) a side's ships take at the start of a campaign space battle and that a
+// computer player's call-in takes, laid out with the base game's ships and their models.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
@@ -9,82 +11,182 @@ globalThis.fetch = async input => {
     data = key && archive.read(key);
   return new Response(data ? new Uint8Array(data) : null, { status: data ? 200 : 404 });
 };
-const { loadGameData } = await import('../public/js/gamedata.js');
+const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
-const { arrange, smallCraftOrder } = await import('../public/js/game/campaignbattle.js');
-const T = (name, cls) => ({
-  name,
-  has: k => k === 'Ship_Class' || k === 'Space_Model_Name',
-  str: k => (k === 'Ship_Class' ? cls : k === 'Space_Model_Name' ? 'NO_SUCH_MODEL.ALO' : ''),
-  num: (k, d) => d,
-  list: () => [],
-  tuples: () => []
+const { preloadModels, getModelData, buildModel } = await import('../public/js/model.js');
+const { arrange, footprint, shipClass } = await import('../public/js/game/campaignbattle.js');
+
+const T = n => {
+  const t = db.type(n);
+  assert(t, n);
+  return t;
+};
+const names = [
+  'Star_Destroyer',
+  'Victory_Destroyer',
+  'Acclamator_Assault_Ship',
+  'Tartan_Patrol_Cruiser',
+  'Broadside_Class_Cruiser',
+  'TIE_Fighter_Squadron',
+  'TIE_Bomber_Squadron',
+  'Imperial_Landing_Craft',
+  'Calamari_Cruiser',
+  'Nebulon_B_Frigate',
+  'Corellian_Corvette'
+];
+await preloadModels(
+  names
+    .flatMap(n => [
+      T(n).str('Space_Model_Name'),
+      ...T(n)
+        .list('Squadron_Units')
+        .map(f => db.type(f)?.str('Space_Model_Name'))
+    ])
+    .filter(Boolean)
+);
+const fleet = spec => Object.entries(spec).flatMap(([n, k]) => Array.from({ length: k }, () => ({ type: T(n) })));
+
+// Where a unit's hull is, seen from above, for a unit put at x,y facing `facing`: the model's nose points along its
+// -Y axis and its left side along +X (the sim turns a model by its heading plus a right angle). A squadron takes its
+// footprint round its origin. In the formation's own frame: along the heading, and to its left.
+function hullAt(o, at, facing) {
+  const t = o.u.type,
+    m = getModelData(t.str('Space_Model_Name')),
+    dx = o.x - at.x,
+    dy = o.y - at.y,
+    along0 = dx * Math.cos(facing) + dy * Math.sin(facing),
+    left0 = -dx * Math.sin(facing) + dy * Math.cos(facing);
+  if (!m) {
+    const [len, beam] = footprint(t);
+    return { o, along: along0, left: left0, a: len / 2, b: beam / 2, cls: shipClass(t) };
+  }
+  const { min, max } = buildModel(m, { headless: true }).box,
+    k = t.num('Scale_Factor', 1);
+  return {
+    o,
+    along: along0 - ((max.y + min.y) * k) / 2,
+    left: left0 + ((max.x + min.x) * k) / 2,
+    a: ((max.y - min.y) * k) / 2,
+    b: ((max.x - min.x) * k) / 2,
+    cls: shipClass(t)
+  };
+}
+const laid = (list, at = { x: 0, y: 0 }, facing = 0) => arrange(list, at, facing).map(o => hullAt(o, at, facing));
+const overlaps = hulls => {
+  const out = [];
+  for (let i = 0; i < hulls.length; i++)
+    for (let j = i + 1; j < hulls.length; j++) {
+      const p = hulls[i],
+        q = hulls[j];
+      if (Math.abs(p.along - q.along) < p.a + q.a && Math.abs(p.left - q.left) < p.b + q.b)
+        out.push(`${p.o.u.type.name}/${q.o.u.type.name}`);
+    }
+  return out;
+};
+const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
+
+const empire = fleet({
+  Star_Destroyer: 5,
+  Victory_Destroyer: 4,
+  Acclamator_Assault_Ship: 3,
+  Tartan_Patrol_Cruiser: 4,
+  Broadside_Class_Cruiser: 2,
+  TIE_Fighter_Squadron: 4,
+  TIE_Bomber_Squadron: 2,
+  Imperial_Landing_Craft: 3
 });
-const cap = T('Cap', 'Capital'),
-  frig = T('Frig', 'Frigate'),
-  fight = T('Fight', 'Fighter'),
-  bomb = T('Bomb', 'Bomber'),
-  trans = T('Trans', 'Transport');
-const near = (a, b) => Math.abs(a - b) < 1e-3;
-const at = { x: 0, y: 0 };
-const of = (list, u) => list.find(o => o.u === u);
+const rebel = fleet({ Calamari_Cruiser: 3, Nebulon_B_Frigate: 4, Corellian_Corvette: 6 });
 
 {
-  const c = { type: cap };
-  const out = arrange([c], at, 0);
-  assert(near(of(out, c).x, 0) && near(of(out, c).y, 0), 'a single capital sits on the anchor');
+  const [h] = laid(fleet({ Star_Destroyer: 1 }));
+  assert(near(h.along, 0) && near(h.left, 0), 'a lone ship has the middle of its hull on the anchor');
+  assert(!near(h.o.x, 0, 1), 'which for a Star Destroyer is not its origin');
+}
+for (const [name, list] of [
+  ['the Empire fleet', empire],
+  ['the Rebel fleet', rebel],
+  ['forty Star Destroyers', fleet({ Star_Destroyer: 40 })],
+  ['escorts alone', fleet({ Victory_Destroyer: 3, Tartan_Patrol_Cruiser: 5 })]
+]) {
+  const hulls = laid(list);
+  assert.equal(hulls.length, list.length, `${name}: a spot for every unit`);
+  assert.deepEqual(overlaps(hulls), [], `${name}: no two hulls overlap`);
 }
 {
-  const caps = [1, 2, 3].map(() => ({ type: cap }));
-  const out = arrange(caps, at, 0);
-  assert(near(of(out, caps[0]).x, 30) && near(of(out, caps[2]).x, -30), 'three capitals: two rows (2 + 1), the rows a cell apart along the heading');
-  assert(near(of(out, caps[0]).y, 30) && near(of(out, caps[1]).y, -30), 'the first row is centred across');
-  assert(near(of(out, caps[2]).y, 0), 'the shorter row is centred');
+  // The capital ships stand in lines across the heading, wider than deep, centred on the anchor.
+  const hulls = laid(fleet({ Star_Destroyer: 12 })),
+    width = Math.max(...hulls.map(h => h.left + h.b)) - Math.min(...hulls.map(h => h.left - h.b)),
+    depth = Math.max(...hulls.map(h => h.along + h.a)) - Math.min(...hulls.map(h => h.along - h.a));
+  assert(width > 2 * depth, `twelve capital ships make a line wider than deep (${width.toFixed(0)} x ${depth.toFixed(0)})`);
+  assert(near(Math.max(...hulls.map(h => h.along + h.a)) + Math.min(...hulls.map(h => h.along - h.a)), 0), 'centred along the heading');
+  const rows = [...new Set(hulls.map(h => h.along.toFixed(3)))].map(Number).sort((a, b) => b - a);
+  assert.equal(rows.length, 2, 'in two lines');
+  const front = hulls.filter(h => near(h.along, rows[0], 0.01)).map(h => h.left),
+    back = hulls.filter(h => near(h.along, rows[1], 0.01)).map(h => h.left);
+  assert.deepEqual([front.length, back.length], [6, 6], 'six in each');
+  const place = (Math.max(...front) - Math.min(...front)) / (front.length - 1);
+  assert(
+    back.every(l => Math.min(...front.map(f => Math.abs(f - l))) > 0.4 * place),
+    'and stands in the gaps of the line ahead, none straight behind another'
+  );
 }
 {
-  const c = { type: cap },
-    f = { type: frig };
-  const out = arrange([c, f], at, 0);
-  const p = of(out, f);
-  assert(near(p.y, 0) && p.x > 0, 'a single screen ship goes straight ahead');
-  assert(near(p.x, Math.SQRT2 * 30 + Math.SQRT2 * 30), 'at the grid radius plus half the length of its group size');
+  // Biggest in the front line; one of each type opposite another across the heading.
+  const hulls = laid(fleet({ Calamari_Cruiser: 3, Star_Destroyer: 4 })),
+    front = Math.max(...hulls.map(h => h.along));
+  assert(
+    hulls.filter(h => h.o.u.type.name === 'Calamari_Cruiser').every(h => near(h.along, front)),
+    'the biggest capital ships take the front line'
+  );
+  const mirrored = hulls.every(h => hulls.some(g => g.o.u.type === h.o.u.type && near(g.along, h.along) && near(g.left, -h.left)));
+  assert(mirrored, 'every ship has one of its type opposite it across the heading, or stands on it');
 }
 {
-  const c = { type: cap },
-    f = { type: frig },
-    s = { type: fight };
-  const out = arrange([c, f, s], at, 0);
-  const p = of(out, s);
-  assert(near(p.y, 0) && p.x > of(out, f).x, 'a single lead ship also goes straight ahead, farther out');
+  // Escorts screen the capital ships, fighters and bombers lead, transports follow.
+  const hulls = laid(empire),
+    caps = hulls.filter(h => h.cls >= 5),
+    escorts = hulls.filter(h => h.cls === 3 || h.cls === 4),
+    small = hulls.filter(h => h.cls <= 1),
+    transports = hulls.filter(h => h.cls === 2);
+  const box = {
+    front: Math.max(...caps.map(h => h.along + h.a)),
+    back: Math.min(...caps.map(h => h.along - h.a)),
+    side: Math.max(...caps.map(h => Math.abs(h.left) + h.b))
+  };
+  assert(
+    escorts.every(h => h.along - h.a > box.front || Math.abs(h.left) - h.b > box.side),
+    'each escort stands ahead of the capital ships or beside them'
+  );
+  assert(
+    escorts.every(h => h.along + h.a > box.back),
+    'and none behind them'
+  );
+  const ahead = Math.max(...[...caps, ...escorts].map(h => h.along + h.a));
+  assert(
+    small.every(h => h.along - h.a > ahead),
+    'fighters and bombers lead ahead of every ship'
+  );
+  const behind = Math.min(...[...caps, ...escorts, ...small].map(h => h.along - h.a));
+  assert(
+    transports.every(h => h.along + h.a < behind),
+    'transports follow behind every other ship'
+  );
 }
 {
-  const c = { type: cap },
-    frigs = [1, 2, 3].map(() => ({ type: frig }));
-  const out = arrange([c, ...frigs], at, 0);
-  const a = of(out, frigs[0]),
-    b = of(out, frigs[2]);
-  assert(near(a.x, b.x) && near(a.y, -b.y), 'the screen arc is symmetric about the heading');
-  assert(a.x < 0, 'its ends reach behind the anchor (225 degrees)');
+  // The formation turns with the facing and moves with the anchor, and comes out the same every time.
+  const at = { x: 1000, y: -500 },
+    facing = 2;
+  const a = laid(empire),
+    b = laid(empire, at, facing);
+  assert(
+    a.every((h, i) => near(h.along, b[i].along, 1e-6) && near(h.left, b[i].left, 1e-6)),
+    'the same formation in its own frame, whatever the anchor and facing'
+  );
+  assert.deepEqual(
+    arrange(empire, at, facing).map(o => [o.x, o.y]),
+    arrange(empire, at, facing).map(o => [o.x, o.y]),
+    'the same spots every time'
+  );
 }
-{
-  const c = { type: cap },
-    t = [1, 2, 3].map(() => ({ type: trans }));
-  const out = arrange([c, ...t], at, 0);
-  assert(t.every(u => of(out, u).x < -200), 'transports sit 200 behind the first group');
-  assert(near(of(out, t[0]).x, of(out, t[1]).x) && of(out, t[2]).x < of(out, t[0]).x, 'rows of two (at least two, about the square root)');
-}
-{
-  const F = n => [...Array(n)].map((_, i) => ({ type: fight, i: 'F' + i })),
-    B = n => [...Array(n)].map((_, i) => ({ type: bomb, i: 'B' + i }));
-  const names = list => smallCraftOrder(list).map(u => u.i).join(' ');
-  assert.equal(names([...F(1), ...B(4)]), 'B0 B1 F0 B2 B3', 'more bombers: half the excess first, then pairs, then the rest');
-  assert.equal(names([...F(4), ...B(2)]), 'B0 F0 F1 F2 B1 F3', 'more fighters: pairs for half the bombers, the extra fighters, then the other pairs');
-  assert.equal(names(F(3)), 'F0 F1 F2', 'one kind only keeps its order');
-}
-{
-  const c = { type: cap };
-  const out = arrange([c, { type: frig }], { x: 100, y: 50 }, Math.PI / 2);
-  const f = out[1];
-  assert(near(f.x, 100) && f.y > 50, 'the layout turns with the facing');
-}
+assert.deepEqual(arrange([], { x: 0, y: 0 }, 0), [], 'no units, no spots');
 console.log('ok');
