@@ -7,6 +7,7 @@ import { LaserBatch } from './laser.js';
 import { fireSound } from './weaponswap.js';
 import { COL, label, bigNum, glass, meter, keyTip } from './battlehud.js';
 import { ShipCommand, COMMAND } from './orbitcommand.js';
+import { OrbitHangar } from './orbithangar.js';
 import { spaceCfg } from './spaceshooter.js';
 
 // Orbital Battlefront (a prototype, single player): a Battlefront flier can climb out of the land battle, through a
@@ -134,6 +135,7 @@ export class OrbitFlight {
     this.built = false;
     // flying a warship, in space and down in low orbit (see orbitcommand.js)
     this.command = new ShipCommand(this);
+    this.walk = new OrbitHangar(this);
     this.overlays();
     this.listen();
   }
@@ -208,6 +210,7 @@ export class OrbitFlight {
     else if (this.phase === 'falling') this.fallingFrame();
     else if (this.phase === 'ride') this.rideFrame(real);
     else if (this.phase === 'window') this.windowFrame(real);
+    else if (this.phase === 'hangar') this.walk.frame(real);
     else if (this.phase === 'lowering') {
       if (this.phaseTime >= ORBIT.hold) this.command.lowered();
     } else if (this.phase === 'low') {
@@ -350,11 +353,12 @@ export class OrbitFlight {
   }
 
   // A fighter of the flier's side, put into the space battle under the player's control.
-  spawnCraft(plan, x, y, heading, z = ORBIT.entryZ) {
+  // (`craftType` picks the craft, as a hangar pad does; else the side's first squadron's)
+  spawnCraft(plan, x, y, heading, z = ORBIT.entryZ, craftType = null) {
     const battle = this.battle,
       squadronType = plan.squads[0] || null,
       members = squadronType ? (squadronType.has('Squadron_Units') ? squadronType.list('Squadron_Units').map(name => db.type(name)).filter(Boolean) : [squadronType]) : [],
-      type = members[0];
+      type = craftType || members[0];
     this.craft = null;
     this.squad = null;
     if (!type) return;
@@ -458,6 +462,8 @@ export class OrbitFlight {
   // The space battle steps the player's craft through this (its pilot): the flight and the guns.
   fighterStep(unit, dt) {
     if (unit !== this.craft || this.phase !== 'orbit') return;
+    // lifting off a hangar pad (see orbithangar.js)
+    if (this.walk.lift) return this.walk.liftStep(unit, dt);
     const T = ORBIT.turn,
       F = this.flight,
       keys = this.shooter.keys;
@@ -592,6 +598,8 @@ export class OrbitFlight {
     const battle = this.battle,
       plan = battle?.plan.find(entry => entry.S.side === side);
     if (!plan || !plan.player || this.phase !== 'land') return false;
+    // on foot in the side's station hangar, when it has one
+    if (this.walk.start(side)) return true;
     const carrier = this.flagship(plan);
     if (!carrier) return false;
     this.build();
@@ -812,6 +820,12 @@ export class OrbitFlight {
       camera.fov = ORBIT.ride.fov;
       camera.updateProjectionMatrix();
     }
+    this.matchBackCamera();
+  }
+
+  // the far layer's camera (planet, stars) follows the main one
+  matchBackCamera() {
+    const camera = this.camera;
     camera.updateMatrixWorld();
     this.backCamera.position.copy(camera.position);
     this.backCamera.quaternion.copy(camera.quaternion);
@@ -861,6 +875,7 @@ export class OrbitFlight {
       squad = this.squad;
     this.craft = null;
     this.squad = null;
+    this.walk.drop();
     if (!battle || !craft) return;
     // a commanded warship stays in the battle, back under its side's orders
     if (craft === this.command.ship) {
@@ -1079,6 +1094,8 @@ export class OrbitFlight {
       C = ORBIT.camera,
       camera = this.camera;
     if (this.phase === 'ride') return this.placeRideCamera(real);
+    if (this.phase === 'hangar') return this.walk.camera();
+    if (this.walk.lift && this.walk.liftCamera()) return;
     if (!craft || !craft.obj) return;
     for (const view of [camera, this.backCamera])
       if (view.fov !== C.fov) {
@@ -1240,12 +1257,19 @@ export class OrbitFlight {
     const g = canvas.getContext('2d'),
       noteOn = this.note && performance.now() - this.note.at < HUD.noteTime,
       flying = this.drawing && this.phase === 'orbit' && this.craft && !this.craft.dead,
-      low = this.phase === 'low' && !!this.command.low;
-    if (!noteOn && !flying && !low && !this.hudDrawn) return;
+      low = this.phase === 'low' && !!this.command.low,
+      walking = this.phase === 'hangar';
+    if (!noteOn && !flying && !low && !walking && !this.hudDrawn) return;
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, width, height);
     this.hudDrawn = noteOn || flying || low;
     const scale = Math.max(0.75, Math.min(width / 1280, height / 720));
+    if (walking) {
+      this.hudDrawn = true;
+      this.walk.paint(g, width, height, scale);
+      if (noteOn) this.paintNote(g, width, height, scale);
+      return;
+    }
     if (this.phase === 'ride' || this.phase === 'window') {
       this.hudDrawn = true;
       this.paintRide(g, width, height, scale);
@@ -1476,6 +1500,7 @@ export class OrbitFlight {
     window.removeEventListener('mousemove', this.onMouse, true);
     if (this.phase === 'low' || this.phase === 'lowering') this.toLand(null);
     else if (this.phase !== 'land') this.leaveOrbit(false);
+    this.walk.drop();
     this.command.dispose();
     for (const element of [this.darkEl, this.starsEl, this.burnEl, this.whiteEl, this.hudCanvas]) element?.remove();
     this.sheets?.parent?.remove(this.sheets);
