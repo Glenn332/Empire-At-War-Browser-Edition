@@ -750,15 +750,104 @@ export function restoreView(game, save, refs) {
 
 const OWN = expansion() ? '' : '-eaw';
 const LS = 'swr-save' + OWN + ':';
+let root = null,
+  syncWorks = null;
 async function dir() {
   try {
     if (!navigator.storage || !navigator.storage.getDirectory) return null;
-    const root = await navigator.storage.getDirectory();
+    root = await navigator.storage.getDirectory();
     const d = await root.getDirectoryHandle('saves' + OWN, { create: true });
-    return 'createWritable' in FileSystemFileHandle.prototype ? d : null;
+    return (await canWrite(d)) ? d : null;
   } catch {
     return null;
   }
+}
+
+// WebKit without createWritable (the Linux desktop app's WebKitGTK, older Safari) can still write from a
+// worker through a sync access handle; without either, saves go to localStorage, which holds only a few MB.
+async function canWrite(d) {
+  if ('createWritable' in FileSystemFileHandle.prototype) return true;
+  if (typeof Worker === 'undefined' || !root?.resolve) return false;
+  syncWorks ??= syncWrite(d, '.probe', new Uint8Array(1)).then(
+    () => d.removeEntry('.probe').then(() => true, () => true),
+    e => {
+      console.warn('saves: no worker file writes, using localStorage:', e?.message || e);
+      return false;
+    }
+  );
+  return syncWorks;
+}
+
+async function syncWrite(d, name, data) {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  const open = await root.resolve(d);
+  if (!open) throw new Error('The saves folder is not in the browser storage');
+  const w = new Worker(new URL('../opfswriter.js', import.meta.url), { type: 'module' }),
+    waiting = new Map();
+  let next = 0;
+  const fail = e => {
+    for (const p of waiting.values()) p.rej(e);
+    waiting.clear();
+  };
+  w.onmessage = ({ data: m }) => {
+    const p = waiting.get(m.id);
+    waiting.delete(m.id);
+    if (!p) return;
+    if (!m.error) p.res();
+    else
+      p.rej(
+        Object.assign(
+          new Error(m.error.replace(/^QuotaExceededError: /, '')),
+          /^QuotaExceededError/.test(m.error) ? { name: 'QuotaExceededError' } : {}
+        )
+      );
+  };
+  w.onerror = e => {
+    e.preventDefault();
+    fail(new Error(e.message || 'The writer stopped'));
+  };
+  const ask = (msg, transfer = []) =>
+    new Promise((res, rej) => {
+      const id = ++next;
+      waiting.set(id, { res, rej });
+      w.postMessage({ ...msg, id }, transfer);
+    });
+  try {
+    await ask({ open, name });
+    const chunk = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    await ask({ at: 0, chunk }, [chunk]);
+  } finally {
+    await ask({ close: true }).catch(() => {});
+    w.terminate();
+  }
+}
+
+// saves kept in localStorage before the folder could be written stay listed until they are saved over or deleted
+const lsGet = id => {
+  try {
+    return localStorage.getItem(LS + id);
+  } catch {
+    return null;
+  }
+};
+const lsDrop = id => {
+  try {
+    localStorage.removeItem(LS + id);
+  } catch {}
+};
+function lsList(skip = new Set()) {
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith(LS) && !skip.has(k.slice(LS.length))) {
+        try {
+          out.push(meta(k.slice(LS.length), JSON.parse(localStorage.getItem(k))));
+        } catch {}
+      }
+    }
+  } catch {}
+  return out;
 }
 const meta = (id, s) => ({
   id,
@@ -841,18 +930,8 @@ export async function listSaves() {
         if (p && p.file.size && (!p.packed || canPack())) out.push(meta(id, JSON.parse(await readPayload(p))));
       } catch {}
     }
-  } else {
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k.startsWith(LS)) {
-          try {
-            out.push(meta(k.slice(LS.length), JSON.parse(localStorage.getItem(k))));
-          } catch {}
-        }
-      }
-    } catch {}
-  }
+    out.push(...lsList(new Set(out.map(m => m.id))));
+  } else out.push(...lsList());
   return out.sort((a, b) => (a.saved < b.saved ? 1 : -1));
 }
 
@@ -860,7 +939,9 @@ async function writeFile(d, name, data) {
   const existed = !!(await d.getFileHandle(name).catch(() => null));
   let w = null;
   try {
-    w = await (await d.getFileHandle(name, { create: true })).createWritable();
+    const h = await d.getFileHandle(name, { create: true });
+    if (!('createWritable' in h)) return await syncWrite(d, name, data);
+    w = await h.createWritable();
     await w.write(data);
     await w.close();
   } catch (error) {
@@ -886,6 +967,7 @@ export async function putSave(snap, id = null) {
         await d.removeEntry(id + (packed ? '.json' : '.swz')).catch(() => {});
         await writeFile(d, id + '.meta', JSON.stringify(meta(id, snap))).catch(() => {});
       });
+      lsDrop(id);
     } catch (error) {
       if (error?.name === 'QuotaExceededError')
         throw new Error(
@@ -911,8 +993,8 @@ export async function getSave(id) {
     let text;
     if (d) {
       const p = await inSlot(id, () => payload(d, id));
-      text = p ? await readPayload(p) : null;
-    } else text = localStorage.getItem(LS + id);
+      text = p ? await readPayload(p) : lsGet(id);
+    } else text = lsGet(id);
     return text ? upgrade(JSON.parse(text)) : null;
   } catch {
     return null;
@@ -925,11 +1007,7 @@ export async function deleteSave(id) {
     await inSlot(id, async () => {
       for (const ext of ['.json', '.swz', '.meta']) await d.removeEntry(id + ext).catch(() => {});
     });
-  else {
-    try {
-      localStorage.removeItem(LS + id);
-    } catch {}
-  }
+  lsDrop(id);
 }
 
 export function downloadSave(snap) {
