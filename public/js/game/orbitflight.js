@@ -356,6 +356,7 @@ export class OrbitFlight {
     battle.home = this.root;
     battle.orbitView = this;
     this.root.add(battle.inner);
+    battle.showAll?.();
     battle.inner.updateMatrixWorld(true);
     this.shooter.hud.style.visibility = 'hidden';
     this.say('Orbit', 'Dive towards the planet to go back down');
@@ -907,6 +908,7 @@ export class OrbitFlight {
     this.paintReticle(g, width / 2, height / 2, scale);
     this.paintTarget(g, width, height, scale);
     this.paintCraft(g, height, scale);
+    this.paintTickets(g, scale);
     this.paintAltitude(g, width, height, scale);
     this.paintKeys(g, width, height, scale);
   }
@@ -1012,6 +1014,26 @@ export class OrbitFlight {
       label(g, 'shield', left, y + 108 * scale, { size: Math.round(9 * scale), color: COL.shield });
       meter(g, left + 54 * scale, y + 104 * scale, 206 * scale, 3 * scale, craft.shield / craft.maxShield, COL.shield);
     }
+  }
+
+  // top left: each side's tickets in the space battle (the full battle's; the small one has none)
+  paintTickets(g, scale) {
+    const battle = this.battle,
+      own = this.parked?.side ?? this.craft?.player?.team?.id,
+      sides = (battle.plan || []).map(entry => ({ side: entry.S.side, tickets: battle.ticketsOf?.(entry.S.side) })).filter(entry => entry.tickets !== null && entry.tickets !== undefined);
+    if (!sides.length) return;
+    const x = 28 * scale,
+      y = 28 * scale,
+      width = 220 * scale,
+      height = 64 * scale;
+    glass(g, x, y, width, height, 'left');
+    label(g, 'space battle tickets', x + 18 * scale, y + 20 * scale, { size: Math.round(9 * scale) });
+    sides.forEach((entry, index) => {
+      const left = x + 18 * scale + index * 100 * scale,
+        colour = entry.side === own ? COL.own : COL.foe,
+        numberWidth = bigNum(g, Math.round(entry.tickets), left, y + 50 * scale, { size: Math.round(22 * scale), color: colour });
+      label(g, this.shooter.game.factions[entry.side] || '', left + numberWidth + 6 * scale, y + 50 * scale, { size: Math.round(9 * scale), color: colour });
+    });
   }
 
   // right edge: the way down to the atmosphere, with the re-entry band marked
