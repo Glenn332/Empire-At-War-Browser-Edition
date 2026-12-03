@@ -74,6 +74,8 @@ const _q = new THREE.Quaternion(),
   _Z = new THREE.Vector3(0, 0, 1);
 
 export const inCategory = (t, cat) => t.categories().has(cat);
+// A flier in the air (one at rest on the ground, `grounded`, is shot at and caught in blasts as a ground vehicle is).
+export const airborne = u => !!u.flies && !u.grounded;
 
 export const animOverride = type => {
   const v = type.raw('Land_Model_Anim_Override_Name');
@@ -5416,7 +5418,7 @@ export class LandWorld {
     // whether u may take e at all: sight, categories, the gun's arc
     const allowed = e => {
       if (!this.targetEnemy(u, e) || e.x === undefined || (skip && skip.has(e))) return false;
-      if (gun && gun.spare.has(e.flies ? 'AIR' : e.kind)) return false;
+      if (gun && gun.spare.has(airborne(e) ? 'AIR' : e.kind)) return false;
       if (!e.spot && this.barred(u, e)) return false;
       if (this.shooter && !this.shooter.sees(u, e)) return false;
       if (gun && !gun.turret && gun.cone < Math.PI * 2) {
@@ -5441,7 +5443,7 @@ export class LandWorld {
         e.inside ||
         (auto && e.noOpportunity) ||
         e.side < 0 ||
-        (e.flies && !aa && !gun)
+        (airborne(e) && !aa && !gun)
       )
         continue;
       // out of reach is the usual answer, so it is asked before the sight and category tests, which cost more
@@ -6100,6 +6102,7 @@ export class LandWorld {
   fly(u, dt) {
     const T = u.type,
       sq = u.squad;
+    u.grounded = false;
     const A = (u.air ||= {
       v: u.speed,
       roll: 0,
@@ -6539,7 +6542,7 @@ export class LandWorld {
       amount = sw.blastD * (s.mult ?? 1);
     let n = 0;
     for (const o of this.foesNear(x, y, sw.blastR).slice()) {
-      if (o === hit || o.dead || o.flies || !this.blastReaches(o, s.from.side, sw.proj)) continue;
+      if (o === hit || o.dead || airborne(o) || !this.blastReaches(o, s.from.side, sw.proj)) continue;
       const d2 = (o.x - x) ** 2 + (o.y - y) ** 2;
       if (d2 > r2) continue;
       this.hurt(

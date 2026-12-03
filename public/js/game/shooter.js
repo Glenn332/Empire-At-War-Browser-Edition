@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
-import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip } from './land.js';
+import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, airborne } from './land.js';
 import { AnimState } from '../ala.js';
 import { setParticleDepth } from '../particles.js';
 import { PostFX } from './post.js';
@@ -78,6 +78,9 @@ const REACH = 1600,
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
   AIR = { slow: 0.35, cruise: 0.7, accel: 0.8, floor: 12, ceil: 380, climb: 0.9, lift: 0.6, roll: 0.9, look: 60 },
+  // setting a craft down (see touchDown): braking (times the fliers' acceleration), sinking (units/s, at least, and
+  // the share of the height left per second), and the speed it counts as stopped under
+  TOUCH = { brake: 1.6, sink: 40, ease: 1.2, still: 4 },
   RADAR = { size: 170, range: 900 },
   // Aiming down the sights is slow; firing from the hip keeps most of the pace.
   ADS_SPEED = 0.55,
@@ -1067,6 +1070,7 @@ export class Shooter {
     else {
       const g = heightAt(w.terrain, u.x, u.y) + Math.min(u.lift || 0, 6);
       u.z = u.z > g ? Math.max(g, u.z - 50 * dt) : g;
+      u.grounded = u.z <= g + 0.5;
     }
     u.holder.position.set(u.x, u.y, u.z);
     u.holder.rotation.z = u.heading + Math.PI / 2;
@@ -1700,7 +1704,7 @@ export class Shooter {
     let best = null,
       score = Infinity;
     for (const e of w.foesNear(u.x, u.y, reach + 40)) {
-      if (e === u || e.dead || e.inside || e.flies || e.side < 0 || e.untargetable || e.limbo || !w.enemy(u, e)) continue;
+      if (e === u || e.dead || e.inside || airborne(e) || e.side < 0 || e.untargetable || e.limbo || !w.enemy(u, e)) continue;
       const dx = e.x - u.x,
         dy = e.y - u.y,
         d = Math.hypot(dx, dy) - Math.max(0, e.hitRadius || 0);
@@ -3135,6 +3139,8 @@ export class Shooter {
   }
 
   airStep(u, dt) {
+    u.grounded = false;
+    if (this.A.land) return this.touchStep(u, dt);
     const w = this.world,
       A = this.A,
       T = w.terrain,
@@ -3417,6 +3423,53 @@ export class Shooter {
       fx = g.fx;
     if (file && fx && fx.systems.length < 280 && fx.ready(file)) fx.burst(file, x, y, z + 0.5, mine ? 1 : 0.8);
     if (mine && e && e.sound && Math.random() < IMPACT.ricochet) g.audio?.play(e.sound, x, y);
+  }
+
+  // A craft that came down from the space battle (Orbital Battlefront) is got out of on the ground: in the air the
+  // exit key sets it down first (touchStep), and it is left parked there for anyone to fly off in again.
+  mustLand() {
+    const v = this.rideQ?.members[0];
+    return !!v && !v.dead && v.flies && !!v.fromSpace && v.pilot === this.A;
+  }
+
+  touchDown() {
+    if (this.A.land) return;
+    this.A.land = { t: 0 };
+    this.A.boost = false;
+    this.A.barrel = null;
+    this.note('Setting down');
+  }
+
+  // Setting down: slowing to a stop and sinking to the ground (the parked height) with the wings level, then out.
+  touchStep(u, dt) {
+    const w = this.world,
+      A = this.A,
+      top = (w.n - 1) * 20;
+    A.land.t += dt;
+    A.v = Math.max(0, A.v - Math.max(u.speed, 20) * AIR.accel * TOUCH.brake * dt);
+    const x = Math.max(20, Math.min(top - 20, u.x + Math.cos(u.heading) * A.v * dt)),
+      y = Math.max(20, Math.min(top - 20, u.y + Math.sin(u.heading) * A.v * dt)),
+      g = heightAt(w.terrain, x, y) + Math.min(u.lift || 0, 6);
+    u.x = x;
+    u.y = y;
+    u.z = Math.max(g, u.z - Math.max(TOUCH.sink, (u.z - g) * TOUCH.ease) * dt);
+    u.v = A.v;
+    A.roll -= A.roll * Math.min(1, dt * 4);
+    A.tilt -= A.tilt * Math.min(1, dt * 4);
+    u.path.length = 0;
+    u.target = null;
+    w.setAnim(u, 'move');
+    w.show(u, dt);
+    u.holder.position.set(u.x, u.y, u.z);
+    u.holder.quaternion
+      .setFromAxisAngle(_Z, u.heading + Math.PI / 2)
+      .multiply(_q.setFromAxisAngle(_Y, A.roll))
+      .multiply(_q.setFromAxisAngle(_X, A.tilt));
+    if (u.z > g + 0.5 || A.v > TOUCH.still) return;
+    A.land = null;
+    A.v = 0;
+    u.grounded = true;
+    this.leave();
   }
 
   // n sparks flying off (x, y, z), hot white going to the bolt's colour t, `big` their size and speed.
@@ -5115,6 +5168,7 @@ export class Shooter {
     if (lead.flies) {
       const A = this.A;
       A.v = 0;
+      A.land = null;
       A.roll = A.tilt = 0;
       A.yaw = lead.heading;
       lead.pilot = A;
@@ -8343,7 +8397,7 @@ export class Shooter {
       if (rl && this.state === 'alive' && !this.seatOf()) this.reload();
       if (pressed(e, 'SHOOTER_SETTINGS')) this.openSettings();
       if (pressed(e, 'SHOOTER_MAP')) this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
-      if (pressed(e, 'SHOOTER_ENTER')) this.seated() ? this.leave() : this.enter();
+      if (pressed(e, 'SHOOTER_ENTER')) this.seated() ? (this.mustLand() ? this.touchDown() : this.leave()) : this.enter();
       if (pressed(e, 'DIRECT_VIEW')) {
         if (this.seatOf() && !this.post) this.cockpit = !this.cockpit;
         else this.third = !this.third;
