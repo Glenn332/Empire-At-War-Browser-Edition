@@ -199,6 +199,16 @@ target.stationOwner = foe;
 if (target.station) assert(!canLand(g, attack, target.index), 'Station blocks an ordinary invasion');
 target.station = null;
 assert(canLand(g, attack, target.index));
+if (db.faction(owner)?.list('Enemies').some(n => n.toUpperCase() === foe.toUpperCase())) {
+  // A hostile fleet in orbit blocks the landing, but not one that is all stealthed (a smuggler, a cloaked infiltrator).
+  const ship = attack.units.find(u => !u.carries)?.type || attack.units[0].type,
+    guard = { owner: foe, planet: target.index, units: [{ type: ship, stealth: false }], path: [], dest: -1, leg: null, pos: null };
+  g.fleets.push(guard);
+  assert(!canLand(g, attack, target.index), 'a visible hostile fleet blocks the landing');
+  guard.units[0].stealth = true;
+  assert(canLand(g, attack, target.index), 'a stealthed hostile fleet does not block the landing');
+  g.fleets.splice(g.fleets.indexOf(guard), 1);
+}
 const forces = invasionForces(g, target.index, owner);
 const ship = attack.units.find(u => !u.carries);
 const result = {
