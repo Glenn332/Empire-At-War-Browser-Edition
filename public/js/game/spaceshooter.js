@@ -112,6 +112,15 @@ const BOUND = { secs: 10 };
 const TAKEN = { fighter: 0.45, ship: 0.7, dogfight: 2 };
 const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
 const SCORE = { FIGHTER: 100, BOMBER: 120, TRANSPORT: 150, CORVETTE: 300, FRIGATE: 600, CAPITAL: 1200, SUPER: 3000, STRUCTURE: 800 };
+// Whether the unit's own type belongs to its owner's faction: an unarmed craft a script hands to a side (an
+// ejected pilot's seat, an escape pod of the civilians) is not one of its ships to fly.
+const fieldedBy = u => {
+  const faction = String(u.player?.factionName || '').toUpperCase();
+  return String(u.type.str('Affiliation') || '')
+    .split(',')
+    .some(name => name.trim().toUpperCase() === faction);
+};
+const strayCraft = u => !u.isFighter && !(u.hasWeapons || u.abilities.length) && !fieldedBy(u);
 const GROUPS = [
   ['HANGAR', 'Hangar'],
   ['HERO', 'Heroes'],
@@ -1142,9 +1151,11 @@ export class SpaceShooter {
     }
     for (const u of w.units) {
       if (u.dead || u.player !== me || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon) continue;
-      if (u.noAI && u.pilot !== this) continue;
+      // (a warship the director keeps in a task force is still the player's to take)
+      if (u.noAI && u.pilot !== this && !u.tfHeld) continue;
       if (!u.targetableUnit || u.scriptHidden) continue;
       if (!u.isFighter && !(u.hasWeapons || u.abilities.length) && !(u.maxSpeed > 0)) continue;
+      if (strayCraft(u)) continue;
       out.push(u);
     }
     return out;
@@ -2455,6 +2466,7 @@ export class SpaceShooter {
     _f.copy(X).applyQuaternion(this.kind === 'ship' ? this.qShow : this.q);
     let all = this.enemies();
     if (!small && all.some(o => !o.isFighter)) all = all.filter(o => !o.isFighter);
+    if (all.some(o => !strayCraft(o))) all = all.filter(o => !strayCraft(o));
     // First press with nothing targeted: whoever just hit you, if they are still close.
     const H = this.hurtBy;
     if ((!this.target || this.target.dead) && H && !H.dead && this.world.time - this.hurtAt < TARGETING.recent && all.includes(H)) {
