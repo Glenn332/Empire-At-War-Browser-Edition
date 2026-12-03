@@ -60,7 +60,14 @@ export const ORBIT = {
   bolt: { length: 1.8, width: 2.4 },
   assist: 0.07,
   // hits and explosions in orbit: flash sizes (space units) and how long they last
-  flash: { hit: 14, explosion: 60, big: 160, life: 0.45, pool: 96 }
+  flash: { hit: 14, explosion: 60, big: 160, life: 0.45, pool: 96 },
+  // a start from a hangar: the fighter comes out of its ship's flank (from this share of the ship's radius out from
+  // its middle, on the side facing the battle) and flies straight out for `out` seconds, fast enough to clear the
+  // hull, before the player has the stick
+  hangar: { side: 0.2, clear: 1.3, out: 1.6 },
+  // riding a drop ship down: the window view (from the ship's side, this share of its radius out), how far the
+  // look may turn from the window (radians), the mouse's radians per pixel, and the view's field
+  ride: { side: 0.9, yaw: 1.3, pitch: 0.7, gain: 0.003, fov: 62, look: -0.3 }
 };
 
 // the orbit HUD: how long a note shows, and the key tips after reaching orbit (seconds as ms / s)
@@ -136,6 +143,12 @@ export class OrbitFlight {
     return this.drawing || this.phase === 'lowering' || this.phase === 'low';
   }
 
+  // the player is up here with nothing of theirs on the battlefield (a start in space): the land battle's
+  // deploy screen and controls wait (see ShooterGame.frameCore)
+  get holdsPlayer() {
+    return this.phase !== 'land' && this.phase !== 'window' && !this.parked;
+  }
+
   // the land battle's camera while a low-orbit ship is flown (see ShooterGame.frameCore)
   landCamera(camera) {
     return this.command.landCamera(camera);
@@ -193,6 +206,8 @@ export class OrbitFlight {
     else if (this.phase === 'rising') this.risingFrame();
     else if (this.phase === 'orbit') this.orbitFrame(real);
     else if (this.phase === 'falling') this.fallingFrame();
+    else if (this.phase === 'ride') this.rideFrame(real);
+    else if (this.phase === 'window') this.windowFrame(real);
     else if (this.phase === 'lowering') {
       if (this.phaseTime >= ORBIT.hold) this.command.lowered();
     } else if (this.phase === 'low') {
@@ -203,6 +218,7 @@ export class OrbitFlight {
   }
 
   landFrame(real) {
+    if (this.rideDrop()) return this.startRide();
     const unit = this.available ? this.flier() : null;
     if (!unit) {
       this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
@@ -415,6 +431,7 @@ export class OrbitFlight {
     const unit = this.parked;
     this.closeOrbitView();
     if (unit) this.unpark(unit, place);
+    else if (place) this.flyDown(place);
     this.phase = 'land';
     this.phaseTime = 0;
     this.armed = false;
@@ -444,8 +461,14 @@ export class OrbitFlight {
     const T = ORBIT.turn,
       F = this.flight,
       keys = this.shooter.keys;
+    // straight out of the hangar first, then the stick is the player's
+    if (this.launchOut > 0) {
+      this.launchOut -= dt;
+      this.mouseX = this.mouseY = 0;
+      this.stick.x = this.stick.y = 0;
+    }
     // the stick: the mouse (or a test's stick) and the turn keys
-    const turnKeys = (held(keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(keys, 'SCROLL_LEFT') ? 1 : 0);
+    const turnKeys = this.launchOut > 0 ? 0 : (held(keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(keys, 'SCROLL_LEFT') ? 1 : 0);
     // the space Battlefront's own settings: mouse sensitivity and inverted pitch
     const gain = ORBIT.mouse.gain * (spaceCfg.sens || 1);
     this.stick.x = clamp(this.stick.x + this.mouseX * gain, -1, 1);
@@ -468,7 +491,8 @@ export class OrbitFlight {
     if (throttleKeys) F.throttle = clamp(F.throttle + throttleKeys * dt * 0.8, S.low, 1);
     const boost = held(keys, 'SHOOTER_SPRINT') && F.boost > 0.02,
       top = this.topSpeed(),
-      want = top * (boost ? S.boost : F.throttle);
+      // (out of the hangar at the launch speed)
+      want = this.launchOut > 0 ? F.speed : top * (boost ? S.boost : F.throttle);
     F.speed += clamp(want - F.speed, -top * S.accel * dt, top * S.accel * dt);
     F.boosting = boost;
     F.boost = clamp(F.boost + (boost ? -ORBIT.boost.drain : ORBIT.boost.fill) * dt, 0, 1);
@@ -560,6 +584,226 @@ export class OrbitFlight {
     return out.add(_position.set(unit.x, unit.y, unit.z));
   }
 
+  // ---- starting in space ----
+
+  // A start in a fighter from the hangar of the side's flagship (its biggest warship nearest the battle's middle,
+  // else its station). False when the side has none up there.
+  launchFromHangar(side) {
+    const battle = this.battle,
+      plan = battle?.plan.find(entry => entry.S.side === side);
+    if (!plan || !plan.player || this.phase !== 'land') return false;
+    const carrier = this.flagship(plan);
+    if (!carrier) return false;
+    this.build();
+    const radius = this.command.radiusOf(carrier),
+      O = battle.O,
+      left = carrier.heading + Math.PI / 2,
+      // the flank facing the battle's middle
+      toward = Math.cos(left) * (O.x - carrier.x) + Math.sin(left) * (O.y - carrier.y) >= 0,
+      heading = toward ? left : left - Math.PI,
+      x = carrier.x + Math.cos(heading) * radius * ORBIT.hangar.side,
+      y = carrier.y + Math.sin(heading) * radius * ORBIT.hangar.side;
+    this.parked = null;
+    this.spawnCraft(plan, x, y, heading, carrier.z || 0);
+    if (!this.craft) return false;
+    const F = this.flight;
+    F.heading = heading;
+    F.pitch = 0;
+    F.bank = F.yawRate = F.pitchRate = 0;
+    F.throttle = ORBIT.speed.cruise;
+    F.speed = Math.max(this.topSpeed() * ORBIT.speed.cruise, (radius * ORBIT.hangar.clear) / ORBIT.hangar.out);
+    this.mouseX = this.mouseY = 0;
+    this.stick.x = this.stick.y = 0;
+    this.launchOut = ORBIT.hangar.out;
+    this.openOrbitView();
+    this.whiteness = 0;
+    this.say('Launch', `From the hangar of the ${this.nameOf(carrier)}`);
+    return true;
+  }
+
+  flagship(plan) {
+    const space = this.battle.w,
+      O = this.battle.O,
+      rank = { SUPER: 4, CAPITAL: 3, FRIGATE: 2 };
+    let best = null,
+      bestScore = -Infinity;
+    for (const unit of space.units) {
+      if (unit.dead || unit.hyper || unit.player !== plan.player || unit.isFighter || !unit.obj || unit.pilot) continue;
+      const size = unit.isStation ? 1 : rank[unit.sizeClass] || 0;
+      if (!size) continue;
+      const score = size * 1e6 - Math.hypot(unit.x - O.x, unit.y - O.y);
+      if (score > bestScore) {
+        bestScore = score;
+        best = unit;
+      }
+    }
+    return best;
+  }
+
+  // the point over the battlefield below a craft in orbit, coming out of the clouds
+  placeUnder(craft) {
+    const battle = this.battle || this.lastBattle,
+      at = battle.toLand(craft.x, craft.y, 0, new THREE.Vector3());
+    return { x: at.x, y: at.y, z: this.deckHeight() - 40, heading: wrapAngle(this.flight.heading + battle.theta) };
+  }
+
+  // The side's own land flier (its cheapest), for a player who started in space and comes down to the battlefield.
+  landFlierType(side) {
+    const faction = String(this.game.factions[side] || '').toUpperCase();
+    if ((this.fliers ||= new Map()).has(faction)) return this.fliers.get(faction);
+    let best = null,
+      cost = Infinity;
+    for (const type of db.types.values()) {
+      if (!/flying/i.test(type.str('MovementClass')) || !type.has('Land_Model_Name') || type.bool('Is_Named_Hero')) continue;
+      if (/transport|landing/i.test(type.name + ' ' + type.str('CategoryMask'))) continue;
+      if (!type.list('Affiliation').some(name => name.toUpperCase() === faction)) continue;
+      const price = type.num('Build_Cost_Credits', 0);
+      if (price < cost) {
+        cost = price;
+        best = type;
+      }
+    }
+    this.fliers.set(faction, best);
+    return best;
+  }
+
+  // Into a flier of the side's at `place` (a pilot of the side's first trooper class in it), as a deploy into a
+  // vehicle does it. Without one the deploy screen comes back.
+  async flyDown(place) {
+    const shooter = this.shooter,
+      side = shooter.me,
+      type = this.landFlierType(side);
+    if (!type) return;
+    const squad = await shooter.spawnKept(type.name, place.x, place.y, place.heading, side),
+      vehicle = squad?.members?.[0];
+    if (!vehicle) return;
+    const classes = shooter.classes(),
+      foot = classes.find(entry => !entry.hero && !entry.heroSpawn && !entry.vehicle);
+    shooter.role = foot ? shooter.roleOf(foot, classes) : 'trooper';
+    // the pilot: a soldier of the side's first trooper class, made as a deploy makes one, on open ground
+    const ground = this.world.nearestOpen?.(place.x, place.y) || shooter.home(side) || place,
+      made = foot ? await shooter.spawnClassRaw(foot, ground, place.heading, side) : null,
+      pilot = made?.members?.[0] || (await shooter.rideBody(squad, side, null));
+    if (!pilot || vehicle.dead) return;
+    shooter.possess(pilot.squad, pilot, false);
+    shooter.drive(squad);
+    shooter.panel.style.display = 'none';
+    vehicle.z = Math.max(place.z, heightAt(this.world.terrain, vehicle.x, vehicle.y) + 60);
+    vehicle.heading = place.heading;
+    shooter.yaw = place.heading;
+    shooter.pitch = -0.45;
+    const air = shooter.A;
+    air.yaw = place.heading;
+    air.pitch = -0.45;
+    air.v = Math.max(air.v || 0, (vehicle.maxSpeed || 60) * 0.6);
+  }
+
+  // ---- riding a drop ship down ----
+
+  // The player's own wave on its way through the space battle (see orbitdrops.js), while they sit in it.
+  rideDrop() {
+    const room = this.shooter.waves?.room,
+      drops = this.battle?.drops;
+    if (!room || !room.F || !drops || !this.available) return null;
+    return drops.drops.find(drop => drop.F === room.F) || null;
+  }
+
+  startRide() {
+    this.build();
+    this.openOrbitView();
+    this.phase = 'ride';
+    this.look = { yaw: 0, pitch: -0.05 };
+    this.whiteness = 0;
+    this.say('Drop ship', 'Look out of the window: the landing shuttle takes you down after the space battle');
+  }
+
+  rideFrame(real) {
+    const drop = this.rideDrop();
+    this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
+    const R = ORBIT.ride;
+    this.look.yaw = clamp(this.look.yaw + this.mouseX * R.gain * (spaceCfg.sens || 1), -R.yaw, R.yaw);
+    this.look.pitch = clamp(this.look.pitch - this.mouseY * R.gain * (spaceCfg.sens || 1) * (spaceCfg.invert ? -1 : 1), -R.pitch, R.pitch);
+    this.mouseX = this.mouseY = 0;
+    this.burn = drop && drop.stage === 'dive' ? Math.min(1, drop.t / 2.5) : 0;
+    if (drop) return;
+    // over the drop zone (or lost): down through the clouds, still at the window while the landing shuttle
+    // descends over the land battle; the troop bay takes over at touchdown
+    this.closeOrbitView();
+    this.phase = this.shooter.waves?.room?.F ? 'window' : 'land';
+    this.phaseTime = 0;
+    this.burn = 0;
+    this.whiteness = 1;
+    this.dark = 0;
+    this.windowInfo = null;
+    this.windowStart = true;
+    if (this.phase === 'land') this.shooter.hud.style.visibility = '';
+  }
+
+  windowFrame(real) {
+    this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
+    const room = this.shooter.waves?.room;
+    if (room?.F && room.F.t?.stage === 'land' && !room.F.gone) return;
+    // touched down (or the shuttle was lost): the troop bay and its ramp, or the deploy screen
+    this.phase = 'land';
+    this.phaseTime = 0;
+    this.windowInfo = null;
+    this.shooter.hud.style.visibility = '';
+  }
+
+  // The landing shuttle's window on the way down over the land battle (called from ShuttleWaves.roomFrame):
+  // the camera beside the hull, looking out sideways, turned by the shooter's own mouse look within the pane.
+  windowCamera(camera, centre, face, bay, altitude, toZone) {
+    if (this.phase !== 'window') return false;
+    const shooter = this.shooter,
+      R = ORBIT.ride,
+      side = face + Math.PI / 2,
+      out = bay.W * 0.5 + bay.H * 0.4,
+      turn = this.windowStart ? 0 : clamp(wrapAngle(shooter.yaw - face - Math.PI), -R.yaw, R.yaw);
+    // first frame: looking out and a little down at the battle below
+    if (this.windowStart) shooter.pitch = R.look;
+    this.windowStart = false;
+    shooter.yaw = face + Math.PI + turn;
+    shooter.pitch = clamp(shooter.pitch, -R.pitch, R.pitch);
+    camera.position.set(centre.x + Math.cos(side) * out, centre.y + Math.sin(side) * out, centre.z + bay.H * 0.3);
+    const yaw = side + turn,
+      cp = Math.cos(shooter.pitch);
+    camera.up.set(0, 0, 1);
+    camera.lookAt(camera.position.x + Math.cos(yaw) * cp, camera.position.y + Math.sin(yaw) * cp, camera.position.z + Math.sin(shooter.pitch));
+    shooter.setFov(camera, R.fov, 5);
+    this.windowInfo = { altitude, toZone };
+    return true;
+  }
+
+  // the window view: from the drop ship's side, looking out sideways (turned by the mouse)
+  placeRideCamera(real) {
+    const drop = this.rideDrop(),
+      camera = this.camera;
+    if (!drop) return;
+    const unit = drop.unit && !drop.unit.dead ? drop.unit : null,
+      from = unit || (drop.waitAt ||= this.battle.drops.source(drop.plan, drop.to)),
+      heading = unit ? unit.heading : Math.atan2(drop.to.y - from.y, drop.to.x - from.x),
+      radius = unit ? this.command.radiusOf(unit) : 40,
+      side = heading + Math.PI / 2,
+      z = from.z || 0;
+    camera.position.set(from.x + Math.cos(side) * radius * ORBIT.ride.side, from.y + Math.sin(side) * radius * ORBIT.ride.side, z + radius * 0.2);
+    const yaw = side + this.look.yaw,
+      pitch = this.look.pitch;
+    _look.set(camera.position.x + Math.cos(yaw) * Math.cos(pitch), camera.position.y + Math.sin(yaw) * Math.cos(pitch), camera.position.z + Math.sin(pitch));
+    camera.up.set(0, 0, 1);
+    camera.lookAt(_look);
+    if (camera.fov !== ORBIT.ride.fov) {
+      camera.fov = ORBIT.ride.fov;
+      camera.updateProjectionMatrix();
+    }
+    camera.updateMatrixWorld();
+    this.backCamera.position.copy(camera.position);
+    this.backCamera.quaternion.copy(camera.quaternion);
+    this.backCamera.fov = camera.fov;
+    this.backCamera.updateProjectionMatrix();
+    this.backCamera.updateMatrixWorld();
+    this.stars.position.copy(camera.position);
+  }
+
   // ---- going down ----
 
   goDown() {
@@ -583,6 +827,8 @@ export class OrbitFlight {
   leaveOrbit(place) {
     const unit = this.parked;
     if (unit) this.unpark(unit, place);
+    // started in space: a flier of the side's comes out of the clouds where the craft went down
+    else if (place === true && this.craft) this.flyDown(this.placeUnder(this.craft));
     this.removeCraft();
     this.closeOrbitView();
     this.phase = 'land';
@@ -815,7 +1061,13 @@ export class OrbitFlight {
     const craft = this.craft,
       C = ORBIT.camera,
       camera = this.camera;
+    if (this.phase === 'ride') return this.placeRideCamera(real);
     if (!craft || !craft.obj) return;
+    for (const view of [camera, this.backCamera])
+      if (view.fov !== C.fov) {
+        view.fov = C.fov;
+        view.updateProjectionMatrix();
+      }
     // a warship is followed further back, by its own size
     const ship = craft === this.command.ship,
       shape = ship ? COMMAND.camera : C,
@@ -977,6 +1229,12 @@ export class OrbitFlight {
     g.clearRect(0, 0, width, height);
     this.hudDrawn = noteOn || flying || low;
     const scale = Math.max(0.75, Math.min(width / 1280, height / 720));
+    if (this.phase === 'ride' || this.phase === 'window') {
+      this.hudDrawn = true;
+      this.paintRide(g, width, height, scale);
+      if (noteOn) this.paintNote(g, width, height, scale);
+      return;
+    }
     if (noteOn) this.paintNote(g, width, height, scale);
     if (low) {
       this.command.paintLow(g, width, height, scale);
@@ -995,6 +1253,39 @@ export class OrbitFlight {
     this.paintAltitude(g, width, height, scale);
     this.paintKeys(g, width, height, scale);
     this.command.paintOffer(g, width, height, scale);
+  }
+
+  // the drop ship's window: dark hull round a rounded pane, and where the ride is at
+  paintRide(g, width, height, scale) {
+    const drop = this.rideDrop(),
+      inset = 70 * scale,
+      radius = 90 * scale;
+    g.save();
+    g.fillStyle = 'rgba(8,10,14,0.92)';
+    g.beginPath();
+    g.rect(0, 0, width, height);
+    g.roundRect(inset, inset * 0.8, width - inset * 2, height - inset * 1.6, radius);
+    g.fill('evenodd');
+    g.strokeStyle = 'rgba(120,130,140,0.5)';
+    g.lineWidth = 3 * scale;
+    g.beginPath();
+    g.roundRect(inset, inset * 0.8, width - inset * 2, height - inset * 1.6, radius);
+    g.stroke();
+    g.restore();
+    if (!drop) {
+      const info = this.windowInfo;
+      if (!info) return;
+      label(g, 'Landing shuttle', width / 2, height - inset * 0.8 + 22 * scale, { size: Math.round(10 * scale), color: COL.dim, align: 'center', spacing: 0.3 });
+      label(g, `Descent  alt ${info.altitude}  LZ ${info.toZone}`, width / 2, height - inset * 0.8 + 40 * scale, { size: Math.round(13 * scale), color: COL.own, align: 'center', spacing: 0.2 });
+      return;
+    }
+    const own = drop.F.side,
+      wait = Math.max(0, Math.ceil(drop.wait - drop.t)),
+      line = drop.stage === 'wait' ? (wait > 0 ? `Launch in ${wait} s` : 'Launching') : drop.stage === 'fly' ? 'Through the space battle to the drop zone' : 'Entering the atmosphere';
+    label(g, 'Drop ship', width / 2, height - inset * 0.8 + 22 * scale, { size: Math.round(10 * scale), color: COL.dim, align: 'center', spacing: 0.3 });
+    label(g, line, width / 2, height - inset * 0.8 + 40 * scale, { size: Math.round(13 * scale), color: COL.own, align: 'center', spacing: 0.2 });
+    const tickets = this.battle?.ticketsOf?.(own);
+    if (tickets !== undefined && tickets !== null) label(g, `space battle tickets ${Math.round(tickets)}`, inset + 10 * scale, inset * 0.8 - 12 * scale, { size: Math.round(9 * scale), color: COL.dim });
   }
 
   paintNote(g, width, height, scale) {

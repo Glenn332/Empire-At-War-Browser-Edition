@@ -461,6 +461,9 @@ const SHOOTER_CSS = `
 .sh-set-range b { width: calc(62px * var(--eaw-k, 1)); text-align: right; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .02em; text-transform: none; color: var(--sh-text); }
 .sh-set .sh-foot { padding-top: calc(16px * var(--eaw-k, 1)); }
 .sh-setbtn { margin: 0; }
+.sh-start { display: flex; align-items: center; gap: calc(8px * var(--eaw-k, 1)); padding: 10px 0 0; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-start .sh-btn { min-width: 0; height: calc(28px * var(--eaw-k, 1)); padding: 0 calc(12px * var(--eaw-k, 1)); font-size: calc(10px * var(--eaw-k, 1)); }
+.sh-start .sh-btn.on { color: #05080b; background: var(--sh-text); border-color: var(--sh-text); }
 .sh-tip { padding: 10px 0 0; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .04em; color: var(--sh-dim); }
 .sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(2,4,8,.35), rgba(2,4,8,.7)); }
 .sh-panel.sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
@@ -6466,6 +6469,16 @@ export class Shooter {
       if (!q.dead && q.members.length && !q.crew.in) this.drive(q);
       return;
     }
+    // Orbital Battlefront: a start in a fighter from a hangar in the space battle overhead
+    if (!heroic && this.startIn === 'hangar' && this.spaceStart()) {
+      if (this.tickets && this.tickets[this.me] <= 0) return;
+      this.role = this.roleOf(c, this.classes());
+      if (this.orbit.launchFromHangar(this.me)) {
+        this.panel.style.display = 'none';
+        this.lock?.();
+      }
+      return;
+    }
     const cost = this.tickets ? 0 : c.cost;
     if (this.tickets && this.tickets[this.me] <= 0) return;
     if (!p || w.credits[this.me] < cost) return;
@@ -7674,6 +7687,11 @@ export class Shooter {
     return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
   }
 
+  // whether a deploy may start in the space battle overhead (the Orbital Battlefront tweak, single player)
+  spaceStart() {
+    return !this.netClient && !this.game.shooterNet && !!this.orbit?.available;
+  }
+
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
   // the space battle overhead (see orbitdrops.js): { guns, dps }, else null. Kept for half a second per point.
   dropCover(p) {
@@ -8805,6 +8823,8 @@ export class Shooter {
     this.gamepad(real);
     // flying a warship in low orbit (see orbitcommand.js): its camera, nothing on foot
     if (this.orbit?.landCamera(cam)) return;
+    // started in space (or riding a drop ship through it): the orbit view is drawn and the deploy screen waits
+    if (this.orbit?.holdsPlayer) return;
     if (g.over && !this.ended) this.endStats();
     if ((this.benchN || this.game.setup.shooterNet?.spectator) && this.state !== 'alive') {
       this.panel.style.display = 'none';
@@ -9842,6 +9862,36 @@ export class Shooter {
         foot.insertBefore(t, b);
       }
     }
+    // Orbital Battlefront: start in a drop ship to the surface, or in a fighter from a hangar up in the space battle
+    const startChoice = !!pc && !pc.hero && !pc.heroSpawn && !pc.vehicle && this.spaceStart(),
+      hangarStart = startChoice && this.startIn === 'hangar';
+    if (startChoice && !this.startEl && this.tipEl) {
+      this.startIn ||= 'shuttle';
+      const row = document.createElement('div');
+      row.className = 'sh-start';
+      row.append('Start');
+      for (const [key, text, tip] of [
+        ['shuttle', 'Drop ship to the surface', 'Ride a drop ship through the space battle and down to the drop zone'],
+        ['hangar', 'Fighter from the hangar', "Launch in a fighter from your flagship's hangar in the space battle"]
+      ]) {
+        const button = document.createElement('button');
+        button.className = 'sh-btn';
+        button.textContent = text;
+        button.title = tip;
+        button.dataset.start = key;
+        button.onclick = () => {
+          this.startIn = key;
+          this.refreshDeploy(true);
+        };
+        row.append(button);
+      }
+      this.tipEl.parentElement.insertBefore(row, this.tipEl);
+      this.startEl = row;
+    }
+    if (this.startEl) {
+      this.startEl.style.display = startChoice ? '' : 'none';
+      for (const button of this.startEl.querySelectorAll('button')) button.classList.toggle('on', button.dataset.start === (this.startIn || 'shuttle'));
+    }
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
     this.goAI.style.display = canSendAI ? '' : 'none';
     this.goAI.disabled = !canSendAI || locked || !this.from || this.spawning;
@@ -9852,7 +9902,7 @@ export class Shooter {
       this.go.disabled = true;
       return;
     }
-    const coverGuns = (!free && this.dropCover(this.from)?.guns) || 0;
+    const coverGuns = (!free && !hangarStart && this.dropCover(this.from)?.guns) || 0;
     // a full-width line over the footer when the chosen drop zone is under enemy anti-air
     if (!this.coverEl && this.tipEl) {
       this.coverEl = document.createElement('div');
@@ -9875,12 +9925,12 @@ export class Shooter {
         ? `Ready in ${left} s`
         : this.pick && !this.tickets && !this.pick.hero && money < this.pick.cost
           ? 'Not enough credits'
-          : !this.from && !free
+          : !this.from && !free && !hangarStart
             ? 'Hold a reinforcement point to spawn'
             : this.from?.squad && !free
               ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
               : 'Press Enter or Deploy';
-    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free) || (!this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
+    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free && !hangarStart) || (!hangarStart && !this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
 
   iconOf(t) {
