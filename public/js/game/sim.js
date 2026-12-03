@@ -47,7 +47,7 @@ import {
 } from './projflight.js';
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
-import { formation, slotAt, laidOut } from './placelayout.js';
+import { arrange } from './fleetlayout.js';
 import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
@@ -267,31 +267,16 @@ export function footprintOf(type) {
   return r || 40;
 }
 
-// The room a unit of a group called in together takes: a circle round its origin that holds the whole model, a
-// squadron's fighters at their offsets, or a company's ships on one spot.
-function callInRadius(type) {
-  if (isSquadronType(type)) {
-    const offsets = type.tuples('Squadron_Offsets');
-    return Math.max(
-      40,
-      ...type.list('Squadron_Units').map((n, i) => {
-        const t = db.type(n),
-          o = offsets[i] || [];
-        return t ? Math.hypot(+o[0] || 0, +o[1] || 0) + footprintOf(t) : 0;
-      })
-    );
-  }
-  if (isCompanyType(type)) return Math.max(40, ...companySpaceUnits(type).map(callInRadius));
-  return Math.max(40, footprintOf(type));
-}
-
-// A spot for every unit waiting in a call-in pool: the formation of the player's reinforcement hand round the call-in
-// point, facing the way the ships arrive, with the gap the hand leaves between them.
+// A spot for every unit waiting in a call-in pool: the fleet formation a side's ships take at the start of a campaign
+// space battle, centred on the call-in point and facing the way the ships arrive.
 function callInSlots(pool, at, heading) {
-  const list = pool.filter(e => e && e.type),
-    types = list.map(e => e.type);
-  const { pts } = laidOut(types, types.map(callInRadius), 0, r => formation(r, 30).map(o => slotAt(o, at.x, at.y, heading)));
-  return new Map(list.map((e, i) => [e, pts[i]]));
+  return new Map(
+    arrange(
+      pool.filter(e => e && e.type),
+      at,
+      heading
+    ).map(({ u, x, y }) => [u, { x, y }])
+  );
 }
 // Whether a ship called in at x,y would come down on a ship still coming out of hyperspace there. The arrival test
 // passes over ships in hyperspace, so separate call-ins at one point (the computer player's plans each bring their
@@ -3056,7 +3041,7 @@ export class World {
     if (this.popRoom(p) < reinforcePop(type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
-    // The units of one call-in come down in the hand's formation, each in its own slot round the call-in point. One
+    // The units of one call-in come down in the fleet formation, each in its own slot round the call-in point. One
     // after another on the point itself, each landed on the one before: a ship still coming out of hyperspace does
     // not block the arrival test. A blocked slot, or one another call-in's ship is still landing on, is searched round
     // as the point was.

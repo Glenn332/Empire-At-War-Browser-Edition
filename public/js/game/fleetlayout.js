@@ -1,5 +1,6 @@
-// The fleet formation a side's ships take at the start of a campaign space battle or an Instant Battle. It has no page
-// code and no tie to the battle, so the battle thread can load it without the campaign battle module.
+// The fleet formation a side's ships take at the start of a campaign space battle or an Instant Battle, and that a
+// computer player's call-in takes (World.reinforceStep). It has no page code and no tie to the battle, so the battle
+// thread loads it for the call-ins without the campaign battle module.
 import { db } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
 
