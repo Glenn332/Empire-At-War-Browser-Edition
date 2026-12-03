@@ -1249,14 +1249,12 @@ export class Unit {
 
   sizeRings() {
     // As in the original game, a unit shows a selection ring only when Select_Box_Scale is above 0, sized Select_Box_Scale
-    // times Scale_Factor with no floor, so mods hide the ring with 0 or with a value smaller than the hull. Only a type
-    // without the tag falls back to its model size.
-    const t = this.type;
-    if (t.has('Select_Box_Scale')) {
-      const box = t.num('Select_Box_Scale', 0),
-        sf = t.num('Scale_Factor', 1);
-      this.ringSize = box > 0 ? box * (Number.isFinite(sf) && sf > 0 ? sf : 1) : 0;
-    } else this.ringSize = this.visualRadius * 2.2;
+    // times Scale_Factor with no floor, so mods hide the ring with 0 or with a value smaller than the hull. A type without
+    // the tag has no ring either.
+    const t = this.type,
+      box = t.num('Select_Box_Scale', 0),
+      sf = t.num('Scale_Factor', 1);
+    this.ringSize = box > 0 ? box * (Number.isFinite(sf) && sf > 0 ? sf : 1) : 0;
     this.ringZ = t.num('Select_Box_Z_Adjust', 0);
   }
 
