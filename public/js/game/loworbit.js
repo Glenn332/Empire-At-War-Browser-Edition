@@ -86,6 +86,11 @@ export class LowOrbit {
 
   mayGo(plan, u) {
     if (u.dead || u.hyper || u.player !== plan.player || !u.isMobile || u.isFighter || !u.hasWeapons || u.dropFor || u.pilot) return false;
+    return this.bombards(plan, u);
+  }
+
+  // a frigate or capital ship of a type the side may bombard from
+  bombards(plan, u) {
     if (!BIG.has(u.sizeClass)) return false;
     const names = this.allowed(plan);
     if (!names) return true;
@@ -106,20 +111,22 @@ export class LowOrbit {
     this.ships = this.ships.filter(S => S.stage !== 'gone');
   }
 
-  // The side's ship nearest the middle of the battle leaves the space battle for low orbit.
-  sendDown(plan) {
+  // The side's ship nearest the middle of the battle leaves the space battle for low orbit (or `chosen`, flown by
+  // the player through `pilot`, see orbitcommand.js). Returns its low-orbit state.
+  sendDown(plan, chosen = null, pilot = null) {
     const O = this.battle.O;
-    let best = null,
+    let best = chosen,
       bd = Infinity;
-    for (const u of this.space.units) {
-      if (!this.mayGo(plan, u)) continue;
-      const d = (u.x - O.x) ** 2 + (u.y - O.y) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = u;
+    if (!best)
+      for (const u of this.space.units) {
+        if (!this.mayGo(plan, u)) continue;
+        const d = (u.x - O.x) ** 2 + (u.y - O.y) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = u;
+        }
       }
-    }
-    if (!best || !best.obj) return;
+    if (!best || !best.obj) return null;
     const u = best,
       battle = this.battle,
       sky = battle.sky,
@@ -152,17 +159,22 @@ export class LowOrbit {
       from: { x: from.x, y: from.y, z: from.z, scale: fromScale },
       scale: fromScale,
       size,
+      // its length drawn at `size`
+      length: want,
       stage: 'descend',
       t: 0,
       gunAt: 0,
       goal: null,
       goalAt: 0,
       upAt: new WeakMap(),
-      shot: this.shotOf(plan)
+      shot: this.shotOf(plan),
+      pilot
     };
+    if (pilot) u.pilot = undefined;
     this.ships.push(S);
     this.place(S);
     this.tell(S, 'descending to low orbit');
+    return S;
   }
 
   // the side's orbital bombardment shot (the first its faction names), else the ship's own heaviest
@@ -196,29 +208,26 @@ export class LowOrbit {
         e = k * k * (3 - 2 * k);
       S.z = S.from.z + (low - S.from.z) * e;
       S.scale = S.from.scale + (S.size - S.from.scale) * e;
-      this.move(S, dt, 0.5);
+      this.steer(S, dt, 0.5);
       if (k >= 1) {
         S.stage = 'down';
         S.t = 0;
       }
     } else if (S.stage === 'down') {
       S.z += Math.max(-LOW.climb * dt, Math.min(LOW.climb * dt, low - S.z));
-      this.move(S, dt, 1);
-      this.guns(S);
+      this.steer(S, dt, 1);
+      if (S.pilot) S.pilot.lowFire(S, this);
+      else this.guns(S);
       this.groundFire(S);
       if (S.hp <= 0) return this.shotDown(S);
-      if (S.t >= LOW.stay || S.hp / S.max < LOW.leaveAt) {
-        S.stage = 'ascend';
-        S.t = 0;
-        S.top = { z: S.from.z, scale: S.from.scale };
-        this.tell(S, 'leaving low orbit');
-      }
+      // a ship flown by the player stays until they take it back up
+      if (!S.pilot && (S.t >= LOW.stay || S.hp / S.max < LOW.leaveAt)) this.climb(S);
     } else if (S.stage === 'ascend') {
       const k = Math.min(1, S.t / LOW.ascend),
         e = k * k * (3 - 2 * k);
       S.z = low + (S.top.z - low) * e;
       S.scale = S.size + (S.top.scale - S.size) * e;
-      this.move(S, dt, 0.5);
+      this.steer(S, dt, 0.5);
       this.groundFire(S);
       if (S.hp <= 0) return this.shotDown(S);
       if (k >= 1) return this.backUp(S);
@@ -232,6 +241,20 @@ export class LowOrbit {
       if (k >= 1) return this.crash(S);
     }
     this.place(S);
+  }
+
+  // back up to the space battle
+  climb(S) {
+    S.stage = 'ascend';
+    S.t = 0;
+    S.top = { z: S.from.z, scale: S.from.scale };
+    this.tell(S, 'leaving low orbit');
+  }
+
+  // flown by the player, or on its own toward its goal
+  steer(S, dt, pace) {
+    if (S.pilot) S.pilot.lowSteer(S, dt, pace);
+    else this.move(S, dt, pace);
   }
 
   // toward its goal, turning slowly; `pace` of its speed
@@ -293,15 +316,23 @@ export class LowOrbit {
   // too, and the dome takes the shot)
   guns(S) {
     if (!S.shot || this.time < S.gunAt) return;
-    S.gunAt = this.time + (S.sizeClass === 'FRIGATE' ? LOW.frigateGun : LOW.gun);
-    const w = this.land,
-      near = this.enemies(S).filter(u => Math.hypot(u.x - S.x, u.y - S.y) < LOW.reach);
+    S.gunAt = this.time + this.gunEvery(S);
+    const near = this.enemies(S).filter(u => Math.hypot(u.x - S.x, u.y - S.y) < LOW.reach);
     if (!near.length) return;
     const open = near.filter(u => !this.shielded(S, u.x, u.y)),
       pool = open.length ? open : near,
-      target = pool[Math.floor(Math.random() * pool.length)],
-      ax = target.x + (Math.random() - 0.5) * 2 * LOW.scatter,
-      ay = target.y + (Math.random() - 0.5) * 2 * LOW.scatter,
+      target = pool[Math.floor(Math.random() * pool.length)];
+    this.shoot(S, target.x + (Math.random() - 0.5) * 2 * LOW.scatter, target.y + (Math.random() - 0.5) * 2 * LOW.scatter);
+  }
+
+  gunEvery(S) {
+    return S.sizeClass === 'FRIGATE' ? LOW.frigateGun : LOW.gun;
+  }
+
+  // one bombardment shot from along the hull's underside at the ground at (ax, ay)
+  shoot(S, ax, ay) {
+    if (!S.shot) return;
+    const w = this.land,
       az = w.groundZ(ax, ay),
       along = (Math.random() - 0.5) * 0.6 * S.halfLength,
       sx = S.x + Math.cos(S.heading) * along,
@@ -391,6 +422,7 @@ export class LowOrbit {
       at = battle.spaceUnder(S.x, S.y);
     S.obj.parent?.remove(S.obj);
     S.stage = 'gone';
+    let back = null;
     battle.isolated(() => {
       const u = this.space.spawn(S.type, S.plan.player, at.x, at.y, wrap(S.heading - battle.theta));
       if (!u) return;
@@ -398,10 +430,13 @@ export class LowOrbit {
       const share = Math.max(0.05, Math.min(1, S.hp / S.max));
       u.health = Math.max(1, (u.maxHealth || 1) * share);
       u.shield = 0;
+      back = u;
     });
+    if (S.pilot) S.pilot.backInSpace(back);
   }
 
   shotDown(S) {
+    if (S.pilot) S.pilot.lowLost(S);
     S.stage = 'fall';
     S.t = 0;
     S.fallZ = S.z;

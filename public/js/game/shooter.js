@@ -8235,7 +8235,7 @@ export class Shooter {
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
       // in orbit the keys fly the craft (held keys only); nothing on land is pressed meanwhile
-      if (this.orbit?.drawing && e.code !== 'Escape') {
+      if (this.orbit?.ownsKeys && e.code !== 'Escape') {
         this.keys.add(e.code);
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -8787,6 +8787,8 @@ export class Shooter {
     const P = this.P;
     this.realDt = real;
     this.gamepad(real);
+    // flying a warship in low orbit (see orbitcommand.js): its camera, nothing on foot
+    if (this.orbit?.landCamera(cam)) return;
     if (g.over && !this.ended) this.endStats();
     if ((this.benchN || this.game.setup.shooterNet?.spectator) && this.state !== 'alive') {
       this.panel.style.display = 'none';

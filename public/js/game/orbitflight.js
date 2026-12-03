@@ -6,6 +6,7 @@ import { lighting } from '../model.js';
 import { LaserBatch } from './laser.js';
 import { fireSound } from './weaponswap.js';
 import { COL, label, bigNum, glass, meter, keyTip } from './battlehud.js';
+import { ShipCommand, COMMAND } from './orbitcommand.js';
 
 // Orbital Battlefront (a prototype, single player): a Battlefront flier can climb out of the land battle, through a
 // cloud deck, into the space battle that is fought overhead (the sky battle), and dive back down again.
@@ -119,8 +120,20 @@ export class OrbitFlight {
     this.burn = 0;
     this.sheets = null;
     this.built = false;
+    // flying a warship, in space and down in low orbit (see orbitcommand.js)
+    this.command = new ShipCommand(this);
     this.overlays();
     this.listen();
+  }
+
+  // the keys fly the craft or ship (held keys only) while the orbit view is up or a low-orbit ship is flown
+  get ownsKeys() {
+    return this.drawing || this.phase === 'lowering' || this.phase === 'low';
+  }
+
+  // the land battle's camera while a low-orbit ship is flown (see ShooterGame.frameCore)
+  landCamera(camera) {
+    return this.command.landCamera(camera);
   }
 
   get world() {
@@ -175,6 +188,12 @@ export class OrbitFlight {
     else if (this.phase === 'rising') this.risingFrame();
     else if (this.phase === 'orbit') this.orbitFrame(real);
     else if (this.phase === 'falling') this.fallingFrame();
+    else if (this.phase === 'lowering') {
+      if (this.phaseTime >= ORBIT.hold) this.command.lowered();
+    } else if (this.phase === 'low') {
+      this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
+      this.command.lowFrame();
+    }
     this.paintOverlays();
   }
 
@@ -282,21 +301,25 @@ export class OrbitFlight {
     if (unit.holder) unit.holder.visible = false;
   }
 
+  // place: true to come out under the craft in orbit, a point { x, y, z, heading } over the battlefield, or
+  // nothing to stay where it was
   unpark(unit, place) {
     unit.limbo = false;
     unit.netHidden = false;
     if (unit.holder) unit.holder.visible = true;
     this.parked = null;
     if (!place) return;
-    const battle = this.battle || this.lastBattle,
-      shooter = this.shooter,
-      top = (this.world.n - 1) * 20,
-      craft = this.craft;
-    const at = battle.toLand(craft.x, craft.y, 0, new THREE.Vector3());
-    unit.x = clamp(at.x, 80, top - 80);
-    unit.y = clamp(at.y, 80, top - 80);
-    unit.z = this.deckHeight() - 40;
-    unit.heading = wrapAngle(this.flight.heading + battle.theta);
+    const shooter = this.shooter,
+      top = (this.world.n - 1) * 20;
+    if (place === true) {
+      const battle = this.battle || this.lastBattle,
+        at = battle.toLand(this.craft.x, this.craft.y, 0, new THREE.Vector3());
+      place = { x: at.x, y: at.y, z: this.deckHeight() - 40, heading: wrapAngle(this.flight.heading + battle.theta) };
+    }
+    unit.x = clamp(place.x, 80, top - 80);
+    unit.y = clamp(place.y, 80, top - 80);
+    unit.z = Math.max(place.z, heightAt(this.world.terrain, unit.x, unit.y) + 60);
+    unit.heading = place.heading;
     shooter.yaw = unit.heading;
     shooter.pitch = -0.45;
     const air = shooter.A;
@@ -306,7 +329,7 @@ export class OrbitFlight {
   }
 
   // A fighter of the flier's side, put into the space battle under the player's control.
-  spawnCraft(plan, x, y, heading) {
+  spawnCraft(plan, x, y, heading, z = ORBIT.entryZ) {
     const battle = this.battle,
       squadronType = plan.squads[0] || null,
       members = squadronType ? (squadronType.has('Squadron_Units') ? squadronType.list('Squadron_Units').map(name => db.type(name)).filter(Boolean) : [squadronType]) : [],
@@ -326,7 +349,7 @@ export class OrbitFlight {
         for (const other of squad.fighters.slice(1)) battle.w.removeUnit(other);
         squad.fighters.length = 1;
       }
-      unit.z = ORBIT.entryZ;
+      unit.z = z;
       unit.orbitPlayer = true;
       unit.pilot = this;
       this.craft = unit;
@@ -346,12 +369,19 @@ export class OrbitFlight {
   }
 
   enterOrbit() {
+    this.openOrbitView();
+    this.say('Orbit', 'Dive towards the planet to go back down');
+  }
+
+  // the space battle's scene leaves its place over the battlefield for the orbit view, at its own scale
+  openOrbitView() {
     const battle = this.battle;
+    this.build();
     this.phase = 'orbit';
     this.phaseTime = 0;
     this.drawing = true;
     this.lastBattle = battle;
-    // the space battle's scene leaves its place over the battlefield for the orbit view, at its own scale
+    this.cameraAt = null;
     battle.outer.remove(battle.inner);
     battle.home = this.root;
     battle.orbitView = this;
@@ -359,7 +389,32 @@ export class OrbitFlight {
     battle.showAll?.();
     battle.inner.updateMatrixWorld(true);
     this.shooter.hud.style.visibility = 'hidden';
-    this.say('Orbit', 'Dive towards the planet to go back down');
+  }
+
+  // and back over the battlefield
+  closeOrbitView() {
+    const battle = this.lastBattle;
+    if (battle && battle.orbitView === this) {
+      battle.orbitView = null;
+      battle.home = null;
+      this.root.remove(battle.inner);
+      battle.outer.add(battle.inner);
+      battle.inner.updateMatrixWorld(true);
+    }
+    this.drawing = false;
+    this.game.gpu && (this.game.gpu.domElement.style.visibility = '');
+  }
+
+  // back to the land battle in the player's flier (from low orbit): at `place`, else where it was parked
+  toLand(place) {
+    const unit = this.parked;
+    this.closeOrbitView();
+    if (unit) this.unpark(unit, place);
+    this.phase = 'land';
+    this.phaseTime = 0;
+    this.armed = false;
+    this.burn = 0;
+    this.shooter.hud.style.visibility = '';
   }
 
   // ---- in orbit ----
@@ -368,7 +423,12 @@ export class OrbitFlight {
     this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
     const craft = this.craft;
     if (!craft) return;
-    if (craft.dead) return this.shotDown();
+    if (craft.dead) return this.command.ship === craft ? this.command.leaveInSpace(true) : this.shotDown();
+    this.command.spaceFrame();
+    if (this.command.ship) {
+      this.burn = 0;
+      return;
+    }
     this.burn = clamp((ORBIT.burnZ - craft.z) / (ORBIT.burnZ - ORBIT.downZ), 0, 1);
     if (craft.z <= ORBIT.downZ) this.goDown();
   }
@@ -513,24 +573,15 @@ export class OrbitFlight {
   }
 
   leaveOrbit(place) {
-    const battle = this.lastBattle,
-      unit = this.parked;
+    const unit = this.parked;
     if (unit) this.unpark(unit, place);
     this.removeCraft();
-    if (battle) {
-      battle.orbitView = null;
-      battle.home = null;
-      this.root.remove(battle.inner);
-      battle.outer.add(battle.inner);
-      battle.inner.updateMatrixWorld(true);
-    }
-    this.drawing = false;
+    this.closeOrbitView();
     this.phase = 'land';
     this.phaseTime = 0;
     this.armed = false;
     this.burn = 0;
     this.shooter.hud.style.visibility = '';
-    this.game.gpu && (this.game.gpu.domElement.style.visibility = '');
   }
 
   removeCraft() {
@@ -540,6 +591,11 @@ export class OrbitFlight {
     this.craft = null;
     this.squad = null;
     if (!battle || !craft) return;
+    // a commanded warship stays in the battle, back under its side's orders
+    if (craft === this.command.ship) {
+      this.command.dispose();
+      return;
+    }
     battle.isolated(() => {
       if (!craft.dead) battle.w.removeUnit(craft);
       if (squad && squad !== craft) squad.dead = true;
@@ -752,16 +808,20 @@ export class OrbitFlight {
       C = ORBIT.camera,
       camera = this.camera;
     if (!craft || !craft.obj) return;
-    const size = Math.max(4, (craft.model?.radius || 6) * (craft.scale || 1)),
+    // a warship is followed further back, by its own size
+    const ship = craft === this.command.ship,
+      shape = ship ? COMMAND.camera : C,
+      size = ship ? this.command.radiusOf(craft) : Math.max(4, (craft.model?.radius || 6) * (craft.scale || 1)),
       F = this.flight,
-      cosPitch = Math.cos(F.pitch);
+      cosPitch = Math.cos(F.pitch),
+      z = craft.z || 0;
     _forward.set(Math.cos(F.heading) * cosPitch, Math.sin(F.heading) * cosPitch, Math.sin(F.pitch));
-    const want = _position.set(craft.x, craft.y, craft.z).addScaledVector(_forward, -C.back * size);
-    want.z += C.up * size;
+    const want = _position.set(craft.x, craft.y, z).addScaledVector(_forward, -shape.back * size);
+    want.z += shape.up * size;
     if (!this.cameraAt) this.cameraAt = want.clone();
     else this.cameraAt.lerp(want, Math.min(1, real * C.follow));
     camera.position.copy(this.cameraAt);
-    _look.set(craft.x, craft.y, craft.z).addScaledVector(_forward, C.ahead * size);
+    _look.set(craft.x, craft.y, z).addScaledVector(_forward, shape.ahead * size);
     camera.up.set(0, 0, 1).applyAxisAngle(_forward, -F.bank * 0.35);
     camera.lookAt(_look);
     camera.updateMatrixWorld();
@@ -902,20 +962,31 @@ export class OrbitFlight {
     }
     const g = canvas.getContext('2d'),
       noteOn = this.note && performance.now() - this.note.at < HUD.noteTime,
-      flying = this.drawing && this.phase === 'orbit' && this.craft && !this.craft.dead;
-    if (!noteOn && !flying && !this.hudDrawn) return;
+      flying = this.drawing && this.phase === 'orbit' && this.craft && !this.craft.dead,
+      low = this.phase === 'low' && !!this.command.low;
+    if (!noteOn && !flying && !low && !this.hudDrawn) return;
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, width, height);
-    this.hudDrawn = noteOn || flying;
+    this.hudDrawn = noteOn || flying || low;
     const scale = Math.max(0.75, Math.min(width / 1280, height / 720));
     if (noteOn) this.paintNote(g, width, height, scale);
+    if (low) {
+      this.command.paintLow(g, width, height, scale);
+      this.paintTickets(g, scale);
+      return;
+    }
     if (!flying) return;
     this.paintReticle(g, width / 2, height / 2, scale);
     this.paintTarget(g, width, height, scale);
-    this.paintCraft(g, height, scale);
     this.paintTickets(g, scale);
+    if (this.command.ship) {
+      this.command.paintShip(g, width, height, scale);
+      return;
+    }
+    this.paintCraft(g, height, scale);
     this.paintAltitude(g, width, height, scale);
     this.paintKeys(g, width, height, scale);
+    this.command.paintOffer(g, width, height, scale);
   }
 
   paintNote(g, width, height, scale) {
@@ -1078,7 +1149,7 @@ export class OrbitFlight {
 
   listen() {
     this.onMouse = event => {
-      if (!this.drawing || !document.pointerLockElement) return;
+      if (!this.ownsKeys || !document.pointerLockElement) return;
       this.mouseX += event.movementX || 0;
       this.mouseY += event.movementY || 0;
     };
@@ -1087,7 +1158,9 @@ export class OrbitFlight {
 
   dispose() {
     window.removeEventListener('mousemove', this.onMouse, true);
-    if (this.phase !== 'land') this.leaveOrbit(false);
+    if (this.phase === 'low' || this.phase === 'lowering') this.toLand(null);
+    else if (this.phase !== 'land') this.leaveOrbit(false);
+    this.command.dispose();
     for (const element of [this.darkEl, this.starsEl, this.burnEl, this.whiteEl, this.hudCanvas]) element?.remove();
     this.sheets?.parent?.remove(this.sheets);
   }
