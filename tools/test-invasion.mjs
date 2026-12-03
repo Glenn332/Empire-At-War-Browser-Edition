@@ -284,10 +284,13 @@ assert.equal(
   ep.owner = foe;
   ep.garrison = [{ type: ctype, owner: foe }, { type: ctype, owner: foe }];
   const attacker = ef.owner,
-    eu = invasionForces(ev, ep.index, attacker).map(u => u.gid);
+    eu = invasionForces(ev, ep.index, attacker).map(u => u.gid),
+    // Starting forces may already put the same company type in a transport elsewhere, so only units that appear count.
+    had = new Set(ev.fleets.flatMap(f => f.units));
   applyInvasionResult(ev, { mode: 'land', planet: ep.index, sides: [attacker, foe], winner: 'attacker', participants: [...eu, 'g:0', 'g:1'], alive: [...eu, 'g:1'] });
-  const out = ev.fleets.filter(f => f.owner === foe && f.units.some(u => u.carries === ctype));
-  assert.equal(out.flatMap(f => f.units).length, 1, 'a defender that retreated from the surface leaves in its transport');
+  const out = ev.fleets.filter(f => f.owner === foe).flatMap(f => f.units.filter(u => !had.has(u)));
+  assert.equal(out.length, 1, 'a defender that retreated from the surface leaves in its transport');
+  assert.equal(out[0].carries, ctype);
   assert(!ep.garrison.some(u => u.owner === foe), 'and is no longer on the surface');
 }
 let finishSpawn;
@@ -322,8 +325,11 @@ assert(!fake.squads.includes(pending));
 {
   const { GalacticBattles } = await import('../public/js/game/galacticbattles.js');
   const og = G(),
-    home = og.planets.find(q => q.garrison.filter(u => db.type(u.type.list('Company_Transport_Unit')[0])).length >= 2);
-  assert(home, 'Planet with two transportable companies');
+    home = og.planets[own.index],
+    carried = home.garrison.filter(u => u.owner === home.owner && db.type(u.type.list('Company_Transport_Unit')[0]));
+  // Some campaigns start no planet with two such companies, so a second one is added.
+  if (carried.length < 2) home.garrison.push({ type: carried[0].type, owner: home.owner });
+  assert(home.garrison.filter(u => db.type(u.type.list('Company_Transport_Unit')[0])).length >= 2, 'Planet with two transportable companies');
   const b = embarkGround(og, home.index, home.owner),
     a = b && { owner: b.owner, planet: b.planet, units: b.units.splice(b.units.findIndex(u => u.carries), 1), pos: null, path: [], dest: -1, leg: null };
   if (a) og.fleets.push(a);
