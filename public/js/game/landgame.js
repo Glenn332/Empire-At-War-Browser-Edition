@@ -3705,7 +3705,7 @@ export class LandGame {
       this.castShadows();
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
-      if (!this.shooter?.link?.inSpace) {
+      if (!this.shooter?.link?.spaceShown) {
         const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
           off = fx ? fx.begin() : false;
         R.clear();

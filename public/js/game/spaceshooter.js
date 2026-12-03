@@ -4483,6 +4483,8 @@ export class SpaceShooter {
   }
 
   overlay(g) {
+    // (a land battle's rider passing through in a drop ship, see orbitride.js: its own screen, nothing drawn over it)
+    if (this.passenger) return true;
     if (this.state === 'intro') return !!this.introAt;
     if (this.state === 'foot') {
       this.drawCrewNames(g);

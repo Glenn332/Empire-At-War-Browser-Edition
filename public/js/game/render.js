@@ -2156,7 +2156,8 @@ export class Renderer {
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
-        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden;
+        // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
+        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden && !u.ridden;
         // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
         // asteroid stays in view as the viewer last saw it.
         if (seen && u.isPad && u.padChild) {

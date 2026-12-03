@@ -6,10 +6,12 @@
 //    controls); from the space deploy screen a button comes back to the surface
 //  - only the battle on screen is drawn and heard; the other keeps fighting
 // The ships seen over the battlefield are the frame's own, copied (see skymirror.js); a fighter can fly between
-// the two battles (see orbitcraft.js), and each side moves its squadrons between them (see orbitair.js).
+// the two battles (see orbitcraft.js), each side moves its squadrons between them (see orbitair.js), and a drop
+// ship ride starts in the space battle (see orbitride.js).
 
 import { OrbitCraft } from './orbitcraft.js';
 import { OrbitAir } from './orbitair.js';
+import { OrbitRide } from './orbitride.js';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
 
@@ -19,6 +21,7 @@ const LOAD = { wait: 180000, every: 250 };
 const CSS = `
 .orbit-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 60; visibility: hidden; }
 .orbit-frame.shown { visibility: visible; }
+.orbit-frame.watched { visibility: visible; pointer-events: none; }
 `;
 
 const BUTTON_CSS = `
@@ -48,6 +51,8 @@ export class OrbitLink {
     this.space = null;
     this.craft = new OrbitCraft(this);
     this.air = new OrbitAir(this);
+    this.ride = new OrbitRide(this);
+    this.watching = false;
     this.open();
   }
 
@@ -79,6 +84,8 @@ export class OrbitLink {
       q = new URLSearchParams({ mode: 'space', faction: factions[me] || '', enemy: factions[me ? 0 : 1] || '' });
     q.set('autostart', '');
     q.set('spaceshooter', '');
+    // (the renderer the land battle was asked for, the same for both)
+    if (new URLSearchParams(location.search).has('webgl')) q.set('webgl', '');
     // the planet's own space map, when the install has one (the space game falls back to its usual map)
     if (planet) q.set('map', planet);
     const frame = document.createElement('iframe');
@@ -114,19 +121,21 @@ export class OrbitLink {
     this.reachModules();
   }
 
-  // The space game's own data and orders, for what the land battle puts into its battle (drop ships, see
-  // orbitdrops.js): its modules are its own copies, so they are loaded in its frame and handed over.
+  // The space game's own data, orders and troop bay, for what the land battle puts into its battle (drop ships and
+  // their riders, see orbitdrops.js and orbitride.js): its modules are its own copies, so they are loaded in its
+  // frame and handed over.
   reachModules() {
     const doc = this.frameEl.contentDocument,
       script = doc.createElement('script');
     script.type = 'module';
     script.textContent = `import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
 import { orderMove } from '${new URL('./orders.js', import.meta.url).href}';
-window.orbitalSpace = { db, orderMove };`;
+import { TroopBay } from '${new URL('./troopbay.js', import.meta.url).href}';
+window.orbitalSpace = { db, orderMove, TroopBay };`;
     doc.head.appendChild(script);
   }
 
-  // those, once loaded: { db, orderMove }
+  // those, once loaded: { db, orderMove, TroopBay }
   get lib() {
     return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }
@@ -170,6 +179,22 @@ window.orbitalSpace = { db, orderMove };`;
     return true;
   }
 
+  // Whether the space battle is what is on screen (the player in it, or riding through it from the land battle).
+  get spaceShown() {
+    return this.inSpace || this.watching;
+  }
+
+  // The space battle on screen while the land battle keeps the player's keys and mouse (riding a drop ship through
+  // it, see orbitride.js), or back to the land battle.
+  watchSpace(on) {
+    if (this.watching === on || !this.frameEl) return;
+    this.watching = on;
+    this.frameEl.contentWindow.orbitalHidden = !on;
+    this.frameEl.classList.toggle('watched', on);
+    this.muteSpace(!on);
+    window.focus();
+  }
+
   // Back down to the land battle's deploy screen.
   goSurface() {
     if (!this.inSpace) return;
@@ -193,6 +218,7 @@ window.orbitalSpace = { db, orderMove };`;
     if (!this.ready || !this.backEl) return;
     this.craft.frame(dt);
     this.air.frame();
+    this.ride.frame(dt);
     const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
@@ -201,6 +227,7 @@ window.orbitalSpace = { db, orderMove };`;
     this.gone = true;
     this.craft.dispose();
     this.air.dispose();
+    this.ride.dispose();
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;
