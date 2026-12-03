@@ -211,6 +211,16 @@ function blendOf(states, name) {
   return { kind, source, target };
 }
 
+// The vertex types whose texture coordinates the game hands its shaders 4096 times larger (every shader of the
+// original game drawn with them divides them by 4096 again).
+const PACKED_TEXCOORD_TYPES = new Set(['ald3dvertrskinnu2', 'ald3dvertrskinnu2c']);
+const PACKED_TEXCOORD_SCALE = 4096;
+function texcoordScaleOf(effect) {
+  const vertexType = parameterByName(effect, '_ALAMO_VERTEX_TYPE');
+  const name = vertexType && vertexType.object >= 0 ? String(objectString(effect, vertexType.object) || '') : '';
+  return PACKED_TEXCOORD_TYPES.has(name.trim().toLowerCase()) ? PACKED_TEXCOORD_SCALE : 1;
+}
+
 function compilePass(effect, pass, shader) {
   let vertexTokens = null,
     pixelTokens = null;
@@ -232,6 +242,7 @@ function compilePass(effect, pass, shader) {
   const vertex = vertexProgram ? stagePlan(effect, vertexProgram, 'vertex') : fixedPlan(effect, fixed, 'vertex'),
     pixel = pixelProgram ? stagePlan(effect, pixelProgram, 'pixel') : fixedPlan(effect, fixed, 'pixel');
   if (pixel.palette) throw new Error('a pixel shader reading the bone palette');
+  vertex.texcoordScale = texcoordScaleOf(effect);
   const name = shader.toLowerCase();
   const compiled = {
     id: nextEffectId++,
@@ -747,26 +758,26 @@ function constantProgramCode(program, wgsl, language, inputRegister, prefix = 's
 
 const D3D9_VARYINGS = ['d0', 'd1', 't0', 't1', 't2', 't3', 't4', 't5', 't6', 't7', 'fog'];
 
-function vertexInputGlsl(usage, index) {
+function vertexInputGlsl(usage, index, texcoordScale = 1) {
   switch (usage) {
     case 0: return 'vec4(position, 1.0)';
     case 1: return 'sw_blendWeight';
     case 2: return 'sw_blendIndex';
     case 3: return 'sw_normal';
-    case 5: return index === 0 ? 'vec4(uv, 0.0, 1.0)' : 'vec4(0.0, 0.0, 0.0, 1.0)';
+    case 5: return index !== 0 ? 'vec4(0.0, 0.0, 0.0, 1.0)' : texcoordScale === 1 ? 'vec4(uv, 0.0, 1.0)' : `vec4(uv * ${texcoordScale.toFixed(1)}, 0.0, 1.0)`;
     case 6: return 'vec4(tangent, 1.0)';
     case 7: return 'vec4(binormal, 1.0)';
     case 10: return 'sw_vertexColor';
     default: throw new Error('vertex input of usage ' + usage);
   }
 }
-function vertexInputWgsl(usage, index) {
+function vertexInputWgsl(usage, index, texcoordScale = 1) {
   switch (usage) {
     case 0: return 'vec4f(i.position, 1.0)';
     case 1: return 'sw_blendWeight';
     case 2: return 'sw_blendIndex';
     case 3: return 'sw_normal';
-    case 5: return index === 0 ? 'vec4f(i.uv, 0.0, 1.0)' : 'vec4f(0.0, 0.0, 0.0, 1.0)';
+    case 5: return index !== 0 ? 'vec4f(0.0, 0.0, 0.0, 1.0)' : texcoordScale === 1 ? 'vec4f(i.uv, 0.0, 1.0)' : `vec4f(i.uv * ${texcoordScale.toFixed(1)}, 0.0, 1.0)`;
     case 6: return 'vec4f(i.tangent, 1.0)';
     case 7: return 'vec4f(i.binormal, 1.0)';
     case 10: return 'sw_vertexColor';
@@ -844,7 +855,7 @@ function translationOptions(plan, language, source, slotOf, varyingsRead) {
     constant: source,
     constantArray: wgsl ? (plan.stage === 'vertex' ? 'B.vc' : 'B.pc') : plan.stage === 'vertex' ? 'sw_vc' : 'sw_pc',
     relativeConstant: plan.stage === 'vertex' ? 'sw_vcr' : 'sw_pcr',
-    vertexInput: wgsl ? vertexInputWgsl : vertexInputGlsl,
+    vertexInput: (usage, index) => (wgsl ? vertexInputWgsl : vertexInputGlsl)(usage, index, plan.texcoordScale || 1),
     varying: name => {
       varyingsRead.add(name);
       return (wgsl ? 'v.' : 'sw_in_') + name;
