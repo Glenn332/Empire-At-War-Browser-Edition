@@ -508,6 +508,12 @@ export class CommandBar {
     this.offKeys?.();
     for (const off of this.windowWheelOffs || []) off();
     this.padMenu?.root.remove();
+    if (this.light) {
+      this.light.dead = true;
+      this.light.player.dispose();
+      this.light.canvas.remove();
+      this.light = null;
+    }
     removeEventListener('resize', this.onResize);
     for (const ev of ['pointermove', 'pointerdown']) removeEventListener(ev, this.onPoint, true);
   }

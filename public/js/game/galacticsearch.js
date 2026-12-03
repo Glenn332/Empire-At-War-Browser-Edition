@@ -130,6 +130,14 @@ function pictureWhenSeen(game, el) {
   seen.observe(el);
 }
 
+// The observer keeps every row it still waits on, and with them the old panel and its galaxy: a galaxy that ends lets
+// them go.
+function forgetPictures() {
+  seen?.disconnect();
+  seen = null;
+  seenGame = null;
+}
+
 function paint(game, el) {
   const p = game.galaxy?.planets?.[Number(el.dataset.planet)];
   planetThumb(game, p)?.then(url => {
@@ -624,6 +632,7 @@ export class GalacticSearch {
     removeEventListener('pointerdown', this.onDown, true);
     removeEventListener('resize', this.onWindow);
     this.resized?.disconnect();
+    forgetPictures();
     this.unlink?.();
     this.root.remove();
   }

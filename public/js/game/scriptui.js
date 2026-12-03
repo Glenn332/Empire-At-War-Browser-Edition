@@ -720,7 +720,13 @@ export class ScriptUI {
     return [...this.shells.values()].some(s => s?.dialog && !s.root.hidden);
   }
   dispose() {
-    for (const s of this.shells.values()) s?.root.remove();
+    // a looping animation asks for frames until its run changes: end it, or it keeps the old game alive and drawing
+    for (const s of this.shells.values()) {
+      if (!s) continue;
+      s.run = (s.run || 0) + 1;
+      s.root.remove();
+    }
+    for (const key of [...(this.flashes?.keys() || [])]) this.stopFlash(key);
     this.filterDefs.remove();
   }
 }

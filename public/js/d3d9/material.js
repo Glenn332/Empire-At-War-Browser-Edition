@@ -1449,11 +1449,17 @@ function wgslUniforms(compiled, vertexColor) {
 
 // --- a material's state: its constant tables and textures as uniforms, kept current each frame
 
+// Held weakly: a state lives as long as the uniforms of its material (every clone of a unit's material makes one), so
+// the materials of finished battles and dead units are not kept, nor refreshed every frame for the rest of the session.
 const liveStates = new Set();
 
 // Brings every translated material's constants and scene textures up to date: once a frame, before drawing.
 export function refreshModEffects() {
-  for (const state of liveStates) state.refresh();
+  for (const ref of liveStates) {
+    const state = ref.deref();
+    if (state) state.refresh();
+    else liveStates.delete(ref);
+  }
 }
 
 // The uniforms a material drawn with `compiled` adds to ours. sources: { white(), black(), load(name), sky(), fow(),
@@ -1494,6 +1500,8 @@ export function effectUniforms(compiled, params, teamColor, vertexColor, lightin
     }
   };
   state.refresh();
-  liveStates.add(state);
+  // (not enumerable, so a cloned material's uniforms don't carry it)
+  Object.defineProperty(uniforms.sw_vc, 'state', { value: state });
+  liveStates.add(new WeakRef(state));
   return uniforms;
 }

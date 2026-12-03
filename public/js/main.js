@@ -182,7 +182,8 @@ function endGame(next) {
     } catch (e) {
       console.warn('ending the game', e);
     }
-    for (const part of [g.tacticalMovies, g.tutorialFx, g.sandbox]) {
+    // movie players own a decoder thread, whose message handler keeps the whole game alive until it is stopped
+    for (const part of [g.tacticalMovies, g.movies, g.tutorialFx, g.sandbox]) {
       try {
         part?.dispose?.();
       } catch (e) {

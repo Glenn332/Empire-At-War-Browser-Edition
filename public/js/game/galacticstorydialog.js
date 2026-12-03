@@ -587,7 +587,7 @@ export class GalacticStoryDialog {
     if (!state || (only && state.player !== only)) return;
     this.dialogMovieState = null;
     cancelAnimationFrame(state.raf);
-    state.player.stop();
+    state.player.dispose();
     state.canvas.remove();
   }
   async image(name, generation) {
