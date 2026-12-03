@@ -19,6 +19,7 @@ import { stateHash } from './netgame.js';
 import { SpaceDirector } from './spacefleet.js';
 import { OrbitDrops } from './orbitdrops.js';
 import { LowOrbit } from './loworbit.js';
+import { orbitalWanted } from './orbitflight.js';
 
 // The space battle over a Battlefront battle, fought by the space game's own rules: a space World (the one the
 // space battles run) with each side's capital ship, frigates and squadrons from its own roster, given attack-move
@@ -458,7 +459,7 @@ export class SkyBattle {
   // The full battle is fought when a player can fly up into it: alone (a multiplayer battle keeps the small one)
   // and with "Fly up to orbit" on.
   wantsFull() {
-    return !this.net && this.sky.sh?.cfg?.orbit !== false;
+    return !this.net && orbitalWanted();
   }
 
   // Each side's station marker on the map (TEAM_00_..., TEAM_01_...), by team.

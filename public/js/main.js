@@ -3195,6 +3195,43 @@ async function boot() {
     };
   }
   {
+    // Orbital Battlefront: the land and space Battlefront modes together (it turns both on, and their settings
+    // carry over); turning either of them off turns it off
+    const box = $('optOrbital'),
+      land = $('optShooter'),
+      space = $('optSpaceShooter');
+    let on = false;
+    try {
+      on = localStorage.getItem('swr-orbital') === '1';
+    } catch {}
+    const set = value => {
+      box.checked = value;
+      window.orbitalMode = value;
+      try {
+        localStorage.setItem('swr-orbital', value ? '1' : '0');
+      } catch {}
+    };
+    set(on && land.checked && space.checked);
+    box.parentElement.title =
+      'Battlefront in space and on land at once: a land Battlefront battle with a full space battle fought overhead. Start in a shuttle to the surface or in a fighter from a hangar, fly up through the clouds into the space battle and back down, take command of a warship and bring it down to bombard the battlefield. Turns on Battlefront mode for land and space battles and uses their settings. Takes effect from the next land battle. Not in multiplayer or the campaign.';
+    box.onchange = () => {
+      set(box.checked);
+      if (!box.checked) return;
+      for (const other of [land, space])
+        if (!other.checked) {
+          other.checked = true;
+          other.onchange?.();
+        }
+    };
+    for (const other of [land, space]) {
+      const before = other.onchange;
+      other.onchange = () => {
+        before?.();
+        if (!other.checked && box.checked) set(false);
+      };
+    }
+  }
+  {
     const box = $('optShooterOverlord');
     let on = false;
     try {

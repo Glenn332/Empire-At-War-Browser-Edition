@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { held } from './keybinds.js';
 import { COL, label, bigNum, glass, meter, keyTip } from './battlehud.js';
+import { spaceCfg } from './spaceshooter.js';
 
 // Flying a warship (Orbital Battlefront, see orbitflight.js): a player flying a fighter in the space battle overhead
 // can take command of one of their side's frigates or capital ships near it, fly it there (its own guns fire on
@@ -158,7 +159,7 @@ export class ShipCommand {
       F = orbit.flight,
       space = this.battle.w;
     const turnKeys = (held(keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(keys, 'SCROLL_LEFT') ? 1 : 0),
-      stick = clamp(orbit.mouseX * 0.02, -1, 1);
+      stick = clamp(orbit.mouseX * 0.02 * (spaceCfg.sens || 1), -1, 1);
     orbit.mouseX = orbit.mouseY = 0;
     const turn = clamp(turnKeys + stick, -1, 1),
       engine = unit.engineAlive?.() === false ? db.constants.num('Engines_Disabled_Speed_Modifier', 1) : 1,
@@ -274,8 +275,9 @@ export class ShipCommand {
       up = this.pressed('SHOOTER_JUMP');
     this.pressed('SHOOTER_CROUCH');
     if (!S || S.stage === 'gone') return;
-    this.aim.yaw = clamp(this.aim.yaw + orbit.mouseX * COMMAND.low.gain, -COMMAND.low.yaw, COMMAND.low.yaw);
-    this.aim.pitch = clamp(this.aim.pitch + orbit.mouseY * COMMAND.low.gain * (this.shooter.cfg.invert ? -1 : 1), COMMAND.low.pitchLow, COMMAND.low.pitchHigh);
+    const gain = COMMAND.low.gain * (spaceCfg.sens || 1);
+    this.aim.yaw = clamp(this.aim.yaw + orbit.mouseX * gain, -COMMAND.low.yaw, COMMAND.low.yaw);
+    this.aim.pitch = clamp(this.aim.pitch + orbit.mouseY * gain * (spaceCfg.invert ? -1 : 1), COMMAND.low.pitchLow, COMMAND.low.pitchHigh);
     orbit.mouseX = orbit.mouseY = 0;
     if (enter) return this.leaveLow('Back in your flier: the ship returns to its fleet');
     if (up && S.stage === 'down') this.battle.lowOrbit.climb(S);

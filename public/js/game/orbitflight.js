@@ -7,6 +7,7 @@ import { LaserBatch } from './laser.js';
 import { fireSound } from './weaponswap.js';
 import { COL, label, bigNum, glass, meter, keyTip } from './battlehud.js';
 import { ShipCommand, COMMAND } from './orbitcommand.js';
+import { spaceCfg } from './spaceshooter.js';
 
 // Orbital Battlefront (a prototype, single player): a Battlefront flier can climb out of the land battle, through a
 // cloud deck, into the space battle that is fought overhead (the sky battle), and dive back down again.
@@ -95,6 +96,10 @@ const pointTarget = (x, y, z) => ({
 
 const isMissile = proj => /MISSILE|TORPEDO|ROCKET|BOMB/i.test(proj.str('Projectile_Category') + ' ' + proj.name);
 
+// The Orbital Battlefront tweak (it turns on the land and space Battlefront tweaks with it), or ?orbital in the
+// address. Off, the land Battlefront keeps its small air battle overhead.
+export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
+
 export class OrbitFlight {
   constructor(shooter) {
     this.shooter = shooter;
@@ -151,7 +156,7 @@ export class OrbitFlight {
   }
 
   get available() {
-    return this.shooter.cfg.orbit !== false && this.shooter.sky?.on !== false && !!this.battle;
+    return orbitalWanted() && this.shooter.sky?.on !== false && !!this.battle;
   }
 
   // ---- land side ----
@@ -441,8 +446,10 @@ export class OrbitFlight {
       keys = this.shooter.keys;
     // the stick: the mouse (or a test's stick) and the turn keys
     const turnKeys = (held(keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(keys, 'SCROLL_LEFT') ? 1 : 0);
-    this.stick.x = clamp(this.stick.x + this.mouseX * ORBIT.mouse.gain, -1, 1);
-    this.stick.y = clamp(this.stick.y + this.mouseY * ORBIT.mouse.gain * (this.shooter.cfg.invert ? -1 : 1), -1, 1);
+    // the space Battlefront's own settings: mouse sensitivity and inverted pitch
+    const gain = ORBIT.mouse.gain * (spaceCfg.sens || 1);
+    this.stick.x = clamp(this.stick.x + this.mouseX * gain, -1, 1);
+    this.stick.y = clamp(this.stick.y + this.mouseY * gain * (spaceCfg.invert ? -1 : 1), -1, 1);
     this.mouseX = this.mouseY = 0;
     const yawInput = clamp(this.stick.x + turnKeys, -1, 1),
       pitchInput = -this.stick.y;
@@ -505,7 +512,8 @@ export class OrbitFlight {
   pickTarget(unit) {
     const space = this.battle.w;
     let best = null,
-      bestDot = Math.cos(ORBIT.assist);
+      // aim help as the space Battlefront has it set
+      bestDot = Math.cos(spaceCfg.assist === false ? 0.01 : ORBIT.assist);
     for (const other of space.units) {
       if (other.dead || !other.player || other.player.team === unit.player.team || other.player.id < 0) continue;
       const dx = other.x - unit.x,

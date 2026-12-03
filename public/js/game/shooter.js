@@ -32,7 +32,7 @@ import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
-import { OrbitFlight } from './orbitflight.js';
+import { OrbitFlight, orbitalWanted } from './orbitflight.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -3619,8 +3619,6 @@ export class Shooter {
       this.setCfg('sky', v);
       this.sky?.setOn(v);
     });
-    // fliers climb through the clouds into the space battle overhead (needs the air battle; single player)
-    check('Fly up to orbit', () => C.orbit !== false, v => this.setCfg('orbit', v));
     const level = (label, name, key, id) => {
       const wrapEl = document.createElement('div'),
         i = document.createElement('input'),
@@ -8491,7 +8489,8 @@ export class Shooter {
       }
     }
     this.digs?.flush();
-    if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
+    // (the Orbital Battlefront tweak needs the air battle overhead: the space battle is fought there)
+    if (!this.sky && (this.cfg.sky !== false || orbitalWanted()) && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
     // the climb from the land battle into the space battle overhead (single player)
     if (!this.orbit && this.sky && !this.game.shooterNet) this.orbit = new OrbitFlight(this);
