@@ -671,6 +671,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   if (shader === 'meshshield.fx') {
     m = makeShieldMaterial(p, format);
     materialCache.set(key, m);
+    useModEffect(m, shader, p, format, teamColor, skinned);
     return m;
   }
   if (shader === 'planet.fx') {

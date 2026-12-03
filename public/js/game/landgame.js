@@ -1041,7 +1041,7 @@ export class LandGame {
       if (!this.audio.play(type.str('SFXEvent_Build_Complete')))
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
     };
-    const fx = (this.fx = new ParticleManager(scene));
+    const fx = (this.fx = new ParticleManager(scene, this.camera));
     this.shotLooks = new Shots(scene, fx);
     const decals = (this.decals = new Decals(world, scene));
     const particle = name => {
@@ -5001,7 +5001,7 @@ export class LandGame {
           const m = o.isMesh && o.material;
           if (!m || Array.isArray(m) || !m.userData.shield) return;
           const c = m.clone();
-          for (const k of ['time', 'map', 'waveMap', 'distortMap']) c.uniforms[k] = m.uniforms[k];
+          for (const k of ['time', 'map', 'waveMap', 'distortMap']) if (m.uniforms[k]) c.uniforms[k] = m.uniforms[k];
           if (c.uniforms.steady) c.uniforms.steady.value = 1;
           c.userData = { ...m.userData };
           const d = new THREE.Mesh(o.geometry, c);
@@ -5022,7 +5022,9 @@ export class LandGame {
         const c = u.dome.color.split(/[\s,]+/).map(Number);
         for (const o of u.dome.meshes) {
           o.visible = (on || !!this.warmDomes) && u.seen !== false;
-          (o.material.uniforms.tint || o.material.uniforms.shieldColor)?.value.setRGB(c[0] || 0.2, c[1] || 0.2, c[2] ?? 0.8);
+          // (a shield drawn with a mod's own effect keeps the colour its model gives it)
+          if (!o.material.userData.modEffect)
+            (o.material.uniforms.tint || o.material.uniforms.shieldColor)?.value.setRGB(c[0] || 0.2, c[1] || 0.2, c[2] ?? 0.8);
           if (o.visible) {
             const s = o.userData.src;
             s.updateWorldMatrix(true, false);

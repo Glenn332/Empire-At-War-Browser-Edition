@@ -239,7 +239,8 @@ function compilePass(effect, pass, shader) {
     effect,
     blend: blendOf(states, name),
     depthWrite: states.has(RenderState.zWriteEnable) ? !!states.get(RenderState.zWriteEnable) : null,
-    lit: !/skydome|nebula/.test(name),
+    // (particles are not shaded by the scene's shadows and bolt lights)
+    lit: !/skydome|nebula|^prim/.test(name),
     skinned: !!vertex.palette,
     vertex,
     pixel,
@@ -505,6 +506,10 @@ const shapeOf = (parameter, constant) => parameter || { rows: constant.rows, col
 // Material values that change every frame (the water's sliding texture axes): with this key set in a material's
 // params, its tables are filled again each frame.
 export const CHANGING_VALUES = Symbol('changing values');
+
+// Textures the game sets on the pixel stages itself after the pass begins (a particle's own texture on stage 0): with
+// this key set in a material's params to a list by stage, they take the place of the effect's own textures.
+export const STAGE_TEXTURES = Symbol('stage textures');
 
 // The CPU side of one material: its register tables, refreshed when the scene's lights change. A constant program
 // that runs in the shader gets its CPU inputs at the plan's inputBase in the same table.
@@ -1459,7 +1464,9 @@ export function effectUniforms(compiled, params, teamColor, vertexColor, lightin
     const plan = key && (key.startsWith('vertex') ? compiled.vertex : compiled.pixel);
     const sampler = plan ? plan.samplers.get(+key.replace(/^\D+/, '')) : null;
     const uniform = { value: null };
-    if (sampler?.semantic === 'SKY_CUBE_TEXTURE') scene.push([uniform, sources.sky]);
+    const stage = plan === compiled.pixel && sampler ? params[STAGE_TEXTURES]?.[+key.replace(/^\D+/, '')] : null;
+    if (stage) uniform.value = stage;
+    else if (sampler?.semantic === 'SKY_CUBE_TEXTURE') scene.push([uniform, sources.sky]);
     else if (sampler?.semantic === 'FOW_TEXTURE') scene.push([uniform, sources.fow]);
     else if (sampler?.semantic === 'CLOUD_TEXTURE') scene.push([uniform, () => sources.clouds() || sources.white()]);
     else if (SCENE_TARGETS.has(sampler?.semantic)) uniform.value = params[sampler.semantic.toLowerCase()] || sources.black();

@@ -46,8 +46,8 @@ export class CorruptionVisuals {
     const want = g.planets.some(p => !p.background && active(p));
     if (!want && !this.glow.size && !this.funnels.size && !this.paths.size) return;
     if (want && !this.glowManager && this.glowFile) {
-      this.glowManager = new ParticleManager(this.game.midgroundScene);
-      this.lineManager = new ParticleManager(this.game.midforegroundScene);
+      this.glowManager = new ParticleManager(this.game.midgroundScene, this.game.camera);
+      this.lineManager = new ParticleManager(this.game.midforegroundScene, this.game.camera);
     }
     this.updateGlows(g);
     this.updateLanes(g, dt);

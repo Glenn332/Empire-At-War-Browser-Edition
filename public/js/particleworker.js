@@ -31,6 +31,7 @@ onmessage = ev => {
     sim.wind = m.wind || null;
     sim.heatOn = !!m.heatOn;
     sim.heatScene = !!m.heatScene;
+    sim.ownModes = new Set(m.own || []);
     for (const b of m.free || []) give(b);
     const dead = sim.step(m.dt, m.frames);
     const batches = [],

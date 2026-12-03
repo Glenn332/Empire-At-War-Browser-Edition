@@ -698,6 +698,7 @@ export class ParticleSim {
     this.total = 0;
     this.heatOn = false;
     this.heatScene = false;
+    this.ownModes = new Set();
     this.detail = 1;
     this.cap = PARTICLE_CAP.def;
     this.wind = null;
@@ -705,14 +706,21 @@ export class ParticleSim {
 
   batch(e) {
     let b = e._batch;
-    if (b && b.heat === (e.heat && this.heatScene)) return b.batch;
-    const additive = e.blend === 1 || e.blend === 4,
-      heat = e.heat && this.heatScene;
+    const heat = e.heat && this.heatScene,
+      // (a blend mode whose effect the mod brings is drawn with that effect)
+      own = !heat && this.ownModes.has(e.blend);
+    if (b && b.heat === heat && b.own === own) return b.batch;
+    const additive = e.blend === 1 || e.blend === 4;
     const stretch = !!e.stretch && !heat;
-    const key = e.texture.toUpperCase() + (heat ? '|H' : additive ? '|A' : '|B') + (e.noDepth ? 'N' : '') + (stretch ? 'S' : '');
+    const key =
+      e.texture.toUpperCase() + (heat ? '|H' : own ? '|M' + e.blend : additive ? '|A' : '|B') + (e.noDepth ? 'N' : '') + (stretch ? 'S' : '');
     let batch = this.batches.get(key);
-    if (!batch) this.batches.set(key, (batch = new Batch(key, { key, texture: e.texture, additive, noDepth: !!e.noDepth, heat: !!heat, stretch })));
-    e._batch = { heat, batch };
+    if (!batch)
+      this.batches.set(
+        key,
+        (batch = new Batch(key, { key, texture: e.texture, additive, noDepth: !!e.noDepth, heat: !!heat, stretch, mode: own ? e.blend : null }))
+      );
+    e._batch = { heat, own, batch };
     return batch;
   }
 
