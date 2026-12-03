@@ -3618,6 +3618,8 @@ export class Shooter {
       this.setCfg('sky', v);
       this.sky?.setOn(v);
     });
+    // fliers climb through the clouds into the space battle overhead (needs the air battle; single player)
+    check('Fly up to orbit', () => C.orbit !== false, v => this.setCfg('orbit', v));
     const level = (label, name, key, id) => {
       const wrapEl = document.createElement('div'),
         i = document.createElement('input'),

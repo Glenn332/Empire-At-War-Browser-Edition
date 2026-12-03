@@ -5,6 +5,7 @@ import { held } from './keybinds.js';
 import { lighting } from '../model.js';
 import { LaserBatch } from './laser.js';
 import { fireSound } from './weaponswap.js';
+import { COL, label, bigNum, glass, meter, keyTip } from './battlehud.js';
 
 // Orbital Battlefront (a prototype, single player): a Battlefront flier can climb out of the land battle, through a
 // cloud deck, into the space battle that is fought overhead (the sky battle), and dive back down again.
@@ -21,15 +22,16 @@ export const ORBIT = {
   // the cloud deck's height over the ground at the battlefield's middle, and how far above it a climb may go
   deck: 1150,
   over: 220,
-  // a climb above the flier's usual ceiling is this much steeper (the way up is long)
-  climb: 2.4,
+  // a climb above the flier's usual ceiling goes this much faster (about four seconds from the ceiling to the deck
+  // at full climb in a speeder; the stars come out on the way)
+  climb: 1.2,
   // cloud sheets round the deck (heights relative to it), their size in map widths, and their texture's repeats
   sheets: [-170, -90, -20, 40],
   sheetSize: 3,
   sheetRepeat: 6,
   // the screen turns white this far below the deck; held white this long while the battles swap, then clears in
   // `fadeIn` seconds
-  white: 260,
+  white: 170,
   hold: 0.35,
   fadeIn: 0.9,
   // in orbit: a craft from below comes out at this height, climbing; it starts burning in at `burnZ` and goes down
@@ -48,12 +50,19 @@ export const ORBIT = {
   camera: { back: 9, up: 2.4, ahead: 30, follow: 9, near: 0.5, far: 60000, fov: 72 },
   // mouse: radians of stick per pixel, and how fast the stick returns to the middle
   mouse: { gain: 0.012, centre: 3.5 },
+  // boost: the share of the meter used per second, and filled again per second
+  boost: { drain: 0.3, fill: 0.12 },
   // guns: fire rate multiplier for the player's lasers (damage per shot divided by it), and the aim help cone
   rapid: 3,
+  // bolts drawn this much longer and wider than in the space game, where they are seen from much further away
+  bolt: { length: 1.8, width: 2.4 },
   assist: 0.07,
   // hits and explosions in orbit: flash sizes (space units) and how long they last
   flash: { hit: 14, explosion: 60, big: 160, life: 0.45, pool: 96 }
 };
+
+// the orbit HUD: how long a note shows, and the key tips after reaching orbit (seconds as ms / s)
+const HUD = { noteTime: 3200, keysFor: 8 };
 
 // the light in orbit, blended into the land battle's own (so its sun keeps some of its colour)
 const SPACE_AMBIENT = new THREE.Color(0.3, 0.32, 0.4),
@@ -101,7 +110,9 @@ export class OrbitFlight {
     this.stick = { x: 0, y: 0 };
     this.mouseX = 0;
     this.mouseY = 0;
-    this.flight = { heading: 0, pitch: 0, bank: 0, yawRate: 0, pitchRate: 0, throttle: ORBIT.speed.cruise, speed: 0 };
+    this.flight = { heading: 0, pitch: 0, bank: 0, yawRate: 0, pitchRate: 0, throttle: ORBIT.speed.cruise, speed: 0, boost: 1, boosting: false };
+    // hints said this battle (each once)
+    this.hinted = new Set();
     this.guns = [];
     this.target = null;
     this.whiteness = 0;
@@ -127,7 +138,7 @@ export class OrbitFlight {
   }
 
   get available() {
-    return this.shooter.cfg.orbit !== false && !!this.battle;
+    return this.shooter.cfg.orbit !== false && this.shooter.sky?.on !== false && !!this.battle;
   }
 
   // ---- land side ----
@@ -181,6 +192,7 @@ export class OrbitFlight {
       height = unit.z;
     this.showSheets(height > usual - 100, deck);
     this.dark = clamp((height - usual) / (deck - usual), 0, 1);
+    if (height > usual + 20) this.hint('up', 'Climb through the clouds to reach orbit');
     const white = clamp((height - (deck - ORBIT.white)) / ORBIT.white, 0, 1);
     this.whiteness = Math.max(white, this.whiteness - real / ORBIT.fadeIn);
     if (height < deck - ORBIT.white) this.armed = true;
@@ -346,7 +358,7 @@ export class OrbitFlight {
     this.root.add(battle.inner);
     battle.inner.updateMatrixWorld(true);
     this.shooter.hud.style.visibility = 'hidden';
-    this.say('Orbit');
+    this.say('Orbit', 'Dive towards the planet to go back down');
   }
 
   // ---- in orbit ----
@@ -386,10 +398,12 @@ export class OrbitFlight {
     const throttleKeys = (held(keys, 'SCROLL_UP') ? 1 : 0) - (held(keys, 'SCROLL_DOWN') ? 1 : 0),
       S = ORBIT.speed;
     if (throttleKeys) F.throttle = clamp(F.throttle + throttleKeys * dt * 0.8, S.low, 1);
-    const boost = held(keys, 'SHOOTER_SPRINT'),
+    const boost = held(keys, 'SHOOTER_SPRINT') && F.boost > 0.02,
       top = this.topSpeed(),
       want = top * (boost ? S.boost : F.throttle);
     F.speed += clamp(want - F.speed, -top * S.accel * dt, top * S.accel * dt);
+    F.boosting = boost;
+    F.boost = clamp(F.boost + (boost ? -ORBIT.boost.drain : ORBIT.boost.fill) * dt, 0, 1);
     const cosPitch = Math.cos(F.pitch);
     _forward.set(Math.cos(F.heading) * cosPitch, Math.sin(F.heading) * cosPitch, Math.sin(F.pitch));
     const space = this.battle.w;
@@ -629,8 +643,8 @@ export class OrbitFlight {
   landTint() {
     const fog = this.game.scene?.fog?.color || this.game.map?.environment?.fog?.color,
       base = fog && fog.isColor ? fog.clone() : new THREE.Color(0.55, 0.6, 0.7),
-      land = new THREE.Color(0.36, 0.34, 0.24).lerp(base, 0.35),
-      sea = new THREE.Color(0.05, 0.12, 0.26),
+      land = new THREE.Color(0.52, 0.46, 0.33).lerp(base, 0.45),
+      sea = new THREE.Color(0.07, 0.17, 0.33).lerp(base, 0.1),
       air = new THREE.Color(0.35, 0.55, 1.0).lerp(base, 0.25);
     return { land, sea, air };
   }
@@ -726,7 +740,7 @@ export class OrbitFlight {
       const look = LaserBatch.lookOf(projectile.def);
       if (!look) continue;
       const length = Math.hypot(projectile.vx, projectile.vy, projectile.vz) || 1;
-      (look.kite ? kites : beams).add(projectile.x, projectile.y, projectile.z, projectile.vx / length, projectile.vy / length, projectile.vz / length, projectile.length || 10, projectile.width || 3, look);
+      (look.kite ? kites : beams).add(projectile.x, projectile.y, projectile.z, projectile.vx / length, projectile.vy / length, projectile.vz / length, (projectile.length || 10) * ORBIT.bolt.length, (projectile.width || 3) * ORBIT.bolt.width, look);
     }
     beams.end();
     kites.end();
@@ -831,41 +845,206 @@ export class OrbitFlight {
       document.body.appendChild(element);
       return element;
     };
-    // the sky darkening towards space, from the top of the screen down
+    // the sky darkening towards space, from the top of the screen down, and the stars coming out in it
     this.darkEl = make('z-index:38;background:linear-gradient(to bottom, rgba(2,4,14,0.95), rgba(4,10,30,0.55) 55%, rgba(10,20,50,0.1));');
+    this.starsEl = make('z-index:38;background-repeat:repeat;-webkit-mask-image:linear-gradient(to bottom, #000, rgba(0,0,0,0.6) 45%, transparent 75%);mask-image:linear-gradient(to bottom, #000, rgba(0,0,0,0.6) 45%, transparent 75%);');
+    this.starsEl.style.backgroundImage = 'url(' + starCanvas(512).toDataURL() + ')';
     // re-entry: hot glow round the edges
     this.burnEl = make('z-index:38;background:radial-gradient(ellipse at center, rgba(255,140,40,0) 35%, rgba(255,110,30,0.55) 75%, rgba(255,200,120,0.9));mix-blend-mode:screen;');
     // the cloud deck's white
     const cloud = cloudCanvas(256, 0.5);
     this.whiteEl = make('z-index:39;background-color:rgb(236,240,246);background-size:cover;');
     this.whiteEl.style.backgroundImage = 'url(' + cloud.toDataURL() + ')';
-    this.noteEl = make('z-index:41;display:flex;align-items:flex-start;justify-content:center;padding-top:12vh;font:600 15px/1.2 sans-serif;letter-spacing:0.35em;text-transform:uppercase;color:#e6eefb;text-shadow:0 0 8px rgba(0,0,0,0.8);');
-    this.aimEl = make('z-index:41;display:flex;align-items:center;justify-content:center;');
-    this.aimEl.innerHTML = '<div style="width:28px;height:28px;border:2px solid rgba(160,220,255,0.85);border-radius:50%;box-shadow:0 0 6px rgba(120,200,255,0.6)"></div>';
-    this.altEl = make('z-index:41;font:12px/1.4 monospace;color:#bfe3ff;text-shadow:0 0 4px #000;inset:auto auto 6vh 3vw;');
+    // the flight's own HUD in orbit (and the notes on the way up)
+    this.hudCanvas = document.createElement('canvas');
+    this.hudCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:41;';
+    document.body.appendChild(this.hudCanvas);
+    this.note = null;
   }
 
-  say(text) {
-    this.noteEl.textContent = text;
-    this.noteAt = performance.now();
+  // a note at the top of the screen: a title and a line under it, for a few seconds
+  say(title, line = '') {
+    this.note = { title, line, at: performance.now() };
+  }
+
+  hint(key, line) {
+    if (this.hinted.has(key)) return;
+    this.hinted.add(key);
+    this.say('', line);
   }
 
   paintOverlays() {
-    const orbit = this.drawing;
-    this.darkEl.style.opacity = orbit ? 0 : (this.dark || 0) * 0.9;
+    const orbit = this.drawing,
+      dark = orbit ? 0 : this.dark || 0;
+    this.darkEl.style.opacity = dark * 0.9;
+    this.starsEl.style.opacity = dark * dark;
     this.whiteEl.style.opacity = Math.min(1, this.whiteness * 1.15);
     this.burnEl.style.opacity = orbit ? this.burn * 0.9 : 0;
-    this.noteEl.style.opacity = this.noteAt && performance.now() - this.noteAt < 2500 ? 1 : 0;
-    this.aimEl.style.opacity = orbit && this.phase === 'orbit' ? 1 : 0;
-    const craft = this.craft;
-    if (orbit && craft) {
-      const ring = this.aimEl.firstChild;
-      ring.style.borderColor = this.target ? 'rgba(255,120,90,0.95)' : 'rgba(160,220,255,0.85)';
-      this.altEl.style.opacity = 1;
-      const toGround = Math.max(0, Math.round(craft.z - ORBIT.downZ)),
-        shield = craft.maxShield > 0 ? Math.round((100 * craft.shield) / craft.maxShield) + '%' : '-';
-      this.altEl.textContent = 'ORBIT  speed ' + Math.round(this.flight.speed) + '  to atmosphere ' + toGround + '  hull ' + Math.round((100 * craft.health) / Math.max(1, craft.maxHealth)) + '%  shield ' + shield;
-    } else this.altEl.style.opacity = 0;
+    this.paintHud();
+  }
+
+  // ---- the orbit HUD (the space Battlefront's look) ----
+
+  paintHud() {
+    const canvas = this.hudCanvas,
+      ratio = Math.min(2, window.devicePixelRatio || 1),
+      width = window.innerWidth,
+      height = window.innerHeight;
+    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    }
+    const g = canvas.getContext('2d'),
+      noteOn = this.note && performance.now() - this.note.at < HUD.noteTime,
+      flying = this.drawing && this.phase === 'orbit' && this.craft && !this.craft.dead;
+    if (!noteOn && !flying && !this.hudDrawn) return;
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.clearRect(0, 0, width, height);
+    this.hudDrawn = noteOn || flying;
+    const scale = Math.max(0.75, Math.min(width / 1280, height / 720));
+    if (noteOn) this.paintNote(g, width, height, scale);
+    if (!flying) return;
+    this.paintReticle(g, width / 2, height / 2, scale);
+    this.paintTarget(g, width, height, scale);
+    this.paintCraft(g, height, scale);
+    this.paintAltitude(g, width, height, scale);
+    this.paintKeys(g, width, height, scale);
+  }
+
+  paintNote(g, width, height, scale) {
+    const note = this.note,
+      age = (performance.now() - note.at) / HUD.noteTime,
+      fade = Math.min(1, age * 8, (1 - age) * 4);
+    g.globalAlpha = Math.max(0, fade);
+    const y = this.drawing ? 110 * scale : height * 0.4;
+    if (note.title) label(g, note.title, width / 2, y, { size: Math.round(22 * scale), color: COL.text, align: 'center', spacing: 0.4 });
+    if (note.line) label(g, note.line, width / 2, y + (note.title ? 26 : 0) * scale, { size: Math.round(12 * scale), color: COL.dim, align: 'center', spacing: 0.18 });
+    g.globalAlpha = 1;
+  }
+
+  paintReticle(g, x, y, scale) {
+    const radius = 15 * scale,
+      gap = 6 * scale,
+      colour = this.target ? COL.foe : COL.text;
+    g.strokeStyle = colour;
+    g.lineWidth = 1.5;
+    g.globalAlpha = 0.9;
+    g.beginPath();
+    g.arc(x, y, radius, 0, Math.PI * 2);
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1]
+    ]) {
+      g.moveTo(x + dx * (radius + gap), y + dy * (radius + gap));
+      g.lineTo(x + dx * (radius + gap + 7 * scale), y + dy * (radius + gap + 7 * scale));
+    }
+    g.stroke();
+    g.fillStyle = colour;
+    g.fillRect(x - 1, y - 1, 2, 2);
+    g.globalAlpha = 1;
+  }
+
+  // brackets round the enemy under the aim, with its name, hull and shield
+  paintTarget(g, width, height, scale) {
+    const target = this.target;
+    if (!target || target.dead) return;
+    const at = _look.set(target.x, target.y, target.z || 0).project(this.camera);
+    if (at.z > 1) return;
+    const x = ((at.x + 1) / 2) * width,
+      y = ((1 - at.y) / 2) * height,
+      distance = this.camera.position.distanceTo(_position.set(target.x, target.y, target.z || 0)),
+      size = clamp((((target.model?.radius || 10) * (target.scale || 1)) / Math.max(1, distance)) * height * 0.9, 14 * scale, 160 * scale),
+      corner = size * 0.35;
+    g.strokeStyle = COL.foe;
+    g.lineWidth = 2;
+    g.beginPath();
+    for (const [sx, sy] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1]
+    ]) {
+      const cx = x + sx * size,
+        cy = y + sy * size;
+      g.moveTo(cx, cy - sy * corner);
+      g.lineTo(cx, cy);
+      g.lineTo(cx - sx * corner, cy);
+    }
+    g.stroke();
+    const barWidth = Math.max(60 * scale, size * 2),
+      top = y - size - 10 * scale;
+    label(g, this.nameOf(target), x, top - 10 * scale, { size: Math.round(11 * scale), color: COL.foe, align: 'center' });
+    meter(g, x - barWidth / 2, top - 4 * scale, barWidth, 3 * scale, target.health / Math.max(1, target.maxHealth), COL.foe);
+    if (target.maxShield > 0) meter(g, x - barWidth / 2, top, barWidth, 2 * scale, target.shield / target.maxShield, COL.shield);
+    label(g, Math.round(distance) + ' m', x, y + size + 16 * scale, { size: Math.round(10 * scale), color: COL.foeDim, align: 'center' });
+  }
+
+  // the unit's name as the land Battlefront shows names (the game's text, else its type name)
+  nameOf(unit) {
+    return this.shooter.nameOf?.(unit.type) || (unit.type?.name || '').replace(/_/g, ' ');
+  }
+
+  // bottom left: the craft, its speed, throttle and boost, hull and shield
+  paintCraft(g, height, scale) {
+    const craft = this.craft,
+      F = this.flight,
+      x = 28 * scale,
+      panelWidth = 300 * scale,
+      panelHeight = 118 * scale,
+      y = height - panelHeight - 28 * scale;
+    glass(g, x, y, panelWidth, panelHeight, 'left');
+    const left = x + 18 * scale;
+    label(g, this.nameOf(craft), left, y + 22 * scale, { size: Math.round(12 * scale), color: COL.own });
+    const speedWidth = bigNum(g, Math.round(F.speed), left, y + 62 * scale, { size: Math.round(34 * scale) });
+    label(g, 'speed', left + speedWidth + 8 * scale, y + 62 * scale, { size: Math.round(10 * scale) });
+    const meterLeft = left + 140 * scale,
+      meterWidth = 120 * scale;
+    label(g, 'throttle', meterLeft, y + 38 * scale, { size: Math.round(9 * scale) });
+    meter(g, meterLeft, y + 43 * scale, meterWidth, 3 * scale, F.boosting ? 1 : F.throttle, COL.text);
+    label(g, 'boost', meterLeft, y + 62 * scale, { size: Math.round(9 * scale), color: F.boosting ? COL.own : COL.dim });
+    meter(g, meterLeft, y + 67 * scale, meterWidth, 3 * scale, F.boost, COL.own, 8);
+    const hull = craft.health / Math.max(1, craft.maxHealth);
+    label(g, 'hull', left, y + 88 * scale, { size: Math.round(9 * scale) });
+    meter(g, left, y + 93 * scale, 260 * scale, 5 * scale, hull, hull < 0.3 ? COL.hullLow : COL.hull, 10);
+    if (craft.maxShield > 0) {
+      label(g, 'shield', left, y + 108 * scale, { size: Math.round(9 * scale), color: COL.shield });
+      meter(g, left + 54 * scale, y + 104 * scale, 206 * scale, 3 * scale, craft.shield / craft.maxShield, COL.shield);
+    }
+  }
+
+  // right edge: the way down to the atmosphere, with the re-entry band marked
+  paintAltitude(g, width, height, scale) {
+    const craft = this.craft,
+      top = height * 0.3,
+      bottom = height * 0.7,
+      x = width - 46 * scale,
+      at = value => bottom - ((value - ORBIT.downZ) / (ORBIT.topZ - ORBIT.downZ)) * (bottom - top);
+    g.fillStyle = COL.faint;
+    g.fillRect(x, top, 3 * scale, bottom - top);
+    g.fillStyle = 'rgba(255,140,60,0.7)';
+    g.fillRect(x, at(ORBIT.burnZ), 3 * scale, bottom - at(ORBIT.burnZ));
+    const y = at(clamp(craft.z, ORBIT.downZ, ORBIT.topZ)),
+      burning = craft.z < ORBIT.burnZ;
+    g.fillStyle = burning ? COL.warn : COL.text;
+    g.beginPath();
+    g.moveTo(x - 4 * scale, y);
+    g.lineTo(x - 12 * scale, y - 5 * scale);
+    g.lineTo(x - 12 * scale, y + 5 * scale);
+    g.fill();
+    label(g, 'atmosphere', x + 3 * scale, bottom + 18 * scale, { size: Math.round(9 * scale), align: 'right', color: burning ? COL.warn : COL.dim });
+    label(g, Math.max(0, Math.round(craft.z - ORBIT.downZ)) + ' m', x - 16 * scale, y + 4 * scale, { size: Math.round(10 * scale), align: 'right', color: burning ? COL.warn : COL.text });
+  }
+
+  paintKeys(g, width, height, scale) {
+    if (this.phaseTime > HUD.keysFor) return;
+    const y = height - 150 * scale,
+      size = Math.round(11 * scale);
+    keyTip(g, 'W S', 'throttle', width / 2 - 220 * scale, y, { size });
+    keyTip(g, 'Shift', 'boost', width / 2 - 40 * scale, y, { size });
+    keyTip(g, 'A D', 'turn', width / 2 + 120 * scale, y, { size });
+    keyTip(g, 'Dive', 'land', width / 2 + 260 * scale, y, { size });
   }
 
   listen() {
@@ -880,7 +1059,7 @@ export class OrbitFlight {
   dispose() {
     window.removeEventListener('mousemove', this.onMouse, true);
     if (this.phase !== 'land') this.leaveOrbit(false);
-    for (const element of [this.darkEl, this.burnEl, this.whiteEl, this.noteEl, this.aimEl, this.altEl]) element?.remove();
+    for (const element of [this.darkEl, this.starsEl, this.burnEl, this.whiteEl, this.hudCanvas]) element?.remove();
     this.sheets?.parent?.remove(this.sheets);
   }
 }
@@ -895,6 +1074,22 @@ function emptyShadow(renderer) {
   renderer.clear();
   renderer.setRenderTarget(previous);
   return depth;
+}
+
+// Stars for the darkening sky of the upper air (a tiling texture).
+function starCanvas(size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d');
+  for (let i = 0; i < 140; i++) {
+    const brightness = 0.35 + Math.random() ** 3 * 0.65,
+      radius = Math.random() < 0.08 ? 1.2 : 0.7;
+    context.fillStyle = `rgba(255,255,255,${brightness.toFixed(2)})`;
+    context.beginPath();
+    context.arc(Math.random() * size, Math.random() * size, radius, 0, Math.PI * 2);
+    context.fill();
+  }
+  return canvas;
 }
 
 // A tiling cloud texture: soft blobs of value noise, white with alpha (or opaque, alpha = 1 everywhere shaded).
@@ -998,8 +1193,8 @@ void main() {
   vec3 normal = normalize(vNormal);
   float continents = fbm(vWorld / 14000.0);
   float detail = fbm(vWorld / 2600.0);
-  float isLand = smoothstep(0.47, 0.5, continents);
-  vec3 ground = mix(seaColor, landColor * (0.75 + 0.5 * detail), isLand);
+  float isLand = smoothstep(0.4, 0.44, continents);
+  vec3 ground = mix(seaColor * (0.85 + 0.3 * detail), landColor * (0.7 + 0.6 * detail), isLand);
   float clouds = smoothstep(0.52, 0.72, fbm(vWorld / 5200.0 + vec3(time * 0.01, 0.0, 0.0)));
   vec3 colour = mix(ground, vec3(0.92, 0.94, 0.97), clouds * 0.85);
   float light = max(dot(normal, normalize(sunDir)), 0.0) * 0.95 + 0.06;
