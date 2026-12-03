@@ -2,7 +2,14 @@ import { NetSession } from '../net.js';
 import { heightAt } from './terrain.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
-const SNAP = { every: 1 / 15, delay: 0.15, keep: 12, drift: 0.5 },
+// snapshots: played `delay` behind the host's clock, more when they come in with less than `spare` seconds of newer
+// play in hand (up to `most`; it eases back by `ease` a second); when they are late all the same, a moving unit goes
+// on along its last two for at most `ahead` seconds (a unit the host left out of them did not change, and stands).
+// Between snapshots the host's clock is taken to run at the rate it was seen running (measured over at least
+// `window` seconds, kept between `slowest` and `fastest`): a busy host's clock runs slower than real time. A unit
+// carried on that turns out to be elsewhere eases there over about `settle` seconds (one more than `snap` away is
+// put there at once).
+const SNAP = { every: 1 / 15, delay: 0.15, most: 0.35, spare: 0.06, ease: 0.02, keep: 12, drift: 0.5, ahead: 0.2, window: 2, slowest: 0.5, fastest: 1.2, blend: 0.5, settle: 0.25, snap: 30 },
   SEND = { every: 1 / 20, wait: 5 },
   ROSTER = { every: 1 },
   KEY = { every: 1 },
@@ -27,6 +34,9 @@ export class ShooterNet {
     this.snapAt = 0;
     this.track = new Map();
     this.clock = null;
+    this.snapDelay = SNAP.delay;
+    this.hostRate = 1;
+    this.rateMark = null;
     this.hostT = 0;
     this.recvAt = 0;
     this.waiting = new Map();
@@ -521,9 +531,23 @@ export class ShooterNet {
   }
 
   snapshot(m) {
+    // a newest snapshot that comes with too little play in hand: the host ran slow or the network was late; play
+    // further behind from now on
+    if (m.t > this.hostT && this.clock !== null) {
+      const spare = m.t - this.clock;
+      if (spare < SNAP.spare) this.snapDelay = Math.min(SNAP.most, this.snapDelay + (SNAP.spare - spare));
+    }
     if (m.t > this.hostT) {
+      const now = performance.now(),
+        R = this.rateMark;
+      if (!R) this.rateMark = { t: m.t, at: now };
+      else if (now - R.at >= SNAP.window * 1000) {
+        const rate = (m.t - R.t) / ((now - R.at) / 1000);
+        this.hostRate += (Math.min(SNAP.fastest, Math.max(SNAP.slowest, rate)) - this.hostRate) * SNAP.blend;
+        this.rateMark = { t: m.t, at: now };
+      }
       this.hostT = m.t;
-      this.recvAt = performance.now();
+      this.recvAt = now;
     }
     if (this.clock === null) this.clock = m.t - SNAP.delay;
     const sh = this.game.shooter;
@@ -553,7 +577,7 @@ export class ShooterNet {
     for (const e of m.u) {
       const id = e[0];
       let T = this.track.get(id);
-      if (!T) this.track.set(id, (T = { s: [], kind: '' }));
+      if (!T) this.track.set(id, (T = { s: [], kind: '', late: false, ox: 0, oy: 0 }));
       const s = { t: m.t, x: e[1] / Q, y: e[2] / Q, z: e[3] / Q, h: e[4] / 100, hp: e[5], kind: e.length > 6 ? e[6] : T.last ? T.last.kind : '' };
       const prev = T.last;
       if (prev && m.t <= prev.t) continue;
@@ -717,8 +741,9 @@ export class ShooterNet {
   clientStep(dt) {
     const w = this.world;
     if (this.clock === null) return;
-    const est = this.hostT + (performance.now() - this.recvAt) / 1000 - SNAP.delay;
-    this.clock += dt;
+    this.snapDelay = Math.max(SNAP.delay, this.snapDelay - SNAP.ease * dt);
+    const est = this.hostT + ((performance.now() - this.recvAt) / 1000) * this.hostRate - this.snapDelay;
+    this.clock += dt * this.hostRate;
     if (Math.abs(est - this.clock) > SNAP.drift) this.clock = est;
     else this.clock += (est - this.clock) * Math.min(1, dt * 2);
     if (this.later && this.later.length) {
@@ -752,12 +777,12 @@ export class ShooterNet {
     const lead = sh.rideQ ? sh.rideQ.members.find(m => !m.dead) : null;
     if (lead) {
       const A = lead.pilot === sh.A ? sh.A : null;
-      this.session.send(0, { k: 'sh-me', id: this.ids.get(lead) || 0, x: Math.round(lead.x * 10) / 10, y: Math.round(lead.y * 10) / 10, z: Math.round(lead.z * 10) / 10, h: Math.round(lead.heading * 100) / 100, a: lead.animKind === '~' ? '' : lead.animKind || '', ...(A ? { r: Math.round((A.roll || 0) * 100) / 100, p: Math.round((A.tilt || 0) * 100) / 100 } : {}) });
+      this.session.send(0, { k: 'sh-me', t: +(performance.now() / 1000).toFixed(3), id: this.ids.get(lead) || 0, x: Math.round(lead.x * 10) / 10, y: Math.round(lead.y * 10) / 10, z: Math.round(lead.z * 10) / 10, h: Math.round(lead.heading * 100) / 100, a: lead.animKind === '~' ? '' : lead.animKind || '', ...(A ? { r: Math.round((A.roll || 0) * 100) / 100, p: Math.round((A.tilt || 0) * 100) / 100 } : {}) });
       return;
     }
     if (b.inside) return;
     const a = b.animKind === '~' ? '~' + (b.onceKind || '') + '|' + (b.once || '') : b.animKind || '';
-    this.session.send(0, { k: 'sh-me', x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, z: Math.round(b.z * 10) / 10, h: Math.round(b.heading * 100) / 100, a });
+    this.session.send(0, { k: 'sh-me', t: +(performance.now() / 1000).toFixed(3), x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, z: Math.round(b.z * 10) / 10, h: Math.round(b.heading * 100) / 100, a });
   }
 
   puppet(u, dt) {
@@ -800,16 +825,37 @@ export class ShooterNet {
         }
         b = S[i];
       }
-      const k = b.t > a.t ? Math.max(0, Math.min(1, (c - a.t) / (b.t - a.t))) : 1;
+      let k = b.t > a.t ? Math.max(0, Math.min(1, (c - a.t) / (b.t - a.t))) : 1;
+      // the snapshots are late (this unit was in the newest one): go on along the last two rather than stand and jump
+      const late = S.length > 1 && c > b.t && b.t >= this.hostT && b.hp > 0 ? Math.min(c - b.t, SNAP.ahead) : 0,
+        P = late ? S[S.length - 2] : null;
+      if (late && b.t > P.t && Math.hypot(b.x - P.x, b.y - P.y) > 1e-3) {
+        a = P;
+        k = 1 + late / (b.t - P.t);
+      }
       let dh = b.h - a.h;
       dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-      const nx = a.x + (b.x - a.x) * k,
+      let nx = a.x + (b.x - a.x) * k,
         ny = a.y + (b.y - a.y) * k;
+      // back from carrying it on: start from where it was shown and ease onto the snapshots
+      if (T.late && !late) {
+        T.ox = u.x - nx;
+        T.oy = u.y - ny;
+        if (Math.hypot(T.ox, T.oy) > SNAP.snap) T.ox = T.oy = 0;
+      }
+      T.late = late > 0;
+      if (T.ox || T.oy) {
+        const f = Math.exp(-dt / SNAP.settle);
+        T.ox = Math.abs(T.ox * f) < 0.005 ? 0 : T.ox * f;
+        T.oy = Math.abs(T.oy * f) < 0.005 ? 0 : T.oy * f;
+        nx += T.ox;
+        ny += T.oy;
+      }
       u.v = dt > 0 ? Math.hypot(nx - u.x, ny - u.y) / dt : 0;
       u.x = nx;
       u.y = ny;
-      u.z = a.z + (b.z - a.z) * k;
-      u.heading = a.h + dh * k;
+      u.z = a.z + (b.z - a.z) * Math.min(k, 1);
+      u.heading = a.h + dh * Math.min(k, 1);
       if (u.maxHealth > 0) u.health = (u.maxHealth * (k < 0.5 ? a.hp : b.hp)) / 100;
       const kind = k < 0.5 ? a.kind : b.kind;
       if (kind !== T.kind) {
