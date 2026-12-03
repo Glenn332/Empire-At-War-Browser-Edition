@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { landTypeOf } from './orbitcraft.js';
+import { diveStart, diveStep } from './orbitdive.js';
 
 // Orbital Battlefront: each side's starfighters in the space battle (see orbitlink.js) are all the craft it has;
 // over the battlefield fly only those it sends down. Every `every` seconds each side weighs the two fights and moves
@@ -7,7 +8,7 @@ import { landTypeOf } from './orbitcraft.js';
 //  - it wants a share of its fighters over the surface: `base`, more when it is behind on the land battle's tickets
 //    (`behind`) or the enemy has more craft over the surface than it has (`match`), less when it has fewer
 //    fighters left in space than the enemy (`short`); never more than `most`
-//  - short of that share, a squadron dives out of the space battle (down `dive` space units over `diveTime` s) and
+//  - short of that share, a squadron dives out of the space battle (see orbitdive.js) and
 //    comes out over the battlefield, the same craft (see orbitcraft.js landTypeOf), each with its wear; the land
 //    battle flies them at the post its side should take
 //  - past it, the craft over the surface the longest climb back up and come out low in the space battle as one
@@ -16,7 +17,7 @@ import { landTypeOf } from './orbitcraft.js';
 
 // (rim: how far inside the battlefield's edges, world units, craft drawn farther out come in, on the line from the
 // middle of the fight; apart: how far apart a squadron's craft come in)
-const SPLIT = { first: 20, every: 8, batch: 4, base: 0.3, behind: 0.2, match: 0.15, short: 0.15, most: 0.6, dive: 700, diveTime: 2.5, out: 500, inside: 1.5, rim: 450, apart: 60 };
+const SPLIT = { first: 20, every: 8, batch: 4, base: 0.3, behind: 0.2, match: 0.15, short: 0.15, most: 0.6, out: 500, inside: 1.5, rim: 450, apart: 60 };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -142,8 +143,9 @@ export class OrbitAir {
   // ---- down ----
 
   sendDown(q, side) {
-    q.orbitDive = { t: 0, side, z0: new Map(q.fighters.filter(f => !f.dead).map(f => [f, f.z || 0])) };
+    q.orbitDive = { side };
     q.noAI = true;
+    for (const f of q.fighters) if (!f.dead) diveStart(f);
     this.dives.push(q);
   }
 
@@ -159,13 +161,9 @@ export class OrbitAir {
         this.dives.splice(i, 1);
         continue;
       }
-      D.t += dt;
-      const k = Math.min(1, D.t / SPLIT.diveTime);
-      for (const f of live) {
-        f.z = (D.z0.get(f) ?? f.z) - SPLIT.dive * k * k;
-        f.syncObj?.();
-      }
-      if (k < 1) continue;
+      let out = true;
+      for (const f of live) out = diveStep(f, dt) && out;
+      if (!out) continue;
       this.dives.splice(i, 1);
       this.arrive(q, live, D.side);
     }

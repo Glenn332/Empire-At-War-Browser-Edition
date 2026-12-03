@@ -1,3 +1,5 @@
+import { DIVE } from './orbitdive.js';
+
 // Orbital Battlefront: a player riding a drop ship (see orbitdrops.js) starts in the space battle. From boarding
 // until the transport dives out of it, the screen is the space game's, seen from inside the troop bay riding in the
 // transport (waiting under its warship, then flying through the fight); then the landing shuttle carries the same
@@ -9,6 +11,31 @@
 // plane inside it (space units: the space game's own is far too deep for a room)
 
 const BAY = { floor: 0.5, near: 0.3 };
+
+// The way into the atmosphere, over the screen: through the dive the bay's windows glow with the heat of entry
+// (strongest at `glowAt` of the dive) and fill with cloud from `cloudFrom` of it, white over the hand-over to the
+// land battle; on the land battle's side the cloud thins out over `clear` seconds while the shuttle comes down out
+// of it. `drift`: how fast (screen heights a second) the cloud streams up past the windows.
+const ENTRY = { glow: 0.55, glowAt: 0.45, cloudFrom: 0.45, clear: 2.8, drift: 0.9 };
+
+const ENTRY_CSS = `
+.orbit-entry { position: fixed; inset: 0; z-index: 70; pointer-events: none; opacity: 0; display: none; }
+.orbit-entry .glow { position: absolute; inset: 0; opacity: 0;
+  background: radial-gradient(ellipse at 50% 55%, rgba(255,140,60,0) 35%, rgba(255,120,40,.55) 75%, rgba(255,90,30,.85) 100%); }
+.orbit-entry .cloud { position: absolute; inset: -10%; opacity: 0;
+  background:
+    radial-gradient(ellipse 38% 22% at 22% 30%, rgba(255,255,255,.95), rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse 45% 25% at 70% 20%, rgba(245,248,252,.9), rgba(245,248,252,0) 70%),
+    radial-gradient(ellipse 50% 30% at 40% 70%, rgba(235,240,246,.95), rgba(235,240,246,0) 70%),
+    radial-gradient(ellipse 40% 24% at 85% 75%, rgba(255,255,255,.9), rgba(255,255,255,0) 70%),
+    linear-gradient(rgba(225,232,240,.75), rgba(240,244,248,.85));
+  background-size: 100% 60%; background-repeat: repeat-y; }
+`;
+
+const smooth = (a, b, v) => {
+  const k = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
 
 export class OrbitRide {
   constructor(link) {
@@ -32,7 +59,14 @@ export class OrbitRide {
   // each land frame (dt: real seconds)
   frame(dt) {
     const D = this.link.ready ? this.drop() : null;
-    if (!D) return this.on && this.end();
+    this.clearing(dt);
+    if (!D) {
+      if (!this.on) return;
+      // out of the space battle at the end of its dive: down through the cloud on the land battle's side
+      if (this.on.unit.leftSpace) this.clearAt = 0;
+      else this.entry(0, 0);
+      return this.end();
+    }
     if (!this.on || this.on.D !== D) {
       if (this.on) this.end();
       this.start(D);
@@ -93,6 +127,8 @@ export class OrbitRide {
     bay.me.pitch = me.pitch;
     bay.rampOpen = false;
     bay.step(dt, null);
+    const k = D.stage === 'dive' && u.diving ? Math.min(1, u.diving.t / DIVE.time) : 0;
+    this.entry(ENTRY.glow * smooth(0, ENTRY.glowAt, k) * (1 - smooth(ENTRY.glowAt, 1, k)), smooth(ENTRY.cloudFrom, 1, k));
     const now = performance.now();
     if (now - (this.at || 0) > 250) {
       this.at = now;
@@ -137,7 +173,44 @@ export class OrbitRide {
     this.link.watchSpace(false);
   }
 
+  // The entry over the screen: glow and cloud, each 0 to 1.
+  entry(glow, cloud) {
+    let el = this.entryEl;
+    if (!el) {
+      if (!glow && !cloud) return;
+      const style = document.createElement('style');
+      style.textContent = ENTRY_CSS;
+      document.head.appendChild(style);
+      el = this.entryEl = document.createElement('div');
+      el.className = 'orbit-entry';
+      el.innerHTML = '<div class="glow"></div><div class="cloud"></div>';
+      document.body.appendChild(el);
+      this.entryStyle = style;
+    }
+    const on = glow > 0.004 || cloud > 0.004;
+    el.style.display = on ? 'block' : 'none';
+    if (!on) return;
+    el.style.opacity = 1;
+    el.firstChild.style.opacity = glow.toFixed(3);
+    const c = el.lastChild;
+    c.style.opacity = cloud.toFixed(3);
+    // (the cloud streams up past the windows as the craft comes down through it)
+    c.style.backgroundPositionY = `${((-performance.now() / 1000) * ENTRY.drift * 60) % 60}%`;
+  }
+
+  // the cloud thinning out on the land battle's side after the hand-over (dt: real seconds)
+  clearing(dt) {
+    if (this.clearAt === undefined || this.clearAt === null) return;
+    this.clearAt += dt;
+    const left = 1 - this.clearAt / ENTRY.clear;
+    this.entry(0, left > 0 ? smooth(0, 1, left) : 0);
+    if (left <= 0) this.clearAt = null;
+  }
+
   dispose() {
     this.end();
+    this.entryEl?.remove();
+    this.entryStyle?.remove();
+    this.entryEl = null;
   }
 }

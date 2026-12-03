@@ -173,7 +173,7 @@ export class UnitPoses {
         // fighters turn every frame, and building each one's quaternion first cost more than the rest of this loop.
         values[row + TRUE_PITCH] = kept(unit.pitch);
         const pitch = (unit.pitch = previousPitch + (currentPitch - previousPitch) * part);
-        unit.pitched = true;
+        unit.pitched = pitch;
         const cosPitch = Math.cos(pitch),
           sinPitch = Math.sin(pitch),
           cosRoll = Math.cos(roll),
@@ -229,8 +229,9 @@ export class UnitPoses {
       if (unit.z === values[row + SHOWN + 2]) unit.z = values[row + TRUE + 2];
       if (unit.heading === values[row + SHOWN + HEADING]) unit.heading = values[row + TRUE + HEADING];
       if (unit.roll === values[row + SHOWN + ROLL]) unit.roll = givenBack(values[row + TRUE + ROLL]);
-      if (unit.pitched) {
-        unit.pitch = givenBack(values[row + TRUE_PITCH]);
+      // (pitched: the pitch shown, or false)
+      if (unit.pitched !== false && unit.pitched !== undefined) {
+        if (unit.pitch === unit.pitched) unit.pitch = givenBack(values[row + TRUE_PITCH]);
         unit.pitched = false;
       }
     }

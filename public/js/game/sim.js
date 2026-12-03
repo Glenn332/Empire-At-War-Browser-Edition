@@ -4132,10 +4132,12 @@ export class World {
         if (!u.isFighter) this.scan(u);
       }
     }
+    // (a craft diving out of an Orbital Battlefront's space battle for the surface is flown by its dive: see
+    // orbitdive.js)
     if (u.isFighter) {
-      if (!u.suspended) this.fighterDecisions.add(u);
+      if (!u.suspended && !u.diving) this.fighterDecisions.add(u);
     } else {
-      if (u.isMobile && !u.suspended) this.updateShip(u, dt);
+      if (u.isMobile && !u.suspended && !u.diving) this.updateShip(u, dt);
       this.updateWeapons(u, dt);
       if (u.weapon) this.updateTurret(u, dt);
     }

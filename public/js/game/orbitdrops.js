@@ -5,6 +5,7 @@ import { modelsForType } from './sim.js';
 import { orderMove } from './orders.js';
 import { skyShot } from './landbase.js';
 import { heightAt } from './terrain.js';
+import { diveStart, diveStep } from './orbitdive.js';
 
 // Drops from orbit: in the full space battle over a land battle (see skybattle.js) every reinforcement wave is
 // carried down by a transport that flies through the space battle first. It leaves from its side's warship
@@ -21,9 +22,6 @@ export const DROP = {
   // over the drop zone within `arrive`, or after `longest` seconds wherever it is
   arrive: 160,
   longest: 45,
-  // the dive out of the battle: `dive` down over `diveTime`
-  dive: 700,
-  diveTime: 2.5,
   // a transport that stopped is sent on again every `reorder` seconds
   reorder: 3,
   // its speed (space units/s) when its type has none, for the launch-time estimate
@@ -227,19 +225,16 @@ export class OrbitDrops {
         if (near || D.t >= DROP.longest) {
           D.stage = 'dive';
           D.t = 0;
-          D.z0 = u.z;
           u.noAI = true;
+          diveStart(u);
         } else if (!u.hyper && D.t - D.orderedAt >= DROP.reorder && !(u.speed > 1)) {
           D.orderedAt = D.t;
           this.order(u, D.to);
         }
         continue;
       }
-      // the dive: down and out of the battle, then the landing shuttle takes over from where it is drawn
-      const k = Math.min(1, D.t / DROP.diveTime);
-      u.z = D.z0 - DROP.dive * k * k;
-      u.syncObj?.();
-      if (k < 1) continue;
+      // the dive out of the battle (see orbitdive.js), then the landing shuttle takes over from where it is drawn
+      if (!diveStep(u, dt)) continue;
       this.drops.splice(i, 1);
       const at = this.battle.drawnOver(u);
       D.last = { x: at.x, y: at.y, z: at.z };
