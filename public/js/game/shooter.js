@@ -494,6 +494,7 @@ const SHOOTER_CSS = `
 .sh-stat .sh-meter { flex: 1 1 auto; height: calc(4px * var(--eaw-k, 1)); }
 .sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(14px * var(--eaw-k, 1)); }
 .sh-status { flex: 1 1 auto; min-width: 0; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-tip.sh-warn { color: var(--sh-enemy-soft, #ff7a64); }
 .sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
 .sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(500px * var(--eaw-k, 1)); display: none; pointer-events: none; }
 .sh-board .sh-title { margin-bottom: 12px; }
@@ -7675,6 +7676,22 @@ export class Shooter {
     return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
   }
 
+  // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
+  // the space battle overhead (see orbitdrops.js): { guns, dps }, else null. Kept for half a second per point.
+  dropCover(p) {
+    const drops = !this.netClient && !this.game.shooterNet && this.waves.on() && this.sky?.space?.drops;
+    if (!drops || !p || p.squad || p.home) return null;
+    const now = performance.now(),
+      cache = (this.coverCache ||= new Map()),
+      kept = cache.get(p);
+    if (kept && now - kept.at < 500) return kept.cover;
+    const zone = this.waves.near(this.waves.zones(this.me), p) || p,
+      cover = drops.coverAt(this.me, zone.x, zone.y);
+    if (cache.size > 64) cache.clear();
+    cache.set(p, { at: now, cover });
+    return cover;
+  }
+
   spawnSpots() {
     const list = this.points(),
       w = this.world,
@@ -9595,6 +9612,22 @@ export class Shooter {
           x.arc(px, py, r + 6 + 3 * Math.sin(t * 5), 0, Math.PI * 2);
           x.stroke();
         }
+        // a drop zone under enemy anti-air: a dashed ring in the enemy's colour (outside the selection's pulse),
+        // marked AA
+        if (this.dropCover(p)?.guns) {
+          x.strokeStyle = `rgba(${PAL.enemyRGB},0.95)`;
+          x.lineWidth = 2.5;
+          x.setLineDash([5, 4]);
+          x.beginPath();
+          x.arc(px, py, r + 11, 0, Math.PI * 2);
+          x.stroke();
+          x.setLineDash([]);
+          x.fillStyle = `rgba(${PAL.enemyRGB},1)`;
+          x.font = 'bold 9px Bahnschrift,"Segoe UI",sans-serif';
+          x.textAlign = 'center';
+          x.textBaseline = 'bottom';
+          x.fillText('AA', px, py - r - 13);
+        }
         x.fillStyle = sel ? '#eef3f8' : p.squad ? `rgba(${PAL.allyRGB},0.95)` : 'rgba(80,200,120,0.95)';
         x.strokeStyle = '#05080b';
         x.lineWidth = 2;
@@ -9819,6 +9852,17 @@ export class Shooter {
       this.wait.textContent = left > 0 ? `Boarding - shuttle launches in ${left} s` : 'Boarding - shuttle launching';
       this.go.disabled = true;
       return;
+    }
+    const coverGuns = (!free && this.dropCover(this.from)?.guns) || 0;
+    // a full-width line over the footer when the chosen drop zone is under enemy anti-air
+    if (!this.coverEl && this.tipEl) {
+      this.coverEl = document.createElement('div');
+      this.coverEl.className = 'sh-tip sh-warn';
+      this.tipEl.parentElement.insertBefore(this.coverEl, this.tipEl.nextSibling);
+    }
+    if (this.coverEl) {
+      this.coverEl.style.display = coverGuns ? '' : 'none';
+      this.coverEl.textContent = coverGuns ? `Drop zone under fire from ${coverGuns} enemy anti-air ${coverGuns === 1 ? 'gun' : 'guns'}: your shuttle may be shot down on the way in` : '';
     }
     this.wait.textContent = this.heroLanding
       ? 'Your hero is landing - you take command when they reach the ground'

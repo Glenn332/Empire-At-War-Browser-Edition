@@ -227,19 +227,24 @@ export class OrbitDrops {
     }
   }
 
-  // How much enemy anti-air fire (damage per second) a shuttle coming down at (x, y) would take: every enemy
-  // anti-air unit or structure that would reach it there, by its shot's damage and how often it fires up.
-  threatAt(side, x, y) {
+  // The enemy anti-air over (x, y) for a side's shuttle coming down there: how many guns would reach it, and
+  // the damage per second they would do (by their shot's damage and how often they fire up).
+  coverAt(side, x, y) {
     const w = this.battle.sky.world,
-      against = { side };
-    let total = 0;
+      against = { side },
+      cover = { guns: 0, dps: 0 };
     for (const u of w.units) {
       if (u.dead || u.limbo || u.inside || !u.weapon || u.x === undefined || !w.enemy(u, against) || !w.antiAirOf(u)) continue;
       const reach = (u.range || u.weapon.reach || 200) * DROP_AA.reach;
       if (Math.hypot(u.x - x, u.y - y) > reach) continue;
-      total += ((u.weapon.damage || u.weapon.proj?.num('Projectile_Damage', 0) || 0) * DROP_AA.hit) / DROP_AA.every;
+      cover.guns++;
+      cover.dps += ((u.weapon.damage || u.weapon.proj?.num('Projectile_Damage', 0) || 0) * DROP_AA.hit) / DROP_AA.every;
     }
-    return total;
+    return cover;
+  }
+
+  threatAt(side, x, y) {
+    return this.coverAt(side, x, y).dps;
   }
 
   // The landing zone a side's own waves should take: the least covered by enemy anti-air, the zones equally
