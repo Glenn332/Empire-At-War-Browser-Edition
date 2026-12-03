@@ -33,6 +33,9 @@ const restrictions = new WeakMap(),
 let landListener = null;
 export function onLanded(fn) {
   landListener = fn;
+  return () => {
+    if (landListener === fn) landListener = null;
+  };
 }
 export function landedOnSurface(g, pl, u) {
   landListener?.(g, pl, u);

@@ -174,6 +174,21 @@ function resetPage() {
   document.body.classList.remove('attract', 'cinematic', 'commandbar-hidden', 'hud-hidden', 'shooter-on', 'space-shooter-on', 'ss-fly', 'letterboxed', 'original-hud', 'track-cam');
   document.documentElement.style.removeProperty('--letterbox');
 }
+// A finished game can still be pointed at after it ends: by work it started that never finishes (a wait on a promise
+// that is never settled) or a callback kept somewhere shared. Each such holder kept its whole battle or galaxy, a
+// gigabyte or more in a large one, and over a long campaign the page ran into its memory limit. So the game lets go
+// of everything it holds: a holder keeps only an empty shell. Plain values stay, for code that asks whether it is over.
+function forgetParts(g) {
+  g.ended = true;
+  for (const k of Object.keys(g)) {
+    const v = g[k];
+    if (v && (typeof v === 'object' || typeof v === 'function'))
+      try {
+        g[k] = null;
+      } catch {}
+  }
+}
+
 function endGame(next) {
   const g = window.game;
   if (g) {
@@ -195,6 +210,7 @@ function endGame(next) {
         dlg?.close?.();
       } catch {}
     }
+    forgetParts(g);
   }
   window.game = null;
   releaseKeptPictures();
@@ -2500,21 +2516,26 @@ async function boot() {
   const { space: maps, land: landMaps, custom: customMaps } = await skirmishMaps();
   setTimeout(warmDynamicMaps, 4000);
   const anyMap = m => isDynamic(m) || [maps, landMaps, customMaps.space, customMaps.land].some(l => l.includes(m));
-  const launch = setup =>
-    setup.mode === 'galactic' && setup.net && !galaxyFrameSetup()
-      ? (startGalaxyFrame(setup), Promise.resolve())
-      : (autoColors(setup.players, setup.teamFactions, SLOT_COLORS),
-        setup.mode === 'land'
-          ? new LandGame(setup, { audio, progress })
-          : setup.mode === 'galactic'
-            ? new GalacticGame(setup, { audio, progress })
-            : new Game({ benchmark: 0, ...setup }))
-          .start()
-          .catch(e => {
-            console.error(e);
-            if (setup.linkedTactical && window.parent !== window) window.parent.game?.abortLinkedTactical(e.message);
-            else showMessage('Failed to start: ' + e.message);
-          });
+  const launch = setup => {
+    if (setup.mode === 'galactic' && setup.net && !galaxyFrameSetup()) {
+      startGalaxyFrame(setup);
+      return Promise.resolve();
+    }
+    autoColors(setup.players, setup.teamFactions, SLOT_COLORS);
+    const game =
+      setup.mode === 'land'
+        ? new LandGame(setup, { audio, progress })
+        : setup.mode === 'galactic'
+          ? new GalacticGame(setup, { audio, progress })
+          : new Game({ benchmark: 0, ...setup });
+    return game.start().catch(e => {
+      // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
+      if (game.ended) return;
+      console.error(e);
+      if (setup.linkedTactical && window.parent !== window) window.parent.game?.abortLinkedTactical(e.message);
+      else showMessage('Failed to start: ' + e.message);
+    });
+  };
   const leaveFor = mode => {
     if (window.game) endGame(mode || 'space');
   };

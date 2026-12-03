@@ -495,6 +495,9 @@ export function queueAIProduction(g, planet, owner, type, adjustment = null) {
 let listener = null;
 export function onProductionEvent(fn) {
   listener = fn;
+  return () => {
+    if (listener === fn) listener = null;
+  };
 }
 const tell = (...args) => listener?.(...args);
 
