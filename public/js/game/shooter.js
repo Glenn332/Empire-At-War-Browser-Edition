@@ -8662,7 +8662,10 @@ export class Shooter {
         twist = Math.abs(rel) > Math.PI / 2 + 0.1 ? rel - Math.sign(rel) * Math.PI : rel;
       want = Math.max(-HIP_TURN, Math.min(HIP_TURN, twist));
     }
-    if (dt > 0) R.hip = (R.hip || 0) + (want - (R.hip || 0)) * Math.min(1, dt * BOT_RIG.hipRate);
+    // a rig's first frame can pass no time (paused, or a frame with no step): R.hip is unset then, and adding it
+    // to the facing would leave the body's rotation NaN for good
+    R.hip ||= 0;
+    if (dt > 0) R.hip += (want - R.hip) * Math.min(1, dt * BOT_RIG.hipRate);
     if (Math.abs(R.hip) < 1e-3 || u.fixedHeading) return;
     u.holder.rotation.z = u.heading + Math.PI / 2 + R.hip;
     u.holder.updateMatrixWorld(true);

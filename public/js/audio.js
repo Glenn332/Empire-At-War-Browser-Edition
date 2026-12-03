@@ -431,6 +431,8 @@ export class Audio {
     }
     const level = (voice ? gain * this.voiceVolume : this.ducked(gain * this.sfxVolume)) * boost;
     gain = level * (placed && !spoken ? 1 : far);
+    // a sound placed at a non-number (a bone of a broken pose) cannot be heard anywhere; Web Audio throws on it
+    if (!Number.isFinite(gain) || (positional && !(Number.isFinite(x) && Number.isFinite(y)))) return true;
     let file;
     if (ev.bool('Play_Sequentially')) {
       const i = this.seq.get(key) || 0;
