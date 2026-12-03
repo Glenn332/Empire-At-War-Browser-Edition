@@ -2616,11 +2616,18 @@ export class LandWorld {
       for (const u of this.units) if (!u.dead && u.side === side) capacity += u.type.num('Additional_Population_Capacity', 0);
       return Math.min(db.constants.num('Max_Ground_Forces_On_Planet', 10), capacity);
     }
-    const cap = Math.min(
-      this.popLimit,
-      this.points.reduce((a, p) => a + (p.side >= 0 && this.ally(p.side, side) && p.reinforce ? p.cap : 0), 0)
-    );
-    return cap;
+    // Skirmish: the faction's base capacity plus Additional_Population_Capacity of everything the side and its
+    // allies own (points, structures, units), as the engine counts it; mods put it on structures, not only points.
+    const memo = (this.capMemo ||= { t: -1, by: [] });
+    if (memo.t !== this.time) {
+      memo.t = this.time;
+      memo.by = [];
+    }
+    if (memo.by[side] !== undefined) return memo.by[side];
+    let capacity = db.faction(this.factions[side])?.num('Base_Population_Capacity', 0) || 0;
+    for (const p of this.points) if (p.side >= 0 && this.ally(p.side, side)) capacity += p.cap;
+    for (const u of this.units) if (!u.dead && u.side >= 0 && this.ally(u.side, side)) capacity += u.type.num('Additional_Population_Capacity', 0);
+    return (memo.by[side] = Math.min(this.popLimit, capacity));
   }
   popUsed(side) {
     if (this.shooter) return this.shooter.popUsed(side);
