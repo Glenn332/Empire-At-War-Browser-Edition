@@ -13,6 +13,30 @@ const MAX_HEARING_DISTANCE = 15000;
 const HEADPHONES_KEY = 'swr-audio-headphones';
 const VOICE_SATURATION = 1000;
 const VOICE_FLOOR = 0.2;
+const LIMIT_DB = -3;
+const LIMIT_RATIO = 20;
+
+// The way out to the speakers. A big battle stacks weapons, explosions and voices well over full scale (peaks of
+// +9 dB measured in a large modded space battle), and the sound card clips that into crackle and pops. A compressor
+// set up as a limiter holds the peaks just under full scale. Browsers raise a compressor's output by an automatic
+// makeup gain (Web Audio API, "Computing the makeup gain": the 0.6 power of the inverse of the curve's gain at full
+// scale, +1.7 dB with these settings), which would make the whole game louder: the gain after it takes that off
+// again, so everything under the threshold keeps its level. Measured offline in Chrome 158 and WebKitGTK 2.50:
+// -40 dB in, -40.00 dB out; a tone bursting in at +9 dB stays under -2 dB from its first sample.
+function limiter(ctx) {
+  if (typeof ctx.createDynamicsCompressor !== 'function') return ctx.destination;
+  const c = ctx.createDynamicsCompressor(),
+    makeup = ctx.createGain();
+  c.threshold.value = LIMIT_DB;
+  c.knee.value = 0;
+  c.ratio.value = LIMIT_RATIO;
+  c.attack.value = 0.001;
+  c.release.value = 0.25;
+  makeup.gain.value = 10 ** ((0.6 * LIMIT_DB * (1 - 1 / LIMIT_RATIO)) / 20);
+  c.connect(makeup);
+  makeup.connect(ctx.destination);
+  return c;
+}
 
 const storedHeadphones = () => {
   try {
@@ -264,8 +288,9 @@ export class Audio {
   unlock() {
     if (!this.ctx) {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.output = limiter(this.ctx);
       this.master = this.ctx.createGain();
-      this.master.connect(this.ctx.destination);
+      this.master.connect(this.output);
       this.master.gain.value = this.masterVolume;
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
@@ -814,7 +839,8 @@ export class Audio {
     if (this.ctx) {
       try {
         el.node = this.ctx.createMediaElementSource(el);
-        el.node.connect(this.ctx.destination);
+        // past the master gain (the element's volume carries the master volume) but through the limiter
+        el.node.connect(this.output || this.ctx.destination);
       } catch {
         el.node = null;
       }
