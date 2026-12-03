@@ -1380,6 +1380,9 @@ export class SpaceNet {
     const O = this.ownSteps,
       u = O && O.u;
     if (!u || u.dead || u !== this.game.spaceShooter?.me) return;
+    // moved since its last step by something else (a jump, a push): drawn where it is, and the steps go on from there
+    const now = poseOf(u);
+    if (now.some((v, i) => v !== O.cur[i])) O.prev = O.cur = now;
     const [x0, y0, z0, h0, p0, r0] = O.prev,
       [x1, y1, z1, h1, p1, r1] = O.cur,
       k = 1 - Math.min(1, part);
@@ -1392,20 +1395,23 @@ export class SpaceNet {
     u.roll = r1 + turnBetween(r1, r0) * k;
     u.syncObj();
     this.shownOwn = O;
+    O.shown = poseOf(u);
   }
 
+  // Each value goes back only where nothing else moved the craft since it was drawn (a lift, a push, a jump).
   unshowOwn() {
     const O = this.shownOwn;
     this.shownOwn = null;
-    if (!O || O.u.dead) return;
+    if (!O || O.u.dead || !O.shown) return;
     const u = O.u,
-      [x, y, z, heading, pitch, roll] = O.cur;
-    u.x = x;
-    u.y = y;
-    u.z = z;
-    u.heading = heading;
-    u.pitch = pitch;
-    u.roll = roll;
+      [x, y, z, heading, pitch, roll] = O.cur,
+      [sx, sy, sz, sh, sp, sr] = O.shown;
+    if (u.x === sx) u.x = x;
+    if (u.y === sy) u.y = y;
+    if ((u.z || 0) === sz) u.z = z;
+    if (u.heading === sh) u.heading = heading;
+    if ((u.pitch || 0) === sp) u.pitch = pitch;
+    if ((u.roll || 0) === sr) u.roll = roll;
   }
 
   // On a client: where this player walks in the hangar, to the host, and once when they stop walking it.
