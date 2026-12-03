@@ -648,21 +648,32 @@ export class OrbitFlight {
   }
 
   // The side's own land flier (its cheapest), for a player who started in space and comes down to the battlefield.
+  // A side with no flying land unit (the Empire in the base game) gets its land air unit instead, such as the
+  // bombing-run TIE Bomber, flown as a flier (see flyDown).
   landFlierType(side) {
     const faction = String(this.game.factions[side] || '').toUpperCase();
     if ((this.fliers ||= new Map()).has(faction)) return this.fliers.get(faction);
-    let best = null,
-      cost = Infinity;
-    for (const type of db.types.values()) {
-      if (!/flying/i.test(type.str('MovementClass')) || !type.has('Land_Model_Name') || type.bool('Is_Named_Hero')) continue;
-      if (/transport|landing/i.test(type.name + ' ' + type.str('CategoryMask'))) continue;
-      if (!type.list('Affiliation').some(name => name.toUpperCase() === faction)) continue;
-      const price = type.num('Build_Cost_Credits', 0);
-      if (price < cost) {
-        cost = price;
-        best = type;
-      }
-    }
+    const ours = type =>
+        type.has('Land_Model_Name') &&
+        !type.bool('Is_Named_Hero') &&
+        !/transport|landing/i.test(type.name + ' ' + type.str('CategoryMask')) &&
+        type.list('Affiliation').some(name => name.toUpperCase() === faction),
+      cheapest = test => {
+        let best = null,
+          cost = Infinity;
+        for (const type of db.types.values()) {
+          if (!test(type) || !ours(type)) continue;
+          const price = type.num('Build_Cost_Credits', 0);
+          if (price < cost) {
+            cost = price;
+            best = type;
+          }
+        }
+        return best;
+      },
+      best =
+        cheapest(type => /flying/i.test(type.str('MovementClass'))) ||
+        cheapest(type => /\bair\b/i.test(type.str('CategoryMask')) && type.has('Projectile_Types') && type.num('Max_Speed', 0) > 0);
     this.fliers.set(faction, best);
     return best;
   }
@@ -677,6 +688,12 @@ export class OrbitFlight {
     const squad = await shooter.spawnKept(type.name, place.x, place.y, place.heading, side),
       vehicle = squad?.members?.[0];
     if (!vehicle) return;
+    // a land air unit that is not a flier by its movement (a bombing-run craft) flies as one here
+    if (!vehicle.flies) {
+      vehicle.flies = true;
+      vehicle.captures = false;
+      vehicle.lift = type.num('Hover_Offset', 0);
+    }
     const classes = shooter.classes(),
       foot = classes.find(entry => !entry.hero && !entry.heroSpawn && !entry.vehicle);
     shooter.role = foot ? shooter.roleOf(foot, classes) : 'trooper';
