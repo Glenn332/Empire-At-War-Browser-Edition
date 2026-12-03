@@ -400,26 +400,78 @@ const _g = { x: 0, y: 0, z: 0 };
 
 const crews = new Map();
 
+const isInfantry = type => String(type.str('CategoryMask')).split('|').some(c => c.trim().toUpperCase() === 'INFANTRY');
+const affiliationOf = type => String(type.str('Affiliation')).split(',')[0].trim().toUpperCase();
+const nameStem = name => String(name).toUpperCase().replace(/_[^_]*$/, '');
+
+// Scripted stand-ins (a company spawner drawn as a flag marker) are not soldiers. Their soldiers are in the
+// company that shares their name up to the last word (X_Spawner spawns X_Dummy) and often carry no affiliation.
+let companiesByStem = null,
+  companiesIndexed = null;
+const companiesWithStem = stem => {
+  if (companiesIndexed !== db.types) {
+    companiesIndexed = db.types;
+    companiesByStem = new Map();
+    for (const type of db.types.values()) {
+      if (!type.list('Company_Units').length) continue;
+      const key = nameStem(type.name);
+      if (!companiesByStem.has(key)) companiesByStem.set(key, []);
+      companiesByStem.get(key).push(type);
+    }
+  }
+  return companiesByStem.get(stem) || [];
+};
+const soldiersOfStandIn = standIn => {
+  const soldiers = [];
+  for (const company of companiesWithStem(nameStem(standIn.name))) {
+    if (company === standIn) continue;
+    for (const member of company.list('Company_Units')) {
+      const soldier = db.type(member);
+      if (soldier && !soldier.str('Lua_Script')) soldiers.push(soldier);
+    }
+  }
+  return soldiers;
+};
+
+const crewScore = type => {
+  const model = type.str('Land_Model_Name');
+  return (
+    (/pilot/i.test(type.name) ? 4 : 0) +
+    (/crew|navy|tech/i.test(type.name + model) ? 2 : 0) +
+    (/trooper|soldier|warrior|infantry/i.test(type.name) ? 1 : 0) +
+    (/infantry/i.test(type.tag) ? 1 : 0) -
+    (/scout|bike|guard|civ/i.test(type.name + model) ? 1 : 0)
+  );
+};
+
+// The faction's soldiers, each with how many of its squads field it.
+const crewCandidates = key => {
+  const candidates = new Map();
+  const add = type => candidates.set(type, (candidates.get(type) || 0) + 1);
+  for (const type of db.types.values()) {
+    if (!type.str('Land_Model_Name') || !isInfantry(type) || affiliationOf(type) !== key) continue;
+    const soldiers = type.str('Lua_Script') ? soldiersOfStandIn(type) : [];
+    if (soldiers.length) for (const soldier of new Set(soldiers)) add(soldier);
+    else add(type);
+  }
+  return candidates;
+};
+
 export const crewOf = factionName => {
   const key = String(factionName || '').toUpperCase();
   if (crews.has(key)) return crews.get(key);
   let best = null,
-    score = -1;
-  for (const t of db.types.values()) {
-    const model = t.str('Land_Model_Name');
-    if (!model || !String(t.str('CategoryMask')).split('|').some(c => c.trim().toUpperCase() === 'INFANTRY')) continue;
-    if (/structure|vehicle|turret/i.test(t.tag) || /death_clone|converted|dialogue/i.test(t.name)) continue;
-    if (String(t.str('Affiliation')).split(',')[0].trim().toUpperCase() !== key) continue;
-    if (t.bool('Is_Named_Hero')) continue;
-    const v =
-      (/pilot/i.test(t.name) ? 4 : 0) +
-      (/crew|navy|tech/i.test(t.name + model) ? 2 : 0) +
-      (/trooper|soldier|infantry/i.test(t.name) ? 1 : 0) +
-      (/infantry/i.test(t.tag) ? 1 : 0) -
-      (/scout|bike|guard|civ/i.test(t.name + model) ? 1 : 0);
-    if (v > score) {
-      score = v;
-      best = t;
+    score = -1,
+    fielded = 0;
+  for (const [type, squads] of crewCandidates(key)) {
+    if (!type.str('Land_Model_Name') || !isInfantry(type)) continue;
+    if (/structure|vehicle|turret/i.test(type.tag) || /death_clone|converted|dialogue/i.test(type.name)) continue;
+    if (type.bool('Is_Named_Hero')) continue;
+    const value = crewScore(type);
+    if (value > score || (value === score && squads > fielded)) {
+      score = value;
+      fielded = squads;
+      best = type;
     }
   }
   const out = best ? { type: best, model: best.str('Land_Model_Name'), anim: best.str('Land_Model_Anim_Override_Name') || best.str('Land_Model_Name') } : null;
