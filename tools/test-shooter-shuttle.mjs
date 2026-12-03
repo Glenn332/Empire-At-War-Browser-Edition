@@ -89,6 +89,9 @@ W.step();
 assert.equal(calls.filter(c => c.side === 1).length, 1, 'it launches with the next wave');
 calls.length = 0;
 
+// the post fallback on its own: shuttles still parked from the waves above (one may sit toward the middle when the
+// vehicle drew the pad by the edge) would otherwise rule out the post's own spot
+W.flights.clear();
 sh.points = () => [];
 world.points = [{ x: 500, y: 500, side: 0 }];
 W.add({ side: 0, who: 'bot', unit: foot, company: foot, done: () => {} });
