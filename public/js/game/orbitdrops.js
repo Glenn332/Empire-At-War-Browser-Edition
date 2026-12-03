@@ -4,13 +4,16 @@ import { preloadModels } from '../model.js';
 import { modelsForType } from './sim.js';
 import { orderMove } from './orders.js';
 import { skyShot } from './landbase.js';
+import { heightAt } from './terrain.js';
 
 // Drops from orbit: in the full space battle over a land battle (see skybattle.js) every reinforcement wave is
 // carried down by a transport that flies through the space battle first. It leaves from its side's warship
 // nearest the drop zone's place in the space battle (or comes out of hyperspace farther out when no warship of
 // its side is near), flies to the point drawn over the drop zone, dives out of the battle and hands its load to
 // the landing shuttle, which comes down from where the transport was. Shot down on the way, the wave is lost.
-// Space units and seconds.
+// Over an Orbital Battlefront the transports fly through the space game's own battle (see orbitlink.js), the space
+// battle drawn over the battlefield being its copy (skymirror.js), and the players riding a wave wait in its troop
+// bay all the way (shuttle.js). Space units and seconds.
 export const DROP = {
   // a warship (or station) within `reach` of the drop's place launches the transport; else it jumps in `reach`
   // out on its station's side
@@ -24,7 +27,10 @@ export const DROP = {
   // a transport that stopped is sent on again every `reorder` seconds
   reorder: 3,
   // its speed (space units/s) when its type has none, for the launch-time estimate
-  speed: 120
+  speed: 120,
+  // the riders' troop bay is carried this high over the ground (land units) under where their transport is drawn:
+  // below the space battle drawn in the sky, whose ships would cut through it, and above the land fliers
+  ride: 560
 };
 
 // Ground fire on the way in: while a landing shuttle that came down from the space battle is on its way down
@@ -44,6 +50,26 @@ export class OrbitDrops {
     this.drops = [];
     this.byFaction = new Map();
     this.warm();
+  }
+
+  // The space battle the transports fly through: the sky battle's own, or the space game's over an Orbital
+  // Battlefront (null until it is up).
+  get space() {
+    const battle = this.battle;
+    if (!battle.mirror) return this.w;
+    return battle.link?.lib ? battle.link.world : null;
+  }
+
+  // A type as that battle knows it (the space game has its own copy of the data).
+  spaceType(t) {
+    return this.battle.mirror ? this.battle.link.lib.db.type(t.name) || null : t;
+  }
+
+  // A side's player in that battle (the space game's by faction).
+  spacePlayer(plan) {
+    if (!this.battle.mirror) return plan.player;
+    const name = p => String(p.factionName || p.team?.faction?.name || '').toUpperCase();
+    return this.space.players.find(p => p.id >= 0 && name(p) === plan.faction) || null;
   }
 
   // The space craft that carries a company down: its own transport when that flies in space (the space version
@@ -96,29 +122,51 @@ export class OrbitDrops {
   // A wave to carry down: flight F of the land battle's shuttle waves, its company, hold (seconds until it
   // would have landed) and what to do when it is over the zone (land, given the land point it comes down from)
   // or lost. False when this battle cannot carry it (the wave then lands as usual).
-  // (over an Orbital Battlefront the space battle is the space game's own, which the waves do not fly through yet:
-  // they land as usual)
+  // The wave's flight is given where its riders are meanwhile (F.away, see awayOf).
   send(F, company, hold, { land, lost }) {
-    if (this.battle.mirror) return false;
     const battle = this.battle,
       plan = battle.plan.find(p => p.S.side === F.side),
-      type = plan && this.craftFor(db.type(company), plan.player.factionName);
-    if (!type) return false;
+      type = plan && this.space && this.craftFor(db.type(company), plan.player.factionName);
+    if (!type || !this.spaceType(type) || !this.spacePlayer(plan)) return false;
     const to = battle.spaceUnder(F.o.x, F.o.y),
       from = this.source(plan, to),
       speed = Math.max(30, type.num('Max_Speed', 0) || DROP.speed),
       travel = Math.hypot(from.x - to.x, from.y - to.y) / speed;
-    this.drops.push({ F, type, plan, to, land, lost, wait: Math.max(0, hold - travel), stage: 'wait', t: 0, unit: null, orderedAt: 0 });
+    const D = { F, type, plan, to, land, lost, wait: Math.max(0, hold - travel), stage: 'wait', t: 0, unit: null, orderedAt: 0, last: null };
+    this.drops.push(D);
+    F.away = () => this.awayOf(D);
     return true;
+  }
+
+  // Where a wave's riders are while it is still in space, over the battlefield: under where its transport is
+  // drawn in the sky (before launch: where it will leave from; after: where it left), `ride` over the ground, and
+  // the seconds until it launches.
+  awayOf(D) {
+    const u = D.unit;
+    if (u && !u.dead && D.stage !== 'wait') {
+      const at = this.battle.drawnOver(u);
+      D.last = { x: at.x, y: at.y, z: at.z };
+    }
+    if (!D.last) {
+      const from = this.source(D.plan, D.to),
+        at = this.battle.drawnOver({ x: from.x, y: from.y, z: from.z || 0, isFighter: false });
+      D.last = { x: at.x, y: at.y, z: at.z };
+    }
+    const S = this.battle.sky.mapSide,
+      x = Math.max(0, Math.min(S, D.last.x)),
+      y = Math.max(0, Math.min(S, D.last.y));
+    return { x, y, z: heightAt(this.battle.sky.world.terrain, x, y) + DROP.ride, launch: D.stage === 'wait' ? Math.ceil(Math.max(0, D.wait - D.t)) : 0 };
   }
 
   // Where a side's transport starts: under its warship (or station) nearest the drop's place when one is within
   // reach, else out of hyperspace `reach` away, toward its own station.
   source(plan, to) {
+    const space = this.space,
+      player = this.spacePlayer(plan);
     let best = null,
       bd = DROP.reach * DROP.reach;
-    for (const u of this.w.units) {
-      if (u.dead || u.hyper || u.player !== plan.player || u.isFighter || u.dropFor) continue;
+    for (const u of space.units) {
+      if (u.dead || u.hyper || u.player !== player || u.isFighter || u.dropFor) continue;
       if (!u.isStation && !(u.isMobile && u.hasWeapons)) continue;
       const d = (u.x - to.x) ** 2 + (u.y - to.y) ** 2;
       if (d < bd) {
@@ -131,7 +179,7 @@ export class OrbitDrops {
       dx = home.x - to.x,
       dy = home.y - to.y,
       d = Math.hypot(dx, dy) || 1,
-      w = this.w;
+      w = space;
     return {
       x: Math.max(w.min.x + 200, Math.min(w.max.x - 200, to.x + (dx / d) * DROP.reach)),
       y: Math.max(w.min.y + 200, Math.min(w.max.y - 200, to.y + (dy / d) * DROP.reach)),
@@ -140,7 +188,8 @@ export class OrbitDrops {
     };
   }
 
-  // One step of the space battle (inside its tick).
+  // One step of the space battle (inside its tick; over an Orbital Battlefront each land frame, by the space
+  // game's clock, see skymirror.js).
   step(dt) {
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const D = this.drops[i];
@@ -175,7 +224,10 @@ export class OrbitDrops {
       if (k < 1) continue;
       this.drops.splice(i, 1);
       const at = this.battle.drawnOver(u);
-      this.w.removeUnit(u);
+      D.last = { x: at.x, y: at.y, z: at.z };
+      // out of the space battle (its copy over the battlefield goes quietly)
+      u.leftSpace = true;
+      this.space.removeUnit(u);
       D.land(at);
     }
   }
@@ -184,7 +236,7 @@ export class OrbitDrops {
   launch(D) {
     const from = this.source(D.plan, D.to),
       heading = Math.atan2(D.to.y - from.y, D.to.x - from.x),
-      unit = this.w.spawn(D.type, D.plan.player, from.x, from.y, heading, from.jump ? { hyperspace: true } : {});
+      unit = this.space.spawn(this.spaceType(D.type), this.spacePlayer(D.plan), from.x, from.y, heading, from.jump ? { hyperspace: true } : {});
     if (unit) {
       if (unit.garrison) unit.garrison.length = 0;
       if (!from.jump && from.z) unit.z = from.z;
@@ -203,8 +255,9 @@ export class OrbitDrops {
   }
 
   order(unit, to) {
+    const move = this.battle.mirror ? this.battle.link.lib.orderMove : orderMove;
     try {
-      orderMove([unit], to.x, to.y, false);
+      move([unit], to.x, to.y, false);
     } catch {}
   }
 

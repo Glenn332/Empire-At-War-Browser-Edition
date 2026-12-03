@@ -720,25 +720,33 @@ export class ShuttleWaves {
       sh.boardFailed(true);
       return false;
     }
-    const craft = this.craftOf(R);
-    if (!craft) return true;
+    const craft = this.craftOf(R),
+      // a wave still in space (over an Orbital Battlefront, see orbitdrops.js): the bay rides where it is
+      away = !craft && R.F?.away ? R.F.away() : null;
+    if (!craft && !away) return true;
     if (!R.bay) {
       const own = R.F ? R.F.load.find(e => e.who === 'me') : null,
         cls = own?.unit || (sh.pick && sh.pick.unit);
       R.bay = new TroopBay(w, R.F ? R.F.side : sh.me, R.F?.H || R.V?.H || this.heightOf(this.seatType(cls)));
-      R.K = this.landedOffset(craft);
       R.face = R.F ? R.F.face : craft.heading;
       sh.yaw = R.face + Math.PI;
       sh.pitch = -0.05;
     }
-    craft.holder.visible = false;
-    craft.holder.updateMatrixWorld(true);
-    const c = this.smooth(R, this.centroid(craft, _c)),
+    // the same bay (and the riders where they stand in it) from space to the landing shuttle: it only moves on
+    if (craft && R.K == null) {
+      R.K = this.landedOffset(craft);
+      R.tc = null;
+    }
+    if (craft) {
+      craft.holder.visible = false;
+      craft.holder.updateMatrixWorld(true);
+    }
+    const c = this.smooth(R, craft ? this.centroid(craft, _c) : _c.set(away.x, away.y, away.z)),
       bay = R.bay,
       ground = heightAt(w.terrain, c.x, c.y),
-      landed = R.F ? !!R.F.t && R.F.t.stage !== 'land' : craft.stage !== 'land',
+      landed = !!craft && (R.F ? !!R.F.t && R.F.t.stage !== 'land' : craft.stage !== 'land'),
       top = this.groundTop(c, R.face, bay),
-      floor = landed ? top : Math.max(top, c.z - R.K),
+      floor = landed ? top : craft ? Math.max(top, c.z - R.K) : Math.max(top, c.z),
       vz = landed ? 0 : R.tv.z;
     if (landed && R.F && R.F.t.roomX === undefined) {
       R.F.t.roomX = c.x;
@@ -786,13 +794,15 @@ export class ShuttleWaves {
       R.screenAt = w.time + 0.25;
       const lz = R.F ? R.F.o : { x: craft.x, y: craft.y },
         n = R.F ? R.F.load.length : (R.V?.seats || []).length,
-        launch = this.netLaunch(R);
+        launch = away ? away.launch : this.netLaunch(R);
       bay.screen(
         landed
           ? ['RAMP DOWN', 'GO GO GO', `TROOPS ${n}`]
           : launch > 0
             ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n} / ${WAVE.cap}`]
-            : ['DESCENT', `ALT ${Math.max(0, Math.round((floor - ground) / 4))}`, `LZ ${Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4)}`]
+            : away
+              ? ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]
+              : ['DESCENT', `ALT ${Math.max(0, Math.round((floor - ground) / 4))}`, `LZ ${Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4)}`]
       );
     }
     this.sendPos(R);

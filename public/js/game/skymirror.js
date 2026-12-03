@@ -66,11 +66,15 @@ export class SkyMirror {
     return twin;
   }
 
-  // Each land frame: twins for new units, places and poses for all, deaths and departures.
+  // Each land frame: twins for new units, places and poses for all, deaths and departures (and the drops' step).
   sync(dt) {
     const space = this.space,
       battle = this.battle;
     if (!space) return;
+    // the drop ships flying through the space battle (see orbitdrops.js), by its own clock
+    const spaceDt = this.time === undefined ? 0 : Math.max(0, Math.min(1, space.time - this.time));
+    this.time = space.time;
+    if (spaceDt > 0) battle.drops?.step(spaceDt);
     const seen = (this.seen ||= new Set()),
       k = Math.min(1, dt * MIRROR.follow);
     seen.clear();

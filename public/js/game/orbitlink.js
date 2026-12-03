@@ -109,6 +109,24 @@ export class OrbitLink {
     this.space = space;
     this.muteSpace(true);
     this.backButton();
+    this.reachModules();
+  }
+
+  // The space game's own data and orders, for what the land battle puts into its battle (drop ships, see
+  // orbitdrops.js): its modules are its own copies, so they are loaded in its frame and handed over.
+  reachModules() {
+    const doc = this.frameEl.contentDocument,
+      script = doc.createElement('script');
+    script.type = 'module';
+    script.textContent = `import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
+import { orderMove } from '${new URL('./orders.js', import.meta.url).href}';
+window.orbitalSpace = { db, orderMove };`;
+    doc.head.appendChild(script);
+  }
+
+  // those, once loaded: { db, orderMove }
+  get lib() {
+    return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }
 
   // the space game's sound off while the player is on the surface, and the land game's while in space
