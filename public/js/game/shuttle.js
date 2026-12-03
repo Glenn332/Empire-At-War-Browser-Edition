@@ -8,7 +8,7 @@ import { buildsFor, isHeroCompany } from './land.js';
 // A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
 // longest flight (s)
 const LAUNCH = { speed: 320, min: 4, max: 14 };
-const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], linger: 2.5, out: 12 },
+const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], detour: 1.8, slack: 60, linger: 2.5, out: 12 },
   ROOM = { send: 0.1, shake: 0.012, fov: 70 },
   _c = new THREE.Vector3(),
   _p = new THREE.Vector3(),
@@ -335,38 +335,50 @@ export class ShuttleWaves {
         tries.push([Math.cos(a) * D * k, Math.sin(a) * D * k]);
       }
     }
-    // never right on the map's edge, where troops end up stranded behind the base: no nearer it than WAVE.edge, or
-    // than the zone itself where that is nearer (a pad by the edge still lands its shuttles round it)
-    const side = (w.n - 1) * 20,
-      edgeOf = (x, y) => Math.min(x, y, side - x, side - y),
-      keep = Math.min(WAVE.edge, edgeOf(z.x, z.y)),
-      inside = (x, y) => edgeOf(x, y) >= keep;
+    // never right on the edge of the playable area, where troops end up stranded behind the base: no nearer it
+    // than WAVE.edge, or than the zone itself where that is nearer (a pad by the edge still lands its shuttles round it)
+    const need = car ? 3 : 1,
+      M = w.map,
+      side = (w.n - 1) * 20,
+      lo = M?.playMin || [0, 0],
+      hi = M?.playMax || [side, side],
+      edgeOf = (x, y) => Math.min(x - lo[0], y - lo[1], hi[0] - x, hi[1] - y),
+      keep = Math.max(0, Math.min(WAVE.edge, edgeOf(z.x, z.y))),
+      // the spot must also be walkable from the zone without a long way round: open ground on a cliff top or past
+      // the playable area next to a pad is no landing spot, the troops it drops can never reach the battle
+      home = w.isOpen(z.x, z.y, need) ? z : w.nearestOpen(z.x, z.y, need) || z,
+      zone = w.placeZone(home.x, home.y, need),
+      reaches = (x, y) => {
+        if (zone >= 0 && w.placeZone(x, y, need) !== zone) return false;
+        if (w.clear(x, y, home.x, home.y, need)) return true;
+        const len = w.placeWay(x, y, home.x, home.y, need, false);
+        return len !== null && len <= WAVE.detour * Math.hypot(x - home.x, y - home.y) + WAVE.slack;
+      },
+      inside = (x, y) => edgeOf(x, y) >= keep && w.inPlay(x, y) && reaches(x, y);
     for (const ramp of [true, false])
       for (const [dx, dy] of tries) {
-        const o = w.nearestOpen(z.x + dx, z.y + dy, car ? 3 : 1);
-        if (o && inside(o.x, o.y) && free(o.x, o.y) && (!ramp || this.rampClear(o.x, o.y, base))) return { x: o.x, y: o.y };
+        const o = w.nearestOpen(z.x + dx, z.y + dy, need);
+        if (o && free(o.x, o.y) && (!ramp || this.rampClear(o.x, o.y, base)) && inside(o.x, o.y)) return { x: o.x, y: o.y };
       }
     // every near spot taken: further rings, all the way round, those toward the middle of the map first
-    const mid = side / 2;
+    const mx = (lo[0] + hi[0]) / 2,
+      my = (lo[1] + hi[1]) / 2;
     for (let k = WAVE.rings.length + 1; k <= WAVE.rings.length + 4; k++) {
       const ring = [];
       for (let j = 0, n = 8 * k; j < n; j++) {
         const a = (j / n) * Math.PI * 2,
           x = z.x + Math.cos(a) * D * k,
           y = z.y + Math.sin(a) * D * k;
-        ring.push([Math.hypot(x - mid, y - mid), x, y]);
+        ring.push([Math.hypot(x - mx, y - my), x, y]);
       }
       ring.sort((p, q) => p[0] - q[0]);
       for (const [, x, y] of ring) {
-        const o = w.nearestOpen(x, y, car ? 3 : 1);
-        if (o && inside(o.x, o.y) && free(o.x, o.y)) return { x: o.x, y: o.y };
+        const o = w.nearestOpen(x, y, need);
+        if (o && free(o.x, o.y) && inside(o.x, o.y)) return { x: o.x, y: o.y };
       }
     }
-    const dx = mid - z.x,
-      dy = mid - z.y,
-      d = Math.hypot(dx, dy) || 1,
-      r = D * (WAVE.rings.length + 1);
-    return w.nearestOpen(z.x + (dx / d) * r, z.y + (dy / d) * r, car ? 3 : 1) || { x: z.x + (dx / d) * r, y: z.y + (dy / d) * r };
+    // nowhere free: land on the pad itself rather than somewhere the troops cannot walk out of
+    return { x: home.x, y: home.y };
   }
 
   rampClear(x, y, face) {

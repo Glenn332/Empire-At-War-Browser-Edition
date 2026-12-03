@@ -5500,9 +5500,8 @@ export class Shooter {
     const kinds = pick.units || [pick.unit],
       t = kinds[Math.floor(Math.random() * kinds.length)],
       p = pts[Math.floor(Math.random() * pts.length)],
-      a = Math.random() * Math.PI * 2,
-      r = 30 + Math.random() * 50,
-      o = w.nearestOpen(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, t.str('MovementClass').match(/infantry/i) ? 1 : 3);
+      need = t.str('MovementClass').match(/infantry/i) ? 1 : 3,
+      o = this.spawnNear(p, need);
     if (!o) return false;
     this.spawningN[s] = (this.spawningN[s] || 0) + 1;
     const car = !pick.foot;
@@ -5527,6 +5526,21 @@ export class Shooter {
       .catch(() => null)
       .then(q => done(this.single(q)));
     return true;
+  }
+
+  // An open spot a short way from a spawn point, inside the playable area and on ground that walks to the point:
+  // open cells on a cliff top or past the map's edge next to a post would strand whatever spawns there.
+  spawnNear(p, need) {
+    const w = this.world,
+      at = w.isOpen(p.x, p.y, need) ? p : w.nearestOpen(p.x, p.y, need),
+      zone = at ? w.placeZone(at.x, at.y, need) : -1;
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * Math.PI * 2,
+        r = 30 + Math.random() * 50,
+        o = w.nearestOpen(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, need);
+      if (o && w.inPlay(o.x, o.y) && (zone < 0 || w.placeZone(o.x, o.y, need) === zone)) return o;
+    }
+    return at ? { x: at.x, y: at.y } : null;
   }
 
   hq(side) {
