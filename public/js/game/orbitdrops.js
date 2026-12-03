@@ -1,7 +1,9 @@
+import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { preloadModels } from '../model.js';
 import { modelsForType } from './sim.js';
 import { orderMove } from './orders.js';
+import { skyShot } from './landbase.js';
 
 // Drops from orbit: in the full space battle over a land battle (see skybattle.js) every reinforcement wave is
 // carried down by a transport that flies through the space battle first. It leaves from its side's warship
@@ -25,6 +27,12 @@ export const DROP = {
   speed: 120
 };
 
+// Ground fire on the way in: while a landing shuttle that came down from the space battle is on its way down
+// (its flight from there and its landing clip), enemy anti-air (units or structures) within `reach` times their weapon's reach of it fire up at it,
+// each every `every` seconds (give or take a fifth), doing `hit` times their shot's damage. Land units and seconds.
+export const DROP_AA = { reach: 2.5, every: 1.2, hit: 4 };
+
+const _at = new THREE.Vector3();
 const SPACE_MOVERS = ['SIMPLE_SPACE_LOCOMOTOR', 'STARSHIP_LOCOMOTOR'];
 const flies = t => !!t && t.has('Space_Model_Name') && SPACE_MOVERS.some(b => t.behaviors().has(b));
 const scripted = /cinematic|_cin$|tutorial|prologue|_lua|death_clone/i;
@@ -195,6 +203,66 @@ export class OrbitDrops {
     try {
       orderMove([unit], to.x, to.y, false);
     } catch {}
+  }
+
+  // One land frame (dt seconds of the land battle): enemy anti-air fires at landing shuttles still coming down
+  // from where their transports left the space battle. A shuttle shot down there loses its wave.
+  groundFire(dt) {
+    const w = this.battle.sky.world;
+    this.landTime = (this.landTime || 0) + dt;
+    for (const t of w.transports || []) {
+      // (t.launch is set once the shuttle has started down; before that it still sits on its landing zone)
+      if (!t.from || t.stage !== 'land' || t.launch === undefined || !t.craft || t.craft.dead || !t.holder || !t.inst) continue;
+      const at = this.drawnAt(t),
+        next = (t.aaAt ||= new Map());
+      for (const u of w.units) {
+        if (u.dead || u.limbo || u.inside || !u.weapon || u.side < 0 || u.x === undefined || !w.enemy(u, t.craft)) continue;
+        if (!w.antiAirOf(u)) continue;
+        const sz = (u.z || 0) + (u.aimZ || 20),
+          reach = (u.range || u.weapon.reach || 200) * DROP_AA.reach;
+        if (Math.hypot(at.x - u.x, at.y - u.y, at.z - sz) > reach || this.landTime < (next.get(u) || 0)) continue;
+        next.set(u, this.landTime + DROP_AA.every * (0.8 + Math.random() * 0.4));
+        this.fireUp(w, u, t, at, sz);
+      }
+    }
+  }
+
+  // Where a descending shuttle is drawn: the middle of its bones (its holder carries the landing clip's offset).
+  drawnAt(t) {
+    const c = this.battle.sky.sh.waves?.centroid?.(t, _at);
+    return c ? { x: c.x, y: c.y, z: c.z } : { x: t.x, y: t.y, z: t.holder.position.z };
+  }
+
+  fireUp(w, u, t, at, sz) {
+    const P = u.weapon.proj;
+    if (!P) return;
+    const damage = (u.weapon.damage || P.num('Projectile_Damage', 0)) * DROP_AA.hit,
+      tx = at.x + (Math.random() - 0.5) * 30,
+      ty = at.y + (Math.random() - 0.5) * 30,
+      tz = at.z + (Math.random() - 0.5) * 20;
+    skyShot(w, P, u.side, u.x, u.y, sz, tx, ty, tz, {
+      reach: Math.hypot(tx - u.x, ty - u.y, tz - sz),
+      onEnd: s => {
+        const c = t.craft;
+        if (c.dead || t.stage !== 'land') return;
+        const burst = P.str('Projectile_Object_Detonation_Particle') || P.str('Projectile_Lifetime_Detonation_Particle');
+        if (burst && w.onFx) w.onFx(burst, s.x, s.y, s.z);
+        c.health -= damage;
+        if (c.health <= 0) this.shotDown(t);
+      }
+    });
+  }
+
+  // a landing shuttle lost on its way in: it blows up where it is and the land battle drops it with its riders
+  shotDown(t) {
+    const c = t.craft,
+      at = this.drawnAt(t),
+      boom = c.type.list('Death_Explosions')[0];
+    c.health = 0;
+    c.dead = true;
+    if (boom) this.battle.bigBoom(boom, at.x, at.y, at.z, 1.5);
+    const sh = this.battle.sky.sh;
+    sh.orbit?.say?.('', t.side === sh.me ? 'Our drop ship was shot down on its way in' : 'Enemy drop ship shot down on its way in');
   }
 
   // Waves still in space for a side (for the HUD).

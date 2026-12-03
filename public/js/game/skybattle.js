@@ -1082,9 +1082,11 @@ export class SkyBattle {
       this.quiet = false;
     }
     this.frameDt = dt;
-    // warships down in low orbit, on the land battle's clock
+    // warships down in low orbit and ground fire on incoming drops, on the land battle's clock
     const landNow = this.sky.world.time;
-    if (this.lowOrbit && this.sky.on) this.lowOrbit.frame(landNow - (this.lowClock ?? landNow));
+    const landDt = landNow - (this.lowClock ?? landNow);
+    if (this.lowOrbit && this.sky.on) this.lowOrbit.frame(landDt);
+    if (this.drops && landDt > 0) this.drops.groundFire(landDt);
     this.lowClock = landNow;
     // a player flying in the space battle sees it at its own scale (see orbitflight.js), not laid over the battlefield
     if (this.orbitView) return;

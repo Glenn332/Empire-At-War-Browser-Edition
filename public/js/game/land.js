@@ -5390,13 +5390,18 @@ export class LandWorld {
     return this.edgeMax;
   }
 
-  pickFoe(u, among, reach, gun, skip, auto = false) {
-    // Prevent_Opportunity_Fire also keeps the unit itself from picking targets of opportunity
-    if (auto && u.noOpportunity) return null;
-    const aa = (u.antiAir ??= !!(
+  // whether a unit fires at fliers: fliers do, and so do units ranked against air or marked anti-air
+  antiAirOf(u) {
+    return (u.antiAir ??= !!(
       u.flies ||
       (u.ranks ? u.ranks.AIR < 9999 : /ANTIAIR/i.test(u.type.str('CategoryMask').replace(/\s/g, '')) || /ANTI_AIR/i.test(u.type.name))
     ));
+  }
+
+  pickFoe(u, among, reach, gun, skip, auto = false) {
+    // Prevent_Opportunity_Fire also keeps the unit itself from picking targets of opportunity
+    if (auto && u.noOpportunity) return null;
+    const aa = this.antiAirOf(u);
     const set = setOf(u),
       low = (this.healthLow ??= db.constants.num('Health_Low_Percent_Threshold', 0.33));
     let best = null,
