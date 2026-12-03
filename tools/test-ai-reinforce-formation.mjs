@@ -1,22 +1,26 @@
-// The computer player's space call-ins (World.reinforceStep) bring a group down in the formation of the player's
-// reinforcement hand, each unit in its own slot. One after another on the call-in point itself, every ship landed on
-// the one before it, because a ship still coming out of hyperspace does not block the arrival test.
+// The computer player's space call-ins (World.reinforceStep) bring a group down in the fleet formation a side's ships
+// take at the start of a campaign space battle (fleetlayout.js arrange), each unit in its own slot. One after another
+// on the call-in point itself, every ship landed on the one before it, because a ship still coming out of hyperspace
+// does not block the arrival test.
 import assert from 'node:assert/strict';
 const { World } = await import('../public/js/game/sim.js');
+const { arrange } = await import('../public/js/game/fleetlayout.js');
 
-// A ship type as the sim reads it, its footprint (the circle round its origin holding the model) given outright.
-const ship = (name, footprint) => ({
+// A ship type as the sim reads it: its Ship_Class, and its footprint (the circle round its origin holding the model)
+// given outright. It has no model, so the formation gives it the cell it gives any ship without one.
+const ship = (name, cls, footprint) => ({
   name,
   _footprint: footprint,
-  has: () => false,
+  has: k => k === 'Ship_Class',
   num: (k, d) => d,
-  str: () => '',
+  str: k => (k === 'Ship_Class' ? cls : ''),
   bool: () => false,
   list: () => [],
   tuples: () => []
 });
-const destroyer = ship('Destroyer', 480),
-  corvette = ship('Corvette', 60);
+const destroyer = ship('Destroyer', 'Capital', 480),
+  corvette = ship('Corvette', 'Corvette', 60),
+  frigate = ship('Frigate', 'Frigate', 120);
 
 // A battle as reinforceStep sees it. Every ship it brings in is still in hyperspace, on its way to where it was put
 // (hyper.tx, hyper.ty), as a ship is for the five seconds after a call-in.
@@ -57,42 +61,35 @@ function callIn(types, opts = {}) {
   return { spawned: world.units.slice(first), pool, p };
 }
 
-const group = [destroyer, corvette, destroyer, corvette, corvette, corvette];
+const group = [destroyer, corvette, destroyer, frigate, corvette, frigate];
 const { spawned, pool, p } = callIn(group);
 assert.equal(spawned.length, group.length, 'every unit of the call-in arrives');
 assert.equal(pool.length, 0, 'and leaves the pool');
 assert.equal(p.reinforcements.length + p.aiPool.length, 0, 'and the player keeps none of them waiting');
-
 const spots = spawned.map(e => `${e.x.toFixed(1)},${e.y.toFixed(1)}`);
 assert.equal(new Set(spots).size, spawned.length, `no two units share a spot: ${spots.join(' ')}`);
-const clash = [];
-for (let i = 0; i < spawned.length; i++)
-  for (let j = i + 1; j < spawned.length; j++) {
-    const a = spawned[i],
-      b = spawned[j],
-      d = Math.hypot(a.x - b.x, a.y - b.y);
-    if (d < a.type._footprint + b.type._footprint) clash.push(`${a.type.name} and ${b.type.name} ${d.toFixed(0)} apart`);
-  }
-assert.deepEqual(clash, [], 'no two units arrive with their models overlapping');
 
-const cx = spawned.reduce((s, e) => s + e.x, 0) / spawned.length,
-  cy = spawned.reduce((s, e) => s + e.y, 0) / spawned.length;
-assert(Math.hypot(cx - 1000, cy + 500) < 600, `the group gathers round the call-in point (centre ${cx.toFixed(0)},${cy.toFixed(0)})`);
+// The spots are the fleet formation's, round the call-in point and facing the arrival heading. The pool is called in
+// from its end, so the last unit of the group arrives first.
+for (const heading of [0, Math.PI / 2, 2]) {
+  const at = { x: 1000, y: -500 },
+    entries = group.map(type => ({ type }));
+  const want = arrange(entries, at, heading).sort((a, b) => entries.indexOf(b.u) - entries.indexOf(a.u));
+  const got = callIn(group, { heading }).spawned;
+  assert.deepEqual(
+    got.map(e => [e.type.name, Math.round(e.x), Math.round(e.y)]),
+    want.map(w => [w.u.type.name, Math.round(w.x), Math.round(w.y)]),
+    `each unit lands on its spot of the fleet formation (heading ${heading})`
+  );
+}
 
-// The formation is the hand's: four to a row across the arrival heading, the group's first kind first.
-const turned = callIn(group, { heading: Math.PI / 2 }).spawned;
-const along = e => e.y,
-  across = e => e.x;
-const front = Math.max(...turned.map(along)),
-  rows = [...new Set(turned.map(e => Math.round(along(e))))];
-assert.equal(rows.length, 2, `six units stand in two rows across the arrival heading (${rows.join(', ')})`);
-assert(
-  turned.filter(e => e.type === destroyer).every(e => Math.abs(along(e) - front) < 1),
-  'the destroyers, the first kind of the group, are in the front row, ahead along the heading'
-);
-assert.equal(turned.filter(e => Math.abs(along(e) - front) < 1).length, 4, 'which holds four');
-const destroyerRow = turned.filter(e => e.type === destroyer).map(across);
-assert(Math.abs(destroyerRow[0] - destroyerRow[1]) >= 2 * 480, 'the two destroyers stand abreast, a full footprint each');
+// The capital ships stand in the middle, on the call-in point, and the corvettes and frigates screen them ahead.
+const turned = callIn(group, { heading: Math.PI / 2 }).spawned,
+  mean = list => list.reduce((s, e) => s + e.y, 0) / list.length;
+const capitals = turned.filter(e => e.type === destroyer),
+  screen = turned.filter(e => e.type !== destroyer);
+assert(Math.abs(capitals.reduce((s, e) => s + e.x, 0) / 2 - 1000) < 1 && Math.abs(mean(capitals) + 500) < 1, 'capitals in the middle');
+assert(mean(screen) > mean(capitals), 'the screen is ahead of them along the heading');
 
 // A unit alone keeps the call-in point.
 const one = callIn([corvette]).spawned[0];
@@ -108,15 +105,17 @@ assert(moved, 'the unit whose slot is blocked arrives on the ring 500 round it')
 assert.equal(dodged.spawned.length, group.length, 'and the rest of the group still arrives');
 
 // A ship pushed off its slot is no longer kept clear of the rest of its call-in by the formation. Here the first of two
-// destroyers finds its slot taken and can only come down on the ring point nearest the second's slot, 490 from it: the
-// second, still to come, then finds its own slot too close and searches round it.
+// destroyers finds its slot and the ring round it taken but for the ring point nearest the second's slot, well inside
+// its footprint: the second, still to come, then finds its own slot too close and searches round it.
 {
   const [s1, s2] = callIn([destroyer, destroyer]).spawned;
   const ring = Array.from({ length: 10 }, (_, i) => ({ x: s1.x - Math.cos(i * 0.6283185) * 500, y: s1.y - Math.sin(i * 0.6283185) * 500 }));
   const near = ring.reduce((m, q) => (Math.hypot(q.x - s2.x, q.y - s2.y) < Math.hypot(m.x - s2.x, m.y - s2.y) ? q : m));
   const pushed = callIn([destroyer, destroyer], {
-    blocked: (x, y) =>
-      Math.hypot(x - s1.x, y - s1.y) < 600 && Math.hypot(x - near.x, y - near.y) > 1 ? 'Something is in the way of the arrival' : null
+    blocked: (x, y) => {
+      const d = Math.hypot(x - s1.x, y - s1.y);
+      return (d < 1 || Math.abs(d - 500) < 1) && Math.hypot(x - near.x, y - near.y) > 1 ? 'Something is in the way of the arrival' : null;
+    }
   }).spawned;
   assert.equal(pushed.length, 2, 'both arrive');
   assert(Math.hypot(pushed[0].x - near.x, pushed[0].y - near.y) < 1, 'the first is pushed off its slot to the one free ring point');
@@ -148,4 +147,4 @@ assert.deepEqual(
   'the formation comes out the same every time'
 );
 
-console.log('PASS: the computer player calls a group in to the formation of the reinforcement hand');
+console.log('PASS: the computer player calls a group in to the fleet formation');
