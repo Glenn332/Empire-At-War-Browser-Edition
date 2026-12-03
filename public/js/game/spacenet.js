@@ -17,7 +17,7 @@ import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 const SS = SpaceShooter.prototype;
 
 // The battle steps 30 times a second; the host sends every second step. Client poses go 20 times a second.
-const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30 };
+const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30, seat: 4 };
 const TICK = 1 / 30;
 // players on foot in a hangar: how often a page tells where it walks, how often the host passes it on (in battle
 // steps), and how quickly the others' walkers catch up with what they last heard
@@ -543,7 +543,13 @@ export class SpaceNet {
     } else if (m.k === 'ss-l') this.remoteLaunch(from, m);
     else if (m.k === 'ss-do') this.remoteDo(from, m);
     else if (m.k === 'ss-board') this.remoteBoard(from, m.i);
-    else if (m.k === 'ss-foot') {
+    else if (m.k === 'ss-gun') this.remoteSeat(from, m);
+    else if (m.k === 'ss-gaim') {
+      const G = this.game.spaceShooter?.seats.of(from);
+      if (!G) return;
+      G.firing = !!m.f;
+      G.aim = m.t ? this.find(m.t) : Array.isArray(m.s) && m.s.length === 3 && m.s.every(Number.isFinite) ? spot(m.s[0], m.s[1], m.s[2]) : null;
+    } else if (m.k === 'ss-foot') {
       if (m.off) this.feet.delete(from);
       else this.feet.set(from, [from, +m.x, +m.y, +m.f, m.a | 0, this.playerOf(from).id, this.peerName(from)]);
     }
@@ -603,6 +609,20 @@ export class SpaceNet {
     this.session.send(peer, { k: 'ss-boarded', ok: true, id: q.id, i });
   }
 
+  // A player asks for a gunner seat on a ship of their side: theirs if it is free.
+  remoteSeat(peer, m) {
+    const board = this.game.spaceShooter?.seats;
+    if (!board) return;
+    if (m.off) {
+      board.free(peer);
+      return;
+    }
+    const ship = this.find(+m.id),
+      key = String(m.key || ''),
+      ok = !!(ship && !ship.dead && ship.player && ship.player.team === this.playerOf(peer).team && board.take(ship, key, peer, this.peerName(peer)));
+    this.session.send(peer, { k: 'ss-gunok', id: +m.id, key, ok });
+  }
+
   peerName(peer) {
     const cfg = (this.game.setup.players || []).find(c => (c.human && c.peer === peer) || (c.peers && c.peers.includes(peer)));
     return String(this.names.get(peer) || (cfg && cfg.peer === peer && cfg.name) || 'Player ' + peer).slice(0, 24);
@@ -616,9 +636,12 @@ export class SpaceNet {
     if (s && s.me && !s.me.dead) who.set(s.me, String(this.cfg.name || 'Host').slice(0, 24));
     for (const [peer, R] of this.remote) if (R.me && !R.me.dead) who.set(R.me, this.peerName(peer));
     this.pilots = who;
+    const board = s && s.seats;
+    board?.sweep();
     if (!this.peers.size) return;
-    const list = [...who].map(([u, name]) => [u.id, name]);
-    for (const peer of this.peers) this.session.send(peer, { k: 'ss-who', w: list });
+    const list = [...who].map(([u, name]) => [u.id, name]),
+      seats = board ? board.rows() : [];
+    for (const peer of this.peers) this.session.send(peer, { k: 'ss-who', w: list, g: seats });
   }
 
   // The name of the player flying a craft, or null.
@@ -712,6 +735,7 @@ export class SpaceNet {
   drop(peer) {
     this.peers.delete(peer);
     this.feet.delete(peer);
+    this.game.spaceShooter?.seats.free(peer);
     this.free(peer);
   }
 
@@ -945,7 +969,15 @@ export class SpaceNet {
       }
     } else if (m.k === 'ss-hg') this.hangar(m);
     else if (m.k === 'ss-feet' && Array.isArray(m.r)) this.crew.show(this.H, m.r.filter(r => Array.isArray(r)));
-    else if (m.k === 'ss-who' && Array.isArray(m.w)) this.pilotIds = new Map(m.w.filter(r => Array.isArray(r)).map(([id, name]) => [+id, String(name).slice(0, 24)]));
+    else if (m.k === 'ss-who' && Array.isArray(m.w)) {
+      this.pilotIds = new Map(m.w.filter(r => Array.isArray(r)).map(([id, name]) => [+id, String(name).slice(0, 24)]));
+      if (Array.isArray(m.g)) this.seatRows = new Map(m.g.filter(r => Array.isArray(r)).map(([id, key, name]) => [+id + ':' + key, String(name).slice(0, 24)]));
+    } else if (m.k === 'ss-gunok' && this.seatWait && this.seatWait.id === m.id && this.seatWait.key === m.key) {
+      const W = this.seatWait;
+      this.seatWait = null;
+      clearTimeout(W.timer);
+      W.done(!!m.ok);
+    }
     else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
       if (by) s.hurtBy = by;
@@ -1412,6 +1444,37 @@ export class SpaceNet {
     if (u.heading === sh) u.heading = heading;
     if ((u.pitch || 0) === sp) u.pitch = pitch;
     if ((u.roll || 0) === sr) u.roll = roll;
+  }
+
+  // ---- gunner seats on a client ----
+
+  seatTaken(ship, key) {
+    const id = this.hostId(ship);
+    return id !== undefined && !!this.seatRows && this.seatRows.has(id + ':' + key);
+  }
+
+  requestSeat(ship, key) {
+    const id = this.hostId(ship);
+    if (id === undefined) return Promise.resolve(false);
+    if (this.seatWait) {
+      clearTimeout(this.seatWait.timer);
+      this.seatWait.done(false);
+    }
+    return new Promise(done => {
+      this.seatWait = { id, key, done, timer: setTimeout(() => this.seatWait?.id === id && (this.seatWait = null, done(false)), NET.seat * 1000) };
+      this.session.send(0, { k: 'ss-gun', id, key });
+    });
+  }
+
+  leaveSeat() {
+    this.session.send(0, { k: 'ss-gun', off: 1 });
+  }
+
+  // what this page's gunner aims at (a ship, or a free point) and whether they hold the trigger
+  sendAim(unit, at, firing) {
+    const t = unit ? this.hostId(unit) || 0 : 0,
+      r = v => Math.round(v);
+    this.session.send(0, { k: 'ss-gaim', t, s: !t && at ? [r(at[0]), r(at[1]), r(at[2])] : null, f: firing ? 1 : 0 });
   }
 
   // On a client: where this player walks in the hangar, to the host, and once when they stop walking it.

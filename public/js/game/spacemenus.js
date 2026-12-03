@@ -208,7 +208,7 @@ export function refreshDeploy(ss, all) {
       const L = leadOf(e),
         icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
         hp = ss.healthOf(e),
-        n = e.isHangar ? `${e.ready} craft ready` : e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
+        n = e.isSeat ? `${e.hardpoints.length} guns` : e.isHangar ? `${e.ready} craft ready` : e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
       html += `<div class="ss-ship${e === ss.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div class="ss-nm">${esc(e.name)}</div><div class="ss-tg">${esc(n)}</div><div class="ss-hb"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? FOE : '#eef3f8'}"></i></div></div>`;
     }
     html += '</div>';
@@ -224,6 +224,12 @@ export function refreshDeploy(ss, all) {
     const types = [...new Set(e.H.slots.filter(x => x.type).map(x => x.type))],
       icon = e.type && iconUrl(e.type.str('Icon_Name'));
     ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">Hangar</div><div class="ss-irole">Pilot · ${e.ready} of ${e.H.slots.length} pads ready</div><div class="ss-tip">You start on foot at the crew door. Walk to any parked fighter or bomber and press E to take off.<br>Parked here: ${esc(types.map(t => t.name.replace(/_/g, ' ')).join(', ') || 'none')}</div></div>`;
+    return;
+  }
+  if (e.isSeat) {
+    const icon = iconUrl(e.type.str('Icon_Name')),
+      captain = ss.net ? ss.net.pilotName(e.ship) : null;
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">Gunner · ${e.hardpoints.length} guns · ${esc(captain ? 'captain ' + captain : 'flown by the computer')}</div><div class="ss-tip">Man this battery while the ship flies. Aim with the mouse and hold the left button: every gun of the seat that can bear fires where you aim. Enter leaves the seat.</div></div>`;
     return;
   }
   const L = leadOf(e),

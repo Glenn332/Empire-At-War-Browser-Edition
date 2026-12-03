@@ -694,6 +694,8 @@ class Hardpoint {
     this.targetHp = null;
     this.manual = null;
     this.manualBy = null;
+    // a player at a gunner seat of the ship (Battlefront mode): aims this hardpoint while they hold the trigger
+    this.gunner = null;
     this.local = { x: 0, y: 0, z: 0 };
     this.fireLocal = [];
     this.turretPivot = null;
@@ -5613,7 +5615,7 @@ export class World {
         hp.pulseTimer = 0;
       }
       let fired =
-        !!hp.target && !hp.target.dead && (!hp.target.free || !!u.direct) && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
+        !!hp.target && !hp.target.dead && (!hp.target.free || !!u.direct || !!hp.gunner) && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
       if (!fired) {
         const o = this.hardpointTarget(u, hp);
         if (o && o !== hp.target) {
@@ -5884,6 +5886,10 @@ export class World {
       const m = hp.manual;
       if (m && m.dead) hp.manual = hp.manualBy = null;
       return m && !m.dead && this.canBear(u, hp, m) ? m : null;
+    }
+    if (hp.gunner) {
+      const t = hp.gunner.hpTarget(u, hp);
+      if (t !== undefined) return t;
     }
     if (u.pilot) {
       const t = u.pilot.hpTarget(u, hp);

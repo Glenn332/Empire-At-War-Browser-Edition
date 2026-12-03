@@ -11,6 +11,7 @@ import { SpaceDirector, isDecor, spinTime } from './spacefleet.js';
 import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
 import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
+import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -130,8 +131,14 @@ const GROUPS = [
   ['CORVETTE', 'Corvettes'],
   ['FRIGATE', 'Frigates'],
   ['CAPITAL', 'Capital ships'],
-  ['SUPER', 'Super capitals']
+  ['SUPER', 'Super capitals'],
+  ['GUNNER', 'Gunner seats']
 ];
+// A gunner seat's view: the camera sits `side` of the ship's radius out on the seat's side and `up` of it above, and
+// the aim takes the nearest ship within `slack` of its size (or `cone` of its distance) of the line of sight, out to
+// `reach`, else a point `far` ahead. The aim goes to the host at most `every` seconds apart when it changes.
+const GUN = { side: 0.8, up: 0.45, back: 0.25, slack: 1.2, cone: 0.02, reach: 9000, far: 4000, every: 0.05, fov: 60 };
+const SEAT_TURN = { fore: 0, port: Math.PI / 2, aft: Math.PI, starboard: -Math.PI / 2 };
 const CFG_KEY = 'swr-space-shooter-settings',
   HINT_KEY = 'swr-space-shooter-hints';
 const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, speed: 1, size: 1, overlord: false, v: 3 };
@@ -652,6 +659,10 @@ export class SpaceShooter {
     this.userSlow = false;
     this.stepAt = 0;
     this.foot = null;
+    // gunner seats: who holds which on this page (the host's, or a single player's), and the seat this player mans
+    this.seats = new SeatBoard(this.world);
+    this.gun = null;
+    this.seatPicks = new Map();
     this.lift = null;
     this.waitWave = null;
     this.home = null;
@@ -817,7 +828,7 @@ export class SpaceShooter {
     on(window, 'mousemove', e => this.mouseMove(e), true);
     on(window, 'wheel', e => this.wheel(e), { capture: true, passive: false });
     on(window, 'contextmenu', e => {
-      if (this.flying || this.state === 'foot') e.preventDefault();
+      if (this.flying || this.state === 'foot' || this.state === 'gun') e.preventDefault();
     }, true);
     on(window, 'blur', () => {
       this.keys.clear();
@@ -865,6 +876,12 @@ export class SpaceShooter {
       }
       return;
     }
+    if (this.state === 'gun') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) this.leaveGun();
+      return;
+    }
     if (this.state !== 'fly' && this.state !== 'dead' && this.state !== 'foot') return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -908,7 +925,7 @@ export class SpaceShooter {
       }
       return;
     }
-    if (!this.flying && this.state !== 'dead' && this.state !== 'foot') return;
+    if (!this.flying && this.state !== 'dead' && this.state !== 'foot' && this.state !== 'gun') return;
     if (!this.inView(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -916,7 +933,7 @@ export class SpaceShooter {
       this.lockPointer();
       return;
     }
-    if (this.state === 'foot') {
+    if (this.state === 'foot' || this.state === 'gun') {
       if (e.button === 0) this.mouse.l = true;
       else if (e.button === 2) this.mouse.r = true;
       return;
@@ -946,7 +963,7 @@ export class SpaceShooter {
   }
 
   mouseMove(e) {
-    if (!(this.flying || this.state === 'foot') || !this.locks) return;
+    if (!(this.flying || this.state === 'foot' || this.state === 'gun') || !this.locks) return;
     if (this.pad.active && Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) this.pad.active = false;
     this.mouse.dx += e.movementX || 0;
     this.mouse.dy += e.movementY || 0;
@@ -1158,10 +1175,45 @@ export class SpaceShooter {
       if (strayCraft(u)) continue;
       out.push(u);
     }
+    for (const e of this.seatCandidates()) out.push(e);
     return out;
   }
 
+  // Free gunner seats on friendly warships, whoever flies them.
+  seatCandidates() {
+    const w = this.world,
+      team = this.game.human.team,
+      out = [],
+      keep = new Set();
+    for (const u of w.units) {
+      if (u.dead || u.hyper || u.suspended || u.construction || !u.player || u.player.team !== team || !u.isMobile || !seatable(u)) continue;
+      const seats = seatsOf(w, u);
+      for (const key of Object.keys(seats)) {
+        if (this.seatTaken(u, key)) continue;
+        const id = 'seat:' + u.id + ':' + key;
+        let e = this.seatPicks.get(id);
+        if (!e || e.ship !== u)
+          this.seatPicks.set(
+            id,
+            (e = { isSeat: true, id, ship: u, key, name: `${u.name || u.type.name} · ${SEAT_NAMES[key]}`, type: u.type, x: u.x, y: u.y, sizeClass: 'GUNNER', healthFrac: 1, hardpoints: seats[key], maxHealth: u.maxHealth, maxShield: u.maxShield, maxSpeed: u.maxSpeed })
+          );
+        e.x = u.x;
+        e.y = u.y;
+        e.healthFrac = u.healthFrac;
+        keep.add(id);
+        out.push(e);
+      }
+    }
+    for (const id of this.seatPicks.keys()) if (!keep.has(id)) this.seatPicks.delete(id);
+    return out;
+  }
+
+  seatTaken(ship, key) {
+    return this.net && this.net.role !== 'host' ? this.net.seatTaken(ship, key) : !!this.seats.holder(ship, key);
+  }
+
   groupOf(e) {
+    if (e.isSeat) return 'GUNNER';
     if (e.isHangar) return 'HANGAR';
     if (heroOf(e)) return 'HERO';
     const c = e.sizeClass || leadOf(e).sizeClass;
@@ -1570,7 +1622,7 @@ export class SpaceShooter {
     const ui = this.game.ui;
     if (ui && e) {
       try {
-        ui.select(e.isHangar ? [] : [e]);
+        ui.select(e.isHangar ? [] : [e.isSeat ? e.ship : e]);
       } catch {}
     }
     if (move && e) {
@@ -1599,7 +1651,199 @@ export class SpaceShooter {
       this.say('Joining the next wave', COL.hud, 1.5);
       return;
     }
+    if (e.isSeat) return this.takeSeat(e.ship, e.key);
     this.take(e);
+  }
+
+  // ---- gunner seats ----
+
+  async takeSeat(ship, key) {
+    if (this.state !== 'deploy' || this.seatAsk) return;
+    let ok;
+    if (this.net && this.net.role !== 'host') {
+      this.seatAsk = true;
+      ok = await this.net.requestSeat(ship, key);
+      this.seatAsk = false;
+    } else ok = !!this.seats.take(ship, key, 'me', String(this.net?.cfg?.name || 'Host').slice(0, 24));
+    if (!ok || ship.dead || this.state !== 'deploy') {
+      if (!ok) this.say('That seat is taken', COL.warn, 1.6);
+      this.refreshList(true);
+      return;
+    }
+    this.startGun(ship, key);
+  }
+
+  startGun(ship, key) {
+    const seats = seatsOf(this.world, ship);
+    this.gun = { ship, key, hardpoints: (seats && seats[key]) || [], yaw: ship.heading + SEAT_TURN[key], pitch: 0.04, aim: null, sentAt: 0, sent: '' };
+    this.state = 'gun';
+    this.deploy.classList.add('hidden');
+    this.card.classList.add('hidden');
+    document.body.classList.add('ss-fly');
+    try {
+      this.game.ui.select([]);
+    } catch {}
+    this.r.cameraOverride = () => this.gunCamera();
+    this.lockPointer();
+    this.say(`${SEAT_NAMES[key]} manned - aim with the mouse, fire with the left button`, COL.hud, 3);
+  }
+
+  leaveGun(back = true) {
+    const G = this.gun;
+    if (!G) return;
+    this.gun = null;
+    if (this.net && this.net.role !== 'host') this.net.leaveSeat();
+    else this.seats.free('me');
+    this.mouse.l = false;
+    if (back) this.openDeploy();
+  }
+
+  // where the seat's camera sits and which way it looks
+  gunEye(out) {
+    const G = this.gun,
+      u = G.ship,
+      R = u.hitRadius || 100,
+      a = u.heading + SEAT_TURN[G.key],
+      cp = Math.cos(G.pitch),
+      fx = Math.cos(G.yaw) * cp,
+      fy = Math.sin(G.yaw) * cp,
+      fz = Math.sin(G.pitch);
+    out.x = u.x + Math.cos(a) * R * GUN.side - fx * R * GUN.back;
+    out.y = u.y + Math.sin(a) * R * GUN.side - fy * R * GUN.back;
+    out.z = (u.z || 0) + R * GUN.up - fz * R * GUN.back;
+    out.fx = fx;
+    out.fy = fy;
+    out.fz = fz;
+    return out;
+  }
+
+  gunCamera() {
+    const G = this.gun,
+      cam = this.r.camera;
+    if (!G) return;
+    const E = this.gunEye(this.gunAt || (this.gunAt = {}));
+    cam.position.set(E.x, E.y, E.z);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(E.x + E.fx * 1000, E.y + E.fy * 1000, E.z + E.fz * 1000);
+    if (cam.fov !== GUN.fov) {
+      cam.fov = GUN.fov;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  // The ship nearest along the line of sight, else a free point far ahead.
+  gunAim() {
+    const G = this.gun,
+      w = this.world,
+      E = this.gunEye(this.gunAt || (this.gunAt = {})),
+      team = G.ship.player.team;
+    let best = null,
+      bt = GUN.reach;
+    for (const o of w.units) {
+      if (o.dead || o === G.ship || o.hyper || !o.player || o.player.id < 0 || o.player.team === team || isDecor(o) || !o.targetableUnit) continue;
+      const dx = o.x - E.x,
+        dy = o.y - E.y,
+        dz = (o.z || 0) - E.z,
+        t = dx * E.fx + dy * E.fy + dz * E.fz;
+      if (t <= 0 || t >= bt) continue;
+      const off = Math.hypot(dx - E.fx * t, dy - E.fy * t, dz - E.fz * t);
+      if (off > Math.max(20, (o.hitRadius || 20) * GUN.slack, t * GUN.cone)) continue;
+      bt = t;
+      best = o;
+    }
+    G.aimUnit = best;
+    G.spot = best ? null : [E.x + E.fx * GUN.far, E.y + E.fy * GUN.far, E.z + E.fz * GUN.far];
+    return best || spotAt(G.spot[0], G.spot[1], G.spot[2]);
+  }
+
+  gunStep(real) {
+    const G = this.gun;
+    if (!G) return;
+    if (G.ship.dead) {
+      this.say('Your ship is lost', COL.warn, 2);
+      this.leaveGun();
+      return;
+    }
+    const g = this.game,
+      paused = !!g.paused || !!(g.menus && g.menus.open);
+    G.yaw -= this.mouse.dx * 0.0026 * CFG.sens;
+    G.pitch = clamp(G.pitch - this.mouse.dy * 0.0024 * CFG.sens * (CFG.invert ? -1 : 1), -1.2, 1.2);
+    this.mouse.dx = this.mouse.dy = 0;
+    const pad = this.pad;
+    if (pad.active) {
+      G.yaw -= pad.rx * real * PADC.look * CFG.sens;
+      G.pitch = clamp(G.pitch + pad.ry * real * PADC.lift * CFG.sens, -1.2, 1.2);
+    }
+    const aim = this.gunAim(),
+      firing = !paused && (this.mouse.l || (pad.active && pad.held[BTN.RT]));
+    if (this.net && this.net.role !== 'host') {
+      const now = performance.now(),
+        key = (G.aimUnit ? 'u' + this.net.hostId(G.aimUnit) : 's') + (firing ? 1 : 0);
+      if (key !== G.sent || (firing && !G.aimUnit && now - G.sentAt >= GUN.every * 1000)) {
+        if (now - G.sentAt >= GUN.every * 1000) {
+          G.sent = key;
+          G.sentAt = now;
+          this.net.sendAim(G.aimUnit, G.spot, firing);
+        }
+      }
+    } else {
+      const H = this.seats.of('me');
+      if (!H) {
+        this.leaveGun();
+        return;
+      }
+      H.aim = aim;
+      H.firing = firing;
+    }
+    G.firing = firing;
+  }
+
+  drawGun(g, W, H) {
+    const G = this.gun;
+    if (!G) return;
+    const u = G.ship,
+      w = this.world,
+      cx = W / 2,
+      cy = H / 2,
+      T = G.aimUnit;
+    g.save();
+    g.lineCap = 'round';
+    g.strokeStyle = G.firing ? COL.warn : COL.hud;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(cx, cy, 14, 0, Math.PI * 2);
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      g.moveTo(cx + dx * 20, cy + dy * 20);
+      g.lineTo(cx + dx * 30, cy + dy * 30);
+    }
+    g.stroke();
+    // how many of the seat's guns can bear on what is aimed at
+    const aim = T || (G.spot ? spotAt(G.spot[0], G.spot[1], G.spot[2]) : null);
+    let alive = 0,
+      bear = 0;
+    for (const hp of G.hardpoints) {
+      if (!hp.alive) continue;
+      alive++;
+      if (aim && w.canBear(u, hp, aim) && !w.restricted(hp, aim)) bear++;
+    }
+    if (T) {
+      const d = Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - (u.z || 0)),
+        pilot = this.net ? this.net.pilotName(T) : null;
+      label(g, `${pilot ? pilot + '  ·  ' : ''}${T.name || T.type.name}  ·  ${Math.round(d)} m`, cx, cy + 50, { size: 12, color: COL.foe, align: 'center', spacing: 0.08 });
+    }
+    label(g, `${bear} of ${alive} guns bear`, cx, cy - 46, { size: 11, color: bear ? COL.ally : COL.dim, align: 'center', spacing: 0.08 });
+    g.restore();
+    this.scaled(g, W, H, (w2, h2) => {
+      const bw = 300,
+        x = w2 / 2 - bw / 2,
+        y = h2 - 96;
+      glass(g, x - 20, y - 8, bw + 40, 74, 'center');
+      label(g, `${u.name || u.type.name}  ·  ${SEAT_NAMES[G.key]}`, w2 / 2, y + 10, { size: 13, color: COL.text, align: 'center' });
+      meter(g, x, y + 22, bw, 6, clamp(u.healthFrac || 0, 0, 1), COL.ally, 10);
+      if (u.maxShield > 0) meter(g, x, y + 33, bw, 3, clamp(u.shield / u.maxShield, 0, 1), COL.shield);
+      label(g, 'Mouse aim  ·  Left button fire  ·  Enter leave the seat', w2 / 2, y + 56, { size: 9, color: COL.dim, align: 'center', spacing: 0.08 });
+      this.drawFeed(g, w2, h2);
+    });
   }
 
   take(e) {
@@ -3711,6 +3955,10 @@ export class SpaceShooter {
       this.footStep(real);
       return;
     }
+    if (this.state === 'gun') {
+      this.gunStep(real);
+      return;
+    }
     if (this.state === 'dead') {
       this.pain = Math.max(0, this.pain - real * 0.6);
       if (now - this.deathAt > 3800) this.openDeploy();
@@ -4233,6 +4481,10 @@ export class SpaceShooter {
     if (this.state === 'foot') {
       this.drawCrewNames(g);
       this.scaled(g, this.r.width, this.r.height, (w, h) => this.drawFoot(g, w, h));
+      return true;
+    }
+    if (this.state === 'gun') {
+      this.drawGun(g, this.r.width, this.r.height);
       return true;
     }
     if (this.state !== 'fly' && this.state !== 'dead') return false;
