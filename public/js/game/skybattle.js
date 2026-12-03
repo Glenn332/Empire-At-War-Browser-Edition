@@ -527,6 +527,29 @@ export class SkyBattle {
     };
   }
 
+  // A point of the sky pushed out of the warships drawn round it (each taken as a ball its drawn size), so that
+  // something `room` world units across stands there clear of their hulls (they are drawn bigger than in space).
+  clearOfHulls(p, room) {
+    for (let pass = 0; pass < 2; pass++)
+      for (const u of this.w.units) {
+        if (u.dead || u.isFighter || u.isProjectile || !u.obj?.visible) continue;
+        const c = this.drawnOver(u),
+          r = (u.visualRadius || 20) * this.K * SPACE.warship.size + room,
+          dx = p.x - c.x,
+          dy = p.y - c.y,
+          dz = p.z - c.z;
+        if (Math.abs(dx) > r || Math.abs(dy) > r) continue;
+        const d = Math.hypot(dx, dy, dz);
+        if (d >= r) continue;
+        // (dead centre: out sideways)
+        const k = d > 1e-3 ? r / d : 0;
+        p.x = k ? c.x + dx * k : c.x + r;
+        p.y = k ? c.y + dy * k : c.y;
+        p.z = k ? c.z + dz * k : c.z;
+      }
+    return p;
+  }
+
   // Where a ship of the battle is drawn over the battlefield (world coordinates).
   drawnOver(u) {
     const m = this.layer(u.x, u.y, u.z, u.isFighter ? 1 : 0, _f);
@@ -1725,7 +1748,8 @@ export class SkyBattle {
   lower() {
     for (const u of this.w.units) {
       if (u.dead || !u.obj) continue;
-      if (this.full && !(u.obj.visible = this.overField(u))) continue;
+      // (a transport the player rides is not drawn: the troop bay they stand in is its inside, see orbitdrops.js)
+      if (this.full && !(u.obj.visible = this.overField(u) && !u.mirrorOf?.ridden)) continue;
       u.isFighter ? this.placeFighter(u, true) : this.placeShip(u);
     }
   }

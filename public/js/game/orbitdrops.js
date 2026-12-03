@@ -28,9 +28,10 @@ export const DROP = {
   reorder: 3,
   // its speed (space units/s) when its type has none, for the launch-time estimate
   speed: 120,
-  // the riders' troop bay is carried this high over the ground (land units) under where their transport is drawn:
-  // below the space battle drawn in the sky, whose ships would cut through it, and above the land fliers
-  ride: 560
+  // the riders' troop bay is never carried lower than this over the ground, and is kept `room` clear of the
+  // warships drawn round it (land units)
+  ride: 560,
+  room: 90
 };
 
 // Ground fire on the way in: while a landing shuttle that came down from the space battle is on its way down
@@ -139,14 +140,16 @@ export class OrbitDrops {
     return true;
   }
 
-  // Where a wave's riders are while it is still in space, over the battlefield: under where its transport is
-  // drawn in the sky (before launch: where it will leave from; after: where it left), `ride` over the ground, and
-  // the seconds until it launches.
+  // Where a wave's riders are while it is still in space, over the battlefield: in their transport where it is
+  // drawn in the sky battle (from waiting under its warship to its dive out of the battle, where the landing shuttle
+  // takes over; the troop bay is its inside, so its hull is not drawn round them, see skybattle.js lower), and the
+  // seconds until it launches. Before the transport is there: where it will leave from.
   awayOf(D) {
     const u = D.unit;
     if (u && !u.dead && D.stage !== 'wait') {
-      const at = this.battle.drawnOver(u);
+      const at = this.battle.clearOfHulls(this.battle.drawnOver(u), DROP.room);
       D.last = { x: at.x, y: at.y, z: at.z };
+      u.ridden = true;
     }
     if (!D.last) {
       const from = this.source(D.plan, D.to),
@@ -155,8 +158,9 @@ export class OrbitDrops {
     }
     const S = this.battle.sky.mapSide,
       x = Math.max(0, Math.min(S, D.last.x)),
-      y = Math.max(0, Math.min(S, D.last.y));
-    return { x, y, z: heightAt(this.battle.sky.world.terrain, x, y) + DROP.ride, launch: D.stage === 'wait' ? Math.ceil(Math.max(0, D.wait - D.t)) : 0 };
+      y = Math.max(0, Math.min(S, D.last.y)),
+      z = Math.max(D.last.z, heightAt(this.battle.sky.world.terrain, x, y) + DROP.ride);
+    return { x, y, z, launch: D.stage === 'wait' || D.stage === 'hold' ? Math.ceil(Math.max(0, D.wait - D.t)) : 0 };
   }
 
   // Where a side's transport starts: under its warship (or station) nearest the drop's place when one is within
@@ -196,13 +200,26 @@ export class OrbitDrops {
       const D = this.drops[i];
       D.t += dt;
       if (D.stage === 'wait') {
+        // over an Orbital Battlefront the transport is there from the start, waiting under its warship with the
+        // riders aboard (see awayOf)
         if (D.t >= D.wait) this.launch(D);
-        continue;
+        else if (this.battle.mirror) this.launch(D, true);
+        if (D.stage === 'wait' || D.stage === 'hold') continue;
       }
       const u = D.unit;
       if (!u || u.dead) {
         this.drops.splice(i, 1);
         D.lost();
+        continue;
+      }
+      if (D.stage === 'hold') {
+        u.speed = 0;
+        if (D.t < D.wait) continue;
+        u.noAI = false;
+        D.stage = 'fly';
+        D.t = 0;
+        D.orderedAt = 0;
+        this.order(u, D.to);
         continue;
       }
       if (D.stage === 'fly') {
@@ -233,8 +250,8 @@ export class OrbitDrops {
     }
   }
 
-  // (inside the space battle's tick, so on its own random numbers)
-  launch(D) {
+  // (inside the space battle's tick, so on its own random numbers); `hold`: made now, held still until its time
+  launch(D, hold = false) {
     const from = this.source(D.plan, D.to),
       heading = Math.atan2(D.to.y - from.y, D.to.x - from.x),
       unit = this.space.spawn(this.spaceType(D.type), this.spacePlayer(D.plan), from.x, from.y, heading, from.jump ? { hyperspace: true } : {});
@@ -242,7 +259,10 @@ export class OrbitDrops {
       if (unit.garrison) unit.garrison.length = 0;
       if (!from.jump && from.z) unit.z = from.z;
       unit.dropFor = D;
-      this.order(unit, D.to);
+      if (hold) {
+        unit.noAI = true;
+        unit.speed = 0;
+      } else this.order(unit, D.to);
     }
     if (!unit) {
       // nothing to carry it: the wave comes down as it would without the space battle
@@ -251,6 +271,10 @@ export class OrbitDrops {
       return;
     }
     D.unit = unit;
+    if (hold) {
+      D.stage = 'hold';
+      return;
+    }
     D.stage = 'fly';
     D.t = 0;
   }
