@@ -2452,6 +2452,9 @@ class Game {
       audio.setLoops(em);
     }
     diag.lap('sound');
+    // Orbital Battlefront: while the player is down on the planet this space battle runs in a hidden frame,
+    // fought but not drawn (see game/orbitlink.js)
+    if (window.orbitalHidden) return diag.end();
     this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.ui.drawOverlay(g));
     diag.end();
   }

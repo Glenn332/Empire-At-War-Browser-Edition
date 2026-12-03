@@ -32,7 +32,7 @@ import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
-import { OrbitFlight, orbitalWanted } from './orbitflight.js';
+import { OrbitLink, orbitalWanted } from './orbitlink.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -3135,8 +3135,6 @@ export class Shooter {
   }
 
   airStep(u, dt) {
-    // the flier waits here while its pilot flies in orbit (see orbitflight.js)
-    if (this.orbit?.parked === u) return;
     const w = this.world,
       A = this.A,
       T = w.terrain,
@@ -3149,9 +3147,7 @@ export class Shooter {
       turned = Math.abs(da) <= step ? da : Math.sign(da) * step;
     u.heading += turned;
     A.roll += (Math.max(-AIR.roll, Math.min(AIR.roll, (turned / Math.max(dt, 1e-3)) * 0.45)) - A.roll) * Math.min(1, dt * 4);
-    let vz = (Math.sin(Math.max(-0.7, Math.min(0.7, A.pitch + 0.08))) * AIR.climb + A.up * AIR.lift) * Math.max(A.v, u.speed * 0.4);
-    // above the usual ceiling, on the way up to orbit, the climb is steeper
-    if (vz > 0 && this.orbit) vz *= this.orbit.climbFactor(u.z, heightAt(T, u.x, u.y) + AIR.ceil);
+    const vz = (Math.sin(Math.max(-0.7, Math.min(0.7, A.pitch + 0.08))) * AIR.climb + A.up * AIR.lift) * Math.max(A.v, u.speed * 0.4);
     const ch = Math.cos(u.heading),
       sh = Math.sin(u.heading);
     let x = u.x + ch * A.v * dt,
@@ -3171,7 +3167,7 @@ export class Shooter {
     y = Math.max(20, Math.min(top - 20, y));
     const ground = Math.max(heightAt(T, x, y), heightAt(T, x + ch * AIR.look, y + sh * AIR.look)),
       floor = ground + Math.max(AIR.floor, (u.lift || 0) * 0.5),
-      ceil = this.orbit?.ceiling() ?? ground + AIR.ceil;
+      ceil = ground + AIR.ceil;
     let z = u.z + vz * dt;
     if (z < floor) z = Math.min(floor, u.z + Math.max(vz, 60) * dt + (floor - u.z) * Math.min(1, dt * 6));
     if (z < floor - 2) z = floor - 2;
@@ -6469,14 +6465,9 @@ export class Shooter {
       if (!q.dead && q.members.length && !q.crew.in) this.drive(q);
       return;
     }
-    // Orbital Battlefront: a start in a fighter from a hangar in the space battle overhead
-    if (!heroic && this.startIn === 'hangar' && this.spaceStart()) {
-      if (this.tickets && this.tickets[this.me] <= 0) return;
-      this.role = this.roleOf(c, this.classes());
-      if (this.orbit.launchFromHangar(this.me)) {
-        this.panel.style.display = 'none';
-        this.lock?.();
-      }
+    // Orbital Battlefront: up to the space battle, which is the Space Battlefront's own (see orbitlink.js)
+    if (!heroic && this.startIn === 'space' && this.spaceStart()) {
+      this.link.goSpace();
       return;
     }
     const cost = this.tickets ? 0 : c.cost;
@@ -7687,9 +7678,10 @@ export class Shooter {
     return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
   }
 
-  // whether a deploy may start in the space battle overhead (the Orbital Battlefront tweak, single player)
+  // whether the player may go up to the space battle (the Orbital Battlefront tweak, single player, once the space
+  // battle is up)
   spaceStart() {
-    return !this.netClient && !this.game.shooterNet && !!this.orbit?.available;
+    return !this.netClient && !this.game.shooterNet && !!this.link?.ready;
   }
 
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
@@ -8267,13 +8259,6 @@ export class Shooter {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
-      // in orbit the keys fly the craft (held keys only); nothing on land is pressed meanwhile
-      if (this.orbit?.ownsKeys && e.code !== 'Escape') {
-        this.keys.add(e.code);
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return;
-      }
       if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
       if (!this.owns(e)) return;
@@ -8510,9 +8495,9 @@ export class Shooter {
     // (the Orbital Battlefront tweak needs the air battle overhead: the space battle is fought there)
     if (!this.sky && (this.cfg.sky !== false || orbitalWanted()) && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
-    // the climb from the land battle into the space battle overhead (single player)
-    if (!this.orbit && this.sky && !this.game.shooterNet) this.orbit = new OrbitFlight(this);
-    this.orbit?.frame(real);
+    // the Orbital Battlefront's space battle, fought alongside in the space game's own frame (single player)
+    if (!this.link && orbitalWanted() && !this.game.shooterNet && !this.netClient && !this.ended) this.link = new OrbitLink(this);
+    this.link?.frame();
     this.musicStep(dt);
   }
 
@@ -8821,10 +8806,8 @@ export class Shooter {
     const P = this.P;
     this.realDt = real;
     this.gamepad(real);
-    // flying a warship in low orbit (see orbitcommand.js): its camera, nothing on foot
-    if (this.orbit?.landCamera(cam)) return;
-    // started in space (or riding a drop ship through it): the orbit view is drawn and the deploy screen waits
-    if (this.orbit?.holdsPlayer) return;
+    // up in the space battle (see orbitlink.js): the land battle goes on undrawn and its deploy screen waits
+    if (this.link?.inSpace) return;
     if (g.over && !this.ended) this.endStats();
     if ((this.benchN || this.game.setup.shooterNet?.spectator) && this.state !== 'alive') {
       this.panel.style.display = 'none';
@@ -9862,17 +9845,18 @@ export class Shooter {
         foot.insertBefore(t, b);
       }
     }
-    // Orbital Battlefront: start in a drop ship to the surface, or in a fighter from a hangar up in the space battle
+    // Orbital Battlefront: fight here on the surface, or go up to the space battle (the Space Battlefront's own
+    // deploy screen)
     const startChoice = !!pc && !pc.hero && !pc.heroSpawn && !pc.vehicle && this.spaceStart(),
-      hangarStart = startChoice && this.startIn === 'hangar';
+      spaceChosen = startChoice && this.startIn === 'space';
     if (startChoice && !this.startEl && this.tipEl) {
-      this.startIn ||= 'shuttle';
+      this.startIn ||= 'surface';
       const row = document.createElement('div');
       row.className = 'sh-start';
-      row.append('Start');
+      row.append('Fight');
       for (const [key, text, tip] of [
-        ['shuttle', 'Drop ship to the surface', 'Ride a drop ship through the space battle and down to the drop zone'],
-        ['hangar', 'Fighter from the hangar', "Launch in a fighter from your flagship's hangar in the space battle"]
+        ['surface', 'Surface battle', 'Deploy here, in the land battle'],
+        ['space', 'Space battle', 'Go up to the space battle over the planet, fought at the same time']
       ]) {
         const button = document.createElement('button');
         button.className = 'sh-btn';
@@ -9890,7 +9874,7 @@ export class Shooter {
     }
     if (this.startEl) {
       this.startEl.style.display = startChoice ? '' : 'none';
-      for (const button of this.startEl.querySelectorAll('button')) button.classList.toggle('on', button.dataset.start === (this.startIn || 'shuttle'));
+      for (const button of this.startEl.querySelectorAll('button')) button.classList.toggle('on', button.dataset.start === (this.startIn || 'surface'));
     }
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
     this.goAI.style.display = canSendAI ? '' : 'none';
@@ -9902,7 +9886,7 @@ export class Shooter {
       this.go.disabled = true;
       return;
     }
-    const coverGuns = (!free && !hangarStart && this.dropCover(this.from)?.guns) || 0;
+    const coverGuns = (!free && !spaceChosen && this.dropCover(this.from)?.guns) || 0;
     // a full-width line over the footer when the chosen drop zone is under enemy anti-air
     if (!this.coverEl && this.tipEl) {
       this.coverEl = document.createElement('div');
@@ -9925,12 +9909,12 @@ export class Shooter {
         ? `Ready in ${left} s`
         : this.pick && !this.tickets && !this.pick.hero && money < this.pick.cost
           ? 'Not enough credits'
-          : !this.from && !free && !hangarStart
+          : !this.from && !free && !spaceChosen
             ? 'Hold a reinforcement point to spawn'
             : this.from?.squad && !free
               ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
               : 'Press Enter or Deploy';
-    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free && !hangarStart) || (!hangarStart && !this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
+    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free && !spaceChosen) || (!spaceChosen && !this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
 
   iconOf(t) {

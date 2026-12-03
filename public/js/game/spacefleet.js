@@ -101,7 +101,7 @@ export class SpaceDirector {
     this.s = shooter;
     this.game = shooter.game;
     this.w = shooter.world;
-    const C = this.limits();
+    const C = fleetCfg();
     this.cap = C.cap;
     this.shipCap = C.ships;
     this.navyAt = 0;
@@ -138,12 +138,6 @@ export class SpaceDirector {
     this.w.smoothTail = 1;
     this.w.rollScale = PACE.roll;
     this.w.liftScale = PACE.lift;
-  }
-
-  // The fighter quota, warship numbers and tickets: the host's own (a battle in orbit over a land battle runs
-  // smaller ones), else the Space Battlefront settings.
-  limits() {
-    return this.s?.fleetLimits?.() || fleetCfg();
   }
 
   init() {
@@ -543,7 +537,7 @@ export class SpaceDirector {
     const w = this.w,
       human = this.game.human;
     for (const S of this.sides.values()) {
-      this.cap = this.limits().cap;
+      this.cap = fleetCfg().cap;
       S.field = this.count(S);
       if (S.field >= this.cap) S.full = true;
       // With a hangar the waves replace losses; only a gap bigger than one hangar-load arrives by hyperspace.
@@ -620,7 +614,7 @@ export class SpaceDirector {
   }
 
   navy() {
-    const C = this.limits();
+    const C = fleetCfg();
     this.shipCap = C.ships + C.capitals;
     for (const P of POOLS) this.navyPool(P, P.cap(C));
   }
@@ -687,10 +681,8 @@ export class SpaceDirector {
   }
 
 
-  // (counting the side's warships its host keeps out of the battle for now: a battle over a land battle sends
-  // some down to low orbit)
   warships(team, classes = SHIPS) {
-    let n = this.s?.awayShips?.(team, classes) || 0;
+    let n = 0;
     for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isFighter && classes.has(u.sizeClass)) n++;
     return n;
   }
@@ -1119,7 +1111,7 @@ export class SpaceDirector {
     // Mods fly squadrons of up to 16 fighters, so the whole next squadron has to fit under the quota.
     let n = 1;
     for (const g of u.garrison || []) if (g.live.length < g.want && g.remaining !== 0) n = Math.max(n, fightersIn(g.type));
-    return this.count(S) + n <= (this.cap || this.limits().cap);
+    return this.count(S) + n <= (this.cap || fleetCfg().cap);
   }
 
   // The sides' AIs buy and bring in fighter squadrons only while the whole squadron fits under the quota; the
@@ -1128,7 +1120,7 @@ export class SpaceDirector {
     const n = fightersIn(type),
       S = n && this.sides && p.team && this.sides.get(p.team);
     if (!S) return null;
-    return this.count(S) + n > (this.cap || this.limits().cap) ? 'Fighter quota reached' : null;
+    return this.count(S) + n > (this.cap || fleetCfg().cap) ? 'Fighter quota reached' : null;
   }
 
   orderGate(u, order) {

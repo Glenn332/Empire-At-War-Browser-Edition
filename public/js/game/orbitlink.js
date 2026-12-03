@@ -1,0 +1,177 @@
+// Orbital Battlefront: the land Battlefront and the space Battlefront fought at the same time, each the mode it
+// always is. The space battle is the space game itself, with its Space Battlefront, loaded in a frame over the land
+// battle; both run all the time, and the player is in one of them at a time. This is the link between the two:
+//  - the frame: started with the land battle's two factions, on a space map of the same planet when there is one
+//  - the switch: the land deploy screen's start choice opens the space battle (its own deploy screen, hangar and
+//    controls); from the space deploy screen a button comes back to the surface
+//  - only the battle on screen is drawn and heard; the other keeps fighting
+// The ships seen over the battlefield are the frame's own, copied (see skymirror.js).
+
+export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
+
+// how long the space battle may take to load before the link gives up (ms), and how often it looks (ms)
+const LOAD = { wait: 180000, every: 250 };
+
+const CSS = `
+.orbit-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 60; visibility: hidden; }
+.orbit-frame.shown { visibility: visible; }
+`;
+
+const BUTTON_CSS = `
+.orbit-back { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 100000; padding: 9px 22px;
+  font: 600 13px Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif; letter-spacing: 0.16em;
+  text-transform: uppercase; color: #eef3f8; background: rgba(6,10,16,0.72); border: 1px solid rgba(255,255,255,0.28);
+  cursor: pointer; }
+.orbit-back:hover { background: rgba(40,70,100,0.8); }
+`;
+
+// a game's sound off (its own volume kept to come back to) or back on
+const quiet = (audio, off) => {
+  if (!audio?.setMasterVolume) return;
+  if (off && audio.savedMaster == null) {
+    audio.savedMaster = audio.masterVolume;
+    audio.setMasterVolume(0);
+  } else if (!off) audio.restoreMaster?.();
+};
+
+export class OrbitLink {
+  constructor(shooter) {
+    this.shooter = shooter;
+    this.game = shooter.game;
+    this.inSpace = false;
+    this.failed = false;
+    this.frameEl = null;
+    this.space = null;
+    this.open();
+  }
+
+  // the space game in its frame, once it is up with its Space Battlefront
+  get ready() {
+    return !!this.space?.spaceShooter;
+  }
+
+  // the space battle's World (for the copy drawn over the battlefield)
+  get world() {
+    return this.ready ? this.space.world : null;
+  }
+
+  // the space map's file, once the space game is up
+  get mapFile() {
+    return this.space?.setup?.mapFile || null;
+  }
+
+  open() {
+    if (!document.getElementById('orbit-link-css')) {
+      const style = document.createElement('style');
+      style.id = 'orbit-link-css';
+      style.textContent = CSS;
+      document.head.appendChild(style);
+    }
+    const factions = this.game.factions,
+      me = this.shooter.me,
+      planet = String(this.game.map?.planet || this.game.setup?.map || '').replace(/\.TED$/i, ''),
+      q = new URLSearchParams({ mode: 'space', faction: factions[me] || '', enemy: factions[me ? 0 : 1] || '' });
+    q.set('autostart', '');
+    q.set('spaceshooter', '');
+    // the planet's own space map, when the install has one (the space game falls back to its usual map)
+    if (planet) q.set('map', planet);
+    const frame = document.createElement('iframe');
+    frame.className = 'orbit-frame';
+    frame.src = `${location.pathname}?${q.toString().replace(/=(&|$)/g, '$1')}`;
+    frame.setAttribute('allow', 'autoplay; fullscreen; pointer-lock');
+    document.body.appendChild(frame);
+    this.frameEl = frame;
+    const started = performance.now(),
+      look = () => {
+        if (this.gone) return;
+        const win = frame.contentWindow;
+        try {
+          // hidden until the player goes up: not drawn, not heard
+          if (win) win.orbitalHidden = !this.inSpace;
+          const game = win?.game;
+          if (game?.spaceShooter && game.world) return this.joined(game);
+        } catch {}
+        if (performance.now() - started > LOAD.wait) {
+          this.failed = true;
+          console.warn('orbital battlefront: the space battle did not load');
+          return;
+        }
+        setTimeout(look, LOAD.every);
+      };
+    look();
+  }
+
+  joined(space) {
+    this.space = space;
+    this.muteSpace(true);
+    this.backButton();
+  }
+
+  // the space game's sound off while the player is on the surface, and the land game's while in space
+  muteSpace(muted) {
+    quiet(this.space?.audio, muted);
+    quiet(this.game.audio, !muted);
+  }
+
+  // "Surface battle" on the space deploy screen
+  backButton() {
+    const doc = this.frameEl.contentDocument;
+    if (!doc) return;
+    const style = doc.createElement('style');
+    style.textContent = BUTTON_CSS;
+    doc.head.appendChild(style);
+    const button = doc.createElement('button');
+    button.className = 'orbit-back';
+    button.textContent = 'Surface battle';
+    button.title = 'Back to the land battle on the planet below';
+    button.style.display = 'none';
+    button.onclick = () => this.goSurface();
+    doc.body.appendChild(button);
+    this.backEl = button;
+  }
+
+  // Up to the space battle: its own deploy screen comes up (or wherever the player left it).
+  goSpace() {
+    if (!this.ready || this.inSpace) return false;
+    const shooter = this.shooter;
+    this.inSpace = true;
+    shooter.panel.style.display = 'none';
+    shooter.hud.style.visibility = 'hidden';
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.frameEl.contentWindow.orbitalHidden = false;
+    this.frameEl.classList.add('shown');
+    this.muteSpace(false);
+    this.frameEl.focus();
+    this.frameEl.contentWindow.focus();
+    return true;
+  }
+
+  // Back down to the land battle's deploy screen.
+  goSurface() {
+    if (!this.inSpace) return;
+    const win = this.frameEl.contentWindow;
+    this.inSpace = false;
+    try {
+      if (win.document.pointerLockElement) win.document.exitPointerLock?.();
+    } catch {}
+    win.orbitalHidden = true;
+    this.frameEl.classList.remove('shown');
+    this.muteSpace(true);
+    this.shooter.hud.style.visibility = '';
+    window.focus();
+  }
+
+  // each land frame: the back button shows on the space deploy screen only
+  frame() {
+    if (!this.ready || !this.backEl) return;
+    const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
+    this.backEl.style.display = atDeploy ? '' : 'none';
+  }
+
+  dispose() {
+    this.gone = true;
+    this.frameEl?.remove();
+    this.frameEl = null;
+    this.space = null;
+  }
+}

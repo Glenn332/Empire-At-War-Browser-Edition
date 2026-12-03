@@ -16,10 +16,9 @@ import { heightAt } from './terrain.js';
 import { crumple, Wrecks, Body } from './landwreck.js';
 import { breakModel, hullPoints } from './hullbreak.js';
 import { stateHash } from './netgame.js';
-import { SpaceDirector } from './spacefleet.js';
 import { OrbitDrops } from './orbitdrops.js';
-import { LowOrbit } from './loworbit.js';
-import { orbitalWanted } from './orbitflight.js';
+import { orbitalWanted } from './orbitlink.js';
+import { SkyMirror } from './skymirror.js';
 
 // The space battle over a Battlefront battle, fought by the space game's own rules: a space World (the one the
 // space battles run) with each side's capital ship, frigates and squadrons from its own roster, given attack-move
@@ -62,13 +61,11 @@ export const SPACE = {
   // The fighters (three squadrons a side, launched one every `launch` seconds and replaced when lost) fight in the
   // space battle's middle, drawn over the battlefield's, flying out from their capital ship's hull.
   fleet: { capitals: 1, frigates: 3 },
-  // The full battle, fought when a player can fly up into it (single player, "Fly up to orbit" on): the space
-  // skirmish's own battle on the whole map. Each side's station stands at its start marker with its first warships
-  // `start` space units out in front of it, `across` apart; from then on the Space Battlefront director keeps
-  // each side at `fighters` craft and `frigates` and `capitals` warships, paid from `tickets`, the stations
-  // launching craft from their hangars. Over the battlefield only the part of it round the battle's middle is
-  // drawn (warships and fighters drawn within `margin` world units of the battlefield; stations never).
-  full: { fighters: 16, frigates: 3, capitals: 1, tickets: 400, start: 1400, across: 450, margin: 600 },
+  // The full battle: over an Orbital Battlefront, the space game's own battle on its whole map (copied, see
+  // skymirror.js), its `capitals` and `frigates` first warship types loaded ahead. Over the battlefield only the
+  // part of it round the battle's middle is drawn (warships and fighters drawn within `margin` world units of the
+  // battlefield; stations never).
+  full: { frigates: 3, capitals: 1, margin: 600 },
   // (drawn `inset` world units inside their edge: the battlefield's edge is where the scene ends)
   duels: { apart: 3600, gap: 0.65, inset: 450 },
   spare: { squadrons: 3, launch: 3 },
@@ -338,7 +335,8 @@ export class SkyBattle {
     if (!info) {
       // any two-player space map does (its bounds and obstacles are all the World needs): the usual one, else the
       // first the install (or mod) lists
-      let file = SPACE.map;
+      // (over an Orbital Battlefront: the space battle's own map, which the sky battle copies)
+      let file = (this.wantsFull() && this.link?.mapFile) || SPACE.map;
       if (!(await loadMap(file, { teams: 2 }).catch(() => null))) {
         file = '';
         for (const name of (await skirmishMaps().catch(() => null))?.space || [])
@@ -432,7 +430,7 @@ export class SkyBattle {
         if (!info.full) p.ships.forEach((t, k) => this.bring(p, t, k, false));
         p.squadAt = 0;
       });
-      if (info.full) this.openFull(map);
+      if (info.full) this.openMirror();
       w.viewer = w.players[0];
       w.recountPop();
       if (!this.full) this.order(true);
@@ -459,7 +457,7 @@ export class SkyBattle {
   // The full battle is fought when a player can fly up into it: alone (a multiplayer battle keeps the small one)
   // and with "Fly up to orbit" on.
   wantsFull() {
-    return !this.net && orbitalWanted();
+    return !this.net && orbitalWanted() && !this.link?.failed;
   }
 
   // Each side's station marker on the map (TEAM_00_..., TEAM_01_...), by team.
@@ -488,65 +486,19 @@ export class SkyBattle {
     return [...out];
   }
 
-  // The full battle's start: each side's station at its start marker (else out along the map's long side), its
-  // first warships in front of it, the battle's middle between the stations, and the director that runs it.
-  openFull(map) {
-    const w = this.w,
-      Full = SPACE.full,
-      marks = this.stationMarks(map),
-      cx = (w.min.x + w.max.x) / 2,
-      cy = (w.min.y + w.max.y) / 2,
-      wide = w.max.x - w.min.x >= w.max.y - w.min.y,
-      inside = (x, y) => [Math.max(w.min.x + 300, Math.min(w.max.x - 300, x)), Math.max(w.min.y + 300, Math.min(w.max.y - 300, y))];
-    this.full = true;
-    this.plan.forEach((p, i) => {
-      const o = marks[i],
-        faction = p.player.factionName,
-        type = skirmishStation(faction, o?.type) || skirmishStation(faction),
-        x = o ? o.pos[0] : wide ? cx - p.dir * (w.max.x - w.min.x) * 0.35 : cx,
-        y = o ? o.pos[1] : wide ? cy : cy - p.dir * (w.max.y - w.min.y) * 0.35;
-      p.home = { x, y };
-      const st = type && w.spawn(type, p.player, x, y, Math.atan2(cy - y, cx - x));
-      if (st) p.player.team.station = p.player.team.firstStation = st;
-    });
-    const [a, b] = this.plan.map(p => p.home);
-    this.O = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    this.inner.position.set(-this.O.x, -this.O.y, 0);
-    for (const p of this.plan) {
-      const other = this.plan.find(q => q !== p).home,
-        h = Math.atan2(other.y - p.home.y, other.x - p.home.x);
-      p.ships.forEach((t, k) => {
-        const off = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Full.across,
-          [x, y] = inside(p.home.x + Math.cos(h) * Full.start - Math.sin(h) * off, p.home.y + Math.sin(h) * Full.start + Math.cos(h) * off);
-        w.spawn(t, p.player, x, y, h);
-      });
-    }
-    this.director = new SpaceDirector(this.directorHost());
+  // Over an Orbital Battlefront the space battle is the space game's own (see orbitlink.js): the sky battle's World
+  // holds a copy of it (see skymirror.js), laid over the battlefield as the full battle is.
+  openMirror() {
+    const mirror = new SkyMirror(this, this.link);
+    if (!mirror.open()) throw new Error('the space battle has no stations to lay over the battlefield');
+    this.mirror = mirror;
+    // the battlefield's own side of the drops (anti-air cover and the safest drop zones, see orbitdrops.js)
     this.drops = new OrbitDrops(this);
-    this.lowOrbit = new LowOrbit(this);
   }
 
-  // What the director asks of the battle it runs (see spacefleet.js): no player's own craft or settings, and the
-  // full battle's smaller numbers.
-  directorHost() {
-    const Full = SPACE.full;
-    return {
-      game: { human: null, setup: {}, paused: false, speed: 1, over: false },
-      world: this.w,
-      cfg: { skill: 0.5, speed: 1 },
-      fleet: null,
-      me: null,
-      ent: null,
-      fleetLimits: () => ({ cap: Full.fighters, ships: Full.frigates, capitals: Full.capitals, tickets: Full.tickets }),
-      awayShips: (team, classes) => this.lowOrbit?.away(team, classes) || 0
-    };
-  }
-
-  // A side's tickets in the full battle (null in the small one).
-  ticketsOf(side) {
-    const p = this.plan?.find(p => p.S.side === side),
-      S = p && this.director?.sides?.get(p.player.team);
-    return S ? S.tickets : null;
+  // the link to the space game's frame (an Orbital Battlefront), else null
+  get link() {
+    return this.sky.sh?.link || null;
   }
 
   // Whether a point of the battlefield's world (as drawn) is over the battlefield, give or take the margin.
@@ -579,12 +531,6 @@ export class SkyBattle {
   drawnOver(u) {
     const m = this.layer(u.x, u.y, u.z, u.isFighter ? 1 : 0, _f);
     return this.toLand(m.x, m.y, m.z, new THREE.Vector3());
-  }
-
-  // In the orbit view the whole battle shows (over the battlefield only its middle does, see lower).
-  showAll() {
-    for (const u of this.w.units) if (!u.dead && u.obj) u.obj.visible = true;
-    if (this.director?.hangars) for (const H of this.director.hangars.values()) H.group.visible = true;
   }
 
   colorOf(side, type) {
@@ -944,9 +890,9 @@ export class SkyBattle {
       });
     };
     const hooks = {
-      explosion: (x, y, z, size, big, file) => this.orbitView ? this.orbitView.flash(x, y, z, big ? 'big' : 'explosion') : this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), big ? 1.4 : 1),
-      hit: (x, y, z, size, file) => this.orbitView ? this.orbitView.flash(x, y, z, 'hit') : this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1),
-      shieldHit: (x, y, z, target, file) => this.orbitView ? this.orbitView.flash(x, y, z, 'hit') : this.burstAt(burst, file, x, y, z, this.kOf(target), 1),
+      explosion: (x, y, z, size, big, file) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), big ? 1.4 : 1),
+      hit: (x, y, z, size, file) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1),
+      shieldHit: (x, y, z, target, file) => this.burstAt(burst, file, x, y, z, this.kOf(target), 1),
       made: (file, x, y, z) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1)
     };
     return new Proxy(hooks, { get: (t, k) => t[k] || (() => {}) });
@@ -977,8 +923,6 @@ export class SkyBattle {
   // A ship the space battle lost (inside a step): a fighter falls whole; a bigger hull breaks apart and its
   // pieces fall. A lost warship comes back later.
   died(u) {
-    // the player's craft in the orbit view does not fall onto the battlefield
-    if (u.orbitPlayer) return this.orbitView?.lost(u);
     const obj = u.obj;
     if (u.skyEngines) {
       u.skyEngines.gone = true;
@@ -1054,6 +998,8 @@ export class SkyBattle {
   step(dt) {
     if (!this.ready) {
       // a client runs the host's battle once it knows it
+      // (over an Orbital Battlefront, once the space game is up)
+      if (this.wantsFull() && !this.link?.ready) return;
       if (!this.starting && (!this.client || this.net.skyInfo)) this.begin(this.client ? this.net.skyInfo : null);
       return;
     }
@@ -1072,25 +1018,22 @@ export class SkyBattle {
       // The space game works out muzzle and hardpoint spots from its scene graph; under the sky's placement (a
       // scale, a turn and a height that differ a hair between screens) the rounding would differ and the screens'
       // battles drift apart. So it steps in plain space coordinates, off the placement.
-      // (in the orbit view the scene hangs in the orbit view's group instead)
-      const home = this.home || this.outer;
-      home.remove(this.inner);
+      this.outer.remove(this.inner);
       this.isolated(() => {
         for (let i = 0; i < n && this.w.paths.ready(); i++) this.oneTick();
       });
-      home.add(this.inner);
+      this.outer.add(this.inner);
       this.inner.updateMatrixWorld(true);
       this.quiet = false;
     }
     this.frameDt = dt;
-    // warships down in low orbit and ground fire on incoming drops, on the land battle's clock
+    // the copy of the space game's battle takes its places and poses
+    this.mirror?.sync(dt);
+    // ground fire on incoming drops, on the land battle's clock
     const landNow = this.sky.world.time;
     const landDt = landNow - (this.lowClock ?? landNow);
-    if (this.lowOrbit && this.sky.on) this.lowOrbit.frame(landDt);
     if (this.drops && landDt > 0) this.drops.groundFire(landDt);
     this.lowClock = landNow;
-    // a player flying in the space battle sees it at its own scale (see orbitflight.js), not laid over the battlefield
-    if (this.orbitView) return;
     this.lower();
     this.voices();
     this.aim(dt);
@@ -1174,17 +1117,21 @@ export class SkyBattle {
 
   oneTick() {
     const w = this.w;
+    // a copy of the space game's battle is not stepped (see skymirror.js): only what falls from it
+    if (this.mirror) {
+      this.tick++;
+      this.stepFallers(SPACE.tick);
+      this.stepBodies(SPACE.tick);
+      this.stepWrecks(SPACE.tick);
+      return;
+    }
     if (!this.full) this.pilots();
     w.updateBegin(SPACE.tick);
     w.updateSome(Infinity);
     w.updateEnd();
     this.tick++;
     this.follow();
-    if (this.full) {
-      this.director.step(SPACE.tick);
-      this.drops.step(SPACE.tick);
-    }
-    else {
+    if (!this.full) {
       this.refill();
       if (this.tick >= (this.orderAt || 0)) this.order(false);
       if (this.tick % Math.round(SPACE.unstick / SPACE.tick) === 0) this.unstick();
@@ -1781,7 +1728,6 @@ export class SkyBattle {
       if (this.full && !(u.obj.visible = this.overField(u))) continue;
       u.isFighter ? this.placeFighter(u, true) : this.placeShip(u);
     }
-    if (this.director?.hangars) for (const H of this.director.hangars.values()) H.group.visible = false;
   }
 
   // Where a side's strafing craft come from: under its capital ship (or any warship it has up there).
@@ -1810,9 +1756,8 @@ export class SkyBattle {
 
   dispose() {
     this.gone = true;
-    this.director?.dispose();
+    this.mirror?.dispose();
     this.drops?.dispose();
-    this.lowOrbit?.dispose();
     this.outer.parent?.remove(this.outer);
     for (const f of this.fallers) {
       f.done = true;

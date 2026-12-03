@@ -535,7 +535,6 @@ export class ShuttleWaves {
         lost: () => {
           for (const e of F.load) this.lose(e);
           F.gone = true;
-          sh.orbit?.dropLost?.(side);
         }
       });
     if (!sent) land(null);
@@ -780,12 +779,6 @@ export class ShuttleWaves {
     const cp = Math.cos(sh.pitch);
     cam.lookAt(eye.x + Math.cos(sh.yaw) * cp, eye.y + Math.sin(sh.yaw) * cp, eye.z + Math.sin(sh.pitch));
     sh.setFov(cam, ROOM.fov, 5);
-    // from orbit: the window view on the way down (see OrbitFlight.windowCamera)
-    if (!landed && R.F && sh.orbit) {
-      const lz = R.F.o;
-      _p.set(c.x, c.y, floor);
-      sh.orbit.windowCamera(cam, _p, R.face, bay, Math.max(0, Math.round((floor - ground) / 4)), Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4));
-    }
     const v = sh.game.view;
     v.x = c.x;
     v.y = c.y;

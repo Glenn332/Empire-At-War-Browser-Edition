@@ -96,7 +96,10 @@ export class OrbitDrops {
   // A wave to carry down: flight F of the land battle's shuttle waves, its company, hold (seconds until it
   // would have landed) and what to do when it is over the zone (land, given the land point it comes down from)
   // or lost. False when this battle cannot carry it (the wave then lands as usual).
+  // (over an Orbital Battlefront the space battle is the space game's own, which the waves do not fly through yet:
+  // they land as usual)
   send(F, company, hold, { land, lost }) {
+    if (this.battle.mirror) return false;
     const battle = this.battle,
       plan = battle.plan.find(p => p.S.side === F.side),
       type = plan && this.craftFor(db.type(company), plan.player.factionName);
@@ -298,7 +301,7 @@ export class OrbitDrops {
     c.dead = true;
     if (boom) this.battle.bigBoom(boom, at.x, at.y, at.z, 1.5);
     const sh = this.battle.sky.sh;
-    sh.orbit?.say?.('', t.side === sh.me ? 'Our drop ship was shot down on its way in' : 'Enemy drop ship shot down on its way in');
+    sh.note?.(t.side === sh.me ? 'Our drop ship was shot down on its way in' : 'Enemy drop ship shot down on its way in');
   }
 
   // Waves still in space for a side (for the HUD).
