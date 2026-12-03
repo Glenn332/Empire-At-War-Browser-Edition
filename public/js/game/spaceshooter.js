@@ -710,6 +710,12 @@ export class SpaceShooter {
     return this.state === 'fly' && !!this.me;
   }
 
+  // how far up and down a flown craft may go from the battle's plane (z), and how near the battle's edges it is
+  // told to turn back (edge)
+  get flightLimits() {
+    return { z: ZLIM, edge: EDGE };
+  }
+
   hook() {
     const w = this.world,
       dmg = w.damage,

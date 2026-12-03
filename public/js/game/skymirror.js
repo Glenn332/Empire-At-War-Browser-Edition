@@ -98,8 +98,9 @@ export class SkyMirror {
       if (seen.has(unit)) continue;
       this.twins.delete(unit);
       if (!twin || twin.dead) continue;
-      // shot down in space: it dies over the battlefield too (its explosion and wreck); gone otherwise
-      battle.isolated(() => (unit.dead ? battle.w.kill(twin, null) : battle.w.removeUnit(twin)));
+      // shot down in space: it dies over the battlefield too (its explosion and wreck); gone otherwise (also when
+      // it left the space battle for the surface, see orbitcraft.js)
+      battle.isolated(() => (unit.dead && !unit.leftSpace ? battle.w.kill(twin, null) : battle.w.removeUnit(twin)));
     }
   }
 

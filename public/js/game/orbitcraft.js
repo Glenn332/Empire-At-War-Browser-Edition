@@ -1,0 +1,262 @@
+import { db, ObjType } from '../gamedata.js';
+import { heightAt } from './terrain.js';
+import { AIR } from './shooter.js';
+
+// Orbital Battlefront: a fighter flown in the space battle (the Space Battlefront, see orbitlink.js) can dive down
+// to the land battle and climb back up, the same craft all the way.
+//  - down: flown nose down to the bottom of the space battle, the craft leaves it and comes out over the
+//    battlefield, under the place it is drawn in the sky above (see skybattle.js drawnOver), with its own wear
+//  - over the battlefield it flies as the land Battlefront flies its craft: the same model, guns, health and name,
+//    from the space craft's own type (landTypeOf)
+//  - up: held nose up at the fliers' ceiling, it leaves the battlefield and comes back into the space battle above
+//    the place it left, nose up, with its wear
+// DIVE: how near the bottom of the space battle (space units from its limit) the dive takes the craft down, how far
+// nose down it must be (radians), and where the hint first shows (space units from the limit)
+// CLIMB: how near the ceiling (world units) and how far nose up (the flier's pitch) the climb counts, how long it
+// must be held (s), and where the craft comes out in space (space units up from the bottom limit, its nose up, and
+// at least `inside` times the battle's turn-back margin in from its edges)
+
+const DIVE = { edge: 260, nose: -0.3, hint: 1100 };
+const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 120, out: 500, pitch: 0.5, inside: 1.5 };
+
+const CUE_CSS = `
+.orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
+  padding: 7px 18px; font: 600 13px Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; color: #eef3f8; background: rgba(6,10,16,0.6);
+  border: 1px solid rgba(255,255,255,0.22); display: none; }
+.orbit-cue i { display: block; height: 3px; margin-top: 6px; background: #8fd0ff; width: 0; }
+`;
+
+// The land craft for a space craft: its own type with the land fields it lacks, drawn from its space ones (the
+// space model, flying, its behaviours with a flier's locomotor, its size the way the install sizes a model on land
+// against space). Made once per type.
+const made = new Map();
+let landScale = 0;
+
+// How much larger the install draws a craft on land than in space: the middle of the ratios of the land fliers
+// that use a space craft's model to that craft (1 when none share one).
+function modelScale() {
+  if (landScale) return landScale;
+  const space = new Map();
+  for (const t of db.types.values()) {
+    const m = t.str('Space_Model_Name').toUpperCase();
+    if (m && /space/i.test(t.str('MovementClass')) && !space.has(m)) space.set(m, t);
+  }
+  const ratios = [];
+  for (const t of db.types.values()) {
+    const m = t.str('Land_Model_Name').toUpperCase(),
+      s = m && space.get(m);
+    if (!s || s === t || t.parent === s || !/flying/i.test(t.str('MovementClass'))) continue;
+    const r = t.num('Scale_Factor', 1) / Math.max(1e-3, s.num('Scale_Factor', 1));
+    if (r > 0 && Number.isFinite(r)) ratios.push(r);
+  }
+  ratios.sort((a, b) => a - b);
+  landScale = ratios.length ? ratios[ratios.length >> 1] : 1;
+  return landScale;
+}
+
+export function landTypeOf(space) {
+  if (!space) return null;
+  const key = space.name.toUpperCase();
+  if (made.has(key)) return made.get(key);
+  const model = space.str('Space_Model_Name');
+  let t = null;
+  if (model) {
+    t = new ObjType(space.tag, `${space.name}_Over_Land`);
+    t.parent = space;
+    const set = (k, v) => t.props.set(k.toLowerCase(), [String(v)]);
+    const kinds = (space.str('SpaceBehavior') + ',' + space.str('Behavior'))
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(b => (/LOCOMOTOR$/i.test(b) ? 'FLYING_LOCOMOTOR' : b.toUpperCase()));
+    set('Land_Model_Name', model);
+    set('MovementClass', 'Flying');
+    set('LandBehavior', [...new Set([...kinds, 'FLYING_LOCOMOTOR', 'UNIT_AI', 'REVEAL'])].join(', '));
+    set('Scale_Factor', space.num('Scale_Factor', 1) * modelScale());
+    db.types.set(t.name.toUpperCase(), t);
+  }
+  made.set(key, t);
+  return t;
+}
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+export class OrbitCraft {
+  constructor(link) {
+    this.link = link;
+    this.hold = 0;
+    this.busy = false;
+    this.cues = new Map();
+  }
+
+  // the sky battle over the battlefield, while it copies the space battle
+  get battle() {
+    const b = this.link.shooter.sky?.space;
+    return b?.mirror ? b : null;
+  }
+
+  frame(dt) {
+    if (this.busy || !this.link.ready || !this.battle) return this.cue(null);
+    if (this.link.inSpace) this.watchSpace();
+    else this.watchLand(dt);
+  }
+
+  // ---- down ----
+
+  watchSpace() {
+    const ss = this.link.space.spaceShooter,
+      u = ss.me,
+      flying = ss.state === 'fly' && u && !u.dead && u.isFighter && !ss.lift;
+    if (!flying) return this.cue(null);
+    const lim = ss.flightLimits.z,
+      below = lim + (u.z || 0);
+    if (below < DIVE.edge && (u.pitch || 0) < DIVE.nose) return this.dive(ss, u);
+    this.cue(below < DIVE.hint && (u.pitch || 0) < 0.1 ? 'The planet below: dive to fight over the surface' : null, 1 - below / DIVE.hint);
+  }
+
+  async dive(ss, u) {
+    const shooter = this.link.shooter,
+      battle = this.battle,
+      e = ss.ent,
+      type = landTypeOf(db.type(u.type.name));
+    if (!type) return;
+    this.busy = true;
+    this.cue(null);
+    const w = shooter.world,
+      top = (w.n - 1) * 20,
+      over = battle.drawnOver(u),
+      at = { x: clamp(over.x, 200, top - 200), y: clamp(over.y, 200, top - 200) },
+      heading = (u.heading || 0) + battle.theta,
+      wear = { health: u.maxHealth > 0 ? u.health / u.maxHealth : 1, shield: u.maxShield > 0 ? (u.shield || 0) / u.maxShield : 1 },
+      from = { type: e?.isSquad ? e.type : u.type, name: e?.name || '' };
+    try {
+      const v = await this.flyIn(type, at, heading, wear);
+      if (!v) return;
+      v.fromSpace = from;
+      // out of the space battle: the craft left it (its copy over the battlefield goes quietly, see skymirror.js)
+      u.leftSpace = true;
+      ss.leave();
+      this.link.space.world.removeUnit(u);
+      this.link.goSurface();
+      shooter.panel.style.display = 'none';
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // The craft over the battlefield at `at`, the player in it as a deploy into a vehicle puts them in one (a pilot of
+  // the side's first trooper class), high up and nose down.
+  async flyIn(type, at, heading, wear) {
+    const shooter = this.link.shooter,
+      side = shooter.me,
+      w = shooter.world,
+      squad = shooter.single(await shooter.spawnKept(type.name, at.x, at.y, heading, side)),
+      v = squad?.members?.[0];
+    if (!v) return null;
+    const classes = shooter.classes(),
+      foot = classes.find(c => !c.hero && !c.heroSpawn && !c.vehicle);
+    shooter.role = foot ? shooter.roleOf(foot, classes) : 'trooper';
+    const ground = w.nearestOpen?.(at.x, at.y) || shooter.home(side) || at,
+      made = foot ? await shooter.spawnClassRaw(foot, ground, heading, side) : null,
+      pilot = made?.members?.[0] || (await shooter.rideBody(squad, side, null));
+    if (!pilot || v.dead) {
+      if (made) shooter.discard(made);
+      shooter.discard(squad);
+      return null;
+    }
+    v.health = Math.max(1, v.maxHealth * wear.health);
+    if (v.maxShield > 0) v.shield = v.maxShield * wear.shield;
+    shooter.possess(pilot.squad, pilot, false);
+    shooter.drive(squad);
+    v.z = heightAt(w.terrain, v.x, v.y) + AIR.ceil;
+    v.heading = heading;
+    shooter.yaw = heading;
+    shooter.pitch = -0.4;
+    const A = shooter.A;
+    A.yaw = heading;
+    A.pitch = -0.4;
+    A.v = v.speed * AIR.cruise;
+    return v;
+  }
+
+  // ---- up ----
+
+  watchLand(dt) {
+    const shooter = this.link.shooter,
+      v = shooter.state === 'alive' && shooter.rideQ?.members?.[0];
+    if (!v || v.dead || !v.fromSpace || v.pilot !== shooter.A) {
+      this.hold = 0;
+      return this.cue(null);
+    }
+    const ceil = heightAt(shooter.world.terrain, v.x, v.y) + AIR.ceil,
+      high = v.z > ceil - CLIMB.near,
+      up = shooter.A.pitch > CLIMB.nose;
+    this.hold = high && up ? this.hold + dt : 0;
+    if (this.hold >= CLIMB.hold) return this.climb(v);
+    if (this.hold > 0) this.cue('Climbing out to the space battle', this.hold / CLIMB.hold);
+    else this.cue(v.z > ceil - CLIMB.hint ? 'Pull up to climb back to the space battle' : null);
+  }
+
+  climb(v) {
+    const link = this.link,
+      shooter = link.shooter,
+      battle = this.battle,
+      ss = link.space.spaceShooter,
+      w = link.space.world,
+      from = v.fromSpace,
+      { z: lim, edge } = ss.flightLimits,
+      m = edge * CLIMB.inside,
+      under = battle.spaceUnder(v.x, v.y),
+      at = { x: clamp(under.x, w.min.x + m, w.max.x - m), y: clamp(under.y, w.min.y + m, w.max.y - m) },
+      heading = v.heading - battle.theta,
+      wear = { health: v.maxHealth > 0 ? v.health / v.maxHealth : 1, shield: v.maxShield > 0 ? (v.shield || 0) / v.maxShield : 1 };
+    this.hold = 0;
+    this.cue(null);
+    if (ss.state !== 'deploy') ss.leave();
+    const q = w.spawn(from.type, link.space.human, at.x, at.y, heading);
+    const craft = q?.isSquad ? q.fighters[0] : q;
+    if (!craft) return;
+    // the one craft that went down comes back (its squadron's others stayed in the space battle)
+    if (q.isSquad) {
+      for (const other of q.fighters.slice(1)) w.removeUnit(other);
+      q.fighters.length = 1;
+    }
+    craft.z = -lim + CLIMB.out;
+    craft.pitch = CLIMB.pitch;
+    craft.roll = 0;
+    craft.speed = craft.maxSpeed || 0;
+    craft.health = Math.max(1, craft.maxHealth * wear.health);
+    if (craft.maxShield > 0) craft.shield = craft.maxShield * wear.shield;
+    shooter.departed();
+    link.goSpace();
+    ss.take(q);
+  }
+
+  // ---- hints ----
+
+  // A line over the middle of the screen the player is on (with a bar, `k` from 0 to 1), or none.
+  cue(text, k = 0) {
+    const doc = this.link.inSpace ? this.link.frameEl?.contentDocument : document;
+    for (const [d, el] of this.cues) if (d !== doc || !text) el.style.display = 'none';
+    if (!text || !doc) return;
+    let el = this.cues.get(doc);
+    if (!el) {
+      const style = doc.createElement('style');
+      style.textContent = CUE_CSS;
+      doc.head.appendChild(style);
+      el = doc.createElement('div');
+      el.className = 'orbit-cue';
+      el.append(doc.createElement('span'), doc.createElement('i'));
+      doc.body.appendChild(el);
+      this.cues.set(doc, el);
+    }
+    el.style.display = 'block';
+    if (el.firstChild.textContent !== text) el.firstChild.textContent = text;
+    el.lastChild.style.width = `${Math.round(clamp(k, 0, 1) * 100)}%`;
+  }
+
+  dispose() {
+    for (const el of this.cues.values()) el.remove();
+    this.cues.clear();
+  }
+}

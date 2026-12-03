@@ -7180,6 +7180,30 @@ export class Shooter {
     this.game.keys?.clear?.();
   }
 
+  // Gone from the field without dying (the Orbital Battlefront's climb out to the space battle): the craft the
+  // player flies and the pilot in it leave the battle, and the deploy screen is where the player comes back to.
+  departed() {
+    const b = this.body,
+      q = this.rideQ;
+    this.targetHud(true);
+    this.leave(false);
+    this.untwist();
+    if (b) {
+      b.pilot = undefined;
+      if (b.squad) this.discard(b.squad);
+    }
+    if (q) this.discard(q);
+    this.state = 'deploy';
+    this.body = null;
+    this.fire = this.zoom = false;
+    this.scopeIn = false;
+    this.scopeEl.style.display = 'none';
+    this.fovNow = this.cfg.fov;
+    if (this.game.camera) this.setFov(this.game.camera, this.cfg.fov, 1);
+    this.crouched = false;
+    this.game.keys?.clear?.();
+  }
+
   banner(text) {
     let e = this.bannerEl;
     if (!e) {
@@ -10621,3 +10645,6 @@ export class Shooter {
     if (document.pointerLockElement) document.exitPointerLock?.();
   }
 }
+
+// the land fliers' flight limits (the Orbital Battlefront's climb out to space reads the ceiling)
+export { AIR };

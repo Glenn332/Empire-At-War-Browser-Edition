@@ -5,7 +5,10 @@
 //  - the switch: the land deploy screen's start choice opens the space battle (its own deploy screen, hangar and
 //    controls); from the space deploy screen a button comes back to the surface
 //  - only the battle on screen is drawn and heard; the other keeps fighting
-// The ships seen over the battlefield are the frame's own, copied (see skymirror.js).
+// The ships seen over the battlefield are the frame's own, copied (see skymirror.js); a fighter can fly between
+// the two battles (see orbitcraft.js).
+
+import { OrbitCraft } from './orbitcraft.js';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
 
@@ -42,6 +45,7 @@ export class OrbitLink {
     this.failed = false;
     this.frameEl = null;
     this.space = null;
+    this.craft = new OrbitCraft(this);
     this.open();
   }
 
@@ -161,15 +165,20 @@ export class OrbitLink {
     window.focus();
   }
 
-  // each land frame: the back button shows on the space deploy screen only
+  // each land frame: the back button shows on the space deploy screen only, and a fighter may change battles
   frame() {
+    const now = performance.now(),
+      dt = Math.min(0.1, (now - (this.at || now)) / 1000);
+    this.at = now;
     if (!this.ready || !this.backEl) return;
+    this.craft.frame(dt);
     const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
 
   dispose() {
     this.gone = true;
+    this.craft.dispose();
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;
