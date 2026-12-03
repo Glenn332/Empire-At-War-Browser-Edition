@@ -93,7 +93,11 @@ const GROUPS = [
         D,
         'as in the original game: the particle system byte in chunk 2 (default on) decides; off (most ship engine effects) the effect goes at once, on it stops emitting and runs out where it was, at the last velocity. Used when a ship or death clone is removed and when a shot ends, space and land'
       ],
-      ['Skydomes and backdrops', D],
+      [
+        'Skydomes and backdrops',
+        D,
+        'a Skydome.fx sky in a battle is drawn as in the original game: the vertex colour times the map light on the inward normal plus the material Emissive lights the base texture, blended toward CloudTexture by the cloud alpha times the vertex alpha and doubled, so the Bespin sky floor and top keep the cloud colour instead of going black. Land skies keep our own sky look (base plus clouds, with the map fog toward the horizon)'
+      ],
       [
         'Planet shader: clouds, atmosphere, city lights',
         D,

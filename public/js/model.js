@@ -85,6 +85,22 @@ const FOW_DIMMED =/^(terrainmeshgloss|terrainmeshbump|batchmeshgloss|batchmeshal
 const ALPHA = /alpha|tree\.fx|grass/;
 const UNLIT = /skydome|nebula/;
 
+// Skydome.fx as the original game draws it: the vertex colour times the map's spherical-harmonic light on the
+// inward normal, plus the material's Emissive, lights the base texture blended toward CloudTexture by the cloud alpha
+// times the vertex alpha, doubled. Sky models keep the sky dark or bright with these vertex colours and alphas.
+const SKYDOME_GLSL = `
+float skyHarmonic(vec3 n, vec3 d) {
+  float x = dot(n, d);
+  return 0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5);
+}
+vec3 skyIrradiance(vec3 n) {
+  return 0.5 * (sunColor * skyHarmonic(n, sunDir) + fillColor * skyHarmonic(n, fillDir) + fillColor2 * skyHarmonic(n, fillDir2) + ambient);
+}
+vec3 skydomeColour(vec3 base, vec4 cloud, vec4 vertexColor, vec3 normal) {
+  vec3 light = clamp(skyIrradiance(-normal) * vertexColor.rgb + emissive, 0.0, 1.0);
+  return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, 0.0, 1.0);
+}`;
+
 const VERT = `
 attribute vec3 tangent;
 attribute vec3 binormal;
@@ -107,7 +123,14 @@ attribute vec4 instanceTint;
 uniform vec2 uvScroll;
 #ifdef NATIVE_MESH_ADDITIVE
 uniform vec2 uvScrollRate;
+#endif
+#if defined(NATIVE_MESH_ADDITIVE) || defined(SKYDOME)
 uniform float time;
+#endif
+#ifdef SKYDOME
+// x: the material's CloudScrollRate, y: its CloudScale
+uniform vec2 skyCloudScroll;
+varying vec2 vCloudUv;
 #endif
 #ifdef NEBULA
 uniform vec3 nebulaWave;
@@ -128,6 +151,9 @@ void main() {
   vUv = uv + uvScroll;
 #ifdef NATIVE_MESH_ADDITIVE
   vUv += time * uvScrollRate;
+#endif
+#ifdef SKYDOME
+  vCloudUv = vec2(uv.x + time * skyCloudScroll.x, uv.y) * skyCloudScroll.y;
 #endif
 #ifdef SKINNED
   mat4 skin = boneAt(skinIndex.x) * skinWeight.x + boneAt(skinIndex.y) * skinWeight.y
@@ -177,6 +203,10 @@ uniform sampler2D map;
 uniform sampler2D normalMap;
 #if defined(GLOSSMAP) || defined(SPECGLOW)
 uniform sampler2D glossMap;
+#endif
+#ifdef SKYDOME
+uniform sampler2D skyCloudMap;
+varying vec2 vCloudUv;
 #endif
 uniform vec3 sunDir, sunColor, sunSpecular, fillDir, fillColor, fillDir2, fillColor2, ambient;
 uniform float fillWrap;
@@ -233,6 +263,9 @@ uniform vec4 colorization;
 uniform vec3 emissive, diffuse, specular;
 uniform float shininess, opacity, glow;
 uniform vec4 tint;
+#ifdef SKYDOME
+${SKYDOME_GLSL}
+#endif
 varying vec4 vTint;
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
 vec4 objectTint(vec4 t) { return t.a < 0.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
@@ -275,9 +308,18 @@ void main() {
   albedo = skyAt(reflect(normalize(vWorldPos - cameraPosition), normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0)));
   base.a = 1.0;
   #endif
+  #ifdef SKYDOME
+  #ifdef USE_VCOLOR
+  vec4 skyVertexColor = vColor;
+  #else
+  vec4 skyVertexColor = vec4(1.0);
+  #endif
+  albedo = skydomeColour(albedo, texture2D(skyCloudMap, vCloudUv), skyVertexColor, normalize(vNormal));
+  base.a = skyVertexColor.a;
+  #endif
   vec3 col = albedo * diffuse;
   float a = base.a;
-  #ifdef USE_VCOLOR
+  #if defined(USE_VCOLOR) && !defined(SKYDOME)
   col *= vColor.rgb; a *= vColor.a;
   #endif
   vec4 oc = objectTint(tint) * objectTint(vTint);
@@ -703,6 +745,8 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   else if (p.GlossTexture && !unlit) defines.GLOSSMAP = 1;
   else if (shader.includes('gloss')) defines.GLOSS = 1;
   if (format.endsWith('C')) defines.USE_VCOLOR = 1;
+  const skydome = shader === 'skydome.fx';
+  if (skydome) defines.SKYDOME = 1;
   if (FOW_DIMMED.test(shader) && p.FowDimAllowed !== 0 && p.FowDimAllowed !== false) defines.FOW_DIM = 1;
   const rocky = !unlit && /asteroid/i.test(p.BaseTexture || '');
   if (rocky) defines.DETAIL = 1;
@@ -748,6 +792,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
         : {}),
       ...(nebula ? { nebulaWave: { value: new THREE.Vector3(p.DistortionScale ?? 0, p.SFreq ?? 0, p.TFreq ?? 0) } } : {}),
       ...(rocky ? { detailScale: { value: 0.09 } } : {}),
+      ...(skydome ? skydomeUniforms(p) : {}),
       ...(defines.REFLECT ? { skyAtlas } : {}),
       ...(skinned ? { boneMatrices: { value: IDENTITY_BONES } } : {})
     },
@@ -780,6 +825,16 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   hideWithoutShader(shader, m);
   useModEffect(m, shader, p, format, teamColor, skinned);
   return m;
+}
+
+// The cloud layer of Skydome.fx (the shader's defaults where the material leaves CloudScrollRate or CloudScale out).
+function skydomeUniforms(params) {
+  const cloudTexture = params.CloudTexture || params.BaseTexture;
+  return {
+    skyCloudMap: { value: cloudTexture ? loadTexture(cloudTexture) : whiteTexture() },
+    skyCloudScroll: { value: new THREE.Vector2(params.CloudScrollRate ?? 0.0025, params.CloudScale ?? 0.0025) },
+    time: planetClock
+  };
 }
 
 // A mod's changed copy of this shader draws the material as the mod made it (d3d9/material.js); our own program

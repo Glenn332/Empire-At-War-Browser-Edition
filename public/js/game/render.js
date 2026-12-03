@@ -1152,7 +1152,8 @@ export class Renderer {
         if (!o.isMesh) return;
         const src = o.material;
         o.material = src.clone();
-        o.material.uniforms.map.value = src.uniforms.map.value;
+        // (cloning copies the textures; the copy draws the loaded ones)
+        for (const [name, uniform] of Object.entries(src.uniforms)) if (uniform.value?.isTexture) o.material.uniforms[name].value = uniform.value;
         if (src.uniforms.time) o.material.uniforms.time = src.uniforms.time;
         o.material.depthTest = false;
         o.material.depthWrite = false;
