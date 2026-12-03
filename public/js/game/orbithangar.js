@@ -55,7 +55,7 @@ export class OrbitHangar {
     orbit.openOrbitView();
     orbit.whiteness = 0;
     this.walkOn(H, plan, null);
-    orbit.say('Hangar', `Walk to any fighter or bomber and press ${this.shooter.keyText('SHOOTER_ENTER')}`);
+    orbit.say('Hangar', `Walk to any fighter or bomber and press ${this.shooter.keyText('SHOOTER_ENTER')}, or out of the back door to the drop ships`);
     return true;
   }
 
@@ -146,7 +146,26 @@ export class OrbitHangar {
       }
     });
     F.near = near;
-    if (this.pressed('SHOOTER_ENTER') && near >= 0) this.board(near);
+    // the back door leads to the drop ships (a craft in reach comes first)
+    F.door = near < 0 && Math.hypot(H.door.x - F.x, H.door.y - F.y) < H.F * FOOT.reach * 1.5;
+    if (!this.pressed('SHOOTER_ENTER')) return;
+    if (near >= 0) this.board(near);
+    else if (F.door) this.toDropShip();
+  }
+
+  // Out of the back door to the drop ships: the land battle's deploy screen comes back with the drop ship start
+  // picked, for a class and a landing zone, and the ride down goes as from the start.
+  toDropShip() {
+    const orbit = this.orbit,
+      shooter = this.shooter;
+    this.end();
+    orbit.closeOrbitView();
+    orbit.phase = 'land';
+    orbit.phaseTime = 0;
+    orbit.whiteness = 1;
+    shooter.startIn = 'shuttle';
+    shooter.hud.style.visibility = '';
+    if (document.pointerLockElement) document.exitPointerLock?.();
   }
 
   // over the shoulder, kept inside the hangar's walls (its mouth is open)
@@ -416,6 +435,7 @@ export class OrbitHangar {
       const type = F.H.slots[F.near].type;
       keyTip(g, key('SHOOTER_ENTER'), `board: ${this.shooter.nameOf?.(type) || type.name.replace(/_/g, ' ')}`, width / 2 - 90 * scale, height * 0.62, { size: Math.round(12 * scale) });
     }
+    if (F.door) keyTip(g, key('SHOOTER_ENTER'), 'drop ship to the surface', width / 2 - 110 * scale, height * 0.62, { size: Math.round(12 * scale) });
     const y = height - 34 * scale;
     keyTip(g, 'W A S D', 'walk', width / 2 - 200 * scale, y, { size });
     keyTip(g, key('SHOOTER_SPRINT'), 'run', width / 2 - 40 * scale, y, { size });

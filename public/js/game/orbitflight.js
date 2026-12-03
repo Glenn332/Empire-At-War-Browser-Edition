@@ -773,7 +773,8 @@ export class OrbitFlight {
   windowFrame(real) {
     this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
     const room = this.shooter.waves?.room;
-    if (room?.F && room.F.t?.stage === 'land' && !room.F.gone) return;
+    // (the landing shuttle may still be loading: still on the way down)
+    if (room?.F && !room.F.gone && (!room.F.t || room.F.t.stage === 'land')) return;
     // touched down (or the shuttle was lost): the troop bay and its ramp, or the deploy screen
     this.phase = 'land';
     this.phaseTime = 0;
