@@ -687,8 +687,10 @@ export class SpaceDirector {
   }
 
 
+  // (counting the side's warships its host keeps out of the battle for now: a battle over a land battle sends
+  // some down to low orbit)
   warships(team, classes = SHIPS) {
-    let n = 0;
+    let n = this.s?.awayShips?.(team, classes) || 0;
     for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isFighter && classes.has(u.sizeClass)) n++;
     return n;
   }

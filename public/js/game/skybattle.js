@@ -18,6 +18,7 @@ import { breakModel, hullPoints } from './hullbreak.js';
 import { stateHash } from './netgame.js';
 import { SpaceDirector } from './spacefleet.js';
 import { OrbitDrops } from './orbitdrops.js';
+import { LowOrbit } from './loworbit.js';
 
 // The space battle over a Battlefront battle, fought by the space game's own rules: a space World (the one the
 // space battles run) with each side's capital ship, frigates and squadrons from its own roster, given attack-move
@@ -521,6 +522,7 @@ export class SkyBattle {
     }
     this.director = new SpaceDirector(this.directorHost());
     this.drops = new OrbitDrops(this);
+    this.lowOrbit = new LowOrbit(this);
   }
 
   // What the director asks of the battle it runs (see spacefleet.js): no player's own craft or settings, and the
@@ -534,7 +536,8 @@ export class SkyBattle {
       fleet: null,
       me: null,
       ent: null,
-      fleetLimits: () => ({ cap: Full.fighters, ships: Full.frigates, capitals: Full.capitals, tickets: Full.tickets })
+      fleetLimits: () => ({ cap: Full.fighters, ships: Full.frigates, capitals: Full.capitals, tickets: Full.tickets }),
+      awayShips: (team, classes) => this.lowOrbit?.away(team, classes) || 0
     };
   }
 
@@ -1079,6 +1082,10 @@ export class SkyBattle {
       this.quiet = false;
     }
     this.frameDt = dt;
+    // warships down in low orbit, on the land battle's clock
+    const landNow = this.sky.world.time;
+    if (this.lowOrbit && this.sky.on) this.lowOrbit.frame(landNow - (this.lowClock ?? landNow));
+    this.lowClock = landNow;
     // a player flying in the space battle sees it at its own scale (see orbitflight.js), not laid over the battlefield
     if (this.orbitView) return;
     this.lower();
@@ -1802,6 +1809,7 @@ export class SkyBattle {
     this.gone = true;
     this.director?.dispose();
     this.drops?.dispose();
+    this.lowOrbit?.dispose();
     this.outer.parent?.remove(this.outer);
     for (const f of this.fallers) {
       f.done = true;
