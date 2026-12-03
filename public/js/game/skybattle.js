@@ -17,6 +17,7 @@ import { crumple, Wrecks, Body } from './landwreck.js';
 import { breakModel, hullPoints } from './hullbreak.js';
 import { stateHash } from './netgame.js';
 import { SpaceDirector } from './spacefleet.js';
+import { OrbitDrops } from './orbitdrops.js';
 
 // The space battle over a Battlefront battle, fought by the space game's own rules: a space World (the one the
 // space battles run) with each side's capital ship, frigates and squadrons from its own roster, given attack-move
@@ -519,6 +520,7 @@ export class SkyBattle {
       });
     }
     this.director = new SpaceDirector(this.directorHost());
+    this.drops = new OrbitDrops(this);
   }
 
   // What the director asks of the battle it runs (see spacefleet.js): no player's own craft or settings, and the
@@ -555,6 +557,24 @@ export class SkyBattle {
     if (u.isStation) return false;
     const m = this.layer(u.x, u.y, u.z, u.isFighter ? 1 : 0, _f);
     return this.overLand(this.toLand(m.x, m.y, m.z, _f));
+  }
+
+  // The point of the full battle drawn over a point of the battlefield (in the warships' layer, as a transport
+  // over a drop zone is drawn).
+  spaceUnder(x, y) {
+    const m = _f.set(x, y, this.outer.position.z).applyMatrix4(_m.copy(this.landM).invert()),
+      k = this.shipSpread || SPACE.warship.spread,
+      w = this.w;
+    return {
+      x: Math.max(w.min.x + 200, Math.min(w.max.x - 200, this.O.x + (m.x - this.O.x) / k)),
+      y: Math.max(w.min.y + 200, Math.min(w.max.y - 200, this.O.y + (m.y - this.O.y) / k))
+    };
+  }
+
+  // Where a ship of the battle is drawn over the battlefield (world coordinates).
+  drawnOver(u) {
+    const m = this.layer(u.x, u.y, u.z, u.isFighter ? 1 : 0, _f);
+    return this.toLand(m.x, m.y, m.z, new THREE.Vector3());
   }
 
   // In the orbit view the whole battle shows (over the battlefield only its middle does, see lower).
@@ -1150,7 +1170,10 @@ export class SkyBattle {
     w.updateEnd();
     this.tick++;
     this.follow();
-    if (this.full) this.director.step(SPACE.tick);
+    if (this.full) {
+      this.director.step(SPACE.tick);
+      this.drops.step(SPACE.tick);
+    }
     else {
       this.refill();
       if (this.tick >= (this.orderAt || 0)) this.order(false);
@@ -1778,6 +1801,7 @@ export class SkyBattle {
   dispose() {
     this.gone = true;
     this.director?.dispose();
+    this.drops?.dispose();
     this.outer.parent?.remove(this.outer);
     for (const f of this.fallers) {
       f.done = true;

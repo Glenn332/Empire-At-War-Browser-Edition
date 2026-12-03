@@ -508,11 +508,29 @@ export class ShuttleWaves {
       opts.cargo(null);
       return;
     }
-    Promise.resolve(w.reinforce(side, comp, F.o.x, F.o.y, F.face, null, opts)).then(t => {
-      if (!t) return;
-      F.t = t;
-      t.shuttleKey = F.key;
-    });
+    // the landing shuttle comes down from `from` (where its transport left the space battle) when it has one
+    const land = from => {
+      if (from) opts.hold = LAUNCH.min;
+      Promise.resolve(w.reinforce(side, comp, F.o.x, F.o.y, F.face, null, opts)).then(t => {
+        if (!t) return;
+        F.t = t;
+        t.shuttleKey = F.key;
+        if (from) t.from = from;
+      });
+    };
+    // over a full space battle the wave flies through it first (see orbitdrops.js), and is lost if shot down there
+    const drops = !N && sh.sky?.space?.drops;
+    const sent =
+      drops &&
+      drops.send(F, comp, hold, {
+        land,
+        lost: () => {
+          for (const e of F.load) this.lose(e);
+          F.gone = true;
+          sh.orbit?.dropLost?.(side);
+        }
+      });
+    if (!sent) land(null);
     if (N && N.peers?.size) N.events.push(['shut', F.key, side, comp, Math.round(F.o.x * 10) / 10, Math.round(F.o.y * 10) / 10, Math.round(F.face * 100) / 100, Math.round(hold * 10) / 10, Math.round((F.H || 12) * 100) / 100]);
   }
 
@@ -972,7 +990,7 @@ export class ShuttleWaves {
     const W = new THREE.Vector3();
     if (!C.launch) {
       const sky = this.sh.sky,
-        from = sky && sky.caps.some(c => c.side === C.side) ? sky.launchPoint(C.side) : null;
+        from = C.from ? C.from.clone() : sky && sky.caps.some(c => c.side === C.side) ? sky.launchPoint(C.side) : null;
       if (!from || !(C.hold > 0)) {
         C.launch = null;
         return;

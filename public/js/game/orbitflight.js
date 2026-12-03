@@ -868,6 +868,11 @@ export class OrbitFlight {
     this.note = { title, line, at: performance.now() };
   }
 
+  // A side's drop ship shot down in the space battle, its wave lost.
+  dropLost(side) {
+    this.say('', side === this.shooter.me ? 'Our drop ship was shot down in orbit' : 'Enemy drop ship shot down in orbit');
+  }
+
   hint(key, line) {
     if (this.hinted.has(key)) return;
     this.hinted.add(key);
@@ -1025,7 +1030,8 @@ export class OrbitFlight {
     const x = 28 * scale,
       y = 28 * scale,
       width = 220 * scale,
-      height = 64 * scale;
+      inbound = battle.drops?.inFlight(own) || 0,
+      height = (inbound ? 82 : 64) * scale;
     glass(g, x, y, width, height, 'left');
     label(g, 'space battle tickets', x + 18 * scale, y + 20 * scale, { size: Math.round(9 * scale) });
     sides.forEach((entry, index) => {
@@ -1034,6 +1040,7 @@ export class OrbitFlight {
         numberWidth = bigNum(g, Math.round(entry.tickets), left, y + 50 * scale, { size: Math.round(22 * scale), color: colour });
       label(g, this.shooter.game.factions[entry.side] || '', left + numberWidth + 6 * scale, y + 50 * scale, { size: Math.round(9 * scale), color: colour });
     });
+    if (inbound) label(g, inbound === 1 ? 'our drop ship on its way down' : `${inbound} of our drop ships on their way down`, x + 18 * scale, y + 72 * scale, { size: Math.round(9 * scale), color: COL.own });
   }
 
   // right edge: the way down to the atmosphere, with the re-entry band marked
