@@ -9,9 +9,9 @@ import { Unit, Squad } from './sim.js';
 import { SpaceRecorder, UNIT, SHOT as SHOT_ROW } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
-import { SpaceShooter, VOLLEY } from './spaceshooter.js';
+import { SpaceShooter, VOLLEY, FOOT } from './spaceshooter.js';
 import { refreshMods } from './abilities.js';
-import { Hangar } from './hangar.js';
+import { Hangar, Walker, crewOf } from './hangar.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
 const SS = SpaceShooter.prototype;
@@ -19,6 +19,69 @@ const SS = SpaceShooter.prototype;
 // The battle steps 30 times a second; the host sends every second step. Client poses go 20 times a second.
 const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30 };
 const TICK = 1 / 30;
+// players on foot in a hangar: how often a page tells where it walks, how often the host passes it on (in battle
+// steps), and how quickly the others' walkers catch up with what they last heard
+const CREW = { every: 0.1, relay: 3, follow: 12 };
+const CREW_ANIMS = ['IDLE', 'MOVE', 'ATTACKIDLE'];
+
+// The other players walking the same hangar, drawn as crew in this page's copy of it. A row is
+// [key, x, y, face, anim, playerId], in the hangar's own frame.
+class HangarCrew {
+  constructor(world) {
+    this.world = world;
+    this.walkers = new Map();
+  }
+
+  show(H, rows) {
+    const seen = new Set();
+    if (H && !H.gone)
+      for (const [key, x, y, face, anim, playerId] of rows) {
+        if (![x, y, face].every(Number.isFinite)) continue;
+        seen.add(key);
+        let W = this.walkers.get(key);
+        if (!W || W.H !== H) {
+          W?.walker.dispose();
+          const player = this.world.players.find(p => p.id === playerId);
+          W = { H, walker: new Walker(H.group, crewOf(player?.factionName), H.F * FOOT.tall, player?.color), x, y, face, tx: x, ty: y, tf: face, anim: 0 };
+          this.walkers.set(key, W);
+        }
+        W.tx = x;
+        W.ty = y;
+        W.tf = face;
+        W.anim = anim | 0;
+      }
+    for (const [key, W] of this.walkers)
+      if (!seen.has(key)) {
+        W.walker.dispose();
+        this.walkers.delete(key);
+      }
+  }
+
+  step(dt) {
+    const k = Math.min(1, dt * CREW.follow);
+    for (const W of this.walkers.values()) {
+      W.x += (W.tx - W.x) * k;
+      W.y += (W.ty - W.y) * k;
+      W.face += Math.atan2(Math.sin(W.tf - W.face), Math.cos(W.tf - W.face)) * k;
+      W.walker.set(W.x, W.y, 0, W.face);
+      W.walker.play(CREW_ANIMS[W.anim] || 'IDLE');
+      W.walker.step(dt);
+    }
+  }
+
+  dispose() {
+    for (const W of this.walkers.values()) W.walker.dispose();
+    this.walkers.clear();
+  }
+}
+
+// Where a shooter walks in its hangar, as a crew row (or null when it is not on foot).
+const footRow = (key, s, playerId) => {
+  const F = s && s.state === 'foot' ? s.foot : null;
+  if (!F) return null;
+  const r = v => Math.round(v * 100) / 100;
+  return [key, r(F.x), r(F.y), r(F.face), F.moving ? 1 : F.aiming ? 2 : 0, playerId];
+};
 
 const enc = a => {
   const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
@@ -255,6 +318,8 @@ export class SpaceNet {
     this.role = cfg.role;
     this.peers = new Set();
     this.names = new Map();
+    this.feet = new Map();
+    this.crew = new HangarCrew(this.world);
     this.remote = new Map();
     this.steps = 0;
     this.events = [];
@@ -447,6 +512,10 @@ export class SpaceNet {
     } else if (m.k === 'ss-l') this.remoteLaunch(from, m);
     else if (m.k === 'ss-do') this.remoteDo(from, m);
     else if (m.k === 'ss-board') this.remoteBoard(from, m.i);
+    else if (m.k === 'ss-foot') {
+      if (m.off) this.feet.delete(from);
+      else this.feet.set(from, [from, +m.x, +m.y, +m.f, m.a | 0, this.playerOf(from).id]);
+    }
   }
 
   // What another player did with their craft: run on the host, where the battle is.
@@ -528,6 +597,27 @@ export class SpaceNet {
     return (id !== undefined && this.pilotIds && this.pilotIds.get(id)) || null;
   }
 
+  // Everyone on foot in a hangar goes to the other players of that side; the host draws the ones in its own hangar.
+  sendCrew() {
+    const g = this.game,
+      w = this.world,
+      s = g.spaceShooter,
+      rows = [...this.feet.values()],
+      mine = footRow('h', s, g.human.id);
+    if (mine) rows.push(mine);
+    const teamOf = row => w.players.find(p => p.id === row[5])?.team;
+    const D = s && s.director;
+    this.crew.show(D && D.hangarOf(g.human.team), rows.filter(r => r[0] !== 'h' && teamOf(r) === g.human.team));
+    for (const peer of this.peers) {
+      const team = this.playerOf(peer).team,
+        theirs = rows.filter(r => r[0] !== peer && teamOf(r) === team);
+      if (!theirs.length && !this.feetSent?.has(peer)) continue;
+      (this.feetSent ||= new Set())[theirs.length ? 'add' : 'delete'](peer);
+      const S = this.session;
+      (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(peer, { k: 'ss-feet', r: theirs });
+    }
+  }
+
   // Each player's hangar: what stands on its pads, once a second.
   sendHangars() {
     const D = this.game.spaceShooter?.director;
@@ -590,6 +680,7 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    this.feet.delete(peer);
     this.free(peer);
   }
 
@@ -704,6 +795,8 @@ export class SpaceNet {
       this.sendHangars();
       this.sendPilots();
     }
+    if (this.steps % CREW.relay === 0) this.sendCrew();
+    this.crew.step(TICK);
     if (!this.rec || ++this.steps % NET.every) return;
     if (!this.peers.size) {
       this.events.length = 0;
@@ -820,6 +913,7 @@ export class SpaceNet {
         if (this.H && this.H.slots[m.i]) this.H.handoff(m.i, []);
       }
     } else if (m.k === 'ss-hg') this.hangar(m);
+    else if (m.k === 'ss-feet' && Array.isArray(m.r)) this.crew.show(this.H, m.r.filter(r => Array.isArray(r)));
     else if (m.k === 'ss-who' && Array.isArray(m.w)) this.pilotIds = new Map(m.w.filter(r => Array.isArray(r)).map(([id, name]) => [+id, String(name).slice(0, 24)]));
     else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
@@ -1193,6 +1287,8 @@ export class SpaceNet {
     const g = this.game,
       s = g.spaceShooter;
     if (!this.started || !s) return;
+    this.crew.step(real);
+    this.sendFoot(s);
     if (this.ended && !g.over) {
       g.gameOver(this.world.teams.find(t => t.id === this.ended.winner) || null);
       return;
@@ -1243,7 +1339,24 @@ export class SpaceNet {
     }
   }
 
+  // On a client: where this player walks in the hangar, to the host, and once when they stop walking it.
+  sendFoot(s) {
+    const row = footRow(0, s, 0),
+      now = performance.now();
+    if (!row) {
+      if (this.footSent) this.session.send(0, { k: 'ss-foot', off: 1 });
+      this.footSent = false;
+      return;
+    }
+    if (now - (this.footAt || 0) < CREW.every * 1000) return;
+    this.footAt = now;
+    this.footSent = true;
+    const S = this.session;
+    (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(0, { k: 'ss-foot', x: row[1], y: row[2], f: row[3], a: row[4] });
+  }
+
   dispose() {
+    this.crew.dispose();
     clearInterval(this.readyTimer);
     this.unhookProto?.();
   }

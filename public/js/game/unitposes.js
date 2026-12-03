@@ -107,13 +107,14 @@ export class UnitPoses {
   }
 
   // Before a frame is drawn: every unit that moved is put the given part of the way from its previous step pose to
-  // its current one, and listed in shown. Its true pose is kept for settle.
-  present(units, part, shown) {
+  // its current one, and listed in shown. Its true pose is kept for settle. Units in skip move on the page's own
+  // clock (the craft a multiplayer page flies itself) and are left where they are.
+  present(units, part, shown, skip = null) {
     const values = this.values,
       owners = this.owners;
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
-      if (unit.dead) continue;
+      if (unit.dead || (skip !== null && skip.has(unit))) continue;
       const slot = unit.poseSlot;
       if (!(slot >= 0) || owners[slot] !== unit) continue;
       const row = slot * ROW;
