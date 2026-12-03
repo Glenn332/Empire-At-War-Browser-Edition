@@ -3558,7 +3558,7 @@ export class World {
     if (hp.smoke) unit.smokingPoints++;
     if (unit.player && unit.player.human) {
       const ev = unit.type.tuples('SFXEvent_Hardpoint_Destroyed').find(t => t[0].toUpperCase() === hp.kind);
-      if (ev && ev[1]) this.audio.playFor(unit.player, ev[1], unit);
+      if (ev && ev[1]) this.audio.hardpointLost(unit.player, ev[1], unit, hp.kind);
     }
     if (unit.isStation) {
       const level = stationLevel(unit),

@@ -22,7 +22,7 @@ import { loadMap, loadMapHeader, startEnvironment, skirmishMaps, mapTitle } from
 import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt } from './model.js';
 import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
-import { Audio } from './audio.js';
+import { Audio, LOSS_GROUPS } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, factionArtTypes, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
@@ -3000,6 +3000,59 @@ async function boot() {
         localStorage.setItem('swr-hardpointbars', box.checked ? '1' : '0');
       } catch {}
     };
+  }
+  {
+    // "Limit repeated hardpoint-loss announcements" (Tweaks): the switch, the seconds between announcements of one
+    // kind, and a box for each kind of lost hardpoint (LOSS_GROUPS), whose rows are made here under the switch's.
+    const L = audio.lossLimit,
+      box = $('optQuietLoss'),
+      secs = $('optQuietLossSeconds');
+    const stored = (key, otherwise) => {
+      try {
+        return localStorage.getItem(key) ?? otherwise;
+      } catch {
+        return otherwise;
+      }
+    };
+    const store = (key, value) => {
+      try {
+        localStorage.setItem(key, value);
+      } catch {}
+    };
+    L.on = box.checked = stored('swr-loss-limit', '0') === '1';
+    L.seconds = Math.max(5, Math.min(60, +stored('swr-loss-limit-seconds', '20') || 20));
+    secs.value = L.seconds;
+    box.parentElement.title =
+      'Each kind of lost hardpoint ticked below is announced at most once in the seconds chosen, across your fleet, while big ships lose their batteries one by one. The kinds left unticked, and lost ships, are always announced.';
+    secs.parentElement.title = 'The shortest time between two announcements of the same kind of lost hardpoint.';
+    box.onchange = () => {
+      L.on = box.checked;
+      store('swr-loss-limit', box.checked ? '1' : '0');
+    };
+    secs.oninput = () => (L.seconds = +secs.value);
+    secs.onchange = () => store('swr-loss-limit-seconds', String(L.seconds));
+    let after = box.parentElement;
+    for (const g of LOSS_GROUPS) {
+      const row = document.createElement('div'),
+        label = document.createElement('label'),
+        input = document.createElement('input');
+      row.className = 'row';
+      input.type = 'checkbox';
+      input.id = 'optQuietLoss_' + g.id;
+      label.htmlFor = input.id;
+      label.textContent = g.label;
+      row.append(label, input);
+      after.after(row);
+      after = row;
+      input.checked = stored('swr-loss-limit-' + g.id, g.limit ? '1' : '0') === '1';
+      if (!input.checked) L.groups.delete(g.id);
+      else L.groups.add(g.id);
+      input.onchange = () => {
+        if (input.checked) L.groups.add(g.id);
+        else L.groups.delete(g.id);
+        store('swr-loss-limit-' + g.id, input.checked ? '1' : '0');
+      };
+    }
   }
   {
     const box = $('optRecordBattles');
