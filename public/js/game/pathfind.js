@@ -29,14 +29,18 @@ const BATCH_DELAY = 20;
 const BATCH_MAX = 8;
 const RETRY = 2;
 const LATE_MS = 3000;
+// The battle thread has the page start its route threads (SWR_SPAWN_ROUTE). A worker started inside a worker does not
+// start in the desktop app's WebView2, and it fails only later, with an error event rather than an exception, so the
+// battle would plan every route inside its own step.
 const newRouteThread = () => {
-  if (typeof Worker !== 'undefined' && !globalThis.SWR_PAGE_ROUTES)
-    return new Worker(new URL('./pathworker.js', import.meta.url), { type: 'module' });
-  if (typeof globalThis.SWR_SPAWN_ROUTE !== 'function') throw new Error('no route thread');
-  const channel = new MessageChannel();
-  globalThis.SWR_SPAWN_ROUTE(channel.port2);
-  channel.port1.terminate = () => channel.port1.close();
-  return channel.port1;
+  if (typeof globalThis.SWR_SPAWN_ROUTE === 'function') {
+    const channel = new MessageChannel();
+    globalThis.SWR_SPAWN_ROUTE(channel.port2);
+    channel.port1.terminate = () => channel.port1.close();
+    return channel.port1;
+  }
+  if (typeof Worker !== 'undefined') return new Worker(new URL('./pathworker.js', import.meta.url), { type: 'module' });
+  throw new Error('no route thread');
 };
 const routeThreads = () => Math.min(4, Math.max(2, Math.floor((globalThis.navigator?.hardwareConcurrency || 4) / 3)));
 

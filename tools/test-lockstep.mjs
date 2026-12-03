@@ -45,7 +45,6 @@ let routeMs = 0;
 let routeSeq = 0;
 globalThis.onmessage = null;
 globalThis.postMessage = () => {};
-globalThis.SWR_PAGE_ROUTES = true;
 globalThis.SWR_SPAWN_ROUTE = port => {
   const pending = import('../public/js/game/pathworker.js?thread=' + ++routeSeq).then(() => {
     const handle = globalThis.onmessage;

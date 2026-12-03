@@ -58,8 +58,10 @@ function fetchOff(u) {
 function fetchNow(u) {
   if (worker === null) {
     try {
+      // only the page fetches through a worker: a thread such as the battle's is off the page already, and a worker
+      // inside a worker does not start in the desktop app's WebView2
       worker =
-        typeof Worker !== 'undefined' && typeof location !== 'undefined'
+        typeof Worker !== 'undefined' && typeof document !== 'undefined'
           ? new Worker(new URL('./fetchworker.js', import.meta.url), { type: 'module' })
           : false;
       if (worker) {
