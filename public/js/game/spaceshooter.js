@@ -4219,6 +4219,7 @@ export class SpaceShooter {
   overlay(g) {
     if (this.state === 'intro') return !!this.introAt;
     if (this.state === 'foot') {
+      this.drawCrewNames(g);
       this.scaled(g, this.r.width, this.r.height, (w, h) => this.drawFoot(g, w, h));
       return true;
     }
@@ -4439,6 +4440,19 @@ export class SpaceShooter {
     let c = this.pcol.get(p);
     if (!c) this.pcol.set(p, (c = p.color && p.color.getHexString ? '#' + p.color.getHexString() : COL.foe));
     return c;
+  }
+
+  // In a multiplayer hangar: the other players walking it carry their names over their heads.
+  drawCrewNames(g) {
+    const crew = this.net && this.net.crew;
+    if (!crew) return;
+    for (const C of crew.walkers.values()) {
+      if (!C.name || !C.walker.holder.visible || C.H.gone) continue;
+      const top = C.H.toWorld(C.x, C.y, C.H.F * FOOT.tall * 1.2, _fa);
+      this.r.project(top.x, top.y, top.z, _s);
+      if (_s.behind) continue;
+      label(g, C.name, _s.x, _s.y, { size: 11, color: COL.ally, align: 'center', spacing: 0.08 });
+    }
   }
 
   drawMarkers(g, W, H) {

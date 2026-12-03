@@ -25,7 +25,7 @@ const CREW = { every: 0.1, relay: 3, follow: 12 };
 const CREW_ANIMS = ['IDLE', 'MOVE', 'ATTACKIDLE'];
 
 // The other players walking the same hangar, drawn as crew in this page's copy of it. A row is
-// [key, x, y, face, anim, playerId], in the hangar's own frame.
+// [key, x, y, face, anim, playerId, name], in the hangar's own frame.
 class HangarCrew {
   constructor(world) {
     this.world = world;
@@ -35,7 +35,7 @@ class HangarCrew {
   show(H, rows) {
     const seen = new Set();
     if (H && !H.gone)
-      for (const [key, x, y, face, anim, playerId] of rows) {
+      for (const [key, x, y, face, anim, playerId, name] of rows) {
         if (![x, y, face].every(Number.isFinite)) continue;
         seen.add(key);
         let W = this.walkers.get(key);
@@ -49,6 +49,7 @@ class HangarCrew {
         W.ty = y;
         W.tf = face;
         W.anim = anim | 0;
+        W.name = String(name || '').slice(0, 24);
       }
     for (const [key, W] of this.walkers)
       if (!seen.has(key)) {
@@ -75,12 +76,16 @@ class HangarCrew {
   }
 }
 
+// A craft's pose: x, y, z, heading, pitch, roll.
+const poseOf = u => [u.x, u.y, u.z || 0, u.heading, u.pitch || 0, u.roll || 0];
+const turnBetween = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
 // Where a shooter walks in its hangar, as a crew row (or null when it is not on foot).
-const footRow = (key, s, playerId) => {
+const footRow = (key, s, playerId, name = '') => {
   const F = s && s.state === 'foot' ? s.foot : null;
   if (!F) return null;
   const r = v => Math.round(v * 100) / 100;
-  return [key, r(F.x), r(F.y), r(F.face), F.moving ? 1 : F.aiming ? 2 : 0, playerId];
+  return [key, r(F.x), r(F.y), r(F.face), F.moving ? 1 : F.aiming ? 2 : 0, playerId, name];
 };
 
 const enc = a => {
@@ -183,6 +188,10 @@ function tee(real, to, events) {
   });
 }
 
+// How the host carries on a craft another player flies between the poses that player's page sends: along the
+// velocity of the last poses for at most `lead` seconds, easing towards that at `follow` per second.
+const POSE = { lead: 0.25, follow: 10, blend: 0.5, gap: 0.5 };
+
 // The host's stand-in for a craft another player flies: it puts the craft where that player's page says it is and
 // aims the ship's batteries the way the player chose.
 class RemotePilot {
@@ -194,6 +203,9 @@ class RemotePilot {
     this.kind = this.me.isFighter ? 'fighter' : 'ship';
     this.isRemote = true;
     this.pose = null;
+    this.poseAt = 0;
+    this.heardAt = 0;
+    this.velocity = null;
     this.target = null;
     this.focus = true;
     this.fireAtWill = true;
@@ -218,6 +230,23 @@ class RemotePilot {
   sound() {}
   tone() {}
 
+  // A pose from the player's page, stamped with that page's clock (ms): a late or reordered one is dropped, and the
+  // velocity between poses is kept to carry the craft on until the next one.
+  hear(p, at) {
+    const now = performance.now();
+    if (Number.isFinite(at) && this.pose && at <= this.poseAt) return;
+    const gap = Number.isFinite(at) && this.pose ? (at - this.poseAt) / 1000 : 0;
+    if (gap > 0 && gap < POSE.gap) {
+      const q = this.pose,
+        v = [(p[0] - q[0]) / gap, (p[1] - q[1]) / gap, (p[2] - q[2]) / gap],
+        V = this.velocity;
+      this.velocity = V ? V.map((old, i) => old + (v[i] - old) * POSE.blend) : v;
+    } else this.velocity = null;
+    this.pose = p;
+    this.poseAt = Number.isFinite(at) ? at : 0;
+    this.heardAt = now;
+  }
+
   place(u, dt) {
     if (this.volleyOwed.length && this.world.time >= this.volleyAt + VOLLEY.settle) {
       for (const [hp, owed] of this.volleyOwed) if (hp.alive) hp.cooldown += owed;
@@ -225,10 +254,12 @@ class RemotePilot {
     }
     const p = this.pose;
     if (!p) return;
-    const k = Math.min(1, dt * 18);
-    u.x += (p[0] - u.x) * k;
-    u.y += (p[1] - u.y) * k;
-    u.z = (u.z || 0) + (p[2] - (u.z || 0)) * k;
+    const V = this.velocity,
+      ahead = V ? Math.min(POSE.lead, (performance.now() - this.heardAt) / 1000) : 0,
+      k = Math.min(1, dt * POSE.follow);
+    u.x += (p[0] + (V ? V[0] * ahead : 0) - u.x) * k;
+    u.y += (p[1] + (V ? V[1] * ahead : 0) - u.y) * k;
+    u.z = (u.z || 0) + (p[2] + (V ? V[2] * ahead : 0) - (u.z || 0)) * k;
     u.heading = wrap(u.heading + wrap(p[3] - u.heading) * k);
     u.pitch = p[4];
     u.roll = p[5];
@@ -502,7 +533,7 @@ export class SpaceNet {
     } else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
       const R = this.remote.get(from);
-      if (R && R.me.id === m.id && Array.isArray(m.p)) R.pose = m.p;
+      if (R && R.me.id === m.id && Array.isArray(m.p) && m.p.length >= 7 && m.p.every(Number.isFinite)) R.hear(m.p, +m.t);
     } else if (m.k === 'ss-aim') {
       const R = this.remote.get(from);
       if (!R) return;
@@ -514,7 +545,7 @@ export class SpaceNet {
     else if (m.k === 'ss-board') this.remoteBoard(from, m.i);
     else if (m.k === 'ss-foot') {
       if (m.off) this.feet.delete(from);
-      else this.feet.set(from, [from, +m.x, +m.y, +m.f, m.a | 0, this.playerOf(from).id]);
+      else this.feet.set(from, [from, +m.x, +m.y, +m.f, m.a | 0, this.playerOf(from).id, this.peerName(from)]);
     }
   }
 
@@ -603,7 +634,7 @@ export class SpaceNet {
       w = this.world,
       s = g.spaceShooter,
       rows = [...this.feet.values()],
-      mine = footRow('h', s, g.human.id);
+      mine = footRow('h', s, g.human.id, String(this.cfg.name || 'Host').slice(0, 24));
     if (mine) rows.push(mine);
     const teamOf = row => w.players.find(p => p.id === row[5])?.team;
     const D = s && s.director;
@@ -1311,6 +1342,7 @@ export class SpaceNet {
         }
       }
     }
+    this.unshowOwn();
     const u = s.me;
     if (u && u.dead && u === this.ownUnit) this.lose();
     if (s.me && s.ent && this.ownEnt !== s.ent) this.claim(s.ent);
@@ -1319,9 +1351,11 @@ export class SpaceNet {
     this.acc = Math.min((this.acc || 0) + real, 4 * TICK);
     while (this.acc >= TICK) {
       this.acc -= TICK;
+      const before = poseOf(s.me);
       if (s.me.isFighter) s.fighterStep(s.me, TICK);
       else s.shipStep(s.me, TICK);
       if (!s.me) break;
+      this.ownSteps = { u: s.me, prev: before, cur: poseOf(s.me) };
       if (s.sq) s.squadStep(s.sq);
     }
     const now = performance.now();
@@ -1329,7 +1363,7 @@ export class SpaceNet {
       this.poseAt = now;
       const m = s.me;
       const S = this.session;
-      (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(0, { k: 'ss-pose', id: this.hostId(m), p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0] });
+      (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(0, { k: 'ss-pose', id: this.hostId(m), t: Math.round(now), p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0] });
       const T = s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0,
         key = T + ':' + (s.focus ? 1 : 0) + ':' + (s.fireAtWill ? 1 : 0);
       if (key !== this.aimKey) {
@@ -1337,6 +1371,41 @@ export class SpaceNet {
         this.session.send(0, { k: 'ss-aim', t: T, f: s.focus ? 1 : 0, w: s.fireAtWill ? 1 : 0 });
       }
     }
+    this.showOwn(this.acc / TICK);
+  }
+
+  // The craft this page flies moves in steps of the flight model, 30 a second; like every other craft it is drawn the
+  // given part of the way from its previous step to its last one. Its true pose goes back before the next steps.
+  showOwn(part) {
+    const O = this.ownSteps,
+      u = O && O.u;
+    if (!u || u.dead || u !== this.game.spaceShooter?.me) return;
+    const [x0, y0, z0, h0, p0, r0] = O.prev,
+      [x1, y1, z1, h1, p1, r1] = O.cur,
+      k = 1 - Math.min(1, part);
+    // drawn a part of a step behind the true pose, so it never runs ahead of where the flight model has been
+    u.x = x1 + (x0 - x1) * k;
+    u.y = y1 + (y0 - y1) * k;
+    u.z = z1 + (z0 - z1) * k;
+    u.heading = h1 + turnBetween(h1, h0) * k;
+    u.pitch = p1 + turnBetween(p1, p0) * k;
+    u.roll = r1 + turnBetween(r1, r0) * k;
+    u.syncObj();
+    this.shownOwn = O;
+  }
+
+  unshowOwn() {
+    const O = this.shownOwn;
+    this.shownOwn = null;
+    if (!O || O.u.dead) return;
+    const u = O.u,
+      [x, y, z, heading, pitch, roll] = O.cur;
+    u.x = x;
+    u.y = y;
+    u.z = z;
+    u.heading = heading;
+    u.pitch = pitch;
+    u.roll = roll;
   }
 
   // On a client: where this player walks in the hangar, to the host, and once when they stop walking it.
