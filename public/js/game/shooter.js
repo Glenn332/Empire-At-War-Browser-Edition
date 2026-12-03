@@ -32,6 +32,7 @@ import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
+import { OrbitFlight } from './orbitflight.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -3130,6 +3131,8 @@ export class Shooter {
   }
 
   airStep(u, dt) {
+    // the flier waits here while its pilot flies in orbit (see orbitflight.js)
+    if (this.orbit?.parked === u) return;
     const w = this.world,
       A = this.A,
       T = w.terrain,
@@ -3142,7 +3145,9 @@ export class Shooter {
       turned = Math.abs(da) <= step ? da : Math.sign(da) * step;
     u.heading += turned;
     A.roll += (Math.max(-AIR.roll, Math.min(AIR.roll, (turned / Math.max(dt, 1e-3)) * 0.45)) - A.roll) * Math.min(1, dt * 4);
-    const vz = (Math.sin(Math.max(-0.7, Math.min(0.7, A.pitch + 0.08))) * AIR.climb + A.up * AIR.lift) * Math.max(A.v, u.speed * 0.4);
+    let vz = (Math.sin(Math.max(-0.7, Math.min(0.7, A.pitch + 0.08))) * AIR.climb + A.up * AIR.lift) * Math.max(A.v, u.speed * 0.4);
+    // above the usual ceiling, on the way up to orbit, the climb is steeper
+    if (vz > 0 && this.orbit) vz *= this.orbit.climbFactor(u.z, heightAt(T, u.x, u.y) + AIR.ceil);
     const ch = Math.cos(u.heading),
       sh = Math.sin(u.heading);
     let x = u.x + ch * A.v * dt,
@@ -3162,7 +3167,7 @@ export class Shooter {
     y = Math.max(20, Math.min(top - 20, y));
     const ground = Math.max(heightAt(T, x, y), heightAt(T, x + ch * AIR.look, y + sh * AIR.look)),
       floor = ground + Math.max(AIR.floor, (u.lift || 0) * 0.5),
-      ceil = ground + AIR.ceil;
+      ceil = this.orbit?.ceiling() ?? ground + AIR.ceil;
     let z = u.z + vz * dt;
     if (z < floor) z = Math.min(floor, u.z + Math.max(vz, 60) * dt + (floor - u.z) * Math.min(1, dt * 6));
     if (z < floor - 2) z = floor - 2;
@@ -8227,6 +8232,13 @@ export class Shooter {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
+      // in orbit the keys fly the craft (held keys only); nothing on land is pressed meanwhile
+      if (this.orbit?.drawing && e.code !== 'Escape') {
+        this.keys.add(e.code);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
       if (!this.owns(e)) return;
@@ -8462,6 +8474,9 @@ export class Shooter {
     this.digs?.flush();
     if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
+    // the climb from the land battle into the space battle overhead (single player)
+    if (!this.orbit && this.sky && !this.game.shooterNet) this.orbit = new OrbitFlight(this);
+    this.orbit?.frame(real);
     this.musicStep(dt);
   }
 

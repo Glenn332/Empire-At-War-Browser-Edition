@@ -1,0 +1,1047 @@
+import * as THREE from 'three';
+import { db } from '../gamedata.js';
+import { heightAt } from './terrain.js';
+import { held } from './keybinds.js';
+import { lighting } from '../model.js';
+import { LaserBatch } from './laser.js';
+import { fireSound } from './weaponswap.js';
+
+// Orbital Battlefront (a prototype, single player): a Battlefront flier can climb out of the land battle, through a
+// cloud deck, into the space battle that is fought overhead (the sky battle), and dive back down again.
+//  - Upper air: above the flier's usual ceiling the climb goes on, the sky darkens, and a cloud deck lies over the
+//    whole battlefield.
+//  - The cloud deck hides the change of scale: while the screen is white the flier is parked in the land battle, a
+//    fighter of its side is put into the space battle under the player's control, and the view switches from the
+//    land battle to the space battle drawn at its own scale (not spread out over the battlefield as seen from the
+//    ground), with the planet below.
+//  - Diving below the space battle (towards the planet) burns through the atmosphere and comes out of the cloud deck
+//    over the land battle, at the matching place, where the flier takes over again.
+// Distances on land are world units (a soldier is about 14 tall); in orbit they are the space battle's own units.
+export const ORBIT = {
+  // the cloud deck's height over the ground at the battlefield's middle, and how far above it a climb may go
+  deck: 1150,
+  over: 220,
+  // a climb above the flier's usual ceiling is this much steeper (the way up is long)
+  climb: 2.4,
+  // cloud sheets round the deck (heights relative to it), their size in map widths, and their texture's repeats
+  sheets: [-170, -90, -20, 40],
+  sheetSize: 3,
+  sheetRepeat: 6,
+  // the screen turns white this far below the deck; held white this long while the battles swap, then clears in
+  // `fadeIn` seconds
+  white: 260,
+  hold: 0.35,
+  fadeIn: 0.9,
+  // in orbit: a craft from below comes out at this height, climbing; it starts burning in at `burnZ` and goes down
+  // at `downZ`; it may climb to `topZ`
+  entryZ: -650,
+  burnZ: -800,
+  downZ: -1150,
+  topZ: 1600,
+  // the planet: its radius, the height of its top, its colours (land, sea, cloud) and the glow of the land battle
+  planet: { radius: 120000, top: -3200, glow: 2600 },
+  stars: 2600,
+  // the player's craft: turn rates (radians/s at full stick), speed range (shares of its top speed), boost, and the
+  // chase camera (shares of the craft's size: behind, above, looking ahead)
+  turn: { yaw: 1.5, pitch: 1.7, response: 5, bank: 0.7, pitchLimit: 1.35 },
+  speed: { low: 0.25, cruise: 0.7, boost: 1.6, accel: 1.4 },
+  camera: { back: 9, up: 2.4, ahead: 30, follow: 9, near: 0.5, far: 60000, fov: 72 },
+  // mouse: radians of stick per pixel, and how fast the stick returns to the middle
+  mouse: { gain: 0.012, centre: 3.5 },
+  // guns: fire rate multiplier for the player's lasers (damage per shot divided by it), and the aim help cone
+  rapid: 3,
+  assist: 0.07,
+  // hits and explosions in orbit: flash sizes (space units) and how long they last
+  flash: { hit: 14, explosion: 60, big: 160, life: 0.45, pool: 96 }
+};
+
+// the light in orbit, blended into the land battle's own (so its sun keeps some of its colour)
+const SPACE_AMBIENT = new THREE.Color(0.3, 0.32, 0.4),
+  SPACE_SUN = new THREE.Color(1.15, 1.1, 1.02);
+
+const _forward = new THREE.Vector3(),
+  _position = new THREE.Vector3(),
+  _muzzle = new THREE.Vector3(),
+  _look = new THREE.Vector3(),
+  _inverse = new THREE.Matrix4();
+
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+// a target point for a shot fired at nothing (the space game's projectiles fly to a unit or a point)
+const pointTarget = (x, y, z) => ({
+  x,
+  y,
+  z,
+  dead: false,
+  free: true,
+  hitRadius: 0,
+  heading: 0,
+  speed: 0,
+  sizeClass: '',
+  player: { id: -1, team: { id: -1 } },
+  type: { name: '', categories: () => null, num: (key, fallback) => fallback }
+});
+
+const isMissile = proj => /MISSILE|TORPEDO|ROCKET|BOMB/i.test(proj.str('Projectile_Category') + ' ' + proj.name);
+
+export class OrbitFlight {
+  constructor(shooter) {
+    this.shooter = shooter;
+    // land: the land battle is drawn; rising: white, swapping up; orbit: the space battle is drawn; falling: white,
+    // swapping down
+    this.phase = 'land';
+    this.drawing = false;
+    // a climb arms the deck only after the flier has been below it (so coming down does not send it straight back)
+    this.armed = true;
+    this.parked = null;
+    this.craft = null;
+    this.squad = null;
+    this.phaseTime = 0;
+    this.stick = { x: 0, y: 0 };
+    this.mouseX = 0;
+    this.mouseY = 0;
+    this.flight = { heading: 0, pitch: 0, bank: 0, yawRate: 0, pitchRate: 0, throttle: ORBIT.speed.cruise, speed: 0 };
+    this.guns = [];
+    this.target = null;
+    this.whiteness = 0;
+    this.burn = 0;
+    this.sheets = null;
+    this.built = false;
+    this.overlays();
+    this.listen();
+  }
+
+  get world() {
+    return this.shooter.world;
+  }
+
+  get game() {
+    return this.shooter.game;
+  }
+
+  // the space battle overhead, when it is up and this screen runs it alone
+  get battle() {
+    const battle = this.shooter.sky?.space;
+    return battle && battle.ready && !battle.failed && !battle.net ? battle : null;
+  }
+
+  get available() {
+    return this.shooter.cfg.orbit !== false && !!this.battle;
+  }
+
+  // ---- land side ----
+
+  // the cloud deck's height (absolute, world units)
+  deckHeight() {
+    const sky = this.shooter.sky,
+      centre = sky?.center;
+    const ground = centre ? sky.ground(centre.x, centre.y) : 0;
+    return ground + ORBIT.deck;
+  }
+
+  // the flier's ceiling while the climb to orbit is open (absolute height), else null for its usual one
+  ceiling() {
+    return this.available ? this.deckHeight() + ORBIT.over : null;
+  }
+
+  // how much steeper a climb at height z goes (above the usual ceiling, towards the deck)
+  climbFactor(z, usualCeiling) {
+    return this.available && z > usualCeiling ? ORBIT.climb : 1;
+  }
+
+  // the player's flier, when they fly one
+  flier() {
+    const shooter = this.shooter,
+      ride = shooter.rideQ,
+      lead = ride && ride.members ? ride.members[0] : null;
+    return lead && !lead.dead && lead.pilot === shooter.A ? lead : null;
+  }
+
+  frame(real) {
+    this.phaseTime += real;
+    if (this.phase === 'land') this.landFrame(real);
+    else if (this.phase === 'rising') this.risingFrame();
+    else if (this.phase === 'orbit') this.orbitFrame(real);
+    else if (this.phase === 'falling') this.fallingFrame();
+    this.paintOverlays();
+  }
+
+  landFrame(real) {
+    const unit = this.available ? this.flier() : null;
+    if (!unit) {
+      this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
+      this.dark = 0;
+      this.showSheets(false);
+      return;
+    }
+    const deck = this.deckHeight(),
+      ground = heightAt(this.world.terrain, unit.x, unit.y),
+      usual = ground + 380,
+      height = unit.z;
+    this.showSheets(height > usual - 100, deck);
+    this.dark = clamp((height - usual) / (deck - usual), 0, 1);
+    const white = clamp((height - (deck - ORBIT.white)) / ORBIT.white, 0, 1);
+    this.whiteness = Math.max(white, this.whiteness - real / ORBIT.fadeIn);
+    if (height < deck - ORBIT.white) this.armed = true;
+    if (this.armed && height >= deck) this.goUp(unit);
+  }
+
+  // Cloud sheets over the whole battlefield round the deck (drawn on land only).
+  showSheets(on, deck) {
+    if (!on) {
+      if (this.sheets) this.sheets.visible = false;
+      return;
+    }
+    if (!this.sheets) this.makeSheets();
+    if (!this.sheets) return;
+    const sky = this.shooter.sky;
+    this.sheets.visible = true;
+    this.sheets.position.set(sky.center.x, sky.center.y, deck);
+  }
+
+  makeSheets() {
+    const scene = this.game.scene;
+    if (!scene) return;
+    const texture = new THREE.CanvasTexture(cloudCanvas(256, 1));
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(ORBIT.sheetRepeat, ORBIT.sheetRepeat);
+    const size = (this.shooter.sky.mapSide || 4000) * ORBIT.sheetSize,
+      group = new THREE.Group();
+    ORBIT.sheets.forEach((offset, index) => {
+      const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide, fog: false });
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material);
+      sheet.position.z = offset;
+      sheet.rotation.z = index * 0.7;
+      sheet.renderOrder = 10;
+      group.add(sheet);
+    });
+    group.name = 'orbit cloud deck';
+    scene.add(group);
+    this.sheets = group;
+  }
+
+  // ---- going up ----
+
+  goUp(unit) {
+    const battle = this.battle,
+      plan = battle.plan.find(entry => entry.S.side === unit.side);
+    if (!plan || !plan.player) {
+      // this side has no fleet overhead: the deck is as far as it goes
+      this.armed = false;
+      return;
+    }
+    this.build();
+    this.phase = 'rising';
+    this.phaseTime = 0;
+    this.whiteness = 1;
+    this.park(unit);
+    const shooter = this.shooter,
+      sky = shooter.sky;
+    // where the flier is, in the space battle (the land battle lies under the space battle's middle)
+    _inverse.copy(battle.landM).invert();
+    _position.set(unit.x, unit.y, sky.ground(sky.center.x, sky.center.y) + ORBIT.deck).applyMatrix4(_inverse);
+    const space = battle.w,
+      heading = wrapAngle(unit.heading - battle.theta),
+      x = clamp(_position.x, space.min.x + 200, space.max.x - 200),
+      y = clamp(_position.y, space.min.y + 200, space.max.y - 200);
+    this.spawnCraft(plan, x, y, heading);
+    if (!this.craft) {
+      this.unpark(unit, false);
+      this.phase = 'land';
+      this.armed = false;
+      return;
+    }
+    this.flight.heading = heading;
+    this.flight.pitch = 0.45;
+    this.flight.bank = 0;
+    this.flight.yawRate = this.flight.pitchRate = 0;
+    this.flight.throttle = ORBIT.speed.cruise;
+    this.flight.speed = this.topSpeed() * ORBIT.speed.cruise;
+    this.mouseX = this.mouseY = 0;
+    this.stick.x = this.stick.y = 0;
+  }
+
+  // the flier waits in the land battle, out of sight and out of reach, while its pilot is in orbit
+  park(unit) {
+    this.parked = unit;
+    unit.limbo = true;
+    unit.netHidden = true;
+    if (unit.holder) unit.holder.visible = false;
+  }
+
+  unpark(unit, place) {
+    unit.limbo = false;
+    unit.netHidden = false;
+    if (unit.holder) unit.holder.visible = true;
+    this.parked = null;
+    if (!place) return;
+    const battle = this.battle || this.lastBattle,
+      shooter = this.shooter,
+      top = (this.world.n - 1) * 20,
+      craft = this.craft;
+    const at = battle.toLand(craft.x, craft.y, 0, new THREE.Vector3());
+    unit.x = clamp(at.x, 80, top - 80);
+    unit.y = clamp(at.y, 80, top - 80);
+    unit.z = this.deckHeight() - 40;
+    unit.heading = wrapAngle(this.flight.heading + battle.theta);
+    shooter.yaw = unit.heading;
+    shooter.pitch = -0.45;
+    const air = shooter.A;
+    air.yaw = unit.heading;
+    air.pitch = -0.45;
+    air.v = Math.max(air.v || 0, unit.speed || 0);
+  }
+
+  // A fighter of the flier's side, put into the space battle under the player's control.
+  spawnCraft(plan, x, y, heading) {
+    const battle = this.battle,
+      squadronType = plan.squads[0] || null,
+      members = squadronType ? (squadronType.has('Squadron_Units') ? squadronType.list('Squadron_Units').map(name => db.type(name)).filter(Boolean) : [squadronType]) : [],
+      type = members[0];
+    this.craft = null;
+    this.squad = null;
+    if (!type) return;
+    battle.isolated(() => {
+      const squad = battle.w.spawn(type, plan.player, x, y, heading);
+      const unit = squad && (squad.fighters ? squad.fighters[0] : squad);
+      if (!unit) return;
+      // enemy pilots chase it like any of the sky battle's squadrons; it flies itself
+      if (squad.fighters) {
+        squad.direct = { throttle: 1, turn: 0, firing: false, target: null };
+        squad.skyPilot = { phase: 'pick', until: 0, alt: 0 };
+        squad.pilot = { squadStep() {}, wing: lead => ({ x: lead.x, y: lead.y, z: lead.z }) };
+        for (const other of squad.fighters.slice(1)) battle.w.removeUnit(other);
+        squad.fighters.length = 1;
+      }
+      unit.z = ORBIT.entryZ;
+      unit.orbitPlayer = true;
+      unit.pilot = this;
+      this.craft = unit;
+      this.squad = squad;
+    });
+    this.buildGuns();
+  }
+
+  topSpeed() {
+    const unit = this.craft;
+    return unit ? Math.max(60, unit.maxSpeed || 200) : 200;
+  }
+
+  risingFrame() {
+    if (this.phaseTime < ORBIT.hold) return;
+    this.enterOrbit();
+  }
+
+  enterOrbit() {
+    const battle = this.battle;
+    this.phase = 'orbit';
+    this.phaseTime = 0;
+    this.drawing = true;
+    this.lastBattle = battle;
+    // the space battle's scene leaves its place over the battlefield for the orbit view, at its own scale
+    battle.outer.remove(battle.inner);
+    battle.home = this.root;
+    battle.orbitView = this;
+    this.root.add(battle.inner);
+    battle.inner.updateMatrixWorld(true);
+    this.shooter.hud.style.visibility = 'hidden';
+    this.say('Orbit');
+  }
+
+  // ---- in orbit ----
+
+  orbitFrame(real) {
+    this.whiteness = Math.max(0, this.whiteness - real / ORBIT.fadeIn);
+    const craft = this.craft;
+    if (!craft) return;
+    if (craft.dead) return this.shotDown();
+    this.burn = clamp((ORBIT.burnZ - craft.z) / (ORBIT.burnZ - ORBIT.downZ), 0, 1);
+    if (craft.z <= ORBIT.downZ) this.goDown();
+  }
+
+  // The space battle steps the player's craft through this (its pilot): the flight and the guns.
+  fighterStep(unit, dt) {
+    if (unit !== this.craft || this.phase !== 'orbit') return;
+    const T = ORBIT.turn,
+      F = this.flight,
+      keys = this.shooter.keys;
+    // the stick: the mouse (or a test's stick) and the turn keys
+    const turnKeys = (held(keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(keys, 'SCROLL_LEFT') ? 1 : 0);
+    this.stick.x = clamp(this.stick.x + this.mouseX * ORBIT.mouse.gain, -1, 1);
+    this.stick.y = clamp(this.stick.y + this.mouseY * ORBIT.mouse.gain * (this.shooter.cfg.invert ? -1 : 1), -1, 1);
+    this.mouseX = this.mouseY = 0;
+    const yawInput = clamp(this.stick.x + turnKeys, -1, 1),
+      pitchInput = -this.stick.y;
+    const response = Math.min(1, dt * T.response);
+    F.yawRate += (-yawInput * T.yaw - F.yawRate) * response;
+    F.pitchRate += (pitchInput * T.pitch - F.pitchRate) * response;
+    const centre = Math.exp(-dt * ORBIT.mouse.centre);
+    this.stick.x *= centre;
+    this.stick.y *= centre;
+    F.heading = wrapAngle(F.heading + F.yawRate * dt);
+    F.pitch = clamp(F.pitch + F.pitchRate * dt, -T.pitchLimit, T.pitchLimit);
+    F.bank += (clamp(F.yawRate * T.bank, -1.1, 1.1) - F.bank) * response;
+    // throttle: W and S, boost on sprint
+    const throttleKeys = (held(keys, 'SCROLL_UP') ? 1 : 0) - (held(keys, 'SCROLL_DOWN') ? 1 : 0),
+      S = ORBIT.speed;
+    if (throttleKeys) F.throttle = clamp(F.throttle + throttleKeys * dt * 0.8, S.low, 1);
+    const boost = held(keys, 'SHOOTER_SPRINT'),
+      top = this.topSpeed(),
+      want = top * (boost ? S.boost : F.throttle);
+    F.speed += clamp(want - F.speed, -top * S.accel * dt, top * S.accel * dt);
+    const cosPitch = Math.cos(F.pitch);
+    _forward.set(Math.cos(F.heading) * cosPitch, Math.sin(F.heading) * cosPitch, Math.sin(F.pitch));
+    const space = this.battle.w;
+    unit.x = clamp(unit.x + _forward.x * F.speed * dt, space.min.x, space.max.x);
+    unit.y = clamp(unit.y + _forward.y * F.speed * dt, space.min.y, space.max.y);
+    unit.z = clamp(unit.z + _forward.z * F.speed * dt, ORBIT.downZ - 100, ORBIT.topZ);
+    unit.heading = F.heading;
+    unit.pitch = F.pitch;
+    unit.roll = F.bank;
+    unit.speed = F.speed;
+    unit.syncObj();
+    this.pickTarget(unit);
+    this.fireGuns(unit, dt);
+  }
+
+  // the space battle asks this of a piloted squadron's other fighters (there are none) and of its squad
+  squadStep() {}
+
+  // ---- guns ----
+
+  buildGuns() {
+    const unit = this.craft;
+    this.guns = [];
+    if (!unit) return;
+    for (const weapon of unit.weapons || []) {
+      if (!weapon || !weapon.proj || isMissile(weapon.proj)) continue;
+      const cycle = Math.max(0.12, weapon.recharge + (weapon.pulses - 1) * weapon.pulseDelay);
+      this.guns.push({ weapon, hardpoint: null, proj: weapon.proj, every: cycle / weapon.pulses / ORBIT.rapid, cooldown: 0, range: weapon.range || 800, damage: weapon.damage, damageType: weapon.damageType, muzzle: 0, sound: fireSound(unit.type, weapon.proj) });
+    }
+    for (const hardpoint of unit.hardpoints || []) {
+      if (!hardpoint.isWeapon || !hardpoint.proj || isMissile(hardpoint.proj)) continue;
+      const cycle = Math.max(0.12, (hardpoint.rechargeMin + hardpoint.rechargeMax) / 2 + (hardpoint.pulses - 1) * hardpoint.pulseDelay);
+      this.guns.push({ weapon: null, hardpoint, proj: hardpoint.proj, every: cycle / hardpoint.pulses / ORBIT.rapid, cooldown: 0, range: hardpoint.range || 800, damage: hardpoint.projDamage, damageType: hardpoint.damageType, muzzle: 0, sound: hardpoint.fireSfx || fireSound(unit.type, hardpoint.proj) });
+    }
+  }
+
+  // the enemy nearest the aim, within the aim help cone and in range
+  pickTarget(unit) {
+    const space = this.battle.w;
+    let best = null,
+      bestDot = Math.cos(ORBIT.assist);
+    for (const other of space.units) {
+      if (other.dead || !other.player || other.player.team === unit.player.team || other.player.id < 0) continue;
+      const dx = other.x - unit.x,
+        dy = other.y - unit.y,
+        dz = (other.z || 0) - unit.z,
+        distance = Math.hypot(dx, dy, dz) || 1;
+      if (distance > 1200) continue;
+      const dot = (dx * _forward.x + dy * _forward.y + dz * _forward.z) / distance;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = other;
+      }
+    }
+    this.target = best;
+  }
+
+  fireGuns(unit, dt) {
+    for (const gun of this.guns) gun.cooldown -= dt;
+    if (!this.shooter.fire) return;
+    const space = this.battle.w;
+    for (const gun of this.guns) {
+      if (gun.cooldown > 0) continue;
+      if (gun.hardpoint && !gun.hardpoint.alive) continue;
+      gun.cooldown = gun.cooldown < -gun.every ? gun.every : gun.cooldown + gun.every;
+      const muzzle = this.muzzleOf(unit, gun, _muzzle),
+        target = this.target,
+        aimAt = target && !target.dead ? pointTarget(target.x, target.y, target.z || 0) : pointTarget(unit.x + _forward.x * gun.range, unit.y + _forward.y * gun.range, unit.z + _forward.z * gun.range);
+      const fired = space.launch(gun.proj, unit, aimAt, null, muzzle.x, muzzle.y, muzzle.z, gun.damageType, 0, { range: gun.range * 1.1, damage: gun.damage, mult: 1 / ORBIT.rapid });
+      if (fired !== false && gun.sound) this.game.audio?.play(gun.sound);
+    }
+  }
+
+  muzzleOf(unit, gun, out) {
+    let local = null;
+    const index = gun.muzzle++;
+    if (gun.hardpoint) {
+      const list = gun.hardpoint.fireLocal;
+      local = (list && list.length ? list[index % list.length] : null) || gun.hardpoint.local;
+    } else if (gun.weapon) {
+      const list = gun.weapon.muzzles;
+      local = gun.weapon.fixed >= 0 ? list[gun.weapon.fixed] : list.length ? list[index % list.length] : null;
+    }
+    out.set(local ? local.x : 0, local ? local.y : 0, local ? local.z : 0).applyQuaternion(unit.obj.quaternion);
+    return out.add(_position.set(unit.x, unit.y, unit.z));
+  }
+
+  // ---- going down ----
+
+  goDown() {
+    this.phase = 'falling';
+    this.phaseTime = 0;
+    this.whiteness = 1;
+  }
+
+  fallingFrame() {
+    if (this.phaseTime < ORBIT.hold) return;
+    this.leaveOrbit(true);
+  }
+
+  // the player's craft was destroyed in orbit: the flier below is lost with it
+  shotDown() {
+    const unit = this.parked;
+    this.leaveOrbit(false);
+    if (unit && !unit.dead) this.world.die(unit, 'orbit');
+  }
+
+  leaveOrbit(place) {
+    const battle = this.lastBattle,
+      unit = this.parked;
+    if (unit) this.unpark(unit, place);
+    this.removeCraft();
+    if (battle) {
+      battle.orbitView = null;
+      battle.home = null;
+      this.root.remove(battle.inner);
+      battle.outer.add(battle.inner);
+      battle.inner.updateMatrixWorld(true);
+    }
+    this.drawing = false;
+    this.phase = 'land';
+    this.phaseTime = 0;
+    this.armed = false;
+    this.burn = 0;
+    this.shooter.hud.style.visibility = '';
+    this.game.gpu && (this.game.gpu.domElement.style.visibility = '');
+  }
+
+  removeCraft() {
+    const battle = this.lastBattle,
+      craft = this.craft,
+      squad = this.squad;
+    this.craft = null;
+    this.squad = null;
+    if (!battle || !craft) return;
+    battle.isolated(() => {
+      if (!craft.dead) battle.w.removeUnit(craft);
+      if (squad && squad !== craft) squad.dead = true;
+      battle.w.recountPop();
+    });
+  }
+
+  // the space battle lost the player's craft (instead of dropping it on the battlefield)
+  lost(unit) {
+    if (unit === this.craft && unit.obj) unit.obj.parent?.remove(unit.obj);
+  }
+
+  // ---- drawing the orbit view ----
+
+  build() {
+    if (this.built) return;
+    this.built = true;
+    this.scene = new THREE.Scene();
+    this.root = new THREE.Group();
+    this.root.name = 'orbit space battle';
+    // the battle's scene is laid out round the map's middle (see SkyBattle.start): put it back in space coordinates
+    this.root.position.set(this.battle.O.x, this.battle.O.y, 0);
+    this.scene.add(this.root);
+    this.camera = new THREE.PerspectiveCamera(ORBIT.camera.fov, 1, ORBIT.camera.near, ORBIT.camera.far);
+    this.camera.up.set(0, 0, 1);
+    this.backdrop = new THREE.Scene();
+    this.backCamera = new THREE.PerspectiveCamera(ORBIT.camera.fov, 1, 200, 2.5e6);
+    this.backCamera.up.set(0, 0, 1);
+    this.backdrop.add(this.makeStars());
+    const battle = this.battle;
+    this.planetCentre = new THREE.Vector3(battle.O.x, battle.O.y, ORBIT.planet.top - ORBIT.planet.radius);
+    const planet = this.makePlanet();
+    this.backdrop.add(planet.surface, planet.air);
+    this.planet = planet;
+    this.beams = new LaserBatch(1200, false);
+    this.kites = new LaserBatch(1200, true);
+    this.scene.add(this.beams.mesh, this.kites.mesh);
+    this.flashes = this.makeFlashes();
+    this.scene.add(this.flashes.points);
+    this.cameraAt = null;
+  }
+
+  makeStars() {
+    const count = ORBIT.stars,
+      positions = new Float32Array(count * 3),
+      colours = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const z = Math.random() * 2 - 1,
+        angle = Math.random() * Math.PI * 2,
+        ring = Math.sqrt(1 - z * z),
+        brightness = 0.35 + Math.random() ** 3 * 0.65,
+        warm = Math.random() * 0.15;
+      positions.set([Math.cos(angle) * ring * 1.5e6, Math.sin(angle) * ring * 1.5e6, z * 1.5e6], i * 3);
+      colours.set([brightness, brightness * (1 - warm * 0.3), brightness * (1 - warm)], i * 3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    const stars = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false, fog: false }));
+    stars.frustumCulled = false;
+    this.stars = stars;
+    return stars;
+  }
+
+  // The planet below: a sphere drawn with land, sea and clouds from noise, lit by the battle's sun, with a thin
+  // atmosphere at its rim and the land battle glowing and flickering on its surface right under the space battle.
+  makePlanet() {
+    const P = ORBIT.planet,
+      tint = this.landTint();
+    const uniforms = {
+      sunDir: lighting.sunDir,
+      landColor: { value: tint.land },
+      seaColor: { value: tint.sea },
+      battleAt: { value: new THREE.Vector3(this.planetCentre.x, this.planetCentre.y, P.top) },
+      battleReach: { value: P.glow },
+      flicker: { value: 0 },
+      time: { value: 0 }
+    };
+    const surface = new THREE.Mesh(
+      new THREE.SphereGeometry(P.radius, 160, 120),
+      new THREE.ShaderMaterial({ uniforms, vertexShader: PLANET_VERTEX, fragmentShader: PLANET_FRAGMENT, fog: false })
+    );
+    surface.position.copy(this.planetCentre);
+    const air = new THREE.Mesh(
+      new THREE.SphereGeometry(P.radius * 1.012, 160, 120),
+      new THREE.ShaderMaterial({
+        uniforms: { sunDir: lighting.sunDir, airColor: { value: tint.air } },
+        vertexShader: PLANET_VERTEX,
+        fragmentShader: AIR_FRAGMENT,
+        side: THREE.BackSide,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false
+      })
+    );
+    air.position.copy(this.planetCentre);
+    return { surface, air, uniforms };
+  }
+
+  // the planet's colours, from the land battle's own look (its fog colour), kept within believable ranges
+  landTint() {
+    const fog = this.game.scene?.fog?.color || this.game.map?.environment?.fog?.color,
+      base = fog && fog.isColor ? fog.clone() : new THREE.Color(0.55, 0.6, 0.7),
+      land = new THREE.Color(0.36, 0.34, 0.24).lerp(base, 0.35),
+      sea = new THREE.Color(0.05, 0.12, 0.26),
+      air = new THREE.Color(0.35, 0.55, 1.0).lerp(base, 0.25);
+    return { land, sea, air };
+  }
+
+  makeFlashes() {
+    const F = ORBIT.flash,
+      positions = new Float32Array(F.pool * 3),
+      sizes = new Float32Array(F.pool),
+      colours = new Float32Array(F.pool * 3);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    const material = new THREE.ShaderMaterial({
+      uniforms: { scale: { value: 600 } },
+      vertexShader: FLASH_VERTEX,
+      fragmentShader: FLASH_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    return { points, list: [], geometry };
+  }
+
+  // the space battle's hits and explosions while in orbit
+  flash(x, y, z, kind) {
+    const F = ORBIT.flash,
+      list = this.flashes?.list;
+    if (!list) return;
+    if (list.length >= F.pool) list.shift();
+    const size = kind === 'big' ? F.big : kind === 'explosion' ? F.explosion : F.hit;
+    list.push({ x, y, z, size, born: performance.now() });
+  }
+
+  stepFlashes() {
+    const F = ORBIT.flash,
+      { list, geometry } = this.flashes,
+      now = performance.now(),
+      positions = geometry.attributes.position.array,
+      sizes = geometry.attributes.size.array,
+      colours = geometry.attributes.color.array;
+    let count = 0;
+    for (const flash of list) {
+      const age = (now - flash.born) / 1000 / F.life;
+      if (age >= 1) continue;
+      const fade = 1 - age;
+      positions[count * 3] = flash.x;
+      positions[count * 3 + 1] = flash.y;
+      positions[count * 3 + 2] = flash.z;
+      sizes[count] = flash.size * (0.6 + age * 0.8);
+      colours[count * 3] = fade;
+      colours[count * 3 + 1] = fade * (0.7 - age * 0.3);
+      colours[count * 3 + 2] = fade * (0.35 - age * 0.25);
+      list[count++] = flash;
+    }
+    list.length = count;
+    geometry.setDrawRange(0, count);
+    for (const name of ['position', 'size', 'color']) geometry.attributes[name].needsUpdate = true;
+  }
+
+  // Every ship and bolt of the space battle at its own place and size, then the chase camera.
+  poseBattle() {
+    const space = this.battle.w;
+    for (const unit of space.units) {
+      if (unit.dead || !unit.obj) continue;
+      if (unit !== this.craft) unit.syncObj?.();
+      if (!unit.hyper) unit.obj.scale.setScalar(unit.scale || 1);
+      unit.obj.updateMatrix();
+    }
+    this.battle.inner.updateMatrixWorld(true);
+  }
+
+  drawBolts() {
+    const beams = this.beams,
+      kites = this.kites,
+      space = this.battle.w,
+      span = 1 / (ORBIT.camera.far - ORBIT.camera.near),
+      constants = db.constants;
+    beams.begin();
+    kites.begin();
+    for (const [batch, key] of [
+      [beams, 'Laser_Beam_Z_Scale_Factor'],
+      [kites, 'Laser_Kite_Z_Scale_Factor']
+    ]) {
+      const uniforms = batch.mesh.material.uniforms;
+      uniforms.depthSpan.value.set(span, ORBIT.camera.near * span);
+      uniforms.zScale.value = constants.num(key, key.includes('Beam') ? 8 : 1.2);
+    }
+    for (const projectile of space.projectiles) {
+      if (projectile.hidden || !(projectile.speed > 0)) continue;
+      const look = LaserBatch.lookOf(projectile.def);
+      if (!look) continue;
+      const length = Math.hypot(projectile.vx, projectile.vy, projectile.vz) || 1;
+      (look.kite ? kites : beams).add(projectile.x, projectile.y, projectile.z, projectile.vx / length, projectile.vy / length, projectile.vz / length, projectile.length || 10, projectile.width || 3, look);
+    }
+    beams.end();
+    kites.end();
+  }
+
+  placeCamera(real) {
+    const craft = this.craft,
+      C = ORBIT.camera,
+      camera = this.camera;
+    if (!craft || !craft.obj) return;
+    const size = Math.max(4, (craft.model?.radius || 6) * (craft.scale || 1)),
+      F = this.flight,
+      cosPitch = Math.cos(F.pitch);
+    _forward.set(Math.cos(F.heading) * cosPitch, Math.sin(F.heading) * cosPitch, Math.sin(F.pitch));
+    const want = _position.set(craft.x, craft.y, craft.z).addScaledVector(_forward, -C.back * size);
+    want.z += C.up * size;
+    if (!this.cameraAt) this.cameraAt = want.clone();
+    else this.cameraAt.lerp(want, Math.min(1, real * C.follow));
+    camera.position.copy(this.cameraAt);
+    _look.set(craft.x, craft.y, craft.z).addScaledVector(_forward, C.ahead * size);
+    camera.up.set(0, 0, 1).applyAxisAngle(_forward, -F.bank * 0.35);
+    camera.lookAt(_look);
+    camera.updateMatrixWorld();
+    this.backCamera.position.copy(camera.position);
+    this.backCamera.quaternion.copy(camera.quaternion);
+    this.backCamera.updateMatrixWorld();
+    this.stars.position.copy(camera.position);
+  }
+
+  // Draws the orbit view with the WebGL renderer (WebGPU's canvas is hidden meanwhile).
+  render(renderer, real) {
+    if (!this.built || !this.battle) return;
+    const gpu = this.game.gpu;
+    if (gpu) gpu.domElement.style.visibility = this.game.gpuOn ? 'hidden' : '';
+    const size = renderer.getSize(new THREE.Vector2()),
+      aspect = size.x / Math.max(1, size.y);
+    for (const camera of [this.camera, this.backCamera]) {
+      if (camera.aspect !== aspect) {
+        camera.aspect = aspect;
+        camera.updateProjectionMatrix();
+      }
+    }
+    this.poseBattle();
+    this.placeCamera(real);
+    this.drawBolts();
+    this.stepFlashes();
+    this.planet.uniforms.time.value += real;
+    this.planet.uniforms.flicker.value = 0.6 + 0.4 * Math.random();
+    if (!this.noShadow) this.noShadow = emptyShadow(renderer);
+    const clearColour = renderer.getClearColor(new THREE.Color()),
+      clearAlpha = renderer.getClearAlpha(),
+      restore = this.spaceLight();
+    renderer.autoClear = false;
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear();
+    renderer.render(this.backdrop, this.backCamera);
+    renderer.clearDepth();
+    renderer.render(this.scene, this.camera);
+    restore();
+    renderer.setClearColor(clearColour, clearAlpha);
+  }
+
+  // The land battle's lighting is shared by every model: its shadows, fog, fog of war and cloud shadows have no
+  // place up here (fog of war and cloud shadows are read by map position, and the space battle lies beyond the
+  // land map), and space is lit harder and colder. Set for the orbit view's draw, then put back.
+  spaceLight() {
+    const L = lighting,
+      saved = {
+        shadow: L.shadowOn.value,
+        fog: L.fogRange.value.clone(),
+        fow: L.fowSide.value,
+        cloud: L.cloudAt.value.clone(),
+        ambient: L.ambient.value.clone(),
+        sun: L.sunColor.value.clone(),
+        shadowMap: L.shadowMap.value
+      };
+    L.shadowOn.value = 0;
+    // the land's shadow map cannot be sampled in this pass (every lit model's draw fails): a small one of our own
+    L.shadowMap.value = this.noShadow;
+    L.fogRange.value.set(0, 0);
+    L.fowSide.value = 0;
+    L.cloudAt.value.z = 0;
+    L.ambient.value.copy(saved.ambient).lerp(SPACE_AMBIENT, 0.6);
+    L.sunColor.value.copy(saved.sun).lerp(SPACE_SUN, 0.5);
+    return () => {
+      L.shadowOn.value = saved.shadow;
+      L.fogRange.value.copy(saved.fog);
+      L.fowSide.value = saved.fow;
+      L.cloudAt.value.copy(saved.cloud);
+      L.ambient.value.copy(saved.ambient);
+      L.sunColor.value.copy(saved.sun);
+      L.shadowMap.value = saved.shadowMap;
+    };
+  }
+
+  // ---- screen overlays ----
+
+  overlays() {
+    const make = css => {
+      const element = document.createElement('div');
+      element.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0;' + css;
+      document.body.appendChild(element);
+      return element;
+    };
+    // the sky darkening towards space, from the top of the screen down
+    this.darkEl = make('z-index:38;background:linear-gradient(to bottom, rgba(2,4,14,0.95), rgba(4,10,30,0.55) 55%, rgba(10,20,50,0.1));');
+    // re-entry: hot glow round the edges
+    this.burnEl = make('z-index:38;background:radial-gradient(ellipse at center, rgba(255,140,40,0) 35%, rgba(255,110,30,0.55) 75%, rgba(255,200,120,0.9));mix-blend-mode:screen;');
+    // the cloud deck's white
+    const cloud = cloudCanvas(256, 0.5);
+    this.whiteEl = make('z-index:39;background-color:rgb(236,240,246);background-size:cover;');
+    this.whiteEl.style.backgroundImage = 'url(' + cloud.toDataURL() + ')';
+    this.noteEl = make('z-index:41;display:flex;align-items:flex-start;justify-content:center;padding-top:12vh;font:600 15px/1.2 sans-serif;letter-spacing:0.35em;text-transform:uppercase;color:#e6eefb;text-shadow:0 0 8px rgba(0,0,0,0.8);');
+    this.aimEl = make('z-index:41;display:flex;align-items:center;justify-content:center;');
+    this.aimEl.innerHTML = '<div style="width:28px;height:28px;border:2px solid rgba(160,220,255,0.85);border-radius:50%;box-shadow:0 0 6px rgba(120,200,255,0.6)"></div>';
+    this.altEl = make('z-index:41;font:12px/1.4 monospace;color:#bfe3ff;text-shadow:0 0 4px #000;inset:auto auto 6vh 3vw;');
+  }
+
+  say(text) {
+    this.noteEl.textContent = text;
+    this.noteAt = performance.now();
+  }
+
+  paintOverlays() {
+    const orbit = this.drawing;
+    this.darkEl.style.opacity = orbit ? 0 : (this.dark || 0) * 0.9;
+    this.whiteEl.style.opacity = Math.min(1, this.whiteness * 1.15);
+    this.burnEl.style.opacity = orbit ? this.burn * 0.9 : 0;
+    this.noteEl.style.opacity = this.noteAt && performance.now() - this.noteAt < 2500 ? 1 : 0;
+    this.aimEl.style.opacity = orbit && this.phase === 'orbit' ? 1 : 0;
+    const craft = this.craft;
+    if (orbit && craft) {
+      const ring = this.aimEl.firstChild;
+      ring.style.borderColor = this.target ? 'rgba(255,120,90,0.95)' : 'rgba(160,220,255,0.85)';
+      this.altEl.style.opacity = 1;
+      const toGround = Math.max(0, Math.round(craft.z - ORBIT.downZ)),
+        shield = craft.maxShield > 0 ? Math.round((100 * craft.shield) / craft.maxShield) + '%' : '-';
+      this.altEl.textContent = 'ORBIT  speed ' + Math.round(this.flight.speed) + '  to atmosphere ' + toGround + '  hull ' + Math.round((100 * craft.health) / Math.max(1, craft.maxHealth)) + '%  shield ' + shield;
+    } else this.altEl.style.opacity = 0;
+  }
+
+  listen() {
+    this.onMouse = event => {
+      if (!this.drawing || !document.pointerLockElement) return;
+      this.mouseX += event.movementX || 0;
+      this.mouseY += event.movementY || 0;
+    };
+    window.addEventListener('mousemove', this.onMouse, true);
+  }
+
+  dispose() {
+    window.removeEventListener('mousemove', this.onMouse, true);
+    if (this.phase !== 'land') this.leaveOrbit(false);
+    for (const element of [this.darkEl, this.burnEl, this.whiteEl, this.noteEl, this.aimEl, this.altEl]) element?.remove();
+    this.sheets?.parent?.remove(this.sheets);
+  }
+}
+
+// A depth texture with nothing in it, for the models' shadow lookups in the orbit view (shadows are off there).
+function emptyShadow(renderer) {
+  const depth = new THREE.DepthTexture(4, 4);
+  depth.compareFunction = THREE.LessEqualCompare;
+  const target = new THREE.WebGLRenderTarget(4, 4, { depthTexture: depth });
+  const previous = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  renderer.clear();
+  renderer.setRenderTarget(previous);
+  return depth;
+}
+
+// A tiling cloud texture: soft blobs of value noise, white with alpha (or opaque, alpha = 1 everywhere shaded).
+function cloudCanvas(size, alphaFloor) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d'),
+    image = context.createImageData(size, size),
+    grid = (cells, seed) => {
+      const values = new Float32Array(cells * cells);
+      let state = seed;
+      for (let i = 0; i < values.length; i++) {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        values[i] = state / 4294967296;
+      }
+      return (x, y) => {
+        const gx = (x / size) * cells,
+          gy = (y / size) * cells,
+          x0 = Math.floor(gx),
+          y0 = Math.floor(gy),
+          fx = gx - x0,
+          fy = gy - y0,
+          sx = fx * fx * (3 - 2 * fx),
+          sy = fy * fy * (3 - 2 * fy),
+          at = (i, j) => values[((j + cells) % cells) * cells + ((i + cells) % cells)];
+        const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx,
+          bottom = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+        return top + (bottom - top) * sy;
+      };
+    };
+  const octaves = [grid(4, 7), grid(8, 19), grid(16, 37), grid(32, 71)];
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let value = 0,
+        weight = 0.5,
+        total = 0;
+      for (const octave of octaves) {
+        value += octave(x, y) * weight;
+        total += weight;
+        weight *= 0.5;
+      }
+      value /= total;
+      const cover = Math.max(0, Math.min(1, (value - 0.38) * 2.6)),
+        index = (y * size + x) * 4,
+        shade = 215 + cover * 40;
+      image.data[index] = shade;
+      image.data[index + 1] = shade + 3;
+      image.data[index + 2] = shade + 8;
+      image.data[index + 3] = Math.round(255 * Math.max(alphaFloor === 1 ? 0 : alphaFloor, cover));
+    }
+  context.putImageData(image, 0, 0);
+  return canvas;
+}
+
+const PLANET_VERTEX = `
+varying vec3 vWorld;
+varying vec3 vNormal;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+
+const NOISE = `
+float hash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) {
+  float value = 0.0;
+  float weight = 0.5;
+  for (int i = 0; i < 5; i++) {
+    value += noise(p) * weight;
+    p *= 2.03;
+    weight *= 0.5;
+  }
+  return value;
+}`;
+
+const PLANET_FRAGMENT = `
+uniform vec3 sunDir;
+uniform vec3 landColor;
+uniform vec3 seaColor;
+uniform vec3 battleAt;
+uniform float battleReach;
+uniform float flicker;
+uniform float time;
+varying vec3 vWorld;
+varying vec3 vNormal;
+${NOISE}
+void main() {
+  vec3 normal = normalize(vNormal);
+  float continents = fbm(vWorld / 14000.0);
+  float detail = fbm(vWorld / 2600.0);
+  float isLand = smoothstep(0.47, 0.5, continents);
+  vec3 ground = mix(seaColor, landColor * (0.75 + 0.5 * detail), isLand);
+  float clouds = smoothstep(0.52, 0.72, fbm(vWorld / 5200.0 + vec3(time * 0.01, 0.0, 0.0)));
+  vec3 colour = mix(ground, vec3(0.92, 0.94, 0.97), clouds * 0.85);
+  float light = max(dot(normal, normalize(sunDir)), 0.0) * 0.95 + 0.06;
+  colour *= light;
+  float near = distance(vWorld, battleAt);
+  float glow = exp(-near / battleReach) * (0.5 + 0.5 * flicker) * (1.0 - clouds * 0.6);
+  colour += vec3(1.0, 0.55, 0.2) * glow * 0.9;
+  vec3 view = normalize(cameraPosition - vWorld);
+  float rim = pow(1.0 - max(dot(view, normal), 0.0), 4.0);
+  colour = mix(colour, vec3(0.45, 0.65, 1.0) * (light + 0.15), rim * 0.6);
+  gl_FragColor = vec4(colour, 1.0);
+}`;
+
+const AIR_FRAGMENT = `
+uniform vec3 sunDir;
+uniform vec3 airColor;
+varying vec3 vWorld;
+varying vec3 vNormal;
+void main() {
+  vec3 normal = normalize(vNormal);
+  vec3 view = normalize(cameraPosition - vWorld);
+  float edge = pow(1.0 - abs(dot(view, normal)), 3.0);
+  float light = max(dot(normal, normalize(sunDir)), 0.0) * 0.8 + 0.2;
+  gl_FragColor = vec4(airColor * edge * light * 1.4, edge);
+}`;
+
+const FLASH_VERTEX = `
+attribute float size;
+attribute vec3 color;
+uniform float scale;
+varying vec3 vColour;
+void main() {
+  vColour = color;
+  vec4 view = modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = clamp(size * scale / max(1.0, -view.z), 1.0, 256.0);
+  gl_Position = projectionMatrix * view;
+}`;
+
+const FLASH_FRAGMENT = `
+varying vec3 vColour;
+void main() {
+  vec2 offset = gl_PointCoord - 0.5;
+  float fall = exp(-dot(offset, offset) * 14.0);
+  gl_FragColor = vec4(vColour * fall * 1.6, fall);
+}`;

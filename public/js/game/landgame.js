@@ -3704,11 +3704,15 @@ export class LandGame {
       if (!this.shooter) this.extraBolts(cam);
       this.castShadows();
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
-      const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
-        off = fx ? fx.begin() : false;
-      R.clear();
-      draw(cam);
-      if (off) fx.end(cam);
+      const orbit = this.shooter?.orbit;
+      if (orbit && orbit.drawing) orbit.render(this.renderer, real);
+      else {
+        const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
+          off = fx ? fx.begin() : false;
+        R.clear();
+        draw(cam);
+        if (off) fx.end(cam);
+      }
       if (R === this.gpu) R.endFrame();
       if (this.sameFrame) this.sameFrame(cam);
     }

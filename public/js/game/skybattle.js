@@ -784,9 +784,9 @@ export class SkyBattle {
       });
     };
     const hooks = {
-      explosion: (x, y, z, size, big, file) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), big ? 1.4 : 1),
-      hit: (x, y, z, size, file) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1),
-      shieldHit: (x, y, z, target, file) => this.burstAt(burst, file, x, y, z, this.kOf(target), 1),
+      explosion: (x, y, z, size, big, file) => this.orbitView ? this.orbitView.flash(x, y, z, big ? 'big' : 'explosion') : this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), big ? 1.4 : 1),
+      hit: (x, y, z, size, file) => this.orbitView ? this.orbitView.flash(x, y, z, 'hit') : this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1),
+      shieldHit: (x, y, z, target, file) => this.orbitView ? this.orbitView.flash(x, y, z, 'hit') : this.burstAt(burst, file, x, y, z, this.kOf(target), 1),
       made: (file, x, y, z) => this.burstAt(burst, file, x, y, z, this.kNear(x, y, z), 1)
     };
     return new Proxy(hooks, { get: (t, k) => t[k] || (() => {}) });
@@ -817,6 +817,8 @@ export class SkyBattle {
   // A ship the space battle lost (inside a step): a fighter falls whole; a bigger hull breaks apart and its
   // pieces fall. A lost warship comes back later.
   died(u) {
+    // the player's craft in the orbit view does not fall onto the battlefield
+    if (u.orbitPlayer) return this.orbitView?.lost(u);
     const obj = u.obj;
     if (u.skyEngines) {
       u.skyEngines.gone = true;
@@ -907,15 +909,19 @@ export class SkyBattle {
       // The space game works out muzzle and hardpoint spots from its scene graph; under the sky's placement (a
       // scale, a turn and a height that differ a hair between screens) the rounding would differ and the screens'
       // battles drift apart. So it steps in plain space coordinates, off the placement.
-      this.outer.remove(this.inner);
+      // (in the orbit view the scene hangs in the orbit view's group instead)
+      const home = this.home || this.outer;
+      home.remove(this.inner);
       this.isolated(() => {
         for (let i = 0; i < n && this.w.paths.ready(); i++) this.oneTick();
       });
-      this.outer.add(this.inner);
+      home.add(this.inner);
       this.inner.updateMatrixWorld(true);
       this.quiet = false;
     }
     this.frameDt = dt;
+    // a player flying in the space battle sees it at its own scale (see orbitflight.js), not laid over the battlefield
+    if (this.orbitView) return;
     this.lower();
     this.voices();
     this.aim(dt);
