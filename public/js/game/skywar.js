@@ -11,6 +11,7 @@ import { boltLights } from '../model.js';
 import { boltTint } from './extrafx.js';
 import { Wrecks, crumple } from './landwreck.js';
 import { SkyBattle } from './skybattle.js';
+import { orbitalWanted } from './orbitlink.js';
 
 // The war in the sky over a Battlefront battle.
 //  - Dogfights: each side's starfighters (from its own space roster, so mods bring their own ships) chase and
@@ -20,6 +21,8 @@ import { SkyBattle } from './skybattle.js';
 //    ground. These hurt. The side behind on tickets gets them more often. The host decides them and sends them
 //    out, so every screen shows the same run.
 //  - Capital ships: each side's largest warship hangs in the sky behind its lines, trading turbolaser fire.
+// Over an Orbital Battlefront (see orbitlink.js) none of these: the sky holds the space battle's own ships, and
+// only the craft its sides send down fly over the battlefield (see orbitair.js).
 // Distances are world units (a soldier is about 14 units tall); times are seconds of game time.
 export const SKY = {
   perSide: 6,
@@ -311,10 +314,17 @@ export class SkyWar {
     }
     this.frame();
     // capital ships first: fighters launch from them, a few at a time
-    for (const S of this.sides) if (S.capital) this.capital(S);
-    for (const S of this.sides) for (let i = 0; i < SKY.perSide; i++) this.waiting.push({ S, at: i * SKY.launchGap + Math.random() });
+    if (!this.orbital) {
+      for (const S of this.sides) if (S.capital) this.capital(S);
+      for (const S of this.sides) for (let i = 0; i < SKY.perSide; i++) this.waiting.push({ S, at: i * SKY.launchGap + Math.random() });
+    }
     // the real space battle takes over the sky once it is up (until then, or if it cannot start, the sky's own)
     this.space = new SkyBattle(this);
+  }
+
+  // An Orbital Battlefront's sky (while its space battle is there to be in it).
+  get orbital() {
+    return orbitalWanted() && !this.game.shooterNet && !this.sh.netClient && !this.sh.link?.failed;
   }
 
   // The space battle is up: the sky's own dogfighters and capital ships leave it.
@@ -849,7 +859,7 @@ export class SkyWar {
   planRuns() {
     const w = this.world,
       sh = this.sh;
-    if (!this.on || sh.ended) return;
+    if (!this.on || sh.ended || this.orbital) return;
     for (const S of this.sides) {
       const type = S.fighters[0] || S.bombers[0];
       if (!type || !laserOf(type)) continue;

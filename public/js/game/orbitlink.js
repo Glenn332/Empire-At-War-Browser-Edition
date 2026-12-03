@@ -6,9 +6,10 @@
 //    controls); from the space deploy screen a button comes back to the surface
 //  - only the battle on screen is drawn and heard; the other keeps fighting
 // The ships seen over the battlefield are the frame's own, copied (see skymirror.js); a fighter can fly between
-// the two battles (see orbitcraft.js).
+// the two battles (see orbitcraft.js), and each side moves its squadrons between them (see orbitair.js).
 
 import { OrbitCraft } from './orbitcraft.js';
+import { OrbitAir } from './orbitair.js';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
 
@@ -46,6 +47,7 @@ export class OrbitLink {
     this.frameEl = null;
     this.space = null;
     this.craft = new OrbitCraft(this);
+    this.air = new OrbitAir(this);
     this.open();
   }
 
@@ -190,6 +192,7 @@ window.orbitalSpace = { db, orderMove };`;
     this.at = now;
     if (!this.ready || !this.backEl) return;
     this.craft.frame(dt);
+    this.air.frame();
     const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
@@ -197,6 +200,7 @@ window.orbitalSpace = { db, orderMove };`;
   dispose() {
     this.gone = true;
     this.craft.dispose();
+    this.air.dispose();
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

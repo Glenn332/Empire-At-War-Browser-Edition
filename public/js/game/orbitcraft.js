@@ -55,6 +55,32 @@ function modelScale() {
   return landScale;
 }
 
+// The land flight fields a craft flown by the land battle's AI needs (how high it flies and strafes, climbs, banks,
+// slows and speeds up), and each one's middle value over the install's own armed land fliers: a space craft has
+// none of them. Its reach is one too, always: a space craft's is in space distances.
+const FLIGHT = ['Hover_Offset', 'Prepare_Strafe_Height', 'Max_Lift', 'Bank_Turn_Angle', 'Min_Speed', 'Max_Rate_Of_Roll', 'OverrideAcceleration', 'OverrideDeceleration'];
+const REACH = ['Targeting_Max_Attack_Distance'];
+let flight = null;
+
+function landFlight() {
+  if (flight) return flight;
+  const seen = new Map([...FLIGHT, ...REACH].map(k => [k, []]));
+  for (const t of db.types.values()) {
+    if (!/flying/i.test(t.str('MovementClass')) || !t.has('Land_Model_Name') || !t.has('Projectile_Types') || t.parent) continue;
+    for (const k of seen.keys()) {
+      const v = parseFloat(t.str(k));
+      if (Number.isFinite(v)) seen.get(k).push(v);
+    }
+  }
+  flight = new Map();
+  for (const [k, list] of seen) {
+    if (!list.length) continue;
+    list.sort((a, b) => a - b);
+    flight.set(k, list[list.length >> 1]);
+  }
+  return flight;
+}
+
 export function landTypeOf(space) {
   if (!space) return null;
   const key = space.name.toUpperCase();
@@ -73,6 +99,7 @@ export function landTypeOf(space) {
     set('MovementClass', 'Flying');
     set('LandBehavior', [...new Set([...kinds, 'FLYING_LOCOMOTOR', 'UNIT_AI', 'REVEAL'])].join(', '));
     set('Scale_Factor', space.num('Scale_Factor', 1) * modelScale());
+    for (const [k, v] of landFlight()) if (REACH.includes(k) || !space.has(k)) set(k, v);
     db.types.set(t.name.toUpperCase(), t);
   }
   made.set(key, t);

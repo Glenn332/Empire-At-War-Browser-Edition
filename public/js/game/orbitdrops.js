@@ -34,7 +34,8 @@ export const DROP = {
 };
 
 // Ground fire on the way in: while a landing shuttle that came down from the space battle is on its way down
-// (its flight from there and its landing clip), enemy anti-air (units or structures) within `reach` times their weapon's reach of it fire up at it,
+// (its flight from there and its landing clip), enemy anti-air on the ground (units or structures; craft in the air
+// fight it as they fight anything) within `reach` times their weapon's reach of it fire up at it,
 // each every `every` seconds (give or take a fifth), doing `hit` times their shot's damage. Land units and seconds.
 export const DROP_AA = { reach: 2.5, every: 1.2, hit: 4 };
 
@@ -272,7 +273,7 @@ export class OrbitDrops {
       const at = this.drawnAt(t),
         next = (t.aaAt ||= new Map());
       for (const u of w.units) {
-        if (u.dead || u.limbo || u.inside || !u.weapon || u.side < 0 || u.x === undefined || !w.enemy(u, t.craft)) continue;
+        if (u.dead || u.limbo || u.inside || u.flies || !u.weapon || u.side < 0 || u.x === undefined || !w.enemy(u, t.craft)) continue;
         if (!w.antiAirOf(u)) continue;
         const sz = (u.z || 0) + (u.aimZ || 20),
           reach = (u.range || u.weapon.reach || 200) * DROP_AA.reach;
@@ -290,7 +291,7 @@ export class OrbitDrops {
       against = { side },
       cover = { guns: 0, dps: 0 };
     for (const u of w.units) {
-      if (u.dead || u.limbo || u.inside || !u.weapon || u.x === undefined || !w.enemy(u, against) || !w.antiAirOf(u)) continue;
+      if (u.dead || u.limbo || u.inside || u.flies || !u.weapon || u.x === undefined || !w.enemy(u, against) || !w.antiAirOf(u)) continue;
       const reach = (u.range || u.weapon.reach || 200) * DROP_AA.reach;
       if (Math.hypot(u.x - x, u.y - y) > reach) continue;
       cover.guns++;
