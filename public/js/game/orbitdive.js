@@ -3,7 +3,7 @@
 // craft flies. Never a drop straight down, which reads as a wreck falling out of the sky.
 // DIVE: how far down (space units) over how long (seconds), the steepest it gets (radians below level), how soon
 // it is that steep (seconds), and how far ahead it goes for each unit down
-export const DIVE = { depth: 700, time: 2.5, steep: 1.0, nose: 0.8, ahead: 0.55 };
+export const DIVE = { depth: 3200, time: 9, steep: 1.0, nose: 1.6, ahead: 0.55 };
 
 const ease = k => k * k * (3 - 2 * k);
 

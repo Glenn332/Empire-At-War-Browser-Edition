@@ -121,7 +121,7 @@ export class OrbitLink {
     this.reachModules();
   }
 
-  // The space game's own data, orders and troop bay, for what the land battle puts into its battle (drop ships and
+  // The space game's own data, orders, troop bay, models and lights, for what the land battle puts into its battle (drop ships and
   // their riders, see orbitdrops.js and orbitride.js): its modules are its own copies, so they are loaded in its
   // frame and handed over.
   reachModules() {
@@ -131,11 +131,12 @@ export class OrbitLink {
     script.textContent = `import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
 import { orderMove } from '${new URL('./orders.js', import.meta.url).href}';
 import { TroopBay } from '${new URL('./troopbay.js', import.meta.url).href}';
-window.orbitalSpace = { db, orderMove, TroopBay };`;
+import { loadModel, lighting, planetLighting } from '${new URL('../model.js', import.meta.url).href}';
+window.orbitalSpace = { db, orderMove, TroopBay, loadModel, lighting, planetLighting };`;
     doc.head.appendChild(script);
   }
 
-  // those, once loaded: { db, orderMove, TroopBay }
+  // those, once loaded: { db, orderMove, TroopBay, loadModel, lighting, planetLighting }
   get lib() {
     return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }

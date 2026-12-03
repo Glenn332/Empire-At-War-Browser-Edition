@@ -29,7 +29,10 @@ export const DROP = {
   // the riders' troop bay is never carried lower than this over the ground, and is kept `room` clear of the
   // warships drawn round it (land units)
   ride: 560,
-  room: 90
+  room: 90,
+  // the landing shuttle takes over at least this high over the ground (land units): the last of the way down, out
+  // of the cloud it came into at the end of its dive (see orbitride.js), is a long one
+  entry: 2200
 };
 
 // Ground fire on the way in: while a landing shuttle that came down from the space battle is on its way down
@@ -236,7 +239,10 @@ export class OrbitDrops {
       // the dive out of the battle (see orbitdive.js), then the landing shuttle takes over from where it is drawn
       if (!diveStep(u, dt)) continue;
       this.drops.splice(i, 1);
-      const at = this.battle.drawnOver(u);
+      const at = this.battle.drawnOver(u),
+        T = this.battle.sky.world.terrain,
+        S = this.battle.sky.mapSide;
+      at.z = Math.max(at.z, heightAt(T, Math.max(0, Math.min(S, at.x)), Math.max(0, Math.min(S, at.y))) + DROP.entry);
       D.last = { x: at.x, y: at.y, z: at.z };
       // out of the space battle (its copy over the battlefield goes quietly)
       u.leftSpace = true;

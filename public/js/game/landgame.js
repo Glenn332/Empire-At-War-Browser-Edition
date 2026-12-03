@@ -3572,6 +3572,8 @@ export class LandGame {
           s = st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1;
         lighting.fogRange.value.set(((1 - a) * F.start + a * (F.end - 0.0001)) * s, F.end * s);
       } else lighting.fogRange.value.set(0, 0);
+      // (a mode laying its own weather over the map's, e.g. cloud a craft comes down through, see orbitride.js)
+      this.fogOver?.(lighting.fogTint.value, lighting.fogRange.value);
     }
     {
       const L = bombardLightsNow(w, this.view.x, this.view.y),
