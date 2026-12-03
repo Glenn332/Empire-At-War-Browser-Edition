@@ -227,6 +227,37 @@ export class OrbitDrops {
     }
   }
 
+  // How much enemy anti-air fire (damage per second) a shuttle coming down at (x, y) would take: every enemy
+  // anti-air unit or structure that would reach it there, by its shot's damage and how often it fires up.
+  threatAt(side, x, y) {
+    const w = this.battle.sky.world,
+      against = { side };
+    let total = 0;
+    for (const u of w.units) {
+      if (u.dead || u.limbo || u.inside || !u.weapon || u.x === undefined || !w.enemy(u, against) || !w.antiAirOf(u)) continue;
+      const reach = (u.range || u.weapon.reach || 200) * DROP_AA.reach;
+      if (Math.hypot(u.x - x, u.y - y) > reach) continue;
+      total += ((u.weapon.damage || u.weapon.proj?.num('Projectile_Damage', 0) || 0) * DROP_AA.hit) / DROP_AA.every;
+    }
+    return total;
+  }
+
+  // The landing zone a side's own waves should take: the least covered by enemy anti-air, the zones equally
+  // safe taken in turn from `turn` (so waves still spread over them).
+  safestZone(side, zones, turn) {
+    let best = null,
+      least = Infinity;
+    for (let k = 0; k < zones.length; k++) {
+      const z = zones[(turn + k) % zones.length],
+        threat = this.threatAt(side, z.x, z.y);
+      if (threat < least - 1e-6) {
+        least = threat;
+        best = z;
+      }
+    }
+    return best;
+  }
+
   // Where a descending shuttle is drawn: the middle of its bones (its holder carries the landing clip's offset).
   drawnAt(t) {
     const c = this.battle.sky.sh.waves?.centroid?.(t, _at);

@@ -246,6 +246,14 @@ export class ShuttleWaves {
       .sort((a, b) => (home ? Math.hypot(a.x - home.x, a.y - home.y) - Math.hypot(b.x - home.x, b.y - home.y) : 0));
   }
 
+  // The next zone for a side's own waves: in turn; over a full space battle, whose drops come down through
+  // enemy anti-air fire, the safest of them (see orbitdrops.js).
+  zoneFor(side, zones) {
+    this.turn = ((this.turn ?? -1) + 1) % zones.length;
+    const drops = !this.sh.game.shooterNet && this.sh.sky?.space?.drops;
+    return (drops && drops.safestZone(side, zones, this.turn)) || zones[this.turn];
+  }
+
   near(list, p) {
     if (!p) return null;
     let best = null,
@@ -283,7 +291,7 @@ export class ShuttleWaves {
     let pick = null;
     for (const e of rest) {
       let z = e.who !== 'bot' && e.point ? this.near(zones, e.point) || e.point : null;
-      if (!z && zones.length) z = e.car ? zones[Math.floor(Math.random() * zones.length)] : (pick ||= zones[(this.turn = ((this.turn ?? -1) + 1) % zones.length)]);
+      if (!z && zones.length) z = e.car ? zones[Math.floor(Math.random() * zones.length)] : (pick ||= this.zoneFor(side, zones));
       if (!z) {
         this.direct(side, e);
         continue;
