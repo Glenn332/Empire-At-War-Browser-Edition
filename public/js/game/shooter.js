@@ -320,6 +320,7 @@ const SHOOTER_CSS = `
 .sh-dmg.kill { color: #ff5a3c; font-size: calc(19px * var(--eaw-k, 1)); }
 .sh-hit.kill svg { transform: scale(1.2); }
 @keyframes sh-pop { from { transform: scale(1.35); } to { transform: scale(1); } }
+.hud-hidden .sh-hud, .hud-hidden .sh-tickets, .hud-hidden .sh-banner, .hud-hidden .sh-hints { display: none !important; }
 .sh-banner.show { animation: sh-fade 3.2s linear forwards; }
 @keyframes sh-fade { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
 .sh-vig { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(150,0,0,.5) 85%, rgba(110,0,0,.8) 100%); }
@@ -8307,6 +8308,10 @@ export class Shooter {
       }
       e.stopImmediatePropagation();
       e.preventDefault();
+      if (pressed(e, 'TOGGLE_HUD')) {
+        if (!e.repeat) document.body.classList.toggle('hud-hidden');
+        return;
+      }
       this.keys.add(e.code);
       if (e.repeat) return;
       if (pressed(e, 'SHOOTER_JUMP')) {
@@ -9355,6 +9360,7 @@ export class Shooter {
       document.head.appendChild(st);
     }
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
+    this.hud.classList.add('sh-hud');
     this.cross = el('div', 'position:absolute;left:50%;top:50%;line-height:0', this.hud);
     this.vhud = el('div', '', this.hud);
     this.vhud.className = 'sh-vhud';

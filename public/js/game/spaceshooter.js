@@ -288,6 +288,7 @@ function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.t
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
+.hud-hidden .ss-card, .hud-hidden .ss-ann { display: none !important; }
 .ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
 .ss-card { position: fixed; right: 28px; top: 120px; width: 360px; max-height: calc(100vh - 150px); overflow: hidden; box-sizing: border-box; z-index: 61; padding: 12px 18px; font: 500 11px ${FONT}; color: #eef3f8; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid #eef3f8; pointer-events: none; }
@@ -385,7 +386,8 @@ const FOOT_HELP = [
   ['Left button', 'Fire'],
   ['E', 'Board the fighter or bomber in front of you'],
   ['Enter', 'Back to the ship list'],
-  ['H', 'Show or hide these controls']
+  ['I', 'Show or hide these controls'],
+    ['H', 'Hide or show the HUD']
 ];
 const FOOT_PAD_HELP = [
   ['Left stick', 'Walk (L3 to run)'],
@@ -419,7 +421,8 @@ const HELP = {
     ['E (slow, in your hangar)', 'Land on a free pad'],
     ['Enter', 'Change ship'],
     ['L / scroll far out', 'Tactical view (with overlord mode on)'],
-    ['H', 'Show or hide these controls']
+    ['I', 'Show or hide these controls'],
+    ['H', 'Hide or show the HUD']
   ],
   ship: [
     ['E / Q', 'Throttle step up / down'],
@@ -445,7 +448,8 @@ const HELP = {
     ['Shift + arrow', 'All power to that system'],
     ['Enter', 'Change ship'],
     ['L / scroll far out', 'Tactical view (with overlord mode on)'],
-    ['H', 'Show or hide these controls']
+    ['I', 'Show or hide these controls'],
+    ['H', 'Hide or show the HUD']
   ]
 };
 
@@ -909,6 +913,9 @@ export class SpaceShooter {
     const first = !this.keys.has(e.code);
     this.keys.add(e.code);
     if (!first || e.repeat) return;
+    // The space UI already toggles the HUD on H; I shows the controls card, as in land Battlefront.
+    if (pressed(e, 'TOGGLE_HUD')) return;
+    if (pressed(e, 'SHOOTER_CONTROLS')) return this.toggleHelp();
     if (this.state === 'foot') return this.footPress(e.code);
     if (this.ov.keyPress(e.code)) return;
     this.press(e.code, e.shiftKey);
@@ -1022,7 +1029,6 @@ export class SpaceShooter {
     const fighter = this.kind === 'fighter';
     const k = code.replace(/^Key/, '').replace(/^Digit/, '');
     if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
-    if (k === 'H') return this.toggleHelp();
     if (code === 'ArrowLeft') return this.power(0, shift);
     if (code === 'ArrowUp') return this.power(1, shift);
     if (code === 'ArrowRight') return this.power(2, shift);
@@ -2408,7 +2414,6 @@ export class SpaceShooter {
     if (!F) return;
     if (code === 'KeyE') return this.board(F.near);
     if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
-    if (code === 'KeyH') return this.toggleHelp();
   }
 
   board(i) {
@@ -5480,7 +5485,7 @@ export class SpaceShooter {
 
   drawFeed(g, W, H) {
     const now = performance.now();
-    if (!this.help && this.state !== 'dead') keyTip(g, 'H', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    if (!this.help && this.state !== 'dead') keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;
