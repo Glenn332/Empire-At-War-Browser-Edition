@@ -23,9 +23,12 @@ const storedHeadphones = () => {
 };
 
 const release = el => {
+  el.onended = el.onerror = null;
   el.pause();
-  el.src = '';
+  el.removeAttribute('src');
   el.node?.disconnect();
+  if (el.blobUrl) URL.revokeObjectURL(el.blobUrl);
+  el.blobUrl = null;
 };
 
 export class Audio {
@@ -224,6 +227,7 @@ export class Audio {
   reset() {
     this.stopLoops();
     this.stopMusic();
+    this.musicHeld = false;
     this.speech?.clear(false);
     if (this.speech) this.speech.suspended = 0;
     this.hud = [];
@@ -268,7 +272,10 @@ export class Audio {
       this.master.connect(this.ctx.destination);
       this.master.gain.value = this.masterVolume;
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state === 'suspended' && !this.musicHeld) this.ctx.resume();
+    // music the browser would not start before the first click starts with it
+    const el = this.music;
+    if (el && el.paused && el.blobUrl && !el.ended && !this.musicHeld) el.play().catch(() => {});
   }
 
   async buffer(file, language = activeLanguage) {
@@ -838,6 +845,7 @@ export class Audio {
     }
     el.onended = () => {
       if (this.once) {
+        release(el);
         if (this.music === el) {
           this.music = null;
           this.musicEvent = null;
@@ -846,17 +854,48 @@ export class Audio {
         this.playlist = [];
       } else this.nextTrack();
     };
+    // A track that will not play is skipped; it leaves the playlist only when the file is absent or failed twice,
+    // so one bad read does not silence a song for the rest of the session.
     el.onerror = () => {
       if (this.music !== el) return;
-      missing.add(file.toUpperCase());
+      const failed = (this.musicFailures ||= new Map()),
+        k = file.toUpperCase(),
+        n = (failed.get(k) || 0) + 1;
+      failed.set(k, n);
+      if (n >= 2) missing.add(k);
       this.nextTrack();
     };
     this.music = el;
     mediaUrl('Data/Audio/Music/' + file).then(src => {
-      if (this.music !== el) return;
+      if (this.music !== el) {
+        if (src) URL.revokeObjectURL(src);
+        return;
+      }
+      if (!src) {
+        missing.add(file.toUpperCase());
+        this.nextTrack();
+        return;
+      }
+      el.blobUrl = src;
       el.src = src;
-      el.play().catch(() => {});
+      if (!this.musicHeld) el.play().catch(() => {});
     });
+  }
+
+  // A battle in a frame over this page (multiplayer or story battle): this page goes quiet until it closes.
+  hold() {
+    this.musicHeld = true;
+    this.music?.pause();
+    this.setLoops([]);
+    if (this.ctx?.state === 'running') this.ctx.suspend().catch(() => {});
+  }
+  // Whatever music is current when the frame closes plays on, even if the track changed or was still loading when
+  // the battle opened.
+  release() {
+    this.musicHeld = false;
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    const el = this.music;
+    if (el && el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
   }
 
   setMusicVolume(v) {
@@ -891,8 +930,7 @@ export class Audio {
   }
   stopMusic() {
     if (this.music) {
-      this.music.pause();
-      this.music.node?.disconnect();
+      release(this.music);
       this.music = null;
     }
     this.playlist = [];

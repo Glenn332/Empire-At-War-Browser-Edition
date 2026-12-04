@@ -3,6 +3,7 @@ import { linkedTacticalSetup, linkedMapLoaded, finishLinkedTactical } from './li
 import { snapshotGalaxy } from './galaxy.js';
 import { StoryFlags } from './storyflags.js';
 import { ownCopy } from './plainobject.js';
+import { startStrategicMusic } from './galacticmusic.js';
 export async function launchLinkedMission(game, request) {
   if (game.linkedMission) return false;
   const session = linkedTacticalSetup(game, request);
@@ -20,12 +21,7 @@ export async function launchLinkedMission(game, request) {
   game.keys.clear();
   game.mouse.in = false;
   game.setUIPause('linked-tactical', true);
-  session.music = game.audio?.music;
-  session.musicPlaying = !!session.music && !session.music.paused;
-  session.audioRunning = game.audio?.ctx?.state === 'running';
-  session.music?.pause();
-  game.audio?.setLoops([]);
-  game.audio?.ctx?.suspend();
+  game.audio?.hold?.();
   const frame = (session.frame = document.createElement('iframe'));
   frame.title = 'Tactical battle';
   frame.allow = 'autoplay';
@@ -97,10 +93,10 @@ function closeLinkedDocument(game, session) {
   session.frame.remove();
   for (const [element, inert] of session.coveredElements || []) element.inert = inert;
   game.setUIPause('linked-tactical', false);
-  if (session.audioRunning) game.audio?.ctx?.resume();
-  if (session.musicPlaying && game.audio?.music === session.music) session.music.play().catch(() => {});
+  game.audio?.release?.();
   if (game.fadeEl) game.fadeEl.style.opacity = '0';
   game.modeSuspended = false;
+  startStrategicMusic(game);
   game.last = performance.now();
   game.fit();
   requestAnimationFrame(game.frame);

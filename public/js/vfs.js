@@ -153,10 +153,19 @@ export async function fetchText(path) {
 }
 
 export const assetUrl = url;
+// A whole media file in memory, as an object URL (null when there is no such file). Streaming a track instead would
+// compete with the asset loads of a battle or galaxy for the service worker, and a stalled read mid-song cut it off.
+// The caller revokes the URL when the track is done.
+const MEDIA_TYPES = { MP3: 'audio/mpeg', WAV: 'audio/wav', OGG: 'audio/ogg' };
 export async function mediaUrl(path) {
   const o = await overlay,
-    b = o ? await o.read(keyOf(path)) : undefined;
-  return b ? URL.createObjectURL(new Blob([b])) : url(path);
+    type = MEDIA_TYPES[String(path).split('.').pop().toUpperCase()] || '';
+  let b = o ? await o.read(keyOf(path)) : undefined;
+  if (b === undefined) {
+    const r = await fetch(url(path)).catch(() => null);
+    b = r && there(r) ? await r.arrayBuffer().catch(() => null) : null;
+  }
+  return b && b.byteLength ? URL.createObjectURL(new Blob([b], { type })) : null;
 }
 export const loadedMods = () => overlay.then(o => (o ? o.names : []));
 export function fetchGameFile(path) {
