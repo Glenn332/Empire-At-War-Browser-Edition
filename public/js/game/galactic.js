@@ -2059,9 +2059,12 @@ export class GalacticGame {
         if (e.deltaY < 0) {
           if (zoomed) this.openBaseLayout();
           if (!out) return;
-          if (this.hover >= 0) this.select(this.hover);
-          if (this.selected >= 0) this.zoomIn(this.selected);
-          else if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
+          // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
+          if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
+          else {
+            if (this.hover >= 0) this.select(this.hover);
+            if (this.selected >= 0) this.zoomIn(this.selected);
+          }
         } else if (zoomed) this.zoomOut();
         else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
       },
