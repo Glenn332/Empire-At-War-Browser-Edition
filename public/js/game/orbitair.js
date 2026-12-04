@@ -19,6 +19,11 @@ import { diveStart, diveStep } from './orbitdive.js';
 // middle of the fight; apart: how far apart a squadron's craft come in)
 const SPLIT = { first: 20, every: 8, batch: 4, base: 0.3, behind: 0.2, match: 0.15, short: 0.15, most: 0.6, out: 500, inside: 1.5, rim: 450, apart: 60 };
 
+// HIGH: how the land battle flies them (see land.js fly): `cruise` world units over the ground, the same whether
+// it attacks or not (a land flier dips to strafe; a starfighter keeps its height and fires down), over the ground
+// smoothed `ahead` world units ahead, closing `follow` of the gap a second, its nose `pitch` at most up or down
+const HIGH = { cruise: 260, ahead: 260, follow: 1.2, pitch: 0.25 };
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export class OrbitAir {
@@ -198,6 +203,8 @@ export class OrbitAir {
       made.noAI = false;
       u.health = Math.max(1, u.maxHealth * wear[i]);
       u.fromSpace = { type: q.type };
+      u.lift = HIGH.cruise;
+      u.steady = HIGH;
       G.units.push(u);
     }
     if (!G.units.length) return;

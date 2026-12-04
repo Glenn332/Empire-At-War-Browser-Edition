@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { db, skirmishStation } from '../gamedata.js';
+import { db } from '../gamedata.js';
 import { loadMap, skirmishMaps } from '../ted.js';
 import { preloadModels } from '../model.js';
-import { World, Team, Player, modelsForType, resetEntityIds, buildListFor } from './sim.js';
+import { World, Team, Player, modelsForType, resetEntityIds } from './sim.js';
 import { simRandomState, setSimRandomState, seedSim, simRandom } from './simrandom.js';
 import { orderMove } from './orders.js';
 import { loadPrioritySets } from './priorities.js';
@@ -61,10 +61,9 @@ export const SPACE = {
   // The fighters (three squadrons a side, launched one every `launch` seconds and replaced when lost) fight in the
   // space battle's middle, drawn over the battlefield's, flying out from their capital ship's hull.
   fleet: { capitals: 1, frigates: 3 },
-  // The full battle: over an Orbital Battlefront, the space game's own battle on its whole map (copied, see
-  // skymirror.js), its `capitals` and `frigates` first warship types loaded ahead. Over the battlefield only the
-  // part of it round the battle's middle is drawn (warships and fighters drawn within `margin` world units of the
-  // battlefield; stations never).
+  // The full battle: over an Orbital Battlefront, the space game's own battle on its whole map, fought in orbit
+  // (see skymirror.js: none of its ships are drawn here), its map laid over the battlefield; `margin`: how far
+  // (world units) past the battlefield a point of it still counts as over it.
   full: { frigates: 3, capitals: 1, margin: 600 },
   // (drawn `inset` world units inside their edge: the battlefield's edge is where the scene ends)
   duels: { apart: 3600, gap: 0.65, inset: 450 },
@@ -382,8 +381,8 @@ export class SkyBattle {
     if (plan.some(p => !p.ships.length)) throw new Error('a side has no warships');
     const names = new Set(),
       types = new Set();
-    for (const p of plan) for (const t of [...p.ships, ...p.squads]) modelsForType(t, null, names, types);
-    if (info.full) for (const t of this.fullTypes(map, plan)) modelsForType(t, null, names, types);
+    // (over an Orbital Battlefront none of the space battle's ships are drawn here, see skymirror.js)
+    if (!info.full) for (const p of plan) for (const t of [...p.ships, ...p.squads]) modelsForType(t, null, names, types);
     await preloadModels([...names].filter(Boolean));
     if (this.gone) return;
     const nothing = new Proxy({}, { get: () => () => {} });
@@ -460,34 +459,8 @@ export class SkyBattle {
     return !this.net && orbitalWanted() && !this.link?.failed;
   }
 
-  // Each side's station marker on the map (TEAM_00_..., TEAM_01_...), by team.
-  stationMarks(map) {
-    const marks = [];
-    for (const o of map.objects) {
-      const n = o.role ? `TEAM_${String(o.team).padStart(2, '0')}_${o.role}` : o.type.name.toUpperCase(),
-        m = /^TEAM_(\d\d)_.*SPACE_STATION$/.exec(n);
-      if (m && !marks[+m[1]]) marks[+m[1]] = o;
-    }
-    return marks;
-  }
-
-  // Everything the full battle may field, loaded ahead: each side's stations at every level and what they build.
-  fullTypes(map, plan) {
-    const marks = this.stationMarks(map),
-      out = new Set();
-    plan.forEach((p, i) => {
-      const faction = this.game.factions[p.S.side],
-        first = skirmishStation(faction, marks[i]?.type) || skirmishStation(faction);
-      for (let st = first, guard = 0; st && guard < 8; st = db.type(st.str('Next_Level_Base')), guard++) {
-        out.add(st);
-        for (const t of buildListFor(st, faction)) out.add(t);
-      }
-    });
-    return [...out];
-  }
-
-  // Over an Orbital Battlefront the space battle is the space game's own (see orbitlink.js): the sky battle's World
-  // holds a copy of it (see skymirror.js), laid over the battlefield as the full battle is.
+  // Over an Orbital Battlefront the space battle is the space game's own (see orbitlink.js), its map laid over the
+  // battlefield (see skymirror.js).
   openMirror() {
     const mirror = new SkyMirror(this, this.link);
     if (!mirror.open()) throw new Error('the space battle has no stations to lay over the battlefield');
@@ -1748,8 +1721,7 @@ export class SkyBattle {
   lower() {
     for (const u of this.w.units) {
       if (u.dead || !u.obj) continue;
-      // (a transport the player rides is not drawn: the troop bay they stand in is its inside, see orbitdrops.js)
-      if (this.full && !(u.obj.visible = this.overField(u) && !u.mirrorOf?.ridden)) continue;
+      if (this.full && !(u.obj.visible = this.overField(u))) continue;
       u.isFighter ? this.placeFighter(u, true) : this.placeShip(u);
     }
   }

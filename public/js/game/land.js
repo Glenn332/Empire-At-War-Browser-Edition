@@ -6125,7 +6125,7 @@ export class LandWorld {
       smoke: 0
     });
     const place = () => {
-      u.z = heightAt(this.terrain, u.x, u.y) + A.alt;
+      u.z = (u.steady && A.ground !== undefined ? A.ground : heightAt(this.terrain, u.x, u.y)) + A.alt;
       u.holder.position.set(u.x, u.y, u.z);
       u.holder.quaternion
         .copy(_turn.setFromAxisAngle(_Z, u.heading + Math.PI / 2))
@@ -6216,11 +6216,26 @@ export class LandWorld {
     u.x += Math.cos(u.heading) * go;
     u.y += Math.sin(u.heading) * go;
     A.alt = near(A.alt, wantAlt, A.climb * dt);
-    A.pitch = near(A.pitch, Math.atan2(was - A.alt, Math.max(1, go)), 2 * dt);
+    let rise = A.alt - was;
+    if (u.steady) {
+      // A craft that keeps its height over the land as a whole (one flown down from a space battle, see
+      // orbitair.js): it follows the ground under and ahead of it smoothed (`ahead` world units out, closing
+      // `follow` of the gap a second, never under it), so it rides over hills instead of every bump, its nose
+      // with its climb as it is drawn, `pitch` at most.
+      const S = u.steady,
+        c = Math.cos(u.heading),
+        s = Math.sin(u.heading),
+        under = heightAt(this.terrain, u.x, u.y),
+        want = Math.max(under, heightAt(this.terrain, u.x + c * S.ahead, u.y + s * S.ahead), heightAt(this.terrain, u.x + c * S.ahead * 2, u.y + s * S.ahead * 2)),
+        from = A.ground ?? want;
+      A.ground = Math.max(under, from + (want - from) * Math.min(1, dt * S.follow));
+      rise = A.ground + A.alt - (from + was);
+      A.pitch = near(A.pitch, Math.max(-S.pitch, Math.min(S.pitch, Math.atan2(-rise, Math.max(1, go)))), dt);
+    } else A.pitch = near(A.pitch, Math.atan2(was - A.alt, Math.max(1, go)), 2 * dt);
     if (dt > 0) {
       A.vx = (Math.cos(u.heading) * go) / dt;
       A.vy = (Math.sin(u.heading) * go) / dt;
-      A.vz = (A.alt - was) / dt;
+      A.vz = rise / dt;
     }
     this.setAnim(u, 'move');
     if (u.health < u.maxHealth * 0.5 && this.onFx && u.seen !== false && (A.smoke -= dt) <= 0) {
