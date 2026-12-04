@@ -37,7 +37,7 @@ export class Cinematic {
     this.savedFov = R.camera.fov;
     this.savedNear = R.camera.near;
     this.savedFar = R.camera.far;
-    R.cameraOverride = dt => this.frame(dt);
+    R.cameraOverride = this.override = dt => this.frame(dt);
     g.ui.select([], false);
     g.ui.arm(null);
     this.shot = null;
@@ -50,7 +50,9 @@ export class Cinematic {
     this.sequence = null;
     const R = this.game.renderer;
     document.body.classList.remove('cinematic');
-    R.cameraOverride = null;
+    // Another mode (space Battlefront) may have taken the camera since; leave its override alone.
+    if (R.cameraOverride === this.override) R.cameraOverride = null;
+    this.override = null;
     R.camera.fov = this.savedFov;
     R.camera.near = this.savedNear;
     R.camera.far = this.savedFar;

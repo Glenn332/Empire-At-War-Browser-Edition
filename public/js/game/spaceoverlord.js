@@ -244,6 +244,7 @@ export class SpaceOverlord {
     const left = ss.ent,
       u = ss.me;
     this.lastLeft = left;
+    ss.dropRtsCams();
     this.startBlend('out', 'Tactical view', 'Command your fleet');
     ss.lift = null;
     ss.freeHome?.();

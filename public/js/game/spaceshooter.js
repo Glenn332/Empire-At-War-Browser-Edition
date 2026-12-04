@@ -12,6 +12,7 @@ import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } f
 import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
+import { pressed } from './keybinds.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -840,6 +841,16 @@ export class SpaceShooter {
     });
   }
 
+  // Ends the RTS movie camera and the unit track camera: both hide the HUD, and the craft and overlord views
+  // run their own cameras, so one left on only shows as a missing interface.
+  dropRtsCams() {
+    const g = this.game;
+    try {
+      if (g.cine?.on && !g.cine.sequence) g.cine.stop();
+      if (g.ui?.track?.on || g.ui?.following) g.ui.endTrack();
+    } catch {}
+  }
+
   typing(e) {
     return e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
   }
@@ -854,6 +865,14 @@ export class SpaceShooter {
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
+    // The movie and squad cameras (Space by default) hide the whole HUD; pressed on the intro or deploy screen
+    // they stayed on unseen and left the overlord view without its interface after launch.
+    if ((this.state === 'intro' || this.state === 'deploy') && (pressed(e, 'BATTLE_CAM') || pressed(e, 'SQUAD_CAM'))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (this.state === 'intro' && this.introAt) this.endIntro();
+      return;
+    }
     if (this.state === 'intro') {
       if (!this.introAt) return;
       e.preventDefault();
@@ -1676,6 +1695,7 @@ export class SpaceShooter {
   startGun(ship, key) {
     const seats = seatsOf(this.world, ship);
     this.gun = { ship, key, hardpoints: (seats && seats[key]) || [], yaw: ship.heading + SEAT_TURN[key], pitch: 0.04, aim: null, sentAt: 0, sent: '' };
+    this.dropRtsCams();
     this.state = 'gun';
     this.deploy.classList.add('hidden');
     this.card.classList.add('hidden');
@@ -1909,6 +1929,7 @@ export class SpaceShooter {
     this.ta = this.pa = this.ra = this.sa = 0;
     this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
     if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
+    this.dropRtsCams();
     this.state = 'fly';
     this.deploy.classList.add('hidden');
     document.body.classList.add('ss-fly');
@@ -2141,6 +2162,7 @@ export class SpaceShooter {
       P = H.F * FOOT.tall;
     this.endFoot();
     this.foot = { H, x: at ? at.x : H.door.x + P * 3, y: at ? at.y : 0, yaw: at ? at.yaw : 0, pitch: 0.18, P, face: 0, near: -1, moving: false, boom: 1, aiming: false, aimK: 0, cool: 0, walker: new Walker(H.group, crewOf(me.factionName), P, me.color) };
+    this.dropRtsCams();
     this.state = 'foot';
     this.deploy.classList.add('hidden');
     this.card.classList.add('hidden');
