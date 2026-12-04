@@ -28,6 +28,7 @@ import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 import { Ragdolls, RAG } from './ragdoll.js';
 import { DigMesh, craterFor } from './terraindig.js';
 import { SkyWar } from './skywar.js';
+import { battlefrontResolveAllowed, resolveLandSkirmish, refusalText } from './battlefrontresolve.js';
 import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
@@ -493,6 +494,8 @@ const SHOOTER_CSS = `
 .sh-stat .sh-meter { flex: 1 1 auto; height: calc(4px * var(--eaw-k, 1)); }
 .sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(14px * var(--eaw-k, 1)); }
 .sh-status { flex: 1 1 auto; min-width: 0; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-deploy .sh-foot { flex-wrap: wrap; row-gap: calc(10px * var(--eaw-k, 1)); }
+.sh-deploy .sh-status { flex-basis: calc(160px * var(--eaw-k, 1)); }
 .sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
 .sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(500px * var(--eaw-k, 1)); display: none; pointer-events: none; }
 .sh-board .sh-title { margin-bottom: 12px; }
@@ -6748,6 +6751,41 @@ export class Shooter {
     return true;
   }
 
+  // The deploy screen's Auto Resolve button asks once more before settling the battle.
+  resolveClicked() {
+    const button = this.resolveBtn,
+      now = performance.now();
+    if (!button) return;
+    if (!(now < this.resolveArmedUntil)) {
+      this.resolveArmedUntil = now + 5000;
+      button.textContent = 'Confirm';
+      setTimeout(() => {
+        if (!(performance.now() < this.resolveArmedUntil)) button.textContent = 'Auto Resolve';
+      }, 5100);
+      return;
+    }
+    this.resolveArmedUntil = 0;
+    button.textContent = 'Auto Resolve';
+    this.autoResolve();
+  }
+
+  // Settles the battle from what each side has left (battlefrontresolve.js), for `side`. A galactic battle uses the
+  // campaign's own auto resolve; a multiplayer client asks the host, which settles it for the client's side.
+  autoResolve(side = this.me, peer = null) {
+    const g = this.game;
+    if (g.over || !battlefrontResolveAllowed(g)) return false;
+    if (this.netClient) {
+      g.shooterNet?.session?.send(0, { k: 'sh-ar' });
+      return true;
+    }
+    const done = g.setup.campaign ? g.autoResolveNow(side) : resolveLandSkirmish(this, side);
+    if (done) return true;
+    const why = refusalText(g.landRetreat, side);
+    if (peer === null) this.announce(why, 'bad');
+    else g.shooterNet?.session?.send(peer, { k: 'sh-why', t: why });
+    return false;
+  }
+
   remoteExit(peer) {
     const w = this.world,
       u = this.remotes.get(peer),
@@ -9799,6 +9837,14 @@ export class Shooter {
       b.textContent = 'Settings';
       b.onclick = () => this.openSettings();
       foot.insertBefore(b, this.goAI);
+      if (battlefrontResolveAllowed(g)) {
+        const r = (this.resolveBtn = document.createElement('button'));
+        r.className = 'sh-btn sh-setbtn';
+        r.textContent = 'Auto Resolve';
+        r.title = 'End the battle now: the units each side has left and its remaining reinforcements decide the winner';
+        r.onclick = () => this.resolveClicked();
+        foot.insertBefore(r, b);
+      }
       if (this.ov?.on) {
         const t = document.createElement('button');
         t.className = 'sh-btn sh-setbtn';

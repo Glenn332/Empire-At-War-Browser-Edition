@@ -1624,21 +1624,16 @@ class Game {
     stepCinematicJumps(this, dt);
   }
 
-  autoResolveNow() {
-    if (!this.canRetreat()) return;
+  // Settles the battle by auto resolve for `player` (the one who asked). Returns false when it was refused.
+  autoResolveNow(player = this.human) {
+    if (!this.canRetreat()) return false;
     if (this.mirror) {
       if (this.paused && !this.lock) this.togglePause();
       this.command({ c: 'autoresolve' });
-      return;
+      return true;
     }
-    const code = this.retreat.canRetreat(this.human);
-    if (code) {
-      const sfx = this.retreat.refusal(this.human, code);
-      if (sfx) this.audio.play(sfx);
-      return;
-    }
-    if (this.paused) this.togglePause();
-    autoResolveBattle(this, this.human);
+    if (this.paused && !this.retreat.canRetreat(player)) this.togglePause();
+    return autoResolveBattle(this, player);
   }
 
   campaignCheck() {

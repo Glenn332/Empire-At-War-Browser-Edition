@@ -40,6 +40,7 @@ import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
 import { openRetryDialog } from './retrydialog.js';
 import { openRetreatDialog, resolveTactical, landRosters } from './tacticalautoresolve.js';
+import { landConquestRosters, loseLandPool } from './battlefrontresolve.js';
 import { tacticalSpeed } from './galacticspeed.js';
 import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention } from './retreat.js';
 import { aiAbilities } from './landabilities.js';
@@ -4462,24 +4463,29 @@ export class LandGame {
       show: showRetreatLine
     });
   }
-  autoResolveNow() {
+  // Settles the battle by auto resolve for `side` (the one who asked). Returns false when it was refused.
+  autoResolveNow(side = this.me) {
     const w = this.world,
       cb = this.setup.campaign;
-    if (!this.canRetreat()) return;
+    if (!this.canRetreat()) return false;
     const retreat = (this.landRetreat ||= this.makeRetreat()),
-      code = retreat.canRetreat(this.me);
+      code = retreat.canRetreat(side);
     if (code) {
-      const sfx = retreat.refusal(this.me, code);
-      if (sfx) this.audio.play(sfx);
-      return;
+      const sfx = retreat.refusal(side, code);
+      if (sfx && side === this.me) this.audio.play(sfx);
+      return false;
     }
     if (this.paused) this.togglePause();
     const book = this.invasionBook,
       sides = [cb.attacker.side, cb.defender.side],
-      rosters = landRosters(w, this.factions, sides, book?.waiting || []),
+      shooter = this.shooter?.conquest?.ready ? this.shooter : null,
+      rosters = shooter ? landConquestRosters(shooter, sides, book?.waiting || []) : landRosters(w, this.factions, sides, book?.waiting || []),
       { winner, doomed } = resolveTactical(rosters, cb, { space: false });
     const lose = e => {
-      if (e.waiting) {
+      if (e.pool) {
+        if (!e.dead) loseLandPool(shooter, e.pool);
+        e.dead = true;
+      } else if (e.waiting) {
         e.dead = true;
         const at = book.waiting.indexOf(e.waiting),
           ready = w.ready[e.waiting.side],
@@ -4491,9 +4497,9 @@ export class LandGame {
     for (const e of doomed) lose(e);
     const lost = sides[1 - winner];
     if (retreat.canRetreat(lost) !== 0) for (const c of rosters[1 - winner]) lose(c.entity);
-    const side = sides[winner];
-    w.winner = this.teams[side];
+    w.winner = this.teams[sides[winner]];
     this.end(w.winner === this.myTeam);
+    return true;
   }
 
   storyTacticalVictory(owner, suppress) {

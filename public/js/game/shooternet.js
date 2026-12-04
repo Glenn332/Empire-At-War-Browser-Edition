@@ -161,6 +161,7 @@ export class ShooterNet {
     else if (m.k === 'sh-rp') this.game.shooter?.waves?.remotePos(from, m);
     else if (m.k === 'sh-ab') this.game.shooter?.remoteAbility(from, m);
     else if (m.k === 'sh-exit') this.game.shooter?.remoteExit(from);
+    else if (m.k === 'sh-ar') this.game.shooter?.autoResolve(this.game.shooter.peerSide(from), from);
     else if (m.k === 'sh-enter') {
       const got = this.game.shooter?.remoteSeat(from);
       this.session.send(from, got ? { k: 'sh-in', r: m.r, ok: 1, seat: got.seat, id: this.idOf(got.id) } : { k: 'sh-in', r: m.r, ok: 0 });

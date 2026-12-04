@@ -13,6 +13,7 @@ import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { pressed } from './keybinds.js';
+import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -1413,6 +1414,34 @@ export class SpaceShooter {
     const f = this.game.human.faction,
       ev = f && f.str('Reinforcements_Selection_SFXEvent');
     if (ev) this.sound(ev);
+  }
+
+  // The deploy screen's Auto Resolve button asks once more before settling the battle.
+  resolveClicked() {
+    const button = this.resolveBtn,
+      now = performance.now();
+    if (!button) return;
+    if (!(now < this.resolveArmedUntil)) {
+      this.resolveArmedUntil = now + 5000;
+      button.textContent = 'Confirm';
+      setTimeout(() => {
+        if (!(performance.now() < this.resolveArmedUntil)) button.textContent = 'Auto Resolve';
+      }, 5100);
+      return;
+    }
+    this.resolveArmedUntil = 0;
+    button.textContent = 'Auto Resolve';
+    if (this.net && this.net.role !== 'host') this.net.session.send(0, { k: 'ss-do', a: 'resolve' });
+    else if (!this.resolveFor(this.game.human)) this.announce(refusalText(this.game.retreat, this.game.human), 'bad');
+  }
+
+  // Settles the battle from what each side has left, for `player`: a galactic battle by the campaign's own auto
+  // resolve, a skirmish by the director (field units plus tickets). Returns false when it was refused.
+  resolveFor(player) {
+    const g = this.game;
+    if (g.over || g.world.winner || !player || !battlefrontResolveAllowed(g)) return false;
+    if (g.setup.campaign) return !!g.autoResolveNow(player);
+    return this.director.resolveSkirmish(player);
   }
 
   announce(text, tone = 'info', sub = '') {

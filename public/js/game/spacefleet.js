@@ -1,6 +1,8 @@
 import { db } from '../gamedata.js';
 import { isSquadronType, isCompanyType, isUpgradeType, buildListFor, sizeClass } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
+import { autoCombatant } from './galacticautoresolve.js';
+import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -431,6 +433,30 @@ export class SpaceDirector {
       if (u.squad) squads.add(u.squad);
     }
     for (const q of squads) if (q.fighters.length) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
+  }
+
+  // Skirmish auto resolve, asked for by `player`: each side's craft, warships and stations in the field, plus its
+  // tickets spent as its own fighter types, weighed as galactic auto resolve weighs a fight. Every team but the
+  // winner is defeated and the battle ends the usual way.
+  resolveSkirmish(player) {
+    const w = this.w;
+    if (!this.sides || !player || this.conquest) return false;
+    const rosters = new Map();
+    for (const S of this.sides.values()) {
+      if (S.team.defeated) continue;
+      const roster = [];
+      for (const unit of w.units) {
+        if (unit.dead || unit.isPad || unit.underConstruction || unit.player.team !== S.team || unit.player.id < 0 || isDecor(unit)) continue;
+        const combatant = autoCombatant(unit.type, unit.player.factionName, { station: !!unit.isStation, space: true });
+        combatant.entity = unit;
+        roster.push(combatant);
+      }
+      roster.push(...reserveCombatants(S.types.map(unitTypeOf), S.tickets, S.players[0]?.factionName, { tickets: S.team, dead: false }));
+      rosters.set(S.team, roster);
+    }
+    const winner = skirmishWinner(rosters, player.team, true);
+    for (const team of rosters.keys()) if (team !== winner && !team.defeated && !w.winner) w.checkVictory(team);
+    return true;
   }
 
   // In conquest the score bar counts each side's craft and warships still in the fight.
