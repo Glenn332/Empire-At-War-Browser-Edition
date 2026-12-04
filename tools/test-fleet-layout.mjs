@@ -112,8 +112,20 @@ for (const [name, list] of [
   assert.equal(hulls.length, list.length, `${name}: a spot for every unit`);
   assert.deepEqual(overlaps(hulls), [], `${name}: no two hulls overlap`);
 }
+const named = (hulls, n) => hulls.filter(h => h.o.u.type.name === n);
+const frontEdge = hulls => Math.max(...hulls.map(h => h.along + h.a));
 {
-  // The capital ships stand in lines across the heading, wider than deep, centred on the anchor.
+  // A small fleet's line is no wider than its guns cover: at most 0.6 of the Star Destroyer's reach (2000) to each side
+  // of the middle. Five Star Destroyers make a line of four with the fifth behind.
+  const hulls = laid(fleet({ Star_Destroyer: 5 })),
+    rows = [...new Set(hulls.map(h => h.along.toFixed(3)))].map(Number).sort((a, b) => b - a),
+    front = hulls.filter(h => near(h.along, rows[0], 0.01));
+  assert.deepEqual([rows.length, front.length], [2, 4], 'five Star Destroyers: four abreast and one behind');
+  const half = Math.max(...front.map(h => Math.abs(h.left) + h.b));
+  assert(half <= 0.6 * 2000, `the line reaches ${half.toFixed(0)} to each side, within 1200`);
+}
+{
+  // A big fleet widens its line rather than be more than half as deep as it is wide.
   const hulls = laid(fleet({ Star_Destroyer: 12 })),
     width = Math.max(...hulls.map(h => h.left + h.b)) - Math.min(...hulls.map(h => h.left - h.b)),
     depth = Math.max(...hulls.map(h => h.along + h.a)) - Math.min(...hulls.map(h => h.along - h.a));
@@ -131,45 +143,100 @@ for (const [name, list] of [
   );
 }
 {
-  // Biggest in the front line; one of each type opposite another across the heading.
+  // The toughest in the front line and in its middle; one of each type opposite another across the heading.
   const hulls = laid(fleet({ Calamari_Cruiser: 3, Star_Destroyer: 4 })),
-    front = Math.max(...hulls.map(h => h.along));
+    front = Math.max(...hulls.map(h => h.along)),
+    cruisers = named(hulls, 'Calamari_Cruiser');
   assert(
-    hulls.filter(h => h.o.u.type.name === 'Calamari_Cruiser').every(h => near(h.along, front)),
-    'the biggest capital ships take the front line'
+    cruisers.every(h => near(h.along, front)),
+    'the Calamari Cruisers (10500 health and shields to the Star Destroyer 9500) take the front line'
+  );
+  assert(
+    cruisers.some(h => near(h.left, 0)),
+    'one of them in its middle'
   );
   const mirrored = hulls.every(h => hulls.some(g => g.o.u.type === h.o.u.type && near(g.along, h.along) && near(g.left, -h.left)));
   assert(mirrored, 'every ship has one of its type opposite it across the heading, or stands on it');
 }
 {
-  // Escorts screen the capital ships, fighters and bombers lead, transports follow.
+  // The Empire fleet by role. The Star Destroyers make the line; the Victories, Acclamators and Tartans, less than half
+  // as long, stand on its flanks rather than behind it.
   const hulls = laid(empire),
-    caps = hulls.filter(h => h.cls >= 5),
-    escorts = hulls.filter(h => h.cls === 3 || h.cls === 4),
-    small = hulls.filter(h => h.cls <= 1),
-    transports = hulls.filter(h => h.cls === 2);
-  const box = {
-    front: Math.max(...caps.map(h => h.along + h.a)),
-    back: Math.min(...caps.map(h => h.along - h.a)),
-    side: Math.max(...caps.map(h => Math.abs(h.left) + h.b))
-  };
+    caps = named(hulls, 'Star_Destroyer'),
+    frigates = [...named(hulls, 'Victory_Destroyer'), ...named(hulls, 'Acclamator_Assault_Ship')],
+    tartans = named(hulls, 'Tartan_Patrol_Cruiser'),
+    broadsides = named(hulls, 'Broadside_Class_Cruiser'),
+    fighters = named(hulls, 'TIE_Fighter_Squadron'),
+    bombers = named(hulls, 'TIE_Bomber_Squadron'),
+    transports = named(hulls, 'Imperial_Landing_Craft');
+  const first = caps.filter(c => near(c.along, Math.max(...caps.map(h => h.along)), 0.01)),
+    bow = frontEdge(first),
+    stern = Math.min(...first.map(c => c.along - c.a)),
+    smalls = [...frigates, ...tartans];
+  assert.equal(first.length, 4, 'four Star Destroyers in the front line');
   assert(
-    escorts.every(h => h.along - h.a > box.front || Math.abs(h.left) - h.b > box.side),
-    'each escort stands ahead of the capital ships or beside them'
+    smalls.every(h => h.along + h.a <= bow + 1e-6 && h.along - h.a >= stern - 1e-6),
+    'every small ship stands in the front line, between the bows and the sterns of its Star Destroyers'
+  );
+  const beside = first.map(c => smalls.filter(h => Math.abs(h.left - c.left) < c.b + 400));
+  assert(
+    beside.every(list => list.length > 0),
+    'every Star Destroyer of the front line has a small ship beside it'
   );
   assert(
-    escorts.every(h => h.along + h.a > box.back),
-    'and none behind them'
+    tartans.every(t => smalls.filter(h => near(h.left, t.left, 1) && !tartans.includes(h)).every(h => h.along < t.along)),
+    'the Tartans, built against fighters and bombers, stand nearest the bows in their columns'
   );
-  const ahead = Math.max(...[...caps, ...escorts].map(h => h.along + h.a));
+  // The Broadsides reach 3000, a thousand further than the Star Destroyers: they stand that far back, and their guns
+  // still reach past the front line.
   assert(
-    small.every(h => h.along - h.a > ahead),
-    'fighters and bombers lead ahead of every ship'
+    broadsides.every(b => bow - (b.along + b.a) >= 1000 - 1e-6 && bow - b.along < 3000),
+    'the Broadsides stand at least 1000 behind the front, within their reach of it'
   );
-  const behind = Math.min(...[...caps, ...escorts, ...small].map(h => h.along - h.a));
+  const ships = [...caps, ...smalls, ...broadsides];
+  assert(
+    fighters.every(h => h.along - h.a > frontEdge(ships)),
+    'fighters lead ahead of every ship'
+  );
+  assert(
+    bombers.every(h => h.along + h.a < stern),
+    'bombers, which enemy fighters and corvettes go for first, wait behind the front line'
+  );
+  const behind = Math.min(...[...ships, ...bombers].map(h => h.along - h.a));
   assert(
     transports.every(h => h.along + h.a < behind),
-    'transports follow behind every other ship'
+    'transports, which nearly every priority set takes first, follow behind everything'
+  );
+}
+{
+  // A lone capital ship leads a line, not a column: the smaller ships stand at its sides, none behind it.
+  const hulls = laid(fleet({ Star_Destroyer: 1, Victory_Destroyer: 2, Acclamator_Assault_Ship: 1 })),
+    sd = named(hulls, 'Star_Destroyer')[0],
+    others = hulls.filter(h => h !== sd);
+  assert(
+    others.every(
+      h => Math.abs(h.left - sd.left) >= sd.b + h.b && h.along + h.a <= sd.along + sd.a + 1e-6 && h.along - h.a >= sd.along - sd.a - 1e-6
+    ),
+    'the Victories and the Acclamator stand beside the Star Destroyer, within its length'
+  );
+  assert(
+    named(hulls, 'Victory_Destroyer').some(v => v.left > sd.left) && named(hulls, 'Victory_Destroyer').some(v => v.left < sd.left),
+    'a Victory at either side'
+  );
+}
+{
+  // Small ships the line has no room for guard the transports: a Star Destroyer's sides hold four Tartans each.
+  const hulls = laid(fleet({ Star_Destroyer: 1, Tartan_Patrol_Cruiser: 10, Imperial_Landing_Craft: 3 })),
+    sd = named(hulls, 'Star_Destroyer')[0],
+    tartans = named(hulls, 'Tartan_Patrol_Cruiser'),
+    transports = named(hulls, 'Imperial_Landing_Craft'),
+    dist = (p, q) => Math.hypot(p.along - q.along, p.left - q.left),
+    level = tartans.filter(t => t.along - t.a >= sd.along - sd.a - 1e-6);
+  assert.equal(level.length, 8, 'eight Tartans beside the Star Destroyer');
+  assert.equal(level.filter(t => t.left > sd.left).length, 4, 'four at each side');
+  assert(
+    tartans.filter(t => !level.includes(t)).every(t => Math.min(...transports.map(l => dist(t, l))) < dist(t, sd)),
+    'the other two stand nearer the transports than the Star Destroyer'
   );
 }
 {

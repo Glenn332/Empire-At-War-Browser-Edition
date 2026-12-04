@@ -5,22 +5,26 @@
 import assert from 'node:assert/strict';
 const { World } = await import('../public/js/game/sim.js');
 const { arrange } = await import('../public/js/game/fleetlayout.js');
+const { db } = await import('../public/js/gamedata.js');
 
-// A ship type as the sim reads it: its Ship_Class, and its footprint (the circle round its origin holding the model)
-// given outright. It has no model, so the formation gives it the cell it gives any ship without one.
-const ship = (name, cls, footprint) => ({
+// A ship type as the sim reads it: its Ship_Class, its CategoryMask, one weapon, and its footprint (the circle round
+// its origin holding the model) given outright. It has no model, so the formation gives it the cell it gives any ship
+// without one. The formation reads a ship's role from its categories and takes a ship with no weapon for a transport.
+db.types.set('TEST_GUN', { name: 'Test_Gun' });
+const ship = (name, cls, footprint, categories) => ({
   name,
   _footprint: footprint,
   has: k => k === 'Ship_Class',
   num: (k, d) => d,
   str: k => (k === 'Ship_Class' ? cls : ''),
   bool: () => false,
-  list: () => [],
-  tuples: () => []
+  list: k => (k === 'Projectile_Types' ? ['Test_Gun'] : []),
+  tuples: () => [],
+  ownCategories: () => new Set(categories)
 });
-const destroyer = ship('Destroyer', 'Capital', 480),
-  corvette = ship('Corvette', 'Corvette', 60),
-  frigate = ship('Frigate', 'Frigate', 120);
+const destroyer = ship('Destroyer', 'Capital', 480, ['CAPITAL', 'ANTIFRIGATE']),
+  corvette = ship('Corvette', 'Corvette', 60, ['CORVETTE', 'ANTIFIGHTER', 'ANTIBOMBER']),
+  frigate = ship('Frigate', 'Frigate', 120, ['FRIGATE', 'ANTICORVETTE']);
 
 // A battle as reinforceStep sees it. Every ship it brings in is still in hyperspace, on its way to where it was put
 // (hyper.tx, hyper.ty), as a ship is for the five seconds after a call-in.
@@ -83,13 +87,17 @@ for (const heading of [0, Math.PI / 2, 2]) {
   );
 }
 
-// The capital ships stand in the middle, on the call-in point, and the corvettes and frigates screen them ahead.
+// The capital ships stand in the middle, on the call-in point, with the frigates and the corvettes, escorts built
+// against fighters and bombers, at their sides: level with them along the heading, none ahead or behind.
 const turned = callIn(group, { heading: Math.PI / 2 }).spawned,
   mean = list => list.reduce((s, e) => s + e.y, 0) / list.length;
 const capitals = turned.filter(e => e.type === destroyer),
-  screen = turned.filter(e => e.type !== destroyer);
+  others = turned.filter(e => e.type !== destroyer);
 assert(Math.abs(capitals.reduce((s, e) => s + e.x, 0) / 2 - 1000) < 1 && Math.abs(mean(capitals) + 500) < 1, 'capitals in the middle');
-assert(mean(screen) > mean(capitals), 'the screen is ahead of them along the heading');
+assert(
+  others.every(e => Math.abs(e.y - mean(capitals)) < 1 && Math.abs(e.x - 1000) > Math.min(...capitals.map(c => Math.abs(c.x - 1000)))),
+  'the frigates and corvettes stand level with them, out to their sides'
+);
 
 // A unit alone keeps the call-in point.
 const one = callIn([corvette]).spawned[0];
