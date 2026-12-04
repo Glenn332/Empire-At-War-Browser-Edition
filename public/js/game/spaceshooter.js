@@ -540,6 +540,10 @@ const spotAt = (x, y, z) => ({
   type: { name: '', categories: () => null, num: (k, d) => d }
 });
 
+// The fighter rules and look, for a craft flown on with them elsewhere (the Orbital Battlefront's fighter over the
+// battlefield, see orbitcockpit.js)
+export const FIGHTER = { RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb };
+
 export class SpaceShooter {
   constructor(game) {
     this.game = game;

@@ -1402,8 +1402,10 @@ export class LandWorld {
     return this.market?.[q.side];
   }
   teamColorFor(side, type) {
+    // (a colour set from outside for some types, e.g. the Orbital Battlefront's craft keep their space battle's)
+    const over = side >= 0 ? this.colorOver?.(side, type) : null;
     if (!(side >= 0)) return this.colors[side] || null;
-    return unitTeamColor(this.colorize !== false, type, this.factions[side], this.colors[side] || null);
+    return unitTeamColor(this.colorize !== false, type, this.factions[side], over || this.colors[side] || null);
   }
   ally(a, b) {
     return a === b || (this.team[a] !== undefined && this.team[a] === this.team[b]);

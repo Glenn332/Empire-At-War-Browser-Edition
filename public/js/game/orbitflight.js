@@ -11,12 +11,13 @@ import { AIR } from './shooter.js';
 // STICK: the mouse to stick (per pixel), its ease back to the middle (per second) and dead middle; BOOST: the boost's
 // speed (times full), how much less it turns, its meter's drain and refill (per second); SPEED: how quickly the
 // craft gathers speed (times its full speed per second) and loses it; CAM: the camera's distance behind (times the
-// craft's size), its height over it, how far ahead it looks, how quickly it follows the craft's turns; FLOOR: how many
+// craft's size), its height over it, how far ahead it looks, how quickly it follows the craft's turns, its field of
+// view (degrees, wider boosting and with speed) and how quickly a shake settles; FLOOR: how many
 // seconds of flight short of the ground the nose is pulled up, and how hard (times the craft's climb rate)
 export const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const BOOST = { mult: 1.75, turn: 0.72, drain: 0.34, fill: 0.13 };
 const SPEED = { gain: 0.5, lose: 0.8, grip: 5 };
-const CAM = { back: 4.3, up: 1.15, ahead: 18, look: 0.62, follow: 9, size: 14, pull: 0.28 };
+const CAM = { back: 4.3, up: 1.15, ahead: 18, look: 0.62, follow: 9, size: 14, pull: 0.28, fov: 68, boostFov: 12, speedFov: 3, settle: 2.2, focus: 5 };
 const FLOOR = { ahead: 0.9, pull: 0.9 };
 const DEG = Math.PI / 180;
 const SETTINGS = 'swr-space-shooter-settings';
@@ -30,7 +31,10 @@ const X = new THREE.Vector3(1, 0, 0),
 const _f = new THREE.Vector3(),
   _u = new THREE.Vector3(),
   _v = new THREE.Vector3(),
-  _q = new THREE.Quaternion();
+  _l = new THREE.Vector3(),
+  _q = new THREE.Quaternion(),
+  _w = new THREE.Quaternion(),
+  _m = new THREE.Matrix4();
 
 // the player's own Space Battlefront settings (mouse speed, inverted, mouse rolls instead of turning, how quickly the
 // stick comes back to the middle)
@@ -46,7 +50,8 @@ function settings() {
 export class SpaceFlight {
   // from: the craft as it was flown in space, turned to the battlefield (q: its pose as [x, y, z, w]; turn, lift,
   // roll: its rates, radians a second; lo: its slowest as a share of its fastest; throttle; speed: share of its
-  // fastest it was going; theta: how far the battlefield is turned from the space battle)
+  // fastest it was going; theta: how far the battlefield is turned from the space battle; size: the craft's size
+  // the space camera framed it by, in land units; camDist: the space camera's distance setting)
   constructor(from) {
     this.q = new THREE.Quaternion().fromArray(from.q || [0, 0, 0, 1]);
     // (turned from the space battle's bearings to the battlefield's)
@@ -68,6 +73,15 @@ export class SpaceFlight {
     this.camQ = null;
     this.at = null;
     this.cfg = settings();
+    this.size = from.size || 0;
+    this.camDist = from.camDist || 1;
+    this.fov = 0;
+    this.near = 1;
+    this.shake = 0;
+    this.focusK = 0;
+    this.power = 1;
+    // the Space Battlefront cockpit flown with it (see orbitcockpit.js), when there is one
+    this.pit = null;
   }
 
   // ---- the player's hands (each frame, real seconds) ----
@@ -117,6 +131,7 @@ export class SpaceFlight {
     this.throttle = 0.5;
     this.camQ = null;
     this.cfg = settings();
+    this.pit?.attach(u, this);
   }
 
   step(u, dt, shooter) {
@@ -147,7 +162,7 @@ export class SpaceFlight {
     }
     _f.copy(X).applyQuaternion(this.q);
     // speed: from its slowest to its fastest by the throttle, more on the boost while the meter lasts
-    const top = Math.max(1, u.speed || 1);
+    const top = Math.max(1, u.speed || 1) * this.power;
     if (this.v === null) this.v = top * this.k0;
     if (c.boost && this.meter > 0.15) this.boosting = true;
     if (!c.boost || this.meter <= 0.02) this.boosting = false;
@@ -196,7 +211,9 @@ export class SpaceFlight {
     A.boost = this.boosting;
     A.roll = A.tilt = 0;
     const D = u.squad.direct;
-    if (D) {
+    // (the cockpit fires the craft's guns the space battle's way)
+    if (this.pit) this.pit.step(u, dt, D);
+    else if (D) {
       if (u.guns && u.guns.length) w.fireGuns(u, dt);
       const wp = u.weapon;
       if (wp) {
@@ -210,22 +227,50 @@ export class SpaceFlight {
     u.holder.quaternion.copy(this.q).multiply(MODEL);
   }
 
-  // The camera behind the craft, turning with it (a moment behind), as in space; d: where it looks.
+  // The camera behind the craft, turning with it (a moment behind), framed as in space: the same distance, height,
+  // look-ahead and field of view for the craft's size, the distance setting (B), the focus on the target (held F)
+  // and the shake of its guns and of hits; d: where it looks.
   view(cam, d, real, u, terrain) {
-    if (!this.camQ) this.camQ = this.q.clone();
-    else this.camQ.slerp(this.q, 1 - Math.exp(-real * CAM.follow));
+    const T = this.pit?.target && !this.pit.target.dead ? this.pit.target : null,
+      focus = !!T && !!this.pit.shooter.keys?.has('KeyF');
+    this.focusK += ((focus ? 1 : 0) - this.focusK) * Math.min(1, real * CAM.focus);
+    _w.copy(this.q);
+    if (T && this.focusK > 0.01) {
+      // (from behind the craft toward the target, the craft kept in frame)
+      _v.set(T.x - u.x, T.y - u.y, T.z - u.z).normalize();
+      _u.copy(Z).applyQuaternion(this.q);
+      _l.crossVectors(_u, _v);
+      if (_l.lengthSq() < 1e-6) _l.set(0, 1, 0);
+      _l.normalize();
+      _u.crossVectors(_v, _l).normalize();
+      _w.slerp(_q.setFromRotationMatrix(_m.makeBasis(_v, _l, _u)), this.focusK);
+    }
+    if (!this.camQ) this.camQ = _w.clone();
+    else this.camQ.slerp(_w, 1 - Math.exp(-real * CAM.follow));
     this.pull += ((this.boosting ? 1 : 0) - this.pull) * Math.min(1, real * 3);
-    const S = Math.max(CAM.size, u.hitRadius || 0),
-      back = S * CAM.back * (1 + CAM.pull * this.pull),
-      up = S * CAM.up;
+    const S = this.size || Math.max(CAM.size, u.hitRadius || 0),
+      k = this.camDist,
+      back = S * CAM.back * k * (1 + CAM.pull * this.pull),
+      up = S * CAM.up * Math.sqrt(k);
     _f.copy(X).applyQuaternion(this.camQ);
     _u.copy(Z).applyQuaternion(this.camQ);
     cam.position.set(u.x, u.y, u.z).addScaledVector(_f, -back).addScaledVector(_u, up);
+    if (this.shake > 0.01) {
+      const m = this.shake * S * 0.12;
+      cam.position.x += (Math.random() - 0.5) * m;
+      cam.position.y += (Math.random() - 0.5) * m;
+      cam.position.z += (Math.random() - 0.5) * m;
+    }
+    this.shake = Math.max(0, this.shake - real * CAM.settle);
     const floor = heightAt(terrain, cam.position.x, cam.position.y) + 2;
     if (cam.position.z < floor) cam.position.z = floor;
     cam.up.copy(_u);
     _v.set(u.x, u.y, u.z).addScaledVector(_f, S * CAM.ahead).addScaledVector(_u, up * CAM.look);
     cam.lookAt(_v);
     d.copy(_v).sub(cam.position).normalize();
+    const top = Math.max(1, u.speed || 1),
+      want = CAM.fov + this.pull * CAM.boostFov + clamp((this.v || 0) / top, 0, 1.8) * CAM.speedFov;
+    this.fov = this.fov ? this.fov + (want - this.fov) * Math.min(1, real * 4) : want;
+    this.near = clamp(S * 0.08, 0.5, 4);
   }
 }

@@ -13,6 +13,8 @@ import { OrbitCraft } from './orbitcraft.js';
 import { OrbitAir } from './orbitair.js';
 import { OrbitRide } from './orbitride.js';
 import { OrbitEntry } from './orbitentry.js';
+import { OrbitCockpit } from './orbitcockpit.js';
+import * as THREE from 'three';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
 
@@ -54,7 +56,11 @@ export class OrbitLink {
     this.air = new OrbitAir(this);
     this.ride = new OrbitRide(this);
     this.entry = new OrbitEntry(this);
+    this.cockpit = new OrbitCockpit(this);
     this.watching = false;
+    this.colors = new Map();
+    // the craft flown down from the space battle keep its colours
+    shooter.world.colorOver = (side, type) => (type?.orbitSpace ? this.colorOf(side) : null);
     this.open();
   }
 
@@ -144,6 +150,16 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }
 
+  // A land side's colour in the space battle (its player of the same faction there), or null.
+  colorOf(side) {
+    if (this.colors.has(side)) return this.colors.get(side);
+    const faction = String(this.game.factions?.[side] ?? '').toUpperCase(),
+      p = faction && this.ready ? this.space.world.players.find(p => p.id >= 0 && String(p.factionName || '').toUpperCase() === faction) : null,
+      c = p?.color ? new THREE.Color(p.color.r, p.color.g, p.color.b) : null;
+    if (this.ready) this.colors.set(side, c);
+    return c;
+  }
+
   // the space game's sound off while the player is on the surface, and the land game's while in space
   muteSpace(muted) {
     quiet(this.space?.audio, muted);
@@ -224,6 +240,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.air.frame();
     this.ride.frame(dt);
     this.entry.frame();
+    this.cockpit.frame(dt);
     const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
@@ -234,6 +251,8 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.air.dispose();
     this.ride.dispose();
     this.entry.dispose();
+    this.cockpit.dispose();
+    if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

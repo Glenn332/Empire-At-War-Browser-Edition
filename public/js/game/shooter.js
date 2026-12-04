@@ -8393,6 +8393,12 @@ export class Shooter {
       }
       e.stopImmediatePropagation();
       e.preventDefault();
+      // (a craft flown with a cockpit of its own takes its keys first: see orbitcockpit.js)
+      const pit = this.state === 'alive' && this.ownHandling()?.pit;
+      const took = pit ? pit.key(e) : false;
+      if (took === 'hold') this.keys.add(e.code);
+      if (took === 'exit' && !e.repeat) this.mustLand() ? this.touchDown() : this.leave();
+      if (took) return;
       this.keys.add(e.code);
       if (e.repeat) return;
       if (pressed(e, 'SHOOTER_JUMP')) {
@@ -8453,6 +8459,7 @@ export class Shooter {
         return;
       }
       if (this.state !== 'alive') return;
+      if (this.ownHandling()?.pit?.button(e.button, true)) return;
       if (e.button === 0) this.fire = true;
       if (e.button === 2) {
         if (!this.zoom && this.cfg.mouseAssist) this.aimSnap();
@@ -8462,6 +8469,7 @@ export class Shooter {
     on('mouseup', e => {
       if (e.button === 0) this.fire = false;
       if (e.button === 2) this.zoom = false;
+      this.ownHandling()?.pit?.button(e.button, false);
       if (this.state === 'alive' && this.owns(e)) e.stopImmediatePropagation();
     });
     on('wheel', e => {
@@ -9104,7 +9112,9 @@ export class Shooter {
       const boosting = !!seat && this.A.boost && this.rideQ && this.rideQ.members[0]?.pilot === this.A,
         want = this.zoom && !(this.melee && !seat) ? (scoped ? (this.role === 'scout' ? SCOPE.fov : SCOPE.rifleFov) : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
       this.fovNow += (want - this.fovNow) * Math.min(1, real * 10);
-      this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
+      // (a craft with handling of its own frames its own view)
+      if (own && own.fov > 0) this.setFov(cam, Math.round(own.fov * 10) / 10, own.near || 1);
+      else this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
     }
     b.holder.visible = !b.inside;
     this.eyeAt.copy(cam.position);

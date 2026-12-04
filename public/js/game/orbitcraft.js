@@ -2,6 +2,7 @@ import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
 import { SpaceFlight } from './orbitflight.js';
+import { FIGHTER } from './spaceshooter.js';
 
 // Orbital Battlefront: a fighter flown in the space battle (the Space Battlefront, see orbitlink.js) can dive down
 // to the land battle and climb back up, the same craft all the way.
@@ -96,6 +97,8 @@ export function landTypeOf(space) {
   if (model) {
     t = new ObjType(space.tag, `${space.name}_Over_Land`);
     t.parent = space;
+    // (drawn in the space battle's colours, see orbitlink.js colorOf)
+    t.orbitSpace = true;
     const set = (k, v) => t.props.set(k.toLowerCase(), [String(v)]);
     const kinds = (space.str('SpaceBehavior') + ',' + space.str('Behavior'))
       .split(/[\s,]+/)
@@ -184,7 +187,10 @@ export class OrbitCraft {
         roll: F.roll,
         lo: u.minSpeed > 0 ? Math.min(u.minSpeed, fast * 0.6) / fast : 0.12,
         throttle: ss.throttle,
-        speed: (u.speed || 0) / fast
+        speed: (u.speed || 0) / fast,
+        // the space camera's framing: the craft's size as it frames it, drawn larger on land, and its distance setting
+        size: FIGHTER.sizeOf(u) * modelScale(),
+        camDist: ss.cam?.dist || 1
       };
     try {
       const v = await this.flyIn(type, at, heading, wear, fly);
@@ -230,7 +236,10 @@ export class OrbitCraft {
     v.health = Math.max(1, v.maxHealth * wear.health);
     if (v.maxShield > 0) v.shield = v.maxShield * wear.shield;
     shooter.possess(pilot.squad, pilot, false);
-    if (fly) v.handling = new SpaceFlight(fly);
+    if (fly) {
+      v.handling = new SpaceFlight(fly);
+      this.link.cockpit.attach(v, v.handling);
+    }
     shooter.drive(squad);
     v.z = heightAt(w.terrain, v.x, v.y) + AIR.ceil;
     v.heading = heading;
@@ -302,6 +311,9 @@ export class OrbitCraft {
     if (craft.maxShield > 0) craft.shield = craft.maxShield * wear.shield;
     shooter.departed();
     link.goSpace();
+    // (the battle area's edge timer from the dive down is over: the craft comes back well inside it)
+    ss.oobAt = 0;
+    if (ss.warnings) ss.warnings.edge = false;
     ss.take(q);
   }
 
