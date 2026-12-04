@@ -286,8 +286,8 @@ function flanks(rows, small) {
       slots = n % 2 ? [] : [[n / 2, n / 2]];
     for (let d = n % 2 ? 0 : 1; (n % 2 ? (n - 1) / 2 : n / 2) - d >= 0; d++)
       slots.push(n % 2 ? [(n - 1) / 2 - d, (n + 1) / 2 + d] : [n / 2 - d, n / 2 + d]);
-    // A column takes ships while they fit in the row's depth; an empty one takes any ship.
-    const takes = (c, ships) => !c.length || depthOf(c, ships) <= room;
+    // A column takes ships while they fit in the row's depth; an empty one takes a single ship however long.
+    const takes = (c, ships) => depthOf(c, ships) <= room || (!c.length && ships.length === 1);
     const left = [];
     let k = 0;
     for (const [p, q] of rest) {
