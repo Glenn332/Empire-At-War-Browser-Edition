@@ -2042,34 +2042,34 @@ export class GalacticGame {
       const i = this.pick(e.clientX, e.clientY);
       if (i >= 0) this.zoomIn(i);
     });
-    elListen(
-      'wheel',
-      e => {
-        e.preventDefault();
-        if (this.controlsLocked || this.scriptUI?.modal || this.inputBlocked('TUTORIAL_ZOOM')) return;
-        if (this.dragFleet || this.drag) return;
-        const v = this.view,
-          out = v.zoom === 0 && v.dir === 0,
-          zoomed = v.zoom === 1 && v.dir === 0;
-        if (!out && !zoomed) {
-          if (e.deltaY < 0 && v.dir < 0 && v.planet >= 0) this.zoomIn(v.planet);
-          else if (e.deltaY > 0 && v.dir > 0) this.zoomOut();
-          return;
-        }
-        if (e.deltaY < 0) {
-          if (zoomed) this.openBaseLayout();
-          if (!out) return;
-          // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
-          if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
-          else {
-            if (this.hover >= 0) this.select(this.hover);
-            if (this.selected >= 0) this.zoomIn(this.selected);
-          }
-        } else if (zoomed) this.zoomOut();
-        else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
-      },
-      { passive: false }
-    );
+    elListen('wheel', e => this.mapWheel(e), { passive: false });
+  }
+
+  // The galaxy camera's wheel: the canvas calls it, and so do overlays over it (the planet view's unit slots),
+  // so a notch over a unit still zooms.
+  mapWheel(e) {
+    e.preventDefault();
+    if (this.controlsLocked || this.scriptUI?.modal || this.inputBlocked('TUTORIAL_ZOOM')) return;
+    if (this.dragFleet || this.drag) return;
+    const v = this.view,
+      out = v.zoom === 0 && v.dir === 0,
+      zoomed = v.zoom === 1 && v.dir === 0;
+    if (!out && !zoomed) {
+      if (e.deltaY < 0 && v.dir < 0 && v.planet >= 0) this.zoomIn(v.planet);
+      else if (e.deltaY > 0 && v.dir > 0) this.zoomOut();
+      return;
+    }
+    if (e.deltaY < 0) {
+      if (zoomed) this.openBaseLayout();
+      if (!out) return;
+      // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
+      if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
+      else {
+        if (this.hover >= 0) this.select(this.hover);
+        if (this.selected >= 0) this.zoomIn(this.selected);
+      }
+    } else if (zoomed) this.zoomOut();
+    else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
   }
 
   pick(sx, sy) {

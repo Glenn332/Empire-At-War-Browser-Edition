@@ -213,6 +213,8 @@ export class PlanetOverview extends NativePanel {
     this.dragging = null;
     this.chosen = new Set();
     this.root.addEventListener('pointerdown', e => this.beginBox(e));
+    // The slots sit over the canvas, so hand their wheel to the galaxy camera or zooming out stops over a unit.
+    this.root.addEventListener('wheel', e => game.mapWheel?.(e), { passive: false });
     this.abilitySlot = this.button('Slot_00', '', () => {});
     this.abilityLabel = this.text('Slot_00', '');
     if (this.abilitySlot) {
