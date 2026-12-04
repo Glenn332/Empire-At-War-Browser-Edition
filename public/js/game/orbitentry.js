@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { CloudDeck } from './orbitclouds.js';
+import { heightAt } from './terrain.js';
 
 // Orbital Battlefront: the way into the atmosphere, for whatever carries the player down from the space battle (a
 // drop ship's bay, see orbitride.js; a fighter flown down, see orbitcraft.js). `k` runs from 0 (in the space battle)
@@ -13,10 +15,17 @@ import * as THREE from 'three';
 //    cloud from `cloud` (white about the craft at the hand-over); the heat of entry glows outside the craft between
 //    `glow.from` and `glow.to` (strongest at `glow.at`, `glow.most` of full)
 //  - on the land battle's side the craft stays in the cloud `hold` seconds, then comes out of its underside over
-//    `clear` seconds, the cloud thinning in patches
+//    `clear` seconds, the cloud thinning in patches; sooner if it comes down faster: out of it by `low` of the way
+//    from where it came in to the ground
 // far: the fog's reach (space units) before the haze; thick: inside the cloud (either side's units), past what
 // the craft keeps clear round the eye (its bay, or the craft in front of the camera); patch: how much the cloud's
 // thickness varies as it streams past
+// deck: the banks of the cloud deck (see orbitclouds.js): where the eye is in it (0 its underside, 1 its top) on the
+// way down, from `look` (its tops far below) to the hand-over, `show` (from, to) how they come into view; on the
+// land battle's side from the middle of it down to `under` below it, `go` of the way out of the cloud before the
+// banks overhead start to fade; their colour `tint` (`air` of the way to the planet's air, `bright` times as bright
+// deep in the cloud, lit all round; seen from under the deck at least `below` of that, the sky's light on them), and in space how far past the air's reach anything is drawn
+// (`cut` times it: none of the space battle shows through the cloud)
 export const ENTRY = {
   planet: { from: 0.07, to: 0.04, spin: 0.004, dive: 0.03, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
   haze: 0.35,
@@ -25,13 +34,38 @@ export const ENTRY = {
   glow: { from: 0.25, at: 0.55, to: 0.85, most: 0.32, color: [1, 0.42, 0.14] },
   hold: 2.5,
   clear: 4.5,
+  low: 0.6,
   far: 90000,
   thick: 45,
   patch: 0.6,
   // the colour inside the cloud, and the air's when the battlefield has no fog of its own
   white: [0.86, 0.88, 0.91],
-  air: [0.62, 0.74, 0.88]
+  air: [0.62, 0.74, 0.88],
+  deck: {
+    look: [
+      [0.55, 2.2],
+      [0.72, 1],
+      [1, 0.5]
+    ],
+    show: [0.5, 0.62],
+    under: -0.8,
+    go: 0.55,
+    tint: [0.97, 0.97, 0.99],
+    air: 0.2,
+    bright: 1.35,
+    below: 0.6,
+    cut: 1.04
+  }
 };
+
+// where the eye is in the cloud deck at `k` of the way down
+function deckAt(k) {
+  const L = ENTRY.deck.look;
+  if (k <= L[0][0]) return L[0][1];
+  for (let i = 1; i < L.length; i++)
+    if (k <= L[i][0]) return L[i - 1][1] + ((L[i][1] - L[i - 1][1]) * (k - L[i - 1][0])) / (L[i][0] - L[i - 1][0]);
+  return L[L.length - 1][1];
+}
 
 export const smooth = (a, b, v) => {
   const k = Math.max(0, Math.min(1, (v - a) / (b - a)));
@@ -137,6 +171,13 @@ export class OrbitEntry {
     this.cloudAt = null;
     this.cloudInner = null;
     this.shell = null;
+    // the cloud deck's banks on either side (made when first seen), the space camera's own reach while it is cut
+    // short, the air's reach there, and how far into the cloud a craft climbing out of the land battle is (0 to 1)
+    this.spaceDeck = null;
+    this.landDeck = null;
+    this.farWas = null;
+    this.reach = null;
+    this.up = 0;
   }
 
   get shooter() {
@@ -171,6 +212,8 @@ export class OrbitEntry {
     if (this.by !== by) return;
     this.placePlanet(eye, heading);
     this.placeGlow(eye);
+    this.placeDeck();
+    this.cut();
   }
 
   // Out of the space side (down, or back up out of the air): the space game's own sky back.
@@ -181,6 +224,8 @@ export class OrbitEntry {
     this.spaceSkyBack();
     this.showPlanet(false);
     if (this.glowMesh) this.glowMesh.visible = false;
+    this.spaceDeck?.hide();
+    this.uncut();
   }
 
   // the battlefield's air: its own fog colour, else ENTRY.air
@@ -196,6 +241,7 @@ export class OrbitEntry {
     this.fog ||= { tint: L.fogTint.value.clone(), range: L.fogRange.value.clone() };
     const h = smooth(ENTRY.haze, ENTRY.cloud, k),
       c = smooth(ENTRY.cloud, 1, k);
+    this.reach = null;
     if (!h) {
       L.fogTint.value.copy(this.fog.tint);
       L.fogRange.value.copy(this.fog.range);
@@ -208,6 +254,7 @@ export class OrbitEntry {
       // (outside the craft: what it keeps clear round the eye stays as clear as the craft itself)
       const inner = this.inner;
       L.fogRange.value.set(Math.max(inner, end * 0.66 * (1 - h)), end + inner);
+      this.reach = end + inner;
       mixInto(L.fogTint.value, this.air(), ENTRY.white, c);
     }
     this.spaceSky(L, h, smooth(ENTRY.haze, ENTRY.haze + ENTRY.sky, k));
@@ -298,6 +345,55 @@ export class OrbitEntry {
     G.position.copy(eye);
     G.scale.setScalar(Math.max(1, this.inner));
     G.updateMatrixWorld(true);
+  }
+
+  // The cloud deck's banks round the space game's eye: its tops far below coming up to the craft, then streaming
+  // past it until the hand-over.
+  placeDeck() {
+    const lib = this.link.lib,
+      r = this.ss?.r,
+      D = ENTRY.deck,
+      amount = smooth(D.show[0], D.show[1], this.k);
+    if (!lib?.THREE || !r) return;
+    if (!(amount > 0)) return this.spaceDeck?.hide();
+    const frame = this.link.frameEl?.contentWindow;
+    this.spaceDeck ||= new CloudDeck(lib.THREE, frame || globalThis, frame?.document || document);
+    r.camera.updateMatrixWorld();
+    this.spaceDeck.draw(r.scene, r.camera, deckAt(this.k), this.inner, amount, this.deckTint(smooth(ENTRY.cloud, 1, this.k)), r.camera.far, this.reach ?? Infinity);
+  }
+
+  // the banks' colour: white, a little of the planet's air in it; `inside` (0 to 1) how deep in the cloud the eye
+  // is, where the light comes through all round and the banks' undersides are lit (`bright` times)
+  deckTint(inside) {
+    const t = ENTRY.deck.tint,
+      a = this.air(),
+      m = ENTRY.deck.air,
+      lit = 1 + (ENTRY.deck.bright - 1) * inside,
+      c = (this.tint ||= [0, 0, 0]);
+    for (let i = 0; i < 3; i++) c[i] = (t[i] + (a[i] - t[i]) * m) * lit;
+    return c;
+  }
+
+  // Nothing of the space battle past the air's reach: what the fog hides fully (and what it never covers, its
+  // glows and bolts) is not drawn, so nothing shows through the cloud.
+  cut() {
+    const cam = this.ss?.r?.camera;
+    if (!cam) return;
+    if (this.reach === null) return this.uncut();
+    if (this.farWas === null) this.farWas = cam.far;
+    const far = Math.min(this.farWas, Math.max(this.inner * 2, this.reach * ENTRY.deck.cut));
+    if (Math.abs(cam.far - far) > 1e-3) {
+      cam.far = far;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  uncut() {
+    const cam = this.ss?.r?.camera;
+    if (this.farWas === null || !cam) return;
+    cam.far = this.farWas;
+    cam.updateProjectionMatrix();
+    this.farWas = null;
   }
 
   // ---- the planet below ----
@@ -485,9 +581,52 @@ export class OrbitEntry {
   // it. `inner`: what the craft keeps clear round the eye there (world units, asked each frame).
   cloud(inner) {
     this.cloudInner = inner;
+    this.up = 0;
     if (this.cloudAt !== null) return;
     this.cloudAt = 0;
+    this.cloudH = null;
     this.shooter.game.fogOver = (tint, range) => this.landAir(tint, range);
+  }
+
+  // A craft climbing out of the land battle: `f` of the way into the cloud above (0: under it, clear; 1: in the
+  // thick of it, where the space battle takes over), `inner` what it keeps clear round the eye (world units).
+  rise(f, inner) {
+    if (this.cloudAt !== null) return;
+    f = Math.max(0, Math.min(1, f));
+    if (!(f > 0)) {
+      if (this.up > 0) this.clearLand();
+      return;
+    }
+    this.up = f;
+    this.cloudInner = inner;
+    this.shooter.game.fogOver = (tint, range) => this.landAir(tint, range);
+  }
+
+  // out of the cloud on the land battle's side: its own fog and sky back
+  clearLand() {
+    this.cloudAt = null;
+    this.cloudInner = null;
+    this.up = 0;
+    if (this.shooter.game.fogOver) this.shooter.game.fogOver = null;
+    this.landSky(null, null, 0);
+    this.landDeck?.hide();
+  }
+
+  // how far out of the cloud the land battle's eye is (`e`: 0 in it, 1 clear of it), where it is in the deck
+  // (`at`) and how much of the deck there is still to see (`amount`)
+  landDepth() {
+    const D = ENTRY.deck;
+    if (this.cloudAt === null) {
+      const f = this.up;
+      return { e: 1 - f, at: D.under + (0.5 - D.under) * f, amount: smooth(0, 0.15, f) };
+    }
+    const t = this.cloudAt,
+      all = ENTRY.hold + ENTRY.clear;
+    return {
+      e: smooth(ENTRY.hold, all, t),
+      at: 0.5 + (D.under - 0.5) * Math.min(1, t / all),
+      amount: 1 - smooth(ENTRY.hold + ENTRY.clear * D.go, all, t)
+    };
   }
 
   // each land frame: out of the cloud by the land battle's clock (as the craft comes down by it)
@@ -499,18 +638,25 @@ export class OrbitEntry {
     // (still coming down through space: the land battle is not seen yet, its cloud waits)
     if (this.by) return;
     this.cloudAt += dt;
-    if (this.cloudAt < ENTRY.hold + ENTRY.clear) return;
-    this.cloudAt = null;
-    this.cloudInner = null;
-    if (this.shooter.game.fogOver) this.shooter.game.fogOver = null;
-    this.landSky(null, null, 0);
+    // (the cloud is up high: a craft coming down fast is out of its underside by `low` of the way to the ground,
+    // whatever the time)
+    const cam = this.shooter.game.camera,
+      w = this.shooter.world,
+      all = ENTRY.hold + ENTRY.clear;
+    if (cam && w?.terrain) {
+      const h = cam.position.z - heightAt(w.terrain, cam.position.x, cam.position.y);
+      // (from the highest it has been since the hand-over: the first frames may be from before the camera got there)
+      this.cloudH = Math.max(this.cloudH ?? h, h);
+      if (h < this.cloudH && this.cloudH > 0) this.cloudAt = Math.max(this.cloudAt, Math.min(1, (this.cloudH - h) / (this.cloudH * ENTRY.low)) * all);
+    }
+    if (this.cloudAt < all) return;
+    this.clearLand();
   }
 
   // the land battle's fog in the cloud (after the map's own: its tint and range, which this changes)
   landAir(tint, range) {
-    const t = this.cloudAt;
-    if (t === null) return;
-    const e = smooth(ENTRY.hold, ENTRY.hold + ENTRY.clear, t),
+    if (this.cloudAt === null && !(this.up > 0)) return;
+    const { e, at, amount } = this.landDepth(),
       own = range.y > 0,
       far = own ? range.y : ENTRY.far,
       inner = Math.max(0, this.cloudInner?.() || 0),
@@ -522,6 +668,13 @@ export class OrbitEntry {
     mixInto(tint, ENTRY.white, to, e);
     range.set(start, end);
     this.landSky(tint, 1 - e, end);
+    // (the deck's banks: streaming past, then overhead as the craft comes out under them, thinning away)
+    const cam = this.shooter.game.camera;
+    if (cam && inner > 0) {
+      this.landDeck ||= new CloudDeck(THREE, globalThis, document);
+      cam.updateMatrixWorld();
+      this.landDeck.draw(this.shooter.game.scene, cam, at, inner, amount, this.deckTint(Math.max(1 - e, ENTRY.deck.below)), cam.far, end);
+    }
   }
 
   // The land battle's sky behind the cloud: its sky is drawn ahead of time, unfogged, so a shell of the cloud's colour
@@ -559,9 +712,10 @@ export class OrbitEntry {
 
   dispose() {
     if (this.by) this.stop(this.by);
-    if (this.cloudAt !== null) this.shooter.game.fogOver = null;
-    this.cloudAt = null;
-    this.landSky(null, null, 0);
+    this.clearLand();
+    this.spaceDeck?.dispose();
+    this.landDeck?.dispose();
+    this.spaceDeck = this.landDeck = null;
     this.dropPlanet();
     if (this.glowMesh) {
       this.glowMesh.removeFromParent();

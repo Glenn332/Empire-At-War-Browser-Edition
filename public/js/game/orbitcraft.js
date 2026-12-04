@@ -18,11 +18,12 @@ import { SpaceFlight } from './orbitflight.js';
 // out of it again climbing back up; at `edge` it is in the cloud the land battle is under at first), and how far
 // past the craft the eye keeps clear of the air (times the camera's distance to it)
 // CLIMB: how near the ceiling (world units) and how far nose up (the flier's pitch) the climb counts, how long it
-// must be held (s), and where the craft comes out in space (space units up from the bottom limit, its nose up, and
+// must be held (s), how far into the cloud above the ceiling takes the craft before the climb is held (`deck`, of the
+// way: the rest is the hold), and where the craft comes out in space (space units up from the bottom limit, its nose up, and
 // at least `inside` times the battle's turn-back margin in from its edges)
 
 const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3 };
-const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 120, out: 500, pitch: 0.5, inside: 1.5 };
+const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 120, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45 };
 
 const CUE_CSS = `
 .orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
@@ -249,12 +250,20 @@ export class OrbitCraft {
       v = shooter.state === 'alive' && shooter.rideQ?.members?.[0];
     if (!v || v.dead || !v.fromSpace || v.pilot !== shooter.A) {
       this.hold = 0;
+      this.link.entry.rise(0);
       return this.cue(null);
     }
     const ceil = heightAt(shooter.world.terrain, v.x, v.y) + AIR.ceil,
       high = v.z > ceil - CLIMB.near,
       up = shooter.A.pitch > CLIMB.nose;
     this.hold = high && up ? this.hold + dt : 0;
+    // (up near the ceiling the cloud deck is overhead, and climbing out goes into it: the space battle takes over in
+    // the thick of it, as the way down hands over)
+    const near = Math.max(0, Math.min(1, (v.z - (ceil - CLIMB.hint)) / CLIMB.hint));
+    this.link.entry.rise(CLIMB.deck * near + (1 - CLIMB.deck) * (this.hold / CLIMB.hold), () => {
+      const cam = shooter.game.camera;
+      return cam && !v.dead ? Math.hypot(cam.position.x - v.x, cam.position.y - v.y, cam.position.z - (v.z || 0)) * DIVE.clear : 0;
+    });
     if (this.hold >= CLIMB.hold) return this.climb(v);
     if (this.hold > 0) this.cue('Climbing out to the space battle', this.hold / CLIMB.hold);
     else this.cue(v.z > ceil - CLIMB.hint ? 'Pull up to climb back to the space battle' : null);
@@ -275,6 +284,7 @@ export class OrbitCraft {
       wear = { health: v.maxHealth > 0 ? v.health / v.maxHealth : 1, shield: v.maxShield > 0 ? (v.shield || 0) / v.maxShield : 1 };
     this.hold = 0;
     this.cue(null);
+    this.link.entry.rise(0);
     if (ss.state !== 'deploy') ss.leave();
     const q = w.spawn(from.type, link.space.human, at.x, at.y, heading);
     const craft = q?.isSquad ? q.fighters[0] : q;
