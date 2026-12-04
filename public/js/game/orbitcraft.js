@@ -299,6 +299,8 @@ export class OrbitCraft {
       heading = v.heading - battle.theta,
       wear = { health: v.maxHealth > 0 ? v.health / v.maxHealth : 1, shield: v.maxShield > 0 ? (v.shield || 0) / v.maxShield : 1 };
     this.hold = 0;
+    // (a craft that never came from the space battle has no type up there to go back as)
+    if (!from?.type) return this.cue(null);
     this.cue(null);
     this.link.entry.rise(0);
     if (ss.state !== 'deploy') ss.leave();

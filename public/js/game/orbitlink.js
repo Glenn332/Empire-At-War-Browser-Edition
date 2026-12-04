@@ -15,6 +15,7 @@ import { OrbitRide } from './orbitride.js';
 import { OrbitEntry } from './orbitentry.js';
 import { OrbitCockpit } from './orbitcockpit.js';
 import { OrbitMaps } from './orbitmaps.js';
+import { OrbitDogfight } from './orbitdogfight.js';
 import * as THREE from 'three';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
@@ -59,6 +60,7 @@ export class OrbitLink {
     this.entry = new OrbitEntry(this);
     this.cockpit = new OrbitCockpit(this);
     this.maps = new OrbitMaps(this);
+    this.dogfight = new OrbitDogfight(this);
     this.watching = false;
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
@@ -258,6 +260,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.entry.dispose();
     this.cockpit.dispose();
     this.maps.dispose();
+    this.dogfight.dispose();
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     this.frameEl?.remove();
     this.frameEl = null;

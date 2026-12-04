@@ -9513,6 +9513,8 @@ export class LandWorld {
         continue;
       }
       if (u.flies && !u.rooted && u.scriptZ === undefined) {
+        // (an aircraft flown by a fight of its own from outside, e.g. the Orbital Battlefront's dogfights)
+        if (this.airFight && this.airFight(u, dt)) continue;
         if (u.guns && u.side >= 0) this.fireGuns(u, dt);
         this.fly(u, dt);
         continue;

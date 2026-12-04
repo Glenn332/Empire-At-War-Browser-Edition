@@ -205,6 +205,7 @@ export class SpaceFlight {
     u.x = x;
     u.y = y;
     u.z = z;
+    u.grounded = false;
     u.heading = Math.atan2(_f.y, _f.x);
     u.v = this.v;
     u.path.length = 0;
