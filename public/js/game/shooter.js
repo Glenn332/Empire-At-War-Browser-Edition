@@ -2841,7 +2841,7 @@ export class Shooter {
       }
     }
     const a = st.attacker;
-    if (a && !a.dead && !a.inside && a !== best && !(a === st.skip && now < st.skipUntil) && now - (st.attackedAt || -99) < 4 && w.enemy(u, a)) {
+    if (a && !a.dead && !a.inside && a !== best && !(a === st.skip && now < st.skipUntil) && now - (st.attackedAt || -99) < 4 && w.enemy(u, a) && w.targetEnemy(u, a)) {
       const d = Math.hypot(a.x - u.x, a.y - u.y);
       if (d <= V * 1.5) {
         const s = score(a, d, this.sees(u, a));

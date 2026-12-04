@@ -30,8 +30,13 @@ export const DROP = {
   // warships drawn round it (land units)
   ride: 560,
   room: 90,
-  // a transport launched from a warship (or station) starts this far (space units) under its hull, clear of it
+  // a transport launched from a warship (or station) starts this far (space units) under its hull as it is drawn
+  // (a station's hangars and towers hang far below its middle), clear of it by its own size or the troop bay riders
+  // stand in round its middle (`bay`), whichever is more; it keeps that height on its way, coming down `settle` a
+  // second when a hull moves in over its way (checked every `reorder` seconds)
   under: 40,
+  bay: 60,
+  settle: 60,
   // the landing shuttle takes over at least this high over the ground (land units): the last of the way down, out
   // of the cloud it came into at the end of its dive (see orbitride.js), is a long one
   entry: 2200
@@ -44,6 +49,30 @@ export const DROP = {
 export const DROP_AA = { reach: 2.5, every: 1.2, hit: 4 };
 
 const _at = new THREE.Vector3();
+
+// Whether the straight way from a to b (x, y) crosses the box x0..x1, y0..y1.
+function crosses(a, b, x0, y0, x1, y1) {
+  let t0 = 0,
+    t1 = 1;
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  for (const [p, q] of [
+    [-dx, a.x - x0],
+    [dx, x1 - a.x],
+    [-dy, a.y - y0],
+    [dy, y1 - a.y]
+  ]) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r);
+    else t1 = Math.min(t1, r);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
 const SPACE_MOVERS = ['SIMPLE_SPACE_LOCOMOTOR', 'STARSHIP_LOCOMOTOR'];
 const flies = t => !!t && t.has('Space_Model_Name') && SPACE_MOVERS.some(b => t.behaviors().has(b));
 const scripted = /cinematic|_cin$|tutorial|prologue|_lua|death_clone/i;
@@ -182,34 +211,50 @@ export class OrbitDrops {
         best = u;
       }
     }
-    if (best) return this.underHulls({ x: best.x, y: best.y, z: best.z || 0, jump: false }, to);
+    if (best) return { x: best.x, y: best.y, z: best.z || 0, jump: false };
     const home = plan.home || this.battle.O,
       dx = home.x - to.x,
       dy = home.y - to.y,
       d = Math.hypot(dx, dy) || 1,
       w = space;
-    return this.underHulls({
+    return {
       x: Math.max(w.min.x + 200, Math.min(w.max.x - 200, to.x + (dx / d) * DROP.reach)),
       y: Math.max(w.min.y + 200, Math.min(w.max.y - 200, to.y + (dy / d) * DROP.reach)),
       z: 0,
       jump: true
-    }, to);
+    };
   }
 
-  // A start under every hull over it or over the straight way from it to the drop's place (warships, stations,
-  // whoever's), so the transport flies under them, not through them: it takes its own size off that too when it is
-  // made (see launch).
-  underHulls(at, to) {
-    const dx = to.x - at.x,
-      dy = to.y - at.y,
-      len2 = dx * dx + dy * dy || 1;
+  // The height (z) under every hull over a point or over the straight way from it to the drop's place (warships,
+  // stations, whoever's, as they are drawn), `pad` clear of each, so the transport flies under them, not through
+  // them. z: the highest it may be.
+  underHulls(at, to, pad, z = 0) {
+    const T = this.battle.mirror ? this.battle.link.lib.THREE : THREE,
+      box = (this._box ||= new T.Box3()),
+      room = pad + DROP.under;
     for (const o of this.space.units) {
-      if (o.dead || o.isFighter || o.dropFor) continue;
-      const r = o.visualRadius || o.radius || 0,
-        k = Math.max(0, Math.min(1, ((o.x - at.x) * dx + (o.y - at.y) * dy) / len2));
-      if (r > 0 && Math.hypot(o.x - at.x - dx * k, o.y - at.y - dy * k) < r + DROP.under * 2) at.z = Math.min(at.z, (o.z || 0) - r - DROP.under);
+      if (o.dead || o.isFighter || o.dropFor || o.isProjectile) continue;
+      let x0, y0, x1, y1, bottom;
+      if (o.obj) {
+        box.setFromObject(o.obj);
+        if (box.isEmpty()) continue;
+        x0 = box.min.x;
+        y0 = box.min.y;
+        x1 = box.max.x;
+        y1 = box.max.y;
+        bottom = box.min.z;
+      } else {
+        const r = o.visualRadius || o.radius || 0;
+        if (!(r > 0)) continue;
+        x0 = o.x - r;
+        y0 = o.y - r;
+        x1 = o.x + r;
+        y1 = o.y + r;
+        bottom = (o.z || 0) - r;
+      }
+      if (bottom - room < z && crosses(at, to, x0 - room, y0 - room, x1 + room, y1 + room)) z = bottom - room;
     }
-    return at;
+    return z;
   }
 
   // One step of the space battle (inside its tick; over an Orbital Battlefront each land frame, by the space
@@ -240,6 +285,17 @@ export class OrbitDrops {
         D.orderedAt = 0;
         this.order(u, D.to);
         continue;
+      }
+      // (at the height clear of the hulls over its way: the space battle's own flying would take it back up to its
+      // layer, through them)
+      if (D.stage === 'fly' && D.z !== undefined) {
+        if (D.t - (D.clearAt || 0) >= DROP.reorder) {
+          D.clearAt = D.t;
+          D.z = this.underHulls(u, D.to, D.pad, D.z);
+        }
+        D.at ??= D.z;
+        D.at += Math.max(-DROP.settle * dt, Math.min(DROP.settle * dt, D.z - D.at));
+        u.z = D.at;
       }
       if (D.stage === 'fly') {
         const near = Math.hypot(u.x - D.to.x, u.y - D.to.y) < DROP.arrive;
@@ -276,8 +332,13 @@ export class OrbitDrops {
       unit = this.space.spawn(this.spaceType(D.type), this.spacePlayer(D.plan), from.x, from.y, heading, from.jump ? { hyperspace: true } : {});
     if (unit) {
       if (unit.garrison) unit.garrison.length = 0;
-      if (from.z < 0) unit.z = from.z - (unit.visualRadius || unit.radius || 0);
       unit.dropFor = D;
+      unit.keepZ = true;
+      unit.pitch = 0;
+      // (under the hulls over its start and its way, by its own size or the troop bay's)
+      D.pad = Math.max(unit.visualRadius || unit.radius || 0, DROP.bay);
+      // (from where it is made: one jumping in comes out of hyperspace from far off, along its way)
+      D.z = unit.z = this.underHulls(unit, D.to, D.pad, Math.min(0, from.z));
       if (hold) {
         unit.noAI = true;
         unit.speed = 0;

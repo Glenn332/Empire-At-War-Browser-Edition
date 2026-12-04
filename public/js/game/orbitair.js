@@ -15,9 +15,9 @@ import { diveStart, diveStep } from './orbitdive.js';
 //    squadron again, with their wear
 // The player's own craft are the player's to move (see orbitcraft.js). Seconds are land battle time.
 
-// (rim: how far inside the battlefield's edges, world units, craft drawn farther out come in, on the line from the
+// (idle: how soon, seconds, a group left with nothing to do is sent on again; rim: how far inside the battlefield's edges, world units, craft drawn farther out come in, on the line from the
 // middle of the fight; apart: how far apart a squadron's craft come in)
-const SPLIT = { first: 20, every: 8, batch: 4, base: 0.3, behind: 0.2, match: 0.15, short: 0.15, most: 0.6, out: 500, inside: 1.5, rim: 450, apart: 60 };
+const SPLIT = { first: 20, every: 8, idle: 1, batch: 4, base: 0.3, behind: 0.2, match: 0.15, short: 0.15, most: 0.6, out: 500, inside: 1.5, rim: 450, apart: 60 };
 
 // HIGH: how the land battle flies them (see land.js fly): `cruise` world units over the ground, the same whether
 // it attacks or not (a land flier dips to strafe; a starfighter keeps its height and fires down), over the ground
@@ -52,6 +52,11 @@ export class OrbitAir {
     for (const G of this.groups) {
       G.units = G.units.filter(u => !u.dead && !u.gone);
       if (!G.units.length) this.groups.delete(G);
+      // (a group with nothing to fight and nowhere to go, its prey dead or its post reached, is sent on at once)
+      else if (w.time >= (G.idleAt || 0) && G.units.some(u => !u.target && !u.squad?.foe && !u.path?.length)) {
+        G.idleAt = w.time + SPLIT.idle;
+        this.aim(G);
+      }
     }
     if (this.nextAt === null) this.nextAt = w.time + SPLIT.first;
     if (w.time < this.nextAt) return;
@@ -229,13 +234,36 @@ export class OrbitAir {
     return { x: C.x + dx * k, y: C.y + dy * k };
   }
 
-  // A group's craft at the post their side should take next (they fight whatever they meet on the way).
+  // A group's craft after the nearest enemy on the ground (each hunting its squad wherever it goes), else at the
+  // post their side should take next (they fight whatever they meet on the way): a starfighter does not wait over
+  // a post for an enemy to come near.
   aim(G) {
     const shooter = this.shooter,
       lead = G.units[0],
-      o = shooter.objective?.(lead);
+      prey = this.prey(lead);
+    if (prey) {
+      for (const u of G.units) if (u.squad) u.squad.foe = prey;
+      return;
+    }
+    const o = shooter.objective?.(lead);
     if (!o) return;
     for (const u of G.units) shooter.vorder(u.squad, o.x, o.y);
+  }
+
+  // The enemy squad nearest a craft, of those out in the open (not inside, not in the air).
+  prey(u) {
+    const w = this.shooter.world;
+    let best = null,
+      bd = Infinity;
+    for (const e of w.units) {
+      if (e.dead || e.inside || e.limbo || e.flies || e.side < 0 || !e.squad || e.x === undefined || !w.enemy(u, e) || !w.targetEnemy(u, e)) continue;
+      const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = e.squad;
+      }
+    }
+    return best;
   }
 
   // ---- up ----

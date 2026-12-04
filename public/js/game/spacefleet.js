@@ -1178,7 +1178,8 @@ export class SpaceDirector {
   }
 
   altitude(u, dt) {
-    if (u.isFighter || !u.isMobile || u.hyper || !SHIPS.has(u.sizeClass)) return;
+    // (a ship that keeps a height of its own, e.g. a drop ship under the hulls on its way, see orbitdrops.js, is left be)
+    if (u.isFighter || !u.isMobile || u.hyper || u.keepZ || !SHIPS.has(u.sizeClass)) return;
     const base = u.type.num('Layer_Z_Adjust', 0),
       o = u.order,
       T = u.target && !u.target.dead ? u.target : o && o.target && !o.target.dead ? o.target : null,

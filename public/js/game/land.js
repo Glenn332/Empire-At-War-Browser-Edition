@@ -1424,7 +1424,7 @@ export class LandWorld {
     return side >= 0 && o.side >= 0 && !this.ally(side, o.side) && (o.side !== this.wild || !!o.squad?.native);
   }
   targetEnemy(a, b) {
-    if (b.untargetable || b.limbo) return false;
+    if (b.untargetable || b.limbo || (b.steady && !this.reachesHigh(a))) return false;
     if (this.fowOn && !this.sightOf(a.side, b)) return false;
     if (!(a.confuseUntil > this.time)) return this.enemy(a, b);
     return this.ally(a.side, b.side) && (a.side !== this.wild || !!a.squad?.native) && (b.side !== this.wild || !!b.squad?.native);
@@ -5029,6 +5029,9 @@ export class LandWorld {
   }
 
   attack(squad, enemy) {
+    // (a craft flying high is no foe for a squad that cannot reach it up there, see reachesHigh)
+    const lead = squad.members[0];
+    if (enemy?.members?.[0]?.steady && lead && !this.reachesHigh(lead)) return;
     squad.moveTry = null;
     squad.foe = enemy;
     squad.advance = 0;
@@ -5054,6 +5057,8 @@ export class LandWorld {
       f =
         Math.max(0, t.num('Idle_Chase_Range', 0)) +
         (reacts && /\bDAMAGE_TRACKING\b/i.test(lb) ? t.num('Autonomous_Move_Extension_Vs_Attacker', 0) : 0);
+    // (a craft flying high over the land, see reachesHigh, is not chased by those that cannot reach it up there)
+    if (from.steady && (!this.reachesHigh(u) || Math.abs((from.z || 0) - (u.z || 0)) > (u.range || 0))) return;
     if (q.march) {
       const G = this.marchGroup(q),
         live = this.marchSquads(G);
@@ -5400,6 +5405,12 @@ export class LandWorld {
     ));
   }
 
+  // Whether a unit may fire up at a craft flying high over the land (e.g. one down from a space battle, see
+  // orbitair.js): fliers and units made for anti-air only, not every rifle that may take a shot at a low flier.
+  reachesHigh(u) {
+    return (u.highAir ??= !!(u.flies || /ANTIAIR/i.test(u.type.str('CategoryMask').replace(/\s/g, '')) || /ANTI_AIR/i.test(u.type.name)));
+  }
+
   pickFoe(u, among, reach, gun, skip, auto = false) {
     // Prevent_Opportunity_Fire also keeps the unit itself from picking targets of opportunity
     if (auto && u.noOpportunity) return null;
@@ -5443,11 +5454,14 @@ export class LandWorld {
         e.inside ||
         (auto && e.noOpportunity) ||
         e.side < 0 ||
-        (airborne(e) && !aa && !gun)
+        (airborne(e) && !aa && !gun) ||
+        (e.steady && !this.reachesHigh(u))
       )
         continue;
       // out of reach is the usual answer, so it is asked before the sight and category tests, which cost more
-      const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2,
+      // (a craft flying high over the land, e.g. one down from a space battle, see orbitair.js, is as far as it is
+      // high too: out of a rifle's reach up there)
+      const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2 + (e.steady ? (e.z - (u.z || 0)) ** 2 : 0),
         far = reach + this.edgeOf(e);
       if (d >= far * far) continue;
       if (!late && !allowed(e)) continue;
