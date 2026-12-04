@@ -121,6 +121,8 @@ export class LuaVM {
     this.source = source;
     this.log = log;
     this.need = new Set();
+    // counts yields that wait for a module file to arrive (the engine's require never waits)
+    this.requireWaits = 0;
     this.chunkCount = 0;
     this.origins = new WeakMap();
     this.envInfo = new WeakMap();
@@ -599,6 +601,7 @@ export class LuaVM {
       if (src === undefined) {
         this.need.add(key);
         if (lua.lua_isyieldable(L2)) {
+          this.requireWaits++;
           lua.lua_settop(L2, 1);
           return lua.lua_yieldk(L2, 0, 0, attempt);
         }

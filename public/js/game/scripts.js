@@ -399,6 +399,12 @@ export class ScriptHost {
   lock(e) {
     if (e && e.order && e.order.kind !== 'idle') (this.locks ||= new WeakMap()).set(e, e.order.kind);
   }
+  // The engine runs an object's own script on creation, so its first step (often Prevent_AI_Usage) comes
+  // before any AI plan can recruit the object. Ours start a few per step; the AI waits for that first step.
+  scriptStarting(e) {
+    const inst = e.ownScript;
+    return !!inst && (inst.state === 'new' || (inst.state === 'run' && (!inst.services || inst.loading)));
+  }
   locked(e) {
     const k = this.locks && this.locks.get(e);
     if (k === undefined) return false;
@@ -748,8 +754,12 @@ export class ScriptHost {
         u.y += dy;
         if (z !== undefined && u.type) u.z = z + u.type.num('Layer_Z_Adjust', 0);
         if (heading !== undefined) u.heading = heading;
+        // The engine's Teleport sets the locomotor down at the new spot, so an idle unit holds there
+        // instead of flying back to where it idled before.
+        u.homeOf = null;
         if (u.syncObj) u.syncObj();
       }
+      if (e.isSquad && settable(e, 'homeOf')) e.homeOf = null;
       if (e.isSquad && settable(e, 'x')) {
         e.x = x;
         e.y = y;
@@ -2362,7 +2372,7 @@ export class ScriptHost {
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');
       if (!name || this.inert.has(type)) continue;
-      this.add({ e, name, key: name.toUpperCase(), state: 'new', next: 0, prox: [], events: [], values: new Map(), exit: false });
+      e.ownScript = this.add({ e, name, key: name.toUpperCase(), state: 'new', next: 0, prox: [], events: [], values: new Map(), exit: false });
     }
   }
 
@@ -2584,7 +2594,11 @@ export class ScriptHost {
     try {
       if (inst.fs && w.time < inst.mainAt) r = { done: false };
       else {
+        const waits = vm.requireWaits;
         r = inst.thread ? vm.resume(inst.thread) : { done: false };
+        // The main thread stopped in a require whose file is still on its way: in the engine that code
+        // runs at once, so try again next step instead of a whole service interval later.
+        inst.loading = !r.done && vm.requireWaits !== waits;
         if (inst.fs) inst.mainAt = w.time + inst.mainEvery;
       }
       if (!inst.blocked)
@@ -2628,6 +2642,7 @@ export class ScriptHost {
       this.drop(inst);
       inst.state = 'over';
     }
+    if (inst.loading && inst.state === 'run') inst.next = clock;
   }
 
   async prime() {
@@ -2655,6 +2670,14 @@ export class ScriptHost {
         } else if (inst.state === 'new') waiting++;
       }
       if (!waiting) break;
+    }
+    // Scripts that stopped in a require get their files and carry on before the battle starts, as the
+    // engine runs every object's script on creation.
+    for (let round = 0; round < 32; round++) {
+      const loading = mine.filter(inst => inst.state === 'run' && inst.loading);
+      if (!loading.length) break;
+      while (this.fetching) await new Promise(r => setTimeout(r, 10));
+      for (const inst of loading) if (inst.state === 'run') this.service(inst);
     }
   }
 
