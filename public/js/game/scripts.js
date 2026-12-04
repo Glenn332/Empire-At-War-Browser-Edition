@@ -1226,7 +1226,7 @@ export class ScriptHost {
       Hyperspace_Away: () => obj.Despawn(),
       Take_Damage: n => {
         if (self.cmd.damage) return self.cmd.damage(e, +n || 0);
-        for (const u of e.isSquad ? e.fighters.slice() : [e]) if (!u.dead) w.damage(u, +n || 0, { quiet: true });
+        for (const u of e.isSquad ? e.fighters.slice() : [e]) if (!u.dead) w.damage(u, +n || 0, { quiet: true, script: true });
       },
       Get_Parent_Mode_Object_ID: () => (typeof e.id === 'number' ? e.id : 0),
       Set_Importance: () => {},

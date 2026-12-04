@@ -3305,10 +3305,12 @@ export class World {
       fx = null,
       quiet = false,
       from = null,
-      proj = null
+      proj = null,
+      script = false
     } = {}
   ) {
-    if (target.dead || inJump(target) || target.invulnerable || target.limbo) return;
+    // A script's Take_Damage is plain damage, and the engine lets plain damage through Make_Invulnerable.
+    if (target.dead || inJump(target) || (target.invulnerable && !script) || target.limbo) return;
     const retreating = this.retreatState?.list.has(target);
     if (retreating) {
       if (this.retreatState.phase === 'flight') return;
