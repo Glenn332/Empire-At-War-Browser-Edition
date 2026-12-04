@@ -602,6 +602,12 @@ export class OrbitEntry {
     this.shooter.game.fogOver = (tint, range) => this.landAir(tint, range);
   }
 
+  // Whether the eye is in the cloud, on either side (a craft does not boost through it: the cloud is passed at
+  // its own pace).
+  clouded() {
+    return this.cloudAt !== null || this.up > 0 || this.k >= ENTRY.deck.show[0];
+  }
+
   // out of the cloud on the land battle's side: its own fog and sky back
   clearLand() {
     this.cloudAt = null;

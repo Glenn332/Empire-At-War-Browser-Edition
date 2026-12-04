@@ -7768,7 +7768,12 @@ export class Shooter {
   // whether the player may go up to the space battle (the Orbital Battlefront tweak, single player, once the space
   // battle is up)
   spaceStart() {
-    return !this.netClient && !this.game.shooterNet && !!this.link?.ready;
+    return this.spaceOffered() && !!this.link?.ready;
+  }
+
+  // whether the space battle is a start at all (offered from the first deploy screen on, waiting while it loads)
+  spaceOffered() {
+    return !this.netClient && !this.game.shooterNet && !!this.link && !this.link.failed;
   }
 
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
@@ -9954,7 +9959,7 @@ export class Shooter {
     }
     // Orbital Battlefront: fight here on the surface, or go up to the space battle (the Space Battlefront's own
     // deploy screen)
-    const startChoice = !!pc && !pc.hero && !pc.heroSpawn && !pc.vehicle && this.spaceStart(),
+    const startChoice = !!pc && !pc.hero && !pc.heroSpawn && !pc.vehicle && this.spaceOffered(),
       spaceChosen = startChoice && this.startIn === 'space';
     if (startChoice && !this.startEl && this.tipEl) {
       this.startIn ||= 'surface';
@@ -9962,8 +9967,8 @@ export class Shooter {
       row.className = 'sh-start';
       row.append('Fight');
       for (const [key, text, tip] of [
-        ['surface', 'Surface battle', 'Deploy here, in the land battle'],
-        ['space', 'Space battle', 'Go up to the space battle over the planet, fought at the same time']
+        ['surface', 'Surface battle', 'Deploy here, in the land battle (by drop ship when the battle lands its troops)'],
+        ['space', 'Space battle', 'Go up to the space battle over the planet, fought at the same time: its hangar, fighters and ships']
       ]) {
         const button = document.createElement('button');
         button.className = 'sh-btn';
@@ -9986,6 +9991,12 @@ export class Shooter {
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
     this.goAI.style.display = canSendAI ? '' : 'none';
     this.goAI.disabled = !canSendAI || locked || !this.from || this.spawning;
+    // (the space battle chosen while it is still loading: the deploy waits for it)
+    if (spaceChosen && !this.spaceStart()) {
+      this.wait.textContent = 'The space battle is loading';
+      this.go.disabled = true;
+      return;
+    }
     const boarding = this.waves.waiting(this.me, 'me') || (this.netClient && this.waves.clientWait > performance.now());
     if (boarding) {
       const left = this.netClient ? Math.max(0, Math.ceil((this.waves.clientWait - performance.now()) / 1000)) : this.waves.launchIn(this.me);

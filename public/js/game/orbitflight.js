@@ -80,6 +80,9 @@ export class SpaceFlight {
     this.shake = 0;
     this.focusK = 0;
     this.power = 1;
+    // the ceiling it flies up to over the ground (where holding the nose up climbs out), and whether boosting is held off
+    this.ceil = from.ceil || AIR.ceil;
+    this.noBoost = false;
     // the Space Battlefront cockpit flown with it (see orbitcockpit.js), when there is one
     this.pit = null;
   }
@@ -87,9 +90,11 @@ export class SpaceFlight {
   // ---- the player's hands (each frame, real seconds) ----
 
   mouse(dx, dy) {
-    const C = this.cfg;
-    this.stick.x = clamp(this.stick.x + dx * STICK.gain * C.sens, -1, 1);
-    this.stick.y = clamp(this.stick.y + dy * STICK.gain * C.sens * (C.invert ? -1 : 1), -1, 1);
+    const C = this.cfg,
+      // (slower as the reticle closes on the target's lead, as in space: see orbitcockpit.js)
+      k = this.pit ? this.pit.slowFor(dx, dy) : 1;
+    this.stick.x = clamp(this.stick.x + dx * STICK.gain * C.sens * k, -1, 1);
+    this.stick.y = clamp(this.stick.y + dy * STICK.gain * C.sens * k * (C.invert ? -1 : 1), -1, 1);
   }
 
   // keys: roll (A D, -1 to 1), yaw (Q E, -1 to 1), faster / slower (W S held), boost (held); pad: its sticks
@@ -116,7 +121,8 @@ export class SpaceFlight {
     }
     if (keys.faster) this.throttle = Math.min(1, this.throttle + real * 0.7);
     if (keys.slower) this.throttle = Math.max(0, this.throttle - real * 0.7);
-    c.boost = !!keys.boost;
+    // (held off in the cloud between the battles, see orbitcraft.js)
+    c.boost = !!keys.boost && !this.noBoost;
   }
 
   // ---- the craft (each step of the land battle) ----
@@ -176,7 +182,7 @@ export class SpaceFlight {
     // the ground: short of it the nose is pulled up, never into it
     const ground = Math.max(heightAt(T, u.x, u.y), heightAt(T, clamp(u.x + _f.x * AIR.look, 0, side), clamp(u.y + _f.y * AIR.look, 0, side))),
       floor = ground + AIR.floor,
-      ceil = ground + AIR.ceil;
+      ceil = ground + this.ceil;
     if (_f.z < 0 && u.z + _f.z * this.v * FLOOR.ahead < floor) {
       _u.copy(Y).applyQuaternion(this.q);
       this.q.premultiply(_q.setFromAxisAngle(_u, -pitchR * FLOOR.pull * dt)).normalize();

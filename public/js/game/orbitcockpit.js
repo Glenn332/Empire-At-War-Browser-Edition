@@ -17,6 +17,8 @@ const _f = new THREE.Vector3(),
   _v = new THREE.Vector3(),
   _p = new THREE.Vector3();
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// how near (world units) an enemy aircraft makes Tab take aircraft first
+const AIR_FIRST = 4000;
 
 const CSS = `.orbit-pit { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 41; display: none; }`;
 
@@ -30,7 +32,6 @@ class Seen {
     this.pit = pit;
     this.hardpoints = [];
     this.abilities = [];
-    this.squad = null;
     this.hyper = false;
     this.isPad = false;
     this.cloaked = false;
@@ -47,6 +48,16 @@ class Seen {
   }
   get player() {
     return this.pit.playerOf(this.u.side);
+  }
+  // (what it is after, as the space HUD asks of a squadron: the player's craft when it is on it)
+  get squad() {
+    const u = this.u,
+      on = u.target === this.pit.v || u.squad?.target === this.pit.v || u.squad?.foe?.members?.includes?.(this.pit.v);
+    return on ? { target: this.pit.me } : null;
+  }
+  // an aircraft of the land battle
+  get flier() {
+    return !!this.u.flies;
   }
   get x() {
     return this.u.x;
@@ -88,6 +99,9 @@ class Seen {
 
 // The player's own craft as the space HUD sees it: the land craft, at the speed its flight gives it.
 class Own extends Seen {
+  get squad() {
+    return null;
+  }
   constructor(u, pit) {
     super(u, pit);
     this.bonus = { speed: 1, fireRate: 1 };
@@ -135,6 +149,7 @@ export class OrbitCockpit {
     this.state = 'fly';
     this.pad = { active: false, focus: false };
     this.keys = new Set();
+    this.mouse = { dx: 0, dy: 0 };
     this.dust = [];
     this.pcol = new Map();
     this.calmed = new Map();
@@ -165,6 +180,8 @@ export class OrbitCockpit {
     this.v = v;
     this.flight = flight;
     this.me = new Own(v, this);
+    // (the craft is its own squadron: what enemies are after, the red dot over their markers)
+    this.ent = this.me;
     this.seen.clear();
     this.target = null;
     this.sub = -1;
@@ -340,6 +357,34 @@ export class OrbitCockpit {
     return { ours, theirs };
   }
 
+  // How much the mouse turns the craft: slower as the reticle closes on the target's lead (the space battle's help).
+  slowFor(dx, dy) {
+    this.mouse.dx = dx;
+    this.mouse.dy = dy;
+    return this.on ? this.mouseSlow() : 1;
+  }
+
+  // Tab: the enemy's aircraft first while there are any near (a dogfight over the battlefield), as Tab in space
+  // takes its fighters; Shift+Tab: anything, ground targets included.
+  cycleTarget(small = true) {
+    const me = this.me;
+    this.airOnly = small && this.enemies().some(o => o.flier && Math.hypot(o.x - me.x, o.y - me.y, o.z - me.z) < AIR_FIRST);
+    try {
+      SpaceShooter.prototype.cycleTarget.call(this, true);
+    } finally {
+      this.airOnly = false;
+    }
+  }
+
+  enemies() {
+    const out = SpaceShooter.prototype.enemies.call(this);
+    if (!this.airOnly) return out;
+    let n = 0;
+    for (const o of out) if (o.flier) out[n++] = o;
+    out.length = n;
+    return out;
+  }
+
   muzzleOf(u, g, out) {
     return out.set(u.x, u.y, u.z);
   }
@@ -509,7 +554,7 @@ export class OrbitCockpit {
     if (code === 'ArrowUp') return this.power(1, e.shiftKey), true;
     if (code === 'ArrowRight') return this.power(2, e.shiftKey), true;
     if (code === 'ArrowDown') return this.power(-1, e.shiftKey), true;
-    if (code === 'Tab') return this.cycleTarget(true), true;
+    if (code === 'Tab') return this.cycleTarget(!e.shiftKey), true;
     if (k === 'R') return this.targetAttacker(), true;
     if (k === 'T') return this.targetAtReticle(false), true;
     if (k === 'X') return this.countermeasure(), true;

@@ -19,12 +19,14 @@ import { FIGHTER } from './spaceshooter.js';
 // out of it again climbing back up; at `edge` it is in the cloud the land battle is under at first), and how far
 // past the craft the eye keeps clear of the air (times the camera's distance to it)
 // CLIMB: how near the ceiling (world units) and how far nose up (the flier's pitch) the climb counts, how long it
-// must be held (s), how far into the cloud above the ceiling takes the craft before the climb is held (`deck`, of the
-// way: the rest is the hold), and where the craft comes out in space (space units up from the bottom limit, its nose up, and
-// at least `inside` times the battle's turn-back margin in from its edges)
+// must be held (s), how far under the ceiling the hint and the cloud start (`hint`), how far into the cloud above
+// the ceiling takes the craft before the climb is held (`deck`, of the way: the rest is the hold), where the craft
+// comes out in space (space units up from the bottom limit, its nose up, and at least `inside` times the battle's
+// turn-back margin in from its edges), and how high over the ground a craft from space flies (`ceil`: well over
+// the land fliers' own ceiling, under the space battle drawn overhead)
 
 const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3 };
-const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 120, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45 };
+const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 200, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45, ceil: 1100 };
 
 const CUE_CSS = `
 .orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
@@ -149,6 +151,7 @@ export class OrbitCraft {
       E = this.link.entry;
     if (!flying) {
       E.stop(this);
+      ss.noBoost = false;
       return this.cue(null);
     }
     const lim = ss.flightLimits.z,
@@ -158,6 +161,8 @@ export class OrbitCraft {
     // into the planet's air on the way down (and out of it again climbing back up)
     if (k > 0 && E.step(this, k, dt, Math.hypot(eye.x - u.x, eye.y - u.y, eye.z - (u.z || 0)) * DIVE.clear)) E.place(this, eye, u.heading || 0);
     else E.stop(this);
+    // (no boosting through the cloud: it is passed at the craft's own pace)
+    ss.noBoost = E.clouded();
     if (below < DIVE.edge && (u.pitch || 0) < DIVE.nose) return this.dive(ss, u);
     this.cue(below < DIVE.hint && (u.pitch || 0) < 0.1 ? 'The planet below: dive to fight over the surface' : null, 1 - below / DIVE.hint);
   }
@@ -190,7 +195,8 @@ export class OrbitCraft {
         speed: (u.speed || 0) / fast,
         // the space camera's framing: the craft's size as it frames it, drawn larger on land, and its distance setting
         size: FIGHTER.sizeOf(u) * modelScale(),
-        camDist: ss.cam?.dist || 1
+        camDist: ss.cam?.dist || 1,
+        ceil: CLIMB.ceil
       };
     try {
       const v = await this.flyIn(type, at, heading, wear, fly);
@@ -241,7 +247,7 @@ export class OrbitCraft {
       this.link.cockpit.attach(v, v.handling);
     }
     shooter.drive(squad);
-    v.z = heightAt(w.terrain, v.x, v.y) + AIR.ceil;
+    v.z = heightAt(w.terrain, v.x, v.y) + (v.handling?.ceil || AIR.ceil);
     v.heading = heading;
     shooter.yaw = heading;
     shooter.pitch = -0.4;
@@ -262,7 +268,8 @@ export class OrbitCraft {
       this.link.entry.rise(0);
       return this.cue(null);
     }
-    const ceil = heightAt(shooter.world.terrain, v.x, v.y) + AIR.ceil,
+    if (v.handling) v.handling.noBoost = this.link.entry.clouded();
+    const ceil = heightAt(shooter.world.terrain, v.x, v.y) + (v.handling?.ceil || AIR.ceil),
       high = v.z > ceil - CLIMB.near,
       up = shooter.A.pitch > CLIMB.nose;
     this.hold = high && up ? this.hold + dt : 0;

@@ -14,6 +14,7 @@ import { OrbitAir } from './orbitair.js';
 import { OrbitRide } from './orbitride.js';
 import { OrbitEntry } from './orbitentry.js';
 import { OrbitCockpit } from './orbitcockpit.js';
+import { OrbitMaps } from './orbitmaps.js';
 import * as THREE from 'three';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
@@ -57,6 +58,7 @@ export class OrbitLink {
     this.ride = new OrbitRide(this);
     this.entry = new OrbitEntry(this);
     this.cockpit = new OrbitCockpit(this);
+    this.maps = new OrbitMaps(this);
     this.watching = false;
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
@@ -141,11 +143,12 @@ import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
 import { orderMove } from '${new URL('./orders.js', import.meta.url).href}';
 import { TroopBay } from '${new URL('./troopbay.js', import.meta.url).href}';
 import { loadModel, lighting, planetLighting } from '${new URL('../model.js', import.meta.url).href}';
-window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting };`;
+import { drawMap } from '${new URL('./spacemenus.js', import.meta.url).href}';
+window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting, drawMap };`;
     doc.head.appendChild(script);
   }
 
-  // those, once loaded: { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting }
+  // those, once loaded: { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting, drawMap }
   get lib() {
     return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }
@@ -235,6 +238,8 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     const now = performance.now(),
       dt = Math.min(0.1, (now - (this.at || now)) / 1000);
     this.at = now;
+    // (both battles' maps, the space one waiting while it loads)
+    this.maps.frame();
     if (!this.ready || !this.backEl) return;
     this.craft.frame(dt);
     this.air.frame();
@@ -252,6 +257,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.ride.dispose();
     this.entry.dispose();
     this.cockpit.dispose();
+    this.maps.dispose();
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     this.frameEl?.remove();
     this.frameEl = null;

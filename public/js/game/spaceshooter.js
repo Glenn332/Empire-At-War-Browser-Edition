@@ -4030,7 +4030,8 @@ export class SpaceShooter {
         if (this.keys.has('KeyS')) this.throttle = Math.max(0, this.throttle - real * 0.7);
         if (P.active && P.ly) this.throttle = clamp(this.throttle - P.ly * real * 0.9, 0, 1);
       }
-      c.boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!ph[BTN.A];
+      // (noBoost: boosting held off from outside, e.g. the Orbital Battlefront's cloud on the way down)
+      c.boost = !this.noBoost && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!ph[BTN.A]);
       c.fire = (this.mouse.l && this.locks) || (P.active && P.rt);
       if (this.mouse.rDown) {
         this.mouse.rDown = false;
