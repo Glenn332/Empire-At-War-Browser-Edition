@@ -9456,7 +9456,11 @@ export class LandWorld {
         u.x = u.inside.x;
         u.y = u.inside.y;
         u.z = u.inside.z + u.inside.aimZ * 0.5;
-        if (u.gunner) this.fight(u, dt);
+        if (u.gunner) {
+          // Many mod infantry shoot through hardpoints (guns) rather than one weapon, the same as on foot.
+          if (u.guns && u.side >= 0) this.fireGuns(u, dt);
+          this.fight(u, dt);
+        }
         continue;
       }
       if (u.rope) {

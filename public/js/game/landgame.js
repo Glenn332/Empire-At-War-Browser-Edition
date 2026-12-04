@@ -1523,6 +1523,7 @@ export class LandGame {
           side: q.side,
           co: q.company,
           in: q.members[0].inside && q.members[0].inside.site ? w.sites.indexOf(q.members[0].inside.site) : -1,
+          ...(q.members[0].inside?.capturable ? { bunker: w.points.indexOf(q.members[0].inside.capturable) } : {}),
           home: q.native
             ? (h => (h ? [Math.round(h.x), Math.round(h.y)] : null))(w.units.find(u => u.house && u.house.out.includes(q)))
             : undefined,
@@ -1894,6 +1895,7 @@ export class LandGame {
               }
               if (sq && q.co !== undefined) sq.company = 's' + q.co;
               if (sq && q.in >= 0 && w.sites[q.in] && w.sites[q.in].structure) putInside(w, sq, w.sites[q.in].structure);
+              else if (sq && q.bunker >= 0 && w.points[q.bunker]?.bunker) putInside(w, sq, w.points[q.bunker].bunker);
               if (sq && q.home) {
                 sq.native = true;
                 for (const u of sq.members) u.captures = false;

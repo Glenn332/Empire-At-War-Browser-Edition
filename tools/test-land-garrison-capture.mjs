@@ -13,6 +13,7 @@ globalThis.fetch = async input => {
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { LandWorld, LandSquad, landUnit } = await import('../public/js/game/land.js');
+const { putInside } = await import('../public/js/game/landbase.js');
 
 const world = Object.assign(Object.create(LandWorld.prototype), {
   team: [0, 1],
@@ -64,4 +65,17 @@ bunker.holds = [second.squad];
 make(trooper, 0, 30, { captures: true });
 run(20);
 assert.equal(pt.side, 1, 'the new owner garrisoning it holds it the same way');
+
+// A squad usually goes in before its formation reaches the door. The path it had left must go, or the
+// garrison counts as moving and its gunners never pick a target.
+const host = make(trooper, 0, 1000, { structure: true, captures: false, slots: 5, ports: 2, holds: [], accepts: new Set(trooper.list('Garrison_Category').map(c => c.toUpperCase())) });
+assert(host.accepts.size, 'Stormtroopers have a garrison category');
+const walker = make(trooper, 0, 1050, { captures: true, baseRange: 100, holder: { visible: true }, guns: [{ baseRange: 200 }] });
+walker.squad.box = { path: [{ x: 1020, y: 0 }, { x: 1010, y: 0 }], speed: 40 };
+assert(putInside(world, walker.squad, host));
+assert.equal(walker.inside, host);
+assert(walker.gunner, 'the first unit in takes a gun port');
+const mult = db.constants.num('Garrisoned_Max_Attack_Distance_Multiplier', 1.5);
+assert.equal(walker.guns[0].baseRange, 200 * mult, 'hardpoint guns get the garrison range bonus like the main weapon');
+assert.equal(walker.squad.box.path.length, 0, 'the formation path is cleared once the whole squad is inside');
 console.log('land garrison capture ok');
