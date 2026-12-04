@@ -74,6 +74,7 @@ import { GalacticRadar, loadGalacticRadarAssets } from './galacticradar.js';
 import { CHAT_MAX, chatText } from './netgame.js';
 import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
+import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
@@ -112,8 +113,6 @@ import { strategicIndex, strategicMultiplier } from './galacticspeed.js';
 import { FleetLines } from './fleetlines.js';
 import { stepPolitics, onControllerChange, politicalGroups } from './galacticpolitics.js';
 import { stepDetection } from './galacticdetect.js';
-import { setComponentText } from './componenttext.js';
-import { snapNativeText } from '../nativefont.js';
 import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { stepDualFlash } from './tutorialrewards.js';
@@ -1570,37 +1569,9 @@ export class GalacticGame {
   }
 
   showPauseShell(on) {
-    const ui = this.scriptUI;
-    if (!ui) return;
+    if (!this.scriptUI) return;
     this.pauseShellOpen = !!on;
-    ui.visibility('PAUSE_SHELL', !!on);
-    if (!on) return;
-    ui.text('attack_button', 'TEXT_BUTTON_RESUME_GAME');
-    ui.visibility('attack_button', true);
-    ui.ready().then(() => {
-      const shell = ui.shells.get('PAUSE_SHELL');
-      if (!this.pauseShellOpen || !shell) return;
-      ui.place('PAUSE_SHELL', [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
-      ui.play('PAUSE_SHELL');
-      const bone = shell.origins.get('TEXT_ATTACK'),
-        comp = ui.comps.get('TEXT_ATTACK');
-      if (!bone || !shell.root) return;
-      let el = this.pauseLabel;
-      if (!el || el.parentNode !== shell.root) {
-        el = this.pauseLabel = document.createElement('div');
-        el.dataset.control = 'TEXT_ATTACK';
-        el.className = 'ht';
-        el.style.position = 'absolute';
-        shell.root.appendChild(el);
-        const index = shell.model?.bones.findIndex(b => b.name.toUpperCase() === 'TEXT_ATTACK');
-        if (index >= 0) el.dataset.bone = index;
-      }
-      const off = (comp?.val('Text_Offset') || '').split(/[\s,]+/).map(Number);
-      el.style.left = bone.x + (off[0] || 0) + 'px';
-      el.style.top = -bone.y - (off[1] || 0) + 'px';
-      setComponentText(el, comp, db.t('TEXT_GAME_PAUSED'), { scale: this.overlayScale() });
-      snapNativeText(shell.root);
-    });
+    openPauseShell(this.scriptUI, on, () => this.overlayScale());
   }
 
   galacticBattleChanged() {

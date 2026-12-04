@@ -263,6 +263,8 @@ export class UI {
     this.r.chase = null;
     if (this.bar) this.bar.destroy();
     this.game.superweaponHUD?.destroy();
+    this.game.pauseShell?.dispose();
+    this.game.pauseShell = null;
   }
 
   wheel(e) {

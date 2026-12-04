@@ -27,6 +27,7 @@ import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { Menus } from './menus.js';
 import { loadHudAssets } from './hud.js';
 import { LandUI, sidePlayersOf } from './landhud.js';
+import { TacticalPauseShell } from './pauseshell.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
 import { landBarWidth } from './healthbars.js';
@@ -363,6 +364,8 @@ export class LandGame {
     this.cine?.stop?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.ui?.destroy?.();
+    this.pauseShell?.dispose();
+    this.pauseShell = null;
     this.spectatorView?.destroy();
     this.spectatorView = null;
     this.reportView?.destroy();
@@ -428,7 +431,7 @@ export class LandGame {
   }
   togglePause() {
     if (this.lock) this.lock.togglePause();
-    else this.paused = !this.paused;
+    else this.userPaused = this.paused = !this.paused;
   }
   setSpeed(s) {
     if (this.lock) {
@@ -1183,6 +1186,7 @@ export class LandGame {
       });
       if (!assets) throw new Error('the command bar art is missing');
       this.ui = new LandUI(this, assets);
+      this.pauseShell = new TacticalPauseShell(this, assets.comps);
       this.cine = new LandCinematic(this);
       this.cam = await landCamera();
     }
@@ -3494,6 +3498,7 @@ export class LandGame {
     if (this.unitProxyFx?.length) this.stepUnitProxyFx(this.paused ? 0 : real * (this.speed || 1));
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
+    this.pauseShell?.update();
     if ((this.hudTimer -= real) <= 0) {
       this.hudTimer = 0.25;
       this.ui.refresh();

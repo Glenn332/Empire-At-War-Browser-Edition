@@ -669,7 +669,7 @@ export class Lockstep {
         if (cmd.c === 'pause') {
           if (pid === this.hostPlayer && n > this.resumed) {
             this.pausedAt = n;
-            this.game.paused = true;
+            this.game.paused = this.game.userPaused = true;
           }
           continue;
         }

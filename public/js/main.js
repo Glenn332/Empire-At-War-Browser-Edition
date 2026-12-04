@@ -104,6 +104,7 @@ import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/
 import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
 import { isSuperweaponTarget, isTacticalSuperweapon, superweaponClipNames } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
+import { TacticalPauseShell } from './game/pauseshell.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
 import { loadBlackMarket } from './game/blackmarket.js';
 import { giveFreeUpgrades } from './game/planetabilities.js';
@@ -649,6 +650,7 @@ class Game {
     this.advisor = new Advisor(this);
     this.ui = new UI(this);
     if (this.hudAssets) this.superweaponHUD = new TacticalSuperweaponHUD(this, this.hudAssets);
+    if (this.hudAssets) this.pauseShell = new TacticalPauseShell(this, this.hudAssets.comps);
     if (this.ui.bar && this.superweaponHUD) this.ui.bar.covers = [{ node: this.superweaponHUD.button, build: false }];
 
     const rig = this.renderer.rig;
@@ -1934,7 +1936,7 @@ class Game {
 
   togglePause() {
     if (this.lock) this.lock.togglePause();
-    else this.paused = !this.paused;
+    else this.userPaused = this.paused = !this.paused;
   }
   setEnvironmentIndex(n) {
     const envs = this.map?.environments || [];
@@ -2440,6 +2442,7 @@ class Game {
     this.ui.update(real);
     this.spaceShooter?.frame(real);
     this.superweaponHUD?.update(real);
+    this.pauseShell?.update();
     diag.lap('hud');
     const rig = this.renderer.rig;
     const cine = this.cine;
