@@ -1620,6 +1620,7 @@ export async function addCapturable(world, pt, o) {
   if (pt.holder) pt.holder.visible = false;
   u.relevant = false;
   u.capturable = pt;
+  pt.bunker = u;
   u.builds = [];
   if (pt.type.bool('Immune_To_Damage')) u.invulnUntil = Infinity;
   return u;

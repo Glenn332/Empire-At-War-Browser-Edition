@@ -2723,9 +2723,11 @@ export class LandWorld {
       pt.ground = this.sites.find(s => s.point === pt) || null;
     }
     const s = pt.ground,
-      o = s && s.structure && !s.structure.dead ? s.structure : null;
+      o = s && s.structure && !s.structure.dead ? s.structure : pt.bunker && !pt.bunker.dead ? pt.bunker : null;
     if (s && !s.capturable && (o || s.building)) return pt.side;
-    if (o && o.holds && o.holds.length) return o.holds[0].side;
+    // A garrisoned structure belongs to whoever is inside: it neither decays to neutral nor falls to infantry outside.
+    const held = o?.holds?.find(q => q.members.some(u => !u.dead && u.inside === o));
+    if (held) return held.side;
     const owned = pt.side >= 0;
     let lead = -1,
       any = false;
