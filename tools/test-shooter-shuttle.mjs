@@ -11,6 +11,11 @@ const world = {
   transports: [],
   ally: (a, b) => a === b,
   nearestOpen: (x, y) => ({ x, y }),
+  isOpen: () => true,
+  inPlay: () => true,
+  placeZone: () => 0,
+  clear: () => true,
+  placeWay: () => 0,
   reinforce: (side, name, x, y, face, landed, opts) => {
     calls.push({ side, name, x, y, face, hold: opts.hold, at: world.time + opts.hold, cargo: opts.cargo });
     return Promise.resolve(null);
