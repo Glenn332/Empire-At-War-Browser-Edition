@@ -1,5 +1,4 @@
 import { iconUrl } from '../icons.js';
-import { battlefrontResolveAllowed } from './battlefrontresolve.js';
 
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -111,7 +110,7 @@ export function buildDeploy(ss) {
   d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">Deploy</div><div class="ss-subt"></div></div>
     <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint">Click one of your ships on the map, or pick a craft on the right</div></div>
     <div class="ss-side"><div class="ss-list"></div><div class="ss-info"></div><div class="ss-tip"></div></div></div>
-    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">Retreat</button><button class="ss-btn ss-arb hidden">Auto Resolve</button><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
+    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">Retreat</button><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
   document.body.appendChild(d);
   // Galactic conquest: the fleet can withdraw from the deploy screen, as from the battle's own command bar.
   const ret = d.querySelector('.ss-retb'),
@@ -119,13 +118,6 @@ export function buildDeploy(ss) {
   if (g.setup && g.setup.campaign) {
     ret.classList.remove('hidden');
     ret.onclick = () => g.retreatClicked && g.retreatClicked();
-  }
-  // Auto resolve: galactic battles where the campaign allows it, and single-player skirmishes.
-  const resolve = (ss.resolveBtn = d.querySelector('.ss-arb'));
-  if (battlefrontResolveAllowed(g)) {
-    resolve.classList.remove('hidden');
-    resolve.title = 'End the battle now: the craft and ships each side has left and its remaining reinforcements decide the winner';
-    resolve.onclick = () => ss.resolveClicked();
   }
   ss.listEl = d.querySelector('.ss-list');
   ss.subEl = d.querySelector('.ss-subt');

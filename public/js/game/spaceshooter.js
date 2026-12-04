@@ -1416,23 +1416,17 @@ export class SpaceShooter {
     if (ev) this.sound(ev);
   }
 
-  // The deploy screen's Auto Resolve button asks once more before settling the battle.
-  resolveClicked() {
-    const button = this.resolveBtn,
-      now = performance.now();
-    if (!button) return;
-    if (!(now < this.resolveArmedUntil)) {
-      this.resolveArmedUntil = now + 5000;
-      button.textContent = 'Confirm';
-      setTimeout(() => {
-        if (!(performance.now() < this.resolveArmedUntil)) button.textContent = 'Auto Resolve';
-      }, 5100);
-      return;
+  // The in-game menu's Auto Resolve: settles the battle for this player; a multiplayer client asks the host, which
+  // settles it for the client's side.
+  autoResolve() {
+    const g = this.game;
+    if (this.net && this.net.role !== 'host') {
+      this.net.session.send(0, { k: 'ss-do', a: 'resolve' });
+      return true;
     }
-    this.resolveArmedUntil = 0;
-    button.textContent = 'Auto Resolve';
-    if (this.net && this.net.role !== 'host') this.net.session.send(0, { k: 'ss-do', a: 'resolve' });
-    else if (!this.resolveFor(this.game.human)) this.announce(refusalText(this.game.retreat, this.game.human), 'bad');
+    if (this.resolveFor(g.human)) return true;
+    this.announce(refusalText(g.retreat, g.human), 'bad');
+    return false;
   }
 
   // Settles the battle from what each side has left, for `player`: a galactic battle by the campaign's own auto

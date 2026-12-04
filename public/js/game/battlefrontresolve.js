@@ -18,6 +18,12 @@ export function battlefrontResolveAllowed(game) {
   return !setup.shooterNet && !setup.net;
 }
 
+// The Battlefront mode of this battle that can settle it by auto resolve (land or space), or null.
+export function battlefrontResolver(game) {
+  const mode = game.shooter || game.spaceShooter;
+  return mode?.autoResolve && battlefrontResolveAllowed(game) ? mode : null;
+}
+
 // Reserves as combatants: `count` more of the given types, shared out evenly, one combatant per type so each type
 // fights with its own strength.
 export function reserveCombatants(types, count, owner, entity) {
