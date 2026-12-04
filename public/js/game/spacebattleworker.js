@@ -193,6 +193,7 @@ async function setUp(m, events) {
       })
     );
     if (p.adjust) pl.adjust = p.adjust;
+    if (p.aiPlayerType) pl.aiPlayerType = p.aiPlayerType;
     if (p.campaignTech !== undefined) pl.campaignTech = p.campaignTech;
     if (Number.isFinite(p.creditCap)) pl.creditCap = p.creditCap;
     if (p.autofire !== undefined) pl.autofire = p.autofire;
@@ -352,7 +353,7 @@ async function minds(w, m, map, events, thing, refs) {
     if (scripts && fs && fs.space && !has('nofreestore'))
       scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
   };
-  for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName).catch(() => null));
+  for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName, ai.player.aiPlayerType).catch(() => null));
   // a faction a story script brings into the battle under a computer player type (ScriptHost.inBattle)
   game.addComputerPlayer = player => {
     const ai = new SkirmishAI(w, player, player.difficulty || 'medium');

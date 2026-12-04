@@ -494,6 +494,8 @@ class Game {
           name: cfg.human ? (this.setup.net ? cfg.name || 'Player' : 'You') : `Bot ${++bots}`
         })
       );
+      // a campaign battle's computer side plays the AI player type the campaign gives it
+      if (!cfg.human && cfg.aiPlayerType) p.aiPlayerType = cfg.aiPlayerType;
       // Space Battlefront multiplayer runs without lockstep: the page's player is the slot of its peer, when the lobby
       // gave the slots peers (a direct join plays the host's slot alongside the host)
       const sn = !this.setup.net && this.setup.shooterNet,

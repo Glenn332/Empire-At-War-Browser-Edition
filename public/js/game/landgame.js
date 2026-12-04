@@ -817,7 +817,11 @@ export class LandGame {
     await loadBlobMaterials().catch(() => null);
     await loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e));
     await loadClashes().catch(() => null);
-    this.brains = await Promise.all(this.factions.map(f => loadBrain(f).catch(() => null)));
+    // a campaign battle's computer side plays the AI player type the campaign gives it
+    this.factions.forEach((f, side) => {
+      if (this.ai?.[side] && !this.players[side]?.human && this.players[side]?.aiPlayerType) this.ai[side].playerType = this.players[side].aiPlayerType;
+    });
+    this.brains = await Promise.all(this.factions.map((f, side) => loadBrain(f, this.ai?.[side]?.playerType || null).catch(() => null)));
     // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
     this.playStoryMovie = (name, done) => {
       const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
@@ -1255,7 +1259,7 @@ export class LandGame {
           const human = !!this.players[side]?.human;
           if (human && !setup.net) return;
           this.freeStoreJobs.push(
-            aiFreeStore(f)
+            aiFreeStore(f, this.ai[side].playerType || null)
               .then(fs => {
                 if (!fs.land) return;
                 const w = this.world,

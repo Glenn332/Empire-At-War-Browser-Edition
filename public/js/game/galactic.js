@@ -2711,7 +2711,9 @@ export class GalacticGame {
       if (!slot) continue;
       if (!slot.human && slot.difficulty) p.difficulty = slot.difficulty; // each AI slot keeps its own difficulty
       p.humanType = slot.human ? this.setup.humanTypes?.[key(p.faction)] || 'Human' : undefined;
-      p.ai = slot.human ? p.humanType : null;
+      // a computer slot plays the AI player type the campaign gives its faction, as in the single-player campaign
+      // (none there: the faction's Basic_AI)
+      p.ai = slot.human ? p.humanType : p.ai && !/human/i.test(p.ai) ? p.ai : null;
       if (custom && Number.isFinite(+opt.credits)) p.credits = +opt.credits;
       if (custom && Number.isFinite(+opt.maxTech)) p.maxTech = +opt.maxTech;
       if (custom && Number.isFinite(+opt.tech)) p.tech = Math.min(p.maxTech || +opt.tech, +opt.tech);
@@ -3171,9 +3173,25 @@ export class GalacticGame {
     }
   }
 
+  // The AI player type a computer-run faction plays a battle with: the one the campaign gives it on the galaxy
+  // (AI_Player_Control), whose goal sets can differ from the faction's skirmish Basic_AI (EaW Remake's campaign types
+  // carry the space and land combat goals, its skirmish type does not). Null falls back to the faction's Basic_AI.
+  battleAIPlayerType(faction) {
+    const playerType = this.galaxy.players.find(p => String(p.faction).toUpperCase() === String(faction).toUpperCase())?.ai;
+    return playerType && !/human/i.test(playerType) ? playerType : null;
+  }
+
   battlePlayers(b, myTeam) {
     const human = { human: true, team: myTeam, auto: true, color: '#3686f2' },
-      cpu = { human: false, team: 1 - myTeam, auto: true, color: '#e0352b', difficulty: this.setup.difficulty || 'medium' };
+      computerFaction = b.attacker === this.me ? b.defender : b.attacker,
+      cpu = {
+        human: false,
+        team: 1 - myTeam,
+        auto: true,
+        color: '#e0352b',
+        difficulty: this.setup.difficulty || 'medium',
+        aiPlayerType: this.battleAIPlayerType(computerFaction)
+      };
     if (!this.net || !(b.humans || []).length) return [human, cpu];
     const side = (f, team) =>
       this.isHuman(f)
@@ -3184,6 +3202,7 @@ export class GalacticGame {
             auto: true,
             color: team ? '#e0352b' : '#3686f2',
             difficulty: this.galaxy.players.find(p => String(p.faction).toUpperCase() === String(f).toUpperCase())?.difficulty || this.setup.difficulty || 'medium',
+            aiPlayerType: this.battleAIPlayerType(f),
             faction: f
           };
     return [side(b.attacker, 0), side(b.defender, 1)];

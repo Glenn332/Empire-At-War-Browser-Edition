@@ -80,6 +80,7 @@ export function battleSnapshot(game, save = null, refs = null) {
         popCap: p.popCapFixed,
         color: p.color ? '#' + p.color.getHexString() : '#ffffff',
         difficulty: p.difficulty,
+        aiPlayerType: p.aiPlayerType || null,
         name: p.name,
         adjust: p.adjust || null,
         campaignTech: p.campaignTech,
