@@ -887,13 +887,14 @@ export class Audio {
     this.musicHeld = true;
     this.music?.pause();
     this.setLoops([]);
-    if (this.ctx?.state === 'running') this.ctx.suspend().catch(() => {});
+    if (this.ctx && this.ctx.state !== 'closed') this.ctx.suspend().catch(() => {});
   }
   // Whatever music is current when the frame closes plays on, even if the track changed or was still loading when
   // the battle opened.
   release() {
     this.musicHeld = false;
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    // resumed whatever its state reads: a suspend from hold() may still be pending, and runs before this resume
+    if (this.ctx && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
     const el = this.music;
     if (el && el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
   }
