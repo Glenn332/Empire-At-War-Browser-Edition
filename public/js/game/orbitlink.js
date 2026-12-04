@@ -17,8 +17,14 @@ import { OrbitCockpit } from './orbitcockpit.js';
 import { OrbitMaps } from './orbitmaps.js';
 import { OrbitDogfight } from './orbitdogfight.js';
 import * as THREE from 'three';
+import { heightAt } from './terrain.js';
 
 export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
+
+// the eye's height over the ground (world units) up to which the battlefield's fog stays as the map has it; higher
+// up (a craft from space flies well over the land battle's own fliers) the fog moves out with it, so the battle
+// below looks from up there as it does from that height
+const FOG = { clear: 1000 };
 
 // how long the space battle may take to load before the link gives up (ms), and how often it looks (ms)
 const LOAD = { wait: 180000, every: 250 };
@@ -65,6 +71,11 @@ export class OrbitLink {
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
     shooter.world.colorOver = (side, type) => (type?.orbitSpace ? this.colorOf(side) : null);
+    this.game.fogLift = () => {
+      const cam = this.game.camera,
+        T = shooter.world?.terrain;
+      return cam && T ? Math.max(1, (cam.position.z - heightAt(T, cam.position.x, cam.position.y)) / FOG.clear) : 1;
+    };
     this.open();
   }
 
@@ -262,6 +273,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.maps.dispose();
     this.dogfight.dispose();
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
+    if (this.game.fogLift) this.game.fogLift = null;
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

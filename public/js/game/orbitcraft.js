@@ -22,11 +22,12 @@ import { FIGHTER } from './spaceshooter.js';
 // must be held (s), how far under the ceiling the hint and the cloud start (`hint`), how far into the cloud above
 // the ceiling takes the craft before the climb is held (`deck`, of the way: the rest is the hold), where the craft
 // comes out in space (space units up from the bottom limit, its nose up, and at least `inside` times the battle's
-// turn-back margin in from its edges), and how high over the ground a craft from space flies (`ceil`: well over
-// the land fliers' own ceiling, under the space battle drawn overhead)
+// turn-back margin in from its edges), how high over the ground a craft from space flies (`ceil`: well over the
+// land fliers' own ceiling and over the capital ships drawn above the battlefield, room to fight up there before
+// the cloud), and how far under the cloud a craft coming down from space starts (`arrive`)
 
 const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3 };
-const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 200, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45, ceil: 1100 };
+export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45, ceil: 3000, arrive: 100 };
 
 const CUE_CSS = `
 .orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
@@ -247,7 +248,7 @@ export class OrbitCraft {
       this.link.cockpit.attach(v, v.handling);
     }
     shooter.drive(squad);
-    v.z = heightAt(w.terrain, v.x, v.y) + (v.handling?.ceil || AIR.ceil);
+    v.z = heightAt(w.terrain, v.x, v.y) + (v.handling ? v.handling.ceil - CLIMB.hint - CLIMB.arrive : AIR.ceil);
     v.heading = heading;
     shooter.yaw = heading;
     shooter.pitch = -0.4;

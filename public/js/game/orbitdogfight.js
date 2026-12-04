@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
 import { heightAt } from './terrain.js';
+import { CLIMB } from './orbitcraft.js';
 
 // Orbital Battlefront: craft from the space battle fight each other over the battlefield as they do up there. Each
 // craft flown down from space that nobody pilots (either side's) takes on the nearest enemy aircraft in the air,
@@ -15,11 +16,11 @@ import { heightAt } from './terrain.js';
 // tail, how much the pilots turn as space pilots do (share of the type's rate), its throttle attacking and extending;
 // WEAVE: its period (s) and width (radians off the line), by skill; FIRE: the cone its guns fire in (radians) and
 // how far past their reach it opens up (share); AIR: how low it goes (over the ground) and how far ahead it looks
-// for the ground (s).
+// for the ground (s); its ceiling is the one craft from space fly up to (see orbitcraft.js CLIMB).
 const FIGHT = { keep: 0.7, reach: 2600, look: 1.2, close: 110, extend: [2.2, 3.4], tail: 650, cone: 0.85, pilot: 0.72, attack: 0.85, run: 1 };
 const WEAVE = { period: [6.5, 5, 3.6], side: [0.1, 0.14, 0.19], lift: 0.45 };
 const FIRE = { cone: 9 * (Math.PI / 180), reach: 1.05 };
-const AIR = { floor: 60, ahead: 1.6, ceil: 1100 };
+const AIR = { floor: 60, ahead: 1.6 };
 const DEG = Math.PI / 180;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -189,7 +190,7 @@ export class OrbitDogfight {
       ay = clamp(u.y + _f.y * D.v * AIR.ahead, 0, side),
       ground = Math.max(heightAt(T0, u.x, u.y), heightAt(T0, ax, ay));
     if (u.z + _d.z * D.v * AIR.ahead < ground + AIR.floor) _d.z = Math.max(_d.z, 0.35);
-    if (u.z > ground + AIR.ceil && _d.z > 0) _d.z = -0.1;
+    if (u.z > ground + CLIMB.ceil - CLIMB.hint && _d.z > 0) _d.z = -0.1;
     _d.normalize();
     // turn toward it at the craft's rate, banking into the turn (left wing down turning left), by how hard it turns
     const ang = Math.acos(clamp(_f.dot(_d), -1, 1)),

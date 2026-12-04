@@ -3569,7 +3569,8 @@ export class LandGame {
         // Zoomed out past the map's farthest camera step, the fog moves out with the camera, so the far view
         // looks the way the farthest zoom does instead of fading into a flat sheet.
         const st = this.cam?.steps,
-          s = st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1;
+          // (a mode with the eye higher than the map's zoom goes may move the fog out further, see orbitlink.js fogLift)
+          s = Math.max(st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1, this.fogLift?.() || 1);
         lighting.fogRange.value.set(((1 - a) * F.start + a * (F.end - 0.0001)) * s, F.end * s);
       } else lighting.fogRange.value.set(0, 0);
       // (a mode laying its own weather over the map's, e.g. cloud a craft comes down through, see orbitride.js)
