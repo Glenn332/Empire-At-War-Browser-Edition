@@ -38,7 +38,51 @@ export function installPersistence(host) {
   return persist;
 }
 
+// While a save runs the galaxy does not change, so every record's place is looked up once.
+// The map holds the same first match the scan below finds: planets in order, then fleets with
+// units, then objects the story created.
+let placed = null;
+function placeIndex(host) {
+  const g = host.game.galaxy,
+    map = new Map(),
+    put = (r, at) => {
+      if (!map.has(r)) map.set(r, at);
+    };
+  for (const p of g.planets)
+    for (const [code, list] of [
+      ['g', 'groundStructures'],
+      ['o', 'orbitalStructures'],
+      ['r', 'garrison']
+    ]) {
+      const l = p[list];
+      if (l) for (let i = 0; i < l.length; i++) put(l[i], { l: code, p: p.index, i });
+    }
+  let f = 0;
+  for (const fleet of g.fleets) {
+    if (!fleet.units.length) continue;
+    for (let i = 0; i < fleet.units.length; i++) put(fleet.units[i], { f, i });
+    f++;
+  }
+  for (let c = 0; c < host.created.length; c++) put(host.created[c], { c });
+  return map;
+}
+
+export function withPlaces(host, fn) {
+  if (placed?.host === host) return fn();
+  const outer = placed;
+  placed = { host, map: placeIndex(host) };
+  try {
+    return fn();
+  } finally {
+    placed = outer;
+  }
+}
+
 export function locate(host, record) {
+  if (placed?.host === host) {
+    const at = placed.map.get(record);
+    return at ? { ...at } : null;
+  }
   const g = host.game.galaxy;
   for (const p of g.planets)
     for (const [code, list] of [
@@ -208,6 +252,10 @@ export function saveStory(host) {
     persist = host.persist;
   if (!persist) throw new Error('the story has no persistence');
   if (host.running || host.current || vm.L.errorJmp) throw new Error('the story scripts are running');
+  return withPlaces(host, () => saveStoryPlaced(host));
+}
+
+function saveStoryPlaced(host) {
   const objects = [...(host.objectScripts || [])]
     .filter(([record]) => !record.dead)
     .map(([record, inst]) => [locateObject(host, record), inst])
