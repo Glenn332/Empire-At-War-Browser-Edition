@@ -1342,8 +1342,61 @@ function drawPassMap() {
 }
 
 const commands = new Map();
-export function addCommand(name, args, help, run) {
-  commands.set(name, { args, help, run });
+// complete (optional): (args typed before the word, the word being typed) => the words that may go there; without it Tab
+// offers the plain words of the usage text, so '[on|off|show|hide]' completes its first argument to on, off, show or hide
+export function addCommand(name, args, help, run, complete = null) {
+  commands.set(name, { args, help, run, complete });
+}
+
+function usageWords(usage, index) {
+  const slots = usage.match(/\[[^\]]*\]|<[^>]*>|\S+/g) || [];
+  const slot = (slots[index] || '').replace(/^\[|\]$/g, '');
+  return slot.split('|').filter(word => /^[a-z0-9_-]+$/i.test(word));
+}
+
+// the words that fit where the cursor is: command names first, then that command's arguments
+function completions(before) {
+  const words = before.split(/\s+/),
+    typed = words.pop(),
+    args = words.filter(Boolean);
+  let options;
+  if (!args.length) options = [...commands.keys()];
+  else {
+    const c = commands.get(args[0].toLowerCase());
+    if (!c) return { typed, found: [] };
+    options = c.complete ? c.complete(args.slice(1), typed) || [] : usageWords(c.args, args.length - 1);
+  }
+  const lower = typed.toLowerCase();
+  return { typed, found: [...new Set(options)].filter(word => word.toLowerCase().startsWith(lower)) };
+}
+
+function sharedStart(list) {
+  let start = list[0];
+  for (const word of list)
+    while (!word.toLowerCase().startsWith(start.toLowerCase())) start = start.slice(0, -1);
+  return start;
+}
+
+const COMPLETION_LIST_LIMIT = 60;
+
+// Tab: one match fills the word in, several fill in what they share and are listed
+function completeInput(input) {
+  const at = input.selectionStart ?? input.value.length,
+    before = input.value.slice(0, at),
+    after = input.value.slice(at);
+  const { typed, found } = completions(before);
+  if (!found.length) return;
+  const fill = found.length === 1 ? found[0] + (after.startsWith(' ') ? '' : ' ') : sharedStart(found);
+  if (fill.length >= typed.length) {
+    const head = before.slice(0, before.length - typed.length) + fill;
+    input.value = head + after;
+    input.setSelectionRange(head.length, head.length);
+  }
+  if (found.length > 1 && fill.length <= typed.length) {
+    const sorted = found.slice().sort((a, b) => a.localeCompare(b));
+    print(sorted.slice(0, COMPLETION_LIST_LIMIT).join('  '));
+    if (sorted.length > COMPLETION_LIST_LIMIT) print('... and ' + (sorted.length - COMPLETION_LIST_LIMIT) + ' more: type more of it');
+  }
 }
 
 const kindList = () => KINDS.map(([k]) => k).join(', ');
@@ -1354,9 +1407,9 @@ addCommand('help', '[command]', 'what the console takes; with a command, more ab
     print(a[0] + ' ' + c.args + '\n  ' + c.help);
     return;
   }
-  print('Commands (` opens and closes this console, Up/Down go through what was typed):');
+  print('Commands (` opens and closes this console, Up/Down go through what was typed, Tab completes a word):');
   for (const [n, c] of commands) print('  ' + pad(n + ' ' + c.args, 34) + c.help);
-});
+}, args => (args.length ? [] : [...commands.keys()]));
 addCommand(
   'debug',
   '[on|off|show|hide]',
@@ -1673,6 +1726,9 @@ if (globalThis.addEventListener && globalThis.document)
           hpos = history.length;
         }
         run(v);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        if (!e.shiftKey) completeInput(con.input);
       } else if (e.key === 'Escape') toggleConsole(false);
       else if (e.key === 'ArrowUp') {
         if (hpos > 0) con.input.value = history[--hpos];

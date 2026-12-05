@@ -226,9 +226,26 @@ function runCheat(args, print) {
   print('unknown cheat "' + name + '", "cheats" lists them');
 }
 
+const SWITCHES = new Set([...Object.keys(SWITCH_ORDERS), 'reveal', 'godmode']);
+
+// Tab completion: the cheat, then on/off, max, or a unit type the battle (or the galaxy) can take
+function completeCheat(args) {
+  if (!args.length) return ['help', ...CHEATS.map(([usage]) => usage.split(' ')[0])];
+  const name = args[0].toLowerCase();
+  if (args.length > 1) return [];
+  if (SWITCHES.has(name)) return ['on', 'off'];
+  if (name === 'research') return ['max'];
+  if (name === 'spawn') {
+    const mode = modeOf(globalThis.game);
+    return [...(db.types?.values() || [])].filter(type => fitsMode(type, mode)).map(type => type.name);
+  }
+  return [];
+}
+
 addCommand(
   'cheats',
   '[cheat] ...',
   'credits, unlimited credits, instant build, research, spawn, heal, godmode and more. Alone: the list',
-  runCheat
+  runCheat,
+  completeCheat
 );
