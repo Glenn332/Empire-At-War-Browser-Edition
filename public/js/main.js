@@ -3271,6 +3271,8 @@ async function boot() {
     ['optShooterTickets', 'swr-shooter-tickets', 'shooterTickets', 150, 50, 500, 1, { 0: 150, 1: 150 }, 'With Battlefront mode on: each side starts with this many reinforcement tickets. Every soldier lost costs one, every vehicle two, and a side holding more than half the points drains the others by one every 5 s. A side out of tickets loses.'],
     ['optShooterConquest', 'swr-shooter-conquest', 'shooterConquest', 20, 10, 50, 10, {}, 'With Battlefront mode on, in conquest land battles: each infantry company a side sends is worth its soldier count times this many tickets. Vehicles are worth one each and do not respawn.'],
     ['optShooterFocus', 'swr-shooter-focus', 'shooterFocus', 100, 0, 100, 100, { 0: 0, 1: 100 }, 'With Battlefront mode on: how much the edges of the view soften while you aim down the sights. All the way left is off.'],
+    ['optAutosave', 'swr-autosave-minutes', 'autosaveMinutes', 0, 0, 60, 1, {}, 'In galactic conquest: saves the game after this many minutes of unpaused play on the galaxy map. All the way left is off.'],
+    ['optAutosaveKeep', 'swr-autosave-keep', 'autosaveKeep', 3, 1, 20, 1, {}, 'In galactic conquest: how many timed autosaves are kept. Once there are this many, the next one writes over the oldest.'],
     ['optShooterBlur', 'swr-shooter-blur', 'shooterBlur', 0, 0, 100, 100, { 0: 0, 1: 100 }, 'With Battlefront mode on: how much fast camera turns smear the view. All the way left is off.']
   ]) {
     const box = $(id);

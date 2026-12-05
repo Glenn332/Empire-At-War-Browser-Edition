@@ -73,7 +73,9 @@ const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
   { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
-  { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') }
+  { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
+  { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Galactic autosave every', min: 0, max: 60, step: 1, show: v => (v > 0 ? `${v} min` : 'Off'), gc: true },
+  { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true }
 ];
 const TWEAK_EXTRA = [
   'IDC_TWEAK_PARTICLE_COUNT_LABEL',
@@ -872,13 +874,14 @@ export class Menus {
     ];
     const rows = [
       ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
+      ...TWEAK_SLIDERS.filter(t => t.gc).map(t => ({ ctls: sliderCtl(t.id, 0) })),
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
       { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
       ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
       ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
       ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
-      ...TWEAK_SLIDERS.filter(t => !t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
+      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {

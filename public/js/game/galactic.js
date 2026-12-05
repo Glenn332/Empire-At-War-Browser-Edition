@@ -67,6 +67,7 @@ import { CorruptionPanel, loadCorruptionAssets } from './corruptionpanel.js';
 import { SlicePanel, loadSliceAssets } from './slicepanel.js';
 import { HackPanel, loadHackAssets } from './hackpanel.js';
 import { snapshot, putSave } from './savegame.js';
+import { GalacticAutosave } from './galacticautosave.js';
 import { galacticBenchmark, aiActivity, activityText, commandCount, unitCount } from './galacticbenchmark.js';
 import { executeHack } from './galactichack.js';
 import { SabotagePanel, loadSabotageAssets } from './sabotagepanel.js';
@@ -561,6 +562,7 @@ export class GalacticGame {
     }
     this.battles = new GalacticBattles(this);
     this.pendingBattle = new PendingBattle(this);
+    this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
     if (hs?.battles) this.battles.restore(hs.battles);
     if (this.setup.result) {
@@ -4060,6 +4062,7 @@ export class GalacticGame {
       if (!this.battle && !this.net) {
         this.simulate(real * this.rate);
         if (this.over) return;
+        this.autosave?.step(real);
       }
     }
     if (this.battleFlash !== undefined && !this.battle) this.endBattleFlash();
