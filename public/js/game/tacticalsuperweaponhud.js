@@ -4,6 +4,7 @@ import { CommandBar } from './hud.js';
 import { setComponentText } from './componenttext.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { fontPixels } from '../fontpolicy.js';
+import { textPixelRatio } from './dialogtext.js';
 import { languageRevision } from '../language.js';
 export class TacticalSuperweaponHUD {
   constructor(game, assets) {
@@ -13,7 +14,7 @@ export class TacticalSuperweaponHUD {
     this.sent = false;
     const noticeFace = db.constants.str('Win_Lose_Message_Font'),
       noticePoint = db.constants.num('Win_Lose_Message_Font_Size');
-    if (noticeFace && noticePoint) loadComponentFont(noticeFace, fontPixels(innerHeight, noticePoint));
+    if (noticeFace && noticePoint) loadComponentFont(noticeFace, fontPixels(Math.round(innerHeight * textPixelRatio()), noticePoint));
     const root = (this.root = document.createElement('div'));
     root.style.cssText = 'position:fixed;left:50%;bottom:50%;width:0;height:0;transform-origin:0 0;z-index:12;pointer-events:none';
     document.body.appendChild(root);
@@ -90,8 +91,11 @@ export class TacticalSuperweaponHUD {
     const face = db.constants.str('Win_Lose_Message_Font'),
       point = db.constants.num('Win_Lose_Message_Font_Size'),
       text = db.t(this.noticeId),
-      height = fontPixels(innerHeight, point),
-      key = JSON.stringify([face, height, text, this.noticeWon, innerWidth, innerHeight, languageRevision]);
+      // rasterized for the screen's real pixels, as the engine sizes it from the physical screen height
+      pr = textPixelRatio(),
+      screenHeight = Math.round(innerHeight * pr),
+      height = fontPixels(screenHeight, point),
+      key = JSON.stringify([face, height, pr, text, this.noticeWon, innerWidth, innerHeight, languageRevision]);
     if (!face || !point || this.noticeKey === key) return;
     const font = componentFont(face, height);
     if (!font) {
@@ -112,10 +116,10 @@ export class TacticalSuperweaponHUD {
       .str(this.noticeWon ? 'Win_Message_Color' : 'Lose_Message_Color')
       .split(/[\s,]+/)
       .map(Number);
-    const width = font.measure(text) + Math.floor(innerHeight / 600 + 0.5);
+    const width = (font.measure(text) + Math.floor(screenHeight / 600 + 0.5)) / pr;
     this.notice.style.left = Math.floor((innerWidth - width) / 2 + 0.5) - 0.5 + 'px';
     this.notice.style.top = Math.floor(innerHeight * 0.4 + 0.5) - 0.5 + 'px';
-    paintNativeText(this.notice, text, font, { outline: true, top: color, screenHeight: innerHeight });
+    paintNativeText(this.notice, text, font, { scaleX: pr, outline: true, top: color, screenHeight });
   }
   update(dt) {
     this.renderNotice();
