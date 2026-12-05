@@ -1471,7 +1471,8 @@ export class GalacticGame {
     cv.width = Math.ceil(halfW * zoom) * 2;
     cv.height = Math.ceil(halfH * zoom) * 2;
     const ctx = cv.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
+    // 'high' only helps when shrinking: enlarging with it comes out softer than the default filter
+    if (zoom < 1) ctx.imageSmoothingQuality = 'high';
     ctx.translate(cv.width / 2, cv.height / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-halfW, -halfH);
@@ -4726,7 +4727,6 @@ export class GalacticGame {
       r = cv.width / innerWidth,
       s = this.nameStyle;
     x.setTransform(1, 0, 0, 1, 0, 0);
-    x.imageSmoothingQuality = 'high';
     x.clearRect(0, 0, cv.width, cv.height);
     const alpha = Math.max(0, 1 - this.view.zoom * 10);
     this.lastSpots = [];

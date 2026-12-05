@@ -2268,8 +2268,8 @@ export class UI {
     return true;
   }
 
-  // An atlas icon at `size` CSS pixels, scaled down once with high-quality smoothing at the screen's pixel ratio.
-  // Drawn straight from the atlas every frame it took the canvas's cheap default filter and came out soft.
+  // An atlas icon at `size` CSS pixels at the screen's pixel ratio. Scaled down it takes high-quality smoothing (the
+  // canvas default aliases); scaled up it keeps the default, which stays sharper than 'high' does when enlarging.
   atlasStamp(name, rect, size) {
     const key = name + '|' + size;
     const stamps = (this.atlasStamps ||= new Map());
@@ -2279,7 +2279,7 @@ export class UI {
       stamp = document.createElement('canvas');
       stamp.width = stamp.height = Math.ceil(size * pr);
       const c = stamp.getContext('2d');
-      c.imageSmoothingQuality = 'high';
+      if (stamp.width < rect.w) c.imageSmoothingQuality = 'high';
       c.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
       stamps.set(key, stamp);
     }
@@ -2297,7 +2297,8 @@ export class UI {
       stamp.width = Math.ceil(dim * pr);
       stamp.height = Math.ceil(dim * pr);
       const c = stamp.getContext('2d');
-      c.imageSmoothingQuality = 'high';
+      const shrink = size * pr < rect.w;
+      if (shrink) c.imageSmoothingQuality = 'high';
       c.scale(pr, pr);
       const art = (r, x, y, w, h, ctx = c) => ctx.drawImage(iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
       const bar = this.grabBar();
@@ -2306,7 +2307,7 @@ export class UI {
         const t = document.createElement('canvas');
         t.width = t.height = Math.ceil(n * pr);
         const tc = t.getContext('2d');
-        tc.imageSmoothingQuality = 'high';
+        if (shrink) tc.imageSmoothingQuality = 'high';
         tc.scale(pr, pr);
         art(r, 0, 0, n, n, tc);
         tc.globalCompositeOperation = 'multiply';
