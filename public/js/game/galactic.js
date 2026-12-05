@@ -1447,12 +1447,15 @@ export class GalacticGame {
     return rgb(f?.str('Color'));
   }
 
-  stackPicture(units, owner, comp, empty = false, count = units.length, iconName = null, overlay = null) {
+  // `zoom` builds the picture at the size it is drawn on screen, so every part is resampled once from the full-size
+  // atlas. Composing at atlas size and scaling the result up afterwards resampled the portraits twice and blurred them.
+  stackPicture(units, owner, comp, empty = false, count = units.length, iconName = null, overlay = null, zoom = 1) {
     const index = Math.min(comp.textures.length - 1, Math.ceil(count / Math.max(1, db.constants.num('Ships_Per_Stack', 5))));
     const name = comp.textures[Math.max(0, index)],
       icon = iconName ?? this.representative(units, owner);
     const col = empty && comp === this.fleetComp ? [25 / 255, 85 / 255, 151 / 255] : this.factionColor(owner);
-    const key = [name, index, icon, col, comp.size[0], comp.offset[0], comp.scale, overlay].join('|');
+    zoom = Math.round(zoom * 100) / 100 || 1;
+    const key = [name, index, icon, col, comp.size[0], comp.offset[0], comp.scale, overlay, zoom].join('|');
     if (this.stackPictures.has(key)) return this.stackPictures.get(key);
     const bg = this.tinted(name, col),
       portrait = icon && this.tinted(icon, [1, 1, 1]);
@@ -1465,9 +1468,13 @@ export class GalacticGame {
     const halfW = Math.ceil(Math.max(bg.width / 2, w / 2)),
       halfH = Math.ceil(Math.max(bg.height / 2, h / 2 + Math.abs(dy)));
     const cv = document.createElement('canvas');
-    cv.width = halfW * 2;
-    cv.height = halfH * 2;
+    cv.width = Math.ceil(halfW * zoom) * 2;
+    cv.height = Math.ceil(halfH * zoom) * 2;
     const ctx = cv.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-halfW, -halfH);
     ctx.drawImage(bg, halfW - bg.width / 2, halfH - bg.height / 2);
     if (portrait) ctx.drawImage(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
@@ -3844,6 +3851,7 @@ export class GalacticGame {
     this.warmNameFonts();
     this.names.style.width = w + 'px';
     this.names.style.height = h + 'px';
+    this.stackPictures?.clear();
     this.overview?.resize();
     this.baseLayout?.resize();
     this.marketPanel?.resize();
@@ -4718,6 +4726,7 @@ export class GalacticGame {
       r = cv.width / innerWidth,
       s = this.nameStyle;
     x.setTransform(1, 0, 0, 1, 0, 0);
+    x.imageSmoothingQuality = 'high';
     x.clearRect(0, 0, cv.width, cv.height);
     const alpha = Math.max(0, 1 - this.view.zoom * 10);
     this.lastSpots = [];
@@ -4804,13 +4813,12 @@ export class GalacticGame {
               ? 'i_icon_raid.tga'
               : null
           : null;
-      const img = this.stackPicture(units, owner, comp, empty, units.length, null, badge),
-        z = ui * comp.scale;
+      const img = this.stackPicture(units, owner, comp, empty, units.length, null, badge, ui * comp.scale);
       if (!img) return;
       const fade = flashKey ? this.stackFade(flashKey) : 1,
         before = x.globalAlpha;
       x.globalAlpha = before * fade;
-      x.drawImage(img, sx * r - (img.width * z) / 2, sy * r - (img.height * z) / 2, img.width * z, img.height * z);
+      x.drawImage(img, Math.round(sx * r - img.width / 2), Math.round(sy * r - img.height / 2));
       x.globalAlpha = before;
     };
     this.lastSpots = this.stackSpots(scale);

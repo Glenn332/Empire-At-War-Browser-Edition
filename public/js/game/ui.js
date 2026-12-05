@@ -2001,9 +2001,10 @@ export class UI {
         g.globalAlpha = 1;
       }
       if (!s.isPad) {
-        const w = overlayBarWidth(s, hasIcon, r, size, grabHealth),
-          x = p.x - w / 2,
-          y = hasIcon ? p.y + size / 2 + 9 : p.y - r - 9;
+        // whole pixels: a bar filled at a fractional position gets soft, blended edges
+        const w = Math.round(overlayBarWidth(s, hasIcon, r, size, grabHealth)),
+          x = Math.round(p.x - w / 2),
+          y = Math.round(hasIcon ? p.y + size / 2 + 9 : p.y - r - 9);
         // As in the original game, only the selection and the unit under the cursor show health and shield bars,
         // full health or not; GUI_Hide_Health_Bar hides a selected unit's bars until the cursor is on it.
         const showsBars = s === this.hover || (s.selected && !s.type.bool('GUI_Hide_Health_Bar'));
@@ -2012,7 +2013,7 @@ export class UI {
           g.fillRect(x - 1, y - 1, w + 2, 5);
           const f = s.healthFrac;
           g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-          g.fillRect(x, y, w * f, 3);
+          g.fillRect(x, y, Math.round(w * f), 3);
         }
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),
@@ -2021,7 +2022,7 @@ export class UI {
           if (rect) {
             const z = Math.round(size * 0.8),
               top = hasIcon ? p.y - size / 2 - z - 3 : y - z - 8;
-            g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, Math.round(p.x - z / 2), Math.round(top), z, z);
+            g.drawImage(this.atlasStamp(name, rect, z), Math.round(p.x - z / 2), Math.round(top), z, z);
           }
         }
         if (hasIcon && s.carrier && !enemy && s.player.id >= 0) {
@@ -2038,13 +2039,13 @@ export class UI {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y - 6, w + 2, 4);
           g.fillStyle = '#4fb3ff';
-          g.fillRect(x, y - 5, w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield)), 2);
+          g.fillRect(x, y - 5, Math.round(w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield))), 2);
         }
         if (s.construction) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y + 5, w + 2, 4);
           g.fillStyle = '#ffd76a';
-          g.fillRect(x, y + 6, w * (1 - s.construction.left / s.construction.total), 2);
+          g.fillRect(x, y + 6, Math.round(w * (1 - s.construction.left / s.construction.total)), 2);
         }
         if (s === this.hover && this.game.setup.net && owner && owner !== me) {
           const ty = hasIcon ? p.y - size / 2 - 5 : y - 10;
@@ -2267,6 +2268,24 @@ export class UI {
     return true;
   }
 
+  // An atlas icon at `size` CSS pixels, scaled down once with high-quality smoothing at the screen's pixel ratio.
+  // Drawn straight from the atlas every frame it took the canvas's cheap default filter and came out soft.
+  atlasStamp(name, rect, size) {
+    const key = name + '|' + size;
+    const stamps = (this.atlasStamps ||= new Map());
+    let stamp = stamps.get(key);
+    if (!stamp) {
+      const pr = Math.min(devicePixelRatio, 2);
+      stamp = document.createElement('canvas');
+      stamp.width = stamp.height = Math.ceil(size * pr);
+      const c = stamp.getContext('2d');
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
+      stamps.set(key, stamp);
+    }
+    return stamp;
+  }
+
   iconStamp(name, rect, color, size, mode, alpha, selected, pad, s) {
     const key = name + '|' + color + '|' + size + '|' + mode + '|' + alpha;
     const stamps = this.iconStamps || (this.iconStamps = new Map());
@@ -2278,6 +2297,7 @@ export class UI {
       stamp.width = Math.ceil(dim * pr);
       stamp.height = Math.ceil(dim * pr);
       const c = stamp.getContext('2d');
+      c.imageSmoothingQuality = 'high';
       c.scale(pr, pr);
       const art = (r, x, y, w, h, ctx = c) => ctx.drawImage(iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
       const bar = this.grabBar();
@@ -2286,6 +2306,7 @@ export class UI {
         const t = document.createElement('canvas');
         t.width = t.height = Math.ceil(n * pr);
         const tc = t.getContext('2d');
+        tc.imageSmoothingQuality = 'high';
         tc.scale(pr, pr);
         art(r, 0, 0, n, n, tc);
         tc.globalCompositeOperation = 'multiply';
