@@ -31,6 +31,16 @@ const el = (cls, parent) => {
   return d;
 };
 const css = url => (url ? `url("${url}")` : 'none');
+const textureSizes = new Map();
+const textureSize = url => {
+  if (!url) return Promise.resolve(null);
+  if (!textureSizes.has(url)) {
+    const img = new Image();
+    img.src = url;
+    textureSizes.set(url, img.decode().then(() => ({ w: img.naturalWidth, h: img.naturalHeight }), () => null));
+  }
+  return textureSizes.get(url);
+};
 // a selection only losing units (deaths) keeps its place; any unit added makes it a new selection
 const addsUnits = (previous, units) => !previous || units.some(unit => !previous.has(unit));
 // Blank_Texture_Name on the unit/build slots lists a ground pad then a space pad, the same pairing the
@@ -2103,10 +2113,24 @@ export class CommandBar {
         d.style.cssText = `${edge}:${X(m.origin.x) - m.rect.w / 2}px;top:${-m.origin.y - m.rect.h / 2}px;width:${m.rect.w}px;height:${m.rect.h}px`;
         d.innerHTML = '<i class="ring"></i><i class="face"></i><i class="over"></i><i class="hp"><b></b></i>';
         const [ring, face, over, hp] = d.children;
-        const inset = ((1 - scale) / 2) * 100;
-        face.style.cssText = `inset:${inset}%;background-image:${css(iconUrl(iconNameFor(h.type)))}`;
-        ring.style.backgroundImage = css(this.tex(id, 'Blank_Texture_Name'));
+        const inset = ((1 - scale) / 2) * 100,
+          faceUrl = iconUrl(iconNameFor(h.type)),
+          ringUrl = this.tex(id, 'Blank_Texture_Name');
+        face.style.cssText = `inset:${inset}%;background-image:${css(faceUrl)}`;
+        ring.style.backgroundImage = css(ringUrl);
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
+        // The engine draws the ring and the portrait at their texture sizes times the slot's Scale, centred on the
+        // slot, not the portrait at Scale of a slot-sized ring: the stock 52px ring and 48px portrait give a slightly
+        // smaller ring and a portrait that nearly fills it.
+        Promise.all([textureSize(ringUrl), textureSize(faceUrl)]).then(([r, f]) => {
+          if (!r?.w || !f?.w) return;
+          const ringW = Math.min(m.rect.w, r.w * scale),
+            ringH = Math.min(m.rect.h, r.h * scale),
+            faceW = (ringW * f.w) / r.w,
+            faceH = (ringH * f.h) / r.h;
+          ring.style.inset = over.style.inset = `${(m.rect.h - ringH) / 2}px ${(m.rect.w - ringW) / 2}px`;
+          face.style.inset = `${(m.rect.h - faceH) / 2}px ${(m.rect.w - faceW) / 2}px`;
+        });
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
         // The encyclopedia popup the unit buttons show, not a native title, for every hero icon, own or not.
         d.setAttribute('aria-label', db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' '));
