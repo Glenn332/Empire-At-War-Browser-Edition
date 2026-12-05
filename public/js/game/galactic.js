@@ -19,7 +19,7 @@ import {
   settleNativeFonts
 } from '../nativefont.js';
 import { onLanguageChange } from '../language.js';
-import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
+import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { roundAway } from './bounty.js';
 import { showSplash, hideSplash } from '../splash.js';
 
@@ -483,7 +483,7 @@ export class GalacticGame {
       this.human = { factionName: this.me };
       $('hud').classList.remove('hidden');
       document.body.classList.add('original-hud');
-      await prepareComponentFonts(hud.comps, uiTextHeight());
+      await prepareComponentFonts(hud.comps, Math.round(uiTextHeight() * textPixelRatio()));
       this.ui = new GalacticBar(this, hud);
       this.scriptUI = new ScriptUI(this, hud);
       // an open battle prompt is not saved as a dead shell: the battle is asked again after the load
@@ -864,7 +864,7 @@ export class GalacticGame {
     return switchLanguage(language);
   }
   async refreshLanguage() {
-    if (this.scriptUI) await prepareComponentFonts(this.scriptUI.comps, uiTextHeight());
+    if (this.scriptUI) await prepareComponentFonts(this.scriptUI.comps, Math.round(uiTextHeight() * textPixelRatio()));
     for (const p of this.galaxy.planets)
       if (this.planetViews[p.index]) this.planetViews[p.index].name = db.t(p.type.str('Text_ID')) || p.name;
     await this.warmNameFonts();

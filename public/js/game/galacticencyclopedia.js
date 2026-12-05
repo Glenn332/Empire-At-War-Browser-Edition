@@ -4,7 +4,7 @@ import { componentFont, loadComponentFont, paintNativeText } from '../nativefont
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { uiBoneTransforms } from './hud.js';
-import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
+import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { Pointers } from './pointers.js';
 
@@ -584,8 +584,9 @@ export class GalacticEncyclopedia {
       hover = token(c, 'Mouse_Over_Texture_Name');
     await this.warm([up, hover]);
     if (!live()) return false;
-    const baseSize = dialogFontPixels(uiTextHeight(), c.num('Font_Point_Size', 7) || 7),
-      textScale = c.num('Scale', 1) || 1,
+    const pr = textPixelRatio(),
+      baseSize = dialogFontPixels(Math.round(uiTextHeight() * pr), c.num('Font_Point_Size', 7) || 7),
+      textScale = (c.num('Scale', 1) || 1) / pr,
       face = c.val('Font_Name') || 'Arial',
       ink = pair(c, 'Text_Color', [255, 255, 255, 255]),
       outline = yes(c.val('Text_Outline')),
@@ -639,8 +640,9 @@ export class GalacticEncyclopedia {
     const c = this.component('TOOLTIP_LEFT_TEXT'),
       back = this.component('TOOLTIP_BACK'),
       ctx = document.createElement('canvas').getContext('2d'),
-      baseSize = dialogFontPixels(uiTextHeight(), c?.num('Font_Point_Size', 7) || 7),
-      textScale = c?.num('Scale', 1) ?? 1,
+      pr = textPixelRatio(),
+      baseSize = dialogFontPixels(Math.round(uiTextHeight() * pr), c?.num('Font_Point_Size', 7) || 7),
+      textScale = (c?.num('Scale', 1) ?? 1) / pr,
       size = baseSize * textScale,
       face = c?.val('Font_Name') || 'Arial';
     const bitmap = await loadComponentFont(face, baseSize);
@@ -848,15 +850,21 @@ export class GalacticEncyclopedia {
                   : '-50%';
         text.textContent = item.text;
         text.style.cssText = `position:absolute;left:${ix}px;top:${-iy}px;white-space:pre;line-height:1;transform:translate(${shiftX},-50%);font:${/bold/i.test(c?.val('Font_Name') || '') ? 'bold ' : ''}${font}px ${fontFamily(face)};color:${color(tint)}`;
-        const bitmap = componentFont(c?.val('Font_Name') || 'Arial', dialogFontPixels(uiTextHeight(), c?.num('Font_Point_Size', 7) || 7));
+        const pr = textPixelRatio(),
+          raster = dialogFontPixels(Math.round(uiTextHeight() * pr), c?.num('Font_Point_Size', 7) || 7),
+          bitmap = componentFont(c?.val('Font_Name') || 'Arial', raster);
+        if (!bitmap)
+          loadComponentFont(c?.val('Font_Name') || 'Arial', raster).then(f => {
+            if (f && !this.root.hidden) this.paint();
+          });
         if (bitmap) {
           if (!bitmap.has(item.text))
             bitmap.ensure(item.text).then(() => {
               if (!this.root.hidden) this.paint();
             });
           paintNativeText(text, item.text, bitmap, {
-            scaleX: scale / (c?.num('Scale', 1) ?? 1),
-            scaleY: scale / (c?.num('Scale', 1) ?? 1),
+            scaleX: (scale * pr) / (c?.num('Scale', 1) ?? 1),
+            scaleY: (scale * pr) / (c?.num('Scale', 1) ?? 1),
             top: tint,
             outline: yes(c?.val('Text_Outline'))
           });

@@ -3,8 +3,8 @@ import { loadHudAssets } from './hud.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
-import { componentFont, paintNativeText } from '../nativefont.js';
-import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
+import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
+import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { encyclopediaLines } from './galacticencyclopedia.js';
 import { activeLanguage } from '../language.js';
 
@@ -113,10 +113,14 @@ export class ObjectivePanel {
     const el = document.createElement('span');
     el.textContent = str;
     el.style.cssText = `position:absolute;left:${x}px;top:${-y}px;white-space:pre;line-height:1;transform:translateY(-50%);font:${(dialogFontPixels(uiTextHeight(), pt) * cs) / scale}px ${fontFamily(face)};color:${rgba(colour)}`;
-    const bitmap = componentFont(face, dialogFontPixels(uiTextHeight(), pt));
+    // drawn at the screen's pixel ratio so display scaling doesn't stretch it
+    const pr = textPixelRatio(),
+      raster = dialogFontPixels(Math.round(uiTextHeight() * pr), pt),
+      bitmap = componentFont(face, raster);
+    if (!bitmap) loadComponentFont(face, raster).then(f => f && this.paint());
     if (bitmap) {
       if (!bitmap.has(str)) bitmap.ensure(str).then(() => this.paint());
-      paintNativeText(el, str, bitmap, { scaleX: scale / cs, scaleY: scale / cs, top: rgba(colour), outline: yes(c?.val('Text_Outline')) });
+      paintNativeText(el, str, bitmap, { scaleX: (scale * pr) / cs, scaleY: (scale * pr) / cs, top: rgba(colour), outline: yes(c?.val('Text_Outline')) });
     } else if (yes(c?.val('Text_Outline'))) el.style.textShadow = '0 0 1px #000,0 0 1px #000';
     this.root.appendChild(el);
   }

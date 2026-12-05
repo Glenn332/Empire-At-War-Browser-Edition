@@ -1,7 +1,7 @@
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { fontFamily } from '../fonts.js';
 import { db } from '../gamedata.js';
-import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
+import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { languageRevision } from '../language.js';
 import { wrapScreenText } from './galacticscreentext.js';
 
@@ -61,7 +61,9 @@ export function setComponentText(
             .map(Number)
         : [255, 255, 255, 255]);
   const height = textHeight ? Math.round(textHeight) : uiTextHeight(),
-    key = JSON.stringify([value, face, point, height, scale, textScale, maxWidth, outline, emboss, color, align, bottom, languageRevision]);
+    pr = textPixelRatio(),
+    rasterHeight = Math.round(height * pr),
+    key = JSON.stringify([value, face, point, height, pr, scale, textScale, maxWidth, outline, emboss, color, align, bottom, languageRevision]);
   if (el._componentText?.key === key) return el._componentText;
   const state = { key, value, point, font: null };
   el._componentText = state;
@@ -95,7 +97,7 @@ export function setComponentText(
   const render = () => {
     if (el._componentText !== state) return;
     for (let pt = point; ; pt--) {
-      const pixels = dialogFontPixels(height, pt),
+      const pixels = dialogFontPixels(rasterHeight, pt),
         font = componentFont(face, pixels);
       if (!font) {
         loadComponentFont(face, pixels).then(font => {
@@ -107,18 +109,18 @@ export function setComponentText(
         font.ensure(value).then(render);
         return;
       }
-      if (ownFace && maxWidth && (font.measure(value) / scale) * textScale > maxWidth && pt > 6) continue;
+      if (ownFace && maxWidth && (font.measure(value) / scale / pr) * textScale > maxWidth && pt > 6) continue;
       state.point = pt;
       state.font = font;
       paintNativeText(el, value, font, {
-        scaleX: scale / textScale,
-        scaleY: scale / textScale,
+        scaleX: (scale * pr) / textScale,
+        scaleY: (scale * pr) / textScale,
         top: color,
         outline,
         emboss,
-        screenHeight: height
+        screenHeight: rasterHeight
       });
-      position(Math.max(2, Math.ceil(font.measure(value) / 2) * 2) + (outline ? 2 : emboss ? 1 : 0));
+      position((Math.max(2, Math.ceil(font.measure(value) / 2) * 2) + (outline ? 2 : emboss ? 1 : 0)) / pr);
       return;
     }
   };
