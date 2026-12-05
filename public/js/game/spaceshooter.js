@@ -851,7 +851,9 @@ export class SpaceShooter {
   dropRtsCams() {
     const g = this.game;
     try {
-      if (g.cine?.on && !g.cine.sequence) g.cine.stop();
+      // Scripted shots too (the galactic battle's opening flyby): they only advance from the cinematic camera's own
+      // override, which these views replace, so one left running never ends and keeps the HUD hidden.
+      if (g.cine?.on) g.cine.stop();
       if (g.ui?.track?.on || g.ui?.following) g.ui.endTrack();
     } catch {}
   }
@@ -900,6 +902,13 @@ export class SpaceShooter {
       }
       return;
     }
+    // This handler stops the key before the base UI sees it, so the HUD toggle has to happen here.
+    if (pressed(e, 'TOGGLE_HUD') && /^(fly|dead|foot|gun)$/.test(this.state)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) document.body.classList.toggle('hud-hidden');
+      return;
+    }
     if (this.state === 'gun') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -915,8 +924,7 @@ export class SpaceShooter {
     const first = !this.keys.has(e.code);
     this.keys.add(e.code);
     if (!first || e.repeat) return;
-    // The space UI already toggles the HUD on H; I shows the controls card, as in land Battlefront.
-    if (pressed(e, 'TOGGLE_HUD')) return;
+    // I shows the controls card, as in land Battlefront.
     if (pressed(e, 'SHOOTER_CONTROLS')) return this.toggleHelp();
     if (this.state === 'foot') return this.footPress(e.code);
     if (this.ov.keyPress(e.code)) return;

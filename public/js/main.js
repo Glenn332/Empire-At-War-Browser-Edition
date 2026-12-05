@@ -1613,6 +1613,8 @@ class Game {
   }
   superweaponCamera(unit, target) {
     if (!this.cine) return;
+    // A Battlefront pilot, walker or gunner owns the camera; the shot could not run and would only hide the HUD.
+    if (/^(fly|dead|foot|gun)$/.test(this.spaceShooter?.state || '')) return;
     this.cine.stop();
     this.cine.start();
     this.cine.sequence = superweaponShot(this, unit, target);
