@@ -4714,7 +4714,15 @@ export class GalacticGame {
       w = canvas.width * scale,
       h = canvas.height * scale;
     if (style.center) px -= w / 2;
-    ctx.drawImage(canvas, Math.floor(px + 0.5), Math.floor(py - h / 2 + 0.5) + 0.5, w, h);
+    // whole pixels counted from the screen centre, as the engine snaps its text: half a pixel off the grid on an axis
+    // with an odd number of pixels
+    ctx.drawImage(
+      canvas,
+      Math.floor(px + 0.5) + (ctx.canvas.width % 2) / 2,
+      Math.floor(py - h / 2 + 0.5) + (ctx.canvas.height % 2) / 2,
+      w,
+      h
+    );
     return true;
   }
 

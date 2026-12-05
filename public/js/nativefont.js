@@ -24,21 +24,30 @@ export function nativeFont(face, height, stretch = 1, bold = false, charset) {
   const policy = fontPolicy(face);
   return readyFonts.get(keyOf(policy.face, height, stretch, bold, charset ?? policy.charset)) || null;
 }
-// The engine draws its 2D text quads on whole pixels across but half a pixel low, so with its linear filter each
-// screen row shows the average of two texel rows (straight colour and alpha averaged). Text that lands one texel to
-// one device pixel gets that average baked in; text shown at another scale keeps its own pixels.
-function halfRowText(canvas, on) {
-  const source = canvas._glyphPixels;
-  if (!source || 'halfRow' in canvas.dataset === on) return;
+// The engine snaps its 2D text quads to whole pixels counted from the centre of the screen, so on a screen with an odd
+// number of pixels across (or down) every quad sits half a pixel off the pixel grid on that axis, and its linear
+// filter shows each screen pixel as the average of two texels (straight colour and alpha averaged). Text that lands
+// one texel to one device pixel gets that average baked in; text shown at another scale keeps its own pixels.
+function halfPixelText(canvas, cols, rows) {
+  const source = canvas._glyphPixels,
+    mode = `${+cols}${+rows}`;
+  if (!source || (canvas.dataset.halfPixel || '00') === mode) return;
   const { width, height } = canvas,
-    row = width * 4,
-    pixels = new Uint8ClampedArray(source);
-  if (on)
-    for (let y = height - 1; y >= 0; y--)
-      for (let i = y * row, end = i + row; i < end; i++) pixels[i] = ((y ? source[i - row] : 0) + source[i]) / 2;
+    row = width * 4;
+  let pixels = new Uint8ClampedArray(source);
+  if (cols) {
+    const from = pixels;
+    pixels = new Uint8ClampedArray(from.length);
+    for (let i = 0; i < from.length; i++) pixels[i] = ((i % row >= 4 ? from[i - 4] : 0) + from[i]) / 2;
+  }
+  if (rows) {
+    const from = pixels;
+    pixels = new Uint8ClampedArray(from.length);
+    for (let i = 0; i < from.length; i++) pixels[i] = ((i >= row ? from[i - row] : 0) + from[i]) / 2;
+  }
   canvas.getContext('2d').putImageData(new ImageData(pixels, width, height), 0, 0);
-  if (on) canvas.dataset.halfRow = '';
-  else delete canvas.dataset.halfRow;
+  if (mode === '00') delete canvas.dataset.halfPixel;
+  else canvas.dataset.halfPixel = mode;
 }
 
 const dirty = new Set();
@@ -67,7 +76,9 @@ function queueSnap(el) {
     dirty.clear();
     // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1; the engine truncates its text
     // positions to whole pixels, so the snap goes down rather than to the nearest
-    const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2);
+    const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2),
+      screenW = Math.round(innerWidth * pr),
+      screenH = Math.round(innerHeight * pr);
     for (const { canvas, rect, sx, sy, cx, cy } of items.values()) {
       const x = rect.x - (+canvas.dataset.snapX || 0) * sx,
         y = rect.y - (+canvas.dataset.snapY || 0) * sy;
@@ -83,11 +94,14 @@ function queueSnap(el) {
       // the size the canvas shows at once this correction applies, in device pixels
       const shownW = sx * cx * parseFloat(canvas.style.width) * pr,
         shownH = sy * cy * parseFloat(canvas.style.height) * pr;
-      halfRowText(canvas, Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05);
+      const oneToOne = Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05;
+      halfPixelText(canvas, oneToOne && screenW % 2 === 1, oneToOne && screenH % 2 === 1);
     }
   });
 }
 export const snapNativeText = queueSnap;
+// a new window size moves the screen centre the snap counts from, and can change which axes are odd
+if (typeof addEventListener === 'function' && typeof document !== 'undefined') addEventListener('resize', () => queueSnap(document.body));
 export const nativeFontPath = (face, height, stretch = 1, page = 0, bold = false, charset = 0) =>
   `Data/Fonts/Raster/${encodeURIComponent(face)}~${height}~f${new Uint32Array(new Float32Array([stretch]).buffer)[0]}~${page}${bold ? '~b1' : ''}${charset ? '~c' + charset : ''}.json`;
 const emOf = (height, stretch) => {

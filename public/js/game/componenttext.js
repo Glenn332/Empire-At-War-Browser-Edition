@@ -70,7 +70,8 @@ export function setComponentText(
   el._nativeTextVersion = (el._nativeTextVersion || 0) + 1;
   el.setAttribute('aria-label', value);
   const position = width => {
-    // right-justified text ends a pixel short of its anchor in the original (both credit counters in a FoC capture)
+    // the engine right-justifies by the same width it draws, so this pixel is not an engine rule: our anchor for the
+    // credit counters sits up to a pixel right of the original's (both counters in a FoC capture), cause not found yet
     let x = align === 'left' ? '0' : align === 'right' ? `calc(-100% - ${1 / (pr * scale)}px)` : '-50%';
     // half the width is rounded down in the screen's real pixels, as the engine places it
     if (/^Text$/i.test(c?.val('Type') || '') && align !== 'center')
