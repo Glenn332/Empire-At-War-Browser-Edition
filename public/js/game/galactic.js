@@ -46,7 +46,7 @@ import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
 import { humanReach, allied as routeAllied } from './humanroute.js';
-import { iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
+import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
@@ -1476,14 +1476,25 @@ export class GalacticGame {
     ctx.translate(cv.width / 2, cv.height / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-halfW, -halfH);
-    const put = (img, x, y, iw, ih) => drawIcon(ctx, img, 0, 0, img.width, img.height, x, y, iw, ih);
-    put(bg, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
-    if (portrait) put(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
+    // each layer is drawn the engine's way (atlasLayer): straight-alpha filtering lets the dark colour under the
+    // art's transparent surround into its edges, which is why the original's stack icons read darker than a plain
+    // canvas scale of the same art
+    const put = (img, art, tint, x, y, iw, ih) => {
+      const t = ctx.getTransform(),
+        layer = atlasLayer(art, t.a * x + t.e, t.d * y + t.f, t.a * iw, t.d * ih, tint);
+      if (!layer) return drawIcon(ctx, img, 0, 0, img.width, img.height, x, y, iw, ih);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer.canvas, layer.x, layer.y);
+      ctx.restore();
+    };
+    put(bg, name, col, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
+    if (portrait) put(portrait, icon, null, halfW - w / 2, halfH - h / 2 + dy, w, h);
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
     if (badge) {
       const bw = badge.width * own,
         bh = badge.height * own;
-      put(badge, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
+      put(badge, overlay, null, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
     }
     this.stackPictures.set(key, cv);
     return cv;

@@ -1,5 +1,5 @@
 import { fetchBinary } from './vfs.js';
-import { decodeTGA as decodePixels, loadTextureCanvas } from './dds.js';
+import { decodeTGA as decodePixels, loadTextureCanvas, textureRGBA } from './dds.js';
 
 const decodeTGA = buf => {
   const p = decodePixels(buf);
@@ -74,7 +74,11 @@ export async function loadIcons() {
   if (new DataView(tga).getUint32(0, true) === 0x20534444) {
     const cv = await loadTextureCanvas('MT_CommandBar.tga').catch(e => console.warn('MT_CommandBar', e));
     if (!cv) return;
-    pixels = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
+    let raw = null;
+    try {
+      raw = textureRGBA(tga);
+    } catch {}
+    pixels = raw && raw.width === cv.width && raw.height === cv.height ? raw : cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
     atlas = cv;
     return;
   }
@@ -149,6 +153,72 @@ export function iconOpaque(name) {
   const all = solid >= r.w * r.h * 0.8;
   opaque.set(key, all);
   return all;
+}
+
+// A piece of the atlas drawn the way the engine draws it, for the device-pixel rectangle x, y, w, h (fractions allowed):
+// each covered pixel samples the atlas bilinearly at its centre from the full-size level, with straight (not
+// premultiplied) alpha, so the colour stored under the transparent texels around the art filters into its edges, and
+// the result is multiplied by `tint` like the engine's vertex colour. Wrapping at the atlas border matches the
+// engine's sampler. Shrinking averages several such samples per pixel instead of skipping texels. Returns
+// { canvas, x, y } to draw unscaled at whole pixels, or null when the atlas pixels aren't there.
+export function atlasLayer(name, x, y, w, h, tint = null) {
+  const r = name ? rects.get(name.trim().toUpperCase()) : null;
+  if (!r || !pixels || !(w > 0) || !(h > 0)) return null;
+  const x0 = Math.floor(x),
+    y0 = Math.floor(y),
+    cw = Math.ceil(x + w) - x0,
+    ch = Math.ceil(y + h) - y0;
+  if (cw <= 0 || ch <= 0 || cw * ch > 4e6) return null;
+  const src = pixels.data,
+    W = pixels.width,
+    H = pixels.height,
+    sx = r.w / w,
+    sy = r.h / h,
+    kx = Math.max(1, Math.ceil(sx - 1e-6)),
+    ky = Math.max(1, Math.ceil(sy - 1e-6)),
+    [tr, tg, tb, ta = 1] = tint || [1, 1, 1, 1],
+    out = new ImageData(cw, ch),
+    dst = out.data,
+    acc = [0, 0, 0, 0];
+  const sample = (tx, ty) => {
+    const fx = Math.floor(tx),
+      fy = Math.floor(ty),
+      ax = tx - fx,
+      ay = ty - fy;
+    for (let j = 0; j < 4; j++) {
+      const xx = (((fx + (j & 1)) % W) + W) % W,
+        yy = (((fy + (j >> 1)) % H) + H) % H,
+        f = (j & 1 ? ax : 1 - ax) * (j >> 1 ? ay : 1 - ay),
+        i = (yy * W + xx) * 4;
+      acc[0] += src[i] * f;
+      acc[1] += src[i + 1] * f;
+      acc[2] += src[i + 2] * f;
+      acc[3] += src[i + 3] * f;
+    }
+  };
+  for (let py = 0; py < ch; py++) {
+    const cy = y0 + py + 0.5;
+    if (cy < y || cy >= y + h) continue;
+    for (let px = 0; px < cw; px++) {
+      const cx = x0 + px + 0.5;
+      if (cx < x || cx >= x + w) continue;
+      acc[0] = acc[1] = acc[2] = acc[3] = 0;
+      for (let b = 0; b < ky; b++)
+        for (let a = 0; a < kx; a++)
+          sample(r.x + (cx - x + ((a + 0.5) / kx - 0.5)) * sx - 0.5, r.y + (cy - y + ((b + 0.5) / ky - 0.5)) * sy - 0.5);
+      const n = kx * ky,
+        o = (py * cw + px) * 4;
+      dst[o] = (acc[0] / n) * tr;
+      dst[o + 1] = (acc[1] / n) * tg;
+      dst[o + 2] = (acc[2] / n) * tb;
+      dst[o + 3] = (acc[3] / n) * ta;
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  canvas.getContext('2d').putImageData(out, 0, 0);
+  return { canvas, x: x0, y: y0 };
 }
 
 export function iconCanvasRect(name) {

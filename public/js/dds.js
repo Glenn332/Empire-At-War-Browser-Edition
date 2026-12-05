@@ -669,6 +669,19 @@ export async function canvasUrl(cv) {
   return blob ? URL.createObjectURL(blob) : cv.toDataURL();
 }
 
+// The top level of a .dds or .tga as straight (not premultiplied) RGBA, or null for formats this can't read. A canvas
+// premultiplies, which throws away the colour stored under fully transparent texels; the engine filters with that
+// colour, so art drawn the engine's way needs it.
+export function textureRGBA(buf) {
+  if (!buf || isPicture(buf)) return null;
+  const t = parseTexture(buf);
+  if (t.format === THREE.RGBA_BPTC_Format) return null;
+  const kind = dxtKind(t),
+    m = t.mipmaps[0],
+    rgba = kind ? decodeDXT(m.data, t.width, t.height, kind) : m.data;
+  return new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, t.width * t.height * 4).slice(), t.width, t.height);
+}
+
 export async function loadTextureCanvas(name) {
   const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
   if (!buf) return null;
