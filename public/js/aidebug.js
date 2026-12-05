@@ -157,7 +157,7 @@ function multiplayer() {
 
 const revealed = new WeakSet();
 
-function reveal(g, on) {
+export function reveal(g, on) {
   if (!g) return;
   if (g.galaxy && g.zoomOut) {
     if (on && !g.galaxy.observer) {

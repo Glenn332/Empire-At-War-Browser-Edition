@@ -57,6 +57,7 @@ export function battleSnapshot(game, save = null, refs = null) {
     language: activeLanguage,
     autofire: !!w.autofire,
     fog: !!w.fog,
+    cheats: !!w.cheats,
     skirmish: !!w.skirmish,
     campaign: !!w.campaign,
     rules: w.tacticalRules || null,

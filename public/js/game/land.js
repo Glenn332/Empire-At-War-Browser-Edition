@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { topUpLandCredits } from './cheats.js';
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
 import { hardpointModes, modeAllows } from './firemodes.js';
@@ -1033,6 +1034,9 @@ export class LandWorld {
     this.units = [];
     this.squads = [];
     this.shots = [];
+    // console cheats: whether this battle takes them, and who has which one on
+    this.cheats = false;
+    this.cheatFlags = null;
     this.toPose = [];
     this.mapObjects = new Map();
     this.groups = [];
@@ -2923,7 +2927,7 @@ export class LandWorld {
     if (!this.siteOptions(site, side).includes(uc)) return 'Cannot be built there';
     if (this.credits[side] < costOf(uc, this.factions[side])) return 'Not enough credits';
     this.credits[side] -= costOf(uc, this.factions[side]);
-    const secs = timeOf(uc) * this.mods[side].build;
+    const secs = timeOf(uc) * this.mods[side].build * (this.cheatFlags ? this.cheatFlags.buildFactor(side) : 1);
     site.building = { uc, type: uc, side, left: secs, total: secs };
     return null;
   }
@@ -3191,7 +3195,8 @@ export class LandWorld {
     const why = this.cantBuy(u, type, side);
     if (why) return why;
     this.credits[side] -= costOf(type, this.factions[side]);
-    const secs = timeOf(type) * this.mods[side].build * this.combatFactor(u, MOD.BUILD);
+    const secs =
+      timeOf(type) * this.mods[side].build * this.combatFactor(u, MOD.BUILD) * (this.cheatFlags ? this.cheatFlags.buildFactor(side) : 1);
     this.queueOf(side, type).push({ type, left: secs, total: secs, from: u, side });
     return null;
   }
@@ -5781,6 +5786,7 @@ export class LandWorld {
 
   hurt(u, amount, from, how = '', shot = null) {
     if (u.dead || u.invulnUntil > this.time || u.limbo) return;
+    if (this.cheatFlags && this.cheatFlags.isGodlike(u, u.side)) return;
     if (this.retreatState?.list.has(u)) {
       if (this.retreatState.phase === 'flight') return;
       amount *= this.retreatState.damaged(u.side);
@@ -9238,6 +9244,7 @@ export class LandWorld {
       this.updateTransports(dt);
       this.syncCombatBonuses();
       this.updateEconomy(dt);
+      if (this.cheatFlags) topUpLandCredits(this);
       tickCollisions(this);
       this.tickTeams(dt);
       this.tickGroups(dt);

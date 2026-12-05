@@ -631,7 +631,7 @@ enemyInOrbit(g, p, q.owner)
     for (const list of Object.values(p.production)) {
       const q = list[0];
       if (!q) continue;
-      const next = Math.max(0, q.left - seconds);
+      const next = g.cheatFlags && g.cheatFlags.instantBuild.has(q.owner) ? 0 : Math.max(0, q.left - seconds);
       if (q.payg) {
         const amount = q.total > 0 ? ((q.left - next) / q.total) * q.cost : q.cost - (q.paid || 0);
         if (amount > (playerOf(g, q.owner)?.credits ?? 0)) continue;

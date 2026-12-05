@@ -1,4 +1,5 @@
 import { tacticalIntro } from './game/tacticalintro.js';
+import { cheatsAllowed } from './game/cheats.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
 import { initSoftCursor } from './softcursor.js';
@@ -45,6 +46,7 @@ import { loadHudAssets } from './game/hud.js';
 import { loadGameFonts } from './fonts.js';
 import { diag } from './diag.js';
 import './aidebug.js';
+import './cheatconsole.js';
 import { BenchOverlay } from './benchoverlay.js';
 import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';
@@ -526,6 +528,7 @@ class Game {
     audio.human = human;
     world.viewer = human;
     world.fog = this.setup.fog !== false;
+    world.cheats = cheatsAllowed(this.setup, !!this.setup.net);
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.sandbox;
     world.campaign = !!this.setup.campaign;

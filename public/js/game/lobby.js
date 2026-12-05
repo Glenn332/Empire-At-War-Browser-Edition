@@ -508,6 +508,19 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
     dlg.el.appendChild(hot);
     showHot();
   }
+  // multiplayer: the host may let every player use the console cheats
+  const cheats = multiplayer ? fog.cloneNode(true) : null;
+  if (cheats) {
+    cheats.style.top = parseFloat(hot.style.top) + 30 + 'px';
+    cheats.lastChild.textContent = 'Cheats';
+    cheats.title = 'Every player may use the console cheats (` opens the console, "cheats" lists them)';
+    cheats.classList.toggle('on', !!st.cheats);
+    cheats.onclick = () => {
+      st.cheats = !st.cheats;
+      cheats.classList.toggle('on', st.cheats);
+    };
+    dlg.el.appendChild(cheats);
+  }
   show();
   return new Promise(done => {
     dlg.on('IDC_BUTTON_ACCEPT', () => {
@@ -526,7 +539,9 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
       st.fog = true;
       st.shooter = false;
       st.hotjoin = false;
+      st.cheats = false;
       gun.classList.toggle('on', false);
+      cheats?.classList.toggle('on', false);
       showHot();
       show();
     });

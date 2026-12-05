@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { orderMove, orderAttack, orderGuard, orderStop, orderPlaced } from './orders.js';
 import { Beacons, beaconType } from './beacons.js';
 import { playerSpecial } from './superweapon.js';
+import { spaceCheat } from './cheats.js';
 
 export const ids = list => list.map(e => e.id);
 
@@ -33,6 +34,8 @@ export function execute(world, player, cmd) {
   const clampX = x => Math.max(world.min.x, Math.min(world.max.x, num(x))),
     clampY = y => Math.max(world.min.y, Math.min(world.max.y, num(y)));
   switch (cmd.c) {
+    case 'cheat':
+      return spaceCheat(world, player, cmd, own());
     case 'move': {
       const mine = own().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
       endHunt(world, mine);

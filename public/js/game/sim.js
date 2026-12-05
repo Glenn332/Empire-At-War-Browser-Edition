@@ -1,4 +1,5 @@
 import { ScanAhead } from './scanjobs.js';
+import { topUpSpaceCredits } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { FighterDecisions } from './fighterdecisions.js';
@@ -2335,6 +2336,9 @@ export class World {
     this.audio = audio;
     this.map = map;
     this.time = 0;
+    // console cheats: whether this battle takes them, and who has which one on
+    this.cheats = false;
+    this.cheatFlags = null;
     this.units = [];
     this.squads = [];
     this.wings = [];
@@ -2928,7 +2932,11 @@ export class World {
     if (!q) builder.buildQueues.set(qn, (q = []));
     this.holdQueues(builder);
     const m = builder.cmods,
-      secs = buildTime(type) * (p.adjust ? p.adjust.build.space : 1) * (m && m.size ? m.factor(MOD.BUILD) : 1);
+      secs =
+        buildTime(type) *
+        (p.adjust ? p.adjust.build.space : 1) *
+        (m && m.size ? m.factor(MOD.BUILD) : 1) *
+        (this.cheatFlags ? this.cheatFlags.buildFactor(p) : 1);
     q.push({ type, total: secs, left: secs, player: p });
     if (this.bring) this.bring(type);
     this.audio.playFor(p, type.str('SFXEvent_Build_Started'));
@@ -2939,7 +2947,7 @@ export class World {
     const uc = this.spawn(type, p, builder.x, builder.y, builder.heading);
     uc.padOf = builder;
     builder.padChild = uc;
-    const secs = buildTime(type) * (p.adjust ? p.adjust.build.space : 1);
+    const secs = buildTime(type) * (p.adjust ? p.adjust.build.space : 1) * (this.cheatFlags ? this.cheatFlags.buildFactor(p) : 1);
     uc.construction = { left: secs, total: secs, result: db.type(type.str('Tactical_Buildable_Constructed')) };
     builder.obj.visible = !builder.type.bool('Hides_When_Built_On', true);
     this.audio.playFor(p, type.str('SFXEvent_Build_Started'));
@@ -3311,6 +3319,7 @@ export class World {
   ) {
     // A script's Take_Damage is plain damage, and the engine lets plain damage through Make_Invulnerable.
     if (target.dead || inJump(target) || (target.invulnerable && !script) || target.limbo) return;
+    if (this.cheatFlags && this.cheatFlags.isGodlike(target, target.player)) return;
     const retreating = this.retreatState?.list.has(target);
     if (retreating) {
       if (this.retreatState.phase === 'flight') return;
@@ -3766,6 +3775,7 @@ export class World {
     this.stepAt = 0;
     this.time += dt;
     this.launches = 0;
+    if (this.cheatFlags) topUpSpaceCredits(this);
     if (this.respawns.length) this.respawnDue();
     if (this.repairs && this.repairs.size) this.tickRepairs(dt);
     const units = this.units;

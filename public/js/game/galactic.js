@@ -1,4 +1,5 @@
 import { expansion } from '../edition.js';
+import { topUpGalacticCredits } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
@@ -4251,6 +4252,7 @@ export class GalacticGame {
     {
       {
         const payments = stepIncome(this.galaxy, dt);
+        if (this.galaxy.cheatFlags) topUpGalacticCredits(this.galaxy);
         this.ai?.income(payments);
         stepCorruption(this);
         stepPolitics(this.galaxy, dt, (planet, old) => {

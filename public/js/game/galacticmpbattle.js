@@ -182,6 +182,7 @@ export class MpBattles {
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
     if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
+    if (game.setup.cheats) b.setup.cheats = true;
     if (b.mode !== 'land' && game.setup.spaceShooter) {
       b.setup.spaceShooter = true;
       if (game.setup.craftScale) b.setup.craftScale = game.setup.craftScale;

@@ -16,6 +16,9 @@ import { completePurchase } from './blackmarket.js';
 import { locateRecord } from './galacticsell.js';
 import { isRaidForce } from './raid.js';
 import { setPopCaps } from './campaignsettings.js';
+import { galacticCheat } from './cheats.js';
+import { raiseTech } from './galacticproduction.js';
+import { placeStartingForce } from './galaxy.js';
 
 export const GTICK = 1 / 30;
 const key = x => String(x || '').toUpperCase();
@@ -221,6 +224,8 @@ export function runCommand(game, faction, cmd) {
     own = f => f && key(f.owner) === key(faction);
   if (!validCommand(cmd)) return {};
   switch (cmd.c) {
+    case 'cheat':
+      return galacticCheat(game, faction, cmd, { raiseTech, placeStartingForce });
     case 'move': {
       const f = fleetOf(g, cmd.f);
       // the sender's route only: a peer finding its own would read its own fog of war and could disagree

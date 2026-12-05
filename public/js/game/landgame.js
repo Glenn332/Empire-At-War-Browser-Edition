@@ -1,4 +1,5 @@
 import { tacticalIntro } from './tacticalintro.js';
+import { cheatsAllowed } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
@@ -780,6 +781,7 @@ export class LandGame {
     world.playerSides = this.players.length;
     world.clearShots = !setup.net;
     world.fowOn = setup.fog !== false;
+    world.cheats = cheatsAllowed(setup, !!setup.net);
     if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;

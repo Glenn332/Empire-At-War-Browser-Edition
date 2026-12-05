@@ -171,6 +171,7 @@ async function setUp(m, events) {
   w.artReady = () => true;
   w.onEvent = () => {};
   w.fog = !!m.fog;
+  w.cheats = !!m.cheats;
   w.autofire = m.autofire;
   w.skirmish = !!m.skirmish;
   w.campaign = !!m.campaign;
