@@ -46,7 +46,7 @@ import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
 import { humanReach, allied as routeAllied } from './humanroute.js';
-import { iconCanvasRect, iconAtlas } from '../icons.js';
+import { iconCanvasRect, iconAtlas, drawSharp } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
@@ -1471,18 +1471,17 @@ export class GalacticGame {
     cv.width = Math.ceil(halfW * zoom) * 2;
     cv.height = Math.ceil(halfH * zoom) * 2;
     const ctx = cv.getContext('2d');
-    // 'high' only helps when shrinking: enlarging with it comes out softer than the default filter
-    if (zoom < 1) ctx.imageSmoothingQuality = 'high';
     ctx.translate(cv.width / 2, cv.height / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-halfW, -halfH);
-    ctx.drawImage(bg, halfW - bg.width / 2, halfH - bg.height / 2);
-    if (portrait) ctx.drawImage(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
+    const put = (img, x, y, iw, ih) => drawSharp(ctx, img, 0, 0, img.width, img.height, x, y, iw, ih);
+    put(bg, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
+    if (portrait) put(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
     if (badge) {
       const bw = badge.width * own,
         bh = badge.height * own;
-      ctx.drawImage(badge, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
+      put(badge, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
     }
     this.stackPictures.set(key, cv);
     return cv;

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
-import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque, drawSharp } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
@@ -2268,8 +2268,7 @@ export class UI {
     return true;
   }
 
-  // An atlas icon at `size` CSS pixels at the screen's pixel ratio. Scaled down it takes high-quality smoothing (the
-  // canvas default aliases); scaled up it keeps the default, which stays sharper than 'high' does when enlarging.
+  // An atlas icon at `size` CSS pixels at the screen's pixel ratio, drawn once with drawSharp and cached.
   atlasStamp(name, rect, size) {
     const key = name + '|' + size;
     const stamps = (this.atlasStamps ||= new Map());
@@ -2278,9 +2277,7 @@ export class UI {
       const pr = Math.min(devicePixelRatio, 2);
       stamp = document.createElement('canvas');
       stamp.width = stamp.height = Math.ceil(size * pr);
-      const c = stamp.getContext('2d');
-      if (stamp.width < rect.w) c.imageSmoothingQuality = 'high';
-      c.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
+      drawSharp(stamp.getContext('2d'), iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
       stamps.set(key, stamp);
     }
     return stamp;
@@ -2297,17 +2294,14 @@ export class UI {
       stamp.width = Math.ceil(dim * pr);
       stamp.height = Math.ceil(dim * pr);
       const c = stamp.getContext('2d');
-      const shrink = size * pr < rect.w;
-      if (shrink) c.imageSmoothingQuality = 'high';
       c.scale(pr, pr);
-      const art = (r, x, y, w, h, ctx = c) => ctx.drawImage(iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
+      const art = (r, x, y, w, h, ctx = c) => drawSharp(ctx, iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
       const bar = this.grabBar();
       const tinted = (r, inset = 0) => {
         const n = size - inset * 2;
         const t = document.createElement('canvas');
         t.width = t.height = Math.ceil(n * pr);
         const tc = t.getContext('2d');
-        if (shrink) tc.imageSmoothingQuality = 'high';
         tc.scale(pr, pr);
         art(r, 0, 0, n, n, tc);
         tc.globalCompositeOperation = 'multiply';

@@ -158,6 +158,37 @@ export function iconAtlas() {
   return atlas;
 }
 
+// Draws a piece of small UI art at any size without going soft. Shrinking takes high-quality smoothing. Enlarging
+// first blows the art up with hard pixels to the next whole multiple of the target, then smooths that down: plain
+// bilinear stretching of 26 px ability art to 31 or 42 screen pixels smeared every edge across two pixels.
+const sharpCopies = new WeakMap();
+export function drawSharp(ctx, img, sx, sy, sw, sh, dx, dy, dw, dh) {
+  const t = ctx.getTransform(),
+    scale = Math.hypot(t.a, t.b) || 1,
+    k = Math.ceil(Math.max((dw * scale) / sw, (dh * scale) / sh) - 1e-6);
+  const before = ctx.imageSmoothingQuality;
+  ctx.imageSmoothingQuality = 'high';
+  if (k <= 1) {
+    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+  } else {
+    let copies = sharpCopies.get(img);
+    if (!copies) sharpCopies.set(img, (copies = new Map()));
+    const key = sx + ',' + sy + ',' + sw + ',' + sh + ',' + k;
+    let big = copies.get(key);
+    if (!big) {
+      big = document.createElement('canvas');
+      big.width = sw * k;
+      big.height = sh * k;
+      const g = big.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(img, sx, sy, sw, sh, 0, 0, big.width, big.height);
+      copies.set(key, big);
+    }
+    ctx.drawImage(big, 0, 0, big.width, big.height, dx, dy, dw, dh);
+  }
+  ctx.imageSmoothingQuality = before;
+}
+
 export function warmIcons(names) {
   const todo = [...new Set(names)].filter(n => n && !urls.has(n.trim().toUpperCase()));
   return new Promise(done => {
