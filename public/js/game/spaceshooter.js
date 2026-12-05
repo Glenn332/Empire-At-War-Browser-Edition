@@ -903,7 +903,9 @@ export class SpaceShooter {
     if (this.state === 'gun') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) this.leaveGun();
+      if (e.repeat) return;
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') this.leaveGun();
+      else this.ov.keyPress(e.code);
       return;
     }
     if (this.state !== 'fly' && this.state !== 'dead' && this.state !== 'foot') return;
@@ -1002,6 +1004,14 @@ export class SpaceShooter {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
+      return;
+    }
+    if (this.state === 'gun') {
+      // a gun seat has no camera distance: scrolling out only builds the pull toward the tactical view
+      if (!this.inView(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.ov.wheelOut(e);
       return;
     }
     if (!this.flying && this.state !== 'dead' && this.state !== 'foot') return;
@@ -1823,6 +1833,7 @@ export class SpaceShooter {
       G.yaw -= pad.rx * real * PADC.look * CFG.sens;
       G.pitch = clamp(G.pitch + pad.ry * real * PADC.lift * CFG.sens, -1.2, 1.2);
     }
+    this.followShip(G.ship);
     const aim = this.gunAim(),
       firing = !paused && (this.mouse.l || (pad.active && pad.held[BTN.RT]));
     if (this.net && this.net.role !== 'host') {
@@ -4135,6 +4146,11 @@ export class SpaceShooter {
     }
     this.track(real);
     this.bounds(u, now);
+    this.followShip(u);
+  }
+
+  // The RTS camera rig, which the sound listener hears from, stays on the craft or ship the player is in.
+  followShip(u) {
     const rig = this.r.rig;
     rig.x = u.x;
     rig.y = u.y;
@@ -4535,6 +4551,7 @@ export class SpaceShooter {
     }
     if (this.state === 'gun') {
       this.drawGun(g, this.r.width, this.r.height);
+      this.scaled(g, this.r.width, this.r.height, w => this.ov.drawPull(g, w));
       return true;
     }
     if (this.state !== 'fly' && this.state !== 'dead') return false;
