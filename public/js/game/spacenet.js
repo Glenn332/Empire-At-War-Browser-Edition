@@ -511,6 +511,15 @@ export class SpaceNet {
     return (i >= 0 && w.players[i]) || g.human;
   }
 
+  // A player some person plays (the host or a joiner). The director gives a side's craft to one of them, so
+  // teammates pick from each other's craft as well as their own.
+  personPlayer(p) {
+    if (!p) return false;
+    if (p === this.game.human) return true;
+    const c = (this.game.setup.players || [])[this.world.players.indexOf(p)];
+    return !!(c && c.human);
+  }
+
   hostMessage(from, m) {
     if (!m || typeof m.k !== 'string') return;
     const w = this.world,

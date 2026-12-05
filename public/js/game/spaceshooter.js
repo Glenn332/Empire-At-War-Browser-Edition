@@ -1183,9 +1183,13 @@ export class SpaceShooter {
       TC = this.typeCount;
     TC.clear();
     if (!me) return out;
+    // In multiplayer every person on a side picks from the same craft: the director spawns them for one of them.
+    const N = this.net,
+      ours = p => p === me || !!(N && p && p.team === me.team && N.personPlayer(p)),
+      flown = e => !!(N && e !== this.ent && N.pilotName(e));
     for (const s of w.squads) {
       const f = s.fighters[0];
-      if (s.dead || s.player !== me || !f || f.dead || s.hyper || f.hyper || f.suspended || f.scriptHidden) continue;
+      if (s.dead || !ours(s.player) || !f || f.dead || s.hyper || f.hyper || f.suspended || f.scriptHidden || flown(s) || flown(f)) continue;
       if (s.fighters.length > 1) {
         out.push(s);
         continue;
@@ -1211,7 +1215,7 @@ export class SpaceShooter {
       out.unshift(E);
     }
     for (const u of w.units) {
-      if (u.dead || u.player !== me || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon) continue;
+      if (u.dead || !ours(u.player) || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon || flown(u)) continue;
       // (a warship the director keeps in a task force is still the player's to take)
       if (u.noAI && u.pilot !== this && !u.tfHeld) continue;
       if (!u.targetableUnit || u.scriptHidden) continue;

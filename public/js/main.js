@@ -3523,7 +3523,7 @@ async function boot() {
       S.send(0, { k: 'sh-hello' });
     });
     audio.unlock?.();
-    launch({ ...setup, direct: true, shooterNet: { role: 'client', session: S, room } });
+    launch({ ...setup, direct: true, shooterNet: { role: 'client', session: S, room, me: S.id } });
     return;
   }
   if (params.has('autostart') || params.has('benchmark')) {

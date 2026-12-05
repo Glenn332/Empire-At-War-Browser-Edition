@@ -559,8 +559,10 @@ export class ShooterNet {
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;
     if (Array.isArray(m.dm)) sh?.learnNet(m.dm);
     if (m.fv && typeof m.fv === 'object') {
-      const mine = m.fv[this.game.me];
-      this.freeRides = Array.isArray(mine) ? mine.map(v => +v || 0) : [];
+      // A teammate's free vehicles are ours to take too (co-op: each person has their own side on one team).
+      const out = [];
+      for (const [side, ids] of Object.entries(m.fv)) if (Array.isArray(ids) && this.world.ally(+side, this.game.me)) for (const v of ids) out.push(+v || 0);
+      this.freeRides = out;
     }
     if (Array.isArray(m.pl)) {
       this.players = m.pl;
