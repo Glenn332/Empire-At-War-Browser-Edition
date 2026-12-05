@@ -214,6 +214,9 @@ function needsTacticalContext(equations, name, memo) {
   return result;
 }
 
+// the screen height map labels are sized for, in real pixels
+const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -4678,17 +4681,22 @@ export class GalacticGame {
       v = this.valueStyle;
     const fonts = await Promise.all(
       [...new Set([s.font, ...s.fonts])]
-        .map(face => loadComponentFont(face, dialogFontPixels(uiTextHeight(), s.pt)))
-        .concat([loadComponentFont(v.font, dialogFontPixels(uiTextHeight(), v.pt))])
+        .map(face => loadComponentFont(face, dialogFontPixels(nameTextHeight(), s.pt)))
+        .concat([loadComponentFont(v.font, dialogFontPixels(nameTextHeight(), v.pt))])
     );
     const text = this.planetViews.map(p => p.name.toUpperCase()).join('');
     await Promise.all(fonts.filter(Boolean).map(font => font.ensure(text)));
   }
 
+  // A map label is rasterized for the screen's real pixels and drawn one texel to one pixel, as the engine draws its
+  // label textures; under display scaling, text made for the CSS size and stretched came out soft and too bright. The
+  // engine's 2D quads land on whole pixels across but half a pixel low, so each texel row is shared between two screen
+  // rows; drawing half a pixel down with smoothing gives the same softer, dimmer text.
   drawNameGlyphs(ctx, text, face, style, col, px, py, ratio) {
-    const font = componentFont(face, dialogFontPixels(uiTextHeight(), style.pt));
+    const height = nameTextHeight(),
+      font = componentFont(face, dialogFontPixels(height, style.pt));
     if (!font) return false;
-    const key = JSON.stringify([text, face, innerHeight, col, style.outline]);
+    const key = JSON.stringify([text, face, height, col, style.outline]);
     let canvas = this.labelRasterCache.get(key);
     if (!canvas) {
       const image = nativeTextPixels(nativeTextMask(font, text), {
@@ -4702,15 +4710,11 @@ export class GalacticGame {
       if (this.labelRasterCache.size >= 512) this.labelRasterCache.delete(this.labelRasterCache.keys().next().value);
       this.labelRasterCache.set(key, canvas);
     }
-    const scale = style.scale;
-    if (style.center) px -= (canvas.width * ratio * scale) / 2;
-    ctx.drawImage(
-      canvas,
-      Math.floor(px / ratio + 0.5) * ratio,
-      Math.floor(py / ratio - (canvas.height * scale) / 2 + 0.5) * ratio,
-      canvas.width * ratio * scale,
-      canvas.height * ratio * scale
-    );
+    const scale = (style.scale * ratio) / textPixelRatio(),
+      w = canvas.width * scale,
+      h = canvas.height * scale;
+    if (style.center) px -= w / 2;
+    ctx.drawImage(canvas, Math.floor(px + 0.5), Math.floor(py - h / 2 + 0.5) + 0.5, w, h);
     return true;
   }
 
