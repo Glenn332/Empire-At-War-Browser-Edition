@@ -64,7 +64,9 @@ export class GalacticAutosave {
     const g = this.game;
     let snap;
     try {
-      snap = snapshot(g, db.t('TEXT_GUI_AUTO_SAVE') + ' - ' + g.saveName());
+      // the game text is "[Auto Save]" (some mods drop a bracket); it leads the name here, so without the brackets
+      const label = String(db.t('TEXT_GUI_AUTO_SAVE') || '').replace(/^[\s[\]]+|[\s[\]]+$/g, '') || 'Auto Save';
+      snap = snapshot(g, label + ' - ' + g.saveName());
     } catch (e) {
       // the story scripts can refuse for a moment; try again shortly
       console.warn('autosave', e?.message || e);
