@@ -1734,13 +1734,26 @@ export function updateBillboards(inst, camera) {
   for (const { bone, mode } of inst.billboards) {
     bone.parent.getWorldQuaternion(_pq).invert();
     if (mode === 6) {
-      camera.getWorldDirection(_by).negate();
-      _bx.copy(lighting.sunDir.value).addScaledVector(_by, -lighting.sunDir.value.dot(_by));
-      if (_bx.lengthSq() < 1e-6) _bx.set(1, 0, 0).applyQuaternion(camera.quaternion);
-      _bx.normalize();
-      _bz.crossVectors(_bx, _by);
+      // Sun glow, as the engine does it: the quad faces the camera (its Y axis toward the viewer) and sits on the
+      // parent bone, pushed toward the sun by the bone's length times the sun direction with its view-axis part
+      // removed. That vector is not normalized: seen from above with the sun ahead, the push is small and the glow
+      // rings the planet; normalizing it put the glow a full bone length aside, a crescent mostly behind the planet.
+      // The engine's basis is Y toward the camera position, X = camera up x Y and Z = Y x X: a mirror. The glow quad is
+      // flat in its XZ plane with its front on -Y, and D3D does not swap culling for a mirrored matrix, so that front
+      // ends up facing the viewer. Three swaps culling for mirrors, so the same basis would show the back and cull the
+      // glow. Turning Y around instead (a plain rotation with Z still Y x X) puts every vertex of the flat quad in
+      // the same place with its front toward the camera.
+      bone.parent.getWorldPosition(_pin);
+      camera.getWorldPosition(_by).sub(_pin).normalize();
+      _bz.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      _bx.crossVectors(_bz, _by).normalize();
+      _bz.crossVectors(_by, _bx);
+      _by.negate();
       _q.setFromRotationMatrix(_m.makeBasis(_bx, _by, _bz));
       bone.quaternion.copy(_pq).multiply(_q);
+      _by.negate();
+      _bx.copy(lighting.sunDir.value).normalize();
+      _bx.addScaledVector(_by, -_bx.dot(_by));
       bone.position.copy(_bx).applyQuaternion(_pq).multiplyScalar(bone.userData.rest.p.length());
       continue;
     }
