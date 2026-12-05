@@ -14,7 +14,7 @@ import { loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
-import { iconUrl, iconCanvasRect, iconAtlas } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
@@ -5148,12 +5148,21 @@ export class LandGame {
       off = img(c?.val('Icon_Texture_Name') || 'i_dialogue_radio_off.tga');
     if (!off.complete || !off.naturalWidth) return;
     const k = (c ? c.num('Scale', 1) : 0.5) * Math.min(innerHeight / 768, innerWidth / 1024),
-      pw = off.naturalWidth * k,
-      ph = off.naturalHeight * k,
+      pw = Math.max(1, Math.round(off.naturalWidth * k)),
+      ph = Math.max(1, Math.round(off.naturalHeight * k)),
       used = usedOf(u),
       n = u.slots;
-    let px = x - ((n - 1) * pw) / 2 - pw / 2;
-    for (let i = 0; i < n; i++, px += pw) g.drawImage(i < used && on.naturalWidth ? on : off, px, y - ph, pw, ph);
+    const onName = c?.val('Icon_Alternate_Texture_Name') || 'i_dialogue_radio_on.tga',
+      offName = c?.val('Icon_Texture_Name') || 'i_dialogue_radio_off.tga',
+      onRect = iconCanvasRect(onName),
+      offRect = iconCanvasRect(offName);
+    let px = Math.round(x - (n * pw) / 2);
+    const py = Math.round(y - ph);
+    for (let i = 0; i < n; i++, px += pw) {
+      const lit = i < used && on.naturalWidth,
+        rect = lit ? onRect : offRect;
+      g.drawImage(rect ? atlasIcon(rect, pw, ph) : lit ? on : off, px, py, pw, ph);
+    }
   }
 
   drawBars() {
@@ -5162,12 +5171,16 @@ export class LandGame {
       me = this.me,
       cam = this.camera,
       p = this.proj || (this.proj = new THREE.Vector3());
-    if (c.width !== innerWidth || c.height !== innerHeight) {
-      c.width = innerWidth;
-      c.height = innerHeight;
+    // at the screen's pixel ratio: a canvas of CSS pixels was stretched by the browser on high-DPI screens
+    const pr = Math.min(devicePixelRatio || 1, 2);
+    if (c.width !== Math.round(innerWidth * pr) || c.height !== Math.round(innerHeight * pr)) {
+      c.width = Math.round(innerWidth * pr);
+      c.height = Math.round(innerHeight * pr);
     }
     const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, c.width, c.height);
+    g.setTransform(pr, 0, 0, pr, 0, 0);
     if (this.endScreen) return;
     const at = (x, y, z) => {
       p.set(x, y, z).project(cam);
@@ -5181,11 +5194,14 @@ export class LandGame {
     const barGrowth = (x, y, z) =>
       Math.max(barLeast, (barNear / Math.max(1, Math.hypot(cam.position.x - x, cam.position.y - y, cam.position.z - z))) ** BAR_GROWTH_POWER);
     const barThickness = grow => Math.max(3, Math.round(BAR_THICKNESS * grow));
+    // whole pixels: bars filled at fractional positions got soft, blended edges
     const healthBar = (x, y, wd, thick, f, color) => {
+      const left = Math.round(x - wd / 2),
+        top = Math.round(y);
       g.fillStyle = 'rgba(0,0,0,.7)';
-      g.fillRect(x - wd / 2 - 1, y - 1, wd + 2, thick + 2);
+      g.fillRect(left - 1, top - 1, wd + 2, thick + 2);
       g.fillStyle = color;
-      g.fillRect(x - wd / 2, y, wd * f, thick);
+      g.fillRect(left, top, Math.round(wd * f), thick);
     };
     const atlas = iconAtlas(),
       iz = Math.max(18, Math.round(24 * Math.min(innerHeight / 768, innerWidth / 1024)));
@@ -5194,7 +5210,7 @@ export class LandGame {
       const a = shownAbility(q.abilities),
         name = a && abilityIconName(a.def.kind, a.def.icon),
         rect = name && iconCanvasRect(name);
-      if (rect) g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - iz / 2), Math.round(y - iz - 4), iz, iz);
+      if (rect) g.drawImage(atlasIcon(rect, iz), Math.round(x - iz / 2), Math.round(y - iz - 4), iz, iz);
     };
     const uiScale = Math.min(innerHeight / 768, innerWidth / 1024);
     const surfaceMark = (icon, x, y, wd) => {
@@ -5202,7 +5218,7 @@ export class LandGame {
       if (!rect) return;
       const iw = Math.max(1, Math.round(rect.w * uiScale)),
         ih = Math.max(1, Math.round(rect.h * uiScale));
-      g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - wd / 2 - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
+      g.drawImage(atlasIcon(rect, iw, ih), Math.round(x - Math.round(wd / 2) - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
     };
     const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
     // one unit's own bar (and shield bar) over it, at its screen point s
@@ -5214,10 +5230,12 @@ export class LandGame {
       healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
       if (u.maxShield) {
         const shieldThick = Math.max(2, Math.round(2 * grow));
+        const left = Math.round(s[0] - wd / 2),
+          top = Math.round(s[1]) + thick + 1;
         g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
+        g.fillRect(left - 1, top, wd + 2, shieldThick + 1);
         g.fillStyle = '#4aa8ff';
-        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
+        g.fillRect(left, top, Math.round(wd * Math.max(0, u.shield / u.maxShield)), shieldThick);
       }
       return wd;
     };
@@ -5281,10 +5299,12 @@ export class LandGame {
     const bar = (x, y, z, f, col) => {
       const s = at(x, y, z);
       if (!s) return;
+      const left = Math.round(s[0]) - 40,
+        top = Math.round(s[1]);
       g.fillStyle = 'rgba(0,0,0,.75)';
-      g.fillRect(s[0] - 41, s[1] - 1, 82, 8);
+      g.fillRect(left - 1, top - 1, 82, 8);
       g.fillStyle = col;
-      g.fillRect(s[0] - 40, s[1], 80 * f, 6);
+      g.fillRect(left, top, Math.round(80 * f), 6);
     };
     if (globalThis.showCaptureBars)
       for (const pt of w.points)
@@ -5439,7 +5459,7 @@ export class LandGame {
           iy = Math.round(cy - size / 2);
         g.fillStyle = 'rgba(4,10,20,0.55)';
         g.fillRect(ix, iy, size, size);
-        g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, ix, iy, size, size);
+        g.drawImage(atlasIcon(rect, size), ix, iy, size, size);
         g.strokeStyle = col;
         g.lineWidth = selected ? 2.5 : 1.75;
         g.beginPath();
@@ -5449,7 +5469,7 @@ export class LandGame {
         g.fillStyle = 'rgba(0,0,0,.7)';
         g.fillRect(ix - 1, iy + size + 2, size + 2, 5);
         g.fillStyle = enemy ? '#e04535' : f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535';
-        g.fillRect(ix, iy + size + 3, size * f, 3);
+        g.fillRect(ix, iy + size + 3, Math.round(size * f), 3);
         hits.push({ x: cx, y: cy, r: size / 2 + 2, u: u.inside && !u.inside.away ? u.inside : u });
       });
     }

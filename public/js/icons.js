@@ -189,6 +189,24 @@ export function drawSharp(ctx, img, sx, sy, sw, sh, dx, dy, dw, dh) {
   ctx.imageSmoothingQuality = before;
 }
 
+// An atlas icon drawn once at `w` x `h` CSS pixels at the screen's pixel ratio with drawSharp, cached. Overlays draw
+// it every frame at the same size instead of stretching the atlas themselves.
+const atlasIcons = new Map();
+export function atlasIcon(rect, w, h = w) {
+  const pr = Math.min(devicePixelRatio || 1, 2),
+    key = rect.x + ',' + rect.y + ',' + rect.w + ',' + rect.h + ',' + w + ',' + h + ',' + pr;
+  let cv = atlasIcons.get(key);
+  if (!cv) {
+    if (atlasIcons.size > 2000) atlasIcons.clear();
+    cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.ceil(w * pr));
+    cv.height = Math.max(1, Math.ceil(h * pr));
+    drawSharp(cv.getContext('2d'), atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, cv.width, cv.height);
+    atlasIcons.set(key, cv);
+  }
+  return cv;
+}
+
 export function warmIcons(names) {
   const todo = [...new Set(names)].filter(n => n && !urls.has(n.trim().toUpperCase()));
   return new Promise(done => {
