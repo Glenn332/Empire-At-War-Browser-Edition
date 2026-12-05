@@ -36,6 +36,22 @@ export async function loadGalacticHudAssets(faction = '') {
   return data && shell ? { ...data, shell: uiMeshes(shell), model: shell } : null;
 }
 
+// The original anchors the galactic controls model half a GUI unit inside the bottom-left corner of its GUI space,
+// on a whole unit across: x = -floor(width / 2) - 0.5, y = -height / 2 + 0.5, with the GUI 768 units tall. Its
+// Direct3D 9 pixel centres then add half a device pixel. Faceplate vertices in three captures (2560x1369, 1421 and
+// 1440) fit this to a thousandth of a pixel, and the HUD text bones move with it.
+function hudCornerShift(scale, width, height) {
+  const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2),
+    unit = scale * pr,
+    frac = v => {
+      v = Math.round(v * 1e4) / 1e4;
+      return v - Math.floor(v);
+    },
+    across = (width * pr) / unit / 2,
+    down = (height * pr) / unit / 2;
+  return `${((frac(across) - 0.5) * unit + 0.5) / pr}px ${(0.5 - (frac(down) + 0.5) * unit) / pr}px`;
+}
+
 export class GalacticBar extends CommandBar {
   constructor(game, data) {
     super(game, null, data);
@@ -43,8 +59,14 @@ export class GalacticBar extends CommandBar {
   }
 
   resize() {
-    this.scale = Math.min(innerHeight / 768, innerWidth / Math.max(1024, this.solid?.contentW || 0));
+    // the exact viewport: innerWidth and innerHeight are rounded to whole CSS pixels, which at a fractional pixel
+    // ratio is a little off the real screen the engine sizes its GUI from
+    const view = globalThis.visualViewport,
+      width = view?.width || innerWidth,
+      height = view?.height || innerHeight;
+    this.scale = Math.min(height / 768, width / Math.max(1024, this.solid?.contentW || 0));
     this.root.style.transform = `scale(${this.scale})`;
+    this.root.style.translate = hudCornerShift(this.scale, width, height);
     this.root.style.setProperty('--slack', Math.max(0, innerHeight / this.scale - 768) + 'px');
     for (const b of Object.values(this.heroBars || {})) b.el.style.transform = `scale(${this.scale})`;
     if (this.readouts) this.refresh();

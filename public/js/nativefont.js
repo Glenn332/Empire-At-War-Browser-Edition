@@ -74,16 +74,20 @@ function queueSnap(el) {
             items.set(canvas, { canvas, rect, sx, sy, cx, cy });
           }
     dirty.clear();
-    // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1; the engine truncates its text
-    // positions to whole pixels, so the snap goes down rather than to the nearest
+    // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1. Component text (data-gui-snap)
+    // follows the engine: each edge goes to a whole pixel counted from the screen centre, down across and up the
+    // screen, with the half pixel of an odd axis left to the blend above. Other text goes down on both axes.
     const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2),
-      screenW = Math.round(innerWidth * pr),
-      screenH = Math.round(innerHeight * pr);
+      screenW = Math.round((globalThis.visualViewport?.width || innerWidth) * pr),
+      screenH = Math.round((globalThis.visualViewport?.height || innerHeight) * pr);
     for (const { canvas, rect, sx, sy, cx, cy } of items.values()) {
       const x = rect.x - (+canvas.dataset.snapX || 0) * sx,
         y = rect.y - (+canvas.dataset.snapY || 0) * sy;
-      const dx = (Math.floor(x * pr + 1e-3) / pr - x) / sx,
-        dy = (Math.floor(y * pr + 1e-3) / pr - y) / sy;
+      const gui = !!canvas.closest('[data-gui-snap]'),
+        left = gui ? screenW / 2 + Math.floor(x * pr - screenW / 2 + 1e-3) - (screenW % 2) / 2 : Math.floor(x * pr + 1e-3),
+        top = gui ? screenH / 2 + 1 - Math.floor(screenH / 2 + 1 - y * pr + 1e-3) - (screenH % 2) / 2 : Math.floor(y * pr + 1e-3);
+      const dx = (left / pr - x) / sx,
+        dy = (top / pr - y) / sy;
       canvas.dataset.snapX = dx;
       canvas.dataset.snapY = dy;
       canvas.dataset.correctX = cx;
