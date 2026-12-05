@@ -119,7 +119,7 @@ import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { stepDualFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
-import { pressed, held, edgePan, mouseBind, scrollRate } from './keybinds.js';
+import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
@@ -3638,7 +3638,7 @@ export class GalacticGame {
       base = this.cam.pull,
       lo = base * 0.4,
       hi = base * 2.5;
-    const to = Math.min(hi, Math.max(lo, (v.pullTo ?? base) * Math.pow(1.15, steps)));
+    const to = Math.min(hi, Math.max(lo, (v.pullTo ?? base) * Math.pow(galacticZoomStep(), steps)));
     if (to === v.pullTo) return false;
     v.pullTo = to;
     return true;
