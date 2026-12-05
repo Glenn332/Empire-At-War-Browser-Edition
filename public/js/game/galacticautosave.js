@@ -4,8 +4,11 @@ import { snapshot, putSave, listSaves, deleteSave } from './savegame.js';
 // Timed autosaves on the galaxy map, set in Tweaks: every window.autosaveMinutes minutes of unpaused play the game is
 // saved into one of window.autosaveKeep slots (gcauto1, gcauto2, ...). Each autosave writes the empty or oldest slot,
 // so the list never holds more autosaves than the setting; slots past a lowered setting are removed at the next one.
+// In multiplayer only the host saves, with its own settings, and tells every player through a lockstep command so the
+// notice shows in each one's advisor tooltip.
 const PREFIX = 'gcauto',
   RETRY = 5;
+const label = () => String(db.t('TEXT_GUI_AUTO_SAVE') || '').replace(/^[\s[\]]+|[\s[\]]+$/g, '') || 'Auto Save';
 const slotOf = id => (id.startsWith(PREFIX) && /^\d+$/.test(id.slice(PREFIX.length)) ? +id.slice(PREFIX.length) : 0);
 
 function allowed(game) {
@@ -14,13 +17,13 @@ function allowed(game) {
     game.galaxy &&
     !game.over &&
     !game.noSave &&
-    !game.net &&
+    (!game.net || game.net.host) &&
     !game.galaxy.observer &&
     !game.battle &&
+    !game.mpBattles?.current &&
     !game.pendingBattle?.busy &&
     !game.pendingLinkedTactical &&
     !game.storyMovie?.pausesMode &&
-    !s.net &&
     !s.attract &&
     !s.benchmark &&
     !s.linkedTactical
@@ -43,7 +46,7 @@ export class GalacticAutosave {
     return Math.max(1, Math.round(+window.autosaveKeep || 1));
   }
 
-  // real: seconds of unpaused galaxy-map play since the last frame
+  // real: seconds of unpaused galaxy-map play since the last frame (in multiplayer, of lockstep ticks on the host)
   step(real) {
     const minutes = this.minutes;
     if (!minutes) {
@@ -65,8 +68,7 @@ export class GalacticAutosave {
     let snap;
     try {
       // the game text is "[Auto Save]" (some mods drop a bracket); it leads the name here, so without the brackets
-      const label = String(db.t('TEXT_GUI_AUTO_SAVE') || '').replace(/^[\s[\]]+|[\s[\]]+$/g, '') || 'Auto Save';
-      snap = snapshot(g, label + ' - ' + g.saveName());
+      snap = snapshot(g, label() + ' - ' + g.saveName());
     } catch (e) {
       // the story scripts can refuse for a moment; try again shortly
       console.warn('autosave', e?.message || e);
@@ -77,7 +79,17 @@ export class GalacticAutosave {
     this.lastTime = g.galaxy.time;
     this.writing = true;
     this.write(snap)
-      .catch(e => console.warn('autosave', e?.message || e))
+      .then(
+        () => {
+          if (g.over) return;
+          if (g.net) g.order({ c: 'autosaved' });
+          else announceAutosave(g);
+        },
+        e => {
+          console.warn('autosave', e?.message || e);
+          g.message?.(label() + ': ' + (e?.message || db.t('TEXT_SAVE_FAILED')));
+        }
+      )
       .finally(() => {
         this.writing = false;
       });
@@ -95,4 +107,14 @@ export class GalacticAutosave {
     await putSave(snap, PREFIX + slot);
     return slot;
   }
+}
+
+// "Auto Save: Game Saved" in the advisor tooltip and the log; other players of a multiplayer game see whose machine
+// holds the save
+export function announceAutosave(game, from = null) {
+  const host = from && !game.net?.host ? (game.setup?.players || []).find(p => p.human && p.peer === 0)?.name : '';
+  game.galacticLog?.message(label() + ': ' + (db.t('TEXT_SAVED_OK') || 'Game Saved') + (host ? ' (' + host + ')' : ''), {
+    urgent: false,
+    color: [0, 193, 91]
+  });
 }

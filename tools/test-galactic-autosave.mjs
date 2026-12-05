@@ -43,6 +43,10 @@ const game = {
   }
 };
 game.galactic = true;
+const notes = [];
+const { db } = await import('../public/js/gamedata.js');
+const saved = () => db.t('TEXT_GUI_AUTO_SAVE').replace(/^[\s[\]]+|[\s[\]]+$/g, '') + ': ' + db.t('TEXT_SAVED_OK');
+game.galacticLog = { message: (t, o) => notes.push([t, o.urgent]) };
 const auto = new GalacticAutosave(game);
 const settle = async () => {
   while (auto.writing) await new Promise(r => setTimeout(r, 1));
@@ -97,10 +101,33 @@ const t1 = clock;
 await play(200);
 assert.equal(clock, t1, 'no autosave during a battle');
 game.battle = null;
-game.setup.net = true;
-await play(200);
-assert.equal(clock, t1, 'no autosave in multiplayer');
-game.setup.net = false;
 await play(1);
 assert.equal(clock, t1 + 1, 'saves as soon as it is allowed again');
+assert.deepEqual(notes.at(-1), [saved(), false], 'single player: notice in the advisor tooltip');
+
+// multiplayer: only the host saves, then tells everyone with a lockstep command
+const orders = [];
+game.order = cmd => orders.push(cmd);
+game.setup.players = [
+  { human: true, peer: 0, name: 'Host', faction: 'Rebel' },
+  { human: true, peer: 1, name: 'Guest', faction: 'Empire' }
+];
+game.net = { host: false };
+const t2 = clock;
+await play(200);
+assert.equal(clock, t2, 'a client never autosaves');
+game.net = { host: true };
+await play(1);
+assert.equal(clock, t2 + 1, 'the host autosaves');
+assert.deepEqual(orders, [{ c: 'autosaved' }], 'and sends the notice as a command');
+
+const { runCommand } = await import('../public/js/game/galacticnet.js');
+const noted = notes.length;
+runCommand(game, 'Empire', { c: 'autosaved' });
+assert.equal(notes.length, noted, 'only the host may announce');
+runCommand(game, 'Rebel', { c: 'autosaved' });
+assert.deepEqual(notes.at(-1), [saved(), false], 'host sees the plain notice');
+game.net = { host: false };
+runCommand(game, 'Rebel', { c: 'autosaved' });
+assert.deepEqual(notes.at(-1), [saved() + ' (Host)', false], 'clients see whose machine holds it');
 console.log('galactic autosave ok');
