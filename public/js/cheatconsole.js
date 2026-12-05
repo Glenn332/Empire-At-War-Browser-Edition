@@ -237,7 +237,10 @@ function completeCheat(args) {
   if (name === 'research') return ['max'];
   if (name === 'spawn') {
     const mode = modeOf(globalThis.game);
-    return [...(db.types?.values() || [])].filter(type => fitsMode(type, mode)).map(type => type.name);
+    return [...(db.types?.values() || [])]
+      .filter(type => fitsMode(type, mode))
+      .map(type => type.name)
+      .sort((a, b) => a.localeCompare(b));
   }
   return [];
 }
