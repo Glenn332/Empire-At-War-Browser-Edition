@@ -94,6 +94,7 @@ function parseEmitter(r, c) {
     greyRand: false,
     worldOriented: false,
     skipTime: 0,
+    freezeTime: 0,
     emitMode: 0,
     heat: false,
     weather: false,
@@ -193,6 +194,9 @@ function parseEmitter(r, c) {
             break;
           case 0x2e:
             e.worldOriented = dv.getUint8(p) !== 0;
+            break;
+          case 0x32:
+            e.freezeTime = r.f32(p);
             break;
           case 0x33:
             e.skipTime = r.f32(p);

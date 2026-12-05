@@ -229,7 +229,9 @@ class System {
       }));
     for (const s of this.emitters) s.trailState = s.e.trail ? this.emitters.find(o => o.e === s.e.trail) : null;
     for (const s of this.emitters) if (s.e.weather) for (let i = emitterPoolSize(s.e); i > 0 && sim.total <= sim.cap; i--) this.spawnWeather(s);
-    for (const s of this.emitters) if (s.e.skipTime > 0) for (let t = 0; t <= s.e.skipTime; t += 0.1) this.stepEmitter(s, 0.1);
+    // the effect starts already run for its longest skip time, every emitter together, in steps of a tenth of a second
+    const skip = Math.max(0, ...this.emitters.map(s => s.e.skipTime || 0));
+    for (let t = 0; t < skip - 1e-6; t += 0.1) for (const s of this.emitters) this.stepEmitter(s, 0.1);
   }
 
   spawnWeather(s) {
@@ -492,6 +494,10 @@ class System {
   stepEmitter(s, dt) {
     const e = s.e,
       f = this.f;
+    // past its freeze time an emitter stops for good: no new particles, and the ones it has keep their age and
+    // place (the galaxy's star field is made this way, a second of stars run ahead and then held still)
+    if (s.frozen) return;
+    if (e.freezeTime > 0 && s.time + dt > e.freezeTime) s.frozen = true;
     s.time += dt;
     if (e.weather) return this.stepWeather(s, dt);
     if (this.emitting && !e.slave) {
