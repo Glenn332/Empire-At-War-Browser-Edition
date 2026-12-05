@@ -13,7 +13,15 @@ const switchesOf = game => {
   if (!switches)
     switchesByGame.set(
       game,
-      (switches = { unlimitedcredits: false, instantbuild: false, godmodeall: false, reveal: false, godIds: new Set() })
+      (switches = {
+        unlimitedcredits: false,
+        instantbuild: false,
+        godmodeall: false,
+        reveal: false,
+        unlimitedpopcap: false,
+        unlimitedgalacticpopcap: false,
+        godIds: new Set()
+      })
     );
   return switches;
 };
@@ -65,7 +73,10 @@ function fitsMode(type, mode) {
   return company || spaceForce;
 }
 
-const comparable = text => String(text).toLowerCase().replace(/[\s_-]+/g, '');
+const comparable = text =>
+  String(text)
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
 
 function findTypes(text, mode) {
   const wanted = comparable(text),
@@ -87,6 +98,15 @@ function spawnType(text, mode) {
   return named.length === 1 ? named[0] : null;
 }
 
+// the order kind each console switch sends
+const SWITCH_ORDERS = {
+  unlimitedcredits: 'unlimited',
+  instantbuild: 'build',
+  godmodeall: 'godall',
+  unlimitedpopcap: 'population',
+  unlimitedgalacticpopcap: 'galacticpopulation'
+};
+
 const CHEATS = [
   ['credits <amount>', 'galaxy and battles: adds credits (a negative amount takes them away; in the galaxy past the credit cap)'],
   ['unlimitedcredits [on|off]', 'galaxy and battles: credits stay topped up at ' + (999999).toLocaleString()],
@@ -97,13 +117,18 @@ const CHEATS = [
   ['heal', 'battles: the selected units back to full health, shields and hardpoints'],
   ['godmode [on|off]', 'battles: the selected units take no damage'],
   ['godmodeall [on|off]', 'battles: none of your units take damage'],
+  [
+    'unlimitedpopcap [on|off]',
+    'battles: no unit cap in space or on the ground for any side, computer players too; galaxy: the same in its battles'
+  ],
+  ['unlimitedgalacticpopcap [on|off]', 'galaxy: no population cap for any faction, computer players too'],
   ['reveal [on|off]', 'galaxy and battles: lifts the fog of war on your screen'],
   ['win', 'galaxy: you win the campaign; battles: you win the battle']
 ];
 
 function printHelp(print, game) {
   print('cheats <cheat> [...]  (the switches flip when on or off is left out)');
-  for (const [usage, help] of CHEATS) print('  ' + usage.padEnd(28) + help);
+  for (const [usage, help] of CHEATS) print('  ' + usage.padEnd(34) + help);
   if (!game || !modeOf(game)) print('Start a battle or a campaign to use them.');
   else if (!cheatsAllowed(game.setup, isNetworked(game)))
     print('This multiplayer game was started without cheats: the host turns Cheats on in the game options.');
@@ -140,14 +165,17 @@ function runCheat(args, print) {
     case 'unlimitedcredits':
     case 'instantbuild':
     case 'godmodeall':
+    case 'unlimitedpopcap':
+    case 'unlimitedgalacticpopcap':
     case 'reveal': {
       const on = switchValue(args[1], switches[name]);
       if (on === null) return print(name + ' takes on or off');
       if (name === 'godmodeall' && !battle) return print('godmodeall is for battles');
+      if (name === 'unlimitedgalacticpopcap' && battle) return print('unlimitedgalacticpopcap is for the galaxy');
       switches[name] = on;
       if (name === 'reveal') reveal(game, on);
-      else sendCheat(game, mode, { k: { unlimitedcredits: 'unlimited', instantbuild: 'build', godmodeall: 'godall' }[name], on });
-      return print(name + ' ' + (on ? 'on' : 'off'));
+      else sendCheat(game, mode, { k: SWITCH_ORDERS[name], on });
+      return print(name + ' ' + (on ? 'on' : 'off') + (name.endsWith('popcap') ? ' (every side)' : ''));
     }
     case 'research':
       sendCheat(game, mode, { k: 'research', max: (args[1] || '').toLowerCase() === 'max' });

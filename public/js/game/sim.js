@@ -1,5 +1,5 @@
 import { ScanAhead } from './scanjobs.js';
-import { topUpSpaceCredits } from './cheats.js';
+import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { FighterDecisions } from './fighterdecisions.js';
@@ -2767,6 +2767,7 @@ export class World {
     }
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
     for (const p of this.players) if (p.popCapFixed > 0) p.popCap = p.popCapFixed;
+    if (battlePopulationLifted(this)) liftSpacePopulationCaps(this);
     if (!this.campaign) for (const p of this.players) for (const t of p.reinforcements) p.pop += spacePop(t);
     for (const s of this.squads) if (!s.dead && !s.carrier) s.player.pop += s.pop;
   }

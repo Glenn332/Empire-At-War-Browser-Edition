@@ -4,6 +4,8 @@
 import { db } from '../gamedata.js';
 
 export const UNLIMITED_CREDITS = 999999;
+// what a lifted population cap reads: high enough never to be reached, short enough for the population readouts
+export const UNLIMITED_POPULATION = 9999;
 const MAX_SPAWN_COUNT = 50;
 
 export function cheatsAllowed(setup, networked) {
@@ -18,6 +20,9 @@ export class CheatFlags {
     this.uncappedCredits = new Set();
     this.godOwners = new Set();
     this.godUnits = new Set();
+    // for every side, computer players included: in a battle its own cap, in the galaxy the cap of its battles
+    this.unlimitedPopulation = false;
+    this.unlimitedGalacticPopulation = false;
   }
 
   static of(holder) {
@@ -137,11 +142,19 @@ export function spaceCheat(world, player, cmd, selected) {
     case 'godall':
       flags.toggle(flags.godOwners, player, switchValue(cmd.on));
       return { ok: true };
+    case 'population':
+      flags.unlimitedPopulation = !!cmd.on;
+      world.recountPop();
+      return { ok: true };
     case 'win':
       for (const team of world.teams) if (team !== player.team && !team.mapSide && !team.defeated) world.checkVictory(team);
       return { ok: true };
   }
   return {};
+}
+
+export function liftSpacePopulationCaps(world) {
+  for (const player of world.players) player.popCap = UNLIMITED_POPULATION;
 }
 
 export function topUpSpaceCredits(world) {
@@ -219,6 +232,9 @@ export function landCheat(game, side, cmd, selected, tools) {
     case 'godall':
       flags.toggle(flags.godOwners, side, switchValue(cmd.on));
       return { ok: true };
+    case 'population':
+      flags.unlimitedPopulation = !!cmd.on;
+      return { ok: true };
     case 'win':
       for (const unit of world.units.slice())
         if (!unit.dead && unit.side !== side && unit.side !== world.wild && !world.ally(unit.side, side))
@@ -273,12 +289,21 @@ export function galacticCheat(game, faction, cmd, tools) {
       game.galacticBattleChanged?.();
       return { ok: true };
     }
+    case 'population':
+      flags.unlimitedPopulation = !!cmd.on;
+      return { ok: true };
+    case 'galacticpopulation':
+      flags.unlimitedGalacticPopulation = !!cmd.on;
+      return { ok: true };
     case 'win':
       game.victory?.storyVictory(faction);
       return { ok: true };
   }
   return {};
 }
+
+export const battlePopulationLifted = holder => !!holder.cheatFlags && holder.cheatFlags.unlimitedPopulation;
+export const galacticPopulationLifted = galaxy => !!galaxy.cheatFlags && galaxy.cheatFlags.unlimitedGalacticPopulation;
 
 export function galacticCreditCapLifted(galaxy, owner) {
   return !!galaxy.cheatFlags && galaxy.cheatFlags.uncappedCredits.has(owner);

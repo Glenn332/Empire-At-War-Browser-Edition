@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { topUpLandCredits } from './cheats.js';
+import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
 import { hardpointModes, modeAllows } from './firemodes.js';
@@ -2626,6 +2626,7 @@ export class LandWorld {
   }
   popCap(side) {
     if (this.shooter) return this.shooter.fieldCap(side);
+    if (battlePopulationLifted(this)) return UNLIMITED_POPULATION;
     if (this.popOverride) return this.popOverride;
     if (this.campaign && side !== this.campaignAttacker) return db.constants.num('Max_Ground_Forces_On_Planet', 10);
     if (this.campaign) {

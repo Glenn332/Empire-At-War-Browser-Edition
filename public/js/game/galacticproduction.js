@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { galacticPopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { techFactor } from './planetabilities.js';
 import { forceKind, placeStartingForce, isHumanFaction } from './galaxy.js';
 import { planetAllowsCompany } from './invasion.js';
@@ -101,6 +102,7 @@ function queuedCount(g, owner, type) {
 }
 
 export function populationCap(g, owner) {
+  if (galacticPopulationLifted(g)) return UNLIMITED_POPULATION;
   if (g.popCapOverride) return g.popCapOverride;
   const capacity = (n, t) => n + t.num('Additional_Population_Capacity', 0);
   let cap = ownedTypes(g, owner).reduce(capacity, db.faction(owner)?.num('Base_Population_Capacity', 0) || 0);
