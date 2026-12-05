@@ -440,6 +440,7 @@ export class GalacticGame {
                 : this.scene;
           scene.add(inst.root);
           if (scene === this.scene) inst.root.userData.cull = true;
+          this.startModelProxies(inst, scene);
           if (p.type.bool('Loop_Idle_Anim_00')) {
             const a = await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null);
             if (a) this.idlers.push(new AnimState(inst, a, { loop: true, speed: p.type.num('Idle_Anim_00_Rate_Mod', 1) }));
@@ -825,6 +826,37 @@ export class GalacticGame {
       b = root?.boneByName.get(String(bone || '').toUpperCase());
     const at = b?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(...p.pos);
     this.abilityParticles.burst(file, at.x, at.y, at.z, type?.num('Scale_Factor', 1) || 1, Infinity);
+  }
+  // The particle effects a galaxy model carries on its proxy bones run for as long as the model is shown, as the
+  // engine starts them with the model: the galaxy art's p_galaxycore gives the swirl its own twinkling stars and the
+  // comet that now and then crosses it. Mods' models get theirs the same way.
+  async startModelProxies(inst, scene) {
+    const live = inst.proxies.filter(px => !px.hidden && px.bone);
+    if (!live.length) return;
+    const files = await Promise.all(live.map(px => loadParticles(px.name).then(d => d && px.name, () => null)));
+    if (this.over) return;
+    const managers = (this.attachedParticles ||= new Map());
+    let manager = managers.get(scene);
+    if (!manager) {
+      manager = new ParticleManager(scene, this.camera);
+      managers.set(scene, manager);
+    }
+    const at = new THREE.Vector3(),
+      size = new THREE.Vector3();
+    live.forEach((px, i) => {
+      if (!files[i]) return;
+      manager.spawn(files[i], f => {
+        px.bone.getWorldPosition(at);
+        inst.root.getWorldScale(size);
+        const e = inst.root.matrixWorld.elements;
+        f.x = at.x;
+        f.y = at.y;
+        f.z = at.z;
+        f.rot = Math.atan2(e[1], e[0]);
+        f.scale = size.x;
+        f.vx = f.vy = 0;
+      });
+    });
   }
   async attachParticle(p, name, bone) {
     const type = db.type(String(name || '')),
