@@ -10,6 +10,7 @@ import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, com
 import { ids } from './commands.js';
 import { CommandBar } from './hud.js';
 import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { ControlGroups, drawGroupBadge } from './controlgroups.js';
 
 const ORDER_KEYS = [
   ['ATTACK_MOVE', 'attackmove'],
@@ -193,7 +194,7 @@ export class UI {
     this.player = game.human;
     this.selection = [];
     this.radar = new Radar();
-    this.groups = new Map();
+    this.groups = new ControlGroups();
     this.keys = new Set();
     this.mouse = { x: 0, y: 0, inside: false };
     this.drag = null;
@@ -2014,6 +2015,8 @@ export class UI {
           const f = s.healthFrac;
           g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
           g.fillRect(x, y, Math.round(w * f), 3);
+          const n = this.groups.numberOf(s);
+          if (n !== undefined) drawGroupBadge(g, n, x - 3, y + 1.5, 10, true);
         }
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),

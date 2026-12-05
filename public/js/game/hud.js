@@ -1191,7 +1191,7 @@ export class CommandBar {
     const root = this.root,
       id = String(i).padStart(2, '0');
     const s = this.place(el('hslot', root), 's_select_' + id);
-    s.innerHTML = '<i class="ic"></i><i class="dark"></i><span class="cost"></span><span class="num"></span>';
+    s.innerHTML = '<i class="ic"></i><i class="dark"></i><span class="cost"></span><span class="num"></span><span class="grp"></span>';
     // Pad frame (Blank_Texture_Name) under the unit icon.
     const pad = document.createElement('i');
     pad.className = 'pad';
@@ -1839,6 +1839,16 @@ export class CommandBar {
         }
         this.abilityTips();
       }
+    }
+    // the control group the slot's units are in, when they share one
+    const groups = this.ui.groups;
+    for (const s of this.slots) {
+      const it = s.item,
+        list = !it ? null : it.group || (it.unit ? [it.unit] : null),
+        n = list && groups?.numberOf(list[0]),
+        grp = n !== undefined && list && list.every(u => groups.numberOf(u) === n) ? String(n) : '';
+      const label = (s.grp ||= s.el.querySelector('.grp'));
+      if (label && label.textContent !== grp) label.textContent = grp;
     }
     for (const s of this.slots) {
       const it = s.item;

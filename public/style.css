@@ -1173,6 +1173,17 @@ body:not(.original-hud) .heroframe {
   top: 3px;
   color: #ffd421;
 }
+.hslot .grp {
+  left: 3px;
+  top: 3px;
+  font-weight: bold;
+  text-shadow:
+    0 0 2px #000,
+    0 0 2px #000;
+}
+.hslot .grp:empty {
+  display: none;
+}
 .hbar {
   background: center/100% 100% no-repeat;
   pointer-events: none !important;

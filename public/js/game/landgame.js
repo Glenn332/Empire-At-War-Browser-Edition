@@ -160,7 +160,8 @@ import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
-import { pressed, held, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
@@ -1143,6 +1144,7 @@ export class LandGame {
     world.onReselect = (from, to) => {
       const ui = this.ui;
       if (ui && ui.selection.includes(from)) ui.select([...ui.selection.filter(s => s !== from), ...(to ? [to] : [])]);
+      ui?.groups?.replace(from, to);
     };
     const transition = (pt, tag, a, b) => {
       if ((a >= 0 && world.ally(a, this.me)) || (b >= 0 && world.ally(b, this.me)))
@@ -1189,6 +1191,7 @@ export class LandGame {
       });
       if (!assets) throw new Error('the command bar art is missing');
       this.ui = new LandUI(this, assets);
+      for (const [n, list] of this.loadedLand?.groups || []) this.ui.groups.set(n, list);
       this.pauseShell = new TacticalPauseShell(this, assets.comps);
       this.cine = new LandCinematic(this);
       this.cam = await landCamera();
@@ -1481,6 +1484,10 @@ export class LandGame {
           yaw: +this.view.yaw.toFixed(3),
           pitch: +this.view.pitch.toFixed(3)
         },
+        // control groups, by index into squads below
+        groups: [...(this.ui?.groups || [])]
+          .map(([n, list]) => [n, list.map(q => live.indexOf(q)).filter(i => i >= 0)])
+          .filter(([, l]) => l.length),
         weather: { i: w.weather.i, left: r1(w.weather.left), ...(w.weather.out ? { out: 1 } : {}) },
         captured: w.units
           .filter(u => u.capturable && !u.dead)
@@ -1943,7 +1950,10 @@ export class LandGame {
       });
     }
     this.say(`Loaded: ${this.setup.restore.name}`);
-    return { squads, landing, landingGids: (b.landing || []).map(l => l.gid) };
+    const groups = (b.groups || [])
+      .map(([n, list]) => [n, list.map(i => squads[i]).filter(q => q && !q.dead)])
+      .filter(([, l]) => l.length);
+    return { squads, landing, landingGids: (b.landing || []).map(l => l.gid), groups };
   }
 
   async applyEnvironment(env) {
@@ -2696,6 +2706,12 @@ export class LandGame {
           const a = ui.bar?.abilityAt(n);
           if (a) ui.useAbility(a.kind, a.units);
         }
+      const group = groupKey(e);
+      if (group) {
+        e.preventDefault();
+        if (group.assign) ui.setGroup(group.n);
+        else ui.recallGroup(group.n);
+      }
       this.keys.add(e.code);
     });
     addEventListener('keyup', e => this.keys.delete(e.code));
@@ -5220,6 +5236,11 @@ export class LandGame {
         ih = Math.max(1, Math.round(rect.h * uiScale));
       g.drawImage(atlasIcon(rect, iw, ih), Math.round(x - Math.round(wd / 2) - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
     };
+    // the squad's control group number, just right of its bar
+    const groupMark = (q, x, y, wd, thick) => {
+      const n = this.ui.groups?.numberOf(q);
+      if (n !== undefined) drawGroupBadge(g, n, Math.round(x - wd / 2) + wd + 3, Math.round(y) + thick / 2, Math.max(9, Math.round(11 * uiScale)));
+    };
     const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
     // one unit's own bar (and shield bar) over it, at its screen point s
     const unitBar = (u, s, barZ) => {
@@ -5263,6 +5284,7 @@ export class LandGame {
         const grow = barGrowth(tm.x, tm.y, barZ),
           wd = Math.round(SQUAD_BAR_WIDTH * uiScale * grow);
         healthBar(s[0], s[1], wd, barThickness(grow), f, barColor(u, f));
+        groupMark(u.squad, s[0], s[1], wd, barThickness(grow));
         surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], wd);
         abilityMark(u.squad, s[0], s[1]);
         continue;
@@ -5277,7 +5299,10 @@ export class LandGame {
       if (!shown) continue;
       const wd = unitBar(u, s, barZ);
       surfaceMark(u.surfaceIcon, s[0], s[1], wd);
-      if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
+      if (u.squad.members.find(m => !m.dead && !m.inside) === u) {
+        abilityMark(u.squad, s[0], s[1]);
+        groupMark(u.squad, s[0], s[1], wd, barThickness(barGrowth(u.x, u.y, barZ)));
+      }
     }
     this.drawHeroIcons(g, at);
     const hv = this.ui.hover,
