@@ -65,13 +65,14 @@ function queueSnap(el) {
             items.set(canvas, { canvas, rect, sx, sy, cx, cy });
           }
     dirty.clear();
-    // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1
+    // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1; the engine truncates its text
+    // positions to whole pixels, so the snap goes down rather than to the nearest
     const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2);
     for (const { canvas, rect, sx, sy, cx, cy } of items.values()) {
       const x = rect.x - (+canvas.dataset.snapX || 0) * sx,
         y = rect.y - (+canvas.dataset.snapY || 0) * sy;
-      const dx = (Math.floor(x * pr + 0.5) / pr - x) / sx,
-        dy = (Math.floor(y * pr + 0.5) / pr - y) / sy;
+      const dx = (Math.floor(x * pr + 1e-3) / pr - x) / sx,
+        dy = (Math.floor(y * pr + 1e-3) / pr - y) / sy;
       canvas.dataset.snapX = dx;
       canvas.dataset.snapY = dy;
       canvas.dataset.correctX = cx;

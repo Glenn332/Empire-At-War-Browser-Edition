@@ -70,9 +70,11 @@ export function setComponentText(
   el._nativeTextVersion = (el._nativeTextVersion || 0) + 1;
   el.setAttribute('aria-label', value);
   const position = width => {
-    let x = align === 'left' ? '0' : align === 'right' ? '-100%' : '-50%';
+    // right-justified text ends a pixel short of its anchor in the original (both credit counters in a FoC capture)
+    let x = align === 'left' ? '0' : align === 'right' ? `calc(-100% - ${1 / (pr * scale)}px)` : '-50%';
+    // half the width is rounded down in the screen's real pixels, as the engine places it
     if (/^Text$/i.test(c?.val('Type') || '') && align !== 'center')
-      x = `calc(-50% + ${Math.trunc(width / 2) * (align === 'left' ? 1 : -1)}px)`;
+      x = `calc(-50% + ${(Math.trunc((width * pr) / 2) / pr) * (align === 'left' ? 1 : -1)}px)`;
     el.style.transform = `translate(${x},${bottom ? '50%' : '-50%'})`;
   };
   Object.assign(el.style, {
