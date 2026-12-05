@@ -1,7 +1,7 @@
 import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawSharp } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { uiBoneTransforms } from './hud.js';
 import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
@@ -739,7 +739,7 @@ export class GalacticEncyclopedia {
         src = canvas.toDataURL();
       }
     }
-    src = this.sharpSrc(name, tint, w, h) || src;
+    src = this.screenSrc(name, tint, w, h) || src;
     if (!src) return;
     const el = document.createElement('img');
     el.src = src;
@@ -748,12 +748,12 @@ export class GalacticEncyclopedia {
     this.root.appendChild(el);
   }
   // The panel is scaled with CSS, which stretched its pictures from their art size with the browser's soft filter.
-  // A picture shown at the art's own proportions is drawn instead at the size it covers on screen with drawSharp.
-  sharpSrc(name, tint, w, h) {
+  // A picture shown at the art's own proportions is drawn instead at the size it covers on screen with drawIcon.
+  screenSrc(name, tint, w, h) {
     const k = this.game.overlayScale() * Math.min(devicePixelRatio || 1, 2);
     if (!name || !(w > 0) || !(h > 0)) return null;
     const key = [name.toUpperCase(), tint.slice(0, 3).join(','), w, h, k].join('|'),
-      cache = (this.sharpUrls ||= new Map());
+      cache = (this.screenUrls ||= new Map());
     if (cache.has(key)) return cache.get(key);
     const sprite = this.sprite(name),
       tinted = tint.slice(0, 3).some(v => v !== 255) ? this.game.tinted(name, tint.slice(0, 3).map(v => v / 255)) : null;
@@ -769,7 +769,7 @@ export class GalacticEncyclopedia {
       const cv = document.createElement('canvas');
       cv.width = Math.max(1, Math.round(w * k));
       cv.height = Math.max(1, Math.round(h * k));
-      drawSharp(cv.getContext('2d'), source, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
+      drawIcon(cv.getContext('2d'), source, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
       url = cv.toDataURL();
     }
     if (cache.size > 300) cache.clear();

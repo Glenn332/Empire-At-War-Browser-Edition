@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
-import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque, drawSharp } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque, drawIcon } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
@@ -2268,7 +2268,7 @@ export class UI {
     return true;
   }
 
-  // An atlas icon at `size` CSS pixels at the screen's pixel ratio, drawn once with drawSharp and cached.
+  // An atlas icon at `size` CSS pixels at the screen's pixel ratio, drawn once with drawIcon and cached.
   atlasStamp(name, rect, size) {
     const key = name + '|' + size;
     const stamps = (this.atlasStamps ||= new Map());
@@ -2277,7 +2277,7 @@ export class UI {
       const pr = Math.min(devicePixelRatio, 2);
       stamp = document.createElement('canvas');
       stamp.width = stamp.height = Math.ceil(size * pr);
-      drawSharp(stamp.getContext('2d'), iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
+      drawIcon(stamp.getContext('2d'), iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
       stamps.set(key, stamp);
     }
     return stamp;
@@ -2295,7 +2295,7 @@ export class UI {
       stamp.height = Math.ceil(dim * pr);
       const c = stamp.getContext('2d');
       c.scale(pr, pr);
-      const art = (r, x, y, w, h, ctx = c) => drawSharp(ctx, iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
+      const art = (r, x, y, w, h, ctx = c) => drawIcon(ctx, iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
       const bar = this.grabBar();
       const tinted = (r, inset = 0) => {
         const n = size - inset * 2;

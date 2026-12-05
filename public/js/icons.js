@@ -158,38 +158,20 @@ export function iconAtlas() {
   return atlas;
 }
 
-// Draws a piece of small UI art at any size without going soft. Shrinking takes high-quality smoothing. Enlarging
-// first blows the art up with hard pixels to the next whole multiple of the target, then smooths that down: plain
-// bilinear stretching of 26 px ability art to 31 or 42 screen pixels smeared every edge across two pixels.
-const sharpCopies = new WeakMap();
-export function drawSharp(ctx, img, sx, sy, sw, sh, dx, dy, dw, dh) {
+// Draws a piece of small UI art in one pass at the size it covers on screen. Shrinking takes high-quality smoothing
+// (the canvas default aliases); enlarging keeps the plain smoothing filter. A pre-pass with hard pixels made enlarged
+// art crisper, but it read as over-sharpened next to the original game.
+export function drawIcon(ctx, img, sx, sy, sw, sh, dx, dy, dw, dh) {
   const t = ctx.getTransform(),
     scale = Math.hypot(t.a, t.b) || 1,
-    k = Math.ceil(Math.max((dw * scale) / sw, (dh * scale) / sh) - 1e-6);
+    shrink = dw * scale < sw && dh * scale < sh;
   const before = ctx.imageSmoothingQuality;
-  ctx.imageSmoothingQuality = 'high';
-  if (k <= 1) {
-    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
-  } else {
-    let copies = sharpCopies.get(img);
-    if (!copies) sharpCopies.set(img, (copies = new Map()));
-    const key = sx + ',' + sy + ',' + sw + ',' + sh + ',' + k;
-    let big = copies.get(key);
-    if (!big) {
-      big = document.createElement('canvas');
-      big.width = sw * k;
-      big.height = sh * k;
-      const g = big.getContext('2d');
-      g.imageSmoothingEnabled = false;
-      g.drawImage(img, sx, sy, sw, sh, 0, 0, big.width, big.height);
-      copies.set(key, big);
-    }
-    ctx.drawImage(big, 0, 0, big.width, big.height, dx, dy, dw, dh);
-  }
+  ctx.imageSmoothingQuality = shrink ? 'high' : 'low';
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
   ctx.imageSmoothingQuality = before;
 }
 
-// An atlas icon drawn once at `w` x `h` CSS pixels at the screen's pixel ratio with drawSharp, cached. Overlays draw
+// An atlas icon drawn once at `w` x `h` CSS pixels at the screen's pixel ratio with drawIcon, cached. Overlays draw
 // it every frame at the same size instead of stretching the atlas themselves.
 const atlasIcons = new Map();
 export function atlasIcon(rect, w, h = w) {
@@ -201,7 +183,7 @@ export function atlasIcon(rect, w, h = w) {
     cv = document.createElement('canvas');
     cv.width = Math.max(1, Math.ceil(w * pr));
     cv.height = Math.max(1, Math.ceil(h * pr));
-    drawSharp(cv.getContext('2d'), atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, cv.width, cv.height);
+    drawIcon(cv.getContext('2d'), atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, cv.width, cv.height);
     atlasIcons.set(key, cv);
   }
   return cv;
