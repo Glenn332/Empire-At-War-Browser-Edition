@@ -147,10 +147,20 @@ export function spaceCheat(world, player, cmd, selected) {
       world.recountPop();
       return { ok: true };
     case 'win':
-      for (const team of world.teams) if (team !== player.team && !team.mapSide && !team.defeated) world.checkVictory(team);
+      // a conquest battle is decided by its own victory check (a side with nothing left on the field), which also
+      // writes the result the galaxy takes back; a skirmish names the beaten teams at once
+      if (world.campaign) destroySpaceEnemies(world, player);
+      else for (const team of world.teams) if (team !== player.team && !team.mapSide && !team.defeated) world.checkVictory(team);
       return { ok: true };
   }
   return {};
+}
+
+function destroySpaceEnemies(world, player) {
+  const isEnemy = owner => !!owner && owner.id >= 0 && owner.team !== player.team;
+  for (const squad of world.squads.slice())
+    if (!squad.dead && isEnemy(squad.player)) for (const fighter of squad.fighters.slice()) world.kill(fighter, null);
+  for (const unit of world.units.slice()) if (!unit.dead && isEnemy(unit.player)) world.kill(unit, null);
 }
 
 export function liftSpacePopulationCaps(world) {
