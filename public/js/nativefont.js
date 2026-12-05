@@ -24,6 +24,23 @@ export function nativeFont(face, height, stretch = 1, bold = false, charset) {
   const policy = fontPolicy(face);
   return readyFonts.get(keyOf(policy.face, height, stretch, bold, charset ?? policy.charset)) || null;
 }
+// The engine draws its 2D text quads on whole pixels across but half a pixel low, so with its linear filter each
+// screen row shows the average of two texel rows (straight colour and alpha averaged). Text that lands one texel to
+// one device pixel gets that average baked in; text shown at another scale keeps its own pixels.
+function halfRowText(canvas, on) {
+  const source = canvas._glyphPixels;
+  if (!source || 'halfRow' in canvas.dataset === on) return;
+  const { width, height } = canvas,
+    row = width * 4,
+    pixels = new Uint8ClampedArray(source);
+  if (on)
+    for (let y = height - 1; y >= 0; y--)
+      for (let i = y * row, end = i + row; i < end; i++) pixels[i] = ((y ? source[i - row] : 0) + source[i]) / 2;
+  canvas.getContext('2d').putImageData(new ImageData(pixels, width, height), 0, 0);
+  if (on) canvas.dataset.halfRow = '';
+  else delete canvas.dataset.halfRow;
+}
+
 const dirty = new Set();
 let snapFrame = 0;
 function queueSnap(el) {
@@ -62,6 +79,10 @@ function queueSnap(el) {
       canvas.style.transformOrigin = '0 0';
       canvas.style.transform = `scale(${cx},${cy})`;
       canvas.style.translate = `${dx}px ${dy}px`;
+      // the size the canvas shows at once this correction applies, in device pixels
+      const shownW = sx * cx * parseFloat(canvas.style.width) * pr,
+        shownH = sy * cy * parseFloat(canvas.style.height) * pr;
+      halfRowText(canvas, Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05);
     }
   });
 }
@@ -355,6 +376,7 @@ export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, p
       canvas.dataset.nativeGlyphs = '';
       canvas.dataset.sx = scaleX;
       canvas.dataset.sy = scaleY;
+      canvas._glyphPixels = data;
       canvas.getContext('2d').putImageData(new ImageData(data, bitmap.width, bitmap.height), 0, 0);
       canvas.style.cssText = `display:block;width:${bitmap.width / scaleX}px;height:${bitmap.height / scaleY}px;max-width:none;flex:none;pointer-events:none`;
       return canvas;
