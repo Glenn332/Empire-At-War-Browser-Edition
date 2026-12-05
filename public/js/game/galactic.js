@@ -2492,8 +2492,10 @@ export class GalacticGame {
       label: n.count >= 2 ? 'x' + n.count : '',
       badge: known(n) && strategicStealth(n.unit, n.fleet.owner)
     }));
-    const shown = spot.units || spot.f.units,
-      picture = this.stackPicture(shown, lead.owner, army ? this.groundComp : this.fleetComp, false, shown.length);
+    // built at the size the info panel shows it on screen, like the stacks beside the planets
+    const zoom = this.overlayScale() * Math.min(devicePixelRatio || 1, 2),
+      shown = spot.units || spot.f.units,
+      picture = this.stackPicture(shown, lead.owner, army ? this.groundComp : this.fleetComp, false, shown.length, null, null, zoom);
     if (!picture) return null;
     const pop = list.reduce((s, n) => s + n.type.num('Population_Value', 0) * n.count, 0),
       body = raid
@@ -2512,7 +2514,7 @@ export class GalacticGame {
       countOnly,
       cells.map(c => c.icon + c.label + c.badge).join(',')
     ].join('|');
-    return { key, picture, title: db.t(titleKey), pop, stealth, raid, body, cells };
+    return { key, picture, zoom: Math.round(zoom * 100) / 100 || 1, title: db.t(titleKey), pop, stealth, raid, body, cells };
   }
 
   pickSpecial(x, y) {

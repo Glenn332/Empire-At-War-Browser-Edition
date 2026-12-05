@@ -1,7 +1,7 @@
 import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
-import { iconUrl, iconCanvasRect } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawSharp } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { uiBoneTransforms } from './hud.js';
 import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
@@ -102,7 +102,8 @@ export class GalacticEncyclopedia {
     return [token(c, 'Blank_Texture_Name'), ...(c?.val('Icon_Alternate_Texture_Name').split(/\s+/) || [])];
   }
   image(name, x = 0, y = 0, { end = false, exclude = false, scale = 1, tint = null } = {}) {
-    const r = iconCanvasRect(name);
+    // an atlas icon, or a picture this panel holds itself: the fleet stack picture, a loose texture warm() loaded
+    const r = iconCanvasRect(name) || (name && this.images.get(name.toUpperCase()));
     if (!r) return null;
     return { image: name, x, y, w: r.w * scale, h: r.h * scale, end, exclude, tint };
   }
@@ -280,10 +281,12 @@ export class GalacticEncyclopedia {
     this.type = null;
     this.shown = 'fleet:' + data.key;
     const generation = ++this.generation,
-      name = 'FLEETSTACK|' + data.key;
+      name = 'FLEETSTACK|' + data.key,
+      zoom = data.zoom || 1;
+    // the picture is built at its size on screen (zoom); the panel lays it out at its size before scaling
     this.images.set(name.toUpperCase(), {
-      w: data.picture.width,
-      h: data.picture.height,
+      w: data.picture.width / zoom,
+      h: data.picture.height / zoom,
       url: data.picture.toDataURL(),
       canvas: data.picture
     });
@@ -736,12 +739,42 @@ export class GalacticEncyclopedia {
         src = canvas.toDataURL();
       }
     }
+    src = this.sharpSrc(name, tint, w, h) || src;
     if (!src) return;
     const el = document.createElement('img');
     el.src = src;
     el.alt = '';
     el.style.cssText = `position:absolute;left:${x - w / 2}px;top:${-y - h / 2}px;width:${w}px;height:${h}px;opacity:${(tint[3] ?? 255) / 255};mix-blend-mode:${additive ? 'plus-lighter' : 'normal'}`;
     this.root.appendChild(el);
+  }
+  // The panel is scaled with CSS, which stretched its pictures from their art size with the browser's soft filter.
+  // A picture shown at the art's own proportions is drawn instead at the size it covers on screen with drawSharp.
+  sharpSrc(name, tint, w, h) {
+    const k = this.game.overlayScale() * Math.min(devicePixelRatio || 1, 2);
+    if (!name || !(w > 0) || !(h > 0)) return null;
+    const key = [name.toUpperCase(), tint.slice(0, 3).join(','), w, h, k].join('|'),
+      cache = (this.sharpUrls ||= new Map());
+    if (cache.has(key)) return cache.get(key);
+    const sprite = this.sprite(name),
+      tinted = tint.slice(0, 3).some(v => v !== 255) ? this.game.tinted(name, tint.slice(0, 3).map(v => v / 255)) : null;
+    let source = null,
+      r = null;
+    if (tinted) [source, r] = [tinted, { x: 0, y: 0, w: tinted.width, h: tinted.height }];
+    else if (tint.slice(0, 3).some(v => v !== 255)) source = null;
+    else if (sprite?.canvas) [source, r] = [sprite.canvas, { x: 0, y: 0, w: sprite.canvas.width, h: sprite.canvas.height }];
+    else if (sprite && 'x' in sprite && iconAtlas()) [source, r] = [iconAtlas(), sprite];
+    let url = null;
+    // only pictures kept at their own proportions, and not huge stretches of a sliver (frame edges, lines)
+    if (source && r.w > 0 && r.h > 0 && Math.abs(w / h - r.w / r.h) < 0.02 * (w / h) && (w * k) / r.w <= 6) {
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(w * k));
+      cv.height = Math.max(1, Math.round(h * k));
+      drawSharp(cv.getContext('2d'), source, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
+      url = cv.toDataURL();
+    }
+    if (cache.size > 300) cache.clear();
+    cache.set(key, url);
+    return url;
   }
   paint() {
     const screenHeight = uiTextHeight(),
