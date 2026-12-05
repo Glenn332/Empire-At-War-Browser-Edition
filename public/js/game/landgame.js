@@ -3381,6 +3381,10 @@ export class LandGame {
       if (winner !== null && !this.shooter?.conquestHolds(winner)) {
         w.winner = this.teams[winner];
         this.end(w.winner === this.myTeam);
+      } else if (this.shooter && this.teams.includes(w.winner)) {
+        // Battlefront decided it (a side out of reinforcements and its last stand over): the defender's base
+        // buildings still standing don't keep the battle going.
+        this.end(w.winner === this.myTeam);
       }
     } else if (this.observer) {
       if (!this.over && w.winner !== undefined) {
