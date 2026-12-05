@@ -26,7 +26,7 @@ import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, factionArtTypes, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
+import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
@@ -376,9 +376,9 @@ class Game {
           if (t) modelsForType(t, factions, names, seen, later);
         }
       }
-    if (!this.setup.attract && !this.setup.campaign && !instant) {
-      for (const t of factionArtTypes(factions)) if (!seen.has(t) && !later.includes(t)) later.push(t);
-    }
+    // Only what the stations can build and the map holds is loaded before the battle. Anything else a side can
+    // field (a script spawn, a reserve, a station variant a script swaps in) loads when it first appears: a mod
+    // like Thrawn's Revenge has close to 900 such types, most of them galactic conquest units no skirmish uses.
     for (const env of map.environments || []) for (const s of env.skydomes) names.add(s.str('Space_Model_Name'));
     {
       const b = db.constants.str('WaypointFlagModelName').trim();
