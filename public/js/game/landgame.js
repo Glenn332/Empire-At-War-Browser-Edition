@@ -4490,6 +4490,8 @@ export class LandGame {
         if (!lost) u.retreated = true;
       },
       end: enemy => {
+        // (a side's retreat from the surface decides the surface, see orbitalHeld)
+        if (this.orbitalHeld(enemy)) return;
         w.winner = this.teams[enemy];
         this.end(w.winner === this.myTeam);
       },
@@ -4533,6 +4535,7 @@ export class LandGame {
     for (const e of doomed) lose(e);
     const lost = sides[1 - winner];
     if (retreat.canRetreat(lost) !== 0) for (const c of rosters[1 - winner]) lose(c.entity);
+    if (this.orbitalHeld(sides[winner])) return true;
     w.winner = this.teams[sides[winner]];
     this.end(w.winner === this.myTeam);
     return true;

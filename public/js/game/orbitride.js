@@ -1,5 +1,7 @@
 import { DIVE } from './orbitdive.js';
 import { smooth } from './orbitentry.js';
+import { HYPER } from './sim.js';
+import { HyperView } from './orbithyper.js';
 
 // Orbital Battlefront: a player riding a drop ship (see orbitdrops.js) starts in the space battle. From boarding
 // until the transport dives out of it, the screen is the space game's, seen from inside the troop bay riding in the
@@ -112,6 +114,17 @@ export class OrbitRide {
     bay.me.pitch = me.pitch;
     bay.rampOpen = false;
     bay.step(dt, null);
+    // coming in out of hyperspace: its tunnel round the bay (see orbithyper.js)
+    const h = u.hyper;
+    if (h && !on.hyper && !on.hyperDone) on.hyper = new HyperView(this.link.lib.THREE, this.link.space.spaceShooter.r.scene, bay.L);
+    if (on.hyper) {
+      if (h) on.hyperH = h.h;
+      if (!on.hyper.step(on.hyperH || 0, h ? h.f : null, HYPER.show, dt) && !h) {
+        on.hyper.dispose();
+        on.hyper = null;
+        on.hyperDone = true;
+      }
+    }
     // how far into its dive the transport is (0 before it)
     const k = (on.k = dk);
     this.link.entry.step(this, k, dt, bay.L * INNER);
@@ -122,7 +135,8 @@ export class OrbitRide {
       this.at = now;
       const launch = D.stage === 'hold' ? Math.ceil(Math.max(0, D.wait - D.t)) : 0,
         n = R.F.load.length;
-      bay.screen(launch > 0 ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n}`] : D.stage === 'dive' ? ['ATMOSPHERE', 'HOLD ON', `TROOPS ${n}`] : ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]);
+      const jumping = !!u.hyper && !u.hyper.shown;
+      bay.screen(jumping ? ['HYPERSPACE', launch > 0 ? `ARRIVAL IN ${launch}` : 'DROPPING OUT', `TROOPS ${n}`] : launch > 0 ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n}`] : D.stage === 'dive' ? ['ATMOSPHERE', 'HOLD ON', `TROOPS ${n}`] : ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]);
     }
   }
 
@@ -151,6 +165,7 @@ export class OrbitRide {
     }
     cam.up.set(0, 0, 1);
     cam.lookAt(eye.x + Math.cos(yaw) * cp, eye.y + Math.sin(yaw) * cp, eye.z + Math.sin(pitch));
+    this.on.hyper?.place(eye);
     this.link.entry.place(this, eye, D.unit.heading || 0);
   }
 
@@ -173,6 +188,7 @@ export class OrbitRide {
       if (ss.state === 'deploy') ss.deploy?.classList.remove('hidden');
     }
     this.link.entry.stop(this);
+    on.hyper?.dispose();
     on.bay.dispose();
     this.link.watchSpace(false);
   }

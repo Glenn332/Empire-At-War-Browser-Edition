@@ -179,7 +179,9 @@ export class OrbitDrops {
   awayOf(D) {
     const u = D.unit;
     if (u && !u.dead && D.stage !== 'wait') {
-      const at = this.battle.clearOfHulls(this.battle.drawnOver(u), DROP.room);
+      // (still out in hyperspace: where it comes out)
+      const h = u.hyper && !u.hyper.shown ? u.hyper : null,
+        at = this.battle.clearOfHulls(this.battle.drawnOver(h ? { x: h.tx, y: h.ty, z: u.z || 0, isFighter: false } : u), DROP.room);
       D.last = { x: at.x, y: at.y, z: at.z };
       u.ridden = true;
     }
@@ -196,13 +198,15 @@ export class OrbitDrops {
   }
 
   // Where a side's transport starts: under its warship (or station) nearest the drop's place when one is within
-  // reach, else out of hyperspace `reach` away, toward its own station.
+  // reach, else out of hyperspace `reach` away, toward its own station. A galactic conquest's invader has no
+  // station or hangar there: its transports always come out of hyperspace (see orbitgc.js).
   source(plan, to) {
     const space = this.space,
-      player = this.spacePlayer(plan);
+      player = this.spacePlayer(plan),
+      gc = this.battle.link?.gc;
     let best = null,
       bd = DROP.reach * DROP.reach;
-    for (const u of space.units) {
+    for (const u of gc && plan.S.side === gc.attacker ? [] : space.units) {
       if (u.dead || u.hyper || u.player !== player || u.isFighter || u.dropFor) continue;
       if (!u.isStation && !(u.isMobile && u.hasWeapons)) continue;
       const d = (u.x - to.x) ** 2 + (u.y - to.y) ** 2;
@@ -278,6 +282,8 @@ export class OrbitDrops {
       }
       if (D.stage === 'hold') {
         u.speed = 0;
+        // (one coming out of hyperspace waits out there, its arrival starting at its launch)
+        if (u.hyper) u.hyper.f = 0;
         if (D.t < D.wait) continue;
         u.noAI = false;
         D.stage = 'fly';
@@ -338,7 +344,7 @@ export class OrbitDrops {
       // (under the hulls over its start and its way, by its own size or the troop bay's)
       D.pad = Math.max(unit.visualRadius || unit.radius || 0, DROP.bay);
       // (from where it is made: one jumping in comes out of hyperspace from far off, along its way)
-      D.z = unit.z = this.underHulls(unit, D.to, D.pad, Math.min(0, from.z));
+      D.z = unit.z = this.underHulls(from.jump ? from : unit, D.to, D.pad, Math.min(0, from.z));
       if (hold) {
         unit.noAI = true;
         unit.speed = 0;

@@ -10029,7 +10029,14 @@ export class Shooter {
     // starts up there)
     const startChoice = (!pc || (!pc.hero && !pc.heroSpawn && !pc.vehicle)) && this.spaceOffered(),
       landless = !pc || out;
-    if (startChoice && landless) this.startIn = 'space';
+    if (startChoice && landless) {
+      this.startIn = 'space';
+      this.startForced = true;
+    } else if (this.startForced && !landless) {
+      // (something to field down here again: the player's own choice back, the surface unless they pick space)
+      this.startForced = false;
+      this.startIn = this.link?.gc?.spaceFirst(this.me) ? 'space' : 'surface';
+    }
     const spaceChosen = startChoice && this.startIn === 'space';
     if (startChoice && !this.startEl && this.tipEl) {
       this.startIn ||= this.link.gc?.spaceFirst(this.me) ? 'space' : 'surface';
