@@ -4,7 +4,7 @@ import { cycleNumber, cyclePipLevel } from './galacticeconomy.js';
 import { cyclePipArt, addPipFlash, paintCyclePips } from './galactichud.js';
 import { loadTextureCanvas } from '../dds.js';
 import { loadMapLayoutHeader } from '../ted.js';
-import { iconCanvasRect, iconUrl } from '../icons.js';
+import { atlasLayer, iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh } from './hud.js';
 import { intelligence, stepVisibility, VIS } from './galacticfog.js';
@@ -84,7 +84,14 @@ export class BaseLayout extends NativePanel {
         this.animatedScans.add(name);
     }
     this.palette = this.controls(/^LAND_FLEET_\d+$/);
-    this.buildings = this.controls(/^BUILD_PAD\d+$/);
+    // The engine fills build_pad00-32 with structures, 33-39 with reinforcement points and 40-79 with capturable bunkers
+    // and then skirmish build pads.
+    const pads = this.controls(/^BUILD_PAD\d+$/),
+      padNumber = slot => Number(slot.name.match(/\d+$/)[0]);
+    this.buildings = pads.filter(s => padNumber(s) < 33);
+    this.reinforcePads = pads.filter(s => padNumber(s) >= 33 && padNumber(s) < 40);
+    this.bunkerPads = pads.filter(s => padNumber(s) >= 40);
+    for (const slot of [...this.reinforcePads, ...this.bunkerPads]) slot.el.classList.add('layout-map-pad');
     this.units = this.controls(/^UNIT_PAD\d+$/);
     this.shields = [];
     this.labels = {};
@@ -292,8 +299,61 @@ export class BaseLayout extends NativePanel {
       });
     fill(this.buildings, this.layout.buildings, 'building', own || !!(v?.mask & VIS.SPECIAL));
     fill(this.units, this.layout.units, 'unit', own || !!v?.groundContents);
+    const { reinforcements, bunkers, buildPads } = this.layout.groups;
+    this.fillMapPads(this.reinforcePads, reinforcements.map(marker => ({ marker, icon: 0 })), 'Icon_Texture_Name');
+    this.fillMapPads(
+      this.bunkerPads,
+      [...bunkers.map(marker => ({ marker, icon: 0 })), ...buildPads.map(marker => ({ marker, icon: 1 }))],
+      'Icon_Alternate_Texture_Name'
+    );
     this.positionMarkers();
     this.drawShields();
+  }
+
+  fillMapPads(controls, slots, field) {
+    controls.forEach((slot, i) => {
+      const data = slots[i],
+        icon = data && this.comps.get(slot.name)?.val(field).trim().split(/\s+/)[data.icon],
+        r = icon && iconCanvasRect(icon);
+      slot.target = data && r ? { kind: 'map', slot: data } : null;
+      slot.el.hidden = !slot.target;
+      if (!slot.target || slot.icon === icon) return;
+      slot.icon = icon;
+      slot.drawn = '';
+      slot.img.src = iconUrl(icon);
+      slot.img.style.width = r.w + 'px';
+      slot.img.style.height = r.h + 'px';
+    });
+  }
+
+  // A map pad icon is drawn like the engine draws atlas art: sampled at the device pixels it covers with straight
+  // alpha, so the colour under the transparent texels shows at its edges (the build pad diamond's magenta rim).
+  drawMapPad(slot) {
+    const r = iconCanvasRect(slot.icon),
+      box = slot.el.getBoundingClientRect(),
+      k = devicePixelRatio,
+      w = r.w * this.scale * k,
+      h = r.h * this.scale * k,
+      x = (box.left + box.width / 2) * k - w / 2,
+      y = (box.top + box.height / 2) * k - h / 2,
+      key = [slot.icon, x, y, w, h].join('|');
+    if (slot.drawn === key) return;
+    slot.drawn = key;
+    slot.layer?.remove();
+    const layer = atlasLayer(slot.icon, x, y, w, h);
+    slot.img.hidden = !!layer;
+    if (!layer) return;
+    const c = layer.canvas,
+      unit = 1 / (k * this.scale);
+    Object.assign(c.style, {
+      position: 'absolute',
+      left: (layer.x / k - box.left) / this.scale + 'px',
+      top: (layer.y / k - box.top) / this.scale + 'px',
+      width: c.width * unit + 'px',
+      height: c.height * unit + 'px'
+    });
+    slot.layer = c;
+    slot.el.appendChild(c);
   }
 
   positionMarkers() {
@@ -303,11 +363,12 @@ export class BaseLayout extends NativePanel {
       scale = c?.num('Scale', 1) ?? 1;
     const width = this.preview?.width || 512,
       height = this.preview?.height || 512;
-    for (const slot of [...this.buildings, ...this.units])
+    for (const slot of [...this.buildings, ...this.units, ...this.reinforcePads, ...this.bunkerPads])
       if (slot.target?.slot) {
         const p = layoutMarkerPoint(slot.target.slot.marker, origin, width, height, scale);
         this.place(slot.el, { x: p.x - slot.mesh.rect.w / 2, y: p.y - slot.mesh.rect.h / 2, w: slot.mesh.rect.w, h: slot.mesh.rect.h });
       }
+    if (this.open) for (const slot of [...this.reinforcePads, ...this.bunkerPads]) if (slot.target) this.drawMapPad(slot);
   }
 
   drawShields() {

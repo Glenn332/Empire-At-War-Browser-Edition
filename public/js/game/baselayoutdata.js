@@ -17,11 +17,18 @@ export function layoutMarkerGroups(markers) {
   const outside = pool('OUT BASE SPECIAL STRUCTURE POSITION'),
     units = pool('DEFENDING FORCES POSITION'),
     ordinary = new Set([...inside, ...outside, ...units]);
+  // The map also marks reinforcement points, capturable bunkers and skirmish build pads, unless the marker is tied to a
+  // specific object type (then it is a structure slot).
+  const plain = markers.filter(m => !ordinary.has(m) && !m.type.list('Marker_For_Specific_Object_Type').length),
+    named = name => plain.filter(m => normalized(m.type.name) === name);
   return {
     inside,
     outside,
     specific: markers.filter(m => !ordinary.has(m) && m.type.list('Marker_For_Specific_Object_Type').length),
-    units
+    units,
+    reinforcements: plain.filter(m => normalized(m.type.name).startsWith('REINFORCEMENT POINT')),
+    bunkers: named('GARRISON BUNKER CAPTURABLE'),
+    buildPads: named('SKIRMISH BUILD PAD')
   };
 }
 
