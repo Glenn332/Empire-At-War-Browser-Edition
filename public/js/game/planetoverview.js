@@ -64,7 +64,14 @@ export function overviewContents(g, p) {
     fleets,
     own,
     capacity: open ? Math.max(0, planetMaxGroundSlots(p)) : 0,
-    station: p?.station && v?.spaceLevel ? p.station : null
+    station: p?.station && v?.spaceLevel ? p.station : null,
+    // The space pads list the selectable orbital structures (shipyards, defense stations) first; dummy orbital
+    // structures (script markers, no icon) never show, and the star base takes a pad only when one is left.
+    orbital: v?.spaceLevel
+      ? p.orbitalStructures.filter(
+          u => !u.dead && u.type.behaviors().has('SELECTABLE') && u.type.str('Icon_Name') && unitVisible(g, u, viewer, p, { structure: true })
+        )
+      : []
   };
 }
 
@@ -616,9 +623,11 @@ export class PlanetOverview extends NativePanel {
       this.put(s, built[i], { blank: state.open && i < count ? blankName : '', big: false });
       this.track(s, built[i]?.unit);
     });
+    const pads = state.orbital.map(unit => ({ unit }));
+    if (state.station) pads.push({ unit: { type: state.station, owner: p.stationOwner || p.owner } });
     this.spacePads.forEach((s, i) => {
       const blankName = this.comps.get(s.name)?.val('Blank_Texture_Name').trim().split(/\s+/)[0];
-      const record = i === 0 && state.station ? { unit: { type: state.station, owner: p.stationOwner || p.owner } } : null;
+      const record = pads[i] || null;
       this.put(s, record, { blank: blankName || '', big: false });
       this.track(s, null);
     });

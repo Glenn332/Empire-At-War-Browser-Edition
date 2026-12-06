@@ -1316,6 +1316,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (!t || !planet || !owner?.__faction) return undefined;
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
     const fleets = this.game.galaxy.fleets,
       firstNewFleet = fleets.length;
     const record = placeStartingForce(planet, owner.__faction, t, fleets);
@@ -1399,6 +1400,7 @@ export class GalacticStoryHost extends StoryPlots {
     }
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
     return made > 0;
   }
   createGeneric(type, where, owner) {
@@ -1546,6 +1548,7 @@ export class GalacticStoryHost extends StoryPlots {
   despawn(object) {
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
     object.dead = true;
     const record = object.record || object;
     record.dead = true;
@@ -1975,6 +1978,7 @@ export class GalacticStoryHost extends StoryPlots {
     else after();
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
   }
   deaths(fn) {
     if (this.deathRound) return fn();
@@ -2013,6 +2017,7 @@ export class GalacticStoryHost extends StoryPlots {
     this.game.victory?.ownershipChanged();
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
   }
   reward(e) {
     if (this.commonReward(e)) return;

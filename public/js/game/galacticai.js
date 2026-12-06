@@ -1320,6 +1320,12 @@ export class GalacticAI {
     if (!mind) return 0;
     return mind.fn(key(name), planet ? { key: planet.index, planet, type: planet.type } : null);
   }
+  // A script changed the world (spawned, removed or handed over objects). Perceptions read after that in the same
+  // instant must see it: the mod start-up scripts spawn a starbase and then ask StarbaseLevel to pick its defenses.
+  dropMinds() {
+    for (const c of this.perceptionPlayers?.values() || []) c.mind = null;
+    for (const S of this.goals?.sides?.values() || []) S.mind = null;
+  }
   perceiver(owner) {
     const id = key(owner);
     let c = this.controllers.get(id);
