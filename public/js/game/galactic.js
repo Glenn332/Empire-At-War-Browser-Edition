@@ -2107,6 +2107,14 @@ export class GalacticGame {
     e.preventDefault();
     if (this.controlsLocked || this.scriptUI?.modal || this.inputBlocked('TUTORIAL_ZOOM')) return;
     if (this.dragFleet || this.drag) return;
+    // One scroll gesture (notches with no pause of a quarter second) crosses at most one level: galaxy, planet, base layout.
+    // A fast wheel or a trackpad swipe sends dozens of events, so without this the swipe that entered a planet
+    // went on straight into the base layout, which on mods with a plain backdrop looks like a loading screen.
+    const now = performance.now(),
+      gesture = (this.wheelGesture = now - (this.wheelLast ?? -Infinity) > 250 ? (this.wheelGesture ?? 0) + 1 : this.wheelGesture);
+    this.wheelLast = now;
+    const step = () => this.wheelStepped !== gesture,
+      stepped = () => (this.wheelStepped = gesture);
     const v = this.view,
       out = v.zoom === 0 && v.dir === 0,
       zoomed = v.zoom === 1 && v.dir === 0;
@@ -2116,16 +2124,28 @@ export class GalacticGame {
       return;
     }
     if (e.deltaY < 0) {
-      if (zoomed) this.openBaseLayout();
-      if (!out) return;
+      if (zoomed) {
+        if (step() && !this.baseLayout?.open) {
+          stepped();
+          this.openBaseLayout();
+        }
+        return;
+      }
       // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
       if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
-      else {
+      else if (step()) {
         if (this.hover >= 0) this.select(this.hover);
-        if (this.selected >= 0) this.zoomIn(this.selected);
+        if (this.selected >= 0) {
+          stepped();
+          this.zoomIn(this.selected);
+        }
       }
-    } else if (zoomed) this.zoomOut();
-    else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
+    } else if (zoomed) {
+      if (step()) {
+        stepped();
+        this.zoomOut();
+      }
+    } else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
   }
 
   pick(sx, sy) {

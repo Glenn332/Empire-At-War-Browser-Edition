@@ -55,6 +55,8 @@ export class BaseLayout extends NativePanel {
     this.blocker.className = 'base-layout-blocker';
     this.blocker.hidden = true;
     document.body.insertBefore(this.blocker, this.root);
+    // the layout covers the galaxy canvas, so hand it the wheel: a notch out leaves the layout like it does over the planet
+    for (const el of [this.blocker, this.root]) el.addEventListener('wheel', e => game.mapWheel?.(e), { passive: false });
     this.map = document.createElement('canvas');
     this.map.className = 'layout-map';
     this.root.appendChild(this.map);
