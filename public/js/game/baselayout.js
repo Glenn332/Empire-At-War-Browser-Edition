@@ -1,12 +1,13 @@
 import { db } from '../gamedata.js';
 import { recordRef, fleetRef } from './galacticnet.js';
-import { cycleNumber } from './galacticeconomy.js';
+import { cycleNumber, cyclePipLevel } from './galacticeconomy.js';
+import { cyclePipArt, addPipFlash, paintCyclePips } from './galactichud.js';
 import { loadTextureCanvas } from '../dds.js';
 import { loadMapLayoutHeader } from '../ted.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh } from './hud.js';
-import { displayIncome, intelligence, stepVisibility, VIS } from './galacticfog.js';
+import { intelligence, stepVisibility, VIS } from './galacticfog.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 import {
   assignBaseLayout,
@@ -94,8 +95,10 @@ export class BaseLayout extends NativePanel {
       ['building_cap_text', 'TEXT_BUILDING_CAP']
     ])
       this.text(name, () => db.t(id));
-    for (const name of ['unit_cap_number', 'building_cap_number', 'Planet_name_text', 'Planetary_Income_number', 'Day_Counter_text'])
+    // The engine never writes Planetary_Income_number (it only colours it), so the planet box shows no income.
+    for (const name of ['unit_cap_number', 'building_cap_number', 'Planet_name_text', 'Day_Counter_text'])
       this.labels[name] = this.text(name, '');
+    this.buildPips();
     this.button(
       'back_button',
       () => db.t('TEXT_BACK_BUTTON'),
@@ -170,6 +173,35 @@ export class BaseLayout extends NativePanel {
     return true;
   }
 
+  // The command bar's ten cycle pips, laid out from this screen's day_clock bone as the engine does while it is open.
+  buildPips() {
+    const pip = this.comps.get('BALANCE_PIP'),
+      bone = this.origins.get('DAY_CLOCK');
+    this.pips = [];
+    if (!pip || !bone) return;
+    const { gap, at, textures, flash } = cyclePipArt(pip),
+      x = Math.floor(bone.x) + 0.5,
+      y = Math.floor(bone.y) + 0.5;
+    this.pipTextures = textures;
+    const r = iconCanvasRect(textures[0]);
+    if (!r) return;
+    for (let i = 0; i < 10; i++) {
+      const el = document.createElement('div');
+      el.className = 'hicon layout-pip';
+      el.dataset.lit = '0';
+      Object.assign(el.style, {
+        left: x + i * gap[0] + at[0] - r.w / 2 + 'px',
+        top: -(y + i * (gap[1] || 0) + (at[1] || 0)) - r.h / 2 + 'px',
+        width: r.w + 'px',
+        height: r.h + 'px',
+        backgroundImage: `url("${iconUrl(textures[0])}")`
+      });
+      addPipFlash(el, flash);
+      this.root.appendChild(el);
+      this.pips.push(el);
+    }
+  }
+
   close() {
     if (!this.open) return;
     this.open = false;
@@ -204,9 +236,14 @@ export class BaseLayout extends NativePanel {
     };
     putText('unit_cap_number', p.garrison.length + '/' + this.game.overview.ground.length);
     putText('building_cap_number', p.groundStructures.length + '/' + planetMaxGroundSlots(p));
-    putText('Planet_name_text', title(p.type));
-    putText('Planetary_Income_number', String(Math.round(displayIncome(g, p))));
+    // the planet name is upper-cased and drawn in the owner's colour, like the command bar's planet readout
+    const name = this.labels.Planet_name_text;
+    const nameLabel = name && this.textLabels.get(name);
+    if (nameLabel) nameLabel.tint = [...this.game.planetLabelColors(p).ink.map(c => Math.round(c * 255)), 255];
+    putText('Planet_name_text', title(p.type).toUpperCase());
     putText('Day_Counter_text', db.t('TEXT_CYCLES') + ': ' + cycleNumber(g));
+    const level = cyclePipLevel(g);
+    if (this.pips.length && level >= 0) paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused);
     for (const tag of ['Encyclopedia_Weather_Icon', 'Planet_Ability_Icon']) {
       const { img, name } = this[tag],
         origin = this.origins.get(name.toUpperCase()),

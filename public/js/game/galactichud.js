@@ -3,7 +3,7 @@ import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { CommandBar, exactViewport, hudCornerShift, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
-import { playerIncome, fiscalCycleSeconds, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
+import { playerIncome, fiscalCycleSeconds, cyclePipLevel, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
 import { orders } from './galacticnet.js';
 import { surfaceReachable } from './galacticpolitics.js';
 import {
@@ -21,6 +21,45 @@ const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
 const truth = value => /^(true|yes|1)$/i.test(value || '');
 const rounded = n => Math.sign(n) * Math.floor(Math.abs(n) + 0.5);
+
+// The ten cycle pips (balance_pip): their art, the step between them and the flash on the newest one. The engine lays the
+// same pips out from the command bar's fight_bar_g bone, or from the base layout's day_clock bone while that is open.
+export function cyclePipArt(pip) {
+  const num = (key, fallback) => {
+    const v = (pip.val(key) || '').split(/[\s,]+/).map(Number);
+    return v.length && v.every(Number.isFinite) ? v : fallback;
+  };
+  return {
+    gap: num('Offset', [6, 0]),
+    at: num('Icon_Offset', [0, 0]),
+    textures: pip
+      .all('Icon_Alternate_Texture_Name')
+      .map(n => n.text.trim())
+      .join(' ')
+      .split(/\s+/)
+      .filter(Boolean),
+    flash: (pip.val('Flash_Texture_Name') || pip.val('Selected_Texture_Name') || '').trim().split(/\s+/)[0]
+  };
+}
+export function addPipFlash(el, flash) {
+  if (!flash || !iconCanvasRect(flash)) return;
+  const f = document.createElement('div');
+  f.className = 'pip-flash';
+  f.hidden = true;
+  f.style.backgroundImage = css(iconUrl(flash));
+  el.appendChild(f);
+}
+export function paintCyclePips(pips, textures, level, paused) {
+  pips.forEach((el, i) => {
+    const lit = i <= level ? '1' : '0';
+    if (el.dataset.lit !== lit) {
+      el.dataset.lit = lit;
+      el.style.backgroundImage = css(iconUrl(textures[Number(lit)] || textures[0]));
+    }
+    const flash = el.firstChild;
+    if (flash) flash.hidden = !(i === level && !paused);
+  });
+}
 
 export async function loadGalacticHudAssets(faction = '') {
   const data = await loadHudAssets(faction);
@@ -345,51 +384,23 @@ export class GalacticBar extends CommandBar {
       bar = this.shell.get('FIGHT_BAR_G');
     this.pips = [];
     if (!pip || !bar) return;
-    const num = (key, fallback) => {
-      const v = (pip.val(key) || '').split(/[\s,]+/).map(Number);
-      return v.length && v.every(Number.isFinite) ? v : fallback;
-    };
-    const gap = num('Offset', [6, 0]),
-      at = num('Icon_Offset', [0, 0]),
+    const { gap, at, textures, flash } = cyclePipArt(pip),
       x = Math.floor(bar.origin.x) + 0.5,
       y = Math.floor(bar.origin.y) + 0.5;
-    this.pipTextures = pip
-      .all('Icon_Alternate_Texture_Name')
-      .map(n => n.text.trim())
-      .join(' ')
-      .split(/\s+/)
-      .filter(Boolean);
-    const flash = (pip.val('Flash_Texture_Name') || pip.val('Selected_Texture_Name') || '').trim().split(/\s+/)[0];
+    this.pipTextures = textures;
     for (let i = 0; i < 10; i++) {
       const el = this.glyph(this.pipTextures[0], 'FIGHT_BAR_G', x + i * gap[0] + at[0], y + i * (gap[1] || 0) + (at[1] || 0));
       if (!el) continue;
       el.dataset.lit = '0';
-      if (flash && iconCanvasRect(flash)) {
-        const f = document.createElement('div');
-        f.className = 'pip-flash';
-        f.hidden = true;
-        f.style.backgroundImage = css(iconUrl(flash));
-        el.appendChild(f);
-      }
+      addPipFlash(el, flash);
       this.pips.push(el);
     }
   }
 
   updatePips() {
-    const g = this.game.galaxy,
-      f = g.fiscal,
-      T = this.cycleTime;
-    if (!this.pips?.length || !f) return;
-    const level = Math.max(0, Math.min(9, Math.trunc((((g.time || 0) - f.previous) / T) * 10)));
-    this.pips.forEach((el, i) => {
-      const lit = i <= level ? '1' : '0';
-      if (el.dataset.lit !== lit) {
-        el.dataset.lit = lit;
-        el.style.backgroundImage = css(iconUrl(this.pipTextures[Number(lit)] || this.pipTextures[0]));
-      }
-      const flash = el.firstChild;
-      if (flash) flash.hidden = !(i === level && !this.game.userPaused);
-    });
+    const level = cyclePipLevel(this.game.galaxy);
+    if (!this.pips?.length || level < 0) return;
+    paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused);
   }
 
   // As in the engine, the ground tab is disabled (and the space tab chosen) for a planet whose surface cannot be reached.
@@ -547,7 +558,8 @@ export class GalacticBar extends CommandBar {
     this.setReadout('Text_Pop_Cap', popUsed + ' / ' + popCap);
     this.refreshHeroes();
     const planetColor = p ? [...game.planetLabelColors(p).ink.map(c => Math.round(c * 255)), 255] : null;
-    this.setReadout('Text_Planet', p ? label(p.type) : '', planetColor);
+    // the engine upper-cases the planet name for this readout and for the base layout's name
+    this.setReadout('Text_Planet', p ? label(p.type).toUpperCase() : '', planetColor);
     this.setReadout('Text_Planetary_Income', p ? '$ ' + rounded(displayIncome(g, p)) : '', planetColor);
     this.refreshAllegiance(g, p);
     for (const { b, bit, name } of this.filters) {

@@ -18,6 +18,13 @@ export function fiscalCycleSeconds() {
   return Math.max(1, Math.round(db.constants.num('Fiscal_Cycle_Time_In_Secs', 45) * 30)) / 30;
 }
 
+// The last lit of the ten cycle pips: the bar fills once over each income cycle.
+export function cyclePipLevel(g) {
+  const f = g.fiscal;
+  if (!f) return -1;
+  return Math.max(0, Math.min(9, Math.trunc((((g.time || 0) - f.previous) / fiscalCycleSeconds()) * 10)));
+}
+
 function politicalFactor(control) {
   const curve = db.constants.vec('Political_Income_Curve', [0, 0, 1, 1, 5, 1]);
   if (control <= curve[0]) return curve[1];
