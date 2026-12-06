@@ -324,7 +324,7 @@ export class SkyWar {
 
   // An Orbital Battlefront's sky (while its space battle is there to be in it).
   get orbital() {
-    return orbitalWanted() && !this.game.shooterNet && !this.sh.netClient && !this.sh.link?.failed;
+    return orbitalWanted(this.game.setup) && !this.game.shooterNet && !this.sh.netClient && !this.sh.link?.failed;
   }
 
   // The space battle is up: the sky's own dogfighters and capital ships leave it.

@@ -113,7 +113,7 @@ import { placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
 import { GalacticModelFade } from './galacticfade.js';
 import { strategicIndex, strategicMultiplier } from './galacticspeed.js';
 import { FleetLines } from './fleetlines.js';
-import { stepPolitics, onControllerChange, politicalGroups } from './galacticpolitics.js';
+import { stepPolitics, onControllerChange, politicalGroups, surfaceReachable } from './galacticpolitics.js';
 import { stepDetection } from './galacticdetect.js';
 import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
@@ -836,7 +836,7 @@ export class GalacticGame {
   async startModelProxies(inst, scene) {
     const live = inst.proxies.filter(px => !px.hidden && px.bone);
     if (!live.length) return;
-    const files = await Promise.all(live.map(px => loadParticles(px.name).then(d => d && px.name, () => null)));
+    const files = await Promise.all(live.map(px => Promise.resolve(loadParticles(px.name)).then(d => d && px.name, () => null)));
     if (this.over) return;
     const managers = (this.attachedParticles ||= new Map());
     let manager = managers.get(scene);
@@ -3131,6 +3131,7 @@ export class GalacticGame {
       zoom: C.num('GMC_Battle_Zoom_Time', 1),
       fade: C.num('GMC_Battle_Fade_Time', 0.75)
     };
+    if (this.orbitalWanted(this.battle)) this.orbitalForces(this.battle);
     this.select(-1);
     if (this.mpBattles) this.mpBattles.begin(this.battle);
     if (!this.fadeEl) {
@@ -3258,10 +3259,65 @@ export class GalacticGame {
     return [side(b.attacker, 0), side(b.defender, 1)];
   }
 
+  // Orbital Battlefront in a galactic conquest: with it on, a battle the player fights at a planet with a surface
+  // to fight on is the space battle and the land battle at once (see orbitlink.js), whichever of the two started
+  // it: a fleet meeting the planet's defenders in orbit, or troops landing on a planet nobody holds in space any
+  // more. Raids and story battles keep their own battles.
+  orbitalWanted(b) {
+    if (!globalThis.orbitalMode || b.linked || b.raid || this.net) return false;
+    const pl = this.galaxy.planets[b.p];
+    return !!pl && !pl.background && surfaceReachable(pl) && !!pl.type.str('Land_Tactical_Map').trim();
+  }
+
+  // Every company the attacker has in orbit goes down to the surface battle (as each invasion's reinforcements
+  // do), the fleet's pathfinder (or its first company) leading; a battle begun in space notes that the planet's
+  // orbit was held when it began.
+  orbitalForces(b) {
+    b.orbital = true;
+    b.spaceHeld = b.mode === 'space';
+    if (b.mode !== 'space') return;
+    const g = this.galaxy,
+      records = this.battles.landRecords(invasionForces(g, b.p, b.attacker).map(u => u.gid)),
+      lead = records.find(r => r.pathfinder) || records[0];
+    b.records = records;
+    b.leads = lead ? [lead] : [];
+  }
+
+  // Both battles' setups in one: the land battle's, the page's own, carrying the space battle's for the space game
+  // run beside it (both Battlefront).
+  orbitalBattleSetup() {
+    const b = this.battle,
+      mode = b.mode;
+    let space, land;
+    b.orbital = false;
+    try {
+      b.mode = 'space';
+      space = this.battleSetup();
+      b.mode = 'land';
+      land = this.landBattleSetup();
+    } finally {
+      b.mode = mode;
+      b.orbital = true;
+    }
+    // (the troops' transports are not in the space battle: their companies fight on the surface, brought down by
+    // drop ship, see orbitride.js)
+    const troops = new Set(land.campaign.attacker.units.map(u => u.gid));
+    space.campaign.attacker.units = space.campaign.attacker.units.filter(u => !troops.has(u.gid));
+    space.spaceShooter = true;
+    space.orbitalSpace = true;
+    // (started at once in its frame: the land battle's own briefing is the one the player sees)
+    space.direct = true;
+    land.shooter = true;
+    land.orbital = true;
+    land.campaign.orbital = { space, from: mode, spaceHeld: !!b.spaceHeld };
+    return land;
+  }
+
   battleSetup() {
     const g = this.galaxy,
       b = this.battle,
       pl = g.planets[b.p];
+    if (b.orbital) return this.orbitalBattleSetup();
     if (b.mode === 'land') return this.landBattleSetup();
     // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
     const units = owner => {
@@ -3336,7 +3392,33 @@ export class GalacticGame {
     };
   }
 
+  // An Orbital Battlefront's result (see orbitgc.js): the space battle's part first (its losses, the station, the
+  // loser's retreat), then the surface battle's. The space part takes the fleets' ships apart, so the troops in the
+  // surface part are found again where their records are now; their transports were never in the space battle and
+  // come through it as they were. The battle's own credits, scripts and story records come back once, with the
+  // surface part.
+  applyOrbitalResult(r) {
+    const g = this.galaxy,
+      { space, land, mode, ...common } = r,
+      fleetId = gid => /^\d+:\d+$/.test(String(gid)),
+      recordOf = gid => {
+        const [fi, ui] = String(gid).split(':').map(Number);
+        return g.fleets[fi]?.units[ui] || null;
+      },
+      troops = (land?.participants || []).filter(fleetId),
+      kept = new Map([...troops, ...(land?.alive || []).filter(fleetId)].map(gid => [gid, recordOf(gid)]));
+    if (space) this.applyResult({ ...space, alive: [...(space.alive || []), ...troops] });
+    if (!land) return;
+    const where = rec => {
+        const fi = g.fleets.findIndex(f => f.units.includes(rec));
+        return fi >= 0 ? fi + ':' + g.fleets[fi].units.indexOf(rec) : null;
+      },
+      again = list => (list || []).map(gid => (kept.has(gid) ? kept.get(gid) && where(kept.get(gid)) : gid)).filter(Boolean);
+    this.applyResult({ ...land, ...common, alive: again(land.alive), participants: again(land.participants) });
+  }
+
   applyResult(r) {
+    if (r.mode === 'orbital') return this.applyOrbitalResult(r);
     takeBattleGlobalValues(this.story, r.globalValues);
     takeBattlePowers(this.galaxy.players, r.powers);
     replayGalaxyRewards(this.story, r.galaxyRewards);

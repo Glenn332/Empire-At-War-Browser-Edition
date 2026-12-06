@@ -456,7 +456,7 @@ export class SkyBattle {
   // The full battle is fought when a player can fly up into it: alone (a multiplayer battle keeps the small one)
   // and with "Fly up to orbit" on.
   wantsFull() {
-    return !this.net && orbitalWanted() && !this.link?.failed;
+    return !this.net && orbitalWanted(this.game.setup) && !this.link?.failed;
   }
 
   // Over an Orbital Battlefront the space battle is the space game's own (see orbitlink.js), its map laid over the

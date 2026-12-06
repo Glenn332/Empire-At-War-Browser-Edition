@@ -98,7 +98,7 @@ import { storyTypes, scriptTypes } from './game/storyart.js';
 import { openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
 import { showRetreatLine } from './game/retreat.js';
-import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, tacticalCredits } from './game/spacecampaign.js';
+import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, campaignOutcome, tacticalCredits } from './game/spacecampaign.js';
 import { installTacticalBattle, superweaponMusic } from './game/tacticalbattle.js';
 import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
@@ -1775,10 +1775,31 @@ class Game {
   }
 
   campaignVictoryStep() {
+    // (an Orbital Battlefront's space battle: decided, it goes on for whoever is still up here, and its land
+    // battle ends the two together, see orbitgc.js)
+    if (this.setup.orbitalSpace) {
+      if (this.orbitalWin || this.over) return;
+      const was = this.world.winner,
+        outcome = campaignVictoryStep(this);
+      if (!outcome) return;
+      this.orbitalWin = { team: this.world.winner, type: outcome.victoryType };
+      this.world.winner = was;
+      window.parent.game?.shooter?.link?.gc?.spaceDecided(outcome);
+      return;
+    }
     const outcome = campaignVictoryStep(this);
     if (!outcome) return;
     this.campaignOutcome = outcome;
     this.world.onEvent('gameover', { winner: this.world.winner, ready: true });
+  }
+
+  // An Orbital Battlefront's space battle as it ends: its outcome now (what was lost after it was decided too),
+  // with what the treasuries spent up here.
+  orbitalSpaceOutcome() {
+    if (!this.orbitalWin) return null;
+    const out = campaignOutcome(this, this.orbitalWin.team, this.orbitalWin.type);
+    if (this.world.tacticalSessions) out.credits = this.tacticalCredits();
+    return out;
   }
 
   returnToGalaxy() {
@@ -1788,6 +1809,11 @@ class Game {
     if (linkedParent(this)) {
       const result = { ...this.campaignOutcome, storyFlags: this.tacticalStory?.flags.snapshot() };
       linkedParent(this).returnLinkedTactical(result);
+      return;
+    }
+    // (an Orbital Battlefront's space battle: its land battle takes both back to the galaxy, see orbitlink.js)
+    if (this.setup.orbitalSpace) {
+      window.parent.game?.shooter?.link?.spaceReturned?.(this.campaignOutcome || null);
       return;
     }
     const { galaxy, ...result } = this.campaignOutcome || {};
@@ -3526,6 +3552,12 @@ async function boot() {
   if (mpGalaxy) {
     hideSplash();
     await launch(mpGalaxy);
+    return;
+  }
+  // the space battle of a galactic conquest's Orbital Battlefront, run in its land battle's frame (see orbitlink.js)
+  const orbitalSpace = params.has('orbital-space') && window.parent !== window && window.parent.game?.shooter?.link?.spaceSetup;
+  if (orbitalSpace) {
+    await launch(JSON.parse(JSON.stringify(orbitalSpace)));
     return;
   }
   const mpParent = params.has('mp-battle') && mpBattleParent();

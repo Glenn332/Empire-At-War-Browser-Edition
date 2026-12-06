@@ -1345,6 +1345,8 @@ export class LandGame {
     if (!setup.attract) hideSplash();
     $('loading').classList.add('hidden');
     await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
+    // (past the loading screen: the battle is under way)
+    this.begun = true;
     this.bench?.restart();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
@@ -3396,13 +3398,17 @@ export class LandGame {
       }
     } else if (this.invasionBook && !this.over) {
       const winner = invasionWinner(w, this.invasionBook, this.setup.campaign);
+      // (an Orbital Battlefront holds the surface's decision until the space battle overhead is decided too, see
+      // orbitgc.js: it ends the two together)
       if (winner !== null && !this.shooter?.conquestHolds(winner)) {
-        w.winner = this.teams[winner];
-        this.end(w.winner === this.myTeam);
+        if (!this.orbitalHeld(winner)) {
+          w.winner = this.teams[winner];
+          this.end(w.winner === this.myTeam);
+        }
       } else if (this.shooter && this.teams.includes(w.winner)) {
         // Battlefront decided it (a side out of reinforcements and its last stand over): the defender's base
         // buildings still standing don't keep the battle going.
-        this.end(w.winner === this.myTeam);
+        if (!this.orbitalHeld(this.teams.indexOf(w.winner))) this.end(w.winner === this.myTeam);
       }
     } else if (this.observer) {
       if (!this.over && w.winner !== undefined) {
@@ -4705,7 +4711,8 @@ export class LandGame {
           this.world,
           this.invasionBook,
           this.setup.campaign,
-          won ? this.me : this.players.findIndex(p => p.team !== this.myTeam)
+          // (an Orbital Battlefront's surface winner is its own, not the player's, see orbitgc.js)
+          this.landWinner ?? (won ? this.me : this.players.findIndex(p => p.team !== this.myTeam))
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
       if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
@@ -4713,6 +4720,7 @@ export class LandGame {
       if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
+      if (this.campaignOutcome && this.orbitalOutcome) this.campaignOutcome = this.orbitalOutcome(this.campaignOutcome);
       if (ownEnd) {
         this.over = true;
         if (this.netRole === 'host' && this.campaignOutcome && mpBattleParent())
@@ -4727,6 +4735,13 @@ export class LandGame {
     };
     if (this.invasionBook) this.invasionVictory = { left: frames / 30, finish };
     else setTimeout(finish, 2500);
+  }
+
+  // Whether an Orbital Battlefront keeps the battle going past the surface's decision (`winner`, a player index):
+  // its link decides once it is up, and until then the battle waits for it.
+  orbitalHeld(winner) {
+    if (!this.setup.orbital) return false;
+    return this.orbitalHold ? this.orbitalHold(winner) : true;
   }
 
   returnToGalaxy() {

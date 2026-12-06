@@ -8634,10 +8634,10 @@ export class Shooter {
     }
     this.digs?.flush();
     // (the Orbital Battlefront tweak needs the air battle overhead: the space battle is fought there)
-    if (!this.sky && (this.cfg.sky !== false || orbitalWanted()) && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
+    if (!this.sky && (this.cfg.sky !== false || orbitalWanted(this.game.setup)) && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
     // the Orbital Battlefront's space battle, fought alongside in the space game's own frame (single player)
-    if (!this.link && orbitalWanted() && !this.game.shooterNet && !this.netClient && !this.ended) this.link = new OrbitLink(this);
+    if (!this.link && orbitalWanted(this.game.setup) && !this.game.shooterNet && !this.netClient && !this.ended) this.link = new OrbitLink(this);
     this.link?.frame();
     this.musicStep(dt);
   }

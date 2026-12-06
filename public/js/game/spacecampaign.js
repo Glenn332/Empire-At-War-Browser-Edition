@@ -247,11 +247,16 @@ export function campaignVictoryStep(game) {
   const result = game.tacticalVictory.update(game.world.tacticalSuperweapons.disableDepth, () => campaignCheck(game));
   if (!result) return null;
   game.world.winner = result.team;
+  return campaignOutcome(game, result.team, result.type);
+}
+
+// The battle's outcome as it stands, `team` the winner, `type` how it won.
+export function campaignOutcome(game, team, type) {
   return {
-    ...battleResult(game.world, game.campaignBook, game.setup.campaign, result.team.id),
+    ...battleResult(game.world, game.campaignBook, game.setup.campaign, team.id),
     ...game.tacticalCampaign?.result(game.campaignBook),
     sides: game.setup.teamFactions.slice(),
-    victoryType: result.type,
+    victoryType: type,
     globalValues: plainGlobalValues(game.scripts?.values),
     ...(game.world.powerOverrides ? { powers: game.world.powerOverrides } : {}),
     ...(game.tacticalStory?.galaxyRewards?.length ? { galaxyRewards: game.tacticalStory.galaxyRewards.slice() } : {})

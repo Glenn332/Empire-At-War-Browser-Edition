@@ -16,10 +16,14 @@ import { OrbitEntry } from './orbitentry.js';
 import { OrbitCockpit } from './orbitcockpit.js';
 import { OrbitMaps } from './orbitmaps.js';
 import { OrbitDogfight } from './orbitdogfight.js';
+import { OrbitGC } from './orbitgc.js';
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
 
-export const orbitalWanted = () => new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
+// Whether a land battle is an Orbital Battlefront: a galactic conquest battle is when the galaxy made it one (see
+// galactic.js orbitalWanted), any other land battle by the option or the page's address.
+export const orbitalWanted = setup =>
+  setup?.campaign ? !!setup.orbital : new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
 
 // the eye's height over the ground (world units) up to which the battlefield's fog stays as the map has it; higher
 // up (a craft from space flies well over the land battle's own fliers) the fog moves out with it, so the battle
@@ -67,6 +71,8 @@ export class OrbitLink {
     this.cockpit = new OrbitCockpit(this);
     this.maps = new OrbitMaps(this);
     this.dogfight = new OrbitDogfight(this);
+    // (a galactic conquest battle: the two decided together, see orbitgc.js)
+    this.gc = shooter.game.setup.campaign?.orbital ? new OrbitGC(this) : null;
     this.watching = false;
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
@@ -111,9 +117,12 @@ export class OrbitLink {
     if (new URLSearchParams(location.search).has('webgl')) q.set('webgl', '');
     // the planet's own space map, when the install has one (the space game falls back to its usual map)
     if (planet) q.set('map', planet);
+    // (a galactic conquest battle: the campaign's own space battle, its fleets and station, handed to the frame
+    // as it starts, see main.js)
+    this.spaceSetup = this.game.setup.campaign?.orbital?.space || null;
     const frame = document.createElement('iframe');
     frame.className = 'orbit-frame';
-    frame.src = `${location.pathname}?${q.toString().replace(/=(&|$)/g, '$1')}`;
+    frame.src = this.spaceSetup ? `${location.pathname}?orbital-space` : `${location.pathname}?${q.toString().replace(/=(&|$)/g, '$1')}`;
     frame.setAttribute('allow', 'autoplay; fullscreen; pointer-lock');
     document.body.appendChild(frame);
     this.frameEl = frame;
@@ -139,6 +148,8 @@ export class OrbitLink {
 
   joined(space) {
     this.space = space;
+    // (held until the land battle is past its loading screen: the two start together)
+    if (!this.game.begun) space.paused = true;
     this.muteSpace(true);
     this.backButton();
     this.reachModules();
@@ -254,6 +265,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     // (both battles' maps, the space one waiting while it loads)
     this.maps.frame();
     if (!this.ready || !this.backEl) return;
+    this.syncPause();
     this.craft.frame(dt);
     this.air.frame();
     this.ride.frame(dt);
@@ -261,6 +273,15 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.cockpit.frame(dt);
     const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
+  }
+
+  // The two battles pause together: as the one the player is in does (its menu, its briefing before the start),
+  // so does the other.
+  syncPause() {
+    const lead = this.inSpace ? this.space : this.game,
+      other = this.inSpace ? this.game : this.space,
+      held = !!lead.paused || !this.game.begun;
+    if (!!other.paused !== held) other.paused = held;
   }
 
   dispose() {
@@ -272,6 +293,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.cockpit.dispose();
     this.maps.dispose();
     this.dogfight.dispose();
+    this.gc?.dispose();
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     if (this.game.fogLift) this.game.fogLift = null;
     this.frameEl?.remove();
