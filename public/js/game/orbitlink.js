@@ -234,6 +234,11 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.inSpace = true;
     shooter.panel.style.display = 'none';
     shooter.hud.style.visibility = 'hidden';
+    // (the battle's opening card, if the player went up before it was over: it is over)
+    if (shooter.introAt && shooter.introEl) {
+      shooter.introUntil = Math.min(shooter.introUntil || 0, performance.now());
+      shooter.introEl.style.display = 'none';
+    }
     if (document.pointerLockElement) document.exitPointerLock?.();
     this.frameEl.contentWindow.orbitalHidden = false;
     this.frameEl.classList.add('shown');
@@ -283,11 +288,10 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.maps.frame();
     if (!this.ready || !this.backEl) return;
     this.syncPause();
-    // (a fighter flown between the battles, and the squadrons sent down: the host's battles)
-    if (this.host) {
-      this.craft.frame(dt);
-      this.air.frame();
-    }
+    // (a fighter flown between the battles: every player's own, the host making the change in both battles for
+    // the others, see orbitcraft.js; the squadrons sent down: the host's battles)
+    this.craft.frame(dt);
+    if (this.host) this.air.frame();
     this.ride.frame(dt);
     this.entry.frame();
     this.cockpit.frame(dt);

@@ -17,17 +17,19 @@ import { FIGHTER } from './spaceshooter.js';
 // nose down it must be (radians), where the hint first shows and where the planet's air starts (space units from
 // the limit: from there down the craft comes into it as a drop ship does on its way down, see orbitentry.js, and
 // out of it again climbing back up; at `edge` it is in the cloud the land battle is under at first), and how far
-// past the craft the eye keeps clear of the air (times the camera's distance to it)
+// past the craft the eye keeps clear of the air (times the camera's distance to it), and how long (s) a dive that did
+// not happen waits before the next try
 // CLIMB: how near the ceiling (world units) and how far nose up (the flier's pitch) the climb counts, how long it
 // must be held (s), how far under the ceiling the hint and the cloud start (`hint`), how far into the cloud above
 // the ceiling takes the craft before the climb is held (`deck`, of the way: the rest is the hold), where the craft
 // comes out in space (space units up from the bottom limit, its nose up, and at least `inside` times the battle's
 // turn-back margin in from its edges), how high over the ground a craft from space flies (`ceil`: well over the
 // land fliers' own ceiling and over the capital ships drawn above the battlefield, room to fight up there before
-// the cloud), and how far under the cloud a craft coming down from space starts (`arrive`)
+// the cloud), how far under the cloud a craft coming down from space starts (`arrive`), and how long (s) another
+// player's page in multiplayer waits at most for its craft to come back into its copy of the space battle (`wait`)
 
-const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3 };
-export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45, ceil: 3000, arrive: 100 };
+const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3, retry: 2 };
+export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45, ceil: 3000, arrive: 100, wait: 120 };
 
 const CUE_CSS = `
 .orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
@@ -164,7 +166,8 @@ export class OrbitCraft {
     else E.stop(this);
     // (no boosting through the cloud: it is passed at the craft's own pace)
     ss.noBoost = E.clouded();
-    if (below < DIVE.edge && (u.pitch || 0) < DIVE.nose) return this.dive(ss, u);
+    // (after a dive the host turned down, a moment before asking again)
+    if (below < DIVE.edge && (u.pitch || 0) < DIVE.nose && !(performance.now() < this.retryAt)) return this.dive(ss, u);
     this.cue(below < DIVE.hint && (u.pitch || 0) < 0.1 ? 'The planet below: dive to fight over the surface' : null, 1 - below / DIVE.hint);
   }
 
@@ -200,8 +203,13 @@ export class OrbitCraft {
         ceil: CLIMB.ceil
       };
     try {
-      const v = await this.flyIn(type, at, heading, wear, fly);
-      if (!v) return;
+      // (another player's page in multiplayer: the host takes the craft out of its space battle and makes it over the
+      // battlefield, with this player in it, see remoteDown)
+      const v = this.link.host ? await this.flyIn(type, at, heading, wear, fly) : await this.netFlyIn(ss, u, at, heading, wear, fly);
+      if (!v) {
+        this.retryAt = performance.now() + DIVE.retry * 1000;
+        return;
+      }
       v.fromSpace = from;
       // out of the space battle: the craft left it (its copy over the battlefield goes quietly, see skymirror.js)
       u.leftSpace = true;
@@ -243,11 +251,19 @@ export class OrbitCraft {
     v.health = Math.max(1, v.maxHealth * wear.health);
     if (v.maxShield > 0) v.shield = v.maxShield * wear.shield;
     shooter.possess(pilot.squad, pilot, false);
+    return this.takeOver(v, heading, fly);
+  }
+
+  // The player at the controls of craft `v` over the battlefield (in it already): flown as in space, high up and
+  // nose down.
+  takeOver(v, heading, fly) {
+    const shooter = this.link.shooter,
+      w = shooter.world;
     if (fly) {
       v.handling = new SpaceFlight(fly);
       this.link.cockpit.attach(v, v.handling);
     }
-    shooter.drive(squad);
+    shooter.drive(v.squad);
     v.z = heightAt(w.terrain, v.x, v.y) + (v.handling ? v.handling.ceil - CLIMB.hint - CLIMB.arrive : AIR.ceil);
     v.heading = heading;
     shooter.yaw = heading;
@@ -257,6 +273,72 @@ export class OrbitCraft {
     A.pitch = -0.4;
     A.v = v.speed * AIR.cruise;
     return v;
+  }
+
+  // Another player's page: the host makes the craft over the battlefield and seats this player in it (see
+  // remoteDown); this page takes its controls.
+  async netFlyIn(ss, u, at, heading, wear, fly) {
+    const shooter = this.link.shooter,
+      N = shooter.game.shooterNet,
+      id = this.link.space.spaceNet?.hostId(u);
+    if (!N || id === undefined) return null;
+    // (let go of the space craft as soon as the host says yes: its going from the space battle is no death)
+    const got = await N.requestOrbit({ a: 'down', id, x: Math.round(at.x), y: Math.round(at.y), h: Math.round(heading * 1000) / 1000, hp: wear.health, sp: wear.shield }, () => {
+      u.leftSpace = true;
+      if (ss.me === u) ss.leave();
+    });
+    const pilot = got?.unit,
+      v = got?.v;
+    if (!pilot || !v || v.dead) return null;
+    const classes = shooter.classes(),
+      foot = classes.find(c => !c.hero && !c.heroSpawn && !c.vehicle);
+    shooter.role = foot ? shooter.roleOf(foot, classes) : 'trooper';
+    shooter.possess(pilot.squad, pilot, false);
+    return this.takeOver(v, heading, fly);
+  }
+
+  // The multiplayer host, for another player's fighter diving out of the space battle (the dive as their page saw
+  // it): out of the space battle, and over the battlefield under where it was, with the player in it as a deploy
+  // into a vehicle seats them (see shooter.js remoteDeploy). The pilot, or null.
+  async remoteDown(peer, m) {
+    const link = this.link,
+      shooter = link.shooter,
+      SN = link.space?.spaceNet,
+      R = SN?.remote.get(peer),
+      e = R?.ent,
+      u = R?.me,
+      battle = this.battle;
+    if (!u || u.dead || !u.isFighter || u.id !== +m.id || !battle || !link.ready) return null;
+    const had = shooter.remotes.get(peer);
+    if (had && !had.dead) return null;
+    const type = landTypeOf(db.type(u.type.name)),
+      w = shooter.world,
+      top = (w.n - 1) * 20,
+      side = shooter.peerSide(peer),
+      num = (v, d) => (Number.isFinite(+v) ? +v : d);
+    if (!type) return null;
+    const x = clamp(num(m.x, 0), 200, top - 200),
+      y = clamp(num(m.y, 0), 200, top - 200),
+      heading = num(m.h, 0),
+      squad = shooter.single(await shooter.spawnKept(type.name, x, y, heading, side)),
+      v = squad?.members?.[0];
+    if (!v) return null;
+    v.health = Math.max(1, v.maxHealth * clamp(num(m.hp, 1), 0, 1));
+    if (v.maxShield > 0) v.shield = v.maxShield * clamp(num(m.sp, 1), 0, 1);
+    v.z = heightAt(w.terrain, v.x, v.y) + CLIMB.ceil - CLIMB.hint - CLIMB.arrive;
+    v.heading = heading;
+    v.fromSpace = { type: e?.isSquad ? e.type : u.type, name: e?.name || '' };
+    const foot = shooter.classes(side).find(c => !c.hero && !c.heroSpawn && !c.vehicle),
+      pilot = await shooter.remoteDeploy(peer, foot ? foot.company.name : '', x, y, shooter.game.shooterNet.idOf(v));
+    if (!pilot || v.dead) {
+      shooter.discard(squad);
+      return null;
+    }
+    // out of the space battle (its copy over the battlefield goes quietly, see skymirror.js)
+    SN.free(peer);
+    u.leftSpace = true;
+    link.space.world.removeUnit(u);
+    return pilot;
   }
 
   // ---- up ----
@@ -304,27 +386,97 @@ export class OrbitCraft {
     if (!from?.type) return this.cue(null);
     this.cue(null);
     this.link.entry.rise(0);
+    if (!link.host) return this.netClimb(v, ss);
     if (ss.state !== 'deploy') ss.leave();
-    const q = w.spawn(from.type, link.space.human, at.x, at.y, heading);
+    const q = this.backUp(w, from.type, link.space.human, at, heading, -lim, wear);
+    if (!q) return;
+    shooter.departed();
+    this.toSpace(ss, q);
+  }
+
+  // The craft that went down, back in space battle `w` for `player` at `at`, nose up over the battle's bottom limit
+  // (`low`), with its wear: the one craft of its squadron (the others stayed up there).
+  backUp(w, type, player, at, heading, low, wear) {
+    const q = w.spawn(type, player, at.x, at.y, heading);
     const craft = q?.isSquad ? q.fighters[0] : q;
-    if (!craft) return;
-    // the one craft that went down comes back (its squadron's others stayed in the space battle)
+    if (!craft) return null;
     if (q.isSquad) {
       for (const other of q.fighters.slice(1)) w.removeUnit(other);
       q.fighters.length = 1;
     }
-    craft.z = -lim + CLIMB.out;
+    craft.z = low + CLIMB.out;
     craft.pitch = CLIMB.pitch;
     craft.roll = 0;
     craft.speed = craft.maxSpeed || 0;
     craft.health = Math.max(1, craft.maxHealth * wear.health);
     if (craft.maxShield > 0) craft.shield = craft.maxShield * wear.shield;
-    shooter.departed();
-    link.goSpace();
+    return q;
+  }
+
+  // the player off the battlefield and at the controls of `q` in the space battle
+  toSpace(ss, q) {
+    this.link.goSpace();
     // (the battle area's edge timer from the dive down is over: the craft comes back well inside it)
     ss.oobAt = 0;
     if (ss.warnings) ss.warnings.edge = false;
     ss.take(q);
+  }
+
+  // Another player's page: the host puts the craft back in its space battle under this player's control (see
+  // remoteUp); this page takes it there once its copy of the battle has it.
+  async netClimb(v, ss) {
+    const link = this.link,
+      shooter = link.shooter,
+      N = shooter.game.shooterNet,
+      SN = link.space.spaceNet;
+    if (!N || !SN || this.busy) return;
+    this.busy = true;
+    try {
+      const id = await N.requestOrbit({ a: 'up' });
+      if (!id) return;
+      // (off the battlefield at once, as the host has it; the craft is taken once this page's copy of the space
+      // battle has it)
+      if (ss.state !== 'deploy') ss.leave();
+      shooter.departed();
+      link.goSpace();
+      let q = null;
+      for (let i = 0; i < CLIMB.wait * 20 && !q && link.inSpace && !ss.me && !link.game.over; i++) {
+        q = SN.mirror?.byW?.get(id) || null;
+        if (!q) await new Promise(r => setTimeout(r, 50));
+      }
+      // (unless the player took another craft up there meanwhile)
+      if (q && !ss.me) this.toSpace(ss, q);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // The multiplayer host, for another player's craft climbing out from over the battlefield: off the battlefield
+  // (the craft and its pilot), and back in the space battle above where it left, theirs to fly. Its id there, or 0.
+  remoteUp(peer) {
+    const link = this.link,
+      shooter = link.shooter,
+      SN = link.space?.spaceNet,
+      pilot = shooter.remotes.get(peer),
+      q = pilot?.remote?.ride,
+      v = q?.members?.[0],
+      battle = this.battle;
+    if (!SN || !battle || !v || v.dead || !v.fromSpace?.type) return 0;
+    const ss = link.space.spaceShooter,
+      w = link.space.world,
+      { z: lim, edge } = ss.flightLimits,
+      m = edge * CLIMB.inside,
+      under = battle.spaceUnder(v.x, v.y),
+      at = { x: clamp(under.x, w.min.x + m, w.max.x - m), y: clamp(under.y, w.min.y + m, w.max.y - m) },
+      wear = { health: v.maxHealth > 0 ? v.health / v.maxHealth : 1, shield: v.maxShield > 0 ? (v.shield || 0) / v.maxShield : 1 },
+      up = this.backUp(w, v.fromSpace.type, SN.playerOf(peer), at, v.heading - battle.theta, -lim, wear);
+    if (!up) return 0;
+    shooter.remoteExit(peer);
+    shooter.remotes.delete(peer);
+    if (pilot.squad) shooter.discard(pilot.squad);
+    shooter.discard(q);
+    SN.take(peer, up);
+    return up.id;
   }
 
   // ---- hints ----

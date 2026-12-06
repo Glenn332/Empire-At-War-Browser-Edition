@@ -168,6 +168,7 @@ export class ShooterNet {
       this.session.send(from, got ? { k: 'sh-in', r: m.r, ok: 1, seat: got.seat, id: this.idOf(got.id) } : { k: 'sh-in', r: m.r, ok: 0 });
     }
     else if (m.k === 'sh-deploy') this.deployFor(from, m);
+    else if (m.k === 'sh-orb') this.orbitFor(from, m);
     else if (m.k === 'sh-cmd') this.game.shooter?.ov?.remoteCommand(from, m.cmd);
     else if (m.k === 'sh-free') this.game.shooter?.ov?.remoteFree(from);
     else if (m.k === 'sh-take') {
@@ -197,6 +198,60 @@ export class ShooterNet {
     const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
     if (u) sh.names.set(u, this.peerName(from));
     this.session.send(from, { k: 'sh-you', id: u ? this.idOf(u) : 0, r: m.r });
+  }
+
+  // An Orbital Battlefront: another player's fighter diving out of the space battle to fly over the battlefield,
+  // or climbing back up (see orbitcraft.js remoteDown and remoteUp). Down answers as a deploy does, with the craft;
+  // up with the craft's id in the space battle.
+  async orbitFor(from, m) {
+    const sh = this.game.shooter,
+      C = sh?.link?.craft;
+    if (m.a === 'up') {
+      const id = C ? C.remoteUp(from) : 0;
+      this.session.send(from, { k: 'sh-orbup', id: id || 0, r: m.r });
+      return;
+    }
+    const u = C ? await C.remoteDown(from, m) : null,
+      v = u && u.inside;
+    if (u) sh.names.set(u, this.peerName(from));
+    this.session.send(from, { k: 'sh-you', id: u ? this.idOf(u) : 0, v: v ? this.idOf(v) : 0, r: m.r });
+  }
+
+  // this page's player's fighter between the two battles of an Orbital Battlefront (see orbitFor): down, the
+  // pilot and craft once both are here, else null (`yes` called the moment the host agrees); up, the craft's id in
+  // the space battle, else 0
+  requestOrbit(m, yes = null) {
+    const r = (this.req = (this.req || 0) + 1);
+    this.session.send(0, { k: 'sh-orb', ...m, r });
+    const until = performance.now() + SEND.wait * 1000;
+    if (m.a === 'up')
+      return new Promise(res => {
+        this.wantUp = { r, res };
+        setTimeout(() => {
+          if (this.wantUp?.r !== r) return;
+          this.wantUp = null;
+          res(0);
+        }, SEND.wait * 1000);
+      });
+    this.wantYou = { r, id: null, v: 0, yes };
+    return new Promise(res => {
+      const look = () => {
+        const W = this.wantYou;
+        if (!W || W.r !== r || W.id === 0) return res(null);
+        const u = W.id ? this.byId.get(W.id) : null,
+          v = W.v ? this.byId.get(W.v) : null;
+        if (u && !u.dead && v && !v.dead) {
+          this.wantYou = null;
+          return res({ unit: u, v });
+        }
+        if (performance.now() > until) {
+          this.wantYou = null;
+          return res(null);
+        }
+        setTimeout(look, 50);
+      };
+      look();
+    });
   }
 
   credit(peer, m) {
@@ -425,9 +480,19 @@ export class ShooterNet {
     else if (m.k === 'sh-you' && this.wantYou && this.wantYou.r === m.r) {
       this.wantYou.seat = String(m.seat || '');
       this.wantYou.id = +m.id || 0;
+      if ('v' in this.wantYou) this.wantYou.v = +m.v || 0;
+      // (said at once: the host has made the change)
+      const yes = this.wantYou.id ? this.wantYou.yes : null;
+      this.wantYou.yes = null;
+      yes?.();
     }
     else if (m.k === 'sh-cr') this.game.shooter?.netCredit(m);
     else if (m.k === 'sh-rp') this.game.shooter?.waves?.netPos(m);
+    else if (m.k === 'sh-orbup' && this.wantUp && this.wantUp.r === m.r) {
+      const W = this.wantUp;
+      this.wantUp = null;
+      W.res(+m.id || 0);
+    }
     else if (m.k === 'sh-drop') {
       // (a wave still in the space battle: the host is still bringing this player down, so keep waiting for it)
       if (this.wantYou && m.st !== 'out') this.wantYou.until = Math.max(this.wantYou.until || 0, performance.now() + 60000);
