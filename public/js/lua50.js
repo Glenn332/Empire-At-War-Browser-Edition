@@ -250,7 +250,8 @@ function translate(f, depth, ups) {
         break;
       }
       case 10:
-        emit(`${R(A)} = {}`);
+        // keep the constructor's size hint: Lua 5.0 sizes the table up front, which decides its traversal order
+        emit(B || C ? `${R(A)} = __newtable50(${(B & 7) << (B >> 3)}, ${C})` : `${R(A)} = {}`);
         break;
       case 11:
         flush();

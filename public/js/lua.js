@@ -1,16 +1,22 @@
 import { simRandom } from './game/simrandom.js';
+import { hintTable, installLua50Tables, lua50Order } from './lua50table.js';
 
 let F = null;
 export async function loadFengari() {
   if (F) return F;
-  if (globalThis.fengari) return (F = globalThis.fengari);
+  if (globalThis.fengari) {
+    installLua50Tables(globalThis.fengariLtable);
+    return (F = globalThis.fengari);
+  }
   if (typeof WorkerGlobalScope !== 'undefined') {
     const text = await (await fetch(new URL('../vendor/fengari/fengari-web.js', import.meta.url))).text();
     new Function('window', text)(globalThis);
+    installLua50Tables(globalThis.fengariLtable);
     return (F = globalThis.fengari);
   }
   if (typeof document === 'undefined') {
     const m = await import('fengari');
+    installLua50Tables((await import('fengari/src/ltable.js')).default);
     return (F = m.default || m);
   }
   await new Promise((res, rej) => {
@@ -20,6 +26,7 @@ export async function loadFengari() {
     s.onerror = () => rej(new Error('the Lua machine did not load'));
     document.head.appendChild(s);
   });
+  installLua50Tables(globalThis.fengariLtable);
   return (F = globalThis.fengari);
 }
 
@@ -155,6 +162,13 @@ export class LuaVM {
         'debug = { traceback = debug.traceback }; package.loaded.io = nil; package.loaded.os = os; package.loaded.debug = debug',
       'sandbox'
     );
+    // a table from a compiled Lua 5.0 constructor, with that constructor's array size and node size hint (see lua50.js)
+    lua.lua_pushjsfunction(L, L2 => {
+      lua.lua_newtable(L2);
+      hintTable(lua.lua_topointer(L2, -1), lua.lua_tointeger(L2, 1), lua.lua_tointeger(L2, 2));
+      return 1;
+    });
+    lua.lua_setglobal(L, this.str('__newtable50'));
     lua.lua_getglobal(L, this.str('math'));
     lua.lua_pushjsfunction(L, L2 => {
       const n = lua.lua_gettop(L2),
@@ -449,6 +463,13 @@ export class LuaVM {
     lua.lua_pushjsclosure(
       L,
       L2 => {
+        // A table laid out as Lua 5.0 lays it out walks in that order, array part first, like the engine's pairs.
+        if (lua.lua_type(L2, 1) === lua.LUA_TTABLE && lua50Order(lua.lua_topointer(L2, 1))) {
+          lua.lua_pushvalue(L2, up(2));
+          lua.lua_pushvalue(L2, 1);
+          lua.lua_pushnil(L2);
+          return 3;
+        }
         lua.lua_len(L2, 1);
         const count = lua.lua_tointeger(L2, -1);
         lua.lua_pop(L2, 1);
