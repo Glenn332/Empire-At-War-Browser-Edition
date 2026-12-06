@@ -8,6 +8,8 @@ import { buildsFor, isHeroCompany } from './land.js';
 // A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
 // longest flight (s)
 const LAUNCH = { speed: 320, min: 4, max: 14 };
+// how often the host tells another player riding a wave through the space battle where its transport is (s)
+const DROP_NET = 0.1;
 const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], detour: 1.8, slack: 60, linger: 2.5, out: 12 },
   ROOM = { send: 0.1, shake: 0.012, fov: 70 },
   _c = new THREE.Vector3(),
@@ -146,6 +148,7 @@ export class ShuttleWaves {
     }
     this.shield();
     this.keepClear();
+    this.sendDrops();
     for (const F of this.flights.values()) {
       if (F.inside.size && now >= F.forceAt) for (const e of [...F.inside.keys()]) this.riderOut(F, e, null);
       if (F.gone || (F.t && (F.t.craft?.gone || F.t.craft?.dead) && !F.inside.size)) this.flights.delete(F.key);
@@ -252,6 +255,75 @@ export class ShuttleWaves {
     this.turn = ((this.turn ?? -1) + 1) % zones.length;
     const drops = this.hostDrops();
     return (drops && drops.safestZone(side, zones, this.turn)) || zones[this.turn];
+  }
+
+  // A multiplayer Orbital Battlefront's host: every other player riding a wave still in the space battle hears
+  // where its transport is (its stage, the seconds to its launch, its way in out of hyperspace and its dive), to
+  // ride it there on their own page (see orbitride.js); and once it is out of it.
+  sendDrops() {
+    const N = this.sh.game.shooterNet,
+      drops = N && N.role === 'host' ? this.hostDrops() : null;
+    if (!drops) return;
+    const now = performance.now();
+    if (now < (this.dropAt || 0)) return;
+    this.dropAt = now + DROP_NET * 1000;
+    const sent = (this.dropPeers ||= new Map()),
+      live = new Set();
+    for (const D of drops.drops) {
+      const F = D.F,
+        peers = F.load.filter(e => e.who !== 'bot' && e.who !== 'me').map(e => e.who);
+      if (!peers.length || !F.away) continue;
+      live.add(F.key);
+      sent.set(F.key, peers);
+      const u = D.unit && !D.unit.dead ? D.unit : null,
+        // (the host's own screen hides only a transport the host rides in)
+        hid = u?.ridden,
+        at = F.away(),
+        h = u?.hyper;
+      if (u && !F.load.some(e => e.who === 'me')) u.ridden = hid;
+      const m = {
+        k: 'sh-drop',
+        key: F.key,
+        id: u ? u.id : 0,
+        st: D.stage,
+        at: [Math.round(at.x), Math.round(at.y), Math.round(at.z)],
+        l: at.launch,
+        H: Math.round((F.H || 12) * 100) / 100,
+        f: Math.round(F.face * 100) / 100,
+        hy: h ? [h.f, Math.round(h.h * 1000) / 1000, h.shown ? 1 : 0] : 0,
+        dv: u?.diving ? Math.round(u.diving.t * 100) / 100 : -1,
+        p: Math.round((u?.pitch || 0) * 1000) / 1000,
+        o: F.o ? [Math.round(F.o.x), Math.round(F.o.y)] : 0
+      };
+      for (const p of peers) N.session.send(p, m);
+    }
+    for (const [key, peers] of sent)
+      if (!live.has(key)) {
+        const F = this.flights.get(key);
+        for (const p of peers) N.session.send(p, { k: 'sh-drop', key, st: 'out', left: F && !F.gone ? 1 : 0 });
+        sent.delete(key);
+      }
+  }
+
+  // Another player's page: what the host said of the transport its wave is in (see sendDrops).
+  netDrop(m) {
+    const key = +m.key;
+    if (!Number.isFinite(key)) return;
+    const N = (this.netDrops ||= new Map()).get(key) || {};
+    N.m = m;
+    N.at = performance.now();
+    this.netDrops.set(key, N);
+  }
+
+  // Where the bay of the wave this page's player rides on another's battle is while it is still in space: as the host
+  // has it, then where it last was until the landing shuttle comes.
+  netAway(R) {
+    const N = !R.F && this.netDrops?.get(R.key);
+    if (!N) return null;
+    const m = N.m;
+    if (m.st !== 'out' && Array.isArray(m.at) && m.at.every(Number.isFinite)) N.last = { x: m.at[0], y: m.at[1], z: m.at[2], launch: +m.l || 0 };
+    if (Array.isArray(m.o) && m.o.every(Number.isFinite)) N.o = { x: m.o[0], y: m.o[1] };
+    return N.last ? { ...N.last, launch: m.st === 'out' ? 0 : N.last.launch } : null;
   }
 
   // The drops through a full space battle overhead (see orbitdrops.js), on the page that runs the battle (alone, or
@@ -560,10 +632,8 @@ export class ShuttleWaves {
       });
     };
     // over a full space battle the wave flies through it first (see orbitdrops.js), and is lost if shot down there
-    // (in multiplayer a wave carrying another player's soldier lands at once: only the host's page rides through
-    // the space battle)
-    const remote = F.load.some(e => e.who !== 'bot' && e.who !== 'me'),
-      drops = !remote && this.hostDrops();
+    // (in multiplayer the host flies it; another player riding it is told where it is, see sendDrops)
+    const drops = this.hostDrops();
     const sent =
       drops &&
       drops.send(F, comp, hold, {
@@ -700,6 +770,7 @@ export class ShuttleWaves {
     if (!R) return;
     this.room = null;
     this.rideKey = 0;
+    this.netDrops?.delete(R.key);
     const craft = R.F ? R.F.t : R.V;
     if (craft && craft.holder) {
       const at = R.bay ? R.bay.group.position : craft.holder.position;
@@ -757,13 +828,15 @@ export class ShuttleWaves {
     }
     const craft = this.craftOf(R),
       // a wave still in space (over an Orbital Battlefront, see orbitdrops.js): the bay rides where it is
-      away = !craft && R.F?.away ? R.F.away() : null;
+      // (on another player's page, as the host has it)
+      away = craft ? null : R.F ? (R.F.away ? R.F.away() : null) : this.netAway(R);
     if (!craft && !away) return true;
     if (!R.bay) {
       const own = R.F ? R.F.load.find(e => e.who === 'me') : null,
-        cls = own?.unit || (sh.pick && sh.pick.unit);
-      R.bay = new TroopBay(w, R.F ? R.F.side : sh.me, R.F?.H || R.V?.H || this.heightOf(this.seatType(cls)));
-      R.face = R.F ? R.F.face : craft.heading;
+        cls = own?.unit || (sh.pick && sh.pick.unit),
+        heard = !R.F ? this.netDrops?.get(R.key)?.m : null;
+      R.bay = new TroopBay(w, R.F ? R.F.side : sh.me, R.F?.H || R.V?.H || +heard?.H || this.heightOf(this.seatType(cls)));
+      R.face = R.F ? R.F.face : craft ? craft.heading : Number.isFinite(+heard?.f) ? +heard.f : sh.yaw;
       sh.yaw = R.face + Math.PI;
       sh.pitch = -0.05;
     }
@@ -827,7 +900,8 @@ export class ShuttleWaves {
     v.y = c.y;
     if (w.time >= (R.screenAt || 0)) {
       R.screenAt = w.time + 0.25;
-      const lz = R.F ? R.F.o : { x: craft.x, y: craft.y },
+      // (another player's page, its wave still in space: the landing zone as the host has it)
+      const lz = R.F ? R.F.o : craft ? { x: craft.x, y: craft.y } : this.netDrops?.get(R.key)?.o || c,
         n = R.F ? R.F.load.length : (R.V?.seats || []).length,
         launch = away ? away.launch : this.netLaunch(R);
       bay.screen(
@@ -920,8 +994,10 @@ export class ShuttleWaves {
 
   syncSeats(R) {
     const bay = R.bay,
-      list = R.F ? R.F.load.map(e => [e.sid, this.seatName(e), e.who === 'bot' ? 0 : 1]) : R.V?.seats || [],
-      stood = R.F ? R.F.stood : (R.V.stood ||= new Set()),
+      // (a wave still in space on another player's page: as the host seated it)
+      V = R.V || this.visuals.get(R.key),
+      list = R.F ? R.F.load.map(e => [e.sid, this.seatName(e), e.who === 'bot' ? 0 : 1]) : V?.seats || [],
+      stood = R.F ? R.F.stood : V ? (V.stood ||= new Set()) : new Set(),
       want = new Set(),
       mine = R.F ? 'h' : this.rideId;
     for (const [sid, name, human] of list) {
@@ -930,7 +1006,7 @@ export class ShuttleWaves {
       if (!name) continue;
       if (human) {
         if (!bay.avatars.has(sid)) bay.avatar(sid, name);
-        const p = R.F ? R.F.pos.get(sid) : R.V?.pos?.get(sid);
+        const p = R.F ? R.F.pos.get(sid) : V?.pos?.get(sid);
         if (p) bay.moveAvatar(sid, p.x, p.y, p.h, p.m);
       } else if (!bay.sitters.has(sid) && !stood.has(sid) && !bay.left.has(sid)) bay.sit(sid, name, String(R.key));
     }

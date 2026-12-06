@@ -428,6 +428,11 @@ export class ShooterNet {
     }
     else if (m.k === 'sh-cr') this.game.shooter?.netCredit(m);
     else if (m.k === 'sh-rp') this.game.shooter?.waves?.netPos(m);
+    else if (m.k === 'sh-drop') {
+      // (a wave still in the space battle: the host is still bringing this player down, so keep waiting for it)
+      if (this.wantYou && m.st !== 'out') this.wantYou.until = Math.max(this.wantYou.until || 0, performance.now() + 60000);
+      this.game.shooter?.waves?.netDrop(m);
+    }
     else if (m.k === 'sh-q' && this.wantYou && this.wantYou.r === m.r) {
       const sh = this.game.shooter;
       this.wantYou.until = performance.now() + 120000;

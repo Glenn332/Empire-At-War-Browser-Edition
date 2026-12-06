@@ -21,6 +21,9 @@ const BAY = { floor: 0.5, near: 0.3, lean: 0.25, bank: 0.42, turns: 0.12 };
 // the bay keeps its own length round the eye clear of it (`inner` times), and shakes in the heat of entry.
 const INNER = 1.1;
 
+// (the space battle's ticks a second: how far another player's page carries the host's hyperspace frames on)
+const TICKS = 30;
+
 export class OrbitRide {
   constructor(link) {
     this.link = link;
@@ -35,9 +38,72 @@ export class OrbitRide {
   drop() {
     const R = this.shooter.waves?.room,
       drops = this.shooter.sky?.space?.drops;
-    if (!R?.F || !R.bay || !drops || !this.link.lib || this.link.inSpace) return null;
+    if (!R?.bay || !this.link.lib || this.link.inSpace) return null;
+    if (!R.F) return this.netDrop(R);
+    if (!drops) return null;
     const D = drops.drops.find(d => d.F === R.F);
     return D && D.unit && !D.unit.dead && (D.stage === 'hold' || D.stage === 'fly' || D.stage === 'dive') ? D : null;
+  }
+
+  // On another player's page in multiplayer the host flies the wave (see shuttle.js sendDrops): its transport is
+  // this page's copy of it in the space battle, its stage, launch, way out of hyperspace and dive as the host told
+  // them (carried on between the host's word). Null once it is out of the space battle (the land battle takes over,
+  // as alone) or before it is there.
+  netDrop(R) {
+    const N = this.shooter.waves.netDrops?.get(R.key),
+      m = N?.m;
+    if (!m) return null;
+    if (m.st === 'out') {
+      if (this.on && this.on.D === N.D) this.on.unit.leftSpace = !!m.left;
+      return null;
+    }
+    if (m.st !== 'hold' && m.st !== 'fly' && m.st !== 'dive') return null;
+    const space = this.link.world;
+    let real = N.real;
+    // (this page's copy of the host's battle knows the host's units by the host's own ids, see spacemirror.js)
+    if (!real || real.dead || N.realId !== m.id || !space.units.includes(real)) {
+      const got = this.link.space.mirror?.byW?.get(m.id);
+      real = N.real = got && !got.dead && space.units.includes(got) ? got : null;
+      N.realId = m.id;
+    }
+    if (!real) {
+      // (gone from this page's copy a moment before the host's word that it is out: carried on in its dive)
+      if (!N.D || this.on?.D !== N.D || m.st !== 'dive') return null;
+      if (N.unit.diving) N.unit.diving.t = m.dv + (performance.now() - N.at) / 1000;
+      return N.D;
+    }
+    // (its hull is the bay's inside: not drawn round the rider, as alone)
+    real.ridden = true;
+    const s = (performance.now() - N.at) / 1000,
+      h = Array.isArray(m.hy) ? m.hy : null,
+      U = (N.unit ||= {});
+    Object.assign(U, {
+      x: real.x,
+      y: real.y,
+      z: real.z || 0,
+      heading: real.heading,
+      player: real.player,
+      dead: false,
+      pitch: +m.p || 0,
+      diving: m.dv >= 0 ? { t: m.dv + s } : null,
+      // (held out in hyperspace, its arrival waits for its launch)
+      hyper: h ? { f: h[0] + (m.st === 'hold' ? 0 : s * TICKS), h: h[1], shown: !!h[2] } : null
+    });
+    N.D ||= { unit: U, F: null };
+    return Object.assign(N.D, { stage: m.st, wait: +m.l || 0, t: 0 });
+  }
+
+  // the wave's riders other than the player, [seat id, type name] (another player's page: as the host seated them)
+  botSeats(R) {
+    if (R.F) return R.F.load.filter(e => e.who === 'bot').map(e => [e.sid, this.shooter.waves.seatName(e)]);
+    const V = R.V || this.shooter.waves.visuals.get(R.key);
+    return (V?.seats || []).filter(x => !x[2]).map(x => [x[0], x[1]]);
+  }
+
+  // how many ride in the wave
+  riders(R) {
+    if (R.F) return R.F.load.length;
+    return ((R.V || this.shooter.waves.visuals.get(R.key))?.seats || []).length;
   }
 
   // each land frame (dt: real seconds)
@@ -65,7 +131,7 @@ export class OrbitRide {
       // the space game's world as the troop bay wants one (its scene, the sides' factions and colours)
       world = { scene: ss.r.scene, factions: shooter.game.factions, teamColorFor: () => player?.color },
       cam = ss.r.camera;
-    const bay = new link.lib.TroopBay(world, R.F.side, R.bay.H);
+    const bay = new link.lib.TroopBay(world, R.F ? R.F.side : shooter.me, R.bay.H);
     this.on = { D, R, bay, mine: () => this.camera(), cam: null, near: cam.near, fov: cam.fov, unit: D.unit, seats: new Set(), k: 0, at: performance.now() };
     this.hold(ss);
     link.watchSpace(true);
@@ -102,10 +168,10 @@ export class OrbitRide {
       bank = BAY.bank * smooth(0, BAY.turns, dk) * (1 - smooth(1 - BAY.turns, 1, dk)) * Math.sin(dk * Math.PI * 2);
     bay.place({ x: u.x, y: u.y }, u.heading || 0, (u.z || 0) - bay.H * BAY.floor, u.diving ? Math.max(0, -(u.pitch || 0)) * BAY.lean : 0, bank);
     // the riders in their seats, chosen as the land bay chose them (same order, same seed)
-    for (const e of R.F.load) {
-      if (e.who !== 'bot' || seats.has(e.sid) || !land.sitters.has(e.sid)) continue;
-      seats.add(e.sid);
-      bay.sit(e.sid, this.shooter.waves.seatName(e), String(R.key));
+    for (const [sid, name] of this.botSeats(R)) {
+      if (seats.has(sid) || !land.sitters.has(sid) || !name) continue;
+      seats.add(sid);
+      bay.sit(sid, name, String(R.key));
     }
     const me = land.me;
     bay.me.x = me.x;
@@ -134,7 +200,7 @@ export class OrbitRide {
     if (now - (this.at || 0) > 250) {
       this.at = now;
       const launch = D.stage === 'hold' ? Math.ceil(Math.max(0, D.wait - D.t)) : 0,
-        n = R.F.load.length;
+        n = this.riders(R);
       const jumping = !!u.hyper && !u.hyper.shown;
       bay.screen(jumping ? ['HYPERSPACE', launch > 0 ? `ARRIVAL IN ${launch}` : 'DROPPING OUT', `TROOPS ${n}`] : launch > 0 ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n}`] : D.stage === 'dive' ? ['ATMOSPHERE', 'HOLD ON', `TROOPS ${n}`] : ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]);
     }

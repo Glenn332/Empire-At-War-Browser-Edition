@@ -358,8 +358,9 @@ export class SpaceMirror {
       this.stats.applyMs += this.lastAt - t;
     }
     // Everything here is shown, the battle runs and nothing holds it, yet no step for ten seconds: the battle thread
-    // has stopped. Say so instead of leaving a frozen battle.
-    if (single && !held && !Q.length && !this.heldFor && !g.over && now - this.quietFrom > 10000) {
+    // has stopped. Say so instead of leaving a frozen battle. (A copy of another player's battle has no thread of its
+    // own here: a quiet host is the network's, not a stopped battle.)
+    if (single && this.saves && !held && !Q.length && !this.heldFor && !g.over && now - this.quietFrom > 10000) {
       if (!this.silent) {
         this.silent = true;
         console.error('space worker: no battle step for ' + Math.round((now - this.quietFrom) / 1000) + ' s at game time ' + this.shown);
