@@ -236,15 +236,20 @@ export function startingGalaxy(data, campaign) {
     if (p && type?.bool('Build_Requires_Initial_Placement')) (p.specialProduction ||= []).push(type.name.toUpperCase());
   }
   const fleets = [];
-  const startingForces = c.tuples('Starting_Forces').map(([f, pl, typeName]) => ({ f, at: at(pl), typeName }));
-  for (const [f, pl, typeName] of planets.flatMap((_, i) => startingForces.filter(e => e.at === i).map(e => [e.f, i, e.typeName]))) {
+  const startingForces = c.tuples('Starting_Forces').map(([f, pl, typeName], order) => ({ f, at: at(pl), typeName, order }));
+  // Forces are placed planet by planet, but a script listing them (Find_All_Objects_Of_Type) sees them in the order
+  // the campaign file gives them; `born` keeps that order.
+  for (const [f, pl, typeName, order] of planets.flatMap((_, i) =>
+    startingForces.filter(e => e.at === i).map(e => [e.f, i, e.typeName, e.order])
+  )) {
     const p = planets[pl],
       type = db.type(typeName),
       fac = db.faction(f);
     if (!p || !type || !fac) continue;
     p.forces.push({ faction: fac.name, type });
     p.owner = fac.name;
-    placeStartingForce(p, fac.name, type, fleets, 0);
+    const record = placeStartingForce(p, fac.name, type, fleets, 0);
+    if (record) record.born = order;
   }
   const factions = new Set([...credits.keys(), ...ai.keys(), ...home.keys()]);
   const players = [...factions]

@@ -57,6 +57,15 @@ const moduleKey = s =>
     .replace(/\.LUA$/i, '')
     .replace(/\./g, '/');
 const yes = s => /^(true|yes|1)$/i.test(String(s));
+// Objects in the order they came into being: campaign starting forces in file order first, everything else after,
+// as it was.
+const byBirth = list =>
+  list.some(o => (o.record || o).born !== undefined)
+    ? list
+        .map((o, i) => [(o.record || o).born ?? Infinity, i, o])
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        .map(e => e[2])
+    : list;
 const WARM_PASSES = 600;
 const scriptNames = new WeakMap();
 const objectScriptName = type => {
@@ -829,7 +838,7 @@ export class GalacticStoryHost extends StoryPlots {
       return game.galaxy.planets
         .filter(p => key(p.name) === n)
         .map(p => this.planet(p))
-        .concat((this.objectIndex().byType.get(n) || []).map(o => this.object(o)));
+        .concat(byBirth(this.objectIndex().byType.get(n) || []).map(o => this.object(o)));
     });
     vm.global('Spawn_Unit', (type, where, owner) => {
       const object = this.spawn(type, where, owner);
@@ -1074,8 +1083,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (name === 'VARIABLE_TARGET.MAXSTARBASELEVELUNNORMALIZED') return p ? planetMaxStarbase(p, 0) : 0;
     if (name === 'VARIABLE_TARGET.OPENSTRUCTURESLOTSUNNORMALIZED')
       return p ? Math.max(0, planetMaxGroundSlots(p, 0) - p.groundStructures.length) : 0;
-    if (name === 'VARIABLE_TARGET.HASSTRUCTURE' || name === 'VARIABLE_SELF.HASSTRUCTURE')
-      return this.objects().some(o => at(o) && matching(o)) ? 1 : 0;
+    if (name === 'VARIABLE_TARGET.HASSTRUCTURE') return this.objects().some(o => at(o) && matching(o)) ? 1 : 0;
     if (name === 'VARIABLE_TARGET.ACTIVETRADEROUTES') {
       if (!p) return 0;
       const routes = g.routes.filter(r => r.a === p.index || r.b === p.index),
@@ -1132,6 +1140,24 @@ export class GalacticStoryHost extends StoryPlots {
     if (name === 'VARIABLE_TARGET.ISOWNEDBYSELF') return key(target.planet?.owner) === key(owner?.__faction) ? 1 : 0;
     const flag = /^VARIABLE_STORYFLAG\[([^\]]+)\]$/i.exec(variable);
     if (flag) return +this.flags.get(flag[1]) || 0;
+    // Variable_Self asks about everything the player owns, not just the target planet; the AI's own
+    // perception handles it (completion, planet counts), with a plain count across the player's worlds as fallback.
+    const selfStructure = /^VARIABLE_SELF\.(STRUCTURECOUNT|HASSTRUCTURE)$/.exec(name);
+    if (selfStructure) {
+      const mind = !this.askingMind && owner?.__faction && this.game.ai?.perceiver?.(owner.__faction);
+      if (mind) {
+        this.askingMind = true;
+        try {
+          const value = mind.read(variable, params, target);
+          if (Number.isFinite(+value)) return +value;
+        } catch {
+        } finally {
+          this.askingMind = false;
+        }
+      }
+      const count = this.objects().filter(o => key(o.owner) === key(owner?.__faction) && matching(o)).length;
+      return selfStructure[1] === 'STRUCTURECOUNT' ? count : +(count > 0);
+    }
     if (/\.STRUCTURECOUNT$/.test(name)) {
       return this.objects().filter(
         o =>
