@@ -398,8 +398,10 @@ export class GalacticEncyclopedia {
     items.push(
       ...this.text(data.name, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift), extra: 8 })
     );
+    // The engine also builds the land loading screen's name from this field, so some mods (Remake Reforged) put a
+    // full-screen loading picture here. Weather icons sit in the header; a picture wider than the panel is no icon.
     const sky = weather && this.image(weather);
-    if (sky) {
+    if (sky && sky.w <= width) {
       sky.x = Math.trunc(width - padding) - Math.trunc(sky.w / 2);
       sky.exclude = true;
       items.push(sky);
