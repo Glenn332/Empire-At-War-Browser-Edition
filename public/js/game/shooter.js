@@ -6649,7 +6649,14 @@ export class Shooter {
     const u = await N.requestDeploy(c.company.name, p.x, p.y, 0, c.unit?.name || '');
     this.spawning = false;
     if (!u || u.dead || this.state === 'alive') {
-      if (!u) this.flash('Could not deploy');
+      if (!u) {
+        // (a wave the host lost on the way down, or that never came: out of its troop bay, back to the deploy screen)
+        if (this.waves.room && !this.waves.room.F) {
+          this.waves.endRoom();
+          if (this.state !== 'alive' && !this.game.over) this.openDeploy();
+        }
+        this.flash('Could not deploy');
+      }
       return;
     }
     if (hero) this.heroUsed();

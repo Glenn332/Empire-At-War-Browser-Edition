@@ -208,7 +208,9 @@ export class MpBattles {
     }
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {
-      const peers = f => game.setup.players.filter(p => p.human && !p.left && key(p.faction) === key(f)).map(p => p.peer);
+      // (a player a hot joiner shares is played from each of their pages)
+      const peersOf = p => (p.peers?.length ? p.peers : [p.peer]),
+        peers = f => game.setup.players.filter(p => p.human && !p.left && key(p.faction) === key(f)).flatMap(peersOf);
       for (const p of [...b.setup.players, ...(space?.players || [])])
         if (p.human) {
           const all = peers(p.faction);
@@ -218,7 +220,7 @@ export class MpBattles {
       if (space) space.seed = (b.setup.seed ^ 0x5bd1e995) >>> 0;
       b.tag = 'b' + b.id;
       const fighting = new Set(b.setup.players.flatMap(p => p.peers || []));
-      const watching = game.setup.players.filter(p => p.human && !p.left && !fighting.has(p.peer));
+      const watching = game.setup.players.filter(p => p.human && !p.left).flatMap(p => peersOf(p).filter(x => !fighting.has(x)).map(x => ({ peer: x, name: p.name })));
       b.setup.spectators = watching.map(p => p.peer);
       b.setup.spectatorNames = watching.map(p => p.name);
       if (space) {

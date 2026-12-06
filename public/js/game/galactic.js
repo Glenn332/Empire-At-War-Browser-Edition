@@ -2773,7 +2773,7 @@ export class GalacticGame {
       if (!s.human && slots.some((o, j) => sideOf(o) === sideOf(s) && (o.human || j < i)))
         console.warn(`multiplayer: computer slot ${i} (${s.faction}) is ignored, that faction already has a player`);
     });
-    const mine = humans.find(p => p.peer === this.setup.net.me);
+    const mine = humans.find(p => p.peer === this.setup.net.me || p.peers?.includes(this.setup.net.me));
     this.localFaction = db.faction(mine?.faction)?.name || g.players.find(p => key(p.faction) === g.humans[0])?.faction;
     const ai = slots.find(p => !p.human && p.difficulty);
     if (ai && !this.setup.difficulty) this.setup.difficulty = ai.difficulty;
@@ -2888,7 +2888,7 @@ export class GalacticGame {
     return galaxyHash(this, keep);
   }
   get localPid() {
-    return (this.setup.players || []).findIndex(p => p.human && p.peer === this.setup.net?.me);
+    return (this.setup.players || []).findIndex(p => p.human && (p.peer === this.setup.net?.me || p.peers?.includes(this.setup.net?.me)));
   }
   netPlayer(pid) {
     const cfg = this.setup.players?.[pid];
