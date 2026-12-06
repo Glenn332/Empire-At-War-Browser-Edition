@@ -8,6 +8,8 @@
 //    end; losing space ends the battle at once, the invasion failed
 // The battle ends when space is decided and the surface is too (or has nothing at stake). Its result is both
 // battles' (see galactic.js applyOrbitalResult): the space part's losses, station and retreat, then the surface's.
+// In multiplayer the host decides it all; every other player's page hears what the host's did (the land battle's
+// events, see shooternet.js) and tells its player as their side has it.
 
 const key = x => String(x ?? '').toUpperCase();
 
@@ -36,9 +38,36 @@ export class OrbitGC {
     this.stake = (cb.attacker.units || []).length > 0;
     this.space = null;
     this.surface = null;
+    this.net = this.game.shooterNet || null;
     this.game.orbitalHold = winner => this.surfaceDecided(winner);
     this.game.orbitalOutcome = land => this.combine(land);
     this.game.orbitalShelter = u => this.shelter(u);
+    // (the player's victory as their side's part went, once the battle is over)
+    this.game.orbitalWon = () => this.won;
+    if (this.net?.role === 'client') this.game.orbitalTold = what => this.heard(what);
+  }
+
+  // What the host's page told its player, heard on another player's page.
+  heard(what) {
+    if (this.ended) return;
+    this.tell(what);
+    if (what === 'orbitTaken' || what === 'orbitHeld') this.backDown();
+    if (TITLES[what]) this.over(what);
+  }
+
+  // (a player up in the space battle once it is decided comes back down to the battle still being fought)
+  backDown() {
+    if (this.link.inSpace) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
+  }
+
+  // The battle over as `how` went: the player's victory as their side's part went (an attacker wins by taking orbit,
+  // a defender by keeping the planet), the end screen named as their side has it.
+  over(how) {
+    this.ended = true;
+    this.won = this.mine === 'attacker' ? how !== 'invasionFailed' : how !== 'planetTaken';
+    const g = this.game;
+    if (g.shooter) g.shooter.endTitle = TITLES[how][this.mine === 'attacker' ? 0 : 1];
+    if (this.link.inSpace) this.link.goSurface();
   }
 
   // The defender's AI keeps under its base shields, out of reach of the space battle overhead, while no invader is
@@ -117,8 +146,7 @@ export class OrbitGC {
     if (!this.stake) this.surface ||= 'defender';
     if (!this.closes()) {
       this.tell(this.space === 'attacker' ? 'orbitTaken' : 'orbitHeld');
-      // (a player up there comes back down to the battle still being fought)
-      if (this.link.inSpace) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
+      this.backDown();
     }
     this.close();
   }
@@ -129,24 +157,19 @@ export class OrbitGC {
     return this.space === 'attacker' && !!this.surface;
   }
 
-  // Ends the battle when it is over: the surface's winner as orbit allows, the player's victory as their side's
-  // part goes (an attacker wins by taking orbit, a defender by keeping the planet).
+  // Ends the battle when it is over: the surface's winner as orbit allows.
   close() {
     if (this.ended || !this.closes()) return false;
-    this.ended = true;
     const planet = this.space === 'attacker' && this.surface === 'attacker',
       g = this.game,
       w = g.world,
-      landWinner = planet ? this.attacker : 1 - this.attacker,
-      won = this.mine === 'attacker' ? this.space === 'attacker' : !planet;
+      landWinner = planet ? this.attacker : 1 - this.attacker;
     g.landWinner = landWinner;
     w.winner = g.teams[landWinner];
     const how = planet ? 'planetTaken' : this.space === 'defender' ? 'invasionFailed' : this.stake ? 'planetHeld' : 'orbitOnly';
     this.tell(how);
-    // (the end screen names the outcome as the player's side has it)
-    if (g.shooter) g.shooter.endTitle = TITLES[how][this.mine === 'attacker' ? 0 : 1];
-    if (this.link.inSpace) this.link.goSurface();
-    g.end(won);
+    this.over(how);
+    g.end(this.won);
     return true;
   }
 
@@ -164,6 +187,8 @@ export class OrbitGC {
       }[what];
     const good = { orbitTaken: 'attacker', surfaceTaken: 'attacker', planetTaken: 'attacker', orbitOnly: 'attacker', planetHeld: 'attacker' }[what];
     if (text) this.game.message?.(text, (good ? good === mine : mine === 'defender') ? 'good' : 'bad');
+    // (passed on to the other players, see heard)
+    if (text && this.net?.role === 'host') this.net.events.push(['orb', what]);
   }
 
   // The battle's result for the galaxy, from the surface's (`land`): both parts, the space one as it is now, the
@@ -201,5 +226,7 @@ export class OrbitGC {
     if (this.game.orbitalHold) this.game.orbitalHold = null;
     if (this.game.orbitalOutcome) this.game.orbitalOutcome = null;
     if (this.game.orbitalShelter) this.game.orbitalShelter = null;
+    if (this.game.orbitalWon) this.game.orbitalWon = null;
+    if (this.game.orbitalTold) this.game.orbitalTold = null;
   }
 }

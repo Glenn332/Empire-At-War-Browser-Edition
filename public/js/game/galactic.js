@@ -3264,7 +3264,9 @@ export class GalacticGame {
   // it: a fleet meeting the planet's defenders in orbit, or troops landing on a planet nobody holds in space any
   // more. Raids and story battles keep their own battles.
   orbitalWanted(b) {
-    if (!globalThis.orbitalMode || b.linked || b.raid || this.net) return false;
+    // (in multiplayer the host's setting, from the lobby, the same on every machine)
+    const on = this.net ? !!(this.setup.orbital && this.setup.shooter && this.setup.spaceShooter) : !!globalThis.orbitalMode;
+    if (!on || b.linked || b.raid) return false;
     const pl = this.galaxy.planets[b.p];
     return !!pl && !pl.background && surfaceReachable(pl) && !!pl.type.str('Land_Tactical_Map').trim();
   }

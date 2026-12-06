@@ -1911,6 +1911,7 @@ async function openStaging(args) {
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
         ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
+        ...(globalThis.orbitalMode && globalThis.shooterMode && globalThis.spaceShooterMode ? { orbital: true } : {}),
         ...(hotjoinOn() ? { hotjoin: true } : {}),
         ...(st.cheats ? { cheats: true } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],

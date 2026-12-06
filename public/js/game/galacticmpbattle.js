@@ -15,13 +15,16 @@ const typeOf = t => (typeof t === 'string' ? db.type(t) : t && typeof t.list ===
 export const REPORT_TIMEOUT = 1800;
 
 // The parts of a reported tactical result that the battle could have produced; null when it is not about this battle.
-export function checkedResult(galaxy, b, r) {
-  const cb = b?.setup?.campaign,
+// (`part`: one battle of an Orbital Battlefront's two, { mode, cb } its mode and campaign set-up)
+export function checkedResult(galaxy, b, r, part = null) {
+  if (!part && b?.setup?.campaign?.orbital) return checkedOrbital(galaxy, b, r);
+  const cb = part ? part.cb : b?.setup?.campaign,
+    mode = part ? part.mode : b?.mode,
     sides = [b?.attacker, b?.defender],
-    land = b?.mode === 'land';
+    land = mode === 'land';
   if (!cb || !r || typeof r !== 'object' || Array.isArray(r)) return null;
   if (r.planet !== undefined && r.planet !== b.p) return null;
-  if (r.mode !== undefined && r.mode !== b.mode) return null;
+  if (r.mode !== undefined && r.mode !== mode) return null;
   if (r.sides !== undefined && (!Array.isArray(r.sides) || r.sides.length !== 2 || r.sides.some((f, i) => key(f) !== key(sides[i]))))
     return null;
   if (r.winner !== 'attacker' && r.winner !== 'defender') return null;
@@ -35,7 +38,7 @@ export function checkedResult(galaxy, b, r) {
   const sideOf = owner => sides.find(f => key(f) === key(owner)),
     list = v => (Array.isArray(v) ? v : []);
   const out = {
-    mode: b.mode,
+    mode,
     planet: b.p,
     sides,
     winner: r.winner,
@@ -124,6 +127,19 @@ export function checkedResult(galaxy, b, r) {
   return out;
 }
 
+// An Orbital Battlefront's result (see orbitgc.js): its surface battle's part, checked as a land battle's, and its
+// space battle's when that was decided, checked as a space battle's.
+function checkedOrbital(galaxy, b, r) {
+  if (!r || typeof r !== 'object' || r.mode !== 'orbital') return null;
+  const cb = b.setup.campaign,
+    // (the story events the battle held back come with the whole, as from any land battle)
+    land = r.land && checkedResult(galaxy, b, { ...r.land, ...(r.storyDelayed ? { storyDelayed: r.storyDelayed } : {}) }, { mode: 'land', cb });
+  if (!land) return null;
+  const space = r.space ? checkedResult(galaxy, b, r.space, { mode: 'space', cb: cb.orbital.space?.campaign }) : null;
+  if (r.space && !space) return null;
+  return { mode: 'orbital', planet: b.p, sides: land.sides, winner: land.winner, land, ...(space ? { space } : {}) };
+}
+
 export function channel(session, tag) {
   const offs = [];
   const sub = off => (offs.push(off), off);
@@ -180,38 +196,50 @@ export class MpBattles {
       net = game.setup.net;
     b.humans = humans;
     if (b.linked) this.linkedSetup(b);
-    else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
-    if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
-    if (game.setup.cheats) b.setup.cheats = true;
-    if (b.mode !== 'land' && game.setup.spaceShooter) {
-      b.setup.spaceShooter = true;
-      if (game.setup.craftScale) b.setup.craftScale = game.setup.craftScale;
+    else b.setup = b.mode === 'land' && !b.orbital ? game.landBattleSetup() : game.battleSetup();
+    // (an Orbital Battlefront: the land battle's setup, carrying its space battle's, see galactic.js)
+    const space = b.setup.campaign?.orbital?.space || null;
+    if ((b.mode === 'land' || space) && game.setup.shooter) b.setup.shooter = true;
+    if (game.setup.cheats) for (const s of [b.setup, space]) if (s) s.cheats = true;
+    const spaceSetup = space || (b.mode !== 'land' ? b.setup : null);
+    if (spaceSetup && game.setup.spaceShooter) {
+      spaceSetup.spaceShooter = true;
+      if (game.setup.craftScale) spaceSetup.craftScale = game.setup.craftScale;
     }
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {
       const peers = f => game.setup.players.filter(p => p.human && !p.left && key(p.faction) === key(f)).map(p => p.peer);
-      for (const p of b.setup.players)
+      for (const p of [...b.setup.players, ...(space?.players || [])])
         if (p.human) {
           const all = peers(p.faction);
           Object.assign(p, { peer: all[0], peers: all, name: game.playerName(p.faction) });
         }
       b.setup.seed = (Math.imul((game.setup.seed >>> 0) ^ 0x9e3779b9, 31) + b.id * 0x85ebca6b) >>> 0;
+      if (space) space.seed = (b.setup.seed ^ 0x5bd1e995) >>> 0;
       b.tag = 'b' + b.id;
       const fighting = new Set(b.setup.players.flatMap(p => p.peers || []));
       const watching = game.setup.players.filter(p => p.human && !p.left && !fighting.has(p.peer));
       b.setup.spectators = watching.map(p => p.peer);
       b.setup.spectatorNames = watching.map(p => p.name);
+      if (space) {
+        space.spectators = b.setup.spectators.slice();
+        space.spectatorNames = b.setup.spectatorNames.slice();
+      }
       b.spectator = b.setup.spectators.includes(net.me);
       b.local = b.local || b.spectator;
-      if (b.local && (b.setup.shooter || b.setup.spaceShooter))
-        b.setup.shooterNet = {
-          role: net.me === 0 ? 'host' : 'client',
-          session: channel(net.session, b.tag),
-          me: net.me,
-          name: game.playerName?.(game.me) || 'Host',
-          spectator: b.spectator
-        };
-      else if (b.local) b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators };
+      const shooterNet = tag => ({
+        role: net.me === 0 ? 'host' : 'client',
+        session: channel(net.session, tag),
+        me: net.me,
+        name: game.playerName?.(game.me) || 'Host',
+        spectator: b.spectator
+      });
+      if (b.local && (b.setup.shooter || b.setup.spaceShooter)) {
+        b.setup.shooterNet = shooterNet(b.tag);
+        // (its space battle on a channel of its own, handed to the space game as it starts in its frame, see
+        // orbitlink.js: the space setup itself is copied over to it)
+        if (space) b.setup.orbitalNet = shooterNet(b.tag + 's');
+      } else if (b.local) b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators };
     }
     this.current = b;
   }
@@ -246,6 +274,7 @@ export class MpBattles {
     this.closeFrame(b);
     b.setup.net?.session?.close?.();
     b.setup.shooterNet?.session?.close?.();
+    b.setup.orbitalNet?.session?.close?.();
     this.current = null;
     game.battle = null;
     if (game.fadeEl) game.fadeEl.style.opacity = '0';
@@ -307,6 +336,12 @@ export class MpBattles {
     if (!b || b.sent) return;
     b.sent = true;
     const { galaxy, ...r } = result || {};
+    // (an Orbital Battlefront's two parts, without the galaxy either may carry)
+    for (const part of ['land', 'space'])
+      if (r[part] && typeof r[part] === 'object') {
+        const { galaxy: _, ...rest } = r[part];
+        r[part] = rest;
+      }
     this.closeFrame(b);
     this.game.message('Waiting for the battle to be taken into the galaxy...');
     this.game.order({ c: 'result', id: b.id, r });
@@ -386,6 +421,7 @@ export class MpBattles {
 
     b.setup.net?.session?.close?.();
     b.setup.shooterNet?.session?.close?.();
+    b.setup.orbitalNet?.session?.close?.();
     this.current = null;
     game.battle = null;
     if (game.fadeEl) game.fadeEl.style.opacity = '0';

@@ -9,7 +9,8 @@
 // the two battles (see orbitcraft.js), each side moves its squadrons between them (see orbitair.js), and a drop
 // ship ride starts in the space battle (see orbitride.js).
 
-import { OrbitCraft } from './orbitcraft.js';
+import { OrbitCraft, landTypeOf } from './orbitcraft.js';
+import { db } from '../gamedata.js';
 import { OrbitAir } from './orbitair.js';
 import { OrbitRide } from './orbitride.js';
 import { OrbitEntry } from './orbitentry.js';
@@ -24,6 +25,12 @@ import { heightAt } from './terrain.js';
 // galactic.js orbitalWanted), any other land battle by the option or the page's address.
 export const orbitalWanted = setup =>
   setup?.campaign ? !!setup.orbital : new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
+
+// Whether a land battle's Orbital Battlefront can be fought as it is played: alone, or in a multiplayer galactic
+// conquest, whose battle carries its space battle's own channel (see galacticmpbattle.js). There the host runs
+// both battles and every other player's two games follow the host's (shooternet.js, spacenet.js): what passes
+// between the two battles (drops, squadrons sent down, the battle's outcome) is the host's to do.
+export const orbitalPlayable = game => !game.shooterNet || !!game.setup?.orbitalNet;
 
 // the eye's height over the ground (world units) up to which the battlefield's fog stays as the map has it; higher
 // up (a craft from space flies well over the land battle's own fliers) the fog moves out with it, so the battle
@@ -77,12 +84,22 @@ export class OrbitLink {
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
     shooter.world.colorOver = (side, type) => (type?.orbitSpace ? this.colorOf(side) : null);
+    // (in multiplayer the host's craft from space are made on the other pages too: their land type, as the host made it)
+    this.game.netType = name => {
+      const m = /^(.*)_Over_Land$/i.exec(String(name || ''));
+      if (m) landTypeOf(db.type(m[1]));
+    };
     this.game.fogLift = () => {
       const cam = this.game.camera,
         T = shooter.world?.terrain;
       return cam && T ? Math.max(1, (cam.position.z - heightAt(T, cam.position.x, cam.position.y)) / FOG.clear) : 1;
     };
     this.open();
+  }
+
+  // whether this page runs what passes between the two battles (alone, or the multiplayer host)
+  get host() {
+    return !this.game.shooterNet || this.game.shooterNet.role === 'host';
   }
 
   // the space game in its frame, once it is up with its Space Battlefront
@@ -149,7 +166,7 @@ export class OrbitLink {
   joined(space) {
     this.space = space;
     // (held until the land battle is past its loading screen: the two start together)
-    if (!this.game.begun) space.paused = true;
+    if (!this.game.begun && this.host) space.paused = true;
     this.muteSpace(true);
     this.backButton();
     this.reachModules();
@@ -266,8 +283,11 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.maps.frame();
     if (!this.ready || !this.backEl) return;
     this.syncPause();
-    this.craft.frame(dt);
-    this.air.frame();
+    // (a fighter flown between the battles, and the squadrons sent down: the host's battles)
+    if (this.host) {
+      this.craft.frame(dt);
+      this.air.frame();
+    }
     this.ride.frame(dt);
     this.entry.frame();
     this.cockpit.frame(dt);
@@ -278,6 +298,11 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
   // The two battles pause together: as the one the player is in does (its menu, its briefing before the start),
   // so does the other.
   syncPause() {
+    // (a multiplayer battle does not pause: its space battle only waits for the land battle to start)
+    if (this.game.shooterNet) {
+      if (this.space.paused && this.game.begun) this.space.paused = false;
+      return;
+    }
     const lead = this.inSpace ? this.space : this.game,
       other = this.inSpace ? this.game : this.space,
       held = !!lead.paused || !this.game.begun;
@@ -296,6 +321,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     this.gc?.dispose();
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     if (this.game.fogLift) this.game.fogLift = null;
+    if (this.game.netType) this.game.netType = null;
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

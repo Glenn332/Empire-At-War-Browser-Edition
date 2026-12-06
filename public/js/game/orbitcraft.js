@@ -112,7 +112,7 @@ export function landTypeOf(space) {
     set('LandBehavior', [...new Set([...kinds, 'FLYING_LOCOMOTOR', 'UNIT_AI', 'REVEAL'])].join(', '));
     set('Scale_Factor', space.num('Scale_Factor', 1) * modelScale());
     for (const [k, v] of landFlight()) if (REACH.includes(k) || !space.has(k)) set(k, v);
-    db.types.set(t.name.toUpperCase(), t);
+    db.addType(t);
   }
   made.set(key, t);
   return t;

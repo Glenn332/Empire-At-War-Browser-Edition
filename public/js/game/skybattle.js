@@ -17,7 +17,7 @@ import { crumple, Wrecks, Body } from './landwreck.js';
 import { breakModel, hullPoints } from './hullbreak.js';
 import { stateHash } from './netgame.js';
 import { OrbitDrops } from './orbitdrops.js';
-import { orbitalWanted } from './orbitlink.js';
+import { orbitalWanted, orbitalPlayable } from './orbitlink.js';
 import { SkyMirror } from './skymirror.js';
 
 // The space battle over a Battlefront battle, fought by the space game's own rules: a space World (the one the
@@ -303,6 +303,9 @@ export class SkyBattle {
   }
 
   get net() {
+    // (over a multiplayer Orbital Battlefront each screen copies its own space game's battle, which follows the
+    // host's: nothing of this one is passed between them)
+    if (this.game.setup?.orbitalNet && orbitalWanted(this.game.setup)) return null;
     return this.game.shooterNet || null;
   }
 
@@ -454,10 +457,10 @@ export class SkyBattle {
     this.ready = true;
   }
 
-  // The full battle is fought when a player can fly up into it: alone (a multiplayer battle keeps the small one)
-  // and with "Fly up to orbit" on.
+  // The full battle is fought when a player can fly up into it: alone or in a multiplayer galactic conquest's
+  // Orbital Battlefront (any other multiplayer battle keeps the small one), with "Fly up to orbit" on.
   wantsFull() {
-    return !this.net && orbitalWanted(this.game.setup) && !this.link?.failed;
+    return orbitalWanted(this.game.setup) && orbitalPlayable(this.game) && !this.link?.failed;
   }
 
   // Over an Orbital Battlefront the space battle is the space game's own (see orbitlink.js), its map laid over the

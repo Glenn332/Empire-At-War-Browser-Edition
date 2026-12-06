@@ -3272,7 +3272,7 @@ async function boot() {
     };
     set(on && land.checked && space.checked);
     box.parentElement.title =
-      'Battlefront in space and on land at once: a land Battlefront battle with a full space battle fought overhead. Start in a shuttle to the surface or in a fighter from a hangar, fly up through the clouds into the space battle and back down, take command of a warship and bring it down to bombard the battlefield. Turns on Battlefront mode for land and space battles and uses their settings. Takes effect from the next land battle. Not in multiplayer or the campaign.';
+      'Battlefront in space and on land at once: a land Battlefront battle with a full space battle fought overhead. Start in a shuttle to the surface or in a fighter from a hangar, fly up through the clouds into the space battle and back down, take command of a warship and bring it down to bombard the battlefield. Turns on Battlefront mode for land and space battles and uses their settings. Takes effect from the next land battle. In a galactic conquest (multiplayer too, as the host sets it) the space battle and the invasion at a planet are one battle.';
     box.onchange = () => {
       set(box.checked);
       if (!box.checked) return;
@@ -3557,7 +3557,9 @@ async function boot() {
   // the space battle of a galactic conquest's Orbital Battlefront, run in its land battle's frame (see orbitlink.js)
   const orbitalSpace = params.has('orbital-space') && window.parent !== window && window.parent.game?.shooter?.link?.spaceSetup;
   if (orbitalSpace) {
-    await launch(JSON.parse(JSON.stringify(orbitalSpace)));
+    // (in multiplayer on the battle's own channel for its space battle, see galacticmpbattle.js)
+    const net = window.parent.game.setup.orbitalNet;
+    await launch({ ...JSON.parse(JSON.stringify(orbitalSpace)), ...(net ? { shooterNet: net } : {}) });
     return;
   }
   const mpParent = params.has('mp-battle') && mpBattleParent();

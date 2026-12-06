@@ -250,8 +250,15 @@ export class ShuttleWaves {
   // enemy anti-air fire, the safest of them (see orbitdrops.js).
   zoneFor(side, zones) {
     this.turn = ((this.turn ?? -1) + 1) % zones.length;
-    const drops = !this.sh.game.shooterNet && this.sh.sky?.space?.drops;
+    const drops = this.hostDrops();
     return (drops && drops.safestZone(side, zones, this.turn)) || zones[this.turn];
+  }
+
+  // The drops through a full space battle overhead (see orbitdrops.js), on the page that runs the battle (alone, or
+  // a multiplayer Orbital Battlefront's host), else null.
+  hostDrops() {
+    const N = this.sh.game.shooterNet;
+    return (!N || N.role === 'host') && !this.sh.netClient ? this.sh.sky?.space?.drops || null : null;
   }
 
   near(list, p) {
@@ -528,9 +535,23 @@ export class ShuttleWaves {
       opts.cargo(null);
       return;
     }
-    // the landing shuttle comes down from `from` (where its transport left the space battle) when it has one
+    // the landing shuttle comes down from `from` (where its transport left the space battle) when it has one; the
+    // other players' pages draw it as it comes, from there
     const land = from => {
       if (from) opts.hold = LAUNCH.min;
+      if (N && N.peers?.size)
+        N.events.push([
+          'shut',
+          F.key,
+          side,
+          comp,
+          Math.round(F.o.x * 10) / 10,
+          Math.round(F.o.y * 10) / 10,
+          Math.round(F.face * 100) / 100,
+          Math.round(opts.hold * 10) / 10,
+          Math.round((F.H || 12) * 100) / 100,
+          ...(from ? [Math.round(from.x), Math.round(from.y), Math.round(from.z)] : [])
+        ]);
       Promise.resolve(w.reinforce(side, comp, F.o.x, F.o.y, F.face, null, opts)).then(t => {
         if (!t) return;
         F.t = t;
@@ -539,7 +560,10 @@ export class ShuttleWaves {
       });
     };
     // over a full space battle the wave flies through it first (see orbitdrops.js), and is lost if shot down there
-    const drops = !N && sh.sky?.space?.drops;
+    // (in multiplayer a wave carrying another player's soldier lands at once: only the host's page rides through
+    // the space battle)
+    const remote = F.load.some(e => e.who !== 'bot' && e.who !== 'me'),
+      drops = !remote && this.hostDrops();
     const sent =
       drops &&
       drops.send(F, comp, hold, {
@@ -550,7 +574,6 @@ export class ShuttleWaves {
         }
       });
     if (!sent) land(null);
-    if (N && N.peers?.size) N.events.push(['shut', F.key, side, comp, Math.round(F.o.x * 10) / 10, Math.round(F.o.y * 10) / 10, Math.round(F.face * 100) / 100, Math.round(hold * 10) / 10, Math.round((F.H || 12) * 100) / 100]);
   }
 
   craftCompany(F) {
@@ -969,6 +992,8 @@ export class ShuttleWaves {
       V = this.pending(key);
     if (V.ready || V.loading) return;
     Object.assign(V, { side, x, y, heading: face, hold: +hold || 0, stage: 'land', loading: true, ground: 0, H: +ev[8] || 12 });
+    // (one that left a transport in the space battle overhead comes down from there, see orbitdrops.js)
+    if ([ev[9], ev[10], ev[11]].every(Number.isFinite)) V.from = new THREE.Vector3(ev[9], ev[10], ev[11]);
     const L = await w.landingCraft(comp);
     if (!L || V.gone) {
       this.visuals.delete(key);

@@ -516,6 +516,8 @@ export class ShooterNet {
     const w = this.world,
       e = r.m[0];
     for (const x of r.m) this.waiting.set(x[0], true);
+    // (a type the host's battle made as it went, made here too: an Orbital Battlefront's craft from space)
+    this.game.netType?.(r.t);
     const q = await w.spawn(r.t, e[2] / Q, e[3] / Q, e[4] / 100, r.s);
     for (const x of r.m) this.waiting.delete(x[0]);
     if (!q) return;
@@ -722,7 +724,10 @@ export class ShooterNet {
       if (g.over) return;
       w.winner = ev[1] < 0 ? undefined : ev[1];
       w.loser = ev[2] < 0 ? undefined : ev[2];
-      g.end(w.winner === g.myTeam);
+      // (an Orbital Battlefront's player wins as their side's part went, see orbitgc.js)
+      g.end(g.orbitalWon?.() ?? w.winner === g.myTeam);
+    } else if (ev[0] === 'orb') {
+      if (typeof ev[1] === 'string') this.game.orbitalTold?.(ev[1]);
     } else if (ev[0] === 'gone') {
       const u = this.byId.get(ev[1]);
       if (u && !u.gone) this.remove(u);

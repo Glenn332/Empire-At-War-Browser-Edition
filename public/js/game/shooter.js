@@ -33,7 +33,7 @@ import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
-import { OrbitLink, orbitalWanted } from './orbitlink.js';
+import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -7831,13 +7831,13 @@ export class Shooter {
   // (in a galactic conquest only to a side with something up there: a defender whose orbit was lost has no station
   // to start from, see orbitgc.js)
   spaceOffered() {
-    return !this.netClient && !this.game.shooterNet && !!this.link && !this.link.failed && (!this.link.gc || this.link.gc.spaceOpen(this.me));
+    return orbitalPlayable(this.game) && !!this.link && !this.link.failed && (!this.link.gc || this.link.gc.spaceOpen(this.me));
   }
 
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
   // the space battle overhead (see orbitdrops.js): { guns, dps }, else null. Kept for half a second per point.
   dropCover(p) {
-    const drops = !this.netClient && !this.game.shooterNet && this.waves.on() && this.sky?.space?.drops;
+    const drops = this.waves.on() && this.waves.hostDrops();
     if (!drops || !p || p.squad || p.home) return null;
     const now = performance.now(),
       cache = (this.coverCache ||= new Map()),
@@ -8660,8 +8660,9 @@ export class Shooter {
     // (the Orbital Battlefront tweak needs the air battle overhead: the space battle is fought there)
     if (!this.sky && (this.cfg.sky !== false || orbitalWanted(this.game.setup)) && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
-    // the Orbital Battlefront's space battle, fought alongside in the space game's own frame (single player)
-    if (!this.link && orbitalWanted(this.game.setup) && !this.game.shooterNet && !this.netClient && !this.ended) this.link = new OrbitLink(this);
+    // the Orbital Battlefront's space battle, fought alongside in the space game's own frame (alone, or a
+    // multiplayer galactic conquest's)
+    if (!this.link && orbitalWanted(this.game.setup) && orbitalPlayable(this.game) && !this.ended) this.link = new OrbitLink(this);
     this.link?.frame();
     this.musicStep(dt);
   }

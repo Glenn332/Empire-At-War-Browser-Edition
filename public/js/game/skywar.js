@@ -11,7 +11,7 @@ import { boltLights } from '../model.js';
 import { boltTint } from './extrafx.js';
 import { Wrecks, crumple } from './landwreck.js';
 import { SkyBattle } from './skybattle.js';
-import { orbitalWanted } from './orbitlink.js';
+import { orbitalWanted, orbitalPlayable } from './orbitlink.js';
 
 // The war in the sky over a Battlefront battle.
 //  - Dogfights: each side's starfighters (from its own space roster, so mods bring their own ships) chase and
@@ -324,7 +324,7 @@ export class SkyWar {
 
   // An Orbital Battlefront's sky (while its space battle is there to be in it).
   get orbital() {
-    return orbitalWanted(this.game.setup) && !this.game.shooterNet && !this.sh.netClient && !this.sh.link?.failed;
+    return orbitalWanted(this.game.setup) && orbitalPlayable(this.game) && !this.sh.link?.failed;
   }
 
   // The space battle is up: the sky's own dogfighters and capital ships leave it.

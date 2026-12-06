@@ -283,6 +283,13 @@ export const db = {
   type(name) {
     return name ? sealedLookup(typeNames, this.types, name) : undefined;
   },
+  // A type made while the game runs (an Orbital Battlefront's craft from space, see orbitcraft.js): known by its
+  // name from now on, also where it was looked up before it was made.
+  addType(t) {
+    const key = t.name.toUpperCase();
+    this.types.set(key, t);
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
+  },
   hardpoint(name) {
     return name ? this.hardpoints.get(name.trim().toUpperCase()) : undefined;
   },
