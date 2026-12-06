@@ -1094,9 +1094,7 @@ export class GalacticGame {
     if (!el) return;
     el.querySelector(':scope > .story-flash')?.remove();
     if (!on) return;
-    const f = document.createElement('span');
-    f.className = 'story-flash';
-    f.style.cssText = 'position:absolute;inset:0;pointer-events:none;mix-blend-mode:plus-lighter;background:rgba(255,255,255,.6);animation:tutorial-flash 0.5s linear infinite';
+    const f = this.scriptUI.flashMark(el);
     if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
     el.appendChild(f);
   }
