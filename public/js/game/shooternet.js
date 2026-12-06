@@ -101,7 +101,8 @@ export class ShooterNet {
   }
 
   squadRec(q, name, seen = null) {
-    const live = (seen ? q.members : membersOf(q)).filter(u => !u.dead && !u.gone && !(seen && seen.has(u)));
+    // (an arriving company holds a placeholder until it lands, see land.js reinforceOn)
+    const live = (seen ? q.members : membersOf(q)).filter(u => u && typeof u === 'object' && !u.dead && !u.gone && !(seen && seen.has(u)));
     if (seen) for (const u of live) seen.add(u);
     if (!live.length) return null;
     return {
