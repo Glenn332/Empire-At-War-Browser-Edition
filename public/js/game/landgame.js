@@ -2806,10 +2806,10 @@ export class LandGame {
         this.down = null;
       }
       const tilting = this.turnDrag === 'tilt' && e.buttons & this.tiltDrag[2];
-      // a plain middle drag moves the camera with the cursor
+      // a plain middle drag moves the camera the way the mouse goes
       if (this.midPan && e.buttons & 4 && !tilting && (e.movementX || e.movementY)) {
         this.following = null;
-        this.touchView(e.movementX || 0, e.movementY || 0, 0);
+        this.touchView(-(e.movementX || 0), -(e.movementY || 0), 0);
       }
       if (!this.controlsLocked && (tilting || (this.turnDrag === true && e.buttons & 3))) v.yaw -= e.movementX * 0.005;
       if (!this.controlsLocked && tilting)

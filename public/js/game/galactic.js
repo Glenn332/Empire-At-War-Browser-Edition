@@ -1906,7 +1906,9 @@ export class GalacticGame {
         o.y = e.clientY;
       }
       if (this.drag && this.panFree()) {
-        this.dragPan(e.clientX - this.drag.x, e.clientY - this.drag.y);
+        // a middle drag moves the camera the way the mouse goes; the right drag holds the map under the cursor
+        const d = this.drag.mid ? -1 : 1;
+        this.dragPan(d * (e.clientX - this.drag.x), d * (e.clientY - this.drag.y));
         this.drag.x = e.clientX;
         this.drag.y = e.clientY;
       }
@@ -1933,7 +1935,7 @@ export class GalacticGame {
         el.setPointerCapture(e.pointerId);
         if (e.button === 1) e.preventDefault();
       }
-      // a plain middle drag pans the map, as the right one does
+      // a plain middle drag pans the map
       if (e.button === 1) {
         // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
         if ((this.midTwice ||= new DoubleClick()).hit(e.clientX, e.clientY)) {
@@ -1943,7 +1945,7 @@ export class GalacticGame {
           return;
         }
         if (!orbit) {
-          this.drag = { x: e.clientX, y: e.clientY };
+          this.drag = { x: e.clientX, y: e.clientY, mid: true };
           el.setPointerCapture(e.pointerId);
         }
         return;

@@ -429,7 +429,8 @@ export class UI {
     }
     if (this.panDrag) {
       const k = (this.r.rig.dist / this.r.height) * 1.1;
-      this.r.rig.pan(-(e.clientX - this.panDrag.x) * k, (e.clientY - this.panDrag.y) * k);
+      // the middle drag moves the camera the way the mouse goes
+      this.r.rig.pan((e.clientX - this.panDrag.x) * k, -(e.clientY - this.panDrag.y) * k);
       this.panDrag.x = e.clientX;
       this.panDrag.y = e.clientY;
     }
