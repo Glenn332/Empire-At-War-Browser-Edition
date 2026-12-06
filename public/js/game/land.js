@@ -7624,7 +7624,12 @@ export class LandWorld {
         sy += u.y;
         if (u.path.length && u.path[0] !== u.slotPt) ext = true;
       }
-      if (!live) continue;
+      // A squad wholly inside a transport leaves its formation box where it boarded: mark the box stale so it is
+      // centred on the squad again when the soldiers come out, instead of their slots pulling them back there.
+      if (!live) {
+        q.ext = true;
+        continue;
+      }
       if (ext) {
         q.ext = true;
         box.path.length = 0;
