@@ -7,7 +7,7 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
-import { wrapDialogText, wrapStaticText, dialogFontPixels, dialogStaticText } from './dialogtext.js';
+import { wrapDialogText, wrapStaticText, dialogFontPixels, dialogStaticText, textPixelRatio } from './dialogtext.js';
 
 let data = null;
 const rasterFonts = new Map();
@@ -169,9 +169,12 @@ function font(ctlId, kind, nativeSize = false, dialogId = null, grow = false) {
   const yes = s => /^(yes|true)$/i.test(s || '');
   const eaw = /^EmpireAtWar/i.test(f.Name || '') && document.body.classList.contains('game-fonts');
   const family = fontFamily(f.Name || 'Arial');
-  const scale = nativeSize ? innerHeight / 768 : Math.min(innerHeight / 768, innerWidth / 1024),
-    widthScale = nativeSize ? innerWidth / 1024 : scale;
-  const basePixels = dialogFontPixels(textHeight(dialogId, grow), parseInt(f.Size, 10) || 7),
+  // native text is rasterized at the screen's pixel ratio; metricScale and widthScale carry it, so font metrics
+  // divided by them stay in CSS pixels
+  const pr = nativeSize ? textPixelRatio() : 1,
+    scale = nativeSize ? (innerHeight / 768) * pr : Math.min(innerHeight / 768, innerWidth / 1024),
+    widthScale = nativeSize ? (innerWidth / 1024) * pr : scale;
+  const basePixels = dialogFontPixels(Math.round(textHeight(dialogId, grow) * pr), parseInt(f.Size, 10) || 7),
     stretch = parseFloat(f.Stretch_Factor) || 1;
   const physical = stretchedFontHeight(basePixels, stretch);
   const face = f.Name || 'Arial',
@@ -241,7 +244,7 @@ function nativeLabel(el, text, f, options = {}) {
     bottom: f.bottom,
     outline: f.outline,
     emboss: f.emboss,
-    screenHeight: textHeight(f.dialogId, f.grow),
+    screenHeight: Math.round(textHeight(f.dialogId, f.grow) * textPixelRatio()),
     ...options
   });
 }
@@ -1045,7 +1048,7 @@ export async function openDialog(
               return;
             }
             d._staticTextRequest = null;
-            const effect = Math.trunc(Math.fround(textHeight(f.dialogId, f.grow) / 600) + 0.5),
+            const effect = Math.trunc(Math.fround(Math.round(textHeight(f.dialogId, f.grow) * textPixelRatio()) / 600) + 0.5),
               lines = wrapStaticText(value, c.w * f.widthScale, t => f.bitmap.measure(t, f.padding) + (f.outline ? effect : 0)),
               pitch = ((f.bitmap.height + (f.outline || f.emboss ? effect : 0)) * 1.05) / f.metricScale;
             d.replaceChildren();

@@ -3,7 +3,7 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
 import { setTacticalRules } from './tacticalrules.js';
 import { loadMap } from '../ted.js';
-import { World, Player, Team, Unit, Squad, modelsForType, factionArtTypes, resetEntityIds } from './sim.js';
+import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
 import { unitDetail } from './desyncreport.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -142,9 +142,8 @@ async function setUp(m, events) {
     const ty = db.type(n);
     if (ty) modelsForType(ty, null, names, seen);
   }
-  // Units made later (built, called from a reserve, spawned by a script) need their models here too, or their
-  // weapons fire from the hull's centre instead of the hardpoints.
-  for (const ty of factionArtTypes(m.teams.map(team => team.faction))) modelsForType(ty, null, names, seen);
+  // Units made later that are not in a build list here (called from a reserve, spawned by a script) load their
+  // models when they are made, through artLoader.
   await preloadModels([...names].filter(Boolean));
   const clips = new Set((await findFiles('MODELS\\\\[^\\\\]*_(IDLE|DIE|DEPLOY|UNDEPLOY|BUILD)_00\\.ALA$')).map(n => n.split('\\').pop()));
   const wanted = [];
@@ -171,6 +170,7 @@ async function setUp(m, events) {
   w.artReady = () => true;
   w.onEvent = () => {};
   w.fog = !!m.fog;
+  w.cheats = !!m.cheats;
   w.autofire = m.autofire;
   w.skirmish = !!m.skirmish;
   w.campaign = !!m.campaign;
@@ -193,6 +193,7 @@ async function setUp(m, events) {
       })
     );
     if (p.adjust) pl.adjust = p.adjust;
+    if (p.aiPlayerType) pl.aiPlayerType = p.aiPlayerType;
     if (p.campaignTech !== undefined) pl.campaignTech = p.campaignTech;
     if (Number.isFinite(p.creditCap)) pl.creditCap = p.creditCap;
     if (p.autofire !== undefined) pl.autofire = p.autofire;
@@ -260,7 +261,6 @@ onmessage = async e => {
     if (m.k === 'run') {
       globalThis.SWR_NOJOBS = !!m.nojobs;
       globalThis.SWR_SPAWN_JOBS = (sh, n) => postMessage({ k: 'spawnJobs', sh, n });
-      globalThis.SWR_PAGE_ROUTES = !!m.pageroutes;
       globalThis.SWR_SPAWN_ROUTE = port => postMessage({ k: 'spawnRoute', port }, [port]);
       return await run(m);
     }
@@ -353,7 +353,7 @@ async function minds(w, m, map, events, thing, refs) {
     if (scripts && fs && fs.space && !has('nofreestore'))
       scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
   };
-  for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName).catch(() => null));
+  for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName, ai.player.aiPlayerType).catch(() => null));
   // a faction a story script brings into the battle under a computer player type (ScriptHost.inBattle)
   game.addComputerPlayer = player => {
     const ai = new SkirmishAI(w, player, player.difficulty || 'medium');

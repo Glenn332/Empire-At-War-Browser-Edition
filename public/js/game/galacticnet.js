@@ -16,6 +16,10 @@ import { completePurchase } from './blackmarket.js';
 import { locateRecord } from './galacticsell.js';
 import { isRaidForce } from './raid.js';
 import { setPopCaps } from './campaignsettings.js';
+import { galacticCheat } from './cheats.js';
+import { raiseTech } from './galacticproduction.js';
+import { placeStartingForce } from './galaxy.js';
+import { announceAutosave } from './galacticautosave.js';
 
 export const GTICK = 1 / 30;
 const key = x => String(x || '').toUpperCase();
@@ -221,6 +225,14 @@ export function runCommand(game, faction, cmd) {
     own = f => f && key(f.owner) === key(faction);
   if (!validCommand(cmd)) return {};
   switch (cmd.c) {
+    case 'autosaved': {
+      // view only: the host's autosave went through; nothing in the galaxy changes
+      const host = (game.setup?.players || []).find(p => p.human && p.peer === 0);
+      if (!host || key(host.faction) === key(faction)) announceAutosave(game, faction);
+      return {};
+    }
+    case 'cheat':
+      return galacticCheat(game, faction, cmd, { raiseTech, placeStartingForce });
     case 'move': {
       const f = fleetOf(g, cmd.f);
       // the sender's route only: a peer finding its own would read its own fog of war and could disagree
@@ -437,7 +449,8 @@ export class GalacticNet {
     this.owed = Math.min(this.owed + (g.paused ? 0 : real), (4 + behind * TURN) * GTICK);
     if (behind > 1) this.owed = Math.max(this.owed, Math.min(behind, 3) * GTICK);
     const t0 = performance.now();
-    let held = null;
+    let held = null,
+      ran = 0;
     while (this.owed >= GTICK) {
       held = this.loading();
       if (held || !L.step()) break;
@@ -447,10 +460,13 @@ export class GalacticNet {
       }
       g.netStep(GTICK * g.speed);
       L.stepped();
+      ran++;
       this.owed -= GTICK;
       if (performance.now() - t0 > 60) break;
     }
     L.frame(this.owed / GTICK, 1, held, performance.now() - t0);
+    // between ticks, so the host's snapshot is of a whole tick; the others only hear of it by the 'autosaved' command
+    if (ran && this.host && !g.paused) g.autosave?.step(ran * GTICK);
     if (L.started && !g.paused && this.owed >= 2 * GTICK) {
       if ((this.stalled += real) > 2 && !this.stallSaid) {
         this.stallSaid = true;

@@ -13,6 +13,9 @@ import { unitNameFor, unitNamesState, restoreUnitNames } from './unitnames.js';
 let orbitListener = null;
 export function onOrbit(fn) {
   orbitListener = fn;
+  return () => {
+    if (orbitListener === fn) orbitListener = null;
+  };
 }
 export function enteredOrbit(planet, owner, units, raid = false) {
   if (planet) orbitListener?.(planet, owner, units || [], raid);

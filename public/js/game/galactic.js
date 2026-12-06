@@ -1,4 +1,5 @@
 import { expansion } from '../edition.js';
+import { topUpGalacticCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
@@ -18,7 +19,7 @@ import {
   settleNativeFonts
 } from '../nativefont.js';
 import { onLanguageChange } from '../language.js';
-import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
+import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { roundAway } from './bounty.js';
 import { showSplash, hideSplash } from '../splash.js';
 
@@ -45,7 +46,7 @@ import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
 import { humanReach, allied as routeAllied } from './humanroute.js';
-import { iconCanvasRect, iconAtlas } from '../icons.js';
+import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
@@ -66,6 +67,7 @@ import { CorruptionPanel, loadCorruptionAssets } from './corruptionpanel.js';
 import { SlicePanel, loadSliceAssets } from './slicepanel.js';
 import { HackPanel, loadHackAssets } from './hackpanel.js';
 import { snapshot, putSave } from './savegame.js';
+import { GalacticAutosave } from './galacticautosave.js';
 import { galacticBenchmark, aiActivity, activityText, commandCount, unitCount } from './galacticbenchmark.js';
 import { executeHack } from './galactichack.js';
 import { SabotagePanel, loadSabotageAssets } from './sabotagepanel.js';
@@ -74,6 +76,7 @@ import { GalacticRadar, loadGalacticRadarAssets } from './galacticradar.js';
 import { CHAT_MAX, chatText } from './netgame.js';
 import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
+import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
@@ -112,13 +115,11 @@ import { strategicIndex, strategicMultiplier } from './galacticspeed.js';
 import { FleetLines } from './fleetlines.js';
 import { stepPolitics, onControllerChange, politicalGroups } from './galacticpolitics.js';
 import { stepDetection } from './galacticdetect.js';
-import { setComponentText } from './componenttext.js';
-import { snapNativeText } from '../nativefont.js';
 import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { stepDualFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
-import { pressed, held, edgePan, mouseBind, scrollRate } from './keybinds.js';
+import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
@@ -213,6 +214,9 @@ function needsTacticalContext(equations, name, memo) {
   return result;
 }
 
+// the screen height map labels are sized for, in real pixels
+const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -240,13 +244,17 @@ export class GalacticGame {
     } catch {
       this.simplifiedFactionColors = !expansion();
     }
-    onProductionEvent((kind, p, type) =>
-      this.story?.scoringCall(
-        kind === 'begin' ? 'Galactic_Production_Begin_Event' : 'Galactic_Production_Canceled_Event',
-        this.story.planet(p),
-        this.story.type(type)
+    // the galaxy modules call one listener each; a galaxy that ends takes its own away, or the battle after it would
+    // keep it in memory and call it about its own campaign
+    this.offGalaxyEvents = [
+      onProductionEvent((kind, p, type) =>
+        this.story?.scoringCall(
+          kind === 'begin' ? 'Galactic_Production_Begin_Event' : 'Galactic_Production_Canceled_Event',
+          this.story.planet(p),
+          this.story.type(type)
+        )
       )
-    );
+    ];
     try {
       this.autoResolveOption = localStorage.getItem('swr-auto-resolve') === '1';
     } catch {
@@ -280,6 +288,7 @@ export class GalacticGame {
     this.overview?.cancelDrag();
     this.unsubscribeLanguage?.();
     this.speechStoryDone?.();
+    for (const off of this.offGalaxyEvents || []) off();
     for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText]) {
       try {
         part?.dispose?.();
@@ -434,6 +443,7 @@ export class GalacticGame {
                 : this.scene;
           scene.add(inst.root);
           if (scene === this.scene) inst.root.userData.cull = true;
+          this.startModelProxies(inst, scene);
           if (p.type.bool('Loop_Idle_Anim_00')) {
             const a = await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null);
             if (a) this.idlers.push(new AnimState(inst, a, { loop: true, speed: p.type.num('Idle_Anim_00_Rate_Mod', 1) }));
@@ -478,7 +488,7 @@ export class GalacticGame {
       this.human = { factionName: this.me };
       $('hud').classList.remove('hidden');
       document.body.classList.add('original-hud');
-      await prepareComponentFonts(hud.comps, uiTextHeight());
+      await prepareComponentFonts(hud.comps, Math.round(uiTextHeight() * textPixelRatio()));
       this.ui = new GalacticBar(this, hud);
       this.scriptUI = new ScriptUI(this, hud);
       // an open battle prompt is not saved as a dead shell: the battle is asked again after the load
@@ -505,15 +515,17 @@ export class GalacticGame {
     this.storyDialog = new GalacticStoryDialog(this);
     this.galacticLog = new GalacticLog(this, hud);
     this.locationUI = new GalacticSearch(this);
-    onOrbit((planet, owner, units, raid) => {
-      if (this.galaxy.planets.includes(planet)) this.story?.fleetEntered?.({ owner, units, raid: raid ? planet.index : undefined }, planet);
-    });
-    onLanded((g, planet, unit) => {
-      if (g === this.galaxy) this.story?.unitLanded?.(planet, unit);
-    });
-    onControllerChange((planet, old, now, bonus) => {
-      if (!this.over) this.planetChangedHands(planet, old, now, bonus);
-    });
+    this.offGalaxyEvents.push(
+      onOrbit((planet, owner, units, raid) => {
+        if (this.galaxy.planets.includes(planet)) this.story?.fleetEntered?.({ owner, units, raid: raid ? planet.index : undefined }, planet);
+      }),
+      onLanded((g, planet, unit) => {
+        if (g === this.galaxy) this.story?.unitLanded?.(planet, unit);
+      }),
+      onControllerChange((planet, old, now, bonus) => {
+        if (!this.over) this.planetChangedHands(planet, old, now, bonus);
+      })
+    );
     g.hostSnapshot = () => ({
       controlsLocked: !!this.controlsLocked,
       suspendAI: !!this.suspendAI,
@@ -554,6 +566,7 @@ export class GalacticGame {
     }
     this.battles = new GalacticBattles(this);
     this.pendingBattle = new PendingBattle(this);
+    this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
     if (hs?.battles) this.battles.restore(hs.battles);
     if (this.setup.result) {
@@ -817,6 +830,37 @@ export class GalacticGame {
     const at = b?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(...p.pos);
     this.abilityParticles.burst(file, at.x, at.y, at.z, type?.num('Scale_Factor', 1) || 1, Infinity);
   }
+  // The particle effects a galaxy model carries on its proxy bones run for as long as the model is shown, as the
+  // engine starts them with the model: the galaxy art's p_galaxycore gives the swirl its own twinkling stars and the
+  // comet that now and then crosses it. Mods' models get theirs the same way.
+  async startModelProxies(inst, scene) {
+    const live = inst.proxies.filter(px => !px.hidden && px.bone);
+    if (!live.length) return;
+    const files = await Promise.all(live.map(px => loadParticles(px.name).then(d => d && px.name, () => null)));
+    if (this.over) return;
+    const managers = (this.attachedParticles ||= new Map());
+    let manager = managers.get(scene);
+    if (!manager) {
+      manager = new ParticleManager(scene, this.camera);
+      managers.set(scene, manager);
+    }
+    const at = new THREE.Vector3(),
+      size = new THREE.Vector3();
+    live.forEach((px, i) => {
+      if (!files[i]) return;
+      manager.spawn(files[i], f => {
+        px.bone.getWorldPosition(at);
+        inst.root.getWorldScale(size);
+        const e = inst.root.matrixWorld.elements;
+        f.x = at.x;
+        f.y = at.y;
+        f.z = at.z;
+        f.rot = Math.atan2(e[1], e[0]);
+        f.scale = size.x;
+        f.vx = f.vy = 0;
+      });
+    });
+  }
   async attachParticle(p, name, bone) {
     const type = db.type(String(name || '')),
       file = type?.str('Galactic_Model_Name');
@@ -857,7 +901,7 @@ export class GalacticGame {
     return switchLanguage(language);
   }
   async refreshLanguage() {
-    if (this.scriptUI) await prepareComponentFonts(this.scriptUI.comps, uiTextHeight());
+    if (this.scriptUI) await prepareComponentFonts(this.scriptUI.comps, Math.round(uiTextHeight() * textPixelRatio()));
     for (const p of this.galaxy.planets)
       if (this.planetViews[p.index]) this.planetViews[p.index].name = db.t(p.type.str('Text_ID')) || p.name;
     await this.warmNameFonts();
@@ -1050,9 +1094,7 @@ export class GalacticGame {
     if (!el) return;
     el.querySelector(':scope > .story-flash')?.remove();
     if (!on) return;
-    const f = document.createElement('span');
-    f.className = 'story-flash';
-    f.style.cssText = 'position:absolute;inset:0;pointer-events:none;mix-blend-mode:plus-lighter;background:rgba(255,255,255,.6);animation:tutorial-flash 0.5s linear infinite';
+    const f = this.scriptUI.flashMark(el);
     if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
     el.appendChild(f);
   }
@@ -1440,12 +1482,15 @@ export class GalacticGame {
     return rgb(f?.str('Color'));
   }
 
-  stackPicture(units, owner, comp, empty = false, count = units.length, iconName = null, overlay = null) {
+  // `zoom` builds the picture at the size it is drawn on screen, so every part is resampled once from the full-size
+  // atlas. Composing at atlas size and scaling the result up afterwards resampled the portraits twice and blurred them.
+  stackPicture(units, owner, comp, empty = false, count = units.length, iconName = null, overlay = null, zoom = 1) {
     const index = Math.min(comp.textures.length - 1, Math.ceil(count / Math.max(1, db.constants.num('Ships_Per_Stack', 5))));
     const name = comp.textures[Math.max(0, index)],
       icon = iconName ?? this.representative(units, owner);
     const col = empty && comp === this.fleetComp ? [25 / 255, 85 / 255, 151 / 255] : this.factionColor(owner);
-    const key = [name, index, icon, col, comp.size[0], comp.offset[0], comp.scale, overlay].join('|');
+    zoom = Math.round(zoom * 100) / 100 || 1;
+    const key = [name, index, icon, col, comp.size[0], comp.offset[0], comp.scale, overlay, zoom].join('|');
     if (this.stackPictures.has(key)) return this.stackPictures.get(key);
     const bg = this.tinted(name, col),
       portrait = icon && this.tinted(icon, [1, 1, 1]);
@@ -1458,16 +1503,31 @@ export class GalacticGame {
     const halfW = Math.ceil(Math.max(bg.width / 2, w / 2)),
       halfH = Math.ceil(Math.max(bg.height / 2, h / 2 + Math.abs(dy)));
     const cv = document.createElement('canvas');
-    cv.width = halfW * 2;
-    cv.height = halfH * 2;
+    cv.width = Math.ceil(halfW * zoom) * 2;
+    cv.height = Math.ceil(halfH * zoom) * 2;
     const ctx = cv.getContext('2d');
-    ctx.drawImage(bg, halfW - bg.width / 2, halfH - bg.height / 2);
-    if (portrait) ctx.drawImage(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-halfW, -halfH);
+    // each layer is drawn the engine's way (atlasLayer): straight-alpha filtering lets the dark colour under the
+    // art's transparent surround into its edges, which is why the original's stack icons read darker than a plain
+    // canvas scale of the same art
+    const put = (img, art, tint, x, y, iw, ih) => {
+      const t = ctx.getTransform(),
+        layer = atlasLayer(art, t.a * x + t.e, t.d * y + t.f, t.a * iw, t.d * ih, tint);
+      if (!layer) return drawIcon(ctx, img, 0, 0, img.width, img.height, x, y, iw, ih);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layer.canvas, layer.x, layer.y);
+      ctx.restore();
+    };
+    put(bg, name, col, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
+    if (portrait) put(portrait, icon, null, halfW - w / 2, halfH - h / 2 + dy, w, h);
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
     if (badge) {
       const bw = badge.width * own,
         bh = badge.height * own;
-      ctx.drawImage(badge, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
+      put(badge, overlay, null, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
     }
     this.stackPictures.set(key, cv);
     return cv;
@@ -1563,37 +1623,9 @@ export class GalacticGame {
   }
 
   showPauseShell(on) {
-    const ui = this.scriptUI;
-    if (!ui) return;
+    if (!this.scriptUI) return;
     this.pauseShellOpen = !!on;
-    ui.visibility('PAUSE_SHELL', !!on);
-    if (!on) return;
-    ui.text('attack_button', 'TEXT_BUTTON_RESUME_GAME');
-    ui.visibility('attack_button', true);
-    ui.ready().then(() => {
-      const shell = ui.shells.get('PAUSE_SHELL');
-      if (!this.pauseShellOpen || !shell) return;
-      ui.place('PAUSE_SHELL', [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
-      ui.play('PAUSE_SHELL');
-      const bone = shell.origins.get('TEXT_ATTACK'),
-        comp = ui.comps.get('TEXT_ATTACK');
-      if (!bone || !shell.root) return;
-      let el = this.pauseLabel;
-      if (!el || el.parentNode !== shell.root) {
-        el = this.pauseLabel = document.createElement('div');
-        el.dataset.control = 'TEXT_ATTACK';
-        el.className = 'ht';
-        el.style.position = 'absolute';
-        shell.root.appendChild(el);
-        const index = shell.model?.bones.findIndex(b => b.name.toUpperCase() === 'TEXT_ATTACK');
-        if (index >= 0) el.dataset.bone = index;
-      }
-      const off = (comp?.val('Text_Offset') || '').split(/[\s,]+/).map(Number);
-      el.style.left = bone.x + (off[0] || 0) + 'px';
-      el.style.top = -bone.y - (off[1] || 0) + 'px';
-      setComponentText(el, comp, db.t('TEXT_GAME_PAUSED'), { scale: this.overlayScale() });
-      snapNativeText(shell.root);
-    });
+    openPauseShell(this.scriptUI, on, () => this.overlayScale());
   }
 
   galacticBattleChanged() {
@@ -2064,31 +2096,54 @@ export class GalacticGame {
       const i = this.pick(e.clientX, e.clientY);
       if (i >= 0) this.zoomIn(i);
     });
-    elListen(
-      'wheel',
-      e => {
-        e.preventDefault();
-        if (this.controlsLocked || this.scriptUI?.modal || this.inputBlocked('TUTORIAL_ZOOM')) return;
-        if (this.dragFleet || this.drag) return;
-        const v = this.view,
-          out = v.zoom === 0 && v.dir === 0,
-          zoomed = v.zoom === 1 && v.dir === 0;
-        if (!out && !zoomed) {
-          if (e.deltaY < 0 && v.dir < 0 && v.planet >= 0) this.zoomIn(v.planet);
-          else if (e.deltaY > 0 && v.dir > 0) this.zoomOut();
-          return;
+    elListen('wheel', e => this.mapWheel(e), { passive: false });
+  }
+
+  // The galaxy camera's wheel: the canvas calls it, and so do overlays over it (the planet view's unit slots),
+  // so a notch over a unit still zooms.
+  mapWheel(e) {
+    e.preventDefault();
+    if (this.controlsLocked || this.scriptUI?.modal || this.inputBlocked('TUTORIAL_ZOOM')) return;
+    if (this.dragFleet || this.drag) return;
+    // One scroll gesture (notches with no pause of a quarter second) crosses at most one level: galaxy, planet, base layout.
+    // A fast wheel or a trackpad swipe sends dozens of events, so without this the swipe that entered a planet
+    // went on straight into the base layout, which on mods with a plain backdrop looks like a loading screen.
+    const now = performance.now(),
+      gesture = (this.wheelGesture = now - (this.wheelLast ?? -Infinity) > 250 ? (this.wheelGesture ?? 0) + 1 : this.wheelGesture);
+    this.wheelLast = now;
+    const step = () => this.wheelStepped !== gesture,
+      stepped = () => (this.wheelStepped = gesture);
+    const v = this.view,
+      out = v.zoom === 0 && v.dir === 0,
+      zoomed = v.zoom === 1 && v.dir === 0;
+    if (!out && !zoomed) {
+      if (e.deltaY < 0 && v.dir < 0 && v.planet >= 0) this.zoomIn(v.planet);
+      else if (e.deltaY > 0 && v.dir > 0) this.zoomOut();
+      return;
+    }
+    if (e.deltaY < 0) {
+      if (zoomed) {
+        if (step() && !this.baseLayout?.open) {
+          stepped();
+          this.openBaseLayout();
         }
-        if (e.deltaY < 0) {
-          if (zoomed) this.openBaseLayout();
-          if (!out) return;
-          if (this.hover >= 0) this.select(this.hover);
-          if (this.selected >= 0) this.zoomIn(this.selected);
-          else if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
-        } else if (zoomed) this.zoomOut();
-        else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
-      },
-      { passive: false }
-    );
+        return;
+      }
+      // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
+      if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
+      else if (step()) {
+        if (this.hover >= 0) this.select(this.hover);
+        if (this.selected >= 0) {
+          stepped();
+          this.zoomIn(this.selected);
+        }
+      }
+    } else if (zoomed) {
+      if (step()) {
+        stepped();
+        this.zoomOut();
+      }
+    } else if (out && this.zoomMap(1)) this.anchorZoom(e.clientX, e.clientY);
   }
 
   pick(sx, sy) {
@@ -2503,8 +2558,10 @@ export class GalacticGame {
       label: n.count >= 2 ? 'x' + n.count : '',
       badge: known(n) && strategicStealth(n.unit, n.fleet.owner)
     }));
-    const shown = spot.units || spot.f.units,
-      picture = this.stackPicture(shown, lead.owner, army ? this.groundComp : this.fleetComp, false, shown.length);
+    // built at the size the info panel shows it on screen, like the stacks beside the planets
+    const zoom = this.overlayScale() * Math.min(devicePixelRatio || 1, 2),
+      shown = spot.units || spot.f.units,
+      picture = this.stackPicture(shown, lead.owner, army ? this.groundComp : this.fleetComp, false, shown.length, null, null, zoom);
     if (!picture) return null;
     const pop = list.reduce((s, n) => s + n.type.num('Population_Value', 0) * n.count, 0),
       body = raid
@@ -2523,7 +2580,7 @@ export class GalacticGame {
       countOnly,
       cells.map(c => c.icon + c.label + c.badge).join(',')
     ].join('|');
-    return { key, picture, title: db.t(titleKey), pop, stealth, raid, body, cells };
+    return { key, picture, zoom: Math.round(zoom * 100) / 100 || 1, title: db.t(titleKey), pop, stealth, raid, body, cells };
   }
 
   pickSpecial(x, y) {
@@ -2704,7 +2761,9 @@ export class GalacticGame {
       if (!slot) continue;
       if (!slot.human && slot.difficulty) p.difficulty = slot.difficulty; // each AI slot keeps its own difficulty
       p.humanType = slot.human ? this.setup.humanTypes?.[key(p.faction)] || 'Human' : undefined;
-      p.ai = slot.human ? p.humanType : null;
+      // a computer slot plays the AI player type the campaign gives its faction, as in the single-player campaign
+      // (none there: the faction's Basic_AI)
+      p.ai = slot.human ? p.humanType : p.ai && !/human/i.test(p.ai) ? p.ai : null;
       if (custom && Number.isFinite(+opt.credits)) p.credits = +opt.credits;
       if (custom && Number.isFinite(+opt.maxTech)) p.maxTech = +opt.maxTech;
       if (custom && Number.isFinite(+opt.tech)) p.tech = Math.min(p.maxTech || +opt.tech, +opt.tech);
@@ -3164,9 +3223,25 @@ export class GalacticGame {
     }
   }
 
+  // The AI player type a computer-run faction plays a battle with: the one the campaign gives it on the galaxy
+  // (AI_Player_Control), whose goal sets can differ from the faction's skirmish Basic_AI (EaW Remake's campaign types
+  // carry the space and land combat goals, its skirmish type does not). Null falls back to the faction's Basic_AI.
+  battleAIPlayerType(faction) {
+    const playerType = this.galaxy.players.find(p => String(p.faction).toUpperCase() === String(faction).toUpperCase())?.ai;
+    return playerType && !/human/i.test(playerType) ? playerType : null;
+  }
+
   battlePlayers(b, myTeam) {
     const human = { human: true, team: myTeam, auto: true, color: '#3686f2' },
-      cpu = { human: false, team: 1 - myTeam, auto: true, color: '#e0352b', difficulty: this.setup.difficulty || 'medium' };
+      computerFaction = b.attacker === this.me ? b.defender : b.attacker,
+      cpu = {
+        human: false,
+        team: 1 - myTeam,
+        auto: true,
+        color: '#e0352b',
+        difficulty: this.setup.difficulty || 'medium',
+        aiPlayerType: this.battleAIPlayerType(computerFaction)
+      };
     if (!this.net || !(b.humans || []).length) return [human, cpu];
     const side = (f, team) =>
       this.isHuman(f)
@@ -3177,6 +3252,7 @@ export class GalacticGame {
             auto: true,
             color: team ? '#e0352b' : '#3686f2',
             difficulty: this.galaxy.players.find(p => String(p.faction).toUpperCase() === String(f).toUpperCase())?.difficulty || this.setup.difficulty || 'medium',
+            aiPlayerType: this.battleAIPlayerType(f),
             faction: f
           };
     return [side(b.attacker, 0), side(b.defender, 1)];
@@ -3223,7 +3299,7 @@ export class GalacticGame {
       mode: 'space',
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
-      popCap: g.spacePopCap || 0,
+      popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.spacePopCap || 0,
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3534,7 +3610,7 @@ export class GalacticGame {
       mode: 'land',
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
-      popCap: g.landPopCap || 0,
+      popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.landPopCap || 0,
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3626,7 +3702,7 @@ export class GalacticGame {
       base = this.cam.pull,
       lo = base * 0.4,
       hi = base * 2.5;
-    const to = Math.min(hi, Math.max(lo, (v.pullTo ?? base) * Math.pow(1.15, steps)));
+    const to = Math.min(hi, Math.max(lo, (v.pullTo ?? base) * Math.pow(galacticZoomStep(), steps)));
     if (to === v.pullTo) return false;
     v.pullTo = to;
     return true;
@@ -3843,6 +3919,7 @@ export class GalacticGame {
     this.warmNameFonts();
     this.names.style.width = w + 'px';
     this.names.style.height = h + 'px';
+    this.stackPictures?.clear();
     this.overview?.resize();
     this.baseLayout?.resize();
     this.marketPanel?.resize();
@@ -4049,6 +4126,7 @@ export class GalacticGame {
       if (!this.battle && !this.net) {
         this.simulate(real * this.rate);
         if (this.over) return;
+        this.autosave?.step(real);
       }
     }
     if (this.battleFlash !== undefined && !this.battle) this.endBattleFlash();
@@ -4251,6 +4329,7 @@ export class GalacticGame {
     {
       {
         const payments = stepIncome(this.galaxy, dt);
+        if (this.galaxy.cheatFlags) topUpGalacticCredits(this.galaxy);
         this.ai?.income(payments);
         stepCorruption(this);
         stepPolitics(this.galaxy, dt, (planet, old) => {
@@ -4620,17 +4699,22 @@ export class GalacticGame {
       v = this.valueStyle;
     const fonts = await Promise.all(
       [...new Set([s.font, ...s.fonts])]
-        .map(face => loadComponentFont(face, dialogFontPixels(uiTextHeight(), s.pt)))
-        .concat([loadComponentFont(v.font, dialogFontPixels(uiTextHeight(), v.pt))])
+        .map(face => loadComponentFont(face, dialogFontPixels(nameTextHeight(), s.pt)))
+        .concat([loadComponentFont(v.font, dialogFontPixels(nameTextHeight(), v.pt))])
     );
     const text = this.planetViews.map(p => p.name.toUpperCase()).join('');
     await Promise.all(fonts.filter(Boolean).map(font => font.ensure(text)));
   }
 
+  // A map label is rasterized for the screen's real pixels and drawn one texel to one pixel, as the engine draws its
+  // label textures; under display scaling, text made for the CSS size and stretched came out soft and too bright. The
+  // engine's 2D quads land on whole pixels across but half a pixel low, so each texel row is shared between two screen
+  // rows; drawing half a pixel down with smoothing gives the same softer, dimmer text.
   drawNameGlyphs(ctx, text, face, style, col, px, py, ratio) {
-    const font = componentFont(face, dialogFontPixels(uiTextHeight(), style.pt));
+    const height = nameTextHeight(),
+      font = componentFont(face, dialogFontPixels(height, style.pt));
     if (!font) return false;
-    const key = JSON.stringify([text, face, innerHeight, col, style.outline]);
+    const key = JSON.stringify([text, face, height, col, style.outline]);
     let canvas = this.labelRasterCache.get(key);
     if (!canvas) {
       const image = nativeTextPixels(nativeTextMask(font, text), {
@@ -4644,14 +4728,18 @@ export class GalacticGame {
       if (this.labelRasterCache.size >= 512) this.labelRasterCache.delete(this.labelRasterCache.keys().next().value);
       this.labelRasterCache.set(key, canvas);
     }
-    const scale = style.scale;
-    if (style.center) px -= (canvas.width * ratio * scale) / 2;
+    const scale = (style.scale * ratio) / textPixelRatio(),
+      w = canvas.width * scale,
+      h = canvas.height * scale;
+    if (style.center) px -= w / 2;
+    // whole pixels counted from the screen centre, as the engine snaps its text: half a pixel off the grid on an axis
+    // with an odd number of pixels
     ctx.drawImage(
       canvas,
-      Math.floor(px / ratio + 0.5) * ratio,
-      Math.floor(py / ratio - (canvas.height * scale) / 2 + 0.5) * ratio,
-      canvas.width * ratio * scale,
-      canvas.height * ratio * scale
+      Math.floor(px + 0.5) + (ctx.canvas.width % 2) / 2,
+      Math.floor(py - h / 2 + 0.5) + (ctx.canvas.height % 2) / 2,
+      w,
+      h
     );
     return true;
   }
@@ -4802,13 +4890,12 @@ export class GalacticGame {
               ? 'i_icon_raid.tga'
               : null
           : null;
-      const img = this.stackPicture(units, owner, comp, empty, units.length, null, badge),
-        z = ui * comp.scale;
+      const img = this.stackPicture(units, owner, comp, empty, units.length, null, badge, ui * comp.scale);
       if (!img) return;
       const fade = flashKey ? this.stackFade(flashKey) : 1,
         before = x.globalAlpha;
       x.globalAlpha = before * fade;
-      x.drawImage(img, sx * r - (img.width * z) / 2, sy * r - (img.height * z) / 2, img.width * z, img.height * z);
+      x.drawImage(img, Math.round(sx * r - img.width / 2), Math.round(sy * r - img.height / 2));
       x.globalAlpha = before;
     };
     this.lastSpots = this.stackSpots(scale);

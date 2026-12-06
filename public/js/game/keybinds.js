@@ -339,7 +339,29 @@ export function setScrollSpeed(v) {
     localStorage.setItem('swr-scroll-speed', String(scrollSlider));
   } catch {}
 }
-const SCROLL_RANGE = { Tactical: [1000, 4000], Strategic: [80, 400] };
+// the options' galactic zoom speed slider, 0 to 1; the middle keeps the map's old 15% per wheel notch
+let zoomSlider = null;
+export function galacticZoomSpeed() {
+  if (zoomSlider === null) {
+    let v = NaN;
+    try {
+      v = parseFloat(localStorage.getItem('swr-galactic-zoom-speed'));
+    } catch {}
+    zoomSlider = v >= 0 && v <= 1 ? v : 0.5;
+  }
+  return zoomSlider;
+}
+export function setGalacticZoomSpeed(v) {
+  zoomSlider = Math.max(0, Math.min(1, +v || 0));
+  try {
+    localStorage.setItem('swr-galactic-zoom-speed', String(zoomSlider));
+  } catch {}
+}
+// the galaxy map's zoom factor per wheel notch: a third of the default step at the left end, three times it at the right
+export function galacticZoomStep() {
+  return Math.pow(1.15, Math.pow(3, (galacticZoomSpeed() - 0.5) * 2));
+}
+const SCROLL_RANGE ={ Tactical: [1000, 4000], Strategic: [80, 400] };
 // the slider picks a point between the game constants' <mode>_Min_Scroll_Speed and _Max_Scroll_Speed
 export function scrollRate(mode) {
   const c = db.constants,
@@ -360,6 +382,7 @@ export const onEdgePan = f => edgeWatchers.add(f);
 if (typeof addEventListener === 'function')
   addEventListener('storage', e => {
     if (e.key === 'swr-scroll-speed') scrollSlider = null;
+    if (e.key === 'swr-galactic-zoom-speed') zoomSlider = null;
     if (e.key !== 'swr-edge-pan') return;
     edgeScroll = null;
     for (const f of edgeWatchers) f(edgePan());

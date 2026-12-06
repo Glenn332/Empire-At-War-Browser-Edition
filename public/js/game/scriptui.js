@@ -679,15 +679,35 @@ export class ScriptUI {
     const rec = this.controls.get(String(name).toUpperCase());
     if (rec) rec.text.style.color = color;
   }
+  // A flash lights the control's own picture (its Flash_Texture_Name, or the art it shows), added on top of itself,
+  // so only the visible button glows; a shell or a bar element with no art of its own gets a plain glow over its box.
+  flashMark(el) {
+    const rec = [...this.controls.values()].find(r => r.b === el),
+      f = document.createElement('span');
+    f.className = 'story-flash';
+    const pulse = 'pointer-events:none;mix-blend-mode:plus-lighter;animation:tutorial-flash 0.5s linear infinite';
+    if (!rec) {
+      f.style.cssText = `position:absolute;inset:0;background:rgba(255,255,255,.6);${pulse}`;
+      return f;
+    }
+    f.style.cssText = `position:absolute;left:${rec.art.style.left};top:${rec.art.style.top};${pulse}`;
+    const image = token(rec.c, 'Flash_Texture_Name'),
+      url = image && iconUrl(image),
+      r = url && iconCanvasRect(image),
+      scale = rec.c.num('Scale', 1);
+    if (r) {
+      const i = document.createElement('span');
+      i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(url)} center / 100% 100% no-repeat`;
+      f.appendChild(i);
+    } else for (const layer of rec.art.children) f.appendChild(layer.cloneNode());
+    return f;
+  }
   flash(name, perpetual, duration, count) {
     this.stopFlash(name);
     const key = String(name).toUpperCase(),
       marks = [];
     for (const el of this.elements(key)) {
-      const f = document.createElement('span');
-      f.className = 'story-flash';
-      f.style.cssText =
-        'position:absolute;inset:0;pointer-events:none;mix-blend-mode:plus-lighter;background:rgba(255,255,255,.6);animation:tutorial-flash 0.5s linear infinite';
+      const f = this.flashMark(el);
       if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
       el.appendChild(f);
       marks.push(f);

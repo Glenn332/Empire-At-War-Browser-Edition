@@ -2,6 +2,7 @@ import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
 import { stepGambling } from './planetabilities.js';
 import { planetCreditValue } from './planetstats.js';
+import { galacticCreditCapLifted } from './cheats.js';
 
 const bonuses = new WeakMap();
 function incomeBonuses(type) {
@@ -174,6 +175,7 @@ export function planetBreakdown(g, p, viewer, tint = null) {
 }
 
 export function creditCap(g, owner) {
+  if (galacticCreditCapLifted(g, owner)) return Infinity;
   if (g.creditCapOverride) return g.creditCapOverride;
   const perPlanet = db.constants.num('Credit_Cap_Per_Planet', 40000);
   return perPlanet < 0 ? Infinity : Math.max(1, g.planets.filter(p => p.owner === owner && !p.background).length) * perPlanet;

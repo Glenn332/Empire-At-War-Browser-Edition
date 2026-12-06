@@ -354,8 +354,14 @@ const bolt = T('Proj_Ship_Turbolaser_Green');
     m.vz = 0;
     const turn = [];
     let closest = Infinity;
+    // Idle squadrons circle at their minimum speed, so the Houndstooth is held at its spot to see the missile alone.
+    const held = [hound, ...(hound.fighters || [])].map(u => [u, u.x, u.y]);
     for (let i = 0; i < 300 && w.projectiles.includes(m); i++) {
       w.update(DT);
+      for (const [u, x, y] of held) {
+        u.x = x;
+        u.y = y;
+      }
       turn.push(Math.atan2(m.vy, m.vx));
       closest = Math.min(closest, Math.hypot(m.x - hound.x, m.y - hound.y));
     }

@@ -1411,6 +1411,7 @@ export function ungarrison(world, host, x = null, y = null, only = null) {
       u.gunner = false;
       u.garrisonSlot = -1;
       u.baseRange /= mult;
+      for (const g of u.guns || []) g.baseRange /= mult;
       u.holder.visible = true;
       u.x = e.walk ? e.bx : e.x;
       u.y = e.walk ? e.by : e.y;
@@ -1457,6 +1458,7 @@ export function putInside(world, q, host) {
     u.path = [];
     u.target = null;
     u.baseRange *= mult;
+    for (const g of u.guns || []) g.baseRange *= mult;
     u.gunner = ports-- > 0;
     u.garrisonFrom = { x: u.x, y: u.y };
     u.holder.visible = false;
@@ -1467,7 +1469,12 @@ export function putInside(world, q, host) {
   if (!any) return false;
   if (host.hoverH > 0) host.hoverState = 3;
   if (!host.holds.includes(q)) host.holds.push(q);
-  if (q.members.every(u => u.inside)) q.selected = false;
+  if (q.members.every(u => u.inside)) {
+    q.selected = false;
+    // The squad often goes in before its formation reaches the door; a formation path left behind would keep
+    // the gunners "on the move" and they would never pick a target.
+    world.stop?.(q);
+  }
   return true;
 }
 
@@ -1637,6 +1644,7 @@ export async function addCapturable(world, pt, o) {
   if (pt.holder) pt.holder.visible = false;
   u.relevant = false;
   u.capturable = pt;
+  pt.bunker = u;
   u.builds = [];
   if (pt.type.bool('Immune_To_Damage')) u.invulnUntil = Infinity;
   return u;

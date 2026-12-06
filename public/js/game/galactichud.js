@@ -1,8 +1,7 @@
-import { setComponentText } from './componenttext.js';
+import { groupedCredits, setComponentText } from './componenttext.js';
 import { db } from '../gamedata.js';
-import { LANGUAGES, activeLanguage } from '../language.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
-import { CommandBar, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
+import { CommandBar, exactViewport, hudCornerShift, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
 import { playerIncome, fiscalCycleSeconds, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
 import { orders } from './galacticnet.js';
@@ -22,13 +21,6 @@ const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
 const truth = value => /^(true|yes|1)$/i.test(value || '');
 const rounded = n => Math.sign(n) * Math.floor(Math.abs(n) + 0.5);
-const DOT_GROUPED_LANGUAGES = new Set(['FRENCH', 'SPANISH', 'ITALIAN']);
-// the credit reserve is grouped in the player's own number format, as in the original game; French, Spanish and
-// Italian game text always groups with dots
-const groupedCredits = credits => {
-  const text = Math.trunc(credits).toLocaleString(undefined, { maximumFractionDigits: 0 });
-  return DOT_GROUPED_LANGUAGES.has(LANGUAGES[activeLanguage]) ? text.replace(/,/g, '.') : text;
-};
 
 export async function loadGalacticHudAssets(faction = '') {
   const data = await loadHudAssets(faction);
@@ -43,8 +35,10 @@ export class GalacticBar extends CommandBar {
   }
 
   resize() {
-    this.scale = Math.min(innerHeight / 768, innerWidth / Math.max(1024, this.solid?.contentW || 0));
+    const { width, height } = exactViewport();
+    this.scale = Math.min(height / 768, width / Math.max(1024, this.solid?.contentW || 0));
     this.root.style.transform = `scale(${this.scale})`;
+    this.root.style.translate = hudCornerShift(this.scale, width, height);
     this.root.style.setProperty('--slack', Math.max(0, innerHeight / this.scale - 768) + 'px');
     for (const b of Object.values(this.heroBars || {})) b.el.style.transform = `scale(${this.scale})`;
     if (this.readouts) this.refresh();

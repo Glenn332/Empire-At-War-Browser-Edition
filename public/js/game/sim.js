@@ -1,4 +1,5 @@
 import { ScanAhead } from './scanjobs.js';
+import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { FighterDecisions } from './fighterdecisions.js';
@@ -390,18 +391,6 @@ export function modelsForType(type, factions = null, out = new Set(), seen = new
   for (const t of builds) {
     if (!later) modelsForType(t, factions, out, seen);
     else if (t && !seen.has(t) && !later.includes(t)) later.push(t);
-  }
-  return out;
-}
-
-// Every ship and squadron type the given factions can field in a battle: built, called down from a reserve or
-// spawned by a script. Their models must be loaded before such a unit is made, or it has no hardpoint positions.
-export function factionArtTypes(factionNames) {
-  const sides = new Set(factionNames.filter(Boolean).map(name => name.toUpperCase()));
-  const out = [];
-  for (const type of db.types.values()) {
-    if (!type.str('Space_Model_Name') && !type.list('Squadron_Units').length) continue;
-    if (type.list('Affiliation').some(side => sides.has(side.toUpperCase()))) out.push(type);
   }
   return out;
 }
@@ -2335,6 +2324,9 @@ export class World {
     this.audio = audio;
     this.map = map;
     this.time = 0;
+    // console cheats: whether this battle takes them, and who has which one on
+    this.cheats = false;
+    this.cheatFlags = null;
     this.units = [];
     this.squads = [];
     this.wings = [];
@@ -2763,6 +2755,7 @@ export class World {
     }
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
     for (const p of this.players) if (p.popCapFixed > 0) p.popCap = p.popCapFixed;
+    if (battlePopulationLifted(this)) liftSpacePopulationCaps(this);
     if (!this.campaign) for (const p of this.players) for (const t of p.reinforcements) p.pop += spacePop(t);
     for (const s of this.squads) if (!s.dead && !s.carrier) s.player.pop += s.pop;
   }
@@ -2928,7 +2921,11 @@ export class World {
     if (!q) builder.buildQueues.set(qn, (q = []));
     this.holdQueues(builder);
     const m = builder.cmods,
-      secs = buildTime(type) * (p.adjust ? p.adjust.build.space : 1) * (m && m.size ? m.factor(MOD.BUILD) : 1);
+      secs =
+        buildTime(type) *
+        (p.adjust ? p.adjust.build.space : 1) *
+        (m && m.size ? m.factor(MOD.BUILD) : 1) *
+        (this.cheatFlags ? this.cheatFlags.buildFactor(p) : 1);
     q.push({ type, total: secs, left: secs, player: p });
     if (this.bring) this.bring(type);
     this.audio.playFor(p, type.str('SFXEvent_Build_Started'));
@@ -2939,7 +2936,7 @@ export class World {
     const uc = this.spawn(type, p, builder.x, builder.y, builder.heading);
     uc.padOf = builder;
     builder.padChild = uc;
-    const secs = buildTime(type) * (p.adjust ? p.adjust.build.space : 1);
+    const secs = buildTime(type) * (p.adjust ? p.adjust.build.space : 1) * (this.cheatFlags ? this.cheatFlags.buildFactor(p) : 1);
     uc.construction = { left: secs, total: secs, result: db.type(type.str('Tactical_Buildable_Constructed')) };
     builder.obj.visible = !builder.type.bool('Hides_When_Built_On', true);
     this.audio.playFor(p, type.str('SFXEvent_Build_Started'));
@@ -3305,10 +3302,13 @@ export class World {
       fx = null,
       quiet = false,
       from = null,
-      proj = null
+      proj = null,
+      script = false
     } = {}
   ) {
-    if (target.dead || inJump(target) || target.invulnerable || target.limbo) return;
+    // A script's Take_Damage is plain damage, and the engine lets plain damage through Make_Invulnerable.
+    if (target.dead || inJump(target) || (target.invulnerable && !script) || target.limbo) return;
+    if (this.cheatFlags && this.cheatFlags.isGodlike(target, target.player)) return;
     const retreating = this.retreatState?.list.has(target);
     if (retreating) {
       if (this.retreatState.phase === 'flight') return;
@@ -3764,6 +3764,7 @@ export class World {
     this.stepAt = 0;
     this.time += dt;
     this.launches = 0;
+    if (this.cheatFlags) topUpSpaceCredits(this);
     if (this.respawns.length) this.respawnDue();
     if (this.repairs && this.repairs.size) this.tickRepairs(dt);
     const units = this.units;

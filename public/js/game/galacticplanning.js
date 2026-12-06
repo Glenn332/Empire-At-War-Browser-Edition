@@ -338,10 +338,14 @@ export class GalacticPlanning {
   snapshot() {
     let live = savablePlans(this),
       plans = null;
-    const rowAt = new Map();
+    const rowAt = new Map(),
+      rows = new Map();
     for (const inst of live) {
-      const id = key(inst.ai.player.faction);
-      rowAt.set(inst, live.filter(i => rowAt.has(i) && key(i.ai.player.faction) === id).length);
+      if (rowAt.has(inst)) continue;
+      const id = key(inst.ai.player.faction),
+        n = rows.get(id) || 0;
+      rowAt.set(inst, n);
+      rows.set(id, n + 1);
     }
     if (live.length) {
       try {

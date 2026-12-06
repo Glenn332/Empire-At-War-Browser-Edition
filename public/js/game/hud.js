@@ -8,6 +8,7 @@ import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconUrl, iconCanvasRect, warmIcons, iconAdditiveUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
+import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { parseAbilities } from './abilities.js';
 import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
@@ -31,6 +32,16 @@ const el = (cls, parent) => {
   return d;
 };
 const css = url => (url ? `url("${url}")` : 'none');
+const textureSizes = new Map();
+const textureSize = url => {
+  if (!url) return Promise.resolve(null);
+  if (!textureSizes.has(url)) {
+    const img = new Image();
+    img.src = url;
+    textureSizes.set(url, img.decode().then(() => ({ w: img.naturalWidth, h: img.naturalHeight }), () => null));
+  }
+  return textureSizes.get(url);
+};
 // a selection only losing units (deaths) keeps its place; any unit added makes it a new selection
 const addsUnits = (previous, units) => !previous || units.some(unit => !previous.has(unit));
 // Blank_Texture_Name on the unit/build slots lists a ground pad then a space pad, the same pairing the
@@ -452,6 +463,30 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+// The original anchors its command bar models (galactic and battle) half a GUI unit inside the bottom-left corner of
+// its GUI space, on a whole unit across: x = -floor(width / 2) - 0.5, y = -height / 2 + 0.5, with the GUI 768 units
+// tall. Its Direct3D 9 pixel centres then add half a device pixel. Faceplate vertices in galactic captures at
+// 2560x1369, 1421 and 1440 and a battle capture at 2560x1369 fit this to a thousandth of a pixel, and the HUD text
+// bones move with it.
+export function hudCornerShift(scale, width, height) {
+  const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2),
+    unit = scale * pr,
+    frac = v => {
+      v = Math.round(v * 1e4) / 1e4;
+      return v - Math.floor(v);
+    },
+    across = (width * pr) / unit / 2,
+    down = (height * pr) / unit / 2;
+  return `${((frac(across) - 0.5) * unit + 0.5) / pr}px ${(0.5 - (frac(down) + 0.5) * unit) / pr}px`;
+}
+
+// the exact viewport: innerWidth and innerHeight are rounded to whole CSS pixels, which at a fractional pixel ratio is
+// a little off the real screen the engine sizes its GUI from
+export const exactViewport = () => ({
+  width: globalThis.visualViewport?.width || innerWidth,
+  height: globalThis.visualViewport?.height || innerHeight
+});
+
 export class CommandBar {
   constructor(game, ui, data) {
     this.game = game;
@@ -555,9 +590,11 @@ export class CommandBar {
   }
 
   resize() {
-    const s = Math.min(innerHeight / 768, innerWidth / 1024);
+    const { width, height } = exactViewport(),
+      s = Math.min(height / 768, width / 1024);
     this.scale = s;
     this.root.style.transform = `scale(${s})`;
+    this.root.style.translate = hudCornerShift(s, width, height);
     const win = document.getElementById('reinforceWin'),
       side = document.getElementById('sidebar');
     win.style.transform = side.style.transform = `scale(${s})`;
@@ -774,6 +811,25 @@ export class CommandBar {
     if (layer) Object.assign(layer.style, { left: r.x - r.w / 2 + 'px', top: r.y - r.h / 2 + 'px', width: r.w + 'px', height: r.h + 'px' });
   }
 
+  readout(name) {
+    const t = this.text(name),
+      m = this.shell.get(name.toUpperCase()),
+      off = (this.comp(name)?.val('Text_Offset') || '').split(/[\s,]+/).map(Number);
+    if (m)
+      Object.assign(t.style, {
+        left: m.origin.x + (off[0] || 0) + 'px',
+        bottom: m.origin.y + (off[1] || 0) + 'px',
+        width: 'max-content',
+        height: 'auto'
+      });
+    else t.style.display = 'none';
+    return t;
+  }
+
+  setReadout(t, name, value) {
+    setComponentText(t, this.comp(name), value, { scale: this.scale, height: this.scale * 768, bottom: true, tint: this.textTint });
+  }
+
   fit(t, text, room = () => t.clientWidth - (parseFloat(t.style.paddingLeft) || 0)) {
     if (t.textContent === text) return;
     t.textContent = text;
@@ -979,29 +1035,18 @@ export class CommandBar {
         o.style.backgroundImage = css(cv.toDataURL());
       });
 
-    this.tPlanet = this.text('Text_Planet_tactical');
-    this.fit(this.tPlanet, battlePlanetName(game));
-    this.tTech = this.text('Text_Tactical_Tech');
-    this.tTech.style.paddingLeft = '6px';
-    this.tPop = this.text('Text_Planetary_Pop');
+    // the readouts are TextButtons drawn as the original draws them: native glyphs anchored on their bones plus
+    // Text_Offset and justified there; the credit symbol is the font's "$"
+    this.textTint = /empire/i.test(p.faction.name) ? [255, 255, 255, 255] : null;
+    this.tPlanet = this.readout('Text_Planet_tactical');
+    this.tTech = this.readout('Text_Tactical_Tech');
+    this.tPop = this.readout('Text_Planetary_Pop');
     this.tPopIcon = el('hicon', root);
-    this.tCredits = this.text('Text_Credits_tactical');
-    this.tCreditIcon = el('hicon', root);
-    const pr = this.rect('Text_Planetary_Pop'),
-      cr = this.rect('Text_Credits_tactical');
-    if (pr) {
-      this.tPop.style.width = pr.w - 30 + 'px';
+    this.tCredits = this.readout('Text_Credits_tactical');
+    const pr = this.rect('Text_Planetary_Pop');
+    if (pr)
       this.tPopIcon.style.cssText = `left:${pr.x + pr.w - 27}px;bottom:${pr.y + pr.h / 2 - 6.5}px;width:16px;height:13px;background-image:${css(this.tex('Text_Planetary_Pop', 'Icon_Texture_Name'))}`;
-    }
-    if (cr) {
-      this.tCredits.style.width = cr.w - 21 + 'px';
-      this.tCreditIcon.style.cssText = `bottom:${cr.y + cr.h / 2 - 4.5}px;width:9px;height:9px;background-image:${css(iconUrl('i_icon_credit.tga'))}`;
-      this.creditRight = cr.x + cr.w - 21;
-    }
-    if (/empire/i.test(p.faction.name)) {
-      for (const t of [this.tPlanet, this.tTech, this.tPop, this.tCredits]) t.style.color = '#fff';
-      for (const i of [this.tPopIcon, this.tCreditIcon]) i.style.filter = 'grayscale(1) brightness(1.7)';
-    }
+    if (this.textTint) this.tPopIcon.style.filter = 'grayscale(1) brightness(1.7)';
 
     this.bHelp = this.button('b_droid_help_tactical', {
       onClick: () => game.advisor && game.advisor.openLog(),
@@ -1191,7 +1236,7 @@ export class CommandBar {
     const root = this.root,
       id = String(i).padStart(2, '0');
     const s = this.place(el('hslot', root), 's_select_' + id);
-    s.innerHTML = '<i class="ic"></i><i class="dark"></i><span class="cost"></span><span class="num"></span>';
+    s.innerHTML = '<i class="ic"></i><i class="dark"></i><span class="cost"></span><span class="num"></span><span class="grp"></span>';
     // Pad frame (Blank_Texture_Name) under the unit icon.
     const pad = document.createElement('i');
     pad.className = 'pad';
@@ -1652,15 +1697,7 @@ export class CommandBar {
   }
 
   refreshCredits() {
-    const credits = Math.floor(this.player.credits).toLocaleString('en-US');
-    if (credits === this.creditText) return;
-    this.creditText = this.tCredits.textContent = credits;
-    if (!this.measure) {
-      const style = getComputedStyle(this.tCredits);
-      this.measure = document.createElement('canvas').getContext('2d');
-      this.measure.font = `${style.fontSize} ${style.fontFamily}`;
-    }
-    this.tCreditIcon.style.left = this.creditRight - this.measure.measureText(credits).width - 9 - 9 + 'px';
+    this.setReadout(this.tCredits, 'Text_Credits_tactical', '$ ' + groupedCredits(this.player.credits));
   }
 
   refresh() {
@@ -1674,16 +1711,9 @@ export class CommandBar {
       lv = st && !st.dead ? /(\d)\s*$/.exec(st.type.name) : null;
     const shown =
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
-    const tech = `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`;
-    if (this.tTech.textContent !== tech) {
-      this.tTech.textContent = tech;
-      this.tPop.textContent = '';
-    }
-    this.fit(this.tPop, `${p.pop}/${p.popCap}`, () => {
-      const pr = this.rect('Text_Planetary_Pop'),
-        tr = this.rect('Text_Tactical_Tech');
-      return pr && tr ? pr.x + pr.w - 30 - (tr.x + 6 + this.textWidth(this.tTech)) - 6 : 0;
-    });
+    this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
+    this.setReadout(this.tTech, 'Text_Tactical_Tech', `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`);
+    this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
     const reinforcing = game.reinforcementsEnabled?.[String(p.factionName || '').toUpperCase()] !== false;
@@ -1839,6 +1869,16 @@ export class CommandBar {
         }
         this.abilityTips();
       }
+    }
+    // the control group the slot's units are in, when they share one
+    const groups = this.ui.groups;
+    for (const s of this.slots) {
+      const it = s.item,
+        list = !it ? null : it.group || (it.unit ? [it.unit] : null),
+        n = list && groups?.numberOf(list[0]),
+        grp = n !== undefined && list && list.every(u => groups.numberOf(u) === n) ? String(n) : '';
+      const label = (s.grp ||= s.el.querySelector('.grp'));
+      if (label && label.textContent !== grp) label.textContent = grp;
     }
     for (const s of this.slots) {
       const it = s.item;
@@ -2093,10 +2133,24 @@ export class CommandBar {
         d.style.cssText = `${edge}:${X(m.origin.x) - m.rect.w / 2}px;top:${-m.origin.y - m.rect.h / 2}px;width:${m.rect.w}px;height:${m.rect.h}px`;
         d.innerHTML = '<i class="ring"></i><i class="face"></i><i class="over"></i><i class="hp"><b></b></i>';
         const [ring, face, over, hp] = d.children;
-        const inset = ((1 - scale) / 2) * 100;
-        face.style.cssText = `inset:${inset}%;background-image:${css(iconUrl(iconNameFor(h.type)))}`;
-        ring.style.backgroundImage = css(this.tex(id, 'Blank_Texture_Name'));
+        const inset = ((1 - scale) / 2) * 100,
+          faceUrl = iconUrl(iconNameFor(h.type)),
+          ringUrl = this.tex(id, 'Blank_Texture_Name');
+        face.style.cssText = `inset:${inset}%;background-image:${css(faceUrl)}`;
+        ring.style.backgroundImage = css(ringUrl);
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
+        // The engine draws the ring and the portrait at their texture sizes times the slot's Scale, centred on the
+        // slot, not the portrait at Scale of a slot-sized ring: the stock 52px ring and 48px portrait give a slightly
+        // smaller ring and a portrait that nearly fills it.
+        Promise.all([textureSize(ringUrl), textureSize(faceUrl)]).then(([r, f]) => {
+          if (!r?.w || !f?.w) return;
+          const ringW = Math.min(m.rect.w, r.w * scale),
+            ringH = Math.min(m.rect.h, r.h * scale),
+            faceW = (ringW * f.w) / r.w,
+            faceH = (ringH * f.h) / r.h;
+          ring.style.inset = over.style.inset = `${(m.rect.h - ringH) / 2}px ${(m.rect.w - ringW) / 2}px`;
+          face.style.inset = `${(m.rect.h - faceH) / 2}px ${(m.rect.w - faceW) / 2}px`;
+        });
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
         // The encyclopedia popup the unit buttons show, not a native title, for every hero icon, own or not.
         d.setAttribute('aria-label', db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' '));

@@ -494,7 +494,7 @@ export class Plans {
       if (!e.isSquad && !e.members && hf0(e) < floor) continue;
       if (e.x !== undefined && this.unheld(e, ai, o) && t && t.x !== undefined) far = Math.max(far, (e.x - t.x) ** 2 + (e.y - t.y) ** 2);
       if (heroesAttach && !e.isSpecialWeapon && scriptedHero(e)) continue;
-      if (e.noAI || gone(e) || this.host.locked(e) || !this.unheld(e, ai, o) || !(D.engaged || !this.engaged(e))) continue;
+      if (e.noAI || gone(e) || this.host.locked(e) || this.host.scriptStarting(e) || !this.unheld(e, ai, o) || !(D.engaged || !this.engaged(e))) continue;
       const ls = lines.filter(l => fits(e, l.s));
       if (ls.length) mine.set(e, ls);
     }
@@ -1363,7 +1363,7 @@ export class Plans {
   }
 
   free(inst) {
-    return inst.ai.mine().filter(e => !e.aiPlan && !e.noAI && !this.host.locked(e) && (inst.flags?.engaged || idle(e)));
+    return inst.ai.mine().filter(e => !e.aiPlan && !e.noAI && !this.host.locked(e) && !this.host.scriptStarting(e) && (inst.flags?.engaged || idle(e)));
   }
 
   handler(inst, name) {

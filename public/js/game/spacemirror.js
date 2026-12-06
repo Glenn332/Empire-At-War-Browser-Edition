@@ -110,8 +110,7 @@ export class SpaceMirror {
       ...start,
       k: 'run',
       base: new URL('.', location.href).href,
-      nojobs: new URLSearchParams(location.search).has('nojobs'),
-      pageroutes: new URLSearchParams(location.search).has('pageroutes')
+      nojobs: new URLSearchParams(location.search).has('nojobs')
     });
     this.whenReady = new Promise(res => {
       this.onReady = res;

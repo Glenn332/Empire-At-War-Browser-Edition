@@ -2,6 +2,8 @@ import { db } from '../gamedata.js';
 import { bombingRun, garrison, ungarrison, orbitalBombard, canExit } from './landbase.js';
 import { PICKS_UNIT, SILENT } from './landabilities.js';
 import { Beacons, beaconType } from './beacons.js';
+import { landCheat } from './cheats.js';
+import { isUpgrade, buildsFor } from './land.js';
 
 export function executeLand(game, side, cmd) {
   const w = game.world;
@@ -10,6 +12,8 @@ export function executeLand(game, side, cmd) {
   const movers = () => own().filter(q => q.isMobile && !q.native);
   const num = v => (Number.isFinite(+v) ? +v : 0);
   switch (cmd.c) {
+    case 'cheat':
+      return landCheat(game, side, cmd, own(), { isUpgrade, buildsFor });
     case 'beacon': {
       const b = (w.beacons ||= new Beacons()).place(
         side,

@@ -1,6 +1,8 @@
 import { db } from '../gamedata.js';
-import { isSquadronType, isCompanyType, isUpgradeType, buildListFor, sizeClass } from './sim.js';
+import { isSquadronType, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
+import { autoCombatant } from './galacticautoresolve.js';
+import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -55,7 +57,15 @@ const shipType = t => {
 const ALT = { pitch: (15 * Math.PI) / 180, rate: (6 * Math.PI) / 180, look: 800, deck: 140, range: 1000, near: 25 };
 const WAVE = { every: 15, first: 3, gap: 0.35, run: 5.5, tall: 0.15, keep: 2 };
 const SEND = { idle: 3, again: 10, reach: 1500, ship: 6, shipAgain: 20 };
-const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached']);
+const SAVING = 'Saving for the next station level';
+const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached', SAVING]);
+// An upgrade that takes the station up a level or raises the side's tech level.
+const raisesLevel = t =>
+  isUpgradeType(t) &&
+  (t.bool('Tactical_Build_Increments_Tech_Level') || t.sub('Abilities').some(ab => ab.children.some(a => a.tag.toLowerCase() === 'starbase_upgrade_ability')));
+// A craft the side could buy except for money, room or the mode's own fighter quota counts as one it can build.
+const CRAFT_OK = new Set([...OK_WHY, 'Fighter quota reached']);
+const CRAFT = { every: 3 };
 const SLOTS = [
   [-55, 50, 10],
   [-55, -50, -10],
@@ -164,7 +174,10 @@ export class SpaceDirector {
       const S = !q.dead && sides.get(q.player.team);
       if (S && !S.types.includes(q.type)) add(S, q.type, q.isBomber ? 1 : 2);
     }
-    // A side whose station launches no craft gets the fighter squadrons its station family can build.
+    for (const S of sides.values()) S.own = S.types.slice();
+    // Skirmish: every fighter and bomber the side's stations can build right now joins the mix (see craftTypes).
+    if (!this.conquest) for (const S of sides.values()) S.types = this.craftTypes(S);
+    // A side whose station launches no craft and can build none yet gets the squadrons its station family builds.
     for (const S of sides.values()) {
       if (S.types.length) continue;
       for (const u of w.units) {
@@ -208,6 +221,44 @@ export class SpaceDirector {
     for (let i = 0; i < H.slots.length; i++) H.stock(i, H.order[H.next++ % H.order.length]);
     this.hangars.set(S.team, H);
     return H;
+  }
+
+  // The side's craft mix: what its stations launch and the squadrons it started with, plus every fighter and
+  // bomber its builders can build right now. Fighters count twice and bombers once, as in the station garrisons.
+  // A type whose prerequisites are missing or whose tech is not reached yet stays out until the station gets there.
+  // Mods often have a garrison squadron and a buildable squadron of the same craft; that craft counts once.
+  craftTypes(S) {
+    const w = this.w,
+      out = S.own.slice(),
+      seen = new Set(out.map(unitTypeOf));
+    for (const u of w.units) {
+      if (u.dead || !u.isStation || u.player.team !== S.team || !u.buildList || !u.buildList.length) continue;
+      for (const p of S.players) {
+        if (p.id < 0) continue;
+        for (const t of w.buildOptions(u, p)) {
+          if (!craftType(t) || seen.has(unitTypeOf(t)) || !CRAFT_OK.has(w.cantBuild(u, t, p))) continue;
+          seen.add(unitTypeOf(t));
+          for (let i = t.bool('Is_Bomber') ? 1 : 2; i > 0; i--) out.push(t);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Rebuilds each side's craft mix when its stations upgrade or new craft become available; the hangar picks the
+  // new mix up for the pads it restocks next.
+  refreshCrafts() {
+    for (const S of this.sides.values()) {
+      const next = this.craftTypes(S);
+      if (!next.length || (next.length === S.types.length && next.every((t, i) => t === S.types[i]))) continue;
+      S.types = next;
+      S.next = 0;
+      const H = this.hangarOf(S.team);
+      if (H) {
+        H.order = next.map(unitTypeOf);
+        H.squads = next;
+      } else this.openHangar(S);
+    }
   }
 
   waves(real) {
@@ -363,6 +414,11 @@ export class SpaceDirector {
       this.splitAt = w.time;
       this.split();
     }
+    if (!this.conquest && w.time - (this.craftAt || 0) >= CRAFT.every) {
+      this.craftAt = w.time;
+      this.levelUp();
+      this.refreshCrafts();
+    }
     if (!this.conquest) this.waves(real);
     if (!this.conquest && w.time - this.fillAt >= FILL.every) {
       this.fillAt = w.time;
@@ -431,6 +487,30 @@ export class SpaceDirector {
       if (u.squad) squads.add(u.squad);
     }
     for (const q of squads) if (q.fighters.length) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
+  }
+
+  // Skirmish auto resolve, asked for by `player`: each side's craft, warships and stations in the field, plus its
+  // tickets spent as its own fighter types, weighed as galactic auto resolve weighs a fight. Every team but the
+  // winner is defeated and the battle ends the usual way.
+  resolveSkirmish(player) {
+    const w = this.w;
+    if (!this.sides || !player || this.conquest) return false;
+    const rosters = new Map();
+    for (const S of this.sides.values()) {
+      if (S.team.defeated) continue;
+      const roster = [];
+      for (const unit of w.units) {
+        if (unit.dead || unit.isPad || unit.underConstruction || unit.player.team !== S.team || unit.player.id < 0 || isDecor(unit)) continue;
+        const combatant = autoCombatant(unit.type, unit.player.factionName, { station: !!unit.isStation, space: true });
+        combatant.entity = unit;
+        roster.push(combatant);
+      }
+      roster.push(...reserveCombatants(S.types.map(unitTypeOf), S.tickets, S.players[0]?.factionName, { tickets: S.team, dead: false }));
+      rosters.set(S.team, roster);
+    }
+    const winner = skirmishWinner(rosters, player.team, true);
+    for (const team of rosters.keys()) if (team !== winner && !team.defeated && !w.winner) w.checkVictory(team);
+    return true;
   }
 
   // In conquest the score bar counts each side's craft and warships still in the fight.
@@ -1116,11 +1196,41 @@ export class SpaceDirector {
 
   // The sides' AIs buy and bring in fighter squadrons only while the whole squadron fits under the quota; the
   // director tops the field up itself, so an AI that favours fighters cannot outnumber the other side.
+  // While a side saves up for its next station or tech level (see levelUp), its credits go to nothing else.
   buildGate(p, type) {
-    const n = fightersIn(type),
-      S = n && this.sides && p.team && this.sides.get(p.team);
+    const S = this.sides && p.team && this.sides.get(p.team);
     if (!S) return null;
+    if (S.saveFor && !raisesLevel(type)) return SAVING;
+    const n = fightersIn(type);
+    if (!n) return null;
     return this.count(S) + n > (this.cap || fleetCfg().cap) ? 'Fighter quota reached' : null;
+  }
+
+  // Each side climbs its station levels: the next upgrade that raises the station or the tech level is bought as
+  // soon as the side can pay for it, and until then the side saves for it. The director supplies the fighters
+  // and warships, so the side's AI would otherwise spend everything on craft and stay at level 1.
+  levelUp() {
+    const w = this.w;
+    for (const S of this.sides.values()) {
+      S.saveFor = null;
+      let best = null;
+      for (const u of w.units) {
+        if (u.dead || !u.isStation || u.player.team !== S.team || !u.buildList || !u.buildList.length) continue;
+        for (const p of S.players) {
+          if (p.id < 0) continue;
+          for (const t of w.buildOptions(u, p)) {
+            if (!raisesLevel(t)) continue;
+            const why = w.cantBuild(u, t, p);
+            if (why !== null && why !== 'Not enough credits') continue;
+            const cost = buildCost(t, p.factionName);
+            if (!best || cost < best.cost) best = { u, t, p, cost, why };
+          }
+        }
+      }
+      if (!best) continue;
+      if (best.why === null) w.startBuild(best.u, best.t, best.p);
+      else S.saveFor = best.t;
+    }
   }
 
   orderGate(u, order) {

@@ -20,6 +20,7 @@ import { Radar } from './radar.js';
 import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
 import { PICKS_UNIT, SILENT, bribeCost } from './landabilities.js';
+import { ControlGroups } from './controlgroups.js';
 
 const $ = id => document.getElementById(id);
 const up = n => String(n).toUpperCase();
@@ -170,6 +171,7 @@ export class LandUI {
     const w = (this.world = game.world),
       me = (this.me = game.me);
     this.selection = [];
+    this.groups = new ControlGroups();
     this.seeAll = false;
     this.hover = null;
     this.hoverMember = null;
@@ -402,6 +404,44 @@ export class LandUI {
   }
   mine() {
     return this.selection.filter(s => !s.dead && s.player === this.player);
+  }
+  // Ctrl+digit: the player's own part of the selection becomes group n. An empty one clears it.
+  setGroup(n) {
+    const own = this.mine().filter(s => !s.isPad);
+    if (own.length) this.groups.set(n, own);
+    else this.groups.delete(n);
+    this.game.message(own.length ? `Group ${n} set` : `Group ${n} cleared`);
+  }
+  // the digit: selects group n's living squads; pressed again on the same selection, the camera goes to them
+  recallGroup(n) {
+    const list = this.groups.get(n);
+    if (!list) return;
+    const live = list.filter(s => !s.dead && s.player === this.player && (!s.members || s.members.length));
+    if (live.length !== list.length) {
+      list.splice(0, list.length, ...live);
+      if (live.length) this.groups.index();
+      else this.groups.delete(n);
+    }
+    const g = live.filter(s => s.selectable !== false);
+    if (!g.length) return;
+    const same = g.length === this.selection.length && g.every(s => this.selection.includes(s));
+    this.select(g, false);
+    if (!same) return;
+    let x = 0,
+      y = 0,
+      k = 0;
+    for (const s of g)
+      for (const u of s.members || [s])
+        if (!u.dead && !u.inside) {
+          x += u.x;
+          y += u.y;
+          k++;
+        }
+    if (!k) return;
+    const v = this.game.view;
+    this.game.following = null;
+    v.x = x / k;
+    v.y = y / k;
   }
   movers() {
     return this.mine().filter(s => s.isMobile && !s.native && !inside(s));

@@ -157,7 +157,7 @@ function multiplayer() {
 
 const revealed = new WeakSet();
 
-function reveal(g, on) {
+export function reveal(g, on) {
   if (!g) return;
   if (g.galaxy && g.zoomOut) {
     if (on && !g.galaxy.observer) {
@@ -1116,14 +1116,62 @@ function style() {
       padding: 4px 10px;
       border-top: 1px solid #22384d;
     }
-    .dcon-in input {
+    .dcon-field {
+      position: relative;
       flex: 1;
+      margin-left: 6px;
+    }
+    .dcon-in input {
+      position: relative;
+      width: 100%;
+      box-sizing: border-box;
+      padding: 0;
       background: transparent;
       border: 0;
       outline: 0;
       color: #e8f4ff;
       font: inherit;
-      margin-left: 6px;
+    }
+    .dcon-ghost {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      white-space: pre;
+      color: #5f7486;
+      pointer-events: none;
+    }
+    .dcon-ghost-typed {
+      visibility: hidden;
+    }
+    .dcon-pick {
+      display: none;
+      position: absolute;
+      top: calc(100% + 5px);
+      min-width: 180px;
+      max-width: 520px;
+      max-height: 11.5em;
+      overflow-y: auto;
+      background: rgba(6, 12, 18, 0.97);
+      border: 1px solid #3d5a73;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+      white-space: pre;
+    }
+    .dcon-pick-row {
+      padding: 1px 8px;
+      color: #9fb6c8;
+      cursor: pointer;
+    }
+    .dcon-pick-row b {
+      color: #e8f4ff;
+      font-weight: normal;
+    }
+    .dcon-pick-row.on {
+      background: #1f3a52;
+      color: #e8f4ff;
+    }
+    .dcon-pick-more {
+      padding: 1px 8px;
+      color: #5f7486;
     }
   `;
   document.head.appendChild(s);
@@ -1342,8 +1390,113 @@ function drawPassMap() {
 }
 
 const commands = new Map();
-export function addCommand(name, args, help, run) {
-  commands.set(name, { args, help, run });
+// complete (optional): (args typed before the word, the word being typed) => the words that may go there; without it Tab
+// offers the plain words of the usage text, so '[on|off|show|hide]' completes its first argument to on, off, show or hide
+export function addCommand(name, args, help, run, complete = null) {
+  commands.set(name, { args, help, run, complete });
+}
+
+function usageWords(usage, index) {
+  const slots = usage.match(/\[[^\]]*\]|<[^>]*>|\S+/g) || [];
+  const slot = (slots[index] || '').replace(/^\[|\]$/g, '');
+  return slot.split('|').filter(word => /^[a-z0-9_-]+$/i.test(word));
+}
+
+// the words that fit where the cursor is: command names first, then that command's arguments
+function completions(before) {
+  const words = before.split(/\s+/),
+    typed = words.pop(),
+    args = words.filter(Boolean);
+  let options;
+  if (!args.length) options = [...commands.keys()];
+  else {
+    const c = commands.get(args[0].toLowerCase());
+    if (!c) return { typed, found: [] };
+    options = c.complete ? c.complete(args.slice(1), typed) || [] : usageWords(c.args, args.length - 1);
+  }
+  const lower = typed.toLowerCase();
+  return { typed, found: [...new Set(options)].filter(word => word.toLowerCase().startsWith(lower)) };
+}
+
+const PICK_ROWS_LIMIT = 100;
+
+// what the console offers while typing: the rest of the chosen word in grey after the text, and a list to pick from with
+// Up/Down when more than one word fits; Tab, Right at the end of the line, Enter after picking, or a click takes it
+const suggest = { found: [], index: 0, typed: '', start: 0, picked: false, open: false, dismissed: false };
+
+function closeSuggestions() {
+  suggest.open = false;
+  suggest.found = [];
+  if (!con) return;
+  con.ghost.textContent = '';
+  con.pick.style.display = 'none';
+}
+
+function updateSuggestions() {
+  const input = con.input,
+    value = input.value,
+    at = input.selectionStart ?? value.length;
+  if (suggest.dismissed || at !== value.length || input.selectionEnd !== at || !value.trim()) return closeSuggestions();
+  const { typed, found } = completions(value);
+  const lower = typed.toLowerCase();
+  if (!found.length || (found.length === 1 && found[0].toLowerCase() === lower)) return closeSuggestions();
+  const kept = suggest.open && found.indexOf(suggest.found[suggest.index]);
+  suggest.found = found;
+  suggest.index = kept > 0 ? kept : 0;
+  suggest.typed = typed;
+  suggest.start = value.length - typed.length;
+  suggest.picked = suggest.open && suggest.picked && kept >= 0;
+  suggest.open = true;
+  drawSuggestions();
+}
+
+function drawSuggestions() {
+  const { ghost, pick, input } = con,
+    choice = suggest.found[suggest.index] || '';
+  ghost.textContent = '';
+  const before = el('span', 'dcon-ghost-typed', ghost);
+  before.textContent = input.value.slice(0, suggest.start);
+  el('span', 'dcon-ghost-typed', ghost).textContent = suggest.typed;
+  el('span', '', ghost).textContent = choice.slice(suggest.typed.length);
+  ghost.style.visibility = input.scrollWidth > input.clientWidth + 1 ? 'hidden' : '';
+  pick.textContent = '';
+  if (suggest.found.length < 2) {
+    pick.style.display = 'none';
+    return;
+  }
+  suggest.found.slice(0, PICK_ROWS_LIMIT).forEach((word, i) => {
+    const row = el('div', i === suggest.index ? 'dcon-pick-row on' : 'dcon-pick-row', pick);
+    el('b', '', row).textContent = word.slice(0, suggest.typed.length);
+    el('span', '', row).textContent = word.slice(suggest.typed.length);
+    row.addEventListener('mousedown', e => {
+      e.preventDefault();
+      suggest.index = i;
+      takeSuggestion();
+    });
+  });
+  if (suggest.found.length > PICK_ROWS_LIMIT)
+    el('div', 'dcon-pick-more', pick).textContent = '... and ' + (suggest.found.length - PICK_ROWS_LIMIT) + ' more: type more of it';
+  pick.style.display = 'block';
+  pick.style.left = Math.min(before.offsetWidth, Math.max(0, input.clientWidth - 260)) + 'px';
+  pick.children[suggest.index]?.scrollIntoView({ block: 'nearest' });
+}
+
+function moveSuggestion(step) {
+  const shown = Math.min(suggest.found.length, PICK_ROWS_LIMIT);
+  suggest.index = (suggest.index + step + shown) % shown;
+  suggest.picked = true;
+  drawSuggestions();
+}
+
+function takeSuggestion() {
+  const input = con.input,
+    word = suggest.found[suggest.index];
+  if (!word) return;
+  const head = input.value.slice(0, suggest.start) + word + ' ';
+  input.value = head;
+  input.setSelectionRange(head.length, head.length);
+  suggest.open = false;
+  updateSuggestions();
 }
 
 const kindList = () => KINDS.map(([k]) => k).join(', ');
@@ -1354,9 +1507,9 @@ addCommand('help', '[command]', 'what the console takes; with a command, more ab
     print(a[0] + ' ' + c.args + '\n  ' + c.help);
     return;
   }
-  print('Commands (` opens and closes this console, Up/Down go through what was typed):');
+  print('Commands (` opens and closes this console, Up/Down go through what was typed; while typing, the grey text is what Tab or Right fills in, and Up/Down pick another from the list):');
   for (const [n, c] of commands) print('  ' + pad(n + ' ' + c.args, 34) + c.help);
-});
+}, args => (args.length ? [] : [...commands.keys()]));
 addCommand(
   'debug',
   '[on|off|show|hide]',
@@ -1599,18 +1752,25 @@ function buildConsole() {
     out = el('pre', 'dcon-out', root),
     line = el('div', 'dcon-in', root);
   el('span', '', line).textContent = '>';
-  const input = el('input', '', line);
+  const field = el('div', 'dcon-field', line),
+    ghost = el('div', 'dcon-ghost', field),
+    input = el('input', '', field),
+    pick = el('div', 'dcon-pick', field);
   input.spellcheck = false;
   input.autocomplete = 'off';
   input.addEventListener('input', () => {
     if (input.value.includes('`')) input.value = input.value.replace(/`/g, '');
+    suggest.dismissed = false;
+    updateSuggestions();
   });
+  input.addEventListener('click', () => updateSuggestions());
+  input.addEventListener('blur', () => closeSuggestions());
   for (const t of ['pointerdown', 'mousedown', 'wheel', 'contextmenu', 'click', 'dblclick'])
     root.addEventListener(t, e => e.stopPropagation());
   root.style.display = 'none';
   root.dataset.page = '';
   document.body.appendChild(root);
-  con = { root, out, input };
+  con = { root, out, input, ghost, pick };
   print('Developer console. Type "help" for the commands.');
 }
 
@@ -1665,7 +1825,11 @@ if (globalThis.addEventListener && globalThis.document)
       if (!mine || !t.matches('input, select')) return;
       e.stopImmediatePropagation();
       if (!con || t !== con.input) return;
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && suggest.open && suggest.picked) {
+        e.preventDefault();
+        takeSuggestion();
+      } else if (e.key === 'Enter') {
+        closeSuggestions();
         const v = con.input.value;
         con.input.value = '';
         if (v.trim()) {
@@ -1673,13 +1837,37 @@ if (globalThis.addEventListener && globalThis.document)
           hpos = history.length;
         }
         run(v);
-      } else if (e.key === 'Escape') toggleConsole(false);
-      else if (e.key === 'ArrowUp') {
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        if (e.shiftKey) moveSuggestion(-1);
+        else {
+          if (!suggest.open) {
+            suggest.dismissed = false;
+            updateSuggestions();
+          }
+          if (suggest.open) takeSuggestion();
+        }
+      } else if (e.key === 'ArrowRight' && suggest.open && con.input.selectionStart === con.input.value.length) {
+        e.preventDefault();
+        takeSuggestion();
+      } else if (e.key === 'Escape') {
+        if (suggest.open) {
+          suggest.dismissed = true;
+          closeSuggestions();
+        } else toggleConsole(false);
+      } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && suggest.open && suggest.found.length > 1) {
+        e.preventDefault();
+        moveSuggestion(e.key === 'ArrowUp' ? -1 : 1);
+      } else if (e.key === 'ArrowUp') {
         if (hpos > 0) con.input.value = history[--hpos];
+        suggest.dismissed = true;
+        closeSuggestions();
         e.preventDefault();
       } else if (e.key === 'ArrowDown') {
         hpos = Math.min(history.length, hpos + 1);
         con.input.value = history[hpos] || '';
+        suggest.dismissed = true;
+        closeSuggestions();
         e.preventDefault();
       }
     },

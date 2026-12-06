@@ -3,13 +3,14 @@ import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
-import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque, drawIcon } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
 import { ids } from './commands.js';
 import { CommandBar } from './hud.js';
 import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { ControlGroups, drawGroupBadge } from './controlgroups.js';
 
 const ORDER_KEYS = [
   ['ATTACK_MOVE', 'attackmove'],
@@ -193,7 +194,7 @@ export class UI {
     this.player = game.human;
     this.selection = [];
     this.radar = new Radar();
-    this.groups = new Map();
+    this.groups = new ControlGroups();
     this.keys = new Set();
     this.mouse = { x: 0, y: 0, inside: false };
     this.drag = null;
@@ -263,6 +264,8 @@ export class UI {
     this.r.chase = null;
     if (this.bar) this.bar.destroy();
     this.game.superweaponHUD?.destroy();
+    this.game.pauseShell?.dispose();
+    this.game.pauseShell = null;
   }
 
   wheel(e) {
@@ -1999,9 +2002,10 @@ export class UI {
         g.globalAlpha = 1;
       }
       if (!s.isPad) {
-        const w = overlayBarWidth(s, hasIcon, r, size, grabHealth),
-          x = p.x - w / 2,
-          y = hasIcon ? p.y + size / 2 + 9 : p.y - r - 9;
+        // whole pixels: a bar filled at a fractional position gets soft, blended edges
+        const w = Math.round(overlayBarWidth(s, hasIcon, r, size, grabHealth)),
+          x = Math.round(p.x - w / 2),
+          y = Math.round(hasIcon ? p.y + size / 2 + 9 : p.y - r - 9);
         // As in the original game, only the selection and the unit under the cursor show health and shield bars,
         // full health or not; GUI_Hide_Health_Bar hides a selected unit's bars until the cursor is on it.
         const showsBars = s === this.hover || (s.selected && !s.type.bool('GUI_Hide_Health_Bar'));
@@ -2010,7 +2014,9 @@ export class UI {
           g.fillRect(x - 1, y - 1, w + 2, 5);
           const f = s.healthFrac;
           g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-          g.fillRect(x, y, w * f, 3);
+          g.fillRect(x, y, Math.round(w * f), 3);
+          const n = this.groups.numberOf(s);
+          if (n !== undefined) drawGroupBadge(g, n, x - 3, y + 1.5, 10, true);
         }
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),
@@ -2019,7 +2025,7 @@ export class UI {
           if (rect) {
             const z = Math.round(size * 0.8),
               top = hasIcon ? p.y - size / 2 - z - 3 : y - z - 8;
-            g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, Math.round(p.x - z / 2), Math.round(top), z, z);
+            g.drawImage(this.atlasStamp(name, rect, z), Math.round(p.x - z / 2), Math.round(top), z, z);
           }
         }
         if (hasIcon && s.carrier && !enemy && s.player.id >= 0) {
@@ -2036,13 +2042,13 @@ export class UI {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y - 6, w + 2, 4);
           g.fillStyle = '#4fb3ff';
-          g.fillRect(x, y - 5, w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield)), 2);
+          g.fillRect(x, y - 5, Math.round(w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield))), 2);
         }
         if (s.construction) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y + 5, w + 2, 4);
           g.fillStyle = '#ffd76a';
-          g.fillRect(x, y + 6, w * (1 - s.construction.left / s.construction.total), 2);
+          g.fillRect(x, y + 6, Math.round(w * (1 - s.construction.left / s.construction.total)), 2);
         }
         if (s === this.hover && this.game.setup.net && owner && owner !== me) {
           const ty = hasIcon ? p.y - size / 2 - 5 : y - 10;
@@ -2265,6 +2271,21 @@ export class UI {
     return true;
   }
 
+  // An atlas icon at `size` CSS pixels at the screen's pixel ratio, drawn once with drawIcon and cached.
+  atlasStamp(name, rect, size) {
+    const key = name + '|' + size;
+    const stamps = (this.atlasStamps ||= new Map());
+    let stamp = stamps.get(key);
+    if (!stamp) {
+      const pr = Math.min(devicePixelRatio, 2);
+      stamp = document.createElement('canvas');
+      stamp.width = stamp.height = Math.ceil(size * pr);
+      drawIcon(stamp.getContext('2d'), iconAtlas(), rect.x, rect.y, rect.w, rect.h, 0, 0, stamp.width, stamp.height);
+      stamps.set(key, stamp);
+    }
+    return stamp;
+  }
+
   iconStamp(name, rect, color, size, mode, alpha, selected, pad, s) {
     const key = name + '|' + color + '|' + size + '|' + mode + '|' + alpha;
     const stamps = this.iconStamps || (this.iconStamps = new Map());
@@ -2277,7 +2298,7 @@ export class UI {
       stamp.height = Math.ceil(dim * pr);
       const c = stamp.getContext('2d');
       c.scale(pr, pr);
-      const art = (r, x, y, w, h, ctx = c) => ctx.drawImage(iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
+      const art = (r, x, y, w, h, ctx = c) => drawIcon(ctx, iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
       const bar = this.grabBar();
       const tinted = (r, inset = 0) => {
         const n = size - inset * 2;

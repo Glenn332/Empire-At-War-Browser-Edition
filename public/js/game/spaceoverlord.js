@@ -197,7 +197,12 @@ export class SpaceOverlord {
 
   // While flying: scrolling out past the farthest chase camera builds up a pull; enough pull leaves the craft.
   wheelFly(e, atMax) {
-    if (!this.on || this.blend || !atMax || e.deltaY <= 0) return false;
+    return atMax && this.wheelOut(e);
+  }
+
+  // Scrolling out from a gun seat, or past the farthest chase camera, builds up the pull.
+  wheelOut(e) {
+    if (!this.on || this.blend || e.deltaY <= 0) return false;
     this.pullAt = performance.now();
     this.pull = Math.min(1, this.pull + OV.pullStep);
     if (this.pull >= 1) this.enterCommand();
@@ -229,7 +234,7 @@ export class SpaceOverlord {
       else ss.say(`Point at one of your ships or select one, then press ${this.key()}`, '#eef3f8', 2);
       return true;
     }
-    if (ss.state === 'fly' && (keysOf('SHOOTER_OVERLORD').includes(code) || code === 'KeyL')) {
+    if ((ss.state === 'fly' || ss.state === 'gun') && (keysOf('SHOOTER_OVERLORD').includes(code) || code === 'KeyL')) {
       this.enterCommand();
       return true;
     }
@@ -240,14 +245,19 @@ export class SpaceOverlord {
     const ss = this.ss,
       r = ss.r,
       g = ss.game;
-    if (!this.on || ss.state !== 'fly' || g.over) return;
-    const left = ss.ent,
-      u = ss.me;
+    if (!this.on || (ss.state !== 'fly' && ss.state !== 'gun') || g.over) return;
+    const seat = ss.state === 'gun' ? ss.gun : null,
+      left = seat ? seat.ship : ss.ent,
+      u = seat ? seat.ship : ss.me;
     this.lastLeft = left;
+    ss.dropRtsCams();
     this.startBlend('out', 'Tactical view', 'Command your fleet');
-    ss.lift = null;
-    ss.freeHome?.();
-    ss.release();
+    if (seat) ss.leaveGun(false);
+    else {
+      ss.lift = null;
+      ss.freeHome?.();
+      ss.release();
+    }
     ss.state = 'command';
     this.pull = 0;
     ss.keys.clear();
@@ -380,7 +390,7 @@ export class SpaceOverlord {
 
   // The pull meter while flying: a thin bar under the tickets that fills as you scroll out.
   drawPull(g, W) {
-    if (!this.on || this.pull <= 0.01 || this.ss.state !== 'fly') return;
+    if (!this.on || this.pull <= 0.01 || (this.ss.state !== 'fly' && this.ss.state !== 'gun')) return;
     const w = 180,
       x = W / 2 - w / 2,
       y = 52;

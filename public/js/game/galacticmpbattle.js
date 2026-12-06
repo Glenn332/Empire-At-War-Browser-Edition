@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { startStrategicMusic } from './galacticmusic.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { linkedTacticalSetup, linkedMapLoaded, finishLinkedTactical } from './linktactical.js';
 import { resolveNetLinked } from './linkednet.js';
@@ -181,6 +182,7 @@ export class MpBattles {
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
     if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
+    if (game.setup.cheats) b.setup.cheats = true;
     if (b.mode !== 'land' && game.setup.spaceShooter) {
       b.setup.spaceShooter = true;
       if (game.setup.craftScale) b.setup.craftScale = game.setup.craftScale;
@@ -278,12 +280,7 @@ export class MpBattles {
     game.keys?.clear();
     if (game.mouse) game.mouse.in = false;
     game.setUIPause('mp-battle', true);
-    this.music = game.audio?.music;
-    this.musicPlaying = !!this.music && !this.music.paused;
-    this.audioRunning = game.audio?.ctx?.state === 'running';
-    this.music?.pause();
-    game.audio?.setLoops?.([]);
-    game.audio?.ctx?.suspend();
+    game.audio?.hold?.();
     const frame = (b.frame = document.createElement('iframe'));
     frame.title = 'Tactical battle';
     frame.allow = 'autoplay';
@@ -432,9 +429,9 @@ export class MpBattles {
     b.frame = null;
     for (const [el, inert] of this.covered || []) el.inert = inert;
     game.setUIPause('mp-battle', false);
-    if (this.audioRunning) game.audio?.ctx?.resume();
-    if (this.musicPlaying && game.audio?.music === this.music) this.music.play().catch(() => {});
+    game.audio?.release?.();
     game.modeSuspended = false;
+    startStrategicMusic(game);
     game.last = performance.now();
     game.fit();
     requestAnimationFrame(game.frame);

@@ -199,6 +199,9 @@ function captureBonus(g, planet, faction) {
 let controllerListener = null;
 export function onControllerChange(fn) {
   controllerListener = fn;
+  return () => {
+    if (controllerListener === fn) controllerListener = null;
+  };
 }
 
 export const politicallyHeld = p => (p.politicalValue ?? 1) > 0;

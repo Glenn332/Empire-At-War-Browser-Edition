@@ -94,6 +94,7 @@ function parseEmitter(r, c) {
     greyRand: false,
     worldOriented: false,
     skipTime: 0,
+    freezeTime: 0,
     emitMode: 0,
     heat: false,
     weather: false,
@@ -193,6 +194,9 @@ function parseEmitter(r, c) {
             break;
           case 0x2e:
             e.worldOriented = dv.getUint8(p) !== 0;
+            break;
+          case 0x32:
+            e.freezeTime = r.f32(p);
             break;
           case 0x33:
             e.skipTime = r.f32(p);
@@ -935,6 +939,9 @@ export class ParticleManager {
     });
     this.byId.set(h.id, h);
     this.systems.push(h);
+    // a new effect is drawn on the next update even with no time passing, so one that starts pre-run (an emitter's
+    // skip time) shows at once in a paused game, frozen, as the engine shows it
+    this.fresh = true;
     return h;
   }
 
@@ -970,7 +977,7 @@ export class ParticleManager {
     if (this.disposed) return;
     const list = this.systems;
     if (camera) _frustum.setFromProjectionMatrix(_viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    const send = !this.busy && (dt > 0 || this.owedDt > 0);
+    const send = !this.busy && (dt > 0 || this.owedDt > 0 || this.fresh);
     const need = list.length * FRAME;
     let frames = null;
     if (send) {
@@ -1049,6 +1056,7 @@ export class ParticleManager {
         [frames.buffer, ...free]
       );
       this.owedDt = 0;
+      this.fresh = false;
     }
   }
 }

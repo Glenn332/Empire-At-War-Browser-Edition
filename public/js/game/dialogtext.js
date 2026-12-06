@@ -1,4 +1,8 @@
 export { fontPixels as dialogFontPixels } from '../fontpolicy.js';
+// Bitmap text is rasterized for the screen's real pixels, as the engine sizes its fonts from the physical screen
+// height. Under display scaling the CSS screen is smaller than the physical one, and text drawn for the CSS size got
+// stretched and soft.
+export const textPixelRatio = () => Math.min(Math.max(globalThis.devicePixelRatio || 1, 1), 2);
 export const uiTextHeight = () => Math.min(innerHeight, Math.floor(((globalThis.innerWidth ?? Infinity) * 768) / 1024));
 
 export const dialogStaticText = text => text.replace(/\\n/g, '\n');

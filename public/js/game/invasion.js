@@ -5,6 +5,7 @@ import { changeController, surfaceReachable } from './galacticpolitics.js';
 import { retreatDestination } from './fleetretreat.js';
 import { orderMove } from './fleets.js';
 import { unitNameField } from './unitnames.js';
+import { hidden } from './galacticrelation.js';
 
 export const carriedCompany = u => u.carries || (forceKind(u.type) === 'company' ? u.type : null);
 export const companyTransport = type => type && db.type(type.list('Company_Transport_Unit')[0]);
@@ -32,6 +33,9 @@ const restrictions = new WeakMap(),
 let landListener = null;
 export function onLanded(fn) {
   landListener = fn;
+  return () => {
+    if (landListener === fn) landListener = null;
+  };
 }
 export function landedOnSurface(g, pl, u) {
   landListener?.(g, pl, u);
@@ -109,7 +113,7 @@ export function canLand(g, fleet, p, { raid = false } = {}) {
     fleet.units.some(u => carriedCompany(u) && planetAllowsCompany(pl, carriedCompany(u))) &&
     (raid ||
       (!(pl.station && hostile(fleet.owner, pl.stationOwner || pl.owner)) &&
-        !g.fleets.some(f => f !== fleet && f.planet === p && !f.leg && f.units.length && hostile(fleet.owner, f.owner))))
+        !g.fleets.some(f => f !== fleet && f.planet === p && !f.leg && f.units.length && !hidden(f) && hostile(fleet.owner, f.owner))))
   );
 }
 

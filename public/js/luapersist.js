@@ -19,6 +19,14 @@ const T = {
 };
 const CIST_LUA = 2;
 const latin1 = bytes => {
+  const n = bytes.length;
+  // most Lua strings are short names: build them directly instead of slicing a copy for apply
+  if (n <= 24) {
+    let s = '';
+    for (let i = 0; i < n; i++) s += String.fromCharCode(bytes[i]);
+    return s;
+  }
+  if (n <= 4096) return String.fromCharCode.apply(null, bytes);
   let s = '';
   for (let i = 0; i < bytes.length; i += 4096)
     s += String.fromCharCode.apply(null, bytes.subarray ? bytes.subarray(i, i + 4096) : bytes.slice(i, i + 4096));

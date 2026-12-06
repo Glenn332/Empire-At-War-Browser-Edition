@@ -1,10 +1,10 @@
 import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
-import { iconUrl, iconCanvasRect } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { uiBoneTransforms } from './hud.js';
-import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
+import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { Pointers } from './pointers.js';
 
@@ -102,7 +102,8 @@ export class GalacticEncyclopedia {
     return [token(c, 'Blank_Texture_Name'), ...(c?.val('Icon_Alternate_Texture_Name').split(/\s+/) || [])];
   }
   image(name, x = 0, y = 0, { end = false, exclude = false, scale = 1, tint = null } = {}) {
-    const r = iconCanvasRect(name);
+    // an atlas icon, or a picture this panel holds itself: the fleet stack picture, a loose texture warm() loaded
+    const r = iconCanvasRect(name) || (name && this.images.get(name.toUpperCase()));
     if (!r) return null;
     return { image: name, x, y, w: r.w * scale, h: r.h * scale, end, exclude, tint };
   }
@@ -280,10 +281,12 @@ export class GalacticEncyclopedia {
     this.type = null;
     this.shown = 'fleet:' + data.key;
     const generation = ++this.generation,
-      name = 'FLEETSTACK|' + data.key;
+      name = 'FLEETSTACK|' + data.key,
+      zoom = data.zoom || 1;
+    // the picture is built at its size on screen (zoom); the panel lays it out at its size before scaling
     this.images.set(name.toUpperCase(), {
-      w: data.picture.width,
-      h: data.picture.height,
+      w: data.picture.width / zoom,
+      h: data.picture.height / zoom,
       url: data.picture.toDataURL(),
       canvas: data.picture
     });
@@ -395,8 +398,10 @@ export class GalacticEncyclopedia {
     items.push(
       ...this.text(data.name, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift), extra: 8 })
     );
+    // The engine also builds the land loading screen's name from this field, so some mods (Remake Reforged) put a
+    // full-screen loading picture here. Weather icons sit in the header; a picture wider than the panel is no icon.
     const sky = weather && this.image(weather);
-    if (sky) {
+    if (sky && sky.w <= width) {
       sky.x = Math.trunc(width - padding) - Math.trunc(sky.w / 2);
       sky.exclude = true;
       items.push(sky);
@@ -581,8 +586,9 @@ export class GalacticEncyclopedia {
       hover = token(c, 'Mouse_Over_Texture_Name');
     await this.warm([up, hover]);
     if (!live()) return false;
-    const baseSize = dialogFontPixels(uiTextHeight(), c.num('Font_Point_Size', 7) || 7),
-      textScale = c.num('Scale', 1) || 1,
+    const pr = textPixelRatio(),
+      baseSize = dialogFontPixels(Math.round(uiTextHeight() * pr), c.num('Font_Point_Size', 7) || 7),
+      textScale = (c.num('Scale', 1) || 1) / pr,
       face = c.val('Font_Name') || 'Arial',
       ink = pair(c, 'Text_Color', [255, 255, 255, 255]),
       outline = yes(c.val('Text_Outline')),
@@ -636,8 +642,9 @@ export class GalacticEncyclopedia {
     const c = this.component('TOOLTIP_LEFT_TEXT'),
       back = this.component('TOOLTIP_BACK'),
       ctx = document.createElement('canvas').getContext('2d'),
-      baseSize = dialogFontPixels(uiTextHeight(), c?.num('Font_Point_Size', 7) || 7),
-      textScale = c?.num('Scale', 1) ?? 1,
+      pr = textPixelRatio(),
+      baseSize = dialogFontPixels(Math.round(uiTextHeight() * pr), c?.num('Font_Point_Size', 7) || 7),
+      textScale = (c?.num('Scale', 1) ?? 1) / pr,
       size = baseSize * textScale,
       face = c?.val('Font_Name') || 'Arial';
     const bitmap = await loadComponentFont(face, baseSize);
@@ -736,12 +743,42 @@ export class GalacticEncyclopedia {
         src = canvas.toDataURL();
       }
     }
+    src = this.screenSrc(name, tint, w, h) || src;
     if (!src) return;
     const el = document.createElement('img');
     el.src = src;
     el.alt = '';
     el.style.cssText = `position:absolute;left:${x - w / 2}px;top:${-y - h / 2}px;width:${w}px;height:${h}px;opacity:${(tint[3] ?? 255) / 255};mix-blend-mode:${additive ? 'plus-lighter' : 'normal'}`;
     this.root.appendChild(el);
+  }
+  // The panel is scaled with CSS, which stretched its pictures from their art size with the browser's soft filter.
+  // A picture shown at the art's own proportions is drawn instead at the size it covers on screen with drawIcon.
+  screenSrc(name, tint, w, h) {
+    const k = this.game.overlayScale() * Math.min(devicePixelRatio || 1, 2);
+    if (!name || !(w > 0) || !(h > 0)) return null;
+    const key = [name.toUpperCase(), tint.slice(0, 3).join(','), w, h, k].join('|'),
+      cache = (this.screenUrls ||= new Map());
+    if (cache.has(key)) return cache.get(key);
+    const sprite = this.sprite(name),
+      tinted = tint.slice(0, 3).some(v => v !== 255) ? this.game.tinted(name, tint.slice(0, 3).map(v => v / 255)) : null;
+    let source = null,
+      r = null;
+    if (tinted) [source, r] = [tinted, { x: 0, y: 0, w: tinted.width, h: tinted.height }];
+    else if (tint.slice(0, 3).some(v => v !== 255)) source = null;
+    else if (sprite?.canvas) [source, r] = [sprite.canvas, { x: 0, y: 0, w: sprite.canvas.width, h: sprite.canvas.height }];
+    else if (sprite && 'x' in sprite && iconAtlas()) [source, r] = [iconAtlas(), sprite];
+    let url = null;
+    // only pictures kept at their own proportions, and not huge stretches of a sliver (frame edges, lines)
+    if (source && r.w > 0 && r.h > 0 && Math.abs(w / h - r.w / r.h) < 0.02 * (w / h) && (w * k) / r.w <= 6) {
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(w * k));
+      cv.height = Math.max(1, Math.round(h * k));
+      drawIcon(cv.getContext('2d'), source, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
+      url = cv.toDataURL();
+    }
+    if (cache.size > 300) cache.clear();
+    cache.set(key, url);
+    return url;
   }
   paint() {
     const screenHeight = uiTextHeight(),
@@ -815,15 +852,21 @@ export class GalacticEncyclopedia {
                   : '-50%';
         text.textContent = item.text;
         text.style.cssText = `position:absolute;left:${ix}px;top:${-iy}px;white-space:pre;line-height:1;transform:translate(${shiftX},-50%);font:${/bold/i.test(c?.val('Font_Name') || '') ? 'bold ' : ''}${font}px ${fontFamily(face)};color:${color(tint)}`;
-        const bitmap = componentFont(c?.val('Font_Name') || 'Arial', dialogFontPixels(uiTextHeight(), c?.num('Font_Point_Size', 7) || 7));
+        const pr = textPixelRatio(),
+          raster = dialogFontPixels(Math.round(uiTextHeight() * pr), c?.num('Font_Point_Size', 7) || 7),
+          bitmap = componentFont(c?.val('Font_Name') || 'Arial', raster);
+        if (!bitmap)
+          loadComponentFont(c?.val('Font_Name') || 'Arial', raster).then(f => {
+            if (f && !this.root.hidden) this.paint();
+          });
         if (bitmap) {
           if (!bitmap.has(item.text))
             bitmap.ensure(item.text).then(() => {
               if (!this.root.hidden) this.paint();
             });
           paintNativeText(text, item.text, bitmap, {
-            scaleX: scale / (c?.num('Scale', 1) ?? 1),
-            scaleY: scale / (c?.num('Scale', 1) ?? 1),
+            scaleX: (scale * pr) / (c?.num('Scale', 1) ?? 1),
+            scaleY: (scale * pr) / (c?.num('Scale', 1) ?? 1),
             top: tint,
             outline: yes(c?.val('Text_Outline'))
           });

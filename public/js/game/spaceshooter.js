@@ -12,6 +12,8 @@ import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } f
 import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
+import { pressed } from './keybinds.js';
+import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -286,6 +288,7 @@ function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.t
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
+.hud-hidden .ss-card, .hud-hidden .ss-ann { display: none !important; }
 .ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
 .ss-card { position: fixed; right: 28px; top: 120px; width: 360px; max-height: calc(100vh - 150px); overflow: hidden; box-sizing: border-box; z-index: 61; padding: 12px 18px; font: 500 11px ${FONT}; color: #eef3f8; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid #eef3f8; pointer-events: none; }
@@ -383,7 +386,8 @@ const FOOT_HELP = [
   ['Left button', 'Fire'],
   ['E', 'Board the fighter or bomber in front of you'],
   ['Enter', 'Back to the ship list'],
-  ['H', 'Show or hide these controls']
+  ['I', 'Show or hide these controls'],
+    ['H', 'Hide or show the HUD']
 ];
 const FOOT_PAD_HELP = [
   ['Left stick', 'Walk (L3 to run)'],
@@ -417,7 +421,8 @@ const HELP = {
     ['E (slow, in your hangar)', 'Land on a free pad'],
     ['Enter', 'Change ship'],
     ['L / scroll far out', 'Tactical view (with overlord mode on)'],
-    ['H', 'Show or hide these controls']
+    ['I', 'Show or hide these controls'],
+    ['H', 'Hide or show the HUD']
   ],
   ship: [
     ['E / Q', 'Throttle step up / down'],
@@ -443,7 +448,8 @@ const HELP = {
     ['Shift + arrow', 'All power to that system'],
     ['Enter', 'Change ship'],
     ['L / scroll far out', 'Tactical view (with overlord mode on)'],
-    ['H', 'Show or hide these controls']
+    ['I', 'Show or hide these controls'],
+    ['H', 'Hide or show the HUD']
   ]
 };
 
@@ -850,6 +856,18 @@ export class SpaceShooter {
     });
   }
 
+  // Ends the RTS movie camera and the unit track camera: both hide the HUD, and the craft and overlord views
+  // run their own cameras, so one left on only shows as a missing interface.
+  dropRtsCams() {
+    const g = this.game;
+    try {
+      // Scripted shots too (the galactic battle's opening flyby): they only advance from the cinematic camera's own
+      // override, which these views replace, so one left running never ends and keeps the HUD hidden.
+      if (g.cine?.on) g.cine.stop();
+      if (g.ui?.track?.on || g.ui?.following) g.ui.endTrack();
+    } catch {}
+  }
+
   typing(e) {
     return e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
   }
@@ -864,6 +882,14 @@ export class SpaceShooter {
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
+    // The movie and squad cameras (Space by default) hide the whole HUD; pressed on the intro or deploy screen
+    // they stayed on unseen and left the overlord view without its interface after launch.
+    if ((this.state === 'intro' || this.state === 'deploy') && (pressed(e, 'BATTLE_CAM') || pressed(e, 'SQUAD_CAM'))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (this.state === 'intro' && this.introAt) this.endIntro();
+      return;
+    }
     if (this.state === 'intro') {
       if (!this.introAt) return;
       e.preventDefault();
@@ -886,10 +912,19 @@ export class SpaceShooter {
       }
       return;
     }
+    // This handler stops the key before the base UI sees it, so the HUD toggle has to happen here.
+    if (pressed(e, 'TOGGLE_HUD') && /^(fly|dead|foot|gun)$/.test(this.state)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) document.body.classList.toggle('hud-hidden');
+      return;
+    }
     if (this.state === 'gun') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.repeat && (e.code === 'Enter' || e.code === 'NumpadEnter')) this.leaveGun();
+      if (e.repeat) return;
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') this.leaveGun();
+      else this.ov.keyPress(e.code);
       return;
     }
     if (this.state !== 'fly' && this.state !== 'dead' && this.state !== 'foot') return;
@@ -899,6 +934,8 @@ export class SpaceShooter {
     const first = !this.keys.has(e.code);
     this.keys.add(e.code);
     if (!first || e.repeat) return;
+    // I shows the controls card, as in land Battlefront.
+    if (pressed(e, 'SHOOTER_CONTROLS')) return this.toggleHelp();
     if (this.state === 'foot') return this.footPress(e.code);
     if (this.ov.keyPress(e.code)) return;
     this.press(e.code, e.shiftKey);
@@ -987,6 +1024,14 @@ export class SpaceShooter {
       }
       return;
     }
+    if (this.state === 'gun') {
+      // a gun seat has no camera distance: scrolling out only builds the pull toward the tactical view
+      if (!this.inView(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.ov.wheelOut(e);
+      return;
+    }
     if (!this.flying && this.state !== 'dead' && this.state !== 'foot') return;
     if (!this.inView(e)) return;
     e.preventDefault();
@@ -1012,7 +1057,6 @@ export class SpaceShooter {
     const fighter = this.kind === 'fighter';
     const k = code.replace(/^Key/, '').replace(/^Digit/, '');
     if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
-    if (k === 'H') return this.toggleHelp();
     if (code === 'ArrowLeft') return this.power(0, shift);
     if (code === 'ArrowUp') return this.power(1, shift);
     if (code === 'ArrowRight') return this.power(2, shift);
@@ -1149,9 +1193,13 @@ export class SpaceShooter {
       TC = this.typeCount;
     TC.clear();
     if (!me) return out;
+    // In multiplayer every person on a side picks from the same craft: the director spawns them for one of them.
+    const N = this.net,
+      ours = p => p === me || !!(N && p && p.team === me.team && N.personPlayer(p)),
+      flown = e => !!(N && e !== this.ent && N.pilotName(e));
     for (const s of w.squads) {
       const f = s.fighters[0];
-      if (s.dead || s.player !== me || !f || f.dead || s.hyper || f.hyper || f.suspended || f.scriptHidden) continue;
+      if (s.dead || !ours(s.player) || !f || f.dead || s.hyper || f.hyper || f.suspended || f.scriptHidden || flown(s) || flown(f)) continue;
       if (s.fighters.length > 1) {
         out.push(s);
         continue;
@@ -1177,7 +1225,7 @@ export class SpaceShooter {
       out.unshift(E);
     }
     for (const u of w.units) {
-      if (u.dead || u.player !== me || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon) continue;
+      if (u.dead || !ours(u.player) || u.squad || !u.isMobile || u.hyper || u.suspended || u.construction || u.isSpecialWeapon || flown(u)) continue;
       // (a warship the director keeps in a task force is still the player's to take)
       if (u.noAI && u.pilot !== this && !u.tfHeld) continue;
       if (!u.targetableUnit || u.scriptHidden) continue;
@@ -1404,6 +1452,28 @@ export class SpaceShooter {
     const f = this.game.human.faction,
       ev = f && f.str('Reinforcements_Selection_SFXEvent');
     if (ev) this.sound(ev);
+  }
+
+  // The in-game menu's Auto Resolve: settles the battle for this player; a multiplayer client asks the host, which
+  // settles it for the client's side.
+  autoResolve() {
+    const g = this.game;
+    if (this.net && this.net.role !== 'host') {
+      this.net.session.send(0, { k: 'ss-do', a: 'resolve' });
+      return true;
+    }
+    if (this.resolveFor(g.human)) return true;
+    this.announce(refusalText(g.retreat, g.human), 'bad');
+    return false;
+  }
+
+  // Settles the battle from what each side has left, for `player`: a galactic battle by the campaign's own auto
+  // resolve, a skirmish by the director (field units plus tickets). Returns false when it was refused.
+  resolveFor(player) {
+    const g = this.game;
+    if (g.over || g.world.winner || !player || !battlefrontResolveAllowed(g)) return false;
+    if (g.setup.campaign) return !!g.autoResolveNow(player);
+    return this.director.resolveSkirmish(player);
   }
 
   announce(text, tone = 'info', sub = '') {
@@ -1686,6 +1756,7 @@ export class SpaceShooter {
   startGun(ship, key) {
     const seats = seatsOf(this.world, ship);
     this.gun = { ship, key, hardpoints: (seats && seats[key]) || [], yaw: ship.heading + SEAT_TURN[key], pitch: 0.04, aim: null, sentAt: 0, sent: '' };
+    this.dropRtsCams();
     this.state = 'gun';
     this.deploy.classList.add('hidden');
     this.card.classList.add('hidden');
@@ -1784,6 +1855,7 @@ export class SpaceShooter {
       G.yaw -= pad.rx * real * PADC.look * CFG.sens;
       G.pitch = clamp(G.pitch + pad.ry * real * PADC.lift * CFG.sens, -1.2, 1.2);
     }
+    this.followShip(G.ship);
     const aim = this.gunAim(),
       firing = !paused && (this.mouse.l || (pad.active && pad.held[BTN.RT]));
     if (this.net && this.net.role !== 'host') {
@@ -1919,6 +1991,7 @@ export class SpaceShooter {
     this.ta = this.pa = this.ra = this.sa = 0;
     this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
     if (!this.stats.flown.includes(e.name)) this.stats.flown.push(e.name);
+    this.dropRtsCams();
     this.state = 'fly';
     this.deploy.classList.add('hidden');
     document.body.classList.add('ss-fly');
@@ -2151,6 +2224,7 @@ export class SpaceShooter {
       P = H.F * FOOT.tall;
     this.endFoot();
     this.foot = { H, x: at ? at.x : H.door.x + P * 3, y: at ? at.y : 0, yaw: at ? at.yaw : 0, pitch: 0.18, P, face: 0, near: -1, moving: false, boom: 1, aiming: false, aimK: 0, cool: 0, walker: new Walker(H.group, crewOf(me.factionName), P, me.color) };
+    this.dropRtsCams();
     this.state = 'foot';
     this.deploy.classList.add('hidden');
     this.card.classList.add('hidden');
@@ -2373,7 +2447,6 @@ export class SpaceShooter {
     if (!F) return;
     if (code === 'KeyE') return this.board(F.near);
     if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
-    if (code === 'KeyH') return this.toggleHelp();
   }
 
   board(i) {
@@ -4096,6 +4169,11 @@ export class SpaceShooter {
     }
     this.track(real);
     this.bounds(u, now);
+    this.followShip(u);
+  }
+
+  // The RTS camera rig, which the sound listener hears from, stays on the craft or ship the player is in.
+  followShip(u) {
     const rig = this.r.rig;
     rig.x = u.x;
     rig.y = u.y;
@@ -4498,6 +4576,7 @@ export class SpaceShooter {
     }
     if (this.state === 'gun') {
       this.drawGun(g, this.r.width, this.r.height);
+      this.scaled(g, this.r.width, this.r.height, w => this.ov.drawPull(g, w));
       return true;
     }
     if (this.state !== 'fly' && this.state !== 'dead') return false;
@@ -5448,7 +5527,7 @@ export class SpaceShooter {
 
   drawFeed(g, W, H) {
     const now = performance.now();
-    if (!this.help && this.state !== 'dead') keyTip(g, 'H', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    if (!this.help && this.state !== 'dead') keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;

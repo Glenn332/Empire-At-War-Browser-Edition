@@ -10,6 +10,7 @@ import { SpaceRecorder, UNIT, SHOT as SHOT_ROW } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, VOLLEY, FOOT } from './spaceshooter.js';
+import { refusalText } from './battlefrontresolve.js';
 import { refreshMods } from './abilities.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
@@ -510,6 +511,15 @@ export class SpaceNet {
     return (i >= 0 && w.players[i]) || g.human;
   }
 
+  // A player some person plays (the host or a joiner). The director gives a side's craft to one of them, so
+  // teammates pick from each other's craft as well as their own.
+  personPlayer(p) {
+    if (!p) return false;
+    if (p === this.game.human) return true;
+    const c = (this.game.setup.players || [])[this.world.players.indexOf(p)];
+    return !!(c && c.human);
+  }
+
   hostMessage(from, m) {
     if (!m || typeof m.k !== 'string') return;
     const w = this.world,
@@ -559,6 +569,11 @@ export class SpaceNet {
   remoteDo(peer, m) {
     const R = this.remote.get(peer),
       w = this.world;
+    if (m.a === 'resolve') {
+      const player = this.playerOf(peer);
+      if (!this.game.spaceShooter?.resolveFor(player)) this.session.send(peer, { k: 'ss-why', t: refusalText(this.game.retreat, player) });
+      return;
+    }
     if (!R || !R.me || R.me.dead) return;
     const T = m.t ? this.find(m.t) : null;
     if (m.a === 'volley' || m.a === 'fleet') {
@@ -968,6 +983,7 @@ export class SpaceNet {
         if (this.H && this.H.slots[m.i]) this.H.handoff(m.i, []);
       }
     } else if (m.k === 'ss-hg') this.hangar(m);
+    else if (m.k === 'ss-why' && s) s.announce(String(m.t || '').slice(0, 80), 'bad');
     else if (m.k === 'ss-feet' && Array.isArray(m.r)) this.crew.show(this.H, m.r.filter(r => Array.isArray(r)));
     else if (m.k === 'ss-who' && Array.isArray(m.w)) {
       this.pilotIds = new Map(m.w.filter(r => Array.isArray(r)).map(([id, name]) => [+id, String(name).slice(0, 24)]));

@@ -2,7 +2,7 @@ import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { iconUrl } from '../icons.js';
-import { dialogFontPixels, dialogStaticText, uiTextHeight } from './dialogtext.js';
+import { dialogFontPixels, dialogStaticText, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { languageRevision } from '../language.js';
 const pair = s =>
   String(s || '')
@@ -91,11 +91,12 @@ export class GalacticScreenText {
     const backSize = pair(this.backComponent?.val('Size')),
       width = (backSize[0] || 600) - 9;
     const outlinePad = yes(this.textComponent?.val('Text_Outline')) ? Math.trunc(innerHeight / 600 + 0.5) : 0;
+    // fonts are rasterized at the screen's pixel ratio; widths go back to CSS pixels for wrapping
     const measure = line => {
-      if (this.bitmap) return this.bitmap.measure(line) + outlinePad;
+      if (this.bitmap) return this.bitmap.measure(line) / this.pr + outlinePad;
       let w = 0;
       for (let i = 0; i < line.length; i++) w += Math.round(this.ctx.measureText(line[i]).width);
-      return w + outlinePad;
+      return w / this.pr + outlinePad;
     };
     const lines = wrapScreenText(text, Math.trunc(width * this.scale), measure);
     for (let index = 0; index < lines.length; index++) {
@@ -134,8 +135,8 @@ export class GalacticScreenText {
       row.el.textContent = text;
       if (this.bitmap)
         paintNativeText(row.el, text, this.bitmap, {
-          scaleX: 1 / (this.textComponent?.num('Scale', 1) ?? 1),
-          scaleY: 1 / (this.textComponent?.num('Scale', 1) ?? 1),
+          scaleX: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
+          scaleY: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
           top: row.el.style.color,
           outline: yes(this.textComponent?.val('Text_Outline'))
         });
@@ -173,8 +174,9 @@ export class GalacticScreenText {
 
   resize() {
     this.scale = this.game.overlayScale();
+    this.pr = textPixelRatio();
     const c = this.textComponent,
-      font = dialogFontPixels(uiTextHeight(), c?.num('Font_Point_Size', 6) ?? 6);
+      font = dialogFontPixels(Math.round(uiTextHeight() * this.pr), c?.num('Font_Point_Size', 6) ?? 6);
     this.bitmap = componentFont(c?.val('Font_Name') || 'EmpireAtWar-Medium', font);
     const revision = languageRevision;
     const pending =
@@ -237,8 +239,8 @@ export class GalacticScreenText {
         left: x + 'px',
         top: y + i * pitch + 'px',
         fontFamily: this.family,
-        fontSize: this.font * fontScale + 'px',
-        lineHeight: this.height * fontScale + 'px',
+        fontSize: (this.font * fontScale) / this.pr + 'px',
+        lineHeight: (this.height * fontScale) / this.pr + 'px',
         fontWeight: '700',
         fontKerning: 'none',
         transform: `translate(${align === 'left' ? '0' : align === 'right' ? '-100%' : '-50%'},-50%)`

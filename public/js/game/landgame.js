@@ -1,4 +1,5 @@
 import { tacticalIntro } from './tacticalintro.js';
+import { cheatsAllowed } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
@@ -13,7 +14,7 @@ import { loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
-import { iconUrl, iconCanvasRect, iconAtlas } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
@@ -27,6 +28,7 @@ import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { Menus } from './menus.js';
 import { loadHudAssets } from './hud.js';
 import { LandUI, sidePlayersOf } from './landhud.js';
+import { TacticalPauseShell } from './pauseshell.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
 import { landBarWidth } from './healthbars.js';
@@ -39,6 +41,7 @@ import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
 import { openRetryDialog } from './retrydialog.js';
 import { openRetreatDialog, resolveTactical, landRosters } from './tacticalautoresolve.js';
+import { landConquestRosters, loseLandPool } from './battlefrontresolve.js';
 import { tacticalSpeed } from './galacticspeed.js';
 import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention } from './retreat.js';
 import { aiAbilities } from './landabilities.js';
@@ -157,7 +160,8 @@ import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
-import { pressed, held, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
@@ -363,6 +367,8 @@ export class LandGame {
     this.cine?.stop?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.ui?.destroy?.();
+    this.pauseShell?.dispose();
+    this.pauseShell = null;
     this.spectatorView?.destroy();
     this.spectatorView = null;
     this.reportView?.destroy();
@@ -428,7 +434,7 @@ export class LandGame {
   }
   togglePause() {
     if (this.lock) this.lock.togglePause();
-    else this.paused = !this.paused;
+    else this.userPaused = this.paused = !this.paused;
   }
   setSpeed(s) {
     if (this.lock) {
@@ -776,6 +782,7 @@ export class LandGame {
     world.playerSides = this.players.length;
     world.clearShots = !setup.net;
     world.fowOn = setup.fog !== false;
+    world.cheats = cheatsAllowed(setup, !!setup.net);
     if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;
@@ -817,7 +824,11 @@ export class LandGame {
     await loadBlobMaterials().catch(() => null);
     await loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e));
     await loadClashes().catch(() => null);
-    this.brains = await Promise.all(this.factions.map(f => loadBrain(f).catch(() => null)));
+    // a campaign battle's computer side plays the AI player type the campaign gives it
+    this.factions.forEach((f, side) => {
+      if (this.ai?.[side] && !this.players[side]?.human && this.players[side]?.aiPlayerType) this.ai[side].playerType = this.players[side].aiPlayerType;
+    });
+    this.brains = await Promise.all(this.factions.map((f, side) => loadBrain(f, this.ai?.[side]?.playerType || null).catch(() => null)));
     // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
     this.playStoryMovie = (name, done) => {
       const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
@@ -1133,6 +1144,7 @@ export class LandGame {
     world.onReselect = (from, to) => {
       const ui = this.ui;
       if (ui && ui.selection.includes(from)) ui.select([...ui.selection.filter(s => s !== from), ...(to ? [to] : [])]);
+      ui?.groups?.replace(from, to);
     };
     const transition = (pt, tag, a, b) => {
       if ((a >= 0 && world.ally(a, this.me)) || (b >= 0 && world.ally(b, this.me)))
@@ -1179,6 +1191,8 @@ export class LandGame {
       });
       if (!assets) throw new Error('the command bar art is missing');
       this.ui = new LandUI(this, assets);
+      for (const [n, list] of this.loadedLand?.groups || []) this.ui.groups.set(n, list);
+      this.pauseShell = new TacticalPauseShell(this, assets.comps);
       this.cine = new LandCinematic(this);
       this.cam = await landCamera();
     }
@@ -1255,7 +1269,7 @@ export class LandGame {
           const human = !!this.players[side]?.human;
           if (human && !setup.net) return;
           this.freeStoreJobs.push(
-            aiFreeStore(f)
+            aiFreeStore(f, this.ai[side].playerType || null)
               .then(fs => {
                 if (!fs.land) return;
                 const w = this.world,
@@ -1470,6 +1484,10 @@ export class LandGame {
           yaw: +this.view.yaw.toFixed(3),
           pitch: +this.view.pitch.toFixed(3)
         },
+        // control groups, by index into squads below
+        groups: [...(this.ui?.groups || [])]
+          .map(([n, list]) => [n, list.map(q => live.indexOf(q)).filter(i => i >= 0)])
+          .filter(([, l]) => l.length),
         weather: { i: w.weather.i, left: r1(w.weather.left), ...(w.weather.out ? { out: 1 } : {}) },
         captured: w.units
           .filter(u => u.capturable && !u.dead)
@@ -1514,6 +1532,7 @@ export class LandGame {
           side: q.side,
           co: q.company,
           in: q.members[0].inside && q.members[0].inside.site ? w.sites.indexOf(q.members[0].inside.site) : -1,
+          ...(q.members[0].inside?.capturable ? { bunker: w.points.indexOf(q.members[0].inside.capturable) } : {}),
           home: q.native
             ? (h => (h ? [Math.round(h.x), Math.round(h.y)] : null))(w.units.find(u => u.house && u.house.out.includes(q)))
             : undefined,
@@ -1885,6 +1904,7 @@ export class LandGame {
               }
               if (sq && q.co !== undefined) sq.company = 's' + q.co;
               if (sq && q.in >= 0 && w.sites[q.in] && w.sites[q.in].structure) putInside(w, sq, w.sites[q.in].structure);
+              else if (sq && q.bunker >= 0 && w.points[q.bunker]?.bunker) putInside(w, sq, w.points[q.bunker].bunker);
               if (sq && q.home) {
                 sq.native = true;
                 for (const u of sq.members) u.captures = false;
@@ -1930,7 +1950,10 @@ export class LandGame {
       });
     }
     this.say(`Loaded: ${this.setup.restore.name}`);
-    return { squads, landing, landingGids: (b.landing || []).map(l => l.gid) };
+    const groups = (b.groups || [])
+      .map(([n, list]) => [n, list.map(i => squads[i]).filter(q => q && !q.dead)])
+      .filter(([, l]) => l.length);
+    return { squads, landing, landingGids: (b.landing || []).map(l => l.gid), groups };
   }
 
   async applyEnvironment(env) {
@@ -2683,6 +2706,12 @@ export class LandGame {
           const a = ui.bar?.abilityAt(n);
           if (a) ui.useAbility(a.kind, a.units);
         }
+      const group = groupKey(e);
+      if (group) {
+        e.preventDefault();
+        if (group.assign) ui.setGroup(group.n);
+        else ui.recallGroup(group.n);
+      }
       this.keys.add(e.code);
     });
     addEventListener('keyup', e => this.keys.delete(e.code));
@@ -3370,6 +3399,10 @@ export class LandGame {
       if (winner !== null && !this.shooter?.conquestHolds(winner)) {
         w.winner = this.teams[winner];
         this.end(w.winner === this.myTeam);
+      } else if (this.shooter && this.teams.includes(w.winner)) {
+        // Battlefront decided it (a side out of reinforcements and its last stand over): the defender's base
+        // buildings still standing don't keep the battle going.
+        this.end(w.winner === this.myTeam);
       }
     } else if (this.observer) {
       if (!this.over && w.winner !== undefined) {
@@ -3490,6 +3523,7 @@ export class LandGame {
     if (this.unitProxyFx?.length) this.stepUnitProxyFx(this.paused ? 0 : real * (this.speed || 1));
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
+    this.pauseShell?.update();
     if ((this.hudTimer -= real) <= 0) {
       this.hudTimer = 0.25;
       this.ui.refresh();
@@ -4459,24 +4493,29 @@ export class LandGame {
       show: showRetreatLine
     });
   }
-  autoResolveNow() {
+  // Settles the battle by auto resolve for `side` (the one who asked). Returns false when it was refused.
+  autoResolveNow(side = this.me) {
     const w = this.world,
       cb = this.setup.campaign;
-    if (!this.canRetreat()) return;
+    if (!this.canRetreat()) return false;
     const retreat = (this.landRetreat ||= this.makeRetreat()),
-      code = retreat.canRetreat(this.me);
+      code = retreat.canRetreat(side);
     if (code) {
-      const sfx = retreat.refusal(this.me, code);
-      if (sfx) this.audio.play(sfx);
-      return;
+      const sfx = retreat.refusal(side, code);
+      if (sfx && side === this.me) this.audio.play(sfx);
+      return false;
     }
     if (this.paused) this.togglePause();
     const book = this.invasionBook,
       sides = [cb.attacker.side, cb.defender.side],
-      rosters = landRosters(w, this.factions, sides, book?.waiting || []),
+      shooter = this.shooter?.conquest?.ready ? this.shooter : null,
+      rosters = shooter ? landConquestRosters(shooter, sides, book?.waiting || []) : landRosters(w, this.factions, sides, book?.waiting || []),
       { winner, doomed } = resolveTactical(rosters, cb, { space: false });
     const lose = e => {
-      if (e.waiting) {
+      if (e.pool) {
+        if (!e.dead) loseLandPool(shooter, e.pool);
+        e.dead = true;
+      } else if (e.waiting) {
         e.dead = true;
         const at = book.waiting.indexOf(e.waiting),
           ready = w.ready[e.waiting.side],
@@ -4488,9 +4527,9 @@ export class LandGame {
     for (const e of doomed) lose(e);
     const lost = sides[1 - winner];
     if (retreat.canRetreat(lost) !== 0) for (const c of rosters[1 - winner]) lose(c.entity);
-    const side = sides[winner];
-    w.winner = this.teams[side];
+    w.winner = this.teams[sides[winner]];
     this.end(w.winner === this.myTeam);
+    return true;
   }
 
   storyTacticalVictory(owner, suppress) {
@@ -5131,12 +5170,21 @@ export class LandGame {
       off = img(c?.val('Icon_Texture_Name') || 'i_dialogue_radio_off.tga');
     if (!off.complete || !off.naturalWidth) return;
     const k = (c ? c.num('Scale', 1) : 0.5) * Math.min(innerHeight / 768, innerWidth / 1024),
-      pw = off.naturalWidth * k,
-      ph = off.naturalHeight * k,
+      pw = Math.max(1, Math.round(off.naturalWidth * k)),
+      ph = Math.max(1, Math.round(off.naturalHeight * k)),
       used = usedOf(u),
       n = u.slots;
-    let px = x - ((n - 1) * pw) / 2 - pw / 2;
-    for (let i = 0; i < n; i++, px += pw) g.drawImage(i < used && on.naturalWidth ? on : off, px, y - ph, pw, ph);
+    const onName = c?.val('Icon_Alternate_Texture_Name') || 'i_dialogue_radio_on.tga',
+      offName = c?.val('Icon_Texture_Name') || 'i_dialogue_radio_off.tga',
+      onRect = iconCanvasRect(onName),
+      offRect = iconCanvasRect(offName);
+    let px = Math.round(x - (n * pw) / 2);
+    const py = Math.round(y - ph);
+    for (let i = 0; i < n; i++, px += pw) {
+      const lit = i < used && on.naturalWidth,
+        rect = lit ? onRect : offRect;
+      g.drawImage(rect ? atlasIcon(rect, pw, ph) : lit ? on : off, px, py, pw, ph);
+    }
   }
 
   drawBars() {
@@ -5145,12 +5193,16 @@ export class LandGame {
       me = this.me,
       cam = this.camera,
       p = this.proj || (this.proj = new THREE.Vector3());
-    if (c.width !== innerWidth || c.height !== innerHeight) {
-      c.width = innerWidth;
-      c.height = innerHeight;
+    // at the screen's pixel ratio: a canvas of CSS pixels was stretched by the browser on high-DPI screens
+    const pr = Math.min(devicePixelRatio || 1, 2);
+    if (c.width !== Math.round(innerWidth * pr) || c.height !== Math.round(innerHeight * pr)) {
+      c.width = Math.round(innerWidth * pr);
+      c.height = Math.round(innerHeight * pr);
     }
     const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, c.width, c.height);
+    g.setTransform(pr, 0, 0, pr, 0, 0);
     if (this.endScreen) return;
     const at = (x, y, z) => {
       p.set(x, y, z).project(cam);
@@ -5164,11 +5216,14 @@ export class LandGame {
     const barGrowth = (x, y, z) =>
       Math.max(barLeast, (barNear / Math.max(1, Math.hypot(cam.position.x - x, cam.position.y - y, cam.position.z - z))) ** BAR_GROWTH_POWER);
     const barThickness = grow => Math.max(3, Math.round(BAR_THICKNESS * grow));
+    // whole pixels: bars filled at fractional positions got soft, blended edges
     const healthBar = (x, y, wd, thick, f, color) => {
+      const left = Math.round(x - wd / 2),
+        top = Math.round(y);
       g.fillStyle = 'rgba(0,0,0,.7)';
-      g.fillRect(x - wd / 2 - 1, y - 1, wd + 2, thick + 2);
+      g.fillRect(left - 1, top - 1, wd + 2, thick + 2);
       g.fillStyle = color;
-      g.fillRect(x - wd / 2, y, wd * f, thick);
+      g.fillRect(left, top, Math.round(wd * f), thick);
     };
     const atlas = iconAtlas(),
       iz = Math.max(18, Math.round(24 * Math.min(innerHeight / 768, innerWidth / 1024)));
@@ -5177,7 +5232,7 @@ export class LandGame {
       const a = shownAbility(q.abilities),
         name = a && abilityIconName(a.def.kind, a.def.icon),
         rect = name && iconCanvasRect(name);
-      if (rect) g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - iz / 2), Math.round(y - iz - 4), iz, iz);
+      if (rect) g.drawImage(atlasIcon(rect, iz), Math.round(x - iz / 2), Math.round(y - iz - 4), iz, iz);
     };
     const uiScale = Math.min(innerHeight / 768, innerWidth / 1024);
     const surfaceMark = (icon, x, y, wd) => {
@@ -5185,7 +5240,12 @@ export class LandGame {
       if (!rect) return;
       const iw = Math.max(1, Math.round(rect.w * uiScale)),
         ih = Math.max(1, Math.round(rect.h * uiScale));
-      g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, Math.round(x - wd / 2 - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
+      g.drawImage(atlasIcon(rect, iw, ih), Math.round(x - Math.round(wd / 2) - 1 - iw), Math.round(y + 1.5 - ih / 2), iw, ih);
+    };
+    // the squad's control group number, just right of its bar
+    const groupMark = (q, x, y, wd, thick) => {
+      const n = this.ui.groups?.numberOf(q);
+      if (n !== undefined) drawGroupBadge(g, n, Math.round(x - wd / 2) + wd + 3, Math.round(y) + thick / 2, Math.max(9, Math.round(11 * uiScale)));
     };
     const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
     // one unit's own bar (and shield bar) over it, at its screen point s
@@ -5197,10 +5257,12 @@ export class LandGame {
       healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
       if (u.maxShield) {
         const shieldThick = Math.max(2, Math.round(2 * grow));
+        const left = Math.round(s[0] - wd / 2),
+          top = Math.round(s[1]) + thick + 1;
         g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(s[0] - wd / 2 - 1, s[1] + thick + 1, wd + 2, shieldThick + 1);
+        g.fillRect(left - 1, top, wd + 2, shieldThick + 1);
         g.fillStyle = '#4aa8ff';
-        g.fillRect(s[0] - wd / 2, s[1] + thick + 1, wd * Math.max(0, u.shield / u.maxShield), shieldThick);
+        g.fillRect(left, top, Math.round(wd * Math.max(0, u.shield / u.maxShield)), shieldThick);
       }
       return wd;
     };
@@ -5228,6 +5290,7 @@ export class LandGame {
         const grow = barGrowth(tm.x, tm.y, barZ),
           wd = Math.round(SQUAD_BAR_WIDTH * uiScale * grow);
         healthBar(s[0], s[1], wd, barThickness(grow), f, barColor(u, f));
+        groupMark(u.squad, s[0], s[1], wd, barThickness(grow));
         surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], wd);
         abilityMark(u.squad, s[0], s[1]);
         continue;
@@ -5242,7 +5305,10 @@ export class LandGame {
       if (!shown) continue;
       const wd = unitBar(u, s, barZ);
       surfaceMark(u.surfaceIcon, s[0], s[1], wd);
-      if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
+      if (u.squad.members.find(m => !m.dead && !m.inside) === u) {
+        abilityMark(u.squad, s[0], s[1]);
+        groupMark(u.squad, s[0], s[1], wd, barThickness(barGrowth(u.x, u.y, barZ)));
+      }
     }
     this.drawHeroIcons(g, at);
     const hv = this.ui.hover,
@@ -5264,10 +5330,12 @@ export class LandGame {
     const bar = (x, y, z, f, col) => {
       const s = at(x, y, z);
       if (!s) return;
+      const left = Math.round(s[0]) - 40,
+        top = Math.round(s[1]);
       g.fillStyle = 'rgba(0,0,0,.75)';
-      g.fillRect(s[0] - 41, s[1] - 1, 82, 8);
+      g.fillRect(left - 1, top - 1, 82, 8);
       g.fillStyle = col;
-      g.fillRect(s[0] - 40, s[1], 80 * f, 6);
+      g.fillRect(left, top, Math.round(80 * f), 6);
     };
     if (globalThis.showCaptureBars)
       for (const pt of w.points)
@@ -5422,7 +5490,7 @@ export class LandGame {
           iy = Math.round(cy - size / 2);
         g.fillStyle = 'rgba(4,10,20,0.55)';
         g.fillRect(ix, iy, size, size);
-        g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, ix, iy, size, size);
+        g.drawImage(atlasIcon(rect, size), ix, iy, size, size);
         g.strokeStyle = col;
         g.lineWidth = selected ? 2.5 : 1.75;
         g.beginPath();
@@ -5432,7 +5500,7 @@ export class LandGame {
         g.fillStyle = 'rgba(0,0,0,.7)';
         g.fillRect(ix - 1, iy + size + 2, size + 2, 5);
         g.fillStyle = enemy ? '#e04535' : f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535';
-        g.fillRect(ix, iy + size + 3, size * f, 3);
+        g.fillRect(ix, iy + size + 3, Math.round(size * f), 3);
         hits.push({ x: cx, y: cy, r: size / 2 + 2, u: u.inside && !u.inside.away ? u.inside : u });
       });
     }

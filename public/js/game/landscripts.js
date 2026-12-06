@@ -690,7 +690,13 @@ export class LandScripts {
             u.invulnUntil = 0;
             if (u.inside && u.inside.away) u.inside = null;
             w.hurt(u, u.health + (u.shield || 0) + 1, null);
-          } else w.hurt(u, n, null);
+          } else {
+            // Script damage goes through Make_Invulnerable, as in the engine; the flag stays set.
+            const keep = u.invulnUntil;
+            u.invulnUntil = 0;
+            w.hurt(u, n, null);
+            if (!u.dead) u.invulnUntil = keep;
+          }
         }
       },
       animate: (q, kind, loop, index) => {

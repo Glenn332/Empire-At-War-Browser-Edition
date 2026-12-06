@@ -24,6 +24,32 @@ export function nativeFont(face, height, stretch = 1, bold = false, charset) {
   const policy = fontPolicy(face);
   return readyFonts.get(keyOf(policy.face, height, stretch, bold, charset ?? policy.charset)) || null;
 }
+// The engine snaps its 2D text quads to whole pixels counted from the centre of the screen, so on a screen with an odd
+// number of pixels across (or down) every quad sits half a pixel off the pixel grid on that axis, and its linear
+// filter shows each screen pixel as the average of two texels (straight colour and alpha averaged). Text that lands
+// one texel to one device pixel gets that average baked in; text shown at another scale keeps its own pixels.
+function halfPixelText(canvas, cols, rows) {
+  const source = canvas._glyphPixels,
+    mode = `${+cols}${+rows}`;
+  if (!source || (canvas.dataset.halfPixel || '00') === mode) return;
+  const { width, height } = canvas,
+    row = width * 4;
+  let pixels = new Uint8ClampedArray(source);
+  if (cols) {
+    const from = pixels;
+    pixels = new Uint8ClampedArray(from.length);
+    for (let i = 0; i < from.length; i++) pixels[i] = ((i % row >= 4 ? from[i - 4] : 0) + from[i]) / 2;
+  }
+  if (rows) {
+    const from = pixels;
+    pixels = new Uint8ClampedArray(from.length);
+    for (let i = 0; i < from.length; i++) pixels[i] = ((i >= row ? from[i - row] : 0) + from[i]) / 2;
+  }
+  canvas.getContext('2d').putImageData(new ImageData(pixels, width, height), 0, 0);
+  if (mode === '00') delete canvas.dataset.halfPixel;
+  else canvas.dataset.halfPixel = mode;
+}
+
 const dirty = new Set();
 let snapFrame = 0;
 function queueSnap(el) {
@@ -48,11 +74,20 @@ function queueSnap(el) {
             items.set(canvas, { canvas, rect, sx, sy, cx, cy });
           }
     dirty.clear();
+    // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1. Component text (data-gui-snap)
+    // follows the engine: each edge goes to a whole pixel counted from the screen centre, down across and up the
+    // screen, with the half pixel of an odd axis left to the blend above. Other text goes down on both axes.
+    const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2),
+      screenW = Math.round((globalThis.visualViewport?.width || innerWidth) * pr),
+      screenH = Math.round((globalThis.visualViewport?.height || innerHeight) * pr);
     for (const { canvas, rect, sx, sy, cx, cy } of items.values()) {
       const x = rect.x - (+canvas.dataset.snapX || 0) * sx,
         y = rect.y - (+canvas.dataset.snapY || 0) * sy;
-      const dx = (Math.floor(x + 0.5) - x) / sx,
-        dy = (Math.floor(y + 0.5) - y) / sy;
+      const gui = !!canvas.closest('[data-gui-snap]'),
+        left = gui ? screenW / 2 + Math.floor(x * pr - screenW / 2 + 1e-3) - (screenW % 2) / 2 : Math.floor(x * pr + 1e-3),
+        top = gui ? screenH / 2 + 1 - Math.floor(screenH / 2 + 1 - y * pr + 1e-3) - (screenH % 2) / 2 : Math.floor(y * pr + 1e-3);
+      const dx = (left / pr - x) / sx,
+        dy = (top / pr - y) / sy;
       canvas.dataset.snapX = dx;
       canvas.dataset.snapY = dy;
       canvas.dataset.correctX = cx;
@@ -60,10 +95,17 @@ function queueSnap(el) {
       canvas.style.transformOrigin = '0 0';
       canvas.style.transform = `scale(${cx},${cy})`;
       canvas.style.translate = `${dx}px ${dy}px`;
+      // the size the canvas shows at once this correction applies, in device pixels
+      const shownW = sx * cx * parseFloat(canvas.style.width) * pr,
+        shownH = sy * cy * parseFloat(canvas.style.height) * pr;
+      const oneToOne = Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05;
+      halfPixelText(canvas, oneToOne && screenW % 2 === 1, oneToOne && screenH % 2 === 1);
     }
   });
 }
 export const snapNativeText = queueSnap;
+// a new window size moves the screen centre the snap counts from, and can change which axes are odd
+if (typeof addEventListener === 'function' && typeof document !== 'undefined') addEventListener('resize', () => queueSnap(document.body));
 export const nativeFontPath = (face, height, stretch = 1, page = 0, bold = false, charset = 0) =>
   `Data/Fonts/Raster/${encodeURIComponent(face)}~${height}~f${new Uint32Array(new Float32Array([stretch]).buffer)[0]}~${page}${bold ? '~b1' : ''}${charset ? '~c' + charset : ''}.json`;
 const emOf = (height, stretch) => {
@@ -353,6 +395,7 @@ export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, p
       canvas.dataset.nativeGlyphs = '';
       canvas.dataset.sx = scaleX;
       canvas.dataset.sy = scaleY;
+      canvas._glyphPixels = data;
       canvas.getContext('2d').putImageData(new ImageData(data, bitmap.width, bitmap.height), 0, 0);
       canvas.style.cssText = `display:block;width:${bitmap.width / scaleX}px;height:${bitmap.height / scaleY}px;max-width:none;flex:none;pointer-events:none`;
       return canvas;

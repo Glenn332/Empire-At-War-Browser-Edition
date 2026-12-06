@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
 import { hardpointModes, modeAllows } from './firemodes.js';
@@ -1035,6 +1036,9 @@ export class LandWorld {
     this.units = [];
     this.squads = [];
     this.shots = [];
+    // console cheats: whether this battle takes them, and who has which one on
+    this.cheats = false;
+    this.cheatFlags = null;
     this.toPose = [];
     this.mapObjects = new Map();
     this.groups = [];
@@ -1075,12 +1079,26 @@ export class LandWorld {
     this.onAttachFx = null;
     this.time = 0;
     this.points = [];
-    const caps = (db.faction(this.factions[0])?.str('Land_Skirmish_Unit_Cap_By_Player_Count') || '')
-      .split(/[\s,]+/)
-      .filter(Boolean)
-      .map(Number);
-    this.popLimit = 10;
-    for (let i = 0; i + 1 < caps.length; i += 2) if (caps[i] <= 2) this.popLimit = caps[i + 1];
+    // The unit cap comes from each side's own faction, looked up by the number of players (human and AI) as the
+    // engine does: pairs sorted by count, linear between them, 0 past either end, truncated. A faction without the
+    // table keeps the old default of 10.
+    this.popLimits = this.factions.map(f => {
+      const caps = (db.faction(f)?.str('Land_Skirmish_Unit_Cap_By_Player_Count') || '')
+          .split(/[s,]+/)
+          .filter(Boolean)
+          .map(Number),
+        pairs = [];
+      for (let i = 0; i + 1 < caps.length; i += 2) pairs.push([caps[i], caps[i + 1]]);
+      pairs.sort((p, q) => p[0] - q[0]);
+      if (pairs.length < 2) return 10;
+      const n = this.factions.length,
+        j = pairs.findIndex(p => p[0] >= n);
+      if (n < pairs[0][0] || j < 0) return 0;
+      if (j === 0 || pairs[j][0] === n) return pairs[j][1];
+      const [x0, y0] = pairs[j - 1],
+        [x1, y1] = pairs[j];
+      return Math.trunc(y0 + ((n - x0) / (x1 - x0)) * (y1 - y0));
+    });
     this.transports = [];
     this.campaign = false;
     this.campaignSides = null;
@@ -2612,6 +2630,7 @@ export class LandWorld {
   }
   popCap(side) {
     if (this.shooter) return this.shooter.fieldCap(side);
+    if (battlePopulationLifted(this)) return UNLIMITED_POPULATION;
     if (this.popOverride) return this.popOverride;
     if (this.campaign && side !== this.campaignAttacker) return db.constants.num('Max_Ground_Forces_On_Planet', 10);
     if (this.campaign) {
@@ -2620,11 +2639,18 @@ export class LandWorld {
       for (const u of this.units) if (!u.dead && u.side === side) capacity += u.type.num('Additional_Population_Capacity', 0);
       return Math.min(db.constants.num('Max_Ground_Forces_On_Planet', 10), capacity);
     }
-    const cap = Math.min(
-      this.popLimit,
-      this.points.reduce((a, p) => a + (p.side >= 0 && this.ally(p.side, side) && p.reinforce ? p.cap : 0), 0)
-    );
-    return cap;
+    // Skirmish: the faction's base capacity plus Additional_Population_Capacity of everything the side and its
+    // allies own (points, structures, units), as the engine counts it; mods put it on structures, not only points.
+    const memo = (this.capMemo ||= { t: -1, by: [] });
+    if (memo.t !== this.time) {
+      memo.t = this.time;
+      memo.by = [];
+    }
+    if (memo.by[side] !== undefined) return memo.by[side];
+    let capacity = db.faction(this.factions[side])?.num('Base_Population_Capacity', 0) || 0;
+    for (const p of this.points) if (p.side >= 0 && this.ally(p.side, side)) capacity += p.cap;
+    for (const u of this.units) if (!u.dead && u.side >= 0 && this.ally(u.side, side)) capacity += u.type.num('Additional_Population_Capacity', 0);
+    return (memo.by[side] = Math.min(this.popLimits[side] ?? 10, capacity));
   }
   popUsed(side) {
     if (this.shooter) return this.shooter.popUsed(side);
@@ -2706,9 +2732,11 @@ export class LandWorld {
       pt.ground = this.sites.find(s => s.point === pt) || null;
     }
     const s = pt.ground,
-      o = s && s.structure && !s.structure.dead ? s.structure : null;
+      o = s && s.structure && !s.structure.dead ? s.structure : pt.bunker && !pt.bunker.dead ? pt.bunker : null;
     if (s && !s.capturable && (o || s.building)) return pt.side;
-    if (o && o.holds && o.holds.length) return o.holds[0].side;
+    // A garrisoned structure belongs to whoever is inside: it neither decays to neutral nor falls to infantry outside.
+    const held = o?.holds?.find(q => q.members.some(u => !u.dead && u.inside === o));
+    if (held) return held.side;
     const owned = pt.side >= 0;
     let lead = -1,
       any = false;
@@ -2904,7 +2932,7 @@ export class LandWorld {
     if (!this.siteOptions(site, side).includes(uc)) return 'Cannot be built there';
     if (this.credits[side] < costOf(uc, this.factions[side])) return 'Not enough credits';
     this.credits[side] -= costOf(uc, this.factions[side]);
-    const secs = timeOf(uc) * this.mods[side].build;
+    const secs = timeOf(uc) * this.mods[side].build * (this.cheatFlags ? this.cheatFlags.buildFactor(side) : 1);
     site.building = { uc, type: uc, side, left: secs, total: secs };
     return null;
   }
@@ -3172,7 +3200,8 @@ export class LandWorld {
     const why = this.cantBuy(u, type, side);
     if (why) return why;
     this.credits[side] -= costOf(type, this.factions[side]);
-    const secs = timeOf(type) * this.mods[side].build * this.combatFactor(u, MOD.BUILD);
+    const secs =
+      timeOf(type) * this.mods[side].build * this.combatFactor(u, MOD.BUILD) * (this.cheatFlags ? this.cheatFlags.buildFactor(side) : 1);
     this.queueOf(side, type).push({ type, left: secs, total: secs, from: u, side });
     return null;
   }
@@ -5781,6 +5810,7 @@ export class LandWorld {
 
   hurt(u, amount, from, how = '', shot = null) {
     if (u.dead || u.invulnUntil > this.time || u.limbo) return;
+    if (this.cheatFlags && this.cheatFlags.isGodlike(u, u.side)) return;
     if (this.retreatState?.list.has(u)) {
       if (this.retreatState.phase === 'flight') return;
       amount *= this.retreatState.damaged(u.side);
@@ -9254,6 +9284,7 @@ export class LandWorld {
       this.updateTransports(dt);
       this.syncCombatBonuses();
       this.updateEconomy(dt);
+      if (this.cheatFlags) topUpLandCredits(this);
       tickCollisions(this);
       this.tickTeams(dt);
       this.tickGroups(dt);
@@ -9472,7 +9503,11 @@ export class LandWorld {
         u.x = u.inside.x;
         u.y = u.inside.y;
         u.z = u.inside.z + u.inside.aimZ * 0.5;
-        if (u.gunner) this.fight(u, dt);
+        if (u.gunner) {
+          // Many mod infantry shoot through hardpoints (guns) rather than one weapon, the same as on foot.
+          if (u.guns && u.side >= 0) this.fireGuns(u, dt);
+          this.fight(u, dt);
+        }
         continue;
       }
       if (u.rope) {

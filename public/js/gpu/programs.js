@@ -65,7 +65,8 @@ const MODEL_DEFINES = [
   'SKINNED',
   'INSTSKIN',
   'REFLECT',
-  'SELF_SHADOW'
+  'SELF_SHADOW',
+  'SKYDOME'
 ];
 const LIGHTING_KEYS = [
   'sunDir',
@@ -100,6 +101,21 @@ struct Draw {
 }
 @group(2) @binding(0) var<uniform> D: Draw;
 `;
+
+// Skydome.fx as the original game draws it (SKYDOME_GLSL in model.js); the cloud texture takes the gloss slot and
+// CloudScrollRate and CloudScale the uvScrollRate one.
+const SKYDOME_WGSL = `
+fn skyHarmonic(n: vec3f, d: vec3f) -> f32 {
+  let x = dot(n, d);
+  return 0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5);
+}
+fn skyIrradiance(n: vec3f) -> vec3f {
+  return 0.5 * (P.sunColor * skyHarmonic(n, P.sunDir) + P.fillColor * skyHarmonic(n, P.fillDir) + P.fillColor2 * skyHarmonic(n, P.fillDir2) + P.ambient);
+}
+fn skydomeColour(base: vec3f, cloud: vec4f, vertexColor: vec4f, normal: vec3f) -> vec3f {
+  let light = clamp(skyIrradiance(-normal) * vertexColor.rgb + D.emissive, vec3f(0.0), vec3f(1.0));
+  return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, vec3f(0.0), vec3f(1.0));
+}`;
 
 function modelCode(D, instanced, depth, turned = false) {
   const L = [];
@@ -152,11 +168,13 @@ struct VOut {
   ${on('USE_VCOLOR') ? '@location(6) vColor: vec4f,' : ''}
   ${on('DETAIL') ? '@location(7) vObjPos: vec3f,' : ''}
   ${on('NEBULA') ? '@location(8) vShade: vec3f,' : ''}
+  ${on('SKYDOME') ? '@location(9) vCloudUv: vec2f,' : ''}
 }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   o.vUv = i.uv + D.uvScroll;
   ${on('NATIVE_MESH_ADDITIVE') ? 'o.vUv += D.time * D.uvScrollRate;' : ''}
+  ${on('SKYDOME') ? 'o.vCloudUv = vec2f(i.uv.x + D.time * D.uvScrollRate.x, i.uv.y) * D.uvScrollRate.y;' : ''}
   ${
     on('SKINNED')
       ? `let bi = ${on('INSTSKIN') ? 'i.ii' : '0u'};
@@ -228,6 +246,7 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   let e = min(p.xy, 1.0 - p.xy);
   return mix(1.0, s, smoothstep(0.0, 0.06, min(e.x, e.y)));
 }`);
+  if (on('SKYDOME')) L.push(SKYDOME_WGSL);
   if (on('DETAIL'))
     L.push(`
 fn dHash(p0: vec3f) -> f32 { var p = fract(fma(p0, vec3f(0.3183099), vec3f(0.1))); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -257,10 +276,12 @@ fn rock(p: vec3f) -> f32 {
   ${on('COLORIZE') ? 'albedo = mix(albedo, albedo * D.colorization.rgb, base.a);' : ''}
 `);
   if (on('UNLIT')) {
+    const skyVertexColor = on('USE_VCOLOR') ? 'v.vColor' : 'vec4f(1.0)';
     L.push(`
   var col = albedo * D.diffuse;
   var a = base.a;
-  ${on('USE_VCOLOR') ? 'col *= v.vColor.rgb; a *= v.vColor.a;' : ''}
+  ${on('SKYDOME') ? `col = skydomeColour(albedo, textureSample(glossT, glossS, v.vCloudUv), ${skyVertexColor}, normalize(v.vNormal)) * D.diffuse; a = ${skyVertexColor}.a;` : ''}
+  ${on('USE_VCOLOR') && !on('SKYDOME') ? 'col *= v.vColor.rgb; a *= v.vColor.a;' : ''}
   let oc = objectTint(D.tint) * objectTint(v.vTint);
   col *= oc.rgb;
   a *= oc.a;
@@ -411,7 +432,8 @@ const model = {
   layout: [...texBinding(0), ...texBinding(2), ...texBinding(4)],
   textures(m) {
     const U = m.uniforms;
-    return [U.map && U.map.value, U.normalMap && U.normalMap.value, U.glossMap && U.glossMap.value];
+    const glossSlot = U.glossMap || U.skyCloudMap;
+    return [U.map && U.map.value, U.normalMap && U.normalMap.value, glossSlot && glossSlot.value];
   },
   params(m, f, o) {
     const U = m.uniforms;
@@ -424,7 +446,8 @@ const model = {
     col3(f, o + 16, U.nebulaWave ? U.nebulaWave.value : U.specular && U.specular.value);
     f[o + 19] = num(U.glow);
     const s = U.uvScroll && U.uvScroll.value,
-      r = U.uvScrollRate && U.uvScrollRate.value;
+      scrollRate = U.uvScrollRate || U.skyCloudScroll,
+      r = scrollRate && scrollRate.value;
     f[o + 20] = s ? s.x : 0;
     f[o + 21] = s ? s.y : 0;
     f[o + 22] = r ? r.x : 0;
