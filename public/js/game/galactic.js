@@ -836,7 +836,7 @@ export class GalacticGame {
   async startModelProxies(inst, scene) {
     const live = inst.proxies.filter(px => !px.hidden && px.bone);
     if (!live.length) return;
-    const files = await Promise.all(live.map(px => loadParticles(px.name).then(d => d && px.name, () => null)));
+    const files = await Promise.all(live.map(px => Promise.resolve(loadParticles(px.name)).then(d => d && px.name, () => null)));
     if (this.over) return;
     const managers = (this.attachedParticles ||= new Map());
     let manager = managers.get(scene);
