@@ -1,6 +1,5 @@
-import { setComponentText } from './componenttext.js';
+import { groupedCredits, setComponentText } from './componenttext.js';
 import { db } from '../gamedata.js';
-import { LANGUAGES, activeLanguage } from '../language.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { CommandBar, exactViewport, hudCornerShift, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
@@ -22,13 +21,6 @@ const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
 const truth = value => /^(true|yes|1)$/i.test(value || '');
 const rounded = n => Math.sign(n) * Math.floor(Math.abs(n) + 0.5);
-const DOT_GROUPED_LANGUAGES = new Set(['FRENCH', 'SPANISH', 'ITALIAN']);
-// the credit reserve is grouped in the player's own number format, as in the original game; French, Spanish and
-// Italian game text always groups with dots
-const groupedCredits = credits => {
-  const text = Math.trunc(credits).toLocaleString(undefined, { maximumFractionDigits: 0 });
-  return DOT_GROUPED_LANGUAGES.has(LANGUAGES[activeLanguage]) ? text.replace(/,/g, '.') : text;
-};
 
 export async function loadGalacticHudAssets(faction = '') {
   const data = await loadHudAssets(faction);

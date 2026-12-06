@@ -2,8 +2,16 @@ import { componentFont, loadComponentFont, paintNativeText } from '../nativefont
 import { fontFamily } from '../fonts.js';
 import { db } from '../gamedata.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
-import { languageRevision } from '../language.js';
+import { LANGUAGES, activeLanguage, languageRevision } from '../language.js';
 import { wrapScreenText } from './galacticscreentext.js';
+
+const DOT_GROUPED_LANGUAGES = new Set(['FRENCH', 'SPANISH', 'ITALIAN']);
+// the credit reserve is grouped in the player's own number format, as in the original game; French, Spanish and
+// Italian game text always groups with dots
+export const groupedCredits = credits => {
+  const text = Math.trunc(credits).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return DOT_GROUPED_LANGUAGES.has(LANGUAGES[activeLanguage]) ? text.replace(/,/g, '.') : text;
+};
 
 const yes = s => /^(true|yes|1)$/i.test(s || '');
 export const componentTextAlign = (c, left = null) =>

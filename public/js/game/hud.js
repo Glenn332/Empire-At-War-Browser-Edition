@@ -8,6 +8,7 @@ import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconUrl, iconCanvasRect, warmIcons, iconAdditiveUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
+import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { parseAbilities } from './abilities.js';
 import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
@@ -810,6 +811,25 @@ export class CommandBar {
     if (layer) Object.assign(layer.style, { left: r.x - r.w / 2 + 'px', top: r.y - r.h / 2 + 'px', width: r.w + 'px', height: r.h + 'px' });
   }
 
+  readout(name) {
+    const t = this.text(name),
+      m = this.shell.get(name.toUpperCase()),
+      off = (this.comp(name)?.val('Text_Offset') || '').split(/[\s,]+/).map(Number);
+    if (m)
+      Object.assign(t.style, {
+        left: m.origin.x + (off[0] || 0) + 'px',
+        bottom: m.origin.y + (off[1] || 0) + 'px',
+        width: 'max-content',
+        height: 'auto'
+      });
+    else t.style.display = 'none';
+    return t;
+  }
+
+  setReadout(t, name, value) {
+    setComponentText(t, this.comp(name), value, { scale: this.scale, height: this.scale * 768, bottom: true, tint: this.textTint });
+  }
+
   fit(t, text, room = () => t.clientWidth - (parseFloat(t.style.paddingLeft) || 0)) {
     if (t.textContent === text) return;
     t.textContent = text;
@@ -1015,29 +1035,18 @@ export class CommandBar {
         o.style.backgroundImage = css(cv.toDataURL());
       });
 
-    this.tPlanet = this.text('Text_Planet_tactical');
-    this.fit(this.tPlanet, battlePlanetName(game));
-    this.tTech = this.text('Text_Tactical_Tech');
-    this.tTech.style.paddingLeft = '6px';
-    this.tPop = this.text('Text_Planetary_Pop');
+    // the readouts are TextButtons drawn as the original draws them: native glyphs anchored on their bones plus
+    // Text_Offset and justified there; the credit symbol is the font's "$"
+    this.textTint = /empire/i.test(p.faction.name) ? [255, 255, 255, 255] : null;
+    this.tPlanet = this.readout('Text_Planet_tactical');
+    this.tTech = this.readout('Text_Tactical_Tech');
+    this.tPop = this.readout('Text_Planetary_Pop');
     this.tPopIcon = el('hicon', root);
-    this.tCredits = this.text('Text_Credits_tactical');
-    this.tCreditIcon = el('hicon', root);
-    const pr = this.rect('Text_Planetary_Pop'),
-      cr = this.rect('Text_Credits_tactical');
-    if (pr) {
-      this.tPop.style.width = pr.w - 30 + 'px';
+    this.tCredits = this.readout('Text_Credits_tactical');
+    const pr = this.rect('Text_Planetary_Pop');
+    if (pr)
       this.tPopIcon.style.cssText = `left:${pr.x + pr.w - 27}px;bottom:${pr.y + pr.h / 2 - 6.5}px;width:16px;height:13px;background-image:${css(this.tex('Text_Planetary_Pop', 'Icon_Texture_Name'))}`;
-    }
-    if (cr) {
-      this.tCredits.style.width = cr.w - 21 + 'px';
-      this.tCreditIcon.style.cssText = `bottom:${cr.y + cr.h / 2 - 4.5}px;width:9px;height:9px;background-image:${css(iconUrl('i_icon_credit.tga'))}`;
-      this.creditRight = cr.x + cr.w - 21;
-    }
-    if (/empire/i.test(p.faction.name)) {
-      for (const t of [this.tPlanet, this.tTech, this.tPop, this.tCredits]) t.style.color = '#fff';
-      for (const i of [this.tPopIcon, this.tCreditIcon]) i.style.filter = 'grayscale(1) brightness(1.7)';
-    }
+    if (this.textTint) this.tPopIcon.style.filter = 'grayscale(1) brightness(1.7)';
 
     this.bHelp = this.button('b_droid_help_tactical', {
       onClick: () => game.advisor && game.advisor.openLog(),
@@ -1688,15 +1697,7 @@ export class CommandBar {
   }
 
   refreshCredits() {
-    const credits = Math.floor(this.player.credits).toLocaleString('en-US');
-    if (credits === this.creditText) return;
-    this.creditText = this.tCredits.textContent = credits;
-    if (!this.measure) {
-      const style = getComputedStyle(this.tCredits);
-      this.measure = document.createElement('canvas').getContext('2d');
-      this.measure.font = `${style.fontSize} ${style.fontFamily}`;
-    }
-    this.tCreditIcon.style.left = this.creditRight - this.measure.measureText(credits).width - 9 - 9 + 'px';
+    this.setReadout(this.tCredits, 'Text_Credits_tactical', '$ ' + groupedCredits(this.player.credits));
   }
 
   refresh() {
@@ -1710,16 +1711,9 @@ export class CommandBar {
       lv = st && !st.dead ? /(\d)\s*$/.exec(st.type.name) : null;
     const shown =
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
-    const tech = `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`;
-    if (this.tTech.textContent !== tech) {
-      this.tTech.textContent = tech;
-      this.tPop.textContent = '';
-    }
-    this.fit(this.tPop, `${p.pop}/${p.popCap}`, () => {
-      const pr = this.rect('Text_Planetary_Pop'),
-        tr = this.rect('Text_Tactical_Tech');
-      return pr && tr ? pr.x + pr.w - 30 - (tr.x + 6 + this.textWidth(this.tTech)) - 6 : 0;
-    });
+    this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
+    this.setReadout(this.tTech, 'Text_Tactical_Tech', `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`);
+    this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
     const reinforcing = game.reinforcementsEnabled?.[String(p.factionName || '').toUpperCase()] !== false;
