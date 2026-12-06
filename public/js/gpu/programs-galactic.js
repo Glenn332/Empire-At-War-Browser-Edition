@@ -190,6 +190,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
     FLAT_FS('vec4f(D.color, D.opacity)')
 });
 
+// lane quads pick their mip the way the engine's 16x anisotropic filter does (see routebatch.js)
 const routeQuads = simple({
   name: 'routeQuads',
   textures: ['map'],
@@ -206,8 +207,13 @@ const routeQuads = simple({
     `
 struct VIn { @location(0) position: vec3f, @location(1) side: f32, @location(2) uv: vec2f, @location(3) aAcross: vec3f, @location(4) aWidth: f32, @location(5) aColor: vec4f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vColor: vec4f }
-@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vColor = i.aColor; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position + i.aAcross * i.side * i.aWidth * .5, 1.0)); return o; }` +
-    FLAT_FS('v.vColor')
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vColor = i.aColor; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position + i.aAcross * i.side * i.aWidth * .5, 1.0)); return o; }
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let size = vec2f(textureDimensions(mapT, 0));
+  let a = length(dpdx(v.vUv * size));
+  let b = length(dpdy(v.vUv * size));
+  return textureSampleLevel(mapT, mapS, v.vUv, max(0.0, log2(max(min(a, b), max(a, b) / 16.0)))) * v.vColor;
+}`
 });
 
 const colored = (name, n, test) =>
