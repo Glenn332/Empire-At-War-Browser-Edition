@@ -113,6 +113,15 @@ export class GalacticEncyclopedia {
       lines = encyclopediaLines(text, size[0] + extra);
     return lines.map((text, i) => ({ text, kind, x, y, w: 0, h: size[1], end: i < lines.length - 1 || end, tint, align }));
   }
+  // Where a header puts its picture and its name: the population number pushes both right, and with no picture the
+  // name takes the place the number or the picture would have had.
+  headerSlots(pop, picture) {
+    const C = db.constants,
+      popX = C.num('Encyclopedia_Population_Offset', 11),
+      iconX = C.num('Encyclopedia_Icon_X_Offset', 39),
+      nameX = C.num('Encyclopedia_Name_Offset', 68);
+    return { icon: pop ? iconX : iconX - popX, name: picture ? (pop ? nameX : nameX - popX) : pop ? nameX + popX - iconX : popX };
+  }
   headerX(x) {
     return x - pair(this.component('ENCYCLOPEDIA_BACK'), 'Offset', [5, 2])[0];
   }
@@ -153,21 +162,22 @@ export class GalacticEncyclopedia {
       width = pair(back, 'Size', [262, 14])[0],
       padding = pair(back, 'Offset', [5, 2])[0];
     const pop = type.num('Population_Value', 0) > 0 ? -type.num('Population_Value') : type.num('Additional_Population_Capacity', 0),
-      shift = pop ? 0 : -11,
       items = [];
     items.push(this.image(pop ? 'e_topbar.tga' : 'e_topbar2.tga', width / 2 - padding));
     if (pop) items.push(...this.population(pop));
-    items.push(
-      this.image(
+    const picture = this.image(
         type.str('Icon_Name'),
-        C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding,
+        this.headerSlots(pop, true).icon - padding,
         C.num('Encyclopedia_Icon_Y_Offset', -12),
-        { exclude: true }
-      )
-    );
+        {
+          exclude: true
+        }
+      ),
+      slots = this.headerSlots(pop, !!type.str('Icon_Name').trim());
+    items.push(picture);
     items.push(
       ...this.text(db.t(type.str('Text_ID')) || type.name, 'ENCYCLOPEDIA_HEADER_TEXT', {
-        x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift),
+        x: this.headerX(slots.name),
         extra: 8,
         end: cost === undefined
       })
@@ -178,7 +188,7 @@ export class GalacticEncyclopedia {
       );
     items.push(
       ...this.text(db.t(type.str('Encyclopedia_Unit_Class')), 'ENCYCLOPEDIA_TEXT', {
-        x: C.num('Encyclopedia_Name_Offset', 68) + shift,
+        x: slots.name,
         y: C.num('Encyclopedia_Class_Y_Offset', 5),
         end: false
       })
@@ -244,17 +254,15 @@ export class GalacticEncyclopedia {
       back = this.component('ENCYCLOPEDIA_BACK'),
       width = pair(back, 'Size', [262, 14])[0],
       padding = pair(back, 'Offset', [5, 2])[0],
-      shift = -11,
       items = [];
     items.push(this.image('e_topbar2.tga', width / 2 - padding));
-    items.push(
-      this.image(item.icon, C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
-        exclude: true
-      })
-    );
+    const picture = this.image(item.icon, this.headerSlots(0, true).icon - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
+      exclude: true
+    });
+    items.push(picture);
     items.push(
       ...this.text(db.t(item.title) || item.name, 'ENCYCLOPEDIA_HEADER_TEXT', {
-        x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift),
+        x: this.headerX(this.headerSlots(0, !!item.icon).name),
         extra: 8
       })
     );
@@ -307,7 +315,7 @@ export class GalacticEncyclopedia {
       back = this.component('ENCYCLOPEDIA_BACK'),
       width = pair(back, 'Size', [262, 14])[0],
       padding = pair(back, 'Offset', [5, 2])[0],
-      shift = data.pop > 0 ? 0 : -11,
+      pop = data.pop > 0 ? data.pop : 0,
       items = [];
     items.push(this.image(data.pop > 0 ? 'e_topbar.tga' : 'e_topbar2.tga', width / 2 - padding));
     if (data.pop > 0)
@@ -318,14 +326,11 @@ export class GalacticEncyclopedia {
           { x: this.headerX(C.num('Encyclopedia_Population_Offset', 11)), end: false, tint: [255, 215, 56, 255] }
         )
       );
-    items.push(
-      this.image(name, C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
-        exclude: true
-      })
-    );
-    items.push(
-      ...this.text(data.title, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift), extra: 8 })
-    );
+    const picture = this.image(name, this.headerSlots(pop, true).icon - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
+      exclude: true
+    });
+    items.push(picture);
+    items.push(...this.text(data.title, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(this.headerSlots(pop, true).name), extra: 8 }));
     let cursor = Math.trunc(width - padding);
     for (const [flag, index] of [
       [data.stealth, 0],
@@ -385,19 +390,15 @@ export class GalacticEncyclopedia {
       padding = pair(back, 'Offset', [5, 2])[0],
       items = [];
     const pop = data.type.num('Additional_Population_Capacity', 0),
-      shift = pop ? 0 : -11,
       rgb = data.color.map(c => Math.round(c * 255));
     items.push(this.image(pop ? 'e_topbar.tga' : 'e_topbar2.tga', width / 2 - padding));
     if (pop) items.push(...this.population(pop));
-    if (data.emblem)
-      items.push(
-        this.image(data.emblem, C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
-          exclude: true
-        })
-      );
-    items.push(
-      ...this.text(data.name, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift), extra: 8 })
-    );
+    const picture =
+        data.emblem &&
+        this.image(data.emblem, this.headerSlots(pop, true).icon - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), { exclude: true }),
+      slots = this.headerSlots(pop, !!data.emblem);
+    if (picture) items.push(picture);
+    items.push(...this.text(data.name, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(slots.name), extra: 8 }));
     // The engine also builds the land loading screen's name from this field, so some mods (Remake Reforged) put a
     // full-screen loading picture here. Weather icons sit in the header; a picture wider than the panel is no icon.
     const sky = weather && this.image(weather);
@@ -409,7 +410,7 @@ export class GalacticEncyclopedia {
     if (data.corruption)
       items.push(
         ...this.text(data.corruption.text, 'ENCYCLOPEDIA_TEXT', {
-          x: C.num('Encyclopedia_Name_Offset', 68) + shift,
+          x: slots.name,
           y: C.num('Encyclopedia_Class_Y_Offset', 5),
           end: false,
           tint: [...data.corruption.color.map(c => Math.round(c * 255)), 255]
@@ -422,14 +423,18 @@ export class GalacticEncyclopedia {
       : data.type.list(multiplayer ? 'MP_Encyclopedia_Text' : 'Encyclopedia_Text'))
       items.push(...this.text(db.t(id)));
     items.push(this.image('e_line2.tga', Math.trunc(width / 2 - padding) - padding, 0, { end: true }));
+    // The space and land bars draw their icons at one and a half times the art's size, the first half an icon in from
+    // the padding and each next one an icon further right.
     bars.forEach((name, row) => {
       const icon = this.sprite(name),
         [have, max] = row ? data.land : data.space;
       if (!icon || !max) return;
+      const w = icon.w * 1.5;
       for (let i = 0; i < max; i++)
         items.push(
-          this.image(name, i * icon.w + Math.trunc(icon.w / 2) - padding, 0, {
+          this.image(name, w / 2 + i * w, 0, {
             end: i === max - 1,
+            scale: 1.5,
             tint: i < have ? [...rgb, 255] : [...rgb.map(c => c >> 1), 255]
           })
         );
@@ -498,17 +503,13 @@ export class GalacticEncyclopedia {
       back = this.component('ENCYCLOPEDIA_BACK'),
       width = pair(back, 'Size', [262, 14])[0],
       padding = pair(back, 'Offset', [5, 2])[0],
-      shift = -11,
       items = [];
     items.push(this.image('e_topbar2.tga', width / 2 - padding));
-    items.push(
-      this.image(icon, C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
-        exclude: true
-      })
-    );
-    items.push(
-      ...this.text(title, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(C.num('Encyclopedia_Name_Offset', 68) + shift), extra: 8 })
-    );
+    const picture = this.image(icon, this.headerSlots(0, true).icon - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
+      exclude: true
+    });
+    items.push(picture);
+    items.push(...this.text(title, 'ENCYCLOPEDIA_HEADER_TEXT', { x: this.headerX(this.headerSlots(0, !!icon).name), extra: 8 }));
     items.push(this.image('e_line.tga', width / 2 - padding, 0, { end: true }));
     items.push(...this.text(body));
     this.show(items, false);
@@ -760,7 +761,12 @@ export class GalacticEncyclopedia {
       cache = (this.screenUrls ||= new Map());
     if (cache.has(key)) return cache.get(key);
     const sprite = this.sprite(name),
-      tinted = tint.slice(0, 3).some(v => v !== 255) ? this.game.tinted(name, tint.slice(0, 3).map(v => v / 255)) : null;
+      tinted = tint.slice(0, 3).some(v => v !== 255)
+        ? this.game.tinted(
+            name,
+            tint.slice(0, 3).map(v => v / 255)
+          )
+        : null;
     let source = null,
       r = null;
     if (tinted) [source, r] = [tinted, { x: 0, y: 0, w: tinted.width, h: tinted.height }];
