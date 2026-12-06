@@ -2531,6 +2531,8 @@ export class Shooter {
 
   goalOf(T) {
     const w = this.world;
+    const S = this.shelterOf(T.lead);
+    if (S) return this.shelterSpot(T, S, T.lead);
     if (T.role === 'hunt') return T.prey && !T.prey.dead ? T.prey : null;
     if (T.role === 'push') return T.pushFoe > this.world.time ? this.nearestFoe(T.lead) : this.objective(T.lead);
     const p = T.post;
@@ -2914,7 +2916,26 @@ export class Shooter {
     return best;
   }
 
+  // A base shield a side's AI keeps under, from the battle's own rule (an Orbital Battlefront in a galactic
+  // conquest: a defender with no invader ashore, see orbitgc.js), else null.
+  shelterOf(u) {
+    return (u && this.game.orbitalShelter?.(u)) || null;
+  }
+
+  // a spot of its own under the shelter for a team or unit (`key`), kept while it stays under the same one
+  shelterSpot(key, S, u) {
+    const kept = (this.shelterSpots ||= new WeakMap()).get(key);
+    if (kept && kept.x0 === S.x && kept.y0 === S.y) return kept.spot;
+    const a = Math.random() * Math.PI * 2,
+      r = Math.random() * S.r * 0.6,
+      spot = this.world.nearestOpen(S.x + Math.cos(a) * r, S.y + Math.sin(a) * r, ((u?.need ?? 0) & ~3) | 1) || { x: S.x, y: S.y };
+    this.shelterSpots.set(key, { x0: S.x, y0: S.y, spot });
+    return spot;
+  }
+
   objective(u) {
+    const S = this.shelterOf(u);
+    if (S) return this.shelterSpot(u, S, u);
     const hunt = this.huntGoal(u);
     if (hunt) return hunt;
     const w = this.world,

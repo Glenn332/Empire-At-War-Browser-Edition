@@ -22,6 +22,9 @@ const TITLES = {
 // how long after the space battle is decided a player still up there is taken back down to the surface battle (ms)
 const BACK_DOWN = 4000;
 
+// how far from its home a defender without a base shield keeps its forces while no invader is ashore
+const HOME_HOLD = 300;
+
 export class OrbitGC {
   constructor(link) {
     this.link = link;
@@ -35,6 +38,37 @@ export class OrbitGC {
     this.surface = null;
     this.game.orbitalHold = winner => this.surfaceDecided(winner);
     this.game.orbitalOutcome = land => this.combine(land);
+    this.game.orbitalShelter = u => this.shelter(u);
+  }
+
+  // The defender's AI keeps under its base shields, out of reach of the space battle overhead, while no invader is
+  // ashore: the nearest of its raised shields for a unit of its side (a base without one: its home), else null (the
+  // invasion is on).
+  shelter(u) {
+    const w = this.game.world;
+    if (!w || u.side < 0 || w.ally(u.side, this.attacker) || this.ashore()) return null;
+    let best = null,
+      bd = Infinity;
+    for (const s of w.shields || []) {
+      if (!w.ally(s.side, u.side)) continue;
+      const d = Math.hypot(s.x - u.x, s.y - u.y);
+      if (d < bd) {
+        bd = d;
+        best = s;
+      }
+    }
+    if (best) return best;
+    const home = this.link.shooter?.home(u.side);
+    return home ? { x: home.x, y: home.y, r: HOME_HOLD, side: u.side } : null;
+  }
+
+  // whether any of the invader's land forces are on the battlefield (looked at once a second; its craft sent down
+  // from the space battle are not)
+  ashore() {
+    const w = this.game.world;
+    if (this.ashoreAt !== undefined && w.time - this.ashoreAt < 1) return this.ashoreWas;
+    this.ashoreAt = w.time;
+    return (this.ashoreWas = w.units.some(m => !m.dead && !m.structure && !m.fromSpace && m.side >= 0 && w.ally(m.side, this.attacker)));
   }
 
   side(playerIndex) {
@@ -166,5 +200,6 @@ export class OrbitGC {
   dispose() {
     if (this.game.orbitalHold) this.game.orbitalHold = null;
     if (this.game.orbitalOutcome) this.game.orbitalOutcome = null;
+    if (this.game.orbitalShelter) this.game.orbitalShelter = null;
   }
 }
