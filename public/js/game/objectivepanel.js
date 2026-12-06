@@ -32,6 +32,16 @@ export function objectivePanel(game) {
   return panel;
 }
 
+// The panel hangs a resize handler on the window, and through its objective list it reaches the story host, the
+// battle's scripts and world. A game that ends puts its panel away, or every battle that showed objectives stays
+// in memory.
+export function disposeObjectivePanel(game) {
+  const panel = panels.get(game);
+  if (!panel) return;
+  panels.delete(game);
+  panel.dispose();
+}
+
 export class ObjectivePanel {
   constructor(game) {
     this.game = game;
@@ -196,5 +206,6 @@ export class ObjectivePanel {
     this.disposed = true;
     removeEventListener('resize', this.onResize);
     this.root.remove();
+    this.list = null;
   }
 }

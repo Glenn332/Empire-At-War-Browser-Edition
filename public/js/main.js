@@ -104,6 +104,7 @@ import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
 import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/spacecampaignview.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
+import { disposeObjectivePanel } from './game/objectivepanel.js';
 import { isSuperweaponTarget, isTacticalSuperweapon, superweaponClipNames } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { TacticalPauseShell } from './game/pauseshell.js';
@@ -213,6 +214,7 @@ function endGame(next) {
         dlg?.close?.();
       } catch {}
     }
+    disposeObjectivePanel(g);
     forgetParts(g);
   }
   window.game = null;
