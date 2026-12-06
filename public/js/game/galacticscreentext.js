@@ -4,6 +4,7 @@ import { componentFont, loadComponentFont, paintNativeText } from '../nativefont
 import { iconUrl } from '../icons.js';
 import { dialogFontPixels, dialogStaticText, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { languageRevision } from '../language.js';
+import { exactViewport } from './hud.js';
 const pair = s =>
   String(s || '')
     .trim()
@@ -228,10 +229,16 @@ export class GalacticScreenText {
     const size = pair(c?.val('Size')),
       step = size[1] || 14,
       fontScale = c?.num('Scale', 1) ?? 1;
-    const first = Math.floor(10 * scale) + 0.5,
-      pitch = Math.floor((10 + step) * scale) + 0.5 - first;
-    const x = Math.trunc(5 * scale) + (offset[0] || 0) * scale,
-      y = Math.trunc(first) - (offset[1] || 0) * scale;
+    // The engine rounds the rows in screen pixels from the real screen size, so the line pitch is worked out in
+    // device pixels: at 1369 px high the rows sit 20 px apart where rounding in CSS pixels gave 18.75. D3D9 then
+    // draws them half a pixel right and down.
+    const pr = this.pr,
+      { width: vw, height: vh } = exactViewport(),
+      device = Math.min(vw / 1024, vh / 768) * pr;
+    const first = Math.floor(10 * device) + 0.5,
+      pitch = (Math.floor((10 + step) * device) + 0.5 - first) / pr;
+    const x = (Math.trunc(5 * device) + (offset[0] || 0) * device + 0.5) / pr,
+      y = (Math.trunc(first) - (offset[1] || 0) * device + 0.5) / pr;
     const align = yes(c?.val('Right_Justified')) ? 'right' : yes(c?.val('Left_Justified')) ? 'left' : 'center';
     for (let i = 0; i < this.rows.length; i++) {
       const el = this.rows[i].el;

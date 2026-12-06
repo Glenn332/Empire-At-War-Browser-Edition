@@ -140,6 +140,7 @@ const SILENT = new Proxy(function () {}, {
 });
 const DEG = Math.PI / 180;
 const PLANET_TEXTURE_CAP = 1024;
+const ROUTE_LIFT = 2;
 const STORY_SAVE_WAIT_SECONDS = 5;
 const STORY_SAVE_RETRY_SECONDS = 0.25;
 const _pickRay = new THREE.Raycaster(),
@@ -1171,9 +1172,11 @@ export class GalacticGame {
               : THREE.NormalBlending;
     this.routes = [];
     for (const r of g.routes) {
+      // The engine draws each lane 2 units above the planets it joins; seen from the low planet close-up camera
+      // that lift moves the lanes a long way on screen.
       const look = this.routeLook(r),
-        A = g.planets[r.a].pos,
-        B = g.planets[r.b].pos;
+        A = [g.planets[r.a].pos[0], g.planets[r.a].pos[1], g.planets[r.a].pos[2] + ROUTE_LIFT],
+        B = [g.planets[r.b].pos[0], g.planets[r.b].pos[1], g.planets[r.b].pos[2] + ROUTE_LIFT];
       this.routes.push({ r, look, A, B, axes: routeAxes(A, B), ticks: 0, clock: 0, lastZoom: -1, owners: null, ownerChanged: false });
     }
     this.routeBatches = new RouteBatches(this.scene, name => loadTexture(name, { repeat: false }), blendOf);

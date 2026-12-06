@@ -4,7 +4,7 @@ import { loadTextureCanvas } from '../dds.js';
 import { iconAdditiveUrl, iconCanvasRect, iconUrl } from '../icons.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText, componentTextAlign } from './componenttext.js';
-import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh } from './hud.js';
+import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh, exactViewport } from './hud.js';
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 const css = url => (url ? `url("${url}")` : 'none');
 
@@ -169,10 +169,14 @@ export class NativePanel {
   }
 
   resize() {
-    this.scale = this.game.overlayScale();
+    // Same placement as the engine's centred dialogs: sized from the real screen, origin half a GUI unit right and up
+    // of the centre, then D3D9's half device pixel right and down.
+    const { width, height } = exactViewport(),
+      half = 0.5 / Math.min(Math.max(devicePixelRatio || 1, 1), 2);
+    this.scale = Math.min(width / 1024, height / 768);
     this.root.style.transform = `scale(${this.scale})`;
-    this.root.style.left = innerWidth / 2 + 0.5 * this.scale + 'px';
-    this.root.style.top = innerHeight / 2 - 0.5 * this.scale + 'px';
+    this.root.style.left = width / 2 + 0.5 * this.scale + half + 'px';
+    this.root.style.top = height / 2 - 0.5 * this.scale + half + 'px';
     this.paintKey = '';
     this.reflowText();
   }

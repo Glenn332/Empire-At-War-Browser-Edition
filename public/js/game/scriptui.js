@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
-import { drawMesh, uiMeshClipPath, uiBoneTransforms } from './hud.js';
+import { drawMesh, uiMeshClipPath, uiBoneTransforms, exactViewport } from './hud.js';
 import { iconUrl, iconCanvasRect, iconAdditiveUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
 import { snapNativeText } from '../nativefont.js';
@@ -207,7 +207,7 @@ export class ScriptUI {
           });
           if (!animateScan(art, mesh, img, material?.params.UVScrollRate, { x: r.x, y: r.y + r.h })) {
             const cv = document.createElement('canvas'),
-              k = Math.min(3, Math.ceil(this.game.overlayScale() * devicePixelRatio));
+              k = Math.min(3, Math.ceil(this.guiScale() * devicePixelRatio));
             cv.width = Math.ceil(r.w * k);
             cv.height = Math.ceil(r.h * k);
             cv.style.cssText = 'width:100%;height:100%;display:block';
@@ -421,7 +421,7 @@ export class ScriptUI {
   }
 
   pick(clientX, clientY) {
-    const scale = this.game.overlayScale(),
+    const scale = this.guiScale(),
       modal = this.modal;
     let best = null,
       depth = -Infinity;
@@ -482,7 +482,7 @@ export class ScriptUI {
     const morph = document.createElementNS(ns, 'feMorphology');
     morph.setAttribute('in', 'SourceAlpha');
     morph.setAttribute('operator', 'dilate');
-    morph.setAttribute('radius', scale / this.game.overlayScale());
+    morph.setAttribute('radius', scale / this.guiScale());
     morph.setAttribute('result', 'edge');
     const flood = document.createElementNS(ns, 'feFlood');
     flood.setAttribute('flood-color', 'black');
@@ -573,20 +573,30 @@ export class ScriptUI {
   }
 
   paintText(rec, value) {
-    setComponentText(rec.text, rec.c, value, { scale: this.game.overlayScale() });
+    setComponentText(rec.text, rec.c, value, { scale: this.guiScale() });
   }
   sizeText(rec) {
     this.paintText(rec, this.state(rec.name).text);
   }
+  guiScale() {
+    const { width, height } = exactViewport();
+    return Math.min(width / 1024, height / 768);
+  }
+
   resize() {
-    const scale = this.game.overlayScale();
+    // The engine sizes the GUI from the real screen (innerWidth/innerHeight are rounded to whole CSS pixels) and puts
+    // a centred scene's origin half a GUI unit right and up of the centre, then D3D9 draws everything half a device
+    // pixel right and down; together that lands every label on the same pixels as the original.
+    const { width, height } = exactViewport(),
+      scale = this.guiScale(),
+      half = 0.5 / Math.min(Math.max(devicePixelRatio || 1, 1), 2);
     const offset = this.offset || [0, 0];
     for (const shell of this.shells.values())
       if (shell) {
         const o = shell.manual || offset;
         Object.assign(shell.root.style, {
-          left: innerWidth / 2 + (0.5 + (shell.offsetX ? Math.floor(o[0]) : 0)) * scale + 'px',
-          top: innerHeight / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + 'px',
+          left: width / 2 + (0.5 + (shell.offsetX ? Math.floor(o[0]) : 0)) * scale + half + 'px',
+          top: height / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + half + 'px',
           transform: `scale(${scale})`
         });
       }

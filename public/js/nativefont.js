@@ -52,6 +52,33 @@ function halfPixelText(canvas, cols, rows) {
 
 const dirty = new Set();
 let snapFrame = 0;
+// Text painted while its dialog is hidden or not yet on the page has no box to snap yet; snap it the first time it
+// gets one. The observer keeps what it watches alive, so text that stays off the page is let go after a while.
+const waiting = new Map();
+const shown =
+  typeof ResizeObserver === 'function'
+    ? new ResizeObserver(entries => {
+        for (const { target, contentRect } of entries)
+          if (contentRect.width && contentRect.height) {
+            shown.unobserve(target);
+            waiting.delete(target);
+            queueSnap(target.parentElement || target);
+          }
+      })
+    : null;
+function waitForBox(canvas) {
+  if (!shown || waiting.has(canvas)) return;
+  waiting.set(canvas, performance.now());
+  shown.observe(canvas);
+}
+function dropDetached() {
+  const now = performance.now();
+  for (const [canvas, since] of waiting)
+    if (!canvas.isConnected && now - since > 10000) {
+      shown.unobserve(canvas);
+      waiting.delete(canvas);
+    }
+}
 function queueSnap(el) {
   dirty.add(el);
   if (snapFrame) return;
@@ -59,21 +86,25 @@ function queueSnap(el) {
     snapFrame = 0;
     const items = new Map();
     for (const root of dirty)
-      if (root.isConnected)
-        for (const canvas of root.querySelectorAll('canvas[data-native-glyphs]'))
-          if (!items.has(canvas)) {
-            const rect = canvas.getBoundingClientRect(),
-              style = getComputedStyle(canvas),
-              w = parseFloat(style.width),
-              h = parseFloat(style.height);
-            if (!rect.width || !rect.height) continue;
-            const cx = canvas.width / +canvas.dataset.sx / w,
-              cy = canvas.height / +canvas.dataset.sy / h;
-            const sx = rect.width / w / (+canvas.dataset.correctX || 1),
-              sy = rect.height / h / (+canvas.dataset.correctY || 1);
-            items.set(canvas, { canvas, rect, sx, sy, cx, cy });
+      for (const canvas of root.querySelectorAll('canvas[data-native-glyphs]'))
+        if (!items.has(canvas)) {
+          const rect = canvas.getBoundingClientRect(),
+            style = getComputedStyle(canvas),
+            w = parseFloat(style.width),
+            h = parseFloat(style.height);
+          // not on the page or not shown yet (its dialog is detached or hidden): snap it once it has a box
+          if (!root.isConnected || !rect.width || !rect.height) {
+            waitForBox(canvas);
+            continue;
           }
+          const cx = canvas.width / +canvas.dataset.sx / w,
+            cy = canvas.height / +canvas.dataset.sy / h;
+          const sx = rect.width / w / (+canvas.dataset.correctX || 1),
+            sy = rect.height / h / (+canvas.dataset.correctY || 1);
+          items.set(canvas, { canvas, rect, sx, sy, cx, cy });
+        }
     dirty.clear();
+    if (waiting.size) dropDetached();
     // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1. Component text (data-gui-snap)
     // follows the engine: each edge goes to a whole pixel counted from the screen centre, down across and up the
     // screen, with the half pixel of an odd axis left to the blend above. Other text goes down on both axes.
