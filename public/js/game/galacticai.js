@@ -29,6 +29,10 @@ const KEYS = new Map(),
   };
 const AI_FRAME_MS = 4,
   AI_STEP_WORK = 80;
+// How long a perceived value stays as it was read (seconds of galaxy time). In the original a Thrawn's Revenge
+// start-up still read its own fresh trade stations as absent 0.13 s in, and read the structures placed at the start
+// as present 8 s in.
+const PERCEPTION_HOLD = 0.5;
 const KNOWN_HOST_RE =
     /^VARIABLE_TARGET\.(?:MAXSTRUCTURESLOTSUNNORMALIZED|TRADEROUTES|ACTIVETRADEROUTES|(?:FRIENDLYFORCE|ENEMYFORCE)\.HAS(?:SPACE|GROUND)FORCE)$/,
   NAME_RE = [
@@ -611,26 +615,41 @@ export class GalacticMind extends Reason {
         side = structure[1] === 'HUMAN' ? this.ai.humanOf(c) : this.ai.primaryEnemy(c);
         if (!side) throw new UnknownPerception('Variable_' + (structure[1] === 'HUMAN' ? 'Human' : 'Enemy') + ' is unbound');
       }
+      // Counts of complete structures are perceived, not read live: the game keeps the value it last saw for a
+      // while, so structures a script spawns are not seen by these checks in the same moment (a mod's start-up that
+      // places trade stations one planet at a time keeps seeing none until the value refreshes).
+      const completeId =
+        binding.complete === 1
+          ? [name, key(side), structure[1] === 'TARGET' ? (p?.index ?? -1) : -1, [...typeSet].join('|'), binding.count].join(':')
+          : null;
+      if (completeId) {
+        const cached = this.ai.heldValues.get(completeId);
+        if (cached && g.time >= cached.time && g.time - cached.time <= PERCEPTION_HOLD) return cached.value;
+      }
       const worlds = structure[1] === 'TARGET' ? (p ? [p] : []) : g.planets.filter(p => key(p.owner) === key(side));
       const matches = t => typeSet.has(key(t.name));
-      let count = 0;
-      for (const world of worlds) {
-        for (const u of world.groundStructures) if (!u.dead && matches(u.type)) count++;
-        for (const u of world.orbitalStructures) if (!u.dead && matches(u.type)) count++;
-        if (binding.complete !== 1)
-          for (const q of Object.values(world.production || {})) for (const item of q) if (matches(item.type)) count++;
-      }
-      if (structure[2] === 'STRUCTURECOUNT') return count;
-      if (structure[1] === 'TARGET') return +(count >= 1);
-      const worldCount = worlds.filter(
-        world =>
-          [...world.groundStructures, ...world.orbitalStructures].some(u => !u.dead && matches(u.type)) ||
-          (binding.complete !== 1 &&
-            Object.values(world.production || {})
-              .flat()
-              .some(q => matches(q.type)))
-      ).length;
-      return +(worldCount >= Math.floor(+binding.count + 0.5));
+      const value = (() => {
+        let count = 0;
+        for (const world of worlds) {
+          for (const u of world.groundStructures) if (!u.dead && matches(u.type)) count++;
+          for (const u of world.orbitalStructures) if (!u.dead && matches(u.type)) count++;
+          if (binding.complete !== 1)
+            for (const q of Object.values(world.production || {})) for (const item of q) if (matches(item.type)) count++;
+        }
+        if (structure[2] === 'STRUCTURECOUNT') return count;
+        if (structure[1] === 'TARGET') return +(count >= 1);
+        const worldCount = worlds.filter(
+          world =>
+            [...world.groundStructures, ...world.orbitalStructures].some(u => !u.dead && matches(u.type)) ||
+            (binding.complete !== 1 &&
+              Object.values(world.production || {})
+                .flat()
+                .some(q => matches(q.type)))
+        ).length;
+        return +(worldCount >= Math.floor(+binding.count + 0.5));
+      })();
+      if (completeId) this.ai.heldValues.set(completeId, { time: g.time, value });
+      return value;
     }
     if (name === 'VARIABLE_SELF.HASUNIT' || name === 'VARIABLE_ENEMY.HASUNIT') {
       if (!types.length) throw new UnknownPerception(variable + ' requires Parameter_Type');
@@ -698,7 +717,16 @@ export class GalacticMind extends Reason {
         );
         return maximum ? Math.min(1, Math.max(0, planetCreditValue(p) / maximum)) : 0;
       }
-      if (field === 'INCOMEUNNORMALIZED') return planetIncome(g, p);
+      // Planet income is perceived like the complete-structure counts: a value read a moment ago is kept, so an income
+      // structure a script places right after reading it does not show yet.
+      if (field === 'INCOMEUNNORMALIZED') {
+        const id = 'INCOME:' + p.index,
+          cached = this.ai.heldValues.get(id);
+        if (cached && g.time >= cached.time && g.time - cached.time <= PERCEPTION_HOLD) return cached.value;
+        const value = planetIncome(g, p);
+        this.ai.heldValues.set(id, { time: g.time, value });
+        return value;
+      }
       if (field === 'INCOME') {
         const orbit = orbitFleets(g),
           maximum = Math.max(0, ...g.planets.filter(p => !p.background).map(p => planetIncome(g, p, p.owner, orbit)));
@@ -860,6 +888,7 @@ export class GalacticAI {
     this.forceView = null;
     this.forceAt = -Infinity;
     this.forceCache = new Map();
+    this.heldValues = new Map();
     this.evaluators = new Map();
     this.freeStores = new Map();
   }
@@ -1338,7 +1367,7 @@ export class GalacticAI {
       c = { player, brain: this.shared, budget: new GalacticBudget(), difficulty: level(player.difficulty || this.game.setup?.difficulty) };
       this.perceptionPlayers.set(id, c);
     }
-    if (!c.mind || this.game.galaxy.time - c.mindAt > 0.5 || this.game.galaxy.time < c.mindAt) {
+    if (!c.mind || this.game.galaxy.time - c.mindAt > PERCEPTION_HOLD || this.game.galaxy.time < c.mindAt) {
       c.mind = new GalacticMind(this, c);
       c.mindAt = this.game.galaxy.time;
     }

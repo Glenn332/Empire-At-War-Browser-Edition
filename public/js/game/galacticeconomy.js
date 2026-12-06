@@ -89,7 +89,8 @@ export function planetIncome(g, p, owner = p.owner, orbit = null, terms = null) 
   for (const u of p.groundStructures) bonus(u.type, u.owner);
   for (const u of p.orbitalStructures) bonus(u.type, u.owner);
   for (const u of p.garrison) bonus(u.type, u.owner);
-  if (p.station) bonus(p.station, p.stationOwner || p.owner);
+  // No term for the starbase: in galactic mode a starbase is the planet's base level, not an object with abilities,
+  // so an income bonus ability on a starbase type adds nothing there.
   for (const f of orbit ? orbit.get(p.index) || [] : g.fleets)
     if (f.planet === p.index && !f.leg && f.owner === owner) for (const u of f.units) bonus(u.carries || u.type, f.owner);
   return Math.fround(total);

@@ -1,5 +1,7 @@
 // Runs a galactic start headless for a while and prints the lines scripts wrote with _CustomScriptMessage.
 // node tools/probe-gc-start.mjs --mod <folder> --campaign <name> --faction <human faction> [--file <log name>] [--seconds 30]
+//   [--income PLANET,PLANET]   also print those planets' income terms at the end
+//   [--values KEY,KEY]         also print those script GlobalValue entries at the end
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
 
@@ -11,7 +13,11 @@ const mod = arg('--mod'),
   campaignName = String(arg('--campaign', '')).toUpperCase(),
   human = arg('--faction', 'Rebel'),
   file = arg('--file', null),
-  seconds = +arg('--seconds', 30);
+  seconds = +arg('--seconds', 30),
+  incomePlanets = String(arg('--income', ''))
+    .split(',')
+    .map(s => s.trim().toUpperCase())
+    .filter(Boolean);
 
 const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? [mod] : []);
 globalThis.fetch = async input => {
@@ -100,4 +106,19 @@ for (const [name, lines] of messages) {
   if (file && name.toLowerCase() !== file.toLowerCase()) continue;
   console.log(`== ${name} (${lines.length} lines)`);
   for (const l of lines) console.log(l);
+}
+if (incomePlanets.length) {
+  const { planetIncome } = await import('../public/js/game/galacticeconomy.js');
+  for (const p of g.planets.filter(p => incomePlanets.includes(String(p.name).toUpperCase()))) {
+    const terms = [];
+    const total = planetIncome(g, p, p.owner, null, terms);
+    console.log(`INCOME|${p.name}|${p.owner}|${total}|` + terms.map(t => `${t.label}=${t.value}`).join('|'));
+  }
+}
+for (const k of String(arg('--values', ''))
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean)) {
+  const v = game.story.values instanceof Map ? game.story.values.get(k) : game.story.values?.[k];
+  console.log(`VALUE|${k}|${JSON.stringify(v)}`);
 }
