@@ -4970,6 +4970,7 @@ export class LandGame {
         tacticalPointer({
           land: true,
           turning: !!this.turnDrag,
+          scrolling: !!this.midPan,
           direct: this.direct ? (this.direct.members.some(m => w.directBears(m, this.direct.direct?.target)) ? 'in' : 'out') : null,
           box: dn && dn[2] === 0 && !ui.placing && !ui.armed && Math.hypot(m.x - dn[0], m.y - dn[1]) > 5,
           armed: ui.armed,

@@ -1887,6 +1887,7 @@ export class UI {
       pointers.set(
         tacticalPointer({
           turning: !!this.turnDrag,
+          scrolling: !!this.panDrag,
           direct: this.direct ? (this.world.directBears(this.direct, this.direct.direct?.target) ? 'in' : 'out') : null,
           box: this.drag?.box,
           armed: this.armed,

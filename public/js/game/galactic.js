@@ -2430,7 +2430,9 @@ export class GalacticGame {
         grab = !!ground && this.galaxy.planets[ground.p].garrison.some(u => u.owner === this.me);
       }
     }
-    (this.pointers ||= new Pointers(this.renderer.domElement)).set(dragging ? 'POINTER_GRABBING' : grab ? 'POINTER_CAN_GRAB' : null);
+    (this.pointers ||= new Pointers(this.renderer.domElement)).set(
+      this.drag?.mid ? 'POINTER_MAP_SCROLLING_MODE' : dragging ? 'POINTER_GRABBING' : grab ? 'POINTER_CAN_GRAB' : null
+    );
   }
 
   refreshZoomedInfo() {
