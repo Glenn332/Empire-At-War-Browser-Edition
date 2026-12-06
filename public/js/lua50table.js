@@ -34,15 +34,15 @@ function keyInfo(key) {
     for (let l1 = l; l1 >= step; l1 -= step) h = (h ^ ((((h << 5) >>> 0) + (h >>> 2) + s[l1 - 1]) >>> 0)) >>> 0;
     return { h, pow2: true, index: -1 };
   }
-  if (key.ttisnumber()) {
-    const n = key.value;
-    scratch.setFloat64(0, n + 1, true);
-    const h = (scratch.getUint32(0, true) + scratch.getUint32(4, true)) >>> 0;
-    const k = n | 0;
-    return { h, pow2: false, index: k === n && k >= 1 && (k - 1) >> MAXBITS === 0 ? k : -1 };
-  }
+  if (key.ttisnumber()) return numberInfo(key.value);
   if (key.ttisboolean()) return { h: key.value ? 1 : 0, pow2: true, index: -1 };
   return null;
+}
+function numberInfo(n) {
+  scratch.setFloat64(0, n + 1, true);
+  const h = (scratch.getUint32(0, true) + scratch.getUint32(4, true)) >>> 0;
+  const k = n | 0;
+  return { h, pow2: false, index: k === n && k >= 1 && (k - 1) >> MAXBITS === 0 ? k : -1 };
 }
 
 class Layout {
@@ -227,6 +227,33 @@ export function lua50Order(t) {
   return m;
 }
 
+// A key came or went. A table whose mirror is current takes the one key in place, as Lua 5.0 does: a removed key stays
+// in its node as a dead slot, so the traversal order is unchanged and a loop that clears keys as it goes stays linear.
+// Otherwise the mirror is rebuilt on the next traversal.
+function keyChanged(t, key, added) {
+  const m = t.__l50,
+    current = m && !m.bail && m.version === t.__v50;
+  t.__v50 = (t.__v50 | 0) + 1;
+  if (!current) return;
+  const k = typeof key === 'number' ? key : mapKey(key);
+  let info = m.infos.get(k);
+  if (!info) {
+    info = typeof key === 'number' ? numberInfo(key) : keyInfo(key);
+    if (!info) {
+      m.bail = true;
+      return;
+    }
+    m.infos.set(k, info);
+  }
+  m.layout.set(k, info, added);
+  if (added) m.order = null;
+  m.version = t.__v50;
+  // forget keys the layout let go in a rehash; dead keys still in their nodes are kept, so this only runs when there
+  // are more than the layout has room for
+  if (added && m.infos.size > 2 * (m.layout.size + m.layout.asize) + 16)
+    for (const x of [...m.infos.keys()]) if (!t.strong.has(x) && !m.layout.holds(x)) m.infos.delete(x);
+}
+
 let installed = null;
 
 export function installLua50Tables(ltable) {
@@ -244,12 +271,12 @@ export function installLua50Tables(ltable) {
   ltable.luaH_setfrom = function (L, t, key, value) {
     const n = t.strong.size;
     luaH_setfrom(L, t, key, value);
-    if (t.strong.size !== n) t.__v50 = (t.__v50 | 0) + 1;
+    if (t.strong.size !== n) keyChanged(t, key, t.strong.size > n);
   };
   ltable.luaH_setint = function (t, key, value) {
     const n = t.strong.size;
     luaH_setint(t, key, value);
-    if (t.strong.size !== n) t.__v50 = (t.__v50 | 0) + 1;
+    if (t.strong.size !== n) keyChanged(t, key, t.strong.size > n);
   };
   ltable.luaH_next = function (L, t, keyI) {
     const m = lua50Order(t);
