@@ -57,13 +57,15 @@ const moduleKey = s =>
     .replace(/\.LUA$/i, '')
     .replace(/\./g, '/');
 const yes = s => /^(true|yes|1)$/i.test(String(s));
-// Objects in the order they came into being: campaign starting forces in file order first, everything else after,
-// as it was.
+// Objects newest first, as the engine walks its object list from the back: script spawns latest first, then the
+// campaign starting forces from the last one in the file to the first. Objects with no birth stamp keep their
+// relative order ahead of them.
+const SPAWN_BIRTH = 1e6;
 const byBirth = list =>
   list.some(o => (o.record || o).born !== undefined)
     ? list
         .map((o, i) => [(o.record || o).born ?? Infinity, i, o])
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        .sort((a, b) => b[0] - a[0] || a[1] - b[1])
         .map(e => e[2])
     : list;
 const WARM_PASSES = 600;
@@ -840,7 +842,7 @@ export class GalacticStoryHost extends StoryPlots {
     });
     vm.global('Find_All_Objects_Of_Type', (name, category) => {
       if (name?.__faction)
-        return (this.objectIndex().byOwner.get(key(name.__faction)) || [])
+        return byBirth(this.objectIndex().byOwner.get(key(name.__faction)) || [])
           .filter(o => !category || o.type.categories().has(key(category)))
           .map(o => this.object(o));
       const n = key(name?.__type?.name || name);
@@ -1355,7 +1357,10 @@ export class GalacticStoryHost extends StoryPlots {
     const fleets = this.game.galaxy.fleets,
       firstNewFleet = fleets.length;
     const record = placeStartingForce(planet, owner.__faction, t, fleets);
-    if (record) this.game.victory?.heroSpawned(t, owner.__faction);
+    if (record) {
+      record.born ??= SPAWN_BIRTH + (this.births = (this.births || 0) + 1);
+      this.game.victory?.heroSpawned(t, owner.__faction);
+    }
     if (D.on)
       this.dbg(
         'spawn',
