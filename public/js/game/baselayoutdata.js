@@ -41,7 +41,8 @@ export function assignBaseLayout(p, markers, persist = false) {
     marker,
     record: null,
     type: null,
-    fixed: groups.specific.includes(marker)
+    fixed: groups.specific.includes(marker),
+    specific: groups.specific.includes(marker)
   }));
   const units = groups.units.map(marker => ({ marker, record: null }));
   const structures = p.groundStructures.filter(u => u.owner === p.owner),
@@ -62,6 +63,8 @@ export function assignBaseLayout(p, markers, persist = false) {
     if (other) {
       for (const slot of buildings) if (!slot.record && compatible(slot.marker, other)) put(slot, u, u.type, true);
       assigned.add(u);
+      // the engine shows a structure's additional type only when the structure places no other type itself
+      continue;
     }
     for (const n of u.type.list('Tactical_Additional_Structure_Type')) {
       const type = db.type(n);
@@ -74,6 +77,8 @@ export function assignBaseLayout(p, markers, persist = false) {
     if (slot) {
       put(slot, u, u.type, true);
       slot.alpha = 192 / 255;
+      // only a structure standing on its own marker shows its shield range
+      slot.shield = true;
       assigned.add(u);
     }
   }

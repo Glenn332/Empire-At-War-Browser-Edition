@@ -7,6 +7,7 @@ import { loadMapLayoutHeader } from '../ted.js';
 import { atlasLayer, iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh } from './hud.js';
+import { crc32 } from './enginehash.js';
 import { intelligence, stepVisibility, VIS } from './galacticfog.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 import {
@@ -93,6 +94,10 @@ export class BaseLayout extends NativePanel {
     this.bunkerPads = pads.filter(s => padNumber(s) >= 40);
     for (const slot of [...this.reinforcePads, ...this.bunkerPads]) slot.el.classList.add('layout-map-pad');
     this.units = this.controls(/^UNIT_PAD\d+$/);
+    // The engine keeps these buttons keyed by the CRC-32 of their name and draws them in that order, so a pad later in
+    // it covers an earlier one where two overlap.
+    for (const slot of [...pads, ...this.units].sort((a, b) => crc32(a.name.toLowerCase()) - crc32(b.name.toLowerCase())))
+      this.root.appendChild(slot.el);
     this.shields = [];
     this.labels = {};
     for (const [name, id] of [
@@ -284,7 +289,8 @@ export class BaseLayout extends NativePanel {
       controls.forEach((slot, i) => {
         const data = slots[i];
         slot.target = data ? { kind, slot: data } : null;
-        if (!data) {
+        // a slot for a specific structure type is not shown while that structure is missing
+        if (!data || (data.specific && !data.record)) {
           slot.el.hidden = true;
           return;
         }
@@ -378,7 +384,7 @@ export class BaseLayout extends NativePanel {
     const scale = this.comps.get('MAP_WINDOW')?.num('Scale', 1) ?? 1,
       origin = this.origins.get('MAP_WINDOW');
     for (const slot of this.layout.buildings) {
-      const radius = slot.type?.num('Base_Shield_Radius', 0) || 0;
+      const radius = (slot.shield && slot.type?.num('Base_Shield_Radius', 0)) || 0;
       if (!radius || !iconUrl('shield_range.tga')) continue;
       const img = document.createElement('img'),
         p = layoutMarkerPoint(slot.marker, origin, this.preview.width, this.preview.height, scale);

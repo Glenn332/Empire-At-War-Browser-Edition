@@ -2302,7 +2302,6 @@ body.attract #buildTag {
   z-index: 4;
 }
 .base-layout .overview-slot.layout-map-pad {
-  z-index: 3;
   pointer-events: none;
 }
 .base-layout .overview-slot[aria-disabled='false'] {
