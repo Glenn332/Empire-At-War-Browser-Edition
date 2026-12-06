@@ -378,7 +378,8 @@ export class SkyBattle {
       ships: P.ships.map(n => db.type(n)).filter(Boolean),
       squads: P.squads.map(n => db.type(n)).filter(Boolean)
     }));
-    if (plan.some(p => !p.ships.length)) throw new Error('a side has no warships');
+    // (over an Orbital Battlefront the space battle's own fleets fight: a side need have no sky fleet of its own)
+    if (!info.full && plan.some(p => !p.ships.length)) throw new Error('a side has no warships');
     const names = new Set(),
       types = new Set();
     // (over an Orbital Battlefront none of the space battle's ships are drawn here, see skymirror.js)

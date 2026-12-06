@@ -45,6 +45,24 @@ export class OrbitGC {
     return this.side(this.game.me);
   }
 
+  // Whether a land side (player index) has anything in the space battle to start from: its station, a ship, a
+  // squadron. Before the space battle is up, by what it brings (the defender its station or a fleet in orbit, the
+  // attacker its fleet); then by what is still alive up there.
+  spaceOpen(playerIndex) {
+    const space = this.link.ready ? this.link.world : null,
+      faction = key(this.game.factions[playerIndex]);
+    if (space)
+      return space.units.some(u => !u.dead && (u.isStation || u.isMobile || u.isFighter) && key(u.player?.factionName || u.player?.team?.faction?.name) === faction);
+    const sc = this.link.spaceSetup?.campaign,
+      own = playerIndex === this.attacker ? sc?.attacker : sc?.defender;
+    return !!own && ((own.units || []).length > 0 || !!own.station);
+  }
+
+  // whether a side starts up in the space battle by default: an attacker with no troops in the landing
+  spaceFirst(playerIndex) {
+    return playerIndex === this.attacker && !this.stake;
+  }
+
   // The surface decided (`winner`: a land battle player index): true while the battle goes on regardless.
   surfaceDecided(winner) {
     if (this.ended) return true;

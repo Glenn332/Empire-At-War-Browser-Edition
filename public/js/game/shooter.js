@@ -6513,9 +6513,15 @@ export class Shooter {
   async deploy() {
     const w = this.world,
       c = this.pick,
-      p = this.from;
-    if (!c || this.spawning || this.state === 'alive') return;
+      p = this.from,
+      // (up to the space battle needs no class of the surface: a side may have nothing left down here)
+      toSpace = this.startIn === 'space' && this.spaceOffered() && !(c && (c.hero || c.heroSpawn || c.vehicle));
+    if ((!c && !toSpace) || this.spawning || this.state === 'alive') return;
     if (w.time < this.readyAt) return;
+    if (toSpace) {
+      if (this.spaceStart()) this.link.goSpace();
+      return;
+    }
     const heroic = !!(c.hero || c.heroSpawn);
     if (heroic && !this.heroUnlocked()) return;
     if (c.reserve) return this.landReserveHero(c, p, true);
@@ -6542,11 +6548,6 @@ export class Shooter {
       this.role = foot ? this.roleOf(foot, this.classes()) : 'trooper';
       this.possess(u.squad, u, false);
       if (!q.dead && q.members.length && !q.crew.in) this.drive(q);
-      return;
-    }
-    // Orbital Battlefront: up to the space battle, which is the Space Battlefront's own (see orbitlink.js)
-    if (!heroic && this.startIn === 'space' && this.spaceStart()) {
-      this.link.goSpace();
       return;
     }
     const cost = this.tickets ? 0 : c.cost;
@@ -7806,8 +7807,10 @@ export class Shooter {
   }
 
   // whether the space battle is a start at all (offered from the first deploy screen on, waiting while it loads)
+  // (in a galactic conquest only to a side with something up there: a defender whose orbit was lost has no station
+  // to start from, see orbitgc.js)
   spaceOffered() {
-    return !this.netClient && !this.game.shooterNet && !!this.link && !this.link.failed;
+    return !this.netClient && !this.game.shooterNet && !!this.link && !this.link.failed && (!this.link.gc || this.link.gc.spaceOpen(this.me));
   }
 
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
@@ -10001,10 +10004,14 @@ export class Shooter {
     }
     // Orbital Battlefront: fight here on the surface, or go up to the space battle (the Space Battlefront's own
     // deploy screen)
-    const startChoice = !!pc && !pc.hero && !pc.heroSpawn && !pc.vehicle && this.spaceOffered(),
-      spaceChosen = startChoice && this.startIn === 'space';
+    // (with nothing left to field down here, the space battle is the only start; an attacker that brought no troops
+    // starts up there)
+    const startChoice = (!pc || (!pc.hero && !pc.heroSpawn && !pc.vehicle)) && this.spaceOffered(),
+      landless = !pc || out;
+    if (startChoice && landless) this.startIn = 'space';
+    const spaceChosen = startChoice && this.startIn === 'space';
     if (startChoice && !this.startEl && this.tipEl) {
-      this.startIn ||= 'surface';
+      this.startIn ||= this.link.gc?.spaceFirst(this.me) ? 'space' : 'surface';
       const row = document.createElement('div');
       row.className = 'sh-start';
       row.append('Fight');
@@ -10028,7 +10035,10 @@ export class Shooter {
     }
     if (this.startEl) {
       this.startEl.style.display = startChoice ? '' : 'none';
-      for (const button of this.startEl.querySelectorAll('button')) button.classList.toggle('on', button.dataset.start === (this.startIn || 'surface'));
+      for (const button of this.startEl.querySelectorAll('button')) {
+        button.classList.toggle('on', button.dataset.start === (this.startIn || 'surface'));
+        button.disabled = button.dataset.start === 'surface' && landless;
+      }
     }
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
     this.goAI.style.display = canSendAI ? '' : 'none';
@@ -10059,7 +10069,7 @@ export class Shooter {
     }
     this.wait.textContent = this.heroLanding
       ? 'Your hero is landing - you take command when they reach the ground'
-      : out
+      : out && !spaceChosen
       ? 'No tickets left'
       : locked
         ? `Hero unlocks at ${this.heroAt} points - you have ${this.matchScore}`
@@ -10074,7 +10084,7 @@ export class Shooter {
             : this.from?.squad && !free
               ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
               : 'Press Enter or Deploy';
-    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free && !spaceChosen) || (!spaceChosen && !this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
+    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || (out && !spaceChosen) || locked || left > 0 || (!this.pick && !spaceChosen) || (!this.from && !free && !spaceChosen) || (!spaceChosen && !this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
 
   iconOf(t) {

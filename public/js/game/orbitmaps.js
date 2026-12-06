@@ -48,9 +48,12 @@ export class OrbitMaps {
     if (!L.inSpace && sh.panel && sh.panel.style.display !== 'none') {
       this.landDeploy();
       this.drawSpace(this.deployCv);
-      const space = sh.startIn === 'space';
+      const open = !!sh.spaceOffered?.(),
+        space = open && sh.startIn === 'space';
       this.deployBox.classList.toggle('orbit-chosen', space);
       this.landBox?.classList.toggle('orbit-chosen', !space);
+      // (a side with nothing left up there, in a galactic conquest, cannot start in space: see orbitgc.js)
+      this.deployHint.textContent = open ? 'Click to fight in space: hangar, fighters and ships' : 'Nothing of yours is left in the space battle';
     }
     if (sh.bigMap && sh.bigMap.style.display !== 'none') {
       this.bigMap();
@@ -97,6 +100,7 @@ export class OrbitMaps {
     hint.textContent = 'Click to fight in space: hangar, fighters and ships';
     box.append(wrap, hint);
     own.after(box);
+    this.deployHint = hint;
     this.deployBox = box;
     this.deployCv = cv;
   }

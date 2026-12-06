@@ -20,21 +20,38 @@ export class SkyMirror {
     return name ? this.battle.plan.find(p => p.faction === name) || null : null;
   }
 
-  // the sides' stations' places in the space battle: where the sky battle lays the two fleets over the bases
+  // The sides' places in the space battle: where the sky battle lays the two fleets over the bases. A side's place
+  // is its station; without one (a galactic conquest's attacker, a defender whose station is gone) the middle of
+  // its ships; a side with nothing in space at all is opposite the other across the battle.
   open() {
     const battle = this.battle,
       space = this.space;
     for (const p of battle.plan) p.faction = String(battle.game.factions[p.S.side] || '').toUpperCase();
-    for (const p of battle.plan) {
-      const station = space.units.find(u => !u.dead && u.isStation && this.planOf(u) === p);
-      p.home = station ? { x: station.x, y: station.y } : null;
-    }
-    const [a, b] = battle.plan.map(p => p.home);
-    if (!a || !b) return false;
+    for (const p of battle.plan) p.home = this.placeOf(p);
+    let [a, b] = battle.plan.map(p => p.home);
+    if (!a && !b) return false;
+    const mid = { x: (space.min.x + space.max.x) / 2, y: (space.min.y + space.max.y) / 2 },
+      across = o => ({ x: 2 * mid.x - o.x, y: 2 * mid.y - o.y });
+    if (!a) a = battle.plan[0].home = across(b);
+    if (!b) b = battle.plan[1].home = across(a);
     battle.full = true;
     battle.O = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     battle.inner.position.set(-battle.O.x, -battle.O.y, 0);
     return true;
+  }
+
+  placeOf(p) {
+    const own = this.space.units.filter(u => !u.dead && this.planOf(u) === p && (u.isStation || u.isMobile)),
+      station = own.find(u => u.isStation);
+    if (station) return { x: station.x, y: station.y };
+    if (!own.length) return null;
+    let x = 0,
+      y = 0;
+    for (const u of own) {
+      x += u.x;
+      y += u.y;
+    }
+    return { x: x / own.length, y: y / own.length };
   }
 
   // Each land frame: the drops' step, by the space game's own clock.
