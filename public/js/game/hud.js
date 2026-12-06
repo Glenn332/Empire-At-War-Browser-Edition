@@ -462,6 +462,30 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+// The original anchors its command bar models (galactic and battle) half a GUI unit inside the bottom-left corner of
+// its GUI space, on a whole unit across: x = -floor(width / 2) - 0.5, y = -height / 2 + 0.5, with the GUI 768 units
+// tall. Its Direct3D 9 pixel centres then add half a device pixel. Faceplate vertices in galactic captures at
+// 2560x1369, 1421 and 1440 and a battle capture at 2560x1369 fit this to a thousandth of a pixel, and the HUD text
+// bones move with it.
+export function hudCornerShift(scale, width, height) {
+  const pr = Math.min(Math.max(devicePixelRatio || 1, 1), 2),
+    unit = scale * pr,
+    frac = v => {
+      v = Math.round(v * 1e4) / 1e4;
+      return v - Math.floor(v);
+    },
+    across = (width * pr) / unit / 2,
+    down = (height * pr) / unit / 2;
+  return `${((frac(across) - 0.5) * unit + 0.5) / pr}px ${(0.5 - (frac(down) + 0.5) * unit) / pr}px`;
+}
+
+// the exact viewport: innerWidth and innerHeight are rounded to whole CSS pixels, which at a fractional pixel ratio is
+// a little off the real screen the engine sizes its GUI from
+export const exactViewport = () => ({
+  width: globalThis.visualViewport?.width || innerWidth,
+  height: globalThis.visualViewport?.height || innerHeight
+});
+
 export class CommandBar {
   constructor(game, ui, data) {
     this.game = game;
@@ -565,9 +589,11 @@ export class CommandBar {
   }
 
   resize() {
-    const s = Math.min(innerHeight / 768, innerWidth / 1024);
+    const { width, height } = exactViewport(),
+      s = Math.min(height / 768, width / 1024);
     this.scale = s;
     this.root.style.transform = `scale(${s})`;
+    this.root.style.translate = hudCornerShift(s, width, height);
     const win = document.getElementById('reinforceWin'),
       side = document.getElementById('sidebar');
     win.style.transform = side.style.transform = `scale(${s})`;
