@@ -571,6 +571,15 @@ export class GalacticStoryHost extends StoryPlots {
       game = this.game,
       self = this;
     for (const n of ['_ScriptMessage', '_OuputDebug', '_MessagePopup']) vm.global(n, () => {});
+    // The engine appends each line to the named file (starting it afresh on the first write of a session); we keep
+    // the lines per file name, as battle scripts do.
+    this.messages = new Map();
+    vm.global('_CustomScriptMessage', (file, text) => {
+      const k = String(file || '');
+      let l = this.messages.get(k);
+      if (!l) this.messages.set(k, (l = []));
+      if (l.length < 20000) l.push(String(text));
+    });
     vm.global('DumpCallStack', () => '');
     vm.global('GetThreadID', () => this.current?.running?.id || 0);
     vm.global('_ScriptExit', () => {

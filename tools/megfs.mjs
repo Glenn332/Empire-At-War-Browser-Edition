@@ -79,7 +79,8 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
   function indexLoose(root, dir = 'Data', entries = new Map()) {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = dir + '/' + e.name;
-      if (e.isDirectory()) indexLoose(root, rel, entries);
+      // a linked folder (junction or symlink) reads like a real one, as it does for the game
+      if (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(root, rel)).isDirectory())) indexLoose(root, rel, entries);
       else if (!/\.meg$/i.test(e.name)) {
         const file = path.join(root, rel),
           size = fs.statSync(file).size,
