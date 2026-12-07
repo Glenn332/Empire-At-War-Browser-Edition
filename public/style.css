@@ -1033,6 +1033,10 @@ body:not(.original-hud) .heroframe {
   -webkit-mask-image: conic-gradient(transparent var(--cd, 0%), #000 0);
   mask-image: conic-gradient(transparent var(--cd, 0%), #000 0);
 }
+/* the engine draws the bar's text after all of its button art: a cost reaches over the button below it */
+.galactic-build > span {
+  z-index: 1;
+}
 .hb-native > .hb-art[hidden] {
   display: none;
 }
@@ -1310,8 +1314,9 @@ body:not(.original-hud) .heroframe {
   background: center/100% 100% no-repeat;
   pointer-events: none;
 }
+/* the engine draws the portrait as a plain quad: hero art is round with clear corners, and a badge such as TR's
+   class marker reaches past the ring */
 .heroslot .face {
-  border-radius: 50%;
   background-size: cover;
 }
 .heroslot .over {
