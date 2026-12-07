@@ -6,7 +6,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas } from '../icons.js';
 import { fontFamily } from '../fonts.js';
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
@@ -232,11 +232,7 @@ export function shadedImage(img, mult) {
     out.height = img.height;
     const c = out.getContext('2d');
     c.drawImage(img, 0, 0);
-    c.globalCompositeOperation = 'multiply';
-    c.fillStyle = `rgb(${mult.map(v => Math.round(Math.max(0, v) * 255)).join(',')})`;
-    c.fillRect(0, 0, out.width, out.height);
-    c.globalCompositeOperation = 'destination-in';
-    c.drawImage(img, 0, 0);
+    tintCanvas(c, out.width, out.height, mult.map(v => Math.round(Math.max(0, v) * 255)));
     byMult.set(id, out);
   }
   return out;

@@ -3,7 +3,7 @@ import { fetchText } from '../vfs.js';
 import { loadTextureCanvas } from '../dds.js';
 import { loadALO } from '../alo.js';
 import { loadALA } from '../ala.js';
-import { iconAtlas, iconCanvasRect } from '../icons.js';
+import { iconAtlas, iconCanvasRect, tintCanvas } from '../icons.js';
 import { parseXML } from '../xml.js';
 
 const rgba = (v, def) => {
@@ -224,11 +224,7 @@ export class Radar {
       cv.height = rect.h;
       const g = cv.getContext('2d');
       g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
-      g.globalCompositeOperation = 'multiply';
-      g.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-      g.fillRect(0, 0, rect.w, rect.h);
-      g.globalCompositeOperation = 'destination-in';
-      g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+      tintCanvas(g, rect.w, rect.h, c);
     }
     if (this.icons.size > 600) this.icons.clear();
     this.icons.set(key, cv);

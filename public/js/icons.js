@@ -221,6 +221,28 @@ export function atlasLayer(name, x, y, w, h, tint = null) {
   return { canvas, x: x0, y: y0 };
 }
 
+// Tints what a canvas holds the way the engine tints a texture: each pixel's colour times the tint (0-255 per channel),
+// its alpha kept. A multiply blend with a filled rectangle takes the fill colour where the art is partly transparent,
+// which turns black outlines and soft edges the tint's colour.
+export function tintCanvas(ctx, width, height, rgb) {
+  const pixels = ctx.getImageData(0, 0, width, height),
+    d = pixels.data,
+    k = rgb.map(v => Math.max(0, v) / 255);
+  for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] *= k[c];
+  ctx.putImageData(pixels, 0, 0);
+}
+
+// A CSS colour as [r, g, b] (0-255), read back through a canvas context so any colour syntax works.
+export function cssRgb(ctx, color) {
+  const before = ctx.fillStyle;
+  ctx.fillStyle = '#000';
+  ctx.fillStyle = color;
+  const v = String(ctx.fillStyle);
+  ctx.fillStyle = before;
+  if (v[0] === '#') return [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+  return (v.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+}
+
 export function iconCanvasRect(name) {
   return name ? rects.get(name.trim().toUpperCase()) : null;
 }
