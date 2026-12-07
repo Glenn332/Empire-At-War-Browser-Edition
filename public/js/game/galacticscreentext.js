@@ -139,7 +139,8 @@ export class GalacticScreenText {
           scaleX: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
           scaleY: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
           top: row.el.style.color,
-          outline: yes(this.textComponent?.val('Text_Outline'))
+          outline: yes(this.textComponent?.val('Text_Outline')),
+          quadScale: this.textComponent?.num('Scale', 1) ?? 1
         });
     }
   }

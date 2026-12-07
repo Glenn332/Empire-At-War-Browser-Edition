@@ -8,6 +8,7 @@
 const KEEP = 120, // refresh gaps kept to measure from
   EVERY = 30, // re-measure this often (frame callbacks)
   CHECK = 120, // drawn frames per pace check
+  UNLIMITED = 60, // this many callbacks in a row closer together than any screen's refresh: there is no refresh to measure
   LATE = 0.12; // share of late frames that steps the pace down
 
 export class SteadyFrames {
@@ -21,6 +22,8 @@ export class SteadyFrames {
     this.late = 0;
     this.lastDrawn = undefined;
     this.interval = 0;
+    this.fast = 0;
+    this.unlimited = false; // the page is called back with no refresh limit (the desktop app)
   }
 
   // Every frame callback, drawn or not.
@@ -29,8 +32,9 @@ export class SteadyFrames {
       const g = now - this.prev;
       if (g > 2 && g < 40) {
         this.gaps.push(g);
+        this.fast = 0;
         if (this.gaps.length > KEEP) this.gaps.shift();
-      }
+      } else if (g <= 2 && ++this.fast >= UNLIMITED) this.unlimited = true;
     }
     this.prev = now;
     if (this.gaps.length >= EVERY && ++this.calls % EVERY === 0) {

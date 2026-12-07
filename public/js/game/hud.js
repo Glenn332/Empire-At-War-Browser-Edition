@@ -463,6 +463,12 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+// the part of a position past the last whole device pixel
+const fraction = v => {
+  v = Math.round(v * 1e4) / 1e4;
+  return v - Math.floor(v);
+};
+
 // The original anchors its command bar models (galactic and battle) half a GUI unit inside the bottom-left corner of
 // its GUI space, on a whole unit across: x = -floor(width / 2) - 0.5, y = -height / 2 + 0.5, with the GUI 768 units
 // tall. Its Direct3D 9 pixel centres then add half a device pixel. Faceplate vertices in galactic captures at
@@ -595,6 +601,7 @@ export class CommandBar {
     this.scale = s;
     this.root.style.transform = `scale(${s})`;
     this.root.style.translate = hudCornerShift(s, width, height);
+    this.queuePlateSnap();
     const win = document.getElementById('reinforceWin'),
       side = document.getElementById('sidebar');
     win.style.transform = side.style.transform = `scale(${s})`;
@@ -608,7 +615,11 @@ export class CommandBar {
     info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - help.y - 4) + 'px');
     side.style.right = 2 * s + 'px';
     side.style.top = 61 * s + 'px';
-    for (const b of Object.values(this.heroBars)) b.el.style.transform = `scale(${s})`;
+    for (const b of Object.values(this.heroBars)) {
+      b.el.style.transform = `scale(${s})`;
+      // paint the frame again at the new device scale
+      if (b.k && Math.abs(b.k - s * (devicePixelRatio || 1)) > 1e-4) b.sig = '';
+    }
   }
 
   place(node, name, pad = 0) {
@@ -883,17 +894,35 @@ export class CommandBar {
       .sort((p, q) => (p.depth ?? 0) - (q.depth ?? 0) || q.rect.w * q.rect.h - p.rect.w * p.rect.h);
     const W = Math.max(BAR_W, ...pick.map(m => Math.ceil(m.rect.x + m.rect.w))),
       H = Math.max(BAR_H, ...pick.map(m => Math.ceil(m.rect.y + m.rect.h)));
-    const k = Math.max(1, Math.min(3, Math.ceil(this.scale * (devicePixelRatio || 1)), Math.floor(Math.sqrt(12e6 / (W * H)))));
-    const cv = this.plate;
-    cv.width = W * k;
-    cv.height = H * k;
-    cv.style.width = W + 'px';
-    cv.style.height = H + 'px';
-    const g = cv.getContext('2d', { willReadFrequently: false });
-    g.imageSmoothingQuality = 'high';
+    const version = (this._plateVersion = (this._plateVersion || 0) + 1);
     const images = new Map();
     for (const mesh of pick) images.set(mesh, await loadTextureCanvas(this.skinTexture(mesh.texture)).catch(() => null));
-    const toPlate = (x, y) => [x * k, (H - y) * k];
+    if (version !== this._plateVersion) return;
+    // The engine draws the faceplate meshes straight to the screen, so each screen pixel samples the art once. Paint
+    // the plate one canvas pixel to one device pixel at the plate's own sub-pixel offset, then move the canvas onto
+    // whole device pixels: resampling a plate painted at another size blurs the whole bar.
+    const cv = this.plate,
+      ratio = devicePixelRatio || 1,
+      unit = this.scale * ratio,
+      k = Math.max(0.25, Math.min(unit, Math.sqrt(12e6 / (W * H))));
+    cv.style.transform = '';
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    cv.style.bottom = '';
+    const at = cv.getBoundingClientRect(),
+      fx = at.width ? fraction(at.left * ratio) : 0,
+      fy = at.height ? fraction(at.top * ratio) : 0,
+      ox = (fx * k) / unit,
+      oy = (fy * k) / unit;
+    cv.width = Math.ceil(W * k + ox);
+    cv.height = Math.ceil(H * k + oy);
+    cv.style.width = cv.width / k + 'px';
+    cv.style.height = cv.height / k + 'px';
+    cv.style.bottom = H - cv.height / k + 'px';
+    this._plateDrawn = { unit, fx, fy };
+    const g = cv.getContext('2d', { willReadFrequently: false });
+    g.imageSmoothingQuality = 'high';
+    const toPlate = (x, y) => [x * k + ox, (H - y) * k + oy];
     const paintMesh = (ctx, mesh, shift = null) => {
       const img = images.get(mesh);
       if (!img) return;
@@ -914,12 +943,25 @@ export class CommandBar {
       const d = g.getImageData(0, 0, cv.width, cv.height).data;
       for (let y = 0; y < mh; y++)
         for (let x = 0; x < mw; x++) {
-          const px = Math.min(cv.width - 1, Math.floor((x + 0.5) * C * k)),
-            py = Math.min(cv.height - 1, Math.floor((y + 0.5) * C * k));
+          const px = Math.min(cv.width - 1, Math.floor((x + 0.5) * C * k + ox)),
+            py = Math.min(cv.height - 1, Math.floor((y + 0.5) * C * k + oy));
           mask[y * mw + x] = d[(py * cv.width + px) * 4 + 3] > 24 ? 1 : 0;
         }
     } catch {}
-    this.solid = { W, H, C, mw, mh, mask, cut: mh, topH: 0, contentW: Math.max(0, ...pick.map(m => m.rect.x + m.rect.w)) };
+    this.solid = {
+      W,
+      H,
+      C,
+      mw,
+      mh,
+      mask,
+      cut: mh,
+      topH: 0,
+      plateW: cv.width / k,
+      plateH: cv.height / k,
+      oy,
+      contentW: Math.max(0, ...pick.map(m => m.rect.x + m.rect.w))
+    };
     const scrolling = pick.filter(m => meshShade(m).scroll && images.get(m));
     this.scrollLayer?.remove();
     this.scrollLayer = null;
@@ -957,6 +999,44 @@ export class CommandBar {
     this.plateTop?.remove();
     this.plateTop = null;
     if (splitTop) this.splitTopPlate(cv, g, k);
+    this.snapPlates();
+  }
+
+  // move each plate canvas onto whole device pixels, keeping the sub-pixel offset its art was painted at
+  snapPlates() {
+    const d = this._plateDrawn;
+    if (!d) return;
+    const ratio = devicePixelRatio || 1;
+    for (const cv of [this.plate, this.scrollLayer, this.plateTop]) {
+      if (!cv) continue;
+      cv.style.transform = '';
+      const r = cv.getBoundingClientRect();
+      if (!r.width) continue;
+      const x = r.left * ratio,
+        y = r.top * ratio;
+      cv.style.transform = `translate(${(Math.round(x - d.fx) - x) / d.unit}px,${(Math.round(y - d.fy) - y) / d.unit}px)`;
+    }
+  }
+
+  // after a resize: paint the plate again when its device scale or sub-pixel offset changed, else only snap it
+  queuePlateSnap() {
+    if (!this._plateDrawn || this._plateSnapFrame) return;
+    this._plateSnapFrame = requestAnimationFrame(() => {
+      this._plateSnapFrame = 0;
+      const d = this._plateDrawn,
+        cv = this.plate;
+      if (!d || !cv?.isConnected) return;
+      const ratio = devicePixelRatio || 1;
+      cv.style.transform = '';
+      const r = cv.getBoundingClientRect(),
+        off = (a, b) => Math.abs(((a - b + 1.5) % 1) - 0.5) > 0.01;
+      if (
+        Math.abs(this.scale * ratio - d.unit) > 1e-4 ||
+        (r.width && (off(fraction(r.left * ratio), d.fx) || off(fraction(r.top * ratio), d.fy)))
+      )
+        this.drawFaceplate();
+      else this.snapPlates();
+    });
   }
 
   splitTopPlate(cv, g, k) {
@@ -979,7 +1059,7 @@ export class CommandBar {
       }
     }
     if (best.len * C < 16) return;
-    const rows = Math.min(cv.height, Math.round(best.start * C * k));
+    const rows = Math.min(cv.height, Math.round(best.start * C * k + S.oy));
     const top = document.createElement('canvas');
     top.width = cv.width;
     top.height = rows;
@@ -987,7 +1067,7 @@ export class CommandBar {
     top.getContext('2d').drawImage(cv, 0, 0, cv.width, rows, 0, 0, cv.width, rows);
     g.clearRect(0, 0, cv.width, rows);
     const h = rows / k;
-    Object.assign(top.style, { width: W + 'px', height: h + 'px', left: '0px', bottom: H - h + 'px' });
+    Object.assign(top.style, { width: S.plateW + 'px', height: h + 'px', left: '0px', bottom: H - h + 'px' });
     this.plate.after(top);
     this.plateTop = top;
     S.cut = best.start;
@@ -1002,11 +1082,11 @@ export class CommandBar {
     const at = (cv, refH, first) => {
       const r = cv.getBoundingClientRect();
       if (!r.width || cx < r.left || cy < r.top || cx >= r.right || cy >= r.bottom) return false;
-      const x = Math.floor((((cx - r.left) / r.width) * S.W) / S.C),
+      const x = Math.floor((((cx - r.left) / r.width) * S.plateW) / S.C),
         y = Math.floor((((cy - r.top) / r.height) * refH) / S.C);
-      return y >= first && S.mask[y * S.mw + x] === 1;
+      return x < S.mw && y < S.mh && y >= first && S.mask[y * S.mw + x] === 1;
     };
-    return at(this.plate, S.H, S.cut) || (!!this.plateTop && at(this.plateTop, S.topH, 0));
+    return at(this.plate, S.plateH, S.cut) || (!!this.plateTop && at(this.plateTop, S.topH, 0));
   }
 
   build() {
@@ -2097,9 +2177,11 @@ export class CommandBar {
       let plate = null;
       for (const [name, m] of shell.meshes) if (new RegExp('_HERO_FRAME_ALT' + (Math.min(list.length, 6) - 1) + '$').test(name)) plate = m;
       if (plate) {
+        // one canvas pixel to one device pixel, so the page does not resample the frame
         const cv = document.createElement('canvas'),
-          k = 4,
+          k = Math.max(0.25, this.scale * (devicePixelRatio || 1)),
           t = shell.tex;
+        bar.k = k;
         const cols = [...new Map(plate.verts.map(v => [Math.round(v.x * 10), v])).values()].sort((a, b) => a.x - b.x);
         const xs = cols.map(v => v.x),
           us = cols.map(v => v.u);

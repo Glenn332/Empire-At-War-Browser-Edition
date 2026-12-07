@@ -130,7 +130,7 @@ export class ObjectivePanel {
     if (!bitmap) loadComponentFont(face, raster).then(f => f && this.paint());
     if (bitmap) {
       if (!bitmap.has(str)) bitmap.ensure(str).then(() => this.paint());
-      paintNativeText(el, str, bitmap, { scaleX: (scale * pr) / cs, scaleY: (scale * pr) / cs, top: rgba(colour), outline: yes(c?.val('Text_Outline')) });
+      paintNativeText(el, str, bitmap, { scaleX: (scale * pr) / cs, scaleY: (scale * pr) / cs, top: rgba(colour), outline: yes(c?.val('Text_Outline')), quadScale: cs });
     } else if (yes(c?.val('Text_Outline'))) el.style.textShadow = '0 0 1px #000,0 0 1px #000';
     this.root.appendChild(el);
   }

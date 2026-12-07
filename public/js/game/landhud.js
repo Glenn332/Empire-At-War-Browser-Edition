@@ -789,11 +789,22 @@ export class LandUI {
   }
 
   drawRadar() {
-    const cv = $('minimap'),
-      g = cv.getContext('2d'),
+    const cv = $('minimap');
+    // one canvas pixel to one device pixel, as the space radar does: a fixed-size canvas stretched to the radar box
+    // comes out soft. Blips and lines keep the size they had on the 220 pixel canvas.
+    const box = cv.getBoundingClientRect(),
+      dpr = window.devicePixelRatio || 1,
+      cw = Math.round(((box.width * cv.clientWidth) / (cv.offsetWidth || 1)) * dpr),
+      ch = Math.round(((box.height * cv.clientHeight) / (cv.offsetHeight || 1)) * dpr);
+    if (cw > 0 && ch > 0 && (cv.width !== cw || cv.height !== ch)) {
+      cv.width = cw;
+      cv.height = ch;
+    }
+    const g = cv.getContext('2d'),
       w = this.world,
       W = cv.width,
       H = cv.height,
+      z = W / 220,
       me = this.me,
       game = this.game;
     this.ground ||= this.radarGround();
@@ -830,7 +841,8 @@ export class LandUI {
       const c = tone(s);
       if (!t.icon) {
         g.fillStyle = c.rgb;
-        g.fillRect(Math.round(X(x) - t.blip / 2), Math.round(Y(y) - t.blip / 2), t.blip, t.blip);
+        const b = Math.max(1, Math.round(t.blip * z));
+        g.fillRect(Math.round(X(x) - b / 2), Math.round(Y(y) - b / 2), b, b);
         return;
       }
       let img = c.icons.get(t.icon);
@@ -879,9 +891,9 @@ export class LandUI {
     if (S) R.drawEvents(g, X, Y, W, H, w.time);
     R.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
     const v = game.view,
-      r = Math.max(8, ((v.dist * 0.55) / spanX) * W);
+      r = Math.max(8 * z, ((v.dist * 0.55) / spanX) * W);
     g.strokeStyle = '#fff';
-    g.lineWidth = 1.5;
+    g.lineWidth = 1.5 * z;
     g.strokeRect(X(v.x) - r, Y(v.y) - r * 0.75, r * 2, r * 1.5);
   }
 }

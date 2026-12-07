@@ -676,22 +676,19 @@ export class PlanetOverview extends NativePanel {
   }
 
   paint(terrain, known) {
-    const key = [terrain, known, this.scale, devicePixelRatio].join('|');
+    const key = [terrain, known, this.scale, devicePixelRatio, this.root.style.left, this.root.style.top].join('|');
     if (key === this.paintKey) return;
     this.paintKey = key;
-    const b = this.bounds,
-      k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.max(1, Math.floor(Math.sqrt(12e6 / (b.w * b.h))))),
-      cv = this.plate;
-    cv.width = b.w * k;
-    cv.height = b.h * k;
-    const ctx = cv.getContext('2d');
+    const cv = this.plate,
+      map = this.artCanvas(cv),
+      ctx = cv.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     for (const [n, mesh] of this.shell) {
       if (!/^Q[123]_FRAME$/.test(n) && n !== 'LAND_ART_ALT' + terrain) continue;
       const img = this.textures.get(mesh.texture);
       if (!img) continue;
       ctx.globalAlpha = n.startsWith('LAND_ART') && !known ? 0.25 : 1;
-      drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+      drawMesh(ctx, img, mesh, map);
     }
   }
 }

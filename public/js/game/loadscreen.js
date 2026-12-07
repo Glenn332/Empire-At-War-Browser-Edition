@@ -66,12 +66,15 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
   const held = setup.campaign?.galaxy?.planets?.[setup.campaign.planet]?.owner,
     owner = held ? db.faction(held) : null,
     rgb = owner && owner.str('Color');
-  const colour = rgb
-    ? `rgb(${rgb
-        .split(/[\s,]+/)
-        .slice(0, 3)
-        .join(',')})`
-    : null;
+  // The engine sets every text here with a colour of its own, which replaces the font's gradient from GUIDialogs.xml:
+  // the title and faction in the owner's colour or white, the planet facts in white.
+  const white = 'rgb(255,255,255)',
+    colour = rgb
+      ? `rgb(${rgb
+          .split(/[\s,]+/)
+          .slice(0, 3)
+          .join(',')})`
+      : white;
   const name = planet ? db.t(planet.str('Text_ID')) || planet.name : db.t(map.textId) || map.planet || '';
   // A Starfighter battle's title and text are its mode's (a map with no planet of its own names none).
   const ownPlanet = db.type(setup.campaign?.planetType || map.planet);
@@ -79,11 +82,11 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
   if (brief) dlg.setText('IDC_STATIC_PLANET_NAME', brief.title, colour);
   else dlg.setText('IDC_STATIC_PLANET_NAME', `${db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE')} ${name}`, colour);
   if (owner) dlg.setText('IDC_STATIC_FACTION', db.t(owner.str('Text_ID')) || owner.name, colour);
-  if (!skirmish) dlg.setText('IDC_STATIC_CREDIT', planet ? String(Math.round(planet.num('Planet_Credit_Value', 0))).padStart(4) : '0');
-  dlg.setText('IDC_STATIC_NATIVE', text('Describe_Population'));
-  dlg.setText('IDC_STATIC_WILDLIFE', text('Describe_Wildlife'));
-  dlg.setText('IDC_STATIC_TERRAIN', text('Describe_Terrain'));
-  dlg.setText('IDC_STATIC_WEATHER', text('Describe_Weather'));
+  if (!skirmish) dlg.setText('IDC_STATIC_CREDIT', planet ? String(Math.round(planet.num('Planet_Credit_Value', 0))).padStart(4) : '0', white);
+  dlg.setText('IDC_STATIC_NATIVE', text('Describe_Population'), white);
+  dlg.setText('IDC_STATIC_WILDLIFE', text('Describe_Wildlife'), white);
+  dlg.setText('IDC_STATIC_TERRAIN', text('Describe_Terrain'), white);
+  dlg.setText('IDC_STATIC_WEATHER', text('Describe_Weather'), white);
   if (!skirmish) {
     dlg.textList('IDC_LIST_TACTICAL', text('Describe_Tactical'), 'rgb(50,200,255)');
     dlg.textList('IDC_LIST_ADVANTAGE', text('Describe_Advantage'));

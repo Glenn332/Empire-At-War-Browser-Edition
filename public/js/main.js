@@ -2628,18 +2628,22 @@ class Game {
 
   frame(now) {
     if (this.modeSuspended) return;
-    requestAnimationFrame(this.frame);
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
     // the starfighter modes draw at most 60 whatever the setting, for a steady frame rate, at a whole share of the
     // screen's refresh (steadyframes.js)
-    const steady = (this.steadyFrames ||= new SteadyFrames());
+    const steady = (this.steadyFrames ||= new SteadyFrames()),
+      starfighter = !!this.world?.starfighterMode && !this.setup.benchmark && !this.setup.attract;
     if (!this.frameGate) {
       const modeCap = () => (this.world?.starfighterMode ? steady.cap(Math.min(frameCap() || STARFIGHTER_FPS, STARFIGHTER_FPS)) : frameCap());
       this.frameGate = new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : modeCap);
     }
+    const gate = this.frameGate;
+    gate.cancel();
     steady.note(now);
-    if (this.frameGate.skip(now)) return;
-    if (this.world?.starfighterMode && !this.setup.benchmark && !this.setup.attract) steady.frameDrawn(now, steady.cap(Math.min(frameCap() || STARFIGHTER_FPS, STARFIGHTER_FPS)));
+    // (steady frames are measured from a callback every refresh, so a skipped one asks for the next at once)
+    if (gate.skip(now)) return starfighter && !steady.unlimited ? void requestAnimationFrame(this.frame) : gate.later(this.frame, now);
+    requestAnimationFrame(this.frame);
+    if (starfighter) steady.frameDrawn(now, steady.cap(Math.min(frameCap() || STARFIGHTER_FPS, STARFIGHTER_FPS)));
     diag.begin(now);
     const real = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
     if (this.bench) this.bench.tick(now - this.last, now);

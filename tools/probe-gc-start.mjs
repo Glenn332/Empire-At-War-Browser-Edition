@@ -2,6 +2,7 @@
 // node tools/probe-gc-start.mjs --mod <folder> --campaign <name> --faction <human faction> [--file <log name>] [--seconds 30]
 //   [--income PLANET,PLANET]   also print those planets' income terms at the end
 //   [--values KEY,KEY]         also print those script GlobalValue entries at the end
+//   [--track]                  print the human player's income, credits and political values once a second
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
 
@@ -97,9 +98,17 @@ if (game.story?.unwarmed) {
 }
 game.battles = new GalacticBattles(game);
 game.pendingBattle = new PendingBattle(game);
+const track = process.argv.includes('--track') && (await import('../public/js/game/galacticeconomy.js'));
+let nextTrack = 0;
 for (let t = 0; t < seconds; t += GTICK) {
   if (game.story.pending?.size) await Promise.all([...game.story.pending.values()]);
   game.simulate(GTICK);
+  if (track && (g.time || 0) >= nextTrack) {
+    nextTrack += 1;
+    const me = g.planets.filter(p => p.owner === g.active);
+    console.log(`TRACK|${(g.time || 0).toFixed(2)}|income=${track.playerIncome(g, g.active)}|credits=${g.players.find(p => p.faction === g.active)?.credits}|` +
+      me.map(p => `${p.name}=${p.politicalValue ?? '-'}`).join(','));
+  }
 }
 const messages = game.story.messages || new Map();
 for (const [name, lines] of messages) {

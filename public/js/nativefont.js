@@ -27,20 +27,24 @@ export function nativeFont(face, height, stretch = 1, bold = false, charset) {
 // The engine snaps its 2D text quads to whole pixels counted from the centre of the screen, so on a screen with an odd
 // number of pixels across (or down) every quad sits half a pixel off the pixel grid on that axis, and its linear
 // filter shows each screen pixel as the average of two texels (straight colour and alpha averaged). Text that lands
-// one texel to one device pixel gets that average baked in; text shown at another scale keeps its own pixels.
+// one texel to one device pixel gets that average baked in; text drawn at a component Scale is sampled again with its
+// sample points half a pixel over; text shown at another scale keeps its own pixels.
 function halfPixelText(canvas, cols, rows) {
   const source = canvas._glyphPixels,
     mode = `${+cols}${+rows}`;
   if (!source || (canvas.dataset.halfPixel || '00') === mode) return;
   const { width, height } = canvas,
-    row = width * 4;
+    row = width * 4,
+    quad = canvas._quadSource;
   let pixels = new Uint8ClampedArray(source);
-  if (cols) {
+  // a resampled quad moves its sample points by the half pixel instead
+  if (quad) pixels = quadResample(quad.pixels, quad.width, quad.height, quad.scale, cols ? 0.5 : 0, rows ? 0.5 : 0).pixels;
+  else if (cols) {
     const from = pixels;
     pixels = new Uint8ClampedArray(from.length);
     for (let i = 0; i < from.length; i++) pixels[i] = ((i % row >= 4 ? from[i - 4] : 0) + from[i]) / 2;
   }
-  if (rows) {
+  if (rows && !quad) {
     const from = pixels;
     pixels = new Uint8ClampedArray(from.length);
     for (let i = 0; i < from.length; i++) pixels[i] = ((i >= row ? from[i - row] : 0) + from[i]) / 2;
@@ -408,7 +412,33 @@ export function nativeTextPixels(mask, { outline = false, emboss = false, top = 
   return { width, height, pixels, shine };
 }
 
-export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, padding = 0, ...options } = {}) {
+// The engine draws a component's text texture as a quad of the texture's size times the component's Scale, so a Scale
+// other than 1 resamples the full-size text with the texture's bilinear filter: each screen pixel blends the four
+// texels nearest its centre (straight colour and alpha), with no averaging over the texels in between. Doing that
+// here and showing the result one canvas pixel to one device pixel keeps the hard strokes the original shows; left to
+// the page, a shrunk canvas comes out thinner and softer.
+function quadResample(pixels, width, height, scale, shiftX = 0, shiftY = 0) {
+  const w = Math.max(1, Math.ceil(width * scale)),
+    h = Math.max(1, Math.ceil(height * scale)),
+    out = new Uint8ClampedArray(w * h * 4),
+    at = (x, y, c) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : pixels[(y * width + x) * 4 + c]);
+  for (let j = 0; j < h; j++) {
+    const v = (j + 0.5 - shiftY) / scale - 0.5,
+      y0 = Math.floor(v),
+      fy = v - y0;
+    for (let i = 0; i < w; i++) {
+      const u = (i + 0.5 - shiftX) / scale - 0.5,
+        x0 = Math.floor(u),
+        fx = u - x0;
+      for (let c = 0; c < 4; c++)
+        out[(j * w + i) * 4 + c] =
+          (at(x0, y0, c) * (1 - fx) + at(x0 + 1, y0, c) * fx) * (1 - fy) + (at(x0, y0 + 1, c) * (1 - fx) + at(x0 + 1, y0 + 1, c) * fx) * fy;
+    }
+  }
+  return { width: w, height: h, pixels: out };
+}
+
+export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, padding = 0, quadScale = 1, ...options } = {}) {
   const version = (el._nativeTextVersion || 0) + 1;
   el._nativeTextVersion = version;
   el.setAttribute('aria-label', text);
@@ -418,17 +448,24 @@ export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, p
   const render = () => {
     if (el._nativeTextVersion !== version) return;
     const bitmap = nativeTextPixels(nativeTextMask(font, String(text), padding), options);
-    const make = data => {
+    const resample = quadScale > 0 && Math.abs(quadScale - 1) > 1e-6;
+    const make = source => {
+      const { width, height, pixels: data } = resample
+          ? quadResample(source, bitmap.width, bitmap.height, quadScale)
+          : { width: bitmap.width, height: bitmap.height, pixels: source },
+        sx = resample ? scaleX * quadScale : scaleX,
+        sy = resample ? scaleY * quadScale : scaleY;
       const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
+      canvas.width = width;
+      canvas.height = height;
       canvas.setAttribute('aria-hidden', 'true');
       canvas.dataset.nativeGlyphs = '';
-      canvas.dataset.sx = scaleX;
-      canvas.dataset.sy = scaleY;
+      canvas.dataset.sx = sx;
+      canvas.dataset.sy = sy;
       canvas._glyphPixels = data;
-      canvas.getContext('2d').putImageData(new ImageData(data, bitmap.width, bitmap.height), 0, 0);
-      canvas.style.cssText = `display:block;width:${bitmap.width / scaleX}px;height:${bitmap.height / scaleY}px;max-width:none;flex:none;pointer-events:none`;
+      if (resample) canvas._quadSource = { pixels: source, width: bitmap.width, height: bitmap.height, scale: quadScale };
+      canvas.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0);
+      canvas.style.cssText = `display:block;width:${width / sx}px;height:${height / sy}px;max-width:none;flex:none;pointer-events:none`;
       return canvas;
     };
     const base = make(bitmap.pixels);

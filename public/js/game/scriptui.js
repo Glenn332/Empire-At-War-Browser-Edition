@@ -206,12 +206,20 @@ export class ScriptUI {
             mixBlendMode: /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal'
           });
           if (!animateScan(art, mesh, img, material?.params.UVScrollRate, { x: r.x, y: r.y + r.h })) {
-            const cv = document.createElement('canvas'),
-              k = Math.min(3, Math.ceil(this.guiScale() * devicePixelRatio));
-            cv.width = Math.ceil(r.w * k);
-            cv.height = Math.ceil(r.h * k);
+            // one canvas pixel to one device pixel, so the page does not resample the art; drawn again when the
+            // window or zoom changes the GUI scale
+            const cv = document.createElement('canvas');
             cv.style.cssText = 'width:100%;height:100%;display:block';
-            drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [(x - r.x) * k, (r.y + r.h - y) * k]);
+            const paint = () => {
+              const k = Math.max(0.25, this.guiScale() * (devicePixelRatio || 1));
+              if (cv._k === k) return;
+              cv._k = k;
+              cv.width = Math.round(r.w * k);
+              cv.height = Math.round(r.h * k);
+              drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [(x - r.x) * k, (r.y + r.h - y) * k]);
+            };
+            paint();
+            (shell.paints ||= []).push(paint);
             art.appendChild(cv);
           }
           if (shell.dialog) art.style.pointerEvents = 'auto';
@@ -599,6 +607,7 @@ export class ScriptUI {
           top: height / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + half + 'px',
           transform: `scale(${scale})`
         });
+        if (shell.paints) for (const paint of shell.paints) paint();
       }
     for (const rec of this.controls.values()) this.sizeText(rec);
     for (const [s, f] of this.outlines) f.morph.setAttribute('radius', s / scale);
