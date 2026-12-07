@@ -305,9 +305,22 @@ export function invasionStructureDeath(w, book, u) {
 
 export function invasionWinner(w, book, cb) {
   if (book.pending || w.garrisonBusy) return null;
+  // An object whose own script has not had its first step yet still counts: company spawners (a flag that is not
+  // victory relevant and spawns the real company from its script) would otherwise lose the battle on its first step.
+  const scriptStarting = entity => {
+    const host = w.scriptHost;
+    if (!host) return false;
+    if (entity.scripted) return host.scriptStarting(entity);
+    const type = entity.scriptType || entity.type;
+    return !!type?.str?.('Lua_Script') && !host.inert.has(type);
+  };
   const present = side =>
     w.squads.some(
-      q => q.side === side && !q.native && !q.craft && (q.forming || q.arriving || q.members.some(u => !u.dead && relevant(u.type)))
+      q =>
+        q.side === side &&
+        !q.native &&
+        !q.craft &&
+        (q.forming || q.arriving || scriptStarting(q) || q.members.some(u => !u.dead && (relevant(u.type) || scriptStarting(u))))
     ) || w.transports.some(t => t.side === side && t.stage === 'land' && !t.craft.dead);
   if (!present(cb.attacker.side)) return cb.defender.side;
   if (!present(cb.defender.side)) return cb.attacker.side;
