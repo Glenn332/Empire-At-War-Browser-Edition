@@ -18,7 +18,7 @@ import { planetAllowsCompany } from './invasion.js';
 import { planetIncome, playerIncome, adjustCredits } from './galacticeconomy.js';
 import { groundLevel, raiseTech, engineRoll } from './galacticproduction.js';
 import { advisorHints } from './galacticlogdata.js';
-import { strategicStealth } from './galacticfog.js';
+import { strategicStealth, setPlanetsDiscovered } from './galacticfog.js';
 import { battleStory, battleClassSummary, destroyStory, destroyBaseStory, conquerStory, scoringCall } from './galacticbattleevents.js';
 import { strategicPower } from './galacticforces.js';
 import { groundActivated } from './planetdestruction.js';
@@ -2094,7 +2094,7 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       case 'REVEAL_ALL_PLANETS':
         for (const planet of game.galaxy.planets) planet.revealed = true;
-        for (const v of game.galaxy.visibility?.planets || []) v.discovered = true;
+        setPlanetsDiscovered(game.galaxy, e.plot?.owner || game.me, game.galaxy.planets);
         break;
       case 'SET_PLANET_RESTRICTED': {
         const planet = game.galaxy.planets.find(planet => key(planet.name) === key(p[0]));

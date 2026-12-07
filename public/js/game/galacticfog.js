@@ -223,6 +223,26 @@ export function stepVisibility(g, viewer, elapsedFrames = 0) {
   return advance(g, state, viewer, elapsedFrames);
 }
 
+// The fog history of one faction: the viewer's own, or in multiplayer another human faction's. Null for a faction no
+// human plays in multiplayer, whose fog nobody keeps.
+function fogOf(g, faction) {
+  const byFaction = tracked(g);
+  if (!byFaction || !faction || same(faction, g.visibility?.viewer)) return g.visibility;
+  const human = g.humans.find(name => same(name, faction) || same(db.faction(name)?.name, faction));
+  if (!human) return null;
+  return (byFaction[up(String(human))] ||= { viewer: db.faction(human)?.name || human, clock: 0, planets: [] });
+}
+
+// A story reveal (REVEAL_ALL_PLANETS, REVEAL_PLANET) uncovers the planets for the plot's own player. In multiplayer
+// it goes into that faction's fog history, so another peer's view is not touched and a save keeps it for whoever
+// loads that faction.
+export function setPlanetsDiscovered(g, faction, planets, discovered = true) {
+  const state = fogOf(g, faction);
+  if (!state) return;
+  for (const planet of planets)
+    (state.planets[planet.index] ||= { discovered: false, revealFrames: 0, rememberedOwner: null }).discovered = discovered;
+}
+
 // Keeps the fog history of the other human factions current, so whichever peer saves records all of them.
 export function stepOtherVisibility(g, elapsedFrames = 0) {
   const byFaction = tracked(g);
