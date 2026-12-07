@@ -416,6 +416,14 @@ export class GalacticStoryHost extends StoryPlots {
     return [...(this.aiFlags.get(key(faction)) || [])];
   }
 
+  // The story flag naming the mode a faction script is in now, found from the flags `ids` that choose its other modes
+  // (see LuaVM.modeValue); null when the scripts keep no such mode.
+  scriptModeFlag(ids) {
+    if (!ids.length || !this.vm?.modeValue) return null;
+    const value = this.vm.modeValue(ids.map(id => String(id).split('|')[0]));
+    return value ? key(value) + '|' + String(ids[0]).split('|').slice(1).join('|') : null;
+  }
+
   raiseAiFlags(faction, ids) {
     const id = key(faction),
       flags = this.aiFlags.get(id) || new Set();

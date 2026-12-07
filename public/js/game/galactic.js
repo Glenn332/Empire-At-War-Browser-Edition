@@ -2853,7 +2853,9 @@ export class GalacticGame {
       }
       // the story flags this click raised for the faction's scripts (a build-list filter choice, for one)
       const raised = (this.story?.aiFlagIds(faction) || []).filter(flag => !before.has(flag));
-      noteInterfaceClick(this, pid, faction, raised, flags => this.story?.raiseAiFlags(faction, flags));
+      noteInterfaceClick(this, pid, faction, raised, flags => this.story?.raiseAiFlags(faction, flags), () =>
+        this.story?.scriptModeFlag(raised)
+      );
     };
     if (cfg.peer === 0) return run();
     const faction = this.story?.clickFaction(name);

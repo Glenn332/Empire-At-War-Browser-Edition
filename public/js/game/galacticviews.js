@@ -81,9 +81,17 @@ function rememberCandidate(views, pid, flags) {
 // A mod script keeps one interface mode per faction (FotR's CategoryFilter holds one active build category), so each
 // player's own choice is told to the script again whenever control comes back to that player. `raise(flags)` raises
 // story flags for the faction.
-export function noteInterfaceClick(game, pid, faction, raised, raise) {
+//
+// Players who have not chosen a mode yet keep the mode the scripts started in. `currentMode()` reads the flag naming
+// the scripts' mode right now (before they hear this click); it is read once, at the first click that may choose a
+// mode while nobody has chosen one (a click that raises other flags finds nothing and leaves it to the next).
+export function noteInterfaceClick(game, pid, faction, raised, raise, currentMode) {
   if (!Number.isInteger(pid) || !sharingPlayers(game, faction)) return;
   const views = viewsOf(game, faction);
+  if (raised.length && views.modeOf === undefined && !views.startMode) {
+    const start = currentMode?.();
+    if (start) views.startMode = [start];
+  }
   if (raised.length) {
     // a flag known to change the markers is a mode choice at once (it may already be the script's mode, and then
     // the script moves no marker); otherwise it counts once the script answers it by changing this player's markers
@@ -102,7 +110,7 @@ export function noteInterfaceClick(game, pid, faction, raised, raise) {
 export function restoreMode(game, pid, faction, raise) {
   if (!Number.isInteger(pid) || !sharingPlayers(game, faction)) return;
   const views = viewsOf(game, faction),
-    flags = views.modes?.[pid];
+    flags = views.modes?.[pid] || views.startMode;
   if (views.modeOf === undefined || views.modeOf === pid || !flags?.length) return;
   raise(flags);
   views.modeOf = pid;
