@@ -117,7 +117,14 @@ const CRAFT = {
   SCARSSIS: 'gen_chiss',
   FURION: 'gen_chiss',
   SYCA_BOMBER: 'gen_chiss',
-  JANAH_BOMBER: 'gen_chiss'
+  JANAH_BOMBER: 'gen_chiss',
+
+  // Star Wars Battlefront Commander GCW
+  GAUNTLET: 'slave1',
+  FANG_FIGHTER: 'zann_starviper',
+  HAVOC_BOMBER: 'zann_pirate',
+  WEDGE_XWING_ROGUE: 'rebel_xwing',
+  '181ST_TIE_INTERCEPTOR': 'tie_interceptor'
 };
 
 const word = w => new RegExp(`(^|[^A-Z])${w}([^A-Z]|$)`);

@@ -399,7 +399,7 @@ function factionTheme(factionName) {
 // The short name on a craft's stand-in picture, by faction table row.
 const MONOGRAM = {
   REBELLION: 'REB', EMPIRE: 'IMP', ZANN: 'ZAN', REPUBLIC: 'REP', CIS: 'CIS', HUTTS: 'HUT', NEWREPUBLIC: 'NR',
-  ERIADU: 'ERI', MALDROOD: 'MAL', PENTASTAR: 'PEN', ZSINJ: 'ZSJ', CSA: 'CSA', EOTH: 'EOTH'
+  ERIADU: 'ERI', MALDROOD: 'MAL', PENTASTAR: 'PEN', ZSINJ: 'ZSJ', CSA: 'CSA', EOTH: 'EOTH', MANDALORIANS: 'MND'
 };
 // A faction's own colour (its Color in the game's data), lightened to read on the Hangar's dark tiles. Null if none.
 function factionAccent(factionName) {

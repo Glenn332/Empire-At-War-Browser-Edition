@@ -166,6 +166,15 @@ const DS_MOD = {
     escortGuns: 0.14,
     intercept: 1.6,
     strike: { cruiser: 0.8, escort: 1.2, transport: 1.3, systems: 0.56, stationSystems: 0.62, capital: 0.39, station: 1.1 }
+  },
+  '2712013423': {
+    tickets: 52,
+    stationTickets: 74,
+    convoyTickets: 68,
+    gunsScale: 0.26,
+    escortGuns: 0.12,
+    intercept: 1.45,
+    strike: { cruiser: 0.78, escort: 1.35, transport: 1.4, systems: 0.65, stationSystems: 1.15, capital: 0.62, station: 1.35 }
   }
 };
 function dsTune() {

@@ -1,8 +1,9 @@
 # Starfighter modes: adding support for a mod
 
-This guide is for adding an Empire at War mod to Flash Action, Fleet Battle and Deep Strike. Three mods are supported:
-**Thrawn's Revenge** (TR, Workshop `1125571106`), **Fall of the Republic** (FotR, Workshop `1976399102`), and
-**Empire at War Remake 4.0** (EaWR, Workshop `1770851727`).
+This guide is for adding an Empire at War mod to Flash Action, Fleet Battle and Deep Strike. Four mods are supported:
+**Thrawn's Revenge** (TR, Workshop `1125571106`), **Fall of the Republic** (FotR, Workshop `1976399102`),
+**Empire at War Remake 4.0** (EaWR, Workshop `1770851727`), and **Star Wars Battlefront Commander GCW** (BFC, Workshop
+`2712013423`).
 
 Read these as well:
 
@@ -88,7 +89,10 @@ Start from each station's `Tactical_Buildable_Objects_Multiplayer`, then follow 
 - **Content missing from build lists.** Look for defined craft too. The Empire of the Hand needed some of these.
 - **Squadrons.** Read every `Squadron_Units` line and every distinct craft in the squadron, not only the leader.
 - **Categories.** FotR's Venator and Providence are `Frigate`. TR can file an MC80 as `Frigate` with a capital
-  `Ship_Class`. Compare hull length, role, hull and shields, and guns.
+  `Ship_Class`. Compare hull length, role, hull and shields, and guns. Some mods also give corvettes `FIGHTER_LOCOMOTOR`
+  in `<SpaceBehavior>` so they bank in RTS (Battlefront Commander GCW's `Corellian_Corvette`). In Starfighter modes
+  `sim.js` (`Unit.isFighter`) excludes `CORVETTE`, `FRIGATE`, `CAPITAL` and `SUPER` categories from `isFighter` so they
+  remain fleet ships while plain RTS stays unchanged.
 
 ### Read the mod's scripts
 
@@ -320,8 +324,12 @@ the right pace, correct that assertion. Don't choose the wrong value to pass the
 that can fire, including ability shots, against that order. The `sfordnance.js` constants set all ordnance speeds and
 homing.
 
-**Muzzle flashes** (`Projectile_Object_Creation_Particle`) can fill the cockpit view. `Renderer.made()` hides any that
-start near the camera in first person. Check every craft in the cockpit and from outside.
+**Muzzle bones and flashes.** For fighters with no gun hardpoints (`Projectile_Types`), models often put primary lasers
+on `MuzzleA_*` and torpedo/missile tubes on `MuzzleB_*` or `MuzzleC_*` (GCW's `X-Wing`, `A-Wing`, `Z-95`, `TIE_Fighter`,
+and Remake's `X-Wing`). In Starfighter modes `modelMuzzles()` in `sim.js` uses `MUZZLEA_*` bones when present (falling
+back to all `MUZZLE*` / `FP_*` otherwise), leaving plain RTS unchanged. **Muzzle flashes**
+(`Projectile_Object_Creation_Particle`) can fill the cockpit view. `Renderer.made()` hides any that start near the camera
+in first person. Check every craft in the cockpit and from outside.
 
 **Check on both renderers.** The WebGPU backend skips a `ShaderMaterial` that has no WGSL version in `public/js/gpu`.
 WebGL can look right while WebGPU shows nothing. In WebGPU, check that `game.renderer.unsupported` is empty.
@@ -336,9 +344,10 @@ Also check textures, damage decals, distant models and the minimum size of hyper
 3. Visible glow meshes. Both supported mods light many of their engines this way.
 
 Missing effects are ignored. If nothing is left, `engineNozzlesForUnit()` uses the model's entry in `MODEL_NOZZLES`,
-then its profile's `fallbackNozzles`. Check the points, whether left and right match, and any S-foil movement. Running
-lights, panels and effects that aren't engines can look like engines. Add an exception for one model only when it needs
-it.
+then its profile's `fallbackNozzles`. Check the points, whether left and right match, and any S-foil movement (note that
+a sideways-modelled asymmetric craft such as GCW's `rv_bwing.alo` legitimately has its engine block offset from the
+geometric center of its T-wing). Running lights, panels and effects that aren't engines can look like engines. Add an
+exception for one model only when it needs it.
 
 In these modes `render.js` moves mod engine effects **with the craft**, not behind it. It recognises names containing
 `engine` or starting with `pe_`. It sizes them by `0.4 + 0.65 × speed/max speed`, with the speed ratio capped at 1.3.
@@ -731,6 +740,15 @@ lane. Both factions need one, and a faction doesn't get command ships against it
 chooses from the longest and any at least 75% as long (`COMMAND_SHARE`). A missing command ship can be right, so check
 its size before changing the row. Check stations at full size too, even if their models look small in the RTS.
 
+#### Billboards on map scenery
+
+Some map objects (suns, planets' glows, black holes, nebulae) carry **billboards**: flat pictures in the model that
+turn to face the camera, so a flat glow or ring always looks round. The RTS camera never rolls, so the game turns
+them with the screen. A starfighter's camera banks and rolls, so in these modes `updateBillboards()` in `model.js`
+keeps them upright to the world instead (`level`); otherwise a glow or ring round a planet or black hole spins as the
+pilot turns. Fly past every map's scenery and roll the craft; a glow that still turns with the view, or one seen edge
+on, needs its billboard mode checked (the model's bone `billboard` value; 6 is the sun glow).
+
 ## 9. Walk through Deep Strike
 
 Test every **offered** defending faction with each target:
@@ -966,8 +984,10 @@ normal units.
 - If a row has no source-specific or `base` themes, `themesOf()` uses its space music from the faction's XML. A row
   from another game can use its `base` themes instead, so check both. General battle music must not play a faction's
   or hero's theme.
-- Check voice lines, engine loops, weapons, launches, hyperspace and deaths, near and far, without overlaps. Don't
-  copy mod assets into this repo. Use files from the mod the player has installed.
+- Check voice lines, engine loops, weapons, launches, hyperspace and deaths, near and far, without overlaps. Verify that
+  every craft's `SFXEvent_Fire` samples actually exist in the mod or base archives (e.g., GCW's `X-Wing` references
+  `R_Fighter_Medium_Laser_03` from Remake XML whose `R_Medium_Laser_3_01..03.wav` files are not shipped in the mod or
+  base game). Don't copy mod assets into this repo. Use files from the mod the player has installed.
 - **Calls fall back to lines every game has.** `playCall()` in `ui.js` plays the faction's own event for a call if the
   game has it, else the first of a list of stand-ins, where `*` is the faction's announcer (`RHD`, `EHD` or `UHD`, from
   the prefix of any of its announcements: `announcer()`). Thrawn's Revenge and Fall of the Republic define none of

@@ -887,10 +887,13 @@ export class Unit {
     this.roll = 0;
     this.dead = false;
     this.selected = false;
-    const beh = type.behaviors();
+    const beh = type.behaviors(),
+      cats = type.categories();
     this.revealsFiring = beh.has('REVEAL');
-    this.isFighter = beh.has('FIGHTER_LOCOMOTOR');
-    this.isMobile = this.isFighter || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
+    this.isFighter =
+      beh.has('FIGHTER_LOCOMOTOR') &&
+      !(world?.starfighterMode && (cats.has('CORVETTE') || cats.has('FRIGATE') || cats.has('CAPITAL') || cats.has('SUPER')));
+    this.isMobile = beh.has('FIGHTER_LOCOMOTOR') || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
     this.isPad = isBuildPadType(type, beh);
     this.isStation = type.tag.toLowerCase() === 'starbase';
     if (beh.has('BUZZ_DROIDS')) {
@@ -1493,6 +1496,10 @@ export class Unit {
 
   modelMuzzles() {
     const muzzles = [];
+    if (this.world?.starfighterMode && this.isFighter) {
+      for (const [name, bone] of this.model.boneByName) if (/^MUZZLEA_\d+$/.test(name)) muzzles.push(this.localOf(bone));
+      if (muzzles.length) return muzzles;
+    }
     for (const [name, bone] of this.model.boneByName)
       if (/^MUZZLE[A-Z]?_\d+$/.test(name) || /^FP_/.test(name)) muzzles.push(this.localOf(bone));
     return muzzles;

@@ -908,7 +908,7 @@ export const clientMethods = {
         from.netSfxAt = w.time;
         // (a craft's main laser that is none of its hardpoints' is heard by its guns')
         const sfx =
-          (hp ? weaponFireSound(from.type, hp) : fireSound(from.type, def)) ||
+          (hp ? weaponFireSound(from.type, hp) : from.weapon?.fireSfx || fireSound(from.type, def)) ||
           (from.isFighter && from.hardpoints?.find(h => h.isWeapon && h.fireSfx && isGun(h.proj))?.fireSfx);
         if (sfx) w.audio.playFrom(from, sfx, x, y, z);
       }

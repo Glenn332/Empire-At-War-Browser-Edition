@@ -1528,6 +1528,9 @@ class Game {
         if (this.setup.starfighterMode && (Math.max(size.x, size.y, size.z) / 2) * g.scale.x > BACKDROP_SIZE) {
           g.traverse(q => q.layers.set(BACKDROP_LAYER));
           this.renderer.backdrops++;
+          // (where it reaches, so its pass draws all of it from anywhere on the map: render.js)
+          g.updateMatrixWorld(true);
+          this.renderer.backdropBalls.push(inst.box.getBoundingSphere(new THREE.Sphere()).applyMatrix4(g.matrixWorld));
         }
       }
     }

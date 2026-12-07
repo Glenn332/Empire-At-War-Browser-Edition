@@ -1764,8 +1764,11 @@ const _rel = new THREE.Matrix4(),
 const _bx = new THREE.Vector3(),
   _by = new THREE.Vector3(),
   _bz = new THREE.Vector3();
-export function updateBillboards(inst, camera) {
+// `level`: for a camera that rolls (a starfighter's): each quad is kept upright to the world rather than to the screen,
+// so a glow or ring round a planet or black hole stays put as the view banks, instead of turning with it.
+export function updateBillboards(inst, camera, level = false) {
   if (inst.billboards.length) inst.poseVersion++;
+  levelUp.on = level;
   for (const { bone, mode } of inst.billboards) {
     bone.parent.getWorldQuaternion(_pq).invert();
     if (mode === 6) {
@@ -1780,7 +1783,7 @@ export function updateBillboards(inst, camera) {
       // the same place with its front toward the camera.
       bone.parent.getWorldPosition(_pin);
       camera.getWorldPosition(_by).sub(_pin).normalize();
-      _bz.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      levelUp(camera, _by, _bz);
       _bx.crossVectors(_bz, _by).normalize();
       _bz.crossVectors(_by, _bx);
       _by.negate();
@@ -1792,7 +1795,21 @@ export function updateBillboards(inst, camera) {
       bone.position.copy(_bx).applyQuaternion(_pq).multiplyScalar(bone.userData.rest.p.length());
       continue;
     }
-    _q.copy(camera.quaternion);
+    if (level) {
+      // (facing the camera's place, as the quad faces the screen, with the world's up for its up)
+      bone.parent.getWorldPosition(_pin);
+      camera.getWorldPosition(_bz).sub(_pin).normalize();
+      levelUp(camera, _bz, _by);
+      _bx.crossVectors(_by, _bz).normalize();
+      _by.crossVectors(_bz, _bx);
+      _q.setFromRotationMatrix(_m.makeBasis(_bx, _by, _bz));
+    } else _q.copy(camera.quaternion);
     bone.quaternion.copy(_pq.multiply(_q));
   }
+}
+// The up a billboard facing along `toward` takes: the camera's own, or with a rolling camera the world's (+z), but for
+// one looked at from nearly straight above or below.
+function levelUp(camera, toward, out) {
+  if (levelUp.on && Math.abs(toward.z) < 0.97) return out.set(0, 0, 1);
+  return out.set(0, 1, 0).applyQuaternion(camera.quaternion);
 }

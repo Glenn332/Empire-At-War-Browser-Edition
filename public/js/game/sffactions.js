@@ -55,7 +55,8 @@ const CALLSIGNS = {
   PENTASTAR: ['Pentastar Two', 'Whisper Three', 'Sigma Four', 'Kaine Five', 'Entralla Six', 'Pentastar Seven', 'Whisper Five', 'Sigma Two', 'Kaine Three', 'Entralla Four', 'Ironhand Two', 'Oriflamme Three', 'Ironhand Four', 'Oriflamme Five', 'Bastion Six', 'Bastion Two'],
   ZSINJ: ['Raptor Two', 'Iron Fist Three', 'Hawkbat Four', 'Night Caller Five', 'Constitution Six', 'Raptor Seven', 'Iron Fist Five', 'Hawkbat Two', 'Night Caller Three', 'Constitution Four', 'Implacable Two', 'Cauldron Three', 'Implacable Four', 'Cauldron Five', 'Dathomir Six', 'Dathomir Two'],
   CSA: ['Espo Two', 'Sparhawk Three', 'Myrsk Four', 'Bonadan Five', 'Etti Six', 'Espo Seven', 'Sparhawk Five', 'Myrsk Two', 'Bonadan Three', 'Etti Four', 'Ammuud Two', 'Orron Three', 'Ammuud Four', 'Orron Five', 'Kalla Six', 'Kalla Two'],
-  EOTH: ['Spike Two', 'Gray Three', 'Nirauan Four', 'Hand Five', 'Admonitor Six', 'Spike Seven', 'Gray Five', 'Nirauan Two', 'Hand Three', 'Admonitor Four', 'Strikefast Two', 'Frontier Three', 'Strikefast Four', 'Frontier Five', 'Csilla Six', 'Csilla Two']
+  EOTH: ['Spike Two', 'Gray Three', 'Nirauan Four', 'Hand Five', 'Admonitor Six', 'Spike Seven', 'Gray Five', 'Nirauan Two', 'Hand Three', 'Admonitor Four', 'Strikefast Two', 'Frontier Three', 'Strikefast Four', 'Frontier Five', 'Csilla Six', 'Csilla Two'],
+  MANDALORIANS: ['Fang Two', 'Beskar Three', 'Mythosaur Four', 'Concord Five', 'Keldabe Six', 'Fang Seven', 'Beskar Five', 'Mythosaur Two', 'Concord Three', 'Keldabe Four', 'Talon Two', 'Galaar Three', 'Viper Four', 'Talon Five', 'Galaar Six', 'Viper Two']
 };
 
 // The faction rows. `officer` is the base game announcer whose lines (RHD, EHD or UHD) a Starfighter battle plays
@@ -69,6 +70,7 @@ const CALLSIGNS = {
 const FOTR = '1976399102'; // Fall of the Republic
 const TR = '1125571106'; // Thrawn's Revenge
 const EAWR = '1770851727'; // Empire at War Remake 4.0
+const BFC = '2712013423'; // Star Wars Battlefront Commander GCW
 
 export const SF_FACTIONS = {
   REBELLION: {
@@ -164,6 +166,80 @@ export const SF_FACTIONS = {
           DC_Gallofree_Transport: 90,
           Skirmish_Rebel_Star_Base_5: 1800, // *
           Rebel_Shield_Gate_5_Death_Clone: 1800
+        }
+      },
+      [BFC]: {
+        command: ['Viscount_Star_Defender'],
+        dreadnought: [['Starhawk', 2], ['Home_One', 1, 1]],
+        dreadnoughts: [1, 2],
+        capital: [['Calamari_Cruiser', 2], ['Mc80a_Star_Cruiser_Wingless', 2], ['MC_75_Cruiser', 1], ['MC80B', 1]],
+        cruiser: [['Alliance_Assault_Frigate', 2], ['Alliance_Assault_FrigateII', 2], ['Venator_Reb', 1]],
+        frigate: [['Nebulon_B_Frigate', 2], ['Nebulon_B2_Frigate', 2], ['MC30_Frigate', 1]],
+        escortFrigate: ['Corellian_Corvette', 'Hammerhead_Corvette'],
+        carrier: ['Quasar_Carrier'],
+        corvette: ['Corellian_Gunboat', 'Marauder_Missile_Cruiser', 'Corellian_Corvette'],
+        convoy: ['Gallofree_Transport'],
+        station: ['Skirmish_Rebel_Star_Base_5'],
+        roles: { raider: 'Corellian_Gunboat', line: 'Corellian_Corvette' },
+        aiFighters: ['Rebel_X-Wing_Squadron', 'A_Wing_Squadron', 'Z95_Headhunter_Rebel_Squadron'],
+        aiBombers: ['Y-Wing_Squadron', 'B-Wing_Squadron'],
+        roster: [
+          { key: 'Rebel_X-Wing_Squadron', kind: 'multirole', name: 'X-Wing', role: 'Fighter', desc: 'Balanced shielded fighter with quad blasters and 6 proton torpedoes.', bp: 0 },
+          { key: 'Z95_Headhunter_Rebel_Squadron', kind: 'multirole', name: 'Z-95 Headhunter', role: 'Fighter', desc: 'Shielded multirole fighter with paired blasters and 6 proton torpedoes.', bp: 0 },
+          { key: 'A_Wing_Squadron', kind: 'interceptor', name: 'A-Wing', role: 'Interceptor', desc: 'Fast, tight-turning shielded interceptor with 6 concussion missiles.', bp: 0 },
+          { key: 'Y-Wing_Squadron', kind: 'bomber', name: 'Y-Wing', role: 'Bomber', desc: 'Shielded bomber with an auto-turret and 12 proton torpedoes.', bp: 0 },
+          { key: 'E_Wing_Squadron', kind: 'interceptor', name: 'E-Wing', role: 'Interceptor', desc: 'Fast shielded interceptor with heavy blasters and 6 concussion missiles.', bp: ELITE_BP_COST, elite: true },
+          { key: 'B-Wing_Squadron', kind: 'bomber', name: 'B-Wing', role: 'Heavy Bomber', desc: 'Heavy shielded assault bomber carrying 18 proton torpedoes.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Rogue_Squadron_Space', kind: 'hero', name: 'Rogue Squadron', role: 'Hero', desc: 'Wedge Antilles and Rogue Squadron with 6 proton torpedoes.', bp: HERO_BP_COST, hero: true },
+          { key: 'Millennium_Falcon', kind: 'hero', name: 'Millennium Falcon', role: 'Hero', desc: 'Han and Chewie in a heavy shielded freighter with 10 concussion missiles.', bp: HERO_FREIGHTER_BP_COST, hero: true }
+        ],
+        crafts: {
+          'Rebel_X-Wing_Squadron': { arch: 'multirole' },
+          Z95_Headhunter_Rebel_Squadron: { arch: 'multirole' },
+          A_Wing_Squadron: { arch: 'interceptor' },
+          'Y-Wing_Squadron': { arch: 'bomber' },
+          E_Wing_Squadron: { arch: 'interceptor' },
+          'B-Wing_Squadron': { arch: 'heavyBomber' },
+          Rogue_Squadron_Space: { arch: 'heroAce', as: 'multirole' },
+          Millennium_Falcon: { arch: 'heroFreighter' }
+        },
+        lengths: {
+          Viscount_Star_Defender: 17000,
+          Home_One: 3200,
+          Starhawk: 2400,
+          Starhawk_Death_Clone: 2400,
+          Calamari_Cruiser: 1200,
+          Calamari_Cruiser_Death_Clone: 1200,
+          Mc80a_Star_Cruiser_Wingless: 1200,
+          MC_75_Cruiser: 1204,
+          Profundity_Death_Clone: 1204,
+          MC80B: 1200,
+          Venator_Reb: 1137,
+          Venator_Death_Clone: 1137,
+          Alliance_Assault_Frigate: 700,
+          Assault_Frigate_Death_Clone: 700,
+          Alliance_Assault_FrigateII: 700,
+          Reb_Assault_Frigate_Death_Clone: 700,
+          Nebulon_B_Frigate: 300,
+          Nebulon_Death_Clone: 300,
+          Nebulon_B2_Frigate: 320, // *
+          NebulonB2_Death_Clone: 320,
+          MC30_Frigate: 560,
+          MC30_Frigate_Death_Clone: 560,
+          Quasar_Carrier: 340,
+          Quasar_Carrier_Reb_Death_Clone: 340,
+          Corellian_Corvette: 150,
+          Corellian_Corvette_Death_Clone: 150,
+          Hammerhead_Corvette: 116,
+          Hammerhead_Corvette_Death_Clone: 116,
+          Corellian_Gunboat: 120,
+          Corellian_Gunboat_Death_Clone: 120,
+          Marauder_Missile_Cruiser: 195,
+          Marauder_Missile_Cruiser_Death_Clone: 195,
+          Gallofree_Transport: 90,
+          Gallofree_Transport_Death_Clone: 90,
+          Skirmish_Rebel_Star_Base_5: 1800, // *
+          Rebel_Star_Base_5_Death_Clone: 1800
         }
       }
     }
@@ -261,6 +337,86 @@ export const SF_FACTIONS = {
           DC_Imperial_ATAT_Barge: 120,
           Skirmish_Empire_Star_Base_5: 1800, // *
           Empire_Shield_Gate_5_Death_Clone: 1800
+        }
+      },
+      [BFC]: {
+        command: ['Executor_Super_Star_Destroyer'],
+        dreadnought: [['Bellator_Star_Destroyer', 1], ['Secutor_Star_Destroyer', 2]],
+        dreadnoughts: [1, 2],
+        capital: [['Star_Destroyer_I', 3], ['Star_Destroyer_II', 2], ['Star_Destroyer_Interdictor', 1], ['Star_Destroyer_Onager', 1]],
+        cruiser: [['Victory_Destroyer', 2], ['Victory_Destroyer_II', 2], ['Procursator', 1], ['Venator_IMP', 1]],
+        frigate: [['Acclamator_Assault_Ship', 2], ['Gladiator_Class_Destroyer', 2], ['Imperial_Light_Cruiser', 1], ['Imperial_Nebulon_B_Frigate', 1]],
+        escortFrigate: ['Raider_Corvette', 'Tartan_Patrol_Cruiser'],
+        carrier: ['Escort_Carrier', 'Quasar_Carrier_IMP'],
+        corvette: ['Raider_Corvette', 'Broadside_Class_Cruiser', 'Tartan_Patrol_Cruiser'],
+        convoy: ['Imperial_ATAT_Barge'],
+        station: ['Skirmish_Empire_Star_Base_5'],
+        roles: { raider: 'Raider_Corvette', line: 'Tartan_Patrol_Cruiser' },
+        aiFighters: ['TIE_Fighter_Squadron', 'TIE_Interceptor_Squadron', 'TIE_Defender_Squadron'],
+        aiBombers: ['TIE_Bomber_Squadron', 'TIE_Defender_Squadron'],
+        roster: [
+          { key: 'TIE_Fighter_Squadron', kind: 'multirole', name: 'TIE Fighter', role: 'Fighter', desc: 'Seven-ship unshielded wing with a linked shot and sturdier hull.', bp: 0 },
+          { key: 'TIE_Hunter_Squadron', kind: 'multirole', name: 'TIE Hunter', role: 'Fighter', desc: 'Shielded Imperial multirole fighter with 6 proton torpedoes.', bp: 0 },
+          { key: 'TIE_Interceptor_Squadron', kind: 'interceptor', name: 'TIE Interceptor', role: 'Interceptor', desc: 'High speed, rapid quad blasters and a linked shot on a light hull.', bp: 0 },
+          { key: 'TIE_Bomber_Squadron', kind: 'bomber', name: 'TIE Bomber', role: 'Bomber', desc: 'Shielded bomber with an auto-turret and 12 proton torpedoes.', bp: 0 },
+          { key: 'TIE_Phantom_Squadron', kind: 'interceptor', name: 'TIE Phantom', role: 'Interceptor', desc: 'Fast shielded ambush interceptor with 6 concussion missiles.', bp: ELITE_BP_COST, elite: true },
+          { key: 'TIE_Defender_Squadron', kind: 'bomber', name: 'TIE Defender', role: 'Heavy Fighter', desc: 'Heavy shields, strong blasters and 10 proton torpedoes.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Darth_Vader_TIE_Fighter_Squadron', kind: 'hero', name: "Vader's TIE Adv.", role: 'Hero', desc: 'Darth Vader and Black Squadron with heavy shields and 6 proton torpedoes.', bp: HERO_BP_COST, hero: true },
+          { key: '181st_Squadron', kind: 'hero', name: '181st Squadron', role: 'Hero', desc: 'Elite 181st TIE Interceptor aces with rapid quad blasters.', bp: HERO_BP_COST, hero: true }
+        ],
+        crafts: {
+          TIE_Fighter_Squadron: { arch: 'light', tweak: { sfHull: 80 } },
+          TIE_Hunter_Squadron: { arch: 'multirole' },
+          TIE_Interceptor_Squadron: { arch: 'interceptor', size: 5, tweak: { sfHull: 62 } },
+          TIE_Bomber_Squadron: { arch: 'bomber' },
+          TIE_Phantom_Squadron: { arch: 'interceptor' },
+          TIE_Defender_Squadron: { arch: 'heavy' },
+          Darth_Vader_TIE_Fighter_Squadron: { arch: 'heroAce', as: 'multirole' },
+          '181st_Squadron': { arch: 'heroAce', as: 'interceptor' }
+        },
+        lengths: {
+          Executor_Super_Star_Destroyer: 19000,
+          Executor_Death_Clone: 19000,
+          Bellator_Star_Destroyer: 7200,
+          Bellator_Death_Clone: 7200,
+          Secutor_Star_Destroyer: 2200,
+          Secutor_Star_Destroyer_Death_Clone: 2200,
+          Star_Destroyer_I: 1600,
+          Star_Destroyer_I_Death_Clone: 1600,
+          Star_Destroyer_II: 1600,
+          Star_Destroyer_Death_Clone: 1600,
+          Star_Destroyer_Interdictor: 1600,
+          Star_Destroyer_Interdictor_Death_Clone: 1600,
+          Star_Destroyer_Onager: 1400, // *
+          Star_Destroyer_Onager_Death_Clone: 1400,
+          Victory_Destroyer: 900,
+          Victory_Destroyer_II: 900,
+          Victory_Destroyer_Death_Clone: 900,
+          Procursator: 1200,
+          Procursator_Death_Clone: 1200,
+          Venator_IMP: 1137,
+          Acclamator_Assault_Ship: 752,
+          Acclamator_Death_Clone: 752,
+          Gladiator_Class_Destroyer: 500,
+          Gladiator_Class_Destroyer_Death_Clone: 500,
+          Imperial_Light_Cruiser: 325,
+          Imperial_Light_Cruiser_Death_Clone: 325,
+          Imperial_Nebulon_B_Frigate: 300,
+          Imperial_Nebulon_B_Frigate_Death_Clone: 300,
+          Escort_Carrier: 500,
+          Escort_Carrier_Death_Clone: 500,
+          Quasar_Carrier_IMP: 340,
+          Quasar_Carrier_IMP_Death_Clone: 340,
+          Raider_Corvette: 150,
+          Raider_Corvette_Death_Clone: 150,
+          Tartan_Patrol_Cruiser: 250,
+          Tartan_Patrol_Cruiser_Death_Clone: 250,
+          Broadside_Class_Cruiser: 500,
+          Broadside_Class_Cruiser_Death_Clone: 500,
+          Imperial_ATAT_Barge: 120,
+          Imperial_ATAT_Barge_Death_Clone: 120,
+          Skirmish_Empire_Star_Base_5: 2200, // *
+          Death_Clone_Shieldgate_L5: 2200
         }
       },
       [TR]: {
@@ -914,6 +1070,83 @@ export const SF_FACTIONS = {
         lengths: { EotH_Star_Base_5: 1400 }
       }
     }
+  },
+  MANDALORIANS: {
+    label: 'Mandalorians',
+    callsigns: CALLSIGNS.MANDALORIANS,
+    officer: 'UHD',
+    sources: {
+      [BFC]: {
+        command: ['Veragitor'],
+        capital: [['Kedalbe_Battleship', 2], ['Kandosii', 2], ['Krayt_Class_Destroyer', 1], ['Venator_U', 1]],
+        cruiser: [['Mandalorian_Cruiser_01', 2], ['Mandalorian_Cruiser_02', 2], ['Kyramud', 1]],
+        frigate: [['Jehavey_Frigate', 2], ['Sabaoth_frigate', 2], ['Acclamator_Assault_Ship_U', 1], ['Munificent_Frigate_M', 1]],
+        escortFrigate: ['Crusader_Gunship', 'Interceptor4_Frigate'],
+        carrier: ['Sabaoth_frigate'], // stand-in carrier for Mandalorian fleets
+        corvette: ['Crusader_Gunship', 'Corellian_Corvette_Underworld', 'Imperial_Gozanti_Cruiser_U'],
+        convoy: ['Underworld_Vehicle_Transport'],
+        station: ['Skirmish_Underworld_Star_Base_5'],
+        roles: { raider: 'Crusader_Gunship', line: 'Corellian_Corvette_Underworld' },
+        aiFighters: ['Fang_Figther_Squadron', 'StarViper_Squadron', 'VWing_Squadron_U'],
+        aiBombers: ['Skipray_Squadron', 'Underworld_Havoc_Bomber_Squadron'],
+        roster: [
+          { key: 'StarViper_Squadron', kind: 'multirole', name: 'StarViper', role: 'Fighter', desc: 'Shielded Mandalorian heavy fighter with 6 proton torpedoes.', bp: 0 },
+          { key: 'Gauntlet_Squadron', kind: 'multirole', name: 'Kom\'rk Gauntlet', role: 'Fighter', desc: 'Three-ship Mandalorian assault wing with shields and 6 proton torpedoes.', bp: 0 },
+          { key: 'Fang_Figther_Squadron', kind: 'interceptor', name: 'Fang Fighter', role: 'Interceptor', desc: 'Agile shielded Mandalorian interceptor with 6 concussion missiles.', bp: 0 },
+          { key: 'Skipray_Squadron', kind: 'bomber', name: 'Skipray Blastboat', role: 'Bomber', desc: 'Shielded blastboat with an auto-turret and 12 proton torpedoes.', bp: 0 },
+          { key: 'VWing_Squadron_U', kind: 'interceptor', name: 'V-Wing', role: 'Interceptor', desc: 'Fast shielded interceptor with heavy blasters and 6 concussion missiles.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Underworld_Havoc_Bomber_Squadron', kind: 'bomber', name: 'Scurrg H-6 Bomber', role: 'Heavy Bomber', desc: 'Shielded heavy bomber carrying 18 proton torpedoes.', bp: ELITE_BP_COST, elite: true },
+          { key: 'IG-2000', kind: 'hero', name: 'IG-2000', role: 'Hero', desc: 'IG-88 shielded gunship with ion cannons and 12 concussion missiles.', bp: HERO_FREIGHTER_BP_COST, hero: true },
+          { key: 'Houndstooth', kind: 'hero', name: "Hound's Tooth", role: 'Hero', desc: 'Bossk heavy shielded freighter with 10 concussion missiles.', bp: HERO_FREIGHTER_BP_COST, hero: true }
+        ],
+        crafts: {
+          StarViper_Squadron: { arch: 'multirole', tweak: { sfHull: 78, sfShield: 44, laserDmg: 4.5 } },
+          Gauntlet_Squadron: { arch: 'multirole' },
+          Fang_Figther_Squadron: { arch: 'interceptor', tweak: { sfHull: 54, sfShield: 40, laserDmg: 4.3, fireCd: 0.11 } },
+          Skipray_Squadron: { arch: 'bomber', tweak: { sfHull: 76, sfShield: 45 } },
+          VWing_Squadron_U: { arch: 'interceptor' },
+          Underworld_Havoc_Bomber_Squadron: { arch: 'heavyBomber' },
+          'IG-2000': { arch: 'heroGunship' },
+          Houndstooth: { arch: 'heroFreighter' }
+        },
+        lengths: {
+          Veragitor: 4500, // *
+          Veragitor_Death_Clone: 4500,
+          Kedalbe_Battleship: 1200, // *
+          Kedalbe_Battleship_Death_Clone: 1200,
+          Kandosii: 1400,
+          Kandosii_Death_Clone: 1400,
+          Krayt_Class_Destroyer: 1500, // *
+          Krayt_Class_Destroyer_Death_Clone: 1500,
+          Venator_U: 1137,
+          Mandalorian_Cruiser_01: 1000, // *
+          Mandalorian_Cruiser_01_Death_Clone: 1000,
+          Mandalorian_Cruiser_02: 1050, // *
+          Mandalorian_Cruiser_02_Death_Clone: 1050,
+          Kyramud: 750,
+          Vengeance_Frigate: 700, // *
+          Vengeance_Death_Clone: 700,
+          Jehavey_Frigate: 700,
+          Jehavey_Death_Clone: 700,
+          Acclamator_Assault_Ship_U: 752,
+          Munificent_Frigate_M: 825,
+          Death_Clone_Munificent_Frigate: 825,
+          Sabaoth_frigate: 450, // *
+          Sabaoth_frigate_Death_Clone: 450,
+          Interceptor4_Frigate: 400, // *
+          Interceptor4_Frigate_Death_Clone: 400,
+          Crusader_Gunship: 150,
+          Crusader_Gunship_Death_Clone: 150,
+          Corellian_Corvette_Underworld: 150,
+          Imperial_Gozanti_Cruiser_U: 64,
+          Gozanti_Empire_Death_Clone: 64,
+          Underworld_Vehicle_Transport: 90,
+          Underworld_Vehicle_Transport_Death_Clone: 90,
+          Skirmish_Underworld_Star_Base_5: 1400,
+          Underworld_Star_Base_5_Death_Clone: 1400
+        }
+      }
+    }
   }
 };
 
@@ -967,6 +1200,13 @@ export const SF_SOURCES = {
     speedScale: 0.55,
     modelMetres: 2.2,
     factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN' }
+  },
+  [BFC]: {
+    label: 'Battlefront Commander GCW',
+    marker: 'Fang_Figther_Squadron',
+    speedScale: 0.85,
+    modelMetres: 2,
+    factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'MANDALORIANS' }
   }
 };
 

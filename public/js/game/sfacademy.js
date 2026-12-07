@@ -13,7 +13,8 @@ export const ACADEMY = {
   base: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' },
   1125571106: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X_Wing' }, // Thrawn's Revenge: the New Republic's X-wing
   1976399102: { side: 'EMPIRE', enemy: 'REBEL', craft: 'Clone_ARC_170' }, // Fall of the Republic: the Republic's ARC-170
-  1770851727: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' } // Remake
+  1770851727: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' }, // Remake
+  2712013423: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' } // Battlefront Commander GCW
 };
 
 // The two sides of this game's lessons, as faction-table keys.

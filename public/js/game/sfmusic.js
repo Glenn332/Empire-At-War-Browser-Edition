@@ -88,6 +88,12 @@ export const SF_THEMES = {
       start: ['Boscovich_Thrawn_Theme.MP3', 'Boscovich_Beyond_the_Stars.MP3', 'Fan_Dark_Side_Themes_Reimagined_by_Daniel_Ciurlizza.MP3'],
       win: ['Boscovich_Thrawn_Theme.MP3']
     }
+  },
+  MANDALORIANS: {
+    base: {
+      start: ['UND_Zann_Consortium_Theme.MP3', 'UND_Tybers_Plan.MP3', 'UND_Corruption_Has_Begun.MP3'],
+      win: ['UND_Zann_Consortium_Theme_Edit.MP3', 'UND_Zann_Consortium_Theme.MP3']
+    }
   }
 };
 
@@ -109,7 +115,8 @@ export const SF_OPENING = {
   CSA: ['KOTOR2_Nar_Shaddaa_Battle.MP3', 'KOTOR2_Jek_Jek_Tarr_Battle.MP3', 'Space_Pursuit.MP3'],
   EOTH: ['Imperial_Cruiser_Pursuit.MP3', 'TIE_Fighter_Attack.MP3'],
   CIS: ['TPM_Droid_Invasion_Intro.MP3', 'CW_Space_Battle_1.MP3', 'CW_Space_Battle_3.MP3'],
-  REPUBLIC: ['Battle_of_Coruscant.MP3', 'CW_Space_Battle_2.MP3', 'CW_BattleOfQuell.MP3']
+  REPUBLIC: ['Battle_of_Coruscant.MP3', 'CW_Space_Battle_2.MP3', 'CW_BattleOfQuell.MP3'],
+  MANDALORIANS: UNDERWORLD_ATTACK
 };
 
 // Heroes (by their Hangar key) whose themes are among the music files. The others have their faction's.

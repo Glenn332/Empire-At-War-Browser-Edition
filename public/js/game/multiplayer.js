@@ -17,6 +17,7 @@ const hostCraftScale = () => {
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote, loadSpaceBfPref } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
+import { sfOptionGroups } from './sfoptions.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
 import { startMarks } from './mapstarts.js';
@@ -2033,7 +2034,7 @@ async function openStaging(args) {
       dlg.setImage('IDC_IMAGE', '');
       seeds.update();
     }
-    if (host) dlg.enable('IDC_SELECT_OPTIONS', !single() && !st.save);
+    if (host) dlg.enable('IDC_SELECT_OPTIONS', !single() && !st.save && (!starfighter() || !!sfOptionGroups(st.type, { multiplayer: true }).length));
     const hint = !single()
       ? ''
       : menuEntry()
@@ -2251,7 +2252,7 @@ async function openStaging(args) {
       // the host keeps the game open: players take the open seats while the battle runs
       ...(hotjoinOn() ? { hotjoin: true } : {}),
       // the host lets every player use the console cheats
-      ...(st.cheats ? { cheats: true } : {}),
+      ...(st.cheats && !starfighter() ? { cheats: true } : {}),
       players: fighters.map(s =>
         s.kind === 'human'
           ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false }

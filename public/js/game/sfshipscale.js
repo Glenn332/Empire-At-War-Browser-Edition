@@ -104,7 +104,18 @@ const CRAFT_SIZE_M = {
   underworld_black_sun_rihkxyrk: [14, 'y'], // *
   underworld_black_sun_skipray: [25, 'y'],
   neutral_mandalorian_starviper: [21, 'z'],
-  neutral_mandalorian_starviper_black: [21, 'z']
+  neutral_mandalorian_starviper_black: [21, 'z'],
+  // Star Wars Battlefront Commander GCW
+  rev_z95_headhunter: [11.8, 'y'],
+  rv_e_wing: [11.2, 'y'],
+  rv_rogue_squad: [13.1, 'y'],
+  ev_tiebrute: [11.8, 'x'],
+  ev_tiehunter: [9.5, 'y'], // *
+  ev_tie_interceptor_181st: [9.2, 'y'],
+  mv_fang_fighter: [6, 'y'],
+  gauntlet: [25, 'y'], // *
+  rep_vwing: [7.9, 'y'],
+  nv_havoc: [22, 'y']
 };
 
 const sideOf = (box, axis) => box.max[axis] - box.min[axis];

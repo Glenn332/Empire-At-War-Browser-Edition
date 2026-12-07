@@ -153,6 +153,12 @@ export function normalizeFighterStats(u, lead = null) {
       }
     }
   }
+  // Battlefront Commander GCW's X-Wing and X-Wing-Advanced reference R_Fighter_Medium_Laser_03 whose samples are not
+  // shipped in the mod; use Unit_X_Wing_Fire (the mod's sound on Red_Leader_XWing and Luke_XWing) in Starfighter modes.
+  if (sfSource() === '2712013423' && (u.type?.name === 'X-Wing' || u.type?.name === 'X-Wing-Advanced')) {
+    if (u.weapon) u.weapon.fireSfx = 'Unit_X_Wing_Fire';
+    if (u.weapons) for (const g of u.weapons) if (g) g.fireSfx = 'Unit_X_Wing_Fire';
+  }
 }
 
 // The same for every craft of a newly spawned squadron (or a lone Hero ship). A Hero squadron keeps its leader's craft
