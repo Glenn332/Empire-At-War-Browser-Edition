@@ -1,7 +1,7 @@
 import { db } from '../gamedata.js';
 import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconAdditiveUrl, iconCanvasRect, iconUrl } from '../icons.js';
+import { atlasLayer, iconAdditiveUrl, iconCanvasRect, iconUrl } from '../icons.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText, componentTextAlign } from './componenttext.js';
 import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh, exactViewport } from './hud.js';
@@ -149,6 +149,7 @@ export class NativePanel {
     this.game = game;
     Object.assign(this, data);
     this.paintKey = '';
+    this.at = { x: 0, y: 0 };
     this.textLabels = new Map();
     this.buttonLabels = new Map();
     this.prefix = db.faction(game.me)?.str('Alternate_Icon_Prefix') || '';
@@ -174,11 +175,80 @@ export class NativePanel {
     const { width, height } = exactViewport(),
       half = 0.5 / Math.min(Math.max(devicePixelRatio || 1, 1), 2);
     this.scale = Math.min(width / 1024, height / 768);
-    this.root.style.transform = `scale(${this.scale})`;
-    this.root.style.left = width / 2 + 0.5 * this.scale + half + 'px';
-    this.root.style.top = height / 2 - 0.5 * this.scale + half + 'px';
+    // the panel's origin on the page, in page pixels
+    this.at = { x: width / 2 + 0.5 * this.scale + half, y: height / 2 - 0.5 * this.scale + half };
+    // Zoom, not a transform: a panel scaled by a transform is painted as a group at its fraction of a device pixel and
+    // filtered again, which blurred its art, icons and text (see placeHudRoot). The panel's own left/top are zoomed too.
+    Object.assign(this.root.style, {
+      transform: '',
+      zoom: this.scale,
+      left: this.at.x / this.scale + 'px',
+      top: this.at.y / this.scale + 'px'
+    });
     this.paintKey = '';
     this.reflowText();
+    this.queueIconSnap();
+  }
+
+  // Slot icons are drawn the way the engine draws atlas art (atlasLayer): sampled once at the device pixels their quad
+  // covers, then shown one to one in a box laid out on those whole pixels. Stretched by the page from the atlas size
+  // they went through a second filter.
+  queueIconSnap() {
+    if (this._iconSnapFrame) return;
+    this._iconSnapFrame = requestAnimationFrame(() => {
+      this._iconSnapFrame = 0;
+      if (this.root.hidden || !this.root.isConnected) return;
+      for (const img of this.root.querySelectorAll('img')) if (img._icon) this.snapIcon(img);
+    });
+  }
+
+  snapIcon(img) {
+    const name = img._icon,
+      base = img._iconBase,
+      src = img.getAttribute('src');
+    if (!name || !base) return;
+    // a panel that set another picture itself owns this image now
+    if (src !== img._iconSrc && src !== img._snapSrc) {
+      img._icon = '';
+      return;
+    }
+    // back to the box the CSS gives it (centred by a translate), which is the engine's quad
+    Object.assign(img.style, { transform: '', left: '', top: '', width: base.w + 'px', height: base.h + 'px' });
+    const parent = img.offsetParent;
+    if (!parent || img.hidden) return;
+    img._baseOffset = [img.offsetLeft, img.offsetTop];
+    const k = devicePixelRatio || 1,
+      unit = this.scale * k,
+      q = img.getBoundingClientRect(),
+      x = q.left * k,
+      y = q.top * k,
+      w = q.width * k,
+      h = q.height * k,
+      key = [name, w.toFixed(3), h.toFixed(3), (x % 1).toFixed(3), (y % 1).toFixed(3)].join('|'),
+      cache = (NativePanel.iconUrls ||= new Map());
+    let url = cache.get(key);
+    if (url === undefined) {
+      const layer = atlasLayer(name, x % 1, y % 1, w, h);
+      url = layer ? layer.canvas.toDataURL() : '';
+      if (cache.size > 800) cache.clear();
+      cache.set(key, url);
+    }
+    if (!url) return;
+    const p = parent.getBoundingClientRect(),
+      cs = getComputedStyle(img),
+      x0 = Math.floor(x),
+      y0 = Math.floor(y),
+      cw = Math.ceil(x + w) - x0,
+      ch = Math.ceil(y + h) - y0;
+    if (src !== url) img.src = url;
+    img._snapSrc = url;
+    Object.assign(img.style, {
+      transform: 'none',
+      left: (x0 - (p.left * k + parent.clientLeft * unit)) / unit - parseFloat(cs.marginLeft) + 'px',
+      top: (y0 - (p.top * k + parent.clientTop * unit)) / unit - parseFloat(cs.marginTop) + 'px',
+      width: cw / unit + 'px',
+      height: ch / unit + 'px'
+    });
   }
 
   reflowText() {
@@ -217,15 +287,20 @@ export class NativePanel {
         v = Math.round(v * 1e4) / 1e4;
         return v - Math.floor(v);
       },
-      fx = at((parseFloat(this.root.style.left) + b.x * this.scale) * ratio),
-      fy = at((parseFloat(this.root.style.top) - b.y * this.scale) * ratio),
+      root = this.root.getBoundingClientRect(),
+      fx = at(root.left * ratio + b.x * unit),
+      fy = at(root.top * ratio - b.y * unit),
       ox = (fx * k) / unit,
       oy = (fy * k) / unit;
     cv.width = Math.ceil(b.w * k + ox);
     cv.height = Math.ceil(b.h * k + oy);
     cv.style.width = cv.width / k + 'px';
     cv.style.height = cv.height / k + 'px';
-    cv.style.transform = `translate(${-fx / unit}px,${-fy / unit}px)`;
+    // moved onto whole device pixels in layout, which the zoomed panel lands exactly (a transform would be painted
+    // from the box's place rounded first)
+    cv.style.transform = '';
+    cv.style.left = b.x - fx / unit + 'px';
+    cv.style.top = -b.y - fy / unit + 'px';
     return (x, y) => [(x - b.x) * k + ox, (b.y - y) * k + oy];
   }
 
@@ -366,7 +441,11 @@ export class NativePanel {
         slot.img.style.width = (r?.w || 50) * scale + 'px';
         slot.img.style.height = (r?.h || 50) * scale + 'px';
       }
+      slot.img._icon = r ? icon : '';
+      slot.img._iconSrc = slot.img.getAttribute('src');
+      slot.img._iconBase = { w: (r?.w || 50) * scale, h: (r?.h || 50) * scale };
     }
+    this.queueIconSnap();
     slot.img.style.marginLeft = (slot.offset[0] || 0) + (big && !packed && r?.w >= 52 ? 22 : 0) + 'px';
     slot.img.style.marginTop = -(slot.offset[1] || 0) + (big && !packed && r?.h >= 52 ? 22 : 0) + 'px';
     const wide = big && !packed && r?.w >= 52,
