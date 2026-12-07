@@ -823,13 +823,22 @@ export class CommandBar {
       offset
     );
     if (!layer) return;
-    const box = [r.x - r.w / 2, r.y - r.h / 2, r.w, r.h];
-    layer._art = !own && !layer._additive && 'x' in image ? { button, kind, image, box } : null;
+    const box = [r.x - r.w / 2, r.y - r.h / 2, r.w, r.h],
+      art = !own && !layer._additive && 'x' in image ? { button, kind, image, box } : null,
+      key = art && [kind, image.x, image.y, image.w, image.h, ...box].join(',');
+    // The galactic bar sets its pictures again on every refresh, many times a second. The same picture in the same place
+    // keeps its snapped image: putting the stretched one back until the next frame let it show on screen in between.
+    if (art && layer._art && layer._artKey === key) return;
+    layer._art = art;
+    layer._artKey = key;
     this.placeArt(layer, box, null);
-    if (layer._art) this.queueArtSnap(layer);
+    if (art && !(layer.isConnected && this.snapArt(layer))) this.queueArtSnap(layer);
   }
 
   placeArt(layer, [x, y, w, h], url) {
+    const placed = [x, y, w, h, url].join('|');
+    if (layer._placed === placed) return;
+    layer._placed = placed;
     Object.assign(layer.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
     if (!layer._additive) layer.style.backgroundImage = url ? css(url) : `var(--${layer._art?.kind || layer.className.match(/hb-art-(\w+)/)?.[1]})`;
   }
@@ -890,6 +899,7 @@ export class CommandBar {
       cache.set(key, url);
     }
     this.placeArt(layer, [(x0 - b.left * pr) / unit, (y0 - b.top * pr) / unit, cw / unit, ch / unit], url);
+    return true;
   }
 
   readout(name) {
