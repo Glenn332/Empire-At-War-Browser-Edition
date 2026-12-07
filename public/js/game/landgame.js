@@ -4463,8 +4463,13 @@ export class LandGame {
         for (const u of state.list) u.retreating = false;
         w.retreatState = null;
       },
+      // Retreating units stay targets and take damage through the countdown, as in the original game; only the
+      // flight out takes them off the enemy's target list.
       flightStart: state => {
-        for (const u of state.list) u.retreating = true;
+        for (const u of state.list) {
+          u.retreating = true;
+          u.retreatFlight = true;
+        }
       },
       flightEnd: () => {
         w.retreatState = null;

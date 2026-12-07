@@ -60,9 +60,7 @@ export function spaceRetreat(game, cb) {
       w.retreatState = state;
       for (const e of state.list)
         for (const u of e.fighters || [e]) {
-          if (u.retreatTarget === undefined) u.retreatTarget = u.targetableUnit;
           u.holdFire = true;
-          u.targetableUnit = false;
           u.setOrder?.({ kind: 'idle' });
         }
     },
@@ -70,8 +68,6 @@ export function spaceRetreat(game, cb) {
       for (const e of state.list)
         for (const u of e.fighters || [e]) {
           u.holdFire = undefined;
-          u.targetableUnit = u.retreatTarget ?? u.targetableUnit;
-          u.retreatTarget = undefined;
         }
       w.retreatState = null;
     },
@@ -79,7 +75,10 @@ export function spaceRetreat(game, cb) {
       const d = w.retreatDir || { x: -1, y: 0 };
       for (const e of list)
         for (const u of e.fighters || [e]) {
+          // Retreating units stay targets and take damage through the countdown, as in the original game; only the
+          // flight out takes them off the enemy's target list.
           u.retreatFlight = true;
+          u.targetableUnit = false;
           u.heading = Math.atan2(d.y, d.x);
         }
     },

@@ -5477,7 +5477,7 @@ export class LandWorld {
         e.dead ||
         e === u ||
         e.cloaked ||
-        e.retreating ||
+        e.retreatFlight ||
         e.inside ||
         (auto && e.noOpportunity) ||
         e.side < 0 ||
