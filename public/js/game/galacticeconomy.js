@@ -8,7 +8,9 @@ const bonuses = new WeakMap();
 function incomeBonuses(type) {
   let list = bonuses.get(type);
   if (!list) {
-    list = type.sub('Abilities').flatMap(a => a.all('Planet_Income_Bonus_Ability'));
+    // A company's members carry their own abilities (a hero team's hero gives its income bonus).
+    const members = [type, ...[...type.list('Company_Units'), ...type.list('Squadron_Units')].map(n => db.type(n)).filter(Boolean)];
+    list = members.flatMap(t => t.sub('Abilities').flatMap(a => a.all('Planet_Income_Bonus_Ability')));
     bonuses.set(type, list);
   }
   return list;
