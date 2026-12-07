@@ -411,6 +411,18 @@ export class GalacticStoryHost extends StoryPlots {
     return out.join(';');
   }
 
+  // The story flags (TRIGGER_AI) waiting for a faction's scripts to read with Check_Story_Flag.
+  aiFlagIds(faction) {
+    return [...(this.aiFlags.get(key(faction)) || [])];
+  }
+
+  raiseAiFlags(faction, ids) {
+    const id = key(faction),
+      flags = this.aiFlags.get(id) || new Set();
+    for (const flag of ids) flags.add(flag);
+    this.aiFlags.set(id, flags);
+  }
+
   hasSide(side) {
     return this.instances.some(inst => inst.side === side && inst.state !== 'over');
   }
@@ -1359,7 +1371,7 @@ export class GalacticStoryHost extends StoryPlots {
       firstNewFleet = fleets.length;
     const record = placeStartingForce(planet, owner.__faction, t, fleets);
     if (record) {
-      markerSpawned(this.game, record, owner.__faction);
+      markerSpawned(this.game, record, owner.__faction, planet);
       record.born ??= SPAWN_BIRTH + (this.births = (this.births || 0) + 1);
       this.game.victory?.heroSpawned(t, owner.__faction);
     }

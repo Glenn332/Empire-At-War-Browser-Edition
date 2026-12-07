@@ -5,8 +5,10 @@ import { db } from '../gamedata.js';
 // at the planet last selected and takes them off the planet selected before; ships list those markers in
 // Required_Special_Structures. Each player keeps their own view of such markers here:
 //
-// - a marker a script places after one player's planet select, zoom or interface click is that player's;
-// - a player's build list counts only their own markers (and everyone's ordinary structures);
+// - a marker a script places at a player's selected planet after that player's select, zoom or interface click is
+//   that player's;
+// - a player's build list counts only their own markers of the types the scripts move with the selection (and
+//   everyone's ordinary structures and other markers);
 // - a marker the script takes off after another player's action stays in its owner's view until that owner's own
 //   next action changes their markers.
 //
@@ -38,32 +40,123 @@ export function noteInterfaceAction(game, pid, faction) {
   const views = viewsOf(game, faction);
   views.actor = pid;
   views.fresh = true;
+  views.pendingFlags = null;
+  views.removed = [];
 }
 
-// The first marker change after a player's action replaces what that player's view held.
+// The first marker change after a player's action replaces what that player's view held. When that action was a
+// click that raised story flags, those flags choose the player's interface mode (FotR's build category).
 function startChange(views) {
   if (!views.fresh) return;
   views.fresh = false;
   delete views.ghosts[views.actor];
+  const pending = views.pendingFlags;
+  views.pendingFlags = null;
+  if (pending && pending.pid === views.actor) recordMode(views, pending.pid, pending.flags);
 }
 
-export function markerSpawned(game, record, faction) {
-  if (!interfaceMarker(record) || !sharingPlayers(game, faction)) return;
+function recordMode(views, pid, flags) {
+  (views.modes ||= {})[pid] = flags.slice();
+  if (views.candidates) delete views.candidates[pid];
+  const known = (views.modeFlags ||= []);
+  for (const flag of flags) if (!known.includes(flag)) known.push(flag);
+  views.modeOf = pid;
+  // a player's earlier click that raised flags now known as a mode choice was that player's choice (picking the
+  // category already shown moves no marker, so it is only known later)
+  for (const [other, sets] of Object.entries(views.candidates || {})) {
+    const choice = sets.findLast(set => set.every(flag => known.includes(flag)));
+    if (!choice) continue;
+    views.modes[other] = choice;
+    delete views.candidates[other];
+  }
+}
+
+function rememberCandidate(views, pid, flags) {
+  const sets = ((views.candidates ||= {})[pid] ||= []).filter(set => set.join('\n') !== flags.join('\n'));
+  sets.push(flags.slice());
+  views.candidates[pid] = sets.slice(-8);
+}
+
+// After a player's scripted interface click ran. `raised` are the story flags it raised for the faction's scripts.
+// A mod script keeps one interface mode per faction (FotR's CategoryFilter holds one active build category), so each
+// player's own choice is told to the script again whenever control comes back to that player. `raise(flags)` raises
+// story flags for the faction.
+export function noteInterfaceClick(game, pid, faction, raised, raise) {
+  if (!Number.isInteger(pid) || !sharingPlayers(game, faction)) return;
   const views = viewsOf(game, faction);
-  if (!Number.isInteger(views.actor)) return;
+  if (raised.length) {
+    // a flag known to change the markers is a mode choice at once (it may already be the script's mode, and then
+    // the script moves no marker); otherwise it counts once the script answers it by changing this player's markers
+    if (raised.some(flag => views.modeFlags?.includes(flag))) recordMode(views, pid, raised);
+    else {
+      views.pendingFlags = { pid, flags: raised.slice() };
+      rememberCandidate(views, pid, raised);
+    }
+    return;
+  }
+  restoreMode(game, pid, faction, raise);
+}
+
+// Before a player's select, zoom or flag-free click is heard: when the script's mode is another player's choice,
+// raise this player's own mode flags again.
+export function restoreMode(game, pid, faction, raise) {
+  if (!Number.isInteger(pid) || !sharingPlayers(game, faction)) return;
+  const views = viewsOf(game, faction),
+    flags = views.modes?.[pid];
+  if (views.modeOf === undefined || views.modeOf === pid || !flags?.length) return;
+  raise(flags);
+  views.modeOf = pid;
+}
+
+// The planets a player last selected or zoomed into.
+function heldPlanets(views, pid) {
+  const held = views.selections[pid] || {};
+  return [held.select, held.zoom].filter(Number.isInteger);
+}
+
+// A marker placed at the acting player's selected planet is that player's. Its type becomes a view marker once the
+// scripts are seen moving the selection's markers: in answer to one action, taking a marker of the same type (or one
+// already known as a view marker) off another planet and placing this one at the acting player's planet. A type the
+// scripts also place at planets no player has selected (shipyard levels, influence, trade markers) stays shared:
+// those count for every player as before.
+export function markerSpawned(game, record, faction, planet) {
+  const pids = interfaceMarker(record) && planet && sharingPlayers(game, faction);
+  if (!pids) return;
+  const views = viewsOf(game, faction),
+    name = record.type.name.toUpperCase();
+  if (!Number.isInteger(views.actor) || !heldPlanets(views, views.actor).includes(planet.index)) {
+    // a script answering a click may still place markers at the planet the other player selected before it hears
+    // this player's own selection again
+    if (!pids.some(pid => heldPlanets(views, pid).includes(planet.index))) {
+      const shared = (views.sharedTypes ||= []);
+      if (!shared.includes(name)) shared.push(name);
+    }
+    return;
+  }
   startChange(views);
   record.viewer = views.actor;
+  const known = (views.markerTypes ||= []);
+  if (
+    !known.includes(name) &&
+    (views.removed || []).some(([index, type]) => index !== planet.index && (type === name || known.includes(type)))
+  )
+    known.push(name);
 }
 
 export function markerDespawned(game, record, planet) {
-  if (!interfaceMarker(record) || !Number.isInteger(record.viewer)) return;
-  const views = viewsOf(game, record.owner);
-  if (views.actor === record.viewer) {
-    startChange(views);
-    return;
-  }
+  if (!interfaceMarker(record)) return;
+  const views = game.galaxy.interfaceViews?.[factionKey(record.owner)];
+  if (!views) return;
+  // markers taken off since the latest player action
+  if (views.removed && views.removed.length < 64) views.removed.push([planet.index, record.type.name.toUpperCase()]);
+  if (!Number.isInteger(record.viewer)) return;
+  startChange(views);
+  if (views.actor === record.viewer) return;
   (views.ghosts[record.viewer] ||= []).push([planet.index, record.type.name]);
 }
+
+const isViewMarker = (views, name) =>
+  !!views.markerTypes?.includes(name.toUpperCase()) && !views.sharedTypes?.includes(name.toUpperCase());
 
 // The structure type names standing at a planet for one player's build list: everything when no player is named
 // or the faction is not shared, otherwise the ordinary structures, the player's own markers and the markers a
@@ -72,8 +165,11 @@ export function viewedStructureNames(galaxy, planet, owner, viewer) {
   const own = [...planet.groundStructures, ...planet.orbitalStructures].filter(u => u.owner === owner);
   const views = Number.isInteger(viewer) && galaxy?.interfaceViews?.[factionKey(owner)];
   if (!views) return own.map(u => u.type.name.toUpperCase());
-  const names = own.filter(u => !Number.isInteger(u.viewer) || u.viewer === viewer).map(u => u.type.name.toUpperCase());
-  for (const [index, name] of views.ghosts[viewer] || []) if (index === planet.index) names.push(name.toUpperCase());
+  const names = own
+    .filter(u => !Number.isInteger(u.viewer) || u.viewer === viewer || !isViewMarker(views, u.type.name))
+    .map(u => u.type.name.toUpperCase());
+  for (const [index, name] of views.ghosts[viewer] || [])
+    if (index === planet.index && isViewMarker(views, name)) names.push(name.toUpperCase());
   return names;
 }
 

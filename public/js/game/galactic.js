@@ -108,7 +108,7 @@ import {
   unitVisible,
   VIS
 } from './galacticfog.js';
-import { noteInterfaceAction, rememberSelection, restoreSelection } from './galacticviews.js';
+import { noteInterfaceAction, noteInterfaceClick, rememberSelection, restoreMode, restoreSelection } from './galacticviews.js';
 import { routeStyle, routeSettings, routeAxes } from './galacticroutes.js';
 import { placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
 import { GalacticModelFade } from './galacticfade.js';
@@ -2812,6 +2812,7 @@ export class GalacticGame {
     const faction = this.setup.players[pid].faction;
     rememberSelection(this, pid, faction, 'zoom', out ? null : i);
     noteInterfaceAction(this, pid, faction);
+    restoreMode(this, pid, faction, flags => this.story?.raiseAiFlags(faction, flags));
     this.asStorySide(pid, () => this.story?.signal(out ? 'STORY_ZOOM_OUT_PLANET' : 'STORY_ZOOM_INTO_PLANET', p.type.name));
   }
   storySelect(pid, i) {
@@ -2820,6 +2821,7 @@ export class GalacticGame {
     const faction = this.setup.players[pid].faction;
     rememberSelection(this, pid, faction, 'select', i);
     noteInterfaceAction(this, pid, faction);
+    restoreMode(this, pid, faction, flags => this.story?.raiseAiFlags(faction, flags));
     this.asStorySide(pid, () => this.story?.signal('STORY_SELECT_PLANET', p.type.name));
   }
   // Co-op on one faction: a scripted button acts on the planet the faction's scripts last heard about, so they hear
@@ -2841,12 +2843,17 @@ export class GalacticGame {
     const run = () => {
       this.uiPid = pid;
       this.restoreStorySelection(pid);
+      const faction = cfg.faction,
+        before = new Set(this.story?.aiFlagIds(faction) || []);
       try {
         if (native) this.asStorySide(pid, () => this.story?.clickGUI(name));
         else this.asStorySide(pid, () => this.scriptUI?.click(name, false, true));
       } finally {
         this.uiPid = undefined;
       }
+      // the story flags this click raised for the faction's scripts (a build-list filter choice, for one)
+      const raised = (this.story?.aiFlagIds(faction) || []).filter(flag => !before.has(flag));
+      noteInterfaceClick(this, pid, faction, raised, flags => this.story?.raiseAiFlags(faction, flags));
     };
     if (cfg.peer === 0) return run();
     const faction = this.story?.clickFaction(name);
