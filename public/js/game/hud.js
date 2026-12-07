@@ -495,6 +495,66 @@ export function hudCornerShift(scale, width, height) {
 // Zoom lays the bar out at screen size instead, so each box lands on whole device pixels and a picture drawn at its box's
 // device size shows one to one. The corner shift goes into the bar's own place: layout keeps its fraction, which the
 // snapped pictures draw in themselves.
+// Atlas backgrounds in a zoomed box drawn the way the engine draws them: each layer is sampled once from the atlas at
+// the device pixels its quad covers (atlasLayer) into one picture the size of the box's painted rectangle, which is its
+// layout rectangle with both edges rounded to whole device pixels (checked with one-pixel dots in the battle
+// encyclopedia), so the page shows it one to one instead of stretching the art from its atlas size. Handles
+// `100% 100%` and `contain` sizing, which is all the encyclopedia uses; anything else, or art not from the atlas, is
+// left as it is.
+export function snapAtlasBackgrounds(root) {
+  const pr = devicePixelRatio || 1;
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    const cs = getComputedStyle(el);
+    if (el._bgSnapped && el.style.backgroundImage !== el._bgSnapped) el._bgSource = el._bgSnapped = null;
+    const source = el._bgSource || cs.backgroundImage;
+    if (!source || source === 'none') continue;
+    const urls = [...source.matchAll(/url\("?(.*?)"?\)/g)].map(m => m[1]),
+      looks = urls.map(iconSource);
+    if (!urls.length || looks.some(l => !l)) continue;
+    const sizes = (el._bgSizes ||= cs.backgroundSize.split(',').map(v => v.trim()));
+    if (sizes.some(v => v !== '100% 100%' && v !== 'contain')) continue;
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) continue;
+    const dx = r.left * pr,
+      dy = r.top * pr,
+      w = r.width * pr,
+      h = r.height * pr,
+      X0 = Math.round(dx),
+      Y0 = Math.round(dy),
+      cw = Math.round(dx + w) - X0,
+      ch = Math.round(dy + h) - Y0;
+    if (cw <= 0 || ch <= 0 || cw * ch > 4e6) continue;
+    const key = [source, sizes.join(), (dx - X0).toFixed(3), (dy - Y0).toFixed(3), w.toFixed(3), h.toFixed(3), cw, ch].join('|'),
+      cache = (snapAtlasBackgrounds.cache ||= new Map());
+    let url = cache.get(key);
+    if (url === undefined) {
+      const cv = document.createElement('canvas');
+      cv.width = cw;
+      cv.height = ch;
+      const ctx = cv.getContext('2d');
+      // CSS paints the first layer on top
+      for (let i = looks.length - 1; i >= 0; i--) {
+        const a = iconCanvasRect(looks[i].name);
+        let [qx, qy, qw, qh] = [dx - X0, dy - Y0, w, h];
+        if ((sizes[i] || sizes[0]) === 'contain' && a?.w && a?.h) {
+          const k = Math.min(w / a.w, h / a.h);
+          [qw, qh] = [a.w * k, a.h * k];
+          [qx, qy] = [qx + (w - qw) / 2, qy + (h - qh) / 2];
+        }
+        const layer = atlasLayer(looks[i].name, qx, qy, qw, qh, looks[i].tint ? [...looks[i].tint, 1] : null);
+        if (layer) ctx.drawImage(layer.canvas, layer.x, layer.y);
+      }
+      url = cv.toDataURL();
+      if (cache.size > 300) cache.clear();
+      cache.set(key, url);
+    }
+    el._bgSource = source;
+    el.style.backgroundImage = `url("${url}")`;
+    el.style.backgroundSize = '100% 100%';
+    el._bgSnapped = el.style.backgroundImage;
+  }
+}
+
 export function placeHudRoot(root, scale, width, height) {
   const [x, y] = hudCornerShift(scale, width, height);
   Object.assign(root.style, { transform: '', translate: '', zoom: scale, left: x / scale + 'px', bottom: -y / scale + 'px' });
@@ -625,9 +685,9 @@ export class CommandBar {
     win.style.top = 106 * s + 'px';
     const info = document.getElementById('encyc'),
       help = this.helpAt;
-    info.style.transform = `scale(${s})`;
-    info.style.left = help.x * s + 'px';
-    info.style.bottom = help.y * s + 'px';
+    // zoom, not a transform, like the bar (placeHudRoot): its own left and bottom are zoomed too
+    Object.assign(info.style, { transform: '', zoom: s, left: help.x + 'px', bottom: help.y + 'px' });
+    this.queueInfoSnap();
     info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - help.y - 4) + 'px');
     side.style.right = 2 * s + 'px';
     side.style.top = 61 * s + 'px';
@@ -1562,6 +1622,7 @@ export class CommandBar {
     const box = this.info;
     if (this.infoKey === key) {
       box.classList.remove('hidden');
+    this.queueInfoSnap();
       if (builder) this.infoWhy(type, builder);
       return;
     }
@@ -1608,7 +1669,7 @@ export class CommandBar {
     box.innerHTML = `<div class="etop"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
       <div class="ebody"><div class="eclass"><span></span><span class="eabil"></span></div><div class="eline"></div>
       <p class="etext"></p><p class="ewhy"></p>
-      <div class="eagainst"><div class="good"><em></em><div class="eframe"></div></div><div class="bad"><em></em><div class="eframe"></div></div></div></div>`;
+      <div class="eagainst"><div class="good"><em></em><div class="eframe"><s></s></div></div><div class="bad"><em></em><div class="eframe"><s></s></div></div></div></div>`;
     const q = sel => box.querySelector(sel);
     q('.etop').style.backgroundImage = css(iconUrl('e_topbar.tga'));
     q('.eicon').style.backgroundImage = css(iconUrl(iconNameFor(type)));
@@ -1644,6 +1705,7 @@ export class CommandBar {
     if (!good.length && !bad.length) q('.eagainst').style.display = 'none';
     if (builder) this.infoWhy(type, builder);
     box.classList.remove('hidden');
+    this.queueInfoSnap();
   }
 
   showWeather(m) {
@@ -1662,6 +1724,7 @@ export class CommandBar {
     q('.eline').style.backgroundImage = css(iconUrl('e_line.tga'));
     q('.etext').textContent = db.t(m.desc);
     box.classList.remove('hidden');
+    this.queueInfoSnap();
   }
 
   showAbility(rec) {
@@ -1681,12 +1744,24 @@ export class CommandBar {
     q('.eline').style.backgroundImage = css(iconUrl('e_line.tga'));
     q('.etext').textContent = def.description || '';
     box.classList.remove('hidden');
+    this.queueInfoSnap();
+  }
+
+  queueInfoSnap() {
+    if (this._infoSnapFrame) return;
+    this._infoSnapFrame = requestAnimationFrame(() => {
+      this._infoSnapFrame = 0;
+      if (this.info?.isConnected && !this.info.classList.contains('hidden')) snapAtlasBackgrounds(this.info);
+    });
   }
 
   infoWhy(type, builder) {
     const why = this.world.cantBuild(builder, type, this.player);
     const w = this.info.querySelector('.ewhy');
-    if (w) w.textContent = why || '';
+    if (w && w.textContent !== (why || '')) {
+      w.textContent = why || '';
+      this.queueInfoSnap();
+    }
   }
 
   hideInfo() {
@@ -1764,6 +1839,7 @@ export class CommandBar {
     p.textContent = text;
     if (c.length >= 3) p.style.color = `rgb(${c[0]},${c[1]},${c[2]})`;
     box.classList.remove('hidden');
+    this.queueInfoSnap();
     this.hintUntil = performance.now() + seconds * 1000;
   }
 

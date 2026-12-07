@@ -1525,8 +1525,8 @@ body:not(.original-hud) .heroframe {
   display: flex;
   position: relative;
 }
-#encyc .eframe::before {
-  content: '';
+/* a real element, not ::before, so its art can be drawn one to one (snapAtlasBackgrounds) */
+#encyc .eframe > s {
   position: absolute;
   inset: 0;
   background: var(--frame) center/100% 100% no-repeat;
@@ -1537,8 +1537,8 @@ body:not(.original-hud) .heroframe {
 #encyc .bad .eframe {
   background: #a31812;
 }
-#encyc .good .eframe::before,
-#encyc .bad .eframe::before {
+#encyc .good .eframe > s,
+#encyc .bad .eframe > s {
   mix-blend-mode: multiply;
   opacity: 0.9;
 }
