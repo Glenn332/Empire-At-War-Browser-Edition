@@ -316,6 +316,11 @@ export class UI {
     on(window, 'keyup', e => {
       this.keys.delete(e.code);
       if (this.liveScoreKey === e.code) this.holdLiveScoreboard('key', false);
+      // (macOS sends no keyup for a key let go while Cmd is held: a pilot's held keys all go up with Cmd)
+      if (e.key === 'Meta' && (this.ctl?.battlefront || this.world?.starfighterMode)) {
+        if (this.liveScoreHeld?.has('key')) this.holdLiveScoreboard('key', false);
+        this.keys.clear();
+      }
     });
     on(window, 'blur', () => {
       if (this.liveScoreHeld?.has('key')) this.holdLiveScoreboard('key', false);
