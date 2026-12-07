@@ -4,6 +4,10 @@ import { loadALO } from '../alo.js';
 import { loadParticles } from '../particles.js';
 import { basisOf } from '../particlesim.js';
 
+// Seen from the cockpit it is fired from, a bolt's glow is drawn once the bolt is this many times the glow's half
+// width from the view. Nearer, it would fill the middle of it.
+const GLOW_CLEAR = 16;
+
 export class ShotModels {
   constructor(scene) {
     this.scene = scene;
@@ -15,15 +19,22 @@ export class ShotModels {
     let look = P._shotModel;
     if (look === undefined) {
       const file = P.num('Projectile_Custom_Render', 0) > 0 ? '' : P.str('Space_Model_Name');
-      look = P._shotModel = file ? { file: file.toUpperCase(), scale: P.num('Scale_Factor', 1) } : null;
+      look = P._shotModel = file ? { file: file.toUpperCase(), scale: P.num('Scale_Factor', 1), ready: undefined, owner: null } : null;
     }
     if (!look) return null;
+    if (look.owner === this && look.ready !== undefined) return look.ready;
     const f = look.file;
     if (!this.byFile.has(f)) {
       this.byFile.set(f, null);
       this.load(f);
+      return null;
     }
-    return this.byFile.get(f);
+    const got = this.byFile.get(f);
+    if (got !== null) {
+      look.owner = this;
+      look.ready = got;
+    }
+    return got;
   }
 
   async load(file) {
@@ -48,6 +59,9 @@ export class ShotModels {
         }
       }
       for (const [mat, meshes] of byMat) parts.push(this.pool(mat, meshes));
+      // (the parts round a bolt's bright centre, its narrowest, are its glow)
+      const core = Math.min(...parts.map(p => p.half));
+      for (const p of parts) p.glow = p.half > core * 1.5;
       for (const px of inst.proxies) {
         if (px.hidden) continue;
         const e = px.bone.matrixWorld.elements;
@@ -56,7 +70,10 @@ export class ShotModels {
     }
     const files = await Promise.all(proxies.map(px => Promise.resolve(loadParticles(px.name)).catch(() => null)));
     const live = proxies.filter((px, i) => files[i]);
-    this.byFile.set(file, parts.length || live.length ? { parts, proxies: live } : null);
+    // (reach: how far its parts reach from the shot's place, at a scale of 1)
+    const reach = Math.max(0, ...parts.map(p => p.reach));
+    // (core: its parts without the glow, as far ship bolts are drawn: render.js)
+    this.byFile.set(file, parts.length || live.length ? { parts, core: parts.filter(p => !p.glow), proxies: live, reach } : null);
   }
 
   pool(mat, meshes) {
@@ -100,7 +117,12 @@ export class ShotModels {
     const geo = new THREE.BufferGeometry();
     for (const k of names) geo.setAttribute(k, new THREE.BufferAttribute(out[k], meshes[0].geometry.attributes[k].itemSize));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
-    const p = { geo, mat, order: meshes[0].renderOrder, n: 0, cap: 0, im: null };
+    // how far it reaches to the side of the shot's path
+    let half = 0;
+    for (let i = 0; i < nv; i++) half = Math.max(half, Math.hypot(out.position[i * 3], out.position[i * 3 + 2]));
+    geo.computeBoundingSphere();
+    const bs = geo.boundingSphere,
+      p = { geo, mat, order: meshes[0].renderOrder, n: 0, cap: 0, im: null, half, glow: false, reach: bs.center.length() + bs.radius };
     this.size(p, 64);
     this.pools.push(p);
     return p;
@@ -130,11 +152,12 @@ export class ShotModels {
     for (const p of this.pools) p.n = 0;
   }
 
-  add(parts, scale, x, y, z, dx, dy, dz) {
+  // `view` is how far the shot is from the cockpit it was fired from, when seen from there.
+  add(parts, scale, x, y, z, dx, dy, dz, view = Infinity) {
     let ux = -dz * dx,
       uy = -dz * dy,
       uz = 1 - dz * dz;
-    const ul = Math.hypot(ux, uy, uz);
+    const ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
     if (ul < 1e-4) {
       ux = 1;
       uy = 0;
@@ -155,6 +178,7 @@ export class ShotModels {
       c2 = uz * scale;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
+      if (p.glow && view < p.half * scale * GLOW_CLEAR) continue;
       if (p.n === p.cap) this.size(p, p.cap * 2);
       const o = p.im.instanceMatrix.array,
         k = p.n++ * 16;

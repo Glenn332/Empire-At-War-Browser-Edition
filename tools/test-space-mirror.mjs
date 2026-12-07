@@ -214,7 +214,9 @@ const simOnly = {
     'hyper.f',
     'hyper.tx',
     'hyper.ty',
-    'hyper.h'
+    'hyper.h',
+    '_sepSeq',
+    'lastHitByPilot'
   ],
   squad: [
     'huntTimer',

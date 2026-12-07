@@ -2,11 +2,18 @@ import { LOBBY } from './deploy.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const DIRECT_TIMEOUT = 8000;
+// A Starfighter link on the relay tries for a direct one again after each of these (ms), then stays on the relay.
+const RETRY_DIRECT = [20000, 40000, 80000, 120000, 120000];
 const PING_EVERY = 25000;
+// (how long a joined page waits to hear its host after the lobby closed the room, before taking the host as gone)
+const ROOMLESS_QUIET = 8000;
 const PART = 20000,
   MAX_PARTS = 4000,
+  // (only the host sends big messages, such as a saved battle: anyone else's is a few pieces at most)
+  PEER_PARTS = 8,
   MAX_OPEN_PARTS = 4,
-  FAST_MAX = 15000;
+  FAST_MAX = 15000,
+  FAST_BACKLOG = 256 * 1024;
 // a gated host hears only 'hello' from a peer it has not admitted, and drops it if it isn't admitted in time
 const ADMIT_WAIT = 120000,
   PASSWORD_TRIES = 5;
@@ -112,38 +119,99 @@ class Link {
   constructor(session, peer, initiator) {
     this.session = session;
     this.peer = peer;
+    this.initiator = initiator;
     this.mode = 'connecting';
     this.queue = [];
-    this.pc = new RTCPeerConnection({ iceServers: STUN });
-    this.pc.onicecandidate = e => {
-      if (e.candidate) this.signal({ ice: e.candidate.toJSON() });
-    };
-    this.pc.onconnectionstatechange = () => {
-      const st = this.pc.connectionState;
-      if (st === 'failed' && this.mode === 'connecting') this.useRelay();
-      else if ((st === 'failed' || st === 'closed') && this.mode === 'direct') this.session.lost(this.peer);
-    };
-    if (initiator) {
-      this.attach(this.pc.createDataChannel('game', { ordered: true }));
-      this.attachFast(this.pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
-      this.pc
-        .createOffer()
-        .then(o => this.pc.setLocalDescription(o))
-        .then(() => this.signal({ sdp: this.pc.localDescription.toJSON() }))
-        .catch(() => this.useRelay());
-    } else {
-      this.pc.ondatachannel = e => (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel));
+    // which try at a direct connection this is (0, the first), and how many tries the relay has had
+    this.gen = 0;
+    this.tries = 0;
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.pc = null;
+      queueMicrotask(() => this.useRelay());
+      return;
     }
+    this.openPc();
     this.timer = setTimeout(() => {
       if (this.mode === 'connecting') this.useRelay();
     }, DIRECT_TIMEOUT);
   }
 
+  // A peer connection for this try: the joined page (the initiator) opens the channels and makes the offer.
+  openPc() {
+    const pc = (this.pc = new RTCPeerConnection({ iceServers: STUN }));
+    pc.onicecandidate = e => {
+      if (e.candidate && pc === this.pc) this.signal({ ice: e.candidate.toJSON() });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc !== this.pc) return;
+      const st = pc.connectionState;
+      if (st === 'failed' && this.mode === 'connecting') this.useRelay();
+      else if (st === 'failed' && this.mode === 'direct') this.fallBack();
+      else if (st === 'failed' && this.mode === 'relay') this.retryFailed();
+      else if (st === 'closed' && this.mode === 'direct') this.session.lost(this.peer);
+    };
+    if (this.initiator) {
+      this.attach(pc.createDataChannel('game', { ordered: true }));
+      this.attachFast(pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
+      pc.createOffer()
+        .then(o => pc.setLocalDescription(o))
+        .then(() => pc === this.pc && this.signal({ sdp: pc.localDescription.toJSON() }))
+        .catch(() => (this.mode === 'relay' ? this.retryFailed() : this.useRelay()));
+    } else {
+      pc.ondatachannel = e => pc === this.pc && (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel));
+    }
+  }
+
+  // On the relay in a Starfighter battle: the joined page tries for a direct link again after the next delay.
+  retryLater() {
+    if (typeof RTCPeerConnection === 'undefined' || !this.initiator || !this.session.watchHost || this.mode !== 'relay' || this.tries >= RETRY_DIRECT.length) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.retry(), RETRY_DIRECT[this.tries++]);
+  }
+
+  retry() {
+    if (this.mode !== 'relay' || this.session.closing) return;
+    this.gen++;
+    this.openPc();
+    clearTimeout(this.retryGiveUp);
+    this.retryGiveUp = setTimeout(() => this.retryFailed(), DIRECT_TIMEOUT);
+  }
+
+  retryFailed() {
+    clearTimeout(this.retryGiveUp);
+    if (this.mode !== 'relay') return;
+    try {
+      this.pc?.close();
+    } catch {}
+    this.retryLater();
+  }
+
+  // A try's channel opened while on the relay: the link is direct from now on (the battle's numbered news mends anything
+  // the two ways delivered out of turn).
+  upgrade() {
+    if (this.mode !== 'relay') return;
+    clearTimeout(this.retryGiveUp);
+    this.mode = 'direct';
+    this.tries = 0;
+    this.session.emit('link', this.peer, 'direct');
+  }
+
   signal(d) {
-    this.session.out({ t: 'to', to: this.peer, d: { rtc: d } });
+    this.session.out({ t: 'to', to: this.peer, d: { rtc: { ...d, g: this.gen } } });
   }
 
   async onSignal(d) {
+    if (typeof RTCPeerConnection === 'undefined') return;
+    // (an offer of a later try, while on the relay, gets a fresh connection; a signal of an earlier try is dropped)
+    const g = d.g || 0;
+    if (g > this.gen && !this.initiator && this.mode === 'relay' && d.sdp?.type === 'offer') {
+      this.gen = g;
+      try {
+        this.pc?.close();
+      } catch {}
+      this.openPc();
+    }
+    if (g !== this.gen || !this.pc) return;
     try {
       if (d.sdp) {
         await this.pc.setRemoteDescription(d.sdp);
@@ -160,20 +228,28 @@ class Link {
   attach(dc) {
     this.dc = dc;
     dc.onopen = () => {
-      if (this.mode !== 'relay') this.ready('direct');
+      if (dc !== this.dc) return;
+      if (this.mode === 'relay') this.upgrade();
+      else this.ready('direct');
     };
     dc.onmessage = e => {
       const m = parse(e.data);
       if (m !== undefined) this.session.receive(this.peer, m);
     };
     dc.onclose = () => {
-      if (this.mode === 'direct') this.session.lost(this.peer);
+      if (dc !== this.dc || this.mode !== 'direct') return;
+      const st = this.pc.connectionState;
+      // (in a Starfighter battle any channel that closes under a link falls back: the peer's page may still be there)
+      if (st === 'failed' || st === 'disconnected' || this.session.watchHost) this.fallBack();
+      else this.session.lost(this.peer);
     };
   }
 
   attachFast(dc) {
     this.fast = dc;
+    dc.binaryType = 'arraybuffer';
     dc.onmessage = e => {
+      if (e.data instanceof ArrayBuffer) return this.session.receiveBytes(this.peer, e.data);
       const m = parse(e.data);
       if (m !== undefined) this.session.receive(this.peer, m);
     };
@@ -181,8 +257,37 @@ class Link {
 
   sendFast(msg) {
     const s = this.fast && this.mode === 'direct' && this.fast.readyState === 'open' ? JSON.stringify(msg) : null;
-    if (s && s.length <= FAST_MAX) this.fast.send(s);
-    else this.send(msg);
+    if (s && s.length <= FAST_MAX) {
+      if (!this.session.watchHost) return this.fast.send(s);
+      // (in a starfighter battle an unordered message a backed-up channel would deliver late is worth nothing: the next
+      // one replaces it)
+      if (this.fast.bufferedAmount > FAST_BACKLOG) return;
+      try {
+        this.fast.send(s);
+      } catch {}
+    } else this.send(msg);
+  }
+
+  // Sends `bytes` on the fast channel, or, where that cannot take them, the message `text()` makes instead.
+  sendBytes(bytes, text) {
+    if (!this.fast || this.mode !== 'direct' || this.fast.readyState !== 'open' || bytes.byteLength > FAST_MAX) return this.send(text());
+    // (as for sendFast: late is worth nothing)
+    if (this.fast.bufferedAmount > FAST_BACKLOG) return;
+    try {
+      this.fast.send(bytes);
+    } catch {}
+  }
+
+  // A direct link that failed after it was working: in a Starfighter battle (watchHost), carry on over the relay, if the
+  // peer is still in the lobby and this page still has it and its room. The peer is told, as when a link is set up over
+  // the relay. Anywhere else the peer is lost.
+  fallBack() {
+    if (this.mode !== 'direct') return;
+    const S = this.session;
+    // (a joined page whose lobby socket is down still falls back: what it sends waits for the socket to come back)
+    if (!S.watchHost || S.roomless || S.closing || S.leftLobby.has(this.peer) || (S.host && S.ws?.readyState !== 1)) return S.lost(this.peer);
+    this.forceRelay();
+    S.out({ t: 'to', to: this.peer, d: { relay: true } });
   }
 
   useRelay() {
@@ -196,9 +301,10 @@ class Link {
     if (this.mode !== 'direct') return;
     this.mode = 'relay';
     try {
-      this.pc.close();
+      this.pc?.close();
     } catch {}
     this.session.emit('link', this.peer, 'relay');
+    this.retryLater();
   }
 
   ready(mode) {
@@ -207,11 +313,12 @@ class Link {
     this.mode = mode;
     if (mode === 'relay')
       try {
-        this.pc.close();
+        this.pc?.close();
       } catch {}
     for (const m of this.queue) this.send(m);
     this.queue = [];
     this.session.emit('link', this.peer, mode);
+    if (mode === 'relay') this.retryLater();
   }
 
   send(msg) {
@@ -230,15 +337,22 @@ class Link {
   }
 
   sendText(s) {
-    if (this.mode === 'direct' && this.dc?.readyState === 'open') this.dc.send(s);
+    if (this.mode === 'direct' && this.dc?.readyState === 'open')
+      try {
+        this.dc.send(s);
+      } catch (e) {
+        console.warn('[net] send', e);
+      }
     else this.session.out({ t: 'to', to: this.peer, d: { m: s } });
   }
 
   close() {
     clearTimeout(this.timer);
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.retryGiveUp);
     try {
       this.dc?.close();
-      this.pc.close();
+      this.pc?.close();
     } catch {}
     this.mode = 'closed';
   }
@@ -255,6 +369,7 @@ export class NetSession extends Emitter {
     this.host = false;
     this.parts = 0;
     this.pieces = new Map();
+    this.leftLobby = new Set();
     this.admitted = new Set();
     this.waits = new Map();
     this.tries = new Map();
@@ -323,7 +438,20 @@ export class NetSession extends Emitter {
   roomGone() {
     if (this.closing) return;
     if (!this.host && this.links.get(0)?.direct()) {
+      // The lobby closes a room when its host leaves, or when it has lost the host's connection to the lobby alone.
+      // Play goes on over the direct link. A Starfighter battle (watchHost: its host is heard many times a second)
+      // takes ROOMLESS_QUIET without a word from the host as the host having gone, or quietFor (sfnet.js) while a
+      // battle loads, as the host says nothing then.
       this.roomless = true;
+      if (!this.watchHost) return;
+      clearInterval(this.roomlessTimer);
+      this.roomlessTimer = setInterval(() => {
+        if (this.closing) return clearInterval(this.roomlessTimer);
+        if (performance.now() - (this.heardHost || 0) < (this.quietFor || ROOMLESS_QUIET)) return;
+        clearInterval(this.roomlessTimer);
+        this.closing = true;
+        this.emit('closed', 'host left');
+      }, 1000);
       return;
     }
     this.closing = true;
@@ -341,6 +469,7 @@ export class NetSession extends Emitter {
       this.emit('join', msg.id, msg.name);
     } else if (msg.t === 'leave' && this.host) {
       if (msg.bye || !this.links.get(msg.id)?.direct()) this.lost(msg.id);
+      else this.leftLobby.add(msg.id);
     } else if (msg.t === 'closed') this.roomGone();
     else if (msg.t === 'listing') this.emit('listing', !!msg.ok, String(msg.why || ''));
     else if (msg.t === 'from') {
@@ -356,19 +485,34 @@ export class NetSession extends Emitter {
     }
   }
 
+  // Bytes from a peer (sendBytes): the 'bytes' event, for whoever knows what is in them.
+  receiveBytes(from, buf) {
+    if (from === 0) this.heardHost = performance.now();
+    if ((this.gated && !this.admitted.has(from)) || buf.byteLength > FAST_MAX) return;
+    this.emit('bytes', from, buf);
+  }
+
   receive(from, msg) {
+    if (from === 0) this.heardHost = performance.now();
     if (this.gated && !this.admitted.has(from) && (!msg || msg._part !== undefined || msg.k !== 'hello')) return;
     if (msg && msg._part !== undefined) {
       // a peer's split message: bound its size and how many are open at once, so a bad peer can't eat memory
       const n = msg.n,
         key = from + ':' + msg._part;
       const i = msg.i;
-      if (!Number.isInteger(n) || n < 2 || n > MAX_PARTS || !Number.isInteger(i) || i < 0 || i >= n) return;
+      // (in a starfighter battle, watchHost, only the host sends big messages)
+      if (!Number.isInteger(n) || n < 2 || n > (from === 0 || !this.watchHost ? MAX_PARTS : PEER_PARTS) || !Number.isInteger(i) || i < 0 || i >= n) return;
       if (typeof msg.s !== 'string' || msg.s.length > PART) return;
       let got = this.pieces.get(key);
       if (!got) {
         const open = [...this.pieces.keys()].filter(k => k.startsWith(from + ':'));
-        if (open.length >= MAX_OPEN_PARTS) this.pieces.delete(open[0]);
+        if (open.length >= MAX_OPEN_PARTS) this.pieces.delete(open.shift());
+        // (all of a peer's open split messages together: no more pieces than the largest one message may have)
+        let held = open.reduce((t, k) => t + this.pieces.get(k).n, 0);
+        while (this.watchHost && open.length && held + n > MAX_PARTS) {
+          held -= this.pieces.get(open[0]).n;
+          this.pieces.delete(open.shift());
+        }
         this.pieces.set(key, (got = { n, have: 0, s: new Array(n) }));
       }
       // each piece once, by its index: a repeated or out-of-range piece can't grow the buffer
@@ -387,6 +531,8 @@ export class NetSession extends Emitter {
     if (!link) return;
     link.close();
     this.links.delete(peer);
+    this.leftLobby.delete(peer);
+    for (const k of [...this.pieces.keys()]) if (k.startsWith(peer + ':')) this.pieces.delete(k);
     this.admitted.delete(peer);
     this.tries.delete(peer);
     clearTimeout(this.waits.get(peer));
@@ -403,6 +549,9 @@ export class NetSession extends Emitter {
   }
   sendFast(peer, msg) {
     this.links.get(peer)?.sendFast(msg);
+  }
+  sendBytes(peer, bytes, text) {
+    this.links.get(peer)?.sendBytes(bytes, text);
   }
   broadcast(msg, except = null) {
     for (const [p, l] of this.links) if (p !== except && (!this.gated || this.admitted.has(p))) l.send(msg);
@@ -446,6 +595,7 @@ export class NetSession extends Emitter {
   }
 
   close() {
+    clearInterval(this.roomlessTimer);
     if (this.closing && !this.links.size) return;
     this.closing = true;
     this.ping?.stop();

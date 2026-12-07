@@ -10,7 +10,8 @@ const FILES = [
   'HeroEquations'
 ];
 const SETS = ['BasicOffensiveSpaceSet', 'AI_GoalSet_Underworld_Space'];
-const LEVELS = { easy: 'Easy', medium: 'Normal', hard: 'Hard' };
+// (a Starfighter battle's Hardcore is Hard here)
+const LEVELS = { easy: 'Easy', medium: 'Normal', hard: 'Hard', hardcore: 'Hard' };
 
 const BRAINS = new Map();
 export async function loadSpaceBrain(faction = null, playerTypeName = null) {

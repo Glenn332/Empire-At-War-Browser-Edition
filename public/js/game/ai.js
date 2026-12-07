@@ -38,7 +38,8 @@ export class SkirmishAI {
   constructor(world, player, difficulty = 'medium', brain = undefined) {
     this.world = world;
     this.player = player;
-    this.cfg = DIFFICULTY[difficulty] || DIFFICULTY.medium;
+    // (a Starfighter battle's Hardcore plays as Hard here: aidifficulty.js has its pilots)
+    this.cfg = DIFFICULTY[difficulty === 'hardcore' ? 'hard' : difficulty] || DIFFICULTY.medium;
     this.difficulty = difficulty;
     this.timer = 2 + simRandom() * 2;
     this.waveSize = this.cfg.waveBase;

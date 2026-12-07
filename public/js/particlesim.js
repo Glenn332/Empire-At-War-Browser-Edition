@@ -206,6 +206,7 @@ class System {
     this.points = opts.points || null;
     this.basis = opts.basis || null;
     this.scale = opts.scale || 1;
+    this.forceLocal = !!opts.local;
     this.slot = opts.slot ?? -1;
     this.density = 1;
     this.near = true;
@@ -430,7 +431,7 @@ class System {
     p.cg = e.greyRand ? p.cr : (Math.random() * e.randColor[1] * 100) | 0;
     p.cb = e.greyRand ? p.cr : (Math.random() * e.randColor[2] * 100) | 0;
     if (e.staticRot) p.angle = e.tracks[6][0] * TAU * (1 + (Math.random() * 2 - 1) * e.randRot);
-    if (e.objectSpace && !at) {
+    if ((e.objectSpace || this.forceLocal) && !at) {
       p.x = lx;
       p.y = ly;
       p.z = lz;
@@ -486,7 +487,7 @@ class System {
       p.ry = sr * rx + cr * ry;
       p.rz = rz;
     }
-    p.world = !e.objectSpace || !!at;
+    p.world = !(e.objectSpace || this.forceLocal) || !!at;
     s.parts.push(p);
     this.sim.total++;
   }
@@ -668,13 +669,22 @@ class System {
         );
         if (stretch && added) {
           let vx = p.vx + p.rx,
-            vy = p.vy + p.ry;
-          if (!p.world) {
+            vy = p.vy + p.ry,
+            vz = p.vz + p.rz;
+          if (!p.world && this.forceLocal) {
+            const lx = vx * co + vz * so,
+              lz0 = vz * co - vx * so,
+              ly = vy * cq + lz0 * sq;
+            vz = lz0 * cq - vy * sq;
+            vx = cr * lx - sr * ly;
+            vy = sr * lx + cr * ly;
+          } else if (!p.world) {
+            // (as the game's own: turned with the heading only)
             const t = vx;
             vx = cr * t - sr * vy;
             vy = sr * t + cr * vy;
           }
-          batch.stretchLast(vx * sk, vy * sk, (p.vz + p.rz) * sk, stretch);
+          batch.stretchLast(vx * sk, vy * sk, vz * sk, stretch);
         }
       }
     }
@@ -769,7 +779,7 @@ export class ParticleSim {
       s.density = frames[i + 10];
       s.near = frames[i + 21] !== 0;
       f.energy = frames[i + 22];
-      f.pitch = frames[i + 23];
+      f.pitch = frames[i + 23] || 0;
       if (frames[i + 11] !== 1) s.emitting = false;
     }
     for (const b of this.batches.values()) b.count = 0;

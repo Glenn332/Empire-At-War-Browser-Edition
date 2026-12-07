@@ -19,6 +19,18 @@ const HEADING = 3,
 const kept = value => (value === undefined ? NaN : value);
 const givenBack = value => (value !== value ? undefined : value);
 
+// Whether two poses of a climbing or diving craft are written different ways round at the top or bottom of a loop: a
+// craft's heading, pitch and roll name its turn with the pitch kept within a quarter turn of level, so as its nose goes
+// past straight up (or down) the heading and roll jump half round. Such a jump, with the pitch near the vertical on
+// both sides, is that, not a turn. The same pose the other way round is heading + PI, (+-PI) - pitch, roll + PI.
+const POLE_PITCH = 0.9,
+  POLE_TURN = Math.PI * 0.65;
+export function poleFlipped(h0, p0, h1, p1) {
+  if (!(Math.abs(p0) > POLE_PITCH && Math.abs(p1) > POLE_PITCH) || Math.sign(p0) !== Math.sign(p1)) return false;
+  const d = Math.atan2(Math.sin(h1 - h0), Math.cos(h1 - h0));
+  return Math.abs(d) > POLE_TURN;
+}
+
 export class UnitPoses {
   constructor() {
     this.values = new Float64Array(1024 * ROW);
@@ -94,9 +106,10 @@ export class UnitPoses {
       values[row + CURRENT + ROLL] = roll;
       // Fighters climb and dive; in Battlefront mode capital ships pitch their nose too, so every unit keeps its pitch.
       const pitch = unit.pitch || 0;
+      if (!unit.isFighter && !pitch && !values[row + CURRENT_PITCH] && !values[row + PREVIOUS_PITCH]) continue;
       values[row + PREVIOUS_PITCH] = first ? pitch : values[row + CURRENT_PITCH];
       values[row + CURRENT_PITCH] = pitch;
-      if (unit.flip) {
+      if (unit.isFighter && unit.flip) {
         // the fighter flew over the top: it is shown turning on from the mirrored pose
         unit.flip = false;
         values[row + PREVIOUS + HEADING] += values[row + PREVIOUS + HEADING] > 0 ? -Math.PI : Math.PI;
@@ -125,20 +138,24 @@ export class UnitPoses {
         currentRoll = values[row + CURRENT + ROLL],
         previousX = values[row + PREVIOUS],
         previousY = values[row + PREVIOUS + 1],
-        previousZ = values[row + PREVIOUS + 2],
-        previousHeading = values[row + PREVIOUS + HEADING],
-        previousRoll = values[row + PREVIOUS + ROLL];
+        previousZ = values[row + PREVIOUS + 2];
+      let previousHeading = values[row + PREVIOUS + HEADING],
+        previousRoll = values[row + PREVIOUS + ROLL],
+        previousPitch = values[row + PREVIOUS_PITCH];
+      const currentPitch = values[row + CURRENT_PITCH];
       if (
         previousX === currentX &&
         previousY === currentY &&
         previousZ === currentZ &&
         previousHeading === currentHeading &&
         previousRoll === currentRoll &&
+        previousPitch === currentPitch &&
         currentX === unit.x &&
         currentY === unit.y &&
         currentZ === unit.z &&
         currentHeading === unit.heading &&
-        currentRoll === (unit.roll || 0)
+        currentRoll === (unit.roll || 0) &&
+        currentPitch === (unit.pitch || 0)
       ) {
         if (unit.wasShown) {
           unit.wasShown = false;
@@ -151,14 +168,25 @@ export class UnitPoses {
       values[row + TRUE + 2] = unit.z;
       values[row + TRUE + HEADING] = unit.heading;
       values[row + TRUE + ROLL] = kept(unit.roll);
+      // (over the top of a loop, or under its bottom, the same pose is written the other way round: heading and roll
+      // turned half round and the pitch mirrored past the vertical. Drawn between the two ways it would spin the craft
+      // through a wild half turn for a frame: the previous pose is put the same way round as the current first.)
+      if ((currentPitch || previousPitch) && poleFlipped(previousHeading, previousPitch, currentHeading, currentPitch)) {
+        previousHeading += Math.PI;
+        previousPitch = (previousPitch >= 0 ? Math.PI : -Math.PI) - previousPitch;
+        previousRoll += Math.PI;
+      }
       let turn = currentHeading - previousHeading;
       if (turn > Math.PI) turn -= 2 * Math.PI;
       else if (turn < -Math.PI) turn += 2 * Math.PI;
+      let rollDiff = currentRoll - previousRoll;
+      if (rollDiff > Math.PI) rollDiff -= 2 * Math.PI;
+      else if (rollDiff < -Math.PI) rollDiff += 2 * Math.PI;
       const x = (unit.x = values[row + SHOWN] = previousX + (currentX - previousX) * part),
         y = (unit.y = values[row + SHOWN + 1] = previousY + (currentY - previousY) * part),
         z = (unit.z = values[row + SHOWN + 2] = previousZ + (currentZ - previousZ) * part);
       const heading = (unit.heading = values[row + SHOWN + HEADING] = previousHeading + turn * part),
-        roll = (unit.roll = values[row + SHOWN + ROLL] = previousRoll + (currentRoll - previousRoll) * part);
+        roll = (unit.roll = values[row + SHOWN + ROLL] = previousRoll + rollDiff * part);
       const object = unit.obj,
         e = object.matrix.elements,
         scale = object.scale.x,
@@ -166,8 +194,6 @@ export class UnitPoses {
         ca = Math.cos(angle) * scale,
         sa = Math.sin(angle) * scale;
       object.position.set(x, y, z);
-      const currentPitch = values[row + CURRENT_PITCH],
-        previousPitch = values[row + PREVIOUS_PITCH];
       if (currentPitch || previousPitch) {
         // A climbing or diving fighter: heading, then pitch, then roll, written straight into the matrix. Thousands of
         // fighters turn every frame, and building each one's quaternion first cost more than the rest of this loop.

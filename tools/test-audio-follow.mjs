@@ -204,3 +204,143 @@ await settle();
 assert.equal(context.panners.length, speakersBefore, 'but flat as the original, without a panner');
 assert.equal(audio.following.size, followedBefore, 'and without following the ship');
 console.log('audio follow ok');
+
+// In flight, sounds are heard at their own height, from the camera. High above the plane a pilot still hears their own
+// guns, even with every place for that sound taken by guns far below.
+{
+  const high = { x: 0, y: 0, z: 6000, dead: false };
+  const eye = { matrixWorld: { elements: [0, -1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, high.x - 80, high.y, high.z + 20, 1] } };
+  const flight = new Audio();
+  flight.ctx = context;
+  flight.master = new FakeNode();
+  flight.buffer = audio.buffer;
+  flight.space3D = audio.space3D;
+  soundEvent('Test_Blaster', { Samples: 'Test_Blaster.wav', Is_3D: 'Yes', Max_Instances: 2, Volume_Saturation_Distance: 400, Min_Volume: 100, Max_Volume: 100 });
+  const gunsBelow = () => {
+    for (const x of [300, 600]) flight.play('Test_Blaster', x, 0, undefined, 0);
+  };
+  flight.listenFrom(eye, true);
+  assert.equal(flight.ear.z, high.z + 20, 'in flight the ear is at the camera');
+  gunsBelow();
+  flight.play('Test_Blaster', high.x, high.y, undefined, high.z);
+  assert.ok([...flight.instances.get('Test_Blaster')].some(s => s.z === high.z), "the pilot's own guns take a place from guns far below");
+  assert.equal(flight.hear(400, high.x, high.y, high.z).gain, 1, 'and are heard at full volume');
+  assert.ok(flight.hear(400, 0, 0, 0).gain < 1, 'guns 6,000 below are quieter');
+  await settle();
+  assert.equal(context.panners.at(-1).positionZ.value, high.z, 'the sound is placed at its height');
+  flight.playFrom(high, 'Test_Fighter_Flyby', high.x, high.y);
+  await settle();
+  const moving = context.panners.at(-1);
+  high.z = 6500;
+  flight.listenFrom(eye, true);
+  assert.equal(moving.positionZ.value, 6500, 'and follows its craft up');
+  // From above, a sound with no height of its own is heard on the plane; one given a height (upstream's playHigh) keeps it.
+  flight.listenFrom(eye);
+  assert.equal(flight.soundHeight(0, 0), 0, 'from above, sounds are heard on the plane');
+  assert.equal(flight.soundHeight(0, 0, 6000), 6000, 'a sound given a height keeps it');
+}
+// The pilot's flight feel (flightfeel.js): fly-bys are timed from the closest pass, a big ship's engines sit at its
+// stern and sound deeper the bigger it is, the warnings sound once as they are crossed, and the hyperspace tunnel's
+// quiet always lifts.
+{
+  const { FlightFeel, closestPass, shipEngine } = await import('../public/js/game/flightfeel.js');
+  // Head-on at 100 + 100 a second, 400 apart and 30 to the side: nearest in 2 s, 30 apart, closing at 200.
+  const a = { x: 0, y: 0, z: 0, heading: 0, pitch: 0, speed: 100 },
+    b = { x: 400, y: 30, z: 0, heading: Math.PI, pitch: 0, speed: 100 };
+  const pass = closestPass(a, b);
+  assert(Math.abs(pass.t - 2) < 1e-9 && Math.abs(pass.gap - 30) < 1e-9 && Math.abs(pass.speed - 200) < 1e-9, 'head-on pass');
+  assert(closestPass(a, { ...b, x: -400 }).t < 0, 'a craft already past is behind us (negative time)');
+  assert.equal(closestPass(a, { ...a, y: 50 }).t, Infinity, 'flying in formation: no pass');
+  // Climbing: pitch carries into the third axis.
+  const up = closestPass({ x: 0, y: 0, z: 0, heading: 0, pitch: Math.PI / 2, speed: 100 }, { x: 0, y: 0, z: 300, heading: 0, pitch: 0, speed: 0 });
+  assert(Math.abs(up.t - 3) < 1e-9 && up.gap < 1e-6, 'pitch is flown in 3D');
+
+  const small = shipEngine({ x: 0, y: 0, z: 0, heading: 0, pitch: 0, hitA: 100 }),
+    big = shipEngine({ x: 0, y: 0, z: 0, heading: 0, pitch: 0, hitA: 1500 });
+  assert(small.x < 0 && big.x < small.x && Math.abs(big.y) < 1e-9, 'the engines are at the stern, further back on a longer hull');
+  assert(big.rate < small.rate && big.volume > small.volume && big.reach > small.reach, 'a bigger ship sounds deeper, louder and further');
+  for (const e of [small, big]) assert(e.rate >= 0.5 && e.rate <= 1.12 && e.volume >= 0.75 && e.volume <= 1.8 && e.reach >= 1 && e.reach <= 5, 'engine sound clamped');
+  const turned = shipEngine({ x: 0, y: 0, z: 0, heading: Math.PI / 2, pitch: 0, hitA: 500 });
+  assert(turned.y < 0 && Math.abs(turned.x) < 1e-9, 'the stern turns with the ship');
+
+  const said = [];
+  const fakeAudio = { sealed: false, ear: { x: 0, y: 0, z: 0 }, play: n => said.push(n), playFrom: () => {} };
+  const feel = new FlightFeel(fakeAudio);
+  const world = { time: 0, units: [], winner: null };
+  const lead = { id: 7, x: 0, y: 0, z: 0, heading: 0, speed: 0, maxShield: 100, shield: 100, maxHealth: 100, health: 100, type: { str: () => '' } };
+  const shakes = [];
+  const chase = { addShake: k => shakes.push(k), rumble: 0 };
+  const step = () => feel.update(world, lead, null, chase);
+  step();
+  assert.equal(said.length, 0, 'the first reading of a craft is no change');
+  lead.shield = 0;
+  step();
+  assert.deepEqual(said, ['Unit_Shields_Go_Down'], 'shields down: one warning');
+  assert(shakes.length === 1, 'and a jolt');
+  step();
+  lead.shield = 20;
+  step();
+  assert.equal(said.length, 1, 'shields at 20%: not up yet');
+  lead.shield = 25;
+  step();
+  assert.equal(said.at(-1), 'Unit_Shields_Go_Back_Up', 'shields back at 25%: they are up');
+  said.length = 0;
+  lead.health = 31;
+  step();
+  assert.equal(said.length, 0, 'no alarm above 30% hull');
+  lead.health = 30;
+  step();
+  lead.health = 20;
+  step();
+  assert.deepEqual(said, ['Structure_Orbital_LRS_Alarm'], 'one alarm passing 30%, none again until 15%');
+  lead.health = 15;
+  step();
+  assert.equal(said.length, 2, 'a second alarm at 15%');
+  lead.health = 35;
+  step();
+  lead.health = 10;
+  step();
+  assert.equal(said.length, 2, 'no new alarm until the hull is repaired past 40%');
+  lead.health = 45;
+  step();
+  lead.health = 25;
+  step();
+  assert.equal(said.length, 3, 'repaired past 40%, the alarm sounds again');
+  // A fresh craft (a respawn) starts its warnings from how it is.
+  said.length = 0;
+  feel.update(world, { ...lead, id: 8, shield: 0, health: 10 }, null, chase);
+  assert.equal(said.length, 0, 'a new craft already hurt is no change');
+
+  // Hyperspace: the battle is sealed out while the pilot rides the tunnel, and lifted on arrival, at the battle's
+  // end, when the craft is lost or the view leaves it, and by stop().
+  const rider = { ...lead, id: 9, hyper: {} };
+  feel.update(world, rider, null, chase);
+  assert.equal(fakeAudio.sealed, true, 'riding hyperspace: sealed');
+  delete rider.hyper;
+  feel.update(world, rider, null, chase);
+  assert.equal(fakeAudio.sealed, false, 'out of hyperspace: unsealed');
+  assert.equal(said.at(-1), 'Unit_Ship_Hyperspace_Enter', 'and the drop out is heard');
+  for (const end of [
+    () => (world.winner = {}),
+    () => feel.update(world, null, null, chase),
+    () => feel.stop()
+  ]) {
+    world.winner = null;
+    rider.hyper = {};
+    feel.update(world, rider, null, chase);
+    assert.equal(fakeAudio.sealed, true);
+    end();
+    if (world.winner) feel.update(world, rider, null, chase);
+    assert.equal(fakeAudio.sealed, false, 'the tunnel quiet always lifts');
+    delete rider.hyper;
+    feel.update(world, rider, null, chase);
+  }
+  world.winner = null;
+  // Audio.reset (leaving the battle mid-jump) lifts it too.
+  const real = new Audio();
+  real.sealed = true;
+  real.reset();
+  assert.equal(real.sealed, false, 'leaving the battle lifts the tunnel quiet');
+}
+console.log('flight feel: ok');
+console.log('audio in flight: ok');

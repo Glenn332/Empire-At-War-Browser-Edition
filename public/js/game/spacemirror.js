@@ -2,6 +2,7 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
+import { encodeDirectState } from './spacebattlehooks.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
 import { pageOverlay } from '../vfs.js';
@@ -203,15 +204,15 @@ export class SpaceMirror {
     this.worker.postMessage({ k: 'cmd', cmd: this.ours(cmd) });
   }
 
+  encodeDirect(e, D) {
+    return encodeDirectState(e, D, x => this.toW.get(x));
+  }
+
   steer(e, D) {
-    const id = this.toW.get(e);
-    if (id === undefined || !this.worker) return;
-    let m = null;
-    if (D) {
-      const t = D.target,
-        tid = t && t !== D.spot ? this.toW.get(t) || 0 : 0;
-      m = [D.turn, D.throttle, D.firing ? 1 : 0, tid, t && !tid ? 1 : 0, D.spot.x, D.spot.y, D.spot.z];
-    }
+    if (!this.worker) return;
+    const enc = this.encodeDirect(e, D);
+    if (!enc) return;
+    const { id, m } = enc;
     const key = id + ':' + (m ? m.join(',') : '-');
     if (key === this.steerKey) return;
     this.steerKey = key;

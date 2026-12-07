@@ -18,14 +18,18 @@ struct Pass {
   sunSpecular: vec3f, boltN: f32,
   boltAt: array<vec4f, 16>,
   boltTint: array<vec4f, 16>,
-  shadowTint: vec3f, _f: f32,
+  shadowTint: vec3f, revNear: f32,
 }
 @group(0) @binding(0) var<uniform> P: Pass;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
 @group(0) @binding(2) var shadowS: sampler_comparison;
 @group(0) @binding(3) var fowMap: texture_2d<f32>;
 @group(0) @binding(4) var fowS: sampler;
-fn glDepth(p: vec4f) -> vec4f { return vec4f(p.x, -p.y, (p.z + p.w) * 0.5, p.w); }
+// A perspective pass with reversed depth (P.revNear > 0) stores near / distance: 1 at the near plane, towards 0 far off,
+// which a float depth buffer holds finely at every range. Any other pass keeps GL's depth, moved to 0..1.
+fn glDepth(p: vec4f) -> vec4f { return select(vec4f(p.x, -p.y, (p.z + p.w) * 0.5, p.w), vec4f(p.x, -p.y, P.revNear, p.w), P.revNear > 0.0); }
+// A quad given straight in clip space (z 0, w 1), drawn at the middle of the depth range in either kind of pass.
+fn glScreen(p: vec4f) -> vec4f { return vec4f(p.x, -p.y, 0.5, p.w); }
 fn glMod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
 fn fillTerm(n: vec3f, d: vec3f) -> f32 {
   let x = dot(n, d);
@@ -41,7 +45,7 @@ fn softFade(pos: vec4f, view: vec2f) -> f32 {
   if (d <= 0.0 || d >= 1.0) { return 1.0; }
   let n = d * 2.0 - 1.0;
   let a = P.proj[2][2]; let b = P.proj[3][2];
-  let solid = select(b / (n + a), (b - n) / a, P.proj[3][3] > 0.5);
+  let solid = select(select(b / (n + a), (b - n) / a, P.proj[3][3] > 0.5), P.revNear / d, P.revNear > 0.0);
   let k = clamp((solid - view.x) / clamp(view.y * 0.6, 1e-4, 45.0), 0.0, 1.0);
   return k * k * (3.0 - 2.0 * k);
 }
@@ -763,18 +767,19 @@ const particles = {
   params() {}
 };
 
-const basicCode = (map, instanced, opaque) =>
+const basicCode = (map, vc, instanced, opaque) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f, diffuse: vec4f, uv0: vec4f, uv1: vec4f, uv2: vec4f }
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(2) @binding(0) var<uniform> D: Draw;
-struct VIn { @location(0) position: vec3f, ${map ? '@location(1) uv: vec2f,' : ''} ${instanced ? '@location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f,' : ''} }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
+struct VIn { @location(0) position: vec3f, ${map ? '@location(1) uv: vec2f,' : ''} ${vc ? '@location(2) color: vec3f,' : ''} ${instanced ? '@location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f,' : ''} }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f${vc ? ', @location(1) vCol: vec3f' : ''} }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   ${map ? 'o.vUv = (mat3x3f(D.uv0.xyz, D.uv1.xyz, D.uv2.xyz) * vec3f(i.uv, 1.0)).xy;' : 'o.vUv = vec2f(0.0);'}
+  ${vc ? 'o.vCol = i.color;' : ''}
   var mv = vec4f(i.position, 1.0);
   ${instanced ? 'mv = mat4x4f(i.im0, i.im1, i.im2, i.im3) * mv;' : ''}
   mv = D.modelView * mv;
@@ -784,6 +789,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   var c = D.diffuse;
   ${map ? 'c *= textureSample(mapT, mapS, v.vUv);' : ''}
+  ${vc ? 'c = vec4f(c.rgb * v.vCol, c.a);' : ''}
   ${opaque ? 'c.a = 1.0;' : ''}
   return c;
 }`;
@@ -792,7 +798,6 @@ const basic = {
   name: 'basic',
   match: m =>
     m.isMeshBasicMaterial &&
-    !m.vertexColors &&
     !m.alphaMap &&
     !m.envMap &&
     !m.lightMap &&
@@ -800,17 +805,17 @@ const basic = {
     !m.specularMap &&
     !m.alphaTest &&
     !m.wireframe,
-  key: (m, instanced) => 'basic|' + (m.map ? 'M' : '') + (instanced ? 'I' : '') + (basicOpaque(m) ? 'O' : ''),
-  code: (m, instanced) => basicCode(!!m.map, instanced, basicOpaque(m)),
-  attributes: (m, instanced) => ({
-    vertex: m.map
-      ? [
-          ['position', 3, 0],
-          ['uv', 2, 1]
-        ]
-      : [['position', 3, 0]],
-    instance: instanced ? [['instanceMatrix', 16, 8]] : []
-  }),
+  key: (m, instanced) => 'basic|' + (m.map ? 'M' : '') + (m.vertexColors ? 'C' : '') + (instanced ? 'I' : '') + (basicOpaque(m) ? 'O' : ''),
+  code: (m, instanced) => basicCode(!!m.map, !!m.vertexColors, instanced, basicOpaque(m)),
+  attributes: (m, instanced) => {
+    const vertex = [['position', 3, 0]];
+    if (m.map) vertex.push(['uv', 2, 1]);
+    if (m.vertexColors) vertex.push(['color', 3, 2]);
+    return {
+      vertex,
+      instance: instanced ? [['instanceMatrix', 16, 8]] : []
+    };
+  },
   layout: texBinding(0),
   textures: m => [m.map],
   params(m, f, o) {
@@ -1268,8 +1273,55 @@ const beamSpec = {
     ['cell', 4, 3],
     ['tint', 3, 4]
   ],
-  code: () =>
-    laserIn +
+  // the original look, or the Starfighter modes' sleek one (laser.js setSleek)
+  variant: m => (m.userData?.sleek ? 'S' : 'P'),
+  code: m =>
+    m.userData?.sleek
+      ? `
+struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) dir: vec4f, @location(3) cell: vec4f, @location(4) tint: vec3f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec3f, @location(2) vTube: vec2f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  o.vTint = i.tint;
+  let h = P.view * vec4f(i.center.xyz, 1.0);
+  let f = normalize((P.view * vec4f(i.dir.xyz, 0.0)).xyz);
+  let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
+  // Keep a sleek, compact, round cross-section for all ships (even straight ahead in 1st person).
+  let sideAmt = length(f.xy);
+  let foreshorten = 1.0 - smoothstep(0.08, 0.48, sideAmt);
+  let sr = s * (0.36 + foreshorten * 0.12);
+  let A = h.xyz + f * i.center.w * 0.40;
+  let B = h.xyz - f * i.center.w * 0.40;
+  let sd = A.xy - B.xy;
+  let sl = length(sd);
+  let fwd2 = select(vec2f(0.0, 1.0), sd / sl, sl > 1e-5);
+  let p = vec3f(-fwd2.y, fwd2.x, 0.0);
+  let capDir = normalize(mix(f, vec3f(fwd2, 0.0), foreshorten));
+  let c = i32(i.position.x + 0.5);
+  var P3 = B - capDir * sr; var uv = vec2f(0.0, 1.0); var tb = vec2f(0.0, -1.0);
+  if (c == 0) { P3 = A + capDir * sr; uv = vec2f(1.0, 0.0); tb = vec2f(0.0, 1.0); }
+  else if (c == 1) { P3 = A + p * sr; uv = vec2f(0.5, 0.0); tb = vec2f(1.0, 0.55); }
+  else if (c == 2) { P3 = A - p * sr; uv = vec2f(1.0, 0.5); tb = vec2f(-1.0, 0.55); }
+  else if (c == 3) { P3 = B + p * sr; uv = vec2f(0.0, 0.5); tb = vec2f(1.0, -0.55); }
+  else if (c == 4) { P3 = B - p * sr; uv = vec2f(0.5, 1.0); tb = vec2f(-1.0, -0.55); }
+  o.vUv = i.cell.xy + uv * i.cell.z;
+  o.vTube = tb;
+  o.pos = glDepth(P.proj * vec4f(P3, 1.0));
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let t = textureSample(mapT, mapS, v.vUv);
+  let cap = max(0.0, abs(v.vTube.y) - 0.55) * 2.22;
+  let r2 = clamp(v.vTube.x * v.vTube.x + cap * cap, 0.0, 0.9999);
+  let inv = max(0.0001, 1.0 - r2);
+  let roundGlow = pow(inv, 2.4);
+  let hotCore = pow(inv, 5.2);
+  let baseCol = t.rgb * v.vTint * t.a;
+  let coreCol = mix(baseCol, vec3f(1.0, 0.98, 0.94), 0.65) * hotCore * max(t.a, roundGlow * 0.55) * 0.72;
+  let haloCol = v.vTint * roundGlow * (0.16 * max(t.r, max(t.g, t.b)));
+  return vec4f(baseCol + coreCol + haloCol, 1.0);
+}`
+      : laserIn +
     `
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
@@ -1311,8 +1363,30 @@ const kiteSpec = {
     ['cell', 4, 3],
     ['tint', 3, 4]
   ],
-  code: () =>
-    laserIn +
+  // the original look, or the Starfighter modes' sleek one (laser.js setSleek)
+  variant: m => (m.userData?.sleek ? 'S' : 'P'),
+  code: m =>
+    m.userData?.sleek
+      ? laserIn +
+    `
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  o.vTint = i.tint;
+  let h = P.view * vec4f(i.center.xyz, 1.0); let f = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
+  let s = i.dir.w * 0.48 * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
+  // (the way it moves on screen: see laser.js)
+  let fl = length(f.xy); let across = f.xy * max(0.0, -h.z) + h.xy * f.z; let ml = length(across);
+  let back = select(vec2f(0.0, -1.0), -across / ml, ml > 1e-5); let side = vec2f(-back.y, back.x);
+  let k = max(1.0, i.center.w * fl);
+  let c = i32(i.position.x + 0.5);
+  var off = -back * s; var uv = vec2f(1.0, 1.0);
+  if (c == 0) { off = side * s; uv = vec2f(0.0, 1.0); } else if (c == 1) { off = back * s * k; uv = vec2f(0.0, 0.0); } else if (c == 2) { off = -side * s; uv = vec2f(1.0, 0.0); }
+  o.vUv = i.cell.xy + uv * i.cell.z;
+  o.pos = glDepth(P.proj * vec4f(h.xy + off, h.z, 1.0));
+  return o;
+}` +
+    laserOut
+      : laserIn +
     `
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;

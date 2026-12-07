@@ -855,11 +855,9 @@ export class ParticleManager {
     this.busy = false;
     this.total = m.total;
     if (m.framesBuf) this.framesSpare = m.framesBuf;
-    const spare = (this.spare ||= []);
-    for (const o of m.batches) {
-      spare.push(o.center.buffer, o.tint.buffer, o.cell.buffer, o.slot.buffer);
-      if (o.dir) spare.push(o.dir.buffer);
-    }
+    // (every batch's columns in one buffer: particleworker.js; it goes back with the next step)
+    const P = new Float32Array(m.pack);
+    (this.spare ||= []).push(m.pack);
     for (const b of this.batches.values()) if (b.count) b.set(0);
     for (const o of m.batches) {
       let b = this.batches.get(o.key);
@@ -874,7 +872,11 @@ export class ParticleManager {
         this.batches.set(o.key, b);
         (d.heat && this.heatScene ? this.heatScene : this.scene).add(b.mesh);
       }
-      b.set(o.count, o.center, o.tint, o.cell, o.slot, o.dir);
+      const n = o.count;
+      if (!n) continue;
+      let a = o.at;
+      const col = k => P.subarray(a, (a += k));
+      b.set(n, col(n * 4), col(n * 4), col(n * 4), col(n), o.dir ? col(n * 4) : null);
     }
     for (const id of m.dead) {
       const h = this.byId.get(id);
@@ -934,6 +936,7 @@ export class ParticleManager {
         basis: opts.basis || null,
         scale: opts.scale || 1,
         maxEmit: opts.maxEmit ?? Infinity,
+        local: !!opts.local,
         slot: h.slot
       }
     });

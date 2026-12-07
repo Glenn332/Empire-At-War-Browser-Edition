@@ -26,7 +26,8 @@ const NATIVES =
     ' '
   );
 
-const LEVELS = { easy: 'Easy', medium: 'Normal', hard: 'Hard' };
+// (a Starfighter battle's Hardcore is Hard to a mod's scripts)
+const LEVELS = { easy: 'Easy', medium: 'Normal', hard: 'Hard', hardcore: 'Hard' };
 const lead = e => (e && e.isSquad ? e.fighters[0] : e);
 const scriptMarkers = w => {
   if (w.scriptMarkers) return w.scriptMarkers();
@@ -746,10 +747,16 @@ export class ScriptHost {
     const w = this.world,
       self = this;
     const members = () => (self.land && e.members && !e.mapMarker ? e.members.filter(u => !u.dead) : e.isSquad ? e.fighters : [e]);
+    // A ship a Starfighter mode placed: the mode brings it in and keeps it where it is (place, Hide and the hyperspace
+    // calls leave it alone).
+    const modeOwns = u => !!(w.starfighterMode && (u.sfSlot || u.sfStation));
     const place = (x, y, heading, z) => {
       const dx = x - e.x,
         dy = y - e.y;
       for (const u of members()) {
+        // (in the Starfighter modes the mode places its ships, every one at its own height: a mod's script moving one, as
+        // Remake's layer script does each ship it spawns, would set fleets inside each other)
+        if (modeOwns(u)) continue;
         u.x += dx;
         u.y += dy;
         if (z !== undefined && u.type) u.z = z + u.type.num('Layer_Z_Adjust', 0);
@@ -1114,7 +1121,7 @@ export class ScriptHost {
       Stop: () => self.cmd.stop([e]),
       Hide: on => {
         if (self.cmd.hide) return self.cmd.hide(e, on !== false);
-        for (const u of members()) u.scriptHidden = on !== false;
+        for (const u of members()) if (!modeOwns(u)) u.scriptHidden = on !== false;
       },
       Make_Invulnerable: on => {
         if (self.cmd.invulnerable) return self.cmd.invulnerable(e, on !== false);
@@ -1215,6 +1222,7 @@ export class ScriptHost {
           } catch {}
       },
       Cinematic_Hyperspace_In: frames => {
+        if (members().some(modeOwns)) return;
         w.startHyperspace(e);
         for (const u of members()) {
           u.scriptHidden = false;
@@ -1223,7 +1231,7 @@ export class ScriptHost {
       },
       Cancel_Hyperspace: () => {
         for (const u of members())
-          if (u.hyper) {
+          if (u.hyper && !modeOwns(u)) {
             u.x = u.hyper.tx;
             u.y = u.hyper.ty;
             u.hyper = null;
@@ -1236,7 +1244,9 @@ export class ScriptHost {
       Hyperspace_Away: () => obj.Despawn(),
       Take_Damage: n => {
         if (self.cmd.damage) return self.cmd.damage(e, +n || 0);
-        for (const u of e.isSquad ? e.fighters.slice() : [e]) if (!u.dead) w.damage(u, +n || 0, { quiet: true, script: true });
+        // (a ship a Starfighter mode placed keeps its Make_Invulnerable against a script's damage: the mode's Hangar ships
+        // never die)
+        for (const u of e.isSquad ? e.fighters.slice() : [e]) if (!u.dead) w.damage(u, +n || 0, { quiet: true, script: !modeOwns(u) });
       },
       Get_Parent_Mode_Object_ID: () => (typeof e.id === 'number' ? e.id : 0),
       Set_Importance: () => {},

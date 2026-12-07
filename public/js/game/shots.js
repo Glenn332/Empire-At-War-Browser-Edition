@@ -14,6 +14,17 @@ export const SHOT_PLAIN = 1;
 // ended shot for a moment (an effect following it, a frame being drawn) reads that shot's last place, not another's.
 const STEPS_BEFORE_REUSE = 4;
 
+// Where a shot was at the step before last (p), at the last step (c), and where it really is while a frame shows it
+// between the two (t): x, y, z and age each.
+const POSE = ['px', 'py', 'pz', 'pa', 'cx', 'cy', 'cz', 'ca', 'tx', 'ty', 'tz', 'ta'];
+
+const SEARCH = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+// ?noshotcols: the starfighter modes keep those places on each shot as properties, as the other modes do.
+// ?shotcheck: they keep both, and the frame places the two give are compared (shotCheck counts them).
+export const SHOT_COLUMNS = !SEARCH?.has('noshotcols');
+const CHECK = SHOT_COLUMNS && !!SEARCH?.has('shotcheck');
+export const shotCheck = { checked: 0, mismatches: 0 };
+
 export class ShotStore {
   constructor() {
     this.capacity = 0;
@@ -38,11 +49,23 @@ export class ShotStore {
       if (this[name]) column.set(this[name]);
       this[name] = column;
     }
+    if (this.posed) for (const name of POSE) numbers(name);
     const ids = new Float64Array(capacity);
     if (this.id) ids.set(this.id);
     this.id = ids;
     this.team = this.team || [];
     this.capacity = capacity;
+  }
+
+  // The columns for where each shot is drawn between two steps (rememberShots and presentShots), made the first time
+  // they are wanted.
+  poseColumns() {
+    if (!this.posed) {
+      // (posed[row] is the shot the row's places were last kept for: a row given to a new shot is not one of them)
+      this.posed = [];
+      for (const name of POSE) this[name] = new Float64Array(this.capacity);
+    }
+    return this;
   }
 
   // A row for a new shot.
@@ -120,6 +143,19 @@ export class Shot {
     this.g = made.g;
     this.b = made.b;
     this.missile = made.missile;
+    // (the starfighter modes: see sfordnance.js, sfhits.js and sfnet.js)
+    this.cover = made.cover || false;
+    // (how much bigger a fleet gun's shot and its effects are drawn: shipscale.js sfWeaponVfx)
+    this.vfx = made.vfx || 1;
+    this.guide = made.guide || 0;
+    // (a Fleet Battle lane ship's bolt: World.shotStrike tests it only against fighters and the ship it was fired at)
+    this.laneBolt = kind === SHOT_PLAIN && !!made.laneBolt;
+    this.seek = made.seek || null;
+    this.lag = made.lag || 0;
+    this.lockHp = made.lockHp || null;
+    this.byHit = made.byHit || null;
+    this.remote = made.remote || false;
+    this.quiet = 0;
     this.life = made.life;
     this.end = made.end;
     this.fxs = null;
@@ -208,4 +244,195 @@ export class Shot {
   set hidden(value) {
     this.store.hidden[this.row] = value ? 1 : 0;
   }
+}
+
+// A frame's places for the shots of the starfighter modes (main.js remember, present and settle; sfcopylink.js), kept in
+// the store's columns. They are the same numbers as the properties the other modes keep on each shot.
+
+// After a step: where each shot was becomes its previous place, where it is now its current one.
+export function rememberShots(store, list) {
+  if (!SHOT_COLUMNS) {
+    for (let i = 0; i < list.length; i++) rememberProps(list[i]);
+    return;
+  }
+  const { x, y, z, age, px, py, pz, pa, cx, cy, cz, ca, posed } = store.poseColumns();
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i],
+      r = p.row;
+    if (CHECK) rememberProps(p);
+    if (posed[r] !== p) {
+      posed[r] = p;
+      px[r] = x[r];
+      py[r] = y[r];
+      pz[r] = z[r];
+      pa[r] = age[r];
+    } else {
+      px[r] = cx[r];
+      py[r] = cy[r];
+      pz[r] = cz[r];
+      pa[r] = ca[r];
+    }
+    cx[r] = x[r];
+    cy[r] = y[r];
+    cz[r] = z[r];
+    ca[r] = age[r];
+  }
+}
+
+function rememberProps(p) {
+  if (p.cx === undefined) {
+    p.px = p.x;
+    p.py = p.y;
+    p.pz = p.z;
+    p.pa = p.age;
+  } else {
+    p.px = p.cx;
+    p.py = p.cy;
+    p.pz = p.cz;
+    p.pa = p.ca;
+  }
+  p.cx = p.x;
+  p.cy = p.y;
+  p.cz = p.z;
+  p.ca = p.age;
+}
+
+// Each living shot that has been through a step is put k of the way from its previous place to its current one, and
+// added to `shown`; settleShots puts them back.
+export function presentShots(store, list, k, shown) {
+  if (!SHOT_COLUMNS) {
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.dead || p.cx === undefined) continue;
+      showProps(p, k);
+      shown.push(p);
+    }
+    return;
+  }
+  const S = store.poseColumns(),
+    { x, y, z, age, dead, px, py, pz, pa, cx, cy, cz, ca, tx, ty, tz, ta, posed } = S;
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i],
+      r = p.row;
+    if (dead[r] === 1 || posed[r] !== p) {
+      if (CHECK && !(p.dead || p.cx === undefined)) shotCheck.mismatches++;
+      continue;
+    }
+    tx[r] = x[r];
+    ty[r] = y[r];
+    tz[r] = z[r];
+    ta[r] = age[r];
+    x[r] = px[r] + (cx[r] - px[r]) * k;
+    y[r] = py[r] + (cy[r] - py[r]) * k;
+    z[r] = pz[r] + (cz[r] - pz[r]) * k;
+    age[r] = pa[r] + (ca[r] - pa[r]) * k;
+    if (CHECK) checkProps(p, k, S, r);
+    shown.push(p);
+  }
+}
+
+function showProps(p, k) {
+  p.tx = p.x;
+  p.ty = p.y;
+  p.tz = p.z;
+  p.ta = p.age;
+  p.x = p.px + (p.cx - p.px) * k;
+  p.y = p.py + (p.cy - p.py) * k;
+  p.z = p.pz + (p.cz - p.pz) * k;
+  if (p.ca !== undefined && p.pa !== undefined) p.age = p.pa + (p.ca - p.pa) * k;
+}
+
+// (?shotcheck: the previous and current places the properties hold, and where they put the shot, against the columns)
+function checkProps(p, k, S, r) {
+  shotCheck.checked++;
+  const same = (a, b) => a === b || (a !== a && b !== b);
+  if (
+    p.cx === undefined ||
+    !same(p.px, S.px[r]) ||
+    !same(p.py, S.py[r]) ||
+    !same(p.pz, S.pz[r]) ||
+    !same(p.pa, S.pa[r]) ||
+    !same(p.cx, S.cx[r]) ||
+    !same(p.cy, S.cy[r]) ||
+    !same(p.cz, S.cz[r]) ||
+    !same(p.ca, S.ca[r]) ||
+    !same(S.x[r], p.px + (p.cx - p.px) * k) ||
+    !same(S.y[r], p.py + (p.cy - p.py) * k) ||
+    !same(S.z[r], p.pz + (p.cz - p.pz) * k) ||
+    !same(S.age[r], p.pa + (p.ca - p.pa) * k)
+  )
+    shotCheck.mismatches++;
+}
+
+// What a frame moved goes back to where it really is.
+export function settleShots(store, shown) {
+  if (!SHOT_COLUMNS) {
+    for (let i = 0; i < shown.length; i++) {
+      const p = shown[i];
+      p.x = p.tx;
+      p.y = p.ty;
+      p.z = p.tz;
+      p.age = p.ta;
+    }
+    return;
+  }
+  const { x, y, z, age, tx, ty, tz, ta } = store.poseColumns();
+  for (let i = 0; i < shown.length; i++) {
+    const r = shown[i].row;
+    x[r] = tx[r];
+    y[r] = ty[r];
+    z[r] = tz[r];
+    age[r] = ta[r];
+  }
+}
+
+// Whether the shot has been through a step (rememberShots).
+export function shotPosed(p) {
+  return SHOT_COLUMNS ? p.store.poseColumns().posed[p.row] === p : p.cx !== undefined;
+}
+
+// A shot put where it is after a step outside rememberShots (sfcopylink.js), when it has been through one before:
+// `stepped` when this is a new step (its current place becomes its previous one), else only its current place moves.
+export function shotMoved(p, stepped) {
+  if (!SHOT_COLUMNS || CHECK) {
+    if (stepped) {
+      p.px = p.cx;
+      p.py = p.cy;
+      p.pz = p.cz;
+      p.pa = p.ca;
+    }
+    p.cx = p.x;
+    p.cy = p.y;
+    p.cz = p.z;
+    p.ca = p.age;
+    if (!SHOT_COLUMNS) return;
+  }
+  const S = p.store.poseColumns(),
+    r = p.row;
+  if (stepped) {
+    S.px[r] = S.cx[r];
+    S.py[r] = S.cy[r];
+    S.pz[r] = S.cz[r];
+    S.pa[r] = S.ca[r];
+  }
+  S.cx[r] = S.x[r];
+  S.cy[r] = S.y[r];
+  S.cz[r] = S.z[r];
+  S.ca[r] = S.age[r];
+}
+
+// A shot already in the frame's shown list put k of the way between its last two places, as presentShots puts it.
+export function shotShownAt(p, k) {
+  if (!SHOT_COLUMNS) return showProps(p, k);
+  const S = p.store.poseColumns(),
+    r = p.row;
+  S.tx[r] = S.x[r];
+  S.ty[r] = S.y[r];
+  S.tz[r] = S.z[r];
+  S.ta[r] = S.age[r];
+  S.x[r] = S.px[r] + (S.cx[r] - S.px[r]) * k;
+  S.y[r] = S.py[r] + (S.cy[r] - S.py[r]) * k;
+  S.z[r] = S.pz[r] + (S.cz[r] - S.pz[r]) * k;
+  S.age[r] = S.pa[r] + (S.ca[r] - S.pa[r]) * k;
+  if (CHECK) checkProps(p, k, S, r);
 }
