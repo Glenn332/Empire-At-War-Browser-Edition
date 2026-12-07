@@ -2381,9 +2381,11 @@ class Game {
 
   frame(now) {
     if (this.modeSuspended) return;
-    requestAnimationFrame(this.frame);
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
-    if ((this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap)).skip(now)) return;
+    const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
+    gate.cancel();
+    if (gate.skip(now)) return gate.later(this.frame, now);
+    requestAnimationFrame(this.frame);
     diag.begin(now);
     const real = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
     if (this.bench) this.bench.tick(now - this.last, now);

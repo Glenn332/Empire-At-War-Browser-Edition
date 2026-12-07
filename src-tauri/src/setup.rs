@@ -7,7 +7,8 @@ pub struct Settings {
     pub game: Option<String>,
     pub sources: Vec<String>,
     pub hidden: Vec<String>,
-    pub uncapped: bool,
+    // keep the webview's own frame limit (the screen's refresh rate); off, the page's frame gates decide alone
+    pub vsync: bool,
     pub nightly: bool,
 }
 

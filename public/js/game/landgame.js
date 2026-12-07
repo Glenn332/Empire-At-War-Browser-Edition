@@ -3418,12 +3418,15 @@ export class LandGame {
 
   frame(now) {
     if (this.modeSuspended) return;
-    if (!this.warming) requestAnimationFrame(this.frame);
     // (a call without a usable time counts as no time passed, so the view and timers never take a NaN)
     if (!Number.isFinite(now)) now = this.last ?? performance.now();
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); warm-up and the benchmark are uncapped
     const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
-    if (!this.warming && gate.skip(now)) return;
+    if (!this.warming) {
+      gate.cancel();
+      if (gate.skip(now)) return gate.later(this.frame, now);
+      requestAnimationFrame(this.frame);
+    }
     const raw = this.last === undefined ? 0 : now - this.last,
       real = Math.max(0, Math.min(0.1, raw / 1000));
     this.last = now;

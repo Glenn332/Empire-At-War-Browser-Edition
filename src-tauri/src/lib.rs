@@ -38,6 +38,8 @@ use vfs::{Game, View};
 
 const TAURI_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force_high_performance_gpu";
+// WebView2 hands out at most one animation frame per screen refresh: without its limit a battle can draw past the
+// refresh rate, while the page's own frame gates still hold the menu backdrop and the "Limit frame rate" option
 const UNCAPPED: &str = "--disable-frame-rate-limit --disable-gpu-vsync";
 // the page needs inline and eval'd script (its own pages, Lua glue); it may reach any https or wss lobby
 // (custom ones too) and GitHub's release feed, but it can't be framed or post forms elsewhere
@@ -977,10 +979,10 @@ pub fn run() {
     let settings = Settings::load();
     let flags = format!(
         "{TAURI_ARGS}{}",
-        if settings.uncapped {
-            format!(" {UNCAPPED}")
-        } else {
+        if settings.vsync {
             String::new()
+        } else {
+            format!(" {UNCAPPED}")
         }
     );
     let first = env_game

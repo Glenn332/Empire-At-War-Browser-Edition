@@ -4010,8 +4010,8 @@ export class GalacticGame {
 
   frame(now) {
     if (this.modeSuspended) return;
+    if (this.capped(now)) return this.frameGate.later(this.frame, now);
     requestAnimationFrame(this.frame);
-    if (this.capped(now)) return;
     const elapsed = Math.max(0, (now - this.last) / 1000),
       real = Math.min(0.1, elapsed);
     if (this.bench) this.bench.tick(now - this.last, now);
@@ -4144,7 +4144,8 @@ export class GalacticGame {
   // The galaxy map draws at most frameCap() times a second: a fast screen asks for a frame up to 144+ times a second,
   // and each one redraws every planet. A skipped frame does nothing, so the next one catches up the time it missed.
   capped(now) {
-    return (this.frameGate ||= new FrameGate(frameCap)).skip(now);
+    (this.frameGate ||= new FrameGate(frameCap)).cancel();
+    return this.frameGate.skip(now);
   }
 
   planetTextures(n) {
