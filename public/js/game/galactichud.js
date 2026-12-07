@@ -589,7 +589,7 @@ export class GalacticBar extends CommandBar {
       b.setAttribute('aria-pressed', String(kind === this.tab));
     }
     this.showTabArt();
-    const options = p && p.owner === game.me ? availableUnits(g, p.index, game.me, this.tab) : [];
+    const options = p && p.owner === game.me ? availableUnits(g, p.index, game.me, this.tab, game.localPid) : [];
     const context = p ? productionContext(g, p, game.me) : [];
     const queueRoom = (p?.production?.[this.tab]?.length || 0) < db.constants.num('Max_Build_Queue', 5);
     this.optionCount = options.length;
@@ -607,7 +607,7 @@ export class GalacticBar extends CommandBar {
         this.setButtonImage(b, 'dis', this.textureName(name, 'Disabled_Texture_Name', pad));
       }
       const cost = productionCost(g, p, game.me, t, context),
-        why = productionBlock(g, p.index, game.me, t, context);
+        why = productionBlock(g, p.index, game.me, t, context, game.localPid);
       b.dataset.type = t.name;
       b.setAttribute('aria-label', label(t));
       b.removeAttribute('title');

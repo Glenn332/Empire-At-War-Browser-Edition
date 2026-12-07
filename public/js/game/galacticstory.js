@@ -19,6 +19,7 @@ import { planetIncome, playerIncome, adjustCredits } from './galacticeconomy.js'
 import { groundLevel, raiseTech, engineRoll } from './galacticproduction.js';
 import { advisorHints } from './galacticlogdata.js';
 import { strategicStealth, setPlanetsDiscovered } from './galacticfog.js';
+import { markerSpawned, markerDespawned } from './galacticviews.js';
 import { battleStory, battleClassSummary, destroyStory, destroyBaseStory, conquerStory, scoringCall } from './galacticbattleevents.js';
 import { strategicPower } from './galacticforces.js';
 import { groundActivated } from './planetdestruction.js';
@@ -1358,6 +1359,7 @@ export class GalacticStoryHost extends StoryPlots {
       firstNewFleet = fleets.length;
     const record = placeStartingForce(planet, owner.__faction, t, fleets);
     if (record) {
+      markerSpawned(this.game, record, owner.__faction);
       record.born ??= SPAWN_BIRTH + (this.births = (this.births || 0) + 1);
       this.game.victory?.heroSpawned(t, owner.__faction);
     }
@@ -1600,7 +1602,9 @@ export class GalacticStoryHost extends StoryPlots {
     for (const p of g.planets)
       for (const list of ['groundStructures', 'orbitalStructures', 'garrison']) {
         const index = p[list]?.indexOf(record);
-        if (index >= 0) p[list].splice(index, 1);
+        if (index < 0) continue;
+        if (list !== 'garrison') markerDespawned(this.game, record, p);
+        p[list].splice(index, 1);
       }
     for (let i = g.fleets.length - 1; i >= 0; i--) {
       const fleet = g.fleets[i],
