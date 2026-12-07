@@ -1,12 +1,78 @@
 import { db } from '../gamedata.js';
 import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { atlasLayer, iconAdditiveUrl, iconCanvasRect, iconUrl } from '../icons.js';
+import { atlasLayer, iconAdditiveUrl, iconCanvasRect, iconSource, iconUrl } from '../icons.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText, componentTextAlign } from './componenttext.js';
 import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh, exactViewport } from './hud.js';
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 const css = url => (url ? `url("${url}")` : 'none');
+
+// Slots and buttons whose atlas art is drawn by layers (see syncArtLayers).
+const ART_HOSTS = '.overview-slot, .native-button';
+const ART_ROLES = {
+  slot: [
+    ['blank', '--blank', true],
+    ['over', '--over', false]
+  ],
+  button: [
+    ['art', '--art', true],
+    ['over', '--over', false]
+  ]
+};
+
+// The pad, hover frame and button art a slot or button gets through its CSS variables, as images in it (art-blank,
+// art-over, art-art) rather than a pseudo-element's background, so they can be measured and drawn one to one like the
+// slot icons. A URL not from the atlas is shown as it is.
+function syncArtLayers(host) {
+  const layers = (host._artLayers ||= {}),
+    roles = ART_ROLES[host.classList.contains('native-button') ? 'button' : 'slot'];
+  for (const [role, variable, under] of roles) {
+    const url = /^url\("?(.*?)"?\)$/.exec(host.style.getPropertyValue(variable).trim())?.[1] || '';
+    let img = layers[role];
+    if (!img) {
+      if (!url) continue;
+      img = layers[role] = document.createElement('img');
+      img.alt = '';
+      img.className = 'art-' + role;
+      img.setAttribute('aria-hidden', 'true');
+      if (under) host.prepend(img);
+      else host.appendChild(img);
+    }
+    img.hidden = !url;
+    if (img._artUrl === url) continue;
+    img._artUrl = url;
+    const look = iconSource(url);
+    if (url) img.src = url;
+    else img.removeAttribute('src');
+    img._icon = look?.name || '';
+    img._iconLook = look;
+    img._iconSrc = url;
+    img._snapSrc = '';
+    img._iconBase = 'css';
+    Object.assign(img.style, { transform: '', left: '', top: '', width: '', height: '' });
+  }
+  host.classList.add('art-layers');
+}
+
+// An additive frame as iconAdditiveUrl shows it: the brightest channel becomes the alpha.
+function additiveCanvas(canvas) {
+  const ctx = canvas.getContext('2d'),
+    pixels = ctx.getImageData(0, 0, canvas.width, canvas.height),
+    d = pixels.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = Math.max(d[i], d[i + 1], d[i + 2]);
+    if (a <= 0) {
+      d[i] = d[i + 1] = d[i + 2] = d[i + 3] = 0;
+      continue;
+    }
+    d[i] = (d[i] * 255) / a;
+    d[i + 1] = (d[i + 1] * 255) / a;
+    d[i + 2] = (d[i + 2] * 255) / a;
+    d[i + 3] = a;
+  }
+  ctx.putImageData(pixels, 0, 0);
+}
 
 export function tintShell(data) {
   const result = new Map();
@@ -158,6 +224,13 @@ export class NativePanel {
     this.root.hidden = true;
     this.root.setAttribute('aria-label', label);
     document.body.appendChild(this.root);
+    // Slot pads, hover frames and button art come in as CSS variables (--blank, --over, --art), set here and by the
+    // panels; a change to one, or a slot shown, draws them again at their device pixels.
+    if (typeof MutationObserver !== 'undefined')
+      new MutationObserver(records => {
+        if (records.some(r => (r.target === this.root ? r.attributeName === 'hidden' : r.target.matches?.(ART_HOSTS))))
+          this.queueIconSnap();
+      }).observe(this.root, { subtree: true, attributes: true, attributeFilter: ['style', 'hidden'] });
     this.plate = document.createElement('canvas');
     this.plate.className = 'overview-art';
     this.root.appendChild(this.plate);
@@ -198,6 +271,7 @@ export class NativePanel {
     this._iconSnapFrame = requestAnimationFrame(() => {
       this._iconSnapFrame = 0;
       if (this.root.hidden || !this.root.isConnected) return;
+      for (const host of this.root.querySelectorAll(ART_HOSTS)) syncArtLayers(host);
       for (const img of this.root.querySelectorAll('img')) if (img._icon) this.snapIcon(img);
     });
   }
@@ -207,13 +281,20 @@ export class NativePanel {
       base = img._iconBase,
       src = img.getAttribute('src');
     if (!name || !base) return;
+    const fromCss = base === 'css';
     // a panel that set another picture itself owns this image now
     if (src !== img._iconSrc && src !== img._snapSrc) {
       img._icon = '';
       return;
     }
     // back to the box the CSS gives it (centred by a translate), which is the engine's quad
-    Object.assign(img.style, { transform: '', left: '', top: '', width: base.w + 'px', height: base.h + 'px' });
+    Object.assign(img.style, {
+      transform: '',
+      left: '',
+      top: '',
+      width: fromCss ? '' : base.w + 'px',
+      height: fromCss ? '' : base.h + 'px'
+    });
     const parent = img.offsetParent;
     if (!parent || img.hidden) return;
     img._baseOffset = [img.offsetLeft, img.offsetTop];
@@ -224,11 +305,13 @@ export class NativePanel {
       y = q.top * k,
       w = q.width * k,
       h = q.height * k,
-      key = [name, w.toFixed(3), h.toFixed(3), (x % 1).toFixed(3), (y % 1).toFixed(3)].join('|'),
+      look = img._iconLook,
+      key = [name, look?.additive ? '+' + look.tint : '', w.toFixed(3), h.toFixed(3), (x % 1).toFixed(3), (y % 1).toFixed(3)].join('|'),
       cache = (NativePanel.iconUrls ||= new Map());
     let url = cache.get(key);
     if (url === undefined) {
-      const layer = atlasLayer(name, x % 1, y % 1, w, h);
+      const layer = atlasLayer(name, x % 1, y % 1, w, h, look?.tint ? [...look.tint, 1] : null);
+      if (layer && look?.additive) additiveCanvas(layer.canvas);
       url = layer ? layer.canvas.toDataURL() : '';
       if (cache.size > 800) cache.clear();
       cache.set(key, url);

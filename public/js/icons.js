@@ -89,6 +89,13 @@ export async function loadIcons() {
   atlas.getContext('2d').putImageData(img, 0, 0);
 }
 
+// Which atlas piece a URL from iconUrl / iconAdditiveUrl shows, so art set through a CSS variable can be redrawn from
+// the atlas at the device pixels it lands on.
+const sources = new Map();
+export function iconSource(url) {
+  return (url && sources.get(url)) || null;
+}
+
 export function iconUrl(name) {
   if (!name || !atlas) return '';
   const key = name.trim().toUpperCase();
@@ -106,6 +113,7 @@ export function iconUrl(name) {
     });
   }
   urls.set(key, url);
+  if (url) sources.set(url, { name: key });
   return url;
 }
 
@@ -139,6 +147,7 @@ export function iconAdditiveUrl(name, tint = null) {
     });
   }
   urls.set(cacheKey, url);
+  if (url) sources.set(url, { name: key, additive: true, tint: t });
   return url;
 }
 

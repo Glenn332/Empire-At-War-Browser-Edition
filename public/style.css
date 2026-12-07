@@ -2369,6 +2369,52 @@ body.attract #buildTag {
 .overview-slot[aria-disabled='true']:hover::after {
   background-image: none;
 }
+/* The same pads, frames and button art as images (syncArtLayers), drawn one to one at their device pixels. */
+.art-layers::before,
+.art-layers::after {
+  display: none;
+}
+.art-layers > img.art-blank,
+.art-layers > img.art-over,
+.art-layers > img.art-art {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.overview-slot > img.art-blank {
+  left: 50%;
+  top: 50%;
+  width: var(--blank-w);
+  height: var(--blank-h);
+}
+.overview-slot > img.art-over {
+  left: calc(50% + var(--over-x));
+  top: calc(50% + var(--over-y));
+  width: var(--over-w);
+  height: var(--over-h);
+  visibility: hidden;
+}
+.overview-slot:hover > img.art-over,
+.overview-slot.chosen > img.art-over {
+  visibility: visible;
+}
+.overview-slot[aria-disabled='true']:hover > img.art-over {
+  visibility: hidden;
+}
+.native-button > img.art-art,
+.native-button > img.art-over {
+  left: var(--art-x);
+  top: var(--art-y);
+  width: var(--art-w);
+  height: var(--art-h);
+}
+.native-button > img.art-over {
+  visibility: hidden;
+}
+.native-button:not(:disabled):hover > img.art-over {
+  visibility: visible;
+}
 
 .dlg-native-list {
   z-index: 1;
