@@ -677,7 +677,7 @@ export class Menus {
         });
     });
     const c = dlg.def.controls.find(x => x.id === 'IDC_SAVE_GAME_LIST');
-    const down = this.extra(dlg, 'IDC_SAVE_CANCEL_BUTTON', 'Download', c.x + c.w - 150, 38, 150, async () => {
+    const down = this.extra(dlg, 'IDC_SAVE_CANCEL_BUTTON', 'Download', c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
       const cur = list.selected();
       const s = cur && (await getSave(cur.key));
       if (s) downloadSave(s);
@@ -726,7 +726,7 @@ export class Menus {
         });
     });
     const c = dlg.def.controls.find(x => x.id === 'IDC_SAVE_GAME_LIST');
-    const down = this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Download', c.x + c.w - 150, 38, 150, async () => {
+    const down = this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Download', c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
       const cur = list.selected();
       const s = cur && (await getSave(cur.key));
       if (s) downloadSave(s);
@@ -753,7 +753,7 @@ export class Menus {
         this.game.message(e.message, 'bad');
       }
     };
-    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310, 38, 150, () => file.click());
+    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310 * dlg.kx, 38, 150 * dlg.kx, () => file.click());
     await refresh();
   }
 
@@ -911,14 +911,14 @@ export class Menus {
     const panel = document.createElement('div');
     panel.className = 'dlg-tweaks';
     panel.style.cssText =
-      `position:absolute;left:20px;top:${top}px;width:${W - 40}px;height:${panelH}px;overflow-y:auto;overflow-x:hidden;` +
+      `position:absolute;left:${20 * dlg.kx}px;top:${top}px;width:${(W - 40) * dlg.kx}px;height:${panelH}px;overflow-y:auto;overflow-x:hidden;` +
       'box-sizing:border-box;background:rgba(0,0,0,0.35);border:1px solid rgba(140,170,200,0.35);scrollbar-width:thin;scrollbar-color:rgba(160,190,220,0.6) transparent';
     const inner = document.createElement('div');
-    inner.style.cssText = 'position:relative;left:8px;top:4px';
+    inner.style.cssText = `position:relative;left:${8 * dlg.kx}px;top:4px`;
     panel.appendChild(inner);
     dlg.el.appendChild(panel);
     const rule = document.createElement('div');
-    rule.style.cssText = `position:absolute;left:0;width:${W - 64}px;height:0;border-top:1px solid rgba(140,170,200,0.35)`;
+    rule.style.cssText = `position:absolute;left:0;width:${(W - 64) * dlg.kx}px;height:0;border-top:1px solid rgba(140,170,200,0.35)`;
     inner.appendChild(rule);
     for (const r of rows) for (const c of r.ctls) if (dlg.ctl(c.id)) inner.appendChild(dlg.ctl(c.id));
     const layout = () => {

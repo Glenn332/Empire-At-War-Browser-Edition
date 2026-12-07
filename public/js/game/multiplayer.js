@@ -725,11 +725,11 @@ export async function openMultiplayer({
       for (let i = 1; i < row.length; i++) {
         const l = px(row[i - 1], 'left') + px(row[i - 1], 'width'),
           r = px(row[i], 'left');
-        if (r - l >= 120 && (!slot || r - l > slot.r - slot.l)) slot = { l, r };
+        if (r - l >= 120 * dlg.kx && (!slot || r - l > slot.r - slot.l)) slot = { l, r };
       }
-      if (slot && dlg.clone(K.join, 'IDC_SWR_JOIN_BY_CODE', slot.l + 10, null)) {
+      if (slot && dlg.clone(K.join, 'IDC_SWR_JOIN_BY_CODE', slot.l + 10 * dlg.kx, null)) {
         b = dlg.ctl('IDC_SWR_JOIN_BY_CODE');
-        b.style.width = slot.r - slot.l - 20 + 'px';
+        b.style.width = slot.r - slot.l - 20 * dlg.kx + 'px';
       }
     }
     if (b) {
@@ -739,7 +739,7 @@ export async function openMultiplayer({
       const row = rowOf(px(b, 'top'), [b, f]);
       const prev = Math.max(...row.map(e => px(e, 'left') + px(e, 'width')).filter(x => x <= left)),
         next = Math.min(...row.map(e => px(e, 'left')).filter(x => x >= left + px(b, 'width')));
-      const gap = Number.isFinite(prev) ? left - prev : 10,
+      const gap = Number.isFinite(prev) ? left - prev : 10 * dlg.kx,
         want = Math.max(...row.map(e => px(e, 'width')));
       if (Number.isFinite(next) && Number.isFinite(want)) b.style.width = Math.max(px(b, 'width'), Math.min(want, next - gap - left)) + 'px';
       dlg.setText('IDC_SWR_JOIN_BY_CODE', 'Join by Code');
@@ -780,7 +780,7 @@ function cheatsBox(dlg, st) {
     dlg.clone(
       'IDC_SWR_HOT_JOIN',
       'IDC_SWR_CHEATS',
-      (parseFloat(hot.style.left) || 0) + CHEATS_BOX_OFFSET,
+      (parseFloat(hot.style.left) || 0) + CHEATS_BOX_OFFSET * dlg.kx,
       (parseFloat(hot.style.top) || 0) + (hot.parentNode?._top || 0)
     );
   dlg.setText('IDC_SWR_CHEATS', 'Cheats');
@@ -976,9 +976,9 @@ async function pickSave(type, tell) {
     };
     if (c && like) {
       const b = like.cloneNode(true);
-      b.style.left = c.x + c.w - 150 + 'px';
+      b.style.left = c.x + c.w - 150 * dlg.kx + 'px';
       b.style.top = '38px';
-      b.style.width = '150px';
+      b.style.width = 150 * dlg.kx + 'px';
       b.firstChild.textContent = 'Import';
       b.classList.remove('off');
       b.onclick = () => file.click();
@@ -1142,7 +1142,7 @@ async function openStaging(args) {
       start = ctl(K.start);
     const top = edit ? edit.y + edit.h : 640,
       h = Math.max(12, (start ? start.y : top + 16) - top);
-    note.style.cssText = `position:absolute;left:${edit ? edit.x : 10}px;top:${top}px;width:${edit ? edit.w : 930}px;height:${h}px;line-height:${h}px;text-align:center;color:#ff6a5a;font-size:11px;overflow:hidden;text-overflow:ellipsis`;
+    note.style.cssText = `position:absolute;left:${edit ? edit.x : 10 * dlg.kx}px;top:${top}px;width:${edit ? edit.w : 930 * dlg.kx}px;height:${h}px;line-height:${h}px;text-align:center;color:#ff6a5a;font-size:11px;overflow:hidden;text-overflow:ellipsis`;
   }
   dlg.el.appendChild(note);
   const addChat = (who, text, link = null) => {

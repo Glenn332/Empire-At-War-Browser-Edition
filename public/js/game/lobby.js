@@ -350,7 +350,7 @@ export async function openLobby({
   });
   note = document.createElement('div');
   note.className = 'dlg-txt';
-  note.style.cssText = 'position:absolute;left:230px;top:362px;width:480px;text-align:center;color:#ff6a5a;font-size:11px';
+  note.style.cssText = `position:absolute;left:${230 * dlg.kx}px;top:362px;width:${480 * dlg.kx}px;text-align:center;color:#ff6a5a;font-size:11px`;
   dlg.el.appendChild(note);
   const startBtn = dlg.def.controls.find(c => c.id === 'IDC_SKIRMISH_START_GAME_BUTTON'),
     opt = dlg.def.controls.find(c => c.id === 'IDC_SELECT_OPTIONS');
@@ -473,8 +473,8 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
   const like = dlg.def.controls.find(c => c.id === 'IDC_ALLOW_HEROES');
   const fog = dlg.ctl('IDC_ALLOW_HEROES').cloneNode(true);
   fog.classList.remove('off', 'on');
-  fog.style.left = like.x + 300 + 'px';
-  fog.style.width = '220px';
+  fog.style.left = like.x + 300 * dlg.kx + 'px';
+  fog.style.width = 220 * dlg.kx + 'px';
   fog.lastChild.textContent = 'Fog of War';
   fog.onclick = () => {
     st.fog = !st.fog;

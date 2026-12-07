@@ -154,6 +154,9 @@ const designAspect = new Map();
 // wide screen every line fills less of its stretched box; wrapped text lists too, which then wrap at the same words
 // as in the original game.
 const stretchedDialogs = new Set();
+// Dialogs stretched to a screen wider than 4:3 are laid out wider instead (x and width times the stretch) and zoomed
+// by the screen height, so their art and text land on whole device pixels. Their text is then not widened.
+const widenedDialogs = new Map();
 const widthTextHeight = dialogId => Math.floor(innerWidth / (designAspect.get(dialogId) || 4 / 3));
 const textHeight = dialogId => Math.min(innerHeight, widthTextHeight(dialogId));
 
@@ -178,7 +181,7 @@ function font(ctlId, kind, nativeSize = false, dialogId = null, grow = false) {
   // divided by them stay in CSS pixels
   const pr = nativeSize ? textPixelRatio() : 1,
     scale = nativeSize ? (innerHeight / 768) * pr : Math.min(innerHeight / 768, innerWidth / 1024),
-    widthScale = nativeSize ? (innerWidth / 1024) * pr : scale;
+    widthScale = nativeSize && !widenedDialogs.has(dialogId) ? (innerWidth / 1024) * pr : scale;
   const basePixels = dialogFontPixels(Math.round(textHeight(dialogId) * pr), parseInt(f.Size, 10) || 7),
     stretch = parseFloat(f.Stretch_Factor) || 1;
   const physical = stretchedFontHeight(basePixels, stretch);
@@ -902,6 +905,12 @@ export async function openDialog(
     dy = anchor === 9 ? centered(resource.h, 768) : 0;
   const dlg =
     anchor === 9 ? { ...resource, w: 1024, h: 768, controls: resource.controls.map(c => ({ ...c, x: c.x + dx, y: c.y + dy })) } : resource;
+  // how much wider than 4:3 the stretched dialog is laid out (1 when it keeps its shape)
+  const KX = stretch ? innerWidth / 1024 / (innerHeight / 768) : 1;
+  const widen = c => (KX === 1 ? c : { ...c, x: c.x * KX, w: c.w * KX });
+  const laid = KX === 1 ? dlg : { ...dlg, w: dlg.w * KX, controls: dlg.controls.map(widen) };
+  if (KX !== 1) widenedDialogs.set(id, KX);
+  else widenedDialogs.delete(id);
   if (nativeFonts) {
     const descriptors = dlg.controls.flatMap(c => [
       ...['Push_Button', 'Radio_Button', 'Check_Box', 'L_Text', 'C_Text', 'R_Text', 'List_Box', 'Overlay_Caption_Text'].map(kind =>
@@ -919,30 +928,29 @@ export async function openDialog(
   veil.className = 'dlg-veil' + (modal ? ' modal' : '') + (cls ? ' ' + cls : '');
   const el = document.createElement('div');
   el.className = 'dlg';
-  el.style.width = dlg.w + 'px';
+  el.style.width = laid.w + 'px';
   el.style.height = dlg.h + 'px';
   veil.appendChild(el);
-  if (at) el.style.transformOrigin = '0 0';
   let layoutVersion = 0,
     deviceScale = [1, 1];
   const fit = () => {
     const sy = stretch ? innerHeight / 768 : Math.min(innerHeight / 768, innerWidth / 1024),
       sx = stretch ? innerWidth / 1024 : sy;
     const dpr = globalThis.devicePixelRatio || 1;
-    deviceScale = [sx * dpr, sy * dpr];
-    if (sx === sy) {
-      // Zoom, not a transform: a transformed dialog over the 3D view is painted as a group at its fraction of a device
-      // pixel and filtered again. Its own left and top are zoomed too. A dialog stretched to the screen (sx != sy)
-      // can't be zoomed and keeps the transform.
-      const x = at ? innerWidth / 2 + (at[0] - 512) * sx : innerWidth / 2 - (dlg.w * sx) / 2,
-        y = at ? innerHeight / 2 + (at[1] - 384) * sy : innerHeight / 2 - (dlg.h * sy) / 2;
-      Object.assign(el.style, { transform: '', zoom: sx, left: x / sx + 'px', top: y / sy + 'px' });
-      return;
-    }
-    Object.assign(el.style, { zoom: '', left: '', top: '' });
-    el.style.transform = at
-      ? `scale(${sx},${sy}) translate(${at[0] - 512}px, ${at[1] - 384}px)`
-      : `translate(-50%, -50%) scale(${sx},${sy})`;
+    // Zoom, not a transform: a transformed dialog over the 3D view is painted as a group at its fraction of a device
+    // pixel and filtered again. Its own left and top are zoomed too. A stretched dialog was laid out wider when it
+    // opened; if the screen's shape changed since, the rest of the stretch is a transform.
+    const k = sx / sy / KX,
+      x = at ? innerWidth / 2 + (at[0] - 512) * sx : innerWidth / 2 - (dlg.w * sx) / 2,
+      y = at ? innerHeight / 2 + (at[1] - 384) * sy : innerHeight / 2 - (dlg.h * sy) / 2;
+    deviceScale = [sy * k * dpr, sy * dpr];
+    Object.assign(el.style, {
+      transform: Math.abs(k - 1) < 1e-6 ? '' : `scaleX(${k})`,
+      transformOrigin: '0 0',
+      zoom: sy,
+      left: x / sy + 'px',
+      top: y / sy + 'px'
+    });
   };
   fit();
   const resize = async () => {
@@ -977,14 +985,14 @@ export async function openDialog(
   addEventListener('resize', resize);
   // pictures drawn one to one at the device pixels they land on, while the dialog is zoomed (pixelsnap.js)
   watchPictures(el);
-  await frame(el, dlg.w, dlg.h, k => tex(id, null, k), 'Frame_', true, nativeFrame);
+  await frame(el, laid.w, laid.h, k => tex(id, null, k), 'Frame_', true, nativeFrame);
   const ctls = new Map(),
     sources = new Map(),
     refreshers = new Set(),
     controlFont = (cid, kind, grow = false) => font(resource.controls.find(c => c.id === cid)?.fontOf || cid, kind, nativeFonts, id, grow);
   const firstControl = el.children.length;
   for (const c0 of dlg.controls) {
-    const c = (adjust && adjust(c0)) || c0;
+    const c = widen((adjust && adjust(c0)) || c0);
     const text = /^TEXT_/.test(c.text) ? db.t(c.text) || '' : '';
     let d;
     if (c.kind === 'PUSHBUTTON' || c.kind === 'DEFPUSHBUTTON') {
@@ -1017,7 +1025,7 @@ export async function openDialog(
         rw = capW(caps.Right);
         bh = sized && caps.Middle ? caps.Middle.h : c.h;
         d.style.height = bh + 'px';
-        if (nativeFonts && caps.Middle && !caps.Middle.atlas) d.style.width = caps.Middle.w + 'px';
+        if (nativeFonts && caps.Middle && !caps.Middle.atlas) d.style.width = caps.Middle.w * KX + 'px';
         d.style.setProperty('--up', layer(''));
         d.style.setProperty('--over', layer('_Mouse_Over') || layer(''));
         d.style.setProperty('--down', layer('_Pressed') || layer(''));
@@ -1301,7 +1309,7 @@ export async function openDialog(
     if (/^TEXT_/.test(c.text) && !sources.has(c.id)) sources.set(c.id, () => api._paintText(c.id, db.t(c.text)));
   }
   if (scroll) {
-    const pane = box(el, 'dlg-pane', 0, scroll.top, dlg.w, scroll.bottom - scroll.top);
+    const pane = box(el, 'dlg-pane', 0, scroll.top, laid.w, scroll.bottom - scroll.top);
     pane._top = scroll.top;
     for (const n of [...el.children].slice(firstControl, -1)) {
       const y = parseFloat(n.style.top);
@@ -1316,7 +1324,8 @@ export async function openDialog(
   const api = {
     el,
     veil,
-    def: dlg,
+    def: laid,
+    kx: KX,
     ctl: cid => ctls.get(cid) || null,
     clone(cid, as, x, y) {
       const c = ctls.get(cid);

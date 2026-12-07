@@ -82,7 +82,8 @@ const okSize = size => size === '100% 100%' || size === 'contain';
 
 // The size a state variable's picture is drawn at: its own `/ size` if it carries one, else the box's.
 function varSize(value, cs) {
-  const m = /\/\s*([^,]*?)\s*(?:no-repeat|repeat|$)/.exec(value);
+  // a data URL has slashes of its own
+  const m = /\/\s*([^,]*?)\s*(?:no-repeat|repeat|$)/.exec(String(value).replace(/url\([^)]*\)/g, 'url()'));
   return (m ? m[1] : cs.backgroundSize).trim().replace(/\s+/g, ' ');
 }
 
