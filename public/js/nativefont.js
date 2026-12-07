@@ -86,7 +86,16 @@ function dropDetached() {
 function queueSnap(el) {
   dirty.add(el);
   if (snapFrame) return;
-  snapFrame = requestAnimationFrame(() => {
+  snapFrame = requestAnimationFrame(runSnap);
+}
+// Snaps at once instead of on the next frame, for text that has just been laid out: a frame of new rows not yet on
+// whole pixels showed as a jump.
+export function snapNativeTextNow(el) {
+  dirty.add(el);
+  if (snapFrame) cancelAnimationFrame(snapFrame);
+  runSnap();
+}
+function runSnap() {
     snapFrame = 0;
     const items = new Map();
     for (const root of dirty)
@@ -136,7 +145,6 @@ function queueSnap(el) {
       const oneToOne = Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05;
       halfPixelText(canvas, oneToOne && screenW % 2 === 1, oneToOne && screenH % 2 === 1);
     }
-  });
 }
 export const snapNativeText = queueSnap;
 // a new window size moves the screen centre the snap counts from, and can change which axes are odd
