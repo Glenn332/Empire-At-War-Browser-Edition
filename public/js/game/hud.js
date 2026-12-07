@@ -459,6 +459,13 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+// put a plate canvas back at its own place before it is measured or snapped again
+const unsnapPlate = cv => {
+  if (cv._base) [cv.style.left, cv.style.bottom] = cv._base;
+  cv._base = null;
+  cv.style.transform = '';
+};
+
 // the part of a position past the last whole device pixel
 const fraction = v => {
   v = Math.round(v * 1e4) / 1e4;
@@ -479,7 +486,18 @@ export function hudCornerShift(scale, width, height) {
     },
     across = (width * pr) / unit / 2,
     down = (height * pr) / unit / 2;
-  return `${((frac(across) - 0.5) * unit + 0.5) / pr}px ${(0.5 - (frac(down) + 0.5) * unit) / pr}px`;
+  return [((frac(across) - 0.5) * unit + 0.5) / pr, (0.5 - (frac(down) + 0.5) * unit) / pr];
+}
+
+// Size a command bar to the screen. A bar scaled by a transform is painted as a group (its own layer, and an offscreen
+// one for its additive art) at its exact fraction of a device pixel and filtered again on the way to the screen: every
+// picture in it came out about 0.7 px blurred, wherever inside the bar it was placed (measured with one-pixel checkers).
+// Zoom lays the bar out at screen size instead, so each box lands on whole device pixels and a picture drawn at its box's
+// device size shows one to one. The corner shift goes into the bar's own place: layout keeps its fraction, which the
+// snapped pictures draw in themselves.
+export function placeHudRoot(root, scale, width, height) {
+  const [x, y] = hudCornerShift(scale, width, height);
+  Object.assign(root.style, { transform: '', translate: '', zoom: scale, left: x / scale + 'px', bottom: -y / scale + 'px' });
 }
 
 // the exact viewport: innerWidth and innerHeight are rounded to whole CSS pixels, which at a fractional pixel ratio is
@@ -597,8 +615,7 @@ export class CommandBar {
     const { width, height } = exactViewport(),
       s = Math.min(height / 768, width / 1024);
     this.scale = s;
-    this.root.style.transform = `scale(${s})`;
-    this.root.style.translate = hudCornerShift(s, width, height);
+    placeHudRoot(this.root, s, width, height);
     this.queuePlateSnap();
     this.snapAllArt();
     const win = document.getElementById('reinforceWin'),
@@ -869,7 +886,12 @@ export class CommandBar {
     if (!art || !atlas || !layer.isConnected) return;
     const b = art.button.getBoundingClientRect(),
       pr = devicePixelRatio || 1,
-      unit = (b.width / (parseFloat(getComputedStyle(art.button).width) || 1)) * pr;
+      // zoom gives the bar's scale exactly; a box's laid-out width is rounded to device pixels, a scale taken from it
+      // was off by enough to move the far end of the bar by a fifth of a pixel. A transform on top (none on the bars)
+      // is still read from the box.
+      zoom = art.button.currentCSSZoom || 1,
+      t = b.width / ((parseFloat(getComputedStyle(art.button).width) || 1) * zoom),
+      unit = zoom * (Math.abs(t - 1) < 0.01 ? 1 : t) * pr;
     if (!b.width || !(unit > 0)) return;
     const [x, y, w, h] = art.box,
       dx = b.left * pr + x * unit,
@@ -894,6 +916,7 @@ export class CommandBar {
       if (cache.size > 600) cache.clear();
       cache.set(key, url);
     }
+    // the zoomed bar lays this box out at exactly x0, y0 and its device size, so the picture is not filtered again
     this.placeArt(layer, [(x0 - b.left * pr) / unit, (y0 - b.top * pr) / unit, cw / unit, ch / unit], url);
     return true;
   }
@@ -981,7 +1004,7 @@ export class CommandBar {
       ratio = devicePixelRatio || 1,
       unit = this.scale * ratio,
       k = Math.max(0.25, Math.min(unit, Math.sqrt(12e6 / (W * H))));
-    cv.style.transform = '';
+    unsnapPlate(cv);
     cv.style.width = W + 'px';
     cv.style.height = H + 'px';
     cv.style.bottom = '';
@@ -1078,19 +1101,24 @@ export class CommandBar {
     this.snapPlates();
   }
 
-  // move each plate canvas onto whole device pixels, keeping the sub-pixel offset its art was painted at
+  // move each plate canvas onto whole device pixels, keeping the sub-pixel offset its art was painted at. The move is
+  // made in layout (the zoomed bar lands boxes on device pixels); a transform is painted from the box's place rounded
+  // first, which left the plate up to half a pixel off and filtered.
   snapPlates() {
     const d = this._plateDrawn;
     if (!d) return;
     const ratio = devicePixelRatio || 1;
     for (const cv of [this.plate, this.scrollLayer, this.plateTop]) {
       if (!cv) continue;
-      cv.style.transform = '';
+      unsnapPlate(cv);
       const r = cv.getBoundingClientRect();
       if (!r.width) continue;
       const x = r.left * ratio,
-        y = r.top * ratio;
-      cv.style.transform = `translate(${(Math.round(x - d.fx) - x) / d.unit}px,${(Math.round(y - d.fy) - y) / d.unit}px)`;
+        y = r.top * ratio,
+        cs = getComputedStyle(cv);
+      cv._base = [cv.style.left, cv.style.bottom];
+      cv.style.left = parseFloat(cs.left) + (Math.round(x - d.fx) - x) / d.unit + 'px';
+      cv.style.bottom = parseFloat(cs.bottom) - (Math.round(y - d.fy) - y) / d.unit + 'px';
     }
   }
 
@@ -1103,7 +1131,7 @@ export class CommandBar {
         cv = this.plate;
       if (!d || !cv?.isConnected) return;
       const ratio = devicePixelRatio || 1;
-      cv.style.transform = '';
+      unsnapPlate(cv);
       const r = cv.getBoundingClientRect(),
         off = (a, b) => Math.abs(((a - b + 1.5) % 1) - 0.5) > 0.01;
       if (

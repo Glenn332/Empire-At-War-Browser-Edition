@@ -886,7 +886,8 @@ body:not(.original-hud) .heroframe {
   pointer-events: none;
 }
 #cmdbar .htop {
-  translate: 0 calc(var(--slack, 0px) * -1);
+  /* moved in layout, not by a transform, so it stays on whole device pixels (see placeHudRoot) */
+  margin-bottom: var(--slack, 0px);
 }
 #cmdbar .hlayer {
   /* the ability buttons sit over the selection scroll bar, which runs behind them */

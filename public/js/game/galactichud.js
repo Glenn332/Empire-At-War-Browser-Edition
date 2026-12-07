@@ -1,7 +1,7 @@
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
-import { CommandBar, exactViewport, hudCornerShift, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
+import { CommandBar, exactViewport, placeHudRoot, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
 import { playerIncome, fiscalCycleSeconds, cyclePipLevel, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
 import { orders } from './galacticnet.js';
@@ -76,8 +76,7 @@ export class GalacticBar extends CommandBar {
   resize() {
     const { width, height } = exactViewport();
     this.scale = Math.min(height / 768, width / Math.max(1024, this.solid?.contentW || 0));
-    this.root.style.transform = `scale(${this.scale})`;
-    this.root.style.translate = hudCornerShift(this.scale, width, height);
+    placeHudRoot(this.root, this.scale, width, height);
     this.root.style.setProperty('--slack', Math.max(0, innerHeight / this.scale - 768) + 'px');
     this.queuePlateSnap();
     this.snapAllArt();
