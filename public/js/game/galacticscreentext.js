@@ -84,6 +84,12 @@ export class GalacticScreenText {
       return;
     }
     const duration = request.duration === undefined ? 5 : Number.isFinite(+request.duration) ? +request.duration : 0;
+    // A timed text with no time left is gone before it is drawn. TR shows its "Era" header with no time (the string
+    // "nil", read as 0): adding the row put it above the date line for one frame and every line below dropped a row.
+    if (duration !== -1 && (preserve?.duration ?? duration) <= 0) {
+      this.layout();
+      return;
+    }
     const teletype = request.teletype !== false;
     const kind = String(request.kind || '').toUpperCase(),
       colorKey = { HINT: 'Hint_Text_Color', SYSTEM: 'System_Text_Color', TASK: 'Task_Text_Color' }[kind] || 'Speech_Text_Color';
