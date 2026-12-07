@@ -12,22 +12,26 @@ import { db } from '../gamedata.js';
 // - a marker the script takes off after another player's action stays in its owner's view until that owner's own
 //   next action changes their markers.
 //
-// Everything is decided by orders every peer runs in the same order, so all peers agree. With one human per faction
-// nothing here applies and every structure counts as before.
+// Everything is decided by orders every peer runs in the same order, so all peers agree. In a multiplayer galaxy this
+// is kept for every faction a human plays, so a player who joins later finds the others' views already kept; with one
+// human on a faction every structure still counts for them as before. Single player keeps nothing here.
 
 const factionKey = faction => String(db.faction(faction)?.name || faction || '').toUpperCase();
 
 const interfaceMarker = record => !!record?.type?.bool?.('Is_Dummy');
 
-// The players (setup indexes) sharing a faction, when more than one human plays it.
+// The human players (setup indexes) on a faction in a multiplayer galaxy.
 function sharingPlayers(game, faction) {
+  if (!game.setup?.net) return null;
   const want = factionKey(faction),
     pids = [];
   (game.setup?.players || []).forEach((player, pid) => {
     if (player?.human && !player.left && factionKey(player.faction) === want) pids.push(pid);
   });
-  return pids.length > 1 ? pids : null;
+  return pids.length ? pids : null;
 }
+
+const playing = (game, pid) => !!game.setup?.players?.[pid]?.human && !game.setup.players[pid].left;
 
 function viewsOf(game, faction) {
   const views = (game.galaxy.interfaceViews ||= {});
@@ -137,7 +141,11 @@ export function markerSpawned(game, record, faction, planet) {
   if (!pids) return;
   const views = viewsOf(game, faction),
     name = record.type.name.toUpperCase();
-  if (!Number.isInteger(views.actor) || !heldPlanets(views, views.actor).includes(planet.index)) {
+  const held = Number.isInteger(views.actor) && heldPlanets(views, views.actor).includes(planet.index);
+  // a player left: the scripts may answer the acting player's mode at the planet the leaving player had selected
+  // before they reach the acting player's own planet
+  const released = !held && Number.isInteger(views.actor) && !!views.released?.includes(planet.index);
+  if (!held && !released) {
     // two players selecting within one script update: the scripts answer each selection in turn, so a marker placed
     // at the planet another player selected and the scripts have not answered yet is that player's
     const waiter = answering(game, views, pids, planet.index);
@@ -166,6 +174,8 @@ export function markerSpawned(game, record, faction, planet) {
   }
   startChange(views);
   record.viewer = views.actor;
+  if (released) return;
+  views.released = null;
   views.selectedBy = views.actor;
   views.provisional = [];
   if (views.waiting) delete views.waiting[views.actor];
@@ -217,7 +227,8 @@ export function markerDespawned(game, record, planet) {
     (views.provisional ||= []).push([planet.index, record.type.name]);
     return;
   }
-  (views.ghosts[record.viewer] ||= []).push([planet.index, record.type.name]);
+  // a player who left keeps no view (a player taking their seat later starts afresh)
+  if (playing(game, record.viewer)) (views.ghosts[record.viewer] ||= []).push([planet.index, record.type.name]);
 }
 
 const isViewMarker = (views, name) =>
@@ -264,24 +275,23 @@ export function restoreSelection(game, pid, faction, signal) {
   views.selectedBy = pid;
 }
 
-// A player sharing the faction leaves (before their slot is marked left). Their view goes. When one human is left on
-// the faction, that player's own selection and mode are told to the scripts once more and the faction's views end:
-// from then on every structure counts for them again, as in a game without co-op. `signal(kind, planetIndex)` and
-// `raise(flags)` act for the staying player.
+// A player on the faction leaves (before their slot is marked left). Their view goes, so a player who takes their seat
+// later starts afresh. When one human is left on the faction, that player's own selection and mode are told to the
+// scripts once more, so their build list is theirs again at once. `signal(kind, planetIndex)` and `raise(flags)` act
+// for the staying player.
 export function playerLeaving(game, pid, faction, signal, raise) {
   const pids = sharingPlayers(game, faction);
   if (!pids || !pids.includes(pid)) return;
   const views = viewsOf(game, faction);
+  const others = pids.filter(other => other !== pid).flatMap(other => heldPlanets(views, other));
+  views.released = heldPlanets(views, pid).filter(index => !others.includes(index));
+  for (const held of [views.ghosts, views.selections, views.modes, views.candidates, views.waiting]) if (held) delete held[pid];
+  if (views.selectedBy === pid) views.selectedBy = null;
+  if (views.modeOf === pid) views.modeOf = null;
   const rest = pids.filter(other => other !== pid);
-  if (rest.length > 1) {
-    delete views.ghosts[pid];
-    delete views.selections[pid];
-    if (views.modes) delete views.modes[pid];
-    if (views.candidates) delete views.candidates[pid];
-    return;
-  }
+  if (rest.length !== 1) return;
   const stay = rest[0];
+  noteInterfaceAction(game, stay, faction);
   restoreSelection(game, stay, faction, signal);
   restoreMode(game, stay, faction, raise);
-  delete game.galaxy.interfaceViews[factionKey(faction)];
 }
