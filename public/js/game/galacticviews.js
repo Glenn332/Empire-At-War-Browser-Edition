@@ -42,6 +42,8 @@ export function noteInterfaceAction(game, pid, faction) {
   views.fresh = true;
   views.pendingFlags = null;
   views.removed = [];
+  views.refreshed = [];
+  views.provisional = [];
 }
 
 // The first marker change after a player's action replaces what that player's view held. When that action was a
@@ -123,8 +125,9 @@ function heldPlanets(views, pid) {
 }
 
 // A marker placed at the acting player's selected planet is that player's. Its type becomes a view marker once the
-// scripts are seen moving the selection's markers: in answer to one action, taking a marker of the same type (or one
-// already known as a view marker) off another planet and placing this one at the acting player's planet. A type the
+// scripts are seen moving the selection's markers: in answer to one action, taking a marker of the same type off
+// another planet (or a known view marker off any planet, as a filter button swaps them) and placing this one at the
+// acting player's planet. A type the
 // scripts also place at planets no player has selected (shipyard levels, influence, trade markers) stays shared:
 // those count for every player as before.
 export function markerSpawned(game, record, faction, planet) {
@@ -133,6 +136,24 @@ export function markerSpawned(game, record, faction, planet) {
   const views = viewsOf(game, faction),
     name = record.type.name.toUpperCase();
   if (!Number.isInteger(views.actor) || !heldPlanets(views, views.actor).includes(planet.index)) {
+    // two players selecting within one script update: the scripts answer each selection in turn, so a marker placed
+    // at the planet another player selected and the scripts have not answered yet is that player's
+    const waiter = answering(game, views, pids, planet.index);
+    if (waiter !== undefined) {
+      if (views.provisional?.length && Number.isInteger(views.actor)) {
+        (views.ghosts[views.actor] ||= []).push(...views.provisional);
+        views.provisional = [];
+      }
+      if (!(views.refreshed ||= []).includes(waiter)) {
+        views.refreshed.push(waiter);
+        delete views.ghosts[waiter];
+      }
+      record.viewer = waiter;
+      // the scripts now hold that player's planet as the selected one
+      views.selectedBy = waiter;
+      learnType(views, name, planet.index);
+      return;
+    }
     // a script answering a click may still place markers at the planet the other player selected before it hears
     // this player's own selection again
     if (!pids.some(pid => heldPlanets(views, pid).includes(planet.index))) {
@@ -143,12 +164,37 @@ export function markerSpawned(game, record, faction, planet) {
   }
   startChange(views);
   record.viewer = views.actor;
+  views.selectedBy = views.actor;
+  views.provisional = [];
+  if (views.waiting) delete views.waiting[views.actor];
+  learnType(views, name, planet.index);
+}
+
+function learnType(views, name, planetIndex) {
   const known = (views.markerTypes ||= []);
   if (
     !known.includes(name) &&
-    (views.removed || []).some(([index, type]) => index !== planet.index && (type === name || known.includes(type)))
+    (views.removed || []).some(([index, type]) => (type === name && index !== planetIndex) || known.includes(type))
   )
     known.push(name);
+}
+
+// The player (other than the acting one) whose selection of this planet the scripts are answering now: their latest
+// select or zoom, not yet answered, or answered within this same galaxy step (a script places several markers at
+// once). Unanswered selections lapse after a few seconds (a planet the scripts place nothing at).
+function answering(game, views, pids, planetIndex) {
+  const now = game.galaxy.time || 0;
+  for (const pid of pids) {
+    const wait = views.waiting?.[pid];
+    if (!wait || wait.planet !== planetIndex || pid === views.actor) continue;
+    if (wait.at === null && now - wait.since <= 5) wait.at = now;
+    if (wait.at === now) return pid;
+  }
+  return undefined;
+}
+
+function awaitAnswer(game, views, pid, planetIndex) {
+  (views.waiting ||= {})[pid] = { planet: planetIndex, since: game.galaxy.time || 0, at: null };
 }
 
 export function markerDespawned(game, record, planet) {
@@ -159,7 +205,12 @@ export function markerDespawned(game, record, planet) {
   if (views.removed && views.removed.length < 64) views.removed.push([planet.index, record.type.name.toUpperCase()]);
   if (!Number.isInteger(record.viewer)) return;
   startChange(views);
-  if (views.actor === record.viewer) return;
+  if (views.actor === record.viewer) {
+    // the acting player's own marker: gone for good if the scripts place theirs anew, kept in their view if the
+    // scripts go on to answer another player's selection instead
+    (views.provisional ||= []).push([planet.index, record.type.name]);
+    return;
+  }
   (views.ghosts[record.viewer] ||= []).push([planet.index, record.type.name]);
 }
 
@@ -188,7 +239,10 @@ export function rememberSelection(game, pid, faction, kind, planetIndex) {
   const views = viewsOf(game, faction),
     held = (views.selections[pid] ||= {});
   if (planetIndex === null) delete held[kind];
-  else held[kind] = planetIndex;
+  else {
+    held[kind] = planetIndex;
+    awaitAnswer(game, views, pid, planetIndex);
+  }
   views.selectedBy = pid;
 }
 
@@ -202,4 +256,26 @@ export function restoreSelection(game, pid, faction, signal) {
   if (Number.isInteger(held.select)) signal('select', held.select);
   if (Number.isInteger(held.zoom)) signal('zoom', held.zoom);
   views.selectedBy = pid;
+}
+
+// A player sharing the faction leaves (before their slot is marked left). Their view goes. When one human is left on
+// the faction, that player's own selection and mode are told to the scripts once more and the faction's views end:
+// from then on every structure counts for them again, as in a game without co-op. `signal(kind, planetIndex)` and
+// `raise(flags)` act for the staying player.
+export function playerLeaving(game, pid, faction, signal, raise) {
+  const pids = sharingPlayers(game, faction);
+  if (!pids || !pids.includes(pid)) return;
+  const views = viewsOf(game, faction);
+  const rest = pids.filter(other => other !== pid);
+  if (rest.length > 1) {
+    delete views.ghosts[pid];
+    delete views.selections[pid];
+    if (views.modes) delete views.modes[pid];
+    if (views.candidates) delete views.candidates[pid];
+    return;
+  }
+  const stay = rest[0];
+  restoreSelection(game, stay, faction, signal);
+  restoreMode(game, stay, faction, raise);
+  delete game.galaxy.interfaceViews[factionKey(faction)];
 }

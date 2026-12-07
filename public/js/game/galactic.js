@@ -108,7 +108,7 @@ import {
   unitVisible,
   VIS
 } from './galacticfog.js';
-import { noteInterfaceAction, noteInterfaceClick, rememberSelection, restoreMode, restoreSelection } from './galacticviews.js';
+import { noteInterfaceAction, noteInterfaceClick, playerLeaving, rememberSelection, restoreMode, restoreSelection } from './galacticviews.js';
 import { routeStyle, routeSettings, routeAxes } from './galacticroutes.js';
 import { placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
 import { GalacticModelFade } from './galacticfade.js';
@@ -2937,6 +2937,17 @@ export class GalacticGame {
       g = this.galaxy,
       id = String(cfg?.faction || '').toUpperCase();
     if (!cfg || !id) return false;
+    // co-op on one faction: the staying player's own build view comes back to the faction's scripts
+    playerLeaving(
+      this,
+      pid,
+      cfg.faction,
+      (kind, i) => {
+        const p = this.galaxy.planets[i];
+        if (p) this.asStorySide(pid, () => this.story?.signal(kind === 'zoom' ? 'STORY_ZOOM_INTO_PLANET' : 'STORY_SELECT_PLANET', p.type.name));
+      },
+      flags => this.story?.raiseAiFlags(cfg.faction, flags)
+    );
     cfg.left = true;
     for (const [id, waiting] of this.holds || []) if (waiting.has(pid)) this.dialogDone(pid, id);
     if ((this.setup.players || []).some(p => p.human && !p.left && String(p.faction).toUpperCase() === id)) {
