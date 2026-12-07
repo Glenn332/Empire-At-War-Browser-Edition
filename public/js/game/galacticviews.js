@@ -44,6 +44,7 @@ export function noteInterfaceAction(game, pid, faction) {
   views.removed = [];
   views.refreshed = [];
   views.provisional = [];
+  views.clicked = false;
 }
 
 // The first marker change after a player's action replaces what that player's view held. When that action was a
@@ -95,6 +96,7 @@ export function noteInterfaceClick(game, pid, faction, raised, raise, currentMod
     if (start) views.startMode = [start];
   }
   if (raised.length) {
+    views.clicked = true;
     // a flag known to change the markers is a mode choice at once (it may already be the script's mode, and then
     // the script moves no marker); otherwise it counts once the script answers it by changing this player's markers
     if (raised.some(flag => views.modeFlags?.includes(flag))) recordMode(views, pid, raised);
@@ -126,8 +128,8 @@ function heldPlanets(views, pid) {
 
 // A marker placed at the acting player's selected planet is that player's. Its type becomes a view marker once the
 // scripts are seen moving the selection's markers: in answer to one action, taking a marker of the same type off
-// another planet (or a known view marker off any planet, as a filter button swaps them) and placing this one at the
-// acting player's planet. A type the
+// another planet and placing this one at the acting player's planet, or, in answer to a button click, swapping a known
+// view marker for this one in the same galaxy step (a filter button changing the category). A type the
 // scripts also place at planets no player has selected (shipyard levels, influence, trade markers) stays shared:
 // those count for every player as before.
 export function markerSpawned(game, record, faction, planet) {
@@ -151,7 +153,7 @@ export function markerSpawned(game, record, faction, planet) {
       record.viewer = waiter;
       // the scripts now hold that player's planet as the selected one
       views.selectedBy = waiter;
-      learnType(views, name, planet.index);
+      learnType(game, views, name, planet.index);
       return;
     }
     // a script answering a click may still place markers at the planet the other player selected before it hears
@@ -167,14 +169,17 @@ export function markerSpawned(game, record, faction, planet) {
   views.selectedBy = views.actor;
   views.provisional = [];
   if (views.waiting) delete views.waiting[views.actor];
-  learnType(views, name, planet.index);
+  learnType(game, views, name, planet.index);
 }
 
-function learnType(views, name, planetIndex) {
-  const known = (views.markerTypes ||= []);
+function learnType(game, views, name, planetIndex) {
+  const known = (views.markerTypes ||= []),
+    now = game.galaxy.time || 0;
   if (
     !known.includes(name) &&
-    (views.removed || []).some(([index, type]) => (type === name && index !== planetIndex) || known.includes(type))
+    (views.removed || []).some(
+      ([index, type, at]) => (type === name && index !== planetIndex) || (views.clicked && at === now && known.includes(type))
+    )
   )
     known.push(name);
 }
@@ -202,7 +207,8 @@ export function markerDespawned(game, record, planet) {
   const views = game.galaxy.interfaceViews?.[factionKey(record.owner)];
   if (!views) return;
   // markers taken off since the latest player action
-  if (views.removed && views.removed.length < 64) views.removed.push([planet.index, record.type.name.toUpperCase()]);
+  if (views.removed && views.removed.length < 64)
+    views.removed.push([planet.index, record.type.name.toUpperCase(), game.galaxy.time || 0]);
   if (!Number.isInteger(record.viewer)) return;
   startChange(views);
   if (views.actor === record.viewer) {
