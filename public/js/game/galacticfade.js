@@ -15,7 +15,7 @@ function bindPoseBox(model) {
   const box = new THREE.Box3(),
     part = new THREE.Box3(),
     bind = [];
-  model.bones.forEach((b, i) => {
+  (model.bones || []).forEach((b, i) => {
     const m = b.matrix,
       local = new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
     bind[i] = b.parent >= 0 && bind[b.parent] ? new THREE.Matrix4().multiplyMatrices(bind[b.parent], local) : local;

@@ -16,7 +16,7 @@ const pickAt = (meshes, x, y) => {
   const shell = { centered: true, dialog: true, root: { hidden: false, style: { left: '0', top: '0' } } };
   const controls = new Map([...meshes].map(([name, mesh]) => [name, { name, mesh, shell }]));
   return ScriptUI.prototype.pick.call(
-    { game: { overlayScale: () => 1 }, controls, modal: true, state: () => ({ visible: true, enabled: true }) },
+    { game: { overlayScale: () => 1 }, guiScale: () => 1, controls, modal: true, state: () => ({ visible: true, enabled: true }) },
     x,
     -y
   )?.name;

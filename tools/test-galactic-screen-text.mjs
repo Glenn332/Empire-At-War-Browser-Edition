@@ -37,6 +37,7 @@ class Element {
     return { measureText: s => ({ width: s.length * 8, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 }) };
   }
 }
+globalThis.innerWidth = 1024;
 globalThis.innerHeight = 768;
 globalThis.document = { body: new Element(), createElement: () => new Element() };
 const component = props => ({
@@ -55,9 +56,9 @@ const comps = new Map([
 const display = new GalacticScreenText({ overlayScale: () => 1, audio: { play() {} } }, comps);
 display.show({ id: 'first', text: 'one', duration: -1, teletype: false });
 display.show({ id: 'second', text: 'two', duration: 2, teletype: false });
-assert.equal(display.rows[0].el.style.left, '5px');
-assert.equal(display.rows[0].el.style.top, '43px');
-assert.equal(display.rows[1].el.style.top, '54px');
+assert.equal(display.rows[0].el.style.left, '5.5px');
+assert.equal(display.rows[0].el.style.top, '43.5px');
+assert.equal(display.rows[1].el.style.top, '54.5px');
 assert(display.back.hidden);
 display.show({ id: 'first', text: 'replacement', duration: -1, teletype: false });
 assert.deepEqual(
@@ -69,7 +70,7 @@ assert.deepEqual(
   display.rows.map(r => r.id),
   ['first']
 );
-assert.equal(display.rows[0].el.style.top, '43px');
+assert.equal(display.rows[0].el.style.top, '43.5px');
 display.show({ id: 'first', remove: true });
 assert.equal(display.rows.length, 0);
 display.show({ id: 'First', text: 'uppercase', duration: -1, teletype: false });
