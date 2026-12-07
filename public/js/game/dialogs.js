@@ -145,12 +145,11 @@ function tex(dlgId, ctlId, key) {
 
 const designAspect = new Map();
 // Full-screen dialogs are stretched to the screen. Text sizes follow the screen height as in the engine, so on a
-// wide screen every line fills less of its stretched box. Wrapped text lists have the height to spare and follow
-// the stretched width instead, so they fill their boxes as they do at 4:3 (ours). Labels keep the engine size: they
-// often sit close together and their text is taller than their boxes.
+// wide screen every line fills less of its stretched box; wrapped text lists too, which then wrap at the same words
+// as in the original game.
 const stretchedDialogs = new Set();
 const widthTextHeight = dialogId => Math.floor(innerWidth / (designAspect.get(dialogId) || 4 / 3));
-const textHeight = (dialogId, grow = false) => (grow ? widthTextHeight(dialogId) : Math.min(innerHeight, widthTextHeight(dialogId)));
+const textHeight = dialogId => Math.min(innerHeight, widthTextHeight(dialogId));
 
 function font(ctlId, kind, nativeSize = false, dialogId = null, grow = false) {
   const F = nativeSize ? data.fonts : data.legacyFonts,
@@ -174,7 +173,7 @@ function font(ctlId, kind, nativeSize = false, dialogId = null, grow = false) {
   const pr = nativeSize ? textPixelRatio() : 1,
     scale = nativeSize ? (innerHeight / 768) * pr : Math.min(innerHeight / 768, innerWidth / 1024),
     widthScale = nativeSize ? (innerWidth / 1024) * pr : scale;
-  const basePixels = dialogFontPixels(Math.round(textHeight(dialogId, grow) * pr), parseInt(f.Size, 10) || 7),
+  const basePixels = dialogFontPixels(Math.round(textHeight(dialogId) * pr), parseInt(f.Size, 10) || 7),
     stretch = parseFloat(f.Stretch_Factor) || 1;
   const physical = stretchedFontHeight(basePixels, stretch);
   const face = f.Name || 'Arial',
@@ -244,7 +243,7 @@ function nativeLabel(el, text, f, options = {}) {
     bottom: f.bottom,
     outline: f.outline,
     emboss: f.emboss,
-    screenHeight: Math.round(textHeight(f.dialogId, f.grow) * textPixelRatio()),
+    screenHeight: Math.round(textHeight(f.dialogId) * textPixelRatio()),
     ...options
   });
 }
@@ -1055,7 +1054,7 @@ export async function openDialog(
               return;
             }
             d._staticTextRequest = null;
-            const effect = Math.trunc(Math.fround(Math.round(textHeight(f.dialogId, f.grow) * textPixelRatio()) / 600) + 0.5),
+            const effect = Math.trunc(Math.fround(Math.round(textHeight(f.dialogId) * textPixelRatio()) / 600) + 0.5),
               lines = wrapStaticText(value, c.w * f.widthScale, t => f.bitmap.measure(t, f.padding) + (f.outline ? effect : 0)),
               pitch = ((f.bitmap.height + (f.outline || f.emboss ? effect : 0)) * 1.05) / f.metricScale;
             d.replaceChildren();
