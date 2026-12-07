@@ -1240,7 +1240,7 @@ export class SkyBattle {
       if (u.dead || u.inside || u.flies || u.structure) continue;
       if (Math.abs(u.x - x) > r + (u.hitRadius || 0) || Math.abs(u.y - y) > r + (u.hitRadius || 0)) continue;
       if (Math.hypot(u.x - x, u.y - y) > r + (u.hitRadius || 0)) continue;
-      sh.strike = { t: w.time, blast: { x, y, z: g, r } };
+      sh.lastStrike = { t: w.time, blast: { x, y, z: g, r } };
       sh.airHurt(u, (u.health + (u.shield || 0)) * 10 + 1e6, side, name, null);
     }
   }

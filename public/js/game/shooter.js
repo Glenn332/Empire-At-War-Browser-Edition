@@ -4632,14 +4632,14 @@ export class Shooter {
     // into each soldier and the last few blasts are kept for a short while.
     w.onStrike = (s, hit) => {
       const f = s.from;
-      this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
-      if (hit && !hit.structure) hit.struckBy = this.strike;
+      this.lastStrike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
+      if (hit && !hit.structure) hit.struckBy = this.lastStrike;
     };
     w.onBlast = (x, y, z, r, P, s, hit) => {
-      this.strike = { t: w.time, blast: { x, y, z, r } };
+      this.lastStrike = { t: w.time, blast: { x, y, z, r } };
       this.stirMusic(MUSIC.blast, x, y);
       const B = (this.blasts ||= []);
-      B.push(this.strike);
+      B.push(this.lastStrike);
       if (B.length > 16) B.shift();
       this.blastCrater(x, y, z, r, P, hit);
     };
@@ -8544,7 +8544,7 @@ export class Shooter {
   strikeFor(u) {
     const w = this.world,
       fresh = S => !!S && w.time - S.t <= RAG.recent;
-    let S = this.strike && this.strike.t === w.time ? this.strike : null;
+    let S = this.lastStrike && this.lastStrike.t === w.time ? this.lastStrike : null;
     if (!S && fresh(u.struckBy)) S = u.struckBy;
     if (!S)
       for (let i = (this.blasts || []).length - 1; i >= 0 && !S; i--) {
