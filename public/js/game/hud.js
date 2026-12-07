@@ -6,7 +6,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, warmIcons, iconAdditiveUrl } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
@@ -556,6 +556,8 @@ export class CommandBar {
       this.light = null;
     }
     removeEventListener('resize', this.onResize);
+    this._artObserver?.disconnect();
+    if (this._artFrame) cancelAnimationFrame(this._artFrame);
     for (const ev of ['pointermove', 'pointerdown']) removeEventListener(ev, this.onPoint, true);
   }
 
@@ -602,6 +604,7 @@ export class CommandBar {
     this.root.style.transform = `scale(${s})`;
     this.root.style.translate = hudCornerShift(s, width, height);
     this.queuePlateSnap();
+    this.snapAllArt();
     const win = document.getElementById('reinforceWin'),
       side = document.getElementById('sidebar');
     win.style.transform = side.style.transform = `scale(${s})`;
@@ -819,7 +822,74 @@ export class CommandBar {
       image,
       offset
     );
-    if (layer) Object.assign(layer.style, { left: r.x - r.w / 2 + 'px', top: r.y - r.h / 2 + 'px', width: r.w + 'px', height: r.h + 'px' });
+    if (!layer) return;
+    const box = [r.x - r.w / 2, r.y - r.h / 2, r.w, r.h];
+    layer._art = !own && !layer._additive && 'x' in image ? { button, kind, image, box } : null;
+    this.placeArt(layer, box, null);
+    if (layer._art) this.queueArtSnap(layer);
+  }
+
+  placeArt(layer, [x, y, w, h], url) {
+    Object.assign(layer.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+    if (!layer._additive) layer.style.backgroundImage = url ? css(url) : `var(--${layer._art?.kind || layer.className.match(/hb-art-(\w+)/)?.[1]})`;
+  }
+
+  // The engine draws a button's art once, as a quad at its exact (fractional) place on screen, filtered bilinearly from
+  // the icon texture. Stretched by the page from its art size, the art went through a second filter and came out softer
+  // than the original. Each atlas picture is drawn instead into an image covering the whole device pixels under its
+  // quad, with the quad's fraction of a pixel kept in that one draw, and placed so its pixels land one to one on screen.
+  queueArtSnap(layer) {
+    // a bar built behind the loading screen has no size yet: snap again once it shows, or whenever its size changes
+    if (!this._artObserver && globalThis.ResizeObserver) {
+      this._artObserver = new ResizeObserver(() => this.snapAllArt());
+      this._artObserver.observe(this.root);
+    }
+    (this._artQueue ||= new Set()).add(layer);
+    if (this._artFrame) return;
+    this._artFrame = requestAnimationFrame(() => {
+      this._artFrame = 0;
+      const layers = [...this._artQueue];
+      this._artQueue.clear();
+      for (const layer of layers) this.snapArt(layer);
+    });
+  }
+
+  snapAllArt() {
+    for (const layer of this.root.querySelectorAll('.hb-art')) if (layer._art) this.queueArtSnap(layer);
+  }
+
+  snapArt(layer) {
+    const art = layer._art,
+      atlas = iconAtlas();
+    if (!art || !atlas || !layer.isConnected) return;
+    const b = art.button.getBoundingClientRect(),
+      pr = devicePixelRatio || 1,
+      unit = (b.width / (parseFloat(getComputedStyle(art.button).width) || 1)) * pr;
+    if (!b.width || !(unit > 0)) return;
+    const [x, y, w, h] = art.box,
+      dx = b.left * pr + x * unit,
+      dy = b.top * pr + y * unit,
+      x0 = Math.floor(dx + 1e-6),
+      y0 = Math.floor(dy + 1e-6),
+      cw = Math.max(1, Math.ceil(dx + w * unit - 1e-6) - x0),
+      ch = Math.max(1, Math.ceil(dy + h * unit - 1e-6) - y0);
+    if (cw > 4 * art.image.w * Math.max(1, unit) + 4) return this.placeArt(layer, art.box, null);
+    const fx = dx - x0,
+      fy = dy - y0,
+      { image } = art,
+      key = [image.x, image.y, image.w, image.h, w * unit, h * unit, fx.toFixed(3), fy.toFixed(3)].map(v => +(+v).toFixed(4)).join(','),
+      cache = (CommandBar.artUrls ||= new Map());
+    let url = cache.get(key);
+    if (!url) {
+      const cv = document.createElement('canvas');
+      cv.width = cw;
+      cv.height = ch;
+      drawIcon(cv.getContext('2d'), atlas, image.x, image.y, image.w, image.h, fx, fy, w * unit, h * unit);
+      url = cv.toDataURL();
+      if (cache.size > 600) cache.clear();
+      cache.set(key, url);
+    }
+    this.placeArt(layer, [(x0 - b.left * pr) / unit, (y0 - b.top * pr) / unit, cw / unit, ch / unit], url);
   }
 
   readout(name) {

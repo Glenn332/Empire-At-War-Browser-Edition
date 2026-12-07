@@ -108,6 +108,7 @@ import {
   unitVisible,
   VIS
 } from './galacticfog.js';
+import { noteInterfaceAction, noteInterfaceClick, playerLeaving, rememberSelection, restoreMode, restoreSelection } from './galacticviews.js';
 import { routeStyle, routeSettings, routeAxes } from './galacticroutes.js';
 import { placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
 import { GalacticModelFade } from './galacticfade.js';
@@ -2807,12 +2808,32 @@ export class GalacticGame {
   }
   storyZoom(pid, i, out) {
     const p = this.galaxy.planets[i];
-    if (p && this.storyPartner(pid))
-      this.asStorySide(pid, () => this.story?.signal(out ? 'STORY_ZOOM_OUT_PLANET' : 'STORY_ZOOM_INTO_PLANET', p.type.name));
+    if (!p || !this.storyPartner(pid)) return;
+    const faction = this.setup.players[pid].faction;
+    rememberSelection(this, pid, faction, 'zoom', out ? null : i);
+    noteInterfaceAction(this, pid, faction);
+    restoreMode(this, pid, faction, flags => this.story?.raiseAiFlags(faction, flags));
+    this.asStorySide(pid, () => this.story?.signal(out ? 'STORY_ZOOM_OUT_PLANET' : 'STORY_ZOOM_INTO_PLANET', p.type.name));
   }
   storySelect(pid, i) {
     const p = this.galaxy.planets[i];
-    if (p && this.storyPartner(pid)) this.asStorySide(pid, () => this.story?.signal('STORY_SELECT_PLANET', p.type.name));
+    if (!p || !this.storyPartner(pid)) return;
+    const faction = this.setup.players[pid].faction;
+    rememberSelection(this, pid, faction, 'select', i);
+    noteInterfaceAction(this, pid, faction);
+    restoreMode(this, pid, faction, flags => this.story?.raiseAiFlags(faction, flags));
+    this.asStorySide(pid, () => this.story?.signal('STORY_SELECT_PLANET', p.type.name));
+  }
+  // Co-op on one faction: a scripted button acts on the planet the faction's scripts last heard about, so they hear
+  // this player's own selection again first when the other player selected since (galacticviews.js).
+  restoreStorySelection(pid) {
+    const faction = this.setup.players?.[pid]?.faction;
+    restoreSelection(this, pid, faction, (kind, i) => {
+      const p = this.galaxy.planets[i];
+      if (p)
+        this.asStorySide(pid, () => this.story?.signal(kind === 'zoom' ? 'STORY_ZOOM_INTO_PLANET' : 'STORY_SELECT_PLANET', p.type.name));
+    });
+    noteInterfaceAction(this, pid, faction);
   }
   scriptClick(pid, name, native) {
     const cfg = this.setup.players?.[pid];
@@ -2821,12 +2842,20 @@ export class GalacticGame {
     if (native && this.scriptUI?.nativeControls && !this.scriptUI.nativeControls.has(name)) return;
     const run = () => {
       this.uiPid = pid;
+      this.restoreStorySelection(pid);
+      const faction = cfg.faction,
+        before = new Set(this.story?.aiFlagIds(faction) || []);
       try {
         if (native) this.asStorySide(pid, () => this.story?.clickGUI(name));
         else this.asStorySide(pid, () => this.scriptUI?.click(name, false, true));
       } finally {
         this.uiPid = undefined;
       }
+      // the story flags this click raised for the faction's scripts (a build-list filter choice, for one)
+      const raised = (this.story?.aiFlagIds(faction) || []).filter(flag => !before.has(flag));
+      noteInterfaceClick(this, pid, faction, raised, flags => this.story?.raiseAiFlags(faction, flags), () =>
+        this.story?.scriptModeFlag(raised)
+      );
     };
     if (cfg.peer === 0) return run();
     const faction = this.story?.clickFaction(name);
@@ -2908,6 +2937,17 @@ export class GalacticGame {
       g = this.galaxy,
       id = String(cfg?.faction || '').toUpperCase();
     if (!cfg || !id) return false;
+    // co-op on one faction: the staying player's own build view comes back to the faction's scripts
+    playerLeaving(
+      this,
+      pid,
+      cfg.faction,
+      (kind, i) => {
+        const p = this.galaxy.planets[i];
+        if (p) this.asStorySide(pid, () => this.story?.signal(kind === 'zoom' ? 'STORY_ZOOM_INTO_PLANET' : 'STORY_SELECT_PLANET', p.type.name));
+      },
+      flags => this.story?.raiseAiFlags(cfg.faction, flags)
+    );
     cfg.left = true;
     for (const [id, waiting] of this.holds || []) if (waiting.has(pid)) this.dialogDone(pid, id);
     if ((this.setup.players || []).some(p => p.human && !p.left && String(p.faction).toUpperCase() === id)) {
@@ -3078,7 +3118,7 @@ export class GalacticGame {
     return dropOverviewUnits(this, s, t);
   }
   queueBuild(p, type) {
-    return queueUnit(this.galaxy, p, this.me, type);
+    return queueUnit(this.galaxy, p, this.me, type, this.actingPid);
   }
   cancelBuild(p, item) {
     return cancelProduction(this.galaxy, p, this.me, item);

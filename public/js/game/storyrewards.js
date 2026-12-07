@@ -3,7 +3,7 @@ import { db } from '../gamedata.js';
 import { changeController } from './galacticpolitics.js';
 import { changeGalacticOwner } from './galacticowner.js';
 import { obliterate } from './galacticobliterate.js';
-import { visibilityLevel } from './galacticfog.js';
+import { visibilityLevel, setPlanetsDiscovered } from './galacticfog.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { advisorHints } from './advisorhints.js';
 import { tutorialReward } from './tutorialrewards.js';
@@ -39,12 +39,9 @@ export function galacticStoryReward(host, e) {
         return true;
       }
       const on = atoi(p[1]) !== 0,
-        state = g.visibility;
-      for (const q of planetsOfType(p[0])) {
-        q.storyRevealed = on;
-        const v = state?.planets?.[q.index];
-        if (v) v.discovered = on;
-      }
+        planets = planetsOfType(p[0]);
+      for (const q of planets) q.storyRevealed = on;
+      setPlanetsDiscovered(g, owner, planets, on);
       return true;
     }
     case 'TRIGGER_EVENT': {

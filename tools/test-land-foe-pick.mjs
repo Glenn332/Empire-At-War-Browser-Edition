@@ -40,7 +40,7 @@ function pickPlain(u, among, reach, gun, skip, auto = false) {
       e.dead ||
       e === u ||
       e.cloaked ||
-      e.retreating ||
+      e.retreatFlight ||
       e.inside ||
       (auto && e.noOpportunity) ||
       e.side < 0 ||
@@ -142,6 +142,7 @@ function field() {
         dead: rnd() < 0.05,
         cloaked: rnd() < 0.04,
         retreating: rnd() < 0.03,
+        retreatFlight: rnd() < 0.03,
         inside: rnd() < 0.03,
         noOpportunity: rnd() < 0.05,
         untargetable: rnd() < 0.04,

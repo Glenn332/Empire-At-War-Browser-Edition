@@ -1220,25 +1220,34 @@ class Game {
     if (st === 'here') return null;
     if (st && st !== 'later') return st;
     if (st === undefined) {
-      const names = modelsForType(type, this.artFactions, new Set(), new Set());
-      if ([...names].every(n => !n || this.artNames.has(n))) {
+      const names = modelsForType(type, this.artFactions, new Set(), new Set()),
+        ownModel = type.str('Space_Model_Name');
+      // a name another type's load has claimed may still be on its way: the type's own model has to be here
+      if ([...names].every(n => !n || this.artNames.has(n)) && (!ownModel || getModelData(ownModel))) {
         this.artState.set(type, 'here');
         return null;
       }
       this.artState.set(type, 'later');
     }
     this.bring(type, true);
-    if (this.lock) (this.artHolds ||= new Set()).add(type);
+    if (this.stepsLockstep()) (this.artHolds ||= new Set()).add(type);
     return this.artState.get(type);
+  }
+
+  // The page steps the battle itself in lockstep. A multiplayer battle on the battle thread has a lock too, but the
+  // page only draws it: the thread holds its own steps while it loads art.
+  stepsLockstep() {
+    return !!this.lock && !this.mirror;
   }
 
   // A unit made before its art was loaded (a spawn from a script callback that cannot wait) takes its models once they
   // are in. In lockstep that happens at the start of the next step: the battle does not step while the art loads.
+  // A page that only draws the battle gives them as soon as they are in.
   lateArt(unit) {
     const pending = this.artFor(unit.type);
     if (!pending) return;
     (this.lateUnits ||= new Set()).add(unit);
-    if (!this.lock) pending.then(() => this.giveLateModels());
+    if (!this.stepsLockstep()) pending.then(() => this.giveLateModels());
   }
 
   giveLateModels() {

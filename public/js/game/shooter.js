@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
-import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip } from './land.js';
+import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker } from './land.js';
 import { AnimState } from '../ala.js';
 import { setParticleDepth } from '../particles.js';
 import { PostFX } from './post.js';
@@ -50,6 +50,8 @@ function seededRandom(seed) {
 const DUMMY_TYPES = new WeakMap();
 // A soldier on foot: infantry, or anything that walks as infantry (droids some mods give only a Droid category).
 const soldier = u => !!u && (u.kind === 'INFANTRY' || (!!u.foot && !u.structure && !u.flies));
+// A type that fights on foot: walks as infantry and is not a turret walker (a crewed AT-PT or AT-MP).
+const walksFoot = t => !!t && /infantry/i.test(t.str('MovementClass')) && !turretWalker(t);
 const REACH = 1600,
   STRAY = 500,
   SENS = 0.0022,
@@ -888,7 +890,7 @@ export class Shooter {
     const kinds = [];
     if (base.foot)
       for (const u of units || [])
-        if (u && !kinds.includes(u) && !this.isDummy(u) && /infantry/i.test(u.str('MovementClass')) && !inCategory(u, 'HERO') && !inCategory(u, 'VEHICLE') && !u.bool('Is_Named_Hero')) kinds.push(u);
+        if (u && !kinds.includes(u) && !this.isDummy(u) && walksFoot(u) && !inCategory(u, 'HERO') && !inCategory(u, 'VEHICLE') && !u.bool('Is_Named_Hero')) kinds.push(u);
     if (kinds.length < 2) return [[base.gid ? 'gid:' + base.gid : base.company.name, { ...base, unit: lead, units }]];
     return kinds.map(u => [(base.gid ? 'gid:' + base.gid : base.company.name) + '>' + u.name, { ...base, unit: u, units: [u] }]);
   }
@@ -1305,7 +1307,7 @@ export class Shooter {
         const t = db.type(rec.type);
         if (!t || isHeroCompany(t)) continue;
         const leaves = this.leafTypes(t).filter(
-          k => /infantry/i.test(k.str('MovementClass')) && !inCategory(k, 'HERO') && !inCategory(k, 'STRUCTURE') && k.tag !== 'GroundStructure' && !k.bool('Is_Named_Hero')
+          k => walksFoot(k) && !inCategory(k, 'HERO') && !inCategory(k, 'STRUCTURE') && k.tag !== 'GroundStructure' && !k.bool('Is_Named_Hero')
         );
         if (!leaves.length) continue;
         const real = leaves.map(k => (this.isDummy(k) ? this.realOf(k) || k : k));
@@ -1423,7 +1425,7 @@ export class Shooter {
       if (!t || !t.str || !t.has('Company_Units') || isHeroCompany(t)) continue;
       const aff = t.list('Affiliation').map(a => a.toUpperCase());
       if (!aff.includes(faction)) continue;
-      const k = this.leafTypes(t).find(x => /infantry/i.test(x.str('MovementClass')) && !inCategory(x, 'HERO') && !x.bool('Is_Named_Hero') && !this.isDummy(x));
+      const k = this.leafTypes(t).find(x => walksFoot(x) && !inCategory(x, 'HERO') && !x.bool('Is_Named_Hero') && !this.isDummy(x));
       if (!k) continue;
       const c = costOf(t, this.game.factions[side]) || 0;
       if (c < bc) {
@@ -4630,14 +4632,14 @@ export class Shooter {
     // into each soldier and the last few blasts are kept for a short while.
     w.onStrike = (s, hit) => {
       const f = s.from;
-      this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
-      if (hit && !hit.structure) hit.struckBy = this.strike;
+      this.lastStrike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
+      if (hit && !hit.structure) hit.struckBy = this.lastStrike;
     };
     w.onBlast = (x, y, z, r, P, s, hit) => {
-      this.strike = { t: w.time, blast: { x, y, z, r } };
+      this.lastStrike = { t: w.time, blast: { x, y, z, r } };
       this.stirMusic(MUSIC.blast, x, y);
       const B = (this.blasts ||= []);
-      B.push(this.strike);
+      B.push(this.lastStrike);
       if (B.length > 16) B.shift();
       this.blastCrater(x, y, z, r, P, hit);
     };
@@ -5278,7 +5280,7 @@ export class Shooter {
       else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
       for (const q of w.squads) {
         const m = q.members[0];
-        if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
+        if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !walksFoot(m.type)) continue;
         if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
         out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
       }
@@ -5298,7 +5300,7 @@ export class Shooter {
           real = dummy ? this.realOf(dummy) : null,
           shape = real || k,
           // Anything that walks as infantry fights on foot, armored troopers (vehicle armor) included.
-          foot = /infantry/i.test(shape.str('MovementClass'));
+          foot = walksFoot(shape);
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
@@ -5311,13 +5313,13 @@ export class Shooter {
       for (const entry of spawnList(holder.type, sideTech(w, holder.side))) {
         const t = entry.type;
         if (out.has(t.name) || t.has('Company_Units') || t.has('Squadron_Units') || inCategory(t, 'HERO') || t.bool('Is_Named_Hero')) continue;
-        if (!/infantry/i.test(t.str('MovementClass')) || inCategory(t, 'VEHICLE') || inCategory(t, 'STRUCTURE')) continue;
+        if (!walksFoot(t) || inCategory(t, 'VEHICLE') || inCategory(t, 'STRUCTURE')) continue;
         out.set(t.name, { company: t, unit: t, units: [t], foot: true, cost: 0 });
       }
     }
     for (const q of vehicles ? [] : w.squads) {
       const m = q.members[0];
-      if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
+      if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !walksFoot(m.type)) continue;
       if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
       out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
     }
@@ -5372,7 +5374,7 @@ export class Shooter {
         const k = db.type(t.list('Company_Units')[0]);
         if (!k || inCategory(k, 'HERO') || k.bool('Is_Named_Hero')) continue;
         const shape = (this.isDummy(k) && this.realOf(k)) || k;
-        if (!/infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'INFANTRY')) continue;
+        if (!walksFoot(shape) && !inCategory(shape, 'INFANTRY')) continue;
         if (!this.isDummy(k) && inCategory(shape, 'VEHICLE')) continue;
         list.push(t);
       }
@@ -7546,7 +7548,7 @@ export class Shooter {
       for (const t of buildsFor(u.type, faction, w.campaign)) {
         if (out.has(t.name) || !isHeroCompany(t) || missingFor(w, side, t).length) continue;
         const k = db.type(t.list('Company_Units')[0] || '');
-        if (!k || !/infantry/i.test(k.str('MovementClass')) || !k.str('Projectile_Types')) continue;
+        if (!k || !walksFoot(k) || !k.str('Projectile_Types')) continue;
         if (w.units.some(x => !x.dead && x.type === k && w.ally(x.side, side))) continue;
         out.set(t.name, { company: t, unit: k, cost: 0, heroSpawn: true });
       }
@@ -7565,7 +7567,7 @@ export class Shooter {
       const leaves = company.has('Company_Units') ? this.leafTypes(company) : [company],
         unit = leaves.find(k => this.isHeroType(k)) || leaves[0];
       if (!unit) continue;
-      const playable = /infantry/i.test(unit.str('MovementClass')) && !!unit.str('Projectile_Types');
+      const playable = walksFoot(unit) && !!unit.str('Projectile_Types');
       out.set(company.name, { company, unit, cost: 0, heroSpawn: true, reserve: true, aiOnly: !playable });
     }
     return [...out.values()];
@@ -8542,7 +8544,7 @@ export class Shooter {
   strikeFor(u) {
     const w = this.world,
       fresh = S => !!S && w.time - S.t <= RAG.recent;
-    let S = this.strike && this.strike.t === w.time ? this.strike : null;
+    let S = this.lastStrike && this.lastStrike.t === w.time ? this.lastStrike : null;
     if (!S && fresh(u.struckBy)) S = u.struckBy;
     if (!S)
       for (let i = (this.blasts || []).length - 1; i >= 0 && !S; i--) {

@@ -1046,7 +1046,7 @@ export class SkyWar {
     for (const u of w.units.slice()) {
       if (u.dead || u.inside || u.flies || u.structure || u.side < 0 || w.ally(u.side, r.side)) continue;
       if (Math.abs(u.x - x) > SKY.strafe.kill || Math.abs(u.y - y) > SKY.strafe.kill || Math.hypot(u.x - x, u.y - y) > SKY.strafe.kill) continue;
-      sh.strike = { t: w.time, blast: { x, y, z, r: 16 } };
+      sh.lastStrike = { t: w.time, blast: { x, y, z, r: 16 } };
       sh.airHurt(u, u.maxHealth * (u.foot ? SKY.strafe.foot : SKY.strafe.car), r.side, name, P);
     }
   }

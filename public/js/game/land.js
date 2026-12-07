@@ -76,6 +76,19 @@ const _q = new THREE.Quaternion(),
 
 export const inCategory = (t, cat) => t.categories().has(cat);
 
+// A small walker that paths like infantry but is a crewed vehicle: a GroundVehicle with a vehicle collision class
+// and a turret (AotR's AT-PT and AT-MP, LR-57s, TR's AT-RT). Foot droids, droidekas and dark troopers have no turret
+// or collide as infantry, so they stay soldiers. Only Battlefront uses this; RTS pathing still follows MovementClass.
+export const turretWalker = t =>
+  !!t &&
+  /^groundvehicle$/i.test(t.tag || '') &&
+  !inCategory(t, 'INFANTRY') &&
+  !inCategory(t, 'HERO') &&
+  !inCategory(t, 'LANDHERO') &&
+  !t.bool('Is_Named_Hero') &&
+  !!t.str('Turret_Bone_Name').trim() &&
+  !/^infantry$/i.test(t.str('UnitCollisionClass').trim());
+
 export const animOverride = type => {
   const v = type.raw('Land_Model_Anim_Override_Name');
   if (v) for (let i = v.length - 1; i >= 0; i--) if (v[i]) return v[i];
@@ -4579,12 +4592,15 @@ export class LandWorld {
         u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, noDiminish: false };
         u.ghost = inst.meshByName.get('STEALTH') || null;
         if (u.ghost) u.ghost.visible = false;
-        u.foot = /infantry/i.test(t.str('MovementClass')) || inCategory(t, 'INFANTRY');
+        const walksAsFoot = /infantry/i.test(t.str('MovementClass')) || inCategory(t, 'INFANTRY');
+        u.foot = walksAsFoot;
+        // In the shooter a turret walker that only paths like infantry is driven and crewed as a vehicle with its own guns.
+        if (this.shooter && u.foot && turretWalker(t)) u.foot = false;
         // In the shooter every soldier on foot takes posts, also a foot class the data files as a vehicle.
         if (this.shooter && u.foot && !u.flies) u.captures = true;
         u.body = u.foot ? 5.5 : Math.min(30, Math.max(12, u.hitRadius * 0.9));
         const span = inst.box ? Math.max(inst.box.max.x - inst.box.min.x, inst.box.max.y - inst.box.min.y) * holder.scale.x : Infinity;
-        u.need = this.needOf(t.str('MovementClass'), u.foot || span <= CELL ? 1 : 2);
+        u.need = this.needOf(t.str('MovementClass'), walksAsFoot || span <= CELL ? 1 : 2);
         u.abilityKinds = new Set();
         u.needsDeploy = landAbilities(t).some(d => d.kind === 'DEPLOY');
         u.stopTurn = t.num('Stopped_Rate_Of_Turn', 0) > 0 ? t.num('Stopped_Rate_Of_Turn', 0) * LOGIC_FPS * DEG : u.turn;
@@ -5461,7 +5477,7 @@ export class LandWorld {
         e.dead ||
         e === u ||
         e.cloaked ||
-        e.retreating ||
+        e.retreatFlight ||
         e.inside ||
         (auto && e.noOpportunity) ||
         e.side < 0 ||

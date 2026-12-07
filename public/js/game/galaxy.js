@@ -361,12 +361,14 @@ export function snapshotGalaxy(g) {
           ...(x.detectNext ? { detectNext: { ...x.detectNext } } : {}),
           ...(Number.isInteger(x.guiIndex) ? { guiIndex: x.guiIndex } : {}),
           ...(x.speedScale ? { speedScale: x.speedScale } : {}),
-          ...(x.noAI ? { noAI: true } : {})
+          ...(x.noAI ? { noAI: true } : {}),
+          ...(Number.isInteger(x.viewer) ? { viewer: x.viewer } : {})
         }
       ]);
   return {
     campaign: g.campaign.name,
     ...(g.humans ? { humans: g.humans.slice() } : {}),
+    ...(g.interfaceViews ? { interfaceViews: structuredClone(g.interfaceViews) } : {}),
     time: g.time || 0,
     ...(g.nextId ? { nextId: g.nextId } : {}),
     unitNames: unitNamesState(),
@@ -569,6 +571,8 @@ export function applyGalaxy(g, s) {
   g.spacePopCap = s.spacePopCap | 0;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;
   g.visibility = s.visibility ? visibilityState(s.visibility) : null;
+  if (s.interfaceViews) g.interfaceViews = structuredClone(s.interfaceViews);
+  else delete g.interfaceViews;
   g.visibilityByFaction = s.visibility?.byFaction
     ? Object.fromEntries(Object.entries(s.visibility.byFaction).map(([k, v]) => [k, visibilityState(v)]))
     : undefined;

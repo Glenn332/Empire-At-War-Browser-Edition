@@ -30,6 +30,9 @@ class Element {
   append(...nodes) {
     this.children.push(...nodes);
   }
+  closest() {
+    return null;
+  }
   getContext() {
     return { putImageData() {} };
   }
@@ -49,6 +52,8 @@ class Element {
 globalThis.document = { createElement: () => new Element() };
 globalThis.ImageData = class {};
 globalThis.innerHeight = 600;
+globalThis.innerWidth = 1024;
+globalThis.devicePixelRatio = 1;
 let frame;
 globalThis.requestAnimationFrame = fn => {
   frame = fn;
@@ -117,10 +122,10 @@ assert.equal(el.style.transform, 'translate(calc(-50% + 12px),-50%)', 'TextCompo
 const [embossBase, embossShine] = el.children[0].children;
 assert.equal(el.children[0].children.length, 2, 'Embossed text is its base glyphs with the shine laid over them');
 assert.equal(embossShine.style.mixBlendMode, 'plus-lighter', 'The emboss shine adds light over the base glyphs');
-assert.equal(
-  embossBase.style.cssText.includes('width:3.125px'),
-  true,
-  'Component Scale affects glyph size independently of model offsets'
+assert.equal(embossBase.width, 7, 'Component Scale resamples the 25-pixel text to whole pixels (ceil of 25 x 0.25)');
+assert(
+  embossBase.style.cssText.includes('width:3.5px'),
+  'Scaled text is shown one canvas pixel to one device pixel, independently of model offsets'
 );
 setComponentText(el, c, 'stale', { scale: 2 });
 setComponentText(el, c, '', { scale: 2 });

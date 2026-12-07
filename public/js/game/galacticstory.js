@@ -18,7 +18,8 @@ import { planetAllowsCompany } from './invasion.js';
 import { planetIncome, playerIncome, adjustCredits } from './galacticeconomy.js';
 import { groundLevel, raiseTech, engineRoll } from './galacticproduction.js';
 import { advisorHints } from './galacticlogdata.js';
-import { strategicStealth } from './galacticfog.js';
+import { strategicStealth, setPlanetsDiscovered } from './galacticfog.js';
+import { markerSpawned, markerDespawned } from './galacticviews.js';
 import { battleStory, battleClassSummary, destroyStory, destroyBaseStory, conquerStory, scoringCall } from './galacticbattleevents.js';
 import { strategicPower } from './galacticforces.js';
 import { groundActivated } from './planetdestruction.js';
@@ -408,6 +409,26 @@ export class GalacticStoryHost extends StoryPlots {
     for (const e of this.eventTypes.get('STORY_AI_NOTIFICATION') || [])
       if (e.params.some(x => key(x) === want)) out.push(JSON.stringify([e.reward, e.rewards]));
     return out.join(';');
+  }
+
+  // The story flags (TRIGGER_AI) waiting for a faction's scripts to read with Check_Story_Flag.
+  aiFlagIds(faction) {
+    return [...(this.aiFlags.get(key(faction)) || [])];
+  }
+
+  // The story flag naming the mode a faction script is in now, found from the flags `ids` that choose its other modes
+  // (see LuaVM.modeValue); null when the scripts keep no such mode.
+  scriptModeFlag(ids) {
+    if (!ids.length || !this.vm?.modeValue) return null;
+    const value = this.vm.modeValue(ids.map(id => String(id).split('|')[0]));
+    return value ? key(value) + '|' + String(ids[0]).split('|').slice(1).join('|') : null;
+  }
+
+  raiseAiFlags(faction, ids) {
+    const id = key(faction),
+      flags = this.aiFlags.get(id) || new Set();
+    for (const flag of ids) flags.add(flag);
+    this.aiFlags.set(id, flags);
   }
 
   hasSide(side) {
@@ -1358,6 +1379,7 @@ export class GalacticStoryHost extends StoryPlots {
       firstNewFleet = fleets.length;
     const record = placeStartingForce(planet, owner.__faction, t, fleets);
     if (record) {
+      markerSpawned(this.game, record, owner.__faction, planet);
       record.born ??= SPAWN_BIRTH + (this.births = (this.births || 0) + 1);
       this.game.victory?.heroSpawned(t, owner.__faction);
     }
@@ -1600,7 +1622,9 @@ export class GalacticStoryHost extends StoryPlots {
     for (const p of g.planets)
       for (const list of ['groundStructures', 'orbitalStructures', 'garrison']) {
         const index = p[list]?.indexOf(record);
-        if (index >= 0) p[list].splice(index, 1);
+        if (index < 0) continue;
+        if (list !== 'garrison') markerDespawned(this.game, record, p);
+        p[list].splice(index, 1);
       }
     for (let i = g.fleets.length - 1; i >= 0; i--) {
       const fleet = g.fleets[i],
@@ -2094,7 +2118,7 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       case 'REVEAL_ALL_PLANETS':
         for (const planet of game.galaxy.planets) planet.revealed = true;
-        for (const v of game.galaxy.visibility?.planets || []) v.discovered = true;
+        setPlanetsDiscovered(game.galaxy, e.plot?.owner || game.me, game.galaxy.planets);
         break;
       case 'SET_PLANET_RESTRICTED': {
         const planet = game.galaxy.planets.find(planet => key(planet.name) === key(p[0]));
