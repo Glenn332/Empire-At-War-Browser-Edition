@@ -5,7 +5,8 @@ import { loadNativeFont, paintNativeText } from '../nativefont.js';
 import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
-import { iconUrl, iconCanvasRect } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconSource, registerPicture } from '../icons.js';
+import { watchPictures } from './pixelsnap.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { wrapDialogText, wrapStaticText, dialogFontPixels, dialogStaticText, textPixelRatio } from './dialogtext.js';
 
@@ -123,7 +124,12 @@ async function image(name) {
     loose.set(
       key,
       loadTextureCanvas(name)
-        .then(async cv => (cv ? { url: await canvasUrl(cv), w: cv.width, h: cv.height } : null))
+        .then(async cv => {
+          if (!cv) return null;
+          const url = await canvasUrl(cv);
+          registerPicture(url, { canvas: cv });
+          return { url, w: cv.width, h: cv.height };
+        })
         .catch(() => null)
     );
   return loose.get(key);
@@ -804,6 +810,18 @@ function joinedButton(L, M, R, w, h, lw, rw, kx, ky) {
   if (parts[0]) g.drawImage(parts[0], 0, 0, a, cv.height);
   if (parts[2]) g.drawImage(parts[2], b, 0, cv.width - b, cv.height);
   const url = cv.toDataURL();
+  // the pieces it was joined from, so a dialog on the device pixel grid can draw it once at its exact place
+  const looks = [L, M, R].map(p => p && iconSource(p.url));
+  if (looks[1] && (!L || looks[0]) && (!R || looks[2]))
+    registerPicture(url, {
+      w,
+      h,
+      joined: [
+        L && { look: looks[0], x: 0, w: lw },
+        { look: looks[1], x: L ? lw : 0, w: w - (L ? lw : 0) - (R ? rw : 0) },
+        R && { look: looks[2], x: w - rw, w: rw }
+      ].filter(Boolean)
+    });
   joined.set(key, url);
   return url;
 }
@@ -912,6 +930,16 @@ export async function openDialog(
       sx = stretch ? innerWidth / 1024 : sy;
     const dpr = globalThis.devicePixelRatio || 1;
     deviceScale = [sx * dpr, sy * dpr];
+    if (sx === sy) {
+      // Zoom, not a transform: a transformed dialog over the 3D view is painted as a group at its fraction of a device
+      // pixel and filtered again. Its own left and top are zoomed too. A dialog stretched to the screen (sx != sy)
+      // can't be zoomed and keeps the transform.
+      const x = at ? innerWidth / 2 + (at[0] - 512) * sx : innerWidth / 2 - (dlg.w * sx) / 2,
+        y = at ? innerHeight / 2 + (at[1] - 384) * sy : innerHeight / 2 - (dlg.h * sy) / 2;
+      Object.assign(el.style, { transform: '', zoom: sx, left: x / sx + 'px', top: y / sy + 'px' });
+      return;
+    }
+    Object.assign(el.style, { zoom: '', left: '', top: '' });
     el.style.transform = at
       ? `scale(${sx},${sy}) translate(${at[0] - 512}px, ${at[1] - 384}px)`
       : `translate(-50%, -50%) scale(${sx},${sy})`;
@@ -947,6 +975,8 @@ export async function openDialog(
     }
   };
   addEventListener('resize', resize);
+  // pictures drawn one to one at the device pixels they land on, while the dialog is zoomed (pixelsnap.js)
+  watchPictures(el);
   await frame(el, dlg.w, dlg.h, k => tex(id, null, k), 'Frame_', true, nativeFrame);
   const ctls = new Map(),
     sources = new Map(),

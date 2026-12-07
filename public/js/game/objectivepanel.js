@@ -1,7 +1,8 @@
 import { db } from '../gamedata.js';
 import { loadHudAssets } from './hud.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconCanvasRect, iconUrl } from '../icons.js';
+import { iconCanvasRect, iconUrl, registerPicture } from '../icons.js';
+import { watchPictures } from './pixelsnap.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
@@ -56,6 +57,8 @@ export class ObjectivePanel {
     this.root.setAttribute('aria-label', 'Objectives');
     this.root.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:8';
     document.body.appendChild(this.root);
+    // its pictures are drawn one to one at the device pixels they land on (pixelsnap.js)
+    watchPictures(this.root);
     this.onResize = () => this.paint();
     addEventListener('resize', this.onResize);
   }
@@ -86,7 +89,10 @@ export class ObjectivePanel {
             }
             return loadTextureCanvas(name)
               .then(c => {
-                if (c) this.images.set(name.toUpperCase(), { url: c.toDataURL(), w: c.width, h: c.height });
+                if (!c) return;
+                const url = c.toDataURL();
+                registerPicture(url, { canvas: c });
+                this.images.set(name.toUpperCase(), { url, w: c.width, h: c.height });
               })
               .catch(() => {});
           })
@@ -194,11 +200,13 @@ export class ObjectivePanel {
     };
     if (battle.length) section('TEXT_TEST_BATTLE_INFO_HEADER', battle, true);
     section('TEXT_TEST_OBJECTIVE_HEADER', goals, false);
+    // zoom, not a transform: a transformed panel over the 3D view is painted as a group at its fraction of a device
+    // pixel and filtered again. Its own left and top are zoomed too.
     Object.assign(this.root.style, {
-      left: innerWidth / 2 + 'px',
-      top: innerHeight / 2 + 'px',
-      transform: `scale(${scale})`,
-      transformOrigin: '0 0'
+      left: innerWidth / 2 / scale + 'px',
+      top: innerHeight / 2 / scale + 'px',
+      transform: '',
+      zoom: scale
     });
     this.root.hidden = false;
   }

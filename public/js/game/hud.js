@@ -8,6 +8,7 @@ import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontFamily } from '../fonts.js';
+import { snapPictures } from './pixelsnap.js';
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { parseAbilities } from './abilities.js';
@@ -495,66 +496,6 @@ export function hudCornerShift(scale, width, height) {
 // Zoom lays the bar out at screen size instead, so each box lands on whole device pixels and a picture drawn at its box's
 // device size shows one to one. The corner shift goes into the bar's own place: layout keeps its fraction, which the
 // snapped pictures draw in themselves.
-// Atlas backgrounds in a zoomed box drawn the way the engine draws them: each layer is sampled once from the atlas at
-// the device pixels its quad covers (atlasLayer) into one picture the size of the box's painted rectangle, which is its
-// layout rectangle with both edges rounded to whole device pixels (checked with one-pixel dots in the battle
-// encyclopedia), so the page shows it one to one instead of stretching the art from its atlas size. Handles
-// `100% 100%` and `contain` sizing, which is all the encyclopedia uses; anything else, or art not from the atlas, is
-// left as it is.
-export function snapAtlasBackgrounds(root) {
-  const pr = devicePixelRatio || 1;
-  for (const el of [root, ...root.querySelectorAll('*')]) {
-    const cs = getComputedStyle(el);
-    if (el._bgSnapped && el.style.backgroundImage !== el._bgSnapped) el._bgSource = el._bgSnapped = null;
-    const source = el._bgSource || cs.backgroundImage;
-    if (!source || source === 'none') continue;
-    const urls = [...source.matchAll(/url\("?(.*?)"?\)/g)].map(m => m[1]),
-      looks = urls.map(iconSource);
-    if (!urls.length || looks.some(l => !l)) continue;
-    const sizes = (el._bgSizes ||= cs.backgroundSize.split(',').map(v => v.trim()));
-    if (sizes.some(v => v !== '100% 100%' && v !== 'contain')) continue;
-    const r = el.getBoundingClientRect();
-    if (!(r.width > 0) || !(r.height > 0)) continue;
-    const dx = r.left * pr,
-      dy = r.top * pr,
-      w = r.width * pr,
-      h = r.height * pr,
-      X0 = Math.round(dx),
-      Y0 = Math.round(dy),
-      cw = Math.round(dx + w) - X0,
-      ch = Math.round(dy + h) - Y0;
-    if (cw <= 0 || ch <= 0 || cw * ch > 4e6) continue;
-    const key = [source, sizes.join(), (dx - X0).toFixed(3), (dy - Y0).toFixed(3), w.toFixed(3), h.toFixed(3), cw, ch].join('|'),
-      cache = (snapAtlasBackgrounds.cache ||= new Map());
-    let url = cache.get(key);
-    if (url === undefined) {
-      const cv = document.createElement('canvas');
-      cv.width = cw;
-      cv.height = ch;
-      const ctx = cv.getContext('2d');
-      // CSS paints the first layer on top
-      for (let i = looks.length - 1; i >= 0; i--) {
-        const a = iconCanvasRect(looks[i].name);
-        let [qx, qy, qw, qh] = [dx - X0, dy - Y0, w, h];
-        if ((sizes[i] || sizes[0]) === 'contain' && a?.w && a?.h) {
-          const k = Math.min(w / a.w, h / a.h);
-          [qw, qh] = [a.w * k, a.h * k];
-          [qx, qy] = [qx + (w - qw) / 2, qy + (h - qh) / 2];
-        }
-        const layer = atlasLayer(looks[i].name, qx, qy, qw, qh, looks[i].tint ? [...looks[i].tint, 1] : null);
-        if (layer) ctx.drawImage(layer.canvas, layer.x, layer.y);
-      }
-      url = cv.toDataURL();
-      if (cache.size > 300) cache.clear();
-      cache.set(key, url);
-    }
-    el._bgSource = source;
-    el.style.backgroundImage = `url("${url}")`;
-    el.style.backgroundSize = '100% 100%';
-    el._bgSnapped = el.style.backgroundImage;
-  }
-}
-
 export function placeHudRoot(root, scale, width, height) {
   const [x, y] = hudCornerShift(scale, width, height);
   Object.assign(root.style, { transform: '', translate: '', zoom: scale, left: x / scale + 'px', bottom: -y / scale + 'px' });
@@ -1751,7 +1692,7 @@ export class CommandBar {
     if (this._infoSnapFrame) return;
     this._infoSnapFrame = requestAnimationFrame(() => {
       this._infoSnapFrame = 0;
-      if (this.info?.isConnected && !this.info.classList.contains('hidden')) snapAtlasBackgrounds(this.info);
+      if (this.info?.isConnected && !this.info.classList.contains('hidden')) snapPictures(this.info);
     });
   }
 

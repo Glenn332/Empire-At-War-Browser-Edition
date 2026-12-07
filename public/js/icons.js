@@ -172,15 +172,38 @@ export function iconOpaque(name) {
 // { canvas, x, y } to draw unscaled at whole pixels, or null when the atlas pixels aren't there.
 export function atlasLayer(name, x, y, w, h, tint = null) {
   const r = name ? rects.get(name.trim().toUpperCase()) : null;
-  if (!r || !pixels || !(w > 0) || !(h > 0)) return null;
+  if (!r || !pixels) return null;
+  return sampleLayer(pixels, r, x, y, w, h, tint);
+}
+
+// The same for any picture the page holds (a texture outside the atlas), registered with registerPicture.
+const pictureData = new WeakMap();
+export function pictureLayer(canvas, x, y, w, h, tint = null) {
+  if (!canvas?.width || !canvas?.height) return null;
+  let data = pictureData.get(canvas);
+  if (!data) {
+    data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+    pictureData.set(canvas, data);
+  }
+  return sampleLayer(data, { x: 0, y: 0, w: canvas.width, h: canvas.height }, x, y, w, h, tint);
+}
+
+// Pictures that are not atlas pieces but can be redrawn the same way: a loose texture (canvas) or a button joined
+// from left, middle and right pieces ({ joined: [{ look, x, w }], w, h } in the button's own units).
+export function registerPicture(url, source) {
+  if (url && source) sources.set(url, source);
+}
+
+function sampleLayer(image, r, x, y, w, h, tint) {
+  if (!(w > 0) || !(h > 0)) return null;
   const x0 = Math.floor(x),
     y0 = Math.floor(y),
     cw = Math.ceil(x + w) - x0,
     ch = Math.ceil(y + h) - y0;
   if (cw <= 0 || ch <= 0 || cw * ch > 4e6) return null;
-  const src = pixels.data,
-    W = pixels.width,
-    H = pixels.height,
+  const src = image.data,
+    W = image.width,
+    H = image.height,
     sx = r.w / w,
     sy = r.h / h,
     kx = Math.max(1, Math.ceil(sx - 1e-6)),
