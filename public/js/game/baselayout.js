@@ -400,8 +400,6 @@ export class BaseLayout extends NativePanel {
 
   paint() {
     if (!this.overlayCanvas) return;
-    const b = this.bounds,
-      k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.sqrt(12e6 / (b.w * b.h)));
     for (const [cv, data, images, additive] of [
       [this.plate, this, this.shellImages, false],
       [this.overlayCanvas, this.overlay, this.overlayImages, false],
@@ -421,12 +419,11 @@ export class BaseLayout extends NativePanel {
         cv.width = cv.height = 1;
         continue;
       }
-      cv.width = b.w * k;
-      cv.height = b.h * k;
-      const ctx = cv.getContext('2d');
+      const map = this.artCanvas(cv),
+        ctx = cv.getContext('2d');
       for (const [n, mesh] of meshes) {
         const img = images.get(n);
-        if (img) drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+        if (img) drawMesh(ctx, img, mesh, map);
       }
     }
     const origin = this.origins.get('MAP_WINDOW'),

@@ -117,10 +117,11 @@ export class GalacticRadar {
         image = tintShell(data.scan).get('RADAR_GALACTIC');
       this.scan.style.mixBlendMode = /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal';
       if (!m.hidden && !animateScan(this.scan, m, image, material?.params.UVScrollRate, b) && image) {
+        // one canvas pixel to one device pixel, so the page does not resample the art
         const cv = document.createElement('canvas'),
-          k = Math.max(1, Math.min(3, Math.ceil(game.ui.scale * devicePixelRatio)));
-        cv.width = r.w * k;
-        cv.height = r.h * k;
+          k = Math.max(0.25, game.ui.scale * (devicePixelRatio || 1));
+        cv.width = Math.round(r.w * k);
+        cv.height = Math.round(r.h * k);
         cv.style.cssText = 'width:100%;height:100%;display:block';
         drawMesh(cv.getContext('2d'), image, m, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
         this.scan.appendChild(cv);
@@ -360,15 +361,15 @@ export class GalacticRadar {
       points.push(this.origin.x + p.x, this.origin.y - p.y);
     }
     const r = this.mesh.rect,
-      k = Math.max(1, Math.min(3, Math.ceil(this.host.scale * devicePixelRatio)));
+      k = Math.max(0.25, this.host.scale * (devicePixelRatio || 1));
     const key = k + '|' + points.map(n => n.toFixed(1)).join(',');
     if (key === this.outlineKey) return true;
     this.outlineKey = key;
     const cv = this.outline,
       g = cv.getContext('2d');
-    if (cv.width !== r.w * k || cv.height !== r.h * k) {
-      cv.width = r.w * k;
-      cv.height = r.h * k;
+    if (cv.width !== Math.round(r.w * k) || cv.height !== Math.round(r.h * k)) {
+      cv.width = Math.round(r.w * k);
+      cv.height = Math.round(r.h * k);
     }
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, r.w, r.h);
@@ -416,14 +417,15 @@ export class GalacticRadar {
       this.frameTop = top;
       this.canvas.style.top = top + 'px';
     }
-    const k = Math.max(1, Math.min(3, Math.ceil(this.host.scale * devicePixelRatio)));
+    // one canvas pixel to one device pixel, so the page does not resample the frame
+    const k = Math.max(0.25, this.host.scale * (devicePixelRatio || 1));
     if (this.frameScale === k && !this.frameDirty) return;
     this.frameScale = k;
     this.frameDirty = false;
-    this.canvas.width = b.w * k;
-    this.canvas.height = b.h * k;
-    this.canvas.style.width = b.w + 'px';
-    this.canvas.style.height = b.h + 'px';
+    this.canvas.width = Math.ceil(b.w * k);
+    this.canvas.height = Math.ceil(b.h * k);
+    this.canvas.style.width = this.canvas.width / k + 'px';
+    this.canvas.style.height = this.canvas.height / k + 'px';
     for (const skin of this.instance?.skins || []) {
       const mesh = this.posed.get(skin.mesh.parent.name.toUpperCase());
       if (!mesh) continue;

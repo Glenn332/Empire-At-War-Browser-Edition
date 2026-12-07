@@ -206,10 +206,11 @@ export class ScriptUI {
             mixBlendMode: /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal'
           });
           if (!animateScan(art, mesh, img, material?.params.UVScrollRate, { x: r.x, y: r.y + r.h })) {
+            // one canvas pixel to one device pixel, so the page does not resample the art
             const cv = document.createElement('canvas'),
-              k = Math.min(3, Math.ceil(this.guiScale() * devicePixelRatio));
-            cv.width = Math.ceil(r.w * k);
-            cv.height = Math.ceil(r.h * k);
+              k = Math.max(0.25, this.guiScale() * (devicePixelRatio || 1));
+            cv.width = Math.round(r.w * k);
+            cv.height = Math.round(r.h * k);
             cv.style.cssText = 'width:100%;height:100%;display:block';
             drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [(x - r.x) * k, (r.y + r.h - y) * k]);
             art.appendChild(cv);

@@ -204,16 +204,38 @@ export class NativePanel {
     });
   }
 
-  paintShell(only = null) {
+  // The engine draws panel art straight to the screen, so each screen pixel samples the art once. Size an art canvas
+  // over the panel bounds one canvas pixel to one device pixel, painted at the bounds' own sub-pixel offset, and move
+  // it onto whole device pixels: art painted at another size and resampled by the page comes out soft. Returns the map
+  // from GUI coordinates to canvas pixels.
+  artCanvas(cv) {
     const b = this.bounds,
-      k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.sqrt(12e6 / (b.w * b.h)));
-    const cv = this.plate;
-    cv.width = b.w * k;
-    cv.height = b.h * k;
-    const ctx = cv.getContext('2d');
+      ratio = devicePixelRatio || 1,
+      unit = this.scale * ratio,
+      k = Math.max(0.25, Math.min(unit, Math.sqrt(12e6 / (b.w * b.h)))),
+      at = v => {
+        v = Math.round(v * 1e4) / 1e4;
+        return v - Math.floor(v);
+      },
+      fx = at((parseFloat(this.root.style.left) + b.x * this.scale) * ratio),
+      fy = at((parseFloat(this.root.style.top) - b.y * this.scale) * ratio),
+      ox = (fx * k) / unit,
+      oy = (fy * k) / unit;
+    cv.width = Math.ceil(b.w * k + ox);
+    cv.height = Math.ceil(b.h * k + oy);
+    cv.style.width = cv.width / k + 'px';
+    cv.style.height = cv.height / k + 'px';
+    cv.style.transform = `translate(${-fx / unit}px,${-fy / unit}px)`;
+    return (x, y) => [(x - b.x) * k + ox, (b.y - y) * k + oy];
+  }
+
+  paintShell(only = null) {
+    const cv = this.plate,
+      map = this.artCanvas(cv),
+      ctx = cv.getContext('2d');
     for (const [name, mesh] of this.shell) {
       const img = this.images?.get(name);
-      if (!mesh.hidden && mesh.texture && img && (!only || only(name))) drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+      if (!mesh.hidden && mesh.texture && img && (!only || only(name))) drawMesh(ctx, img, mesh, map);
     }
   }
 

@@ -874,7 +874,8 @@ export class GalacticEncyclopedia {
             scaleX: (scale * pr) / (c?.num('Scale', 1) ?? 1),
             scaleY: (scale * pr) / (c?.num('Scale', 1) ?? 1),
             top: tint,
-            outline: yes(c?.val('Text_Outline'))
+            outline: yes(c?.val('Text_Outline')),
+            quadScale: c?.num('Scale', 1) ?? 1
           });
         } else if (yes(c?.val('Text_Outline'))) text.style.filter = `url(#${this.game.scriptUI.outline(c.num('Scale', 1))})`;
         this.root.appendChild(text);
