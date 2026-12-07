@@ -87,6 +87,8 @@ const TWEAK_EXTRA = [
 ];
 const SPACE_BATTLEFRONT = { id: 'IDC_TWEAK_SPACE_SHOOTER', input: 'optSpaceShooter', label: 'Battlefront mode (space battles)' };
 const BATTLEFRONT = { id: 'IDC_TWEAK_SHOOTER', input: 'optShooter', label: 'Battlefront mode (land battles)' };
+// the flight of the Starfighter modes in a plain space battle (fighters fly the dogfight AI and a squadron can be flown)
+const SF_FLIGHT = { id: 'IDC_TWEAK_SPACE_BATTLEFRONT', input: 'optSpaceBattlefront', label: 'Squadron piloting (space battles)' };
 const SPACE_CHECKS = [
   { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
   { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Mouse left and right rolls' },
@@ -212,7 +214,10 @@ export class Menus {
     if (g.pauseGalactic) g.pauseGalactic(true);
     else if (!g.lock) g.paused = true;
     g.setUIPause?.('menu', true);
-    dlg.enable('IDC_SAVE_GAME', !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic));
+    dlg.enable(
+      'IDC_SAVE_GAME',
+      !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic) && !(g.world?.starfighterMode && g.setup.net)
+    );
     const rehost = g.setup.net?.rehost;
     dlg.enable('IDC_LOAD_GAME', !g.setup.net || !!rehost);
     if (rehost) dlg.setText('IDC_LOAD_GAME', 'Back to Game Setup');
@@ -453,6 +458,7 @@ export class Menus {
       'IDD_KEYBOARD_OPTIONS_DIALOG_3',
       'IDD_KEYBOARD_OPTIONS_DIALOG_4',
       'IDD_KEYBOARD_OPTIONS_DIALOG_5',
+      'IDD_KEYBOARD_OPTIONS_DIALOG_4',
       'IDD_KEYBOARD_OPTIONS_DIALOG_4'
     ];
     const TABS = [
@@ -461,9 +467,11 @@ export class Menus {
       'IDC_KEYBOARD_OPTIONS_3',
       'IDC_KEYBOARD_OPTIONS_4',
       'IDC_KEYBOARD_OPTIONS_5',
-      'IDC_KEYBOARD_OPTIONS_SWR'
+      'IDC_KEYBOARD_OPTIONS_SWR',
+      'IDC_KEYBOARD_OPTIONS_SWR_FLIGHT'
     ];
-    const own = page === 5,
+    // (pages 5 and 6 are our own: other game controls, and flying a starfighter)
+    const own = page >= 5,
       rows = ACTIONS.filter(a => a.page === page);
     const editOf = a => a.edit || 'IDC_EDIT_SWR_' + a.id;
     const placed = rows.filter(a => a.extra);
@@ -480,6 +488,18 @@ export class Menus {
         cls: 'Button',
         style: 'BS_AUTORADIOBUTTON | BS_PUSHLIKE',
         x: 246,
+        y: 24,
+        w: 93,
+        h: 18
+      },
+      {
+        kind: 'CONTROL',
+        text: '',
+        id: TABS[6],
+        skin: TABS[0],
+        cls: 'Button',
+        style: 'BS_AUTORADIOBUTTON | BS_PUSHLIKE',
+        x: 142,
         y: 24,
         w: 93,
         h: 18
@@ -501,6 +521,7 @@ export class Menus {
     const dlg = swap ? await this.swap(PAGES[page], { extra }) : await this.push(PAGES[page], { extra });
     if (!dlg) return;
     dlg.setText(TABS[5], 'Other');
+    dlg.setText(TABS[6], 'Flight');
     for (const a of rows) if (a.extra) dlg.setText('IDC_STATIC_SWR_' + a.id, a.label);
     const fit = inp => {
       inp.style.fontSize = '';
@@ -524,7 +545,7 @@ export class Menus {
     };
     const mine = new Set(rows.map(editOf));
     if (own) {
-      dlg.setText('IDC_STATIC_MEDIUM', 'Game Controls');
+      dlg.setText('IDC_STATIC_MEDIUM', page === 6 ? 'Flight Controls' : 'Game Controls');
       for (const e of dlg.el.querySelectorAll('.dlg-txt[data-id="IDC_STATIC"], .dlg-edit')) if (!mine.has(e.dataset.id)) e.hidden = true;
     }
     for (const c of dlg.def.controls) {
@@ -552,7 +573,8 @@ export class Menus {
         }
         const k = r.combo;
         if (!r.add && work[a.id].length === 1 && sameCombo(work[a.id][0], k)) return;
-        const own = id => id.startsWith('SHOOTER_');
+        // (on foot, flying and the rest are never in use at once: a key clashes only within its own group)
+        const own = id => (id.startsWith('SHOOTER_') ? 1 : id.startsWith('FLIGHT_') ? 2 : 0);
         const from = ACTIONS.find(o => o !== a && own(o.id) === own(a.id) && work[o.id].some(x => sameCombo(x, k)));
         if (!from) {
           set(a, k, null, r.add);
@@ -867,7 +889,7 @@ export class Menus {
       panelH = VISIBLE * row + 8,
       back = top + panelH + 18,
       shift = (W - 321) / 2;
-    const checks = [...TWEAKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
+    const checks = [...TWEAKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS, SF_FLIGHT];
     const checkCtl = (t, x) => ({ kind: 'CONTROL', text: '', id: t.id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y: 0, w: W - 64 - x, h: 23 });
     const sliderCtl = (id, x) => [
       { kind: 'LTEXT', text: '', id: id + '_LABEL', x: 4 + x, y: 0, w: 250 - x, h: 20, style: '' },
@@ -883,7 +905,8 @@ export class Menus {
       ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
       ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
-      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
+      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input })),
+      { ctls: [checkCtl(SF_FLIGHT, 0)], gap: true }
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {

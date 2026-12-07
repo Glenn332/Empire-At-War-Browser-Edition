@@ -33,7 +33,7 @@ function modeOf(game) {
   return game.world && game.command ? 'space' : '';
 }
 
-const isNetworked = game => !!(game.net || game.lock || (game.setup && game.setup.net));
+const isNetworked = game => !!(game.net || game.lock || game.sfNet || (game.setup && (game.setup.net || game.setup.sfNet)));
 
 function sendCheat(game, mode, order) {
   const cmd = { c: 'cheat', ...order };

@@ -3,6 +3,38 @@ import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboa
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { diag } from '../diag.js';
+
+// The layer of the scenery drawn as a backdrop (main.js placeScenery), and the near plane it is drawn with.
+export const BACKDROP_LAYER = 2;
+const BACKDROP_NEAR = 50;
+// The layer of the pilot's cockpit, drawn after everything else with its own near plane. The world is drawn with a
+// near plane no closer than WORLD_NEAR: one as near as the cockpit's leaves the depth buffer too coarse far off, and
+// the surfaces of ships and planets flicker through each other.
+const COCKPIT_LAYER = 3;
+// A Seismic Charge's ring (seismicRing): how long it takes to spread, and how far past the charge's reach it goes.
+const SEISMIC_RING = { secs: 1.6, reach: 1.15 };
+let seismicTex = null,
+  seismicPlane = null;
+// The ring's look: a thin bright blue-white edge with a faint haze inside it, on a square drawn flat.
+function seismicTexture() {
+  if (seismicTex) return seismicTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d'),
+    grad = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+  grad.addColorStop(0, 'rgba(110,160,255,0)');
+  grad.addColorStop(0.55, 'rgba(110,160,255,0.05)');
+  grad.addColorStop(0.86, 'rgba(140,195,255,0.25)');
+  grad.addColorStop(0.94, 'rgba(235,248,255,1)');
+  grad.addColorStop(0.97, 'rgba(150,205,255,0.45)');
+  grad.addColorStop(1, 'rgba(110,160,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 512);
+  seismicTex = new THREE.CanvasTexture(c);
+  seismicTex.colorSpace = THREE.NoColorSpace;
+  return seismicTex;
+}
+const WORLD_NEAR = 1.5;
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
 import { PostFX } from './post.js';
@@ -15,15 +47,35 @@ import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels } from './shotmodels.js';
+import { FAR_BOLT_STRIDE } from './sffarbolts.js';
 import { LaserBatch } from './laser.js';
+import { engineNozzlesForUnit, starfighterProfileForType } from './starfighterdefs.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { drawIonHull } from './ioneffect.js';
+import { beginHyperFx, drawHyper, endHyperFx, engineFlare } from './hyperfx.js';
+import { isFlightView } from './cinecams.js';
 
+// Scenery that is not near the camera steps its idle animation at most this often (seconds); near is within
+// SCENERY_ANIM_NEAR times its own radius.
+const SCENERY_ANIM_STEP = 1 / 15;
+const SCENERY_ANIM_NEAR = 6;
+// Neutral scenery (asteroids, junk, debris: nothing a pilot fights) beyond SCENERY_ANIM_FAR times its radius steps at
+// most every SCENERY_ANIM_FAR_STEP seconds.
+const SCENERY_ANIM_FAR = 12;
+const SCENERY_ANIM_FAR_STEP = 1 / 5;
 const DEG = Math.PI / 180;
 const NO_FX = [];
+// Whether a ship's model lights its own engines (a shown, additive mesh named for them), so the engine glow drawn at
+// its engine hardpoint would be a second one.
+const ownEngineGlow = u =>
+  !!u.rawModel &&
+  (u._ownEngineGlow ??= !!u.rawModel.meshes?.some(
+    m => !m.hidden && !m.collision && /engine|thrust|exhaust/i.test(m.name) && m.subs.some(s => /additive/i.test(s.material?.shader || ''))
+  ));
 const SHOT_FX_SCALE = false;
 const NO_INSTANCING = typeof location !== 'undefined' && new URLSearchParams(location.search).get('instancing') === '0';
 const boneShown = (b, root) => {
@@ -117,7 +169,12 @@ class SpriteBatch {
   }
   end() {
     this.mesh.geometry.instanceCount = this.count;
+    if (!this.count) return;
+    this.aCenter.clearUpdateRanges();
+    this.aCenter.addUpdateRange(0, this.count * 4);
     this.aCenter.needsUpdate = true;
+    this.aColor.clearUpdateRanges();
+    this.aColor.addUpdateRange(0, this.count * 4);
     this.aColor.needsUpdate = true;
   }
 }
@@ -184,6 +241,13 @@ class BoltBatch {
   }
   end() {
     this.mesh.geometry.instanceCount = this.count;
+    if (!this.count) return;
+    this.aA.clearUpdateRanges();
+    this.aA.addUpdateRange(0, this.count * 4);
+    this.aB.clearUpdateRanges();
+    this.aB.addUpdateRange(0, this.count * 4);
+    this.aC.clearUpdateRanges();
+    this.aC.addUpdateRange(0, this.count * 3);
     this.aA.needsUpdate = this.aB.needsUpdate = this.aC.needsUpdate = true;
   }
 }
@@ -288,7 +352,7 @@ export class CameraRig {
     }
     let sx = 0,
       sy = 0;
-    if (this.shake > 0.01) {
+    if (this.shake > 0.01 && dt > 0) {
       sx = (Math.random() - 0.5) * this.shake;
       sy = (Math.random() - 0.5) * this.shake;
       this.shake *= Math.exp(-dt * 5);
@@ -513,6 +577,11 @@ const shadowHalfExtent = cameraDistance => Math.max(500, Math.min(4500, cameraDi
 // The shadow camera looks down on a square of twice the half extent around the camera target; its
 // corners reach about 1.42 half extents away, and a ship a little outside can still throw its shadow in.
 const SHADOW_CASTER_REACH = 1.5;
+// In flight the shadows reach as far as the strategy camera's from this far away (the most it gives), and this much
+// further along the sunlight than its own depth: ships stacked high and low, and a planet's surface far below.
+const FLY_SHADOW_VIEW = 5300,
+  FLY_SHADOW_DEPTH = 24000;
+const _flyAhead = new THREE.Vector3();
 const flashTint = (flash, now) => {
   if (now >= flash.until) {
     flash.tint.w = 0;
@@ -701,6 +770,22 @@ async function startGPU() {
 
 const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true });
 
+// How long a still piece of scenery in a Starfighter battle (a turretless unit, or a map prop) of radius r at x, y, z
+// may go between steps of its idle animation, seen from the camera at `eye`: 0 near it (every frame),
+// SCENERY_ANIM_STEP a good way off, SCENERY_ANIM_FAR_STEP far off when it is neutral.
+function sceneryWait(x, y, z, r, neutral, eye) {
+  const d2 = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2;
+  if (d2 <= (SCENERY_ANIM_NEAR * r) ** 2) return 0;
+  return neutral && d2 > (SCENERY_ANIM_FAR * r) ** 2 ? SCENERY_ANIM_FAR_STEP : SCENERY_ANIM_STEP;
+}
+
+// Whether a sphere at x, y, z of radius r is at all in the view _frustum was last set to.
+const shotShown = (x, y, z, r) => _frustum.intersectsSphere(_shotSphere.set(_shotAt.set(x, y, z), r));
+
+// A starting debt (seconds) for the idle animation of scenery number i, so that pieces stepping at the same lower rate
+// step on different frames instead of all on one.
+const sceneryPhase = i => ((i * 0.618034) % 1) * SCENERY_ANIM_STEP;
+
 export class Renderer {
   static async create(container, spare = null) {
     if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
@@ -723,6 +808,7 @@ export class Renderer {
     this.ctx = this.overlay.getContext('2d');
     this.scene = new THREE.Scene();
     this.bgScene = new THREE.Scene();
+    this.backdrops = 0;
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
     this.rig = new CameraRig(this.camera);
     this.sprites = new SpriteBatch(6000, glowTex());
@@ -732,7 +818,12 @@ export class Renderer {
     this.shotModels = new ShotModels(this.scene);
     this.shotFx = [];
     this.shotStamp = 0;
-    this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
+    // The pilot's own engine plumes on the hull camera: drawn with the own craft, after the world (draw), so its hull
+    // hides only the part of them truly behind it.
+    this.ownSprites = new SpriteBatch(64, glowTex());
+    this.ownSprites.mesh.layers.set(COCKPIT_LAYER);
+    this.ownSprites.mesh.visible = false;
+    this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh, this.ownSprites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
@@ -815,6 +906,23 @@ export class Renderer {
       if (px * px + py * py + pz * pz - t * t < r * r) return true;
     }
     return false;
+  }
+
+  // Starfighter modes: a ship's hyperspace jump is drawn by hyperfx.js (a lance of light, the hull drawn long as it
+  // brakes or leaps, a flash, a wake), scaled to the ship. The regular battle keeps the original arrival (the darkened
+  // hull and nothing else).
+  hyperStreak(u, sp, bolts, world, lit) {
+    // The pilot's own squadron rides the hyperspace tunnel (chaseview.js) instead: it flies in formation at full size
+    // from the first frame, with no streak, flash or stretch, while the sim moves it across the battlefield out of sight.
+    if (isOwnJump(u, world)) {
+      if (u.obj.scale.x !== u.scale || u.obj.scale.y !== u.scale) {
+        u.obj.scale.setScalar(u.scale);
+        u.obj.updateMatrix();
+      }
+      if (u.hyperGlow) u.hyperGlow[3] = 0;
+      return;
+    }
+    drawHyper(u, sp, bolts, lit, this.camera.position);
   }
 
   darken(u) {
@@ -988,6 +1096,17 @@ export class Renderer {
   // Squadron fighters cast no shadow: they are small, many and move every step.
   castsShadowInView(unit) {
     if (!unit.casters || !this.shadowsOn || unit.squad) return false;
+    const f = this.flyShadow;
+    if (f) {
+      // (in flight: its distance from the shadow's middle across the sunlight, as the shadow camera sees it)
+      const dir = lighting.sunDir.value,
+        vx = unit.x - f.x,
+        vy = unit.y - f.y,
+        vz = (unit.z || 0) - f.z,
+        along = vx * dir.x + vy * dir.y + vz * dir.z,
+        reach = f.half * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
+      return vx * vx + vy * vy + vz * vz - along * along <= reach * reach;
+    }
     const rig = this.rig,
       reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
     return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
@@ -1031,22 +1150,40 @@ export class Renderer {
       lighting.shadowTexel.value = 1 / size;
     }
     lighting.shadowOn.value = 1;
-    const rig = this.rig,
+    // The shadows cover the ground round the strategy camera's target; in the Starfighter modes they follow the view
+    // instead, in all three dimensions, out ahead of the eye and deep enough for ships stacked high and
+    // low and a planet far below (flyShadow, also read by castsShadowInView).
+    const fly = !!world?.starfighterMode,
+      rig = this.rig,
       cam = sh.camera,
-      half = shadowHalfExtent(rig.dist),
-      far = half * 4;
+      half = fly ? shadowHalfExtent(FLY_SHADOW_VIEW) : shadowHalfExtent(rig.dist),
+      far = half * 4 + (fly ? FLY_SHADOW_DEPTH / 2 : 0);
+    let cx = rig.x,
+      cy = rig.y,
+      cz = 0;
+    if (fly) {
+      const v = this.camera;
+      v.updateMatrixWorld();
+      _flyAhead.set(0, 0, -1).transformDirection(v.matrixWorld);
+      cx = v.position.x + _flyAhead.x * half * 0.7;
+      cy = v.position.y + _flyAhead.y * half * 0.7;
+      cz = v.position.z + _flyAhead.z * half * 0.7;
+      this.flyShadow = { x: cx, y: cy, z: cz, half };
+    } else this.flyShadow = null;
     const dir = lighting.sunDir.value;
     cam.left = cam.bottom = -half;
     cam.right = cam.top = half;
-    cam.near = Math.max(1, far - half * 1.5);
-    cam.far = far + half * 1.5;
-    cam.position.set(rig.x + dir.x * far, rig.y + dir.y * far, dir.z * far);
+    cam.near = Math.max(1, far - half * 1.5 - (fly ? FLY_SHADOW_DEPTH / 2 : 0));
+    cam.far = far + half * 1.5 + (fly ? FLY_SHADOW_DEPTH : 0);
+    cam.position.set(cx + dir.x * far, cy + dir.y * far, cz + dir.z * far);
     cam.up.set(0, 0, 1);
-    cam.lookAt(rig.x, rig.y, 0);
+    cam.lookAt(cx, cy, cz);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
-    fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
-    if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
+    if (!fly) {
+      fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
+      if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
+    }
     lighting.shadowMatrix.value.copy(sh.bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     const batches = sh.batches;
     for (const b of batches.values()) b.n = 0;
@@ -1178,7 +1315,7 @@ export class Renderer {
   }
 
   updateFog(world, dt) {
-    if (!world.fog || !world.viewer || world.reveal) {
+    if (!world.fog || !world.viewer || world.reveal || (this.chase?.on && isFlightView(this.chase.mode))) {
       if (this.fog) this.fog.mesh.visible = false;
       return;
     }
@@ -1377,6 +1514,40 @@ export class Renderer {
     if (a) this.idlers.push(new AnimState(inst, a, { loop: true, time: Math.random() * a.duration }));
   }
 
+  // Map props' idle animations in a Starfighter battle (they are neutral scenery, and cast no shadow): a prop out of
+  // view does not step, and one in view steps at the lower rates of sceneryWait for its distance, catching up on the
+  // time it skipped. _frustum is this frame's view.
+  // A prop placed in a group of its own (main.js placeScenery) that has not moved since its matrices were last worked
+  // out is marked still (userData.still), and draw leaves its matrices as they are: a step works out its model's own
+  // (syncFromBones).
+  stepIdlers(dt, cam) {
+    const list = this.idlers;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i],
+        root = a.inst.root;
+      a.owed ??= sceneryPhase(i);
+      const g = root.parent;
+      if (g && g.parent === this.scene && g.children.length === 1 && !a.inst.billboards.length) {
+        const k = (a.placed ||= new Float64Array(11)),
+          p = g.position,
+          q = g.quaternion,
+          sc = g.scale;
+        const still =
+          k[10] === 1 && k[0] === p.x && k[1] === p.y && k[2] === p.z && k[3] === q.x && k[4] === q.y && k[5] === q.z && k[6] === q.w && k[7] === sc.x && k[8] === sc.y && k[9] === sc.z;
+        if (!still) k.set([p.x, p.y, p.z, q.x, q.y, q.z, q.w, sc.x, sc.y, sc.z, 1]);
+        g.userData.still = still;
+      }
+      _idleBox.copy(a.inst.box).applyMatrix4(root.matrixWorld).getBoundingSphere(_sphere);
+      const c = _sphere.center;
+      if (!_frustum.intersectsSphere(_sphere) || sceneryWait(c.x, c.y, c.z, _sphere.radius, true, cam.position) > a.owed + dt) {
+        a.owed += dt;
+        continue;
+      }
+      a.step(dt + a.owed);
+      a.owed = 0;
+    }
+  }
+
   deathClone(u, name, spin = false, vx = 0, vy = 0, vz = 0, boom = '', size = 0) {
     const type = (name && db.type(name)) || u.type,
       file = type.str('Space_Model_Name'),
@@ -1400,7 +1571,8 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
+    // (in the Starfighter modes a fleet ship is drawn at its own scale: shipscale.js)
+    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale) * (u.type ? u.scale / (u.type.num('Scale_Factor', 1) || 1) : 1));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);
@@ -1576,8 +1748,10 @@ export class Renderer {
     };
   }
 
-  startShotFx(p, look) {
-    const scale = p.def._shotModel.scale,
+  startShotFx(p, look, world) {
+    // (a shot's effects tilt with it in the flown modes only)
+    const tilt = !!(world?.starfighterMode || world?.fotgAI);
+    const scale = p.def._shotModel.scale * (p.vfx || 1),
       hs = [];
     for (const px of look.proxies) {
       const h = this.fxParticles.spawn(px.name, f => {
@@ -1609,7 +1783,8 @@ export class Renderer {
         f.z = p.z + az * lx - dz * ly + uz * lz;
         f.rot = Math.atan2(dy, dx) + Math.PI / 2;
         f.roll = 0;
-        f.scale = SHOT_FX_SCALE ? scale : 1;
+        f.pitch = tilt ? Math.asin(Math.max(-1, Math.min(1, dz))) : 0;
+        f.scale = SHOT_FX_SCALE ? scale : p.vfx || 1;
         f.vx = p.vx;
         f.vy = p.vy;
         f.vz = p.vz;
@@ -1652,14 +1827,18 @@ export class Renderer {
         f.rot = V.heading + Math.PI / 2;
         f.roll = ro;
         f.pitch = pi;
-        // An effect on the model's bones is as large as the model (Scale_Factor).
-        f.scale = u.scale || 1;
+        const boostK = px.engine && u.id === u.world?.possessedEntityId ? this.chase?.boosting || 0 : 0;
+        // An effect on the model's bones is as large as the model (Scale_Factor); a craft's engine effects are sized by
+        // its speed in the Starfighter modes.
+        const spdK = px.engine && u.isFighter && u.world?.starfighterMode ? 0.4 + 0.65 * Math.min(1.3, (u.speed || 0) / Math.max(1, u.maxSpeed || 1)) : 1;
+        f.scale = (u.scale || 1) * spdK * (1 + 0.4 * boostK);
         f.vx = c * u.speed * cp;
         f.vy = s * u.speed * cp;
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
           !u.hyper &&
+          !(px.engine && u.id === u.world?.possessedEntityId) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&
@@ -1668,9 +1847,10 @@ export class Renderer {
           (!px.ion || u.ionUntil > u.world.time)
         );
       },
-      { points: u.proxyPoints(px), basis: u.proxyBasis(px) }
+      // (carried with the craft in the Starfighter modes; trailing behind it elsewhere, as the game draws them)
+      { points: u.proxyPoints(px), basis: u.proxyBasis(px), local: !!u.world?.starfighterMode && (/engine/i.test(px.name) || /^pe_/i.test(px.name)) }
     );
-    px.engine = /engine/i.test(px.name);
+    px.engine = /engine/i.test(px.name) || (!!u.world?.starfighterMode && /^pe_/i.test(px.name));
     px.sys = sys;
     u.fxReach = Math.max(u.fxReach, particleReach(px.name) + Math.hypot(l.x, l.y, l.z));
     return true;
@@ -1678,6 +1858,7 @@ export class Renderer {
 
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
+    this.chase?.blast(x, y, z || 0, size);
     if (extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
@@ -1720,6 +1901,14 @@ export class Renderer {
   }
 
   made(file, x, y, z) {
+    // A mod's muzzle flash at the guns of the craft being flown from its cockpit would fill the whole view: not drawn
+    // there. (Seen from outside, and on every other craft, it is.)
+    const ch = this.chase;
+    if (ch?.inCockpit) {
+      const c = this.camera.position,
+        near = Math.max(12, (ch.size || 8) * 3);
+      if ((x - c.x) ** 2 + (y - c.y) ** 2 + (z - c.z) ** 2 < near * near) return;
+    }
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') this.fxParticles.burst(file, x, y, z);
   }
 
@@ -1820,6 +2009,40 @@ export class Renderer {
     this.spawnParticle(x, y, z + 4, 0, 0, 0, 10, 40, 0.2, 0.35, 0.6, 1, target.shieldMesh ? 0.5 : 0.9);
   }
 
+  // A Seismic Charge going off: a flat ring spreading out over the battle's plane to a little past its reach.
+  seismicRing(x, y, z, radius) {
+    if (x === undefined || typeof document === 'undefined') return;
+    const mat = new THREE.MeshBasicMaterial({ map: seismicTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh((seismicPlane ||= new THREE.PlaneGeometry(2, 2)), mat);
+    mesh.position.set(x, y, z || 0);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    (this.seismicRings ||= []).push({ mesh, radius, age: 0 });
+  }
+
+  stepSeismicRings(dt) {
+    const list = this.seismicRings;
+    if (!list?.length) return;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const ring = list[i];
+      ring.age += dt;
+      const k = ring.age / SEISMIC_RING.secs;
+      if (k >= 1) {
+        this.scene.remove(ring.mesh);
+        ring.mesh.material.dispose();
+        list.splice(i, 1);
+        continue;
+      }
+      ring.mesh.scale.setScalar(Math.max(1, ring.radius * SEISMIC_RING.reach * (1 - (1 - k) ** 3)));
+      ring.mesh.material.opacity = k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
+    }
+  }
+
+  // Starts loading particle effects before their first use (a Hero's Seismic Charge and its blast).
+  warm(...files) {
+    for (const f of files) if (f) this.fxParticles.ready(f);
+  }
+
   flash(x, y, z, size, color) {
     const c = new THREE.Color(color);
     this.spawnParticle(x, y, z, 0, 0, 0, size * 0.3, size * 2, 0.8, c.r, c.g, c.b, 1.2);
@@ -1860,7 +2083,8 @@ export class Renderer {
           ? u.target
           : null;
       if (tg) {
-        if (t.hp && (u.pitch || Math.abs(u.roll || 0) > 0.05)) {
+        // (a Starfighter mode's turret aims from its hardpoint in the hull's frame at any attitude)
+        if (t.hp && (u.pitch || Math.abs(u.roll || 0) > 0.05 || u.world?.starfighterMode)) {
           const l = t.hp.local;
           unitOut(u, l.x, l.y, l.z || 0, _tl);
           unitIn(u, tg.x - (u.x + _tl.x), tg.y - (u.y + _tl.y), (tg.z || 0) - (u.z + _tl.z), _tl);
@@ -1981,14 +2205,16 @@ export class Renderer {
     planetClock.value += dt;
     if (this.cameraOverride) this.cameraOverride(dt);
     else {
-      this.rig.apply(dt);
-      if (this.chase && this.chase.active) this.chase.frame(this.camera, this.rig.x, this.rig.y, 0);
+      if (!(this.chase && this.chase.active && this.chase.k >= 0.999 && this.chase.mode !== 'orbit')) this.rig.apply(dt);
+      if (this.chase && this.chase.active) this.chase.frame(this.camera, this.rig.x, this.rig.y, 0, null, this.scene, world);
     }
+    if (this.chase) this.chase.updateHyperspaceTunnel(this.camera, this.scene, dt);
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
     const sp = this.sprites;
     sp.begin();
+    this.ownSprites.begin();
     const ps = this.particles;
     let n = 0;
     for (let i = 0; i < ps.length; i++) {
@@ -2013,6 +2239,9 @@ export class Renderer {
       pills = this.pills,
       kites = this.kites;
     bolts.begin();
+    // (the sleek lasers in a Starfighter battle, the original ones anywhere else)
+    pills.setSleek(!!world?.starfighterMode);
+    kites.setSleek(!!world?.starfighterMode);
     pills.begin();
     kites.begin();
     this.shotModels.begin();
@@ -2026,7 +2255,12 @@ export class Renderer {
       pu.zScale.value = C.num('Laser_Beam_Z_Scale_Factor', 8);
       ku.zScale.value = C.num('Laser_Kite_Z_Scale_Factor', 1.2);
     }
+    // In a Starfighter battle a shot wholly out of view is not drawn (shotShown; _frustum is set for it below).
+    let cullShots = false;
+    const laserGrow = 1 + Math.max(pills.mesh.material.uniforms.zScale.value, kites.mesh.material.uniforms.zScale.value);
     const laser = (p, inv) => {
+      // (a laser's width grows with its depth by up to 1 + its batch's zScale: laser.js)
+      if (cullShots && !shotShown(p.x, p.y, p.z, p.length + p.width * laserGrow)) return;
       const L = LaserBatch.lookOf(p.def);
       (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
     };
@@ -2072,6 +2306,7 @@ export class Renderer {
     } else this.blasts = null;
     if (world) {
       const stamp = ++this.shotStamp;
+      if ((cullShots = !!world.starfighterMode)) _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const p of world.projectiles) {
         p.fxSeen = stamp;
         if (p.hidden) continue;
@@ -2113,15 +2348,101 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = 1 / p.speed;
         const look = this.shotModels.lookOf(p.def);
-        if (p.fxs === null) p.fxs = look && look.proxies.length ? this.startShotFx(p, look) : NO_FX;
+        // (a mod's bolt can carry a flash that starts at the gun, and a wide glow, which from its own cockpit would fill
+        // the view: the pilot's bolts fly without the flash there, and without the glow until they are clear of it)
+        const own = !!(world.starfighterMode && look?.parts.length) && !p.missile && this.chase?.inCockpit && p.from && p.from.id === world.possessedEntityId;
+        if (p.fxs === null) p.fxs = look && look.proxies.length && !own ? this.startShotFx(p, look, world) : NO_FX;
         if (look) {
-          if (look.parts.length) this.shotModels.add(look.parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          if (look.parts.length && (!cullShots || shotShown(p.x, p.y, p.z, look.reach * p.def._shotModel.scale * (p.vfx || 1))))
+            this.shotModels.add(
+              look.parts,
+              p.def._shotModel.scale * (p.vfx || 1),
+              p.x,
+              p.y,
+              p.z,
+              p.vx * inv,
+              p.vy * inv,
+              p.vz * inv,
+              own ? Math.hypot(p.x - cpos.x, p.y - cpos.y, p.z - cpos.z) : Infinity
+            );
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
+          // (in the Starfighter modes such a torpedo, a small spark at the RTS's distance, gets a glow and a trail of its
+          // own colour, as a mod's torpedo model has: at a pilot's distance it is otherwise a dot)
+          if (world?.starfighterMode && !p.hidden) {
+            const L = LaserBatch.lookOf(p.def),
+              k = p.vfx || 1;
+            sp.add(p.x, p.y, p.z, (10 + p.width * 2.2) * k, Math.min(1, L.r + 0.25), Math.min(1, L.g + 0.25), Math.min(1, L.b + 0.25), 1.3);
+            sp.add(p.x, p.y, p.z, (4 + p.width) * k, 1, 0.95, 0.85, 1.1);
+            if (Math.random() < dt * 45) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 3 * k, 5 * k, 0.45, L.r * 0.7, L.g * 0.7, L.b * 0.7, 0.55);
+          }
         } else if (p.missile) {
           sp.add(p.x, p.y, p.z, 7 + p.width, p.r, p.g, p.b, 1.2);
           if (Math.random() < dt * 40) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 4, 6, 0.5, p.r * 0.6, p.g * 0.6, p.b * 0.6, 0.6);
         } else laser(p, inv);
+      }
+      // ships' bolts sent only to be seen (sffarbolts.js), drawn as their own shots are but thin: a shot model's core
+      // parts without its glow parts, and no sparks
+      const far = world.sfFarBolts,
+        farAt = far?.shownAt();
+      if (farAt != null && far.n) {
+        far.prune(farAt);
+        const f = far.f,
+          defs = far.defs,
+          nFar = far.n,
+          S = FAR_BOLT_STRIDE,
+          sm = this.shotModels;
+        // Inline the 6 frustum planes once so off-screen far bolts are rejected without object/Sphere overhead.
+        const pl = _frustum.planes,
+          p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0w = pl[0].constant,
+          p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1w = pl[1].constant,
+          p2x = pl[2].normal.x, p2y = pl[2].normal.y, p2z = pl[2].normal.z, p2w = pl[2].constant,
+          p3x = pl[3].normal.x, p3y = pl[3].normal.y, p3z = pl[3].normal.z, p3w = pl[3].constant,
+          p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4w = pl[4].constant,
+          p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5w = pl[5].constant;
+        for (let i = 0, k = 0; i < nFar; i++, k += S) {
+          const a = farAt - f[k + 7];
+          if (a < 0) continue;
+          const P = defs[i],
+            x = f[k] + f[k + 3] * a,
+            y = f[k + 1] + f[k + 4] * a,
+            z = f[k + 2] + f[k + 5] * a,
+            look = sm.lookOf(P);
+          if (look) {
+            if (!look.core.length) continue;
+            const sc = P._shotModel.scale * f[k + 10];
+            if (cullShots) {
+              const r = -look.reach * sc;
+              if (
+                p0x * x + p0y * y + p0z * z + p0w < r ||
+                p1x * x + p1y * y + p1z * z + p1w < r ||
+                p2x * x + p2y * y + p2z * z + p2w < r ||
+                p3x * x + p3y * y + p3z * z + p3w < r ||
+                p4x * x + p4y * y + p4z * z + p4w < r ||
+                p5x * x + p5y * y + p5z * z + p5w < r
+              )
+                continue;
+            }
+            sm.add(look.core, sc, x, y, z, f[k + 11], f[k + 12], f[k + 13], Infinity);
+          } else {
+            const w = f[k + 8],
+              l = f[k + 9];
+            if (cullShots) {
+              const r = -(l + w * laserGrow);
+              if (
+                p0x * x + p0y * y + p0z * z + p0w < r ||
+                p1x * x + p1y * y + p1z * z + p1w < r ||
+                p2x * x + p2y * y + p2z * z + p2w < r ||
+                p3x * x + p3y * y + p3z * z + p3w < r ||
+                p4x * x + p4y * y + p4z * z + p4w < r ||
+                p5x * x + p5y * y + p5z * z + p5w < r
+              )
+                continue;
+            }
+            const L = LaserBatch.lookOf(P);
+            (L.kite ? kites : pills).add(x, y, z, f[k + 11], f[k + 12], f[k + 13], l, w, L);
+          }
+        }
       }
       if (lit && cand.length) {
         cand.sort((a, b) => a.prio - b.prio);
@@ -2155,6 +2476,9 @@ export class Renderer {
       fx.length = fn;
       const viewer = world.viewer ? world.viewer.bit : 0;
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+      const tunnel = this.chase?.active ? this.chase.hyperFrac || 0 : 0;
+      const ownSquad = tunnel > 0.01 ? world.units.find(x => x.id === world.possessedEntityId)?.squad || null : null;
+      if (world.starfighterMode) beginHyperFx(world, dt || 0);
       for (const u of world.units) {
         if (u.dead) continue;
         let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden;
@@ -2164,9 +2488,23 @@ export class Renderer {
           const c = u.padChild;
           seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && c.player.team !== world.viewer.team && !(c.seenBy & viewer));
         }
+        if (seen && this.chase?.inCockpit && u.id === world.possessedEntityId) {
+          seen = false;
+        }
+        // Riding the hyperspace tunnel: nothing outside one's own squadron is drawn while its walls are solid, and while
+        // they open, nothing near enough to the camera to poke through them (a capital ship's hull can be hundreds of
+        // units across, and the tunnel is only ~125 wide).
+        if (seen && tunnel > 0.01 && u.squad !== ownSquad && u.id !== world.possessedEntityId) {
+          if (tunnel >= 0.65) seen = false;
+          else {
+            const r = (u.visualRadius || u.hitRadius || 50) + 700;
+            if ((u.x - cam.position.x) ** 2 + (u.y - cam.position.y) ** 2 + ((u.z || 0) - cam.position.z) ** 2 < r * r) seen = false;
+          }
+        }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
-        if (u.inNebula || u.haze) this.updateHaze(u, dt);
+        // No nebula haze in the starfighter modes: up close, and at any height over a nebula, it made ships see-through.
+        if ((u.inNebula || u.haze) && !world.starfighterMode) this.updateHaze(u, dt);
         if (u.modeProxies)
           for (const px of u.modeProxies)
             if (!px.on && u.modeOn(px.mode)) {
@@ -2182,9 +2520,24 @@ export class Renderer {
           if (u.buildAnim && u.construction) {
             if (inView) u.buildAnim.seek(1 - u.construction.left / u.construction.total);
           } else if (!inView) u.animOwed = (u.animOwed || 0) + dt;
+          else if (
+            world.starfighterMode &&
+            !u.isMobile &&
+            !u.turrets.length &&
+            sceneryWait(u.x, u.y, u.z || 0, u.visualRadius || 50, u.player?.id < 0, cam.position) > (u.animOwed ??= sceneryPhase(u.id)) + dt
+          )
+            // Scenery a good way off (asteroid fields, drifting junk: a big starfighter map has a couple of hundred
+            // of them) idles at a lower rate. Its drift is too slow to show the difference, and posing all their
+            // bones every frame was a tenth of a Massive battle's frame. Unposed, its parts keep last frame's places
+            // (animIdle, instances.js). Neutral scenery further still idles at a lower rate again (sceneryWait).
+            {
+              u.animOwed = (u.animOwed || 0) + dt;
+              u.animIdle = true;
+            }
           else {
             if (!u.anim.step(dt + (u.animOwed || 0))) u.anim = null;
             u.animOwed = 0;
+            u.animIdle = false;
           }
         }
         if (u.turrets.length) this.aimTurrets(u, dt);
@@ -2193,13 +2546,71 @@ export class Renderer {
           const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
-        if (u.hyper) this.darken(u);
+        // The starfighter modes light the arrival instead of darkening it: a black hull on black space reads as nothing.
+        if (u.hyper) {
+          if (world.starfighterMode) this.hyperStreak(u, sp, bolts, world, lit);
+          else this.darken(u);
+        } else if (u.isFighter && world.starfighterMode && u.statuses.length) drawIonHull(u, bolts, sp, cam.position);
         if (u.engineMeshes.length) {
-          const on = !u.hyper && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+          // (a ship jumping out in the starfighter modes burns its engines up to the leap: hyperfx.js engineFlare)
+          const on =
+            (!u.hyper || (world.starfighterMode && (u.hyper.out || isOwnJump(u, world)))) && (u.retreatFlight || u.hyper?.out || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !u.hyper && u.engineGlows.length) {
-          const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
+        const isPlayerFighter = u.id === world.possessedEntityId;
+        const isBoostingWingman = !isPlayerFighter && u.isFighter && (u.fstate?.boostBlend || 0) > 0.05;
+        if (u.isMobile && !u.hyper && (isPlayerFighter || isBoostingWingman) && u.obj?.visible && u.engineAlive()) {
+          // Subtle, accurate 3D pitch+roll+S-Foil-synced engine plumes & toned-down afterburner flares.
+          const bk = isPlayerFighter ? this.chase?.boosting || 0 : u.fstate?.boostBlend || 0;
+          const thr = Math.max(0.18, Math.min(1.4, (u.speed || 0) / Math.max(1, u.maxSpeed || 1)));
+          const c = Math.cos(u.heading),
+            s = Math.sin(u.heading),
+            pi = u.pitch || 0,
+            cpi = Math.cos(pi),
+            spi = Math.sin(pi),
+            ro = u.roll || 0,
+            cro = Math.cos(ro),
+            sro = Math.sin(ro);
+          const bx = -c * cpi,
+            by = -s * cpi,
+            bz = -spi;
+          const sFoilsClosed = u.abilities?.some(a => a.active && a.def.kind === 'SPOILER_LOCK') || u.fstate?.prevSFoils === false;
+          const targetFoil = sFoilsClosed ? 0 : 1;
+          u._engFoilBlend = u._engFoilBlend === undefined ? targetFoil : u._engFoilBlend + (targetFoil - u._engFoilBlend) * Math.min(1, dt * 2.2);
+          const nozzles = engineNozzlesForUnit(u, u._engFoilBlend, n => this.fxParticles.state(n) !== 'missing'),
+            ps = isPlayerFighter ? this.ownSprites : sp;
+          const [er, eg, eb] = starfighterProfileForType(u.type).engColor;
+          const sizeK = Math.max(0.8, Math.min(2.4, u.craftSize || (u.scale || 0.7) / 0.7));
+          for (const l of nozzles) {
+            // Same roll as the model (UnitPoses / syncObj: heading, then pitch, then roll about the long axis).
+            const ly = l.y * cro + l.z * sro,
+              rz = l.z * cro - l.y * sro;
+            const lx = l.x * cpi - rz * spi,
+              lz = l.x * spi + rz * cpi;
+            const ex = u.x + c * lx - s * ly,
+              ey = u.y + s * lx + c * ly,
+              ez = u.z + lz;
+            if (isPlayerFighter) {
+              const coreSz = (0.65 + thr * 0.52 + bk * 0.42) * sizeK;
+              ps.add(ex + bx * 0.4 * sizeK, ey + by * 0.4 * sizeK, ez + bz * 0.4 * sizeK, coreSz, Math.min(1, er + bk * 0.2), Math.min(1, eg + bk * 0.2), Math.min(1, eb + bk * 0.2), Math.min(0.75, 0.35 + thr * 0.25 + bk * 0.1));
+              ps.add(ex + bx * 1.2 * sizeK, ey + by * 1.2 * sizeK, ez + bz * 1.2 * sizeK, coreSz * 0.7, er, eg * 0.72, eb * 0.75, Math.min(0.55, 0.2 + thr * 0.2 + bk * 0.12));
+            }
+            if (bk > 0.05) {
+              ps.add(ex + bx * 2.2 * sizeK, ey + by * 2.2 * sizeK, ez + bz * 2.2 * sizeK, (0.8 + bk * 0.65) * sizeK, 0.72, 0.92, 1.0, 0.32 * bk);
+              ps.add(ex + bx * 3.8 * sizeK, ey + by * 3.8 * sizeK, ez + bz * 3.8 * sizeK, (0.55 + bk * 0.48) * sizeK, 1.0, 0.5, 0.28, 0.18 * bk);
+            }
+          }
+        }
+        const flare = u.hyper && world.starfighterMode ? engineFlare(u) : 0;
+        // (in the starfighter modes, not on a ship whose model lights its own engines: the two would show as a double glow)
+        if (
+          u.isMobile &&
+          (!u.hyper || flare > 0) &&
+          u.engineGlows.length &&
+          !(u.isFighter && world.possessedEntityId && u.id === world.possessedEntityId) &&
+          !(world.starfighterMode && ownEngineGlow(u))
+        ) {
+          const thrust = (u.retreatFlight || flare ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1))) * (1 + 1.8 * flare);
           const V = u.view || u,
             c = Math.cos(V.heading),
             s = Math.sin(V.heading),
@@ -2244,7 +2655,9 @@ export class Renderer {
         }
       }
     }
-    for (const a of this.idlers) a.step(dt);
+    if (world?.starfighterMode) endHyperFx(sp, bolts, lit, cam.position);
+    if (world?.starfighterMode) this.stepIdlers(dt, cam);
+    else for (const a of this.idlers) a.step(dt);
     for (const inst of this.sceneryBillboards) updateBillboards(inst, cam);
     if (this.clones.length) this.updateClones(dt);
     const pulls = (this.pulls ||= []),
@@ -2295,12 +2708,14 @@ export class Renderer {
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
+    this.ownSprites.end();
     bolts.end();
     pills.end();
     kites.end();
     this.shotModels.end();
     diag.lap('scene update');
     this.fxParticles.update(dt, this.camera);
+    this.stepSeismicRings(dt || 0);
     diag.lap('particles');
 
     if (world) this.updateFog(world, dt || 0.016);
@@ -2350,12 +2765,52 @@ export class Renderer {
       cam.updateProjectionMatrix();
     } else r.render(this.bgScene, cam);
     r.clearDepth();
+    if (this.backdrops) {
+      // The backdrops (main.js placeScenery), with a near plane suited to their distance, behind everything else.
+      const near = cam.near;
+      cam.near = Math.max(near, BACKDROP_NEAR);
+      cam.updateProjectionMatrix();
+      cam.layers.set(BACKDROP_LAYER);
+      r.render(this.scene, cam);
+      cam.layers.set(0);
+      cam.near = near;
+      cam.updateProjectionMatrix();
+      r.clearDepth();
+    }
+    const pit = this.chase?.cockpit?.root,
+      pitShown = !!pit?.visible && pit.parent === this.scene,
+      pitNear = cam.near;
+    if (pitShown) {
+      pit.traverse(o => o.layers.set(COCKPIT_LAYER));
+      if (pitNear < WORLD_NEAR) {
+        cam.near = WORLD_NEAR;
+        cam.updateProjectionMatrix();
+      }
+    }
+    // The world is never drawn with a near plane closer than WORLD_NEAR (a hidden cockpit's or a cinematic camera's
+    // close one would leave far ships flickering). The hull camera and the cinematic ones can sit on or close to the
+    // pilot's own craft, so with them that craft is drawn alone after the world, on COCKPIT_LAYER with the close near
+    // plane.
+    const nearWorld = !pitShown && !!world && pitNear < WORLD_NEAR,
+      hullCam = nearWorld && ((this.chase?.hullBlend || 0) > 0.05 || !!this.chase?.mode?.startsWith('cine')),
+      ownUnit = hullCam && world.possessedEntityId ? world.units.find(x => x.id === world.possessedEntityId) : null,
+      ownObj = ownUnit && !ownUnit.dead && ownUnit.obj?.visible && ownUnit.obj.parent === this.scene ? ownUnit.obj : null;
+    if (nearWorld) {
+      cam.near = WORLD_NEAR;
+      cam.updateProjectionMatrix();
+    }
+    if (ownObj) ownObj.visible = false;
+    // (the own plumes go with the own craft's pass on the hull camera, else with the world's)
+    const ownSp = this.ownSprites.mesh;
+    ownSp.visible = this.ownSprites.count > 0;
+    ownSp.layers.set(ownObj ? COCKPIT_LAYER : 0);
     if (world && !NO_INSTANCING) {
-      for (const o of this.scene.children) if (!o.userData.ship) o.updateMatrixWorld();
+      for (const o of this.scene.children) if (!o.userData.ship && !o.userData.still) o.updateMatrixWorld();
       this.instances ||= new Instances(this.scene);
       this.instances.gpu = r === this.gpu ? r : null;
       this.instances.renderer = r;
       this.instances.camera = cam;
+      this.instances.waitJumps = !!world.starfighterMode;
       this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
       this.instances.hidden = this.instances.put.length;
       this.scene.matrixWorldAutoUpdate = false;
@@ -2363,6 +2818,42 @@ export class Renderer {
       this.scene.matrixWorldAutoUpdate = true;
       this.instances.restore();
     } else r.render(this.scene, cam);
+    if (nearWorld) {
+      cam.near = pitNear;
+      cam.updateProjectionMatrix();
+      if (ownObj) {
+        ownObj.visible = true;
+        ownObj.updateMatrixWorld(true);
+        const masks = [];
+        ownObj.traverse(o => {
+          masks.push(o.layers.mask);
+          o.layers.set(COCKPIT_LAYER);
+        });
+        r.clearDepth();
+        cam.layers.set(COCKPIT_LAYER);
+        const auto = this.scene.matrixWorldAutoUpdate;
+        this.scene.matrixWorldAutoUpdate = false;
+        r.render(this.scene, cam);
+        this.scene.matrixWorldAutoUpdate = auto;
+        cam.layers.set(0);
+        ownSp.layers.set(0);
+        let i = 0;
+        ownObj.traverse(o => {
+          o.layers.mask = masks[i++];
+        });
+      }
+    }
+    if (pitShown) {
+      r.clearDepth();
+      cam.near = pitNear;
+      cam.updateProjectionMatrix();
+      cam.layers.set(COCKPIT_LAYER);
+      const auto = this.scene.matrixWorldAutoUpdate;
+      this.scene.matrixWorldAutoUpdate = false;
+      r.render(this.scene, cam);
+      this.scene.matrixWorldAutoUpdate = auto;
+      cam.layers.set(0);
+    }
     diag.lap('draw');
     if (offscreen) post.end(cam);
     if (post.flare) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
@@ -2495,7 +2986,14 @@ export class Renderer {
   }
 }
 
+// Whether a craft belongs to the squadron the viewer is flying.
+const isOwnJump = (u, world) => {
+  const pid = world.possessedEntityId;
+  return pid != null && (u.id === pid || !!u.squad?.fighters.some(f => f.id === pid));
+};
+
 const _v = new THREE.Vector3(),
+  _mEngine = new THREE.Matrix4(),
   _w = { x: 0, y: 0, z: 0 },
   _s = { x: 0, y: 0, behind: false };
 const SPACE_BOLT = { radius: 220, missile: 150, beam: 260, power: 1.4, blastMin: 200, blastScale: 4, blastTime: 0.45, blastPower: 2.4, hull: 60, zoomAt: 1500, zoomMax: 2.5, camK: 0.02, perHull: 2, beamLag: 120 },
@@ -2507,6 +3005,9 @@ const SPACE_BOLT = { radius: 220, missile: 150, beam: 260, power: 1.4, blastMin:
 const _frustum = new THREE.Frustum(),
   _pm = new THREE.Matrix4(),
   _sphere = new THREE.Sphere(),
+  _idleBox = new THREE.Box3(),
+  _shotSphere = new THREE.Sphere(),
+  _shotAt = new THREE.Vector3(),
   _shadowCentre = new THREE.Vector3(),
   _shadowPoint = new THREE.Vector3();
 const _tq = new THREE.Quaternion(),

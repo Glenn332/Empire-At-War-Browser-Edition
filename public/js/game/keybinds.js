@@ -71,7 +71,36 @@ export const ACTIONS = [
   { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
   { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
-  { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true }
+  { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true },
+  // Flying a starfighter (the Starfighter modes and Space Battlefront): a page of their own, as they take the keys over
+  // while a pilot flies
+  { id: 'FLIGHT_THROTTLE_UP', page: 6, extra: { col: 0, row: 0 }, label: 'Throttle Up', keys: ['KeyW'] },
+  { id: 'FLIGHT_THROTTLE_DOWN', page: 6, extra: { col: 1, row: 0 }, label: 'Throttle Down', keys: ['KeyS'] },
+  { id: 'FLIGHT_ROLL_LEFT', page: 6, extra: { col: 0, row: 1 }, label: 'Roll Left', keys: ['KeyA'] },
+  { id: 'FLIGHT_ROLL_RIGHT', page: 6, extra: { col: 1, row: 1 }, label: 'Roll Right', keys: ['KeyD'] },
+  { id: 'FLIGHT_BOOST', page: 6, extra: { col: 0, row: 2 }, label: 'Afterburner Boost', keys: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'FLIGHT_LEVEL', page: 6, extra: { col: 1, row: 2 }, label: 'Auto-Level', keys: ['KeyR'] },
+  { id: 'FLIGHT_INVERT', page: 6, extra: { col: 0, row: 3 }, label: 'Invert Pitch', keys: ['KeyI'] },
+  { id: 'FLIGHT_SFOILS', page: 6, extra: { col: 1, row: 3 }, label: 'Toggle S-Foils', keys: ['KeyX'] },
+  { id: 'FLIGHT_CAMERA', page: 6, extra: { col: 0, row: 4 }, label: 'Camera View (Chase, Cockpit)', keys: ['KeyC'] },
+  { id: 'FLIGHT_LOOK_BEHIND', page: 6, extra: { col: 1, row: 4 }, label: 'Look Behind (hold)', keys: ['KeyB'] },
+  { id: 'FLIGHT_HUD', page: 6, extra: { col: 0, row: 5 }, label: 'Hide / Show HUD', keys: ['KeyH'] },
+  { id: 'FLIGHT_CONTROLS', page: 6, extra: { col: 1, row: 5 }, label: 'Show Controls', keys: ['KeyK'] },
+  { id: 'FLIGHT_TARGET', page: 6, extra: { col: 0, row: 6 }, label: 'Target Ahead', keys: ['KeyT'] },
+  { id: 'FLIGHT_NEAREST', page: 6, extra: { col: 1, row: 6 }, label: 'Target Nearest Enemy', keys: ['KeyE'] },
+  { id: 'FLIGHT_HARDPOINT', page: 6, extra: { col: 0, row: 7 }, label: 'Cycle Hardpoint', keys: ['KeyQ'] },
+  { id: 'FLIGHT_WING_ATTACK', page: 6, extra: { col: 1, row: 7 }, label: 'Wing: Attack My Target', keys: ['Digit1'] },
+  { id: 'FLIGHT_WING_COVER', page: 6, extra: { col: 0, row: 8 }, label: 'Wing: Cover Me', keys: ['Digit2'] },
+  { id: 'FLIGHT_WING_FORM', page: 6, extra: { col: 1, row: 8 }, label: 'Wing: Form Up', keys: ['Digit3'] },
+  { id: 'FLIGHT_WING_SPACING', page: 6, extra: { col: 0, row: 9 }, label: 'Wing: Cycle Spacing', keys: ['Digit4'] },
+  { id: 'FLIGHT_WING_FORMATION', page: 6, extra: { col: 1, row: 9 }, label: 'Wing: Cycle Formation', keys: ['Digit5'] },
+  { id: 'FLIGHT_SQUAD_PREV', page: 6, extra: { col: 0, row: 10 }, label: 'Previous Squadron', keys: ['BracketLeft'] },
+  { id: 'FLIGHT_SQUAD_NEXT', page: 6, extra: { col: 1, row: 10 }, label: 'Next Squadron', keys: ['BracketRight'] },
+  { id: 'FLIGHT_TARGET_ATTACKER', page: 6, extra: { col: 0, row: 11 }, label: 'Target My Attacker', keys: ['KeyG'] },
+  { id: 'FLIGHT_TARGET_CYCLE', page: 6, extra: { col: 1, row: 11 }, label: 'Cycle Targets', keys: ['KeyF'] },
+  { id: 'FLIGHT_HERO_ABILITY', page: 6, extra: { col: 0, row: 12 }, label: 'Hero Ability', keys: ['KeyZ'] },
+  // Held with 0-9 in the Starfighter modes: the cinematic cameras (chaseview.js CINE_SHOTS)
+  { id: 'FLIGHT_CINEMA', page: 6, extra: { col: 1, row: 12 }, label: 'Cinematic Cameras (hold, then 0-9)', keys: ['KeyN'] }
 ];
 const byId = new Map(ACTIONS.map(a => [a.id, a]));
 
@@ -149,8 +178,16 @@ if (globalThis.addEventListener) {
   addEventListener('blur', () => down.clear());
 }
 
+// While Flight Academy's lessons run, a control not taught yet does nothing (flightacademyui.js): `fn(id)` says whether
+// action `id` works, for the keys, the controller and the mouse alike. null: every control works.
+let gate = null;
+export function setActionGate(fn) {
+  gate = fn || null;
+}
+export const actionAllowed = id => !gate || gate(id);
+
 export function pressed(e, id) {
-  if (e.metaKey) return false;
+  if (e.metaKey || (gate && !gate(id))) return false;
   for (const k of keysOf(id)) {
     const [mods, codes] = split(k);
     if (!codes.includes(e.code) || !codes.every(c => c === e.code || down.has(c))) continue;
@@ -161,6 +198,7 @@ export function pressed(e, id) {
 }
 
 export function held(keys, id) {
+  if (gate && !gate(id)) return false;
   const ctrl = keys.has('ControlLeft') || keys.has('ControlRight');
   for (const k of keysOf(id)) {
     const [mods, codes] = split(k);
@@ -227,6 +265,10 @@ const NAMES = {
   Escape: 'TEXT_KEY_ESCAPE'
 };
 const FALLBACK = {
+  ShiftLeft: 'Shift',
+  ShiftRight: 'Shift',
+  ControlLeft: 'Ctrl',
+  ControlRight: 'Ctrl',
   AltLeft: 'Left Alt',
   AltRight: 'Right Alt',
   ArrowLeft: 'Left Arrow',
@@ -287,9 +329,16 @@ export function keyNames(keys) {
   return keys.length ? keys.map(keyName).join(', ') : keyName(null);
 }
 
+// The keys bound to an action, as the controls card shows them ('W', 'Q / Shift + S').
+export function keysText(id) {
+  const k = keysOf(id);
+  // (a key with a left and a right one, both bound, is named once: 'Shift')
+  return k.length ? [...new Set(k.map(keyName))].join(' / ') : '-';
+}
+
 export function withKey(text, id) {
   const k = keysOf(id);
-  return k.length ? `${text} [${k.map(keyName).join(' / ')}]` : text;
+  return k.length ? `${text} [${[...new Set(k.map(keyName))].join(' / ')}]` : text;
 }
 
 let bothRotate = null;

@@ -7,6 +7,7 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
+import { registerPadDialog, unregisterPadDialog } from './menupad.js';
 import { wrapDialogText, wrapStaticText, dialogFontPixels, dialogStaticText, textPixelRatio } from './dialogtext.js';
 
 let data = null;
@@ -1662,9 +1663,11 @@ export async function openDialog(
       refreshers.clear();
       sources.clear();
       removeEventListener('resize', resize);
+      unregisterPadDialog(veil);
       veil.remove();
     }
   };
+  registerPadDialog({ id, veil, ctls, api });
   const unsubscribeLanguage = onLanguageChange(async () => {
     await resize();
     if (!veil.isConnected) return;
