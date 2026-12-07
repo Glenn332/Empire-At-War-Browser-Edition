@@ -33,7 +33,7 @@ export const TORPEDO_MIN_RANGE = 420;
 // How fast a starfighter's guns fire (a projectile's Max_Speed) in these modes. The base game's fire at up to FASTEST.
 // A mod's can be several times that, too fast to see or to dodge: those fire as fast as the base game's (LASER, ION
 // for ion cannons), so shots are led the same in every game, and are drawn bigger (MOD_BOLT, boltSize). Whatever aims a
-// gun (sim.js, fotgflightai.js) leads by this too.
+// gun (sim.js, sfdogfightai.js) leads by this too.
 const FASTEST = 25,
   LASER = 11,
   ION = 25,
@@ -56,7 +56,7 @@ export function boltSize(u, proj) {
   return !u.isFighter && ordnance(proj) ? SHIP_ORDNANCE : 1;
 }
 
-// A missile's damage to a fighter, before the game's armour table (a torpedo's is torpFighterDamage, aidifficulty.js).
+// A missile's damage to a fighter, before the game's armour table (a torpedo's is torpFighterDamage, sfdifficulty.js).
 export const MISSILE_FIGHTER_DAMAGE = 42;
 
 // Whether a starfighter's shot of `proj` hits shields, whatever a game's data says: its torpedoes and bombs go
@@ -102,7 +102,7 @@ export function chaseReaches(x, y, z, gx, gy, gz, step, p) {
 }
 
 // Which way craft `t` is going (a direction, in `out`): where its nose points, but for a pilot's craft in a Starfighter
-// mode, which slides in a turn (battlefrontflight.js slideCourse).
+// mode, which slides in a turn (sfflight.js slideCourse).
 const _course = { x: 0, y: 0, z: 0 };
 export function courseOf(t, out = _course) {
   const st = t.fstate,

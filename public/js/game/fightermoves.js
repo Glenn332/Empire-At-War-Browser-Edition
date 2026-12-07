@@ -1,7 +1,7 @@
 // Collects the fighters that asked to move this step, packs them and the obstacles they steer around, moves
 // them all (on the job threads when the battle has them) and writes the results back. The packing and the
 // kernel are the same with and without job threads, so a battle plays out the same either way.
-import { sfCraftFlight, sfTurnAtSpeed, SF_ACCEL } from './starfighterdefs.js';
+import { sfCraftFlight, sfTurnAtSpeed, SF_ACCEL } from './sfdefs.js';
 import { F, O, PROBE_CELL, MoveScene, moveFighter, flyRow } from './fighterflight.js';
 import { MOVE_CAP, MOVE_HEAD, readMoveHead, sharedMoveScene } from './scanjobs.js';
 
@@ -220,12 +220,12 @@ export class FighterMoves {
       // well as a player's at the speed it flies: sfTurnAtSpeed).
       const sf = w.starfighterMode && u.isFighter && !w.isPossessed(u) ? sfCraftFlight(u.type) : null,
         range = sf ? u.maxSpeed * sf.pace * (1 - sf.floor) : 0;
-      // (and, dealing with a human pilot, at its difficulty's humanTurn share: aidifficulty.js)
+      // (and, dealing with a human pilot, at its difficulty's humanTurn share: sfdifficulty.js)
       fi[row + F.TURN_RATE] = sf ? sf.yawRate * sfTurnAtSpeed((u.speed || 0) / Math.max(1, u.maxSpeed * sf.pace), sf.floor) * (u.fstate?.fotg?.turnScale ?? 1) : u.turnRate;
       fi[row + F.ACCEL] = u.accel === undefined ? NaN : u.accel;
       fi[row + F.LIFT] = fly.lift * (w.liftScale || 1);
       fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);
-      // (a boost picks up speed faster, as a player's does in battlefrontflight.js)
+      // (a boost picks up speed faster, as a player's does in sfflight.js)
       fi[row + F.THRUST] = sf ? range * sf.up * SF_ACCEL * (u.fstate?.boostBlend > 0.05 ? 1.75 : 1) : fly.thrust;
       fi[row + F.DECEL] = sf ? range * sf.down : NaN;
       fi[row + F.FLIGHT] = w.starfighterMode || w.fotgAI ? 1 : 0;

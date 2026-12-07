@@ -1,7 +1,7 @@
 // The end of a Deep Strike against a Starbase that the defenders won: their warships jump in beside it, the raiders'
 // squadrons break off, form up on a way out and jump away a squadron at a time, then the ship that brought them, and
 // the last shot is of the Starbase, still standing.
-// Called from starfighterending.js with `this` the mode. What happens is decided in the simulation (simRandom only),
+// Called from sfending.js with `this` the mode. What happens is decided in the simulation (simRandom only),
 // so every page of a multiplayer battle sees the same. The battle's result, scores and counts are settled before it
 // starts (the mode scores nothing once there is a winner), and the Starbase takes no harm meanwhile.
 
@@ -68,7 +68,7 @@ export function stationEnding(E, out, winSt, loseSt) {
     S.arrivals.push(u);
   });
 
-  // The raid is fought under fog: the raiders' sight round the Starbase (deepstrike.js dsReveal, which a joined page
+  // The raid is fought under fog: the raiders' sight round the Starbase (sfdeepstrike.js dsReveal, which a joined page
   // copies) is widened to take in the warships and the last of the way they come in, so they see them arrive.
   const R = this.dsReveal;
   if (R) {

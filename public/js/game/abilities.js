@@ -806,7 +806,7 @@ export function tickAbilities(world, u, dt) {
             if ((p.x - unitX) ** 2 + (p.y - unitY) ** 2 + ((p.z || 0) - unitZ) ** 2 > reach) continue;
           }
           if (!p.owner || p.owner.team === team) continue;
-          // (a Deep Strike bomber strike is stopped by shooting down its bombers, not its torpedoes: deepstrike.js sfLoad.
+          // (a Deep Strike bomber strike is stopped by shooting down its bombers, not its torpedoes: sfdeepstrike.js sfLoad.
           // On a joined pilot's page the host says which homing shots are shot down.)
           if (p.remote || p.from?.sfLoad !== undefined) continue;
           // (in the Starfighter modes a craft's torpedoes and missiles at a ship are stopped by shooting the craft down)

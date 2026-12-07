@@ -25,11 +25,11 @@ import {
   Z_LEASH_MAX,
   setZLeash,
   shipRoleProfile
-} from './fotgflightai.js';
-import { FOTG_XWING_PHYSICS, playerPhysicsForShip } from './playerflight.js';
-import { squadSizeFor, sfCraftFlight, sfIonOnly, sfRoleBall, SF_ACCEL } from './starfighterdefs.js';
+} from './sfdogfightai.js';
+import { FOTG_XWING_PHYSICS, playerPhysicsForShip } from './sfplayerflight.js';
+import { squadSizeFor, sfCraftFlight, sfIonOnly, sfRoleBall, SF_ACCEL } from './sfdefs.js';
 import { craftVoice } from './sfvoice.js';
-import { stepBattlefrontFlight, setPlayerZLeash } from './battlefrontflight.js';
+import { stepBattlefrontFlight, setPlayerZLeash } from './sfflight.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
 import { hardpointModes, hardpointDelays, modeAllows, modeDelay, rechargeDelay } from './firemodes.js';
 import { ProjectileMods } from './projectilemods.js';
@@ -57,7 +57,7 @@ import {
   inRange
 } from './abilities.js';
 import { simRandom } from './simrandom.js';
-import { skillOf, opponentDifficulty, DIFFICULTY } from './aidifficulty.js';
+import { skillOf, opponentDifficulty, DIFFICULTY } from './sfdifficulty.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { tacticalCost, padCost, buildListTag } from './tacticalrules.js';
 import { collisionOf, extentBoxOf, meshHit, meshHitNormal, solidOf } from './collmesh.js';
@@ -82,9 +82,9 @@ import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits 
 import { pilotArmor, scatterVsFighter } from './sfshipguns.js';
 import { armOrdnance, boltSize, craftShields, chaseReaches, coverHit, gunSpeed, seekPoint, SEEK_FUSE, SEEK_FUSE_MIN, MISSILE_FIGHTER_DAMAGE, TORPEDO_MIN_RANGE } from './sfordnance.js';
 import { pastPlace } from './sfhits.js';
-import { normalizeLaunched } from './starfighterfleets.js';
+import { normalizeLaunched } from './sfstats.js';
 import { sfSource } from './sffactions.js';
-import { sfCraftBall, sfCraftScale, sfCraftSize, sfShipScale, sfWeaponVfx } from './shipscale.js';
+import { sfCraftBall, sfCraftScale, sfCraftSize, sfShipScale, sfWeaponVfx } from './sfshipscale.js';
 import { powerOn } from './battlepowers.js';
 import { heroAbilityStep, heroAiAbilities, heroAbilities, isHeroCraft, useHeroAbility } from './sfheroabilities.js';
 export const spacePop = t =>
@@ -120,7 +120,7 @@ const UNIT_CELL = 1024,
   UNIT_PAD = 200;
 const HIT_CELL = 256;
 const NO_GIANTS = [];
-// A Fleet Battle lane ship (bf2fleet.js bf2LaneShip): a flagship, iconic, dreadnought, heavy, frigate or command ship,
+// A Fleet Battle lane ship (sffleetbattle.js bf2LaneShip): a flagship, iconic, dreadnought, heavy, frigate or command ship,
 // not a corvette (a lane's cruiser, a roamer or a focus-fire corvette). Its bolts are tested only against fighters and
 // the ship they were fired at (shotStrike): its crossfire is dangerous to fighters, and passes through other ships and
 // rocks.
@@ -908,7 +908,7 @@ export class Unit {
     this.sizeClass = sizeClass(type);
     let sfCapScale = 1;
     // In the starfighter modes only (never skirmish or campaign) fleet ships are drawn closer to their real sizes beside
-    // the fighters: a ship with a real length (shipscale.js) takes it once its model is in (takeModelShape); any other
+    // the fighters: a ship with a real length (sfshipscale.js) takes it once its model is in (takeModelShape); any other
     // takes its size class's factor.
     if (world?.starfighterMode && !this.isFighter && !this.isStructure && !this.isPad) {
       if (this.sizeClass === 'CAPITAL' || this.sizeClass === 'SUPERCAPITAL') sfCapScale = 3.275;
@@ -2516,7 +2516,7 @@ export class Squad {
     this.sfSeek = undefined;
     this.sfSeekUntil = undefined;
     let members = empty ? [] : type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
-    // A Starfighter battle flies a mod's big squadrons at our own sizes (starfighterdefs.js squadSizeFor).
+    // A Starfighter battle flies a mod's big squadrons at our own sizes (sfdefs.js squadSizeFor).
     if (world.starfighterMode && members.length > 1) {
       const fit = squadSizeFor(type, db.type(members[0]));
       if (fit && fit < members.length) {
@@ -2711,7 +2711,7 @@ export class World {
     // (off in a plain RTS battle: main.js and the battle worker turn it on for space Battlefront, StarfighterMode for
     // its modes)
     this.fotgAI = false;
-    // Altitude leashes back to normal; a Fleet Battle widens them (starfightermode.js).
+    // Altitude leashes back to normal; a Fleet Battle widens them (sfmode.js).
     setZLeash();
     setPlayerZLeash(0);
     this.possessedEntityId = 0;
@@ -3676,7 +3676,7 @@ export class World {
     // Invincible rear Hangar ship & spawn-protection immunity: newly hyperspaced player squadrons cannot be damaged by spawn-campers
     if (target.sfInvincible) return;
     if ((target.spawnProtectUntil || 0) > this.time) return;
-    // (the Starfighter modes' own rules for what a hit does: starfightermode.js damageScale)
+    // (the Starfighter modes' own rules for what a hit does: sfmode.js damageScale)
     if (this.starfighterMode) amount *= this.starfighterMode.damageScale(target, amount, opts);
     const hook = this.onUnitHit,
       from = opts && opts.from;
@@ -3748,7 +3748,7 @@ export class World {
     }
     if (quiet) x = undefined;
     // Battlefront player survivability tuning (does not affect RTS AI-vs-AI balance): on Easy, AI ship missiles and
-    // hits on an unshielded hull do less to a human pilot (aidifficulty.js; 1 on Medium and Hard).
+    // hits on an unshielded hull do less to a human pilot (sfdifficulty.js; 1 on Medium and Hard).
     // (only against AI fire: between human pilots every hit counts in full)
     if (this.isPossessed(target) && !this.isPossessed(from || attacker)) {
       const sk = skillOf(this, from || attacker);
@@ -3835,7 +3835,7 @@ export class World {
     let d = amount * ((this.starfighterMode && pilotArmor(target, from, proj, damageType, false)) ?? db.damageMod(damageType, target.armor));
     if (bare && proj && this.starfighterMode && hardcoreOn(this)) d = hardcoreHull(target, from, categoryOf(proj) === CAT.LASER, d);
     if (this.viewerSees(target)) {
-      // Impacts from a fleet ship's guns are as much larger as its shots are (shipscale.js); a joined pilot's page,
+      // Impacts from a fleet ship's guns are as much larger as its shots are (sfshipscale.js); a joined pilot's page,
       // which runs this with its mode set aside, is handed the size (sfnet.js).
       const k = vfx ?? (this.starfighterMode && from && !from.isFighter && proj ? sfWeaponVfx(from, proj) : 1);
       this.fx.hit(x, y, z, Math.min(40 * k, (6 + d * 0.5) * k), fx && fx.hit);
@@ -4644,7 +4644,7 @@ export class World {
       h.shown = true;
       u.obj.scale.setScalar(u.scale);
       u.obj.updateMatrix();
-      // (The pilot's own is played as they leave the tunnel: flightfeel.js.)
+      // (The pilot's own is played as they leave the tunnel: sfflightfeel.js.)
       if ((!u.isFighter || u.squad.fighters[0] === u) && !(this.starfighterMode && u.id === this.possessedEntityId) && this.audible(h.tx, h.ty, u.player))
         this.audio.playAt(
           u.player,
@@ -4792,7 +4792,7 @@ export class World {
     }
     if (u.flyBy && (u.flyTimer -= dt) <= 0) {
       u.flyTimer = ambientDelay(u.type);
-      // (In the starfighter modes a craft is heard going by when it really does: flightfeel.js.)
+      // (In the starfighter modes a craft is heard going by when it really does: sfflightfeel.js.)
       if (!this.starfighterMode && u.speed > 1 && (!u.squad || u.squad.fighters?.[0] === u) && this.audible(u.x, u.y, u.player)) this.audio.playAt(u.player, u.flyBy, u.x, u.y, u);
     }
     if (u.player.id < 0) {
@@ -5884,7 +5884,7 @@ export class World {
     if (u.pilot) return u.pilot.shipStep(u, dt);
     if (this.altitude) this.altitude(u, dt);
     if (u.direct) return this.steerShip(u, dt);
-    // A Fleet Battle ship flies its own course in three dimensions (bf2fleet.js flyShip).
+    // A Fleet Battle ship flies its own course in three dimensions (sffleetbattle.js flyShip).
     if (u.sfFlight && this.starfighterMode) return this.starfighterMode.flyShip(u, dt);
     this.updateHunt(u, dt);
     const ord = u.order;
@@ -6311,7 +6311,7 @@ export class World {
     if (add > 0) this.showHealFeedback(u, h.ownerLook);
   }
 
-  // Where ships do not mend each other (starfightermode.js MODE_RULES shipRepair): a heal that reaches others and is
+  // Where ships do not mend each other (sfmode.js MODE_RULES shipRepair): a heal that reaches others and is
   // not for craft. Repair of craft stays.
   sfNoRepair(h) {
     return !!this.starfighterMode && !this.starfighterMode.rules.shipRepair && h.range > 0 && !h.cats.some(c => c === 'FIGHTER' || c === 'BOMBER');
@@ -6711,7 +6711,7 @@ export class World {
       busy: D.bool('Allow_Opportunity_Fire_When_Targeting', true)
     };
     if (hp.rules.manual) return this.hardpointTarget(u, hp);
-    // Ships in a Fleet Battle scene turn their heavy guns on each other (bf2fleet.js bf2Scene).
+    // Ships in a Fleet Battle scene turn their heavy guns on each other (sffleetbattle.js bf2Scene).
     const foe = u.sfFocusFoe;
     if (foe && !foe.dead && !foe.hyper && hp.range >= 2200 && this.canBear(u, hp, foe)) return foe;
     if (
@@ -6797,7 +6797,7 @@ export class World {
   }
 
   fireHardpoint(u, hp, cone = false) {
-    if (u.sfDoom) return false; // breaking up (bf2fleet.js bf2Doom)
+    if (u.sfDoom) return false; // breaking up (sffleetbattle.js bf2Doom)
     const { x, y, z } = this.firePoint(u, hp, _firePoint);
     const T = hp.target,
       th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
@@ -7048,7 +7048,7 @@ export class World {
     const homing = cat === CAT.MISSILE && !(opts && opts.dumbfire);
     const reach = ((opts && opts.range) || proj.num('Projectile_Max_Flight_Distance', 2000)) + (target.hitRadius || 0) + Math.abs(tp.z - z);
     const mult = shooter.bonus.damage * shooter.mods.damageDealt * (opts && opts.mult ? opts.mult : 1);
-    // A fleet ship's shots are drawn to its size and its gun's class in a starfighter battle (shipscale.js); in Fleet
+    // A fleet ship's shots are drawn to its size and its gun's class in a starfighter battle (sfshipscale.js); in Fleet
     // Battle a capital ship's laser bolts are drawn 15% smaller, so dense crossfire stays readable.
     const alt = (opts && opts.alt) || null;
     const vfx = this.starfighterMode ? sfWeaponVfx(shooter, proj) * boltSize(shooter, proj) * (alt ? ALT_FIRE[alt].size : 1) : 1,
@@ -9345,7 +9345,7 @@ export class World {
         }
       }
     }
-    // In a Starfighter mode an AI pilot's craft is as fast as a player's of its class (starfighterdefs.js).
+    // In a Starfighter mode an AI pilot's craft is as fast as a player's of its class (sfdefs.js).
     // (and no slower than a player's at the bottom of the throttle)
     const sfAi = this.starfighterMode && u.isFighter && !D ? sfCraftFlight(u.type) : null,
       sfLow = sfAi ? top * sfAi.pace * sfAi.floor : low;

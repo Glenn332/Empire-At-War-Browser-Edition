@@ -239,11 +239,11 @@ console.log('audio follow ok');
   assert.equal(flight.soundHeight(0, 0), 0, 'from above, sounds are heard on the plane');
   assert.equal(flight.soundHeight(0, 0, 6000), 6000, 'a sound given a height keeps it');
 }
-// The pilot's flight feel (flightfeel.js): fly-bys are timed from the closest pass, a big ship's engines sit at its
+// The pilot's flight feel (sfflightfeel.js): fly-bys are timed from the closest pass, a big ship's engines sit at its
 // stern and sound deeper the bigger it is, the warnings sound once as they are crossed, and the hyperspace tunnel's
 // quiet always lifts.
 {
-  const { FlightFeel, closestPass, shipEngine } = await import('../public/js/game/flightfeel.js');
+  const { FlightFeel, closestPass, shipEngine } = await import('../public/js/game/sfflightfeel.js');
   // Head-on at 100 + 100 a second, 400 apart and 30 to the side: nearest in 2 s, 30 apart, closing at 200.
   const a = { x: 0, y: 0, z: 0, heading: 0, pitch: 0, speed: 100 },
     b = { x: 400, y: 30, z: 0, heading: Math.PI, pitch: 0, speed: 100 };

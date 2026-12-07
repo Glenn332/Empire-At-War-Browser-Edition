@@ -1,9 +1,9 @@
 import { poleFlipped } from './unitposes.js';
 import * as THREE from 'three';
 import { keysOf, keyName } from './keybinds.js';
-import { sbfLog } from './battlefrontlog.js';
-import { CockpitView } from './cockpitview.js';
-import { isFlightView } from './cinecams.js';
+import { sbfLog } from './sflog.js';
+import { CockpitView } from './sfcockpitview.js';
+import { isFlightView } from './sfcinecams.js';
 
 const BLEND = 0.9;
 const LOOK = 0.0025;
@@ -47,7 +47,7 @@ const _box = new THREE.Box3(),
   _hullTip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.2);
 const ease = t => t * t * (3 - 2 * t);
 
-// The cinematic cameras (cinecams.js) are placed in the craft's own size (ChaseView.fit), so each frames every craft
+// The cinematic cameras (sfcinecams.js) are placed in the craft's own size (ChaseView.fit), so each frames every craft
 // alike.
 // How fast the orbit camera goes round (radians a second), and how far ahead of the craft (seconds of flight) the
 // fly-by camera waits, how far to the side and above (craft sizes), and how far past it the craft goes (or how long a
@@ -438,7 +438,7 @@ export class ChaseView {
 
     const bv = this.boosting || 0;
     const acc = Math.max(0, this.accelNorm || 0);
-    // (skimming a big hull fast streams the dust and streaks harder: flightfeel.js)
+    // (skimming a big hull fast streams the dust and streaks harder: sfflightfeel.js)
     const sk = this.skim || 0;
     const spd = (this.speedNorm || 0) + sk * 0.6;
     const entryGate = this.k >= 0.96 ? Math.min(1, (this.k - 0.96) / 0.04) : 0;

@@ -46,7 +46,7 @@ export const SF_MODES = {
     about:
       'A raid on a lone capital ship, a starbase or a convoy of six transports. Attackers have limited tickets to break through its cruisers or escorts and destroy it before it escapes or help arrives. If one transport escapes, the defenders win. Bomber strikes do most of the damage. Defenders respawn without limit.'
   },
-  // Flying lessons, alone, in one craft of each game (flightacademy.js). It needs no setup and takes no map choice.
+  // Flying lessons, alone, in one craft of each game (sfacademy.js). It needs no setup and takes no map choice.
   flight_academy: {
     label: 'Flight Academy',
     title: 'FLIGHT ACADEMY',

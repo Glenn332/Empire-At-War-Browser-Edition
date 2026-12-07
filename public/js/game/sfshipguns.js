@@ -4,7 +4,7 @@
 // class's middle ship in its own game stays so, by up to SPREAD.
 import { db } from '../gamedata.js';
 import { isGun } from './sfheat.js';
-import { isBomberType } from './starfighterfleets.js';
+import { isBomberType } from './sfstats.js';
 import { fleetForFaction, sfSource, SF_SOURCES } from './sffactions.js';
 import { SHIP_GUN_FIT } from './sfshipfit.js';
 

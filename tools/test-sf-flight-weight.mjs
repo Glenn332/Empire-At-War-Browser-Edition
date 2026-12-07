@@ -1,10 +1,10 @@
-// The weight of a pilot's craft (public/js/game/battlefrontflight.js), in a Starfighter mode and out of one. Needs no
+// The weight of a pilot's craft (public/js/game/sfflight.js), in a Starfighter mode and out of one. Needs no
 // game files: a turn builds up and stops, the craft slides out of it and straightens up, a heavier one slides further,
 // a takeover starts along the nose, the same input always flies the same course, and outside the Starfighter modes a
 // craft still goes just where its nose points.
 import assert from 'node:assert/strict';
-import { stepBattlefrontFlight, FLIGHT_WEIGHT } from '../public/js/game/battlefrontflight.js';
-import { sfCraftFlight, sfTurnAtSpeed, starfighterCapabilities } from '../public/js/game/starfighterdefs.js';
+import { stepBattlefrontFlight, FLIGHT_WEIGHT } from '../public/js/game/sfflight.js';
+import { sfCraftFlight, sfTurnAtSpeed, starfighterCapabilities } from '../public/js/game/sfdefs.js';
 
 const STEP = 1 / 30;
 

@@ -17,7 +17,7 @@
 // again (the raid goes on, its objective unchanged), and missing the last one loses the raid. Until the last phase
 // the target's hull holds at a floor, so the raid cannot be won early by ignoring the objectives.
 // Pilots' guns hurt the target and its cruisers, but it is the bomber strikes that do the real damage: each carries a
-// set share of the work (see strikeHit). Methods of StarfighterMode (mixed in by starfightermode.js); `this` is the mode.
+// set share of the work (see strikeHit). Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
 
 import { db } from '../gamedata.js';
 import { diminishingFirepower, normalDamage } from './diminishing.js';
@@ -25,9 +25,9 @@ import { simRandom } from './simrandom.js';
 import { matchStation, pilotArmor } from './sfshipguns.js';
 import { sfSource } from './sffactions.js';
 import { floorAt } from './sffloor.js';
-import { sfFleetSpan } from './starfighterfleet.js';
-import { DS_VARIANTS } from './starfightermodes.js';
-import { squadSizeFor } from './starfighterdefs.js';
+import { sfFleetSpan } from './sffleet.js';
+import { DS_VARIANTS } from './sfmodes.js';
+import { squadSizeFor } from './sfdefs.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const live = u => !!u && !u.dead;
@@ -94,7 +94,7 @@ const DS_SYSTEM_HEALTH = 6;
 // A whole attacking AI squadron lost costs this many tickets, shared between its craft, so a seven-ship TIE wing
 // costs no more than a five-ship X-Wing flight.
 export const DS_SQUAD_TICKETS = 5;
-// Seconds from one bomber strike to the next (starfightermode.js keeps to it whatever happens on the way).
+// Seconds from one bomber strike to the next (sfmode.js keeps to it whatever happens on the way).
 export const DS_STRIKE_EVERY = 80;
 // The first comes this long into the battle.
 const DS_STRIKE_FIRST = 30;

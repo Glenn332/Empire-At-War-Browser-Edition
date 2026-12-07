@@ -14,8 +14,8 @@
 // one for each of its starfighters shot down (a human pilot's the same as an AI's), and fifteen for each of its
 // focus-fire corvettes, pairs of which jump into the fight every minute or so.
 // Nothing jumps in until the pre-match Hangar timer runs out (see bf2Launch).
-// Large maps only (starfightermodes.js).
-// Methods of StarfighterMode (mixed in by starfightermode.js); `this` is the mode.
+// Large maps only (sfmodes.js).
+// Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
 
 import { simRandom } from './simrandom.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
@@ -23,10 +23,10 @@ import { buildModel, getModelData } from '../model.js';
 import { solidOf } from './collmesh.js';
 import { floorAt } from './sffloor.js';
 import { coverIn } from './sfordnance.js';
-import { setZLeash } from './fotgflightai.js';
-import { setPlayerZLeash } from './battlefrontflight.js';
-import { DS_SQUAD_TICKETS } from './deepstrike.js';
-import { sfSquadsPerSide } from './starfightermodes.js';
+import { setZLeash } from './sfdogfightai.js';
+import { setPlayerZLeash } from './sfflight.js';
+import { DS_SQUAD_TICKETS } from './sfdeepstrike.js';
+import { sfSquadsPerSide } from './sfmodes.js';
 
 export const BF2_TICKETS = 250; // a side's tickets for every BF2_TICKET_SQUADS squadrons it fields
 const BF2_TICKET_SQUADS = 16;
@@ -354,7 +354,7 @@ export const bf2Methods = {
     };
     for (let i = 0; i < pairs; i++) for (const ships of order) launch(ships[i], this.world.time + i * every + simRandom() * 0.4);
     commands.forEach((q, k) => launch(q, this.world.time + pairs * every + 1 + k * OPENING_COMMAND));
-    // (when the last of them is out of its jump: the opening lasts until a little after, starfightermode.js)
+    // (when the last of them is out of its jump: the opening lasts until a little after, sfmode.js)
     this.bf2ArrivedBy = end;
     for (const st of sides) {
       // Spawn a coordinated 2-ship corvette element plus an independent flanker across the 3D cube: the side's corvettes

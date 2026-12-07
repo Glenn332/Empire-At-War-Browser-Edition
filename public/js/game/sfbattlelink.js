@@ -11,7 +11,7 @@ import { PAGE_PEER, PORT_LINK, PortSession } from './sfport.js';
 import { BattleClock } from './sfpace.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { SfCopyLink, wantsCopyWorker } from './sfcopylink.js';
-import { sfModeKey } from './starfightermodes.js';
+import { sfModeKey } from './sfmodes.js';
 
 // How long a thread may take to send its battle (ms), and how long it may go without a word while the battle runs
 // (ms of the page's battle clock: a pause, or a hidden tab, does not count).

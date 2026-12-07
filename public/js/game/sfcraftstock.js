@@ -8,7 +8,7 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { getModelData, prebuildModel, prebuiltCount } from '../model.js';
 import { db } from '../gamedata.js';
 import { unitTeamColor } from './teamcolor.js';
-import { sfSquadsPerSide } from './starfightermodes.js';
+import { sfSquadsPerSide } from './sfmodes.js';
 
 const LOOK_MS = 2000,
   // (models kept of each kind: a squadron's worth, at most)
@@ -156,14 +156,14 @@ export class CraftStock {
     for (const [craft, k] of per) this.add(wants, craft, player, k * n);
   }
 
-  // What the opening brings (starfightermode.js beginLiveBattle, starfighterai.js spawnAiWave).
+  // What the opening brings (sfmode.js beginLiveBattle, sfai.js spawnAiWave).
   lookOpening(m) {
     const w = this.world,
       wants = new Map();
     for (const team of m.teams || []) {
       const st = m.teamState?.get(team.id),
         pool = (st?.fleet?.aiFighters || []).map(n => db.type(n)).filter(Boolean),
-        // (every AI pilot of a side has its colour: starfightermode.js init)
+        // (every AI pilot of a side has its colour: sfmode.js init)
         base = w.players.find(p => p.team === team);
       if (!st || !base) continue;
       const humans = w.players.filter(p => p.team === team && p.human),

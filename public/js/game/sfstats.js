@@ -1,8 +1,8 @@
 // Starfighter battle stats: the hull, shield and speed every craft is put on (one balance curve, from its class in
-// starfighterdefs.js), AI callsigns and strike weights. Data and pure helpers only.
+// sfdefs.js), AI callsigns and strike weights. Data and pure helpers only.
 
 import { db } from '../gamedata.js';
-import { starfighterProfileForType } from './starfighterdefs.js';
+import { starfighterProfileForType } from './sfdefs.js';
 import { sfSource } from './sffactions.js';
 import { isGun } from './sfheat.js';
 import { boundHeroAbilities } from './sfheroabilities.js';
@@ -91,7 +91,7 @@ export function normalizeCapitalStats(u, role, hpScale = 1) {
   }
 }
 
-// Starfighter modes fly every craft on one balance curve (the sf* fields of its starfighterdefs.js profile) instead
+// Starfighter modes fly every craft on one balance curve (the sf* fields of its sfdefs.js profile) instead
 // of the RTS's own pools, which were never meant for cockpit dogfights. Speeds keep the X-wing's as the reference
 // (144 top speed at a 1.25 flight scale for an effective 5.6). In a Hero squadron the leader carries the Hero's pools
 // and every wingman flies the leader's craft at a share of them.

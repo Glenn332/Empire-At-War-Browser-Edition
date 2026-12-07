@@ -178,7 +178,7 @@ if (globalThis.addEventListener) {
   addEventListener('blur', () => down.clear());
 }
 
-// While Flight Academy's lessons run, a control not taught yet does nothing (flightacademyui.js): `fn(id)` says whether
+// While Flight Academy's lessons run, a control not taught yet does nothing (sfacademyui.js): `fn(id)` says whether
 // action `id` works, for the keys, the controller and the mouse alike. null: every control works.
 let gate = null;
 export function setActionGate(fn) {

@@ -6,7 +6,7 @@ import { Player } from './sim.js';
 import { notePast, seenDelay } from './sfhits.js';
 import { crash } from './sfcrash.js';
 import { packFarBolts } from './sffarbolts.js';
-import { sfPilotsPerSide, SF_NET_FORMAT } from './starfightermodes.js';
+import { sfPilotsPerSide, SF_NET_FORMAT } from './sfmodes.js';
 import { ASK_EVERY, FORWARD, HOLD, HOMING_ID, HYP, MOVE_FIRST, MOVE_MAX, MOVE_RATE, POSE_FRESH, REC, RELAY_SEATS, RESYNC_EVERY, STILL_AGAIN, STILL_SENDS, encodeRef, modeFlat, packSnap, r1, r3, sentFlags, snapText, splitSnap, toB64, unitFlags, writeUnit } from './sfnetwire.js';
 import { heroAbilityView } from './sfheroabilities.js';
 

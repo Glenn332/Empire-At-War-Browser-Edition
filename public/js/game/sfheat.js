@@ -2,10 +2,10 @@
 // bursts almost never overheat them. Held for a few seconds they overheat: they cannot fire until they have cooled,
 // which takes longer than letting go in time would. Torpedoes, missiles, bombs and automatic turrets make no heat.
 // Every craft goes by the same rule, pilots' and AI craft alike. Its limits come from its own guns, so a mod's craft
-// need nothing set up for them. AI pilots differ only in how well they avoid it (heatCare in aidifficulty.js).
+// need nothing set up for them. AI pilots differ only in how well they avoid it (heatCare in sfdifficulty.js).
 // Part of the battle (sim.js fireFighterWeapons). The host decides when a joined pilot's guns overheat, and their own
 // page works it out the same way meanwhile (sfnet.js).
-import { boostClassOf, starfighterProfileForType } from './starfighterdefs.js';
+import { boostClassOf, starfighterProfileForType } from './sfdefs.js';
 
 //   hold      seconds of firing that overheat the guns: from `from` for the fastest-firing to `to` for the slowest...
 //   ion, hero ...but these for ion guns, and for a hero's

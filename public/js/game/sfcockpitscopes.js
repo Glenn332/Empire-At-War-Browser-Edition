@@ -1,18 +1,18 @@
-// The targeting computers in the first-person cockpits (cockpitview.js mounts their screens). They work with the HUD
+// The targeting computers in the first-person cockpits (sfcockpitview.js mounts their screens). They work with the HUD
 // off: each shows the battle from the pilot's seat, so the middle of the screen is where the guns point.
 //   the craft   the target, drawn as a wireframe turned the way it is really facing; its line runs ahead of its nose.
 //               Facing you or facing away shows as the usual arrow signs: a ringed dot is its point, a ringed cross
 //               its tail.
 //   the mark    where to aim so the shots meet the target: the same point as the HUD's lead ring
-//               (fotgflightai.js playerLeadPoint). Bring it to the middle. Each cockpit's own sign of a firing
+//               (sfdogfightai.js playerLeadPoint). Bring it to the middle. Each cockpit's own sign of a firing
 //               solution then shows: the same cone and range the guns settle on a target in (sim.js, fireFighter).
 //   missiles    a craft with missiles left also shows where a missile meets the target (playerMissileLeadPoint), as a
 //               diamond in MISSILE_LEAD, the same on every screen and on the HUD. It stays on Hardcore.
 // A target far off the nose is shown with an arrow the way to turn, and no mark until it is in view. Every craft's screen is its own.
 // All of it is drawing: nothing here touches the simulation.
 
-import { playerLeadPoint, playerMissileLeadPoint, showsMissileLead } from './fotgflightai.js';
-import { cockpitFor } from './cockpitvariants.js';
+import { playerLeadPoint, playerMissileLeadPoint, showsMissileLead } from './sfdogfightai.js';
+import { cockpitFor } from './sfcockpitvariants.js';
 
 export const SCOPE_SIZE = 256;
 const S = SCOPE_SIZE,
@@ -28,7 +28,7 @@ const ZOOM = 9;
 
 const _lead = { x: 0, y: 0, z: 0 },
   _missile = { x: 0, y: 0, z: 0 };
-// the missile lead marker's colour, here and on the HUD (battlefronthud.js)
+// the missile lead marker's colour, here and on the HUD (sfhud.js)
 export const MISSILE_LEAD = '#c88cff';
 // a world point `p` from the pilot's eye
 const ahead = (p, eye) => [p.x - eye.x, p.y - eye.y, p.z - eye.z];
@@ -683,7 +683,7 @@ export const SCOPES = {
     }
   },
 
-  // --- the styles the mods' craft are flown from (cockpitthemes.js) ---
+  // --- the styles the mods' craft are flown from (sfcockpitthemes.js) ---
   // Read by a droid: two rows of columns that rise where the mark is, across and down
   gen_droid: {
     col: '#6fd0ff',

@@ -1,5 +1,5 @@
 // Hardcore: the hardest difficulty of the Starfighter battle modes (Flash Action, Fleet Battle, Deep Strike). The AI
-// flies the hardcore row of aidifficulty.js, and every pilot, human and AI, flies under these rules:
+// flies the hardcore row of sfdifficulty.js, and every pilot, human and AI, flies under these rules:
 // - A craft's blaster hit on another craft's bare hull takes at least a set share of that hull: a fighter goes down to
 //   about four (HARDCORE.hits), a bomber to about five (bomberHits). Shields, ship guns, torpedoes and missiles do what
 //   they do on any difficulty.
@@ -7,8 +7,8 @@
 // - The HUD has no lead marker (the cockpits' targeting computers still show theirs) and no "enemy on your six"
 //   warning, no minimap, and the radar shows only what is within `radar`.
 // The host's choice of AI difficulty turns it on, so a joined page knows it from the battle's players.
-import { opponentDifficulty } from './aidifficulty.js';
-import { boostClassOf } from './starfighterdefs.js';
+import { opponentDifficulty } from './sfdifficulty.js';
+import { boostClassOf } from './sfdefs.js';
 import { sfSource } from './sffactions.js';
 
 export const HARDCORE = { hits: 3.5, bomberHits: 5, crashKill: 0.5, radar: 1100 };

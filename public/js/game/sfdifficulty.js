@@ -13,7 +13,7 @@
 // teamwork and ordnance: it reacts and covers its wingman sooner, always works in pairs and drags chasers across its
 // friends' guns, dodges missiles every time, and keeps its torpedoes and missiles for a craft they will finish.
 //
-// The same table drives each side's commander in the starfighter modes (starfighterai.js): how often it rethinks
+// The same table drives each side's commander in the starfighter modes (sfai.js): how often it rethinks
 // its squadrons' orders, whether it reinforces fights its pilots are losing and hunts enemy pilots who stray from
 // their team, whether it holds a bomber strike for an opening, and when it spends Battle Points on a Hero.
 

@@ -1,13 +1,13 @@
 // AI squadrons of a Starfighter battle: fighter and bomber waves (and the Heroes AI pilots buy with Battle Points),
 // the timed Bomber Strike events, and the orders that spread AI squadrons across the battle.
-// Methods of StarfighterMode (mixed in by starfightermode.js); `this` is the mode.
+// Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
 
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
-import { skillOf } from './aidifficulty.js';
-import { localOdds } from './fotgflightai.js';
-import { DS_STRIKE_HITS } from './deepstrike.js';
-import { ELITE_BP_COST, normalizeSquadStats, strikeWeight } from './starfighterfleets.js';
+import { skillOf } from './sfdifficulty.js';
+import { localOdds } from './sfdogfightai.js';
+import { DS_STRIKE_HITS } from './sfdeepstrike.js';
+import { ELITE_BP_COST, normalizeSquadStats, strikeWeight } from './sfstats.js';
 
 // How long a commander keeps a squadron on a reinforce or hunt order before it may send it elsewhere.
 const ROLE_HOLD = 8;
@@ -36,7 +36,7 @@ const canFight = sq => {
   const l = sq && !sq.dead ? leadOf(sq) : null;
   return !!l && !l.hyper?.out;
 };
-// The Deep Strike area a squadron holds, or null for one that roams (deepstrike.js deepStrikeAreas).
+// The Deep Strike area a squadron holds, or null for one that roams (sfdeepstrike.js deepStrikeAreas).
 const areaOf = (sq, areas) => (sq.sfDuty === 'hold' && areas.find(a => a.ships.includes(sq.sfPost))) || null;
 // What a squadron is there to do. An automatic attack (answering an enemy on its way) only interrupts that: it keeps
 // the order it goes back to, except an attack, which `sfGoal` (the last order given here) remembers.
@@ -127,13 +127,13 @@ export const aiMethods = {
     for (const sq of waves) {
       const weight = strikeWeight(sq);
       for (const f of sq.isSquad ? sq.fighters : [sq]) {
-        f.sfEventBomber = true; // (its hits on ships as its mode's rules say: starfightermode.js damageScale)
+        f.sfEventBomber = true; // (its hits on ships as its mode's rules say: sfmode.js damageScale)
         f.sfStrikeWeight = weight;
         units.push(f);
       }
     }
     if (!units.length) return;
-    // Deep Strike: each bomber's share of the strike's work, and how much of it one torpedo does (deepstrike.js).
+    // Deep Strike: each bomber's share of the strike's work, and how much of it one torpedo does (sfdeepstrike.js).
     if (this.kind === 'deep_strike')
       for (const f of units) {
         f.sfLoad = 1 / units.length;
@@ -193,7 +193,7 @@ export const aiMethods = {
 
   // What a side's bombers go for: anti-fighter escorts, then the raider, frigates, line capital ships, the Flagship.
   bomberTargetOf(enemy) {
-    // A Fleet Battle bomber strike goes for its own target (bf2fleet.js).
+    // A Fleet Battle bomber strike goes for its own target (sffleetbattle.js).
     const strike = this.story?.kind === 'strike' ? this.story.victim : null;
     if (strike && !strike.dead && strike.player?.team === enemy.team) return strike;
     // A convoy: whichever ships the phase is about.

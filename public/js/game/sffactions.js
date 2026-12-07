@@ -29,7 +29,7 @@
 import { db } from '../gamedata.js';
 import { contentNow } from '../content.js';
 import { simRandom } from './simrandom.js';
-import { setCraftArchetype, starfighterProfileForType } from './starfighterdefs.js';
+import { setCraftArchetype, starfighterProfileForType } from './sfdefs.js';
 
 // The Hangar's three tiers: four free craft, two Elite craft (no team limit or cooldown) and two Heroes.
 export const ELITE_BP_COST = 500;
@@ -62,9 +62,9 @@ const CALLSIGNS = {
 // for a faction whose own game gives it none (the mods leave theirs out). `roles` names the ship a mode's older roles take where a slot lists more than one: `raider`
 // (Flash Action's raiders) and `line` (Fleet Battle's smallest battle-line ship), both from the corvettes. `heavy`
 // lists the ships of a Fleet Battle's heavy lanes where they differ from `cruiser`, all of them from the row's slots.
-// A mod's row also gives `crafts` (each craft's archetype in starfighterdefs.js: the vanilla+ profile it flies with and
+// A mod's row also gives `crafts` (each craft's archetype in sfdefs.js: the vanilla+ profile it flies with and
 // its squadron size, in place of the mod's own stats and twelve-craft squadrons) and `lengths` (each ship's length in
-// metres, which shipscale.js draws it at, as SHIP_LENGTH_M does for the base game's ships).
+// metres, which sfshipscale.js draws it at, as SHIP_LENGTH_M does for the base game's ships).
 // Mods by Workshop id.
 const FOTR = '1976399102'; // Fall of the Republic
 const TR = '1125571106'; // Thrawn's Revenge
@@ -316,7 +316,7 @@ export const SF_FACTIONS = {
         corvette: ['Marauder_Underworld'],
         convoy: ['Underworld_Vehicle_Transport'],
         station: ['Underworld_Star_Base_5'],
-        // no command ship in a Fleet Battle (bf2fleet.js leaves the lane out), as before
+        // no command ship in a Fleet Battle (sffleetbattle.js leaves the lane out), as before
         noCommand: true,
         aiFighters: ['Underworld_Pirate_Fighter_Squadron', 'StarViper_Squadron', 'VWing_Squadron_P', 'Z95_Headhunter_Underworld_Squadron'],
         aiBombers: ['Skipray_Squadron'],
@@ -1035,8 +1035,8 @@ function fleetOf(row, identity, source) {
 }
 
 // Each craft the row flies learns what it is: its Hangar kind (multirole, interceptor, bomber, hero; isBomberType reads
-// it), its source's model rule (shipscale.js), and, where the row's `crafts` names one, its archetype
-// (starfighterdefs.js: its profile and squadron size). A squadron's craft learn it too, so a squadron and the fighters
+// it), its source's model rule (sfshipscale.js), and, where the row's `crafts` names one, its archetype
+// (sfdefs.js: its profile and squadron size). A squadron's craft learn it too, so a squadron and the fighters
 // in it agree.
 function markCraft(row, src = {}) {
   if (!db.type) return;
@@ -1091,8 +1091,8 @@ function heroFloor(row) {
   }
 }
 
-// Each ship the row gives a length learns it (shipscale.js draws it at that length), else its source's model rule; and
-// each ship in its slots its source's speed scale (starfighterfleet.js flies it at that share of its RTS speed).
+// Each ship the row gives a length learns it (sfshipscale.js draws it at that length), else its source's model rule; and
+// each ship in its slots its source's speed scale (sffleet.js flies it at that share of its RTS speed).
 function markShips(row, src = {}) {
   if (!db.type) return;
   for (const [name, metres] of Object.entries({ ...src.lengths, ...row.lengths })) {

@@ -6,7 +6,7 @@
 
 import { drawFit } from './hudtext.js';
 import { HERO_BP_COST } from './sffactions.js';
-import { FA_FLIP } from './starfightermode.js';
+import { FA_FLIP } from './sfmode.js';
 
 const OURS = '#5cf2ff',
   THEIRS = '#ff6b52',
@@ -21,7 +21,7 @@ export const clockText = t => {
 
 const frac = (a, b) => (b > 0 ? Math.max(0, Math.min(1, a / b)) : 0);
 
-// `sf`: starfightermode.js getHudState. The left is the pilot's own side, except in Deep Strike, where the attackers'
+// `sf`: sfmode.js getHudState. The left is the pilot's own side, except in Deep Strike, where the attackers'
 // tickets are on the left and the target is on the right for both sides.
 export function topBarModel(sf) {
   const mine = (sf.myTeamIdx === 1 ? sf.team1 : sf.team0) || {},
@@ -74,7 +74,7 @@ export function topBarModel(sf) {
 }
 
 // Everything drawTopBar takes from `sf` and `under`, as one string: two equal strings draw the same bar (at the same
-// size and place). The HUD keeps the drawn bar while the string stays the same (battlefronthud.js HudLayer).
+// size and place). The HUD keeps the drawn bar while the string stays the same (sfhud.js HudLayer).
 export function topBarKey(sf, under = '') {
   const m = topBarModel(sf),
     t = q => (q ? `${q.text}~${q.color}` : '-');

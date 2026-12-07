@@ -484,7 +484,7 @@ export class Instances {
         tb = 0,
         ta = 0;
       if (u.hyper) {
-        // The starfighter modes light a jumping hull rather than darken it (hyperfx.js sets its glow).
+        // The starfighter modes light a jumping hull rather than darken it (sfhyperfx.js sets its glow).
         const g = u.hyperGlow;
         if (g) {
           tr = g[0];

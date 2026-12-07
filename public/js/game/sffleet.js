@@ -1,16 +1,16 @@
 // Fleet ships of a Starfighter battle: placing ships by the size of their hulls, the Hangar ships, Flash Action's
 // jump-in tiers, squadrons' launch points, and keeping every ship on station as the line advances.
-// Methods of StarfighterMode (mixed in by starfightermode.js); `this` is the mode.
+// Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
 
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { simRandom } from './simrandom.js';
-import { sfShipScale } from './shipscale.js';
-import { limitShipHandling, normalizeCapitalStats, pickShip } from './starfighterfleets.js';
+import { sfShipScale } from './sfshipscale.js';
+import { limitShipHandling, normalizeCapitalStats, pickShip } from './sfstats.js';
 import { matchShip } from './sfshipguns.js';
 import { floorAt } from './sffloor.js';
-import { setZLeash, Z_LEASH_MAX } from './fotgflightai.js';
-import { setPlayerZLeash } from './battlefrontflight.js';
+import { setZLeash, Z_LEASH_MAX } from './sfdogfightai.js';
+import { setPlayerZLeash } from './sfflight.js';
 
 // Clear space kept between two fleet ships' hulls.
 const HULL_GAP = 140;
@@ -611,7 +611,7 @@ export const fleetMethods = {
     this.morale = 0;
     this.attackerTeamIdx = -1;
     // Each side's invincible Hangar ship, far behind its line: it waits in hyperspace through the Hangar, and comes in
-    // when the battle goes live, in front of the opening's cameras (starfightermode.js beginLiveBattle).
+    // when the battle goes live, in front of the opening's cameras (sfmode.js beginLiveBattle).
     for (const st of this.teamState.values()) {
       this.spawnHangarShip(st);
       if (st.hangarShip) {

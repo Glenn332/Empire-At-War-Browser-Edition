@@ -3,14 +3,14 @@
 // with role-based ship personalities (Interceptor / Fighter / Bomber), global local-threat awareness,
 // burst-fire cadence, and true 3D altitude bands while preserving vanilla RTS orders & lockstep determinism.
 
-import { sbfThrottle } from './battlefrontlog.js';
-import { skillOf, skillVs } from './aidifficulty.js';
+import { sbfThrottle } from './sflog.js';
+import { skillOf, skillVs } from './sfdifficulty.js';
 import { meshHitNormal, solidOf } from './collmesh.js';
 import { cruiseSpeed, stepCruise } from './sfcruise.js';
 import { floorAt } from './sffloor.js';
 import { courseOf, gunSpeed } from './sfordnance.js';
 import { db } from '../gamedata.js';
-import { BOOST_REGEN, boostTankOf, sfCraftFlight } from './starfighterdefs.js';
+import { BOOST_REGEN, boostTankOf, sfCraftFlight } from './sfdefs.js';
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -442,7 +442,7 @@ export function findThreatFor(world, fighter, protectedUnit, maxRange = 950) {
   return best;
 }
 
-// The difficulty table and the rule for whose difficulty a craft flies at live in aidifficulty.js.
+// The difficulty table and the rule for whose difficulty a craft flies at live in sfdifficulty.js.
 export const aiSkillForUnit = skillOf;
 
 // Friends and enemies within ODDS_RANGE of every craft in squadrons, redone every ODDS_EVERY seconds of battle time
@@ -1111,7 +1111,7 @@ function governSpeed(world, u, fg, skill, dir, top, dt) {
     // (a leader a little slower than it could, so the craft forming up on it can catch up)
     if (cruising) dir.want = Math.max(dir.want, dir.follow ? Math.min(cruising, asked) : cruising * 0.94);
     // Dealing with a human pilot, it flies no faster than its difficulty's humanPace, or humanPaceHit just after a hit
-    // (aidifficulty.js), so a pilot at full throttle closes. A missile dodge is as fast as it likes.
+    // (sfdifficulty.js), so a pilot at full throttle closes. A missile dodge is as fast as it likes.
     // It turns at its difficulty's humanTurn share as well (fightermoves.js).
     fg.turnScale = skill.vsHuman ? skill.humanTurn ?? 1 : 1;
     if (skill.vsHuman && !(fg.evadeTimer > 0 && fg.evadeMode === 'missile'))
@@ -2308,7 +2308,7 @@ function evaluateDirective(world, u, dt, ctx) {
     fg.state = FOTG_STATE.ATTACK_RUN;
     u.fstate.partner = null;
     // Bomber hardpoint priority: a Deep Strike target's key systems (its objective) first, in their own order
-    // (deepstrike.js markSystems), then Shield Generators -> Hangars -> Heavy Weapons -> the rest. While no key system is
+    // (sfdeepstrike.js markSystems), then Shield Generators -> Hangars -> Heavy Weapons -> the rest. While no key system is
     // left, each squadron on the same ship takes its own hardpoint (the best one no other squadron has), keeps it until it
     // is destroyed, and joins another squadron's once none is free; the craft of a squadron all go for its one.
     let priHp = null;

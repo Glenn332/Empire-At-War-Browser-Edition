@@ -1,6 +1,6 @@
 import { World, Player, Team, Unit, Squad, directState } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamMessage } from './spacerecord.js';
-import { sbfLog } from './battlefrontlog.js';
+import { sbfLog } from './sflog.js';
 
 const kept = new WeakSet();
 

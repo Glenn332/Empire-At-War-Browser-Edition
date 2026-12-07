@@ -1,12 +1,12 @@
 // First-person 3D cockpit interior rig for the Starfighter modes: our own cockpits, built here from each class's design
-// (cockpitvariants.js, cockpitthemes.js), with live screens and targeting scopes (cockpitscopes.js).
+// (sfcockpitvariants.js, sfcockpitthemes.js), with live screens and targeting scopes (sfcockpitscopes.js).
 
 import { ALT_FIRE } from './sfaltfire.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { ionLeft } from './ioneffect.js';
-import { cockpitFor } from './cockpitvariants.js';
-import { SCOPES, SCOPE_SIZE, drawScope, scopeSolution } from './cockpitscopes.js';
-import { THEMES, buildTheme, paintWall } from './cockpitthemes.js';
+import { ionLeft } from './sfion.js';
+import { cockpitFor } from './sfcockpitvariants.js';
+import { SCOPES, SCOPE_SIZE, drawScope, scopeSolution } from './sfcockpitscopes.js';
+import { THEMES, buildTheme, paintWall } from './sfcockpitthemes.js';
 import { displayName } from './sfnotices.js';
 import { drawFit, drawRow } from './hudtext.js';
 
@@ -956,7 +956,7 @@ export class CockpitView {
     const isZann = variant.startsWith('zann_') || variant === 'slave1';
     const isIg2000 = variant === 'zann_ig2000';
     const isPhantom = variant === 'tie_phantom';
-    // one of the styles the mods' craft are flown from (cockpitthemes.js)
+    // one of the styles the mods' craft are flown from (sfcockpitthemes.js)
     const theme = THEMES[variant] || null;
     const shades = ([base, dark, hi]) => ({ base, dark, hi });
 
@@ -1087,7 +1087,7 @@ export class CockpitView {
     // Mounts a targeting computer at a top corner of the dashboard, on an arm up from behind it: near enough to read,
     // clear of the dashboard's button strips and of the aim, and turned to the pilot. The view is narrow (about 46
     // degrees high), so anything much farther out than this is off the sides of a 16:10 screen. `side`: -1 left, 1 right. Its screen is live: the
-    // cockpit's own in cockpitscopes.js (or with `pair` that one's second).
+    // cockpit's own in sfcockpitscopes.js (or with `pair` that one's second).
     const mountScope = ({ key, side = -1, shape = 'box', size = 0.108, pair = false }) => {
       const style = SCOPES[variant] || SCOPES.rebel_xwing;
       const scTex = this.makeScope((pair && style.pair) || style);

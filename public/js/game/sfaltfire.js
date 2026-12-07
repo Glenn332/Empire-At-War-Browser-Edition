@@ -3,7 +3,7 @@
 // lasers only), any other a linked shot, all its guns at once. It comes from the craft's own weapons, so a mod's craft
 // need nothing set up for them, and AI pilots use it as players do (sim.js fireAlt, aiAltFire).
 import { db } from '../gamedata.js';
-import { starfighterProfileForType } from './starfighterdefs.js';
+import { starfighterProfileForType } from './sfdefs.js';
 import { isGun } from './sfheat.js';
 
 //   damage   what it does in all, shared between its bolts (one a muzzle, up to MOST_BOLTS)
@@ -25,7 +25,7 @@ export function altFireOf(type) {
   const weapons = type.list('HardPoints').map(n => db.type(db.hardpoint(n)?.str('Fire_Projectile_Type'))).filter(Boolean),
     guns = weapons.filter(isGun),
     ion = guns.filter(isIon);
-  // (one whose only guns are ion cannons carries no torpedoes or missiles: starfighterdefs.js sfIonOnly)
+  // (one whose only guns are ion cannons carries no torpedoes or missiles: sfdefs.js sfIonOnly)
   if (guns.length && ion.length === guns.length) return 'ion';
   // (torpedoes or missiles only as the base craft of its role carries them, whatever hardpoints a mod's model has)
   if (starfighterProfileForType(type).canTorp) return null;

@@ -1,10 +1,10 @@
 // A pilot's controls in flight: mouse as a virtual stick, keyboard and controller, for turn, pitch, roll, throttle,
 // boost and S-foils. State and arithmetic only, so it runs in the page and in Node tests alike.
 
-import { sbfLog, sbfThrottle } from './battlefrontlog.js';
+import { sbfLog, sbfThrottle } from './sflog.js';
 import { activePad } from './padcursor.js';
 import { actionAllowed } from './keybinds.js';
-import { BOOST_REGEN, STARFIGHTER_PROFILES, TURN_AT_SPEED, starfighterHasSFoils, starfighterProfileForType } from './starfighterdefs.js';
+import { BOOST_REGEN, STARFIGHTER_PROFILES, TURN_AT_SPEED, starfighterHasSFoils, starfighterProfileForType } from './sfdefs.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 

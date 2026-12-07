@@ -5,8 +5,8 @@
 import { ALT_FIRE, altFireOf } from './sfaltfire.js';
 import { padMenuOpen } from './menupad.js';
 import { activePad } from './padcursor.js';
-import { SF_FACTIONS, fleetForFaction, rosterForFaction } from './starfightermode.js';
-import { starfighterProfileForType } from './starfighterdefs.js';
+import { SF_FACTIONS, fleetForFaction, rosterForFaction } from './sfmode.js';
+import { starfighterProfileForType } from './sfdefs.js';
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { seconds } from './sfnotices.js';

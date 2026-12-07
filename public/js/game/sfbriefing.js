@@ -9,8 +9,8 @@
 
 import { db } from '../gamedata.js';
 import { fleetForFaction, sfIdentity } from './sffactions.js';
-import { DS_VARIANTS, sfModeKey } from './starfightermodes.js';
-import { DS_ESCORTS, DS_TRANSPORTS } from './deepstrike.js';
+import { DS_VARIANTS, sfModeKey } from './sfmodes.js';
+import { DS_ESCORTS, DS_TRANSPORTS } from './sfdeepstrike.js';
 
 export const SF_ADJECTIVES = {
   REBELLION: 'Rebel',

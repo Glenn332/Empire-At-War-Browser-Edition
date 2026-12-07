@@ -1,8 +1,8 @@
-// The Starfighter scoreboard's order (starfightermode.js rankRows): score first, then kills, assists, fewer deaths,
+// The Starfighter scoreboard's order (sfmode.js rankRows): score first, then kills, assists, fewer deaths,
 // who reached the score first, a pilot over an AI pilot, and seat order, so no two rows ever tie. Needs no game files.
 import assert from 'node:assert/strict';
 
-const { rankRows } = await import('../public/js/game/starfightermode.js');
+const { rankRows } = await import('../public/js/game/sfmode.js');
 
 const row = (id, o = {}) => ({ id, human: false, score: 0, kills: 0, assists: 0, deaths: 0, scoreAt: 0, ...o });
 const order = rows => rankRows(rows).map(r => r.id);

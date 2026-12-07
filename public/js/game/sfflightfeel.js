@@ -5,9 +5,9 @@
 // Sound and view only. It reads the battle and never changes it, so it needs no part in a multiplayer game's lockstep.
 
 import { db } from '../gamedata.js';
-import { ionLeft } from './ioneffect.js';
+import { ionLeft } from './sfion.js';
 import { HEAT, gunsLocked, heatOf } from './sfheat.js';
-import { sfCraftFlight, starfighterCapabilities } from './starfighterdefs.js';
+import { sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 

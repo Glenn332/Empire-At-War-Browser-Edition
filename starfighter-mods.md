@@ -157,7 +157,7 @@ Every slot in `SF_SLOTS` needs a ship, except `command` when the row has `noComm
   there. Every ship listed must exist; check its length against the capitals and the command ships.
 - **Caps.** An entry may carry a third number, the most of that ship one side fields in a Fleet Battle:
   `['Bellator_Star_Dreadnought', 1, 1]` for a ship the faction had few of.
-- **Losses.** Fleet Battle's loss budget (`LOSS_BUDGET` in `bf2fleet.js`) counts a ship by its slot class: flagship,
+- **Losses.** Fleet Battle's loss budget (`LOSS_BUDGET` in `sffleetbattle.js`) counts a ship by its slot class: flagship,
   iconic and dreadnought ships count as capitals, heavy and frigate ships as line ships. A ship in the wrong slot
   changes which losses it can take.
 - **Roles.** `roles.raider` picks Flash Action's raiders, and `roles.line` picks Fleet Battle's smallest line ship. If
@@ -190,7 +190,7 @@ even one that isn't in the Hangar. `markCraft()` marks an AI-only fighter as mul
 
 ### Archetypes
 
-`row.crafts[squadron].arch` picks one of `SF_ARCHETYPES` in `starfighterdefs.js`:
+`row.crafts[squadron].arch` picks one of `SF_ARCHETYPES` in `sfdefs.js`:
 
 | Archetype | Profile | Craft | Use |
 |---|---|---:|---|
@@ -240,7 +240,7 @@ with a short side under 9,200 units (`sfMapFit()`).
 
 `sfShipScale()` uses the first value it finds:
 
-1. `SHIP_LENGTH_M[type.name]` in `shipscale.js`.
+1. `SHIP_LENGTH_M[type.name]` in `sfshipscale.js`.
 2. `type._sfLengthM`, from the row's `lengths` or the source's. If both name a ship, the row wins.
 3. `type._sfModelMetres`: model length × `Scale_Factor` × `modelMetres`.
 
@@ -279,7 +279,7 @@ Without an entry, a craft uses `Scale_Factor` × `modelMetres`, or its EaW size 
 
 `sfCraftBall()` then sets how near a shot must pass to hit: the craft's longest side, between 14 and 26 units, or 55%
 of that side if that is larger. A mod's craft with `modelMetres` instead takes the sphere of the base craft of its role
-(`SF_BALL` and `sfRoleBall()` in `starfighterdefs.js`), widened to half its longest side when it is longer, so a
+(`SF_BALL` and `sfRoleBall()` in `sfdefs.js`), widened to half its longest side when it is longer, so a
 mod's craft is as easy to hit as the base craft it stands in for.
 `sfCraftSize()` sizes the engine glow. Don't change either rule just to fix a wrong
 model size.
@@ -455,7 +455,7 @@ every craft with `tools/test-sf-altfire.mjs`, and make sure the roster's `desc` 
 
 ### Mode rules
 
-`MODE_RULES` in `starfightermode.js` has one row for each mode. Code the modes share reads it through `this.rules`.
+`MODE_RULES` in `sfmode.js` has one row for each mode. Code the modes share reads it through `this.rules`.
 What only one mode does is in that mode's own methods, which the row's hooks call. Change a mode's value here rather
 than testing `this.kind` in shared code.
 
@@ -503,7 +503,7 @@ Hardpoint health is first scaled by the same share as the hull, kept between 0.5
 shield recharge, hardpoint health and gun range by class (see "Ship balance per game"). A ship's missiles reach at most
 1,050 whatever their class.
 
-`damageScale()` in `starfightermode.js` scales hits by the mode's row of `MODE_RULES` (see "Mode rules" above):
+`damageScale()` in `sfmode.js` scales hits by the mode's row of `MODE_RULES` (see "Mode rules" above):
 
 | Hit | Field | Flash Action | Fleet Battle | Deep Strike |
 |---|---|---:|---:|---:|
@@ -546,7 +546,7 @@ Starbase is `station`. Hangars have none.
   within 3× (`FIT_MAX`). Measure a new mod, and re-measure whenever a mod's fleet line-ups or slots change (see
   "Measure it").
 - **Scatter at craft** (`scatterVsFighter()`) widens or tightens a class's shots at fighters, from `GUNS`. Escort
-  corvettes miss craft by at least `ESCORT_SCATTER` (14) in `starfighterfleet.js`. A hardpoint's `inaccuracy` is a Map
+  corvettes miss craft by at least `ESCORT_SCATTER` (14) in `sffleet.js`. A hardpoint's `inaccuracy` is a Map
   of category to distance: build a new Map to change it, since `Math.max()` on the Map itself gives `NaN` and no scatter.
 - **What craft weapons do to ships** (`pilotArmor()`, from `ARMOR`) is one table by class for every game, by weapon:
   lasers, a bomber's torpedo (`heavy`), any other craft's torpedo (`light`) and missiles, each against hull and shields.
@@ -671,7 +671,7 @@ hidden passive form running. Never let a player's craft use an ability such as a
   point, the exit and any new ship for the right streak, flash, sound and shake. Arrivals must not look like a line or
   a synchronised group. Nothing already in battle may move without a jump.
 - **Keep ships out of planets and big scenery.** Fleet Battle lifts ships above planets and moons below the battle
-  (`mapFloors()` in `bf2fleet.js`, `floorAt()` in `sffloor.js`), but skips a planet whose top is `FLOOR_TOP_MAX` (2,000)
+  (`mapFloors()` in `sffleetbattle.js`, `floorAt()` in `sffloor.js`), but skips a planet whose top is `FLOOR_TOP_MAX` (2,000)
   or more above zero. Low-orbit planets in the mods (`LowOrbit_*`, Remake's `AAA_Planet_*_low_light`) can reach higher.
   Flash Action and Deep Strike spawns aren't lifted above planets, and their placement doesn't always avoid
   `Asteroid Field*` cover volumes. Check every map of the mod for ships, transports and fighters that start inside a
@@ -713,7 +713,7 @@ The `coll.mjs` probe reports which solid objects have meshes and how often AI cr
 
 ### Maps
 
-`sfModeFitsMap()` and `SF_MODES` in `starfightermodes.js` decide which maps fit:
+`sfModeFitsMap()` and `SF_MODES` in `sfmodes.js` decide which maps fit:
 
 | Mode | Map rule |
 |---|---|
@@ -859,15 +859,15 @@ losses, missed phases, both sides attacking, and real bomber strikes.
 
 ### Cockpits
 
-`cockpitFor()` in `cockpitvariants.js` checks, in order:
+`cockpitFor()` in `sfcockpitvariants.js` checks, in order:
 
 1. `CRAFT[craft type]`, using the **individual craft's** capitalised name, not its squadron's.
 2. Name patterns, which can wrongly match a similar name.
 3. Archetype or kind, and affiliation.
 
 Give **every** craft an exact `CRAFT` entry, including escorts and mixed squadrons. Use a suitable `COCKPITS` style. If
-a new style is needed, add its ID to `COCKPITS`, its design in `cockpitthemes.js`, and a screen in `SCOPES` in
-`cockpitscopes.js`. Check which target wireframe `modelFor()` chooses too. The cockpit test checks only each squadron's
+a new style is needed, add its ID to `COCKPITS`, its design in `sfcockpitthemes.js`, and a screen in `SCOPES` in
+`sfcockpitscopes.js`. Check which target wireframe `modelFor()` chooses too. The cockpit test checks only each squadron's
 lead craft, so check every other distinct craft.
 
 Take a real screenshot, then fly, aim, boost, jump and look around. Check that the hull or dashboard doesn't block
@@ -881,7 +881,7 @@ keeps only the screens'). It follows the missile `sim.js` fires for the craft, s
 ### Cameras
 
 Pilots have ten views: C switches between chase and cockpit, and holding N with a number picks one of the others (1-3:
-chase, cockpit and hull; 4-0: the cinematic cameras in `CINE_SHOTS` in `cinecams.js`). A controller steps through
+chase, cockpit and hull; 4-0: the cinematic cameras in `CINE_SHOTS` in `sfcinecams.js`). A controller steps through
 them with LB and the D-pad's left and right. `cinePose()` in `chaseview.js` places each one from the craft's model box,
 so a mod needs no camera setup, but an odd model can put a camera inside the hull or show only part of the craft.
 
@@ -895,7 +895,7 @@ camera (4) tilts to fit the screen's height, so check it at a wide screen size t
   missing text or add a clear exception. Don't show `Skirmish_` or `_Buildable`. Hangar `name`, `role` and `desc`
   come from the roster, so check each claim against what the craft does.
 - **Use one faction name everywhere.** Check `label`, `short` and `callsigns` in the Hangar, HUD, scoreboard and
-  results. The Hangar's colour and monogram come from `factionTheme()` in `hangarpicker.js`, which reads the **engine
+  results. The Hangar's colour and monogram come from `factionTheme()` in `sfhangar.js`, which reads the **engine
   faction name**. FotR's Confederacy (`REBEL`) therefore gets the Rebels' orange and `REB`. Check both for each faction.
 - **Write the briefing.** Add an adjective for each new row to `SF_ADJECTIVES` in `sfbriefing.js`. It must work in
   "an ... convoy" and "the ... fleet". Check Flash Action, Fleet Battle, and Deep Strike's three targets on both
@@ -917,7 +917,7 @@ In a Starfighter battle the RTS's keys and mouse do nothing, in flight or out of
 
 ### Flight Academy
 
-Flight Academy flies one craft per game against one ship of the other side (`ACADEMY` in `flightacademy.js`: the two
+Flight Academy flies one craft per game against one ship of the other side (`ACADEMY` in `sfacademy.js`: the two
 faction-table keys and the craft's type). A mod with no entry flies its first faction's first free Hangar craft against
 its second faction. Add an entry when that craft is a poor first craft (an interceptor with no torpedoes skips the
 torpedo lesson, and a craft with no S-foils skips that one). The target ship is the enemy's `frigate` slot. The drone is
@@ -928,7 +928,7 @@ craft, including the cinematic camera lesson (done on the first cinematic camera
 ### Hardcore
 
 Hardcore is the hardest AI difficulty of Flash Action, Fleet Battle and Deep Strike (`sfhardcore.js`). The AI flies the
-`hardcore` row of `aidifficulty.js`: the same knobs as Hard, with quicker reactions and tactics, and no stat changes.
+`hardcore` row of `sfdifficulty.js`: the same knobs as Hard, with quicker reactions and tactics, and no stat changes.
 Every pilot, human and AI, flies under its rules:
 
 - A blaster hit on a craft's bare hull takes at least a set share of it: about four hits down a fighter, five a bomber
@@ -1022,7 +1022,7 @@ Starfighter battles are run by one host. The four files have separate jobs:
   method exists, and that a listed method calls nothing that is off unless the test says why.
 - **Check the size.** A mode, side or pilot field over 16,384 encoded characters, or a unit mark over 512, isn't sent.
   The host's console warns once. Sending a field doesn't prove that the joined page uses it.
-- **Change `SF_NET_FORMAT` when the message layout changes.** It is in `starfightermodes.js`. It covers shot
+- **Change `SF_NET_FORMAT` when the message layout changes.** It is in `sfmodes.js`. It covers shot
   rows, controls, snapshot records and roster rows. A joining page whose format number differs is turned away. Adding
   only faction data doesn't need a new number.
 - **Check late changes.** Test deaths, launches, hero wingmen, abilities, strikes, objectives, results and the next

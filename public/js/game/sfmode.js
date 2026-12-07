@@ -1,10 +1,10 @@
-// The Starfighter modes' rules: Flash Action (the morale tug of war), Fleet Battle (bf2fleet.js) and Deep Strike
-// (deepstrike.js). Part of the simulation, so it draws only on simRandom. In multiplayer it runs on the host's page
+// The Starfighter modes' rules: Flash Action (the morale tug of war), Fleet Battle (sffleetbattle.js) and Deep Strike
+// (sfdeepstrike.js). Part of the simulation, so it draws only on simRandom. In multiplayer it runs on the host's page
 // alone, and joined pilots see its state through sfnet.js.
 // The rules live here (phases, morale, scoring, victory, Hangar and Hero rules, HUD and scoreboard state); fleet ships
-// are in starfighterfleet.js, AI squadrons in starfighterai.js, and the factions' fleets in starfighterfleets.js.
+// are in sffleet.js, AI squadrons in sfai.js, and the factions' fleets in sfstats.js.
 
-import { sfModeArea, sfModeKey, sfSquadsPerSide } from './starfightermodes.js';
+import { sfModeArea, sfModeKey, sfSquadsPerSide } from './sfmodes.js';
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { displayName, seconds } from './sfnotices.js';
@@ -13,16 +13,16 @@ import { gunsVsFighter, strayCapVsFighter } from './sfshipguns.js';
 import { isGun } from './sfheat.js';
 // (a mod's proton rockets are torpedoes here too)
 const ORDNANCE = /TORPEDO|MISSILE|BOMB|ROCKET/i;
-import { starfighterProfileForType } from './starfighterdefs.js';
-import { fleetMethods, sfFleetSpan, DS_LAUNCH_FIGHTER_GAP, LAUNCH_FIGHTER_GAP } from './starfighterfleet.js';
+import { starfighterProfileForType } from './sfdefs.js';
+import { fleetMethods, sfFleetSpan, DS_LAUNCH_FIGHTER_GAP, LAUNCH_FIGHTER_GAP } from './sffleet.js';
 
 // How far above and below the battle's middle craft may fly in Flash Action, Deep Strike and the other modes, at least.
 const SF_ZROOM = 1600;
-import { aiMethods } from './starfighterai.js';
-import { deepStrikeMethods, DS_STRIKE_EVERY, DS_STRIKE_HOLD, DS_STRIKE_TIME } from './deepstrike.js';
-import { bf2Methods, BF2_TICKETS } from './bf2fleet.js';
-import { academyMethods } from './flightacademy.js';
-import { endingMethods } from './starfighterending.js';
+import { aiMethods } from './sfai.js';
+import { deepStrikeMethods, DS_STRIKE_EVERY, DS_STRIKE_HOLD, DS_STRIKE_TIME } from './sfdeepstrike.js';
+import { bf2Methods, BF2_TICKETS } from './sffleetbattle.js';
+import { academyMethods } from './sfacademy.js';
+import { endingMethods } from './sfending.js';
 import {
   HERO_COOLDOWN_S,
   RESPAWN_DELAY_BASE,
@@ -34,9 +34,9 @@ import {
   rosterForFaction,
   normalizeSquadStats,
   SF_FACTIONS
-} from './starfighterfleets.js';
+} from './sfstats.js';
 
-export * from './starfighterfleets.js';
+export * from './sfstats.js';
 
 // Flash Action: the whole battle's clock. When it runs out the side that has taken more of the other's fleet wins.
 export const FA_MATCH_TIME = 1200;
@@ -204,7 +204,7 @@ export const MODE_RULES = {
       storySeq: 0,
       scenesLost: 0,
       lossSide: 0, // the side whose ship the next scene loses
-      lossPlan: [], // the ships still to be lost, in order: { side, kind } (bf2fleet.js)
+      lossPlan: [], // the ships still to be lost, in order: { side, kind } (sffleetbattle.js)
       lossDue: 0, // when the next of them falls due
       bf2Tickets: 0, // each side's tickets at the start
       relief: null,
@@ -295,7 +295,7 @@ export const MODE_RULES = {
     heroMoment: (m, st) => m.deepStrikeHeroMoment(st),
     ending: (m, E, out, winSt, loseSt) => m.strikeEnding(E, out, winSt, loseSt)
   },
-  // The lessons (flightacademy.js): the Hangar ship arrives, then the pilot beside it. No AI squadrons, strikes or
+  // The lessons (sfacademy.js): the Hangar ship arrives, then the pilot beside it. No AI squadrons, strikes or
   // clock; the pilot's page runs the lessons and ends the battle when they are done.
   flight_academy: {
     opening: 6,
@@ -531,10 +531,10 @@ export class StarfighterMode {
     this.preMatchTimer = 0;
     const R = this.rules;
     R.launch?.(this);
-    // (a Fleet Battle's opening lasts until its command ships are in, bf2fleet.js bf2Launch)
+    // (a Fleet Battle's opening lasts until its command ships are in, sffleetbattle.js bf2Launch)
     const open = this.world.sfNoOpening ? 0 : Math.max(R.opening, this.bf2ArrivedBy ? this.bf2ArrivedBy - this.world.time + OPENING_AFTER : 0);
     this.openingUntil = this.world.time + open;
-    // Flash Action's Hangar ships have waited in hyperspace through the Hangar (starfighterfleet.js): now they come in.
+    // Flash Action's Hangar ships have waited in hyperspace through the Hangar (sffleet.js): now they come in.
     for (const st of this.teamState.values()) {
       const hs = st.hangarShip;
       if (hs?.hyper && !hs.hyper.out) hs.hyper.holdUntil = this.world.time + (OPENING_HANGARS[st.index] ?? 0) * Math.min(1, open);
@@ -592,7 +592,7 @@ export class StarfighterMode {
       return { ok: true, queued: true };
     }
 
-    // Pilots jump in clear of enemies and of their own fleet's hulls (starfighterfleet.js).
+    // Pilots jump in clear of enemies and of their own fleet's hulls (sffleet.js).
     const at = this.launchPoint(st);
     const sq = this.world.spawn(t, player, at.x, at.y, at.heading);
     if (!sq) return { ok: false, why: 'Launch failed' };
@@ -672,8 +672,8 @@ export class StarfighterMode {
     const R = this.rules;
     let k = 1;
     // A strike's bombers' torpedoes and missiles hit ships harder (the Protect/Intercept objective), weighted so each
-    // faction's strike lands about as hard (starfighterfleets.js strikeWeight); their guns hit as any craft's do. A Deep
-    // Strike strike's torpedoes do set shares of their objective instead (deepstrike.js strikeHit).
+    // faction's strike lands about as hard (sfstats.js strikeWeight); their guns hit as any craft's do. A Deep
+    // Strike strike's torpedoes do set shares of their objective instead (sfdeepstrike.js strikeHit).
     if (R.strikeVsShips && !target.isFighter && from.sfEventBomber && ORDNANCE.test(opts.proj?.name || '')) k *= R.strikeVsShips * (from.sfStrikeWeight || 1);
     // Deep Strike: the bomber strikes do the real damage to the target and its cruisers, pilots' guns much less, and
     // their guns go a little easier on fighters.
@@ -1218,7 +1218,7 @@ export class StarfighterMode {
       if (this.eventTimer <= 0) {
         const atkSt = this.teams[this.attackerTeamIdx] && this.teamState.get(this.teams[this.attackerTeamIdx].id);
         this.strikeDueAt ??= this.time;
-        // The attacking commander may hold the strike a few seconds at a time for an opening (starfighterai.js).
+        // The attacking commander may hold the strike a few seconds at a time for an opening (sfai.js).
         if (this.activeEvent) this.eventTimer = 1;
         else if (atkSt && this.holdBomberStrike(atkSt)) this.eventTimer = 3;
         else {

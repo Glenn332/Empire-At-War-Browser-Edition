@@ -1,5 +1,5 @@
 import { tacticalIntro } from './game/tacticalintro.js';
-import { sfModeKey, sfModeFog, SF_NET_FORMAT } from './game/starfightermodes.js';
+import { sfModeKey, sfModeFog, SF_NET_FORMAT } from './game/sfmodes.js';
 import { rememberShots, presentShots, settleShots } from './game/shots.js';
 import { cheatsAllowed } from './game/cheats.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
@@ -30,10 +30,10 @@ import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials, BACKDROP_LAYER } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
-import { StarfighterMode, fleetForFaction } from './game/starfightermode.js';
+import { StarfighterMode, fleetForFaction } from './game/sfmode.js';
 import { fleetTypes, sfPicks } from './game/sffactions.js';
-import { academyPlan } from './game/flightacademy.js';
-import { showStarfighterScoreboard } from './game/starfighterscoreboard.js';
+import { academyPlan } from './game/sfacademy.js';
+import { showStarfighterScoreboard } from './game/sfscoreboard.js';
 import { sfEndLine } from './game/sfvoice.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
@@ -162,7 +162,7 @@ function tiltAsAuthored(u, o) {
   u.roll = _tiltE.y;
 }
 const FACTIONS = [];
-// Flight Academy's battle (its menu button and ?sfmode=academy): this game's lesson sides (flightacademy.js academyPlan),
+// Flight Academy's battle (its menu button and ?sfmode=academy): this game's lesson sides (sfacademy.js academyPlan),
 // the pilot against an easy AI side that never flies, no fog.
 function academySetup() {
   const plan = academyPlan(),
@@ -1642,7 +1642,7 @@ class Game {
     this.sfMusic?.onEvent(kind, d);
     if (kind === 'sbfHit') return this.ui?.onBattlefrontHit?.(d);
     if (kind === 'sbfTorp') return this.ui?.onBattlefrontTorp?.(d);
-    if (kind === 'sbfGunsHot' || kind === 'sbfAlt') return; // (the pilot's page sees it in the craft: flightfeel.js)
+    if (kind === 'sbfGunsHot' || kind === 'sbfAlt') return; // (the pilot's page sees it in the craft: sfflightfeel.js)
     if (kind === 'sbfDamaged') return this.ui?.onBattlefrontDamaged?.(d);
     if (
       kind === 'sfPlayerSpawned' ||
@@ -3673,7 +3673,7 @@ async function boot() {
         launch(setup);
       }
     });
-  // Flight Academy: no setup. The game's lesson sides (flightacademy.js), against an easy AI side that never flies, on
+  // Flight Academy: no setup. The game's lesson sides (sfacademy.js), against an easy AI side that never flies, on
   // the first of the game's own maps (the lessons clear it of rocks and storms).
   const academy = () => {
     const mapFile = maps.find(m => /CORUSCANT|KUAT|ALDERAAN|FONDOR/i.test(m)) || maps[0];

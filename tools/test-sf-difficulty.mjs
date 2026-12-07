@@ -1,7 +1,7 @@
-// The difficulty a player's own side flies at (aidifficulty.js opponentDifficulty): the hardest of the AI players, Easy
+// The difficulty a player's own side flies at (sfdifficulty.js opponentDifficulty): the hardest of the AI players, Easy
 // included, and Medium only when there are none.
 import assert from 'node:assert/strict';
-import { opponentDifficulty, difficultyOf, skillVs, DIFFICULTY } from '../public/js/game/aidifficulty.js';
+import { opponentDifficulty, difficultyOf, skillVs, DIFFICULTY } from '../public/js/game/sfdifficulty.js';
 
 const human = { human: true };
 const world = (...ds) => ({ players: [human, ...ds.map(difficulty => ({ human: false, difficulty }))] });

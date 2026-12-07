@@ -1,11 +1,11 @@
 // Flight Academy's lessons, on the pilot's page: one panel over the flight view with the lesson, the controls it teaches
 // (the pilot's own keys, or the controller's buttons when they fly with one), and nothing else to do until it is done.
-// A control not taught yet does nothing (keybinds.js setActionGate). The battle side is flightacademy.js.
+// A control not taught yet does nothing (keybinds.js setActionGate). The battle side is sfacademy.js.
 
 import { keysOf, keyName, setActionGate } from './keybinds.js';
 import { heatOf } from './sfheat.js';
-import { shipHasSFoils } from './playerflight.js';
-import { sfCraftFlight, starfighterCapabilities } from './starfighterdefs.js';
+import { shipHasSFoils } from './sfplayerflight.js';
+import { sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
 import { cruiseShare } from './sfcruise.js';
 import { ALT_FIRE, sfAltFire } from './sfaltfire.js';
 
@@ -38,7 +38,7 @@ const LOCKABLE = new Set([
   'FLIGHT_SQUAD_NEXT'
 ]);
 
-// The controller's names for the controls (playerflight.js pollGamepad), and the mouse's.
+// The controller's names for the controls (sfplayerflight.js pollGamepad), and the mouse's.
 const PAD = {
   AIM: 'RIGHT STICK',
   FIRE: 'RT',

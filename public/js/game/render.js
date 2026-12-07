@@ -49,15 +49,15 @@ import { fitShadowToView } from './shadowfit.js';
 import { ShotModels } from './shotmodels.js';
 import { FAR_BOLT_STRIDE } from './sffarbolts.js';
 import { LaserBatch } from './laser.js';
-import { engineNozzlesForUnit, starfighterProfileForType } from './starfighterdefs.js';
+import { engineNozzlesForUnit, starfighterProfileForType } from './sfdefs.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
-import { drawIonHull } from './ioneffect.js';
-import { beginHyperFx, drawHyper, endHyperFx, engineFlare } from './hyperfx.js';
-import { isFlightView } from './cinecams.js';
+import { drawIonHull } from './sfion.js';
+import { beginHyperFx, drawHyper, endHyperFx, engineFlare } from './sfhyperfx.js';
+import { isFlightView } from './sfcinecams.js';
 
 // Scenery that is not near the camera steps its idle animation at most this often (seconds); near is within
 // SCENERY_ANIM_NEAR times its own radius.
@@ -908,7 +908,7 @@ export class Renderer {
     return false;
   }
 
-  // Starfighter modes: a ship's hyperspace jump is drawn by hyperfx.js (a lance of light, the hull drawn long as it
+  // Starfighter modes: a ship's hyperspace jump is drawn by sfhyperfx.js (a lance of light, the hull drawn long as it
   // brakes or leaps, a flash, a wake), scaled to the ship. The regular battle keeps the original arrival (the darkened
   // hull and nothing else).
   hyperStreak(u, sp, bolts, world, lit) {
@@ -1571,7 +1571,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    // (in the Starfighter modes a fleet ship is drawn at its own scale: shipscale.js)
+    // (in the Starfighter modes a fleet ship is drawn at its own scale: sfshipscale.js)
     holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale) * (u.type ? u.scale / (u.type.num('Scale_Factor', 1) || 1) : 1));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
@@ -2552,7 +2552,7 @@ export class Renderer {
           else this.darken(u);
         } else if (u.isFighter && world.starfighterMode && u.statuses.length) drawIonHull(u, bolts, sp, cam.position);
         if (u.engineMeshes.length) {
-          // (a ship jumping out in the starfighter modes burns its engines up to the leap: hyperfx.js engineFlare)
+          // (a ship jumping out in the starfighter modes burns its engines up to the leap: sfhyperfx.js engineFlare)
           const on =
             (!u.hyper || (world.starfighterMode && (u.hyper.out || isOwnJump(u, world)))) && (u.retreatFlight || u.hyper?.out || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;

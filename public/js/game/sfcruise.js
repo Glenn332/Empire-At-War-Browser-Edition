@@ -3,9 +3,9 @@
 // its top speed. A boost only brings a craft quickly up to its top speed, never past it: cruising is the one way to go
 // faster. Firing, a hard turn and any damage each end it: the craft quickly drops to its ordinary speed and must wait
 // to cruise again. A strike's bombers (sfEventBomber) never cruise.
-// Part of the battle: pilots' craft, their wingmen and AI craft all go by it (battlefrontflight.js, fotgflightai.js).
-import { ionLeft } from './ioneffect.js';
-import { boostClassOf } from './starfighterdefs.js';
+// Part of the battle: pilots' craft, their wingmen and AI craft all go by it (sfflight.js, sfdogfightai.js).
+import { ionLeft } from './sfion.js';
+import { boostClassOf } from './sfdefs.js';
 
 //   gain   how much faster than its top speed each class of craft can cruise (as a share of it)
 //   cap    the fastest any craft can cruise (units a second)

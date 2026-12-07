@@ -1,7 +1,7 @@
 // The scoreboard after a Starfighter battle, and the vote on the next map. Styled after the game's own dialogs.
 
 import { activePad } from './padcursor.js';
-import { DS_VARIANTS, SF_MODES, sfModeFitsMap, sfModeFog, sfModeKey } from './starfightermodes.js';
+import { DS_VARIANTS, SF_MODES, sfModeFitsMap, sfModeFog, sfModeKey } from './sfmodes.js';
 import { skirmishMaps, mapPlaySize, mapTitle, loadMapPreview } from '../ted.js';
 import { stageStart, toMainMenu } from './transit.js';
 import { sfNetLink } from './sfnet.js';

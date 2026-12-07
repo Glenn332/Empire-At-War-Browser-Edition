@@ -5,7 +5,7 @@
 //   Flash Action: the losing Flagship is destroyed, or on time the losing fleet turns away and jumps out.
 // The battle goes on running meanwhile. What happens is decided in the simulation, so every player of a multiplayer
 // battle sees the same; the cameras (ui.js) only follow the shots listed here.
-// Methods of StarfighterMode (mixed in by starfightermode.js); `this` is the mode.
+// Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
 
 import { simRandom } from './simrandom.js';
 import { HYPER } from './sim.js';

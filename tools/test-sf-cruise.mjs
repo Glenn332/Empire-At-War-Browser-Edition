@@ -2,9 +2,9 @@
 // speed, stops at its cap, and ends, with a wait, on a hit, on firing and in a hard turn. A boost goes no faster than
 // full throttle, S-foils and boosts do not add to it, and a strike's bombers never cruise.
 import assert from 'node:assert/strict';
-import { stepBattlefrontFlight } from '../public/js/game/battlefrontflight.js';
+import { stepBattlefrontFlight } from '../public/js/game/sfflight.js';
 import { CRUISE, cruiseSpeed } from '../public/js/game/sfcruise.js';
-import { sfCraftFlight } from '../public/js/game/starfighterdefs.js';
+import { sfCraftFlight } from '../public/js/game/sfdefs.js';
 
 const STEP = 1 / 30,
   TOP = 150;

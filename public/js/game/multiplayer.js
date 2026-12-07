@@ -32,7 +32,7 @@ import { hardcoreLabel } from './sfhardcore.js';
 // The AI difficulty a Starfighter battle's listing names (`ai`), as its AI list shows it.
 const AI_NAMES = { easy: ['TEXT_EASY_AI_PLAYER', 'Easy AI'], medium: ['TEXT_MEDIUM_AI_PLAYER', 'Medium AI'], hard: ['TEXT_HARD_AI_PLAYER', 'Hard AI'] };
 const aiName = ai => (ai === 'hardcore' ? hardcoreLabel() : AI_NAMES[ai] ? T(...AI_NAMES[ai]) : '');
-import { SF_MODES, sfModeKey, isSfMode, sfMapFilter, sfModeFog, sfPilotsPerSide, sfSquadsPerSide, DS_VARIANTS, SF_NET_FORMAT } from './starfightermodes.js';
+import { SF_MODES, sfModeKey, isSfMode, sfMapFilter, sfModeFog, sfPilotsPerSide, sfSquadsPerSide, DS_VARIANTS, SF_NET_FORMAT } from './sfmodes.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);

@@ -5,7 +5,7 @@
 import { db } from '../gamedata.js';
 import { coverHit } from './sfordnance.js';
 import { cruiseSpeed } from './sfcruise.js';
-import { sfCraftFlight } from './starfighterdefs.js';
+import { sfCraftFlight } from './sfdefs.js';
 import { HARDCORE, hardcoreOn } from './sfhardcore.js';
 
 // Speed is the speed into the surface, not along it: `from` is the least that hurts, taking `least` of the craft's
@@ -108,7 +108,7 @@ export function crash(world, u, speed, slack = 0) {
   return true;
 }
 
-// An AI starfighter flies into ships, stations and rocks as a pilot's craft does (battlefrontflight.js): its path this
+// An AI starfighter flies into ships, stations and rocks as a pilot's craft does (sfflight.js): its path this
 // step, out to its nose, is traced against the hull of what is near it (meshStepNormal; the ships, stations and rocks of
 // its cell, then the map's other rocks: coverHit). Where it meets one it stops just off the surface, turned along it,
 // slowed as a pilot is (a glancing brush hardly at all), and hurt by crash() as a pilot is.
@@ -124,7 +124,7 @@ export function crashAI(world, u) {
     fy = Math.sin(u.heading) * cp,
     fz = Math.sin(u.pitch || 0),
     b = u.model?.box,
-    // (as far ahead of its middle as the pilot's nose probe: battlefrontflight.js noseFwd)
+    // (as far ahead of its middle as the pilot's nose probe: sfflight.js noseFwd)
     nose = b ? Math.max(3.2, Math.min(7.2, (b.max.y - b.min.y) * 0.5 * (u.scale || 1) * 0.54)) : 5,
     x1 = u.x + fx * nose,
     y1 = u.y + fy * nose,

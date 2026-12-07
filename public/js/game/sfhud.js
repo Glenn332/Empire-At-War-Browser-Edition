@@ -5,15 +5,15 @@ import { ALT_FIRE } from './sfaltfire.js';
 import { HEAT } from './sfheat.js';
 import { displayName, seconds } from './sfnotices.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { playerLeadPoint, playerMissileLeadPoint, showsMissileLead } from './fotgflightai.js';
-import { drawIonView } from './ioneffect.js';
+import { playerLeadPoint, playerMissileLeadPoint, showsMissileLead } from './sfdogfightai.js';
+import { drawIonView } from './sfion.js';
 import { drawFit, drawRow, fitText } from './hudtext.js';
 import { drawTopBar, topBarKey } from './sftopbar.js';
 import { keysText } from './keybinds.js';
-import { TURN_AT_SPEED } from './starfighterdefs.js';
-import { CINE_SHOTS } from './cinecams.js';
+import { TURN_AT_SPEED } from './sfdefs.js';
+import { CINE_SHOTS } from './sfcinecams.js';
 import { HARDCORE } from './sfhardcore.js';
-import { MISSILE_LEAD } from './cockpitscopes.js';
+import { MISSILE_LEAD } from './sfcockpitscopes.js';
 
 const _v = new THREE.Vector3();
 const _proj = new THREE.Vector3();
@@ -506,7 +506,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
 
     const cx = width * 0.5;
     const cy = height * 0.5;
-    // The edges of the view darken under the strain of a long hard turn (flightfeel.js). The middle stays clear to aim.
+    // The edges of the view darken under the strain of a long hard turn (sfflightfeel.js). The middle stays clear to aim.
     const strain = state.cutsceneOnly || !(fighter && !fighter.hyper) ? 0 : state.strain || 0;
     if (strain > 0.02) {
       const far = Math.hypot(cx, cy),
@@ -1651,7 +1651,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       const ab = Math.round(flightInput.afterburner * 100);
       const stats = [
         { text: `SPD ${spd}`, widest: 'SPD 000', color: state.cruise > 0.05 ? '#6bd6ff' : '#e4f5ff' },
-        // (gold at the best-turn notch: playerflight.js stepThrottle)
+        // (gold at the best-turn notch: sfplayerflight.js stepThrottle)
         { text: `THR ${throt}%`, widest: 'THR 100%', color: flightInput.notch && flightInput.throttle === TURN_AT_SPEED.bestThrottle ? '#ffd86b' : '#9dd4ee' },
         { text: `BOOST ${ab}%`, widest: 'BOOST 100%', color: flightInput.boosting ? '#ff9f1c' : '#f2c96b' }
       ];

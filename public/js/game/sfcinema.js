@@ -1,5 +1,5 @@
 // The Starfighter modes' cutscene camera: a small set of framed shots, and a director that picks one for each moment.
-// Only this page's camera: what happens is decided by the battle (starfighterending.js, starfighterfleet.js), and the
+// Only this page's camera: what happens is decided by the battle (sfending.js, sffleet.js), and the
 // shots only choose where to look from, so each player of a multiplayer battle may see it from a different seat.
 //
 // A shot is { style, unit, other, radius, side, at, dur } (unit: what it is about; other: what lies beyond it). Styles:
@@ -225,7 +225,7 @@ export function directShots(world, shots, end) {
   return out;
 }
 
-// The opening of a battle, as the pilots of `team` see it, `dur` seconds long (starfightermode.js MODE_RULES). Each side
+// The opening of a battle, as the pilots of `team` see it, `dur` seconds long (sfmode.js MODE_RULES). Each side
 // sees its own fleet first. Fleet Battle: the place their first ship comes out, wide; the other side's fleet arriving;
 // then each command ship coming in. Flash Action: the same, but ending on their squadrons coming in with the enemy
 // beyond. Deep Strike: the raiders see the target far off, their squadrons drop in, and one of them heads for
@@ -299,7 +299,7 @@ export function openingShots(world, mode, team, dur) {
     foe = arriving(theirs);
   if (mode.kind === 'bf2_fleet_battle' && own.length) {
     // Fleet Battle: our first ship out, wide; the enemy fleet coming in; then each command ship's arrival as it
-    // happens (bf2fleet.js brings them in last, one side's after the other's), or else our last ship's.
+    // happens (sffleetbattle.js brings them in last, one side's after the other's), or else our last ship's.
     const cmds = [...own, ...foe].filter(u => u.sfSlot?.cls === 'command').sort((a, b) => outAt(a) - outAt(b));
     const ends = cmds.length ? cmds : [own[own.length - 1]];
     const enemy = foe[Math.min(foe.length - 1, 1)] || foe[0];

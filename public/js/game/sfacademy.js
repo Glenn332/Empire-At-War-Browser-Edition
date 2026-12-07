@@ -1,7 +1,7 @@
 // Flight Academy: flying lessons, alone, in one craft of each game. The battle side (StarfighterMode's methods, mixed
 // in like the other modes'): the pilot's Hangar ship arriving, a target ship that does not shoot back, one drone
 // fighter that does not shoot, and a craft that cannot be destroyed. The lessons themselves run on the pilot's page
-// (flightacademyui.js), which calls academyStep's helpers here as each one is reached. Solo only: it never runs on the
+// (sfacademyui.js), which calls academyStep's helpers here as each one is reached. Solo only: it never runs on the
 // battle thread or in multiplayer (sfbattlelink.js wantsThread).
 
 import { db } from '../gamedata.js';

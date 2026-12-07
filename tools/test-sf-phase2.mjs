@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three/build/three.module.js';
-import { PlayerFlightInput } from '../public/js/game/playerflight.js';
-import { BattlefrontHUD } from '../public/js/game/battlefronthud.js';
+import { PlayerFlightInput } from '../public/js/game/sfplayerflight.js';
+import { BattlefrontHUD } from '../public/js/game/sfhud.js';
 import { ChaseView } from '../public/js/game/chaseview.js';
 import { directState } from '../public/js/game/sim.js';
 import { applyDirect } from '../public/js/game/spacebattlehooks.js';
@@ -43,7 +43,7 @@ assert(fi.afterburner > abBefore, 'afterburner recharges below 100% throttle');
 // Each class of craft has its own afterburner: multirole the most, then interceptors, then bombers, all 20% more than
 // before, and it comes back 10% slower.
 {
-  const { boostTankOf } = await import('../public/js/game/starfighterdefs.js');
+  const { boostTankOf } = await import('../public/js/game/sfdefs.js');
   const near = (a, b, why) => assert(Math.abs(a - b) < 1e-9, `${why} (${a}, ${b})`);
   for (const n of ['X-Wing', 'Z-95_Headhunter_Rebel', 'TIE_Fighter', 'TIE_Defender', 'Pirate_Fighter']) near(boostTankOf(n), 1.38, `${n} is multirole`);
   for (const n of ['A-Wing', 'V-wing_Fighter_R', 'TIE_Interceptor', 'TIE_Phantom', 'Starviper_Fighter']) near(boostTankOf(n), 1.2, `${n} is an interceptor`);

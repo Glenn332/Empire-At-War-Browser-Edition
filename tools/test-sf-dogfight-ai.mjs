@@ -11,7 +11,7 @@ import {
   findThreatFor,
   findLocalDogfightTarget,
   evaluateFotGFlightAI
-} from '../public/js/game/fotgflightai.js';
+} from '../public/js/game/sfdogfightai.js';
 
 function makeWorld() {
   return {

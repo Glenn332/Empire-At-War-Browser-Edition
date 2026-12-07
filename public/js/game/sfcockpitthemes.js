@@ -1,9 +1,9 @@
-// The cockpits a mod's craft are flown from when none of the game's own craft has one like theirs (cockpitvariants.js
+// The cockpits a mod's craft are flown from when none of the game's own craft has one like theirs (sfcockpitvariants.js
 // says which craft has which). Each is a style rather than one craft's cockpit: whose it is, how old, what it is for.
 //
 // Every one is a closed cabin. Its wall is a net of rings from the windshield back, with the same points shared by the
 // panels, the windows and the frames around them, so there is nowhere for a gap to open, whichever way a pilot looks.
-// The panels of the net that are not windows are solid. cockpitview.js makes the parts all cockpits have (the dashboard,
+// The panels of the net that are not windows are solid. sfcockpitview.js makes the parts all cockpits have (the dashboard,
 // its screens, the seat, the targeting computer) and calls buildTheme for the rest.
 
 import * as THREE from '../../vendor/three/build/three.module.js';

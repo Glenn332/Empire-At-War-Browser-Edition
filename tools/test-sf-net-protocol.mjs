@@ -11,7 +11,7 @@ globalThis.removeEventListener ||= () => {};
 const { SfNet } = await import('../public/js/game/sfnet.js');
 const { SfNotices } = await import('../public/js/game/sfnotices.js');
 const { ASK_EVERY, HOST_QUIET, MOVE_FIRST } = await import('../public/js/game/sfnetwire.js');
-const { SF_NET_FORMAT } = await import('../public/js/game/starfightermodes.js');
+const { SF_NET_FORMAT } = await import('../public/js/game/sfmodes.js');
 
 const SEED = 0xdeadbeef;
 const session = () => {

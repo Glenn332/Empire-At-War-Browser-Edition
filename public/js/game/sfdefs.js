@@ -650,7 +650,7 @@ export const STARFIGHTER_PROFILES = {
   }
 };
 
-// The radius of the sphere a shot must touch to hit each base craft (shipscale.js sfCraftBall of its model), by flight
+// The radius of the sphere a shot must touch to hit each base craft (sfshipscale.js sfCraftBall of its model), by flight
 // profile. A mod's craft takes its profile's: the size of a mod's model, and its wingspan, would otherwise make the
 // craft of one side bigger targets than the base game's craft of the same role are.
 const SF_BALL = {
@@ -864,11 +864,11 @@ export function starfighterHasSFoils(unitOrType) {
   return /X[-_ ]?WING|B[-_ ]?WING|V[-_ ]?WING|ARC[-_ ]?170/.test(n);
 }
 
-// How an AI pilot's craft flies in the Starfighter modes: as a player's of the same class does (battlefrontflight.js).
+// How an AI pilot's craft flies in the Starfighter modes: as a player's of the same class does (sfflight.js).
 // `pace` its full throttle against its top speed, `floor` its slowest against that, `up` and `down` how fast it gains
 // and sheds speed (shares of its whole range of speed a second: a player's crosses nine tenths of it in about 8.8
 // damp seconds speeding up and 11.9 slowing down), and `yaw` how fast it turns at full throttle (radians a second). Its pilot's skill decides how much of
-// that turn it uses (fotgflightai.js).
+// that turn it uses (sfdogfightai.js).
 // How well a craft turns at a share `s` of its top speed (full throttle, no boost), as a multiple of its turn rates, in
 // the Starfighter modes: best at `best` a little past half speed, `slow` at its slowest and `top` at top speed, and
 // worse past that (cruising) down to `fast` at `fastAt` times top speed. It follows the craft's speed, not

@@ -7,7 +7,7 @@ import { floorAt } from './sffloor.js';
 import { cruiseSpeed, stepCruise } from './sfcruise.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { useAbility } from './abilities.js';
-import { skillOf } from './aidifficulty.js';
+import { skillOf } from './sfdifficulty.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
 import {
   evaluateFotGFlightAI,
@@ -16,8 +16,8 @@ import {
   formationOffset,
   shipRoleProfile,
   SHIP_ROLE
-} from './fotgflightai.js';
-import { sfCraftFlight, sfTurnAtSpeed, starfighterCapabilities, SF_ACCEL } from './starfighterdefs.js';
+} from './sfdogfightai.js';
+import { sfCraftFlight, sfTurnAtSpeed, starfighterCapabilities, SF_ACCEL } from './sfdefs.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // The piloted craft's own soft altitude leash, widened with the AI's for a Fleet Battle (setPlayerZLeash).

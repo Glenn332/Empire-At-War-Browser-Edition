@@ -1,5 +1,5 @@
 // Where a starfighter's engines are, read from its model: the points the Starfighter modes draw a craft's engine
-// plumes and afterburner flares at (render.js, through engineNozzlesForUnit in starfighterdefs.js). Points are in the
+// plumes and afterburner flares at (render.js, through engineNozzlesForUnit in sfdefs.js). Points are in the
 // craft's own frame before its scale: x forward, y to its left, z up (as Unit.localOf).
 //
 // A model's engines are the first of these it has, leaving out effects the game's files do not have:

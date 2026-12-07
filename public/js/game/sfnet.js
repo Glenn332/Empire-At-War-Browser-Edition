@@ -13,7 +13,7 @@
 //   host, which puts the host's copy of the fighter where the pilot has it and fires its guns from there.
 // It goes over the same lobby relay and direct links as the lockstep game (net.js); a battle that takes late
 // joiners stays open on the relay (multiplayer.js does not lock it).
-import { sfPilotsPerSide, sfSquadsPerSide, SF_NET_FORMAT } from './starfightermodes.js';
+import { sfPilotsPerSide, sfSquadsPerSide, SF_NET_FORMAT } from './sfmodes.js';
 import { toMainMenu } from './transit.js';
 import { GIVE_UP, LINK, READY_EVERY } from './sfnetwire.js';
 import { CHAT_MAX } from './netgame.js';
@@ -201,7 +201,7 @@ export function seatPilots(rows, cap, humanCap = cap) {
   return out;
 }
 
-// The link a host-run battle's scoreboard votes on the next battle over (starfighterscoreboard.js). The host starts the
+// The link a host-run battle's scoreboard votes on the next battle over (sfscoreboard.js). The host starts the
 // next one on the same room, and every pilot with a seat in it loads it at the same time, as from the lobby. A page
 // with no seat joins it once it is being fought.
 export function sfNetLink(game) {

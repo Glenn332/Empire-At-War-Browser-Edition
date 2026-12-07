@@ -21,7 +21,7 @@ export const SHIP_MARKS = {
   sfNoHp: [SENT, 'its hull takes every hit: its hardpoints are not there to be shot'],
   sfInvincible: [SENT, 'nothing hurts it'],
   sfSystems: [SENT, "a Deep Strike target's key systems: its shield generators and engines, or a Starbase's fighter bays and shield generators"],
-  sfIonOnly: [SENT, "a craft's only guns are ion cannons, worked out when first asked (starfighterdefs.js)"],
+  sfIonOnly: [SENT, "a craft's only guns are ion cannons, worked out when first asked (sfdefs.js)"],
   sfIonAt: [SENT, 'when ion fire last caught a craft, and until when it cannot be ioned again (sfIonSafe)'],
   sfIonSafe: [SENT],
   sfSelfHealed: [SENT, 'how much hull a Hero has healed on itself (at most half its hull)'],
@@ -65,7 +65,7 @@ export const SHIP_MARKS = {
   sfVz: [HERE],
   sfYaw: [HERE],
   sfHitBy: [HERE, 'the human players who have hit it, and when'],
-  sfHpClaims: [HERE, "which squadron is attacking each of its hardpoints (fotgflightai.js), and a squadron's own (sfStrikeHp)"],
+  sfHpClaims: [HERE, "which squadron is attacking each of its hardpoints (sfdogfightai.js), and a squadron's own (sfStrikeHp)"],
   sfStrikeHp: [HERE],
   // Each page's own: not sent.
   sfPiloted: [HERE, "a craft a person has flown (its loss is a pilot's death)"],

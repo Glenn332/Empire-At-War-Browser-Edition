@@ -1,6 +1,6 @@
-// Which of our cockpits (cockpitview.js builds them) a craft is flown from. Every craft has one:
+// Which of our cockpits (sfcockpitview.js builds them) a craft is flown from. Every craft has one:
 //   1. CRAFT names it, for the base game's oddly named craft and for every craft the faction table (sffactions.js)
-//      takes from a mod: a craft of ours that shares its cockpit, else the style (cockpitthemes.js) of its makers.
+//      takes from a mod: a craft of ours that shares its cockpit, else the style (sfcockpitthemes.js) of its makers.
 //   2. else its name says what it is (an X-wing, a TIE of some sort, ...), matched as whole words: a mod's "Mankvim
 //      Interceptor" is no TIE Interceptor.
 //   3. else what it flies as (its archetype or kind, sffactions.js) and whose it is.
@@ -27,7 +27,7 @@ export const COCKPITS = [
   'rebel_vwing',
   'rebel_z95',
   'rebel_falcon',
-  // styles for the mods' craft (cockpitthemes.js)
+  // styles for the mods' craft (sfcockpitthemes.js)
   'gen_droid',
   'gen_separatist',
   'gen_republic',

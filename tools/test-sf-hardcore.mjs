@@ -1,7 +1,7 @@
 // Hardcore (sfhardcore.js): when it is on, what a blaster hit on a bare hull and a crash do, the AI row it flies, and
 // its name in the AI lists.
 import assert from 'node:assert/strict';
-import { DIFFICULTY, opponentDifficulty } from '../public/js/game/aidifficulty.js';
+import { DIFFICULTY, opponentDifficulty } from '../public/js/game/sfdifficulty.js';
 import { HARDCORE, hardcoreOn, hardcoreHull, killable } from '../public/js/game/sfhardcore.js';
 import { crashShare, crashTakes } from '../public/js/game/sfcrash.js';
 

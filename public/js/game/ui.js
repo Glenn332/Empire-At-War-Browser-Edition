@@ -13,10 +13,10 @@ import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState, PILOT_HANDOVER_S } from './sim.js';
 import { ids } from './commands.js';
 import { encodeDirectState } from './spacebattlehooks.js';
-import { showLiveScoreboard, hideLiveScoreboard } from './starfighterscoreboard.js';
+import { showLiveScoreboard, hideLiveScoreboard } from './sfscoreboard.js';
 import { CommandBar } from './hud.js';
 import { ACTIONS, pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, actionAllowed } from './keybinds.js';
-import { AcademyLessons } from './flightacademyui.js';
+import { AcademyLessons } from './sfacademyui.js';
 // The flight keys that are held rather than pressed (keybinds.js FLIGHT_*)
 // Seconds left on a battle clock that are called out; how often (ms) a tail and leaving the battle sound at most, and
 // how long a craft must sit on the pilot's tail first.
@@ -58,18 +58,18 @@ import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './p
 import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { hardcoreOn } from './sfhardcore.js';
-import { PlayerFlightInput, playerPhysicsForShip, shipHasSFoils } from './playerflight.js';
+import { PlayerFlightInput, playerPhysicsForShip, shipHasSFoils } from './sfplayerflight.js';
 import { cruiseShare, cruiseSpeed } from './sfcruise.js';
 import { HEAT, gunsLocked, heatOf } from './sfheat.js';
 import { sfAltFire } from './sfaltfire.js';
-import { boostTankOf, sfCraftFlight, starfighterCapabilities } from './starfighterdefs.js';
+import { boostTankOf, sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
 import { SF_HERO_RULES, heroAbilityView, heroAbilityBlock } from './sfheroabilities.js';
-import { FlightFeel } from './flightfeel.js';
-import { BattlefrontHUD } from './battlefronthud.js';
+import { FlightFeel } from './sfflightfeel.js';
+import { BattlefrontHUD } from './sfhud.js';
 import { actionNear, directShots, followUp, frameShot, openingShots, seen } from './sfcinema.js';
-import { HangarPicker } from './hangarpicker.js';
+import { HangarPicker } from './sfhangar.js';
 import { activeLoadScreen } from './loadscreen.js';
-import { sbfLog, sbfWarn, sbfThrottle } from './battlefrontlog.js';
+import { sbfLog, sbfWarn, sbfThrottle } from './sflog.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
 import { spaceBarWidth } from './healthbars.js';
@@ -1786,7 +1786,7 @@ export class UI {
       if (this.sfEndCutscene) {
         const ec = this.sfEndCutscene;
         ec.elapsed += dt;
-        // One shot after another (starfighterending.js, framed by sfcinema.js).
+        // One shot after another (sfending.js, framed by sfcinema.js).
         const shots = ec.shots || [];
         let shot = shots[0],
           i = 0;
@@ -2575,7 +2575,7 @@ export class UI {
         ? Math.min(0.7, Math.atan2(lockedHp ? 65 : Math.max(locked.hitRadius || 0, locked.visualRadius || 0) * 0.85, Math.max(20, lockedDist)))
         : 0;
       const lockCone = (20 * Math.PI) / 180 + lockedAngPad;
-      // Whether a torpedo could be locked on from here, which the cockpit's targeting computers show (cockpitscopes.js).
+      // Whether a torpedo could be locked on from here, which the cockpit's targeting computers show (sfcockpitscopes.js).
       // False without a guided torpedo left to fire.
       this.torpInRange = !!(!isMissileShip && capsNow.canTorp && locked && lockedPos && (this.torpAmmo ?? 0) > 0 && lockedDist <= torpLockMaxRange);
       if (

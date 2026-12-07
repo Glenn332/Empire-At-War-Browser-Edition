@@ -92,7 +92,7 @@ export function showSeismic(world, { x, y, z, radius, proj }) {
 
 export const isHeroCraft = u => u?.type?._sfKind === 'hero';
 
-// A Hero craft's abilities, held to SF_HERO_RULES (starfighterfleets.js calls it for each Hero craft it readies).
+// A Hero craft's abilities, held to SF_HERO_RULES (sfstats.js calls it for each Hero craft it readies).
 export function boundHeroAbilities(u) {
   if (!isHeroCraft(u) || !u.abilities?.length) return;
   for (const st of u.abilities) if (SF_HERO_RULES[st.def.kind]) st.def = boundDef(st.def);
@@ -113,7 +113,7 @@ export function heroAbilityNames(key) {
 }
 
 // The abilities the Hero Ability key fires, in the order it tries them.
-// Only the Hero itself has them: its squadron's leader (starfighterfleets.js heroLead), not its wingmen.
+// Only the Hero itself has them: its squadron's leader (sfstats.js heroLead), not its wingmen.
 export function heroAbilities(u) {
   if (!u?.abilities?.length) return [];
   const lead = u.squad?.heroLead;

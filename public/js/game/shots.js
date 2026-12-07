@@ -145,7 +145,7 @@ export class Shot {
     this.missile = made.missile;
     // (the starfighter modes: see sfordnance.js, sfhits.js and sfnet.js)
     this.cover = made.cover || false;
-    // (how much bigger a fleet gun's shot and its effects are drawn: shipscale.js sfWeaponVfx)
+    // (how much bigger a fleet gun's shot and its effects are drawn: sfshipscale.js sfWeaponVfx)
     this.vfx = made.vfx || 1;
     this.guide = made.guide || 0;
     // (a Fleet Battle lane ship's bolt: World.shotStrike tests it only against fighters and the ship it was fired at)
