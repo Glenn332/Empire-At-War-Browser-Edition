@@ -6,7 +6,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontFamily } from '../fonts.js';
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
@@ -631,11 +631,7 @@ export class CommandBar {
     info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - help.y - 4) + 'px');
     side.style.right = 2 * s + 'px';
     side.style.top = 61 * s + 'px';
-    for (const b of Object.values(this.heroBars)) {
-      b.el.style.transform = `scale(${s})`;
-      // paint the frame again at the new device scale
-      if (b.k && Math.abs(b.k - s * (devicePixelRatio || 1)) > 1e-4) b.sig = '';
-    }
+    this.zoomHeroBars(s);
   }
 
   place(node, name, pad = 0) {
@@ -2266,6 +2262,94 @@ export class CommandBar {
     this.ui.r.rig.y = h.e.y;
   }
 
+  // The hero bars scale by zoom like the command bar (placeHudRoot): a transform scaled them as a group, painted at its
+  // fraction of a device pixel and filtered again.
+  zoomHeroBars(s) {
+    for (const b of Object.values(this.heroBars || {})) {
+      Object.assign(b.el.style, { transform: '', zoom: s });
+      // paint the frame again at the new device scale
+      if (b.k && Math.abs(b.k - s * (devicePixelRatio || 1)) > 1e-4) b.sig = '';
+      else this.queueHeroSnap(b);
+    }
+  }
+
+  queueHeroSnap(bar) {
+    (this._heroSnapQueue ||= new Set()).add(bar);
+    if (this._heroSnapFrame) return;
+    this._heroSnapFrame = requestAnimationFrame(() => {
+      this._heroSnapFrame = 0;
+      for (const b of this._heroSnapQueue) this.snapHeroBar(b);
+      this._heroSnapQueue.clear();
+    });
+  }
+
+  // The frame canvas, already drawn at device scale, is laid on whole device pixels; the rings, portraits and hover
+  // frames are drawn from the atlas at the device pixels their quads cover (atlasLayer) and shown one to one, not
+  // stretched from their atlas size.
+  snapHeroBar(bar) {
+    const el = bar.el;
+    if (!el.isConnected || !el.getClientRects().length) return;
+    const pr = devicePixelRatio || 1,
+      unit = (el.currentCSSZoom || 1) * pr,
+      o = el.getBoundingClientRect(),
+      ox = o.left * pr,
+      oy = o.top * pr;
+    if (!(unit > 0)) return;
+    for (const node of el.children) {
+      if (node._heroPlate) {
+        const { edge, near, top } = node._heroPlate,
+          x = edge === 'right' ? Math.round(ox - near * unit) : Math.round(ox + near * unit),
+          y = Math.round(oy + top * unit);
+        Object.assign(node.style, {
+          [edge]: (edge === 'right' ? ox - x : x - ox) / unit + 'px',
+          top: (y - oy) / unit + 'px',
+          width: node.width / unit + 'px',
+          height: node.height / unit + 'px'
+        });
+        continue;
+      }
+      if (!node._h) continue;
+      const slot = node.getBoundingClientRect(),
+        sx = slot.left * pr,
+        sy = slot.top * pr;
+      for (const layer of node.children) {
+        const look = iconSource(layer._heroUrl);
+        if (!look || !layer._heroBox) continue;
+        // back to the box the slot gives it
+        Object.assign(layer.style, { inset: layer._heroBox, width: '', height: '', backgroundImage: css(layer._heroUrl), backgroundSize: '' });
+        const r = layer.getBoundingClientRect(),
+          dx = r.left * pr,
+          dy = r.top * pr,
+          w = r.width * pr,
+          h = r.height * pr;
+        if (!(w > 0) || !(h > 0)) continue;
+        const key = [look.name, w.toFixed(3), h.toFixed(3), (dx % 1).toFixed(3), (dy % 1).toFixed(3)].join('|'),
+          cache = (CommandBar.heroArt ||= new Map());
+        let url = cache.get(key);
+        if (url === undefined) {
+          const art = atlasLayer(look.name, ((dx % 1) + 1) % 1, ((dy % 1) + 1) % 1, w, h);
+          url = art ? art.canvas.toDataURL() : '';
+          if (cache.size > 400) cache.clear();
+          cache.set(key, url);
+        }
+        if (!url) continue;
+        const x0 = Math.floor(dx),
+          y0 = Math.floor(dy),
+          cw = Math.ceil(dx + w) - x0,
+          ch = Math.ceil(dy + h) - y0;
+        Object.assign(layer.style, {
+          inset: 'auto',
+          left: (x0 - sx) / unit + 'px',
+          top: (y0 - sy) / unit + 'px',
+          width: cw / unit + 'px',
+          height: ch / unit + 'px',
+          backgroundImage: css(url),
+          backgroundSize: '100% 100%'
+        });
+      }
+    }
+  }
+
   heroRow(side, list) {
     const bar = this.heroBars[side],
       shell = this.heroShells[side],
@@ -2308,6 +2392,7 @@ export class CommandBar {
         const near = good ? -(plate.rect.x + plate.rect.w) : plate.rect.x;
         cv.style.cssText = `position:absolute;${edge}:${near}px;top:${-(plate.rect.y + plate.rect.h)}px;width:${plate.rect.w}px;height:${plate.rect.h}px`;
         bar.el.appendChild(cv);
+        cv._heroPlate = { edge, near, top: -(plate.rect.y + plate.rect.h) };
       }
       list.forEach((h, i) => {
         const id = `hero_slot_${side}${String(i).padStart(2, '0')}`,
@@ -2325,6 +2410,7 @@ export class CommandBar {
         face.style.cssText = `inset:${inset}%;background-image:${css(faceUrl)}`;
         ring.style.backgroundImage = css(ringUrl);
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
+        for (const layer of [ring, face, over]) layer._heroUrl = layer.style.backgroundImage.match(/^url\("?(.*?)"?\)$/)?.[1] || '';
         // The engine draws the ring and the portrait at their texture sizes times the slot's Scale, centred on the
         // slot, not the portrait at Scale of a slot-sized ring: the stock 52px ring and 48px portrait give a slightly
         // smaller ring and a portrait that nearly fills it.
@@ -2336,6 +2422,8 @@ export class CommandBar {
             faceH = (ringH * f.h) / r.h;
           ring.style.inset = over.style.inset = `${(m.rect.h - ringH) / 2}px ${(m.rect.w - ringW) / 2}px`;
           face.style.inset = `${(m.rect.h - faceH) / 2}px ${(m.rect.w - faceW) / 2}px`;
+          for (const layer of [ring, face, over]) layer._heroBox = layer.style.inset;
+          this.queueHeroSnap(bar);
         });
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
         // The encyclopedia popup the unit buttons show, not a native title, for every hero icon, own or not.
@@ -2360,6 +2448,7 @@ export class CommandBar {
         d._h = h;
         bar.el.appendChild(d);
       });
+      this.queueHeroSnap(bar);
     }
     let slot = 0;
     for (const d of bar.el.children) {
