@@ -80,6 +80,7 @@ export class GalacticBar extends CommandBar {
     this.root.style.translate = hudCornerShift(this.scale, width, height);
     this.root.style.setProperty('--slack', Math.max(0, innerHeight / this.scale - 768) + 'px');
     this.queuePlateSnap();
+    this.snapAllArt();
     for (const b of Object.values(this.heroBars || {})) {
       b.el.style.transform = `scale(${this.scale})`;
       // paint the frame again at the new device scale
