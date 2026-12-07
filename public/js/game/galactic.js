@@ -4155,7 +4155,10 @@ export class GalacticGame {
       storyMoviesDone(this.story);
       this.pendingBattle?.tick?.();
     }
-    planetClock.value = (planetClock.value + real) % 28800;
+    // Shader time (scrolling backdrops, planet clouds, UV scroll) stops with the galaxy on pause, as model
+    // animation does, unless the game constants ask for animation during the pause.
+    if (!this.paused || db.constants.bool('Animate_During_Galactic_Mode_Pause', false))
+      planetClock.value = (planetClock.value + real) % 28800;
     if (this.pendingLinkedTactical && !this.battle?.linked) return;
     this.cullPlanets();
     const running = !this.paused && !this.over && !this.storyMovie?.pausesMode;
