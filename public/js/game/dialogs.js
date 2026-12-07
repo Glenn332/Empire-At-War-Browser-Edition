@@ -785,19 +785,21 @@ const pieceImage = url => {
   }
   return pieceImages.get(url);
 };
-function joinedButton(L, M, R, w, h, lw, rw) {
-  const key = [L?.url, M.url, R?.url, w, h, lw, rw].join('|');
+// Drawn at the dialog's device scale (kx, ky device pixels per dialog unit), so the page shows it pixel for pixel.
+function joinedButton(L, M, R, w, h, lw, rw, kx, ky) {
+  kx = Math.max(0.25, Math.round(kx * 1e4) / 1e4);
+  ky = Math.max(0.25, Math.round(ky * 1e4) / 1e4);
+  const key = [L?.url, M.url, R?.url, w, h, lw, rw, kx, ky].join('|');
   if (joined.has(key)) return joined.get(key);
   if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
   const parts = [L, M, R].map(p => p && pieceImage(p.url));
   if (parts.some(p => p && !(p.complete && p.naturalWidth))) return null;
-  const k = 3,
-    cv = document.createElement('canvas');
-  cv.width = Math.max(1, Math.round(w * k));
-  cv.height = Math.max(1, Math.round(h * k));
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(w * kx));
+  cv.height = Math.max(1, Math.round(h * ky));
   const g = cv.getContext('2d'),
-    a = L ? Math.round(lw * k) : 0,
-    b = R ? cv.width - Math.round(rw * k) : cv.width;
+    a = L ? Math.round(lw * kx) : 0,
+    b = R ? cv.width - Math.round(rw * kx) : cv.width;
   g.imageSmoothingQuality = 'high';
   g.drawImage(parts[1], a, 0, Math.max(0, b - a), cv.height);
   if (parts[0]) g.drawImage(parts[0], 0, 0, a, cv.height);
@@ -904,10 +906,13 @@ export async function openDialog(
   el.style.height = dlg.h + 'px';
   veil.appendChild(el);
   if (at) el.style.transformOrigin = '0 0';
-  let layoutVersion = 0;
+  let layoutVersion = 0,
+    deviceScale = [1, 1];
   const fit = () => {
     const sy = stretch ? innerHeight / 768 : Math.min(innerHeight / 768, innerWidth / 1024),
       sx = stretch ? innerWidth / 1024 : sy;
+    const dpr = globalThis.devicePixelRatio || 1;
+    deviceScale = [sx * dpr, sy * dpr];
     el.style.transform = at
       ? `scale(${sx},${sy}) translate(${at[0] - 512}px, ${at[1] - 384}px)`
       : `translate(-50%, -50%) scale(${sx},${sy})`;
@@ -919,6 +924,7 @@ export async function openDialog(
       for (const node of [el, ...el.querySelectorAll('*')]) {
         const f = node._legacyFont;
         if (f) styleText(node, font(f.controlId, f.kind, false, f.dialogId));
+        node._buttonLayout?.();
       }
       return;
     }
@@ -973,7 +979,7 @@ export async function openDialog(
           R = caps['Right' + st];
         if (!M) return '';
         if (nativeFonts && !M.atlas) return `url(${M.url}) left top / 100% 100% no-repeat`;
-        const joined = joinedButton(L, M, R, parseFloat(d.style.width) || c.w, bh, lw, rw);
+        const joined = joinedButton(L, M, R, parseFloat(d.style.width) || c.w, bh, lw, rw, deviceScale[0], deviceScale[1]);
         if (joined) return `url(${joined}) left top / 100% 100% no-repeat`;
         return `${L ? `url(${L.url}) left top / ${lw}px 100% no-repeat, ` : ''}${R ? `url(${R.url}) right top / ${rw}px 100% no-repeat, ` : ''}url(${M.url}) ${lw}px top / calc(100% - ${lw + rw}px) 100% no-repeat`;
       };
@@ -990,6 +996,7 @@ export async function openDialog(
       };
       layout();
       if (nativeFonts) d._nativeReflow = layout;
+      else d._buttonLayout = layout;
       const t = document.createElement('span');
       t.textContent = text;
       d.appendChild(t);
