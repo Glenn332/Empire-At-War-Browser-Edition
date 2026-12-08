@@ -3605,26 +3605,15 @@ export class GalacticGame {
     if (pl.owner !== fleet.owner && this.story?.invasionBounced?.(pl)) return false;
     if (pl.owner !== fleet.owner) {
       if (!pl.garrison.length && !pl.groundStructures.length) {
-        const ids = troops.map(u => u.gid);
-        if (this.net) {
-          const former = pl.owner;
-          this.story?.captureBaseCleanup(pl, fleet.owner);
-          this.applyResult({ mode: 'land', planet: p, sides: [fleet.owner, former], participants: ids, alive: ids, winner: 'attacker' });
-          this.galacticBattleChanged();
-          this.ai?.invalidate();
-          this.syncFleetViews();
-          return true;
-        }
-        const snap = snapshotGalaxy(this.galaxy);
-        snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
-        stageStart({
-          mode: 'galactic',
-          players: [],
-          teamFactions: [],
-          campaign: this.galaxy.campaign.name,
-          restore: snap,
-          result: { mode: 'land', planet: p, sides: [fleet.owner, pl.owner], participants: ids, alive: ids, winner: 'attacker' }
-        });
+        // An undefended planet changes hands at once, as in the original game: no battle to load and no reload of the
+        // galaxy, which would show the loading screen for every capture.
+        const ids = troops.map(u => u.gid),
+          former = pl.owner;
+        this.story?.captureBaseCleanup(pl, fleet.owner);
+        this.applyResult({ mode: 'land', planet: p, sides: [fleet.owner, former], participants: ids, alive: ids, winner: 'attacker' });
+        this.galacticBattleChanged();
+        this.ai?.invalidate();
+        this.syncFleetViews();
       } else {
         if (!pl.type.str('Land_Tactical_Map').trim()) return false;
         this.battles.engage(p, fleet.owner, pl.owner, 'land', { invasionIds: troops.map(u => u.gid), raid });
