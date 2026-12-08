@@ -827,6 +827,26 @@ function cheatsBox(dlg, st) {
   });
 }
 
+// the host may keep every playable faction nobody took in the conquest, run by the computer; it sits under Hot join
+function everyFactionBox(dlg, st) {
+  const hot = dlg.ctl('IDC_SWR_HOT_JOIN');
+  if (!hot) return;
+  if (!dlg.ctl('IDC_SWR_EVERY_FACTION'))
+    dlg.clone(
+      'IDC_SWR_HOT_JOIN',
+      'IDC_SWR_EVERY_FACTION',
+      null,
+      (parseFloat(hot.style.top) || 0) + (hot.parentNode?._top || 0) + Math.max(20, (parseFloat(hot.style.height) || 0) * 1.8)
+    );
+  dlg.setText('IDC_SWR_EVERY_FACTION', EVERY_FACTION);
+  const box = dlg.ctl('IDC_SWR_EVERY_FACTION');
+  if (box) box.title = 'Factions nobody picked stay in as computer players instead of leaving the galaxy. Bigger, slower games.';
+  dlg.check('IDC_SWR_EVERY_FACTION', !!st.everyFaction, on => {
+    st.everyFaction = on;
+  });
+}
+const EVERY_FACTION = 'All factions play (AI)';
+
 async function campaignOptions(st, campaign) {
   const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG',
     dlg = await openDialog(id, { ...SCREEN, ...popCapRowsLayout((await loadDialogs())?.dialogs.get(id)) });
@@ -888,6 +908,7 @@ async function campaignOptions(st, campaign) {
     );
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
     hotJoinBox(dlg, st);
+    everyFactionBox(dlg, st);
     popCapSliders(dlg, st);
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
@@ -914,7 +935,8 @@ async function campaignOptions(st, campaign) {
         landPopCap: 0,
         spacePopCap: 0,
         hotjoin: false,
-        cheats: false
+        cheats: false,
+        everyFaction: false
       });
       show();
     });
@@ -1149,7 +1171,8 @@ async function openStaging(args) {
     randomEvents: true,
     landPopCap: 0,
     spacePopCap: 0,
-    cheats: false
+    cheats: false,
+    everyFaction: false
   };
   const campaign = () => st.type === 'campaign';
   const SLOTS = rowsOf(dlg) || ROWS;
@@ -1802,6 +1825,7 @@ async function openStaging(args) {
       rows.push(['Battlefront mode', st.shooter ? yes : no]);
       rows.push(['Hot join', st.hotjoin ? yes : no]);
       rows.push(['Cheats', st.cheats ? yes : no]);
+      if (campaign()) rows.push([EVERY_FACTION, st.everyFaction ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -1974,7 +1998,8 @@ async function openStaging(args) {
           groundAutoResolve: st.groundAutoResolve === true,
           ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {}),
           landPopCap: st.landPopCap || 0,
-          spacePopCap: st.spacePopCap || 0
+          spacePopCap: st.spacePopCap || 0,
+          ...(st.everyFaction ? { everyFaction: true } : {})
         },
         players: seated.map(s =>
           s.kind === 'human'

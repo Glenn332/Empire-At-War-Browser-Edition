@@ -2737,8 +2737,18 @@ export class GalacticGame {
     g.humans = [...new Set(humans.map(p => key(db.faction(p.faction)?.name || p.faction)))];
     const chosen = new Set(slots.map(p => key(db.faction(p.faction)?.name || p.faction)));
     const neutral = [...db.factions.values()].find(f => f.bool('Is_Neutral'))?.name || null;
+    // Lobby option "Every faction plays": a playable faction nobody took stays in as a computer player, as in a
+    // single-player conquest, instead of leaving the galaxy (Create_Player_In_Multiplayer_Games is not asked). It plays
+    // its Basic_AI, as a computer slot does, so a faction with none has nothing to run it and keeps the old rule.
+    const everyFaction = !!opt.everyFaction && !this.setup.singlePlayerCampaign,
+      unseated = f => {
+        const t = db.faction(f);
+        return !!t && !chosen.has(key(t.name)) && t.bool('Is_Playable') && !t.bool('Is_Neutral') && !!t.str('Basic_AI');
+      },
+      fill = { human: false, difficulty: slots.find(s => !s.human && s.difficulty)?.difficulty || 'medium' };
     const absent = f => {
       const t = db.faction(f);
+      if (everyFaction && unseated(f)) return false;
       return !!t && !chosen.has(key(t.name)) && !t.bool('Create_Player_In_Multiplayer_Games', !t.bool('Is_Playable'));
     };
     const gone = new Set(this.setup.singlePlayerCampaign ? [] : g.players.filter(p => absent(p.faction)).map(p => key(p.faction)));
@@ -2772,7 +2782,7 @@ export class GalacticGame {
     for (const p of g.players) {
       // a human slot wins over an AI slot on the same faction (that faction is in g.humans either way)
       const mine = s => key(db.faction(s.faction)?.name || s.faction) === key(p.faction),
-        slot = slots.find(s => s.human && mine(s)) || slots.find(mine);
+        slot = slots.find(s => s.human && mine(s)) || slots.find(mine) || (everyFaction && unseated(p.faction) ? fill : null);
       if (!slot) continue;
       if (!slot.human && slot.difficulty) p.difficulty = slot.difficulty; // each AI slot keeps its own difficulty
       p.humanType = slot.human ? this.setup.humanTypes?.[key(p.faction)] || 'Human' : undefined;
