@@ -2115,7 +2115,7 @@ export class Renderer {
         const look = this.shotModels.lookOf(p.def);
         if (p.fxs === null) p.fxs = look && look.proxies.length ? this.startShotFx(p, look) : NO_FX;
         if (look) {
-          if (look.parts.length) this.shotModels.add(look.parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          if (look.parts.length) this.shotModels.add(this.shotModels.partsAt(look, p.age || 0), p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
         } else if (p.missile) {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadModel } from '../model.js';
+import { AnimState, animName, loadALA, loopTime } from '../ala.js';
 import { db } from '../gamedata.js';
 import { LaserBatch } from './laser.js';
 
@@ -90,8 +91,13 @@ export class Shots {
           if (!holder) {
             holder = new THREE.Group();
             loadModel(L.file)
-              .then(inst => {
-                if (inst) holder.add(inst.root);
+              .then(async inst => {
+                if (!inst) return;
+                holder.add(inst.root);
+                // the model plays its idle animation while it flies, as in the original game (a bolt's bones
+                // stretch it into a streak)
+                const idle = await Promise.resolve(loadALA(animName(L.file, 'IDLE', 0))).catch(() => null);
+                if (idle && idle.frames > 1) holder.userData.idle = new AnimState(inst, idle, { loop: true });
               })
               .catch(() => {});
             this.scene.add(holder);
@@ -99,11 +105,16 @@ export class Shots {
           // holders are pooled by model file, and projectiles sharing a model differ in Scale_Factor
           holder.scale.setScalar(L.scale);
           holder.visible = true;
-          it = { holder, file: L.file };
+          it = { holder, file: L.file, born: performance.now() };
         }
         this.live.set(s, it);
       }
       if (it.holder) {
+        const idle = it.holder.userData.idle;
+        if (idle) {
+          idle.time = ((performance.now() - it.born) / 1000) % loopTime(idle.anim);
+          idle.pose();
+        }
         const sp = Math.hypot(s.vx, s.vy) || 1e-3,
           k = Math.max(0, 1 - s.left / s.total);
         const rise = s.vz + (s.arc ? (s.arc * 4 * (1 - 2 * k) * (s.speed ?? s.w.speed)) / Math.max(1, s.total) : 0);

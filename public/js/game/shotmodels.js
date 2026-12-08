@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildModel } from '../model.js';
 import { loadALO } from '../alo.js';
+import { AnimState, animName, loadALA } from '../ala.js';
 import { loadParticles } from '../particles.js';
 import { basisOf } from '../particlesim.js';
 
@@ -28,38 +29,70 @@ export class ShotModels {
 
   async load(file) {
     const data = await loadALO(file).catch(() => null);
-    const parts = [],
-      proxies = [];
+    let parts = [],
+      frames = null,
+      fps = 0;
+    const proxies = [];
     if (data && data.isParticle) proxies.push({ name: file, x: 0, y: 0, z: 0, basis: null });
     else if (data) {
       const inst = buildModel(data);
       inst.root.updateMatrixWorld(true);
-      const byMat = new Map();
-      for (const group of inst.meshByName.values()) {
-        if (!group.parent || !group.visible) continue;
-        let shown = true;
-        for (let b = group.parent; b && b !== inst.root; b = b.parent) if (!b.visible) shown = false;
-        if (!shown) continue;
-        for (const mesh of group.children) {
-          if (!mesh.isMesh) continue;
-          let list = byMat.get(mesh.material);
-          if (!list) byMat.set(mesh.material, (list = []));
-          list.push(mesh);
-        }
-      }
-      for (const [mat, meshes] of byMat) parts.push(this.pool(mat, meshes));
+      inst.syncSkins();
       for (const px of inst.proxies) {
         if (px.hidden) continue;
         const e = px.bone.matrixWorld.elements;
         proxies.push({ name: px.name, x: e[12], y: e[13], z: e[14], basis: basisOf(e) });
       }
+      // A shot model plays its idle animation while it flies, as in the original game: a laser bolt whose bones
+      // stretch it out (a skinned bolt) is short only at the muzzle. Each frame of the loop is laid out once.
+      const idle = await Promise.resolve(loadALA(animName(file, 'IDLE', 0))).catch(() => null);
+      if (idle && idle.frames > 1) {
+        const state = new AnimState(inst, idle, { loop: true });
+        frames = [];
+        fps = idle.fps;
+        for (let frame = 0, count = Math.max(1, idle.frames - 1); frame < count; frame++) {
+          state.time = frame / fps;
+          state.pose();
+          frames.push(this.layOut(inst));
+        }
+        parts = frames[0];
+      } else parts = this.layOut(inst);
     }
     const files = await Promise.all(proxies.map(px => Promise.resolve(loadParticles(px.name)).catch(() => null)));
     const live = proxies.filter((px, i) => files[i]);
-    this.byFile.set(file, parts.length || live.length ? { parts, proxies: live } : null);
+    this.byFile.set(file, parts.length || live.length ? { parts, frames, fps, proxies: live } : null);
   }
 
-  pool(mat, meshes) {
+  // The parts of a shot model to draw at this age of the shot (its idle animation's frame).
+  partsAt(look, age) {
+    if (!look.frames) return look.parts;
+    return look.frames[Math.floor(Math.max(0, age) * look.fps) % look.frames.length];
+  }
+
+  // The model's visible meshes in its current pose, one instanced pool per material.
+  layOut(inst) {
+    const skinOf = new Map(inst.skins.map(skin => [skin.mesh, skin.mats]));
+    const byMat = new Map();
+    for (const group of inst.meshByName.values()) {
+      if (!group.parent || !group.visible) continue;
+      let shown = true;
+      for (let bone = group.parent; bone && bone !== inst.root; bone = bone.parent) if (!bone.visible) shown = false;
+      if (!shown) continue;
+      for (const mesh of group.children) {
+        if (!mesh.isMesh) continue;
+        let list = byMat.get(mesh.material);
+        if (!list) byMat.set(mesh.material, (list = []));
+        list.push(mesh);
+      }
+    }
+    const parts = [];
+    for (const [mat, meshes] of byMat) parts.push(this.pool(mat, meshes, skinOf));
+    return parts;
+  }
+
+  // skinOf: a skinned mesh's bone palette in the pose being laid out; its vertices are skinned here and then bound to
+  // the first bone alone, which the shot's material keeps at rest
+  pool(mat, meshes, skinOf = null) {
     const names = Object.keys(meshes[0].geometry.attributes).filter(k => meshes.every(m => m.geometry.attributes[k]));
     let nv = 0,
       ni = 0;
@@ -78,17 +111,26 @@ export class ShotModels {
       const g = m.geometry,
         n = g.attributes.position.count;
       _n.getNormalMatrix(m.matrixWorld);
+      const palette = skinOf && g.attributes.skinIndex ? skinOf.get(m) : null;
       for (const k of names) {
         const src = g.attributes[k],
           size = src.itemSize,
           dst = out[k];
         for (let i = 0; i < n; i++) {
           if (k === 'position') {
-            _v.fromBufferAttribute(src, i).applyMatrix4(m.matrixWorld);
+            _v.fromBufferAttribute(src, i);
+            if (palette) skinVertex(_v, palette, g.attributes.skinIndex, g.attributes.skinWeight, i, true);
+            _v.applyMatrix4(m.matrixWorld);
             _v.toArray(dst, (v0 + i) * 3);
           } else if (k === 'normal' || k === 'tangent' || k === 'binormal') {
-            _v.fromBufferAttribute(src, i).applyMatrix3(_n).normalize();
+            _v.fromBufferAttribute(src, i);
+            if (palette) skinVertex(_v, palette, g.attributes.skinIndex, g.attributes.skinWeight, i, false);
+            _v.applyMatrix3(_n).normalize();
             _v.toArray(dst, (v0 + i) * 3);
+          } else if (palette && k === 'skinIndex') dst.fill(0, (v0 + i) * size, (v0 + i + 1) * size);
+          else if (palette && k === 'skinWeight') {
+            dst.fill(0, (v0 + i) * size, (v0 + i + 1) * size);
+            dst[(v0 + i) * size] = 1;
           } else for (let c = 0; c < size; c++) dst[(v0 + i) * size + c] = src.array[i * size + c];
         }
       }
@@ -188,4 +230,23 @@ export class ShotModels {
       im.instanceMatrix.needsUpdate = true;
     }
   }
+}
+
+// A vertex (point) or direction moved by its weighted bones (palette: 4x4 column-major matrices, one per bone).
+function skinVertex(vector, palette, skinIndex, skinWeight, i, point) {
+  const x = vector.x,
+    y = vector.y,
+    z = vector.z;
+  let sx = 0,
+    sy = 0,
+    sz = 0;
+  for (let k = 0; k < 4; k++) {
+    const weight = skinWeight.getComponent(i, k);
+    if (!weight) continue;
+    const o = skinIndex.getComponent(i, k) * 16;
+    sx += weight * (palette[o] * x + palette[o + 4] * y + palette[o + 8] * z + (point ? palette[o + 12] : 0));
+    sy += weight * (palette[o + 1] * x + palette[o + 5] * y + palette[o + 9] * z + (point ? palette[o + 13] : 0));
+    sz += weight * (palette[o + 2] * x + palette[o + 6] * y + palette[o + 10] * z + (point ? palette[o + 14] : 0));
+  }
+  vector.set(sx, sy, sz);
 }

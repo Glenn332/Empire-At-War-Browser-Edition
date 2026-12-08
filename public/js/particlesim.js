@@ -619,6 +619,12 @@ class System {
         fadeA = e.blend === 2 || e.blend === 5 || e.blend === 7,
         stretch = e.stretch ? e.stretchFactor : 0,
         sk = e.maxSpeed > 0 ? 1 / (e.maxSpeed * (wx ? 1 : sc)) : 1e6;
+      // a particle that inherits its emitter's motion moves with it, and is stretched by that motion too
+      // (a projectile's glow drawn out into a streak along its flight)
+      const inherit = stretch && e.inherit ? e.inheritFraction : 0,
+        ivx = inherit * (f.vx || 0),
+        ivy = inherit * (f.vy || 0),
+        ivz = inherit * (f.vz || 0);
       if (wx) weatherOrigin(e, f, _o);
       for (let pi = 0; pi < s.parts.length && pi < cap; pi++) {
         const p = s.parts[pi];
@@ -668,13 +674,18 @@ class System {
         );
         if (stretch && added) {
           let vx = p.vx + p.rx,
-            vy = p.vy + p.ry;
+            vy = p.vy + p.ry,
+            vz = p.vz + p.rz;
           if (!p.world) {
             const t = vx;
             vx = cr * t - sr * vy;
             vy = sr * t + cr * vy;
+          } else {
+            vx += ivx;
+            vy += ivy;
+            vz += ivz;
           }
-          batch.stretchLast(vx * sk, vy * sk, (p.vz + p.rz) * sk, stretch);
+          batch.stretchLast(vx * sk, vy * sk, vz * sk, stretch);
         }
       }
     }
