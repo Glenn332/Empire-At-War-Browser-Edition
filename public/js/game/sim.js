@@ -31,7 +31,7 @@ import {
 } from './abilities.js';
 import { simRandom } from './simrandom.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
-import { tacticalCost, padCost, buildListTag } from './tacticalrules.js';
+import { tacticalCost, padCost, buildListTag, runsAutomatically, HEAL_DEFAULT_STYLE } from './tacticalrules.js';
 import { collisionOf, extentBoxOf, meshHit } from './collmesh.js';
 import {
   CAT,
@@ -1151,6 +1151,7 @@ export class Unit {
           .filter(Boolean)
           .map(c => c.toUpperCase());
       (this.heals ||= []).push({
+        style: heal.val('Activation_Style'),
         range: heal.num('Heal_Range', 0),
         percent: heal.num('Heal_Percent', 0),
         amount: heal.num('Heal_Amount', 0),
@@ -5534,6 +5535,7 @@ export class World {
   }
 
   updateHeal(u, dt, h = u.heal) {
+    if (!runsAutomatically(h.style, 'space', HEAL_DEFAULT_STYLE)) return;
     if ((h.timer -= dt) > 0) return;
     h.timer = h.interval;
     const mend = t => {

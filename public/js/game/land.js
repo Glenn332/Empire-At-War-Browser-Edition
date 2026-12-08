@@ -15,7 +15,7 @@ import { surfaceAt, surfaceStatus, surfaceLight, surfaceEffect, NO_SURFACE, SURF
 import { CombatMods, MOD, combatBonus, LAND, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { powerOn } from './battlepowers.js';
 import { animKinds } from './animkinds.js';
-import { tacticalCost, padCost, tacticalRules } from './tacticalrules.js';
+import { tacticalCost, padCost, tacticalRules, runsAutomatically, HEAL_DEFAULT_STYLE } from './tacticalrules.js';
 import { LandPaths } from './landpath.js';
 import { POSE_MARGIN } from './landinstances.js';
 import { cachedPose, settlePose } from './posecache.js';
@@ -3069,6 +3069,7 @@ export class LandWorld {
         : null,
       isBase: /COMMAND.?CENTER|PALACE/i.test(type.name),
       heals: (type.sub ? type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : []).map(a => ({
+        style: a.val('Activation_Style'),
         range: a.num('Heal_Range', 0),
         amount: a.num('Heal_Amount', 0),
         percent: a.num('Heal_Percent', 0),
@@ -3980,6 +3981,7 @@ export class LandWorld {
         }
       }
       for (const h of u.heals || []) {
+        if (!runsAutomatically(h.style, 'land', HEAL_DEFAULT_STYLE)) continue;
         if ((h.timer += dt) < h.every) continue;
         if (u.noForce > this.time) {
           h.timer = h.every;
