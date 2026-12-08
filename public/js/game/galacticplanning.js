@@ -12,8 +12,7 @@ import {
   productionTime,
   productionContext,
   strategicProductionKind,
-  populationCap,
-  populationUsed,
+  aiPopulationRoom,
   groundLevel
 } from './galacticproduction.js';
 import { adjustCredits } from './galacticeconomy.js';
@@ -795,7 +794,7 @@ export class GalacticPlanning {
       factories: new Map(),
       contexts: new Map(),
       contextOf: null,
-      room: populationCap(g, owner) - populationUsed(g, owner),
+      room: aiPopulationRoom(g, owner),
       snap: productionSnapshot(g, owner)
     };
     this.poolCache.set(id, cache);

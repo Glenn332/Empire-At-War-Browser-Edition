@@ -120,6 +120,11 @@ export function populationCap(g, owner) {
   return cap;
 }
 
+// Computer players are held to the galactic population cap only when GameConstants sets AI_Uses_Galactic_Pop_Cap;
+// otherwise they plan and build past it, which a human cannot.
+export const aiUsesPopCap = () => db.constants.bool('AI_Uses_Galactic_Pop_Cap', false);
+export const aiPopulationRoom = (g, owner) => (aiUsesPopCap() ? populationCap(g, owner) - populationUsed(g, owner) : Infinity);
+
 export function populationUsed(g, owner) {
   const value = t => t.num('Population_Value', 0);
   let used = ownedTypes(g, owner).reduce((n, t) => n + value(t), 0);
@@ -464,7 +469,7 @@ export function aiTypeBlocked(g, owner, type, room = null, snap = null) {
   if (current >= 0 && limitCount(g, owner, type, snap) >= current) return true;
   if (lifetime >= 0 && (player.builtCounts?.[type.name] || 0) >= lifetime) return true;
   if (
-    db.constants.bool('AI_Uses_Galactic_Pop_Cap', false) &&
+    aiUsesPopCap() &&
     type.num('Population_Value', 0) > Math.max(0, room ?? populationCap(g, owner) - populationUsed(g, owner))
   )
     return true;
@@ -477,7 +482,7 @@ export function aiProductionBlock(g, planet, owner, type, room = null, snap = nu
     why = prerequisite(g, p, owner, type, true, snap);
   if (why) return why;
   if (
-    db.constants.bool('AI_Uses_Galactic_Pop_Cap', false) &&
+    aiUsesPopCap() &&
     type.num('Population_Value', 0) > Math.max(0, room ?? populationCap(g, owner) - populationUsed(g, owner))
   )
     return 'TEXT_PRODUCTION_POP_CAP_REACHED';
