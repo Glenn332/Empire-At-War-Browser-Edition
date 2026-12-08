@@ -215,9 +215,8 @@ export function updateHistory(g) {
   let next = state.historyFrame === undefined ? 0 : state.historyFrame < 2 ? state.historyFrame + 1 : Math.max(30, state.historyFrame + 30);
   for (; next <= frame; next = next < 2 ? next + 1 : next < 30 ? 30 : next + 30) sampleHistory(g, next);
 }
-export function historyChart(g, metric = 'economy', only = null) {
+export function historyChart(g, metric = 'economy') {
   const series = historyFactions(g)
-    .filter(player => !only || player.faction.toUpperCase() === String(only).toUpperCase())
     .map(player => ({ player, rows: logState(g).history[player.faction] || [] }));
   // A faction that joined late (hot join, story spawn) gets its line once it has two samples.
   for (let i = series.length - 1; i >= 0; i--) if (series[i].rows.length < 2) series.splice(i, 1);

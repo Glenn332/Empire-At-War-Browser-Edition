@@ -140,7 +140,7 @@ export async function renderHistory(owner, d) {
   const prepare = async () => {
     const bitmap = await loadNativeFont('EmpireAtWar-Bold', dialogFontPixels(innerHeight, 24));
     await bitmap?.ensure(
-      historyChart(owner.game.galaxy, owner.historyMetric, owner.game.net ? owner.game.me : null)
+      historyChart(owner.game.galaxy, owner.historyMetric)
         ?.series.map(series => {
           const faction = db.faction(series.player.faction);
           return db.t(faction.str('Text_ID')) || faction.name;
@@ -179,7 +179,8 @@ export async function renderHistory(owner, d) {
   image?.addEventListener('pointerleave', leave);
   const refresh = () => {
     const metric = owner.historyMetric,
-      chart = historyChart(owner.game.galaxy, metric, owner.game.net ? owner.game.me : null);
+      // every side's line in multiplayer too: the galaxy is the same on every page, so nothing is hidden by it
+      chart = historyChart(owner.game.galaxy, metric);
     const captions = {
       economy: 'TEXT_AXIS_ECONOMY',
       military: 'TEXT_AXIS_MILITARY',
