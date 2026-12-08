@@ -2304,9 +2304,19 @@ export class GalacticGame {
   fireArrival(fleet, p) {
     for (const u of [...fleet.units]) {
       if (u.pendingAbility !== p) continue;
+      const by = u.pendingAbilityBy;
       delete u.pendingAbility;
+      delete u.pendingAbilityBy;
       if (this.busy || this.over || !this.isHuman(fleet.owner) || blocks(this.galaxy, p, fleet.owner)) continue;
-      if (this.asFaction(fleet.owner, () => activateSlot(this, u, this.galaxy.planets[p], fleet.owner))) {
+      // the player who sent the hero gets its panel
+      this.panelPid = by;
+      let fired;
+      try {
+        fired = this.asFaction(fleet.owner, () => activateSlot(this, u, this.galaxy.planets[p], fleet.owner));
+      } finally {
+        this.panelPid = undefined;
+      }
+      if (fired) {
         this.galacticBattleChanged();
         this.ui?.refresh();
       }
@@ -3698,7 +3708,10 @@ export class GalacticGame {
 
   moveFleet(f, to, slot = null, path = null) {
     if (this.busy) return false;
-    for (const u of f.units) delete u.pendingAbility;
+    for (const u of f.units) {
+      delete u.pendingAbility;
+      delete u.pendingAbilityBy;
+    }
     delete f.raid;
     if (
       !orderMove(this.galaxy, f, to, null, slot, {

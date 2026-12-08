@@ -527,6 +527,7 @@ export function snapshotGalaxy(g) {
           ...(u.speedScale ? { speedScale: u.speedScale } : {}),
           ...(u.group !== undefined ? { group: u.group } : {}),
           ...(u.pendingAbility !== undefined ? { pendingAbility: u.pendingAbility } : {}),
+          ...(u.pendingAbilityBy !== undefined ? { pendingAbilityBy: u.pendingAbilityBy } : {}),
           ...(u.noAI ? { noAI: true } : {}),
           ...(u.detectNext ? { detectNext: { ...u.detectNext } } : {})
         }
