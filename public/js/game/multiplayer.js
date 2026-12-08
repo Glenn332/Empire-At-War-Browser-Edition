@@ -2,7 +2,7 @@ import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
-import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
+import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink, cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 
 // The host's space Battlefront Fighter size (Options, Tweaks), sent with the setup so every player's craft are the
 // size the host deals hits at.
@@ -1267,6 +1267,7 @@ async function openStaging(args) {
     );
   const manyTeams = () => spaceTeams() && usedTeams().length > 2;
   if (host) {
+    const chatGate = rateGate(CHAT_BURST, CHAT_RATE);
     track('message', (from, m) => {
       const i = slots.findIndex(s => s.kind === 'human' && s.peer === from);
       if (m.k === 'hello') {
@@ -1280,7 +1281,7 @@ async function openStaging(args) {
           return;
         }
         if (slots.some(s => s.kind === 'human' && s.peer === from)) return;
-        const who = String(m.name || 'Player').slice(0, 24);
+        const who = cleanName(m.name);
         const free = slots.find(s => s.kind === 'open' && s.was && s.was === who) || slots.find(s => s.kind === 'open');
         if (!free) {
           net.send(from, { k: 'refuse', why: 'The game is full.' });
@@ -1317,7 +1318,7 @@ async function openStaging(args) {
       } else if (m.k === 'ready') {
         slots[i].ready = !!m.on;
         publish();
-      } else if (m.k === 'chat') {
+      } else if (m.k === 'chat' && chatGate(from)) {
         const text = String(m.text || '').slice(0, 200);
         if (text) {
           addChat(slots[i].name, text);
@@ -1347,9 +1348,10 @@ async function openStaging(args) {
       }
       if (m.k === 'state') {
         st = m.st;
-        slots = m.slots;
+        slots = Array.isArray(m.slots) ? m.slots : [];
+        for (const s of slots) if (s && typeof s === 'object') for (const k of ['name', 'was']) if (s[k]) s[k] = cleanName(s[k], '');
         render();
-      } else if (m.k === 'chat') addChat(m.name, m.text);
+      } else if (m.k === 'chat') addChat(cleanName(m.name, ''), m.text);
       else if (m.k === 'refuse') leave(m.why);
       else if (m.k === 'password') {
         if (m.wrong) addChat('', T('TEXT_BAD_PASSWORD', 'The password is not right.'));

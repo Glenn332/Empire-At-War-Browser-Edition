@@ -18,7 +18,11 @@ import {
   entryPoints
 } from './instantbattle.js';
 import { SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 import { paintCrest } from './spectator.js';
+
+// chat lines from each joiner, a few at once and then one every two seconds
+const chatGate = rateGate(CHAT_BURST, CHAT_RATE);
 
 const KEY = 'swr-instant-setup';
 const AI_KINDS = [
@@ -1037,7 +1041,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
             return;
           }
           if (s) return;
-          const who = String(m.name || 'Player').slice(0, 24);
+          const who = cleanName(m.name);
           const slot = players.find(p => p.kind === 'open' && p.was === who) || players.find(p => p.kind === 'open');
           if (!slot) {
             net.send(from, { k: 'refuse', why: 'The game is full.' });
@@ -1070,7 +1074,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
           s.ready = !!m.on && (s.army.length > 0 || watching(s));
           publish();
           draw();
-        } else if (m.k === 'chat') {
+        } else if (m.k === 'chat' && chatGate(from)) {
           const text = String(m.text || '').slice(0, 200);
           if (text) {
             say(s.name, text);
@@ -1097,9 +1101,10 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       net.on('message', (from, m) => {
         if (m.k === 'state' && m.ib) {
           Object.assign(st, m.ib.st);
-          players = m.ib.players;
+          players = Array.isArray(m.ib.players) ? m.ib.players : [];
+          for (const p of players) if (p && typeof p === 'object') for (const k of ['name', 'was']) if (p[k]) p[k] = cleanName(p[k], '');
           draw();
-        } else if (m.k === 'chat') say(m.name, m.text);
+        } else if (m.k === 'chat') say(cleanName(m.name, ''), m.text);
         else if (m.k === 'refuse') close(false, m.why);
         else if (m.k === 'start' && m.setup && players.find(mine)?.ready) {
           close(true);

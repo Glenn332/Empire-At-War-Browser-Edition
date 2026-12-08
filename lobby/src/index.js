@@ -27,21 +27,26 @@ const LIST_CACHE_SECONDS = 5;
 // relayed messages a socket may send: a burst (a saved game in pieces) and a steady rate after it
 const RELAY_BURST = { host: 8000, join: 2000 };
 const RELAY_RATE = { host: 800, join: 200 };
+// and the bytes they carry: a joiner only sends orders, its own craft and now and then a report, while the host sends
+// whole saved games
+const RELAY_BYTES_BURST = { host: 256 * 1024 * 1024, join: 8 * 1024 * 1024 };
+const RELAY_BYTES_RATE = { host: 16 * 1024 * 1024, join: 512 * 1024 };
 const HALL_BURST = 20,
   HALL_RATE = 2;
 
 const ipOf = req => req.headers.get('CF-Connecting-IP') || '';
 
 // a token bucket per socket, kept in memory: it starts full again if the object is evicted, which is fine
-const buckets = new WeakMap();
-function spend(ws, burst, rate) {
+const buckets = new WeakMap(),
+  byteBuckets = new WeakMap();
+function spend(ws, burst, rate, cost = 1, store = buckets) {
   const now = Date.now();
-  let b = buckets.get(ws);
-  if (!b) buckets.set(ws, (b = { left: burst, at: now }));
+  let b = store.get(ws);
+  if (!b) store.set(ws, (b = { left: burst, at: now }));
   b.left = Math.min(burst, b.left + ((now - b.at) / 1000) * rate);
   b.at = now;
-  if (b.left < 1) return false;
-  b.left--;
+  if (b.left < cost) return false;
+  b.left -= cost;
   return true;
 }
 
@@ -245,7 +250,7 @@ export class Hall {
     }
     if (msg.t === 'say') {
       const text = String(msg.text || '')
-          .replace(/[\u0000-\u001f]/g, ' ')
+          .replace(JUNK, ' ')
           .trim()
           .slice(0, CHAT_LEN),
         now = Date.now();
@@ -271,15 +276,22 @@ function finishClose(ws, code) {
   } catch {}
 }
 
+// control, zero-width and text-direction characters: they can make one name look like another's or flip the text
+// around it
+const JUNK = /[\u0000-\u001f\u007f-\u009f­͏؜ᅟᅠ឴឵᠎​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ￰-￻]/g;
 const cleanName = n =>
   String(n || 'Player')
-    .replace(/[\u0000-\u001f]/g, '')
+    .replace(JUNK, '')
     .trim()
-    .slice(0, NAME_LEN) || 'Player';
+    .slice(0, NAME_LEN)
+    .trim() || 'Player';
 
 function cleanMeta(meta) {
   if (!meta || typeof meta !== 'object') return null;
-  const s = (v, n) => String(v ?? '').slice(0, n);
+  const s = (v, n) =>
+    String(v ?? '')
+      .replace(JUNK, '')
+      .slice(0, n);
   const i = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number(v) || 0)));
   return {
     name: s(meta.name, 48),
@@ -416,7 +428,9 @@ export class Lobby {
       return;
     }
     if (msg.t === 'to') {
-      if (!spend(ws, RELAY_BURST[me.role] || RELAY_BURST.join, RELAY_RATE[me.role] || RELAY_RATE.join)) return;
+      const role = me.role === 'host' ? 'host' : 'join';
+      if (!spend(ws, RELAY_BURST[role], RELAY_RATE[role])) return;
+      if (!spend(ws, RELAY_BYTES_BURST[role], RELAY_BYTES_RATE[role], raw.length, byteBuckets)) return;
       if (msg.to === '*') {
         if (me.role !== 'host') return;
         for (const s of this.sockets()) if (s.ws !== ws) this.send(s.ws, { t: 'from', from: me.id, d: msg.d });

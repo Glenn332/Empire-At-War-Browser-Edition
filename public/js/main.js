@@ -32,7 +32,7 @@ import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
-import { ticker, NetSession } from './net.js';
+import { ticker, NetSession, cleanSetupNames } from './net.js';
 import { execute } from './game/commands.js';
 import { SkirmishAI } from './game/ai.js';
 import { loadSpaceBrain } from './game/spacebrain.js';
@@ -2535,6 +2535,8 @@ async function boot() {
   setTimeout(warmDynamicMaps, 4000);
   const anyMap = m => isDynamic(m) || [maps, landMaps, customMaps.space, customMaps.land].some(l => l.includes(m));
   const launch = setup => {
+    // a networked game's names came from other players' pages
+    if (setup.net || setup.shooterNet) cleanSetupNames(setup);
     if (setup.mode === 'galactic' && setup.net && !galaxyFrameSetup()) {
       startGalaxyFrame(setup);
       return Promise.resolve();
@@ -3526,15 +3528,25 @@ async function boot() {
       showMessage('Could not join: ' + e.message);
       return;
     }
+    const { dataFingerprint } = await import('./game/multiplayer.js');
     const setup = await new Promise(res => {
+      // asked again until the host has let this page in
+      const ask = () => {
+        S.send(0, { k: 'hello', name: params.get('name') || 'Player', data: dataFingerprint() });
+        S.send(0, { k: 'sh-hello' });
+      };
+      const again = setInterval(ask, 1000);
       const off = S.on('message', (from, m) => {
-        if (m && m.k === 'sh-setup') {
+        if (m && (m.k === 'sh-setup' || m.k === 'refuse')) {
           off();
-          res(m.setup);
+          clearInterval(again);
+          res(m.k === 'sh-setup' ? m.setup : null);
+          if (m.k === 'refuse') showMessage('Could not join: ' + String(m.why || 'refused'));
         }
       });
-      S.send(0, { k: 'sh-hello' });
+      ask();
     });
+    if (!setup) return;
     audio.unlock?.();
     launch({ ...setup, direct: true, shooterNet: { role: 'client', session: S, room, me: S.id } });
     return;

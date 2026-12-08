@@ -144,6 +144,9 @@ const REACH = 1600,
   // The playback time never runs backwards: it runs between `slow` and `fast` of real time to follow a changing delay,
   // and only jumps when it is more than `jump` seconds off.
   REMOTE = { delay: 0.1, most: 0.25, margin: 0.03, forget: 0.5, keep: 10, fire: 0.04, reach: 45, drift: 0.05, ahead: 0.2, slow: 0.75, fast: 1.25, jump: 0.5 },
+  // how far another player's page may move its own soldier or vehicle between two reports, against that unit's
+  // speed: sprinting, dodging and a late report go well past it; further than this is cut short
+  REMOTE_MOVE = { least: 40, speed: 4, slack: 0.5, base: 30 },
   IDLE_GUN = { firing: false, target: null },
   LAG = { reach: 60 },
   PLAYER_TAG = { reach: 2400, foeReach: 700, font: 15, edge: 40, showDist: 120 },
@@ -6647,8 +6650,14 @@ export class Shooter {
     }
   }
 
+  // The side a person plays, or -1 for someone without a seat (a spectator, or a player still picking a slot)
+  seatSide(peer) {
+    return this.game.players.findIndex(p => (p.human && p.peer === peer) || p.peers?.includes(peer));
+  }
+
+  // The side a person's page shows: their own, or the host's for someone who only watches
   peerSide(peer) {
-    const i = this.game.players.findIndex(p => (p.human && p.peer === peer) || p.peers?.includes(peer));
+    const i = this.seatSide(peer);
     return i >= 0 ? i : this.me;
   }
 
@@ -6959,6 +6968,19 @@ export class Shooter {
     if (!n.every(Number.isFinite)) return;
     const R = u.remote,
       now = this.world.time;
+    {
+      const last = R.s.length ? R.s[R.s.length - 1] : u,
+        since = R.heardAt === undefined ? 0 : Math.max(0, now - R.heardAt),
+        most = REMOTE_MOVE.base + Math.max(REMOTE_MOVE.least, u.speed || 0) * REMOTE_MOVE.speed * (since + REMOTE_MOVE.slack),
+        dx = m.x - last.x,
+        dy = m.y - last.y,
+        d = Math.hypot(dx, dy);
+      R.heardAt = now;
+      if (d > most) {
+        m.x = last.x + (dx / d) * most;
+        m.y = last.y + (dy / d) * most;
+      }
+    }
     let at = now;
     // stamped with the sender's clock: even spacing whatever the network did, and late or reordered samples dropped
     if (Number.isFinite(m.t)) {

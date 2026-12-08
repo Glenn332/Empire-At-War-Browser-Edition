@@ -4,6 +4,8 @@
 // battles add the player to the running battle, lockstep battles put everyone back on the host's battle with the
 // slot's player now played by the one who took it.
 
+import { cleanName } from '../net.js';
+
 const LISTING_EVERY = 30000,
   WATCH_EVERY = 1000,
   REFUSE_DELAY = 300;
@@ -117,7 +119,7 @@ export class HotJoin {
     if (this.password && m.password !== this.password) return this.session.askPassword(from, m.password !== undefined);
     if (!this.seats.some(s => s.peer === null)) return this.refuse(from, 'The game is full.');
     this.browsing.add(from);
-    this.names.set(from, String(m.name || 'Player').slice(0, 24));
+    this.names.set(from, cleanName(m.name));
     this.session.admit(from);
     this.showSlots(from);
     this.session.send(from, { k: 'chat', name: '', text: 'The game is running: take an open slot to join it.' });
@@ -206,6 +208,24 @@ export class HotJoin {
 
 // A player in a hot-join game leaves the game (and frees their seat) when they leave the battle; a battle put back on
 // the host's (session.relaunching) hands the watch to the battle that replaces it.
+// A drop-in room opened by link (?mphost=) has no staging screen: a player gets in by saying hello with the same game
+// data, and until then is heard for nothing else and never offered the host's address. seat(peer) gives a player who
+// got in their place in the battle (drop-in rooms play on the host's side).
+export function connectDropIn(S, room, name, seat) {
+  S.on('message', async (from, m) => {
+    if (m?.k !== 'hello' || S.admitted.has(from)) return;
+    const { dataFingerprint } = await import('./multiplayer.js');
+    if (m.data === dataFingerprint()) {
+      S.admit(from);
+      seat(from);
+    } else {
+      S.send(from, { k: 'refuse', why: "Your game data differs from the host's." });
+      setTimeout(() => S.kick(from), 300);
+    }
+  });
+  return S.connect(room, { host: true, name, gated: true });
+}
+
 export function leaveWithBattle(game, session) {
   session.relaunching = false;
   const watch = setInterval(() => {
