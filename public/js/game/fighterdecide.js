@@ -4,6 +4,7 @@
 // battle thread and on the job threads, so a battle plays out the same with or without job threads.
 export const LOGIC_FPS = 30;
 
+const IDLE_SLOT_REACHED = 20;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 // One row per fighter, grouped by squadron in squadron order (leader first).
@@ -217,7 +218,27 @@ function decideFighter(scene, row, lead, sq) {
     }
     want = top;
   }
-  if (mode === MODE.IDLE && !tgt) {
+  if (mode === MODE.IDLE && !tgt && !(low > 0)) {
+    // Same hold as World.updateFighter: a fighter-flown ship with no minimum speed brakes and stays put.
+    form = false;
+    const ahead = Math.max(50, speed / Math.max(0.1, turnRate));
+    gx = x + Math.cos(heading) * ahead;
+    gy = y + Math.sin(heading) * ahead;
+    want = 0;
+    if (!isLead) {
+      const lh = f[lead + DF.HEADING],
+        ox = f[row + DF.SLOT_X] - f[lead + DF.SLOT_X],
+        oy = f[row + DF.SLOT_Y] - f[lead + DF.SLOT_Y],
+        slotX = f[lead + DF.X] + Math.cos(lh) * ox - Math.sin(lh) * oy,
+        slotY = f[lead + DF.Y] + Math.sin(lh) * ox + Math.cos(lh) * oy,
+        distance = Math.hypot(slotX - x, slotY - y);
+      if (distance > IDLE_SLOT_REACHED) {
+        gx = slotX;
+        gy = slotY;
+        want = Math.min(top, Math.sqrt(2 * (f[row + DF.THRUST] || f[row + DF.ACCEL]) * distance));
+      }
+    }
+  } else if (mode === MODE.IDLE && !tgt) {
     const lx = f[lead + DF.X],
       ly = f[lead + DF.Y],
       cx = s[sq + DS.HAS_ABOUT] ? s[sq + DS.ABOUT_X] : lx,
