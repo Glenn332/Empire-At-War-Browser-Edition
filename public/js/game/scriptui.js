@@ -1,7 +1,8 @@
 import { db } from '../gamedata.js';
 import { loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh, uiMeshClipPath, uiBoneTransforms, exactViewport } from './hud.js';
-import { iconUrl, iconCanvasRect, iconAdditiveUrl } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAdditiveUrl, registerPicture } from '../icons.js';
+import { snapPictures } from './pixelsnap.js';
 import { fontFamily } from '../fonts.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText } from './componenttext.js';
@@ -207,17 +208,30 @@ export class ScriptUI {
             mixBlendMode: /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal'
           });
           if (!animateScan(art, mesh, img, material?.params.UVScrollRate, { x: r.x, y: r.y + r.h })) {
-            // one canvas pixel to one device pixel, so the page does not resample the art; drawn again when the
-            // window or zoom changes the GUI scale
+            // one canvas pixel to one device pixel: the canvas is as big as the device pixels the zoomed box is
+            // painted on (both edges rounded), with the mesh drawn at its exact place in them, so the page shows it
+            // one to one; drawn again when the window or zoom moves it
             const cv = document.createElement('canvas');
             cv.style.cssText = 'width:100%;height:100%;display:block';
             const paint = () => {
-              const k = Math.max(0.25, this.guiScale() * (devicePixelRatio || 1));
-              if (cv._k === k) return;
-              cv._k = k;
-              cv.width = Math.round(r.w * k);
-              cv.height = Math.round(r.h * k);
-              drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [(x - r.x) * k, (r.y + r.h - y) * k]);
+              const pr = devicePixelRatio || 1,
+                box = art.getBoundingClientRect();
+              // not shown yet: drawn when its shell opens
+              if (!box.width || !box.height || art.style.translate) return;
+              const X0 = Math.round(box.left * pr),
+                Y0 = Math.round(box.top * pr),
+                cw = Math.round(box.right * pr) - X0,
+                ch = Math.round(box.bottom * pr) - Y0,
+                kx = (box.width * pr) / r.w,
+                ky = (box.height * pr) / r.h,
+                ox = box.left * pr - X0,
+                oy = box.top * pr - Y0,
+                key = [cw, ch, kx.toFixed(4), ky.toFixed(4), ox.toFixed(3), oy.toFixed(3)].join('|');
+              if (cw <= 0 || ch <= 0 || cv._key === key) return;
+              cv._key = key;
+              cv.width = cw;
+              cv.height = ch;
+              drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [ox + (x - r.x) * kx, oy + (r.y + r.h - y) * ky]);
             };
             paint();
             (shell.paints ||= []).push(paint);
@@ -441,8 +455,8 @@ export class ScriptUI {
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const x = (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];
-      const y = (shell.centered ? (parseFloat(shell.root.style.top) - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
+      const x = (shell.centered ? (clientX - shell.screenX) / scale : clientX / scale) - moved[0];
+      const y = (shell.centered ? (shell.screenY - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
       for (let i = 0; i < mesh.indices.length; i += 3) {
         const a = mesh.verts[mesh.indices[i]],
           b = mesh.verts[mesh.indices[i + 1]],
@@ -521,7 +535,10 @@ export class ScriptUI {
     if (shell) {
       const opening = shell.root.hidden && s.visible;
       shell.root.hidden = !s.visible;
-      if (opening) snapNativeText(shell.root);
+      if (opening) {
+        snapNativeText(shell.root);
+        this.repaint(shell);
+      }
     }
     if (!rec) {
       for (const el of this.game.ui.root.querySelectorAll('[data-control]'))
@@ -572,13 +589,39 @@ export class ScriptUI {
           ? yes(c.val('Draw_Additive'))
           : kind === 'overlay' && s.enabled && !swap && (!s.selected || !yes(c.val('Selected_Alpha')));
       const tinted = !additive && tint.slice(0, 3).some(v => v !== 1) ? this.game.tinted(image, tint.slice(0, 3)) : null;
-      const picture = additive ? iconAdditiveUrl(image, tint) : tinted ? tinted.toDataURL() : url;
+      const picture = additive ? iconAdditiveUrl(image, tint) : tinted ? this.tintedUrl(tinted) : url;
       const i = document.createElement('span');
       i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(picture)} center / 100% 100% no-repeat`;
       i.style.opacity = String(tint[3] ?? 1);
       if (additive) i.style.mixBlendMode = 'plus-lighter';
       art.appendChild(i);
     }
+    this.queueSnap(b);
+  }
+
+  // a tinted copy of an atlas piece, known to pixelsnap so it is redrawn at device pixels like the rest
+  tintedUrl(canvas) {
+    if (!canvas._url) {
+      canvas._url = canvas.toDataURL();
+      registerPicture(canvas._url, { canvas });
+    }
+    return canvas._url;
+  }
+  // The buttons' pictures redrawn at the device pixels they land on, once the frame's changes are in.
+  queueSnap(el) {
+    (this.snapQueue ||= new Set()).add(el);
+    this.snapFrame ||= requestAnimationFrame(() => {
+      this.snapFrame = 0;
+      const els = [...this.snapQueue];
+      this.snapQueue.clear();
+      for (const e of els) if (e.isConnected && !e.hidden) snapPictures(e);
+    });
+  }
+  // a shell's art and buttons drawn again at the device pixels they cover now
+  repaint(shell) {
+    if (shell.root.hidden) return;
+    if (shell.paints) for (const paint of shell.paints) paint();
+    for (const rec of this.controls.values()) if (rec.shell === shell) this.queueSnap(rec.b);
   }
 
   paintText(rec, value) {
@@ -603,14 +646,23 @@ export class ScriptUI {
     for (const shell of this.shells.values())
       if (shell) {
         const o = shell.manual || offset;
+        shell.screenX = width / 2 + (0.5 + (shell.offsetX ? Math.floor(o[0]) : 0)) * scale + half;
+        shell.screenY = height / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + half;
+        // zoomed, not transformed: the shell is laid out at the screen's size, so its art and text land on whole
+        // device pixels instead of being drawn small and stretched as one picture (a zoomed box's left and top are
+        // zoomed too)
         Object.assign(shell.root.style, {
-          left: width / 2 + (0.5 + (shell.offsetX ? Math.floor(o[0]) : 0)) * scale + half + 'px',
-          top: height / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + half + 'px',
-          transform: `scale(${scale})`
+          left: shell.screenX / scale + 'px',
+          top: shell.screenY / scale + 'px',
+          zoom: String(scale),
+          transform: ''
         });
-        if (shell.paints) for (const paint of shell.paints) paint();
+        this.repaint(shell);
       }
-    for (const rec of this.controls.values()) this.sizeText(rec);
+    for (const rec of this.controls.values()) {
+      this.sizeText(rec);
+      if (!rec.shell.root.hidden) this.queueSnap(rec.b);
+    }
     for (const [s, f] of this.outlines) f.morph.setAttribute('radius', s / scale);
   }
   place(name, offset) {
@@ -670,6 +722,8 @@ export class ScriptUI {
         el.style.translate = x || y ? `${x}px ${-y}px` : '';
       }
       if ((loop && !shell.stopped) || f < a.frames - 1) requestAnimationFrame(step);
+      // at rest: drawn again on the device pixels it ended on
+      else this.repaint(shell);
     };
     step();
   }

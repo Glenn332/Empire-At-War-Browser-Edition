@@ -53,12 +53,20 @@ export function addPipFlash(el, flash) {
 export function paintCyclePips(pips, textures, level, paused) {
   pips.forEach((el, i) => {
     const lit = i <= level ? '1' : '0';
+    let changed = false;
     if (el.dataset.lit !== lit) {
       el.dataset.lit = lit;
       el.style.backgroundImage = css(iconUrl(textures[Number(lit)] || textures[0]));
+      changed = true;
     }
-    const flash = el.firstChild;
-    if (flash) flash.hidden = !(i === level && !paused);
+    const flash = el.firstChild,
+      off = !(i === level && !paused);
+    if (flash && flash.hidden !== off) {
+      flash.hidden = off;
+      changed = true;
+    }
+    // the new picture redrawn at the device pixels the pip covers
+    if (changed) snapPictures(el);
   });
 }
 
