@@ -1,6 +1,7 @@
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
+import { snapPictures } from './pixelsnap.js';
 import { CommandBar, exactViewport, placeHudRoot, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
 import { playerIncome, fiscalCycleSeconds, cyclePipLevel, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
@@ -439,6 +440,8 @@ export class GalacticBar extends CommandBar {
         width: r.w * scale + 'px',
         height: r.h * scale + 'px'
       });
+      // the tab picture redrawn at the device pixels it lands on (pixelsnap.js)
+      snapPictures(img);
     }
   }
 

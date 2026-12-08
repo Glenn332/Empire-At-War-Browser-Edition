@@ -371,6 +371,9 @@ export class GalacticRadar {
       cv.width = Math.round(r.w * k);
       cv.height = Math.round(r.h * k);
     }
+    // a whole number of device pixels wide and high, so the page does not resample the lines
+    cv.style.width = cv.width / k + 'px';
+    cv.style.height = cv.height / k + 'px';
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, r.w, r.h);
     g.strokeStyle = 'rgba(255,255,255,0.8)';

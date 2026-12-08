@@ -875,6 +875,22 @@ export class CommandBar {
 
   snapAllArt() {
     for (const layer of this.root.querySelectorAll('.hb-art')) if (layer._art) this.queueArtSnap(layer);
+    // the bar's own small pictures (the population icon, the allegiance glyph) redrawn at their device pixels too
+    for (const icon of this.root.querySelectorAll(':scope > .hicon')) snapPictures(icon);
+    for (const slot of this.root.querySelectorAll('.hslot.on, .padb.on')) this.queuePictureSnap(slot);
+    for (const b of this.borders || []) this.queuePictureSnap(b);
+  }
+
+  // a unit slot's pad and icon, a column border: atlas pictures drawn at the device pixels they land on (pixelsnap.js)
+  queuePictureSnap(el) {
+    (this._pictureQueue ||= new Set()).add(el);
+    if (this._pictureFrame) return;
+    this._pictureFrame = requestAnimationFrame(() => {
+      this._pictureFrame = 0;
+      const els = [...this._pictureQueue];
+      this._pictureQueue.clear();
+      for (const e of els) if (e.isConnected) snapPictures(e);
+    });
   }
 
   snapArt(layer) {
@@ -1228,6 +1244,7 @@ export class CommandBar {
     if (pr)
       this.tPopIcon.style.cssText = `left:${pr.x + pr.w - 27}px;bottom:${pr.y + pr.h / 2 - 6.5}px;width:16px;height:13px;background-image:${css(this.tex('Text_Planetary_Pop', 'Icon_Texture_Name'))}`;
     if (this.textTint) this.tPopIcon.style.filter = 'grayscale(1) brightness(1.7)';
+    requestAnimationFrame(() => snapPictures(this.tPopIcon));
 
     this.bHelp = this.button('b_droid_help_tactical', {
       onClick: () => game.advisor && game.advisor.openLog(),
@@ -1888,6 +1905,7 @@ export class CommandBar {
         b.el.classList.toggle('on', !!t);
         b.el.querySelector('.ic').style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
         b.el.querySelector('.cost').textContent = t ? buildCost(t) : '';
+        if (t) this.queuePictureSnap(b.el);
       });
     }
     for (const b of M.buttons) if (b.type) b.el.classList.toggle('off', !!w.cantBuild(pad, b.type, p));
@@ -1969,11 +1987,15 @@ export class CommandBar {
         s.el.classList.remove('off');
         s.hp.style.display = s.sh.style.display = it && it.unit && !it.group ? '' : 'none';
         s.el.title = '';
+        if (it) this.queuePictureSnap(s.el);
       });
       this.borders.forEach((b, c) => {
         const x = L.columns.find(k => k.col === c);
         b.style.display = x ? '' : 'none';
-        if (x) b.style.backgroundImage = css(this.tex('special_border_00', 'Icon_Alternate_Texture_Name', x.part));
+        if (x) {
+          b.style.backgroundImage = css(this.tex('special_border_00', 'Icon_Alternate_Texture_Name', x.part));
+          this.queuePictureSnap(b);
+        }
       });
       const mine = L.columns.filter(
         c => !c.held && c.units[0].player === p && c.col === c.first && this.rect('special_button_' + String(c.col * 2).padStart(2, '0'))
@@ -2155,6 +2177,7 @@ export class CommandBar {
       if (q._url !== url) {
         q._url = url;
         q.querySelector('.ic').style.backgroundImage = css(url);
+        this.queuePictureSnap(q);
       }
       const first = x.u.buildQueues.get(x.name)[0] === x.it;
       q.querySelector('.prog').style.height = 100 * (x.it.left / x.it.total) + '%';
