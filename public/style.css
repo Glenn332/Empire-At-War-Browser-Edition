@@ -2029,14 +2029,13 @@ body.attract #buildTag {
   cursor: pointer;
   white-space: nowrap;
 }
-.dlg-check::before {
-  content: '';
+.dlg-check > .dlg-check-box {
   flex: none;
   width: var(--side);
   height: var(--side);
   background: var(--off) center / 100% 100% no-repeat;
 }
-.dlg-check.on::before {
+.dlg-check.on > .dlg-check-box {
   background-image: var(--on);
 }
 .dlg-check.off {

@@ -793,6 +793,8 @@ const pieceImage = url => {
   }
   return pieceImages.get(url);
 };
+// Waits for the pieces a joined picture is made of.
+const piecesReady = (...pieces) => Promise.all(pieces.filter(Boolean).map(p => pieceImage(p.url)?.decode().catch(() => {})));
 // Drawn at the dialog's device scale (kx, ky device pixels per dialog unit), so the page shows it pixel for pixel.
 function joinedButton(L, M, R, w, h, lw, rw, kx, ky) {
   kx = Math.max(0.25, Math.round(kx * 1e4) / 1e4);
@@ -1173,6 +1175,12 @@ export async function openDialog(
       d._plus = btn('Dial_Plus', c.w - bw);
       d._track = box(d, 'dlg-dial', bw, 0, c.w - 2 * bw, h);
       d._track.style.background = `${u('Dial_Left')} left top / ${lw}px 100% no-repeat, ${u('Dial_Right')} right top / ${rw}px 100% no-repeat, ${u('Dial_Middle')} ${lw}px top / calc(100% - ${lw + rw}px) 100% no-repeat`;
+      // one joined picture, which a dialog on the device pixel grid draws one to one (pixelsnap.js)
+      if (im.Dial_Middle) {
+        await piecesReady(im.Dial_Left, im.Dial_Middle, im.Dial_Right);
+        const joined = joinedButton(im.Dial_Left, im.Dial_Middle, im.Dial_Right, c.w - 2 * bw, h, lw, rw, deviceScale[0], deviceScale[1]);
+        if (joined) d._track.style.background = `url(${joined}) left top / 100% 100% no-repeat`;
+      }
       d._tab = box(d, 'dlg-tab', bw, 0, tw, h);
       d._tab.style.background = `${u('Dial_Tab')} center / 100% 100% no-repeat`;
       d._x0 = bw;
@@ -1216,9 +1224,13 @@ export async function openDialog(
       const on = await image(tex(id, c.id, 'Check_On')),
         off = await image(tex(id, c.id, 'Check_Off'));
       const side = Math.max(14, Math.min(c.h, 18));
-      d.style.setProperty('--on', on ? `url(${on.url})` : 'none');
-      d.style.setProperty('--off', off ? `url(${off.url})` : 'none');
       d.style.setProperty('--side', side + 'px');
+      // the box is a child of its own (not a ::before), so its picture can be drawn at its device pixels
+      const mark = document.createElement('i');
+      mark.className = 'dlg-check-box';
+      mark.style.setProperty('--on', on ? `url(${on.url})` : 'none');
+      mark.style.setProperty('--off', off ? `url(${off.url})` : 'none');
+      d.appendChild(mark);
       const t = document.createElement('span');
       t.textContent = text;
       d.appendChild(t);
@@ -1288,6 +1300,12 @@ export async function openDialog(
         u = im => (im ? `url(${im.url})` : 'none');
       d = box(el, 'dlg-combo', c.x, c.y, c.w, h);
       d.style.background = `${u(L)} left top / ${lw}px 100% no-repeat, ${u(M)} ${lw}px top / calc(100% - ${lw + pw}px) 100% no-repeat`;
+      // the cap and text box joined into one picture up to the arrow, drawn one to one (pixelsnap.js)
+      if (M) {
+        await piecesReady(L, M);
+        const joined = joinedButton(L, M, null, c.w - pw, h, lw, 0, deviceScale[0], deviceScale[1]);
+        if (joined) d.style.background = `url(${joined}) left top / ${c.w - pw}px 100% no-repeat`;
+      }
       const arrow = box(d, 'dlg-sb', c.w - pw, 0, pw, h);
       arrow.style.setProperty('--up', u(P));
       arrow.style.setProperty('--over', u(PO || P));
