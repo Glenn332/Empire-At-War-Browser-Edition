@@ -5628,8 +5628,10 @@ export class World {
       let fired =
         !!hp.target && !hp.target.dead && (!hp.target.free || !!u.direct || !!hp.gunner) && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
       if (!fired) {
+        // Aim again when the target changed, or when the shot had no chosen hardpoint: the one the player ordered
+        // may have come into reach since the last aim.
         const o = this.hardpointTarget(u, hp);
-        if (o && o !== hp.target) {
+        if (o && (o !== hp.target || !hp.targetHp)) {
           this.aimHardpoint(u, hp, o);
           fired = this.fireHardpoint(u, hp, true);
         }
@@ -5669,9 +5671,12 @@ export class World {
     const ord = u.order.kind === 'attack' && t.hpDriven && this.resolveTarget(u.order.target) === t;
     hp.targetHp = u.targetHp && u.targetHp.unit === t && u.targetHp.alive ? u.targetHp : ord ? this.orderHp(u, t) : null;
     if (hp.targetHp) {
+      // A chosen hardpoint is in reach while it lies within the weapon's range plus the target ship's radius, as in
+      // the original game, so a weapon that reaches the hull also reaches a hardpoint deep inside it.
       hp.worldPos(_p);
       hp.targetHp.worldPos(_p2);
-      if ((_p2.x - _p.x) ** 2 + (_p2.y - _p.y) ** 2 > (hp.range + 40) ** 2) hp.targetHp = null;
+      const reach = hp.range + (t.hitRadius || 0);
+      if ((_p2.x - _p.x) ** 2 + (_p2.y - _p.y) ** 2 > reach * reach) hp.targetHp = null;
     }
   }
 
@@ -5886,6 +5891,27 @@ export class World {
     return best;
   }
 
+  // The hardpoint a weapon fires at when none was chosen: the target's nearest one, or else the nearest one inside
+  // the weapon's firing arc, so a weapon that cannot bear on the nearest still finds something to hit.
+  hardpointInArc(target, unit, weapon) {
+    const nearest = this.nearestHp(target, unit);
+    if (!nearest) return null;
+    nearest.worldPos(_ph);
+    if (this.hpInCone(unit, weapon, _ph.x, _ph.y, _ph.z)) return nearest;
+    let best = null,
+      bestDistance = Infinity;
+    for (const hardpoint of target.hardpoints) {
+      if (!hardpoint.alive || !hardpoint.targetable || hardpoint === nearest) continue;
+      hardpoint.worldPos(_ph);
+      const distance = (_ph.x - unit.x) ** 2 + (_ph.y - unit.y) ** 2 + (_ph.z - (unit.z || 0)) ** 2;
+      if (distance < bestDistance && this.hpInCone(unit, weapon, _ph.x, _ph.y, _ph.z)) {
+        bestDistance = distance;
+        best = hardpoint;
+      }
+    }
+    return best || nearest;
+  }
+
   orderHp(u, t) {
     const h = u.orderHp;
     if (h && h.alive && h.unit === t) return h;
@@ -5983,7 +6009,7 @@ export class World {
   fireHardpoint(u, hp, cone = false) {
     const { x, y, z } = this.firePoint(u, hp, _firePoint);
     const T = hp.target,
-      th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
+      th = hp.targetHp || (cone && T.hpDriven ? this.hardpointInArc(T, u, hp) : null);
     const ok = this.launch(
       hp.proj,
       u,

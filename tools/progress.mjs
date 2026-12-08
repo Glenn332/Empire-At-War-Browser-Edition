@@ -199,7 +199,7 @@ const GROUPS = [
       [
         'Hardpoint targeting',
         D,
-        'as in the original game: a shot with no chosen hardpoint goes at the nearest live targetable hardpoint in 3-D, an attack order picks by Hard_Point_Priorities and picks again when that one dies; a hardpoint fires only within Fire_Cone_Width and Fire_Cone_Height in its fire bone frame (turrets within Turret_Rotate_Extent), tested on the led aim point, and a missing cone is 0 as in the original game; a pulse that cannot fire waits and retries every frame, and the recharge starts after the last pulse fired; the AI fires at opportunity targets with hardpoints whose Fire_Max_Recharge_Seconds is within the cutoff'
+        'as in the original game: a shot with no chosen hardpoint goes at the nearest live targetable hardpoint in 3-D, an attack order picks by Hard_Point_Priorities and picks again when that one dies; a hardpoint fires only within Fire_Cone_Width and Fire_Cone_Height in its fire bone frame (turrets within Turret_Rotate_Extent), tested on the led aim point, and a missing cone is 0 as in the original game; a pulse that cannot fire waits and retries every frame, aiming again at the hardpoint the player chose, and the recharge starts after the last pulse fired; a chosen hardpoint is in reach of a weapon within its range plus the target radius, as in the original game; a weapon that cannot reach the chosen hardpoint, or whose nearest hardpoint lies outside its fire cone, fires at the nearest hardpoint inside its cone (which one it tries after the nearest is our own guess); the AI fires at opportunity targets with hardpoints whose Fire_Max_Recharge_Seconds is within the cutoff'
       ],
       [
         'Garrison fighters from carriers and stations',
