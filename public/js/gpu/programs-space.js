@@ -105,9 +105,9 @@ const spaceFog = simple({
     ['cells', 'v2'],
     ['tint', 'c3'],
     ['tintRed', 'c3'],
+    ['tintRedAlpha', 'f'],
     ['haveGrid', 'f'],
-    ['placing', 'f'],
-    ['redLit', 'f']
+    ['placing', 'f']
   ],
   match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.state && !!m.uniforms.gridRed && !!m.uniforms.tintRed,
   vertex: () => [
@@ -127,9 +127,8 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
   let cellMask = smoothstep(0.1, 0.34, max(g.r, max(g.g, g.b)));
   let blue = mix(vec3f(0.0), vec3f(0.78, 0.8, 0.84) * D.tint, cellMask);
   let blueA = mix(0.32, 0.09, cellMask);
-  let redMask = smoothstep(0.2, 0.6, r.r);
-  let red = mix(mix(blue * 0.35, r.rgb * D.tintRed, cellMask), r.rgb * D.tintRed, D.redLit);
-  let redA = mix(blueA, mix(0.05, 0.42, redMask), D.redLit);
+  let red = D.tintRed;
+  let redA = D.tintRedAlpha * r.a;
   var col = mix(blue, red, D.placing);
   var a = mix(blueA, redA, D.placing);
   col = mix(vec3f(0.008, 0.02, 0.04), col, D.haveGrid);

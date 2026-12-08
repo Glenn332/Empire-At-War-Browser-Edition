@@ -275,10 +275,63 @@ export function commandButtonArt(mesh, component, image, offset = 'Icon_Offset')
   };
 }
 
+// Canvas clips are anti-aliased, so two triangles meeting along an edge each cover its pixels only in part and a faint
+// seam of the scene behind shows through. Each triangle is therefore clipped with the edges it shares with another
+// triangle of the mesh pushed out by SEAM_OVERLAP pixels (enough that one of the two covers every seam pixel fully),
+// while the mesh's outline stays where the model puts it.
+const SEAM_OVERLAP = 0.75;
+const edgeKey = (p, q) => {
+  const a = p.x + ',' + p.y,
+    b = q.x + ',' + q.y;
+  return a < b ? a + '|' + b : b + '|' + a;
+};
+function sharedEdges(mesh) {
+  const counts = new Map(),
+    { verts, indices } = mesh;
+  for (let i = 0; i + 2 < indices.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      const key = edgeKey(verts[indices[i + k]], verts[indices[i + ((k + 1) % 3)]]);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  return counts;
+}
+
+// the triangle's corners once each listed edge is moved out by `by` pixels: every corner goes to where its two edge
+// lines (moved or not) now cross, held within a few pixels of where it was at very sharp corners
+function pushedOutTriangle(points, pushed, by) {
+  const [p0, p1, p2] = points,
+    winding = Math.sign((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0])) || 1;
+  const lines = points.map((p, k) => {
+    const q = points[(k + 1) % 3],
+      dx = q[0] - p[0],
+      dy = q[1] - p[1],
+      length = Math.hypot(dx, dy) || 1,
+      out = pushed[k] ? by : 0;
+    return { x: p[0] + (dy / length) * out * winding, y: p[1] - (dx / length) * out * winding, dx, dy };
+  });
+  return points.map((p, k) => {
+    const first = lines[(k + 2) % 3],
+      second = lines[k],
+      cross = first.dx * second.dy - first.dy * second.dx;
+    if (Math.abs(cross) < 1e-9) return p;
+    const along = ((second.x - first.x) * second.dy - (second.y - first.y) * second.dx) / cross;
+    let x = first.x + first.dx * along,
+      y = first.y + first.dy * along;
+    const moved = Math.hypot(x - p[0], y - p[1]),
+      limit = by * 4;
+    if (moved > limit) {
+      x = p[0] + ((x - p[0]) * limit) / moved;
+      y = p[1] + ((y - p[1]) * limit) / moved;
+    }
+    return [x, y];
+  });
+}
+
 export function drawMesh(ctx, img, mesh, map) {
   const { verts, indices } = mesh,
     W = img.width,
-    H = img.height;
+    H = img.height,
+    edges = sharedEdges(mesh);
   for (let i = 0; i + 2 < indices.length; i += 3) {
     const a = verts[indices[i]],
       b = verts[indices[i + 1]],
@@ -302,19 +355,21 @@ export function drawMesh(ctx, img, mesh, map) {
       m12 = ((x2 - x0) * (u1 - u0) - (x1 - x0) * (u2 - u0)) / det;
     const m21 = ((y1 - y0) * (v2 - v0) - (y2 - y0) * (v1 - v0)) / det,
       m22 = ((y2 - y0) * (u1 - u0) - (y1 - y0) * (u2 - u0)) / det;
-    const cx = (x0 + x1 + x2) / 3,
-      cy = (y0 + y1 + y2) / 3,
-      grow = (x, y) => {
-        const dx = x - cx,
-          dy = y - cy,
-          l = Math.hypot(dx, dy) || 1;
-        return [x + (dx / l) * 0.7, y + (dy / l) * 0.7];
-      };
+    const pushed = [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)].map(key => edges.get(key) > 1);
+    const clip = pushedOutTriangle(
+      [
+        [x0, y0],
+        [x1, y1],
+        [x2, y2]
+      ],
+      pushed,
+      SEAM_OVERLAP
+    );
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(...grow(x0, y0));
-    ctx.lineTo(...grow(x1, y1));
-    ctx.lineTo(...grow(x2, y2));
+    ctx.moveTo(...clip[0]);
+    ctx.lineTo(...clip[1]);
+    ctx.lineTo(...clip[2]);
     ctx.closePath();
     ctx.clip();
     ctx.transform(m11, m21, m12, m22, x0 - m11 * u0 - m12 * v0, y0 - m21 * u0 - m22 * v0);
@@ -600,7 +655,9 @@ export class CommandBar {
     return (name && this.skin?.icons.get(textureKey(name))) || '';
   }
   skinTexture(name) {
-    return this.skin?.files.get(textureKey(name)) || name.replace(/\.tga$/i, '.dds');
+    // a .tga name loads the .tga when the game has one and the .dds of the same name when it does not (as in the
+    // original game), so mods that ship their bar art only as a .tga still get their faceplate
+    return this.skin?.files.get(textureKey(name)) || name;
   }
   rect(name) {
     const m = this.shell.get(name.toUpperCase());
@@ -1920,6 +1977,14 @@ export class CommandBar {
     for (const b of M.buttons) if (b.type) b.el.classList.toggle('off', !!w.cantBuild(pad, b.type, p));
   }
 
+  // As in the original game the tech readout stays blank in a space skirmish, and in campaign battles for the side
+  // GameConstants names Corrupt_Side_Name (that side has no tech levels).
+  techReadoutShown() {
+    if (!this.game.setup?.campaign) return !!this.game.land;
+    const corrupt = db.constants.str('Corrupt_Side_Name').trim().toUpperCase();
+    return !corrupt || corrupt !== String(this.player.factionName || '').toUpperCase();
+  }
+
   refreshCredits() {
     this.setReadout(this.tCredits, 'Text_Credits_tactical', '$ ' + groupedCredits(this.player.credits));
   }
@@ -1936,7 +2001,7 @@ export class CommandBar {
     const shown =
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
     this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
-    this.setReadout(this.tTech, 'Text_Tactical_Tech', `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`);
+    this.setReadout(this.tTech, 'Text_Tactical_Tech', this.techReadoutShown() ? `${db.t('TEXT_TECH') || 'Tech:'} ${shown}` : '');
     this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
@@ -2560,7 +2625,7 @@ export class CommandBar {
       cv.style.cssText = `position:absolute;left:0;top:0;width:${Math.ceil(R.w)}px;height:${Math.ceil(R.h)}px`;
       frames.set(rows, cv);
       const frame = cv;
-      this.frameArt ||= loadTextureCanvas(mesh.texture.replace(/\.tga$/i, '.dds'));
+      this.frameArt ||= loadTextureCanvas(mesh.texture);
       this.frameArt.then(img => {
         if (img) drawMesh(frame.getContext('2d'), img, mesh, (x, y) => [(x + ox) * 3, (oy - y) * 3]);
       });
