@@ -86,27 +86,34 @@ export function restoreLocal(source) {
   keepDismissed(source ? dismissedLocal().filter(f => !samePath(f, source) && !within(f, source)) : []);
 }
 
-export async function syncLocalMods(progress = () => {}) {
-  const items = await localMods();
+// fresh reads every mod again, changed on disk or not, and takes its name anew (a label of the
+// player's own stays); source keeps the work to the mods of one mod folder
+export async function syncLocalMods(progress = () => {}, { fresh = false, source = null } = {}) {
+  const items = await localMods(fresh);
   if (!items) return null;
   const mods = (await listMods()).filter(m => m.local),
-    out = { added: [], updated: [], removed: [] };
+    out = { added: [], updated: [], removed: [], renamed: [], read: 0 };
   const skip = dismissedLocal();
   for (const it of items) {
+    if (source && !samePath(it.source, source)) continue;
     const m = mods.find(x => samePath(x.local, it.folder)),
       folder = it.folder
         .replace(/[\\/]+$/, '')
         .split(/[\\/]/)
         .pop();
     const name = it.name || folder;
-    if (m && m.version === it.version) continue;
+    if (m && !fresh && m.version === it.version) continue;
     if (!m && skip.some(f => samePath(f, it.folder))) continue;
     const found = await scan(localFolder(it.folder), t => progress(`${name}: ${t}`));
     const where = { local: it.folder, workshop: it.workshop || undefined, source: it.source, version: it.version, scanned: Date.now() };
+    out.read++;
     if (m) {
-      Object.assign(m, found, where, m.named || !it.name ? {} : { name, named: true });
+      const was = m.name,
+        changed = m.version !== it.version || m.count !== found.count;
+      Object.assign(m, found, where, (fresh && it.name) || (!m.named && it.name) ? { name, named: true } : {});
       await tx('readwrite', s => s.put(m));
-      out.updated.push(m.label || m.name);
+      if (changed) out.updated.push(m.label || m.name);
+      if (m.name !== was) out.renamed.push(`${was} → ${m.name}`);
     } else {
       const mod = { name, named: !!it.name, on: false, ...where, ...found };
       mod.id = await tx('readwrite', s => s.add(mod));
@@ -114,7 +121,7 @@ export async function syncLocalMods(progress = () => {}) {
     }
   }
   for (const m of mods)
-    if (!items.some(it => samePath(it.folder, m.local))) {
+    if ((!source || samePath(m.source, source)) && !items.some(it => samePath(it.folder, m.local))) {
       await tx('readwrite', s => s.delete(m.id));
       out.removed.push(m.label || m.name);
     }

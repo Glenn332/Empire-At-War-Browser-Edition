@@ -2962,6 +2962,11 @@
               span('path', s.path, s.path),
               span('meta', `${KIND[s.kind] || s.kind} · ${s.mods} mod${s.mods === 1 ? '' : 's'}`),
               button(
+                'Rescan',
+                () => rescanSources(s.path),
+                'Read this folder again: new mods are added, gone ones come off the list, and every mod is read and named anew'
+              ),
+              button(
                 'Remove',
                 async () => {
                   if (await changeSetup('source', { remove: s.path }, modStatus)) {
@@ -3006,6 +3011,39 @@
           await findLocal();
         }
       }
+      const listed = names => (names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+      async function rescanSources(source) {
+        if (busy) return;
+        busy = true;
+        const where = source || 'your mod folders';
+        modStatus(`Rescanning ${where}…`);
+        try {
+          // looks for mod folders again first; an older app build does not know this and keeps its list
+          setup = (await appSetup('rescan').catch(() => null)) || setup;
+          const r = await syncLocalMods(t => modStatus('Rescanning: ' + t), { fresh: true, source });
+          if (r) {
+            const said = [
+              ['added (turned off)', r.added],
+              ['changed on disk', r.updated],
+              ['renamed', r.renamed],
+              ['removed, their files are gone', r.removed]
+            ]
+              .filter(([, names]) => names.length)
+              .map(([what, names]) => `${what}: ${listed(names)}`);
+            modStatus(
+              `Rescanned ${where}, ${r.read} mod${r.read === 1 ? '' : 's'} read${said.length ? '; ' + said.join('; ') : ', nothing changed'}.`,
+              'ok'
+            );
+          } else modStatus('');
+        } catch (e) {
+          console.error(e);
+          modStatus('Rescan: ' + e.message, 'bad');
+        }
+        busy = false;
+        setup = await appSetup().catch(() => setup);
+        showAppSources();
+        showMods();
+      }
       async function findLocal() {
         if (!app) return;
         if (!setup) setup = await appSetup().catch(() => null);
@@ -3038,6 +3076,13 @@
       if (app) {
         for (const id of ['appGame', 'appSources']) $(id).classList.remove('hidden');
         for (const el of document.querySelectorAll('.ways, #waysNote')) el.classList.add('hidden');
+        const all = button(
+          'Rescan all',
+          () => rescanSources(null),
+          'Look for mod folders again and read every mod in them anew: names, new mods, and mods whose files are gone'
+        );
+        all.className = '';
+        $('addMod').after(all);
         $('modHint').textContent =
           'Mods are read where they are, through the app; nothing is copied or changed, and removing one here leaves its folder as it was. They are laid over the game in the order shown, the last on top.';
       }

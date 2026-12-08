@@ -92,7 +92,8 @@ fn inside_roots(p: &Path, roots: &[PathBuf]) -> bool {
     canonical(p).is_some_and(|path| roots.iter().any(|root| path.starts_with(root)))
 }
 
-fn workshop_names(ids: &[String]) -> serde_json::Map<String, serde_json::Value> {
+/// `fresh` asks Steam again for titles it already gave, so a renamed workshop item shows its new name
+fn workshop_names(ids: &[String], fresh: bool) -> serde_json::Map<String, serde_json::Value> {
     let mut names = serde_json::Map::new();
     for id in ids {
         if let Some(n) = steam::workshop_item(id).and_then(|f| steam::info_name(&f)) {
@@ -105,7 +106,7 @@ fn workshop_names(ids: &[String]) -> serde_json::Map<String, serde_json::Value> 
         .cloned()
         .collect();
     if !ask.is_empty() {
-        for (id, t) in steam::workshop_titles(&ask, &setup::data_dir().join("workshop-titles.json"))
+        for (id, t) in steam::workshop_titles(&ask, &setup::data_dir().join("workshop-titles.json"), fresh)
         {
             if ask.contains(&id) {
                 names.insert(id, t.into());
@@ -384,7 +385,7 @@ impl Server {
         })
     }
 
-    fn local_mods(&self) -> Vec<serde_json::Value> {
+    fn local_mods(&self, fresh: bool) -> Vec<serde_json::Value> {
         let sources = self.state.read().unwrap().sources.clone();
         let versions = steam::workshop_versions();
         let mut found: Vec<setup::Found> = vec![];
@@ -400,7 +401,7 @@ impl Server {
             .filter(|(_, n)| n.is_none())
             .filter_map(|(f, _)| f.workshop.clone())
             .collect();
-        let titles = workshop_names(&ids);
+        let titles = workshop_names(&ids, fresh);
         found
             .into_iter()
             .zip(own)
@@ -473,6 +474,8 @@ impl Server {
                     });
                 }
             }
+            // looks for mod folders again (a new Steam library, a workshop folder that came back)
+            "/rescan" => self.change(|_| {}),
             _ => return Err("not found".into()),
         }
         Ok(())
@@ -648,7 +651,7 @@ impl Server {
                         .collect()
                 })
                 .unwrap_or_default();
-            return json(&workshop_names(&ids));
+            return json(&workshop_names(&ids, false));
         }
         if p == "/api/channel" {
             return match self.channel(arg("set").as_deref()) {
@@ -700,7 +703,7 @@ impl Server {
             return json(&list);
         }
         if p == "/api/localmods" {
-            return json(&self.local_mods());
+            return json(&self.local_mods(arg("fresh").as_deref() == Some("1")));
         }
         if let Some(what) = p.strip_prefix("/api/setup") {
             return match self.set(what, arg) {
