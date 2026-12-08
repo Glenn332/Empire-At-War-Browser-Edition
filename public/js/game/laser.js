@@ -54,8 +54,10 @@ export class LaserBatch {
           vec2 sd = B.xy / max(-B.z, 1e-3) - A.xy / max(-A.z, 1e-3); float sl = length(sd);
           if (sl < 1e-6) { sd = B.xy - A.xy; sl = length(sd); }
           vec3 p = vec3(sl > 1e-6 ? vec2(-sd.y, sd.x) / sl : vec2(1.0, 0.0), 0.0);
+          // the rounded ends reach out along the bolt as seen on screen, so a climbing or diving bolt keeps full ends
+          vec3 cap = sl > 1e-6 ? vec3(-sd / sl, 0.0) : f;
           int c = int(position.x + 0.5);
-          vec3 P = c == 0 ? A + f * s : c == 1 ? A + p * s : c == 2 ? A - p * s : c == 3 ? B + p * s : c == 4 ? B - p * s : B - f * s;
+          vec3 P = c == 0 ? A + cap * s : c == 1 ? A + p * s : c == 2 ? A - p * s : c == 3 ? B + p * s : c == 4 ? B - p * s : B - cap * s;
           vec2 uv = c == 0 ? vec2(1.0, 0.0) : c == 1 ? vec2(0.5, 0.0) : c == 2 ? vec2(1.0, 0.5) : c == 3 ? vec2(0.0, 0.5) : c == 4 ? vec2(0.5, 1.0) : vec2(0.0, 1.0);
           vUv = cell.xy + uv * cell.z;
           gl_Position = projectionMatrix * vec4(P, 1.0); }`;

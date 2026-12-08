@@ -1282,9 +1282,11 @@ const beamSpec = {
   var sd = B.xy / max(-B.z, 1e-3) - A.xy / max(-A.z, 1e-3); var sl = length(sd);
   if (sl < 1e-6) { sd = B.xy - A.xy; sl = length(sd); }
   let p = vec3f(select(vec2f(1.0, 0.0), vec2f(-sd.y, sd.x) / sl, sl > 1e-6), 0.0);
+  // the rounded ends reach out along the bolt as seen on screen, so a climbing or diving bolt keeps full ends
+  let cap = select(f, vec3f(-sd / sl, 0.0), sl > 1e-6);
   let c = i32(i.position.x + 0.5);
-  var P3 = B - f * s; var uv = vec2f(0.0, 1.0);
-  if (c == 0) { P3 = A + f * s; uv = vec2f(1.0, 0.0); } else if (c == 1) { P3 = A + p * s; uv = vec2f(0.5, 0.0); } else if (c == 2) { P3 = A - p * s; uv = vec2f(1.0, 0.5); }
+  var P3 = B - cap * s; var uv = vec2f(0.0, 1.0);
+  if (c == 0) { P3 = A + cap * s; uv = vec2f(1.0, 0.0); } else if (c == 1) { P3 = A + p * s; uv = vec2f(0.5, 0.0); } else if (c == 2) { P3 = A - p * s; uv = vec2f(1.0, 0.5); }
   else if (c == 3) { P3 = B + p * s; uv = vec2f(0.0, 0.5); } else if (c == 4) { P3 = B - p * s; uv = vec2f(0.5, 1.0); }
   o.vUv = i.cell.xy + uv * i.cell.z;
   o.pos = glDepth(P.proj * vec4f(P3, 1.0));
