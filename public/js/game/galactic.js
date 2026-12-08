@@ -120,7 +120,7 @@ import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { stepDualFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
-import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep } from './keybinds.js';
+import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastScrollFactor } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
@@ -4086,7 +4086,7 @@ export class GalacticGame {
       const c = db.constants,
         region = c.num('Strategic_Edge_Scroll_Region', 2),
         m = this.mouse,
-        speed = scrollRate('Strategic').speed,
+        speed = scrollRate('Strategic').speed * fastScrollFactor(k),
         side = (key, depth) => (held(k, key) || (m.in && edge && depth > 0) ? speed : 0),
         dt = Math.min(1, elapsed),
         edge = edgePan();
