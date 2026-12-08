@@ -9,7 +9,7 @@ import { ProjectileMods } from './projectilemods.js';
 import { survivorPicks } from './survivors.js';
 import { unitTeamColor } from './teamcolor.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { db, spawnList, SPAWN_TIERS, particleFile } from '../gamedata.js';
+import { ARMOR_REDUCED_HIT, db, spawnList, SPAWN_TIERS, particleFile } from '../gamedata.js';
 import { Pathfinder, layerMask, ASTEROID_LAYERS } from './pathfind.js';
 import { prioritySet, priorityOf, setOf } from './priorities.js';
 import { BountyBook, bountyValue } from './bounty.js';
@@ -3415,8 +3415,12 @@ export class World {
         this.audio.playFor(target.player, alarm, target);
       }
     }
-    let d = amount * db.damageMod(damageType, target.armor);
-    if (this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), fx && fx.hit);
+    const armorMod = db.damageMod(damageType, target.armor);
+    let d = amount * armorMod;
+    // a hit the armour takes most of (three quarters of the damage or less gets through) shows the projectile's
+    // armour-reduced detonation instead, when it has one, as in the original game
+    const hitFx = fx && (armorMod <= ARMOR_REDUCED_HIT && fx.armored ? fx.armored : fx.hit);
+    if (this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), hitFx);
     const part = hp && hp.unit === target ? hp.route : null;
     if (part && part.destroyable) {
       if (!part.alive) return;
@@ -6146,6 +6150,7 @@ export class World {
       length: proj.num('Projectile_Length', 10),
       fx: (proj._fx ||= {
         hit: particleFile(proj.str('Projectile_Object_Detonation_Particle')),
+        armored: particleFile(proj.str('Projectile_Object_Armor_Reduced_Detonation_Particle')),
         shield: particleFile(proj.str('Projectile_Absorbed_By_Shields_Particle'))
       }),
       r: col[0] / 255,
@@ -6230,6 +6235,7 @@ export class World {
       ion: 0,
       fx: (proj._fx ||= {
         hit: particleFile(proj.str('Projectile_Object_Detonation_Particle')),
+        armored: particleFile(proj.str('Projectile_Object_Armor_Reduced_Detonation_Particle')),
         shield: particleFile(proj.str('Projectile_Absorbed_By_Shields_Particle'))
       }),
       r: col[0] / 255,

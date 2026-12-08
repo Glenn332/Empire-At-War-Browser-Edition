@@ -202,6 +202,10 @@ export function selectionBoxColors(faction) {
   const rgb = v.length >= 3 ? v.slice(0, 3).map(n => Math.round(n)).join(',') : '107,230,117';
   return { stroke: `rgb(${rgb})`, fill: `rgba(${rgb},0.2)` };
 }
+// the damage share (from damageMod) at or below which a hit counts as reduced by armour: it shows and sounds
+// the projectile's armour-reduced detonation when the projectile has one
+export const ARMOR_REDUCED_HIT = 0.75;
+
 export const SPAWN_TIERS = 6;
 const tierRows = (type, prefix, tech) => {
   if (!(tech >= 0 && tech < SPAWN_TIERS)) return [];

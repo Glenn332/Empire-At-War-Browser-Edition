@@ -7,7 +7,7 @@ import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlaye
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
-import { db, selectionBoxColors } from '../gamedata.js';
+import { ARMOR_REDUCED_HIT, db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { Sandbox, landSandboxWorld } from './sandbox.js';
 import { loadMap, startEnvironment } from '../ted.js';
@@ -1111,12 +1111,19 @@ export class LandGame {
       if (!this.shooter && extraFxOn()) this.blastAt(s);
       const first = s.ground ? 'Projectile_Ground_Detonation_Particle' : 'Projectile_Object_Detonation_Particle',
         second = s.ground ? 'Projectile_Object_Detonation_Particle' : 'Projectile_Ground_Detonation_Particle';
+      // a unit hit the armour takes most of shows and sounds the projectile's armour-reduced detonation when it has one
+      const reduced = !s.ground && !s.expired && (s.armorShare ?? 1) <= ARMOR_REDUCED_HIT;
+      const reducedFx = reduced ? particle(p.str('Projectile_Object_Armor_Reduced_Detonation_Particle')) : null;
       if (s.expired) burst(particle(p.str('Projectile_Lifetime_Detonation_Particle')), s.ax, s.ay, s.z);
-      else burst(particle(p.str(first)) || particle(p.str(second)), s.ax, s.ay, s.z);
+      else burst(reducedFx || particle(p.str(first)) || particle(p.str(second)), s.ax, s.ay, s.z);
       if (!s.expired)
         scorch(decals, p.str('Projectile_Ground_Detonation_Particle') || p.str('Projectile_Object_Detonation_Particle'), s.ax, s.ay);
       if (Math.random() < 0.3)
-        this.audio.play(p.str('Projectile_SFXEvent_Detonate') || p.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor'), s.ax, s.ay);
+        this.audio.play(
+          (reduced && p.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor')) || p.str('Projectile_SFXEvent_Detonate'),
+          s.ax,
+          s.ay
+        );
     };
     this.losses = new Map();
     this.floats = [];

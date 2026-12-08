@@ -6617,6 +6617,8 @@ export class LandWorld {
 
   shotEnds(s, hit) {
     s.struck = hit || null;
+    // share of the damage the target's armour lets through; the impact effects pick the armour-reduced detonation from it
+    s.armorShare = hit && hit.armor !== undefined ? db.damageMod(s.w.damageType, hit.armor) : 1;
     if (this.onStrike) this.onStrike(s, hit);
     const blocked = !!hit && !!this.shooter && !this.shotMeets(hit, s);
     if (hit && !blocked) {
@@ -9408,7 +9410,8 @@ export class LandWorld {
       const t = s.target;
       if (!t.dead && !t.spot) t.lastDamage = s.w.damageType;
       const lands = !s.ground && !s.expired && !t.dead && Math.hypot(t.x - s.ax, t.y - s.ay) <= t.hitRadius && !this.deflects(t, s);
-      if (lands) this.hurt(t, this.shotDamage(s) * db.damageMod(s.w.damageType, t.armor) * this.absorbs(t, s), s.from, '', s.w.proj);
+      s.armorShare = lands ? db.damageMod(s.w.damageType, t.armor) : 1;
+      if (lands) this.hurt(t, this.shotDamage(s) * s.armorShare * this.absorbs(t, s), s.from, '', s.w.proj);
       else this.misses = (this.misses || 0) + 1;
       this.shotBlast(s, s.ax, s.ay, lands ? t : null);
       if (s.onLand) s.onLand(s);
