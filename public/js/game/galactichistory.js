@@ -34,7 +34,9 @@ export function historyLabels(ends, height, screenHeight = 0) {
   }
   return labels.map(({ i, y }) => ({ i, y }));
 }
-export function drawHistory(chart, game) {
+// `front` is the series drawn last (on top), as when its name is hovered. The canvas carries each label's box in
+// canvas pixels (`labels`) so the dialog can tell which name the mouse is over.
+export function drawHistory(chart, game, front = -1) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -43,7 +45,9 @@ export function drawHistory(chart, game) {
   ctx.fillRect(0, 0, 512, 256);
   const point = p => [256 * p.x, (256 * (p.y + 0.05)) / 1.1],
     half = 5 / 1024;
-  const colors = [];
+  const colors = [],
+    order = chart.series.map((_, i) => i).filter(i => i !== front);
+  if (chart.series[front]) order.push(front);
   for (const series of chart.series) {
     const f = db.faction(series.player.faction),
       mine = series.player.faction === game.me,
@@ -51,8 +55,11 @@ export function drawHistory(chart, game) {
         game.simplifiedFactionColors && (mine || (f.bool('Is_Playable') && !f.bool('Is_Neutral')))
           ? db.constants.vec(mine ? 'Player_Color' : 'Enemy_Color', f.vec('Color', [255, 255, 255]))
           : f.vec('Color', [255, 255, 255]);
-    ctx.fillStyle = logColor(color);
-    colors.push(ctx.fillStyle);
+    colors.push(logColor(color));
+  }
+  for (const index of order) {
+    const series = chart.series[index];
+    ctx.fillStyle = colors[index];
     for (let i = 1; i < series.points.length; i++) {
       const a = series.points[i - 1],
         b = series.points[i],
@@ -77,6 +84,7 @@ export function drawHistory(chart, game) {
   }
   const size = dialogFontPixels(innerHeight, 24),
     bitmap = nativeFont('EmpireAtWar-Bold', size);
+  canvas.labels = [];
   for (const label of historyLabels(
     chart.series.map(s => s.points.at(-1).y),
     (bitmap?.height || size) / innerHeight,
@@ -91,6 +99,8 @@ export function drawHistory(chart, game) {
     ctx.scale(256 / innerWidth, 256 / 1.1 / innerHeight);
     ctx.font = `${size}px ${fontFamily('EmpireAtWar-Bold')}`;
     ctx.textBaseline = 'top';
+    let width = 0,
+      height = bitmap?.height || size;
     if (bitmap) {
       const image = nativeTextPixels(nativeTextMask(bitmap, db.t(f.str('Text_ID')) || f.name), { top: colors[label.i] }),
         glyphs = document.createElement('canvas');
@@ -98,8 +108,20 @@ export function drawHistory(chart, game) {
       glyphs.height = image.height;
       glyphs.getContext('2d').putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
       ctx.drawImage(glyphs, 0, 0);
-    } else ctx.fillText(db.t(f.str('Text_ID')) || f.name, 0, 0);
+      width = image.width;
+      height = image.height;
+    } else {
+      ctx.fillText(db.t(f.str('Text_ID')) || f.name, 0, 0);
+      width = ctx.measureText(db.t(f.str('Text_ID')) || f.name).width;
+    }
     ctx.restore();
+    canvas.labels.push({
+      i: label.i,
+      x: last[0],
+      y: last[1],
+      w: (width * 256) / innerWidth,
+      h: (height * 256) / 1.1 / innerHeight
+    });
   }
   return canvas;
 }
@@ -117,6 +139,33 @@ export async function renderHistory(owner, d) {
   };
   await prepare();
   if (owner.dialog !== d) return;
+  // Hovering a faction name draws that faction's line on top of the others.
+  let shown = null,
+    labels = [],
+    front = -1;
+  const paint = () => {
+    if (!shown) return;
+    const canvas = drawHistory(shown, owner.game, front);
+    labels = canvas.labels;
+    d.setImage('IDC_DATA_CHART_IMAGE', canvas.toDataURL());
+  };
+  const control = d.ctl('IDC_DATA_CHART_IMAGE'),
+    image = control?._image || control;
+  const hover = e => {
+    let next = -1;
+    if (e && image) {
+      const r = image.getBoundingClientRect(),
+        x = ((e.clientX - r.left) / r.width) * 512,
+        y = ((e.clientY - r.top) / r.height) * 256;
+      next = labels.find(l => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h)?.i ?? -1;
+    }
+    if (next === front) return;
+    front = next;
+    paint();
+  };
+  const leave = () => hover(null);
+  image?.addEventListener('pointermove', hover);
+  image?.addEventListener('pointerleave', leave);
   const refresh = () => {
     const metric = owner.historyMetric,
       chart = historyChart(owner.game.galaxy, metric, owner.game.net ? owner.game.me : null);
@@ -127,13 +176,16 @@ export async function renderHistory(owner, d) {
       tech: 'TEXT_AXIS_TECH_LEVEL'
     };
     if (!chart) {
+      shown = null;
+      labels = [];
       d.setText('IDC_Y_CAPTION', '');
       d.setImage('IDC_DATA_CHART_IMAGE', '');
       for (const id of ['IDC_STATIC_START', 'IDC_STATIC_MIDDLE', 'IDC_STATIC_END', 'IDC_Y_MIN', 'IDC_Y_MAX']) d.setText(id, '');
       return;
     }
     d.setText('IDC_Y_CAPTION', db.t(captions[metric]));
-    d.setImage('IDC_DATA_CHART_IMAGE', drawHistory(chart, owner.game).toDataURL());
+    shown = chart;
+    paint();
     d.imageFrame('IDC_DATA_CHART_IMAGE', true);
     d.setText('IDC_STATIC_START', '0');
     d.setText('IDC_STATIC_MIDDLE', String(Math.trunc(chart.cycles / 2)));
@@ -161,6 +213,8 @@ export async function renderHistory(owner, d) {
   const unsubscribe = d.onLanguageRefresh(resize);
   return () => {
     generation++;
+    image?.removeEventListener('pointermove', hover);
+    image?.removeEventListener('pointerleave', leave);
     unsubscribe();
     removeEventListener('resize', resize);
   };
