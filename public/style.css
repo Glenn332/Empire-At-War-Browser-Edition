@@ -2498,10 +2498,12 @@ body.attract #buildTag {
 .market-blocker {
   position: fixed;
   inset: 0;
-  z-index: 6;
+  z-index: 11;
 }
+/* the ability dialogs are modal and drawn over the command bar (#hud children sit at 10), so their lower part and
+   Cancel button stay visible */
 .black-market {
-  z-index: 7;
+  z-index: 12;
 }
 .black-market .overview-art {
   z-index: 0;
@@ -2514,7 +2516,7 @@ body.attract #buildTag {
 .corruption-panel,
 .slice-panel,
 .sabotage-panel {
-  z-index: 7;
+  z-index: 12;
 }
 .corruption-panel .overview-art,
 .slice-panel .overview-art,
