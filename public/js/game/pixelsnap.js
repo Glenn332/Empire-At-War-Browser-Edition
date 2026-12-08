@@ -64,6 +64,12 @@ function render(layers, r, pr) {
   for (let i = layers.length - 1; i >= 0; i--) {
     const [look, size] = layers[i];
     let [qx, qy, qw, qh] = [dx - X0, dy - Y0, w, h];
+    // repeated across, each tile drawn at its own place ('tile:' and the tile's width in device pixels)
+    if (size.startsWith('tile:')) {
+      const tw = parseFloat(size.slice(5));
+      if (tw > 0.5) for (let x = qx; x < cw; x += tw) drawLook(ctx, look, x, qy, tw, qh);
+      continue;
+    }
     const a = size === 'contain' && natural(look);
     if (a?.w && a?.h) {
       const k = Math.min(w / a.w, h / a.h);
@@ -152,6 +158,31 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
     if (!urls.length || looks.some(l => !l)) continue;
     const sizes = cs.backgroundSize.split(',').map(v => v.trim());
     if (el._bgSizes) sizes.splice(0, sizes.length, ...el._bgSizes);
+    // tiled across (a progress bar's middle): drawn tile by tile over the box, or over el._tileSpan (page units at
+    // zoom 1) for a fill that grows from the left
+    const tile =
+      el._bgTile ||
+      (looks.length === 1 &&
+        /^repeat-x|^repeat no-repeat/.test(cs.backgroundRepeat) &&
+        parseFloat(cs.backgroundPositionX) === 0 &&
+        /^([\d.]+)px (?:100%|auto)$/.exec(sizes[0]) && { w: parseFloat(sizes[0]) });
+    if (tile && rect().height > 0) {
+      const z = el.currentCSSZoom || 1,
+        r = rect(),
+        w = (el._tileSpan ?? r.width / z) * z;
+      if (!(w > 0)) continue;
+      const url = render([[looks[0], 'tile:' + tile.w * z * pr, urls[0]]], { left: r.left, top: r.top, width: w, height: r.height }, pr);
+      if (!url) continue;
+      el._bgTile = tile;
+      el._bgSource = source;
+      const next = `url("${url}")`,
+        size = (Math.round((r.left + w) * pr) - Math.round(r.left * pr)) / (pr * z) + 'px 100%';
+      if (el.style.backgroundImage !== next) el.style.backgroundImage = next;
+      if (el.style.backgroundSize !== size) el.style.backgroundSize = size;
+      el.style.backgroundRepeat = 'no-repeat';
+      el._bgSnapped = el.style.backgroundImage;
+      continue;
+    }
     // a bar's fill: its picture as wide as the whole bar from the left, cut off by the box's own width
     const bar = sizes.length === 1 && looks.length === 1 && /^([\d.]+)px (?:100%|auto)$/.exec(sizes[0]);
     if (bar && parseFloat(cs.backgroundPositionX) === 0 && rect().height > 0) {

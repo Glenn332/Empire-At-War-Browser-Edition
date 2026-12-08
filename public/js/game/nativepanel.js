@@ -129,7 +129,11 @@ export function animateScan(parent, mesh, image, rate, bounds) {
     if (Math.abs(du) < 1e-6 || Math.abs(dv) < 1e-6) return false;
     quads.push({ a, x, y, w, h, sx: Math.abs(w / du), sy: Math.abs(h / dv), flipX: Math.sign(du), flipY: Math.sign(dv) });
   }
-  const variants = new Map();
+  // Each quad is a canvas over its clip box, filled every frame with the texture repeated at the scrolled offset, at
+  // the device pixels the box covers: the engine samples the scrolled texture once per screen pixel, where a CSS
+  // animation of a scaled background would be painted at its own size and filtered again.
+  const variants = new Map(),
+    layers = [];
   for (const q of quads) {
     const { a, x, y, w, h, sx, sy, flipX, flipY } = q,
       key = flipX + ',' + flipY;
@@ -141,27 +145,50 @@ export function animateScan(parent, mesh, image, rate, bounds) {
       ctx.translate(flipX < 0 ? image.width : 0, flipY < 0 ? image.height : 0);
       ctx.scale(flipX, flipY);
       ctx.drawImage(image, 0, 0);
-      variants.set(key, canvas.toDataURL());
+      variants.set(key, canvas);
     }
-    const clip = document.createElement('div'),
-      horizontal = document.createElement('div'),
-      vertical = document.createElement('div');
-    clip.style.cssText = `position:absolute;overflow:hidden;left:${x - bounds.x}px;top:${bounds.y - y}px;width:${w}px;height:${h}px`;
-    horizontal.style.cssText = `position:absolute;left:${-sx}px;top:${-sy}px;width:${w + sx * 2}px;height:${h + sy * 2}px`;
-    vertical.style.cssText = `width:100%;height:100%;background-image:url("${variants.get(key)}");background-repeat:repeat;background-size:${sx}px ${sy}px;background-position:${-a.u * flipX * sx}px ${-a.v * flipY * sy}px`;
-    const scroll = (el, amount, axis, period) => {
-      if (amount)
-        el.animate([{ transform: 'translate' + axis + '(0px)' }, { transform: `translate${axis}(${-Math.sign(amount) * period}px)` }], {
-          duration: 1000 / Math.abs(amount),
-          iterations: Infinity
-        });
-    };
-    scroll(horizontal, rate[0] * flipX, 'X', sx);
-    scroll(vertical, rate[1] * flipY, 'Y', sy);
-    horizontal.appendChild(vertical);
-    clip.appendChild(horizontal);
-    parent.appendChild(clip);
+    const cv = document.createElement('canvas');
+    cv.style.cssText = `position:absolute;left:${x - bounds.x}px;top:${bounds.y - y}px;width:${w}px;height:${h}px`;
+    parent.appendChild(cv);
+    layers.push({ cv, q, texture: variants.get(key), pattern: null });
   }
+  const frac = v => v - Math.floor(v);
+  let waited = 0;
+  const draw = now => {
+    // waits for the panel to be put on the page, and stops once it is taken off
+    if (!parent.isConnected) {
+      if (!layers.started && ++waited < 600) requestAnimationFrame(draw);
+      return;
+    }
+    layers.started = true;
+    const unit = (parent.currentCSSZoom || 1) * (globalThis.devicePixelRatio || 1),
+      t = now / 1000;
+    for (const L of layers) {
+      const { cv, q, texture } = L,
+        { a, w, h, sx, sy, flipX, flipY } = q,
+        cw = Math.max(1, Math.round(w * unit)),
+        ch = Math.max(1, Math.round(h * unit));
+      if (cv.width !== cw || cv.height !== ch) {
+        cv.width = cw;
+        cv.height = ch;
+        L.pattern = null;
+      }
+      const g = cv.getContext('2d');
+      L.pattern ||= g.createPattern(texture, 'repeat');
+      // the pattern's origin in the box, in dialog units: the quad's own texture offset plus the scroll so far
+      const ox = sx * (-a.u * flipX - frac((rate[0] || 0) * flipX * t)),
+        oy = sy * (-a.v * flipY - frac((rate[1] || 0) * flipY * t)),
+        kx = cw / w,
+        ky = ch / h;
+      L.pattern.setTransform(new DOMMatrix([(sx * kx) / texture.width, 0, 0, (sy * ky) / texture.height, ox * kx, oy * ky]));
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, cw, ch);
+      g.fillStyle = L.pattern;
+      g.fillRect(0, 0, cw, ch);
+    }
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
   return true;
 }
 

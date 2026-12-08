@@ -301,7 +301,9 @@ async function frame(el, w, h, get, prefix, outside = false, nativeRect = false)
   const parts = [],
     initialWidth = w,
     initialHeight = h;
-  const layout = (width = initialWidth, height = initialHeight) => {
+  // a bare call lays it out again at its last size (which a widened dialog scales when the screen changes shape)
+  const layout = (width = layout.size.w, height = layout.size.h) => {
+    layout.size = { w: width, h: height };
     const anchor = parts.at(-1)?.nextSibling || null,
       hidden = new Map(parts.map(part => [part.className, part.hidden]));
     for (const part of parts) part.remove();
@@ -373,6 +375,7 @@ async function frame(el, w, h, get, prefix, outside = false, nativeRect = false)
     put('Bottom_Left', 0, h - blh, blw, blh);
     put('Bottom_Right', w - brw, h - brh, brw, brh);
   };
+  layout.size = { w: initialWidth, h: initialHeight };
   layout();
   if (nativeRect) (el._nativeFrames ||= []).push(layout);
   return layout;
@@ -908,10 +911,17 @@ export async function openDialog(
   const dlg =
     anchor === 9 ? { ...resource, w: 1024, h: 768, controls: resource.controls.map(c => ({ ...c, x: c.x + dx, y: c.y + dy })) } : resource;
   // how much wider than 4:3 the stretched dialog is laid out (1 when it keeps its shape)
-  const KX = stretch ? innerWidth / 1024 / (innerHeight / 768) : 1;
-  const widen = c => (KX === 1 ? c : { ...c, x: c.x * KX, w: c.w * KX });
-  const laid = KX === 1 ? dlg : { ...dlg, w: dlg.w * KX, controls: dlg.controls.map(widen) };
-  if (KX !== 1) widenedDialogs.set(id, KX);
+  let KX = stretch ? innerWidth / 1024 / (innerHeight / 768) : 1;
+  // copies, so a later change of the screen's shape can widen them again in place (rewiden)
+  const widenedControls = [];
+  const widen = c => {
+    if (!stretch) return c;
+    const w = { ...c, x: c.x * KX, w: c.w * KX };
+    widenedControls.push(w);
+    return w;
+  };
+  const laid = stretch ? { ...dlg, w: dlg.w * KX, controls: dlg.controls.map(widen) } : dlg;
+  if (stretch) widenedDialogs.set(id, KX);
   else widenedDialogs.delete(id);
   if (nativeFonts) {
     const descriptors = dlg.controls.flatMap(c => [
@@ -942,6 +952,7 @@ export async function openDialog(
     // Zoom, not a transform: a transformed dialog over the 3D view is painted as a group at its fraction of a device
     // pixel and filtered again. Its own left and top are zoomed too. A stretched dialog was laid out wider when it
     // opened; if the screen's shape changed since, the rest of the stretch is a transform.
+    if (stretch && Math.abs(sx / sy / KX - 1) > 1e-6) rewiden(sx / sy);
     const k = sx / sy / KX,
       x = at ? innerWidth / 2 + (at[0] - 512) * sx : innerWidth / 2 - (dlg.w * sx) / 2,
       y = at ? innerHeight / 2 + (at[1] - 384) * sy : innerHeight / 2 - (dlg.h * sy) / 2;
@@ -955,6 +966,40 @@ export async function openDialog(
     });
   };
   fit();
+  // The screen changed shape under a stretched dialog: everything laid out across it is widened again by the change,
+  // in layout rather than by a transform (which would paint it as a group and filter it again). The control records the
+  // reflows read are widened in place; the text and frames are then laid out again by resize.
+  const px = /^-?[\d.]+px$/;
+  const rewiden = next => {
+    const ratio = next / KX;
+    KX = next;
+    widenedDialogs.set(id, KX);
+    if (apiRef.api) apiRef.api.kx = KX;
+    for (const c of new Set([...widenedControls, ...laid.controls])) {
+      c.x *= ratio;
+      c.w *= ratio;
+    }
+    laid.w *= ratio;
+    el.style.width = laid.w + 'px';
+    const walk = node => {
+      for (const n of node.children) {
+        if (n.tagName === 'CANVAS') continue;
+        for (const prop of ['left', 'right', 'width']) if (px.test(n.style[prop])) n.style[prop] = parseFloat(n.style[prop]) * ratio + 'px';
+        if (n.classList.contains('dlg-slider') || n.classList.contains('dlg-progress')) {
+          if (typeof n._x0 === 'number') n._x0 *= ratio;
+          if (typeof n._span === 'number') n._span *= ratio;
+        }
+        if (typeof n._tileSpan === 'number') n._tileSpan *= ratio;
+        if (n._bgSizes) n._bgSizes = n._bgSizes.map(v => v.replace(/([\d.]+)px/g, (_, a) => parseFloat(a) * ratio + 'px'));
+        for (const layout of n._nativeFrames || []) layout.size.w *= ratio;
+        // a text's own glyphs are painted again by the reflow, not stretched
+        if (!n._nativeLabel) walk(n);
+      }
+    };
+    for (const layout of el._nativeFrames || []) layout.size.w *= ratio;
+    walk(el);
+  };
+  const apiRef = {};
   const resize = async () => {
     fit();
     if (!nativeFonts) {
@@ -1288,6 +1333,8 @@ export async function openDialog(
       d._on = box(d, 'dlg-fr', lw, 0, 0, c.h);
       d._on.style.background = `${u(on)} left top / ${tile(on)} repeat-x`;
       d._span = c.w - lw - rw;
+      // the fill's tiles are drawn over the whole bar, and the fill shows as much of them as it is wide (pixelsnap.js)
+      d._on._tileSpan = d._span;
     } else if (c.kind === 'COMBOBOX') {
       const L = await image(tex(id, c.id, 'Combo_Box_Left_Cap')),
         M = await image(tex(id, c.id, 'Combo_Box_Text_Box')),
@@ -1728,6 +1775,7 @@ export async function openDialog(
       veil.remove();
     }
   };
+  apiRef.api = api;
   const unsubscribeLanguage = onLanguageChange(async () => {
     await resize();
     if (!veil.isConnected) return;
