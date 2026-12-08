@@ -417,6 +417,46 @@ function hardpointFacing(inst, h, mobile = false, infantry = false) {
   return 0;
 }
 
+// The turning head a type names with Turret_Bone_Name, for vehicles and structures alike.
+function typeTurret(type, inst) {
+  const bone = inst.bone(type.str('Turret_Bone_Name'));
+  if (!bone) return null;
+  return {
+    bone,
+    yaw: 0,
+    extent: (type.num('Turret_Rotate_Extent_Degrees', 360) * DEG) / 2,
+    speed: type.num('Turret_Rotate_Speed', 3),
+    axis: type.num('Apply_Z_Turret_Rotate_To_Axis', 2),
+    barrel: inst.bone(type.str('Barrel_Bone_Name')),
+    pitch: 0,
+    wantPitch: 0,
+    lift: type.num('Turret_Elevate_Extent_Degrees', 30) * DEG,
+    pitchAxis: type.num('Apply_Y_Turret_Rotate_To_Axis', 1),
+    pitchSign: 1,
+    selfPitch: false,
+    target: null
+  };
+}
+
+// Hardpoint guns whose muzzles hang under the unit's turret bone ride that turret: their fire cone turns with it,
+// so the head swings to the target before they fire.
+function seatGunsOnTurret(unit, holder) {
+  const turret = unit.turret,
+    underTurret = bone => {
+      for (let node = bone; node; node = node.parent) if (node === turret.bone) return true;
+      return false;
+    };
+  for (const gun of unit.guns) gun.onHead = !gun.turret && gun.muzzles.some(muzzle => underTurret(muzzle.bone));
+  const headGun = unit.guns.find(gun => gun.onHead),
+    best =
+      headGun && !turret.barrel && turret.lift > 0 ? liftOf(holder, turret.bone, headGun.muzzles[0].bone, turret.pitchAxis) : null;
+  if (best && Math.abs(best.dz) > 0.05) {
+    turret.selfPitch = true;
+    turret.pitchAxis = best.i;
+    turret.pitchSign = Math.sign(best.dz);
+  }
+}
+
 function lobOf(w) {
   if (w.fall === undefined)
     w.fall = /^GRENADE$/i.test(w.proj.str('Projectile_Category'))
@@ -3056,6 +3096,14 @@ export class LandWorld {
     this.arm(u, type, side, () => 1);
     if (!u.weapon) this.armHardPoints(u, type, inst);
     this.attachHardpointModels(u, type, inst, side);
+    // A turret armed through hardpoints (no Projectile_Types of its own) still turns its head to the target.
+    if (!u.weapon && u.guns) {
+      u.turret = typeTurret(type, inst);
+      if (u.turret) {
+        seatGunsOnTurret(u, holder);
+        u.fixedHeading = true;
+      }
+    }
     if (site.pad || site.mdu) {
       const from = uc !== type ? uc : site.mdu?.type || site.pad;
       u.noGarrison = site.spawnsGarrison ? false : !(from && isSpawner(from)) || !!site.mdu?.noGarrison;
@@ -4405,23 +4453,8 @@ export class LandWorld {
           minRange: t.num('Targeting_Min_Attack_Distance', 0),
           inaccuracy: t.tuples('Targeting_Fire_Inaccuracy').map(([c, v]) => [c.toUpperCase(), parseFloat(v)])
         });
-        const tb = inst.bone(t.str('Turret_Bone_Name'));
-        if (tb)
-          u.turret = {
-            bone: tb,
-            yaw: 0,
-            extent: (t.num('Turret_Rotate_Extent_Degrees', 360) * DEG) / 2,
-            speed: t.num('Turret_Rotate_Speed', 3),
-            axis: t.num('Apply_Z_Turret_Rotate_To_Axis', 2),
-            barrel: inst.bone(t.str('Barrel_Bone_Name')),
-            pitch: 0,
-            wantPitch: 0,
-            lift: t.num('Turret_Elevate_Extent_Degrees', 30) * DEG,
-            pitchAxis: t.num('Apply_Y_Turret_Rotate_To_Axis', 1),
-            pitchSign: 1,
-            selfPitch: false,
-            target: null
-          };
+        const turret = typeTurret(t, inst);
+        if (turret) u.turret = turret;
         this.arm(u, t, u.side, () => simRandom() * 1.2);
         if (u.crusher) {
           const cm = inst.meshByName.get('CRUSHER');
@@ -4495,21 +4528,7 @@ export class LandWorld {
           u.weapon = u.guns.splice(lone, 1)[0];
           if (!u.guns.length) u.guns = null;
         }
-        if (u.turret && !u.weapon && u.guns) {
-          const T = u.turret,
-            under = b => {
-              for (let o = b; o; o = o.parent) if (o === T.bone) return true;
-              return false;
-            };
-          for (const g of u.guns) g.onHead = !g.turret && g.muzzles.some(m => under(m.bone));
-          const g = u.guns.find(g => g.onHead),
-            best = g && !T.barrel && T.lift > 0 ? liftOf(holder, T.bone, g.muzzles[0].bone, T.pitchAxis) : null;
-          if (best && Math.abs(best.dz) > 0.05) {
-            T.selfPitch = true;
-            T.pitchAxis = best.i;
-            T.pitchSign = Math.sign(best.dz);
-          }
-        }
+        if (u.turret && !u.weapon && u.guns) seatGunsOnTurret(u, holder);
         this.attachHardpointModels(u, t, inst, side);
         if (t.sub) {
           const ab = t.sub('Abilities').flatMap(a => a.all('Absorb_Blaster_Ability'))[0];
@@ -9475,7 +9494,10 @@ export class LandWorld {
       if (u.structure) {
         if ((u.weapon || u.guns) && u.side >= 0 && !u.unpowered && !(u.stunUntil > this.time)) {
           if (u.weapon) this.fight(u, dt);
-          else this.fireGuns(u, dt);
+          else {
+            this.fireGuns(u, dt);
+            if (u.turret) this.aimHead(u, dt);
+          }
           if (!u.fixedHeading) u.holder.rotation.z = u.heading + Math.PI / 2;
           if (u.turret || u.guns) this.show(u, dt);
         } else if (u.anim) this.show(u, dt);
