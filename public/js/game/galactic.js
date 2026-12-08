@@ -2757,7 +2757,8 @@ export class GalacticGame {
           if (type && !ownedTypes(g, p.faction).some(t => key(t.name) === key(type.name))) placeStartingForce(home, p.faction, type, g.fleets);
         }
       }
-    const custom = g.campaign.bool('Supports_Custom_Settings') && !this.setup.singlePlayerCampaign && !this.setup.restore;
+    const custom = g.campaign.bool('Supports_Custom_Settings') && !this.setup.singlePlayerCampaign && !this.setup.restore,
+      multiplayerCampaign = g.campaign.bool('Is_Multiplayer');
     for (const p of g.players) {
       // a human slot wins over an AI slot on the same faction (that faction is in g.humans either way)
       const mine = s => key(db.faction(s.faction)?.name || s.faction) === key(p.faction),
@@ -2765,9 +2766,10 @@ export class GalacticGame {
       if (!slot) continue;
       if (!slot.human && slot.difficulty) p.difficulty = slot.difficulty; // each AI slot keeps its own difficulty
       p.humanType = slot.human ? this.setup.humanTypes?.[key(p.faction)] || 'Human' : undefined;
-      // a computer slot plays the AI player type the campaign gives its faction, as in the single-player campaign
-      // (none there: the faction's Basic_AI)
-      p.ai = slot.human ? p.humanType : p.ai && !/human/i.test(p.ai) ? p.ai : null;
+      // A computer slot plays the AI player type a single-player campaign gives its faction (none there: the
+      // faction's Basic_AI). A multiplayer campaign names types for empty seats only (AI_Player_Control ..., None, an
+      // AI with no galactic template), so there a computer slot plays the faction's Basic_AI.
+      p.ai = slot.human ? p.humanType : p.ai && !/human/i.test(p.ai) && !multiplayerCampaign ? p.ai : null;
       if (custom && Number.isFinite(+opt.credits)) p.credits = +opt.credits;
       if (custom && Number.isFinite(+opt.maxTech)) p.maxTech = +opt.maxTech;
       if (custom && Number.isFinite(+opt.tech)) p.tech = Math.min(p.maxTech || +opt.tech, +opt.tech);
