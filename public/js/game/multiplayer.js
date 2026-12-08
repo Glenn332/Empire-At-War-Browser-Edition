@@ -240,6 +240,7 @@ function campaignLabel(campaign) {
   if (text !== undefined) return text;
   return textId && !/^[\w.-]+$/.test(textId) ? utf8Text(textId).trim() : campaign.name.replace(/_/g, ' ');
 }
+const OFFICIAL_MP_TAG = 'Official MP';
 const compareLabels = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
 
 export async function multiplayerCampaigns() {
@@ -267,9 +268,12 @@ export async function multiplayerCampaigns() {
       heading: !c.list('Locations').length
     }))
     .sort((a, b) => a.order - b.order || compareLabels(a.label, b.label));
-  if (mp.some(c => !c.heading)) return mp;
+  const official = mp.some(c => !c.heading);
+  for (const c of mp) c.official = official && !c.heading;
+  // The single-player conquests are offered too, after the mod's own multiplayer ones (or alone when it has none).
   const sets = new Map();
   for (const c of data.campaigns.values()) {
+    if (c.bool('Is_Multiplayer')) continue;
     if (!c.bool('Is_Listed', true) && (c.bool('Is_Story_Campaign') || c.bool('Is_Tutorial') || c.list('Locations').length < 3)) continue;
     const set = c.str('Campaign_Set') || c.name,
       e = sets.get(set.toUpperCase()) || { set, variants: [] };
@@ -299,7 +303,7 @@ export async function multiplayerCampaigns() {
     same = r => r.label.trim().toUpperCase();
   for (const r of rows) count.set(same(r), (count.get(same(r)) || 0) + 1);
   for (const r of rows) if (count.get(same(r)) > 1) r.label = `${r.label.trim()} (${r.set.replace(/_/g, ' ')})`;
-  return rows;
+  return official ? [...mp, ...rows] : rows;
 }
 
 export function campaignVariant(entry, faction) {
@@ -1578,10 +1582,12 @@ async function openStaging(args) {
     });
     let custom = false;
     const pool = () => (custom ? customMaps : { space: maps, land: landMaps });
-    // multiplayer campaigns keep their own order (Sort_Order); single-player conquests offered instead go by name
+    // The mod's own multiplayer campaigns come first in their own order (Sort_Order), tagged as official; the
+    // single-player conquests offered with them (or instead of them) follow by name, untagged, since they play in
+    // multiplayer here as well.
     const campaignRows = () => {
-      const list = campaigns.map(c => ({ key: c.name, name: c.label, label: c.label }));
-      return campaigns.some(c => c.variants) ? list.sort(byName) : list;
+      const row = c => ({ key: c.name, name: c.label, label: c.official ? `${c.label}  [${OFFICIAL_MP_TAG}]` : c.label });
+      return [...campaigns.filter(c => !c.variants).map(row), ...campaigns.filter(c => c.variants).map(row).sort(byName)];
     };
     const rows = () => {
       const P = pool();
