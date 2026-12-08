@@ -20,6 +20,18 @@ export function historyLabels(ends, height, screenHeight = 0) {
     if (gap1 < height) order[0].y += height - gap1;
     if (gap2 < height) order[2].y -= height - gap2;
   }
+  // More than three sides (mods): the engine's three-label rule generalised. The middle label stays put and
+  // the others are pushed outward until no two overlap, then the stack is moved back inside the chart.
+  if (labels.length > 3) {
+    const order = labels.slice().sort((a, b) => b.compare - a.compare || a.i - b.i),
+      mid = order.length >> 1;
+    for (let k = mid - 1; k >= 0; k--) order[k].y = Math.max(order[k].y, order[k + 1].y + height);
+    for (let k = mid + 1; k < order.length; k++) order[k].y = Math.min(order[k].y, order[k - 1].y - height);
+    const low = order[0].y + height - 1,
+      high = -order.at(-1).y;
+    if (low > 0 && high < 0) for (const l of order) l.y -= Math.min(low, -high);
+    else if (high > 0 && low < 0) for (const l of order) l.y += Math.min(high, -low);
+  }
   return labels.map(({ i, y }) => ({ i, y }));
 }
 export function drawHistory(chart, game) {
