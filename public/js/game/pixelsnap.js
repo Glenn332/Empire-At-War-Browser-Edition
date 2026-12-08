@@ -81,10 +81,10 @@ function render(layers, r, pr) {
 const okSize = size => size === '100% 100%' || size === 'contain';
 
 // The size a state variable's picture is drawn at: its own `/ size` if it carries one, else the box's.
-function varSize(value, cs) {
+function varSize(value, cs, own = false) {
   // a data URL has slashes of its own
   const m = /\/\s*([^,]*?)\s*(?:no-repeat|repeat|$)/.exec(String(value).replace(/url\([^)]*\)/g, 'url()'));
-  return (m ? m[1] : cs.backgroundSize).trim().replace(/\s+/g, ' ');
+  return (m ? m[1] : own ? '100% 100%' : cs.backgroundSize).trim().replace(/\s+/g, ' ');
 }
 
 export function snapPictures(root, pr = devicePixelRatio || 1) {
@@ -123,7 +123,8 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
     }
     // the state variables a dialog control swaps on hover and press
     let states = false;
-    for (const name of STATE_VARS) {
+    // a box may name more of its variables whose pictures cover it (el._snapVars)
+    for (const name of el._snapVars ? [...STATE_VARS, ...el._snapVars] : STATE_VARS) {
       const now = el.style.getPropertyValue(name);
       if (!now) continue;
       states = true;
@@ -131,7 +132,7 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
         source = (el._varSource ||= {});
       if (now !== snapped[name]) source[name] = now;
       const urls = urlsIn(source[name]),
-        size = varSize(source[name], cs),
+        size = varSize(source[name], cs, !!el._snapVars?.includes(name)),
         look = urls.length === 1 && iconSource(urls[0]);
       if (!look || !okSize(size) || !(rect().width > 0) || !(rect().height > 0)) continue;
       const url = render([[look, size, urls[0]]], rect(), pr);
@@ -151,6 +152,23 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
     if (!urls.length || looks.some(l => !l)) continue;
     const sizes = cs.backgroundSize.split(',').map(v => v.trim());
     if (el._bgSizes) sizes.splice(0, sizes.length, ...el._bgSizes);
+    // a bar's fill: its picture as wide as the whole bar from the left, cut off by the box's own width
+    const bar = sizes.length === 1 && looks.length === 1 && /^([\d.]+)px (?:100%|auto)$/.exec(sizes[0]);
+    if (bar && parseFloat(cs.backgroundPositionX) === 0 && rect().height > 0) {
+      const z = el.currentCSSZoom || 1,
+        r = rect(),
+        w = parseFloat(bar[1]) * z,
+        url = render([[looks[0], '100% 100%', urls[0]]], { left: r.left, top: r.top, width: w, height: r.height }, pr);
+      if (!url) continue;
+      el._bgSource = source;
+      el._bgSizes = sizes;
+      const next = `url("${url}")`,
+        size = (Math.round((r.left + w) * pr) - Math.round(r.left * pr)) / (pr * z) + 'px 100%';
+      if (el.style.backgroundImage !== next) el.style.backgroundImage = next;
+      if (el.style.backgroundSize !== size) el.style.backgroundSize = size;
+      el._bgSnapped = el.style.backgroundImage;
+      continue;
+    }
     if (sizes.some(v => !okSize(v)) || !(rect().width > 0) || !(rect().height > 0)) continue;
     const url = render(
       looks.map((look, i) => [look, sizes[i] || sizes[0], urls[i]]),

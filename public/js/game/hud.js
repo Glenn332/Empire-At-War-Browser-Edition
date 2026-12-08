@@ -876,8 +876,8 @@ export class CommandBar {
   snapAllArt() {
     for (const layer of this.root.querySelectorAll('.hb-art')) if (layer._art) this.queueArtSnap(layer);
     // the bar's own small pictures (the population icon, the allegiance glyph) redrawn at their device pixels too
-    for (const icon of this.root.querySelectorAll(':scope > .hicon')) snapPictures(icon);
-    for (const slot of this.root.querySelectorAll('.hslot.on, .padb.on')) this.queuePictureSnap(slot);
+    for (const icon of this.root.querySelectorAll(':scope > .hicon, :scope > img:not([hidden])')) snapPictures(icon);
+    for (const slot of this.root.querySelectorAll('.hslot.on, .padb.on, .hbar, .hab')) this.queuePictureSnap(slot);
     for (const b of this.borders || []) this.queuePictureSnap(b);
   }
 
@@ -1021,17 +1021,22 @@ export class CommandBar {
     cv.style.width = W + 'px';
     cv.style.height = H + 'px';
     cv.style.bottom = '';
-    const at = cv.getBoundingClientRect(),
+    let at = cv.getBoundingClientRect(),
       fx = at.width ? fraction(at.left * ratio) : 0,
-      fy = at.height ? fraction(at.top * ratio) : 0,
-      ox = (fx * k) / unit,
-      oy = (fy * k) / unit;
-    cv.width = Math.ceil(W * k + ox);
-    cv.height = Math.ceil(H * k + oy);
+      fy = at.height ? fraction(at.top * ratio) : 0;
+    cv.width = Math.ceil(W * k + (fx * k) / unit) + 1;
+    cv.height = Math.ceil(H * k + (fy * k) / unit) + 1;
     cv.style.width = cv.width / k + 'px';
     cv.style.height = cv.height / k + 'px';
     cv.style.bottom = H - cv.height / k + 'px';
-    this._plateDrawn = { unit, fx, fy };
+    // measured again where the canvas now is: layout keeps positions in 1/64 px steps, so its new height can move its
+    // top by a step, and an offset taken before would never match the one queuePlateSnap measures
+    at = cv.getBoundingClientRect();
+    fx = at.width ? fraction(at.left * ratio) : 0;
+    fy = at.height ? fraction(at.top * ratio) : 0;
+    const ox = (fx * k) / unit,
+      oy = (fy * k) / unit;
+    this._plateDrawn = { unit, fx, fy, repainted: this._plateRepainted };
     const g = cv.getContext('2d', { willReadFrequently: false });
     g.imageSmoothingQuality = 'high';
     const toPlate = (x, y) => [x * k + ox, (H - y) * k + oy];
@@ -1147,12 +1152,16 @@ export class CommandBar {
       unsnapPlate(cv);
       const r = cv.getBoundingClientRect(),
         off = (a, b) => Math.abs(((a - b + 1.5) % 1) - 0.5) > 0.01;
+      const key = [this.scale * ratio, fraction(r.left * ratio), fraction(r.top * ratio)].map(v => v.toFixed(4)).join('|');
       if (
-        Math.abs(this.scale * ratio - d.unit) > 1e-4 ||
-        (r.width && (off(fraction(r.left * ratio), d.fx) || off(fraction(r.top * ratio), d.fy)))
-      )
+        key !== d.repainted &&
+        (Math.abs(this.scale * ratio - d.unit) > 1e-4 ||
+          (r.width && (off(fraction(r.left * ratio), d.fx) || off(fraction(r.top * ratio), d.fy))))
+      ) {
+        // once per place: a repaint that still measures off must not repaint (and resize) again on every frame
+        this._plateRepainted = key;
         this.drawFaceplate();
-      else this.snapPlates();
+      } else this.snapPlates();
     });
   }
 
@@ -1987,7 +1996,7 @@ export class CommandBar {
         s.el.classList.remove('off');
         s.hp.style.display = s.sh.style.display = it && it.unit && !it.group ? '' : 'none';
         s.el.title = '';
-        if (it) this.queuePictureSnap(s.el);
+        if (it) for (const e of [s.el, s.hp, s.sh]) this.queuePictureSnap(e);
       });
       this.borders.forEach((b, c) => {
         const x = L.columns.find(k => k.col === c);
@@ -2049,6 +2058,9 @@ export class CommandBar {
             const fps = +this.comp('special_button_00')?.all('Anim_FPS')[0]?.text || 5;
             b.style.setProperty('--amitime', 10 / fps + 's');
             b.innerHTML = '<i class="cool"></i>';
+            // the pictures that cover the whole button, drawn at its device pixels (pixelsnap.js)
+            b._snapVars = ['--icon', '--blank', '--over', '--sel', '--dark', '--recharge'];
+            this.queuePictureSnap(b);
             if (def.text) {
               const s = document.createElement('span');
               s.className = 'habtext';
@@ -2106,7 +2118,12 @@ export class CommandBar {
         const u = it.unit,
           f = u.healthFrac;
         s.hp.firstChild.style.width = 100 * f + '%';
-        s.hp.firstChild.style.backgroundImage = css(iconUrl(`i_bar_health_small${Math.max(0, Math.min(10, Math.round(f * 10)))}.tga`));
+        const fill = iconUrl(`i_bar_health_small${Math.max(0, Math.min(10, Math.round(f * 10)))}.tga`);
+        if (s.hpFill !== fill) {
+          s.hpFill = fill;
+          s.hp.firstChild.style.backgroundImage = css(fill);
+          this.queuePictureSnap(s.hp);
+        }
         const hasShield = !u.isSquad && u.maxShield > 0;
         s.sh.style.display = hasShield ? '' : 'none';
         if (hasShield) s.sh.firstChild.style.width = (u.shieldBarDown ? 0 : (100 * u.shield) / u.maxShield) + '%';

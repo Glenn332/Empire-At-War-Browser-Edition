@@ -433,14 +433,19 @@ export class GalacticBar extends CommandBar {
       const offsetTag = { Mouse_Over_Texture_Name: 'Mouse_Over_Offset', Disabled_Texture_Name: 'Disabled_Offset' }[prop] || 'Icon_Offset';
       const off = (c.val(offsetTag) || '0 0').split(/[\s,]+/).map(Number),
         scale = c.num('Scale', 1);
-      img.src = iconUrl(texture);
-      Object.assign(img.style, {
+      const place = {
         left: m.origin.x + (off[0] || 0) - (r.w * scale) / 2 + 'px',
         bottom: m.origin.y + (off[1] || 0) - (r.h * scale) / 2 + 'px',
         width: r.w * scale + 'px',
         height: r.h * scale + 'px'
-      });
-      // the tab picture redrawn at the device pixels it lands on (pixelsnap.js)
+      };
+      // the bar refreshes many times a second: only a new picture or place is set and redrawn
+      const key = texture + '|' + Object.values(place).join('|');
+      if (img._tabKey === key) continue;
+      img._tabKey = key;
+      img.src = iconUrl(texture);
+      Object.assign(img.style, place);
+      // the tab picture redrawn at the device pixels it lands on (pixelsnap.js); again after a resize (snapAllArt)
       snapPictures(img);
     }
   }
