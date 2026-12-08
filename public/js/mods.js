@@ -918,7 +918,13 @@ export async function openOverlay() {
       meg = await (layer.megFiles[megIndex] ||= fileOf(layer, layer.megs[megIndex]));
     return meg.slice(offset + Math.min(from, size), offset + Math.min(size, from + length)).arrayBuffer();
   };
+  // A loose file in any mod's Data folder wins over every archive, as in the original game: a submod's archives do
+  // not hide the loose XML of the mod it is stacked on. Archive entries are [archive, offset, size], loose ones paths.
+  const isLoose = (m, key) => !m.game && (typeof m.files[key] === 'string' || m.gone.has(key));
+  const looseLayer = (key, layers) => layers.find(m => isLoose(m, key));
   const where = (key, layers = top) => {
+    const loose = looseLayer(key, layers);
+    if (loose) return typeof loose.files[key] === 'string' ? [loose, loose.files[key]] : null;
     for (const m of layers) {
       if (m.files[key] !== undefined) return [m, m.files[key]];
       if (m.gone.has(key)) return null;
@@ -976,6 +982,8 @@ export async function openOverlay() {
       }
     },
     rank(key) {
+      const loose = looseLayer(key, top);
+      if (loose) return typeof loose.files[key] === 'string' ? top.indexOf(loose) : -1;
       for (let i = 0; i < top.length; i++) {
         const m = top[i];
         if (m.files[key] !== undefined) return m.game ? -1 : i;

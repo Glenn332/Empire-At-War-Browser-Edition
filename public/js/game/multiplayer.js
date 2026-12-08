@@ -219,6 +219,29 @@ const TYPE_KEY = 'swr.mptype';
 
 const SCREEN = { stretch: true, nativeFrame: true };
 
+// Game text is read as Windows-1252. A mod that writes its words straight into Text_ID (decorated with UTF-8 marks
+// such as ►) gets them back as UTF-8 here; anything that is not valid UTF-8 stays as it was read.
+const WINDOWS_1252_BYTE = new Map(
+  [...new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 256 }, (_, i) => i))].map((char, byte) => [char, byte])
+);
+function utf8Text(text) {
+  const bytes = [...text].map(char => WINDOWS_1252_BYTE.get(char));
+  if (bytes.some(byte => byte === undefined)) return text;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes));
+  } catch {
+    return text;
+  }
+}
+// A Text_ID that is not in the game text: an id falls back to the campaign name, words written into it are shown.
+function campaignLabel(campaign) {
+  const textId = campaign.str('Text_ID').trim(),
+    text = T(textId);
+  if (text !== undefined) return text;
+  return textId && !/^[\w.-]+$/.test(textId) ? utf8Text(textId).trim() : campaign.name.replace(/_/g, ' ');
+}
+const compareLabels = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+
 export async function multiplayerCampaigns() {
   const data = await loadCampaignData().catch(() => null);
   if (!data) return [];
@@ -230,10 +253,21 @@ export async function multiplayerCampaigns() {
         .filter(f => f && playable.has(f.toUpperCase()))
     )
   ];
+  // Listed by Sort_Order, then by name, as the single-player conquest list is. A campaign with no planets is a heading
+  // some mods put between groups of conquests: it is listed but cannot be picked.
   const mp = [...data.campaigns.values()]
     .filter(c => c.bool('Is_Multiplayer') && c.bool('Is_Listed', true))
-    .map(c => ({ name: c.name, label: T(c.str('Text_ID'), c.name.replace(/_/g, ' ')), campaign: c, factions: sides(c), variants: null }));
-  if (mp.length) return mp;
+    .map(c => ({
+      name: c.name,
+      label: campaignLabel(c),
+      campaign: c,
+      factions: sides(c),
+      variants: null,
+      order: c.num('Sort_Order'),
+      heading: !c.list('Locations').length
+    }))
+    .sort((a, b) => a.order - b.order || compareLabels(a.label, b.label));
+  if (mp.some(c => !c.heading)) return mp;
   const sets = new Map();
   for (const c of data.campaigns.values()) {
     if (!c.bool('Is_Listed', true) && (c.bool('Is_Story_Campaign') || c.bool('Is_Tutorial') || c.list('Locations').length < 3)) continue;
@@ -1082,7 +1116,8 @@ async function openStaging(args) {
   const loadAllPlayers = Promise.resolve();
   const kindLabel = m => (isLand(m) ? T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') : T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space'));
   const C = db.constants,
-    campaignOf = n => campaigns.find(c => c.name.toUpperCase() === String(n).toUpperCase());
+    campaignOf = n => campaigns.find(c => c.name.toUpperCase() === String(n).toUpperCase()),
+    playableCampaigns = campaigns.filter(c => !c.heading);
   const allPlayable = [...db.factions.values()].filter(f => f.bool('Is_Playable')).map(f => f.name);
   const sidesOf = n => campaignOf(n)?.factions || allPlayable;
   const type0 = options?.type || 'space';
@@ -1091,7 +1126,7 @@ async function openStaging(args) {
     name: options?.name || `${name}'s game`,
     mapFile:
       type0 === 'campaign'
-        ? campaigns[0]?.name
+        ? playableCampaigns[0]?.name
         : type0 === 'land'
           ? landMaps[0]
           : type0 === 'control'
@@ -1543,10 +1578,15 @@ async function openStaging(args) {
     });
     let custom = false;
     const pool = () => (custom ? customMaps : { space: maps, land: landMaps });
+    // multiplayer campaigns keep their own order (Sort_Order); single-player conquests offered instead go by name
+    const campaignRows = () => {
+      const list = campaigns.map(c => ({ key: c.name, name: c.label, label: c.label }));
+      return campaigns.some(c => c.variants) ? list.sort(byName) : list;
+    };
     const rows = () => {
       const P = pool();
       return campaign()
-        ? campaigns.map(c => ({ key: c.name, name: c.label, label: c.label })).sort(byName)
+        ? campaignRows()
         : st.type === 'land'
           ? P.land.map(row).sort(byName)
           : st.type === 'control'
@@ -1560,6 +1600,10 @@ async function openStaging(args) {
       filling = true;
       dlg
         .list('IDC_STAGING_MAP_LIST', rows(), r => {
+          if (!filling && campaign() && campaignOf(r.key)?.heading) {
+            queueMicrotask(fill);
+            return;
+          }
           if (!filling && (st.mapFile !== r.key || st.save)) {
             dropSave();
             st.mapFile = r.key;
