@@ -145,15 +145,23 @@ assert.deepEqual(
     ),
     neutral = [...db.factions.values()].find(f => f.bool('Is_Neutral'));
   g.players = [...(neutral ? [{ faction: neutral.name }] : []), ...extra.map(f => ({ faction: f.name })), ...saved];
+  const savedHistory = g.log.history;
+  g.log.history = { ...savedHistory };
+  // A faction that has held planets or forces is plotted; one that stayed dormant is not.
+  extra.forEach((f, i) => (g.log.history[f.name] = [{ planets: i % 2 ? 0 : 1, military: 0 }]));
   const names = historyFactions(g).map(p => p.faction);
-  assert.deepEqual(names.slice(0, 3), historyFactions({ players: saved }).map(p => p.faction).slice(0, 3));
+  assert.deepEqual(names.slice(0, 3), historyFactions({ players: saved, log: g.log }).map(p => p.faction).slice(0, 3));
   assert(!neutral || !names.includes(neutral.name), 'Neutral factions are not plotted');
-  for (const f of extra) assert(names.includes(f.name), `${f.name} is plotted`);
+  extra.forEach((f, i) => assert.equal(names.includes(f.name), i % 2 === 0, `${f.name} plotted only once present`));
+  g.log.history = savedHistory;
   g.players = saved;
 }
 const many = historyLabels([0.5, 0.5, 0.5, 0.5, 0.5, 0.98, 0.01], 0.1).map(l => l.y).sort((a, b) => a - b);
 for (let i = 1; i < many.length; i++) assert(many[i] - many[i - 1] >= 0.1 - 1e-12, 'Labels of many sides do not overlap');
-assert(many[0] >= 0 && many.at(-1) <= 0.9 + 1e-12, 'Labels stay inside the chart');
+assert(many[0] >= -1e-12 && many.at(-1) <= 0.95 + 1e-12, 'Labels stay inside the chart');
+const crowded = historyLabels(Array(30).fill(0.5), 0.1).map(l => l.y);
+assert(Math.min(...crowded) >= -1e-12 && Math.max(...crowded) <= 0.95 + 1e-12, 'More names than fit share the height');
+assert.equal(new Set(crowded).size, 30);
 assert.equal(historyChart(g, 'planets').maximum, g.planets.filter(p => !p.background).length);
 assert.equal(historyChart(g, 'tech').maximum, 5);
 for (let i = 2; i < 102; i++) sampleHistory(g, i * 30);

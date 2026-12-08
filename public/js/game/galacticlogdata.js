@@ -50,14 +50,18 @@ export function techTreeDialog(faction, space = false) {
 
 // The engine plots the three side factions named in GameConstants, in that order. Mods with more sides
 // (Republic, CIS, Hutts...) get every other playable faction of the campaign after them, in campaign order.
+// Mods such as Thrawn's Revenge list every faction in each campaign and keep some dormant (no planets, no
+// forces) until a later era or event; those get a line once they have held something.
 export function historyFactions(g) {
   const sides = ['Good_Side_Name', 'Evil_Side_Name', 'Corrupt_Side_Name']
     .map(tag => db.constants.str(tag))
     .map(name => g.players.find(p => p.faction.toUpperCase() === String(name).toUpperCase()))
     .filter(Boolean);
+  const history = logState(g).history,
+    present = p => (history[p.faction] || []).some(r => r.planets > 0 || r.military > 0);
   const others = g.players.filter(p => {
     const f = db.faction(p.faction);
-    return f?.bool('Is_Playable') && !f.bool('Is_Neutral') && !sides.includes(p);
+    return f?.bool('Is_Playable') && !f.bool('Is_Neutral') && !sides.includes(p) && present(p);
   });
   return [...sides, ...others];
 }

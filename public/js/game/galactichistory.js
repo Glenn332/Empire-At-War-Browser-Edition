@@ -21,16 +21,25 @@ export function historyLabels(ends, height, screenHeight = 0) {
     if (gap2 < height) order[2].y -= height - gap2;
   }
   // More than three sides (mods): the engine's three-label rule generalised. The middle label stays put and
-  // the others are pushed outward until no two overlap, then the stack is moved back inside the chart.
+  // the others are pushed outward until no two overlap; names pushed past the bottom or top of the chart image
+  // (0 to 1.05) are stacked back inside, moving only as many as needed. When there are more names than fit,
+  // they share the height evenly instead.
   if (labels.length > 3) {
     const order = labels.slice().sort((a, b) => b.compare - a.compare || a.i - b.i),
-      mid = order.length >> 1;
-    for (let k = mid - 1; k >= 0; k--) order[k].y = Math.max(order[k].y, order[k + 1].y + height);
-    for (let k = mid + 1; k < order.length; k++) order[k].y = Math.min(order[k].y, order[k - 1].y - height);
-    const low = order[0].y + height - 1,
-      high = -order.at(-1).y;
-    if (low > 0 && high < 0) for (const l of order) l.y -= Math.min(low, -high);
-    else if (high > 0 && low < 0) for (const l of order) l.y += Math.min(high, -low);
+      mid = order.length >> 1,
+      top = 0,
+      bottom = 1.05 - height;
+    if (bottom - top < (order.length - 1) * height) {
+      const step = (bottom - top) / (order.length - 1);
+      order.forEach((l, k) => (l.y = bottom - k * step));
+    } else {
+      for (let k = mid - 1; k >= 0; k--) order[k].y = Math.max(order[k].y, order[k + 1].y + height);
+      for (let k = mid + 1; k < order.length; k++) order[k].y = Math.min(order[k].y, order[k - 1].y - height);
+      order[0].y = Math.min(order[0].y, bottom);
+      for (let k = 1; k < order.length; k++) order[k].y = Math.min(order[k].y, order[k - 1].y - height);
+      order.at(-1).y = Math.max(order.at(-1).y, top);
+      for (let k = order.length - 2; k >= 0; k--) order[k].y = Math.max(order[k].y, order[k + 1].y + height);
+    }
   }
   return labels.map(({ i, y }) => ({ i, y }));
 }
@@ -93,33 +102,35 @@ export function drawHistory(chart, game, front = -1) {
     const series = chart.series[label.i],
       f = db.faction(series.player.faction),
       last = point({ x: (Math.floor(innerWidth * 1.51 + 0.5) - 0.5) / innerWidth, y: label.y });
+    const name = db.t(f.str('Text_ID')) || f.name;
     ctx.save();
     ctx.fillStyle = colors[label.i];
     ctx.translate(...last);
     ctx.scale(256 / innerWidth, 256 / 1.1 / innerHeight);
     ctx.font = `${size}px ${fontFamily('EmpireAtWar-Bold')}`;
     ctx.textBaseline = 'top';
-    let width = 0,
+    let glyphs = null,
+      width,
       height = bitmap?.height || size;
     if (bitmap) {
-      const image = nativeTextPixels(nativeTextMask(bitmap, db.t(f.str('Text_ID')) || f.name), { top: colors[label.i] }),
-        glyphs = document.createElement('canvas');
-      glyphs.width = image.width;
-      glyphs.height = image.height;
+      const image = nativeTextPixels(nativeTextMask(bitmap, name), { top: colors[label.i] });
+      glyphs = document.createElement('canvas');
+      glyphs.width = width = image.width;
+      glyphs.height = height = image.height;
       glyphs.getContext('2d').putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
-      ctx.drawImage(glyphs, 0, 0);
-      width = image.width;
-      height = image.height;
-    } else {
-      ctx.fillText(db.t(f.str('Text_ID')) || f.name, 0, 0);
-      width = ctx.measureText(db.t(f.str('Text_ID')) || f.name).width;
-    }
+    } else width = ctx.measureText(name).width;
+    // Mod faction names can be longer than the space right of the chart: narrow them to fit, not cut them off.
+    const room = ((512 - 1 - last[0]) * innerWidth) / 256,
+      squeeze = width > room ? room / width : 1;
+    ctx.scale(squeeze, 1);
+    if (glyphs) ctx.drawImage(glyphs, 0, 0);
+    else ctx.fillText(name, 0, 0);
     ctx.restore();
     canvas.labels.push({
       i: label.i,
       x: last[0],
       y: last[1],
-      w: (width * 256) / innerWidth,
+      w: (width * squeeze * 256) / innerWidth,
       h: (height * 256) / 1.1 / innerHeight
     });
   }
