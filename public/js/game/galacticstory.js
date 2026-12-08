@@ -2287,13 +2287,17 @@ export class GalacticStoryHost extends StoryPlots {
               const n = key(type.name),
                 keep = list => {
                   player[list] = (player[list] || []).filter(x => key(x) !== n);
+                },
+                add = list => {
+                  if (!(player[list] ||= []).some(x => key(x) === n)) player[list].push(n);
                 };
+              // a mod's build filters fire these on every click, so a type is listed once
               if (unlock) {
                 keep('lockedTypes');
-                (player.unlockedTypes ||= []).push(n);
+                add('unlockedTypes');
               } else {
                 keep('unlockedTypes');
-                (player.lockedTypes ||= []).push(n);
+                add('lockedTypes');
               }
             }
         if (player && key(player.faction) === 'REBEL' && player.tech < player.maxTech) {

@@ -16,7 +16,8 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
-const VIEW_KEYS = /^B_FILTERS\d$/;
+// The galaxy map's four display filters; a mod's further B_FILTERS buttons are plain story buttons
+const VIEW_KEYS = /^B_FILTERS[0-3]$/;
 function boneButton(matrix, bone, component) {
   const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
     scale = component.num('Scale', 1),
@@ -84,7 +85,7 @@ export class ScriptUI {
     for (const [name, mesh] of data.shell) {
       const c = this.comps.get(name),
         type = c?.val('Type');
-      if (!existing.has(name) && /^(TextButton|Button)$/i.test(type || '') && !/^B_(CREATE_|FILTERS\d+$|SCROLL_|DIAL$)/.test(name))
+      if (!existing.has(name) && /^(TextButton|Button)$/i.test(type || '') && !/^B_(CREATE_|FILTERS[0-3]$|SCROLL_|DIAL$)/.test(name))
         this.buildControl(this.main, name, mesh);
     }
   }
