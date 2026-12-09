@@ -63,6 +63,7 @@ export const SHIP_MARKS = {
   sfSeekUntil: [SENT],
   // The host's own: not sent. How it steers its set pieces, and who has hit what (it works out the assists).
   sfFires: [HERE, "the places on a worn ship's hull that burn, worked out by each page when first drawn"],
+  sfFireWays: [HERE, "the way the hull faces at each of those places"],
   sfSeekWas: [HERE, 'sfSeek, sfSeekUntil and its claimed hardpoint as the pilot AI step began (sfdogfightai.js beginDecisions)'],
   sfSeekUntilWas: [HERE],
   sfStrikeWas: [HERE],

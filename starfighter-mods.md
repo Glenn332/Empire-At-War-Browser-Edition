@@ -7,7 +7,7 @@ This guide is for adding an Empire at War mod to Flash Action, Fleet Battle and 
 
 Read these as well:
 
-- `sffactions.js` defines the fleet slots and faction rows.
+- `starfighter-factions.md` has the design of the slots and the faction rows.
 - `starfighter-hud.md` has the rules for every word a player reads.
 
 Where this guide and the design notes differ, follow the code. Unless a path is given, files are in `public/js/game/`,
@@ -404,6 +404,22 @@ damage.
   Test a target with shields and one without. A mix of weapons or an unusual name may not match.
 - **Check all firing paths:** muzzles, reach, linked fire, AI, players and turrets. A hero gunship can have good player
   guns while its AI can't aim them.
+- **Check where AI guns can point.** An AI craft fires only when its target's lead is inside its type's fire cone
+  (`Turret_Rotate_Extent_Degrees` and `Turret_Elevate_Extent_Degrees`; most base craft have 20° and 40°, the TIE
+  Interceptor 45°). Craft whose guns are hardpoints use the same cone, capped at 45° (`craftConeOf()` in `sim.js`), so
+  a mod's 360° entry doesn't let a fighter shoot backwards. A narrower cone than the base craft of its role means far
+  fewer shots: compare shots a second per craft with the base game's (FotR craft fired half as often as base craft
+  while they had a 9° cone).
+- **Aim errors miss; they don't hold fire.** A shot goes when the true lead is in the cone. The pilot's error is then
+  added: an AI shot at another AI craft misjudges the lead by up to its skill's `leadError` (Easy 1.4, Medium 1.0, Hard
+  0.6, Hardcore 0.45, as a share of the lead), and shots at a human pilot spread by `scatterVsPlayer`. The lead is
+  worked out at the bolt's real speed in these modes (fighter guns fly 1.55 times their RTS speed), for the AI's own
+  aim (`unitProjectileSpeed()`) as well as `launch()`.
+- **Turn rate and AI style still come from the mod.** An archetype sets a craft's hull, shields, speed and guns, but the
+  AI's turning is scaled against the craft's own `Max_Rate_Of_Turn`, and `shipRoleProfile()` picks how its pilot
+  flies (interceptor, fighter or bomber) from its name. FotR's Vulture droid flies as a fighter, while the TIE
+  Fighter it stands in for flies as an interceptor. In FotR this changed the losses only a little, but check both for
+  a new mod.
 
 ### Check torpedoes and missiles
 
@@ -461,6 +477,12 @@ it is ready again, heat and bolt size. The linked shot does 32 every 5 s and add
 6 s and adds no heat. AI pilots use both: an ion shot only at a target with shields or at a ship, and a linked shot only
 when the heat suits the pilot. The Hangar lists a craft's alternate fire in place of its ordnance. Check the result for
 every craft with `tools/test-sf-altfire.mjs`, and make sure the roster's `desc` matches it.
+
+**Compare each side's share of damage from alternate fire.** In the base game the TIEs' linked shot is about 15-30% of
+their damage to craft, and the Rebels' torpedoes and missiles, seldom fired at craft, much less. A side whose fighters
+all have a linked shot, against one whose fighters all carry ordnance, gains more when main guns fire less often: in
+FotR the CIS's Vulture droid and Tri-fighter (linked shot) against the Republic's Z-95, ARC-170 and V-wing (ordnance).
+When craft fired too seldom, the linked shot was half the Vulture's damage. Measure guns and alternate fire separately.
 
 ### Mode rules
 
@@ -575,8 +597,8 @@ modder can skip them, or write a small script with the same setup. They share a 
 `GAME` and `FACTIONS`**. Otherwise it is treated as FotR. It imports `tools/megfs.mjs` from its own fixed path, which
 `ROOT` doesn't change.
 
-To measure a mod's ships for `SHIP_GUN_FIT`, use `tools/sf-measure-guns.mjs` (kept on the Starfighter development
-fork alongside the game-dependent tests). The mod must already be in `SF_SOURCES` and have a row in `GUNS`.
+To measure a mod's ships for `SHIP_GUN_FIT`, use `tools/sf-measure-guns.mjs`, which **is in the repo**. The mod must
+already be in `SF_SOURCES` and have a row in `GUNS`.
 
 ```bash
 node tools/sf-measure-guns.mjs measure <Workshop id>   # or base; writes sf-guns/gunhit-<id>.json
@@ -620,11 +642,18 @@ settings and output with every result. Don't compare results from different code
 | `dura` | Survival, kills and damage make sense for both sides when they swap. | A side wins mainly through survival, or craft live or die very differently. |
 | `faother` | No deaths without an explained cause. | Craft die to something besides hits or crashes. |
 | Whole battles | Every stage, objective and unit type matters, over enough seeds. | One side keeps winning, targets never die, or ships make nearly all the kills. |
+| Per craft in a Fleet Battle | Shots a second, hits a shot, damage a hit, kills and losses close to the base craft of the same role. | One craft type takes most of a side's losses, or fires far less often than its base counterpart. |
 
 **Take your own baselines** on the unchanged code, with the base game and the existing mods, before you tune. Matching
 squadrons, such as a seven-ship TIE Fighter wing and a five-ship X-wing flight, should come out close in total hull
 plus shields and in total damage, not equal for every archetype. AI damage should rise with difficulty and stay below a
 player's in the same craft. Damage types and armour make the games differ, so compare craft **within one mod**.
+
+**Use the base game as the yardstick.** Over a five-minute Fleet Battle on Hard, the base game's two sides lose
+fighters at about the same rate (roughly 150-260 each, over seeds 501-503). A mod whose sides lose two to one is out of
+balance even if every craft's stats match its archetype. Count fighter losses per side and per craft type, the time
+each type spends in the battle (craft-seconds), and kills by type: a side with fewer craft in the air loses more of
+them, and the gap grows as the battle goes on.
 
 Short or single-seed runs mislead. Swap sides and use several seeds. Run 30 or more AI battles before deciding on
 convoy balance: small changes to transport health can swing it. If flight behaviour changes, also check straight-flight
@@ -1075,9 +1104,8 @@ Adding a source doesn't make every test run it. The Workshop IDs are written int
 | `test-sf-shipmatch.mjs` | Add the ID. It spawns every fleet ship and checks its class match (recharge, hardpoint health, gun range). |
 | `test-starfighter-arrivals.mjs` | Nothing to add for a supported source. It reads a full mod path from `SWR_MOD`. |
 
-The game-dependent tests below (and `tools/megfetch.mjs`) require a local game install and are kept on the Starfighter
-development fork; CI runs the game-free tests in `tools/run-tests.mjs --without-game`. If you add tests on that fork
-that read `.MEG` files, use `tools/megfetch.mjs` (`installMegFetch()`) instead of duplicating it.
+A new test that reads the game's or a mod's `.MEG` files should use `tools/megfetch.mjs` (`installMegFetch()`) for its
+file reads instead of its own copy of that code.
 If you change these lists to read their IDs from `SF_SOURCES`, keep the mod-specific checks.
 
 `test-deep-strike.mjs` **only loads the base game**, even with a mod installed, as do `test-sf-net.mjs` and
@@ -1119,7 +1147,7 @@ check. Read the output too: `have` lists leave out uninstalled mods, so a passin
     Strike targets, both attacking sides, all Hangar craft, every ship choice and each difficulty. Check the result
     screen and the next match.
 16. **Update the docs.** Record the mod version, choices, stand-ins, estimates and remaining problems. Update
-    this guide if a rule changed. Don't put game or mod assets in the repo.
+    `starfighter-factions.md` and this guide if a rule changed. Don't put game or mod assets in the repo.
 
 ### Tests
 

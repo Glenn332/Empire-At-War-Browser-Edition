@@ -9,6 +9,7 @@ import { meshHitNormal, solidOf } from './collmesh.js';
 import { cruiseSpeed, stepCruise } from './sfcruise.js';
 import { floorAt } from './sffloor.js';
 import { courseOf, gunSpeed } from './sfordnance.js';
+import { isGun } from './sfheat.js';
 import { db } from '../gamedata.js';
 import { BOOST_REGEN, boostTankOf, sfCraftFlight } from './sfdefs.js';
 
@@ -260,13 +261,13 @@ export function playerMissileLeadPoint(shooter, target, hp, out) {
 // Whether a pilot's HUD `state` shows the missile lead marker: a craft that fires missiles and has one left.
 export const showsMissileLead = state => state?.ordnanceKind === 'missile' && !!state.canTorp && (state.torpAmmo ?? 0) > 0;
 
-function unitProjectileSpeed(u) {
-  const w = u.weapon;
-  if (w && w.proj) {
-    const s = gunSpeed(u, w.proj) * 30;
-    if (s > 0) return s;
-  }
-  return 900;
+// How fast the shots it aims fly: its weapon's, or (a craft whose guns are hardpoints, as a mod's are) its guns'; in the
+// Starfighter modes a fighter's gun shots fly faster, as sim.js launch fires them, and it leads them at that speed.
+function unitProjectileSpeed(u, world) {
+  const proj = u.weapon?.proj || u.sfGun?.proj || u.hardpoints?.find(h => h.isWeapon && h.alive && isGun(h.proj))?.proj;
+  const s = proj ? gunSpeed(u, proj) * 30 : 0;
+  if (!(s > 0)) return 900;
+  return world?.starfighterMode && u.isFighter && isGun(proj) ? s * 1.55 : s;
 }
 
 // A step's decisions (FighterDecisions.run) read what other squadrons' craft decided as it was when the step began,
@@ -1228,7 +1229,7 @@ export function runsFrom(world, u, fg, six, profile) {
 // a target, escaping, surging out of a break) boosts if it is ready, as often as its difficulty's boostUse allows. In a
 // Starfighter mode a boost is a player's: it brings the craft quickly up to its top speed and no further (fightermoves.js
 // gives it the quicker pick-up), so a craft well below its top speed that wants it boosts too; only cruising goes
-// faster.
+// faster (and a boost in a cruise, up to the cruising speed: sfcruise.js).
 function governSpeed(world, u, fg, skill, dir, top, dt) {
   fg.boostLeft = Math.max(0, (fg.boostLeft || 0) - dt);
   fg.boostCd = Math.max(0, (fg.boostCd || 0) - dt);
@@ -2677,7 +2678,7 @@ function evaluateDirective(world, u, dt, ctx) {
   // State: INTERCEPT / PURSUIT (3D Dogfighting with Overshoot -> Extend Rhythm & Burst Cadence)
   if (dogfightTarget && !dogfightTarget.dead) {
     fg.state = FOTG_STATE.INTERCEPT;
-    const projSpeed = unitProjectileSpeed(u);
+    const projSpeed = unitProjectileSpeed(u, world);
     fg.aimTimer -= dt;
     if (fg.aimTimer <= 0) {
       fg.aimTimer = skill.aimDelay;

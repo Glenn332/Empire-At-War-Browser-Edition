@@ -75,6 +75,9 @@ import { beginHyperFx, drawHyper, endHyperFx, engineFlare } from './sfhyperfx.js
 import { drawWear } from './sfdamage.js';
 import { isFlightView } from './sfcinecams.js';
 
+// The glow of a mod starfighter's torpedo and missile in the Starfighter modes (shots, below): warm red, pale amber.
+const MOD_TORPEDO_GLOW = [1, 0.42, 0.3],
+  MOD_MISSILE_GLOW = [1, 0.75, 0.45];
 // Scenery that is not near the camera steps its idle animation at most this often (seconds); near is within
 // SCENERY_ANIM_NEAR times its own radius.
 const SCENERY_ANIM_STEP = 1 / 15;
@@ -92,6 +95,20 @@ const ownEngineGlow = u =>
   (u._ownEngineGlow ??= !!u.rawModel.meshes?.some(
     m => !m.hidden && !m.collision && /engine|thrust|exhaust/i.test(m.name) && m.subs.some(s => /additive/i.test(s.material?.shader || ''))
   ));
+// A Fleet Battle wreck's lights go out: its model's glowing meshes (additive ones named for engines, hangars or lights) are
+// hidden, where it has them, once (sfwrecks.js). Its engine glows are not drawn either.
+const WRECK_LIGHTS = /LIGHT|GLOW|ENGINE|THRUST|EXHAUST|HANGAR|LAMP|BEACON/i;
+function darkenWreck(u) {
+  u.wreckDark = true;
+  for (const [name, mesh] of u.model?.meshByName || []) {
+    if (!WRECK_LIGHTS.test(name)) continue;
+    let lit = false;
+    mesh.traverse(o => {
+      if (o.material?.userData?.additive) lit = true;
+    });
+    if (lit) mesh.visible = false;
+  }
+}
 const SHOT_FX_SCALE = false;
 // ?nofar: far ships are drawn with all their triangles.
 const NO_FAR = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nofar');
@@ -856,7 +873,15 @@ export class Renderer {
     this.backdropBalls = []; // the spheres the backdrops reach to (main.js placeScenery)
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
     this.rig = new CameraRig(this.camera);
-    this.sprites = new SpriteBatch(6000, glowTex());
+    this.sprites = new SpriteBatch(8000, glowTex());
+    // The smoke of the Fleet Battle ships' fires (sfdamage.js): it takes light away from what is behind it.
+    this.wearSmoke = new SpriteBatch(4000, glowTex());
+    this.wearSmoke.mesh.material.blendSrc = THREE.ZeroFactor;
+    this.wearSmoke.mesh.material.blendDst = THREE.OneMinusSrcColorFactor;
+    // (and leaves the picture's alpha as it was)
+    this.wearSmoke.mesh.material.blendSrcAlpha = THREE.ZeroFactor;
+    this.wearSmoke.mesh.material.blendDstAlpha = THREE.OneFactor;
+    this.wearSmoke.mesh.renderOrder = 4.6;
     this.bolts = new BoltBatch(4000, boltTex());
     this.pills = new LaserBatch(4000, false);
     this.kites = new LaserBatch(4000, true);
@@ -868,7 +893,7 @@ export class Renderer {
     this.ownSprites = new SpriteBatch(64, glowTex());
     this.ownSprites.mesh.layers.set(COCKPIT_LAYER);
     this.ownSprites.mesh.visible = false;
-    this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh, this.ownSprites.mesh);
+    this.scene.add(this.sprites.mesh, this.wearSmoke.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh, this.ownSprites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
@@ -2256,6 +2281,7 @@ export class Renderer {
 
     const sp = this.sprites;
     sp.begin();
+    this.wearSmoke.begin();
     this.ownSprites.begin();
     const ps = this.particles,
       drag = Math.exp(-dt * 1.5);
@@ -2414,8 +2440,10 @@ export class Renderer {
         // the view: the pilot's bolts fly without the flash there, and without the glow until they are clear of it)
         const own = !!(world.starfighterMode && look?.parts.length) && !p.missile && this.chase?.inCockpit && p.from && p.from.id === world.possessedEntityId;
         if (p.fxs === null) p.fxs = look && look.proxies.length && !own ? this.startShotFx(p, look, world) : NO_FX;
+        // (a mod's starfighter torpedo model is a dark ball its particles glow around, which would hide the glow below)
+        const craftOrdnance = !!(p.missile && world?.starfighterMode && !p.hidden && p.from?.isFighter);
         if (look) {
-          if (look.parts.length && (!cullShots || shotShown(p.x, p.y, p.z, look.reach * p.def._shotModel.scale * (p.vfx || 1))))
+          if (look.parts.length && !(craftOrdnance && /TORP/i.test(P.name)) && (!cullShots || shotShown(p.x, p.y, p.z, look.reach * p.def._shotModel.scale * (p.vfx || 1))))
             this.shotModels.add(
               this.shotModels.partsAt(look, p.age || 0),
               p.def._shotModel.scale * (p.vfx || 1),
@@ -2427,6 +2455,16 @@ export class Renderer {
               p.vz * inv,
               own ? Math.hypot(p.x - cpos.x, p.y - cpos.y, p.z - cpos.z) : Infinity
             );
+          // (a mod's starfighter torpedo or missile model is sized for the RTS's view, a speck at a pilot's distance,
+          // and its particles fall behind a shot this fast: in the Starfighter modes it gets the base game's glow and
+          // trail, in a torpedo's or a missile's colour)
+          if (craftOrdnance) {
+            const k = p.vfx || 1,
+              c = /TORP/i.test(p.def.name) ? MOD_TORPEDO_GLOW : MOD_MISSILE_GLOW;
+            sp.add(p.x, p.y, p.z, 21 * k, c[0], c[1], c[2], 1.3);
+            sp.add(p.x, p.y, p.z, 9 * k, 1, 0.95, 0.85, 1.1);
+            if (Math.random() < dt * 45) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 3 * k, 5 * k, 0.45, c[0] * 0.7, c[1] * 0.7, c[2] * 0.7, 0.55);
+          }
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
           // (in the Starfighter modes such a torpedo, a small spark at the RTS's distance, gets a glow and a trail of its
@@ -2616,10 +2654,11 @@ export class Renderer {
           if (world.starfighterMode) this.hyperStreak(u, sp, bolts, world, lit);
           else this.darken(u);
         } else if (u.isFighter && world.starfighterMode && u.statuses.length) drawIonHull(u, bolts, sp, cam.position);
+        if (u.sfWreck && !u.wreckDark) darkenWreck(u);
         if (u.engineMeshes.length) {
           // (a ship jumping out in the starfighter modes burns its engines up to the leap: sfhyperfx.js engineFlare)
           const on =
-            (!u.hyper || (world.starfighterMode && (u.hyper.out || isOwnJump(u, world)))) && (u.retreatFlight || u.hyper?.out || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+            !u.sfWreck && (!u.hyper || (world.starfighterMode && (u.hyper.out || isOwnJump(u, world)))) && (u.retreatFlight || u.hyper?.out || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
         const isPlayerFighter = u.id === world.possessedEntityId;
@@ -2673,6 +2712,7 @@ export class Renderer {
           u.isMobile &&
           (!u.hyper || flare > 0) &&
           u.engineGlows.length &&
+          !u.sfWreck &&
           !(u.isFighter && world.possessedEntityId && u.id === world.possessedEntityId) &&
           !(world.starfighterMode && (ownEngineGlow(u) || !shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 4)))
         ) {
@@ -2775,6 +2815,7 @@ export class Renderer {
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
+    this.wearSmoke.end();
     this.ownSprites.end();
     bolts.end();
     pills.end();

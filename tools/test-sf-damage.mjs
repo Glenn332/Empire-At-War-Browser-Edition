@@ -8,8 +8,10 @@ const roll = () => (s = (s * 16807) % 2147483647) / 2147483647,
   ships = Array.from({ length: 4000 }, (_, i) => ({ sfSince: 100, sfWear: rollWear(roll, i % 2 === 0) }));
 const end = ships.map(u => wearOf(u, 1e6)),
   burning = end.filter(w => w === 1).length / ships.length;
-assert(burning > 0.08 && burning < 0.12, `about one ship in ten burns all over (${(burning * 100).toFixed(1)}%)`);
-assert(end.every(w => w === 1 || (w >= 0.2 && w <= 0.6)), 'the others end up worn, not burning all over');
+assert(burning > 0.03 && burning < 0.07, `about one ship in twenty burns all over (${(burning * 100).toFixed(1)}%)`);
+const unhurt = end.filter(w => w < 0.09).length / ships.length;
+assert(unhurt > 0.2 && unhurt < 0.3, `about a quarter end up only scratched (${(unhurt * 100).toFixed(1)}%)`);
+assert(end.every(w => w === 1 || w < 0.09 || (w >= 0.1 && w <= 0.5)), 'the rest end up worn, not burning all over');
 for (const u of ships.slice(0, 200)) {
   let was = wearOf(u, 0);
   for (let t = 100; t < 900; t += 20) {

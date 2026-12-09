@@ -17,7 +17,7 @@ const hostCraftScale = () => {
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote, loadSpaceBfPref } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
-import { sfOptionGroups, sfSetupOptions } from './sfoptions.js';
+import { sfMapSummary, sfOptionGroups, sfSetupOptions } from './sfoptions.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
 import { startMarks } from './mapstarts.js';
@@ -2077,6 +2077,7 @@ async function openStaging(args) {
                     ['Layout', st.fbLines ? 'Battle lines' : 'Melee']
                   ]
                 : []),
+              ['Map', sfMapSummary(st)],
               ['Side Swap', 'After each battle']
             ]
           : [

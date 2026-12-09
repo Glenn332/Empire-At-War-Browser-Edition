@@ -11,6 +11,11 @@
 //   pair    over the subject's shoulder to `other`: it in the foreground, `other` filling the back
 //   arrive  beside the way a ship comes out of hyperspace (x, y, z, heading: where it comes out), looking down it: it
 //           streaks in past the camera and slows ahead of it
+//   under   below where a big ship comes out of hyperspace (x, y, z, heading), looking up along its way: it comes in
+//           over the camera and slides away across the frame
+//   push    a slow straight move from `from` to `to`, looking at `look` (places), easing in and out
+//   dolly   a steady slide along a line of ships (`a` to `b`, places), off to one side of it and looking across it
+//   shoulder over the subject's bridge, looking past it at `other` (a ship, or `look`, a place), easing a little closer
 // Places are z-up, as the battle's are.
 
 const ease = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -33,7 +38,7 @@ function sway(t, r) {
 
 // Places the camera for `shot`, `t` seconds into it.
 export function frameShot(cam, shot, t) {
-  const u = shot.style === 'arrive' ? null : shot.unit,
+  const u = shot.style === 'arrive' || shot.style === 'under' || shot.style === 'push' || shot.style === 'dolly' ? null : shot.unit,
     p = place(shot, u, '_at'),
     r = shot.radius || sizeOf(u),
     side = shot.side || 0.65,
@@ -72,6 +77,66 @@ export function frameShot(cam, shot, t) {
       tz = p.z;
       break;
     }
+    case 'under': {
+      // (the ship's middle passes a little above the camera's height plus its own hull's)
+      cx = p.x - fx * r * 0.35 + lx * r * 0.3;
+      cy = p.y - fy * r * 0.35 + ly * r * 0.3;
+      cz = p.z - r * 0.55 - 30;
+      tx = p.x + fx * r * (1.1 + 0.3 * k);
+      ty = p.y + fy * r * (1.1 + 0.3 * k);
+      tz = p.z + r * 0.05;
+      break;
+    }
+    case 'push': {
+      const a = shot.from,
+        b = shot.to,
+        l = shot.look;
+      cx = a.x + (b.x - a.x) * k;
+      cy = a.y + (b.y - a.y) * k;
+      cz = a.z + (b.z - a.z) * k;
+      tx = l.x;
+      ty = l.y;
+      tz = l.z;
+      break;
+    }
+    case 'dolly': {
+      // A steady pace from end to end (eased only at the very ends), the camera off the line by `off` and above it.
+      const a = shot.a,
+        b = shot.b,
+        q = 0.08 + 0.84 * (0.15 * k + 0.85 * Math.min(1, t / dur)),
+        dx = b.x - a.x,
+        dy = b.y - a.y,
+        dl = Math.hypot(dx, dy) || 1,
+        nx = (-dy / dl) * s,
+        ny = (dx / dl) * s,
+        off = shot.off || 3000,
+        mx = a.x + dx * q,
+        my = a.y + dy * q,
+        mz = a.z + (b.z - a.z) * q;
+      cx = mx + nx * off;
+      cy = my + ny * off;
+      cz = mz + off * 0.28;
+      tx = mx + (dx / dl) * off * 0.25;
+      ty = my + (dy / dl) * off * 0.25;
+      tz = mz;
+      break;
+    }
+    case 'shoulder': {
+      const o = shot.look || (seen(shot.other) || shot._o ? place(shot, shot.other, '_o') : { x: p.x + fx * 6000, y: p.y + fy * 6000, z: p.z }),
+        dx = o.x - p.x,
+        dy = o.y - p.y,
+        dl = Math.hypot(dx, dy) || 1,
+        back = r * (1.45 - 0.45 * k),
+        slide = r * (0.2 + 0.3 * k);
+      // (closing on the hull and sliding along it as it goes)
+      cx = p.x - (dx / dl) * back + (-dy / dl) * s * slide;
+      cy = p.y - (dy / dl) * back + (dx / dl) * s * slide;
+      cz = p.z + r * 0.42 + 20;
+      tx = o.x;
+      ty = o.y;
+      tz = (o.z || 0) + r * 0.1;
+      break;
+    }
     case 'belly': {
       // Below the hull and off to one side, sliding aft as the ship goes over, looking up at its middle and bow.
       const along = r * (0.9 - 1.3 * k);
@@ -84,7 +149,7 @@ export function frameShot(cam, shot, t) {
       break;
     }
     case 'crane': {
-      const d = r * (0.75 + 1.6 * k) + 60,
+      const d = r * (1.05 + 1.4 * k) + 60,
         ang = p.h + Math.PI * side + t * 0.03;
       cx = p.x + Math.cos(ang) * d;
       cy = p.y + Math.sin(ang) * d;
@@ -297,20 +362,7 @@ export function openingShots(world, mode, team, dur) {
   }
   const own = arriving(mine),
     foe = arriving(theirs);
-  if (mode.kind === 'bf2_fleet_battle' && own.length) {
-    // Fleet Battle: our first ship out, wide; the enemy fleet coming in; then each command ship's arrival as it
-    // happens (sffleetbattle.js brings them in last, one side's after the other's), or else our last ship's.
-    const cmds = [...own, ...foe].filter(u => u.sfSlot?.cls === 'command').sort((a, b) => outAt(a) - outAt(b));
-    const ends = cmds.length ? cmds : [own[own.length - 1]];
-    const enemy = foe[Math.min(foe.length - 1, 1)] || foe[0];
-    const shots = [{ ...wideOn(own[0], 0.3 * s), at: 0 }];
-    if (enemy) shots.push({ unit: enemy, side: -0.65 * s, style: sizeOf(enemy) > 900 ? 'crane' : 'flyby', at: Math.max(dur * 0.15, outAt(own[0]) + 1.6) });
-    for (const u of ends) {
-      const at = Math.min(dur - 2, Math.max(shots[shots.length - 1].at + 1.6, outAt(u) - 1.2));
-      shots.push({ ...wideOn(u, (u.player?.team === mine?.team ? 0.6 : -0.6) * s), at });
-    }
-    return shots.map((q, i) => ({ ...q, dur: (shots[i + 1]?.at ?? dur) - q.at }));
-  }
+  if (mode.kind === 'bf2_fleet_battle' && own.length) return fleetOpening(world, mode, mine, theirs, own, foe, dur, s, { where, outAt, craftOf });
   const first = own[0],
     other = foe[0];
   const list = [];
@@ -318,4 +370,65 @@ export function openingShots(world, mode, team, dur) {
   list.push(other ? { unit: other, side: -0.65 * s, style: sizeOf(other) > 900 ? 'crane' : 'flyby' } : { pick: () => ({ unit: craftOf(theirs), side: -0.6 * s, style: 'flyby' }) });
   list.push({ pick: () => ({ ...(nextIn(mine) || { unit: craftOf(mine, mine?.stageAnchor), style: 'flyby' }), side: 0.6 * s }) });
   return timed(list);
+}
+
+// Fleet Battle's opening (sffleetbattle.js bf2Launch: the fleets come in over about 8 s, biggest first, then the
+// command ships one side's after the other's): a slow push in over the middle of the battle space with the battle
+// beyond already burning; a slide along our ships as they come in; over the bridge of one of ours at the enemy coming
+// in; from under our command ship as it comes in over the camera (the enemy's seen over our shoulder); then our
+// fighters going past, into the pilots' own jump. Each beat falls back on what there is.
+function fleetOpening(world, mode, mine, theirs, own, foe, dur, s, { where, outAt, craftOf }) {
+  const w = world,
+    cx = (w.min.x + w.max.x) / 2,
+    cy = (w.min.y + w.max.y) / 2,
+    home = mine?.stageAnchor || { x: cx - s * (w.max.x - w.min.x) * 0.4, y: cy },
+    hx = cx - home.x,
+    hy = cy - home.y,
+    shots = [];
+  // 1. the sector, before: from our side of it towards the middle, the far side's battle beyond
+  shots.push({ style: 'push', at: 0, from: { x: home.x + hx * 0.2, y: home.y + hy * 0.2, z: 900 }, to: { x: home.x + hx * 0.42, y: home.y + hy * 0.42, z: 650 }, look: { x: cx + hx * 0.5, y: cy + hy * 0.5, z: 0 }, radius: 1 });
+  // 2. roll call: a slide along the line of the ships of ours that come in while it lasts
+  const t2 = Math.min(2.6, dur * 0.18),
+    t3 = Math.min(t2 + 4, dur * 0.45),
+    rolling = own.filter(u => u.sfSlot?.cls !== 'command' && outAt(u) >= t2 - 0.5 && outAt(u) <= t3 + 0.5).map(where);
+  if (rolling.length) {
+    const a = rolling[0],
+      b = rolling.reduce((f, q) => (Math.hypot(q.x - a.x, q.y - a.y) < 12000 && Math.hypot(q.x - a.x, q.y - a.y) > Math.hypot(f.x - a.x, f.y - a.y) ? q : f), a),
+      len = Math.hypot(b.x - a.x, b.y - a.y);
+    const end = len > 1500 ? b : { x: a.x - Math.sin(a.heading) * 4000, y: a.y + Math.cos(a.heading) * 4000, z: a.z };
+    shots.push({ style: 'dolly', at: t2, a, b: end, off: Math.max(2200, Math.min(5000, Math.hypot(end.x - a.x, end.y - a.y) * 0.55)), side: s, radius: 1 });
+  } else shots.push({ ...where(own[0]), style: 'arrive', at: t2, radius: sizeOf(own[0]), side: 0.3 * s });
+  // our command ship, and theirs, in the order they come
+  const cmdOf = list => list.find(u => u.sfSlot?.cls === 'command');
+  const ours = cmdOf(own),
+    their = cmdOf(foe),
+    big = u => u && !u.isFighter && !u.dead && u.sfSlot?.cls !== 'command',
+    bridge = () => own.filter(big).filter(u => outAt(u) < 0.5).sort((a, b) => sizeOf(b) - sizeOf(a))[0] || own.find(big),
+    enemyBig = () => foe.filter(big).filter(u => outAt(u) < 0.5).sort((a, b) => sizeOf(b) - sizeOf(a))[0] || foe.find(big);
+  const beats = [ours && { u: ours, mine: true }, their && { u: their, mine: false }].filter(Boolean).sort((a, b) => outAt(a.u) - outAt(b.u));
+  // 3. the enemy, over our shoulder (until the first command ship's beat)
+  let at = t3;
+  const passFrom = Math.max(at + 2, dur - 2.2);
+  const firstBeat = beats.length ? Math.min(passFrom - 1, Math.max(at + 2, outAt(beats[0].u) - 1)) : passFrom;
+  if (firstBeat - at >= 1.5) {
+    shots.push({ style: 'shoulder', at, pick: () => { const u = bridge(), o = enemyBig(); return u ? { unit: u, other: o, side: s } : null; } });
+    // (and when there is long to wait, the enemy's biggest ship from below as it comes on)
+    if (firstBeat - at > 6.5) shots.push({ style: 'belly', at: at + 3.8, pick: () => { const u = enemyBig(); return u ? { unit: u, style: 'belly', side: -s } : null; } });
+  }
+  at = firstBeat;
+  // 4. the command ships: ours from under it, theirs over the shoulder of ours (or of another big ship)
+  for (const b of beats) {
+    if (at >= passFrom - 1) break;
+    const from = Math.max(at, Math.min(passFrom - 1, outAt(b.u) - 1));
+    if (b.mine) shots.push({ ...where(b.u), style: 'under', at: from, radius: sizeOf(b.u), side: 0.6 * s });
+    else {
+      const look = where(b.u);
+      shots.push({ style: 'shoulder', at: from, look, pick: () => { const u = (ours && !ours.dead && !(ours.hyper && !ours.hyper.shown) ? ours : null) || bridge(); return u ? { unit: u, look, side: -s } : null; } });
+    }
+    at = from + 2.2;
+  }
+  // 5. our fighters going in
+  shots.push({ at: passFrom, pick: () => { const u = craftOf(mine, theirs?.stageAnchor || { x: cx, y: cy }); return u ? { unit: u, style: 'track', other: enemyBig(), side: 0.5 * s } : null; } });
+  shots.sort((a, b) => a.at - b.at);
+  return shots.map((q, i) => ({ ...q, dur: (shots[i + 1]?.at ?? dur) - q.at }));
 }

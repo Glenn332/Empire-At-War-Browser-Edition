@@ -1,17 +1,18 @@
 // Fleet Battle wrecks: a ship of the fleets lost in the battle, capital ship or smaller, leaves its wreck where it went.
-// The wreck drifts on, slowing, and settles, burning all over; shots and craft hit it as they would the ship, nothing
-// can target or hurt it, and the lane ships climb over or dive under one in their way. A battle keeps at most
-// WRECKS_MOST: when one more comes, the oldest breaks up. Command ships and dreadnoughts leave none (they break up
+// The wreck drifts on, slowing, and falls away below the battle, burning all over, until it is gone far below (or breaks
+// up above a ship or the planet in its way, as the ships of a corvette push do: sfpush.js fallEnd); shots and craft hit
+// it as they would the ship, nothing can target or hurt it, and the lane ships climb over or dive under one in their
+// way. A battle keeps at most WRECKS_MOST: when one more comes, the oldest breaks up. Command ships and dreadnoughts leave none (they break up
 // completely). Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode. The host decides: a joined page
 // is sent the wreck as a neutral ship with its marks.
 import { simRandom } from './simrandom.js';
-import { floorAt } from './sffloor.js';
 
 export const WRECKS_MOST = 6;
 const NEVER = new Set(['command', 'dreadnought']);
 const DRIFT = 0.25, // the share of its speed a wreck keeps
   SLOWS = 90, // and it loses most of that over about this long (s)
-  SINK = 5, // how fast it settles (units a second)
+  FALL = 2, // how fast it gathers speed falling (units a second, each second),
+  FALL_MOST = 60, // up to this
   SPIN = 0.012, // how fast it rolls over (radians a second), at most
   LOOK = 7, // how many seconds ahead a lane ship looks for a wreck in its way
   GONE_BLASTS = 6; // the blasts a wreck breaks up in
@@ -42,7 +43,7 @@ export const wreckMethods = {
     o.sfScar = u.sfScar; // (still burning where it was struck)
     // (a ship lost in a push goes the way it was being shoved: sfpush.js)
     const pushed = u.sfFlight?.push;
-    o.sfWreck = { at: this.time, vx: pushed ? pushed.vx * DRIFT : Math.cos(o.heading) * v, vy: pushed ? pushed.vy * DRIFT : Math.sin(o.heading) * v, spin: (simRandom() < 0.5 ? -1 : 1) * SPIN * (0.4 + 0.6 * simRandom()) };
+    o.sfWreck = { at: this.time, vx: pushed ? pushed.vx * DRIFT : Math.cos(o.heading) * v, vy: pushed ? pushed.vy * DRIFT : Math.sin(o.heading) * v, vz: 0, spin: (simRandom() < 0.5 ? -1 : 1) * SPIN * (0.4 + 0.6 * simRandom()) };
     o.syncObj?.();
     const list = (this.wrecks ||= []);
     list.push(o);
@@ -59,10 +60,14 @@ export const wreckMethods = {
     this.world.kill(o, null);
   },
 
-  // The wrecks drift on, slow, settle and roll over.
+  // The wrecks drift on, slow, fall and roll over; every half second, any that has fallen far enough is gone, or breaks
+  // up above what is in its way (fallEnd).
   updateWrecks(dt) {
     const list = this.wrecks;
     if (!list?.length) return;
+    const look = this.time >= (this.wreckFallNext || 0);
+    if (look) this.wreckFallNext = this.time + 0.5;
+    const below = look ? this.fallBelow(list) : null;
     for (let i = list.length - 1; i >= 0; i--) {
       const o = list[i],
         W = o.sfWreck;
@@ -76,10 +81,18 @@ export const wreckMethods = {
       W.vy *= slow;
       o.x = Math.max(w.min.x, Math.min(w.max.x, o.x + W.vx * dt));
       o.y = Math.max(w.min.y, Math.min(w.max.y, o.y + W.vy * dt));
-      const hh = this.hullHeight(o);
-      o.z = Math.max((o.z || 0) - SINK * dt, floorAt(w, o.x, o.y) + hh.h - hh.z0);
+      W.vz = Math.max(-FALL_MOST, (W.vz || 0) - FALL * dt);
+      o.z = (o.z || 0) + W.vz * dt;
       o.roll = (o.roll || 0) + W.spin * dt;
       o.speed = Math.hypot(W.vx, W.vy);
+      const end = below && this.fallEnd(o, below, W.vx, W.vy, W.vz, this.hullHeight(o).h);
+      if (end === 'hit') this.bf2WreckGoes(o);
+      else if (end === 'gone') {
+        o.sfNoRemains = true;
+        o.sfInvincible = false;
+        w.kill(o, null);
+      }
+      if (end) list.splice(i, 1);
     }
   },
 

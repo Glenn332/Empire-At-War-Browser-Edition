@@ -142,7 +142,7 @@ export const endingMethods = {
 
   // Half of the losing ships are lost, and the rest run, at times dealt out over the whole scene. The cameras watch the
   // two in turn, the biggest of them last.
-  fleetEnding(E, out, loseSt) {
+  fleetEnding(E, out, loseSt, winSt = null) {
     this.story = null;
     const all = (loseSt.lanes || []).flatMap(l => l.ships).filter(u => u && !u.dead);
     // A ship still on its way in turns back before it arrives.
@@ -199,11 +199,57 @@ export const endingMethods = {
       u.sfEndAt = when(k, gone.length, 1.2, FLEET_TIME - 3.2);
       E.cues.push({ at: u.sfEndAt, unit: u, jump: true });
     });
-    shot(lost, 0, 4.5, 0.65);
-    shot(gone, 4.5, 8.5, 0.8);
-    const last = lost[lost.length - 1];
-    shot(lost, 8.5, 12, -0.6);
-    out.shots.push({ at: out.shots.length ? FLEET_TIME - 5 : 0, unit: last, radius: sizeOf(last), side: -0.7 });
+    this.fleetEndingShots(out, lost, gone, winSt);
+  },
+
+  // The Fleet Battle ending's four beats (cameras only; the ships do what the cues above say): a slow slide along the
+  // losing line as its ships break up; one of its ships jumping away, from just behind it; a crane up and away from
+  // its last loss, the biggest; and the winners' fighters over the wrecks as the camera pulls out over the whole battle.
+  // Each beat falls back to the ships there are.
+  fleetEndingShots(out, lost, gone, winSt) {
+    const at = u => ({ x: u.x, y: u.y, z: u.z || 0, heading: u.heading || 0 }),
+      last = lost[lost.length - 1];
+    // 1. the line breaking (0-5 s): from the first ship to break to the farthest of those that follow it
+    const early = lost.filter(u => u !== last && u.sfEndAt < 6).sort((a, b) => a.sfEndAt - b.sfEndAt);
+    if (early.length >= 2) {
+      const a = at(early[0]),
+        b = early.reduce((f, q) => (Math.hypot(q.x - a.x, q.y - a.y) > Math.hypot(f.x - a.x, f.y - a.y) ? q : f), early[0]);
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > 1200) out.shots.push({ at: 0, style: 'dolly', a, b: at(b), off: Math.max(1800, Math.min(4500, len * 0.5)), side: 0.65, radius: 1 });
+    }
+    if (!out.shots.length) {
+      const u = (early[0] || lost[0] || gone[0]);
+      if (u) out.shots.push({ at: 0, unit: u, radius: sizeOf(u), side: 0.65 });
+    }
+    // 2. the escape (5-8.5 s): just behind a ship that jumps in that time, looking along its way out
+    const runner = gone.filter(u => u.sfEndAt > 6 && u.sfEndAt < 8.5).sort((a, b) => sizeOf(b) - sizeOf(a))[0];
+    if (runner) {
+      const h = runner.heading || 0;
+      out.shots.push({ at: 5, unit: runner, style: 'shoulder', look: { x: runner.x + Math.cos(h) * 9000, y: runner.y + Math.sin(h) * 9000, z: runner.z || 0 }, radius: sizeOf(runner), side: 0.5 });
+    } else {
+      const u = lost.filter(q => q !== last && q.sfEndAt > 6 && q.sfEndAt < 8.5).sort((a, b) => sizeOf(b) - sizeOf(a))[0];
+      if (u) out.shots.push({ at: 5, unit: u, radius: sizeOf(u), side: -0.6 });
+    }
+    // 3. the big loss (8.5-13 s): craning up and away as it goes
+    if (last) out.shots.push({ at: 8.5, unit: last, style: 'crane', radius: sizeOf(last), side: -0.7 });
+    // 4. the winners (13-16 s): from low over the wreck, pulling out and up over the whole battle
+    const w = this.world,
+      cx = (w.min.x + w.max.x) / 2,
+      cy = (w.min.y + w.max.y) / 2,
+      from = last ? at(last) : { x: cx, y: cy, z: 0 },
+      wide = Math.max(w.max.x - w.min.x, w.max.y - w.min.y);
+    const home = winSt?.stageAnchor || { x: cx, y: cy },
+      dx = from.x - home.x,
+      dy = from.y - home.y,
+      dl = Math.hypot(dx, dy) || 1;
+    out.shots.push({
+      at: FLEET_TIME - 3,
+      style: 'push',
+      from: { x: from.x - (dx / dl) * 1500, y: from.y - (dy / dl) * 1500, z: from.z + 600 },
+      to: { x: from.x - (dx / dl) * wide * 0.25, y: from.y - (dy / dl) * wide * 0.25, z: from.z + wide * 0.12 },
+      look: from,
+      radius: 1
+    });
   },
 
   strikeEnding(E, out, winSt, loseSt) {

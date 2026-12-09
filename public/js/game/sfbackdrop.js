@@ -14,7 +14,8 @@ const SHIPS = 2200,
   BOLT_SPEED = 2600,
   BOLT_LENGTH = 420,
   BOLT_WIDTH = 16,
-  FLAK = 6; // bursts going on in a fight at once
+  FLAK = 6, // bursts going on in a fight at once
+  FIRE = 0.7; // the share of their volleys the ships fire (user 2026-12-09: 30% less than at first)
 // (how many there are in a whole one: render.js lays half as many for a half one)
 export const BACKDROP_SHIPS = SHIPS,
   BACKDROP_OUTER = OUTER,
@@ -420,7 +421,7 @@ export class SfBackdrop {
       long = BOLT_LENGTH * heavy * (s.long ? 1.8 : 1),
       last = Math.floor(t / s.every);
     for (let turn = last; turn >= 0 && turn * s.every > t - s.every - flight - 2; turn--) {
-      if (chance(i, turn) > busy) continue;
+      if (chance(i, turn) > busy * FIRE) continue;
       const from = (turn + 0.6 * chance(i, turn, 1)) * s.every,
         shots = 3 + Math.floor(4 * heavy * chance(i, turn, 2));
       for (let k = 0; k < shots; k++) {

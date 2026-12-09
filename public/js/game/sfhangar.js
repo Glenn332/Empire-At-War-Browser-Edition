@@ -496,6 +496,10 @@ function renderPortrait(url, entry, theme) {
   </div>`;
 }
 
+// What shows behind the Hangar: the battle, dimmed; or (the first time a pilot goes in) nothing of it.
+const HANGAR_DIM = 'radial-gradient(ellipse at center, rgba(10,9,5,0.62) 0%, rgba(3,3,2,0.86) 100%)',
+  HANGAR_COVER = 'radial-gradient(ellipse at center, rgb(16,14,9) 0%, rgb(3,3,2) 100%)';
+
 export class HangarPicker {
   constructor(onLaunch) {
     this.onLaunch = onLaunch;
@@ -520,7 +524,7 @@ export class HangarPicker {
         'display:none',
         'align-items:center',
         'justify-content:center',
-        'background:radial-gradient(ellipse at center, rgba(10,9,5,0.62) 0%, rgba(3,3,2,0.86) 100%)',
+        'background:' + HANGAR_DIM,
         'font-family:"Segoe UI",Tahoma,Geneva,Verdana,sans-serif',
         'color:#efe2b8',
         'user-select:none'
@@ -617,7 +621,8 @@ export class HangarPicker {
     return false;
   }
 
-  show(factionName, hudState) {
+  // `cover`: the battle behind is hidden (a pilot's first look at it is their own jump in).
+  show(factionName, hudState, cover = false) {
     this.factionName = factionName || '';
     this.roster = rosterForFaction(factionName);
     this.lastState = hudState || {};
@@ -628,6 +633,7 @@ export class HangarPicker {
     this.visible = true;
     if (this.el) {
       this.el.style.display = 'flex';
+      this.el.style.background = cover ? HANGAR_COVER : HANGAR_DIM;
       if (document.pointerLockElement) {
         try {
           document.exitPointerLock?.();

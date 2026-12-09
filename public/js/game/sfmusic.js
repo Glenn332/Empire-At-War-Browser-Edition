@@ -26,6 +26,8 @@ const HERO_MOST = 60;
 const HERO_HOLD = 20;
 // Seconds a new piece takes to come up, while the one before it fades out.
 const FADE_IN = 1.5;
+// Seconds a piece's own ending fades out over, while the next in the list comes up.
+const END_FADE = 4;
 
 const IMPERIAL = {
   start: ['Imperial_March.MP3', 'ESB_The_Imperial_Probe.MP3', 'ANH_Imperial_Attack_2.MP3', 'ROTJ_Approaching_The_Death_Star.MP3'],
@@ -226,7 +228,7 @@ export class SfMusic {
     if (!files.length) return false;
     this.state = state;
     this.since = this.now();
-    this.audio.setPlaylist(files, true, once, 0, FADE_IN, 0);
+    this.audio.setPlaylist(files, true, once, 0, FADE_IN, 0, END_FADE);
     return true;
   }
 

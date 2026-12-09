@@ -1107,8 +1107,8 @@ export class ChaseView {
     cam.rotateZ(amp * Math.sin(t * 23.9 + 4) + 0.012 * this.rideShake * Math.sin(t * 1.3));
   }
 
-  // Real 3D Star Wars hyperspace vortex tunnel wrapping AROUND the ship/cockpit (depth-tested so cockpit struts & ship
-  // hull render cleanly IN FRONT of the swirling cobalt-cyan-white tunnel.), plus realspace reversion screen shake.
+  // The hyperspace tunnel around the ship or cockpit, as the films show it (depth-tested so the cockpit's struts and the
+  // hull stay in front of it), and the shake as the ship drops out into real space.
   updateHyperspaceTunnel(cam, scene, dt) {
     if (!cam || !scene) return;
     const hf = Math.max(0, Math.min(1, this.hyperFrac || 0));
@@ -1159,56 +1159,88 @@ export class ChaseView {
           uniform float uTime;
           uniform float uHyper;
           varying vec2 vUv;
+          // The film look: a churning blue cloud tunnel; nearing the end it blooms to white, thin streak lines come out of
+          // the white, then (dropping out) they turn crisp on dark blue, shorten to dashes and dots, and space opens.
           float hash(vec2 p) {
             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
           }
-          float noise(vec2 p) {
+          // (noise that wraps around the tube: per cells around it)
+          float noiseP(vec2 p, float per) {
             vec2 i = floor(p);
             vec2 f = fract(p);
             f = f * f * (3.0 - 2.0 * f);
-            float a = hash(i);
-            float b = hash(i + vec2(1.0, 0.0));
-            float c = hash(i + vec2(0.0, 1.0));
-            float d = hash(i + vec2(1.0, 1.0));
+            float x0 = mod(i.x, per);
+            float x1 = mod(i.x + 1.0, per);
+            float a = hash(vec2(x0, i.y));
+            float b = hash(vec2(x1, i.y));
+            float c = hash(vec2(x0, i.y + 1.0));
+            float d = hash(vec2(x1, i.y + 1.0));
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
           }
           void main() {
-            // vUv.y = 0 at camera end (back), 1 at far vanishing point (front)
-            float exitT = clamp((0.65 - uHyper) / 0.65, 0.0, 1.0);
-            float peel = smoothstep(1.0 - exitT * 1.25 - 0.14, 1.0 - exitT * 1.25 + 0.04, vUv.y);
-            float vis = 1.0 - peel;
-            if (vis < 0.01) discard;
-
-            float ang = vUv.x * 6.2831853;
+            // vUv.x goes around the tube, vUv.y from the camera end (0) to the far end (1)
+            float ride = clamp((1.0 - uHyper) / 0.28, 0.0, 1.0);
+            float exitT = clamp((0.64 - uHyper) / 0.64, 0.0, 1.0);
+            float dropped = uHyper < 0.68 ? 1.0 : 0.0;
+            float x = vUv.x;
             float z = vUv.y;
-            float scroll = uTime * 3.8;
-            // Multi-layered swirling Star Wars cobalt/cyan plasma clouds + sharp white lightspeed filaments
-            float n1 = noise(vec2(ang * 3.0 + sin(z * 4.0 - uTime * 1.2) * 0.4, z * 5.0 - scroll));
-            float n2 = noise(vec2(ang * 7.0 - z * 1.5, z * 10.0 - scroll * 1.6));
-            float streak = pow(noise(vec2(ang * 22.0, z * 3.5 - scroll * 2.4)), 2.6);
-            float fineStreak = pow(noise(vec2(ang * 44.0 + 3.1, z * 2.2 - scroll * 3.1)), 3.2);
-
-            vec3 deepBlue = vec3(0.04, 0.16, 0.52);
-            vec3 brightCyan = vec3(0.24, 0.72, 1.0);
-            vec3 hotWhite = vec3(0.95, 0.99, 1.0);
-
-            float cloud = clamp(n1 * 0.65 + n2 * 0.55, 0.0, 1.0);
-            vec3 col = mix(deepBlue, brightCyan, cloud);
-            col += brightCyan * streak * 1.15;
-            col += hotWhite * (fineStreak * 1.45 + pow(z, 3.0) * 0.85);
-
-            // Reversion shockwave bright lip right at the peeling edge
-            float lipE = (vUv.y - (1.0 - exitT * 1.18)) * 14.0;
-            float shockLip = exitT > 0.01 ? exp(-lipE * lipE) * (1.0 - exitT) : 0.0;
-            col += hotWhite * shockLip * 1.2;
-
-            // Extra strong & opaque in tunnel so stationary space never shows through; cleanly opens into realspace on exit
-            float baseAlpha = uHyper >= 0.65 ? 0.96 : mix(0.94, 0.0, exitT * exitT);
-            float edgeFade = smoothstep(0.0, 0.08, vUv.y);
-            float openA = clamp((baseAlpha * (0.76 + cloud * 0.24) + streak * 0.45 + shockLip * 0.5) * vis * edgeFade, 0.0, 0.99);
-            // Solid until the drop-out starts: nothing of the battlefield (or the craft racing across it) shows through.
-            float alpha = uHyper >= 0.65 ? edgeFade : mix(edgeFade, openA, min(1.0, exitT * 4.0));
-            gl_FragColor = vec4(col, alpha);
+            float t = uTime;
+            // Film hyperspace: the cloud tunnel, churning: its lobes swirl round as they rush past, twisted by a slow warp, in
+            // four sizes of cloud, with dark gulfs between them, bright folds on their edges and thin wisps
+            float sw = z * 0.45 + t * 0.04;
+            float warp = noiseP(vec2((x + sw) * 5.0, z * 2.5 - t * 1.3), 5.0);
+            float xs = x + sw + (warp - 0.5) * 0.09;
+            float n1 = noiseP(vec2(xs * 6.0, z * 3.0 - t * 1.9), 6.0);
+            float n2 = noiseP(vec2(xs * 12.0, z * 6.0 - t * 2.6), 12.0);
+            float n3 = noiseP(vec2(xs * 24.0, z * 11.0 - t * 3.4), 24.0);
+            float n4 = noiseP(vec2(xs * 48.0, z * 19.0 - t * 4.6), 48.0);
+            float wisp = noiseP(vec2(xs * 40.0 + z * 4.0, z * 2.2 - t * 4.2), 40.0);
+            float cloud = clamp(n1 * 0.46 + n2 * 0.27 + n3 * 0.17 + n4 * 0.1, 0.0, 1.0);
+            float fold = 1.0 - abs(2.0 * n3 - 1.0);
+            vec3 deep = vec3(0.02, 0.09, 0.3);
+            vec3 mid = vec3(0.16, 0.42, 0.78);
+            vec3 pale = vec3(0.7, 0.86, 0.98);
+            vec3 col = mix(deep * 0.75, mid, smoothstep(0.3, 0.7, cloud));
+            col = mix(col, deep * 0.4, (1.0 - smoothstep(0.22, 0.42, cloud)) * 0.45);
+            col += pale * pow(fold, 5.0) * 0.3 * smoothstep(0.38, 0.72, cloud);
+            col += pale * pow(wisp, 3.0) * 0.6 * smoothstep(0.35, 0.8, cloud);
+            col += pale * pow(z, 5.0) * 0.9;
+            // ...blooming to white near the end of the ride
+            float bloom = smoothstep(0.25, 0.75, ride);
+            float rays = pow(noiseP(vec2(x * 90.0, z * 1.2 - t * 2.0), 90.0), 2.0);
+            col = mix(col, vec3(0.62, 0.84, 0.96) + rays * 0.25, bloom * 0.8);
+            float white = smoothstep(0.55, 0.8, ride) * (1.0 - 0.55 * smoothstep(0.85, 1.0, ride));
+            col = mix(col, vec3(0.93, 0.97, 1.0), white * 0.85);
+            // The streak lines: thin, each around the tube on its own line, rushing past
+            float cells = 420.0;
+            float cx = x * cells;
+            float ci = floor(cx);
+            float h = hash(vec2(ci, 7.13));
+            float h2 = hash(vec2(ci, 19.7));
+            float width = (0.16 + 0.22 * h2) * mix(0.3, 1.0, smoothstep(0.0, 0.6, z));
+            float line = 1.0 - smoothstep(width * 0.5, width * 0.5 + 0.18, abs(fract(cx) - 0.5));
+            float len = mix(0.88, 0.04, smoothstep(0.05, 0.65, exitT));
+            float seg = fract(z * (2.0 + 2.5 * h) + t * (2.6 + 2.2 * h) + h * 17.0);
+            float on = (1.0 - smoothstep(len - 0.05, len, seg)) * smoothstep(0.0, 0.04, seg) * step(0.22, h2);
+            // (none in the dark middle, which widens as the ship drops out)
+            float hole = 1.0 - smoothstep(0.78 - 0.45 * exitT, 0.98 - 0.45 * exitT, z);
+            float streak = line * on * mix(1.0, hole, max(dropped, smoothstep(0.85, 1.0, ride)));
+            vec3 streakCol = mix(vec3(0.42, 0.62, 0.95), vec3(0.88, 0.95, 1.0), h);
+            float edgeFade = smoothstep(0.0, 0.08, z);
+            if (dropped < 0.5) {
+              float s = smoothstep(0.72, 0.95, ride);
+              col = mix(col * (1.0 - 0.3 * s), streakCol + 0.15, streak * s);
+              gl_FragColor = vec4(col, edgeFade);
+              return;
+            }
+            // Dropping out: the streaks crisp on a dark blue that clears away, then shorten and go
+            vec3 bg = mix(vec3(0.55, 0.78, 0.92), vec3(0.02, 0.05, 0.14), smoothstep(0.0, 0.2, exitT));
+            float bgA = (1.0 - smoothstep(0.1, 0.55, exitT)) * (0.35 + 0.65 * hole);
+            float sA = streak * (1.0 - smoothstep(0.75, 1.0, exitT));
+            float alpha = sA + bgA * (1.0 - sA);
+            if (alpha < 0.01) discard;
+            vec3 c = (streakCol * sA + bg * bgA * (1.0 - sA)) / alpha;
+            gl_FragColor = vec4(c, alpha * edgeFade);
           }
         `,
         side: THREE.DoubleSide,
@@ -1233,11 +1265,16 @@ export class ChaseView {
           varying vec2 vUv;
           void main() {
             float d = length(vUv - 0.5) * 2.0;
-            float exitT = clamp((0.65 - uHyper) / 0.65, 0.0, 1.0);
-            // A solid disc over the tunnel's far opening (radius 38 of 42) until the drop-out, then a fading glow.
-            float a = (1.0 - smoothstep(0.92, 1.0, d)) * max(0.0, 1.0 - exitT * 2.4);
+            float ride = clamp((1.0 - uHyper) / 0.28, 0.0, 1.0);
+            float exitT = clamp((0.64 - uHyper) / 0.64, 0.0, 1.0);
+            // The bright far end of the tunnel, a little darker than the white once the streaks come, then dark blue and
+            // clear as the ship drops out.
+            float a = (1.0 - smoothstep(0.92, 1.0, d)) * (1.0 - smoothstep(0.0, 0.3, exitT));
             if (a < 0.01) discard;
-            vec3 col = mix(vec3(0.72, 0.9, 1.0), vec3(0.97, 0.99, 1.0), 1.0 - d);
+            vec3 core = mix(vec3(0.72, 0.9, 1.0), vec3(0.97, 0.99, 1.0), 1.0 - d);
+            float s = smoothstep(0.8, 1.0, ride);
+            vec3 col = mix(core, mix(vec3(0.3, 0.45, 0.62), vec3(0.62, 0.8, 0.92), d), s);
+            col = mix(col, vec3(0.02, 0.05, 0.14), smoothstep(0.0, 0.12, exitT));
             gl_FragColor = vec4(col, a);
           }
         `,

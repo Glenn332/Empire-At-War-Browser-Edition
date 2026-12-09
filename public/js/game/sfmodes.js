@@ -29,7 +29,7 @@ export const SF_MODES = {
     title: 'FLEET BATTLE',
     squads: 64,
     // the counts a set-up may ask for (sfOptions.squads)
-    sizes: [84, 64, 32],
+    sizes: [96, 84, 64, 32, 22],
     // Its fleets of real-size capital ships need a large map.
     minMap: 12000,
     about:

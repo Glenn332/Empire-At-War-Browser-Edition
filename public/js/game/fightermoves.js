@@ -5,6 +5,16 @@ import { sfCraftFlight, sfTurnAtSpeed, SF_ACCEL } from './sfdefs.js';
 import { F, O, PROBE_CELL, MoveScene, moveFighter, flyRow } from './fighterflight.js';
 import { MOVE_CAP, MOVE_HEAD, readMoveHead, sharedMoveScene } from './scanjobs.js';
 
+// An AI craft's share of its turn and pitch rates `since` s after it comes out of hyperspace: a little at once, all of it
+// by ARRIVE_EASE s, rising smoothly.
+const ARRIVE_EASE = 1.6,
+  ARRIVE_FIRST = 0.12;
+const arriveEase = since => {
+  if (!(since < ARRIVE_EASE)) return 1;
+  const t = Math.max(0, since) / ARRIVE_EASE;
+  return ARRIVE_FIRST + (1 - ARRIVE_FIRST) * t * t * (3 - 2 * t);
+};
+
 // A page's Starfighter copy packs only the probe cells its moving fighters are in: a fighter's probe reads the one cell
 // under it (fighterflight.js probe), so the moves come out the same. ?noobstaclecut packs every cell; ?obstaclecheck
 // packs the few and counts the fighters whose cell differs from the whole grid's (obstacleCheck).
@@ -219,11 +229,13 @@ export class FighterMoves {
       // In a Starfighter mode an AI craft turns, gains and sheds speed as a player's of its class does (and turns as
       // well as a player's at the speed it flies: sfTurnAtSpeed).
       const sf = w.starfighterMode && u.isFighter && !w.isPossessed(u) ? sfCraftFlight(u.type) : null,
-        range = sf ? u.maxSpeed * sf.pace * (1 - sf.floor) : 0;
+        range = sf ? u.maxSpeed * sf.pace * (1 - sf.floor) : 0,
+        // (just out of hyperspace, it flies on straight and its turning builds up over ARRIVE_EASE s, never snapping round)
+        ease = sf && u.hyperEnd !== undefined ? arriveEase(w.time - u.hyperEnd) : 1;
       // (and, dealing with a human pilot, at its difficulty's humanTurn share: sfdifficulty.js)
-      fi[row + F.TURN_RATE] = sf ? sf.yawRate * sfTurnAtSpeed((u.speed || 0) / Math.max(1, u.maxSpeed * sf.pace), sf.floor) * (u.fstate?.fotg?.turnScale ?? 1) : u.turnRate;
+      fi[row + F.TURN_RATE] = sf ? sf.yawRate * sfTurnAtSpeed((u.speed || 0) / Math.max(1, u.maxSpeed * sf.pace), sf.floor) * (u.fstate?.fotg?.turnScale ?? 1) * ease : u.turnRate;
       fi[row + F.ACCEL] = u.accel === undefined ? NaN : u.accel;
-      fi[row + F.LIFT] = fly.lift * (w.liftScale || 1);
+      fi[row + F.LIFT] = fly.lift * (w.liftScale || 1) * ease;
       fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);
       // (a boost picks up speed faster, as a player's does in sfflight.js)
       fi[row + F.THRUST] = sf ? range * sf.up * SF_ACCEL * (u.fstate?.boostBlend > 0.05 ? 1.75 : 1) : fly.thrust;

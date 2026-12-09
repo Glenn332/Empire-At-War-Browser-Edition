@@ -577,8 +577,9 @@ export const SF_FACTIONS = {
         }
       },
       [TR]: {
-        command: ['Executor_Star_Dreadnought', 'Sovereign_Star_Dreadnought'],
-        dreadnought: [['Skirmish_Praetor_II_Battlecruiser', 2], ['Skirmish_Tagge_Battlecruiser', 2]],
+        // (the Praetor, near five kilometres, leads where the others have no room: it is too big for a dreadnought's lane)
+        command: ['Executor_Star_Dreadnought', 'Sovereign_Star_Dreadnought', 'Skirmish_Praetor_II_Battlecruiser'],
+        dreadnought: ['Skirmish_Tagge_Battlecruiser'],
         dreadnoughts: [1, 2],
         capital: [['Skirmish_Imperial_I_Star_Destroyer', 2], ['Skirmish_Imperial_II_Star_Destroyer', 1]],
         cruiser: ['Skirmish_Victory_I_Star_Destroyer', 'Skirmish_Victory_II_Star_Destroyer', 'Skirmish_Procursator_Star_Destroyer'],
@@ -710,8 +711,9 @@ export const SF_FACTIONS = {
     officer: 'RHD',
     sources: {
       [FOTR]: {
-        command: ['Mandator_II_Dreadnought'],
-        dreadnought: [['Skirmish_Praetor_I_Battlecruiser', 1], ['Skirmish_Procurator_Battlecruiser', 2]],
+        // (the Praetor, near four kilometres, leads where the Mandator has no room: it is too big for a dreadnought's lane)
+        command: ['Mandator_II_Dreadnought', 'Skirmish_Praetor_I_Battlecruiser'],
+        dreadnought: ['Skirmish_Procurator_Battlecruiser'],
         dreadnoughts: [1, 1],
         // (the Imperator and the Victory were new at the end of the war: few of them)
         capital: [['Skirmish_Venator_Star_Destroyer', 6], ['Skirmish_Imperator_Star_Destroyer', 1, 1]],
@@ -780,7 +782,9 @@ export const SF_FACTIONS = {
       [FOTR]: {
         command: ['Skirmish_Subjugator'],
         dreadnought: ['Skirmish_Lucrehulk_Battleship'],
-        dreadnoughts: [2, 5],
+        dreadnoughts: [1, 2],
+        // (as many in the lanes as other fleets' dreadnoughts, but a few more of them in the battle all round)
+        backdropFame: { Skirmish_Lucrehulk_Battleship: 6 },
         capital: [['Skirmish_Providence_Dreadnought', 2], ['Skirmish_Recusant_Dreadnought', 1]],
         cruiser: [['Skirmish_Recusant_Light_Destroyer', 3], ['Skirmish_Bulwark_I', 1]],
         frigate: ['Skirmish_Munificent'],
@@ -974,8 +978,9 @@ export const SF_FACTIONS = {
     officer: 'EHD',
     sources: {
       [TR]: {
-        command: ['Assertor_Star_Dreadnought', 'Sovereign_Star_Dreadnought'],
-        dreadnought: [['Praetor_II_Battlecruiser', 2], ['Skirmish_Tagge_Battlecruiser', 1], ['Bellator_Star_Dreadnought', 1, 1]],
+        // (the Praetor, near five kilometres, leads where the others have no room: it is too big for a dreadnought's lane)
+        command: ['Assertor_Star_Dreadnought', 'Sovereign_Star_Dreadnought', 'Praetor_II_Battlecruiser'],
+        dreadnought: [['Skirmish_Tagge_Battlecruiser', 1], ['Bellator_Star_Dreadnought', 1, 1]],
         dreadnoughts: [1, 2],
         capital: [['Skirmish_Imperial_I_Star_Destroyer', 2], ['Skirmish_Imperial_II_Star_Destroyer', 1]],
         cruiser: ['Skirmish_Victory_I_Star_Destroyer'],
@@ -1060,8 +1065,9 @@ export const SF_FACTIONS = {
     officer: 'EHD',
     sources: {
       [TR]: {
-        command: ['Reaper', 'Mandator_III_Dreadnought'],
-        dreadnought: [['Skirmish_Praetor_Carrier_Battlecruiser', 2], ['Skirmish_Tagge_Battlecruiser', 1]],
+        // (the Praetor, near five kilometres, leads where the others have no room: it is too big for a dreadnought's lane)
+        command: ['Reaper', 'Mandator_III_Dreadnought', 'Skirmish_Praetor_Carrier_Battlecruiser'],
+        dreadnought: ['Skirmish_Tagge_Battlecruiser'],
         dreadnoughts: [1, 2],
         capital: [['Skirmish_Imperial_I_Star_Destroyer', 2], ['Skirmish_Secutor_Star_Destroyer', 1], ['Skirmish_Tector_Star_Destroyer', 1]],
         cruiser: ['Skirmish_Procursator_Star_Destroyer', 'Skirmish_Venator_Star_Destroyer'],
@@ -1508,6 +1514,8 @@ function fleetOf(row, identity, source) {
   if (row.noCommand) fleet.command = null;
   // (Fleet Battle's iconic courses: the side's best-known capital ship)
   fleet.iconic = fleet.flagship;
+  // (how often a ship comes in the battle all round, where the row says: sfbackdropart.js backdropKinds)
+  if (row.backdropFame) fleet.backdropFame = row.backdropFame;
   fleet.raider = row.roles?.raider || first('corvette');
   fleet.cruiser = row.roles?.line || entryName(ships.corvette[ships.corvette.length - 1]) || null;
   fleet.aiFighters = row.aiFighters || [];

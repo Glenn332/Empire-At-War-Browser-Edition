@@ -757,13 +757,15 @@ export class Audio {
   }
 
   // xfade (seconds): the old track fades out and the new one fades in over that time; `fadeIn`: seconds each track
-  // takes to come up (xfade when not given); `at`: the track to start with (a random one when not given).
-  setPlaylist(files, fade = false, once = false, xfade = 0, fadeIn = xfade, at = null) {
+  // takes to come up (xfade when not given); `at`: the track to start with (a random one when not given); `endFade`:
+  // seconds over which a track's own ending fades out while the next one comes up (none when 0: it plays to its end).
+  setPlaylist(files, fade = false, once = false, xfade = 0, fadeIn = xfade, at = null, endFade = 0) {
     this.musicMode = -1;
     this.musicEvent = null;
     this.musicGain = 1;
     this.fadeOut = Math.max(0, xfade);
     this.fadeIn = Math.max(0, fadeIn);
+    this.endFade = Math.max(0, endFade);
     this.playlist = files.slice();
     this.once = once;
     this.playIndex = at ?? Math.floor(Math.random() * Math.max(1, files.length));
@@ -790,6 +792,7 @@ export class Audio {
     this.musicEvent = name;
     this.musicGain = Math.max(0, Math.min(1, event.num('Volume_Percent', 100) / 100));
     this.fadeIn = Math.max(0, event.num('Fade_In_Seconds', 0));
+    this.endFade = 0;
     this.fadeOut = Math.max(0, event.num('Fade_Out_Previous_Seconds', 0));
     this.nextTrack(this.fadeOut > 0);
     return true;
@@ -916,6 +919,17 @@ export class Audio {
       };
       el.addEventListener('playing', step, { once: true });
     }
+    // (a playlist with an endFade: its last seconds fade out as the next track comes up, rather than stopping dead)
+    if (this.endFade > 0 && !this.once)
+      el.addEventListener('timeupdate', () => {
+        const left = el.duration - el.currentTime;
+        if (this.music !== el || el.ending || !(el.duration > this.endFade * 3) || !(left <= this.endFade)) return;
+        el.ending = true;
+        const keep = this.fadeOut;
+        this.fadeOut = Math.max(0.5, left);
+        this.nextTrack(true);
+        this.fadeOut = keep;
+      });
     el.onended = () => {
       if (this.once) {
         release(el);

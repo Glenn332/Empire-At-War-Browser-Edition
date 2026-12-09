@@ -88,7 +88,6 @@ import { loadDialogs, openDialog } from './game/dialogs.js';
 import { Menus } from './game/menus.js';
 import { openLobby, skirmishCreditRange } from './game/lobby.js';
 import { openMultiplayer } from './game/multiplayer.js';
-import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
 import {
   snapshot,
@@ -121,6 +120,7 @@ import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/
 import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
 import { disposeObjectivePanel } from './game/objectivepanel.js';
 import { isSuperweaponTarget, isTacticalSuperweapon, superweaponClipNames } from './game/tacticalsuperweapon.js';
+import { sfMapHidden } from './game/sfscenery.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { TacticalPauseShell } from './game/pauseshell.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
@@ -1361,6 +1361,9 @@ class Game {
         else w.tacticalSuperweapons.addTarget(this.placeScenery(o));
         continue;
       }
+      // (a starfighter battle has the map's scenery, asteroids, nebulae and structures as its host's Map options say:
+      // sfscenery.js)
+      if (this.setup.starfighterMode && sfMapHidden(o, this.setup.sfOptions)) continue;
       const field = again ? null : w.addField(o.type, o.pos[0], o.pos[1], o.type.num('Scale_Factor', 1) * (o.scale || 1));
       if (!again) this.addRadarField(w, o);
       if (!getModelData(o.type.str('Space_Model_Name'))) continue;
@@ -2779,7 +2782,6 @@ async function boot() {
     sessionStorage.removeItem('swr-relinked');
     sessionStorage.removeItem('swr-module-retry');
   } catch {}
-  await offerDesktopApp(new URLSearchParams(location.search));
   const tag = document.createElement('div');
   tag.id = 'buildTag';
   tag.textContent = 'build ' + build;
@@ -3238,9 +3240,9 @@ async function boot() {
       ...(params.has('sfmode') && sfModeKey(params.get('sfmode')) === 'deep_strike'
         ? { sfOptions: { attackerTeam: params.get('dsrole') === 'defend' ? 1 : 0, ...(params.get('dsvariant') ? { variant: params.get('dsvariant') } : {}) } }
         : {}),
-      // Fleet Battle testing: &fbsquads=84|32 sets the squadrons a side, &fbmore the larger fleets.
-      ...(params.has('sfmode') && sfModeKey(params.get('sfmode')) === 'bf2_fleet_battle' && (params.has('fbsquads') || params.has('fbmore'))
-        ? { sfOptions: { ...(params.has('fbsquads') ? { squads: +params.get('fbsquads') } : {}), ...(params.has('fbmore') ? { moreShips: true } : {}) } }
+      // Fleet Battle testing: &fbsquads=84|32 sets the squadrons a side, &fbmore the larger fleets, &fblines Battle lines.
+      ...(params.has('sfmode') && sfModeKey(params.get('sfmode')) === 'bf2_fleet_battle' && (params.has('fbsquads') || params.has('fbmore') || params.has('fblines'))
+        ? { sfOptions: { ...(params.has('fbsquads') ? { squads: +params.get('fbsquads') } : {}), ...(params.has('fbmore') ? { moreShips: true } : {}), ...(params.has('fblines') ? { lines: true } : {}) } }
         : {}),
       teamFactions: params.has('sfmode') ? sfPicks([getTeam1(), getTeam2()], FACTIONS) : [getTeam1(), getTeam2()],
       players: players.map(p => ({ ...p, ...(mptest && p.human ? { peer: 0, name: 'Test' } : {}) })),

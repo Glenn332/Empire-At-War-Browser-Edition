@@ -10,7 +10,7 @@ import { crash } from './sfcrash.js';
 import { showSeismic } from './sfheroabilities.js';
 import { fireSound, weaponFireSound } from './weaponswap.js';
 import { normalizeFighterStats, normalizeLaunched, rosterForFaction } from './sfstats.js';
-import { sfWeaponVfx } from './sfshipscale.js';
+import { sfShipGrowth, sfWeaponVfx } from './sfshipscale.js';
 import { BOLTS_BYTES, FarBolts } from './sffarbolts.js';
 import { preparedType } from './sfcraftstock.js';
 import { poleFlipped } from './unitposes.js';
@@ -902,7 +902,10 @@ export const clientMethods = {
     const hp = from?.hardpoints?.find(h => h.proj === def);
     if (made.missile && from && w.viewerSees(from)) {
       const sfx = (hp ? weaponFireSound(from.type, hp) : fireSound(from.type, def)) || (from.isFighter && 'Unit_Torpedo_Fire');
-      if (sfx) w.audio.play(sfx, x, y, undefined, z);
+      if (sfx) {
+        w.audio.reachNext = sfShipGrowth(from);
+        w.audio.play(sfx, x, y, undefined, z);
+      }
     } else if (from && !made.missile && from.id !== w.possessedEntityId && w.audible(x, y, from.player)) {
       // A gun's report, as the host's battle plays it: once for a burst (its bolts come one by one).
       if (!(from.netSfxAt > w.time - 0.08)) {
@@ -911,7 +914,10 @@ export const clientMethods = {
         const sfx =
           (hp ? weaponFireSound(from.type, hp) : from.weapon?.fireSfx || fireSound(from.type, def)) ||
           (from.isFighter && from.hardpoints?.find(h => h.isWeapon && h.fireSfx && isGun(h.proj))?.fireSfx);
-        if (sfx) w.audio.playFrom(from, sfx, x, y, z);
+        if (sfx) {
+          w.audio.reachNext = sfShipGrowth(from);
+          w.audio.playFrom(from, sfx, x, y, z);
+        }
       }
     }
   },

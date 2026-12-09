@@ -1,6 +1,7 @@
 // Cruising (public/js/game/sfcruise.js) as a pilot's craft flies it. Needs no game files: it builds slowly from the top
-// speed, stops at its cap, and ends, with a wait, on a hit, on firing and in a hard turn. A boost goes no faster than
-// full throttle, S-foils and boosts do not add to it, and a strike's bombers never cruise.
+// speed, stops at its cap, and ends, with a wait, on a hit, on firing and in a hard turn. Outside a cruise a boost goes
+// no faster than full throttle; one begun in a cruise takes the craft to its cap sooner, never past it. S-foils do not
+// add to it, and a strike's bombers never cruise.
 import assert from 'node:assert/strict';
 import { stepBattlefrontFlight } from '../public/js/game/sfflight.js';
 import { CRUISE, cruiseSpeed } from '../public/js/game/sfcruise.js';
@@ -77,7 +78,8 @@ for (const name of ['A_Wing', 'X-Wing', 'Y-Wing', 'TIE_Interceptor', 'TIE_Bomber
   assert.ok(fly(c, 8).pop() > top * 1.05, `${name}: easing off has no wait`);
 }
 
-// A boost takes a slow craft up to its full-throttle speed quickly, never past it, and adds nothing to cruising.
+// A boost takes a slow craft up to its full-throttle speed quickly, never past it; begun in a cruise, it takes the craft
+// on to its cruising speed sooner, and no further.
 {
   const c = craft('X-Wing'),
     top = topOf(c),
@@ -96,10 +98,16 @@ for (const name of ['A_Wing', 'X-Wing', 'Y-Wing', 'TIE_Interceptor', 'TIE_Bomber
   // (held, it counts as full throttle, so cruising can follow)
   assert.ok(held.every(v => v <= most + 0.01));
 
-  // cruising goes on with a boost held, no faster than cruising alone
-  const k = craft('X-Wing');
-  const both = [...fly(k, 6), ...fly(k, 4, { boost: true })];
-  assert.ok(both.every(v => v <= most + 0.01), 'a boost adds nothing to cruising');
+  // a boost begun in a cruise gets there sooner than the cruise alone, and no faster than the cap
+  const k = craft('X-Wing'),
+    q = craft('X-Wing');
+  const both = [...fly(k, 2), ...fly(k, 2, { boost: true })],
+    alone = [...fly(q, 2), ...fly(q, 2)];
+  assert.ok(k.u.fstate.cruise.speed > 0 && both.at(-1) > alone.at(-1) + 0.1 * (most - top), 'a boost in a cruise gains speed sooner');
+  assert.ok([...both, ...fly(k, 4, { boost: true })].every(v => v <= most + 0.01), 'and never passes the cap');
+  // let go, it keeps what it gained and cruises on
+  const kept = k.u.speed;
+  assert.ok(fly(k, 1).every(v => v >= kept * 0.97), 'it keeps its speed once the boost is let go');
 
   // in the wait after a hit a boost still brings it up to its top speed, but no further
   const h = craft('X-Wing');

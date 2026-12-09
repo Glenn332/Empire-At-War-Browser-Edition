@@ -41,7 +41,7 @@ export function backdropKinds(world, s) {
     const box = buildModel(data, { headless: true }).box,
       scale = sfShipScale(world, type, box) || type.num('Scale_Factor', 1) * 2.5,
       color = s.owner ? unitTeamColor(world.colorize !== false, type, s.owner.factionName, s.owner.color) : null;
-    kinds.push({ type, data, box, scale, color, length: (box.max.y - box.min.y) * scale, fame: name === s.fleet.iconic ? ICONIC : first.has(name) ? KNOWN : 1, inst: null });
+    kinds.push({ type, data, box, scale, color, length: (box.max.y - box.min.y) * scale, fame: s.fleet.backdropFame?.[name] ?? (name === s.fleet.iconic ? ICONIC : first.has(name) ? KNOWN : 1), inst: null });
   }
   return kinds.sort((a, b) => a.length - b.length || (a.type.name < b.type.name ? -1 : 1));
 }

@@ -2,10 +2,29 @@
 // lobby.js advancedOptions, none of which counts in these modes.)
 import { openDialog } from './dialogs.js';
 import { DS_VARIANTS, SF_MODES, sfSquadsPerSide } from './sfmodes.js';
+import { SF_MAP_DEFAULTS } from './sfscenery.js';
+
+// The map's own objects a battle has (sfscenery.js), in every mode but Flight Academy: each a tick of its own.
+const MAP_TICKS = [
+  ['scenery', 'mapScenery', 'Scenery'],
+  ['asteroids', 'mapAsteroids', 'Asteroids'],
+  ['nebulae', 'mapNebulae', 'Nebulae, ion storms'],
+  ['structures', 'mapStructures', 'Structures']
+];
+const mapGroup = below => ({
+  title: 'Map',
+  below,
+  ticks: MAP_TICKS.map(([, key, label]) => ({ label, on: st => !!(st[key] ?? SF_OPTION_DEFAULTS[key]), pick: (st, on) => (st[key] = on) }))
+});
+
+// The Map ticks that are on, for the lobby's list of the battle's settings.
+export const sfMapSummary = st => MAP_TICKS.filter(([, key]) => st?.[key] ?? SF_OPTION_DEFAULTS[key]).map(([, , label]) => label).join(' · ') || 'Bare';
 
 // What a mode offers, as titled groups of ticks: `on` reads a tick from the lobby's settings, `pick` sets it there. In a
 // group with `one` a single tick is on at a time. A group with `below` stands under the one before it in the window.
 export function sfOptionGroups(kind, { multiplayer = false } = {}) {
+  if (kind === 'flight_academy') return [];
+  if (kind !== 'bf2_fleet_battle' && kind !== 'deep_strike') return [mapGroup(false)];
   if (kind === 'bf2_fleet_battle')
     return [
       {
@@ -18,13 +37,9 @@ export function sfOptionGroups(kind, { multiplayer = false } = {}) {
         }))
       },
       {
-        title: 'Layout',
-        one: true,
+        title: 'Battle',
         below: true,
-        ticks: [
-          ['Melee', false],
-          ['Battle lines', true]
-        ].map(([label, lines]) => ({ label, on: st => !!st.fbLines === lines, pick: st => (st.fbLines = lines) }))
+        ticks: [{ label: 'No command ships', on: st => !!st.fbNoCommand, pick: (st, on) => (st.fbNoCommand = on) }]
       },
       {
         title: 'Background battle',
@@ -43,12 +58,23 @@ export function sfOptionGroups(kind, { multiplayer = false } = {}) {
         }))
       },
       {
-        title: 'Battle',
+        title: 'Layout',
+        one: true,
+        below: true,
         ticks: [
-          ['fbNoCommand', 'No command ships'],
-          ['fbMoreShips', 'More capital ships']
-        ].map(([key, label]) => ({ label, on: st => !!st[key], pick: (st, on) => (st[key] = on) }))
-      }
+          ['Melee', false],
+          ['Battle lines', true]
+        ].map(([label, lines]) => ({ label, on: st => !!st.fbLines === lines, pick: st => (st.fbLines = lines) }))
+      },
+      {
+        title: 'Capital ships',
+        one: true,
+        ticks: [
+          ['30 a side', false],
+          ['60 a side', true]
+        ].map(([label, more]) => ({ label, on: st => !!st.fbMoreShips === more, pick: st => (st.fbMoreShips = more) }))
+      },
+      mapGroup(true)
     ];
   if (kind === 'deep_strike')
     return [
@@ -70,24 +96,39 @@ export function sfOptionGroups(kind, { multiplayer = false } = {}) {
               ticks: [0, 1].map(team => ({ label: `Team ${team + 1}`, on: st => (st.dsAttacker === 1 ? 1 : 0) === team, pick: st => (st.dsAttacker = team) }))
             }
           ]
-        : [])
+        : []),
+      mapGroup(false)
     ];
   return [];
 }
 // The settings of every mode's options as a new lobby has them.
-export const SF_OPTION_DEFAULTS = { fbSquadrons: SF_MODES.bf2_fleet_battle.squads, fbLines: false, fbNoBackdrop: false, fbHalfBackdrop: false, fbNoCommand: false, fbMoreShips: false, dsVariant: '', dsAttacker: 0 };
+export const SF_OPTION_DEFAULTS = {
+  fbSquadrons: SF_MODES.bf2_fleet_battle.squads,
+  fbLines: false,
+  fbNoBackdrop: false,
+  fbHalfBackdrop: false,
+  fbNoCommand: false,
+  fbMoreShips: false,
+  dsVariant: '',
+  dsAttacker: 0,
+  ...Object.fromEntries(MAP_TICKS.map(([kind, key]) => [key, SF_MAP_DEFAULTS[kind]]))
+};
 // Those of them in `from` (a lobby's settings, or the ones saved from the last).
-// (`fbFewer`, saved by earlier builds, asked for fewer squadrons: the fewest there are now)
+// (`fbFewer`, saved by earlier builds, asked for fewer squadrons: the 32 a side it meant)
 export const sfOptionsIn = from => {
-  const was = from?.fbFewer === true && from.fbSquadrons === undefined ? { ...from, fbSquadrons: Math.min(...SF_MODES.bf2_fleet_battle.sizes) } : from;
+  const was = from?.fbFewer === true && from.fbSquadrons === undefined ? { ...from, fbSquadrons: 32 } : from;
   return Object.fromEntries(Object.entries(SF_OPTION_DEFAULTS).map(([k, v]) => [k, typeof was?.[k] === typeof v ? was[k] : v]));
 };
 
 // A battle's set-up options (setup.sfOptions) from a lobby's settings, or undefined. `attackerTeam`: Deep Strike's.
 export function sfSetupOptions(st, kind, attackerTeam = 0) {
-  if (kind === 'deep_strike') return { attackerTeam, ...(DS_VARIANTS[st.dsVariant] ? { variant: st.dsVariant } : {}) };
-  if (kind !== 'bf2_fleet_battle') return undefined;
+  // (the Map ticks, where they differ from SF_MAP_DEFAULTS)
+  const changed = MAP_TICKS.filter(([kind, key]) => typeof st?.[key] === 'boolean' && st[key] !== SF_MAP_DEFAULTS[kind]),
+    map = changed.length && kind !== 'flight_academy' ? { map: Object.fromEntries(changed.map(([kind, key]) => [kind, st[key]])) } : {};
+  if (kind === 'deep_strike') return { attackerTeam, ...(DS_VARIANTS[st.dsVariant] ? { variant: st.dsVariant } : {}), ...map };
+  if (kind !== 'bf2_fleet_battle') return map.map ? map : undefined;
   return {
+    ...map,
     squads: sfSquadsPerSide(kind, { squads: st.fbSquadrons }),
     ...(st.fbLines ? { lines: true } : {}),
     ...(st.fbNoBackdrop ? { noBackdrop: true } : st.fbHalfBackdrop ? { halfBackdrop: true } : {}),
@@ -113,10 +154,16 @@ export async function sfAdvancedOptions(st, kind, { multiplayer = false } = {}) 
     across = (columns > 2 ? [0, 160, 325, 525] : [0, 270, 525]).map(x => Math.round((x * wide) / 525)),
     // the first tick's height, or higher where the mod's window has it low down
     from = Math.min(tick.y, 54);
+  // (rows a little closer in a window whose fullest column has more than five ticks, so it still fits)
+  const filled = [];
+  groups.forEach(g => (g.below ? (filled[filled.length - 1] += g.ticks.length) : filled.push(g.ticks.length)));
+  const tight = Math.max(...filled) > 5,
+    gap = tight ? 30 : 34,
+    pitch = tight ? 27 : 31;
   let column = -1,
     down = 0;
   groups.forEach((group, g) => {
-    if (group.below) down += 34 + 31 * groups[g - 1].ticks.length + 20;
+    if (group.below) down += gap + pitch * groups[g - 1].ticks.length + 20;
     else {
       column++;
       down = 0;
@@ -129,7 +176,7 @@ export async function sfAdvancedOptions(st, kind, { multiplayer = false } = {}) 
     dlg.setText(title, group.title);
     group.ticks.forEach((t, i) => {
       const id = `IDC_SF_TICK_${g}_${i}`,
-        el = dlg.clone('IDC_ALLOW_HEROES', id, x, top + 34 + 31 * i);
+        el = dlg.clone('IDC_ALLOW_HEROES', id, x, top + gap + pitch * i);
       el.classList.remove('off');
       el.style.width = `${across[column + 1] - across[column] - 10}px`;
       // (not setText, which looks words up in the game's text: the Remake has an empty one for NONE)

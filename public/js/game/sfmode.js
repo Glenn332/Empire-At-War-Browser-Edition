@@ -241,7 +241,7 @@ export const MODE_RULES = {
     launchPoint: (m, st) => m.bf2LaunchPoint(st),
     wavePoint: (m, st, near, height) => m.bf2LaunchPoint(st, near, height),
     heroMoment: (m, st) => m.bf2HeroMoment(st),
-    ending: (m, E, out, winSt, loseSt) => m.fleetEnding(E, out, loseSt)
+    ending: (m, E, out, winSt, loseSt) => m.fleetEnding(E, out, loseSt, winSt)
   },
   deep_strike: {
     opening: 8,
@@ -1216,7 +1216,7 @@ export class StarfighterMode {
     // Bombers are not regular spawns: they arrive as high-damage special Protect/Intercept events.
     this.fighterWaveTimer -= dt;
     if (this.fighterWaveTimer <= 0) {
-      // Each side flies sfSquadsPerSide squadrons (64 Fleet Battle, or the 84 or 32 its set-up asks for; 10 Flash Action; 5 Deep Strike): AI squadrons fill
+      // Each side flies sfSquadsPerSide squadrons (64 Fleet Battle, or the 96, 84, 32 or 22 its set-up asks for; 10 Flash Action; 5 Deep Strike): AI squadrons fill
       // the seats human pilots leave, so a full side of players flies no AI squadrons.
       this.fighterWaveTimer = R.waveEvery * (0.7 + simRandom() * 0.6);
       for (const st of this.teamState.values()) {

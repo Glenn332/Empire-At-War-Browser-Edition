@@ -523,51 +523,68 @@ export const pushMethods = {
   pushFalls(P) {
     if (this.time < (P.fallNext || 0)) return;
     P.fallNext = this.time + 0.5;
-    const w = this.world,
-      falling = [P.victim, P.other].filter(u => u && !u.dead && u.sfDoom && u.sfNoWreck);
+    const falling = [P.victim, P.other].filter(u => u && !u.dead && u.sfDoom && u.sfNoWreck);
     if (!falling.length) return;
-    let lowest = Infinity;
-    const ships = [];
-    for (const o of w.units) {
-      if (o.dead || o.isFighter || o.isSquad || o.hyper || !(o.hitA > 0) || falling.includes(o) || o === P.ram) continue;
-      const oh = this.hullHeight(o),
-        bottom = (o.z || 0) + oh.z0 - oh.h;
-      if (bottom < lowest) lowest = bottom;
-      ships.push({ o, top: (o.z || 0) + oh.z0 + oh.h, R: Math.max(o.hitA || 0, o.hitB || 0) });
-    }
-    if (!Number.isFinite(lowest)) lowest = Math.min(...falling.map(u => u.z || 0));
+    const below = this.fallBelow([...falling, P.ram]);
     for (const u of falling) {
-      const R = u.hitA || 0,
-        uz = u.z || 0,
-        fall = Math.max(20, -P.vz);
-      let stop = lowest - DEEP - R,
-        hit = false;
-      const floor = floorAt(w, u.x, u.y) + R + CLEAR;
-      if (floor > stop) {
-        stop = floor;
-        hit = true;
-      }
-      for (const { o, top, R: oR } of ships) {
-        const at = top + R + CLEAR;
-        if (at <= stop || at > uz + R) continue;
-        const t = Math.max(0, (uz - at) / fall),
-          dx = u.x + P.vx * t - o.x,
-          dy = u.y + P.vy * t - o.y;
-        if (dx * dx + dy * dy < (R + oR) ** 2) {
-          stop = at;
-          hit = true;
-        }
-      }
-      if (uz > stop) continue;
-      if (hit) {
+      const end = this.fallEnd(u, below, P.vx, P.vy, P.vz);
+      if (!end) continue;
+      if (end === 'hit') {
         u.sfDoom.at = this.time; // (breaks up: bf2Burn)
         if (!P.warped || u !== P.victim) this.bf2Burn(null, u);
       } else {
         u.sfNoRemains = true;
         u.sfHullFloor = 0;
-        w.kill(u, null);
+        this.world.kill(u, null);
       }
     }
+  },
+
+  // What lies below ships falling out of the battle (pushFalls, sfwrecks.js updateWrecks), leaving out `skip`: the
+  // lowest ship's bottom, and every ship with its top and its reach across.
+  fallBelow(skip) {
+    let lowest = Infinity;
+    const ships = [];
+    for (const o of this.world.units) {
+      if (o.dead || o.isFighter || o.isSquad || o.hyper || !(o.hitA > 0) || o.sfWreck || skip.includes(o)) continue;
+      const oh = this.hullHeight(o),
+        bottom = (o.z || 0) + oh.z0 - oh.h;
+      if (bottom < lowest) lowest = bottom;
+      ships.push({ o, top: (o.z || 0) + oh.z0 + oh.h, R: Math.max(o.hitA || 0, o.hitB || 0) });
+    }
+    return { lowest, ships };
+  },
+
+  // Whether falling ship u (moving vx, vy, vz) has come to its end: 'gone' DEEP below the lowest ship of the battle (`below`,
+  // fallBelow), where it is simply gone, out of sight from the battle; or 'hit' CLEAR above a ship in its way below it, or
+  // the planet, where it breaks up. Null while it falls on. The room a falling hull takes below it is `deep` (its length,
+  // for a ship falling nose down; a wreck falls level: its hull's depth); a ship below is in the way if their circles
+  // across overlap where the falling one will be by the time it gets down to it.
+  fallEnd(u, { lowest, ships }, vx, vy, vz, deep = u.hitA || 0) {
+    const R = deep,
+      A = u.hitA || 0,
+      uz = u.z || 0,
+      fall = Math.max(20, -vz);
+    let stop = (Number.isFinite(lowest) ? lowest : uz) - DEEP - R,
+      hit = false;
+    const floor = floorAt(this.world, u.x, u.y) + R + CLEAR;
+    if (floor > stop) {
+      stop = floor;
+      hit = true;
+    }
+    for (const { o, top, R: oR } of ships) {
+      const at = top + R + CLEAR;
+      if (at <= stop || at > uz + R) continue;
+      const t = Math.max(0, (uz - at) / fall),
+        dx = u.x + vx * t - o.x,
+        dy = u.y + vy * t - o.y;
+      if (dx * dx + dy * dy < (A + oR) ** 2) {
+        stop = at;
+        hit = true;
+      }
+    }
+    if (uz > stop) return null;
+    return hit ? 'hit' : 'gone';
   },
 
   // The scene is given up before the crash (a ship in it gone some other way, or the corvette kept from its mark): the

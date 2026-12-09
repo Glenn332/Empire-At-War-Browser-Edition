@@ -10,8 +10,9 @@
 // evades, holds formation, protects its ships and fights back.
 //
 // Hardcore (the Starfighter battle modes only, with the rules of sfhardcore.js for every pilot) is Hard with sharper
-// teamwork and ordnance: it reacts and covers its wingman sooner, always works in pairs and drags chasers across its
-// friends' guns, dodges missiles every time, and keeps its torpedoes and missiles for a craft they will finish.
+// teamwork, ordnance and aim: it reacts and covers its wingman sooner, always works in pairs and drags chasers across
+// its friends' guns, dodges missiles every time, shoots a little straighter, and keeps its torpedoes and missiles for
+// a craft they will finish.
 //
 // The same table drives each side's commander in the starfighter modes (sfai.js): how often it rethinks
 // its squadrons' orders, whether it reinforces fights its pilots are losing and hunts enemy pilots who stray from
@@ -66,6 +67,9 @@ export const DIFFICULTY = {
     // Weapons
     fireScale: 0.78, // multiplies weapon cooldown (lower fires faster)
     dualFire: true, // fires linked pairs of cannons, as a player does (every difficulty)
+    // How far it misjudges where its gun target will be: up to this share of the lead, at anyone but a human pilot
+    // (scatterVsPlayer is theirs).
+    leadError: 1.4,
     leadFrac: 0.6, // share of the target's motion its shots lead, against a human pilot
     scatterVsPlayer: 1.55, // spread of fighter shots at a human pilot
     flakVsPlayer: 1.3, // spread of capital ship and turret shots at a human pilot
@@ -118,7 +122,7 @@ export const DIFFICULTY = {
     // Against a human pilot (starfighter modes only: its target, its pursuer or the craft it just passed is flown by a person)
     humanPace: 0.84, // share of its top speed it flies at...
     humanPaceHit: 0.92, // ...and while the pilot has just hit it
-    humanTurn: 0.88, // share of its turn rate it turns at
+    humanTurn: 0.8, // share of its turn rate it turns at (a pilot can stay with it in a turn)
     humanBoostUse: 0.25, // chance to boost then
     humanExtendScale: 0.85, // multiplies extendScale: how long it runs after a pass
     humanRunWeave: 0.5, // runWeave then
@@ -133,6 +137,7 @@ export const DIFFICULTY = {
     attackersWithAllies: 2,
     fireScale: 0.65,
     dualFire: true,
+    leadError: 1.0,
     leadFrac: 0.9,
     scatterVsPlayer: 0.78,
     flakVsPlayer: 1.0,
@@ -198,6 +203,7 @@ export const DIFFICULTY = {
     attackersWithAllies: 2,
     fireScale: 0.5,
     dualFire: true,
+    leadError: 0.6,
     leadFrac: 1,
     scatterVsPlayer: 0.36,
     flakVsPlayer: 0.8,
@@ -225,6 +231,8 @@ DIFFICULTY.hardcore = {
   ...DIFFICULTY.hard,
   reaction: 0.25,
   aimDelay: 0.06,
+  leadError: 0.45, // (its guns the steadiest: leadError and scatterVsPlayer tighter than Hard's)
+  scatterVsPlayer: 0.3,
   adaptTime: 0.8,
   mateReaction: 0.25,
   teamwork: 1,

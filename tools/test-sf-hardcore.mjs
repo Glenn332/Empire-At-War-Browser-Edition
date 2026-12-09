@@ -22,8 +22,10 @@ assert.equal(H.killShot, true);
 for (const d of ['easy', 'medium', 'hard']) assert.equal(DIFFICULTY[d].killShot, false, d);
 assert.deepEqual(Object.keys(H).sort(), Object.keys(hard).sort(), 'the same knobs as every row');
 assert(H.teamwork >= hard.teamwork && H.missileEvadeChance >= hard.missileEvadeChance && H.reaction <= hard.reaction);
-for (const k of ['fireScale', 'leadFrac', 'scatterVsPlayer', 'torpFighterDamage', 'humanPace', 'humanTurn', 'playerHullTaken'])
+for (const k of ['fireScale', 'leadFrac', 'torpFighterDamage', 'humanPace', 'humanTurn', 'playerHullTaken'])
   assert.equal(H[k], hard[k], `${k} as on Hard`);
+// (its aim is steadier than Hard's: a pilot's skill, not a stat)
+assert(H.scatterVsPlayer <= hard.scatterVsPlayer && H.leadError <= hard.leadError, 'aims at least as steadily as Hard');
 
 // A blaster hit on a bare hull: a fighter goes down in four, a bomber in five; anything else is untouched.
 const craft = (cls, maxHealth = 100) => ({ isFighter: true, maxHealth, health: maxHealth, type: { name: cls === 'bomber' ? 'TIE_Bomber' : 'X-Wing', str: () => '', num: () => 0, categories: () => new Set(cls === 'bomber' ? ['BOMBER'] : ['FIGHTER']) } });

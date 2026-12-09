@@ -1756,7 +1756,8 @@ export class UI {
       });
     }
     const hud = this.world.starfighterMode.getHudState(this.player);
-    this.hangarPicker.show(this.player?.team?.faction || this.player?.factionName, hud);
+    // (until the pilot first has a craft in this battle, the Hangar hides it: their first look is their own jump in)
+    this.hangarPicker.show(this.player?.team?.faction || this.player?.factionName, hud, this.sfFlownIn !== this.world);
     this.playCall(['Reinforcements_Selection_SFXEvent'], ['*_Choose_Reinforcements']);
   }
 
@@ -1899,6 +1900,8 @@ export class UI {
     }
     // Camera ownership in Starfighter Mode: never show the top-down RTS camera.
     const lead = this.direct && (this.direct.isSquad ? this.direct.fighters.find(f => !f.dead) : this.direct);
+    // (the pilot has had a craft in this battle, however it was launched: the Hangar shows the battle behind it from now on)
+    if (lead) this.sfFlownIn = this.world;
     if (this.sfCutscene && this.sfCutscene.left > 0) {
       if (this.r.chase) this.r.chase.hyperFrac = 0;
       // Extended Hyperspace Reinforcement Cutscene (6.5s-7.5s wide sweeping look at arriving frigates/flagship, ALL UI OFF for all players)
@@ -2499,7 +2502,7 @@ export class UI {
         if (pad?.freeLook) C.freeLook(pad.freeLookX * dt * 420, pad.freeLookY * dt * 420);
         C.freeLookActive = !!this.freeLookHeld || !!pad?.freeLook;
         // Cruising widens the view and lengthens the streaks (sfcruise.js). In the Starfighter modes a boost goes no
-        // faster than full throttle, so it shows less than it does elsewhere.
+        // faster than full throttle outside a cruise, so it shows less than it does elsewhere.
         const cruise = this.world.starfighterMode ? cruiseShare(lead, lead.maxSpeed * sfCraftFlight(lead.type).pace) : 0;
         C.cruise = (C.cruise || 0) + (cruise - (C.cruise || 0)) * Math.min(1, dt * 4);
         C.setFlightPose(
@@ -4102,6 +4105,9 @@ export class UI {
         this.flightInput.toggleCameraMode(!!this.world?.starfighterMode);
         if (this.r.chase) this.r.chase.mode = this.flightInput.cameraMode;
       }
+      // (the cinematic cameras can be stepped through while paused, as the keyboard's can: a still to look round)
+      if (this.world?.starfighterMode && pad?.cinePrev) this.cinemaStep(-1);
+      if (this.world?.starfighterMode && pad?.cineNext) this.cinemaStep(1);
       if (pad?.togglePause && !this.game.lock) this.game.togglePause();
       if (pad?.toggleHelp) this.showBattlefrontControls = !this.showBattlefrontControls;
       if (pad?.toggleHud) {
