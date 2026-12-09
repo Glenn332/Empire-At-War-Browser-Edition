@@ -2581,6 +2581,8 @@ export class GalacticStoryHost extends StoryPlots {
         );
       } else this.errors.set(inst.name, error.message);
       inst.state = 'over';
+      // a story script that stops here stays stopped for the rest of the campaign, so a bug report must show why
+      console.error('Story script ' + inst.name + ' stopped: ' + error.message);
     } finally {
       this.current = null;
       inst.running = null;
