@@ -35,6 +35,13 @@ const HALL_BURST = 20,
   HALL_RATE = 2;
 
 const ipOf = req => req.headers.get('CF-Connecting-IP') || '';
+// the room keeps only a hash of its host's owner key; a host that sends none (an older page) gets a key nobody holds,
+// so its code is never opened again
+const ownerHash = async key => {
+  const text = typeof key === 'string' && key.length >= 16 && key.length <= 128 ? key : crypto.randomUUID() + crypto.randomUUID();
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+};
 
 // a token bucket per socket, kept in memory: it starts full again if the object is evicted, which is fine
 const buckets = new WeakMap(),
@@ -385,6 +392,11 @@ export class Lobby {
       role = url.searchParams.get('role') === 'host' ? 'host' : 'join';
       const open = !!(await this.ctx.storage.get('lobby'));
       if (role === 'host' && open) return refuse(4009, 'game already has a host');
+      // a game code stays its first host's: after it closes, only the browser that opened it can open it again, so an old
+      // invite link can't be taken over by someone else and lead players into their game
+      const owner = role === 'host' ? await ownerHash(url.searchParams.get('owner')) : null,
+        claimed = role === 'host' ? await this.ctx.storage.get('owner') : null;
+      if (role === 'host' && claimed && claimed !== owner) return refuse(4009, 'this game code belongs to another host');
       if (role === 'join' && (!open || !host)) return refuse(4004, 'no such game');
       if (role === 'join' && (await this.ctx.storage.get('locked'))) return refuse(4011, 'the game has already started');
       if (present.length >= MAX_PEERS) return refuse(4010, 'game is full');
@@ -395,6 +407,7 @@ export class Lobby {
         await this.ctx.storage.put('next', id + 1);
       } else {
         id = 0;
+        await this.ctx.storage.put('owner', owner);
         await this.ctx.storage.put('lobby', lobby);
         await this.ctx.storage.put('ip', ip);
       }
@@ -538,7 +551,9 @@ export class Lobby {
       }
       const lobby = await this.ctx.storage.get('lobby');
       if (lobby) await this.registry().fetch('https://registry/del', { method: 'POST', body: JSON.stringify({ id: lobby }) });
+      const owner = await this.ctx.storage.get('owner');
       await this.ctx.storage.deleteAll();
+      if (owner) await this.ctx.storage.put('owner', owner);
     } else {
       await this.ctx.storage.delete('tok:' + id);
       const host = this.sockets().find(s => s.a.role === 'host');

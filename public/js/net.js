@@ -103,6 +103,28 @@ export const CHAT_BURST = 5,
 export const newGameId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('');
 
+// The key that makes a game code this browser's: the lobby lets only the browser that first hosted a code host it again
+// (so an old invite link can't be taken over). Kept per code, newest 200.
+const OWNER_KEYS = 'swr.mpOwners';
+export function ownerKey(gameId) {
+  let keys = {};
+  try {
+    keys = JSON.parse(localStorage.getItem(OWNER_KEYS) || '{}') || {};
+  } catch {}
+  let key = keys[gameId];
+  if (typeof key !== 'string') {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
+    delete keys[gameId];
+    keys[gameId] = key;
+    const codes = Object.keys(keys);
+    for (const old of codes.slice(0, Math.max(0, codes.length - 200))) delete keys[old];
+    try {
+      localStorage.setItem(OWNER_KEYS, JSON.stringify(keys));
+    } catch {}
+  }
+  return key;
+}
+
 export function ticker(ms, fn) {
   let wk = null;
   try {
@@ -329,7 +351,12 @@ export class NetSession extends Emitter {
   open(resolve = null, reject = null) {
     const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
     const url =
-      base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
+      base +
+      (this.token
+        ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token)
+        : this.host
+          ? '&role=host&owner=' + ownerKey(this.gameId)
+          : '&role=join');
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = e => {
       const msg = JSON.parse(e.data);

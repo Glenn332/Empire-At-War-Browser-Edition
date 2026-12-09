@@ -209,4 +209,29 @@ const socketOf = async p => {
   await room.fetch(req('https://lobby/lobby/abcdefg?role=join&name=O', '7.7.7.7'));
   assert.equal(room.ctx.sockets.length, other + 1, 'another address still gets in');
 }
+
+// a closed game's code: nobody but its first host can open it again, so an old invite link can't lead into another game
+{
+  const reg = new Registry(ctxFor());
+  const env = { REGISTRY: { idFromName: () => 0, get: () => ({ fetch: (u, init) => reg.fetch(new Request(u, init)) }) } };
+  const opens = async (room, code, owner) => {
+    const before = room.ctx.sockets.length;
+    await room.fetch(req(`https://lobby/lobby/${code}?role=host&lobby=${code}&name=H` + (owner ? '&owner=' + owner : ''), '1.1.1.1'));
+    return room.ctx.sockets.length > before;
+  };
+  const mine = 'a'.repeat(48),
+    theirs = 'b'.repeat(48);
+  const room = new Lobby(ctxFor(), env);
+  assert.ok(await opens(room, 'abcdefg', mine), 'the first host opens the game');
+  await room.left(0);
+  assert.equal(await room.ctx.storage.get('lobby'), undefined, 'the game is gone when its host leaves');
+  assert.ok(!(await opens(room, 'abcdefg', theirs)), 'another host is refused the closed code');
+  assert.ok(!(await opens(room, 'abcdefg', null)), 'a host with no key is refused the closed code');
+  assert.ok(await opens(room, 'abcdefg', mine), 'the first host can open it again');
+
+  const old = new Lobby(ctxFor(), env);
+  assert.ok(await opens(old, 'hijklmn', null));
+  await old.left(0);
+  assert.ok(!(await opens(old, 'hijklmn', theirs)), 'a code first hosted with no key stays closed');
+}
 console.log('lobby limits ok');
