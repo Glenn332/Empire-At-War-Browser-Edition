@@ -166,6 +166,7 @@ import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
+import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -2597,10 +2598,10 @@ export class LandGame {
       w = this.world;
     const addEventListener = (ev, fn, opts) => this.listen(ev, this.setup.attract && ev !== 'resize' ? () => {} : fn, opts);
     addEventListener('keydown', e => {
+      const storyEscape = () => !!this.scripts?.host.storyEscape();
       if (
         e.code === 'Escape' &&
-        (this.controlsLocked || this.tacticalCinematics?.on || this.tacticalMovies?.active) &&
-        this.scripts?.host.storyEscape()
+        escapeStoryCutscene(this, storyEscape)
       ) {
         e.preventDefault();
         return;
@@ -3508,6 +3509,11 @@ export class LandGame {
         this.stepCommanders(LAND_TICK);
         this.stepEnd(LAND_TICK);
         this.acc -= LAND_TICK;
+        // a skipped cutscene ends on the step that hands control back: the battle goes on at its own speed from there
+        if (this.cutsceneSkip) {
+          stepCutsceneSkip(this);
+          if (!this.cutsceneSkip) this.acc = Math.min(this.acc, LAND_TICK);
+        }
       }
     } else if (dt > 0) {
       for (let left = dt; left > 1e-5; left -= 1 / 30) {
@@ -3603,6 +3609,7 @@ export class LandGame {
       if (this.shooter) this.shooter.frame(real, cam);
     }
     this.tacticalCinematics?.update(dt);
+    stepCutsceneSkip(this);
     this.tacticalCinematics?.paint();
     this.drawMarks();
     planetClock.value += dt;

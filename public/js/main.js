@@ -123,6 +123,7 @@ import { switchTarget } from './game/switchsides.js';
 import { restoreWindowSize } from './windowsize.js';
 import { EXTRA_FX_TIP, extraFxSetting, setExtraFx } from './game/extrafx.js';
 import { guardNativeUI } from './nativeui.js';
+import { stepCutsceneSkip } from './game/cutsceneskip.js';
 const AI_STEP_MS = 4,
   AI_STEP_WORK = 80;
 
@@ -2442,6 +2443,7 @@ class Game {
     const storyDelta = this.paused || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     this.scripts?.updateStory(storyDelta);
     this.tacticalCinematics?.update(storyDelta);
+    stepCutsceneSkip(this);
     this.tacticalMovies?.update(real, !!this.paused || (!!this.menus?.open && !this.setup.attract));
     this.movies?.update(real);
     this.tacticalStory?.update();
