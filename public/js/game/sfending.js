@@ -16,6 +16,8 @@ const FLEET_TIME = 16;
 const STRIKE_TIME = 12;
 const ESCAPE_TIME = 11;
 const RETREAT_TIME = 16;
+// How long before a camera turns to a ship that is lost in the ending it is set burning.
+const BURN_AHEAD = 2;
 // A retreating ship's turn rate is at least this (radians a second). One with no way on swings at half of it, about 9
 // degrees a second: heavy, but done within the scene.
 const RETREAT_TURN = 0.32;
@@ -45,6 +47,20 @@ export const endingMethods = {
     const out = { winText: 'ENEMY FLEET DESTROYED', loseText: 'OUR FLEET WAS DESTROYED', shots: [] };
     if (loseSt) this.rules.ending(this, E, out, winSt, loseSt);
     if (!out.shots.length) this.flagshipEnding(E, out, loseSt);
+    // A ship a camera turns to is already burning when it does, BURN_AHEAD before (or from the start): its fires never
+    // come on in front of the camera. (A slide along the line shows each ship it passes from its start.)
+    const shown = new Map();
+    for (const s of out.shots) {
+      if (s.unit && !(shown.get(s.unit) <= s.at)) shown.set(s.unit, s.at);
+      if (s.style === 'dolly') for (const c of E.cues) if (c.burn && c.at < (s.until ?? 6) && !(shown.get(c.unit) <= s.at)) shown.set(c.unit, s.at);
+    }
+    for (const c of E.cues) {
+      const at = shown.get(c.unit);
+      if (!c.burn || at === undefined || c.at <= at - BURN_AHEAD) continue;
+      const from = Math.max(0, at - BURN_AHEAD);
+      c.burn += c.at - from;
+      c.at = from;
+    }
     E.cues.sort((a, b) => a.at - b.at);
     return { ...out, duration: E.duration };
   },

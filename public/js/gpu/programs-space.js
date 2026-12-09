@@ -261,7 +261,7 @@ fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
 fn tunNoiseP(p: vec2f, per: f32) -> f32 {
   let i = floor(p);
   var f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
   let x0 = tunWrap(i.x, per);
   let x1 = tunWrap(i.x + 1.0, per);
   let a = tunHash(vec2f(x0, i.y));
@@ -285,14 +285,15 @@ fn tunNoiseP(p: vec2f, per: f32) -> f32 {
   let n3 = tunNoiseP(vec2f(xs * 24.0, z * 11.0 - t * 3.4), 24.0);
   let n4 = tunNoiseP(vec2f(xs * 48.0, z * 19.0 - t * 4.6), 48.0);
   let wisp = tunNoiseP(vec2f(xs * 40.0 + z * 4.0, z * 2.2 - t * 4.2), 40.0);
-  let cloud = clamp(n1 * 0.46 + n2 * 0.27 + n3 * 0.17 + n4 * 0.1, 0.0, 1.0);
-  let fold = 1.0 - abs(2.0 * n3 - 1.0);
+  let fine = 1.0 - smoothstep(0.55, 0.95, z);
+  let cloud = clamp(n1 * 0.48 + n2 * 0.28 + (n3 * 0.16 + n4 * 0.08) * fine + (0.24 - 0.24 * fine) * 0.5, 0.0, 1.0);
+  let fold = smoothstep(0.5, 0.85, n3) * fine;
   let deep = vec3f(0.02, 0.09, 0.3);
   let mid = vec3f(0.16, 0.42, 0.78);
   let pale = vec3f(0.7, 0.86, 0.98);
   var col = mix(deep * 0.75, mid, smoothstep(0.3, 0.7, cloud));
   col = mix(col, deep * 0.4, (1.0 - smoothstep(0.22, 0.42, cloud)) * 0.45);
-  col += pale * pow(max(fold, 1e-6), 5.0) * 0.3 * smoothstep(0.38, 0.72, cloud);
+  col += pale * fold * fold * 0.22 * smoothstep(0.38, 0.72, cloud);
   col += pale * pow(max(wisp, 1e-6), 3.0) * 0.6 * smoothstep(0.35, 0.8, cloud);
   col += pale * pow(max(z, 1e-6), 5.0) * 0.9;
   let bloom = smoothstep(0.25, 0.75, ride);

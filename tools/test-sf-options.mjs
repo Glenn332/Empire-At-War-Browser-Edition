@@ -17,12 +17,13 @@ for (const kind of Object.keys(SF_MODES))
         if (one) assert.equal(on(), 1, `${kind} ${title}: only ${t.label} is on`);
       }
     }
-assert.deepEqual(sfOptionGroups('flash_action', { multiplayer: true }).map(g => g.title), ['Map']);
-assert.deepEqual(sfOptionGroups('deep_strike').map(g => g.title), ['Target', 'Map'], 'on your own the role is picked elsewhere');
+assert.deepEqual(sfOptionGroups('flash_action', { multiplayer: true }).map(g => g.title), ['Shown on map']);
+assert.deepEqual(sfOptionGroups('deep_strike').map(g => g.title), ['Target', 'Shown on map'], 'on your own the role is picked elsewhere');
 assert.deepEqual(sfOptionGroups('flight_academy'), []);
 const fleet = st => sfSetupOptions({ ...SF_OPTION_DEFAULTS, ...st }, 'bf2_fleet_battle');
 assert.deepEqual(fleet({}), { squads: 64 });
 assert.deepEqual(fleet({ fbSquadrons: 32, fbNoCommand: true, fbMoreShips: true, fbNoBackdrop: true }), { squads: 32, noBackdrop: true, noCommand: true, moreShips: true });
+assert.deepEqual(fleet({ fbSquadrons: 32, fbNoDread: true }), { squads: 32, noDread: true });
 assert.deepEqual(fleet({ fbSquadrons: 32, fbHalfBackdrop: true }), { squads: 32, halfBackdrop: true });
 assert.deepEqual(fleet({ fbSquadrons: 32, fbHalfBackdrop: true, fbNoBackdrop: true }), { squads: 32, noBackdrop: true });
 // Background battle: Full, Half or None, one at a time; the battles after a vote keep it, whatever mode comes between.

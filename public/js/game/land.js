@@ -2674,12 +2674,14 @@ export class LandWorld {
     if (t.bool('Always_Side_With_Invader')) return c.attacker;
     return undefined;
   }
-  popOf(t) {
-    return this.shooter ? this.shooter.sizeOf(t) : landPop(t);
+  // with side given, what the unit costs that side: nothing when the side has the population cheat on
+  popOf(t, side) {
+    if (this.shooter) return this.shooter.sizeOf(t);
+    return side !== undefined && battlePopulationLifted(this, side) ? 0 : landPop(t);
   }
   popCap(side) {
     if (this.shooter) return this.shooter.fieldCap(side);
-    if (battlePopulationLifted(this)) return UNLIMITED_POPULATION;
+    if (battlePopulationLifted(this, side)) return UNLIMITED_POPULATION;
     if (this.popOverride) return this.popOverride;
     if (this.campaign && side !== this.campaignAttacker) return db.constants.num('Max_Ground_Forces_On_Planet', 10);
     if (this.campaign) {
@@ -2703,6 +2705,7 @@ export class LandWorld {
   }
   popUsed(side) {
     if (this.shooter) return this.shooter.popUsed(side);
+    if (battlePopulationLifted(this, side)) return 0;
     let total = 0;
     for (const squad of this.squads) {
       if (squad.side !== side || squad.structure || squad.native || this.uncountedCompanies.has(squad.company)) continue;
@@ -2716,15 +2719,15 @@ export class LandWorld {
     return total - whole > db.constants.num('Allow_Reinforcement_Percentage_Normalized', 0) ? whole + 1 : whole;
   }
   popPlanned(side) {
-    let n = this.popUsed(side) + this.ready[side].reduce((a, t) => a + this.popOf(t), 0);
-    for (const q of this.queues[side] ? this.queues[side].units : []) n += this.popOf(q.type);
+    let n = this.popUsed(side) + this.ready[side].reduce((a, t) => a + this.popOf(t, side), 0);
+    for (const q of this.queues[side] ? this.queues[side].units : []) n += this.popOf(q.type, side);
     return n;
   }
 
   cantReinforce(side, typeName, x, y, extraPop = 0) {
     const t = db.type(typeName);
     if (!t) return 'Unknown unit';
-    if (this.popUsed(side) + extraPop + this.popOf(t) > this.popCap(side) && !this.shooter?.passesFieldCap(t))
+    if (this.popUsed(side) + extraPop + this.popOf(t, side) > this.popCap(side) && !this.shooter?.passesFieldCap(t))
       return this.shooter ? 'Too many units on the field' : 'Population limit reached - hold more reinforcement points';
     if (
       !this.points.some(p => p.reinforce && p.side >= 0 && this.ally(p.side, side) && Math.hypot(p.x - x, p.y - y) <= p.enable) &&
@@ -3288,7 +3291,7 @@ export class LandWorld {
         return 'Already bought';
       return null;
     }
-    if (this.popPlanned(side) + this.popOf(type) > this.popCap(side))
+    if (this.popPlanned(side) + this.popOf(type, side) > this.popCap(side))
       return this.shooter ? 'Too many units on the field' : 'Population limit reached - hold more reinforcement points';
     return null;
   }

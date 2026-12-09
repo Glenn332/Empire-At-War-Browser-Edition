@@ -10,7 +10,7 @@ export function floorAt(world, x, y) {
   let h = -Infinity;
   for (const f of floors) {
     const d2 = (x - f.x) ** 2 + (y - f.y) ** 2;
-    if (d2 < f.r * f.r) h = Math.max(h, f.top - f.r + Math.sqrt(f.r * f.r - d2) + FLOOR_CLEAR);
+    if (d2 < f.w * f.w) h = Math.max(h, f.top - f.r + Math.sqrt(f.r * f.r - d2) + FLOOR_CLEAR);
   }
   return h;
 }

@@ -13,7 +13,7 @@ import { gunsVsFighter, strayCapVsFighter } from './sfshipguns.js';
 import { isGun } from './sfheat.js';
 // (a mod's proton rockets are torpedoes here too)
 const ORDNANCE = /TORPEDO|MISSILE|BOMB|ROCKET/i;
-import { starfighterProfileForType } from './sfdefs.js';
+import { squadSizeFor, starfighterProfileForType } from './sfdefs.js';
 import { fleetMethods, sfFleetSpan, DS_LAUNCH_FIGHTER_GAP, LAUNCH_FIGHTER_GAP } from './sffleet.js';
 
 // How far above and below the battle's middle craft may fly in Flash Action, Deep Strike and the other modes, at least.
@@ -238,7 +238,7 @@ export const MODE_RULES = {
     step: (m, dt) => m.updateBf2(dt),
     afterKill: (m, u, vicSt) => m.bf2Kill(u, vicSt),
     timeWinner: (m, a, b) => m.bf2TimeWinner(a, b),
-    launchPoint: (m, st) => m.bf2LaunchPoint(st),
+    launchPoint: (m, st) => m.bf2LaunchPoint(st, null, null, true),
     wavePoint: (m, st, near, height) => m.bf2LaunchPoint(st, near, height),
     heroMoment: (m, st) => m.bf2HeroMoment(st),
     ending: (m, E, out, winSt, loseSt) => m.fleetEnding(E, out, loseSt, winSt)
@@ -547,7 +547,7 @@ export class StarfighterMode {
       // All opening squadrons jump in via hyperspace so the battle feels like both forces arriving. A Flash Action side
       // opens with every AI seat filled, so its dogfight is a full one from the start.
       const humans = [...this.playerState.values()].filter(x => x.player.human && x.player.team === st.team).length;
-      this.spawnAiWave(st, false, R.openingWave(Math.max(0, sfSquadsPerSide(this.kind, this.options) - humans)));
+      this.spawnAiWave(st, false, R.openingWave(this.aiSquadsWanted(st, humans)));
     }
     for (const ps of this.playerState.values()) {
       if (!ps.player.human || ps.player.left || (ps.squad && !ps.squad.dead)) continue;
@@ -942,6 +942,33 @@ export class StarfighterMode {
     return [st.hangarShip, st.flagship].find(u => u && !u.dead) || st.stageAnchor;
   }
 
+  // How many AI squadrons side `st` flies with `humans` pilots of its own: one for each seat they leave, except that in
+  // Fleet Battle a side whose faction row asks for it (`evenCraft`, sffactions.js) and whose AI squadrons are bigger
+  // than the other's flies fewer of them, that share of the way to as many craft as the other (squadron sizes stay as
+  // each game has them).
+  aiSquadsWanted(st, humans) {
+    const want = Math.max(0, sfSquadsPerSide(this.kind, this.options) - humans);
+    if (this.kind !== 'bf2_fleet_battle' || !(st.fleet?.evenCraft > 0)) return want;
+    if (st.evenShare === undefined) {
+      const size = side => {
+        const list = side?.fleet?.aiFighters || [];
+        // (the craft a squadron of each really flies: sfdefs.js squadSizeFor, once its profile is known)
+        const n = list.map(k => {
+          const t = db.type(k),
+            members = t?.list?.('Squadron_Units') || [];
+          if (!t) return 1;
+          starfighterProfileForType(t);
+          return squadSizeFor(t, db.type(members[0])) ?? (members.length || 1);
+        });
+        return n.length ? n.reduce((a, b) => a + b, 0) / n.length : 1;
+      };
+      const mine = size(st),
+        theirs = size(this.otherTeam(st));
+      st.evenShare = mine > theirs ? 1 - st.fleet.evenCraft * (1 - theirs / mine) : 1;
+    }
+    return Math.round(want * st.evenShare);
+  }
+
   otherTeam(st) {
     for (const o of this.teamState.values()) if (o !== st) return o;
     return null;
@@ -1221,7 +1248,7 @@ export class StarfighterMode {
       this.fighterWaveTimer = R.waveEvery * (0.7 + simRandom() * 0.6);
       for (const st of this.teamState.values()) {
         const humans = [...this.playerState.values()].filter(x => x.player.human && x.player.team === st.team).length;
-        const targetAi = Math.max(0, sfSquadsPerSide(this.kind, this.options) - humans);
+        const targetAi = this.aiSquadsWanted(st, humans);
         const have = st.aiFighters.length;
         const defending = R.defendWaveMost && this.phase !== 'dogfight' && this.attackerTeamIdx >= 0 && st.index !== this.attackerTeamIdx;
         if (have < targetAi) this.spawnAiWave(st, false, Math.min(defending ? R.defendWaveMost : R.waveMost, targetAi - have));

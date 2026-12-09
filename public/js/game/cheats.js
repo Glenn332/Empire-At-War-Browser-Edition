@@ -4,7 +4,8 @@
 import { db } from '../gamedata.js';
 
 export const UNLIMITED_CREDITS = 999999;
-// what a lifted population cap reads: high enough never to be reached, short enough for the population readouts
+// what a lifted population cap reads; a side with the cap lifted also fields its units at no population, so the
+// number is only what the readouts show
 export const UNLIMITED_POPULATION = 9999;
 const MAX_SPAWN_COUNT = 50;
 
@@ -20,9 +21,17 @@ export class CheatFlags {
     this.uncappedCredits = new Set();
     this.godOwners = new Set();
     this.godUnits = new Set();
-    // for every side, computer players included: in a battle its own cap, in the galaxy the cap of its battles
+    // Unlimited population: the cap reads UNLIMITED_POPULATION and units cost no population. The switch is for
+    // every side, computer players included; the sets hold the owners who turned it on for themselves only. In the
+    // galaxy the battle switch and set carry into its battles.
     this.unlimitedPopulation = false;
+    this.population = new Set();
     this.unlimitedGalacticPopulation = false;
+    this.galacticPopulation = new Set();
+  }
+
+  populationLifted(owner) {
+    return this.unlimitedPopulation || this.population.has(owner);
   }
 
   static of(holder) {
@@ -48,6 +57,16 @@ export class CheatFlags {
   forgetDead() {
     for (const unit of this.godUnits) if (unit.dead) this.godUnits.delete(unit);
   }
+}
+
+const factionKey = faction => String(faction ?? '').toUpperCase();
+
+// "me" turns it on or off for the sender only; otherwise the switch for every side
+function setPopulation(flags, everyField, own, owner, cmd) {
+  if (cmd.me) {
+    if (cmd.on) own.add(owner);
+    else own.delete(owner);
+  } else flags[everyField] = !!cmd.on;
 }
 
 const switchValue = value => (value === undefined || value === null ? undefined : !!value);
@@ -143,7 +162,7 @@ export function spaceCheat(world, player, cmd, selected) {
       flags.toggle(flags.godOwners, player, switchValue(cmd.on));
       return { ok: true };
     case 'population':
-      flags.unlimitedPopulation = !!cmd.on;
+      setPopulation(flags, 'unlimitedPopulation', flags.population, player, cmd);
       world.recountPop();
       return { ok: true };
     case 'win':
@@ -163,8 +182,14 @@ function destroySpaceEnemies(world, player) {
   for (const unit of world.units.slice()) if (!unit.dead && isEnemy(unit.player)) world.kill(unit, null);
 }
 
+// after a recount: the lifted players read the unlimited cap and field everything at no population
 export function liftSpacePopulationCaps(world) {
-  for (const player of world.players) player.popCap = UNLIMITED_POPULATION;
+  const flags = world.cheatFlags;
+  for (const player of world.players)
+    if (flags.populationLifted(player)) {
+      player.popCap = UNLIMITED_POPULATION;
+      player.pop = 0;
+    }
 }
 
 export function topUpSpaceCredits(world) {
@@ -243,7 +268,7 @@ export function landCheat(game, side, cmd, selected, tools) {
       flags.toggle(flags.godOwners, side, switchValue(cmd.on));
       return { ok: true };
     case 'population':
-      flags.unlimitedPopulation = !!cmd.on;
+      setPopulation(flags, 'unlimitedPopulation', flags.population, side, cmd);
       return { ok: true };
     case 'win':
       for (const unit of world.units.slice())
@@ -300,10 +325,10 @@ export function galacticCheat(game, faction, cmd, tools) {
       return { ok: true };
     }
     case 'population':
-      flags.unlimitedPopulation = !!cmd.on;
+      setPopulation(flags, 'unlimitedPopulation', flags.population, factionKey(faction), cmd);
       return { ok: true };
     case 'galacticpopulation':
-      flags.unlimitedGalacticPopulation = !!cmd.on;
+      setPopulation(flags, 'unlimitedGalacticPopulation', flags.galacticPopulation, factionKey(faction), cmd);
       return { ok: true };
     case 'win':
       game.victory?.storyVictory(faction);
@@ -312,8 +337,28 @@ export function galacticCheat(game, faction, cmd, tools) {
   return {};
 }
 
-export const battlePopulationLifted = holder => !!holder.cheatFlags && holder.cheatFlags.unlimitedPopulation;
-export const galacticPopulationLifted = galaxy => !!galaxy.cheatFlags && galaxy.cheatFlags.unlimitedGalacticPopulation;
+// a battle's owner: the space Player or the land side index
+export const battlePopulationLifted = (holder, owner) => !!holder.cheatFlags && holder.cheatFlags.populationLifted(owner);
+export const galacticPopulationLifted = (galaxy, owner) =>
+  !!galaxy.cheatFlags &&
+  (galaxy.cheatFlags.unlimitedGalacticPopulation || galaxy.cheatFlags.galacticPopulation.has(factionKey(owner)));
+
+// what a galaxy's battle setup carries as popFree: true when every side has the battle switch on, otherwise the
+// factions that turned it on for themselves (or nothing)
+export function battlePopulationFree(galaxy) {
+  const flags = galaxy.cheatFlags;
+  if (!flags) return undefined;
+  if (flags.unlimitedPopulation) return true;
+  return flags.population.size ? [...flags.population] : undefined;
+}
+
+// a battle started from the galaxy takes the galaxy's population cheat; ownersOf finds a faction's owners there
+export function applyBattlePopulation(world, popFree, ownersOf) {
+  if (!popFree) return;
+  const flags = CheatFlags.of(world);
+  if (popFree === true) flags.unlimitedPopulation = true;
+  else if (Array.isArray(popFree)) for (const name of popFree) for (const owner of ownersOf(factionKey(name))) flags.population.add(owner);
+}
 
 export function galacticCreditCapLifted(galaxy, owner) {
   return !!galaxy.cheatFlags && galaxy.cheatFlags.uncappedCredits.has(owner);

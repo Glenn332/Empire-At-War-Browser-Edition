@@ -37,6 +37,8 @@ export class ShotStore {
     this.step = 0;
     // the rows presentShots moved, and how many (-1: none since the last settleShots)
     this.shownRows = new Int32Array(4096);
+    // (and each one's gen then: a row given to a new shot before settleShots is not put back to the old one's place)
+    this.shownGen = new Float64Array(4096);
     this.shownN = -1;
     this.grow(4096);
   }
@@ -166,6 +168,7 @@ export class Shot {
     // (one World.shotStrike tests against more than where things are now, or further from them)
     store.sought[row] = this.lag || this.seek ? 1 : 0;
     this.lockHp = made.lockHp || null;
+    this.track = made.track || null;
     this.byHit = made.byHit || null;
     this.remote = made.remote || false;
     this.quiet = 0;
@@ -329,8 +332,12 @@ export function presentShots(store, list, k, shown) {
     // By rows, from the columns alone, never looking at a shot itself: a row whose places were kept for the shot it
     // holds now (posedGen) and that is not dead. (A row may also be that of a shot no longer in the list but not yet
     // ended: it is moved and put back with the rest, and nothing draws it.)
-    if (store.shownRows.length < store.used) store.shownRows = new Int32Array(store.capacity);
-    const rows = store.shownRows;
+    if (store.shownRows.length < store.used) {
+      store.shownRows = new Int32Array(store.capacity);
+      store.shownGen = new Float64Array(store.capacity);
+    }
+    const rows = store.shownRows,
+      gens = store.shownGen;
     let n = 0;
     for (let r = 0, used = store.used; r < used; r++) {
       if (dead[r] === 1 || posedGen[r] !== gen[r] || posed[r] === undefined) continue;
@@ -342,6 +349,7 @@ export function presentShots(store, list, k, shown) {
       y[r] = py[r] + (cy[r] - py[r]) * k;
       z[r] = pz[r] + (cz[r] - pz[r]) * k;
       age[r] = pa[r] + (ca[r] - pa[r]) * k;
+      gens[n] = gen[r];
       rows[n++] = r;
     }
     store.shownN = n;
@@ -412,11 +420,15 @@ export function settleShots(store, shown) {
     }
     return;
   }
-  const { x, y, z, age, tx, ty, tz, ta } = store.poseColumns();
+  const { x, y, z, age, tx, ty, tz, ta, gen } = store.poseColumns();
   if (store.shownN >= 0) {
-    const rows = store.shownRows;
+    const rows = store.shownRows,
+      gens = store.shownGen;
     for (let i = 0, n = store.shownN; i < n; i++) {
       const r = rows[i];
+      // (a shot made since the frame was shown, in a row an ended one gave back (a copy of the battle makes its own
+      // and the host's shots between frames), keeps its own place: putting the old shot's back sent it far off)
+      if (gen[r] !== gens[i]) continue;
       x[r] = tx[r];
       y[r] = ty[r];
       z[r] = tz[r];

@@ -10,7 +10,7 @@ import { BeaconView } from './beacons.js';
 import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque, drawIcon, tintCanvas, cssRgb } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
-import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState, PILOT_HANDOVER_S } from './sim.js';
+import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState, PILOT_HANDOVER_S, HYPER } from './sim.js';
 import { ids } from './commands.js';
 import { encodeDirectState } from './spacebattlehooks.js';
 import { showLiveScoreboard, hideLiveScoreboard } from './sfscoreboard.js';
@@ -61,10 +61,17 @@ import { hardcoreOn } from './sfhardcore.js';
 import { PlayerFlightInput, playerPhysicsForShip, shipHasSFoils } from './sfplayerflight.js';
 import { cruiseShare, cruiseSpeed } from './sfcruise.js';
 import { HEAT, gunsLocked, heatOf } from './sfheat.js';
-import { sfAltFire } from './sfaltfire.js';
+import { CHARGE_TIME, sfAltFire } from './sfaltfire.js';
 import { boostTankOf, sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
 import { SF_HERO_RULES, heroAbilityView, heroAbilityBlock } from './sfheroabilities.js';
 import { FlightFeel } from './sfflightfeel.js';
+import { playerZLeash } from './sfflight.js';
+// How far into the hyperspace tunnel the view is (chaseview.js hyperFrac) for a craft in its jump `h`: the full tunnel
+// from the start of an arrival, blooming to white over its last frames before the drop out. (A jump out: full.)
+const rideFrac = h => 0.72 + Math.min(1, ((h.out ? h.f : HYPER.frames - h.f) || 0) / 38) * 0.28;
+// How long (ms) the ceiling or floor warning stays after the craft leaves the limit.
+const ZEDGE_SHOW = 1600;
+import { floorAt } from './sffloor.js';
 import { BattlefrontHUD } from './sfhud.js';
 import { actionNear, directShots, followUp, frameShot, openingShots, seen } from './sfcinema.js';
 import { HangarPicker } from './sfhangar.js';
@@ -448,7 +455,7 @@ export class UI {
         const capsT = lead && starfighterCapabilities(lead);
         const canTorp = lead && capsT.canTorp && (this.torpAmmo ?? 0) > 0 && !(this.torpReloadTimer > 0);
         if (this.altFire(lead)) {
-          if (!this.askAltFire(lead)) this.game.audio?.play?.('GUI_Button_Press_2_SFX');
+          if (!this.chargeAlt(lead, 'mouse')) this.game.audio?.play?.('GUI_Button_Press_2_SFX');
         } else if (capsT?.ionAlt && this.flightInput?.sFoils !== false) {
           this.fireTorpPulse = 0.12;
           this.fireTorpDumbfire = true;
@@ -614,6 +621,7 @@ export class UI {
   mouseUp(e) {
     if (this.game.controlsLocked) return;
     if (e.button === 1) this.freeLookHeld = false;
+    if (this.direct && e.button === 2 && this.altCharge?.by === 'mouse') this.releaseAlt();
     if (this.direct && e.button === 0) {
       this.fireHeld = false;
       return;
@@ -770,7 +778,7 @@ export class UI {
       return;
     }
     // Starfighter testing hotkeys: single player only, and only with ?sfdev in the address.
-    if (this.world?.starfighterMode && !this.game.lock && !this.game.sfThread && !this.world.winner && SF_DEV_KEYS) {
+    if (this.world?.starfighterMode && !this.game.lock && !this.game.sfThread && !this.game.setup?.sfNet && !this.game.setup?.net && !this.world.winner && SF_DEV_KEYS) {
       const sf = this.world.starfighterMode;
       const mySt = sf.teamState?.get(this.player?.team?.id);
       const enSt = mySt && sf.otherTeam(mySt);
@@ -1251,6 +1259,7 @@ export class UI {
       this.torpedoLockTimer = 0;
       this.torpReloadTimer = 0;
       this.fireTorpPulse = 0;
+      this.altCharge = null;
       this.wingmanDirective = 'ENGAGE AT WILL';
       this.wingmanSpacingLabel = 'REGULAR';
       this.wingmanFormationLabel = 'DAGGERS';
@@ -1492,6 +1501,19 @@ export class UI {
       audio.play('GUI_Enemy_Fleet_Alarm');
     }
     return tailed;
+  }
+
+  // 'ceiling' or 'floor' for a moment after the pilot's craft reaches the top or bottom of the battle (its altitude
+  // limit, or a planet below), so the push back is understood; '' otherwise. (sfhud.js draws it.)
+  zEdgeWarn(lead, nowMs) {
+    if (!lead || lead.hyper || !this.world?.starfighterMode) return '';
+    const [lo, hi] = playerZLeash(),
+      z = lead.z || 0,
+      floor = Math.max(lo, floorAt(this.world, lead.x, lead.y));
+    if (z >= hi - 8) this.zEdgeHit = { at: nowMs, side: 'ceiling' };
+    else if (z <= floor + 8) this.zEdgeHit = { at: nowMs, side: 'floor' };
+    const h = this.zEdgeHit;
+    return h && nowMs - h.at < ZEDGE_SHOW ? h.side : '';
   }
 
   // The craft the player is flying in a starfighter mode (or riding out of hyperspace), if any.
@@ -1854,11 +1876,12 @@ export class UI {
     }
     if (this.hangarPicker?.visible) {
       this.hangarPicker.update(hud);
-      // Before the battle goes live, the highlighted squadron is the pick: it is sent (once per change) so it is the one
-      // that jumps in when the pre-match timer runs out, with everyone else's.
+      // Before the battle goes live, the squadron highlighted when the Hangar opens is the pick until the pilot picks
+      // another (A, Enter or a second click): it is sent once, so a pilot who picks nothing still jumps in with everyone
+      // else. Moving over the cards only looks at them.
       if (!sf.matchLive && (hud?.preMatchTimer ?? 0) > 0.05 && hud?.needsPick) {
         const entry = this.hangarPicker.roster?.[this.hangarPicker.selectedIdx];
-        if (entry && entry.key !== hud.queuedShip && entry.key !== this.sfQueuedSent && this.hangarPicker.canLaunch(entry).ok) {
+        if (entry && !hud.queuedShip && !this.sfQueuedSent && this.hangarPicker.canLaunch(entry).ok) {
           this.sfQueuedSent = entry.key;
           this.hangarPicker.onLaunch?.(entry.key);
         }
@@ -1895,7 +1918,9 @@ export class UI {
       const nowMs = performance.now();
       if (!sf.matchLive && (hud?.preMatchTimer ?? 1) <= 0.05 && hud?.needsPick && nowMs - (this.sfAutoLaunchAt || 0) > 650) {
         this.sfAutoLaunchAt = nowMs;
-        this.hangarPicker.tryLaunch(this.hangarPicker.selectedIdx || 0);
+        const roster = this.hangarPicker.roster || [],
+          queued = roster.findIndex(r => r.key === hud.queuedShip);
+        this.hangarPicker.tryLaunch(queued >= 0 ? queued : this.hangarPicker.selectedIdx || 0);
       }
     }
     // Camera ownership in Starfighter Mode: never show the top-down RTS camera.
@@ -1960,7 +1985,7 @@ export class UI {
     } else if (lead && lead.hyper) {
       const isCockpit = (this.flightInput?.cameraMode || 'chase') === 'cockpit';
       this.sfWasHyper = true;
-      if (this.r.chase) this.r.chase.hyperFrac = 0.72 + Math.min(1, (lead.hyper.f || 0) / 38) * 0.28;
+      if (this.r.chase) this.r.chase.hyperFrac = rideFrac(lead.hyper);
       if (isCockpit && this.r.chase) {
         // Ride hyperspace arrival RIGHT inside the 3D cockpit instead of staring at the back of the ship.
         if (this.r.cameraOverride) this.r.cameraOverride = null;
@@ -1979,7 +2004,16 @@ export class UI {
         // 3rd-person chase: smoothly follow our squadron out of hyperspace into exact chase distance (zero jump on exit.)
         const endDist = Math.max(24, (lead.hitRadius || 8) * 3.8);
         const endHeight = Math.max(7, (lead.hitRadius || 8) * 0.95);
-        if (this.r.chase) this.r.chase.boosting = 1.0;
+        if (this.r.chase) {
+          this.r.chase.boosting = 1.0;
+          // (this camera drives the view, and the chase view's own blend stands still: one changed to from the cockpit
+          // mid-jump, even while paused, leaves the cockpit at once, or the pilot's craft stays hidden as in the cockpit)
+          if (this.r.chase.mode === 'cockpit' || this.r.chase.cockpitBlend > 0) {
+            this.r.chase.mode = this.flightInput?.cameraMode || 'chase';
+            this.r.chase.cockpitBlend = 0;
+            if (this.r.chase.cockpit?.root) this.r.chase.cockpit.root.visible = false;
+          }
+        }
         this.r.cameraOverride = () => {
           const cam = this.r.camera;
           const h = lead.hyper?.h ?? lead.heading ?? 0;
@@ -2088,12 +2122,34 @@ export class UI {
     return this.world?.starfighterMode ? sfAltFire(lead) : null;
   }
 
-  // Fires it. Returns false when it is not ready, or the guns are too hot or stowed.
-  askAltFire(lead) {
+  // Fires it, charged `charge` (0 to 1). Returns false when it is not ready, or the guns are too hot or stowed.
+  askAltFire(lead, charge = 1) {
     if (lead.fstate?.altCd > 0.1 || this.flightInput?.sFoils === false || gunsLocked(lead, this.world.time)) return false;
     this.fireTorpPulse = 0.25;
     this.fireTorpDumbfire = true;
+    this.altShot = charge;
     return true;
+  }
+
+  // The alternate fire is charged: held (right mouse, or RB: `by`), it fires when let go (releaseAlt), the stronger the
+  // longer it was held, up to CHARGE_TIME (sfaltfire.js). Begins only when it is ready; false when it is not.
+  chargeAlt(lead, by) {
+    if (lead.fstate?.altCd > 0.1 || this.flightInput?.sFoils === false || gunsLocked(lead, this.world.time)) return false;
+    this.altCharge = { from: this.world.time, by };
+    return true;
+  }
+
+  // How far charged it is (0 to 1), or null when it is not being charged.
+  altCharged() {
+    return this.altCharge ? Math.min(1, Math.max(0, (this.world.time - this.altCharge.from) / CHARGE_TIME)) : null;
+  }
+
+  releaseAlt() {
+    const charge = this.altCharged();
+    this.altCharge = null;
+    const lead = this.direct?.isSquad ? this.direct.fighters.find(f => !f.dead) : this.direct;
+    if (charge == null || !lead || !this.altFire(lead)) return;
+    if (!this.askAltFire(lead, charge)) this.game.audio?.play?.('GUI_Button_Press_2_SFX');
   }
 
   onBattlefrontTorp(d) {
@@ -2376,6 +2432,8 @@ export class UI {
       const polled = fi.pollGamepad(dt, null, menuUp);
       if (menuUp) fi.padYaw = fi.padPitch = fi.padRoll = 0;
       const pad = menuUp ? null : polled;
+      // (a charged alternate fire from RB fires when RB is let go: chargeAlt)
+      if (this.altCharge?.by === 'pad' && !pad?.altHeld) this.releaseAlt();
       if (pad) {
         if (pad.exitToRts) {
           this.togglePossession();
@@ -2412,7 +2470,7 @@ export class UI {
           const capsT = starfighterCapabilities(lead);
           const canTorp = capsT.canTorp && (this.torpAmmo ?? 0) > 0 && !(this.torpReloadTimer > 0.08);
           if (this.altFire(lead)) {
-            if (!this.askAltFire(lead)) this.game.audio?.play?.('GUI_Bad_Sound');
+            if (!this.chargeAlt(lead, 'pad')) this.game.audio?.play?.('GUI_Bad_Sound');
           } else if (capsT.ionAlt) {
             this.fireTorpPulse = 0.12;
             this.fireTorpDumbfire = true;
@@ -2534,6 +2592,7 @@ export class UI {
             ordnanceKind: starfighterCapabilities(lead).ordnanceKind,
             altFire: this.altFire(lead),
             altWait: lead.fstate?.altCd || 0,
+            altCharge: this.altCharged(),
             torpedoLock: this.torpedoLockTimer || 0,
             torpInRange: !!this.torpInRange,
             // (the cockpit's speed and gun heat bars, in the Starfighter modes)
@@ -2625,6 +2684,7 @@ export class UI {
         this.fireTorpPulse = Math.max(0, this.fireTorpPulse - dt);
         D.fireTorp = true;
         D.torpDumbfire = !!this.fireTorpDumbfire;
+        D.altCharge = this.altShot ?? 1;
       } else {
         D.fireTorp = false;
         D.torpDumbfire = false;
@@ -2740,7 +2800,7 @@ export class UI {
       }
       const sfHud = this.world.starfighterMode ? this.world.starfighterMode.getHudState(this.player) : null;
       const curHyperFrac = lead?.hyper
-        ? 0.72 + Math.min(1, (lead.hyper.f || 0) / 38) * 0.28
+        ? rideFrac(lead.hyper)
         : this.sfHyperExitUntil && this.sfHyperExitUntil > nowMs
           ? ((this.sfHyperExitUntil - nowMs) / 720) * 0.64
           : 0;
@@ -2761,6 +2821,7 @@ export class UI {
         ordnanceKind: capsNow.ordnanceKind,
         altFire: this.altFire(lead),
         altWait: lead.fstate?.altCd || 0,
+        altCharge: this.altCharged(),
         torpAmmo: this.torpAmmo ?? 6,
         heroAbility: this.world?.starfighterMode ? this.heroAbilityShown() : null,
         accelNorm: this.r.chase?.accelNorm || 0,
@@ -2776,6 +2837,7 @@ export class UI {
         incomingMissile,
         spottedHostile,
         oobTimer: lead && !lead.hyper ? lead.oobTimer || 0 : 0,
+        zEdge: this.zEdgeWarn(lead, nowMs),
         sfRepairing: !!lead?.sfRepairing,
         spawnProtectLeft: Math.max(0, (lead?.spawnProtectUntil || 0) - (this.world?.time || 0)),
         hyperExitFrac: 0,

@@ -195,7 +195,7 @@ export const LESSONS = [
     id: 'torpedo',
     // (a missile is dumbfire: it does not lock)
     title: c => (isMissile(c) ? 'MISSILES' : 'TORPEDOES'),
-    text: c => (isMissile(c) ? 'MISSILES DO NOT LOCK · AIM AT THE SHIP AND FIRE ONE WITH {ALT_FIRE}' : 'KEEP THE SHIP IN YOUR SIGHTS UNTIL THE TORPEDO LOCKS · THEN FIRE WITH {ALT_FIRE}'),
+    text: c => (isMissile(c) ? 'MISSILES FOLLOW ONLY WHAT IS DEAD AHEAD · AIM AT THE SHIP AND FIRE ONE WITH {ALT_FIRE}' : 'KEEP THE SHIP IN YOUR SIGHTS UNTIL THE TORPEDO LOCKS · THEN FIRE WITH {ALT_FIRE}'),
     unlock: ['ALT_FIRE'],
     needs: c => starfighterCapabilities(c.lead).canTorp,
     start: (c, s) => (s.ammo = c.ui.torpAmmo ?? 0),
@@ -205,7 +205,10 @@ export const LESSONS = [
   {
     id: 'alt',
     title: c => ALT_FIRE[sfAltFire(c.lead)]?.label || 'LINKED SHOT',
-    text: c => (sfAltFire(c.lead) === 'ion' ? 'FIRE AN ION SHOT AT THE SHIP WITH {ALT_FIRE}' : 'FIRE A LINKED SHOT WITH {ALT_FIRE} · ALL YOUR BLASTERS AT ONCE'),
+    text: c =>
+      sfAltFire(c.lead) === 'ion'
+        ? 'HOLD {ALT_FIRE} TO CHARGE AN ION SHOT · LET GO TO FIRE IT AT THE SHIP'
+        : 'HOLD {ALT_FIRE} TO CHARGE A LINKED SHOT · LET GO TO FIRE ALL YOUR BLASTERS AT ONCE',
     unlock: ['ALT_FIRE'],
     needs: c => !starfighterCapabilities(c.lead).canTorp && !!c.ui.altFire(c.lead),
     done: c => (c.lead.fstate?.altCd || 0) > 0

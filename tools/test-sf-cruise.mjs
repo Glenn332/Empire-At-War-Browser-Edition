@@ -98,13 +98,18 @@ for (const name of ['A_Wing', 'X-Wing', 'Y-Wing', 'TIE_Interceptor', 'TIE_Bomber
   // (held, it counts as full throttle, so cruising can follow)
   assert.ok(held.every(v => v <= most + 0.01));
 
-  // a boost begun in a cruise gets there sooner than the cruise alone, and no faster than the cap
+  // a boost begun in a cruise gets there sooner than the cruise alone, goes on past the cruising speed (boostOver), and
+  // no further than that; let go, it settles back to its cruising speed
   const k = craft('X-Wing'),
     q = craft('X-Wing');
   const both = [...fly(k, 2), ...fly(k, 2, { boost: true })],
     alone = [...fly(q, 2), ...fly(q, 2)];
   assert.ok(k.u.fstate.cruise.speed > 0 && both.at(-1) > alone.at(-1) + 0.1 * (most - top), 'a boost in a cruise gains speed sooner');
-  assert.ok([...both, ...fly(k, 4, { boost: true })].every(v => v <= most + 0.01), 'and never passes the cap');
+  const on = fly(k, 4, { boost: true });
+  assert.ok([...both, ...on].every(v => v <= most * CRUISE.boostOver + 0.01), 'and never passes boostOver times the cruising speed');
+  assert.ok(on.at(-1) > most * 1.05, 'it goes past the cruising speed');
+  const after = fly(k, 4);
+  assert.ok(after.at(-1) <= most * 1.02 && after.at(-1) > most * 0.97, 'let go, it settles back to its cruising speed ' + [most, after[0], after.at(-1)].map(Math.round));
   // let go, it keeps what it gained and cruises on
   const kept = k.u.speed;
   assert.ok(fly(k, 1).every(v => v >= kept * 0.97), 'it keeps its speed once the boost is let go');
@@ -121,11 +126,11 @@ for (const name of ['A_Wing', 'X-Wing', 'Y-Wing', 'TIE_Interceptor', 'TIE_Bomber
   assert.ok(hit.every(v => v <= top + 0.01));
   assert.equal(h.u.fstate.cruise.speed, 0);
 
-  // closed S-foils and cruising together go no faster than cruising
+  // closed S-foils and cruising together go no faster than cruising (with a boost, than a boost in a cruise)
   const s = craft('X-Wing');
   s.u.abilities = [{ def: { kind: 'SPOILER_LOCK' }, active: true }];
   const all = [...fly(s, 8, { sFoils: false }), ...fly(s, 6, { sFoils: false, boost: true })];
-  assert.ok(Math.max(...all) <= most + 0.01, 'S-foils do not add to it');
+  assert.ok(Math.max(...all) <= most * CRUISE.boostOver + 0.01, 'S-foils do not add to it');
 }
 
 // A strike's bombers never cruise, nor does anything outside the Starfighter modes.

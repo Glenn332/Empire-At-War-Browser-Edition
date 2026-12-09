@@ -1,5 +1,5 @@
 import { tacticalIntro } from './tacticalintro.js';
-import { cheatsAllowed } from './cheats.js';
+import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
@@ -783,6 +783,7 @@ export class LandGame {
     world.clearShots = !setup.net;
     world.fowOn = setup.fog !== false;
     world.cheats = cheatsAllowed(setup, !!setup.net);
+    applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
     if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;
@@ -1977,7 +1978,12 @@ export class LandGame {
       lighting.fillColor2.value.setRGB(0, 0, 0);
       lighting.fillWrap.value = 0;
       lighting.ambient.value.setRGB(...env.ambient.map(c => Math.max(c, 0.25)));
-    }
+      // the colours above are our land look; a mod's own effects take the map's lights as the original game hands them
+      lighting.mapLights.value = {
+        lights: env.lights.map(light => ({ direction: n(light.dir).toArray(), color: [...light.color], specular: [...(light.specular || [1, 1, 1])] })),
+        ambient: [...env.ambient]
+      };
+    } else lighting.mapLights.value = null;
     lighting.shadowTint.value.setRGB(-1, -1, -1);
 
     const generation = (this.environmentGeneration = (this.environmentGeneration || 0) + 1);
@@ -2577,7 +2583,7 @@ export class LandGame {
     return list.map((t, i) => {
       const p = pts[i];
       p.why = this.ui.placeCustom ? '' : w.cantReinforce(this.me, t.name, p.x, p.y, extra);
-      extra += w.popOf(t);
+      extra += w.popOf(t, this.me);
       return p;
     });
   }
@@ -4865,7 +4871,9 @@ export class LandGame {
     if (R) {
       R.begin();
       const teams = new Set();
-      for (const u of this.endScreen || this.track?.on ? [] : w.units) {
+      // selection rings and highlight marks are HUD: H (hide HUD) takes them away with the rest
+      const hidden = document.body.classList.contains('hud-hidden');
+      for (const u of this.endScreen || this.track?.on || hidden ? [] : w.units) {
         if (!u.squad.selected || u.dead || u.inside) continue;
         const own = u.side === me;
         const tm = this.teamRing(u.squad);
@@ -4883,7 +4891,7 @@ export class LandGame {
         // on land a selection ring is a mark on the ground under the unit, like its highlight mark
         R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t, u.side);
       }
-      if (!this.endScreen && !this.track?.on) {
+      if (!this.endScreen && !this.track?.on && !hidden) {
         this.drawHighlights(R);
         this.drawHealRanges(R);
       }

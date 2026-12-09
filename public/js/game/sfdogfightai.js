@@ -258,6 +258,18 @@ export function playerMissileLeadPoint(shooter, target, hp, out) {
   return computeLeadPoint(shooter, at, speed, out, MISSILE_FLIGHT / speed);
 }
 
+// Whether the HUD shows a lead marker yet: once the target is within LEAD_SHOWN times what the shots reach (a pilot's
+// gun shots fly at least GUN_REACH, as sim.js fires them; a missile MISSILE_FLIGHT). Further off, nothing reaches it
+// and the straight-line guess is no help.
+const LEAD_SHOWN = 1.5,
+  GUN_REACH = 2100;
+export function leadShown(shooter, target, missile = false) {
+  const gun = shooter.hardpoints?.find(h => h.isWeapon && h.alive && h.proj && !/TORPEDO|MISSILE/i.test(h.proj.name));
+  const reach = missile ? MISSILE_FLIGHT : Math.max(gun?.range || 0, GUN_REACH);
+  const d = Math.hypot(target.x - shooter.x, target.y - shooter.y, (target.z || 0) - (shooter.z || 0)) - (target.hitRadius || 0);
+  return d <= reach * LEAD_SHOWN;
+}
+
 // Whether a pilot's HUD `state` shows the missile lead marker: a craft that fires missiles and has one left.
 export const showsMissileLead = state => state?.ordnanceKind === 'missile' && !!state.canTorp && (state.torpAmmo ?? 0) > 0;
 
@@ -686,6 +698,13 @@ export function findLocalDogfightTarget(world, fighter, preferredSquad, maxRange
     }
     if (sf) {
       if (crowded(world, fighter, e, skill)) return;
+      // (a squadron fights as pairs: one another pair of its own is already on is left to them while there are others)
+      const pair = fighter.fstate?.fotg?.pair;
+      for (const m of fighter.squad?.fighters || [])
+        if (m !== fighter && !m.dead && m.fstate?.partner === e && !(pair && pair.includes(m))) {
+          score *= 2.4;
+          break;
+        }
     } else if (isTargetPossessed(e)) {
       const cap = localOdds(world, e).others > 0 ? skill.attackersWithAllies : skill.attackersAlone;
       if ((attackerCounts.get(e.id) || 0) >= cap) score *= 9.0;
@@ -1230,7 +1249,7 @@ export function runsFrom(world, u, fg, six, profile) {
 // Starfighter mode a boost is a player's: it brings the craft quickly up to its top speed and no further (fightermoves.js
 // gives it the quicker pick-up), so a craft well below its top speed that wants it boosts too; only cruising goes
 // faster (and a boost in a cruise, up to the cruising speed: sfcruise.js).
-function governSpeed(world, u, fg, skill, dir, top, dt) {
+function governSpeed(world, u, fg, skill, dir, top, dt, foe = null) {
   fg.boostLeft = Math.max(0, (fg.boostLeft || 0) - dt);
   fg.boostCd = Math.max(0, (fg.boostCd || 0) - dt);
   const short = world.starfighterMode && dir && dir.want >= top * 0.98 && u.speed < top * 0.8;
@@ -1253,9 +1272,15 @@ function governSpeed(world, u, fg, skill, dir, top, dt) {
     // Dealing with a human pilot, it flies no faster than its difficulty's humanPace, or humanPaceHit just after a hit
     // (sfdifficulty.js), so a pilot at full throttle closes. A missile dodge is as fast as it likes.
     // It turns at its difficulty's humanTurn share as well (fightermoves.js).
+    // (and gains speed at its humanAccel share; and on Easy and Medium never flies faster than humanPilotPace of the
+    // pilot's own craft's top speed, so a fast craft's runs stay within the pilot's reach)
     fg.turnScale = skill.vsHuman ? skill.humanTurn ?? 1 : 1;
-    if (skill.vsHuman && !(fg.evadeTimer > 0 && fg.evadeMode === 'missile'))
+    fg.accelScale = skill.vsHuman ? skill.humanAccel ?? 1 : 1;
+    if (skill.vsHuman && !(fg.evadeTimer > 0 && fg.evadeMode === 'missile')) {
       dir.want = Math.min(dir.want, top * (world.time - (u.lastHitTime ?? -99) > HUMAN_SHOT_MEMORY ? skill.humanPace : skill.humanPaceHit));
+      const fp = foe && skill.humanPilotPace ? sfCraftFlight(foe.type) : null;
+      if (fp && foe.maxSpeed > 0) dir.want = Math.min(dir.want, foe.maxSpeed * fp.pace * skill.humanPilotPace);
+    }
   }
   return dir;
 }
@@ -1408,14 +1433,23 @@ function pairUp(world, squad) {
 }
 
 // Whoever is attacking a craft's wingman: shooting it, or known to be on its tail.
+// In a squadron a person leads, its first pair are that pilot's wingmen too: they turn on whoever is shooting the pilot
+// or is on the pilot's tail, as on their own wingman's.
 function pairAttacker(world, u, fg) {
-  if (!fg.pair) return null;
-  for (const m of fg.pair) {
-    if (m === u || m.dead || m.hyper) continue;
-    const six = m.fstate?.fotg?.sixThreat,
-      by = shooterOf(world, m, 2.5) || (fightable(u, six) ? six : null);
-    if (by && between(u, by) < PAIR_RANGE) return by;
-  }
+  if (fg.pair)
+    for (const m of fg.pair) {
+      if (m === u || m.dead || m.hyper) continue;
+      const six = m.fstate?.fotg?.sixThreat,
+        by = shooterOf(world, m, 2.5) || (fightable(u, six) ? six : null);
+      if (by && between(u, by) < PAIR_RANGE) return by;
+    }
+  const sq = u.squad;
+  if (sq?.direct && !(fg.pairNo > 0))
+    for (const m of sq.fighters) {
+      if (m === u || m.dead || m.hyper || !flownByPerson(world, m)) continue;
+      const by = shooterOf(world, m, 2.5) || tailOf(world, m, TAIL_RANGE * 1.5);
+      if (by && fightable(u, by) && between(u, by) < PAIR_RANGE) return by;
+    }
   return null;
 }
 
@@ -1816,14 +1850,28 @@ function sfDestination(world, u, fg, ctx, leash, out) {
     const e = seekTarget(world, u, squad, leash);
     if (e) return set(e, flownByPerson(world, e) ? WATCH_RADIUS : 0);
   }
-  if (leash) return set(leash, Math.min(600, leash.r * 0.4));
-  if (squad.mode === 'move' && squad.goal) return set(squad.goal, 0);
-  return set(squad.about || lead, 400, clamp(gzBase + Math.sin(world.time * 0.42 + (squad.id || 0) * 1.3) * 48, Z_LEASH_MIN, Z_LEASH_MAX));
+  if (leash) return apart(fg, set(leash, Math.min(600, leash.r * 0.4)), leash.r * 0.4);
+  if (squad.mode === 'move' && squad.goal) return apart(fg, set(squad.goal, 0), PAIR_APART);
+  return apart(fg, set(squad.about || lead, 400, clamp(gzBase + Math.sin(world.time * 0.42 + (squad.id || 0) * 1.3) * 48, Z_LEASH_MIN, Z_LEASH_MAX)), PAIR_APART);
 }
 
-// Travelling: the first of the squadron's craft with nothing to fight goes where the squadron was sent (or looks for a
-// fight), and the others with nothing to fight keep formation on it. One far from it, or on its way back inside the
-// leash, flies there by itself.
+// A squadron's wingman pairs make their own way: the second and later pairs go to a place `most` or less to one side
+// of their squadron's, each its own way round and a little higher or lower, so they do not fly as one group.
+const PAIR_APART = 700;
+function apart(fg, out, most) {
+  const n = fg.pairNo || 0;
+  if (!n) return out;
+  const a = n * 2.4,
+    d = Math.min(most, PAIR_APART);
+  out.x += Math.cos(a) * d;
+  out.y += Math.sin(a) * d;
+  out.z = clamp(out.z + (n % 2 ? 160 : -160), Z_LEASH_MIN, Z_LEASH_MAX);
+  return out;
+}
+
+// Travelling: the first craft of each wingman pair with nothing to fight goes where its pair was sent (or looks for a
+// fight), and the others of the pair with nothing to fight keep formation on it, so a squadron travels as its pairs.
+// One far from it, or on its way back inside the leash, flies there by itself.
 const _dest = { x: 0, y: 0, z: 0, r: 0 };
 function travel(world, u, fg, ctx, skill, profile, dt, leash) {
   const { squad, top, low } = ctx;
@@ -1831,14 +1879,15 @@ function travel(world, u, fg, ctx, skill, profile, dt, leash) {
   fg.freeAt = world.time;
   let guide = null,
     slot = 0;
-  for (const f of squad.fighters) {
+  const mates = fg.pair || squad.fighters;
+  for (const f of mates) {
     if (f === u) break;
     if (f.dead || f.hyper || !(world.time - (f.fstate?.fotg?.freeAt ?? -99) < 0.05)) continue;
     if (guide) slot++;
     else if (between(u, f) < FOLLOW_RANGE && !f.fstate.fotg.leashBack) guide = f;
   }
   if (guide && !fg.leashBack) {
-    const off = formationOffset(slot + 1, squad.fighters.length, 1 /* DAGGERS */, 1.6),
+    const off = formationOffset(slot + 1, mates.length, 1 /* DAGGERS */, 1.6),
       ch = Math.cos(guide.heading),
       sh = Math.sin(guide.heading),
       cp = Math.cos(guide.pitch || 0),
@@ -1909,7 +1958,7 @@ export function evaluateFotGFlightAI(world, u, dt, ctx) {
   return (fg.held = decide(world, u, fg, since < THINK_MOST ? since : dt, ctx));
 }
 
-// In a Starfighter mode a squadron far from every pilot decides every second step, and one further still every third:
+// In a Starfighter mode a squadron all of whose craft are far from every pilot decides every second step, and one further still every third:
 // too far off for the pilot to see a difference. The pilots are the people flying, on whichever page, each where
 // their craft is (or was, until they fly again). The craft of a squadron decide on the same step, as they go by each
 // other. With nobody flying yet, every craft decides every step, and one sent at a ship always does.
@@ -1919,8 +1968,10 @@ const THINK_FAR = 3500,
 function thinksNow(world, squad, tgt) {
   if (squad.sfThinkAt === world.time) return squad.sfThinks;
   squad.sfThinkAt = world.time;
+  // (by its nearest craft: its wingman pairs may be far apart)
   let near = Infinity;
-  for (const p of pilotPlaces(world).values()) near = Math.min(near, (p.x - squad.x) ** 2 + (p.y - squad.y) ** 2);
+  for (const p of pilotPlaces(world).values())
+    for (const f of squad.fighters || [squad]) if (!f.dead) near = Math.min(near, (p.x - f.x) ** 2 + (p.y - f.y) ** 2);
   const at = squad.order?.kind === 'attack' && squad.order.target ? squad.order.target : tgt,
     strikes = !!at && !at.isSquad && !at.isFighter;
   const every = strikes || near === Infinity || !(near > THINK_FAR ** 2) ? 1 : near > THINK_FURTHER ** 2 ? 3 : 2;
@@ -1947,7 +1998,8 @@ function decide(world, u, fg, dt, ctx) {
     // (above a planet or moon below the battle, where it is going and where it is: sffloor.js)
     if (Number.isFinite(dir.gz)) dir.gz = Math.max(dir.gz, floorAt(world, dir.gx, dir.gy), floorAt(world, u.x, u.y));
   }
-  return governSpeed(world, u, fg, skillVs(world, u, foeOf(fg)), dir, ctx.top, dt);
+  const foe = foeOf(fg);
+  return governSpeed(world, u, fg, skillVs(world, u, foe), dir, ctx.top, dt, foe);
 }
 
 function evaluateDirective(world, u, dt, ctx) {
@@ -2060,7 +2112,8 @@ function evaluateDirective(world, u, dt, ctx) {
   // every machine of a multiplayer battle.
   if (world.projectiles && world.projectiles.length) {
     for (const p of missilesAt(world, u)) {
-      if (p.dead || !p.homing || p.target !== u) continue;
+      // (a missile tracking it too: the break takes it out of the missile's small cone, sfordnance.js TRACK)
+      if (p.dead || (!p.homing && p.track?.t !== u) || p.target !== u) continue;
       if (u.player?.team !== undefined && (p.team ?? p.owner?.team) === u.player.team) continue;
       const pd = Math.hypot(p.x - u.x, p.y - u.y, (p.z || 0) - (u.z || 0));
       if (pd > Math.max(SHAKE_MIN, (p.speed || 600) * SHAKE_LEAD)) continue;
@@ -2069,7 +2122,7 @@ function evaluateDirective(world, u, dt, ctx) {
       fg.shookId = pid;
       if (detUnitRand(u, pid * 17 + 3, 23) >= (bomberRole ? mChance : mChance * 0.5)) continue;
       // (in the starfighter modes the break has to do it: sfordnance.js)
-      if (!p.seek) {
+      if (!p.seek && p.homing) {
         p.target = null;
         p.targetHp = null;
         p.scan = 0;

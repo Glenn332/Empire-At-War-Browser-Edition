@@ -262,6 +262,24 @@ export class GoalSystem {
     while (!steps.next().done);
   }
 
+  // A choice of goals spread over several frames is only half made between them (the plans it drops and the units
+  // it hands over are not settled yet), so a save first runs every such choice to its end.
+  finishSelections() {
+    for (const [side, S] of this.sides) {
+      if (S.phase !== 'select') continue;
+      const E = this.env(side);
+      if (!E || !E.brain || !E.P || !E.cmdr) continue;
+      const { w, brain, cmdr, P } = E;
+      this.now = w.time;
+      this.plans = P;
+      S.selecting ||= this.selectSteps(side, S, cmdr, P);
+      while (!S.selecting.next().done);
+      S.selecting = null;
+      S.phase = 'idle';
+      S.wake = w.time + this.rest(cmdr, brain, P);
+    }
+  }
+
   *selectSteps(side, S, cmdr, P) {
     const E = this.env(side),
       w = E.w,
@@ -324,7 +342,8 @@ export class GoalSystem {
         .sort((a, b) => b.d - a.d);
       if (!fresh.length) {
         for (const p of running)
-          if (!this.isOn(S, p.goal, p.gdef) || (!(p.gd > 0) && p.removable !== false)) {
+          // a goal its template turned off is dropped like an unwanted one: a plan that made itself non-removable stays
+          if ((!this.isOn(S, p.goal, p.gdef) || !(p.gd > 0)) && p.removable !== false) {
             dropped(p, p.gd > 0 ? 'its goal is off' : 'no longer wanted');
             P.stop(p);
           } else if (P.retain?.(p) === false) {

@@ -10,6 +10,18 @@ import { isSuperweaponTarget } from './tacticalsuperweapon.js';
 
 export const SF_MAP_DEFAULTS = { scenery: false, asteroids: true, nebulae: true, structures: true };
 
+// How far a starfighter battle sets the map's background below it (a planet, a moon) lower than the map has it (units),
+// by mode: the battle's own ships are drawn far larger than the RTS's, and need the room over it. Fleet Battle's fleets
+// most. Drawn (main.js placeScenery) and solid (sffleetbattle.js mapFloors) alike.
+const BACKDROP_DROP = { bf2_fleet_battle: 6000 },
+  BACKDROP_DROP_ELSE = 2500;
+export function sfBackdropDrop(mode, o) {
+  if (!mode || !o?.type?.bool('In_Background') || !o.pos) return 0;
+  // (only what lies below the battle)
+  if (o.pos[2] + o.type.num('Layer_Z_Adjust', 0) >= 0) return 0;
+  return BACKDROP_DROP[mode] ?? BACKDROP_DROP_ELSE;
+}
+
 const PLANET = 20000; // a background object at least this big all round (units) is the battle's planet, not scenery
 const sizes = new Map();
 

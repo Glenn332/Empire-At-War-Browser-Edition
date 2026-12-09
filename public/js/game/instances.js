@@ -496,7 +496,9 @@ export class Instances {
       }
       if (kept) {
         // (its matrices are last frame's)
-      } else if (whole) obj.updateWorldMatrix(obj.parent !== scene, true);
+      } else if (whole) {
+        if (u.instFresh !== stamp) obj.updateWorldMatrix(obj.parent !== scene, true);
+      }
       else obj.matrixWorld.copy(obj.matrix);
       if (!inView) {
         // Only the shadow pass, which has already drawn this frame, needs a ship off screen; it keeps

@@ -63,6 +63,14 @@ const decodeInstruction = ins => ({
   sBx: ((ins >> 14) & MASK1(18, 0)) - 131071
 });
 
+// A game joined over the network loads Lua state the host sent: its functions are checked against this player's files.
+// (A save loaded from disk is not: one from before a mod update must still load.)
+// (Galaxies and battles get a channel over the lobby session: its raw is the session, which knows who hosts.)
+export const joinedGame = setup => {
+  const s = setup?.net?.session;
+  return !!setup?.net && !(s?.raw?.host ?? s?.host);
+};
+
 export class LuaPersist {
   constructor(vm) {
     this.vm = vm;
@@ -278,7 +286,62 @@ export class LuaPersist {
     return new Session(this);
   }
   restore(data) {
+    if (this.checkCode?.()) this.checkFunctions(data);
     return new Restored(this, data);
+  }
+
+  // The chunk names a save's Lua functions come from (to have their files read before checkFunctions).
+  chunksOf(data) {
+    const chunks = new Set();
+    for (const n of data?.nodes || []) if (n && n.k === 'p') chunks.add(n.src);
+    return [...chunks];
+  }
+
+  // A save from another player may only hold functions that this player's own game and mod files compile to:
+  // every saved prototype must match, instruction for instruction, one compiled here from the chunk it names.
+  // Without this a save sent by a hostile host could run Lua of its own choosing in every joiner's game.
+  checkFunctions(data) {
+    const nodes = data.nodes,
+      known = new Map(),
+      canonIds = new Map();
+    // one id per distinct prototype: its own fields and the ids of the prototypes nested in it
+    const canonOf = list => {
+      const memo = new Map(),
+        open = new Set();
+      const canon = i => {
+        if (memo.has(i)) return memo.get(i);
+        const n = list[i];
+        if (!n || n.k !== 'p' || !Array.isArray(n.pp) || open.has(i)) throw new Error('the save holds a malformed Lua function');
+        open.add(i);
+        const text = JSON.stringify([n.code, n.kk, n.li, n.up, n.np, n.va, n.ms, n.lv, n.ld, n.lld, n.src, n.pp.map(canon)]);
+        open.delete(i);
+        let id = canonIds.get(text);
+        if (id === undefined) canonIds.set(text, (id = canonIds.size));
+        memo.set(i, id);
+        return id;
+      };
+      return canon;
+    };
+    const saved = canonOf(nodes);
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n || n.k !== 'p') continue;
+      let ids = known.get(n.src);
+      if (!ids) {
+        const pr = this.vm.chunkProto(n.src);
+        if (pr === undefined) throw new Error('the Lua script ' + n.src + ' is still being read');
+        ids = new Set();
+        if (pr) {
+          const s = new Session(this);
+          s.proto(pr);
+          const local = canonOf(s.nodes);
+          s.nodes.forEach((_, j) => ids.add(local(j)));
+        }
+        known.set(n.src, ids);
+      }
+      if (!ids.has(saved(i)))
+        throw new Error('the save holds Lua code that your game files do not have (' + String(n.src).slice(0, 80) + ' line ' + n.ld + ')');
+    }
   }
 }
 

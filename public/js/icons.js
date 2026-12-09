@@ -117,6 +117,112 @@ export function iconUrl(name) {
   return url;
 }
 
+// An icon drawn bigger than the atlas has it (the Hangar's ship cards): made `k` times its size once, by a Lanczos
+// filter on colour weighted by alpha, then sharpened a little, so it reads crisp rather than a blur of big pixels.
+export function iconUrlLarge(name, k = 4) {
+  if (!name || !atlas) return '';
+  const key = name.trim().toUpperCase(),
+    cacheKey = `${key}|x${k}`;
+  if (urls.has(cacheKey)) return urls.get(cacheKey);
+  const r = rects.get(key);
+  let url = '';
+  if (r) {
+    const w = Math.max(0, Math.min(r.w, pixels.width - r.x)),
+      h = Math.max(0, Math.min(r.h, pixels.height - r.y)),
+      src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      const i = ((r.y + y) * pixels.width + r.x) * 4;
+      src.set(pixels.data.subarray(i, i + w * 4), y * w * 4);
+    }
+    const big = upscaleIcon(src, w, h, k);
+    url = pixelsUrl(w * k, h * k, (dst, at) => dst.set(big, at));
+  }
+  urls.set(cacheKey, url);
+  if (url) sources.set(url, { name: key });
+  return url;
+}
+
+// RGBA `src` (w by h) made k times bigger: Lanczos-3 across, then down, on alpha-weighted colour, then an unsharp
+// mask. A flat image stays flat. Returns the new RGBA (w*k by h*k).
+export function upscaleIcon(src, w, h, k) {
+  const W = w * k,
+    H = h * k,
+    A = 3;
+  const lanczos = x => (x === 0 ? 1 : Math.abs(x) >= A ? 0 : (A * Math.sin(Math.PI * x) * Math.sin((Math.PI * x) / A)) / (Math.PI * Math.PI * x * x));
+  // the taps for each new column (or row) of a side n long: [first source index, weights...]
+  const taps = (n, N) =>
+    Array.from({ length: N }, (_, o) => {
+      const c = (o + 0.5) / k - 0.5,
+        from = Math.floor(c) - A + 1,
+        ws = [];
+      let sum = 0;
+      for (let j = 0; j < 2 * A; j++) sum += ws[j] = lanczos(c - (from + j));
+      return { from, ws: ws.map(v => v / sum) };
+    });
+  // alpha-weighted colour, in floats
+  const pre = new Float32Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const a = src[i * 4 + 3] / 255;
+    pre[i * 4] = src[i * 4] * a;
+    pre[i * 4 + 1] = src[i * 4 + 1] * a;
+    pre[i * 4 + 2] = src[i * 4 + 2] * a;
+    pre[i * 4 + 3] = src[i * 4 + 3];
+  }
+  const across = new Float32Array(W * h * 4),
+    tx = taps(w, W);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < W; x++) {
+      const { from, ws } = tx[x];
+      for (let j = 0; j < ws.length; j++) {
+        const sx = Math.min(w - 1, Math.max(0, from + j)),
+          s = (y * w + sx) * 4,
+          d = (y * W + x) * 4,
+          f = ws[j];
+        across[d] += pre[s] * f;
+        across[d + 1] += pre[s + 1] * f;
+        across[d + 2] += pre[s + 2] * f;
+        across[d + 3] += pre[s + 3] * f;
+      }
+    }
+  const down = new Float32Array(W * H * 4),
+    ty = taps(h, H);
+  for (let y = 0; y < H; y++) {
+    const { from, ws } = ty[y];
+    for (let j = 0; j < ws.length; j++) {
+      const sy = Math.min(h - 1, Math.max(0, from + j)),
+        f = ws[j];
+      for (let x = 0; x < W; x++) {
+        const s = (sy * W + x) * 4,
+          d = (y * W + x) * 4;
+        down[d] += across[s] * f;
+        down[d + 1] += across[s + 1] * f;
+        down[d + 2] += across[s + 2] * f;
+        down[d + 3] += across[s + 3] * f;
+      }
+    }
+  }
+  // a little sharper, against a 3 by 3 blur of itself; then the colour is divided out of the alpha again
+  const out = new Uint8ClampedArray(W * H * 4),
+    AMOUNT = 0.4,
+    v = [0, 0, 0, 0];
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const d = (y * W + x) * 4;
+      for (let c = 0; c < 4; c++) {
+        let blur = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const row = Math.min(H - 1, Math.max(0, y + dy)) * W;
+          for (let dx = -1; dx <= 1; dx++) blur += down[(row + Math.min(W - 1, Math.max(0, x + dx))) * 4 + c];
+        }
+        v[c] = down[d + c] + (down[d + c] - blur / 9) * AMOUNT;
+      }
+      const a = Math.min(255, Math.max(0, v[3]));
+      out[d + 3] = a;
+      if (a > 0.5) for (let c = 0; c < 3; c++) out[d + c] = v[c] / (a / 255);
+    }
+  return out;
+}
+
 export function iconAdditiveUrl(name, tint = null) {
   if (!name || !pixels) return '';
   const key = name.trim().toUpperCase(),

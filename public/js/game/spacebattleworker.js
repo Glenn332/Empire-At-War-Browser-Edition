@@ -14,6 +14,7 @@ import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
+import { applyBattlePopulation } from './cheats.js';
 import { loadPrioritySets } from './priorities.js';
 import { SpaceRecorder } from './spacerecord.js';
 import { plain, keeper, hookBattle, stepRecord, guard, send, applyDirect } from './spacebattlehooks.js';
@@ -202,6 +203,7 @@ async function setUp(m, events) {
     if (p.upgrades) for (const u of p.upgrades) pl.upgrades.add(u);
   }
   w.viewer = w.players.find(p => p.human) || null;
+  applyBattlePopulation(w, m.setup?.popFree, faction => w.players.filter(p => p.factionName?.toUpperCase() === faction));
   w.specialWeaponSource = specialWeaponSource(map.objects);
   if (w.skirmish) placeSpecialWeapons(w, map.objects);
   for (const f of m.fields) w.fields.push(f);

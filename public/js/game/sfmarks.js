@@ -32,6 +32,7 @@ export const SHIP_MARKS = {
   sfCrippled: [SENT, 'a Fleet Battle ship that lost a scene and jumps out burning, and when its next fire is due'],
   sfNoWreck: [HERE, 'a ship lost in a corvette push: it falls away and leaves no wreck (sfpush.js pushFalls)'],
   sfDoom: [SENT, 'a ship breaking up: when it goes up, how long it burns, its next blast, and how it sinks and rolls'],
+  sfFall: [HERE, 'one of the two ships a corvette push sent down: how fast it falls, and how it turns, rolls and pitches over (sfpush.js)'],
   sfFocus: [SENT, 'a Fleet Battle focus-fire corvette (worth tickets to the enemy)'],
   sfFocusFoe: [SENT, 'the ship it turns its heavy guns on in a Fleet Battle scene'],
   sfScuttled: [SENT, "destroyed by a Fleet Battle scene or ending, not by anyone's fire"],

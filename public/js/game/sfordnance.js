@@ -21,6 +21,12 @@ export const SEEKER_SPEED = 460;
 // On a starfighter: how fast a torpedo turns (a faster shot turns less, in as wide a circle for its speed), half the
 // angle it can see, how long it takes to see a new course and a new speed, and how far ahead it aims (seconds).
 export const SEEK = { turn: 38 * RAD, cone: Math.cos(60 * RAD), course: 0.8, speed: 3, lead: 2 };
+// A starfighter's missile is fired straight, and fast, but tracks what comes into a very small cone ahead of it (half
+// of it `cone`, a cosine), turning at most `turn` a second; it then steers at it while it stays in the cone, and
+// loses it once it leaves. A torpedo is slower and sees far wider (SEEK). To stay cheap a missile looks at one craft
+// or ship at a time: the one it was fired at, if it was, then whatever it finds ahead of it (within `scan`), looking
+// again only every `every` seconds while it has nothing (sim.js trackStep).
+export const TRACK = { cone: Math.cos(6 * RAD), turn: 24 * RAD, scan: 1400, every: 0.3 };
 // How near it must pass to go off: this share of the sphere a bolt has to touch, so it is seen to hit, and at least
 // this much.
 export const SEEK_FUSE = 0.62,
@@ -87,6 +93,9 @@ export function armOrdnance(made) {
   made.vz *= k;
   made.speed = speed;
   guideOrdnance(made, atCraft ? 1 : made.homing && craft ? 2 : 0);
+  // (a starfighter's missile fired straight tracks: TRACK)
+  if (craft && !made.homing && /MISSILE/i.test(made.def?.name || ''))
+    made.track = { t: made.trackAt || (made.target && !made.target.free && made.target.player ? made.target : null), next: 0 };
 }
 
 // Whether a torpedo after a ship, at (x, y, z), reaches what it is steering for in its next step. That is then a hit: a

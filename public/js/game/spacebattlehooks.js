@@ -171,7 +171,8 @@ export function encodeDirectState(e, D, idOf = x => x?.id) {
     D.wingmanFormation ?? 1,
     D.fireTorp ? 1 : 0,
     D.torpDumbfire ? 1 : 0,
-    D.heroAbility ? 1 : 0
+    D.heroAbility ? 1 : 0,
+    q(D.altCharge ?? 1)
   ];
   return { id, m };
 }
@@ -226,7 +227,7 @@ export function applyDirect(w, id, m, actor = null) {
     }
   }
   const D = e.direct,
-    [turn, throttle, firing, tid, spot, x, y, z, pitch = 0, roll = 0, boost = 0, sFoils = 1, battlefront = 0, hpIdx = -1, wingmanMode = 0, wingmanSpacing = 1, level = 0, wingmanFormation = 1, fireTorp = 0, torpDumbfire = 0, heroAbility = 0] = m;
+    [turn, throttle, firing, tid, spot, x, y, z, pitch = 0, roll = 0, boost = 0, sFoils = 1, battlefront = 0, hpIdx = -1, wingmanMode = 0, wingmanSpacing = 1, level = 0, wingmanFormation = 1, fireTorp = 0, torpDumbfire = 0, heroAbility = 0, altCharge = 1] = m;
   D.turn = turn;
   D.throttle = throttle;
   D.pitch = pitch;
@@ -242,6 +243,7 @@ export function applyDirect(w, id, m, actor = null) {
   D.fireTorp = !!fireTorp;
   D.torpDumbfire = !!torpDumbfire;
   D.heroAbility = !!heroAbility;
+  D.altCharge = altCharge;
   D.spot.x = x;
   D.spot.y = y;
   D.spot.z = z;

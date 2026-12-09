@@ -651,7 +651,7 @@ export class Overlord {
 
   paint() {
     if (!this.on) return;
-    if (this.sh.state === 'command') this.draw(this.sh.game.camera);
+    if (this.sh.state === 'command' && !this.sh.ended) this.draw(this.sh.game.camera);
     else if (this.drawn) this.clearCanvas();
   }
 

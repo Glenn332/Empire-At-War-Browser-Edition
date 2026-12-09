@@ -97,13 +97,13 @@ const exchange = peers => {
   const six = { id: 6, name: 'Dialog', popup: true },
     seven = { id: 7, name: 'Dialog', popup: true };
   for (const p of peers) raise(p, { ...six });
-  for (const p of peers) assert(p.storyDialog.opened && p.held, 'a popup holds the galaxy while it is read');
+  for (const p of peers) assert(p.storyDialog.opened && p.holds.has(6) && !p.held, 'a popup stays up while it is read, and the galaxy runs on');
   for (const p of peers) raise(p, { ...seven });
   for (const p of peers) assert.deepEqual(p.storyDialog.popupRequests.map(r => r.id), [6, 7], 'the open window takes in the second popup');
   for (const p of peers) p.storyDialog.close();
   exchange(peers);
   for (const p of peers) {
-    assert.equal(p.held, false, 'closing the window answers both popups, so the galaxy runs again');
+    assert.equal(p.held, false, 'closing the window answers both popups');
     assert.equal(p.holds.size, 0);
   }
 }
@@ -114,13 +114,13 @@ const exchange = peers => {
   p.storyDialog.open = true;
   p.storyDialog.summary = false;
   raise(p, { id: 3, popup: true });
-  assert(p.storyDialog.holding(3) && p.held);
+  assert(p.storyDialog.holding(3) && p.holds.has(3) && !p.held);
   p.storyDialog.close();
   assert(p.storyDialog.opened && p.storyDialog.popupRequests.some(r => r.id === 3), 'the waiting popup opens after the choice dialog');
 }
 
 // 3. No hold stays on without a reason on screen: the watchdog reopens a popup this player still owes, answers one
-//    whose goal is gone, and tells the other players who they wait for.
+//    whose goal is gone, and a campaign script's pause is said out loud.
 {
   const peers = [peer(0), peer(1)];
   for (const p of peers) {
@@ -142,7 +142,7 @@ const exchange = peers => {
   const q = [peer(0), peer(1)];
   for (const p of q) p.holds = new Map([[11, new Set([1])]]);
   q[0].watchHolds(0);
-  assert(q[0].messages.some(m => /Waiting for Guest/.test(m)), 'the waiting player is told who holds the galaxy');
+  assert(!q[0].held && !q[0].messages.some(m => /Waiting for/.test(m)), 'another player reading a popup does not stop this one');
   q[0].scriptPauses = 1;
   q[0].holds.clear();
   q[0].watchHolds(5000);

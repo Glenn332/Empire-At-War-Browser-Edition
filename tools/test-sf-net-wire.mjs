@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
+// (a host offers a direct link to a peer it lets in: this one's offer never comes back)
 globalThis.RTCPeerConnection = class {
   createDataChannel(label) {
     return { label, readyState: 'connecting' };
@@ -332,7 +333,8 @@ const records = new Uint8Array(buf, 0, len);
     fireHardpoint: "only a craft no pilot flies fires its hardpoints this way (updateFighterHardpoints)",
     dogfight: 'not with the flight AI on, as in every Starfighter battle',
     firePlainFighter: 'only in a plain RTS battle, never a Starfighter one',
-    pilotHandoverDue: "the host's: its list is filled by kill, which the copy never runs"
+    pilotHandoverDue: "the host's: its list is filled by kill, which the copy never runs",
+    trackStep: "the host's: a tracking missile is sent as a homing shot, and the copy's have no `track`"
   };
   // updateUnit and damage run for the pilot's craft too, from their place-holders
   const UNIT = ['addCredits', 'completeBuild', 'finishConstruction', 'pullPools', 'scan', 'updateCapture', 'updateGarrison', 'updateSelfHeal', 'updateShip', 'updateSwarm', 'updateTurret', 'updateWeapons'];

@@ -17,6 +17,11 @@ const PART = 20000,
 // what a host takes from one joiner: a joiner sends orders and now and then a desync report, never a whole game
 const PEER_MAX_PARTS = 1000,
   PEER_OPEN_PARTS = 2;
+// what all of one sender's unfinished split messages may hold together (one largest message), and how long one may
+// sit without a new piece before it is dropped
+const PARTS_HELD = MAX_PARTS * PART,
+  PEER_PARTS_HELD = PEER_MAX_PARTS * PART,
+  PART_IDLE = 300000;
 // a gated host hears only 'hello' from a peer it has not admitted, and drops it if it isn't admitted in time
 const ADMIT_WAIT = 120000,
   PASSWORD_TRIES = 5;
@@ -109,6 +114,28 @@ export const CHAT_BURST = 5,
 
 export const newGameId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('');
+
+// The key that makes a game code this browser's: the lobby lets only the browser that first hosted a code host it again
+// (so an old invite link can't be taken over). Kept per code, newest 200.
+const OWNER_KEYS = 'swr.mpOwners';
+export function ownerKey(gameId) {
+  let keys = {};
+  try {
+    keys = JSON.parse(localStorage.getItem(OWNER_KEYS) || '{}') || {};
+  } catch {}
+  let key = keys[gameId];
+  if (typeof key !== 'string') {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
+    delete keys[gameId];
+    keys[gameId] = key;
+    const codes = Object.keys(keys);
+    for (const old of codes.slice(0, Math.max(0, codes.length - 200))) delete keys[old];
+    try {
+      localStorage.setItem(OWNER_KEYS, JSON.stringify(keys));
+    } catch {}
+  }
+  return key;
+}
 
 export function ticker(ms, fn) {
   let wk = null;
@@ -403,7 +430,12 @@ export class NetSession extends Emitter {
   open(resolve = null, reject = null) {
     const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
     const url =
-      base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
+      base +
+      (this.token
+        ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token)
+        : this.host
+          ? '&role=host&owner=' + ownerKey(this.gameId)
+          : '&role=join');
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = e => {
       const msg = JSON.parse(e.data);
@@ -520,21 +552,33 @@ export class NetSession extends Emitter {
       const most = !this.host ? MAX_PARTS : this.watchHost ? PEER_PARTS : PEER_MAX_PARTS;
       if (!Number.isInteger(n) || n < 2 || n > most || !Number.isInteger(i) || i < 0 || i >= n) return;
       if (typeof msg.s !== 'string' || msg.s.length > PART) return;
+      const now = Date.now(),
+        mine = k => k.startsWith(from + ':');
+      for (const [k, v] of this.pieces) if (mine(k) && now - v.at > PART_IDLE) this.pieces.delete(k);
       let got = this.pieces.get(key);
       if (!got) {
-        const open = [...this.pieces.keys()].filter(k => k.startsWith(from + ':'));
-        if (open.length >= (this.host ? PEER_OPEN_PARTS : MAX_OPEN_PARTS)) this.pieces.delete(open.shift());
-        // (all of a peer's open split messages together: no more pieces than the largest one message may have)
-        let held = open.reduce((t, k) => t + this.pieces.get(k).n, 0);
-        while (this.watchHost && open.length && held + n > MAX_PARTS) {
-          held -= this.pieces.get(open[0]).n;
-          this.pieces.delete(open.shift());
-        }
-        this.pieces.set(key, (got = { n, have: 0, s: new Array(n) }));
+        const open = [...this.pieces.keys()].filter(mine);
+        if (open.length >= (this.host ? PEER_OPEN_PARTS : MAX_OPEN_PARTS)) this.pieces.delete(open[0]);
+        this.pieces.set(key, (got = { n, have: 0, size: 0, at: now, s: new Array(n) }));
       }
       // each piece once, by its index: a repeated or out-of-range piece can't grow the buffer
       if (got.n !== n || got.s[i] !== undefined) return;
+      // all of this sender's unfinished messages together stay within one largest message: the oldest go first
+      const budget = this.host ? PEER_PARTS_HELD : PARTS_HELD;
+      let held = msg.s.length;
+      for (const [k, v] of this.pieces) if (mine(k)) held += v.size;
+      for (const k of [...this.pieces.keys()].filter(k => mine(k) && k !== key)) {
+        if (held <= budget) break;
+        held -= this.pieces.get(k).size;
+        this.pieces.delete(k);
+      }
+      if (held > budget) {
+        this.pieces.delete(key);
+        return;
+      }
       got.s[i] = msg.s;
+      got.size += msg.s.length;
+      got.at = now;
       if (++got.have < n) return;
       this.pieces.delete(key);
       msg = parse(got.s.join(''));

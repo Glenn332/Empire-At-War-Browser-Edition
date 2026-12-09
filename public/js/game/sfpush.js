@@ -39,6 +39,13 @@ const PUSH_SHARE = 0.5, // the share of battles that have one
   FALL = 4, // once they have met, the two fall: this much faster each second (units a second),
   FALL_MOST = 80, // up to this,
   NOSE_DOWN = -0.75, // pitching over to this (radians), slowly,
+  // (each of the two falls its own way: one a little faster than this and one a little slower, turning and rolling
+  // opposite ways, and pitching over to its own share of NOSE_DOWN)
+  FALL_FAST = [1.08, 1.25],
+  FALL_SLOW = [0.75, 0.92],
+  FALL_TURN = [0.006, 0.016], // radians a second
+  FALL_ROLL = [0.008, 0.02], // radians a second, up to FALL_ROLL_MOST either way
+  FALL_ROLL_MOST = 0.6,
   FALL_BURN = 600, // burning all the way down (their end comes from where they fall: pushFalls)
   DEEP = 3500, // they fall this far below the lowest ship of the battle, and are gone there, out of sight,
   CLEAR = 250, // unless a ship lies below them: then they go only this close above it, and break up there
@@ -495,6 +502,21 @@ export const pushMethods = {
       this.bf2Doom(p, FALL_BURN);
       v.sfNoWreck = p.sfNoWreck = true; // (they leave no wreck: pushFalls)
       P.fallNext = 0;
+      // (each falls its own way: which of them falls faster is rolled; each turns and rolls away from the other, so
+      // the two part rather than meet)
+      const fast = simRandom() < 0.5;
+      [v, p].forEach((u, i) => {
+        const o = i ? v : p,
+          left = Math.cos(u.heading) * (o.y - u.y) - Math.sin(u.heading) * (o.x - u.x) > 0 ? 1 : -1;
+        u.sfFall = {
+          vz: P.vz,
+          k: between(...((i === 0) === fast ? FALL_FAST : FALL_SLOW)),
+          nose: NOSE_DOWN * between(0.7, 1.1),
+          turn: -left * between(...FALL_TURN),
+          rollRate: left * between(...FALL_ROLL),
+          roll: 0
+        };
+      });
     }
   },
 
@@ -527,7 +549,7 @@ export const pushMethods = {
     if (!falling.length) return;
     const below = this.fallBelow([...falling, P.ram]);
     for (const u of falling) {
-      const end = this.fallEnd(u, below, P.vx, P.vy, P.vz);
+      const end = this.fallEnd(u, below, P.vx, P.vy, u.sfFall?.vz ?? P.vz);
       if (!end) continue;
       if (end === 'hit') {
         u.sfDoom.at = this.time; // (breaks up: bf2Burn)
@@ -719,16 +741,24 @@ export const pushMethods = {
           P.vz = Math.max(-FALL_MOST, P.vz - FALL * dt);
         }
       }
+      // (once falling, each at its own pace: sfFall)
+      const fall = u.sfFall;
+      if (fall) fall.vz = Math.max(-FALL_MOST * fall.k, fall.vz - FALL * fall.k * dt);
+      const vz = fall ? fall.vz : P.vz;
       u.x += P.vx * dt;
       u.y += P.vy * dt;
-      u.z = (u.z || 0) + P.vz * dt;
-      u.speed = Math.hypot(P.vx, P.vy, P.vz);
+      u.z = (u.z || 0) + vz * dt;
+      u.speed = Math.hypot(P.vx, P.vy, vz);
       if (u.sfDoom) {
         const me = this.hullHeight(u);
-        // (nose down, the way they fall; never through a planet below)
+        // (nose down, the way they fall, each turning and rolling its own way; never through a planet below)
         u.z = Math.max(u.z || 0, floorAt(w, u.x, u.y) + me.h - me.z0);
-        u.roll = (u.roll || 0) + (u.sfDoom.roll - (u.roll || 0)) * ease(0.2);
-        u.pitch = (u.pitch || 0) + (NOSE_DOWN * (u === P.victim ? 1 : 0.8) - (u.pitch || 0)) * ease(0.12);
+        if (fall) {
+          fall.roll = clamp(fall.roll + fall.rollRate * dt, -FALL_ROLL_MOST, FALL_ROLL_MOST);
+          u.heading = wrap(u.heading + fall.turn * dt);
+        }
+        u.roll = (u.roll || 0) + (u.sfDoom.roll + (fall?.roll || 0) - (u.roll || 0)) * ease(0.2);
+        u.pitch = (u.pitch || 0) + ((fall ? fall.nose : NOSE_DOWN * (u === P.victim ? 1 : 0.8)) - (u.pitch || 0)) * ease(0.12);
       }
     }
     u.going = u.speed > 1;

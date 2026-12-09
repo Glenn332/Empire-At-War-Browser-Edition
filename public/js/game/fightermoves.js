@@ -232,13 +232,14 @@ export class FighterMoves {
         range = sf ? u.maxSpeed * sf.pace * (1 - sf.floor) : 0,
         // (just out of hyperspace, it flies on straight and its turning builds up over ARRIVE_EASE s, never snapping round)
         ease = sf && u.hyperEnd !== undefined ? arriveEase(w.time - u.hyperEnd) : 1;
-      // (and, dealing with a human pilot, at its difficulty's humanTurn share: sfdifficulty.js)
+      // (and, dealing with a human pilot, at its difficulty's humanTurn share, climbing and diving too, and gaining speed
+      // at its humanAccel share: sfdifficulty.js)
       fi[row + F.TURN_RATE] = sf ? sf.yawRate * sfTurnAtSpeed((u.speed || 0) / Math.max(1, u.maxSpeed * sf.pace), sf.floor) * (u.fstate?.fotg?.turnScale ?? 1) * ease : u.turnRate;
       fi[row + F.ACCEL] = u.accel === undefined ? NaN : u.accel;
-      fi[row + F.LIFT] = fly.lift * (w.liftScale || 1) * ease;
+      fi[row + F.LIFT] = fly.lift * (w.liftScale || 1) * ease * (sf ? u.fstate?.fotg?.turnScale ?? 1 : 1);
       fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);
       // (a boost picks up speed faster, as a player's does in sfflight.js)
-      fi[row + F.THRUST] = sf ? range * sf.up * SF_ACCEL * (u.fstate?.boostBlend > 0.05 ? 1.75 : 1) : fly.thrust;
+      fi[row + F.THRUST] = sf ? range * sf.up * SF_ACCEL * (u.fstate?.boostBlend > 0.05 ? 1.75 : 1) * (u.fstate?.fotg?.accelScale ?? 1) : fly.thrust;
       fi[row + F.DECEL] = sf ? range * sf.down : NaN;
       fi[row + F.FLIGHT] = w.starfighterMode || w.fotgAI ? 1 : 0;
       fi[row + F.BANK] = fly.bank;

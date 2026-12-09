@@ -36,7 +36,10 @@ const OVER = 8800, // (the highest and lowest a craft can fly in a Fleet Battle 
   // How near one another ships count as side by side.
   ALIKE = 5200,
   // Fights further off than this show no flak, smoke or craft.
-  PLAIN = 34000;
+  PLAIN = 34000,
+  // How far over a planet or moon under the battle a fight keeps, more than its ships' reach: seen from among them, any
+  // nearer and they seem to skim it.
+  FLOOR_GAP = 2500;
 
 // The layout with battle lines (layBackdrop `lines`): the front runs along y through the middle of the map, the first side's
 // fleet on the low x side of it and the second's on the high one, as their command ships lie (sffleetbattle.js bf2CommandLanes).
@@ -86,7 +89,7 @@ function chance(a, b, c = 0) {
 // only the best-known kinds come side by side, as far as that can be had: rows and stacks of them look made. Past all that a ring of far fights, at every
 // height, closes the view. `seed` is the battle's own, and with it
 // each battle has its ships in other places, and its thick and thin sides, heights and layers. `lengths` are each side's ships'
-// lengths to pick from (units, shortest first), `fame` how often each of them comes (1: as any other), `floors` the planets and moons under the battle ({ x, y, r, top }) and
+// lengths to pick from (units, shortest first), `fame` how often each of them comes (1: as any other), `floors` the planets and moons under the battle ({ x, y, r, top }: balls of radius r) and
 // `solids` the map's other things as balls ({ x, y, z, r }: planets, moons, stations, rocks and the like, wherever they are), which no
 // ship, its drift or the craft about it reaches into. With `lines` it is two fleets facing each other across a front instead (FRONT): the fights are all along that,
 // and behind it each side's ships stand formed up, some of them firing across.
@@ -112,7 +115,7 @@ export function layBackdrop(seed, min, max, { lengths = [SIZES, SIZES], fame = [
   const clear = (x, y, z, reach = 2500) => {
     const more = Math.max(0, reach - 2500);
     if (!(Math.abs(x - cx) > hx + more || Math.abs(y - cy) > hy + more || Math.abs(z) > OVER + more)) return false;
-    for (const f of floors) if (Math.hypot(x - f.x, y - f.y, z - f.top + f.r) < f.r + reach) return false;
+    for (const f of floors) if (Math.hypot(x - f.x, y - f.y, z - f.top + f.r) < f.r + reach + FLOOR_GAP) return false;
     for (const b of blocks) if (Math.hypot(x - b.x, y - b.y, z - b.z) < b.r + reach) return false;
     return true;
   };

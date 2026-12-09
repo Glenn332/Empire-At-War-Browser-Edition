@@ -1,5 +1,5 @@
 import { expansion } from '../edition.js';
-import { topUpGalacticCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
+import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
@@ -418,6 +418,7 @@ export class GalacticGame {
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 20000);
     this.camera.up.set(0, 0, 1);
     lighting.sunColor.value.setRGB(0.5, 0.5, 0.5);
+    lighting.mapLights.value = null;
     lighting.sunSpecular.value.setRGB(1, 1, 1);
     lighting.ambient.value.setRGB(0.05, 0.05, 0.05);
     lighting.fillColor.value.setRGB(0, 0, 0);
@@ -602,8 +603,7 @@ export class GalacticGame {
       !!(this.net && this.pendingBattle?.busy) ||
       !!this.pendingLinkedTactical ||
       this.modeSuspended ||
-      !!this.linkedMission ||
-      !!this.ai?.goals?.selecting
+      !!this.linkedMission
     );
   }
 
@@ -1047,9 +1047,9 @@ export class GalacticGame {
     if (this.storyDialog?.opened) return this.storyDialog.addPopup(request);
     this.storyDialog?.show(request);
   }
-  // In multiplayer a story popup holds the galaxy until its readers close it (holdForDialog). Each frame this checks the
-  // holds still have a reason to be on: a popup this player has to read is kept on screen, a popup nobody can show any
-  // more is closed here, and the other players are told who the galaxy is waiting for.
+  // In multiplayer a story popup is kept for each of its readers until they close it (holdForDialog); the story hears
+  // close_story_dialog once all of them have. Each frame this checks the popups still have a reason to be on: a popup
+  // this player has to read is kept on screen, and a popup nobody can show any more is closed here.
   watchHolds(now = performance.now()) {
     if (!this.setup.net || !this.storyDialog) return;
     const me = this.localPid;
@@ -1057,12 +1057,8 @@ export class GalacticGame {
     this.holdCheckAt = now + 1000;
     const sent = (this.dialogSent ||= new Set()),
       dialog = this.storyDialog;
-    let waitingOn = null;
     for (const [id, waiting] of this.holds || []) {
-      if (!waiting.has(me)) {
-        waitingOn ||= waiting;
-        continue;
-      }
+      if (!waiting.has(me)) continue;
       if (sent.has(id) || dialog.holding?.(id)) continue;
       const request = this.story?.storyGoals?.find(g => g.id === id);
       if (!request) {
@@ -1073,13 +1069,7 @@ export class GalacticGame {
       else dialog.show(request);
     }
     for (const id of sent) if (!this.holds?.has(id)) sent.delete(id);
-    if (waitingOn && !this.holds?.size) waitingOn = null;
-    const who = waitingOn && [...waitingOn].map(i => this.setup.players?.[i]?.name || 'Player').join(', ');
-    if (who && (this.holdToldAt ?? -Infinity) <= now) {
-      this.holdToldAt = now + 15000;
-      this.message(`Waiting for ${who} to read the briefing...`);
-    } else if (!who) this.holdToldAt = -Infinity;
-    if (this.scriptPauses > 0 && !this.holds?.size && (this.scriptPauseToldAt ?? -Infinity) <= now) {
+    if (this.scriptPauses > 0 && (this.scriptPauseToldAt ?? -Infinity) <= now) {
       this.scriptPauseToldAt = now + 15000;
       this.message('The campaign script has paused the galaxy.');
     } else if (!(this.scriptPauses > 0)) this.scriptPauseToldAt = -Infinity;
@@ -2897,12 +2887,17 @@ export class GalacticGame {
     return pid === this.localPid || (!!side(pid) && side(pid) === side(this.localPid));
   }
 
+  // Only a campaign script's pause stops the shared galaxy. A story popup is a window over one player's own screen,
+  // as the pause menu, encyclopedia and event log are in multiplayer: the galaxy runs on while it is read, so
+  // a player who has closed theirs can play while another still reads.
   get held() {
-    return (this.scriptPauses || 0) > 0 || !!this.holds?.size;
+    return (this.scriptPauses || 0) > 0;
   }
   scriptPause(on) {
     this.scriptPauses = Math.max(0, (this.scriptPauses || 0) + (on ? 1 : -1));
   }
+  // Notes which players still have to read a story popup, so it stays up for each of them (watchHolds) and the story
+  // hears close_story_dialog once the last of them has closed it (dialogDone).
   holdForDialog(request, owner) {
     if (!this.setup.net || !request?.id) return;
     const audience = String(this.storyLocal(owner) || '').toUpperCase();
@@ -2911,8 +2906,6 @@ export class GalacticGame {
       .filter(i => i >= 0);
     if (!pids.length) return;
     (this.holds ||= new Map()).set(request.id, new Set(pids));
-    if (!pids.includes(this.localPid))
-      this.message(`Waiting for ${pids.map(i => this.setup.players[i].name || 'Player').join(', ')} to read the briefing...`);
   }
   dialogDone(pid, id) {
     const waiting = this.holds?.get(id);
@@ -3364,7 +3357,8 @@ export class GalacticGame {
       mode: 'space',
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
-      popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.spacePopCap || 0,
+      popCap: g.spacePopCap || 0,
+      popFree: battlePopulationFree(g),
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3664,7 +3658,8 @@ export class GalacticGame {
       mode: 'land',
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
-      popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.landPopCap || 0,
+      popCap: g.landPopCap || 0,
+      popFree: battlePopulationFree(g),
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -4036,6 +4031,7 @@ export class GalacticGame {
       ls = Math.sin(v.yaw || 0);
     lighting.sunDir.value.set(d[0] * lc - d[1] * ls, d[0] * ls + d[1] * lc, d[2]);
     lighting.sunColor.value.setRGB(light.intensity, light.intensity, light.intensity);
+    lighting.mapLights.value = null;
     lighting.sunSpecular.value.setRGB(2 * light.intensity, 2 * light.intensity, 2 * light.intensity);
     for (const key of ['sunDir', 'sunColor', 'sunSpecular']) planetLighting[key].value.copy(lighting[key].value);
     return k;
@@ -4349,7 +4345,8 @@ export class GalacticGame {
     return true;
   }
 
-  // A paused script still handles GUI events in lockstep (a mod may unpause itself for a click); other holds stop it.
+  // A paused script still handles GUI events in lockstep (a mod may unpause itself for a click); other holds (a battle
+  // being fought, a campaign script's pause) stop it.
   // Every machine runs the same ticks, so this stays in step; the pause trial above is single player only.
   updateStoryNet(dt, held) {
     this.story?.update(held ? 0 : dt, false, this.paused || !held ? 1 / LOGIC_FPS : 0);

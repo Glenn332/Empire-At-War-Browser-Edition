@@ -16,6 +16,11 @@ export const ALT_FIRE = {
   ion: { damage: 24, every: 6, heat: 0, size: 1.4, reach: 900, label: 'ION SHOT', tag: 'ION' }
 };
 export const MOST_BOLTS = 4;
+// It is charged: held, then let go (ui.js chargeAlt, releaseAlt). Let go at once it does CHARGE_LEAST of its damage,
+// heat and size; held CHARGE_TIME seconds or more, all of it. AI pilots charge theirs as long (sim.js aiAltFire).
+export const CHARGE_TIME = 1.2,
+  CHARGE_LEAST = 0.35;
+export const chargeShare = charge => CHARGE_LEAST + (1 - CHARGE_LEAST) * Math.min(1, Math.max(0, charge ?? 1));
 
 const isIon = proj => /ION/i.test(proj.name);
 
@@ -40,8 +45,9 @@ export function sfAltFire(u) {
   return u.sfAlt;
 }
 
-// The weapon `u` fires its alternate fire with, as sim.js fireFighterSingle takes one, or null when those guns are gone.
-export function altWeapon(u, kind) {
+// The weapon `u` fires its alternate fire with, charged `charge` (0 to 1), as sim.js fireFighterSingle takes one, or
+// null when those guns are gone.
+export function altWeapon(u, kind, charge = 1) {
   const A = ALT_FIRE[kind];
   let gun = null,
     muzzles = [];
@@ -62,13 +68,14 @@ export function altWeapon(u, kind) {
     proj: gun.proj,
     range: 2100,
     damageType: gun.damageType || gun.proj.str('Damage_Type'),
-    damage: A.damage / muzzles.length,
+    damage: (A.damage * chargeShare(charge)) / muzzles.length,
     inaccuracy: gun.inaccuracy,
     fireSfx: gun.fireSfx,
     muzzles,
     fixed: -1,
     muzzleIndex: 0,
     forward: !u.weapon || u.type.bool('Fires_Forward'),
-    alt: kind
+    alt: kind,
+    altShare: chargeShare(charge)
   };
 }

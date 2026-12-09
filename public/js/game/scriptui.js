@@ -9,6 +9,7 @@ import { setComponentText } from './componenttext.js';
 import { loadALA, animName, frameKeys } from '../ala.js';
 
 const yes = s => /^(true|yes|1)$/i.test(s || '');
+const no = s => /^(false|no|0)$/i.test(String(s || '').trim());
 const token = (c, p) => c?.val(p).trim().split(/\s+/)[0] || '';
 const pair = s =>
   String(s || '')
@@ -17,8 +18,8 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
-// The galaxy map's four display filters; a mod's further B_FILTERS buttons are plain story buttons
-const VIEW_KEYS = /^B_FILTERS[0-3]$/;
+// The galaxy map's four display filters and the command bar's space and planet tabs; a mod's further B_FILTERS buttons are plain story buttons
+const VIEW_KEYS = /^(B_FILTERS[0-3]|B_SPACE_TAB|B_PLANET_TAB)$/;
 function boneButton(matrix, bone, component) {
   const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
     scale = component.num('Scale', 1),
@@ -237,7 +238,7 @@ export class ScriptUI {
             (shell.paints ||= []).push(paint);
             art.appendChild(cv);
           }
-          if (shell.dialog) art.style.pointerEvents = 'auto';
+          if (shell.dialog) (shell.dialogArt ||= []).push(art);
           root.appendChild(art);
         }
         const component = this.comps.get(key);
@@ -269,7 +270,9 @@ export class ScriptUI {
   buildControl(shell, name, mesh) {
     const c = this.comps.get(name),
       s = this.state(name),
-      b = document.createElement('button');
+      b = document.createElement('button'),
+      // a part the data marks Collideable False is a label or picture: it shows, but clicks go through it
+      clickable = !mesh.noCollision && !no(c?.val('Collideable'));
     b.type = 'button';
     b.className = 'script-button';
     b.dataset.control = name;
@@ -289,7 +292,7 @@ export class ScriptUI {
     const hit = document.createElement('span');
     hit.className = 'script-button-hit';
     hit.setAttribute('aria-hidden', 'true');
-    Object.assign(hit.style, { position: 'absolute', inset: '0', pointerEvents: mesh.noCollision ? 'none' : 'auto', clipPath: uiMeshClipPath(mesh) });
+    Object.assign(hit.style, { position: 'absolute', inset: '0', pointerEvents: clickable ? 'auto' : 'none', clipPath: uiMeshClipPath(mesh) });
     const art = document.createElement('span'),
       text = document.createElement('span');
     art.className = 'script-button-art';
@@ -311,7 +314,7 @@ export class ScriptUI {
     if (yes(c.val('Text_Outline'))) text.style.filter = `url(#${this.outline(c.num('Scale', 1))})`;
     b.append(hit, art, text);
     shell.root.appendChild(b);
-    const rec = { name, c, shell, mesh, b, art, text, hover: false };
+    const rec = { name, c, shell, mesh, clickable, b, art, text, hover: false };
     this.controls.set(name, rec);
     b.onpointermove = e => this.hoverAt(e.clientX, e.clientY);
     b.onpointerleave = () => this.setHover(null);
@@ -403,8 +406,8 @@ export class ScriptUI {
       }
     this.apply(key);
     const native = forced && this.nativeControls.get(key);
-    // A script pressing a view-only button (the galaxy map's display filters) for a player's click presses it on that
-    // player's screen only; the other players keep their own filters.
+    // A script pressing a view-only button (the galaxy map's display filters, the command bar's space and planet tabs)
+    // for a player's click presses it on that player's screen only; the other players keep their own filters and tab.
     const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
     const pressNative = () => {
@@ -451,7 +454,7 @@ export class ScriptUI {
     for (const rec of this.controls.values()) {
       const { shell, mesh, name } = rec,
         s = this.state(name);
-      if (!s.visible || !s.enabled || mesh.noCollision || shell.root.hidden || (modal && !shell.dialog)) continue;
+      if (!s.visible || !s.enabled || !rec.clickable || shell.root.hidden || (modal && !shell.dialog)) continue;
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
@@ -539,6 +542,7 @@ export class ScriptUI {
         snapNativeText(shell.root);
         this.repaint(shell);
       }
+      this.refreshDialogBlock(shell);
     }
     if (!rec) {
       for (const el of this.game.ui.root.querySelectorAll('[data-control]'))
@@ -554,6 +558,7 @@ export class ScriptUI {
     const opening = b.hidden && s.visible;
     b.hidden = !s.visible;
     b.disabled = !s.enabled;
+    this.refreshDialogBlock(rec.shell);
     b.setAttribute('aria-pressed', String(s.selected));
     this.paintText(rec, s.text);
     b.setAttribute('aria-label', s.text || b.title || name);
@@ -810,8 +815,26 @@ export class ScriptUI {
     this.play(key, a.frames);
   }
 
+  // A dialog shell holds the screen (the map and the other shells) only while it offers the player something to press:
+  // a shown, enabled part that takes clicks. A dialog shell of pictures and labels alone, such as a mod's news band
+  // kept on screen, leaves the map in play, and its art lets clicks through.
+  refreshDialogBlock(shell) {
+    if (!shell?.dialog) return;
+    const blocking = !shell.root.hidden && this.hasPressablePart(shell);
+    if (shell.blocking === blocking) return;
+    shell.blocking = blocking;
+    for (const art of shell.dialogArt || []) art.style.pointerEvents = blocking ? 'auto' : 'none';
+  }
+  hasPressablePart(shell) {
+    for (const rec of this.controls.values()) {
+      if (rec.shell !== shell || !rec.clickable) continue;
+      const state = this.states.get(rec.name);
+      if (state?.visible && state.enabled) return true;
+    }
+    return false;
+  }
   get modal() {
-    return [...this.shells.values()].some(s => s?.dialog && !s.root.hidden);
+    return [...this.shells.values()].some(shell => shell?.blocking);
   }
   dispose() {
     // a looping animation asks for frames until its run changes: end it, or it keeps the old game alive and drawing

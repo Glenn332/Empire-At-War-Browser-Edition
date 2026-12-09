@@ -685,9 +685,10 @@ export class CockpitView {
     g.font = `bold 13.5px ${MFD_FONT}`;
     const alt = ALT_FIRE[state?.altFire];
     if (alt) {
-      const wait = Math.ceil(state.altWait || 0);
-      g.fillStyle = wait > 0 ? '#9dd4ee' : '#ffe07a';
-      drawFit(g, wait > 0 ? `${alt.label}: ${wait}s` : `${alt.label}: READY`, 536, 143, 212, 13.5, MFD_FONT);
+      const wait = Math.ceil(state.altWait || 0),
+        charge = state.altCharge;
+      g.fillStyle = charge != null ? (charge >= 1 ? '#ffe07a' : '#6bd6ff') : wait > 0 ? '#9dd4ee' : '#ffe07a';
+      drawFit(g, charge != null ? `${alt.label}: ${Math.round(charge * 100)}%` : wait > 0 ? `${alt.label}: ${wait}s` : `${alt.label}: READY`, 536, 143, 212, 13.5, MFD_FONT);
     } else if (state?.canTorp || (state?.torpAmmo ?? 0) > 0) {
       const ordName = state?.ordnanceKind === 'missile' ? 'MISSILES' : 'TORPEDOES';
       const ammoVal = state?.torpAmmo ?? 0;

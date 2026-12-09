@@ -35,6 +35,7 @@ const PAD_ACTIONS = {
   autoLevel: 'FLIGHT_LEVEL',
   cycleThrottle: 'FLIGHT_THROTTLE_UP',
   fireTorp: 'ALT_FIRE',
+  altHeld: 'ALT_FIRE',
   targetLock: 'FLIGHT_TARGET',
   lockNearest: 'FLIGHT_NEAREST',
   toggleCamera: 'FLIGHT_CAMERA',
@@ -206,6 +207,7 @@ export class PlayerFlightInput {
       autoLevel: autoLevelTap || (bNow && this.bHoldTimer < 0.45 && this.bHoldTimer > 0.08),
       cycleThrottle: lbHeld && justPressed(0), // LB + A = Speed Preset
       fireTorp: !lbHeld && justPressed(5), // RB = Fire Proton Torpedo
+      altHeld: !lbHeld && pressed(5), // (RB held: charging the alternate fire)
       heroAbility: lbHeld && justPressed(5), // LB + RB = Hero Ability (Starfighter modes)
       targetLock: !lbHeld && justPressed(6), // LT = Lock Ahead / Nearest
       lockNearest: lbHeld && justPressed(6), // LB + LT = Target Nearest Enemy

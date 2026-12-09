@@ -10,7 +10,7 @@ export const lightCheck = { steps: 0, used: 0 };
 import { addHeat, gunsLocked, gunsRest, heatOf, heatShot, isGun } from './sfheat.js';
 import { floorAt } from './sffloor.js';
 import { crashAI } from './sfcrash.js';
-import { ALT_FIRE, altWeapon, sfAltFire } from './sfaltfire.js';
+import { ALT_FIRE, CHARGE_TIME, altWeapon, sfAltFire } from './sfaltfire.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
@@ -83,7 +83,7 @@ import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { pilotArmor, scatterVsFighter } from './sfshipguns.js';
-import { armOrdnance, boltSize, craftShields, chaseReaches, coverHit, gunSpeed, seekPoint, SEEK_FUSE, SEEK_FUSE_MIN, MISSILE_FIGHTER_DAMAGE, TORPEDO_MIN_RANGE } from './sfordnance.js';
+import { armOrdnance, boltSize, craftShields, chaseReaches, coverHit, gunSpeed, seekPoint, TRACK, SEEK_FUSE, SEEK_FUSE_MIN, MISSILE_FIGHTER_DAMAGE, TORPEDO_MIN_RANGE } from './sfordnance.js';
 import { pastPlace } from './sfhits.js';
 import { normalizeLaunched } from './sfstats.js';
 import { sfSource } from './sffactions.js';
@@ -359,13 +359,18 @@ export function footprintOf(type) {
 }
 
 // A build pad raises what it builds in place. Besides pads without health of their own and types named as pads, any
-// object whose build lists hold under-construction types (Tactical_Buildable_Constructed) is one, such as a mod's
-// orbital turret station that inherits a satellite pad under another name.
+// fixed object whose build lists hold under-construction types (Tactical_Buildable_Constructed) is one, such as a
+// mod's orbital turret station that inherits a satellite pad under another name. A space station or a ship that
+// builds defenses around itself (Alliance Rebellion's stations and construction ships) stays a fighting unit: it
+// can be targeted and it keeps its side in the battle.
+const SHIP_LOCOMOTORS = ['STARSHIP_LOCOMOTOR', 'SIMPLE_SPACE_LOCOMOTOR', 'FIGHTER_LOCOMOTOR'];
 const buildPadTypes = new WeakMap();
+const isSpaceStationType = (type, behaviors) => type.tag.toLowerCase() === 'starbase' || behaviors.has('DUMMY_STAR_BASE');
 export function isBuildPadType(type, behaviors = type.behaviors()) {
   if (type.name.toUpperCase().endsWith('_PAD')) return true;
   if (!behaviors.has('TACTICAL_BUILD_OBJECTS')) return false;
   if (!type.has('Tactical_Health')) return true;
+  if (isSpaceStationType(type, behaviors) || SHIP_LOCOMOTORS.some(locomotor => behaviors.has(locomotor))) return false;
   let pad = buildPadTypes.get(type);
   if (pad === undefined) {
     pad = ['Tactical_Buildable_Objects_Campaign', 'Tactical_Buildable_Objects_Multiplayer'].some(tag =>
@@ -1270,6 +1275,7 @@ export class Unit {
     this.sfFires = undefined;
     this.sfFireWays = undefined;
     this.sfDoom = undefined;
+    this.sfFall = undefined;
     this.sfFocus = undefined;
     this.sfFocusFoe = undefined;
     this.sfScuttled = undefined;
@@ -3242,9 +3248,9 @@ export class World {
     }
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
     for (const p of this.players) if (p.popCapFixed > 0) p.popCap = p.popCapFixed;
-    if (battlePopulationLifted(this)) liftSpacePopulationCaps(this);
     if (!this.campaign) for (const p of this.players) for (const t of p.reinforcements) p.pop += spacePop(t);
     for (const s of this.squads) if (!s.dead && !s.carrier) s.player.pop += s.pop;
+    if (this.cheatFlags) liftSpacePopulationCaps(this);
   }
 
   *selectables() {
@@ -3363,7 +3369,7 @@ export class World {
       return 'Limit reached';
     if (!isUpgradeType(type)) {
       const pop = spacePop(type);
-      if (pop > 0 && p.pop + pop + this.queuedPop(p) > p.popCap) return 'Population cap reached';
+      if (pop > 0 && !battlePopulationLifted(this, p) && p.pop + pop + this.queuedPop(p) > p.popCap) return 'Population cap reached';
     }
     if (p.lockedTech && p.lockedTech.has(type)) return 'Not available';
     // A game mode may hold some types back (Battlefront mode keeps fighter numbers at its quota).
@@ -3385,6 +3391,7 @@ export class World {
   }
 
   queuedPop(p) {
+    if (battlePopulationLifted(this, p)) return 0;
     let c = 0;
     for (const u of this.withQueues()) {
       if (u.player.team !== p.team) continue;
@@ -3531,6 +3538,7 @@ export class World {
   // Population still free on the battlefield. Skirmish counts queued
   // reinforcements in p.pop, a campaign battle does not.
   popRoom(p) {
+    if (battlePopulationLifted(this, p)) return p.popCap;
     let fielded = p.pop;
     if (!this.campaign) for (const t of p.reinforcements) fielded -= spacePop(t);
     return p.popCap - fielded;
@@ -5820,6 +5828,80 @@ export class World {
     return out;
   }
 
+  // A starfighter's missile (sfordnance.js TRACK): it steers at the one craft or ship it is tracking while that stays in
+  // its small cone, and with none looks for one ahead of it now and then.
+  trackStep(p, dt) {
+    const T = p.track;
+    let t = T.t;
+    if (t && (t.dead || inJump(t) || this.jammed(t))) t = T.t = null;
+    if (!t) {
+      if (this.time < T.next) return;
+      T.next = this.time + TRACK.every;
+      if (!(t = T.t = this.trackFind(p))) return;
+    }
+    const dx = t.x - p.x,
+      dy = t.y - p.y,
+      dz = (t.z || 0) - p.z,
+      d = Math.hypot(dx, dy, dz) || 1;
+    if (dx * p.vx + dy * p.vy + dz * p.vz < TRACK.cone * d * p.speed) {
+      T.t = null;
+      T.next = this.time + TRACK.every;
+      return;
+    }
+    const il = 1 / p.speed;
+    turnToward(_p4, p.vx * il, p.vy * il, p.vz * il, dx / d, dy / d, dz / d, TRACK.turn * dt);
+    p.vx = _p4.x * p.speed;
+    p.vy = _p4.y * p.speed;
+    p.vz = _p4.z * p.speed;
+  }
+
+  // The enemy craft or ship in missile p's cone, within TRACK.scan, nearest its line: only the unit grid's cells ahead.
+  trackFind(p) {
+    const units = this.units,
+      ug = this.unitGrid,
+      il = 1 / p.speed,
+      ux = p.vx * il,
+      uy = p.vy * il,
+      uz = p.vz * il,
+      half = TRACK.scan / 2;
+    let best = null,
+      bc = TRACK.cone;
+    const take = o => {
+      if (o.dead || inJump(o) || !o.targetableUnit || o.player.id < 0 || o.player.team === p.team || o.isPad) return;
+      // (an AI pilot's missile takes a pilot only if it was fired at the pilot: so it is one of the few an AI may fire
+      // at a pilot at a time, World.launch)
+      if (o !== p.target && this.isPossessed(o) && !(p.from && this.isPossessed(p.from))) return;
+      const dx = o.x - p.x,
+        dy = o.y - p.y,
+        dz = (o.z || 0) - p.z,
+        d = Math.hypot(dx, dy, dz);
+      if (!(d > 1) || d > TRACK.scan) return;
+      const c = (dx * ux + dy * uy + dz * uz) / d;
+      if (c > bc && !this.jammed(o)) {
+        bc = c;
+        best = o;
+      }
+    };
+    if (!ug || this.unitGridN > units.length) {
+      for (const o of units) take(o);
+      return best;
+    }
+    const mx = p.x + ux * half,
+      my = p.y + uy * half,
+      pad = half + UNIT_PAD,
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((mx - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((mx + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((my - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((my + pad) / UNIT_CELL));
+    for (let ix = x0; ix <= x1; ix++)
+      for (let iy = y0; iy <= y1; iy++) {
+        const l = ug.get(ix * 65536 + iy);
+        if (l) for (const o of l) take(o);
+      }
+    for (let i = this.unitGridN; i < units.length; i++) take(units[i]);
+    return best;
+  }
+
   // Nearest enemy within a homing projectile's scan range; ties go to the earlier unit, as a scan of this.units in order would.
   seekTarget(p) {
     const ug = this.unitGrid,
@@ -7222,7 +7304,7 @@ export class World {
     // A fleet ship's shots are drawn to its size and its gun's class in a starfighter battle (sfshipscale.js); in Fleet
     // Battle a capital ship's laser bolts are drawn 15% smaller, so dense crossfire stays readable.
     const alt = (opts && opts.alt) || null;
-    const vfx = this.starfighterMode ? sfWeaponVfx(shooter, proj) * boltSize(shooter, proj) * (alt ? ALT_FIRE[alt].size : 1) : 1,
+    const vfx = this.starfighterMode ? sfWeaponVfx(shooter, proj) * boltSize(shooter, proj) * (alt ? 1 + (ALT_FIRE[alt].size - 1) * (opts.altShare ?? 1) : 1) : 1,
       trim = this.starfighterMode && !shooter.isFighter && cat === CAT.LASER ? this.starfighterMode.rules.shipLaserSize : 1;
     const fired = {
       id: ++shotIds,
@@ -7287,6 +7369,7 @@ export class World {
       fxSeen: 0,
       laneBolt: !!this.starfighterMode && this.starfighterMode.kind === 'bf2_fleet_battle' && laneShip(shooter)
     };
+    if (opts && opts.trackAt) fired.trackAt = opts.trackAt;
     if (this.starfighterMode) armOrdnance(fired);
     this.addShot(fired);
     const made = (proj._made ??= particleFile(proj.str('Projectile_Object_Creation_Particle')));
@@ -7728,6 +7811,7 @@ export class World {
         p.vz = _p.dz * p.speed;
         if (p.flown >= p.path.total) keep = false;
       } else {
+        if (p.track) this.trackStep(p, dt);
         if (p.homing && (p.target || deflect.length)) {
           const tt = p.target && !this.jammed(p.target) ? p.target : null;
           let wx = p.vx,
@@ -9964,7 +10048,7 @@ export class World {
       // (a craft with no torpedoes or missiles: the same button fires its alternate fire)
       if (alt && D?.battlefront && D.fireTorp && !this.netCopy && !u.cloaked && !sFoilsClosed && !(st.altCd > 0) && !gunsLocked(u, this.time)) {
         const at = D.target && !D.target.dead ? D.target : D.spot;
-        if (at && this.fireAlt(u, alt, at, ALT_FIRE[alt].every)) {
+        if (at && this.fireAlt(u, alt, at, ALT_FIRE[alt].every, D.altCharge ?? 1)) {
           if ((u.spawnProtectUntil || 0) > this.time) u.spawnProtectUntil = 0;
           D.fireTorp = false;
         }
@@ -10024,7 +10108,14 @@ export class World {
                     ? { craft: MISSILE_FIGHTER_DAMAGE, ship: phys.torpCapDmg || 60, turret: phys.torpCapDmg || 60 }
                     : { craft: skillOf(this, u).torpFighterDamage, ship: phys.torpCapDmg || 140, turret: 220 }
                   : null,
-                ...(isMissileShip ? { minSpeed: 540, lockHp: this.starfighterMode && D.targetHp?.alive ? D.targetHp : null } : {})
+                ...(isMissileShip
+                  ? {
+                      minSpeed: 540,
+                      lockHp: this.starfighterMode && D.targetHp?.alive ? D.targetHp : null,
+                      // (it tracks the pilot's locked target while that is in its small cone: sfordnance.js TRACK)
+                      trackAt: D.target && D.target !== D.spot && !D.target.dead && !D.target.free ? (D.target.isSquad ? this.nearestOf(D.target, u) : D.target) : null
+                    }
+                  : {})
               }
             : { range: 2400, damage: torpDmg };
           if (tgt && this.launch(torpProj, u, tgt, hp, x, y, z, torpProj.str('Damage_Type'), null, launchOpts)) {
@@ -10420,15 +10511,15 @@ export class World {
     return this.fireFighterSingle(u, w, target, first);
   }
 
-  // Fires `u`'s alternate fire (sfaltfire.js) at `target`: a bolt from each muzzle at once. It is ready again in `wait`
-  // seconds, and its heat is the guns' own. Returns whether it fired.
-  fireAlt(u, kind, target, wait) {
-    const w = altWeapon(u, kind);
+  // Fires `u`'s alternate fire (sfaltfire.js) at `target`, charged `charge` (0 to 1): a bolt from each muzzle at once. It
+  // is ready again in `wait` seconds, and its heat is the guns' own. Returns whether it fired.
+  fireAlt(u, kind, target, wait, charge = 1) {
+    const w = altWeapon(u, kind, charge);
     if (!w) return false;
     let fired = false;
     for (let i = 0; i < w.muzzles.length; i++) fired = this.fireFighterSingle(u, w, target, i === 0) || fired;
     if (!fired) return false;
-    const heat = ALT_FIRE[kind].heat;
+    const heat = ALT_FIRE[kind].heat * w.altShare;
     u.fstate.altCd = wait;
     this.pilotNote(u, 'sbfAlt', { wait, heat });
     if (heat && addHeat(u, this.time, heat)) this.pilotNote(u, 'sbfGunsHot', {});
@@ -10451,9 +10542,22 @@ export class World {
     if (Math.hypot(t.x - u.x, t.y - u.y, (t.z || 0) - (u.z || 0)) > A.reach + (t.hitRadius || 0)) return;
     const w = altWeapon(u, kind);
     if (!w) return;
+    // (charged as a player's is: begun once it has a shot, let go after its own share of CHARGE_TIME, or when the shot
+    // is gone after some of it; a charge left too long lapses)
+    if (st.altFrom != null && this.time - st.altFrom > CHARGE_TIME + 2) st.altFrom = null;
     const L = leadOf(_p3, u.x, u.y, u.z || 0, t, t.x, t.y, t.z || 0, gunSpeed(u, w.proj) * LOGIC_FPS * 1.55) || t;
-    if (!this.inCone(u, L.x, L.y, L.z || 0, 0.12, 0.12, Infinity)) return;
-    this.fireAlt(u, kind, t, A.every * sk.torpCooldownScale + simRandom() * 2);
+    const lined = this.inCone(u, L.x, L.y, L.z || 0, 0.12, 0.12, Infinity);
+    if (st.altFrom == null) {
+      if (!lined) return;
+      st.altFrom = this.time;
+      st.altFor = CHARGE_TIME * (0.6 + 0.4 * simRandom());
+      return;
+    }
+    const held = this.time - st.altFrom;
+    if (lined ? held < st.altFor : held < CHARGE_TIME * 0.4) return;
+    if (!lined && !this.inCone(u, L.x, L.y, L.z || 0, 0.25, 0.25, Infinity)) return;
+    st.altFrom = null;
+    this.fireAlt(u, kind, t, A.every * sk.torpCooldownScale + simRandom() * 2, held / CHARGE_TIME);
   }
 
   fireFighterSingle(u, w, target, first) {
@@ -10588,8 +10692,8 @@ export class World {
       shotType,
       w.inaccuracy,
       isPlayer || (!aimed && (w.forward ??= u.type.bool('Fires_Forward')))
-        ? { range: shotRange, forward: u.heading, pitch: flown ? p : undefined, aimDir, damage: shotDmg, alt: w.alt }
-        : { range: shotRange, cone: aimed ? craftConeOf(this, u) : this.fireConeOf(u), aimDir, damage: shotDmg, alt: w.alt }
+        ? { range: shotRange, forward: u.heading, pitch: flown ? p : undefined, aimDir, damage: shotDmg, alt: w.alt, altShare: w.altShare }
+        : { range: shotRange, cone: aimed ? craftConeOf(this, u) : this.fireConeOf(u), aimDir, damage: shotDmg, alt: w.alt, altShare: w.altShare }
     );
     if (!ok) return false;
     if (!w.alt && heatShot(this, u, w.proj)) this.pilotNote(u, 'sbfGunsHot', {});

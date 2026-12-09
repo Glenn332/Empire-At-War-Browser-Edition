@@ -1,8 +1,9 @@
 // Cruising in the Starfighter modes: how a craft crosses the battle faster than it fights. Held at full throttle and
 // flying fairly straight, a craft at its ordinary top speed slowly gains more, up to its cruising speed, about twice
 // its top speed. Out of a cruise a boost only brings a craft quickly up to its top speed, never past it: cruising is the
-// one way to go faster. A boost begun in a cruise takes the craft on up to its cruising speed (never past that) as
-// quickly as a boost gains speed anywhere, and lets it turn a little harder before a turn ends the cruise. Firing, a
+// one way to go faster. A boost begun in a cruise takes the craft on past its cruising speed, to `boostOver` times it,
+// as quickly as a boost gains speed anywhere, and lets it turn a little harder before a turn ends the cruise; let go,
+// it settles back to its cruising speed. Firing, a
 // hard turn and any damage each end it, boost or none: the craft quickly drops to its ordinary speed and must wait to
 // cruise again. A strike's bombers (sfEventBomber) never cruise.
 // Part of the battle: pilots' craft, their wingmen and AI craft all go by it (sfflight.js, sfdogfightai.js).
@@ -15,7 +16,9 @@ import { boostClassOf } from './sfdefs.js';
 //          again (seconds)
 //   turn   how hard a turn ends it (a share of the craft's hardest), and `boosted` how hard while boosting
 //   after  how long a craft waits after each thing that ends it (seconds)
+//   boostOver  how far past its cruising speed a boost in a cruise takes it (a share of it)
 export const CRUISE = {
+  boostOver: 1.2,
   gain: { bomber: 1.1, multirole: 1, hero: 1, interceptor: 0.9 },
   cap: 600,
   build: 4,
@@ -63,7 +66,7 @@ export function stepCruise(world, u, dt, { top, from = top, ready, load = 0, boo
   // (boosting, it makes for its cruising speed as fast as its engines take it there; let go, it keeps what it has gained)
   if (c.boosted && !push) c.speed = Math.min(c.speed, Math.max(from, u.speed));
   c.boosted = push;
-  c.speed = push ? most : Math.min(most, Math.max(c.speed, from, boosting ? u.speed : 0) + ((most - top) / CRUISE.build) * dt);
+  c.speed = push ? most * CRUISE.boostOver : Math.min(most, Math.max(c.speed, from, boosting ? u.speed : 0) + ((most - top) / CRUISE.build) * dt);
   return c.speed;
 }
 

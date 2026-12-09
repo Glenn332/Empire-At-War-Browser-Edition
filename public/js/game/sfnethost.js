@@ -48,9 +48,9 @@ export const hostMethods = {
     };
     const addShot = w.addShot;
     w.addShot = function (made) {
-      if (made.from && !made.homing) made.lag = self.pilotOf(made.from)?.delay || 0;
+      if (made.from && !made.homing && !made.track) made.lag = self.pilotOf(made.from)?.delay || 0;
       const shot = addShot.call(this, made);
-      if (self.anyReady() && self.shotOut(made) && made.homing) self.homing.set(made.id, shot);
+      if (self.anyReady() && self.shotOut(made) && (made.homing || made.track)) self.homing.set(made.id, shot);
       return shot;
     };
     // How each homing shot ends: on a ship, or not.
@@ -59,11 +59,11 @@ export const hostMethods = {
       const k = this.strikeAlong,
         hit = this._hitters[struck];
       shotStruck.call(this, p, struck, x0, y0, z0);
-      if (p.homing && self.homing.has(p.id)) self.homingEnds.set(p.id, [x0 + (p.x - x0) * k, y0 + (p.y - y0) * k, z0 + (p.z - z0) * k, hit.id]);
+      if ((p.homing || p.track) && self.homing.has(p.id)) self.homingEnds.set(p.id, [x0 + (p.x - x0) * k, y0 + (p.y - y0) * k, z0 + (p.z - z0) * k, hit.id]);
     };
     const shotEnded = w.shotEnded;
     w.shotEnded = function (p) {
-      if (p.homing && self.homing.has(p.id) && !self.homingEnds.has(p.id)) self.homingEnds.set(p.id, [p.x, p.y, p.z, 0]);
+      if ((p.homing || p.track) && self.homing.has(p.id) && !self.homingEnds.has(p.id)) self.homingEnds.set(p.id, [p.x, p.y, p.z, 0]);
       shotEnded.call(this, p);
     };
     w.flownElsewhere = u => !!this.pilotOf(u);
@@ -202,7 +202,7 @@ export const hostMethods = {
         Math.round(made.damage || 0),
         r3(made.ion || 0),
         made.owner?.id ?? -1,
-        made.homing ? made.id : 0,
+        made.homing || made.track ? made.id : 0,
         made.guide || 0,
         t.free ? r1(t.x) : 0,
         t.free ? r1(t.y) : 0,
@@ -218,7 +218,7 @@ export const hostMethods = {
     const live = new Set(),
       rows = [];
     for (const p of this.world.projectiles) {
-      if (!p.homing || p.dead) continue;
+      if (!(p.homing || p.track) || p.dead) continue;
       const id = p.id;
       if (!this.homing.has(id)) continue;
       live.add(id);

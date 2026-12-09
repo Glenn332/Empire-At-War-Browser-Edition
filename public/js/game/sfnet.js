@@ -94,6 +94,8 @@ export class SfNet {
       // (a pilot whose direct link fails carries on over the relay: net.js fallBack)
       S.watchHost = true;
       this.hookHost();
+      // (pilots already on the relay are offered a direct link again from time to time: net.js retryLater)
+      for (const link of S.links?.values?.() || []) link.retryLater?.();
       this.offs = [
         S.on('message', (from, m) => this.hostMessage(from, m)),
         S.on('join', (p, name) => this.peerOf(p, name)),

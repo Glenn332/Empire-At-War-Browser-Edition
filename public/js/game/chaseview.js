@@ -730,6 +730,9 @@ export class ChaseView {
       _up.crossVectors(_back, _right).normalize();
       _mat.makeBasis(_right, _up, _back);
       _shipQ.setFromRotationMatrix(_mat);
+      // (the hyperspace tunnel runs along the craft, whichever way the camera looks)
+      (this.tunnelQ ||= new THREE.Quaternion()).copy(_shipQ);
+      this.tunnelQAt = this.last;
       const fy = Math.max(-1.75, Math.min(1.75, this.freeYaw));
       const fpitch = Math.max(-0.65, Math.min(1.15, this.freePitch));
       _freeEuler.set(fpitch, fy, 0, 'YXZ');
@@ -1168,7 +1171,8 @@ export class ChaseView {
           float noiseP(vec2 p, float per) {
             vec2 i = floor(p);
             vec2 f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
+            // (quintic: smooth across the cells' edges, so no creases show where they meet)
+            f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
             float x0 = mod(i.x, per);
             float x1 = mod(i.x + 1.0, per);
             float a = hash(vec2(x0, i.y));
@@ -1195,14 +1199,16 @@ export class ChaseView {
             float n3 = noiseP(vec2(xs * 24.0, z * 11.0 - t * 3.4), 24.0);
             float n4 = noiseP(vec2(xs * 48.0, z * 19.0 - t * 4.6), 48.0);
             float wisp = noiseP(vec2(xs * 40.0 + z * 4.0, z * 2.2 - t * 4.2), 40.0);
-            float cloud = clamp(n1 * 0.46 + n2 * 0.27 + n3 * 0.17 + n4 * 0.1, 0.0, 1.0);
-            float fold = 1.0 - abs(2.0 * n3 - 1.0);
+            // (the finest cloud thins out toward the far end, where the narrowing tube would crowd it into streaks)
+            float fine = 1.0 - smoothstep(0.55, 0.95, z);
+            float cloud = clamp(n1 * 0.48 + n2 * 0.28 + (n3 * 0.16 + n4 * 0.08) * fine + (0.24 - 0.24 * fine) * 0.5, 0.0, 1.0);
+            float fold = smoothstep(0.5, 0.85, n3) * fine;
             vec3 deep = vec3(0.02, 0.09, 0.3);
             vec3 mid = vec3(0.16, 0.42, 0.78);
             vec3 pale = vec3(0.7, 0.86, 0.98);
             vec3 col = mix(deep * 0.75, mid, smoothstep(0.3, 0.7, cloud));
             col = mix(col, deep * 0.4, (1.0 - smoothstep(0.22, 0.42, cloud)) * 0.45);
-            col += pale * pow(fold, 5.0) * 0.3 * smoothstep(0.38, 0.72, cloud);
+            col += pale * fold * fold * 0.22 * smoothstep(0.38, 0.72, cloud);
             col += pale * pow(wisp, 3.0) * 0.6 * smoothstep(0.35, 0.8, cloud);
             col += pale * pow(z, 5.0) * 0.9;
             // ...blooming to white near the end of the ride
@@ -1250,11 +1256,23 @@ export class ChaseView {
       });
       // Tapered tunnel around ship/cockpit: rotateX(-PI/2) puts top (+Y, r=38, vUv.y=1) at -Z (front vanishing point)
       // and bottom (-Y, r=125, vUv.y=0) at +Z (around camera/ship).
-      const cylGeo = new THREE.CylinderGeometry(38, 125, 620, 44, 1, true);
+      // (cut finely along and around: a tapered tube in long single faces bends its pattern at each face's diagonal,
+      // which showed as saw-tooth creases in the cloud)
+      const cylGeo = new THREE.CylinderGeometry(38, 125, 620, 96, 48, true);
       cylGeo.rotateX(-Math.PI / 2);
-      cylGeo.translate(0, 0, -290);
+      cylGeo.translate(0, 0, -285);
       const cylMesh = new THREE.Mesh(cylGeo, mat);
       cylMesh.frustumCulled = false;
+      // The same tunnel behind, so looking round or back (free look, the look-behind key, the cinematic cameras) never
+      // shows its open end: mirrored, with its pattern turned round and run backward in time, so its cloud swirls the
+      // same way and rushes past in the same direction as the front's. The two ends cross-fade where they overlap.
+      const rearGeo = cylGeo.clone();
+      rearGeo.scale(1, 1, -1);
+      const ruv = rearGeo.attributes.uv;
+      for (let i = 0; i < ruv.count; i++) ruv.setX(i, 1 - ruv.getX(i));
+      const rearMat = mat.clone();
+      const rearMesh = new THREE.Mesh(rearGeo, rearMat);
+      rearMesh.frustumCulled = false;
 
       // Bright vanishing-point core cap at the far end of the tunnel (fades away first as realspace opens.)
       const capMat = new THREE.ShaderMaterial({
@@ -1284,21 +1302,26 @@ export class ChaseView {
         depthTest: true
       });
       const capGeo = new THREE.CircleGeometry(42, 28);
-      capGeo.translate(0, 0, -598);
+      capGeo.translate(0, 0, -593);
       const capMesh = new THREE.Mesh(capGeo, capMat);
       capMesh.frustumCulled = false;
 
-      group.add(cylMesh, capMesh);
-      group.userData = { mat, capMat };
+      const rearCap = new THREE.Mesh(capGeo.clone().scale(1, 1, -1), capMat);
+      rearCap.frustumCulled = false;
+      group.add(cylMesh, capMesh, rearMesh, rearCap);
+      group.userData = { mat, capMat, rearMat };
       this.hyperTunnel = group;
       scene.add(group);
     }
     if (this.hyperTunnel.parent !== scene) scene.add(this.hyperTunnel);
     this.hyperTunnel.visible = true;
     this.hyperTunnel.position.copy(cam.position);
-    this.hyperTunnel.quaternion.copy(cam.quaternion);
+    // (along the craft while it is flown; the camera's own way otherwise, as on a stale pose)
+    this.hyperTunnel.quaternion.copy(this.tunnelQ && this.tunnelQAt === this.last && isFlightView(this.mode) ? this.tunnelQ : cam.quaternion);
     if (!this.paused) this._hyperTime = (this._hyperTime || 0) + dtR;
     this.hyperTunnel.userData.mat.uniforms.uTime.value = this._hyperTime || 0;
+    this.hyperTunnel.userData.rearMat.uniforms.uTime.value = -(this._hyperTime || 0);
+    this.hyperTunnel.userData.rearMat.uniforms.uHyper.value = hf;
     this.hyperTunnel.userData.mat.uniforms.uHyper.value = hf;
     this.hyperTunnel.userData.capMat.uniforms.uHyper.value = hf;
   }

@@ -15,9 +15,11 @@ export async function loadFengari() {
     return (F = globalThis.fengari);
   }
   if (typeof document === 'undefined') {
-    const m = await import('fengari');
-    installLua50Tables((await import('fengari/src/ltable.js')).default);
-    return (F = m.default || m);
+    // Node (tools and tests) runs the same bundle as the page, with its string and pattern limits
+    const { readFile } = await import('node:fs/promises');
+    new Function('window', await readFile(new URL('../vendor/fengari/fengari-web.js', import.meta.url), 'utf8'))(globalThis);
+    installLua50Tables(globalThis.fengariLtable);
+    return (F = globalThis.fengari);
   }
   await new Promise((res, rej) => {
     const s = document.createElement('script');
@@ -32,6 +34,15 @@ export async function loadFengari() {
 
 // constructor, __proto__, __defineGetter__ and the like lead from an engine object to Function: never hand them to Lua
 const jsInternal = (u, key) => key === 'constructor' || key === '__proto__' || (key in Object.prototype && u[key] === Object.prototype[key]);
+// What Lua may read off an engine object: its own members, never one whose name starts with _ (the engine's own
+// fields such as __entity and __type hold the raw game objects behind the wrapper), and nothing it inherits.
+// The engine's script functions all have plain names (Get_Owner, Is_Valid).
+const scriptKey = (u, key) =>
+  typeof key === 'string' && key !== '' && key[0] !== '_' && !jsInternal(u, key) && Object.prototype.hasOwnProperty.call(u, key);
+const plainObject = v => {
+  const p = Object.getPrototypeOf(v);
+  return p === Object.prototype || p === null;
+};
 
 export class LuaRef {
   constructor(vm, ref) {
@@ -131,6 +142,8 @@ export class LuaVM {
     // counts yields that wait for a module file to arrive (the engine's require never waits)
     this.requireWaits = 0;
     this.chunkCount = 0;
+    // the text of every chunk this VM compiled, by chunk name: a restored save's functions are checked against it
+    this.chunkText = new Map();
     this.origins = new WeakMap();
     this.envInfo = new WeakMap();
     this.loadedInfo = new WeakMap();
@@ -208,8 +221,13 @@ export class LuaVM {
     set('__index', L2 => {
       const u = lua.lua_touserdata(L2, 1),
         key = lua.lua_type(L2, 2) === lua.LUA_TSTRING ? lua.lua_tojsstring(L2, 2) : null;
-      let v = u && key !== null && !jsInternal(u, key) ? u[key] : undefined;
+      let v = u && scriptKey(u, key) ? u[key] : undefined;
       if (v === undefined && u && key !== null && typeof u.__missing === 'function') v = u.__missing(key);
+      // a value that is not a function or an engine object reaches Lua as data only (see pushData)
+      if (v !== null && typeof v === 'object' && !(v instanceof LuaRef) && !v.__wrap) {
+        this.pushData(v, L2);
+        return 1;
+      }
       if (typeof v === 'function') {
         const g = v.__raw ? this.raw(v, key, u) : this.fn(v, key, u);
         g.__obj = u;
@@ -238,7 +256,7 @@ export class LuaVM {
   }
 
   member(u, key) {
-    let v = jsInternal(u, key) ? undefined : u[key];
+    let v = scriptKey(u, key) ? u[key] : undefined;
     if (v === undefined && typeof u.__missing === 'function') v = u.__missing(key);
     if (typeof v !== 'function') throw new Error('an engine object has no function ' + key);
     const g = v.__raw ? this.raw(v, key, u) : this.fn(v, key, u);
@@ -324,6 +342,8 @@ export class LuaVM {
     else if (typeof v === 'function') lua.lua_pushjsfunction(L, v.__raw ? this.raw(v) : this.fn(v));
     else if (v instanceof LuaRef) lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, v.ref);
     else if (v.__wrap) lua.lua_pushlightuserdata(L, v);
+    // a class instance (a Map, a game object) is never copied with its functions: only its data reaches Lua
+    else if (!Array.isArray(v) && !plainObject(v)) this.pushData(v, L);
     else if (Array.isArray(v)) {
       lua.lua_createtable(L, v.length, 0);
       v.forEach((x, i) => {
@@ -337,6 +357,41 @@ export class LuaVM {
         this.push(v[k], L);
         lua.lua_setfield(L, -2, this.str(k));
       }
+    }
+  }
+
+  // A JS value as plain Lua data: numbers, strings, booleans, engine objects and Lua values, in tables for lists and
+  // records; functions and objects of other kinds are left out. What a script reads off an engine object's fields, or
+  // gets back as a class instance, can't hand it a function the engine never meant scripts to call.
+  pushData(v, L = this.L, depth = 0) {
+    const lua = this.lua;
+    if (v === null || v === undefined || typeof v === 'function' || typeof v === 'symbol' || typeof v === 'bigint') {
+      lua.lua_pushnil(L);
+      return;
+    }
+    if (typeof v !== 'object' || v instanceof LuaRef || v.__wrap) {
+      this.push(v, L);
+      return;
+    }
+    lua.lua_checkstack(L, 3);
+    if (depth > 6 || (!Array.isArray(v) && !plainObject(v))) {
+      lua.lua_newtable(L);
+      return;
+    }
+    if (Array.isArray(v)) {
+      lua.lua_createtable(L, v.length, 0);
+      v.forEach((x, i) => {
+        this.pushData(x, L, depth + 1);
+        lua.lua_rawseti(L, -2, i + 1);
+      });
+      return;
+    }
+    lua.lua_newtable(L);
+    for (const k of Object.keys(v)) {
+      const x = v[k];
+      if (typeof x === 'function') continue;
+      this.pushData(x, L, depth + 1);
+      lua.lua_setfield(L, -2, this.str(k));
     }
   }
 
@@ -375,7 +430,9 @@ export class LuaVM {
           const kt = lua.lua_type(L, -2),
             key = kt === lua.LUA_TNUMBER ? lua.lua_tonumber(L, -2) : kt === lua.LUA_TSTRING ? lua.lua_tojsstring(L, -2) : null;
           if (key !== null) {
-            obj[key] = this.get(-1, L, depth + 1);
+            // a table key named __proto__ is kept as data, never made the record's prototype
+            if (key === '__proto__') Object.defineProperty(obj, key, { value: this.get(-1, L, depth + 1), enumerable: true, writable: true, configurable: true });
+            else obj[key] = this.get(-1, L, depth + 1);
             n++;
             if (typeof key !== 'number') list = false;
           } else (other ||= []).push(this.get(-1, L, depth + 1));
@@ -405,6 +462,7 @@ export class LuaVM {
 
   exec(src, name) {
     const { lua, aux, L } = this;
+    this.chunkText.set('=' + name, src);
     if (
       aux.luaL_loadbuffer(L, this.str(src), null, this.str('=' + name)) !== lua.LUA_OK ||
       this.guarded(L, () => lua.lua_pcall(L, 0, 0, 0)) !== lua.LUA_OK
@@ -501,6 +559,7 @@ export class LuaVM {
   load(src, name, env, L = this.L) {
     const { lua, aux } = this;
     const made = (this.compiled ||= new Map()).get(src);
+    this.chunkText.set('@' + name, src);
     if (made) {
       if (aux.luaL_loadbuffer(L, made, made.length, this.str('@' + name)) !== lua.LUA_OK) {
         const msg = lua.lua_tojsstring(L, -1);
@@ -559,6 +618,39 @@ export class LuaVM {
       pr.p.forEach((c, i) => walk(c, path + '.' + i));
     };
     walk(closure.p, '');
+  }
+
+  // The text a chunk name stands for: one this VM compiled, else the script file of that name. undefined while the
+  // file is still being read, null when there is none.
+  chunkSource(chunk) {
+    if (this.chunkText.has(chunk)) return this.chunkText.get(chunk);
+    if (typeof chunk !== 'string' || chunk[0] !== '@') return null;
+    const name = chunk.slice(1),
+      key = name
+        .replace(/\.lua$/i, '')
+        .replace(/[\\.]/g, '/')
+        .toUpperCase();
+    let src = this.source(key);
+    if (src === null && key !== name) src = this.source(name);
+    return src;
+  }
+
+  // The function prototype a chunk compiles to here, compiled as load() and exec() do. undefined while its file is
+  // still being read, null when there is no such chunk or it doesn't compile.
+  chunkProto(chunk) {
+    const src = this.chunkSource(chunk);
+    if (typeof src !== 'string') return src;
+    const { lua, aux, L } = this,
+      top = lua.lua_gettop(L);
+    try {
+      if (chunk[0] === '@') this.load(src, chunk.slice(1), (this.spare ??= this.environment()));
+      else if (aux.luaL_loadbuffer(L, this.str(src), null, this.str(chunk)) !== lua.LUA_OK) return null;
+      return L.stack[L.top - 1].value?.p || null;
+    } catch {
+      return null;
+    } finally {
+      lua.lua_settop(L, top);
+    }
   }
 
   compile(src, name) {

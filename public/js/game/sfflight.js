@@ -27,6 +27,10 @@ export function setPlayerZLeash(wide = 0) {
   Z_LEASH_MIN = wide ? -wide : -340;
   Z_LEASH_MAX = wide ? wide : 360;
 }
+// Where the piloted craft's ceiling and floor are (the HUD warns as it reaches one: ui.js zEdge).
+export function playerZLeash() {
+  return [Z_LEASH_MIN, Z_LEASH_MAX];
+}
 
 const _bfEuler = new THREE.Euler(0, 0, 0, 'ZXY');
 const _bfDq = new THREE.Quaternion();
@@ -209,7 +213,8 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
         boosting: !!D.boost,
         firing: (D.firing && !effectiveSFoilsClosed) || !!D.fireTorp
       });
-      pace = Math.min(Math.max(cruiseSpeed(u, maxPace), fullPace), Math.max(pace, cruising));
+      // (a boost in a cruise goes past the cruising speed: sfcruise.js boostOver)
+      pace = Math.min(Math.max(cruiseSpeed(u, maxPace), fullPace, cruising), Math.max(pace, cruising));
     }
     pace = Math.max(minPace, pace * (1 - turnBleed) * (1 - FLIGHT_WEIGHT.drag * Math.min(1, slide / FLIGHT_WEIGHT.most)));
     st.collCalmTimer = Math.max(0, (st.collCalmTimer || 0) - dt);

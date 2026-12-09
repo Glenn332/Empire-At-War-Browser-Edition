@@ -122,6 +122,8 @@ export function restoreMode(game, pid, faction, raise) {
   if (views.modeOf === undefined || views.modeOf === pid || !flags?.length) return;
   raise(flags);
   views.modeOf = pid;
+  // the scripts answer these flags as they answer a filter click: by swapping the markers at the selected planet
+  views.clicked = true;
 }
 
 // The planets a player last selected or zoomed into.
@@ -182,13 +184,24 @@ export function markerSpawned(game, record, faction, planet) {
   learnType(game, views, name, planet.index);
 }
 
+// Besides a type moved to another planet and a swap in answer to a click, a type also counts once the scripts take
+// another player's marker of it off a planet and place it again at that same planet for the acting player in the same
+// galaxy step: both players hold that planet, and the scripts answered this player's selection there.
 function learnType(game, views, name, planetIndex) {
   const known = (views.markerTypes ||= []),
     now = game.galaxy.time || 0;
   if (
     !known.includes(name) &&
     (views.removed || []).some(
-      ([index, type, at]) => (type === name && index !== planetIndex) || (views.clicked && at === now && known.includes(type))
+      ([index, type, at, viewer]) =>
+        (type === name && index !== planetIndex) ||
+        (views.clicked && at === now && known.includes(type)) ||
+        (type === name &&
+          index === planetIndex &&
+          at === now &&
+          Number.isInteger(viewer) &&
+          viewer !== views.actor &&
+          heldPlanets(views, viewer).includes(planetIndex))
     )
   )
     known.push(name);
@@ -218,7 +231,7 @@ export function markerDespawned(game, record, planet) {
   if (!views) return;
   // markers taken off since the latest player action
   if (views.removed && views.removed.length < 64)
-    views.removed.push([planet.index, record.type.name.toUpperCase(), game.galaxy.time || 0]);
+    views.removed.push([planet.index, record.type.name.toUpperCase(), game.galaxy.time || 0, record.viewer ?? null]);
   if (!Number.isInteger(record.viewer)) return;
   startChange(views);
   if (views.actor === record.viewer) {
