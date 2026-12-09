@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { LuaPersist } from '../luapersist.js';
+import { LuaPersist, joinedGame } from '../luapersist.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { EngineHash } from './enginehash.js';
 
@@ -11,6 +11,7 @@ export const STORY_SAVE_VERSION = 1;
 
 export function installPersistence(host) {
   const persist = (host.persist = new LuaPersist(host.vm));
+  persist.checkCode = () => joinedGame(host.game?.setup);
   host.envOwners = new WeakMap();
   persist.hooks.describe = o => describeObject(host, o);
   persist.hooks.resolve = d => resolveObject(host, d);
@@ -368,6 +369,11 @@ export async function restoreStory(host, data) {
   const vm = host.vm,
     persist = host.persist;
   if (data.v !== STORY_SAVE_VERSION) throw new Error('this save was written by another version of the story');
+  if (persist.checkCode()) {
+    // the scripts the saved functions come from are read before the save is checked against them
+    for (const chunk of persist.chunksOf(data.lua)) vm.chunkSource(chunk);
+    while (host.pending?.size) await Promise.all([...host.pending.values()]);
+  }
   host.time = data.time;
   host.scriptLead = +data.scriptLead || 0;
   host.serviceTime = data.serviceTime;

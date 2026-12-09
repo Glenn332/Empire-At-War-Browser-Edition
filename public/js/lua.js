@@ -133,6 +133,8 @@ export class LuaVM {
     // counts yields that wait for a module file to arrive (the engine's require never waits)
     this.requireWaits = 0;
     this.chunkCount = 0;
+    // the text of every chunk this VM compiled, by chunk name: a restored save's functions are checked against it
+    this.chunkText = new Map();
     this.origins = new WeakMap();
     this.envInfo = new WeakMap();
     this.loadedInfo = new WeakMap();
@@ -407,6 +409,7 @@ export class LuaVM {
 
   exec(src, name) {
     const { lua, aux, L } = this;
+    this.chunkText.set('=' + name, src);
     if (
       aux.luaL_loadbuffer(L, this.str(src), null, this.str('=' + name)) !== lua.LUA_OK ||
       this.guarded(L, () => lua.lua_pcall(L, 0, 0, 0)) !== lua.LUA_OK
@@ -503,6 +506,7 @@ export class LuaVM {
   load(src, name, env, L = this.L) {
     const { lua, aux } = this;
     const made = (this.compiled ||= new Map()).get(src);
+    this.chunkText.set('@' + name, src);
     if (made) {
       if (aux.luaL_loadbuffer(L, made, made.length, this.str('@' + name)) !== lua.LUA_OK) {
         const msg = lua.lua_tojsstring(L, -1);
@@ -561,6 +565,39 @@ export class LuaVM {
       pr.p.forEach((c, i) => walk(c, path + '.' + i));
     };
     walk(closure.p, '');
+  }
+
+  // The text a chunk name stands for: one this VM compiled, else the script file of that name. undefined while the
+  // file is still being read, null when there is none.
+  chunkSource(chunk) {
+    if (this.chunkText.has(chunk)) return this.chunkText.get(chunk);
+    if (typeof chunk !== 'string' || chunk[0] !== '@') return null;
+    const name = chunk.slice(1),
+      key = name
+        .replace(/\.lua$/i, '')
+        .replace(/[\\.]/g, '/')
+        .toUpperCase();
+    let src = this.source(key);
+    if (src === null && key !== name) src = this.source(name);
+    return src;
+  }
+
+  // The function prototype a chunk compiles to here, compiled as load() and exec() do. undefined while its file is
+  // still being read, null when there is no such chunk or it doesn't compile.
+  chunkProto(chunk) {
+    const src = this.chunkSource(chunk);
+    if (typeof src !== 'string') return src;
+    const { lua, aux, L } = this,
+      top = lua.lua_gettop(L);
+    try {
+      if (chunk[0] === '@') this.load(src, chunk.slice(1), (this.spare ??= this.environment()));
+      else if (aux.luaL_loadbuffer(L, this.str(src), null, this.str(chunk)) !== lua.LUA_OK) return null;
+      return L.stack[L.top - 1].value?.p || null;
+    } catch {
+      return null;
+    } finally {
+      lua.lua_settop(L, top);
+    }
   }
 
   compile(src, name) {
