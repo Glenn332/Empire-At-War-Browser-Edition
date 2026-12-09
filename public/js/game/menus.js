@@ -117,6 +117,8 @@ const FULLSCREEN_MOUSE_TIP =
   'Keeps the mouse inside the game so it cannot slip onto another monitor: in fullscreen, and in the desktop app in a window too. Esc or Alt+Tab frees it.';
 const FRAME_CAP_TIP =
   'Draws the galaxy map and battles at most 60 times a second instead of at the screen refresh rate, which cuts graphics card load on fast monitors and laptops. The battle behind the main menu draws at most 30 times a second either way.';
+const APP_VSYNC_TIP =
+  'Draws at most once per screen refresh, in step with the screen. Off, battles draw as fast as the graphics card allows, which can stutter badly on built-in graphics. Takes effect when the app restarts.';
 const EDGE_PAN_TIP = 'Moving the mouse against the edge of the screen pans the camera, in space and land battles and on the galaxy map.';
 
 // Where the added keyboard rows go on a keyboard options page: the two columns of the page's own key boxes, the
@@ -290,17 +292,18 @@ export class Menus {
     this.choose(`This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`, () => startReplay(replay));
   }
 
-  async choose(text, yes) {
+  // yesLabel/noLabel: the two buttons' text; yesWithoutDialog: whether yes still happens when the dialog is missing
+  async choose(text, yes, { yesLabel = null, noLabel = null, yesWithoutDialog = true } = {}) {
     const dlg = await this.push('IDD_DIALOG_BOX');
     if (!dlg) {
-      yes();
+      if (yesWithoutDialog) yes();
       return;
     }
     dlg.setText('IDC_CAPTION', text);
     for (const id of ['IDC_DIALOG_CLOSE_BUTTON', 'IDC_USER_TEXT_STRING_1', 'IDC_USER_TEXT_STRING_2', 'IDC_USER_TEXT_STRING_3', 'IDC_DIALOG_BOX_BUTTON_CENTER'])
       dlg.show(id, false);
-    dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', T('TEXT_BUTTON_YES', 'Yes'));
-    dlg.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', T('TEXT_BUTTON_NO', 'No'));
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', yesLabel || T('TEXT_BUTTON_YES', 'Yes'));
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', noLabel || T('TEXT_BUTTON_NO', 'No'));
     dlg.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => {
       this.pop();
       yes();
@@ -1037,12 +1040,18 @@ export class Menus {
   }
 
   async video() {
-    const win = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG')?.controls.find(c => c.id === 'IDC_WINDOWED_MODE');
-    const dlg = await this.push(
-      'IDD_VIDEO_OPTIONS_DIALOG',
-      win ? { extra: [checkBox('IDC_FULLSCREEN_MOUSE_CAPTURE', win.x, win.y + 22, win.w + 40, win.h)] } : undefined
-    );
+    const controls = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG')?.controls,
+      win = controls?.find(c => c.id === 'IDC_WINDOWED_MODE'),
+      wide = controls?.find(c => c.id === 'IDC_WIDESCREEN'),
+      vsync = inApp() ? await appVsync() : null;
+    // the desktop app's VSync sits under Widescreen, as Capture the mouse sits under Windowed Mode
+    const extra = [
+      ...(win ? [checkBox('IDC_FULLSCREEN_MOUSE_CAPTURE', win.x, win.y + 22, win.w + 40, win.h)] : []),
+      ...(vsync && wide ? [checkBox('IDC_APP_VSYNC', wide.x, wide.y + 22, wide.w, wide.h)] : [])
+    ];
+    const dlg = await this.push('IDD_VIDEO_OPTIONS_DIALOG', extra.length ? { extra } : undefined);
     if (!dlg) return;
+    if (vsync && wide) this.appVsyncBox(dlg, vsync);
     const was = { ...gfx },
       wasCapture = fullscreenCapture(),
       wasHardware = hardwareMouse();
@@ -1156,6 +1165,26 @@ export class Menus {
       if (fullscreenCapture() !== wasCapture) setFullscreenCapture(wasCapture);
       if (hardwareMouse() !== wasHardware) setHardwareMouse(wasHardware);
       this.pop();
+    });
+  }
+
+  // The desktop app's VSync box: saved at once, used from the next start of the app, which it offers to do now.
+  appVsyncBox(dlg, vsync) {
+    const label = saved => (saved === vsync.running ? 'VSync' : 'VSync (after a restart)');
+    dlg.setText('IDC_APP_VSYNC', label(vsync.vsync));
+    const box = dlg.ctl('IDC_APP_VSYNC');
+    if (box) box.title = APP_VSYNC_TIP;
+    dlg.check('IDC_APP_VSYNC', vsync.vsync, async on => {
+      const saved = await setAppVsync(on);
+      if (!saved) return;
+      vsync.vsync = saved.vsync;
+      dlg.setText('IDC_APP_VSYNC', label(saved.vsync));
+      if (saved.vsync === saved.running) return;
+      this.choose(
+        'VSync changes when the app restarts. Restart now? A battle or galaxy in progress ends without being saved.',
+        restartApp,
+        { yesLabel: 'Restart now', noLabel: 'Later', yesWithoutDialog: false }
+      );
     });
   }
 
@@ -1431,4 +1460,21 @@ export class Menus {
       show();
     });
   }
+}
+
+// The desktop app's VSync setting: { vsync: saved in settings.json, running: what this run of the app started with }
+async function appVsync() {
+  return fetch('api/vsync')
+    .then(response => (response.ok ? response.json() : null))
+    .catch(() => null);
+}
+
+async function setAppVsync(on) {
+  return fetch('api/vsync?set=' + (on ? 'on' : 'off'), { method: 'POST', headers: { 'x-swr': '1' } })
+    .then(response => (response.ok ? response.json() : null))
+    .catch(() => null);
+}
+
+function restartApp() {
+  fetch('api/restart', { method: 'POST', headers: { 'x-swr': '1' } }).catch(() => {});
 }

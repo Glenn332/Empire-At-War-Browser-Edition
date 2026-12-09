@@ -32,6 +32,8 @@ use std::sync::{Arc, Mutex, RwLock};
 static CURSOR_GRAB: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static TASKBAR_FULL: AtomicBool = AtomicBool::new(false);
+// whether this run started the webview without its frame limit and vsync (settings.json "uncapped")
+static STARTED_UNCAPPED: AtomicBool = AtomicBool::new(false);
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use vfs::{Game, View};
@@ -482,6 +484,13 @@ impl Server {
         Ok(())
     }
 
+    // only the one key: no rescan of the game and mod folders, as a full settings change does
+    fn set_uncapped(&self, uncapped: bool) {
+        let mut st = self.state.write().unwrap();
+        st.settings.uncapped = uncapped;
+        st.settings.save();
+    }
+
     fn channel(&self, set: Option<&str>) -> Result<serde_json::Value, String> {
         match set {
             Some("nightly") => {
@@ -515,7 +524,9 @@ impl Server {
             || p == "/api/update/install"
             || p == "/api/pick-folder"
             || p == "/api/save-report"
-            || (p == "/api/channel" && arg("set").is_some());
+            || (p == "/api/channel" && arg("set").is_some())
+            || (p == "/api/vsync" && arg("set").is_some())
+            || p == "/api/restart";
         if changes
             && (req.method() != tauri::http::Method::POST || req.headers().get("x-swr").is_none())
         {
@@ -659,6 +670,32 @@ impl Server {
                 Ok(info) => json(&info),
                 Err(error) => text(400, &error),
             };
+        }
+        // the Video options' VSync box: what settings.json holds and what this run started with (the webview takes
+        // the switch only when the app starts)
+        if p == "/api/vsync" {
+            if let Some(set) = arg("set") {
+                let vsync = match set.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return text(400, "set=on or set=off"),
+                };
+                self.set_uncapped(!vsync);
+            }
+            let saved = self.state.read().unwrap().settings.uncapped;
+            return json(&serde_json::json!({
+                "vsync": !saved,
+                "running": !STARTED_UNCAPPED.load(Ordering::Relaxed),
+            }));
+        }
+        if p == "/api/restart" {
+            let app = app.clone();
+            // answer the page first, then start the app again
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                app.restart();
+            });
+            return json(&serde_json::json!({ "restarting": true }));
         }
         if p == "/api/app" {
             let i = app.package_info();
@@ -981,6 +1018,7 @@ pub fn run() {
         .then(|| here.join("..").join("..").join("Star Wars Empire at War"))
         .filter(|d| setup::is_game(d));
     let settings = Settings::load();
+    STARTED_UNCAPPED.store(settings.uncapped, Ordering::Relaxed);
     let flags = format!(
         "{TAURI_ARGS}{}",
         if settings.uncapped {
