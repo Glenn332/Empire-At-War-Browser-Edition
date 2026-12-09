@@ -21,6 +21,8 @@ export const ofKind = (e, want) => {
   return want.some(k => t.categories().has(k) || names.includes(k));
 };
 const unset = e => {
+  // a land squad a plan left on guard is free for the free store and the next plan, as a unit the free store posted
+  if (e && e.post) e.fsKind = 'guard';
   if (e)
     for (const b of bodies(e)) {
       if (b && b.prioSet) b.prioSet = undefined;
@@ -1202,6 +1204,14 @@ export class Plans {
         );
       case 'gone':
         return this.block(() => gone(r.x) || !alive().length, undefined, r, born);
+      case 'post':
+        // a guard of a position is under way until each squad stands at its post (or has left it to fight)
+        return this.block(
+          () => alive().every(e => !e.post || !!e.foe || (dist(e, e.post) < 120 && !e.members.some(u => u.path && u.path.length))),
+          undefined,
+          r,
+          born
+        );
       case 'move':
         return this.block(
           () => {
@@ -1804,6 +1814,11 @@ export class Plans {
       if (kind === 'guard' && t && !gone(t)) {
         host.cmd.guard(us, t);
         return this.waitFor({ f, k: 'gone', x: t });
+      }
+      // a position is guarded where it is: the force goes there and holds it
+      if (kind === 'guard' && !t && at && host.land) {
+        host.cmd.guard(us, null, 0, at);
+        return this.waitFor({ f, k: 'post' });
       }
       const spot = at || { x: t.x, y: t.y };
       host.cmd.move(us, spot.x, spot.y, !!attack, !attack);
