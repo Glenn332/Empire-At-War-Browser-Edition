@@ -79,4 +79,55 @@ refused('return string.find(string.rep("a", 26), string.rep("a*", 26) .. "b")', 
 refused('for w in string.gmatch(string.rep("a", 40), string.rep("a*", 20) .. "b") do end', /pattern too complex/, 'a backtracking gmatch');
 assert.equal(value('return (string.gsub(string.rep("ab", 50000), "a(b)", "%1"))'), 'b'.repeat(50000), 'ordinary gsub over 100k chars');
 assert.equal(value('return select(2, string.gsub(string.rep("word ", 200000), "%a+", ""))'), 200000, 'ordinary pattern over 1M chars');
+
+// an engine object hands Lua only its script functions: not its own fields that lead to raw game objects, not what it
+// inherits, and data fields only as data, with no function of the page in them
+let reached = 0;
+const secret = () => (reached++, 'page');
+class Shell {
+  Inherited() {
+    return secret();
+  }
+}
+const engine = Object.assign(new Shell(), {
+  __wrap: true,
+  __name: 'Unit',
+  __entity: { world: { send: secret } },
+  _hidden: secret,
+  Get_Id: () => 7,
+  Data: { list: [1, 2, { deep: secret, n: 3 }], call: secret, name: 'x' },
+  Thing: new Map([['a', secret]]),
+  Get_Map: () => new Map([['a', 1]]),
+  Get_World: () => ({ send: secret, n: 1 })
+});
+const benv = vm.environment({ U: engine });
+const bvalue = code => {
+  assert.equal(vm.run(`function Probe() ${code} end`, 'probe', benv), null);
+  const r = vm.call(benv, 'Probe');
+  assert.ok(r.ok, r.error);
+  return r.value;
+};
+assert.equal(bvalue('return U.Get_Id()'), 7, 'a script function');
+assert.equal(bvalue('return U.__entity'), undefined, 'an engine field holding a game object');
+assert.equal(bvalue('return U._hidden'), undefined, 'a field whose name starts with _');
+assert.equal(bvalue('return U.Inherited'), undefined, 'an inherited method');
+assert.equal(bvalue('return U.constructor'), undefined, 'the constructor');
+assert.equal(bvalue('return U.toString'), undefined, 'Object.prototype');
+assert.equal(bvalue('return type(U.Data.call)'), 'nil', 'a function in a data field');
+assert.equal(bvalue('return type(U.Data.list[3].deep)'), 'nil', 'a function deep in a data field');
+assert.equal(bvalue('return U.Data.list[3].n + U.Data.list[2] .. U.Data.name'), '5x', 'the data itself');
+assert.equal(bvalue('return next(U.Thing) == nil and next(U.Get_Map()) == nil'), true, 'a Map is no way in');
+assert.equal(bvalue('local w = U.Get_World() return type(w.send) == "function" and w.n'), 1, 'a record the engine builds keeps its functions');
+{
+  let got;
+  const probe = vm.environment({ Take: t => ((got = t), 0) });
+  vm.run('function P() return Take({ __proto__ = { polluted = 1 }, a = 1 }) end', 'p', probe);
+  vm.call(probe, 'P');
+  assert.equal(Object.getPrototypeOf(got), Object.prototype, 'a __proto__ key stays data');
+  assert.equal(got.polluted, undefined);
+  assert.deepEqual(got.__proto__, { polluted: 1 });
+}
+assert.throws(() => vm.member(engine, '__entity'), /no function/);
+assert.throws(() => vm.member(engine, 'Inherited'), /no function/);
+assert.equal(reached, 0, 'no page function was reached');
 console.log('lua sandbox ok');
