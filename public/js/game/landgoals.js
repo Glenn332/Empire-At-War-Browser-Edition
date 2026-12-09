@@ -324,7 +324,8 @@ export class GoalSystem {
         .sort((a, b) => b.d - a.d);
       if (!fresh.length) {
         for (const p of running)
-          if (!this.isOn(S, p.goal, p.gdef) || (!(p.gd > 0) && p.removable !== false)) {
+          // a goal its template turned off is dropped like an unwanted one: a plan that made itself non-removable stays
+          if ((!this.isOn(S, p.goal, p.gdef) || !(p.gd > 0)) && p.removable !== false) {
             dropped(p, p.gd > 0 ? 'its goal is off' : 'no longer wanted');
             P.stop(p);
           } else if (P.retain?.(p) === false) {
