@@ -1629,10 +1629,8 @@ export function aiAbilities(world, q, bribeScore = null) {
       if (want !== st.active && !(want && c.path.length)) useAbility(world, q, def.kind);
       continue;
     }
-    if (def.kind === 'HUNT') {
-      if (!st.active) useAbility(world, q, def.kind);
-      continue;
-    }
+    // The engine's AI never switches HUNT on: only the player, a script or the ability's Active_By_Default does.
+    if (def.kind === 'HUNT') continue;
     if (def.kind === 'PLACE_REMOTE_BOMB') {
       if (!st.active && st.cooldown <= 0 && fighting && dist(c, fighting.target) <= def.range && dist(c, fighting.target) >= def.minRange)
         useAbility(world, q, def.kind, { x: fighting.target.x, y: fighting.target.y, unit: fighting.target });
