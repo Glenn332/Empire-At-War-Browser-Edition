@@ -17,8 +17,8 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
-// The galaxy map's four display filters; a mod's further B_FILTERS buttons are plain story buttons
-const VIEW_KEYS = /^B_FILTERS[0-3]$/;
+// The galaxy map's four display filters and the command bar's space and planet tabs; a mod's further B_FILTERS buttons are plain story buttons
+const VIEW_KEYS = /^(B_FILTERS[0-3]|B_SPACE_TAB|B_PLANET_TAB)$/;
 function boneButton(matrix, bone, component) {
   const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
     scale = component.num('Scale', 1),
@@ -403,8 +403,8 @@ export class ScriptUI {
       }
     this.apply(key);
     const native = forced && this.nativeControls.get(key);
-    // A script pressing a view-only button (the galaxy map's display filters) for a player's click presses it on that
-    // player's screen only; the other players keep their own filters.
+    // A script pressing a view-only button (the galaxy map's display filters, the command bar's space and planet tabs)
+    // for a player's click presses it on that player's screen only; the other players keep their own filters and tab.
     const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
     const pressNative = () => {
