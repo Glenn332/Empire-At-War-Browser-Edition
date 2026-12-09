@@ -2759,9 +2759,9 @@ export class World {
     }
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
     for (const p of this.players) if (p.popCapFixed > 0) p.popCap = p.popCapFixed;
-    if (battlePopulationLifted(this)) liftSpacePopulationCaps(this);
     if (!this.campaign) for (const p of this.players) for (const t of p.reinforcements) p.pop += spacePop(t);
     for (const s of this.squads) if (!s.dead && !s.carrier) s.player.pop += s.pop;
+    if (this.cheatFlags) liftSpacePopulationCaps(this);
   }
 
   *selectables() {
@@ -2880,7 +2880,7 @@ export class World {
       return 'Limit reached';
     if (!isUpgradeType(type)) {
       const pop = spacePop(type);
-      if (pop > 0 && p.pop + pop + this.queuedPop(p) > p.popCap) return 'Population cap reached';
+      if (pop > 0 && !battlePopulationLifted(this, p) && p.pop + pop + this.queuedPop(p) > p.popCap) return 'Population cap reached';
     }
     if (p.lockedTech && p.lockedTech.has(type)) return 'Not available';
     // A game mode may hold some types back (Battlefront mode keeps fighter numbers at its quota).
@@ -2902,6 +2902,7 @@ export class World {
   }
 
   queuedPop(p) {
+    if (battlePopulationLifted(this, p)) return 0;
     let c = 0;
     for (const u of this.withQueues()) {
       if (u.player.team !== p.team) continue;
@@ -3048,6 +3049,7 @@ export class World {
   // Population still free on the battlefield. Skirmish counts queued
   // reinforcements in p.pop, a campaign battle does not.
   popRoom(p) {
+    if (battlePopulationLifted(this, p)) return p.popCap;
     let fielded = p.pop;
     if (!this.campaign) for (const t of p.reinforcements) fielded -= spacePop(t);
     return p.popCap - fielded;

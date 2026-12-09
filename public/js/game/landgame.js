@@ -1,5 +1,5 @@
 import { tacticalIntro } from './tacticalintro.js';
-import { cheatsAllowed } from './cheats.js';
+import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
@@ -783,6 +783,7 @@ export class LandGame {
     world.clearShots = !setup.net;
     world.fowOn = setup.fog !== false;
     world.cheats = cheatsAllowed(setup, !!setup.net);
+    applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
     if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;
@@ -2582,7 +2583,7 @@ export class LandGame {
     return list.map((t, i) => {
       const p = pts[i];
       p.why = this.ui.placeCustom ? '' : w.cantReinforce(this.me, t.name, p.x, p.y, extra);
-      extra += w.popOf(t);
+      extra += w.popOf(t, this.me);
       return p;
     });
   }

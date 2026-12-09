@@ -103,7 +103,7 @@ function queuedCount(g, owner, type) {
 }
 
 export function populationCap(g, owner) {
-  if (galacticPopulationLifted(g)) return UNLIMITED_POPULATION;
+  if (galacticPopulationLifted(g, owner)) return UNLIMITED_POPULATION;
   if (g.popCapOverride) return g.popCapOverride;
   const capacity = (n, t) => n + t.num('Additional_Population_Capacity', 0);
   let cap = ownedTypes(g, owner).reduce(capacity, db.faction(owner)?.num('Base_Population_Capacity', 0) || 0);
@@ -126,6 +126,8 @@ export const aiUsesPopCap = () => db.constants.bool('AI_Uses_Galactic_Pop_Cap', 
 export const aiPopulationRoom = (g, owner) => (aiUsesPopCap() ? populationCap(g, owner) - populationUsed(g, owner) : Infinity);
 
 export function populationUsed(g, owner) {
+  // the population cheat: what the faction fields costs nothing
+  if (galacticPopulationLifted(g, owner)) return 0;
   const value = t => t.num('Population_Value', 0);
   let used = ownedTypes(g, owner).reduce((n, t) => n + value(t), 0);
   for (const p of g.planets) for (const q of Object.values(p.production || {}).flat()) if (q.owner === owner) used += value(q.type);

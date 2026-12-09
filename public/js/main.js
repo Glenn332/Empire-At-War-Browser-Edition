@@ -1,5 +1,5 @@
 import { tacticalIntro } from './game/tacticalintro.js';
-import { cheatsAllowed } from './game/cheats.js';
+import { cheatsAllowed, applyBattlePopulation } from './game/cheats.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
 import { initSoftCursor } from './softcursor.js';
@@ -531,6 +531,7 @@ class Game {
     world.viewer = human;
     world.fog = this.setup.fog !== false;
     world.cheats = cheatsAllowed(this.setup, !!this.setup.net);
+    applyBattlePopulation(world, this.setup.popFree, faction => world.players.filter(p => p.factionName?.toUpperCase() === faction));
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.sandbox;
     world.campaign = !!this.setup.campaign;

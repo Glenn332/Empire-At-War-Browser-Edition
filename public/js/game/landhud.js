@@ -220,7 +220,7 @@ export class LandUI {
       },
       tacticalPop: t => (t.has('Land_Override_Population_Value') ? t.num('Land_Override_Population_Value', 0) : undefined),
       // the reinforcement window greys a slot by the same population rule the deploy check uses
-      popOf: type => (w.shooter?.passesFieldCap(type) ? 0 : w.popOf(type)),
+      popOf: type => (w.shooter?.passesFieldCap(type) ? 0 : w.popOf(type, this.me)),
       abilityBlocked: (q, kind) => (q.abilityState ? w.abilityBlocked(q, kind) : null),
       buildOptions: b => {
         const own = this.siteOf(b);
@@ -481,8 +481,8 @@ export class LandUI {
   addPlacing(type) {
     if (!this.placing || this.dragPlace) return this.startPlacing(type, false);
     const have = this.player.reinforcements.filter(t => t === type).length;
-    let picked = this.world.popOf(type);
-    for (const t of this.placeList) picked += this.world.popOf(t);
+    let picked = this.world.popOf(type, this.me);
+    for (const t of this.placeList) picked += this.world.popOf(t, this.me);
     if (this.placeList.filter(t => t === type).length >= have || this.player.pop + picked > this.player.popCap) {
       this.game.audio.play('GUI_Bad_Sound');
       return;

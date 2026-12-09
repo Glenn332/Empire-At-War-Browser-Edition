@@ -1,5 +1,5 @@
 import { expansion } from '../edition.js';
-import { topUpGalacticCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
+import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
@@ -3357,7 +3357,8 @@ export class GalacticGame {
       mode: 'space',
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
-      popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.spacePopCap || 0,
+      popCap: g.spacePopCap || 0,
+      popFree: battlePopulationFree(g),
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3657,7 +3658,8 @@ export class GalacticGame {
       mode: 'land',
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
-      popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.landPopCap || 0,
+      popCap: g.landPopCap || 0,
+      popFree: battlePopulationFree(g),
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),

@@ -12,6 +12,7 @@ import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
+import { battlePopulationFree } from './cheats.js';
 const key = s => String(s || '').toUpperCase();
 const integer = (s, d = 0) => (s === undefined || s === '' ? d : parseInt(s, 10) || 0);
 export function readLinkedTactical(game, params) {
@@ -138,6 +139,7 @@ export function linkedTacticalSetup(game, request) {
     mapFile: request.map,
     credits: 0,
     popCap: 0,
+    popFree: battlePopulationFree(g),
     fog: true,
     preBuilt: false,
     teamFactions,
