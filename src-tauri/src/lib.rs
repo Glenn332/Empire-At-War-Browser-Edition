@@ -24,7 +24,6 @@ mod vfs;
 use fonts::NativeFonts;
 use setup::{Settings, Source};
 use std::path::{Path, PathBuf};
-#[cfg(desktop)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
