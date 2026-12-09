@@ -474,7 +474,14 @@ export class SpaceNet {
 
   setupFor() {
     const { shooterNet, net, benchmark, restore, ...rest } = this.game.setup;
-    return JSON.parse(JSON.stringify({ ...rest, benchmark: 0, spaceShooter: true, craftScale: this.world.craftScale || 1 }));
+    const out = JSON.parse(JSON.stringify({ ...rest, benchmark: 0, spaceShooter: true, craftScale: this.world.craftScale || 1 }));
+    // The other pages use the colours this battle's players really have. Left as automatic colours, a joining page
+    // picks its own (faction colours first) and can paint a friendly side in the enemy's colour.
+    (out.players || []).forEach((cfg, i) => {
+      const c = this.world.players[i]?.color;
+      if (c && c.getHexString) Object.assign(cfg, { color: '#' + c.getHexString(), auto: false });
+    });
+    return out;
   }
 
   // ---- host ----

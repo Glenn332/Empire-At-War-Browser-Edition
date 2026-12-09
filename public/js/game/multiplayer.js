@@ -33,7 +33,7 @@ const T = (id, fallback) => {
 const NAME_KEY = 'swr.mpname';
 const MAX_TEAMS = 10;
 
-const storedName = () => {
+export const storedName = () => {
   try {
     return localStorage.getItem(NAME_KEY) || '';
   } catch {
