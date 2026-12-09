@@ -936,7 +936,7 @@ async function campaignOptions(st, campaign) {
         spacePopCap: 0,
         hotjoin: false,
         cheats: false,
-        everyFaction: false
+        everyFaction: true
       });
       show();
     });
@@ -1172,7 +1172,7 @@ async function openStaging(args) {
     landPopCap: 0,
     spacePopCap: 0,
     cheats: false,
-    everyFaction: false
+    everyFaction: true
   };
   const campaign = () => st.type === 'campaign';
   const SLOTS = rowsOf(dlg) || ROWS;
