@@ -614,7 +614,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
 
 export function sideBeaten(w, team) {
   for (const u of w.units)
-    if (!u.dead && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
+    if (!u.dead && u.player.team === team && u.player.id >= 0 && spaceVictoryRelevant(u.type)) return false;
   for (const s of w.squads) if (!s.dead && s.player.team === team && s.player.id >= 0 && spaceVictoryRelevant(s.type)) return false;
   return true;
 }

@@ -269,13 +269,18 @@ export function footprintOf(type) {
 }
 
 // A build pad raises what it builds in place. Besides pads without health of their own and types named as pads, any
-// object whose build lists hold under-construction types (Tactical_Buildable_Constructed) is one, such as a mod's
-// orbital turret station that inherits a satellite pad under another name.
+// fixed object whose build lists hold under-construction types (Tactical_Buildable_Constructed) is one, such as a
+// mod's orbital turret station that inherits a satellite pad under another name. A space station or a ship that
+// builds defenses around itself (Alliance Rebellion's stations and construction ships) stays a fighting unit: it
+// can be targeted and it keeps its side in the battle.
+const SHIP_LOCOMOTORS = ['STARSHIP_LOCOMOTOR', 'SIMPLE_SPACE_LOCOMOTOR', 'FIGHTER_LOCOMOTOR'];
 const buildPadTypes = new WeakMap();
+const isSpaceStationType = (type, behaviors) => type.tag.toLowerCase() === 'starbase' || behaviors.has('DUMMY_STAR_BASE');
 export function isBuildPadType(type, behaviors = type.behaviors()) {
   if (type.name.toUpperCase().endsWith('_PAD')) return true;
   if (!behaviors.has('TACTICAL_BUILD_OBJECTS')) return false;
   if (!type.has('Tactical_Health')) return true;
+  if (isSpaceStationType(type, behaviors) || SHIP_LOCOMOTORS.some(locomotor => behaviors.has(locomotor))) return false;
   let pad = buildPadTypes.get(type);
   if (pad === undefined) {
     pad = ['Tactical_Buildable_Objects_Campaign', 'Tactical_Buildable_Objects_Multiplayer'].some(tag =>
