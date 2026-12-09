@@ -8620,8 +8620,16 @@ export class Shooter {
   }
 
   frame(real, cam) {
-    if (this.state === 'command' && this.ov?.on) this.ov.frame(real, cam);
-    else {
+    const commanding = this.state === 'command' && this.ov?.on;
+    // A battle won or lost from Overlord's tactical view ends there too: the soldier view's own end check never
+    // runs while the player commands squads, and the results screen is what hands the battle back.
+    if (commanding && this.game.over && !this.ended) {
+      this.ov.leaveCommand();
+      this.endStats();
+    }
+    if (commanding) {
+      if (!this.ended) this.ov.frame(real, cam);
+    } else {
       if (this.state === 'alive') this.ov?.tickAlive(real);
       this.frameCore(real, cam);
     }
