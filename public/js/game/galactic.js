@@ -418,6 +418,7 @@ export class GalacticGame {
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 20000);
     this.camera.up.set(0, 0, 1);
     lighting.sunColor.value.setRGB(0.5, 0.5, 0.5);
+    lighting.mapLights.value = null;
     lighting.sunSpecular.value.setRGB(1, 1, 1);
     lighting.ambient.value.setRGB(0.05, 0.05, 0.05);
     lighting.fillColor.value.setRGB(0, 0, 0);
@@ -4028,6 +4029,7 @@ export class GalacticGame {
       ls = Math.sin(v.yaw || 0);
     lighting.sunDir.value.set(d[0] * lc - d[1] * ls, d[0] * ls + d[1] * lc, d[2]);
     lighting.sunColor.value.setRGB(light.intensity, light.intensity, light.intensity);
+    lighting.mapLights.value = null;
     lighting.sunSpecular.value.setRGB(2 * light.intensity, 2 * light.intensity, 2 * light.intensity);
     for (const key of ['sunDir', 'sunColor', 'sunSpecular']) planetLighting[key].value.copy(lighting[key].value);
     return k;

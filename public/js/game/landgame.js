@@ -1977,7 +1977,12 @@ export class LandGame {
       lighting.fillColor2.value.setRGB(0, 0, 0);
       lighting.fillWrap.value = 0;
       lighting.ambient.value.setRGB(...env.ambient.map(c => Math.max(c, 0.25)));
-    }
+      // the colours above are our land look; a mod's own effects take the map's lights as the original game hands them
+      lighting.mapLights.value = {
+        lights: env.lights.map(light => ({ direction: n(light.dir).toArray(), color: [...light.color], specular: [...(light.specular || [1, 1, 1])] })),
+        ambient: [...env.ambient]
+      };
+    } else lighting.mapLights.value = null;
     lighting.shadowTint.value.setRGB(-1, -1, -1);
 
     const generation = (this.environmentGeneration = (this.environmentGeneration || 0) + 1);

@@ -434,13 +434,16 @@ function sphMatrices(lights, ambient, out) {
 }
 
 // The scene's lights as the game's effects take them. Our model lighting holds the colours doubled (what our own
-// shaders expect; `mapColourScale` 0.5 brings them back), the planets' the map's values (scale 1).
+// shaders expect; `mapColourScale` 0.5 brings them back), the planets' the map's values (scale 1). Land draws with
+// colours of its own look, so it hands the map's values over apart (`mapLights`).
 function refreshFrame(lighting) {
   const frameState = frameOf(lighting);
   const values = [lighting.sunDir, lighting.sunColor, lighting.sunSpecular, lighting.fillDir, lighting.fillColor, lighting.fillDir2, lighting.fillColor2, lighting.ambient];
   let signature = 0;
   for (const v of values) signature = signature * 31 + (v.value.x ?? v.value.r) * 7 + (v.value.y ?? v.value.g) * 13 + (v.value.z ?? v.value.b) * 17;
   signature += lighting.fogRange.value.x * 3 + lighting.fogRange.value.y * 5 + lighting.fowSide.value + (lighting.mapColourScale ?? 0.5);
+  const map = lighting.mapLights?.value;
+  if (map) for (const light of map.lights) signature = signature * 31 + light.color[0] * 7 + light.color[1] * 13 + light.color[2] * 17 + light.direction[0] * 19 + light.direction[2] * 23;
   if (signature === frameState.signature) return false;
   frameState.signature = signature;
   const direction = v => {
@@ -455,6 +458,11 @@ function refreshFrame(lighting) {
     { direction: direction(lighting.fillDir2.value), color: half(lighting.fillColor2.value), specular: [0, 0, 0] }
   ];
   frameState.ambient = half(lighting.ambient.value);
+  if (map) {
+    // the map's lights as they are (land keeps its own look in the colours above)
+    frameState.lights = map.lights.map(light => ({ direction: direction({ x: light.direction[0], y: light.direction[1], z: light.direction[2] }), color: [...light.color], specular: [...light.specular] }));
+    frameState.ambient = [...map.ambient];
+  }
   sphMatrices(frameState.lights, frameState.ambient, frameState.sphAll);
   sphMatrices(frameState.lights.slice(1), frameState.ambient, frameState.sphFill);
   frameState.fog = lighting.fogRange.value.y > 0 ? [lighting.fogRange.value.x, lighting.fogRange.value.y] : null;
