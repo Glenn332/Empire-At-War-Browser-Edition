@@ -23,6 +23,8 @@ import { deepStrikeMethods, DS_STRIKE_EVERY, DS_STRIKE_HOLD, DS_STRIKE_TIME } fr
 import { bf2Methods, BF2_TICKETS } from './sffleetbattle.js';
 import { academyMethods } from './sfacademy.js';
 import { endingMethods } from './sfending.js';
+import { wreckMethods } from './sfwrecks.js';
+import { pushMethods } from './sfpush.js';
 import {
   HERO_COOLDOWN_S,
   RESPAWN_DELAY_BASE,
@@ -203,6 +205,8 @@ export const MODE_RULES = {
       storyAt: 0,
       storySeq: 0,
       scenesLost: 0,
+      pushAt: 0, // from when this battle's corvette push may be played (0: none), and the one under way (sfpush.js)
+      pushNow: null,
       lossSide: 0, // the side whose ship the next scene loses
       lossPlan: [], // the ships still to be lost, in order: { side, kind } (sffleetbattle.js)
       lossDue: 0, // when the next of them falls due
@@ -235,7 +239,7 @@ export const MODE_RULES = {
     afterKill: (m, u, vicSt) => m.bf2Kill(u, vicSt),
     timeWinner: (m, a, b) => m.bf2TimeWinner(a, b),
     launchPoint: (m, st) => m.bf2LaunchPoint(st),
-    wavePoint: (m, st, near) => m.bf2LaunchPoint(st, near),
+    wavePoint: (m, st, near, height) => m.bf2LaunchPoint(st, near, height),
     heroMoment: (m, st) => m.bf2HeroMoment(st),
     ending: (m, E, out, winSt, loseSt) => m.fleetEnding(E, out, loseSt)
   },
@@ -1099,6 +1103,30 @@ export class StarfighterMode {
     else this.stallOffense();
   }
 
+  // Puts each person's name on the craft they fly (sfFlier), for their teammates' HUDs (sfhud.js), and takes it off a
+  // craft no one flies now. Every few steps: a handover to a wingman shows within a fraction of a second.
+  markFliers() {
+    const w = this.world;
+    if (w.netCopy || (this.flierAt || 0) > this.time) return;
+    this.flierAt = this.time + 0.25;
+    const want = new Map();
+    for (const [pid, eid] of w.possessedByPlayer || []) {
+      if (!eid) continue;
+      const p = w.players.find(q => q.id === pid);
+      if (p?.human && p.name) want.set(eid, p.name);
+    }
+    const had = (this.fliers ||= new Set());
+    for (const u of had) if (u.dead || want.get(u.id) !== u.sfFlier) (u.sfFlier = undefined), had.delete(u);
+    if (!want.size) return;
+    for (const u of w.units) {
+      const name = want.get(u.id);
+      if (name !== undefined && u.sfFlier !== name) {
+        u.sfFlier = name;
+        had.add(u);
+      }
+    }
+  }
+
   update(dt) {
     if (!this.started) return;
     if (this.world.winner) return this.updateEnding(dt);
@@ -1118,6 +1146,7 @@ export class StarfighterMode {
     }
     R.step(this, dt);
     if (this.world.winner) return;
+    this.markFliers();
     if (this.cutsceneTimer > 0) {
       this.cutsceneTimer = Math.max(0, this.cutsceneTimer - dt);
       if (this.cutsceneTimer <= 0) this.cutsceneInfo = null;
@@ -1187,7 +1216,7 @@ export class StarfighterMode {
     // Bombers are not regular spawns: they arrive as high-damage special Protect/Intercept events.
     this.fighterWaveTimer -= dt;
     if (this.fighterWaveTimer <= 0) {
-      // Each side flies sfSquadsPerSide squadrons (32 Fleet Battle, or 16 with `fewer`; 10 Flash Action; 5 Deep Strike): AI squadrons fill
+      // Each side flies sfSquadsPerSide squadrons (64 Fleet Battle, or the 84 or 32 its set-up asks for; 10 Flash Action; 5 Deep Strike): AI squadrons fill
       // the seats human pilots leave, so a full side of players flies no AI squadrons.
       this.fighterWaveTimer = R.waveEvery * (0.7 + simRandom() * 0.6);
       for (const st of this.teamState.values()) {
@@ -1402,4 +1431,4 @@ export class StarfighterMode {
   }
 }
 
-Object.assign(StarfighterMode.prototype, fleetMethods, aiMethods, deepStrikeMethods, bf2Methods, endingMethods, academyMethods);
+Object.assign(StarfighterMode.prototype, fleetMethods, aiMethods, deepStrikeMethods, bf2Methods, endingMethods, academyMethods, wreckMethods, pushMethods);

@@ -132,6 +132,7 @@ export class SfBattleLink {
         port: channel.port2,
         base: base(),
         pageroutes: new URLSearchParams(location.search).has('pageroutes'),
+        noshotjobs: new URLSearchParams(location.search).has('noshotjobs'),
         // which shots the battle sends this page (sfport.js portLink)
         shots: (q => ({ all: q.has('noshotcut'), shipFar: +q.get('shipfar') || 0, noBolts: q.has('nofarbolts') }))(new URLSearchParams(location.search)),
         seed: Number.isFinite(game.setup.seed) ? game.setup.seed >>> 0 : (Math.random() * 4294967296) >>> 0,
@@ -169,7 +170,13 @@ export class SfBattleLink {
       wk.onerror = e => console.error('route thread', e.message);
       wk.postMessage({ kind: 'port', port: m.port }, [m.port]);
       this.routeThreads.push(wk);
-    }
+    } else if (m.k === 'spawnShots')
+      for (let i = 0; i < m.n; i++) {
+        const wk = new Worker(new URL('./sfshotworker.js', import.meta.url), { type: 'module' });
+        wk.onerror = e => console.error('shot thread', e.message);
+        wk.postMessage(m.sh);
+        this.routeThreads.push(wk);
+      }
   }
 
   // The thread has failed (an error, or no word from it): a battle that has not started runs on the page instead

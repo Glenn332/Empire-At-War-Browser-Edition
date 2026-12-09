@@ -16,6 +16,9 @@ const MSAA = 4;
 const START_WAIT_MS = 5000;
 const RESTORE_WAIT_MS = 15000;
 const LOSSES = 3;
+// ?gputime (for measuring): each render pass's GPU time, by the renderer's `gpuLabel`, into globalThis.__gpuT
+const GPU_TIME = typeof location !== 'undefined' && /[?&]gputime(&|$)/.test(location.search);
+const GT_MAX = 512;
 const LAZY = [
   'mipPipe',
   'mipSampler',
@@ -171,6 +174,7 @@ const _proj = new THREE.Matrix4(),
   _v4 = new THREE.Vector4(),
   _cam = new THREE.Vector3();
 
+let geoIds = 0;
 export class GPURenderer {
   static async open(wait = START_WAIT_MS) {
     let late = false;
@@ -189,7 +193,9 @@ export class GPURenderer {
       if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
       return null;
     }
-    const requiredFeatures = ['texture-compression-bc', 'float32-filterable', 'depth32float-stencil8'].filter(f => adapter.features.has(f));
+    const requiredFeatures = ['texture-compression-bc', 'float32-filterable', 'depth32float-stencil8', ...(GPU_TIME ? ['timestamp-query'] : [])].filter(f =>
+      adapter.features.has(f)
+    );
     const asked = adapter.requestDevice({ requiredFeatures });
     const device = await within(asked);
     if (!device) {
@@ -268,6 +274,7 @@ export class GPURenderer {
     this.instBufs = new WeakMap();
     this.framedAt = new WeakMap();
     this.geoSeen = new WeakMap();
+    this.geoId = ++geoIds;
     this.matState = new WeakMap();
     this.modules = new Map();
     this.pipelines = new Map();
@@ -502,6 +509,7 @@ export class GPURenderer {
     for (const c of this.chunks) c.used = 0;
     this.arenaObj.used = 0;
     this.retired.length = 0;
+    if (GPU_TIME) this.gtBegin();
   }
 
   endFrame() {
@@ -535,7 +543,9 @@ export class GPURenderer {
     if (this.pslots.used) this.sendSlots(q);
     for (const [C, n] of this.retiredPass) q.writeBuffer(C.buffer, 0, C.f32, 0, (n * PASS) / 4);
     if (this.passAt) q.writeBuffer(this.passChunk.buffer, 0, this.passChunk.f32, 0, (this.passAt * PASS) / 4);
+    const gt = GPU_TIME ? this.gtResolve(enc) : null;
     q.submit([enc.finish()]);
+    if (gt) this.gtRead(gt);
     this.encoder = null;
     for (const [C] of this.retiredPass) C.buffer.destroy();
     this.retiredPass.length = 0;
@@ -682,6 +692,65 @@ export class GPURenderer {
     return s;
   }
 
+  // (?gputime) frames: frame number -> [GPU ms of all its passes, { label: ms }]
+  gtBegin() {
+    const d = this.device;
+    if (!d.features.has('timestamp-query')) {
+      globalThis.__gpuT ||= { ok: false, err: 'no timestamp-query on this device', frames: new Map(), frame: 0 };
+      return;
+    }
+    const G = (this.gt ||= {
+      set: d.createQuerySet({ type: 'timestamp', count: GT_MAX }),
+      res: d.createBuffer({ size: GT_MAX * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+      free: [],
+      labels: [],
+      n: 0
+    });
+    G.n = 0;
+    G.labels = [];
+    globalThis.__gpuT ||= { ok: true, frames: new Map(), frame: 0 };
+  }
+
+  gtStamp() {
+    const G = this.gt;
+    if (!G || !this.encoder || G.n + 2 > GT_MAX) return undefined;
+    G.labels.push(this.gpuLabel || (this.target ? 'target' : 'screen'));
+    G.n += 2;
+    return { querySet: G.set, beginningOfPassWriteIndex: G.n - 2, endOfPassWriteIndex: G.n - 1 };
+  }
+
+  gtResolve(enc) {
+    const G = this.gt;
+    if (!G || !G.n) return null;
+    const buf = G.free.pop() || this.device.createBuffer({ size: GT_MAX * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    enc.resolveQuerySet(G.set, 0, G.n, G.res, 0);
+    enc.copyBufferToBuffer(G.res, 0, buf, 0, G.n * 8);
+    return { buf, n: G.n, labels: G.labels, frame: this.frameNo };
+  }
+
+  gtRead(r) {
+    r.buf.mapAsync(GPUMapMode.READ).then(
+      () => {
+        const t = new BigInt64Array(r.buf.getMappedRange(0, r.n * 8)),
+          by = {};
+        let all = 0;
+        for (let i = 0; i < r.n; i += 2) {
+          const ms = t[i + 1] > t[i] ? Number(t[i + 1] - t[i]) / 1e6 : 0,
+            k = r.labels[i / 2];
+          by[k] = (by[k] || 0) + ms;
+          all += ms;
+        }
+        r.buf.unmap();
+        const T = globalThis.__gpuT;
+        T.frames.set(r.frame, [all, by]);
+        T.frame = r.frame;
+        if (T.frames.size > 6000) T.frames.delete(T.frames.keys().next().value);
+        this.gt.free.push(r.buf);
+      },
+      () => {}
+    );
+  }
+
   render(scene, camera) {
     if (this.lost) return;
     this.begin();
@@ -720,6 +789,7 @@ export class GPURenderer {
       clearValue: (owed && owed.value) || [0, 0, 0, 1]
     };
     const pass = this.encoder.beginRenderPass({
+      timestampWrites: GPU_TIME ? this.gtStamp() : undefined,
       colorAttachments: [color],
       depthStencilAttachment: T.depthView
         ? {
@@ -828,6 +898,7 @@ export class GPURenderer {
     rp.draw(3);
     rp.end();
     const pass = this.encoder.beginRenderPass({
+      timestampWrites: GPU_TIME ? this.gtStamp() : undefined,
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
       ],
@@ -1640,9 +1711,15 @@ export class GPURenderer {
   geometryOf(pipe, geometry) {
     const names = pipe.vertex,
       attrs = geometry.attributes;
-    let byGeo = this.geoSeen.get(geometry);
-    if (!byGeo) this.geoSeen.set(geometry, (byGeo = new Map()));
-    let seen = byGeo.get(names);
+    // (what it was last drawn with is kept on it: nearly always the same again)
+    const last = geometry.gpuLast;
+    let byGeo = null,
+      seen = last && last.by === this.geoId && last.names === names ? last : null;
+    if (!seen) {
+      byGeo = this.geoSeen.get(geometry);
+      if (!byGeo) this.geoSeen.set(geometry, (byGeo = new Map()));
+      seen = byGeo.get(names);
+    }
     if (seen) {
       let same = true;
       for (let i = 0; i < names.length; i++) {
@@ -1652,7 +1729,10 @@ export class GPURenderer {
           break;
         }
       }
-      if (same) return seen.buffer;
+      if (same) {
+        geometry.gpuLast = seen;
+        return seen.buffer;
+      }
     }
     let sig = '';
     for (const [n] of names) {
@@ -1675,11 +1755,24 @@ export class GPURenderer {
         hi = span ? span[1] : count,
         data = span ? g.data : new Float32Array(rows * stride);
       let at = 0;
-      for (const [n, k] of names) {
-        const a = attrs[n];
+      for (let ni = 0; ni < names.length; ni++) {
+        const [n, k] = names[ni],
+          a = attrs[n];
+        // (rewriting some rows: an attribute that did not change is already in them)
+        if (span && a && a.version === g.versions[ni]) {
+          at += k;
+          continue;
+        }
         if (a && !a.isInterleavedBufferAttribute && !a.normalized && a.itemSize === k) {
           const src = a.array;
-          for (let i = lo, o = lo * stride + at, q = lo * k; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
+          // (written out for the usual sizes: the loop over j was most of the time of a geometry rewritten each frame)
+          let o = lo * stride + at,
+            q = lo * k;
+          if (k === 3) for (let i = lo; i < hi; i++, o += stride, q += 3) (data[o] = src[q]), (data[o + 1] = src[q + 1]), (data[o + 2] = src[q + 2]);
+          else if (k === 4)
+            for (let i = lo; i < hi; i++, o += stride, q += 4) (data[o] = src[q]), (data[o + 1] = src[q + 1]), (data[o + 2] = src[q + 2]), (data[o + 3] = src[q + 3]);
+          else if (k === 2) for (let i = lo; i < hi; i++, o += stride, q += 2) (data[o] = src[q]), (data[o + 1] = src[q + 1]);
+          else for (let i = lo; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
         } else if (a)
           for (let i = lo; i < hi; i++)
             for (let j = 0; j < k; j++)
@@ -1703,11 +1796,16 @@ export class GPURenderer {
       g.attrs = names.map(([n]) => attrs[n]);
       g.versions = names.map(([n]) => attrs[n] && attrs[n].version);
     }
-    byGeo.set(names, {
+    if (!byGeo) byGeo = this.geoSeen.get(geometry);
+    const now = {
+      by: this.geoId,
+      names,
       attrs: names.map(n => attrs[n[0]]),
       versions: names.map(n => attrs[n[0]] && attrs[n[0]].version),
       buffer: g.buffer
-    });
+    };
+    byGeo.set(names, now);
+    geometry.gpuLast = now;
     return g.buffer;
   }
 

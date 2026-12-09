@@ -3,7 +3,7 @@
 // destroyed, however healthy (on Hardcore already at HARDCORE.crashKill of that: sfhardcore.js). After a crash it cannot be hurt by another for a moment, long enough to break away
 // (shots still hurt). The pilot who had just hit it, chased it into it or led it into it gets the kill.
 import { db } from '../gamedata.js';
-import { coverHit } from './sfordnance.js';
+import { coverClose, coverHit } from './sfordnance.js';
 import { cruiseSpeed } from './sfcruise.js';
 import { sfCraftFlight } from './sfdefs.js';
 import { HARDCORE, hardcoreOn } from './sfhardcore.js';
@@ -114,29 +114,44 @@ export function crash(world, u, speed, slack = 0) {
 // slowed as a pilot is (a glancing brush hardly at all), and hurt by crash() as a pilot is.
 const _n = { x: 0, y: 0, z: 1 },
   _best = { x: 0, y: 0, z: 1 };
+const NOSE_MOST = 7.2;
+const hullReach = o => Math.max(o.hitRadius || 0, o.collR || 0, o.visualRadius || 0, o.hitA || 0, o.hitB || 0);
+function nearHull(list, u, room) {
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i],
+      r = hullReach(o) + room;
+    if ((o.x - u.x) ** 2 + (o.y - u.y) ** 2 + ((o.z || 0) - (u.z || 0)) ** 2 <= r * r) return true;
+  }
+  return false;
+}
 export function crashAI(world, u) {
   if (world.netCopy || u.l1x === undefined || u.dead || u.hyper) return;
   const x0 = u.l1x,
     y0 = u.l1y,
     z0 = u.l1z || 0,
-    cp = Math.cos(u.pitch || 0),
+    near = world.obstaclesNear(u.x, u.y);
+  // (most craft are near nothing this step, which their place alone shows: how far they came, and their nose each way)
+  const room = Math.hypot(u.x - x0, u.y - y0, (u.z || 0) - z0) + NOSE_MOST * 2 + 1;
+  if (room < 400 && !nearHull(near, u, room) && !coverClose(world, u.x, u.y, u.z || 0, room)) return;
+  const cp = Math.cos(u.pitch || 0),
     fx = Math.cos(u.heading) * cp,
     fy = Math.sin(u.heading) * cp,
     fz = Math.sin(u.pitch || 0),
     b = u.model?.box,
     // (as far ahead of its middle as the pilot's nose probe: sfflight.js noseFwd)
-    nose = b ? Math.max(3.2, Math.min(7.2, (b.max.y - b.min.y) * 0.5 * (u.scale || 1) * 0.54)) : 5,
+    nose = b ? Math.max(3.2, Math.min(NOSE_MOST, (b.max.y - b.min.y) * 0.5 * (u.scale || 1) * 0.54)) : 5,
     x1 = u.x + fx * nose,
     y1 = u.y + fy * nose,
     z1 = (u.z || 0) + fz * nose,
     step = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
   if (step < 1e-3) return;
   let best = -1;
-  for (const o of world.obstaclesNear(u.x, u.y)) {
+  for (const o of near) {
+    // (how far off it is first: most are not near enough)
+    const r = hullReach(o) + step;
+    if ((o.x - x1) ** 2 + (o.y - y1) ** 2 + ((o.z || 0) - z1) ** 2 > r * r) continue;
     if (o.dead || o.hyper || o.isFighter || !(o.rawModel || o.coll || o.hpShapeColl || o.hpColl)) continue;
     if (o.type && (o.type.bool('Is_Nebula') || o.type.bool('Is_Ion_Storm'))) continue;
-    const r = Math.max(o.hitRadius || 0, o.collR || 0, o.visualRadius || 0, o.hitA || 0, o.hitB || 0) + step;
-    if ((o.x - x1) ** 2 + (o.y - y1) ** 2 + ((o.z || 0) - z1) ** 2 > r * r) continue;
     const t = world.meshStepNormal(o, x0, y0, z0, x1, y1, z1, _n);
     if (t >= 0 && (best < 0 || t < best)) {
       best = t;

@@ -26,7 +26,8 @@ export const SF_ADJECTIVES = {
   ZSINJ: 'Zsinj',
   CSA: 'Corporate Sector',
   EOTH: 'Empire of the Hand',
-  MANDALORIANS: 'Mandalorian'
+  MANDALORIANS: 'Mandalorian',
+  BLACK_SUN: 'Black Sun'
 };
 
 const MODE_NAMES = { flash_action: 'Flash Action', bf2_fleet_battle: 'Fleet Battle', deep_strike: 'Deep Strike', flight_academy: 'Flight Academy' };

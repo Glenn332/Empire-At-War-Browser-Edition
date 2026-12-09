@@ -567,6 +567,8 @@ function ownModes() {
 
 const _right = new THREE.Vector3(),
   _up = new THREE.Vector3(),
+  _placeView = new THREE.Frustum(),
+  _placeMatrix = new THREE.Matrix4(),
   CORNERS = [-1, -1, 1, -1, 1, 1, -1, 1];
 
 // Particles drawn with a mod's own effect. The game hands its particle effects flat quads facing the camera, with a
@@ -638,7 +640,7 @@ class EffectBatch {
     else this.dir.fill(0, 0, count * 4);
   }
   // the quads as `camera` sees them: each at its centre (carried along by its system's frame when it has a slot),
-  // turned by its spin, or stretched along its motion on screen
+  // turned by its spin, or stretched along its motion on screen. Those wholly outside the view are left out.
   place(camera) {
     const n = this.count;
     this.mesh.visible = n > 0;
@@ -658,6 +660,13 @@ class EffectBatch {
       L = this.cell,
       S = this.slot,
       D = this.dir;
+    _placeView.setFromProjectionMatrix(_placeMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const [p0, p1, p2, p3] = _placeView.planes,
+      n0 = p0.normal,
+      n1 = p1.normal,
+      n2 = p2.normal,
+      n3 = p3.normal;
+    let shown = 0;
     for (let i = 0; i < n; i++) {
       const i4 = i * 4;
       let x = C[i4],
@@ -682,13 +691,21 @@ class EffectBatch {
         y = F[o + 1] + sr * lx + cr * ly;
         z = F[o + 2] + lz;
       }
+      const stretch = D[i4 + 3],
+        reach = -1.42 * Math.abs(size) * (stretch > 0 ? 1 + stretch : 1);
+      if (
+        n0.x * x + n0.y * y + n0.z * z + p0.constant < reach ||
+        n1.x * x + n1.y * y + n1.z * z + p1.constant < reach ||
+        n2.x * x + n2.y * y + n2.z * z + p2.constant < reach ||
+        n3.x * x + n3.y * y + n3.z * z + p3.constant < reach
+      )
+        continue;
       const c = Math.cos(L[i4 + 3]),
         s = Math.sin(L[i4 + 3]);
       // the stretch, when the particle moves across the screen: its direction there, and how far it lengthens
       let ux = 0,
         uy = 0,
         long = 1;
-      const stretch = D[i4 + 3];
       if (stretch > 0) {
         const dx = D[i4],
           dy = D[i4 + 1],
@@ -731,7 +748,7 @@ class EffectBatch {
           ox = (px * c - py * s) * size;
           oy = (px * s + py * c) * size;
         }
-        const v = i4 + q;
+        const v = shown * 4 + q;
         pos[v * 3] = x + _right.x * ox + _up.x * oy;
         pos[v * 3 + 1] = y + _right.y * ox + _up.y * oy;
         pos[v * 3 + 2] = z + _right.z * ox + _up.z * oy;
@@ -742,17 +759,20 @@ class EffectBatch {
         uv[v * 2] = (L[i4] + px * 0.5 + 0.5) * L[i4 + 2];
         uv[v * 2 + 1] = (L[i4 + 1] + 0.5 - py * 0.5) * L[i4 + 2];
       }
+      shown++;
     }
+    this.mesh.visible = shown > 0;
+    if (!shown) return;
     for (const [a, per] of [
       [this.position, 3],
       [this.color, 4],
       [this.uv, 2]
     ]) {
       a.clearUpdateRanges();
-      a.addUpdateRange(0, n * 4 * per);
+      a.addUpdateRange(0, shown * 4 * per);
       a.needsUpdate = true;
     }
-    this.mesh.geometry.setDrawRange(0, n * 6);
+    this.mesh.geometry.setDrawRange(0, shown * 6);
   }
   dispose() {
     liveBatches.delete(this);

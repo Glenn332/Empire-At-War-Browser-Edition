@@ -27,9 +27,9 @@ export const SF_MODES = {
   bf2_fleet_battle: {
     label: 'Fleet Battle',
     title: 'FLEET BATTLE',
-    squads: 32,
-    // a set-up may ask for this many instead (sfOptions.fewer), for smaller machines
-    fewer: 16,
+    squads: 64,
+    // the counts a set-up may ask for (sfOptions.squads)
+    sizes: [84, 64, 32],
     // Its fleets of real-size capital ships need a large map.
     minMap: 12000,
     about:
@@ -79,10 +79,10 @@ export function sfModeKey(k) {
 
 export const isSfMode = k => !!sfModeKey(k);
 
-// Starfighter squadrons a side in a mode, with the battle's set-up options (`fewer`: the mode's smaller count).
+// Starfighter squadrons a side in a mode, with the battle's set-up options (`squads`: one of the mode's `sizes`).
 export const sfSquadsPerSide = (k, options = null) => {
   const m = SF_MODES[sfModeKey(k)];
-  return (options?.fewer && m?.fewer) || m?.squads || 5;
+  return m?.sizes?.includes(options?.squads) ? options.squads : m?.squads || 5;
 };
 
 // Human pilots a battle takes at most, half a side: AI flies the other squadrons.

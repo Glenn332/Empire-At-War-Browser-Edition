@@ -7,7 +7,7 @@ import { notePast, seenDelay } from './sfhits.js';
 import { crash } from './sfcrash.js';
 import { packFarBolts } from './sffarbolts.js';
 import { sfPilotsPerSide, SF_NET_FORMAT } from './sfmodes.js';
-import { ASK_EVERY, FORWARD, HOLD, HOMING_ID, HYP, MOVE_FIRST, MOVE_MAX, MOVE_RATE, POSE_FRESH, REC, RELAY_SEATS, RESYNC_EVERY, STILL_AGAIN, STILL_SENDS, encodeRef, modeFlat, packSnap, r1, r3, sentFlags, snapText, splitSnap, toB64, unitFlags, writeUnit } from './sfnetwire.js';
+import { ASK_EVERY, FORWARD, HOLD, HOMING_ID, HYP, MOVE_FIRST, MOVE_MAX, MOVE_RATE, POSE_FRESH, REC, RELAY_SEATS, RESYNC_EVERY, STILL_AGAIN, STILL_SENDS, encodeRef, MODE_SHARES, modeFlat, packSnap, r1, r3, sentFlags, snapText, splitSnap, toB64, unitFlags, writeUnit } from './sfnetwire.js';
 import { heroAbilityView } from './sfheroabilities.js';
 
 // The shortest time between two chat lines from one joined page (seconds).
@@ -36,7 +36,7 @@ export const hostMethods = {
       kill.call(this, u, attacker);
       if (!was && u.dead && self.known.has(u.id)) {
         self.forget(u.id);
-        self.events.push(['k', u.id, encodeRef(attacker) ?? null, r1(u.x), r1(u.y), r1(u.z || 0)]);
+        self.events.push(['k', u.id, encodeRef(attacker) ?? null, r1(u.x), r1(u.y), r1(u.z || 0), u.sfNoRemains ? 1 : 0]);
       }
     };
     const destroyHardpoint = w.destroyHardpoint;
@@ -613,7 +613,11 @@ export const hostMethods = {
     if (this.events.length) msg.e = this.events.splice(0);
     if (w.time >= this.modeAt) {
       this.modeAt = w.time + this.link.mode;
-      const flat = modeFlat(w.starfighterMode || {}),
+      // (MODE_SHARES: each side's and pilot's fields every few times, the mode's own each time; all of them once the
+      // battle is won, for its ending's tallies)
+      const flat = w.winner
+          ? modeFlat(w.starfighterMode || {})
+          : modeFlat(w.starfighterMode || {}, (this.modeShare = (this.modeShare + 1) % MODE_SHARES), MODE_SHARES),
         diff = [];
       for (const [k, v] of flat)
         if (this.modeSent.get(k) !== v) {
@@ -628,13 +632,16 @@ export const hostMethods = {
       }
       msg.W = w.winner ? w.winner.id : -1;
     }
-    if (w.time >= this.flagAt) {
-      this.flagAt = w.time + this.link.flags;
+    {
+      // (each ship's marks, hardpoints and turrets are looked over every link.flags seconds: a share of the ships at
+      // each snapshot, by id, so that no one step looks over them all)
+      const shares = Math.max(1, Math.round(this.link.flags / Math.max(this.link.every, w.stepDt || 1 / 30))),
+        share = (this.flagShare = (this.flagShare + 1) % shares);
       const f = [],
         h = [],
         ht = [];
       for (const [id, e] of this.known) {
-        if (e.dead || e.fighters) continue;
+        if (id % shares !== share || e.dead || e.fighters) continue;
         // (a ship's first look goes over all its fields, to warn of a mark on no list: sfnetwire.js)
         if (!this.flagSent.has(id)) unitFlags(e);
         const flags = {},
@@ -658,7 +665,8 @@ export const hostMethods = {
           }
         }
       }
-      for (const id of this.flagSent.keys()) if (!this.known.has(id)) this.flagSent.delete(id), this.hpSent.delete(id), this.turretSent.delete(id);
+      if (!share)
+        for (const id of this.flagSent.keys()) if (!this.known.has(id)) this.flagSent.delete(id), this.hpSent.delete(id), this.turretSent.delete(id);
       if (f.length) msg.f = f;
       if (h.length) msg.h = h;
       if (ht.length) msg.ht = ht;
@@ -756,8 +764,13 @@ export const hostMethods = {
     }
     // the pilot's own fighter: its hull, shields and jump (where it is, is theirs)
     if (flown && !flown.dead) list.push(flown);
-    const buf = new ArrayBuffer(list.length * (REC + HYP)),
-      dv = new DataView(buf);
+    // (written into one buffer kept for it, that only grows: what is sent is copied out of it at once, sendSnap)
+    if (!this.snapBuf || this.snapBuf.byteLength < list.length * (REC + HYP)) {
+      this.snapBuf = new ArrayBuffer(Math.ceil(list.length * 1.25 + 64) * (REC + HYP));
+      this.snapView = new DataView(this.snapBuf);
+    }
+    const buf = this.snapBuf,
+      dv = this.snapView;
     let o = 0;
     for (const e of list) {
       o += writeUnit(dv, o, e);

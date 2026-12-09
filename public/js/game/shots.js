@@ -16,7 +16,8 @@ const STEPS_BEFORE_REUSE = 4;
 
 // Where a shot was at the step before last (p), at the last step (c), and where it really is while a frame shows it
 // between the two (t): x, y, z and age each.
-const POSE = ['px', 'py', 'pz', 'pa', 'cx', 'cy', 'cz', 'ca', 'tx', 'ty', 'tz', 'ta'];
+// (and posedGen: the row's gen when they were last kept)
+const POSE = ['px', 'py', 'pz', 'pa', 'cx', 'cy', 'cz', 'ca', 'tx', 'ty', 'tz', 'ta', 'posedGen'];
 
 const SEARCH = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 // ?noshotcols: the starfighter modes keep those places on each shot as properties, as the other modes do.
@@ -34,6 +35,9 @@ export class ShotStore {
     this.ended = [];
     this.endedAt = [];
     this.step = 0;
+    // the rows presentShots moved, and how many (-1: none since the last settleShots)
+    this.shownRows = new Int32Array(4096);
+    this.shownN = -1;
     this.grow(4096);
   }
 
@@ -43,8 +47,9 @@ export class ShotStore {
       if (this[name]) column.set(this[name]);
       this[name] = column;
     };
-    for (const name of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'age', 'flown', 'speed', 'reach', 'life']) numbers(name);
-    for (const name of ['kind', 'dead', 'hidden', 'homingFlag']) {
+    // (gen: how many shots the row has been given to)
+    for (const name of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'age', 'flown', 'speed', 'reach', 'life', 'gen']) numbers(name);
+    for (const name of ['kind', 'dead', 'hidden', 'homingFlag', 'lane', 'sought']) {
       const column = new Uint8Array(capacity);
       if (this[name]) column.set(this[name]);
       this[name] = column;
@@ -70,9 +75,14 @@ export class ShotStore {
 
   // A row for a new shot.
   take() {
-    if (this.free.length) return this.free.pop();
-    if (this.used === this.capacity) this.grow(this.capacity * 2);
-    return this.used++;
+    let row;
+    if (this.free.length) row = this.free.pop();
+    else {
+      if (this.used === this.capacity) this.grow(this.capacity * 2);
+      row = this.used++;
+    }
+    this.gen[row]++;
+    return row;
   }
 
   // The shot of this row ended; the row comes back into use a few steps later.
@@ -152,6 +162,9 @@ export class Shot {
     this.laneBolt = kind === SHOT_PLAIN && !!made.laneBolt;
     this.seek = made.seek || null;
     this.lag = made.lag || 0;
+    store.lane[row] = this.laneBolt ? 1 : 0;
+    // (one World.shotStrike tests against more than where things are now, or further from them)
+    store.sought[row] = this.lag || this.seek ? 1 : 0;
     this.lockHp = made.lockHp || null;
     this.byHit = made.byHit || null;
     this.remote = made.remote || false;
@@ -255,13 +268,14 @@ export function rememberShots(store, list) {
     for (let i = 0; i < list.length; i++) rememberProps(list[i]);
     return;
   }
-  const { x, y, z, age, px, py, pz, pa, cx, cy, cz, ca, posed } = store.poseColumns();
+  const { x, y, z, age, px, py, pz, pa, cx, cy, cz, ca, posed, posedGen, gen } = store.poseColumns();
   for (let i = 0; i < list.length; i++) {
     const p = list[i],
       r = p.row;
     if (CHECK) rememberProps(p);
     if (posed[r] !== p) {
       posed[r] = p;
+      posedGen[r] = gen[r];
       px[r] = x[r];
       py[r] = y[r];
       pz[r] = z[r];
@@ -310,7 +324,29 @@ export function presentShots(store, list, k, shown) {
     return;
   }
   const S = store.poseColumns(),
-    { x, y, z, age, dead, px, py, pz, pa, cx, cy, cz, ca, tx, ty, tz, ta, posed } = S;
+    { x, y, z, age, dead, px, py, pz, pa, cx, cy, cz, ca, tx, ty, tz, ta, posed, posedGen, gen } = S;
+  if (!CHECK) {
+    // By rows, from the columns alone, never looking at a shot itself: a row whose places were kept for the shot it
+    // holds now (posedGen) and that is not dead. (A row may also be that of a shot no longer in the list but not yet
+    // ended: it is moved and put back with the rest, and nothing draws it.)
+    if (store.shownRows.length < store.used) store.shownRows = new Int32Array(store.capacity);
+    const rows = store.shownRows;
+    let n = 0;
+    for (let r = 0, used = store.used; r < used; r++) {
+      if (dead[r] === 1 || posedGen[r] !== gen[r] || posed[r] === undefined) continue;
+      tx[r] = x[r];
+      ty[r] = y[r];
+      tz[r] = z[r];
+      ta[r] = age[r];
+      x[r] = px[r] + (cx[r] - px[r]) * k;
+      y[r] = py[r] + (cy[r] - py[r]) * k;
+      z[r] = pz[r] + (cz[r] - pz[r]) * k;
+      age[r] = pa[r] + (ca[r] - pa[r]) * k;
+      rows[n++] = r;
+    }
+    store.shownN = n;
+    return;
+  }
   for (let i = 0; i < list.length; i++) {
     const p = list[i],
       r = p.row;
@@ -377,6 +413,18 @@ export function settleShots(store, shown) {
     return;
   }
   const { x, y, z, age, tx, ty, tz, ta } = store.poseColumns();
+  if (store.shownN >= 0) {
+    const rows = store.shownRows;
+    for (let i = 0, n = store.shownN; i < n; i++) {
+      const r = rows[i];
+      x[r] = tx[r];
+      y[r] = ty[r];
+      z[r] = tz[r];
+      age[r] = ta[r];
+    }
+    store.shownN = -1;
+    return;
+  }
   for (let i = 0; i < shown.length; i++) {
     const r = shown[i].row;
     x[r] = tx[r];

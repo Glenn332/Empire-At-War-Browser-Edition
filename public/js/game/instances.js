@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { instanceable, alphaInstanceable, skinBatchable } from '../model.js';
 import { CollectJobs } from './collectjobs.js';
+import { farGeometry } from './farmesh.js';
 import { mergeableGeometry, mergeGeometries, mergeKey } from './landinstances.js';
 
 const ROW = 24 * 4;
@@ -59,6 +60,10 @@ const SPACE_DECALS = !(typeof location !== 'undefined' && new URLSearchParams(lo
 // plan) and is drawn from that list until one of its parts reports a change (ours, see reportVisibility in model.js).
 const DRAW_PLANS = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('nodrawplans'));
 const NOT_PLANNABLE = false;
+// A far ship is drawn with fewer triangles (farmesh.js) while none of its surface moves by more than this many pixels
+// for it, and without the parts that are smaller than SEEN pixels (the Starfighter modes; Instances.far).
+const MOVED = 0.8,
+  SEEN = 1;
 
 // Whether this part and everything between it and its unit is shown. Null when one of them cannot report a change:
 // such a unit is checked part by part every frame, as before. Every node on the way learns which unit it draws for.
@@ -117,7 +122,12 @@ export class Instances {
         n: 0,
         cap: 0,
         im: null,
-        tint: null
+        tint: null,
+        // (every pool has all its fields from the start, so the loops over them see one shape)
+        pid: undefined,
+        compiling: undefined,
+        fadeTwin: null,
+        fars: null
       };
       this.size(p, 8);
       byGeo.set(mesh.geometry, p);
@@ -169,6 +179,20 @@ export class Instances {
       } else p.ready = true;
     }
     return p;
+  }
+
+  // The batch a part goes in when one unit of its own space is `pixels` wide on screen: its own, one with fewer
+  // triangles, or null when it is too small to see.
+  farPool(p, pixels) {
+    const ball = p.src.boundingSphere,
+      wide = ball ? ball.radius * 2 * pixels : Infinity;
+    if (wide < SEEN) return null;
+    if (p.skinned || p.mat.transparent || wide > MOVED * 256) return p;
+    const src = farGeometry(p.src, wide / MOVED);
+    if (src === p.src) return p;
+    let far = p.fars?.get(src);
+    if (!far) (p.fars ||= new Map()).set(src, (far = this.poolFor({ material: p.mat, geometry: src, renderOrder: p.order })));
+    return far;
   }
 
   size(p, cap) {
@@ -357,7 +381,7 @@ export class Instances {
     return plan;
   }
 
-  drawPlanned(plan, world, fading, tintRed, tintGreen, tintBlue, tintAlpha) {
+  drawPlanned(plan, world, fading, pixels, tintRed, tintGreen, tintBlue, tintAlpha) {
     const jobs = this.jobs,
       unitKey = jobs ? jobs.addUnit(world) : -1;
     for (let i = 0; i < plan.length; i += 2) {
@@ -366,7 +390,7 @@ export class Instances {
       if (fading && !pool.mat.transparent) {
         const fadePool = (pool.fadeTwin ||= this.fadePool(pool));
         if (fadePool.ready) pool = fadePool;
-      }
+      } else if (pixels && (pool = this.farPool(pool, pixels)) === null) continue;
       if (pool.n === pool.cap) this.size(pool, pool.cap * 2);
       if (jobs) jobs.add(unitKey, offset, pool.pid, pool.n);
       else if (offset === null) {
@@ -420,6 +444,8 @@ export class Instances {
     }
     const J = this.jobs;
     if (J) J.begin();
+    const eye = cam.position,
+      focal = this.far ? (cam.projectionMatrix.elements[5] * this.high) / 2 : 0;
     let drawn = 0;
     for (const u of units) {
       if (u.dead || !u.obj) continue;
@@ -501,10 +527,12 @@ export class Instances {
         ta = c.w;
       }
       const fading = ta < -1.001;
+      // (how many pixels a unit of its own space is wide, at its nearest; 0: drawn in full)
+      const pixels = focal && !fading ? (focal * obj.scale.x) / Math.max(1, Math.hypot(u.x - eye.x, u.y - eye.y, (u.z || 0) - eye.z) - (u.visualRadius || 50)) : 0;
       const world = obj.matrixWorld;
       const plannable = Instances.drawPlans && !whole && !castsShadow && !u.shieldMesh;
       if (plannable && u.instPlan) {
-        drawn += this.drawPlanned(u.instPlan, world.elements, fading, tr, tg, tb, ta);
+        drawn += this.drawPlanned(u.instPlan, world.elements, fading, pixels, tr, tg, tb, ta);
         obj.visible = false;
         put.push(obj);
         continue;
@@ -522,7 +550,7 @@ export class Instances {
           if (fading && !p.mat.transparent) {
             const f = (e.fpool ||= this.fadePool(p));
             if (f.ready) p = f;
-          }
+          } else if (pixels && (p = this.farPool(p, pixels)) === null) continue;
           if (p.n === p.cap) this.size(p, p.cap * 2);
           const a = p.im.instanceMatrix.array,
             at = p.n * 16;
@@ -603,7 +631,7 @@ export class Instances {
           if (fading && !p.mat.transparent) {
             const fp = (e.fpool ||= this.fadePool(p));
             if (fp.ready) p = fp;
-          }
+          } else if (pixels) p = this.farPool(p, pixels) || p;
           if (p.n === p.cap) this.size(p, p.cap * 2);
           if (defer0) {
             if (uk < 0) uk = J.addUnit(world.elements);
@@ -673,6 +701,12 @@ export class Instances {
           if (!whole) m.matrixWorld.multiplyMatrices(world, e.local);
           rest++;
           continue;
+        }
+        if (pixels && !e.skin) {
+          const far = this.farPool(p, pixels);
+          // (a list made to be drawn from later has all the parts)
+          if (far === null && !making) continue;
+          p = far || p;
         }
         if (p.n === p.cap) this.size(p, p.cap * 2);
         if (defer) {

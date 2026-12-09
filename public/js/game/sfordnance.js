@@ -230,6 +230,17 @@ function coverNear(world, x, y) {
   return k < 0 ? NO_COVER : world.sfCoverGrid.cells[k];
 }
 const NO_COVER = [];
+// Whether a rock's reach is within `room` (well under COVER_STEP) of (x, y, z).
+export function coverClose(world, x, y, z, room) {
+  const k = coverCell(world, x, y);
+  if (k < 0) return false;
+  const num = world.sfCoverGrid.nums[k];
+  for (let j = 0; j < num.length; j += 4) {
+    const r = num[j + 3] + room;
+    if ((num[j] - x) ** 2 + (num[j + 1] - y) ** 2 + (num[j + 2] - z) ** 2 <= r * r) return true;
+  }
+  return false;
+}
 
 // How far along the step from (x0, y0, z0) to (x1, y1, z1) a shot meets a rock (0 to 1), or -1. With `outNormal`, the
 // rock's surface there faces that way (written to it).

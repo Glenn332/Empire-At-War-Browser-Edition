@@ -34,14 +34,14 @@ export const COPY_RUNS = new Set([
   'audible', 'canSee', 'isPossessed', 'setPossessed', 'decayAttackers', 'nextAttackerDecay', 'tickBonuses',
   // the pilot's craft: how it flies and what it fires
   'updateFighter', 'flight', 'pursuit', 'matchSpeed', 'sideCruise', 'sideError', 'marketOf', 'sfFighter',
-  'sfSelfHeal', 'sfNoRepair', 'ionFieldAt', 'inField', 'fieldsNear', 'inIonStorm', 'updateFields', 'randomHardpoint',
+  'sfSelfHeal', 'sfNoRepair', 'updateHeal', 'showHealFeedback', 'ionFieldAt', 'inField', 'fieldsNear', 'inIonStorm', 'updateFields', 'randomHardpoint',
   'fireFighter', 'fireFighterSingle', 'fireFighterWeapons', 'firePlayerHardpointLasers',
   'fireAiHardpointLasers', 'updateFighterHardpoints', 'updatePlayerAutoTurret', 'sfMainLaser', 'sfAiGunWait', 'fixedScatter', 'canShoot', 'inCone', 'inConeFrom', 'hpInCone',
   'arcOf', 'inArc', 'restricted', 'fireConeOf', 'hullAimAt', 'pickHardpoint', 'nearestHardpoint', 'nearestOf',
   'launchPoint', 'launch', 'firedOn', 'pulseDone', 'spendShot', 'beam',
   // shots in flight, what they strike, and how that looks and sounds (damage is put back, hookClient)
   'addShot', 'alignShotRows', 'updateProjectiles', 'seekTarget', 'seekTake', 'jammed', 'shotEnded', 'shotFliesOn',
-  'shotHidden', 'shotStore', 'shotStrike', 'shotStruck', 'makeHitGrid', 'sortFriendHitters', 'fileHitters', 'fileEveryHitter', 'razable', 'cullOf',
+  'shotHidden', 'shotStore', 'shotStrike', 'shotStruck', 'makeHitGrid', 'shotsReach', 'sortFriendHitters', 'fileHitters', 'fileEveryHitter', 'razable', 'cullOf',
   'meshStep', 'meshStepNormal', 'sceneryStepNormal', 'areaDamage', 'blastHit', 'blastSurface', 'delayed', 'applyDamage',
   'damageProxies', 'damageRate', 'defenseOf', 'healthVoice', 'ionHit', 'ionImmune', 'noteIon'
 ]);
@@ -600,6 +600,7 @@ export const clientMethods = {
         u.y = ev[4];
         u.z = ev[5];
       }
+      if (ev[6]) u.sfNoRemains = true;
       this.apply(() => w.kill(u, decodeRef(ev[2], F)));
     } else if (ev[0] === 'hd') {
       const u = this.byId.get(ev[1]),

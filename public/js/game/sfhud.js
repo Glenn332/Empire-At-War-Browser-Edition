@@ -14,6 +14,7 @@ import { TURN_AT_SPEED } from './sfdefs.js';
 import { CINE_SHOTS } from './sfcinecams.js';
 import { HARDCORE } from './sfhardcore.js';
 import { MISSILE_LEAD } from './sfcockpitscopes.js';
+import { AT_SLACK, shownAt } from './unitposes.js';
 
 const _v = new THREE.Vector3();
 const _proj = new THREE.Vector3();
@@ -24,6 +25,9 @@ const _hpPos = { x: 0, y: 0, z: 0 };
 
 const FONT_UI = '"EmpireAtWar-Medium", "EmpireAtWar", "Eurostile", "Segoe UI", sans-serif';
 const FONT_MONO = '"EmpireAtWar-Medium", Consolas, "Cascadia Code", monospace';
+// A teammate's name shows above their craft within NAME_RANGE, cut to NAME_MOST letters (also on an enemy's target pill).
+const NAME_RANGE = 6000,
+  NAME_MOST = 20;
 
 function projectPoint(camera, x, y, z, w, h) {
   _v.set(x, y, z).project(camera);
@@ -1234,14 +1238,25 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       const maxRange2 = 2600 * 2600;
       ctx.save();
       ctx.font = `bold ${Math.round(9.5 * uiScale)}px ${FONT_MONO}`;
-      for (const u of world.units) {
-        if (u.dead || u === fighter || u === target || u.sfInvincible || u.sfSetPiece || u.player?.id < 0 || u.player?.team === myTeam) continue;
-        if (world.viewerSees && !world.viewerSees(u)) continue;
+      const units = world.units,
+        at = shownAt(world),
+        near2 = (2600 + AT_SLACK) ** 2;
+      for (let i = 0; i < units.length; i++) {
+        // (how far off first: most of a big battle's units are out of range, and where each is shown is read side by side)
+        if (at !== null) {
+          const ax = at[3 * i] - fighter.x,
+            ay = at[3 * i + 1] - fighter.y,
+            az = at[3 * i + 2] - (fighter.z || 0);
+          if (!(ax * ax + ay * ay + az * az <= near2)) continue;
+        }
+        const u = units[i];
         const dx = u.x - fighter.x,
           dy = u.y - fighter.y,
           dz = (u.z || 0) - (fighter.z || 0);
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > maxRange2 || d2 < 25) continue;
+        if (u.dead || u === fighter || u === target || u.sfInvincible || u.sfSetPiece || u.player?.id < 0 || u.player?.team === myTeam) continue;
+        if (world.viewerSees && !world.viewerSees(u)) continue;
         const p = projectPoint(camera, u.x, u.y, u.z || 0, width, height);
         if (!p || p.x < 24 || p.x > width - 24 || p.y < 24 || p.y > height - 24) continue;
         const dist = Math.round(Math.sqrt(d2));
@@ -1262,6 +1277,40 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         }
       }
       ctx.restore();
+    }
+
+    // 1c'. Teammates' names: above the craft another person on this side flies (sfFlier). An enemy pilot's name is shown
+    // only on the target pill, so no one can tell people from the AI at a glance. Kept clear of the reticle's warnings.
+    if (!hideSensors && fighter && camera && world?.units) {
+      const myTeam = fighter.player?.team,
+        units = world.units,
+        clear2 = (90 * uiScale) ** 2;
+      let opened = false;
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u.sfFlier || u === fighter || u.dead || u.player?.team !== myTeam) continue;
+        const dx = u.x - fighter.x,
+          dy = u.y - fighter.y,
+          dz = (u.z || 0) - (fighter.z || 0),
+          d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > NAME_RANGE * NAME_RANGE) continue;
+        const p = projectPoint(camera, u.x, u.y, u.z || 0, width, height);
+        if (!p || p.x < 24 || p.x > width - 24 || p.y < 40 || p.y > height - 24) continue;
+        if ((p.x - cx) ** 2 + (p.y - cy) ** 2 < clear2) continue;
+        if (!opened) {
+          ctx.save();
+          ctx.font = `bold ${Math.round(10 * uiScale)}px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          opened = true;
+        }
+        const k = 1 - Math.min(1, Math.sqrt(d2) / NAME_RANGE),
+          name = String(u.sfFlier).slice(0, NAME_MOST);
+        ctx.fillStyle = `rgba(0, 0, 0, ${(0.35 + 0.35 * k).toFixed(2)})`;
+        ctx.fillText(name, p.x + 1, p.y - 14 * uiScale + 1);
+        ctx.fillStyle = `rgba(150, 214, 255, ${(0.55 + 0.4 * k).toFixed(2)})`;
+        ctx.fillText(name, p.x, p.y - 14 * uiScale);
+      }
+      if (opened) ctx.restore();
     }
 
     // 1b. Hit-marker X ticks & Kill Confirmation Banner
@@ -1327,7 +1376,8 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.stroke();
 
         // Target label pill + distance
-        const label = `${displayName(target.type)}  ${dist}m`;
+        const who = target.sfFlier && target.player?.team !== fighter?.player?.team ? `${String(target.sfFlier).slice(0, NAME_MOST)} · ` : '';
+        const label = `${who}${displayName(target.type)}  ${dist}m`;
         ctx.font = `bold ${Math.round(11 * uiScale)}px ${FONT_MONO}`;
         const lw = ctx.measureText(label).width;
         ctx.fillStyle = 'rgba(6, 14, 24, 0.72)';
@@ -1681,15 +1731,26 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         const ch = Math.cos(fighter.heading || 0);
         const sh = Math.sin(fighter.heading || 0);
         const range = state.hardcore ? HARDCORE.radar : 2200;
-        if (!inHyperspace) for (const u of world.units) {
+        const units = world.units,
+          at = shownAt(world),
+          wide = range + AT_SLACK;
+        if (!inHyperspace) for (let i = 0; i < units.length; i++) {
+          // (how far off first: most of a big battle's units are out of range, and where each is shown is read side by side)
+          if (at !== null) {
+            const ax = at[3 * i] - fighter.x,
+              ay = at[3 * i + 1] - fighter.y;
+            if (!(ax <= wide && ax >= -wide && ay <= wide && ay >= -wide)) continue;
+          }
+          const u = units[i];
+          const dx = u.x - fighter.x;
+          const dy = u.y - fighter.y;
+          if (dx > range || dx < -range || dy > range || dy < -range) continue;
+          const dist = Math.hypot(dx, dy);
+          if (dist > range) continue;
           if (u.dead || u === fighter || u.player?.id < 0) continue;
           const isEnemy = u.player?.team !== fighter.player?.team;
           // Respect Fog of War / sensor view & local radar range (no map-wide wallhack.).
           if (isEnemy && world.viewerSees && !world.viewerSees(u)) continue;
-          const dx = u.x - fighter.x;
-          const dy = u.y - fighter.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > range) continue;
           const fwd = dx * ch + dy * sh;
           const right = dx * sh - dy * ch;
           const scaleR = (rad - 5) / range;

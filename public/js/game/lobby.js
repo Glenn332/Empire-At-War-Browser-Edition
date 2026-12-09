@@ -5,8 +5,8 @@ import { mapHeader, mapTitle, loadMapPreview } from '../ted.js';
 import { startMarks } from './mapstarts.js';
 import { PALETTE, ROWS, slotWindow, rowsOf } from './slotrows.js';
 import { leaveTo } from '../leaveguard.js';
-import { SF_MODES, sfModeKey, isSfMode, sfMapFilter, sfModeFog, DS_VARIANTS } from './sfmodes.js';
-import { sfAdvancedOptions, sfOptionGroups } from './sfoptions.js';
+import { SF_MODES, sfModeKey, isSfMode, sfMapFilter, sfModeFog } from './sfmodes.js';
+import { sfAdvancedOptions, sfOptionGroups, sfOptionsIn, sfSetupOptions } from './sfoptions.js';
 import { sfFactionsOf, sfPicks } from './sffactions.js';
 import { hardcoreLabel } from './sfhardcore.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
@@ -103,8 +103,7 @@ export async function openLobby({
     shooter: !!globalThis.shooterMode,
     spaceBattlefront: loadSpaceBfPref(),
     dsRole: saved.dsRole === 'defend' ? 'defend' : 'attack',
-    dsVariant: DS_VARIANTS[saved.dsVariant] ? saved.dsVariant : '',
-    fbFewer: saved.fbFewer === true
+    ...sfOptionsIn(saved)
   };
   const mapKind = m => (m === 'land' ? 'land' : 'space');
   const lastMap = { space: init.mapFile, land: landMaps.find(m => /TATOOINE/i.test(m)) || landMaps[0] };
@@ -452,8 +451,7 @@ export async function openLobby({
       fog: st.fog,
       teamFactions: st.teamFactions,
       dsRole: st.dsRole,
-      dsVariant: st.dsVariant,
-      fbFewer: !!st.fbFewer,
+      ...sfOptionsIn(st),
       slots: slots.map(({ kind, team, color, auto }) => ({ kind, team, color, auto }))
     });
   dlg.on('IDC_SELECT_OPTIONS', async () => {
@@ -488,6 +486,7 @@ export async function openLobby({
     for (const p of players) p.team = used.indexOf(p.team);
     remember();
     dlg.close();
+    const sfOptions = isSf && sfSetupOptions(st, st.mode, st.dsRole === 'defend' ? 1 : 0);
     start({
       mode: isSf ? 'space' : st.mode,
       preBuilt: st.preBuilt,
@@ -498,8 +497,7 @@ export async function openLobby({
       teamFactions: used.map(t => picks()[t]),
       players,
       ...(isSf ? { spaceBattlefront: true, starfighterMode: st.mode } : st.mode === 'space' && st.spaceBattlefront ? { spaceBattlefront: true } : {}),
-      ...(st.mode === 'deep_strike' ? { sfOptions: { attackerTeam: st.dsRole === 'defend' ? 1 : 0, ...(DS_VARIANTS[st.dsVariant] ? { variant: st.dsVariant } : {}) } } : {}),
-      ...(st.mode === 'bf2_fleet_battle' && st.fbFewer ? { sfOptions: { fewer: true } } : {}),
+      ...(sfOptions ? { sfOptions } : {}),
       ...(spectate ? { spectate: true } : {})
     });
   });

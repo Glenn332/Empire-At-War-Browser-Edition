@@ -203,8 +203,8 @@ export const fleetMethods = {
   },
 
   // Where a Fleet Battle squadron jumps in, pilots' and the AI's alike: anywhere in the battle, at any height, that is
-  // clear of enemies. `near`: a few thousand units from this ship, facing it.
-  bf2LaunchPoint(st, near = null) {
+  // clear of enemies. `near`: a few thousand units from this ship, facing it. `height`: at about this height.
+  bf2LaunchPoint(st, near = null, height = null) {
     const w = this.world,
       cx = (w.min.x + w.max.x) / 2,
       cy = (w.min.y + w.max.y) / 2,
@@ -223,8 +223,10 @@ export const fleetMethods = {
       }
       const x = cx + (simRandom() * 2 - 1) * spanX,
         y = cy + (simRandom() * 2 - 1) * spanY;
+      const heading = Math.atan2(cy - y, cx - x) + (simRandom() - 0.5) * 0.9;
+      if (height !== null) return { x, y, z: Math.max(-spanZ, Math.min(spanZ, height + (simRandom() - 0.5) * (400 + k * 100))), heading };
       const z = (((level + k) % 5) + 0.5) / 2.5 - 1;
-      return { x, y, z: z * spanZ + (simRandom() - 0.5) * spanZ * 0.25, heading: Math.atan2(cy - y, cx - x) + (simRandom() - 0.5) * 0.9 };
+      return { x, y, z: z * spanZ + (simRandom() - 0.5) * spanZ * 0.25, heading };
     });
   },
 

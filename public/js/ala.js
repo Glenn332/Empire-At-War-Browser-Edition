@@ -116,13 +116,14 @@ export const animName = (model, kind, n = 0) => model.replace(/\.alo$/i, '').toU
 const _q0 = new THREE.Quaternion(),
   _q1 = new THREE.Quaternion();
 
-export function frameKeys(a, f, loop) {
+// `whole`: a clip played once reaches its last frame (without it, it holds at the one before, as the RTS has it)
+export function frameKeys(a, f, loop, whole = false) {
   if (loop) {
     const n = Math.max(1, a.frames - 1),
       f0 = Math.floor(f % n);
     return [f0, (f0 + 1) % n];
   }
-  const end = Math.max(0, a.frames - 2),
+  const end = Math.max(0, a.frames - (whole ? 1 : 2)),
     f0 = Math.min(end, Math.floor(f));
   return [f0, Math.min(end, f0 + 1)];
 }
@@ -130,10 +131,11 @@ export function frameKeys(a, f, loop) {
 export const loopTime = a => Math.max(1, a.frames - 1) / a.fps;
 
 export class AnimState {
-  constructor(inst, anim, { loop = false, speed = 1, time = 0, onFrame = null } = {}) {
+  constructor(inst, anim, { loop = false, speed = 1, time = 0, onFrame = null, whole = false } = {}) {
     this.inst = inst;
     this.anim = anim;
     this.loop = loop;
+    this.whole = whole;
     this.speed = speed;
     this.time = time;
     this.done = false;
@@ -179,7 +181,7 @@ export class AnimState {
     const a = this.anim;
     this.inst.animated = true;
     const f = Math.max(0, this.time * a.fps),
-      [f0, f1] = frameKeys(a, f, this.loop),
+      [f0, f1] = frameKeys(a, f, this.loop, this.whole),
       k = f - Math.floor(f);
     for (const { t, bone } of this.bound) {
       const o = t.offset,

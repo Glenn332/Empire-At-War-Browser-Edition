@@ -7,6 +7,7 @@ import { simRandom } from './simrandom.js';
 import { skillOf } from './sfdifficulty.js';
 import { localOdds } from './sfdogfightai.js';
 import { DS_STRIKE_HITS } from './sfdeepstrike.js';
+import { sfSquadsPerSide } from './sfmodes.js';
 import { ELITE_BP_COST, normalizeSquadStats, strikeWeight } from './sfstats.js';
 
 // How long a commander keeps a squadron on a reinforce or hunt order before it may send it elsewhere.
@@ -92,7 +93,9 @@ export const aiMethods = {
           ps.bp = Math.max(0, ps.bp - eliteEntry.bp);
         }
       }
-      const at = this.rules.wavePoint(this, st, near);
+      // (a Fleet Battle squadron has its sector before it comes, and comes in at that height)
+      const sector = this.kind === 'bf2_fleet_battle' && !bomber ? this.freeSector(st, this.fleetSectors().length) : undefined;
+      const at = this.rules.wavePoint(this, st, near, sector === undefined ? null : this.sectorPoints[sector].z);
       const sq = this.world.spawn(t, pilot, at.x, at.y, at.heading);
       if (!sq) continue;
       normalizeSquadStats(sq, !!heroEntry);
@@ -111,6 +114,7 @@ export const aiMethods = {
           defSubtitle: heroEntry.name.toUpperCase()
         });
       }
+      if (sector !== undefined) sq.sfSector = sector;
       sq.sfAiBomber = bomber;
       sq.sfAiTeam = st.team.id;
       if (bomber) st.aiBombers.push(sq);
@@ -301,10 +305,10 @@ export const aiMethods = {
     }
   },
 
-  // The Fleet Battle's sector points, one set for both sides, sized for the most squadrons either has had at once (so a
-  // squadron's sector stays where it is as others are lost).
+  // The Fleet Battle's sector points, one set for both sides, sized for a full side's squadrons, or the most either has had
+  // at once if that is more (so a squadron's sector stays where it is as others come and are lost).
   fleetSectors() {
-    let n = 0;
+    let n = sfSquadsPerSide(this.kind, this.options);
     for (const t of this.teamState.values()) n = Math.max(n, t.aiFighters.filter(q => q && !q.dead).length);
     if (!(n <= (this.sectorCount || 0))) this.sectorCount = n;
     if (this.sectorPoints?.length !== Math.max(4, this.sectorCount)) this.sectorPoints = this.bf2Sectors(this.sectorCount);

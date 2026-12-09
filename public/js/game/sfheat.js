@@ -20,7 +20,7 @@ export const HEAT = { from: 4.2, to: 5.6, ion: 4, hero: 6, rest: 0.35, cool: 1.5
 const FASTEST = 0.14,
   SLOWEST = 0.4;
 
-export const isGun = proj => !!proj && !/TORPEDO|MISSILE|BOMB|ROCKET/i.test(proj.name);
+export const isGun = proj => !!proj && (proj._isGun ??= !/TORPEDO|MISSILE|BOMB|ROCKET/i.test(proj.name));
 
 // How `u`'s guns heat: `every`, the seconds between shots, `hold`, the seconds of firing that overheat them, and `rest`.
 export function gunHeat(u, proj) {

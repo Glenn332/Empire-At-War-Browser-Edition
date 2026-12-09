@@ -66,6 +66,8 @@ async function init({ canvas, params, done }) {
   doneAt = done;
   if (params.webgpu) {
     const { GPURenderer } = await import('./gpu/renderer.js');
+    // (the families of programs the page draws with beyond the land's own: space battles name theirs)
+    for (const p of params.programs || []) await import(p);
     R = await GPURenderer.create(canvas).catch(e => {
       postMessage({ error: 'webgpu: ' + ((e && e.message) || e) });
       return null;
@@ -414,7 +416,7 @@ function step(op) {
       if (!gpu) R.setScissorTest(op[1]);
       break;
     case 'clearColor':
-      if (!gpu) R.setClearColor(new THREE.Color().setRGB(op[1], op[2], op[3]), op[4]);
+      R.setClearColor(new THREE.Color().setRGB(op[1], op[2], op[3]), op[4]);
       break;
     case 'clear':
       R.clear(op[1], op[2], op[3]);
@@ -570,6 +572,18 @@ function step(op) {
       dispose(op[1]);
       things.delete(op[1]);
       break;
+    case 'readTarget': {
+      const [, id, rt, x, y, w, h] = op,
+        t = things.get(rt),
+        data = new Uint8Array(w * h * 4),
+        give = () => postMessage({ read: id, pixels: { width: w, height: h, data } }, [data.buffer]);
+      if (gpu) R.readRenderTargetPixelsAsync(t, x, y, w, h, data).then(give);
+      else {
+        R.readRenderTargetPixels(t, x, y, w, h, data);
+        give();
+      }
+      break;
+    }
     case 'read': {
       if (gpu) {
         const id = op[1];
@@ -590,10 +604,14 @@ function step(op) {
 onmessage = e => {
   const d = e.data;
   if (d.init) {
-    ready = init(d.init).then(() => {
-      for (const x of early.splice(0)) handle(x);
-      ready = true;
-    });
+    ready = init(d.init).then(
+      () => {
+        for (const x of early.splice(0)) handle(x);
+        ready = true;
+        postMessage({ started: gpu ? 'webgpu' : 'webgl' });
+      },
+      e => postMessage({ started: 'failed', error: 'start: ' + ((e && e.stack) || e) })
+    );
     return;
   }
   if (ready !== true) {

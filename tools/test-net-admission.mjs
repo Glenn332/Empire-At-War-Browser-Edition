@@ -135,3 +135,50 @@ assert.equal(
 assert.equal(await lobbyWith('?lobby=javascript:alert(1)', 'playeaw.com', true, 4), LOBBY, 'only http(s) lobby servers');
 assert.equal(asked, 2);
 console.log('net admission ok');
+
+// --- a Starfighter battle's host (watchHost): a direct link that fails goes back to the relay, and is offered again
+{
+  const real = globalThis.setTimeout,
+    waits = [];
+  globalThis.setTimeout = (fn, ms, ...a) => (ms >= 8000 ? (waits.push([fn, ms]), waits.length) : real(fn, ms, ...a));
+  const out = [],
+    h = host(false, out),
+    modes = [];
+  h.watchHost = true;
+  h.ws = { readyState: 1, close() {}, send() {} };
+  h.on('link', (p, mode) => modes.push(mode));
+  h.control({ t: 'join', id: 1, name: 'P1' });
+  const link = h.links.get(1),
+    settle = () => new Promise(r => real(r, 0));
+  await settle();
+  const open = () => {
+    link.pc.connectionState = 'connected';
+    link.dc.readyState = 'open';
+    link.dc.onopen();
+  };
+  open();
+  assert.equal(link.mode, 'direct');
+  link.pc.connectionState = 'failed';
+  link.pc.onconnectionstatechange();
+  assert.deepEqual([link.mode, h.links.has(1)], ['relay', true], 'the player is kept, on the relay');
+  assert(out.some(m => m.d.relay), 'and told');
+  const [again, ms] = waits.at(-1);
+  assert.equal(ms, 20000);
+  out.length = 0;
+  again();
+  await settle();
+  assert.equal(out.find(m => m.d.rtc?.sdp)?.d.rtc.g, 1, 'a later offer is numbered');
+  const pc = link.pc,
+    n = pc.remote.length;
+  h.control({ t: 'from', from: 1, d: { rtc: { sdp: { type: 'answer', sdp: 'old' } } } });
+  await settle();
+  assert.equal(pc.remote.length, n, "an earlier try's answer is dropped");
+  h.control({ t: 'from', from: 1, d: { rtc: { sdp: { type: 'answer', sdp: 'new' }, g: 1 } } });
+  await settle();
+  assert.equal(pc.remote.length, n + 1);
+  open();
+  assert.deepEqual(modes, ['direct', 'relay', 'direct']);
+  globalThis.setTimeout = real;
+  h.close();
+}
+console.log('direct link retries ok');

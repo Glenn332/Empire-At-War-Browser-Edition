@@ -27,17 +27,18 @@ import { setZLeash } from './sfdogfightai.js';
 import { setPlayerZLeash } from './sfflight.js';
 import { DS_SQUAD_TICKETS } from './sfdeepstrike.js';
 import { sfSquadsPerSide } from './sfmodes.js';
+import { rollWear } from './sfdamage.js';
 
 export const BF2_TICKETS = 250; // a side's tickets for every BF2_TICKET_SQUADS squadrons it fields
 const BF2_TICKET_SQUADS = 16;
 export const BF2_CORVETTE_TICKETS = 15;
-// How many ships of each class a side has (bf2ClassType gives the ship each class is in a fleet), and how many of its
+// How many ships of each class a side has (bf2ClassType gives the ship each class is in a fleet), and what share of its
 // courses are laid beside whichever enemy courses are furthest from a fight.
 // (a side's dreadnoughts, where its row has them, take some of its flagships' places: bf2FleetLanes; `iconic` courses
 // are always the side's best-known capital ship, its row's first: sffactions.js `iconic`)
 const FLEET = { flagship: 7, iconic: 6, heavy: 7, frigate: 7, cruiser: 3 };
-const FLEET_SIZE = Object.values(FLEET).reduce((a, b) => a + b);
-const SUPPORT = 6;
+const MORE = { flagship: 14, iconic: 12, heavy: 14, frigate: 14, cruiser: 6 }; // (with the set-up's `moreShips`)
+const SUPPORT = 0.2;
 // Courses: how far a ship flies along one, how steeply it may climb or dive, how many are tried for each ship, and how
 // far from the middle height they are spread.
 const COURSE_MIN = 3500;
@@ -256,6 +257,40 @@ export const bf2Methods = {
     return (this.mapFloorList = list);
   },
 
+  // Every thing on the map that has a model (planets, moons, stations, rocks, wrecks and the like, in the background or
+  // not), as a ball { x, y, z, r } round it: the background battle keeps its ships out of them. (A ball round the middle of
+  // the map, as a sky would be, is left out: the battle is inside it.)
+  mapSolids() {
+    if (this.mapSolidList) return this.mapSolidList;
+    const w = this.world,
+      mx = (w.min.x + w.max.x) / 2,
+      my = (w.min.y + w.max.y) / 2,
+      boxes = new Map(),
+      list = this.mapBlocks().map(b => ({ x: b.x, y: b.y, z: b.z, r: Math.hypot(b.r, b.h) }));
+    for (const o of w.map?.objects || []) {
+      const t = o.type;
+      if (!t || !o.pos || t.bool('Is_Marker') || t.behaviors().has('MARKER')) continue;
+      if (!boxes.has(t)) {
+        const data = getModelData(t.str('Space_Model_Name')),
+          b = data && buildModel(data, { headless: true }).box;
+        boxes.set(t, b && !b.isEmpty() ? b : null);
+      }
+      const b = boxes.get(t);
+      if (!b) continue;
+      const k = t.num('Scale_Factor', 1) * (o.scale || 1),
+        sx = (b.max.x - b.min.x) / 2,
+        sy = (b.max.y - b.min.y) / 2,
+        sz = (b.max.z - b.min.z) / 2,
+        // (a ball's model fits in a ball as wide as it; anything else in one round its box's corners, however it is turned)
+        round = Math.max(sx, sy, sz) < 1.15 * Math.min(sx, sy, sz),
+        off = Math.hypot((b.max.x + b.min.x) / 2, (b.max.y + b.min.y) / 2, (b.max.z + b.min.z) / 2),
+        r = ((round ? Math.max(sx, sy, sz) : Math.hypot(sx, sy, sz)) + off) * k,
+        z = o.pos[2] + t.num('Layer_Z_Adjust', 0);
+      if (r > 0 && Math.hypot(o.pos[0] - mx, o.pos[1] - my, z) > r) list.push({ x: o.pos[0], y: o.pos[1], z, r });
+    }
+    return (this.mapSolidList = list);
+  },
+
   // The highest top of the floors (mapFloors) within `half` of the line from (x0, y0) to (x1, y1), or -Infinity.
   floorAlong(x0, y0, x1, y1, half) {
     const dx = x1 - x0,
@@ -299,6 +334,7 @@ export const bf2Methods = {
     this.lossDue = between(...FIRST_LOSS);
     this.storyAt = this.lossDue;
     this.lossSide = first;
+    this.planPush();
     this.bf2Tickets = this.bf2StartTickets();
     this.relief = { at: FIRST_RELIEF, side: simRandom() < 0.5 ? 0 : 1, answer: null };
     const sides = [...this.teamState.values()].sort((a, b) => a.index - b.index);
@@ -507,23 +543,29 @@ export const bf2Methods = {
     // The command ships come only where every other ship still has a course.
     const command = this.bf2CommandLanes(sides);
     const lanes = this.bf2FleetLanes(sides, command);
-    if (!command.length || lanes.length === command.length + sides.length * FLEET_SIZE) return lanes;
+    if (!command.length || lanes.length === command.length + sides.length * Object.values(this.bf2Classes()).reduce((a, b) => a + b)) return lanes;
     const without = this.bf2FleetLanes(sides, []);
     return without.length > lanes.length - command.length ? without : lanes;
+  },
+
+  // How many ships of each class a side has.
+  bf2Classes() {
+    return this.options?.moreShips ? MORE : FLEET;
   },
 
   // The fleets' courses, clear of the command ships' places in `command`, and those.
   bf2FleetLanes(sides, command) {
     const lanes = [...command];
-    const deal = [];
-    for (const [cls, n] of Object.entries(FLEET)) for (let k = 0; k < n; k++) deal.push(cls);
+    const deal = [],
+      classes = this.bf2Classes();
+    for (const [cls, n] of Object.entries(classes)) for (let k = 0; k < n; k++) deal.push(cls);
     // Each side's dreadnoughts (its row's `dreadnoughts`, rolled) take its first capitals' places.
     this.bf2Taken = new Map(sides.map(st => [st, new Map()]));
     const dreads = new Map(
       sides.map(st => {
         const [lo, hi] = st.fleet.dreadnoughts || [0, 0];
         // (rolled only where there is a choice, so a fleet without one plans as it always has)
-        return [st, Math.min(FLEET.flagship - 1, hi > lo ? lo + Math.floor(simRandom() * (hi - lo + 1)) : lo)];
+        return [st, Math.min(classes.flagship - 1, hi > lo ? lo + Math.floor(simRandom() * (hi - lo + 1)) : lo)];
       })
     );
     const rank = deal.map((cls, i) => deal.slice(0, i).filter(c => c === cls).length);
@@ -537,9 +579,10 @@ export const bf2Methods = {
       const c = this.bf2Course(spec, lanes, opts) || this.bf2Course(spec, lanes);
       if (c) lanes.push({ ...spec, ...c, seq: lanes.length, ships: [] });
     };
-    // The last SUPPORT ships of each side (dealt from all its classes) go where an enemy has nobody to fight.
-    const support = new Set();
-    for (let k = 0; k < SUPPORT; k++) support.add(deal.length - 1 - Math.floor((k * deal.length) / SUPPORT));
+    // The last of the ships of each side, a SUPPORT share of them (dealt from all its classes) go where an enemy has nobody to fight.
+    const support = new Set(),
+      helps = Math.round(deal.length * SUPPORT);
+    for (let k = 0; k < helps; k++) support.add(deal.length - 1 - Math.floor((k * deal.length) / helps));
     const run = helpers =>
       deal.forEach((cls, i) => {
         if (support.has(i) !== helpers) return;
@@ -567,7 +610,7 @@ export const bf2Methods = {
   bf2CommandLanes(sides) {
     const w = this.world,
       { cx, cy } = this.bf2Area;
-    if (sides.length < 2 || sides[0].fleet.identity === sides[1].fleet.identity) return [];
+    if (this.options?.noCommand || sides.length < 2 || sides[0].fleet.identity === sides[1].fleet.identity) return [];
     // Each may take half the width there is, less the gap between them, and all of the length.
     const roomX = (w.max.x - w.min.x - 2 * (EDGE + COMMAND_ROOM) - COMMAND_GAP) / 2,
       roomY = w.max.y - w.min.y - 2 * (EDGE + COMMAND_ROOM);
@@ -629,6 +672,7 @@ export const bf2Methods = {
     slot.ship = u;
     u.sfSlot = slot;
     u.sfSince = this.time;
+    u.sfWear = rollWear(simRandom, this.time < FIRST_RELIEF);
     u.sfSetPiece = true;
     u.sfHullFloor = HULL_FLOOR;
     u.sfNoHp = true;
@@ -873,6 +917,7 @@ export const bf2Methods = {
   flyShip(u, dt) {
     const F = u.sfFlight;
     if (!F || u.hyper) return;
+    if (F.push) return this.flyPush(u, dt); // a corvette push (sfpush.js)
     if (F.course) return this.flyCourse(u, dt); // Deep Strike's moving target
     // A command ship stays where it is until it breaks up (a jump out is flown by sim.js).
     if (F.still && !u.sfDoom) {
@@ -892,6 +937,7 @@ export const bf2Methods = {
       want = top;
     const me = this.hullHeight(u);
     const uz = (u.z || 0) + me.z0;
+    if (F.lane) wantZ = this.overWrecks(u, wantZ, me, uz);
     if (!F.lane) {
       const ch = Math.cos(u.heading),
         sh = Math.sin(u.heading);
@@ -1208,13 +1254,23 @@ export const bf2Methods = {
   updateStory(dt) {
     const s = this.story;
     if (!s) {
-      if (this.time < this.storyAt || !this.lossPlan.length) return;
+      if (!this.lossPlan.length) return;
       const want = this.lossPlan[0];
+      // A corvette push (sfpush.js) wants two ships lying just right, so it is looked for often, from a little before
+      // the next loss is due.
+      if (this.pushAt && this.time >= this.pushAt && this.time >= this.storyAt - 40) {
+        this.lossSide = want.side;
+        this.story = this.bf2Scene('push', want.kind);
+        if (this.story) return;
+        this.pushAt = this.time + 6;
+      }
+      if (this.time < this.storyAt) return;
       this.lossSide = want.side;
       for (let i = 0; i < 3 && !this.story; i++) this.story = this.bf2Scene(['duel', 'strike', 'barrage'][this.storySeq++ % 3], want.kind);
       if (!this.story) this.storyAt = this.time + 5;
       return;
     }
+    if (s.kind === 'push') return this.updatePush(s);
     const v = s.victim;
     if (v.dead || v.hyper) {
       this.bf2EndScene();
@@ -1286,6 +1342,7 @@ export const bf2Methods = {
     const heavy = u => u.sfSlot.cls === 'flagship' || u.sfSlot.cls === 'iconic' || u.sfSlot.cls === 'dreadnought' || u.sfSlot.cls === 'heavy';
     const wanted = u => LOSS_KIND[u.sfSlot.cls] === want;
     const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+    if (kind === 'push') return this.bf2PushScene(vic, atk, shipsOf, wanted);
     if (kind === 'strike') {
       const marks = shipsOf(vic).filter(wanted);
       if (!marks.length || atk.aiBombers.some(b => b && !b.dead)) return null;
@@ -1326,6 +1383,8 @@ export const bf2Methods = {
     this.bf2Rotate();
     this.updateStory(dt);
     this.updateDepartures();
+    this.updateWrecks(dt);
+    this.updatePushes();
     // Focus-fire corvettes, the two sides in turn.
     this.corvetteTimer -= dt;
     if (this.corvetteTimer <= 0) {

@@ -424,11 +424,12 @@ export class SfCopyLink {
     for (const p of all) (this.remote.get(p.id) === p ? theirs : mine).push(p);
     w.projectiles = theirs;
     this.net.stepping++;
+    let left = theirs;
     try {
       for (let i = 0; i < n; i++) this.flyTheirs(w);
     } finally {
       this.net.stepping--;
-      const left = w.projectiles;
+      left = w.projectiles;
       w.projectiles = mine;
       for (const p of left) {
         w.projectiles.push(p);

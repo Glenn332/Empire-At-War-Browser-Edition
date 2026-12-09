@@ -52,7 +52,7 @@ function boundDef(def) {
     toggle: def.kind === 'STEALTH' ? false : def.toggle,
     duration: rule.dur ? (rule.exact ? rule.dur : Math.min(own || rule.dur, rule.dur)) : def.duration,
     recharge: Math.max(def.recharge || 0, rule.rech),
-    range: rule.range ? Math.max(def.range || 0, rule.range) : def.range,
+    range: rule.range || def.range,
     sfHero: rule,
     // (a Lucky Shot that works in these modes, and a Seismic Charge's fuse and blast)
     sfCrit: def.kind === 'LUCKY_SHOT',

@@ -619,7 +619,7 @@ function start(world, u, st, target) {
     }
   }
   refreshMods(u);
-  if (kind === 'SPOILER_LOCK') u.playAnim('DEPLOY', { reverses: 'UNDEPLOY' });
+  if (kind === 'SPOILER_LOCK') u.playAnim('DEPLOY', { reverses: 'UNDEPLOY', whole: !!world.starfighterMode });
   sound(world, u, def.sfxOn);
 }
 
@@ -641,7 +641,7 @@ function stop(world, u, st) {
   }
   st.data = null;
   refreshMods(u);
-  if (def.kind === 'SPOILER_LOCK') u.playAnim('UNDEPLOY', { reverses: 'DEPLOY' });
+  if (def.kind === 'SPOILER_LOCK') u.playAnim('UNDEPLOY', { reverses: 'DEPLOY', whole: !!world.starfighterMode });
   if (def.kind === 'SUPER_LASER') u.playAnim?.('IDLE', { loop: true });
   sound(world, u, def.sfxOff);
 }

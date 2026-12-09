@@ -31,10 +31,24 @@ export function poleFlipped(h0, p0, h1, p1) {
   return Math.abs(d) > POLE_TURN;
 }
 
+// Where the battle's units are shown this frame, side by side in the order of world.units (UnitPoses at, which main.js
+// present leaves on the world as shownPoses), or null when that is not of this list. It is only for passing over the
+// far ones: a unit within AT_SLACK of a range is looked at itself.
+export const AT_SLACK = 300;
+export function shownAt(world) {
+  const P = world.shownPoses;
+  return P && P.atUnits === world.units && P.at.length >= 3 * world.units.length ? P.at : null;
+}
+
 export class UnitPoses {
   constructor() {
     this.values = new Float64Array(1024 * ROW);
     this.owners = [];
+    // Where each unit of the list last given to present is shown, three numbers a unit in the list's order (not a number
+    // for a dead one), and that list: what looks over all the units in the frame (the HUD) reads these first, side by
+    // side, and goes to a unit itself only when it is near enough.
+    this.at = new Float32Array(3 * 2048);
+    this.atUnits = null;
   }
 
   // Where this unit's row starts, or -1 when no step has been remembered for it yet.
@@ -125,11 +139,22 @@ export class UnitPoses {
   present(units, part, shown, skip = null) {
     const values = this.values,
       owners = this.owners;
+    if (this.at.length < 3 * units.length) this.at = new Float32Array(3 * units.length + 3 * 1024);
+    const at = this.at;
+    this.atUnits = units;
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
-      if (unit.dead || (skip !== null && skip.has(unit))) continue;
+      if (unit.dead) {
+        at[3 * i] = NaN;
+        continue;
+      }
+      if ((skip !== null && skip.has(unit)) || !(unit.poseSlot >= 0) || owners[unit.poseSlot] !== unit) {
+        at[3 * i] = unit.x;
+        at[3 * i + 1] = unit.y;
+        at[3 * i + 2] = unit.z || 0;
+        continue;
+      }
       const slot = unit.poseSlot;
-      if (!(slot >= 0) || owners[slot] !== unit) continue;
       const row = slot * ROW;
       const currentX = values[row + CURRENT],
         currentY = values[row + CURRENT + 1],
@@ -161,6 +186,9 @@ export class UnitPoses {
           unit.wasShown = false;
           unit.syncObj();
         }
+        at[3 * i] = currentX;
+        at[3 * i + 1] = currentY;
+        at[3 * i + 2] = currentZ || 0;
         continue;
       }
       values[row + TRUE] = unit.x;
@@ -185,6 +213,9 @@ export class UnitPoses {
       const x = (unit.x = values[row + SHOWN] = previousX + (currentX - previousX) * part),
         y = (unit.y = values[row + SHOWN + 1] = previousY + (currentY - previousY) * part),
         z = (unit.z = values[row + SHOWN + 2] = previousZ + (currentZ - previousZ) * part);
+      at[3 * i] = x;
+      at[3 * i + 1] = y;
+      at[3 * i + 2] = z || 0;
       const heading = (unit.heading = values[row + SHOWN + HEADING] = previousHeading + turn * part),
         roll = (unit.roll = values[row + SHOWN + ROLL] = previousRoll + rollDiff * part);
       const object = unit.obj,

@@ -8,6 +8,7 @@ import { BattleHost, buildBattle, loadFleetArt } from './sfbattlehost.js';
 import { warmSolids } from './collmesh.js';
 import { PortSession, THREAD_PEER, portLink } from './sfport.js';
 import { BEAT_MS } from './sfpace.js';
+import { ShotJobs } from './sfshotjobs.js';
 
 keepPositionsOnly();
 
@@ -58,6 +59,8 @@ async function run(m) {
     : await loadMap(m.mapFile);
   const built = await buildBattle(m, map, { warmLater: true }),
     host = new BattleHost(built, new PortSession(m.port, THREAD_PEER), { link: portLink(m.shots) });
+  // (its shots are looked at by a few threads more, where they can share memory: sfshotjobs.js)
+  if (!m.noshotjobs) built.world.shotJobs = ShotJobs.create((sh, n) => postMessage({ k: 'spawnShots', sh, n }));
   globalThis.battle = host; // (for the console, as the page has window.game)
 
   let pace = { run: false, speed: 1 },
