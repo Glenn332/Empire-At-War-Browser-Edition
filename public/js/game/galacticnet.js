@@ -348,6 +348,8 @@ export function runCommand(game, faction, cmd) {
       return done ? { ok: true } : {};
     }
     case 'save': {
+      // every machine runs the order at the same step, so each finishes the galactic AI's half-made choices here
+      game.ai?.goals?.finishSelections();
       const mine = game.actingPid === game.localPid,
         name = String(cmd.name || '').slice(0, 64);
       // another player's saves are written here at most every 30 seconds: each one serializes the whole galaxy

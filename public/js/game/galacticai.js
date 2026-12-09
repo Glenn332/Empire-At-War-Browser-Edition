@@ -988,7 +988,11 @@ export class GalacticAI {
       fs.dispose();
     }
     this.plans.restore(this.game.galaxy.aiSaved);
-    this.game.galaxy.aiSnapshot = () => this.plans.snapshot();
+    this.game.galaxy.aiSnapshot = () => {
+      // in multiplayer every machine finishes them together, when the save order is run (galacticnet.js)
+      if (!this.game.net) this.goals.finishSelections();
+      return this.plans.snapshot();
+    };
     for (const [id, c] of this.controllers) {
       if (this.freeStores.has(id) || !c.type?.galactic) continue;
       const fs = new GalacticFreeStore(this, c, c.type.galactic);

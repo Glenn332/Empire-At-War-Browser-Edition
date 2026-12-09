@@ -602,8 +602,7 @@ export class GalacticGame {
       !!(this.net && this.pendingBattle?.busy) ||
       !!this.pendingLinkedTactical ||
       this.modeSuspended ||
-      !!this.linkedMission ||
-      !!this.ai?.goals?.selecting
+      !!this.linkedMission
     );
   }
 

@@ -18,6 +18,8 @@ function allowed(game) {
     !game.over &&
     !game.noSave &&
     (!game.net || game.net.host) &&
+    // the host saves alone, so it waits for the galactic AI to finish its choices instead of finishing them early
+    !(game.net && game.ai?.goals?.selecting) &&
     !game.galaxy.observer &&
     !game.battle &&
     !game.mpBattles?.current &&
