@@ -11,7 +11,7 @@ import { shipClass } from './campaignbattle.js';
 import { LaserBatch } from './laser.js';
 import { fireSound } from './weaponswap.js';
 import { addStatus } from './abilities.js';
-import { airForces, engineList } from './skywar.js';
+import { airForces, engineList, skyShipsPerType, skyScaled } from './skywar.js';
 import { heightAt } from './terrain.js';
 import { crumple, Wrecks, Body } from './landwreck.js';
 import { breakModel, hullPoints } from './hullbreak.js';
@@ -336,7 +336,11 @@ export class SkyBattle {
           }
       }
       if (!file) throw new Error('no space map');
-      const N = SPACE.fleet,
+      // the Tweaks setting (the host's in multiplayer): the plan travels to every screen, so they all fly it
+      const perType = skyShipsPerType(this.game),
+        capitals = Math.min(SPACE.fleet.capitals, perType),
+        frigates = Math.min(SPACE.fleet.frigates, perType),
+        squadrons = skyScaled(SPACE.spare.squadrons, perType),
         edges = this.openEdges();
       info = {
         seed: (Math.random() * 4294967296) >>> 0,
@@ -347,9 +351,9 @@ export class SkyBattle {
           const F = skyFleet(this.game.factions[S.side]);
           return {
             side: S.side,
-            ships: [...F.capitals.slice(0, N.capitals), ...F.frigates.slice(0, Math.min(N.frigates, edges.length - N.capitals))].map(t => t.name),
+            ships: [...F.capitals.slice(0, capitals), ...F.frigates.slice(0, Math.min(frigates, edges.length - capitals))].map(t => t.name),
             // fighter squadrons only (bombers have no warships to hunt here): the two the side flies most
-            squads: Array.from({ length: SPACE.spare.squadrons }, (_, i) => (F.fighters[i % Math.max(1, Math.min(2, F.fighters.length))] || F.bombers[0])?.name).filter(Boolean)
+            squads: Array.from({ length: squadrons }, (_, i) => (F.fighters[i % Math.max(1, Math.min(2, F.fighters.length))] || F.bombers[0])?.name).filter(Boolean)
           };
         })
       };
@@ -1093,11 +1097,12 @@ export class SkyBattle {
     // each side's squadrons, one at a time, flown out from its capital ship (else a frigate) to the middle; a
     // squadron launches together, then each of its fighters is a unit of its own (a one-ship squadron in the space
     // battle) that picks its own enemy, so the dogfight spreads into many chases instead of one clump
+    const squadrons = this.squadronsWanted();
     for (const p of this.plan) {
       if (!p.squads.length || now < (p.squadAt || 0)) continue;
       const alive = (p.groups ||= []).filter(G => G.some(s => !s.dead && s.fighters?.some(f => !f.dead)));
       p.groups = alive;
-      if (alive.length >= p.squads.length) continue;
+      if (alive.length >= (squadrons ?? p.squads.length)) continue;
       const home = (p.live || []).filter(l => !l.e.dead && !l.e.hyper),
         from = (home.find(l => l.kind === 'capital') || home[0])?.e;
       if (!from) continue;
@@ -1125,6 +1130,12 @@ export class SkyBattle {
       p.groups.push(G);
       this.attack(p, G);
     }
+  }
+
+  // How many squadrons a side keeps up, when the Tweaks setting is followed live: alone only. In multiplayer every
+  // screen keeps the count the battle started with (the plan's), or the battles would part (null).
+  squadronsWanted() {
+    return this.net ? null : skyScaled(SPACE.spare.squadrons, skyShipsPerType(this.game));
   }
 
   // Every ship attack-moves on the enemy fleet's middle, so the lines close and fight by the space rules.
