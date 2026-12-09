@@ -12,14 +12,14 @@ import {
   productionTime,
   productionContext,
   strategicProductionKind,
-  populationCap,
-  populationUsed,
+  aiPopulationRoom,
   groundLevel
 } from './galacticproduction.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { orderMove, blocks, LOGIC_FPS } from './fleets.js';
 import { isRaidForce } from './raid.js';
 import { statusOf, reachList } from './airoute.js';
+import { relation } from './galacticrelation.js';
 import {
   canLand,
   landFriendly,
@@ -794,7 +794,7 @@ export class GalacticPlanning {
       factories: new Map(),
       contexts: new Map(),
       contextOf: null,
-      room: populationCap(g, owner) - populationUsed(g, owner),
+      room: aiPopulationRoom(g, owner),
       snap: productionSnapshot(g, owner)
     };
     this.poolCache.set(id, cache);
@@ -914,14 +914,20 @@ export class GalacticPlanning {
         force.specs.map(spec => ({ force, spec, n: 0, fit: 0, escort: force.flags.has('ESCORTFORCE') }))
       ),
       candidates = [];
-    const heroes = def.forces.some(f => !f.flags.has('DENYHEROATTACH')),
-      hero = t => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'),
+    const hero = t => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'),
+      // DenyHeroAttach keeps heroes out of lines that only fit them by a generic category (a Fighter line and the
+      // Millennium Falcon); a line that names the hero's type or a hero category still takes it (Droids_Team in the
+      // Rebel tech theft, the Black Market and Hack Super Weapon heroes, RaidPlan's LandHero line)
+      asks = (l, t) =>
+        !l.force.flags.has('DENYHEROATTACH') ||
+        !hero(t) ||
+        !!l.spec.types?.includes(t) ||
+        !!l.spec.cats?.some(c => /HERO/i.test(c) && strategicCategories(t).has(String(c).toUpperCase())),
       // a hero whose own type carries a Lua script joins only magic plans, as in the original game
       ownScript = t => !!t.str('Lua_Script').trim();
     const existing = cache.entries.filter(
       e =>
         (e.type.bool('Is_Named_Hero') || (def.freeStore && !def.magic)) &&
-        (heroes || !hero(e.type)) &&
         !(hero(e.type) && this.reservations.get(e.record)?.def?.magic) &&
         !(hero(e.type) && ownScript(e.type) && !def.magic) &&
         (!this.reservations.has(e.record) || options.all)
@@ -931,7 +937,9 @@ export class GalacticPlanning {
       const matches = linesOf(def, e.type)
         .map(i => lines[i])
         .filter(
-          l => !forceStages.get(l.force.name) || this.reachSet(controller, forceStages.get(l.force.name), 'FRIENDLY_ONLY').has(e.planet)
+          l =>
+            asks(l, e.type) &&
+            (!forceStages.get(l.force.name) || this.reachSet(controller, forceStages.get(l.force.name), 'FRIENDLY_ONLY').has(e.planet))
         );
       if (matches.length)
         candidates.push({ ...e, production: false, lines: matches, power: strategicPower(e.type), cats: strategicCategories(e.type) });
@@ -1360,7 +1368,11 @@ export class GalacticPlanning {
       fleet.units.push(...units);
       fleets.push(fleet);
       this.game.fleetView?.(fleet)?.catch(error => this.ai.errors.set('Fleet model', error.message));
-      if (stage && stage !== planet && orderMove(g, fleet, stage.index, null, 0, { status: statusOf('FRIENDLY_ONLY') })) {
+      // a stage on the plan's own (unfriendly) target, as the stealthy Rebel tech theft stages, is reached the way the
+      // goal reaches its targets; other stages only through friendly space
+      const ours = stage && relation(owner, stage.politicalOwner ?? stage.owner) === 0,
+        status = statusOf(stage && !ours ? force.inst.gdef?.reach || 'ENEMY_DESTINATION' : 'FRIENDLY_ONLY');
+      if (stage && stage !== planet && orderMove(g, fleet, stage.index, null, 0, { status })) {
         this.tally('moves');
         if (D.on) this.dbg('move', force.inst, 'fleet of ' + group(fleet.units) + ' from ' + planet.name + ' to stage at ' + stage.name);
       }

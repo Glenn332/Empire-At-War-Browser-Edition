@@ -6,8 +6,9 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontFamily } from '../fonts.js';
+import { snapPictures } from './pixelsnap.js';
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { parseAbilities } from './abilities.js';
@@ -232,11 +233,7 @@ export function shadedImage(img, mult) {
     out.height = img.height;
     const c = out.getContext('2d');
     c.drawImage(img, 0, 0);
-    c.globalCompositeOperation = 'multiply';
-    c.fillStyle = `rgb(${mult.map(v => Math.round(Math.max(0, v) * 255)).join(',')})`;
-    c.fillRect(0, 0, out.width, out.height);
-    c.globalCompositeOperation = 'destination-in';
-    c.drawImage(img, 0, 0);
+    tintCanvas(c, out.width, out.height, mult.map(v => Math.round(Math.max(0, v) * 255)));
     byMult.set(id, out);
   }
   return out;
@@ -278,10 +275,63 @@ export function commandButtonArt(mesh, component, image, offset = 'Icon_Offset')
   };
 }
 
+// Canvas clips are anti-aliased, so two triangles meeting along an edge each cover its pixels only in part and a faint
+// seam of the scene behind shows through. Each triangle is therefore clipped with the edges it shares with another
+// triangle of the mesh pushed out by SEAM_OVERLAP pixels (enough that one of the two covers every seam pixel fully),
+// while the mesh's outline stays where the model puts it.
+const SEAM_OVERLAP = 0.75;
+const edgeKey = (p, q) => {
+  const a = p.x + ',' + p.y,
+    b = q.x + ',' + q.y;
+  return a < b ? a + '|' + b : b + '|' + a;
+};
+function sharedEdges(mesh) {
+  const counts = new Map(),
+    { verts, indices } = mesh;
+  for (let i = 0; i + 2 < indices.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      const key = edgeKey(verts[indices[i + k]], verts[indices[i + ((k + 1) % 3)]]);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  return counts;
+}
+
+// the triangle's corners once each listed edge is moved out by `by` pixels: every corner goes to where its two edge
+// lines (moved or not) now cross, held within a few pixels of where it was at very sharp corners
+function pushedOutTriangle(points, pushed, by) {
+  const [p0, p1, p2] = points,
+    winding = Math.sign((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0])) || 1;
+  const lines = points.map((p, k) => {
+    const q = points[(k + 1) % 3],
+      dx = q[0] - p[0],
+      dy = q[1] - p[1],
+      length = Math.hypot(dx, dy) || 1,
+      out = pushed[k] ? by : 0;
+    return { x: p[0] + (dy / length) * out * winding, y: p[1] - (dx / length) * out * winding, dx, dy };
+  });
+  return points.map((p, k) => {
+    const first = lines[(k + 2) % 3],
+      second = lines[k],
+      cross = first.dx * second.dy - first.dy * second.dx;
+    if (Math.abs(cross) < 1e-9) return p;
+    const along = ((second.x - first.x) * second.dy - (second.y - first.y) * second.dx) / cross;
+    let x = first.x + first.dx * along,
+      y = first.y + first.dy * along;
+    const moved = Math.hypot(x - p[0], y - p[1]),
+      limit = by * 4;
+    if (moved > limit) {
+      x = p[0] + ((x - p[0]) * limit) / moved;
+      y = p[1] + ((y - p[1]) * limit) / moved;
+    }
+    return [x, y];
+  });
+}
+
 export function drawMesh(ctx, img, mesh, map) {
   const { verts, indices } = mesh,
     W = img.width,
-    H = img.height;
+    H = img.height,
+    edges = sharedEdges(mesh);
   for (let i = 0; i + 2 < indices.length; i += 3) {
     const a = verts[indices[i]],
       b = verts[indices[i + 1]],
@@ -305,19 +355,21 @@ export function drawMesh(ctx, img, mesh, map) {
       m12 = ((x2 - x0) * (u1 - u0) - (x1 - x0) * (u2 - u0)) / det;
     const m21 = ((y1 - y0) * (v2 - v0) - (y2 - y0) * (v1 - v0)) / det,
       m22 = ((y2 - y0) * (u1 - u0) - (y1 - y0) * (u2 - u0)) / det;
-    const cx = (x0 + x1 + x2) / 3,
-      cy = (y0 + y1 + y2) / 3,
-      grow = (x, y) => {
-        const dx = x - cx,
-          dy = y - cy,
-          l = Math.hypot(dx, dy) || 1;
-        return [x + (dx / l) * 0.7, y + (dy / l) * 0.7];
-      };
+    const pushed = [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)].map(key => edges.get(key) > 1);
+    const clip = pushedOutTriangle(
+      [
+        [x0, y0],
+        [x1, y1],
+        [x2, y2]
+      ],
+      pushed,
+      SEAM_OVERLAP
+    );
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(...grow(x0, y0));
-    ctx.lineTo(...grow(x1, y1));
-    ctx.lineTo(...grow(x2, y2));
+    ctx.moveTo(...clip[0]);
+    ctx.lineTo(...clip[1]);
+    ctx.lineTo(...clip[2]);
     ctx.closePath();
     ctx.clip();
     ctx.transform(m11, m21, m12, m22, x0 - m11 * u0 - m12 * v0, y0 - m21 * u0 - m22 * v0);
@@ -463,6 +515,13 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+// put a plate canvas back at its own place before it is measured or snapped again
+const unsnapPlate = cv => {
+  if (cv._base) [cv.style.left, cv.style.bottom] = cv._base;
+  cv._base = null;
+  cv.style.transform = '';
+};
+
 // the part of a position past the last whole device pixel
 const fraction = v => {
   v = Math.round(v * 1e4) / 1e4;
@@ -483,7 +542,18 @@ export function hudCornerShift(scale, width, height) {
     },
     across = (width * pr) / unit / 2,
     down = (height * pr) / unit / 2;
-  return `${((frac(across) - 0.5) * unit + 0.5) / pr}px ${(0.5 - (frac(down) + 0.5) * unit) / pr}px`;
+  return [((frac(across) - 0.5) * unit + 0.5) / pr, (0.5 - (frac(down) + 0.5) * unit) / pr];
+}
+
+// Size a command bar to the screen. A bar scaled by a transform is painted as a group (its own layer, and an offscreen
+// one for its additive art) at its exact fraction of a device pixel and filtered again on the way to the screen: every
+// picture in it came out about 0.7 px blurred, wherever inside the bar it was placed (measured with one-pixel checkers).
+// Zoom lays the bar out at screen size instead, so each box lands on whole device pixels and a picture drawn at its box's
+// device size shows one to one. The corner shift goes into the bar's own place: layout keeps its fraction, which the
+// snapped pictures draw in themselves.
+export function placeHudRoot(root, scale, width, height) {
+  const [x, y] = hudCornerShift(scale, width, height);
+  Object.assign(root.style, { transform: '', translate: '', zoom: scale, left: x / scale + 'px', bottom: -y / scale + 'px' });
 }
 
 // the exact viewport: innerWidth and innerHeight are rounded to whole CSS pixels, which at a fractional pixel ratio is
@@ -585,7 +655,9 @@ export class CommandBar {
     return (name && this.skin?.icons.get(textureKey(name))) || '';
   }
   skinTexture(name) {
-    return this.skin?.files.get(textureKey(name)) || name.replace(/\.tga$/i, '.dds');
+    // a .tga name loads the .tga when the game has one and the .dds of the same name when it does not (as in the
+    // original game), so mods that ship their bar art only as a .tga still get their faceplate
+    return this.skin?.files.get(textureKey(name)) || name;
   }
   rect(name) {
     const m = this.shell.get(name.toUpperCase());
@@ -601,8 +673,7 @@ export class CommandBar {
     const { width, height } = exactViewport(),
       s = Math.min(height / 768, width / 1024);
     this.scale = s;
-    this.root.style.transform = `scale(${s})`;
-    this.root.style.translate = hudCornerShift(s, width, height);
+    placeHudRoot(this.root, s, width, height);
     this.queuePlateSnap();
     this.snapAllArt();
     const win = document.getElementById('reinforceWin'),
@@ -612,17 +683,13 @@ export class CommandBar {
     win.style.top = 106 * s + 'px';
     const info = document.getElementById('encyc'),
       help = this.helpAt;
-    info.style.transform = `scale(${s})`;
-    info.style.left = help.x * s + 'px';
-    info.style.bottom = help.y * s + 'px';
+    // zoom, not a transform, like the bar (placeHudRoot): its own left and bottom are zoomed too
+    Object.assign(info.style, { transform: '', zoom: s, left: help.x + 'px', bottom: help.y + 'px' });
+    this.queueInfoSnap();
     info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - help.y - 4) + 'px');
     side.style.right = 2 * s + 'px';
     side.style.top = 61 * s + 'px';
-    for (const b of Object.values(this.heroBars)) {
-      b.el.style.transform = `scale(${s})`;
-      // paint the frame again at the new device scale
-      if (b.k && Math.abs(b.k - s * (devicePixelRatio || 1)) > 1e-4) b.sig = '';
-    }
+    this.zoomHeroBars(s);
   }
 
   place(node, name, pad = 0) {
@@ -823,13 +890,22 @@ export class CommandBar {
       offset
     );
     if (!layer) return;
-    const box = [r.x - r.w / 2, r.y - r.h / 2, r.w, r.h];
-    layer._art = !own && !layer._additive && 'x' in image ? { button, kind, image, box } : null;
+    const box = [r.x - r.w / 2, r.y - r.h / 2, r.w, r.h],
+      art = !own && !layer._additive && 'x' in image ? { button, kind, image, box } : null,
+      key = art && [kind, image.x, image.y, image.w, image.h, ...box].join(',');
+    // The galactic bar sets its pictures again on every refresh, many times a second. The same picture in the same place
+    // keeps its snapped image: putting the stretched one back until the next frame let it show on screen in between.
+    if (art && layer._art && layer._artKey === key) return;
+    layer._art = art;
+    layer._artKey = key;
     this.placeArt(layer, box, null);
-    if (layer._art) this.queueArtSnap(layer);
+    if (art && !(layer.isConnected && this.snapArt(layer))) this.queueArtSnap(layer);
   }
 
   placeArt(layer, [x, y, w, h], url) {
+    const placed = [x, y, w, h, url].join('|');
+    if (layer._placed === placed) return;
+    layer._placed = placed;
     Object.assign(layer.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
     if (!layer._additive) layer.style.backgroundImage = url ? css(url) : `var(--${layer._art?.kind || layer.className.match(/hb-art-(\w+)/)?.[1]})`;
   }
@@ -856,6 +932,22 @@ export class CommandBar {
 
   snapAllArt() {
     for (const layer of this.root.querySelectorAll('.hb-art')) if (layer._art) this.queueArtSnap(layer);
+    // the bar's own small pictures (the population icon, the allegiance glyph) redrawn at their device pixels too
+    for (const icon of this.root.querySelectorAll(':scope > .hicon, :scope > img:not([hidden])')) snapPictures(icon);
+    for (const slot of this.root.querySelectorAll('.hslot.on, .padb.on, .hbar, .hab')) this.queuePictureSnap(slot);
+    for (const b of this.borders || []) this.queuePictureSnap(b);
+  }
+
+  // a unit slot's pad and icon, a column border: atlas pictures drawn at the device pixels they land on (pixelsnap.js)
+  queuePictureSnap(el) {
+    (this._pictureQueue ||= new Set()).add(el);
+    if (this._pictureFrame) return;
+    this._pictureFrame = requestAnimationFrame(() => {
+      this._pictureFrame = 0;
+      const els = [...this._pictureQueue];
+      this._pictureQueue.clear();
+      for (const e of els) if (e.isConnected) snapPictures(e);
+    });
   }
 
   snapArt(layer) {
@@ -864,7 +956,12 @@ export class CommandBar {
     if (!art || !atlas || !layer.isConnected) return;
     const b = art.button.getBoundingClientRect(),
       pr = devicePixelRatio || 1,
-      unit = (b.width / (parseFloat(getComputedStyle(art.button).width) || 1)) * pr;
+      // zoom gives the bar's scale exactly; a box's laid-out width is rounded to device pixels, a scale taken from it
+      // was off by enough to move the far end of the bar by a fifth of a pixel. A transform on top (none on the bars)
+      // is still read from the box.
+      zoom = art.button.currentCSSZoom || 1,
+      t = b.width / ((parseFloat(getComputedStyle(art.button).width) || 1) * zoom),
+      unit = zoom * (Math.abs(t - 1) < 0.01 ? 1 : t) * pr;
     if (!b.width || !(unit > 0)) return;
     const [x, y, w, h] = art.box,
       dx = b.left * pr + x * unit,
@@ -889,7 +986,9 @@ export class CommandBar {
       if (cache.size > 600) cache.clear();
       cache.set(key, url);
     }
+    // the zoomed bar lays this box out at exactly x0, y0 and its device size, so the picture is not filtered again
     this.placeArt(layer, [(x0 - b.left * pr) / unit, (y0 - b.top * pr) / unit, cw / unit, ch / unit], url);
+    return true;
   }
 
   readout(name) {
@@ -975,21 +1074,26 @@ export class CommandBar {
       ratio = devicePixelRatio || 1,
       unit = this.scale * ratio,
       k = Math.max(0.25, Math.min(unit, Math.sqrt(12e6 / (W * H))));
-    cv.style.transform = '';
+    unsnapPlate(cv);
     cv.style.width = W + 'px';
     cv.style.height = H + 'px';
     cv.style.bottom = '';
-    const at = cv.getBoundingClientRect(),
+    let at = cv.getBoundingClientRect(),
       fx = at.width ? fraction(at.left * ratio) : 0,
-      fy = at.height ? fraction(at.top * ratio) : 0,
-      ox = (fx * k) / unit,
-      oy = (fy * k) / unit;
-    cv.width = Math.ceil(W * k + ox);
-    cv.height = Math.ceil(H * k + oy);
+      fy = at.height ? fraction(at.top * ratio) : 0;
+    cv.width = Math.ceil(W * k + (fx * k) / unit) + 1;
+    cv.height = Math.ceil(H * k + (fy * k) / unit) + 1;
     cv.style.width = cv.width / k + 'px';
     cv.style.height = cv.height / k + 'px';
     cv.style.bottom = H - cv.height / k + 'px';
-    this._plateDrawn = { unit, fx, fy };
+    // measured again where the canvas now is: layout keeps positions in 1/64 px steps, so its new height can move its
+    // top by a step, and an offset taken before would never match the one queuePlateSnap measures
+    at = cv.getBoundingClientRect();
+    fx = at.width ? fraction(at.left * ratio) : 0;
+    fy = at.height ? fraction(at.top * ratio) : 0;
+    const ox = (fx * k) / unit,
+      oy = (fy * k) / unit;
+    this._plateDrawn = { unit, fx, fy, repainted: this._plateRepainted };
     const g = cv.getContext('2d', { willReadFrequently: false });
     g.imageSmoothingQuality = 'high';
     const toPlate = (x, y) => [x * k + ox, (H - y) * k + oy];
@@ -1072,19 +1176,24 @@ export class CommandBar {
     this.snapPlates();
   }
 
-  // move each plate canvas onto whole device pixels, keeping the sub-pixel offset its art was painted at
+  // move each plate canvas onto whole device pixels, keeping the sub-pixel offset its art was painted at. The move is
+  // made in layout (the zoomed bar lands boxes on device pixels); a transform is painted from the box's place rounded
+  // first, which left the plate up to half a pixel off and filtered.
   snapPlates() {
     const d = this._plateDrawn;
     if (!d) return;
     const ratio = devicePixelRatio || 1;
     for (const cv of [this.plate, this.scrollLayer, this.plateTop]) {
       if (!cv) continue;
-      cv.style.transform = '';
+      unsnapPlate(cv);
       const r = cv.getBoundingClientRect();
       if (!r.width) continue;
       const x = r.left * ratio,
-        y = r.top * ratio;
-      cv.style.transform = `translate(${(Math.round(x - d.fx) - x) / d.unit}px,${(Math.round(y - d.fy) - y) / d.unit}px)`;
+        y = r.top * ratio,
+        cs = getComputedStyle(cv);
+      cv._base = [cv.style.left, cv.style.bottom];
+      cv.style.left = parseFloat(cs.left) + (Math.round(x - d.fx) - x) / d.unit + 'px';
+      cv.style.bottom = parseFloat(cs.bottom) - (Math.round(y - d.fy) - y) / d.unit + 'px';
     }
   }
 
@@ -1097,15 +1206,19 @@ export class CommandBar {
         cv = this.plate;
       if (!d || !cv?.isConnected) return;
       const ratio = devicePixelRatio || 1;
-      cv.style.transform = '';
+      unsnapPlate(cv);
       const r = cv.getBoundingClientRect(),
         off = (a, b) => Math.abs(((a - b + 1.5) % 1) - 0.5) > 0.01;
+      const key = [this.scale * ratio, fraction(r.left * ratio), fraction(r.top * ratio)].map(v => v.toFixed(4)).join('|');
       if (
-        Math.abs(this.scale * ratio - d.unit) > 1e-4 ||
-        (r.width && (off(fraction(r.left * ratio), d.fx) || off(fraction(r.top * ratio), d.fy)))
-      )
+        key !== d.repainted &&
+        (Math.abs(this.scale * ratio - d.unit) > 1e-4 ||
+          (r.width && (off(fraction(r.left * ratio), d.fx) || off(fraction(r.top * ratio), d.fy))))
+      ) {
+        // once per place: a repaint that still measures off must not repaint (and resize) again on every frame
+        this._plateRepainted = key;
         this.drawFaceplate();
-      else this.snapPlates();
+      } else this.snapPlates();
     });
   }
 
@@ -1197,6 +1310,7 @@ export class CommandBar {
     if (pr)
       this.tPopIcon.style.cssText = `left:${pr.x + pr.w - 27}px;bottom:${pr.y + pr.h / 2 - 6.5}px;width:16px;height:13px;background-image:${css(this.tex('Text_Planetary_Pop', 'Icon_Texture_Name'))}`;
     if (this.textTint) this.tPopIcon.style.filter = 'grayscale(1) brightness(1.7)';
+    requestAnimationFrame(() => snapPictures(this.tPopIcon));
 
     this.bHelp = this.button('b_droid_help_tactical', {
       onClick: () => game.advisor && game.advisor.openLog(),
@@ -1532,6 +1646,7 @@ export class CommandBar {
     const box = this.info;
     if (this.infoKey === key) {
       box.classList.remove('hidden');
+    this.queueInfoSnap();
       if (builder) this.infoWhy(type, builder);
       return;
     }
@@ -1578,7 +1693,7 @@ export class CommandBar {
     box.innerHTML = `<div class="etop"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
       <div class="ebody"><div class="eclass"><span></span><span class="eabil"></span></div><div class="eline"></div>
       <p class="etext"></p><p class="ewhy"></p>
-      <div class="eagainst"><div class="good"><em></em><div class="eframe"></div></div><div class="bad"><em></em><div class="eframe"></div></div></div></div>`;
+      <div class="eagainst"><div class="good"><em></em><div class="eframe"><s></s></div></div><div class="bad"><em></em><div class="eframe"><s></s></div></div></div></div>`;
     const q = sel => box.querySelector(sel);
     q('.etop').style.backgroundImage = css(iconUrl('e_topbar.tga'));
     q('.eicon').style.backgroundImage = css(iconUrl(iconNameFor(type)));
@@ -1614,6 +1729,7 @@ export class CommandBar {
     if (!good.length && !bad.length) q('.eagainst').style.display = 'none';
     if (builder) this.infoWhy(type, builder);
     box.classList.remove('hidden');
+    this.queueInfoSnap();
   }
 
   showWeather(m) {
@@ -1632,6 +1748,7 @@ export class CommandBar {
     q('.eline').style.backgroundImage = css(iconUrl('e_line.tga'));
     q('.etext').textContent = db.t(m.desc);
     box.classList.remove('hidden');
+    this.queueInfoSnap();
   }
 
   showAbility(rec) {
@@ -1651,12 +1768,24 @@ export class CommandBar {
     q('.eline').style.backgroundImage = css(iconUrl('e_line.tga'));
     q('.etext').textContent = def.description || '';
     box.classList.remove('hidden');
+    this.queueInfoSnap();
+  }
+
+  queueInfoSnap() {
+    if (this._infoSnapFrame) return;
+    this._infoSnapFrame = requestAnimationFrame(() => {
+      this._infoSnapFrame = 0;
+      if (this.info?.isConnected && !this.info.classList.contains('hidden')) snapPictures(this.info);
+    });
   }
 
   infoWhy(type, builder) {
     const why = this.world.cantBuild(builder, type, this.player);
     const w = this.info.querySelector('.ewhy');
-    if (w) w.textContent = why || '';
+    if (w && w.textContent !== (why || '')) {
+      w.textContent = why || '';
+      this.queueInfoSnap();
+    }
   }
 
   hideInfo() {
@@ -1734,6 +1863,7 @@ export class CommandBar {
     p.textContent = text;
     if (c.length >= 3) p.style.color = `rgb(${c[0]},${c[1]},${c[2]})`;
     box.classList.remove('hidden');
+    this.queueInfoSnap();
     this.hintUntil = performance.now() + seconds * 1000;
   }
 
@@ -1841,9 +1971,18 @@ export class CommandBar {
         b.el.classList.toggle('on', !!t);
         b.el.querySelector('.ic').style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
         b.el.querySelector('.cost').textContent = t ? buildCost(t) : '';
+        if (t) this.queuePictureSnap(b.el);
       });
     }
     for (const b of M.buttons) if (b.type) b.el.classList.toggle('off', !!w.cantBuild(pad, b.type, p));
+  }
+
+  // As in the original game the tech readout stays blank in a space skirmish, and in campaign battles for the side
+  // GameConstants names Corrupt_Side_Name (that side has no tech levels).
+  techReadoutShown() {
+    if (!this.game.setup?.campaign) return !!this.game.land;
+    const corrupt = db.constants.str('Corrupt_Side_Name').trim().toUpperCase();
+    return !corrupt || corrupt !== String(this.player.factionName || '').toUpperCase();
   }
 
   refreshCredits() {
@@ -1862,7 +2001,7 @@ export class CommandBar {
     const shown =
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
     this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
-    this.setReadout(this.tTech, 'Text_Tactical_Tech', `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`);
+    this.setReadout(this.tTech, 'Text_Tactical_Tech', this.techReadoutShown() ? `${db.t('TEXT_TECH') || 'Tech:'} ${shown}` : '');
     this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
@@ -1922,11 +2061,15 @@ export class CommandBar {
         s.el.classList.remove('off');
         s.hp.style.display = s.sh.style.display = it && it.unit && !it.group ? '' : 'none';
         s.el.title = '';
+        if (it) for (const e of [s.el, s.hp, s.sh]) this.queuePictureSnap(e);
       });
       this.borders.forEach((b, c) => {
         const x = L.columns.find(k => k.col === c);
         b.style.display = x ? '' : 'none';
-        if (x) b.style.backgroundImage = css(this.tex('special_border_00', 'Icon_Alternate_Texture_Name', x.part));
+        if (x) {
+          b.style.backgroundImage = css(this.tex('special_border_00', 'Icon_Alternate_Texture_Name', x.part));
+          this.queuePictureSnap(b);
+        }
       });
       const mine = L.columns.filter(
         c => !c.held && c.units[0].player === p && c.col === c.first && this.rect('special_button_' + String(c.col * 2).padStart(2, '0'))
@@ -1980,6 +2123,9 @@ export class CommandBar {
             const fps = +this.comp('special_button_00')?.all('Anim_FPS')[0]?.text || 5;
             b.style.setProperty('--amitime', 10 / fps + 's');
             b.innerHTML = '<i class="cool"></i>';
+            // the pictures that cover the whole button, drawn at its device pixels (pixelsnap.js)
+            b._snapVars = ['--icon', '--blank', '--over', '--sel', '--dark', '--recharge'];
+            this.queuePictureSnap(b);
             if (def.text) {
               const s = document.createElement('span');
               s.className = 'habtext';
@@ -2037,7 +2183,12 @@ export class CommandBar {
         const u = it.unit,
           f = u.healthFrac;
         s.hp.firstChild.style.width = 100 * f + '%';
-        s.hp.firstChild.style.backgroundImage = css(iconUrl(`i_bar_health_small${Math.max(0, Math.min(10, Math.round(f * 10)))}.tga`));
+        const fill = iconUrl(`i_bar_health_small${Math.max(0, Math.min(10, Math.round(f * 10)))}.tga`);
+        if (s.hpFill !== fill) {
+          s.hpFill = fill;
+          s.hp.firstChild.style.backgroundImage = css(fill);
+          this.queuePictureSnap(s.hp);
+        }
         const hasShield = !u.isSquad && u.maxShield > 0;
         s.sh.style.display = hasShield ? '' : 'none';
         if (hasShield) s.sh.firstChild.style.width = (u.shieldBarDown ? 0 : (100 * u.shield) / u.maxShield) + '%';
@@ -2108,6 +2259,7 @@ export class CommandBar {
       if (q._url !== url) {
         q._url = url;
         q.querySelector('.ic').style.backgroundImage = css(url);
+        this.queuePictureSnap(q);
       }
       const first = x.u.buildQueues.get(x.name)[0] === x.it;
       q.querySelector('.prog').style.height = 100 * (x.it.left / x.it.total) + '%';
@@ -2232,6 +2384,94 @@ export class CommandBar {
     this.ui.r.rig.y = h.e.y;
   }
 
+  // The hero bars scale by zoom like the command bar (placeHudRoot): a transform scaled them as a group, painted at its
+  // fraction of a device pixel and filtered again.
+  zoomHeroBars(s) {
+    for (const b of Object.values(this.heroBars || {})) {
+      Object.assign(b.el.style, { transform: '', zoom: s });
+      // paint the frame again at the new device scale
+      if (b.k && Math.abs(b.k - s * (devicePixelRatio || 1)) > 1e-4) b.sig = '';
+      else this.queueHeroSnap(b);
+    }
+  }
+
+  queueHeroSnap(bar) {
+    (this._heroSnapQueue ||= new Set()).add(bar);
+    if (this._heroSnapFrame) return;
+    this._heroSnapFrame = requestAnimationFrame(() => {
+      this._heroSnapFrame = 0;
+      for (const b of this._heroSnapQueue) this.snapHeroBar(b);
+      this._heroSnapQueue.clear();
+    });
+  }
+
+  // The frame canvas, already drawn at device scale, is laid on whole device pixels; the rings, portraits and hover
+  // frames are drawn from the atlas at the device pixels their quads cover (atlasLayer) and shown one to one, not
+  // stretched from their atlas size.
+  snapHeroBar(bar) {
+    const el = bar.el;
+    if (!el.isConnected || !el.getClientRects().length) return;
+    const pr = devicePixelRatio || 1,
+      unit = (el.currentCSSZoom || 1) * pr,
+      o = el.getBoundingClientRect(),
+      ox = o.left * pr,
+      oy = o.top * pr;
+    if (!(unit > 0)) return;
+    for (const node of el.children) {
+      if (node._heroPlate) {
+        const { edge, near, top } = node._heroPlate,
+          x = edge === 'right' ? Math.round(ox - near * unit) : Math.round(ox + near * unit),
+          y = Math.round(oy + top * unit);
+        Object.assign(node.style, {
+          [edge]: (edge === 'right' ? ox - x : x - ox) / unit + 'px',
+          top: (y - oy) / unit + 'px',
+          width: node.width / unit + 'px',
+          height: node.height / unit + 'px'
+        });
+        continue;
+      }
+      if (!node._h) continue;
+      const slot = node.getBoundingClientRect(),
+        sx = slot.left * pr,
+        sy = slot.top * pr;
+      for (const layer of node.children) {
+        const look = iconSource(layer._heroUrl);
+        if (!look || !layer._heroBox) continue;
+        // back to the box the slot gives it
+        Object.assign(layer.style, { inset: layer._heroBox, width: '', height: '', backgroundImage: css(layer._heroUrl), backgroundSize: '' });
+        const r = layer.getBoundingClientRect(),
+          dx = r.left * pr,
+          dy = r.top * pr,
+          w = r.width * pr,
+          h = r.height * pr;
+        if (!(w > 0) || !(h > 0)) continue;
+        const key = [look.name, w.toFixed(3), h.toFixed(3), (dx % 1).toFixed(3), (dy % 1).toFixed(3)].join('|'),
+          cache = (CommandBar.heroArt ||= new Map());
+        let url = cache.get(key);
+        if (url === undefined) {
+          const art = atlasLayer(look.name, ((dx % 1) + 1) % 1, ((dy % 1) + 1) % 1, w, h);
+          url = art ? art.canvas.toDataURL() : '';
+          if (cache.size > 400) cache.clear();
+          cache.set(key, url);
+        }
+        if (!url) continue;
+        const x0 = Math.floor(dx),
+          y0 = Math.floor(dy),
+          cw = Math.ceil(dx + w) - x0,
+          ch = Math.ceil(dy + h) - y0;
+        Object.assign(layer.style, {
+          inset: 'auto',
+          left: (x0 - sx) / unit + 'px',
+          top: (y0 - sy) / unit + 'px',
+          width: cw / unit + 'px',
+          height: ch / unit + 'px',
+          backgroundImage: css(url),
+          backgroundSize: '100% 100%'
+        });
+      }
+    }
+  }
+
   heroRow(side, list) {
     const bar = this.heroBars[side],
       shell = this.heroShells[side],
@@ -2274,6 +2514,7 @@ export class CommandBar {
         const near = good ? -(plate.rect.x + plate.rect.w) : plate.rect.x;
         cv.style.cssText = `position:absolute;${edge}:${near}px;top:${-(plate.rect.y + plate.rect.h)}px;width:${plate.rect.w}px;height:${plate.rect.h}px`;
         bar.el.appendChild(cv);
+        cv._heroPlate = { edge, near, top: -(plate.rect.y + plate.rect.h) };
       }
       list.forEach((h, i) => {
         const id = `hero_slot_${side}${String(i).padStart(2, '0')}`,
@@ -2291,6 +2532,7 @@ export class CommandBar {
         face.style.cssText = `inset:${inset}%;background-image:${css(faceUrl)}`;
         ring.style.backgroundImage = css(ringUrl);
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
+        for (const layer of [ring, face, over]) layer._heroUrl = layer.style.backgroundImage.match(/^url\("?(.*?)"?\)$/)?.[1] || '';
         // The engine draws the ring and the portrait at their texture sizes times the slot's Scale, centred on the
         // slot, not the portrait at Scale of a slot-sized ring: the stock 52px ring and 48px portrait give a slightly
         // smaller ring and a portrait that nearly fills it.
@@ -2302,6 +2544,8 @@ export class CommandBar {
             faceH = (ringH * f.h) / r.h;
           ring.style.inset = over.style.inset = `${(m.rect.h - ringH) / 2}px ${(m.rect.w - ringW) / 2}px`;
           face.style.inset = `${(m.rect.h - faceH) / 2}px ${(m.rect.w - faceW) / 2}px`;
+          for (const layer of [ring, face, over]) layer._heroBox = layer.style.inset;
+          this.queueHeroSnap(bar);
         });
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
         // The encyclopedia popup the unit buttons show, not a native title, for every hero icon, own or not.
@@ -2326,6 +2570,7 @@ export class CommandBar {
         d._h = h;
         bar.el.appendChild(d);
       });
+      this.queueHeroSnap(bar);
     }
     let slot = 0;
     for (const d of bar.el.children) {
@@ -2380,7 +2625,7 @@ export class CommandBar {
       cv.style.cssText = `position:absolute;left:0;top:0;width:${Math.ceil(R.w)}px;height:${Math.ceil(R.h)}px`;
       frames.set(rows, cv);
       const frame = cv;
-      this.frameArt ||= loadTextureCanvas(mesh.texture.replace(/\.tga$/i, '.dds'));
+      this.frameArt ||= loadTextureCanvas(mesh.texture);
       this.frameArt.then(img => {
         if (img) drawMesh(frame.getContext('2d'), img, mesh, (x, y) => [(x + ox) * 3, (oy - y) * 3]);
       });

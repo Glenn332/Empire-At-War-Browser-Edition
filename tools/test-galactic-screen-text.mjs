@@ -77,6 +77,15 @@ display.show({ id: 'First', text: 'uppercase', duration: -1, teletype: false });
 display.show({ id: 'first', remove: true });
 assert.equal(display.rows.length, 1);
 display.removeAll();
+// TR shows its "Era" header with the time "nil" (0): it must not take a row, even for one frame
+display.show({ id: 'Era', text: 'Era', duration: NaN, teletype: true });
+display.show({ id: 'date', text: 'date', duration: -1, teletype: false });
+assert.deepEqual(
+  display.rows.map(r => r.text),
+  ['date'],
+  'A timed text with no time left is not added'
+);
+display.removeAll();
 display.show({ id: 'typed', text: 'abcd\\nefgh', duration: -1, teletype: true });
 display.update(0.5);
 assert.deepEqual(

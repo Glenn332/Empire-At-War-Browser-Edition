@@ -329,11 +329,33 @@ function placeAtMarker(unit, marker) {
 
 const markerName = type => type.name.toUpperCase().replace(/[\s_]+/g, ' ');
 
+const markerAt = o => ({ x: o.pos[0], y: o.pos[1], z: o.pos[2] || 0, heading: (o.rot[2] * Math.PI) / 180 });
+
 export function markers(map, name) {
   const want = name.toUpperCase().replace(/[\s_]+/g, ' ');
   return map.objects
     .filter(o => markerName(o.type) === want)
-    .map(o => ({ x: o.pos[0], y: o.pos[1], z: o.pos[2] || 0, heading: (o.rot[2] * Math.PI) / 180 }));
+    .map(markerAt);
+}
+
+// Where a planet's orbital structures stand in its space battle, as in the original game: a structure takes the first
+// free map marker whose Marker_For_Specific_Object_Type lists its type (mods such as Awakening of the Rebellion put
+// those between the station and the attacker's approach), otherwise the next free Orbital Special Structure Position
+// in map order. A structure left over once its own markers are taken uses the general markers too (our own guess).
+// Returns a picker: type -> marker, or null when every marker is taken.
+export function orbitalStructureSlots(map) {
+  const general = markers(map, 'Orbital Special Structure Position'),
+    specific = map.objects
+      .filter(o => o.type.list('Marker_For_Specific_Object_Type').length)
+      .map(o => ({ ...markerAt(o), types: new Set(o.type.list('Marker_For_Specific_Object_Type').map(n => n.toUpperCase())) }));
+  const taken = new Set();
+  return type => {
+    const name = type.name.toUpperCase(),
+      marker = specific.find(m => !taken.has(m) && m.types.has(name)) || general.find(m => !taken.has(m));
+    if (!marker) return null;
+    taken.add(marker);
+    return marker;
+  };
 }
 
 // The attacker's entry markers belong to the attacking player, so story scripts counting that player's objects
@@ -571,14 +593,14 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     const team = teams[d.team];
     book.station = team.station = team.firstStation = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
   }
-  const orbital = markers(map, 'Orbital Special Structure Position');
-  (d.orbital || []).forEach((n, i) => {
+  const orbitalSlot = orbitalStructureSlots(map);
+  for (const n of d.orbital || []) {
     const t = db.type(n.type ?? n),
-      at = orbital[i],
-      e = t && at && w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
+      at = t && orbitalSlot(t),
+      e = at && w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
     if (n.gid) book.orbital.set(n.gid, e || null);
     takeUnitName(e, n.unitName);
-  });
+  }
   side(d, defend, Math.atan2(entry.y - defend.y, entry.x - defend.x), false);
   side(cb.attacker, entry, Math.atan2(defend.y - entry.y, defend.x - entry.x), true);
   for (const t of teams)

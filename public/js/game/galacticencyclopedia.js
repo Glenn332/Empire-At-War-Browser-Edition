@@ -758,7 +758,7 @@ export class GalacticEncyclopedia {
   // The engine draws each picture once, as a quad at its exact (fractional) place on screen, filtered bilinearly from
   // the texture. A picture shown at the art's own proportions is drawn that way here: into a canvas covering the whole
   // device pixels under the quad, with the quad's fraction of a pixel kept in the draw, and placed so the page maps
-  // canvas pixels one to one onto device pixels. The root sits at (0, innerHeight) with a scale(k) transform from 0 0.
+  // canvas pixels one to one onto device pixels. The root sits at (0, innerHeight), zoomed by the overlay scale.
   screenSrc(name, tint, left, top, w, h) {
     const scale = this.game.overlayScale(),
       pr = devicePixelRatio || 1,
@@ -793,8 +793,8 @@ export class GalacticEncyclopedia {
     else if (sprite?.canvas) [source, r] = [sprite.canvas, { x: 0, y: 0, w: sprite.canvas.width, h: sprite.canvas.height }];
     else if (sprite && 'x' in sprite && iconAtlas()) [source, r] = [iconAtlas(), sprite];
     let url = null;
-    // only pictures kept at their own proportions, and not huge stretches of a sliver (frame edges, lines)
-    if (source && r.w > 0 && r.h > 0 && Math.abs(w / h - r.w / r.h) < 0.02 * (w / h) && (w * k) / r.w <= 6) {
+    // stretched pieces too (the panel back and its frames): the engine draws them as one filtered quad as well
+    if (source && r.w > 0 && r.h > 0 && cw * ch <= 4e6) {
       const cv = document.createElement('canvas');
       cv.width = cw;
       cv.height = ch;
@@ -900,7 +900,9 @@ export class GalacticEncyclopedia {
         this.root.appendChild(text);
       }
     }
-    Object.assign(this.root.style, { left: '0px', top: innerHeight + 'px', transform: `scale(${scale})` });
+    // zoom, not a transform: a transformed panel over the galaxy is painted as a group at its fraction of a device pixel
+    // and filtered again, softening the pictures screenSrc drew one to one. Its own top is zoomed too.
+    Object.assign(this.root.style, { left: '0px', top: innerHeight / scale + 'px', transform: '', zoom: scale });
   }
   hide() {
     this.shown = null;

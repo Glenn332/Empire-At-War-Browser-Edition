@@ -150,12 +150,19 @@ pub fn info_name(folder: &Path) -> Option<String> {
         .find(|n| !n.is_empty())
 }
 
-pub fn workshop_titles(ids: &[String], cache: &Path) -> std::collections::HashMap<String, String> {
+pub fn workshop_titles(
+    ids: &[String],
+    cache: &Path,
+    fresh: bool,
+) -> std::collections::HashMap<String, String> {
     let mut known: std::collections::HashMap<String, String> = std::fs::read_to_string(cache)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let ask: Vec<&String> = ids.iter().filter(|id| !known.contains_key(*id)).collect();
+    let ask: Vec<&String> = ids
+        .iter()
+        .filter(|id| fresh || !known.contains_key(*id))
+        .collect();
     if !ask.is_empty() {
         let mut form = vec![("itemcount".to_string(), ask.len().to_string())];
         form.extend(

@@ -3,7 +3,10 @@ const key = s => String(s || '').toUpperCase();
 export function panelSide(game, owner, player = null) {
   const human = game.isHuman ? game.isHuman(owner) : player?.ai === null || key(owner) === key(game.me);
   if (!human) return 'ai';
-  return key(owner) === key(game.localFaction ?? game.me) ? 'local' : 'remote';
+  if (key(owner) !== key(game.localFaction ?? game.me)) return 'remote';
+  // co-op players can share a faction: the panel opens only for the one whose order brought the hero there
+  const by = game.actingPid ?? game.panelPid;
+  return game.setup?.net && by !== undefined && by !== game.localPid ? 'remote' : 'local';
 }
 
 // What a human's ability panel offered, so a networked pick can only take a row the game itself

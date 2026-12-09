@@ -170,9 +170,9 @@ function playerRows(dlg, setup) {
       b.removeAttribute('data-id');
       b.hidden = false;
       b.classList.remove('off');
-      b.style.left = x1 + 6 + 'px';
+      b.style.left = x1 + 6 * dlg.kx + 'px';
       b.style.top = y + 'px';
-      b.style.width = '28px';
+      b.style.width = 28 * dlg.kx + 'px';
       b.style.height = '22px';
       b.firstChild.textContent = text;
       b.onclick = ev => {
@@ -186,7 +186,7 @@ function playerRows(dlg, setup) {
     down = button('▼', y1 - 22, () => go(off + 1));
     label = document.createElement('div');
     label.className = 'dlg-txt';
-    label.style.cssText = `position:absolute;left:${x1 - 160}px;top:${y1 + 2}px;width:160px;text-align:right;font-size:11px;color:#c8b46a`;
+    label.style.cssText = `position:absolute;left:${x1 - 160 * dlg.kx}px;top:${y1 + 2}px;width:${160 * dlg.kx}px;text-align:right;font-size:11px;color:#c8b46a`;
     dlg.el.appendChild(label);
     dlg.el.addEventListener(
       'wheel',

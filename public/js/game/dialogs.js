@@ -5,7 +5,8 @@ import { loadNativeFont, paintNativeText } from '../nativefont.js';
 import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
-import { iconUrl, iconCanvasRect } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconSource, registerPicture } from '../icons.js';
+import { watchPictures } from './pixelsnap.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { registerPadDialog, unregisterPadDialog } from './menupad.js';
 import { wrapDialogText, wrapStaticText, dialogFontPixels, dialogStaticText, textPixelRatio } from './dialogtext.js';
@@ -124,7 +125,12 @@ async function image(name) {
     loose.set(
       key,
       loadTextureCanvas(name)
-        .then(async cv => (cv ? { url: await canvasUrl(cv), w: cv.width, h: cv.height } : null))
+        .then(async cv => {
+          if (!cv) return null;
+          const url = await canvasUrl(cv);
+          registerPicture(url, { canvas: cv });
+          return { url, w: cv.width, h: cv.height };
+        })
         .catch(() => null)
     );
   return loose.get(key);
@@ -149,6 +155,9 @@ const designAspect = new Map();
 // wide screen every line fills less of its stretched box; wrapped text lists too, which then wrap at the same words
 // as in the original game.
 const stretchedDialogs = new Set();
+// Dialogs stretched to a screen wider than 4:3 are laid out wider instead (x and width times the stretch) and zoomed
+// by the screen height, so their art and text land on whole device pixels. Their text is then not widened.
+const widenedDialogs = new Map();
 const widthTextHeight = dialogId => Math.floor(innerWidth / (designAspect.get(dialogId) || 4 / 3));
 const textHeight = dialogId => Math.min(innerHeight, widthTextHeight(dialogId));
 
@@ -173,7 +182,7 @@ function font(ctlId, kind, nativeSize = false, dialogId = null, grow = false) {
   // divided by them stay in CSS pixels
   const pr = nativeSize ? textPixelRatio() : 1,
     scale = nativeSize ? (innerHeight / 768) * pr : Math.min(innerHeight / 768, innerWidth / 1024),
-    widthScale = nativeSize ? (innerWidth / 1024) * pr : scale;
+    widthScale = nativeSize && !widenedDialogs.has(dialogId) ? (innerWidth / 1024) * pr : scale;
   const basePixels = dialogFontPixels(Math.round(textHeight(dialogId) * pr), parseInt(f.Size, 10) || 7),
     stretch = parseFloat(f.Stretch_Factor) || 1;
   const physical = stretchedFontHeight(basePixels, stretch);
@@ -293,7 +302,9 @@ async function frame(el, w, h, get, prefix, outside = false, nativeRect = false)
   const parts = [],
     initialWidth = w,
     initialHeight = h;
-  const layout = (width = initialWidth, height = initialHeight) => {
+  // a bare call lays it out again at its last size (which a widened dialog scales when the screen changes shape)
+  const layout = (width = layout.size.w, height = layout.size.h) => {
+    layout.size = { w: width, h: height };
     const anchor = parts.at(-1)?.nextSibling || null,
       hidden = new Map(parts.map(part => [part.className, part.hidden]));
     for (const part of parts) part.remove();
@@ -365,6 +376,7 @@ async function frame(el, w, h, get, prefix, outside = false, nativeRect = false)
     put('Bottom_Left', 0, h - blh, blw, blh);
     put('Bottom_Right', w - brw, h - brh, brw, brh);
   };
+  layout.size = { w: initialWidth, h: initialHeight };
   layout();
   if (nativeRect) (el._nativeFrames ||= []).push(layout);
   return layout;
@@ -785,6 +797,8 @@ const pieceImage = url => {
   }
   return pieceImages.get(url);
 };
+// Waits for the pieces a joined picture is made of.
+const piecesReady = (...pieces) => Promise.all(pieces.filter(Boolean).map(p => pieceImage(p.url)?.decode().catch(() => {})));
 // Drawn at the dialog's device scale (kx, ky device pixels per dialog unit), so the page shows it pixel for pixel.
 function joinedButton(L, M, R, w, h, lw, rw, kx, ky) {
   kx = Math.max(0.25, Math.round(kx * 1e4) / 1e4);
@@ -805,6 +819,18 @@ function joinedButton(L, M, R, w, h, lw, rw, kx, ky) {
   if (parts[0]) g.drawImage(parts[0], 0, 0, a, cv.height);
   if (parts[2]) g.drawImage(parts[2], b, 0, cv.width - b, cv.height);
   const url = cv.toDataURL();
+  // the pieces it was joined from, so a dialog on the device pixel grid can draw it once at its exact place
+  const looks = [L, M, R].map(p => p && iconSource(p.url));
+  if (looks[1] && (!L || looks[0]) && (!R || looks[2]))
+    registerPicture(url, {
+      w,
+      h,
+      joined: [
+        L && { look: looks[0], x: 0, w: lw },
+        { look: looks[1], x: L ? lw : 0, w: w - (L ? lw : 0) - (R ? rw : 0) },
+        R && { look: looks[2], x: w - rw, w: rw }
+      ].filter(Boolean)
+    });
   joined.set(key, url);
   return url;
 }
@@ -885,6 +911,19 @@ export async function openDialog(
     dy = anchor === 9 ? centered(resource.h, 768) : 0;
   const dlg =
     anchor === 9 ? { ...resource, w: 1024, h: 768, controls: resource.controls.map(c => ({ ...c, x: c.x + dx, y: c.y + dy })) } : resource;
+  // how much wider than 4:3 the stretched dialog is laid out (1 when it keeps its shape)
+  let KX = stretch ? innerWidth / 1024 / (innerHeight / 768) : 1;
+  // copies, so a later change of the screen's shape can widen them again in place (rewiden)
+  const widenedControls = [];
+  const widen = c => {
+    if (!stretch) return c;
+    const w = { ...c, x: c.x * KX, w: c.w * KX };
+    widenedControls.push(w);
+    return w;
+  };
+  const laid = stretch ? { ...dlg, w: dlg.w * KX, controls: dlg.controls.map(widen) } : dlg;
+  if (stretch) widenedDialogs.set(id, KX);
+  else widenedDialogs.delete(id);
   if (nativeFonts) {
     const descriptors = dlg.controls.flatMap(c => [
       ...['Push_Button', 'Radio_Button', 'Check_Box', 'L_Text', 'C_Text', 'R_Text', 'List_Box', 'Overlay_Caption_Text'].map(kind =>
@@ -902,22 +941,66 @@ export async function openDialog(
   veil.className = 'dlg-veil' + (modal ? ' modal' : '') + (cls ? ' ' + cls : '');
   const el = document.createElement('div');
   el.className = 'dlg';
-  el.style.width = dlg.w + 'px';
+  el.style.width = laid.w + 'px';
   el.style.height = dlg.h + 'px';
   veil.appendChild(el);
-  if (at) el.style.transformOrigin = '0 0';
   let layoutVersion = 0,
     deviceScale = [1, 1];
   const fit = () => {
     const sy = stretch ? innerHeight / 768 : Math.min(innerHeight / 768, innerWidth / 1024),
       sx = stretch ? innerWidth / 1024 : sy;
     const dpr = globalThis.devicePixelRatio || 1;
-    deviceScale = [sx * dpr, sy * dpr];
-    el.style.transform = at
-      ? `scale(${sx},${sy}) translate(${at[0] - 512}px, ${at[1] - 384}px)`
-      : `translate(-50%, -50%) scale(${sx},${sy})`;
+    // Zoom, not a transform: a transformed dialog over the 3D view is painted as a group at its fraction of a device
+    // pixel and filtered again. Its own left and top are zoomed too. A stretched dialog was laid out wider when it
+    // opened; if the screen's shape changed since, the rest of the stretch is a transform.
+    if (stretch && Math.abs(sx / sy / KX - 1) > 1e-6) rewiden(sx / sy);
+    const k = sx / sy / KX,
+      x = at ? innerWidth / 2 + (at[0] - 512) * sx : innerWidth / 2 - (dlg.w * sx) / 2,
+      y = at ? innerHeight / 2 + (at[1] - 384) * sy : innerHeight / 2 - (dlg.h * sy) / 2;
+    deviceScale = [sy * k * dpr, sy * dpr];
+    Object.assign(el.style, {
+      transform: Math.abs(k - 1) < 1e-6 ? '' : `scaleX(${k})`,
+      transformOrigin: '0 0',
+      zoom: sy,
+      left: x / sy + 'px',
+      top: y / sy + 'px'
+    });
   };
   fit();
+  // The screen changed shape under a stretched dialog: everything laid out across it is widened again by the change,
+  // in layout rather than by a transform (which would paint it as a group and filter it again). The control records the
+  // reflows read are widened in place; the text and frames are then laid out again by resize.
+  const px = /^-?[\d.]+px$/;
+  const rewiden = next => {
+    const ratio = next / KX;
+    KX = next;
+    widenedDialogs.set(id, KX);
+    if (apiRef.api) apiRef.api.kx = KX;
+    for (const c of new Set([...widenedControls, ...laid.controls])) {
+      c.x *= ratio;
+      c.w *= ratio;
+    }
+    laid.w *= ratio;
+    el.style.width = laid.w + 'px';
+    const walk = node => {
+      for (const n of node.children) {
+        if (n.tagName === 'CANVAS') continue;
+        for (const prop of ['left', 'right', 'width']) if (px.test(n.style[prop])) n.style[prop] = parseFloat(n.style[prop]) * ratio + 'px';
+        if (n.classList.contains('dlg-slider') || n.classList.contains('dlg-progress')) {
+          if (typeof n._x0 === 'number') n._x0 *= ratio;
+          if (typeof n._span === 'number') n._span *= ratio;
+        }
+        if (typeof n._tileSpan === 'number') n._tileSpan *= ratio;
+        if (n._bgSizes) n._bgSizes = n._bgSizes.map(v => v.replace(/([\d.]+)px/g, (_, a) => parseFloat(a) * ratio + 'px'));
+        for (const layout of n._nativeFrames || []) layout.size.w *= ratio;
+        // a text's own glyphs are painted again by the reflow, not stretched
+        if (!n._nativeLabel) walk(n);
+      }
+    };
+    for (const layout of el._nativeFrames || []) layout.size.w *= ratio;
+    walk(el);
+  };
+  const apiRef = {};
   const resize = async () => {
     fit();
     if (!nativeFonts) {
@@ -948,14 +1031,16 @@ export async function openDialog(
     }
   };
   addEventListener('resize', resize);
-  await frame(el, dlg.w, dlg.h, k => tex(id, null, k), 'Frame_', true, nativeFrame);
+  // pictures drawn one to one at the device pixels they land on, while the dialog is zoomed (pixelsnap.js)
+  watchPictures(el);
+  await frame(el, laid.w, laid.h, k => tex(id, null, k), 'Frame_', true, nativeFrame);
   const ctls = new Map(),
     sources = new Map(),
     refreshers = new Set(),
     controlFont = (cid, kind, grow = false) => font(resource.controls.find(c => c.id === cid)?.fontOf || cid, kind, nativeFonts, id, grow);
   const firstControl = el.children.length;
   for (const c0 of dlg.controls) {
-    const c = (adjust && adjust(c0)) || c0;
+    const c = widen((adjust && adjust(c0)) || c0);
     const text = /^TEXT_/.test(c.text) ? db.t(c.text) || '' : '';
     let d;
     if (c.kind === 'PUSHBUTTON' || c.kind === 'DEFPUSHBUTTON') {
@@ -988,7 +1073,7 @@ export async function openDialog(
         rw = capW(caps.Right);
         bh = sized && caps.Middle ? caps.Middle.h : c.h;
         d.style.height = bh + 'px';
-        if (nativeFonts && caps.Middle && !caps.Middle.atlas) d.style.width = caps.Middle.w + 'px';
+        if (nativeFonts && caps.Middle && !caps.Middle.atlas) d.style.width = caps.Middle.w * KX + 'px';
         d.style.setProperty('--up', layer(''));
         d.style.setProperty('--over', layer('_Mouse_Over') || layer(''));
         d.style.setProperty('--down', layer('_Pressed') || layer(''));
@@ -1136,6 +1221,12 @@ export async function openDialog(
       d._plus = btn('Dial_Plus', c.w - bw);
       d._track = box(d, 'dlg-dial', bw, 0, c.w - 2 * bw, h);
       d._track.style.background = `${u('Dial_Left')} left top / ${lw}px 100% no-repeat, ${u('Dial_Right')} right top / ${rw}px 100% no-repeat, ${u('Dial_Middle')} ${lw}px top / calc(100% - ${lw + rw}px) 100% no-repeat`;
+      // one joined picture, which a dialog on the device pixel grid draws one to one (pixelsnap.js)
+      if (im.Dial_Middle) {
+        await piecesReady(im.Dial_Left, im.Dial_Middle, im.Dial_Right);
+        const joined = joinedButton(im.Dial_Left, im.Dial_Middle, im.Dial_Right, c.w - 2 * bw, h, lw, rw, deviceScale[0], deviceScale[1]);
+        if (joined) d._track.style.background = `url(${joined}) left top / 100% 100% no-repeat`;
+      }
       d._tab = box(d, 'dlg-tab', bw, 0, tw, h);
       d._tab.style.background = `${u('Dial_Tab')} center / 100% 100% no-repeat`;
       d._x0 = bw;
@@ -1179,9 +1270,13 @@ export async function openDialog(
       const on = await image(tex(id, c.id, 'Check_On')),
         off = await image(tex(id, c.id, 'Check_Off'));
       const side = Math.max(14, Math.min(c.h, 18));
-      d.style.setProperty('--on', on ? `url(${on.url})` : 'none');
-      d.style.setProperty('--off', off ? `url(${off.url})` : 'none');
       d.style.setProperty('--side', side + 'px');
+      // the box is a child of its own (not a ::before), so its picture can be drawn at its device pixels
+      const mark = document.createElement('i');
+      mark.className = 'dlg-check-box';
+      mark.style.setProperty('--on', on ? `url(${on.url})` : 'none');
+      mark.style.setProperty('--off', off ? `url(${off.url})` : 'none');
+      d.appendChild(mark);
       const t = document.createElement('span');
       t.textContent = text;
       d.appendChild(t);
@@ -1239,6 +1334,8 @@ export async function openDialog(
       d._on = box(d, 'dlg-fr', lw, 0, 0, c.h);
       d._on.style.background = `${u(on)} left top / ${tile(on)} repeat-x`;
       d._span = c.w - lw - rw;
+      // the fill's tiles are drawn over the whole bar, and the fill shows as much of them as it is wide (pixelsnap.js)
+      d._on._tileSpan = d._span;
     } else if (c.kind === 'COMBOBOX') {
       const L = await image(tex(id, c.id, 'Combo_Box_Left_Cap')),
         M = await image(tex(id, c.id, 'Combo_Box_Text_Box')),
@@ -1251,6 +1348,12 @@ export async function openDialog(
         u = im => (im ? `url(${im.url})` : 'none');
       d = box(el, 'dlg-combo', c.x, c.y, c.w, h);
       d.style.background = `${u(L)} left top / ${lw}px 100% no-repeat, ${u(M)} ${lw}px top / calc(100% - ${lw + pw}px) 100% no-repeat`;
+      // the cap and text box joined into one picture up to the arrow, drawn one to one (pixelsnap.js)
+      if (M) {
+        await piecesReady(L, M);
+        const joined = joinedButton(L, M, null, c.w - pw, h, lw, 0, deviceScale[0], deviceScale[1]);
+        if (joined) d.style.background = `url(${joined}) left top / ${c.w - pw}px 100% no-repeat`;
+      }
       const arrow = box(d, 'dlg-sb', c.w - pw, 0, pw, h);
       arrow.style.setProperty('--up', u(P));
       arrow.style.setProperty('--over', u(PO || P));
@@ -1272,7 +1375,7 @@ export async function openDialog(
     if (/^TEXT_/.test(c.text) && !sources.has(c.id)) sources.set(c.id, () => api._paintText(c.id, db.t(c.text)));
   }
   if (scroll) {
-    const pane = box(el, 'dlg-pane', 0, scroll.top, dlg.w, scroll.bottom - scroll.top);
+    const pane = box(el, 'dlg-pane', 0, scroll.top, laid.w, scroll.bottom - scroll.top);
     pane._top = scroll.top;
     for (const n of [...el.children].slice(firstControl, -1)) {
       const y = parseFloat(n.style.top);
@@ -1287,7 +1390,8 @@ export async function openDialog(
   const api = {
     el,
     veil,
-    def: dlg,
+    def: laid,
+    kx: KX,
     ctl: cid => ctls.get(cid) || null,
     clone(cid, as, x, y) {
       const c = ctls.get(cid);
@@ -1318,10 +1422,13 @@ export async function openDialog(
         c._setText(t, color);
         return;
       }
+      // a check box's label is its last child: the box picture comes first
       if (c)
-        (c.classList.contains('dlg-btn') || c.classList.contains('dlg-radio') || c.classList.contains('dlg-check')
-          ? c.firstChild
-          : c
+        (c.classList.contains('dlg-check')
+          ? c.lastChild
+          : c.classList.contains('dlg-btn') || c.classList.contains('dlg-radio')
+            ? c.firstChild
+            : c
         ).textContent = nativeFonts && c.classList.contains('dlg-txt') ? dialogStaticText(t) : t;
     },
     setText(cid, value, color = null) {
@@ -1673,6 +1780,7 @@ export async function openDialog(
       veil.remove();
     }
   };
+  apiRef.api = api;
   registerPadDialog({ id, veil, ctls, api });
   const unsubscribeLanguage = onLanguageChange(async () => {
     await resize();

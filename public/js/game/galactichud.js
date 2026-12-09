@@ -1,7 +1,8 @@
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
-import { CommandBar, exactViewport, hudCornerShift, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
+import { snapPictures } from './pixelsnap.js';
+import { CommandBar, exactViewport, placeHudRoot, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
 import { playerIncome, fiscalCycleSeconds, cyclePipLevel, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
 import { orders } from './galacticnet.js';
@@ -52,12 +53,20 @@ export function addPipFlash(el, flash) {
 export function paintCyclePips(pips, textures, level, paused) {
   pips.forEach((el, i) => {
     const lit = i <= level ? '1' : '0';
+    let changed = false;
     if (el.dataset.lit !== lit) {
       el.dataset.lit = lit;
       el.style.backgroundImage = css(iconUrl(textures[Number(lit)] || textures[0]));
+      changed = true;
     }
-    const flash = el.firstChild;
-    if (flash) flash.hidden = !(i === level && !paused);
+    const flash = el.firstChild,
+      off = !(i === level && !paused);
+    if (flash && flash.hidden !== off) {
+      flash.hidden = off;
+      changed = true;
+    }
+    // the new picture redrawn at the device pixels the pip covers
+    if (changed) snapPictures(el);
   });
 }
 
@@ -76,16 +85,11 @@ export class GalacticBar extends CommandBar {
   resize() {
     const { width, height } = exactViewport();
     this.scale = Math.min(height / 768, width / Math.max(1024, this.solid?.contentW || 0));
-    this.root.style.transform = `scale(${this.scale})`;
-    this.root.style.translate = hudCornerShift(this.scale, width, height);
+    placeHudRoot(this.root, this.scale, width, height);
     this.root.style.setProperty('--slack', Math.max(0, innerHeight / this.scale - 768) + 'px');
     this.queuePlateSnap();
     this.snapAllArt();
-    for (const b of Object.values(this.heroBars || {})) {
-      b.el.style.transform = `scale(${this.scale})`;
-      // paint the frame again at the new device scale
-      if (b.k && Math.abs(b.k - this.scale * (devicePixelRatio || 1)) > 1e-4) b.sig = '';
-    }
+    this.zoomHeroBars(this.scale);
     if (this.readouts) this.refresh();
   }
 
@@ -437,13 +441,20 @@ export class GalacticBar extends CommandBar {
       const offsetTag = { Mouse_Over_Texture_Name: 'Mouse_Over_Offset', Disabled_Texture_Name: 'Disabled_Offset' }[prop] || 'Icon_Offset';
       const off = (c.val(offsetTag) || '0 0').split(/[\s,]+/).map(Number),
         scale = c.num('Scale', 1);
-      img.src = iconUrl(texture);
-      Object.assign(img.style, {
+      const place = {
         left: m.origin.x + (off[0] || 0) - (r.w * scale) / 2 + 'px',
         bottom: m.origin.y + (off[1] || 0) - (r.h * scale) / 2 + 'px',
         width: r.w * scale + 'px',
         height: r.h * scale + 'px'
-      });
+      };
+      // the bar refreshes many times a second: only a new picture or place is set and redrawn
+      const key = texture + '|' + Object.values(place).join('|');
+      if (img._tabKey === key) continue;
+      img._tabKey = key;
+      img.src = iconUrl(texture);
+      Object.assign(img.style, place);
+      // the tab picture redrawn at the device pixels it lands on (pixelsnap.js); again after a resize (snapAllArt)
+      snapPictures(img);
     }
   }
 

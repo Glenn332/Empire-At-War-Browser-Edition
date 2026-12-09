@@ -92,10 +92,11 @@ const call = async (url, params = {}, change = false) => {
   return asJson(r);
 };
 
-export async function localMods() {
+// fresh asks Steam again for workshop titles the app already knows (older app builds ignore it)
+export async function localMods(fresh = false) {
   if (!inApp()) return null;
   try {
-    return await asJson(await fetch('api/localmods'));
+    return await asJson(await fetch('api/localmods' + (fresh ? '?fresh=1' : '')));
   } catch {
     return null;
   }

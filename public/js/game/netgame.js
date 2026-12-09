@@ -3,6 +3,7 @@ import { execute } from './commands.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
 import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
 import { HotJoin, leaveWithBattle } from './hotjoin.js';
+import { rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 
 export const TURN = 3;
 export const CHAT_MAX = 160;
@@ -16,7 +17,14 @@ const DELAY = 2;
 const MAX_AHEAD = 8;
 const HASH_EVERY = 10;
 const MAX_RESYNCS = 5;
+// A player's hash that disagrees with the host's waits for the other players' hashes of that turn (or this long):
+// when another player agrees with the host, only the one that disagreed has drifted, and the others carry on
+const SECOND_OPINION_MS = 3000;
+// how many times one player's disagreement may put everyone back on the host's battle; after that only they are told
+const PEER_DESYNCS = 2;
 const MAX_TURN_CMDS = 64;
+// all of one player's orders in a turn, apart from battle results: every machine runs each of them
+const MAX_TURN_CHARS = 65536;
 const MAX_CMD_CHARS = 32768,
   // a battle report lists every surviving unit and structure, so it may be much larger than an order
   MAX_RESULT_CHARS = 1 << 21;
@@ -260,34 +268,74 @@ export class Lockstep {
       const pid = this.playerOf.get(from);
       if (m.k === 'cmd' && pid !== undefined && !this.gone.has(from) && m.cmd && typeof m.cmd.c === 'string') {
         // a peer flooding orders could stall every machine: keep a turn's worth that a person could give, of a sane size
-        if (this.collected.filter(([p]) => p === pid).length < MAX_TURN_CMDS && JSON.stringify(m.cmd).length <= (m.cmd.c === 'result' ? MAX_RESULT_CHARS : MAX_CMD_CHARS))
+        const size = JSON.stringify(m.cmd).length,
+          result = m.cmd.c === 'result',
+          used = (this.turnChars ||= new Map()).get(pid) || 0;
+        if (
+          this.collected.filter(([p]) => p === pid).length < MAX_TURN_CMDS &&
+          size <= (result ? MAX_RESULT_CHARS : MAX_CMD_CHARS) &&
+          (result || used + size <= MAX_TURN_CHARS)
+        ) {
+          if (!result) this.turnChars.set(pid, used + size);
           this.collected.push([pid, m.cmd]);
+        }
       }
       else if (m.k === 'loaded') {
         this.loaded.add(from);
         if (this.started) this.tx(from, { k: 'go' });
         else this.checkLoaded();
-      } else if (m.k === 'chat' && this.chatId(from) !== undefined) this.chat(this.chatId(from), m.text, !!m.team);
+      } else if (m.k === 'chat' && this.chatId(from) !== undefined && (this.chatGate ||= rateGate(CHAT_BURST, CHAT_RATE))(from))
+        this.chat(this.chatId(from), m.text, !!m.team);
       else if (m.k === 'ack') {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
         if (!Number.isInteger(m.n) || m.n > this.issued || m.n < (this.ackOf.get(from) ?? -1)) return;
         this.ackOf.set(from, m.n);
-        if (m.h !== undefined && pid !== undefined) {
-          const ours = this.hashes.get(m.n);
-          if (ours !== undefined && ours !== m.h && !this.desynced) {
-            this.desynced = true;
-            this.bc({ k: 'desync', n: m.n });
-            this.desync(m.n);
-          }
-        }
+        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h);
       }
     } else {
       if (m.k === 'turn') this.turns.set(m.n, m.cmds);
       else if (m.k === 'go') this.begin();
-      else if (m.k === 'desync') this.desync(m.n);
+      else if (m.k === 'desync') this.desync(m.n, !!m.alone);
       else if (m.k === 'resume') this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);
     }
+  }
+
+  // A player's hash for turn n. One that disagrees with the host's is held until the other players' hashes for that
+  // turn are in: a single player can't call a desync for everyone on its own word
+  heardHash(peer, n, h) {
+    const ours = this.hashes.get(n);
+    if (ours === undefined || this.desynced || this.doubted?.has(peer)) return;
+    const turn = (this.heard ||= new Map()).get(n) || { agree: new Set(), differ: new Set(), timer: 0 };
+    this.heard.set(n, turn);
+    if (this.heard.size > 16) for (const [k, t] of this.heard) if (k < n - 16 * HASH_EVERY && !t.timer) this.heard.delete(k);
+    (h === ours ? turn.agree : turn.differ).add(peer);
+    if (!turn.differ.size) return;
+    const players = this.peers.filter(p => this.playerOf.has(p) && !this.gone.has(p));
+    if (players.every(p => turn.agree.has(p) || turn.differ.has(p))) this.judge(n);
+    else turn.timer ||= setTimeout(() => this.judge(n), SECOND_OPINION_MS);
+  }
+
+  judge(n) {
+    const turn = this.heard?.get(n);
+    if (!turn || turn.done || this.closed) return;
+    turn.done = true;
+    clearTimeout(turn.timer);
+    if (this.desynced || !turn.differ.size) return;
+    const counts = (this.game.setup.peerDesyncs ||= {}),
+      alone = [...turn.differ].filter(p => turn.agree.size > 0 || (counts[p] || 0) >= PEER_DESYNCS);
+    for (const p of alone) {
+      // another player agrees with the host, or this one has called too many already: it drifted on its own
+      if ((this.doubted ||= new Set()).has(p)) continue;
+      this.doubted.add(p);
+      this.tx(p, { k: 'desync', n, alone: 1 });
+      console.warn('[lockstep] player', p, 'disagrees with the others at turn', n);
+    }
+    if (alone.length === turn.differ.size) return;
+    for (const p of turn.differ) counts[p] = (counts[p] || 0) + 1;
+    this.desynced = true;
+    this.bc({ k: 'desync', n });
+    this.desync(n);
   }
 
   dropped(peer) {
@@ -370,7 +418,9 @@ export class Lockstep {
       .map(p => this.player(this.playerOf.get(p))?.name || 'a player');
   }
 
-  desync(n) {
+  // alone: only this player's battle drifted from the others'; nobody reloads for it
+  desync(n, alone = false) {
+    if (alone) this.noResync = true;
     this.desynced = true;
     this.desyncAt ??= n;
     console.warn('[lockstep] desync at turn', n);
@@ -387,7 +437,12 @@ export class Lockstep {
       if (this.host && !report) this.wantResync = true;
       return;
     }
-    this.game.message(`The ${what} has drifted apart between the players (turn ${n}). It goes on, but no longer in agreement.`, 'bad');
+    this.game.message(
+      alone
+        ? `Your ${what} has drifted apart from the other players' (turn ${n}). It goes on, but no longer in agreement.`
+        : `The ${what} has drifted apart between the players (turn ${n}). It goes on, but no longer in agreement.`,
+      'bad'
+    );
   }
 
   canReport() {
@@ -634,6 +689,7 @@ export class Lockstep {
         while (this.issued < n + DELAY) {
           const t = ++this.issued,
             cmds = this.collected.splice(0);
+          this.turnChars?.clear();
           this.turns.set(t, cmds);
           this.bc({ k: 'turn', n: t, cmds });
         }

@@ -886,7 +886,8 @@ body:not(.original-hud) .heroframe {
   pointer-events: none;
 }
 #cmdbar .htop {
-  translate: 0 calc(var(--slack, 0px) * -1);
+  /* moved in layout, not by a transform, so it stays on whole device pixels (see placeHudRoot) */
+  margin-bottom: var(--slack, 0px);
 }
 #cmdbar .hlayer {
   /* the ability buttons sit over the selection scroll bar, which runs behind them */
@@ -1032,6 +1033,10 @@ body:not(.original-hud) .heroframe {
 .hb-native > .hb-art-build {
   -webkit-mask-image: conic-gradient(transparent var(--cd, 0%), #000 0);
   mask-image: conic-gradient(transparent var(--cd, 0%), #000 0);
+}
+/* the engine draws the bar's text after all of its button art: a cost reaches over the button below it */
+.galactic-build > span {
+  z-index: 1;
 }
 .hb-native > .hb-art[hidden] {
   display: none;
@@ -1310,8 +1315,9 @@ body:not(.original-hud) .heroframe {
   background: center/100% 100% no-repeat;
   pointer-events: none;
 }
+/* the engine draws the portrait as a plain quad: hero art is round with clear corners, and a badge such as TR's
+   class marker reaches past the ring */
 .heroslot .face {
-  border-radius: 50%;
   background-size: cover;
 }
 .heroslot .over {
@@ -1519,8 +1525,8 @@ body:not(.original-hud) .heroframe {
   display: flex;
   position: relative;
 }
-#encyc .eframe::before {
-  content: '';
+/* a real element, not ::before, so its art can be drawn one to one (snapAtlasBackgrounds) */
+#encyc .eframe > s {
   position: absolute;
   inset: 0;
   background: var(--frame) center/100% 100% no-repeat;
@@ -1531,8 +1537,8 @@ body:not(.original-hud) .heroframe {
 #encyc .bad .eframe {
   background: #a31812;
 }
-#encyc .good .eframe::before,
-#encyc .bad .eframe::before {
+#encyc .good .eframe > s,
+#encyc .bad .eframe > s {
   mix-blend-mode: multiply;
   opacity: 0.9;
 }
@@ -2023,14 +2029,13 @@ body.attract #buildTag {
   cursor: pointer;
   white-space: nowrap;
 }
-.dlg-check::before {
-  content: '';
+.dlg-check > .dlg-check-box {
   flex: none;
   width: var(--side);
   height: var(--side);
   background: var(--off) center / 100% 100% no-repeat;
 }
-.dlg-check.on::before {
+.dlg-check.on > .dlg-check-box {
   background-image: var(--on);
 }
 .dlg-check.off {
@@ -2363,6 +2368,52 @@ body.attract #buildTag {
 .overview-slot[aria-disabled='true']:hover::after {
   background-image: none;
 }
+/* The same pads, frames and button art as images (syncArtLayers), drawn one to one at their device pixels. */
+.art-layers::before,
+.art-layers::after {
+  display: none;
+}
+.art-layers > img.art-blank,
+.art-layers > img.art-over,
+.art-layers > img.art-art {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.overview-slot > img.art-blank {
+  left: 50%;
+  top: 50%;
+  width: var(--blank-w);
+  height: var(--blank-h);
+}
+.overview-slot > img.art-over {
+  left: calc(50% + var(--over-x));
+  top: calc(50% + var(--over-y));
+  width: var(--over-w);
+  height: var(--over-h);
+  visibility: hidden;
+}
+.overview-slot:hover > img.art-over,
+.overview-slot.chosen > img.art-over {
+  visibility: visible;
+}
+.overview-slot[aria-disabled='true']:hover > img.art-over {
+  visibility: hidden;
+}
+.native-button > img.art-art,
+.native-button > img.art-over {
+  left: var(--art-x);
+  top: var(--art-y);
+  width: var(--art-w);
+  height: var(--art-h);
+}
+.native-button > img.art-over {
+  visibility: hidden;
+}
+.native-button:not(:disabled):hover > img.art-over {
+  visibility: visible;
+}
 
 .dlg-native-list {
   z-index: 1;
@@ -2447,10 +2498,12 @@ body.attract #buildTag {
 .market-blocker {
   position: fixed;
   inset: 0;
-  z-index: 6;
+  z-index: 11;
 }
+/* the ability dialogs are modal and drawn over the command bar (#hud children sit at 10), so their lower part and
+   Cancel button stay visible */
 .black-market {
-  z-index: 7;
+  z-index: 12;
 }
 .black-market .overview-art {
   z-index: 0;
@@ -2463,7 +2516,7 @@ body.attract #buildTag {
 .corruption-panel,
 .slice-panel,
 .sabotage-panel {
-  z-index: 7;
+  z-index: 12;
 }
 .corruption-panel .overview-art,
 .slice-panel .overview-art,

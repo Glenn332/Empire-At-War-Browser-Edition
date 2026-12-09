@@ -117,14 +117,22 @@ export class GalacticRadar {
         image = tintShell(data.scan).get('RADAR_GALACTIC');
       this.scan.style.mixBlendMode = /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal';
       if (!m.hidden && !animateScan(this.scan, m, image, material?.params.UVScrollRate, b) && image) {
-        // one canvas pixel to one device pixel, so the page does not resample the art
-        const cv = document.createElement('canvas'),
-          k = Math.max(0.25, game.ui.scale * (devicePixelRatio || 1));
-        cv.width = Math.round(r.w * k);
-        cv.height = Math.round(r.h * k);
+        // drawn at the device pixels its box covers (the mesh is fitted to the box), so the page does not resample it;
+        // again whenever the HUD's scale changes
+        const cv = document.createElement('canvas');
         cv.style.cssText = 'width:100%;height:100%;display:block';
-        drawMesh(cv.getContext('2d'), image, m, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
         this.scan.appendChild(cv);
+        this.scanDraw = () => {
+          const box = this.scan.getBoundingClientRect(),
+            pr = devicePixelRatio || 1,
+            cw = Math.round(box.right * pr) - Math.round(box.left * pr),
+            ch = Math.round(box.bottom * pr) - Math.round(box.top * pr);
+          if (!(cw > 0 && ch > 0)) return false;
+          cv.width = cw;
+          cv.height = ch;
+          drawMesh(cv.getContext('2d'), image, m, (x, y) => [((x - b.x) * cw) / r.w, ((b.y - y) * ch) / r.h]);
+          return true;
+        };
       }
       game.ui.root.appendChild(this.scan);
     }
@@ -371,6 +379,9 @@ export class GalacticRadar {
       cv.width = Math.round(r.w * k);
       cv.height = Math.round(r.h * k);
     }
+    // a whole number of device pixels wide and high, so the page does not resample the lines
+    cv.style.width = cv.width / k + 'px';
+    cv.style.height = cv.height / k + 'px';
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, r.w, r.h);
     g.strokeStyle = 'rgba(255,255,255,0.8)';
@@ -383,6 +394,9 @@ export class GalacticRadar {
   }
 
   drawFrame(dt = 0) {
+    // the scan picture again whenever the HUD's device scale changes
+    const scanScale = (this.host.scale || 1) * (devicePixelRatio || 1);
+    if (this.scanDraw && this.scanScale !== scanScale && this.scanDraw()) this.scanScale = scanScale;
     for (const [planet, state] of this.flashStates) {
       state.color = advanceRadarFlash(state, dt);
       if (!state.timer && !state.persistent) this.flashStates.delete(planet);

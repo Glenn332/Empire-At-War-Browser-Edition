@@ -48,11 +48,22 @@ export function techTreeDialog(faction, space = false) {
   return name + (space ? '_SPACE' : '');
 }
 
+// The engine plots the three side factions named in GameConstants, in that order. Mods with more sides
+// (Republic, CIS, Hutts...) get every other playable faction of the campaign after them, in campaign order.
+// Mods such as Thrawn's Revenge list every faction in each campaign and keep some dormant (no planets, no
+// forces) until a later era or event; those get a line once they have held something.
 export function historyFactions(g) {
-  return ['Good_Side_Name', 'Evil_Side_Name', 'Corrupt_Side_Name']
+  const sides = ['Good_Side_Name', 'Evil_Side_Name', 'Corrupt_Side_Name']
     .map(tag => db.constants.str(tag))
-    .map(name => g.players.find(p => p.faction.toUpperCase() === name.toUpperCase()))
+    .map(name => g.players.find(p => p.faction.toUpperCase() === String(name).toUpperCase()))
     .filter(Boolean);
+  const history = logState(g).history,
+    present = p => (history[p.faction] || []).some(r => r.planets > 0 || r.military > 0);
+  const others = g.players.filter(p => {
+    const f = db.faction(p.faction);
+    return f?.bool('Is_Playable') && !f.bool('Is_Neutral') && !sides.includes(p) && present(p);
+  });
+  return [...sides, ...others];
 }
 const powers = new WeakMap();
 function combatPower(type, seen = new Set()) {
@@ -204,11 +215,12 @@ export function updateHistory(g) {
   let next = state.historyFrame === undefined ? 0 : state.historyFrame < 2 ? state.historyFrame + 1 : Math.max(30, state.historyFrame + 30);
   for (; next <= frame; next = next < 2 ? next + 1 : next < 30 ? 30 : next + 30) sampleHistory(g, next);
 }
-export function historyChart(g, metric = 'economy', only = null) {
+export function historyChart(g, metric = 'economy') {
   const series = historyFactions(g)
-    .filter(player => !only || player.faction.toUpperCase() === String(only).toUpperCase())
     .map(player => ({ player, rows: logState(g).history[player.faction] || [] }));
-  if (!series.length || series.some(s => s.rows.length < 2)) return null;
+  // A faction that joined late (hot join, story spawn) gets its line once it has two samples.
+  for (let i = series.length - 1; i >= 0; i--) if (series[i].rows.length < 2) series.splice(i, 1);
+  if (!series.length) return null;
   const frames = series.flatMap(s => s.rows.map(r => r.frame)),
     start = Math.min(...frames),
     end = Math.max(...frames);
@@ -230,7 +242,7 @@ export function historyChart(g, metric = 'economy', only = null) {
     series: series.map(s => ({
       ...s,
       points: s.rows.map((r, i) => {
-        const at = series[0].rows[i]?.frame ?? r.frame;
+        const at = s.rows.length === series[0].rows.length ? series[0].rows[i].frame : r.frame;
         return { x: end === start ? 0 : (1.5 * (at - start)) / (end - start), y: 1 - r[metric] / maximum };
       })
     }))

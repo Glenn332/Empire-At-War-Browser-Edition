@@ -240,7 +240,10 @@ export function runCommand(game, faction, cmd) {
       const hero = cmd.ability ? fromRecordRef(g, cmd.ability) : null;
       if (game.moveFleet(f, cmd.to, Number.isInteger(cmd.slot) ? cmd.slot : null, Array.isArray(cmd.path) ? cmd.path : null)) {
         if (cmd.raid) f.raid = cmd.to;
-        if (hero && f.units.includes(hero)) hero.pendingAbility = cmd.to;
+        if (hero && f.units.includes(hero)) {
+          hero.pendingAbility = cmd.to;
+          hero.pendingAbilityBy = game.actingPid;
+        }
       }
       return {};
     }

@@ -83,10 +83,79 @@ function dropDetached() {
       waiting.delete(canvas);
     }
 }
+// An element's own translation in page pixels (its transform's offset plus its translate property, times its zoom),
+// [0, 0] when it has neither, or null for anything but a translation and a scale from its corner.
+function ownShift(e) {
+  const cs = getComputedStyle(e),
+    z = e.currentCSSZoom || 1;
+  let x = 0,
+    y = 0;
+  if (cs.transform !== 'none') {
+    const m = new DOMMatrix(cs.transform);
+    if (Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) return null;
+    if ((Math.abs(m.a - 1) > 1e-6 || Math.abs(m.d - 1) > 1e-6) && !/^0(px)? 0(px)?/.test(cs.transformOrigin)) return null;
+    x += m.e;
+    y += m.f;
+  }
+  if (cs.translate !== 'none') {
+    const t = cs.translate.split(' ').map(parseFloat);
+    x += t[0] || 0;
+    y += t[1] || 0;
+  }
+  return [x * z, y * z];
+}
+
+// Where the browser paints an element's corner, in page pixels, leaving out the element's own translate property.
+// Each box with a transform is painted from its layout place rounded to whole device pixels within the space of the
+// transformed box around it, and its transform is added to that exactly, so the bounding rect (unrounded) can be up to
+// half a device pixel off on each level. Measured with one-pixel checkers in a zoomed command bar. Returns null where a
+// box on the way is scaled or turned (the rounding happens in its own space there).
+export function paintedCorner(el, pr = devicePixelRatio || 1) {
+  if (typeof DOMMatrix === 'undefined') return null;
+  const chain = [];
+  for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+    const cs = getComputedStyle(e);
+    if (cs.transform === 'none' && cs.translate === 'none' && e !== el) continue;
+    const shift = ownShift(e);
+    if (!shift) return null;
+    if (e !== el && cs.transform !== 'none') {
+      const m = new DOMMatrix(cs.transform);
+      if (Math.abs(m.a - 1) > 1e-6 || Math.abs(m.d - 1) > 1e-6) return null;
+    }
+    chain.unshift([e, shift]);
+  }
+  let x = 0,
+    y = 0,
+    spaceX = 0,
+    spaceY = 0;
+  for (const [e, [tx, ty]] of chain) {
+    const r = e.getBoundingClientRect(),
+      lx = r.left - tx,
+      ly = r.top - ty;
+    x += Math.round((lx - spaceX) * pr + 1e-4) / pr + tx;
+    y += Math.round((ly - spaceY) * pr + 1e-4) / pr + ty;
+    spaceX = r.left;
+    spaceY = r.top;
+  }
+  const z = el.currentCSSZoom || 1,
+    t = getComputedStyle(el).translate,
+    [ox = 0, oy = 0] = t === 'none' ? [] : t.split(' ').map(parseFloat);
+  return [x - ox * z, y - oy * z];
+}
+
 function queueSnap(el) {
   dirty.add(el);
   if (snapFrame) return;
-  snapFrame = requestAnimationFrame(() => {
+  snapFrame = requestAnimationFrame(runSnap);
+}
+// Snaps at once instead of on the next frame, for text that has just been laid out: a frame of new rows not yet on
+// whole pixels showed as a jump.
+export function snapNativeTextNow(el) {
+  dirty.add(el);
+  if (snapFrame) cancelAnimationFrame(snapFrame);
+  runSnap();
+}
+function runSnap() {
     snapFrame = 0;
     const items = new Map();
     for (const root of dirty)
@@ -116,8 +185,9 @@ function queueSnap(el) {
       screenW = Math.round((globalThis.visualViewport?.width || innerWidth) * pr),
       screenH = Math.round((globalThis.visualViewport?.height || innerHeight) * pr);
     for (const { canvas, rect, sx, sy, cx, cy } of items.values()) {
-      const x = rect.x - (+canvas.dataset.snapX || 0) * sx,
-        y = rect.y - (+canvas.dataset.snapY || 0) * sy;
+      const corner = paintedCorner(canvas),
+        x = corner ? corner[0] : rect.x - (+canvas.dataset.snapX || 0) * sx,
+        y = corner ? corner[1] : rect.y - (+canvas.dataset.snapY || 0) * sy;
       const gui = !!canvas.closest('[data-gui-snap]'),
         left = gui ? screenW / 2 + Math.floor(x * pr - screenW / 2 + 1e-3) - (screenW % 2) / 2 : Math.floor(x * pr + 1e-3),
         top = gui ? screenH / 2 + 1 - Math.floor(screenH / 2 + 1 - y * pr + 1e-3) - (screenH % 2) / 2 : Math.floor(y * pr + 1e-3);
@@ -136,7 +206,6 @@ function queueSnap(el) {
       const oneToOne = Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05;
       halfPixelText(canvas, oneToOne && screenW % 2 === 1, oneToOne && screenH % 2 === 1);
     }
-  });
 }
 export const snapNativeText = queueSnap;
 // a new window size moves the screen centre the snap counts from, and can change which axes are odd
@@ -290,7 +359,9 @@ export async function loadNativeFont(face, height, stretch = 1, bold = false, ch
           return pending.get(n);
         };
         const metrics = await page(0);
-        if (!metrics) return null;
+        // a face the game data names but nobody has (a mod's font that isn't installed) falls back to Arial, as Windows
+        // substitutes it, so the text still goes through the game's glyph path instead of the page's own text
+        if (!metrics) return !own && !/^arial$/i.test(face) ? loadNativeFont('Arial', height, stretch, bold, charset) : null;
         const font = {
           height: metrics.height,
           ascent: metrics.ascent,

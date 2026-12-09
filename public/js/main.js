@@ -46,7 +46,7 @@ import { SfBattleLink, wantsThread, spareBattleThread, dropSpareBattleThread } f
 import { warmSolids } from './game/collmesh.js';
 import { craftEngines } from './game/sfengines.js';
 import { CraftStock } from './game/sfcraftstock.js';
-import { ticker, NetSession } from './net.js';
+import { ticker, NetSession, cleanSetupNames } from './net.js';
 import { execute } from './game/commands.js';
 import { SkirmishAI } from './game/ai.js';
 import { loadSpaceBrain } from './game/spacebrain.js';
@@ -88,7 +88,6 @@ import { loadDialogs, openDialog } from './game/dialogs.js';
 import { Menus } from './game/menus.js';
 import { openLobby, skirmishCreditRange } from './game/lobby.js';
 import { openMultiplayer } from './game/multiplayer.js';
-import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
 import {
   snapshot,
@@ -508,6 +507,8 @@ class Game {
     if (spaceShooter) this.setup.fog = false;
     if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
+    // (for what each page works out by itself and all must have alike: the set-up's, which every page of a battle has)
+    world.battleSeed = (this.setup.seed ?? Math.random() * 4294967296) >>> 0;
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -860,6 +861,8 @@ class Game {
         return;
       }
     }
+    if (world.starfighterMode) await this.renderer.readySfBackdrop(world).catch(e => console.warn('background battle', e));
+    if (this.over) return;
     if (!this.setup.attract) hideSplash();
     // (the main menu is up: a battle thread gets the game data ready for the next battle fought alone)
     else setTimeout(() => !this.over && spareBattleThread(), 2000);
@@ -2497,7 +2500,10 @@ class Game {
     sp.length = 0;
     // a multiplayer Battlefront page flies its own craft itself: drawing it between the host's steps would put it back
     const own = this.mirror?.netOwn?.size ? this.mirror.netOwn : null;
-    if (this.poses) this.poses.present(w.units, k, su, own);
+    if (this.poses) {
+      this.poses.present(w.units, k, su, own);
+      w.shownPoses = this.poses;
+    }
     for (const q of w.squads) {
       if (q.dead || q.cx === undefined || (q.px === q.cx && q.py === q.cy && q.cx === q.x && q.cy === q.y)) continue;
       if (own !== null && own.has(q)) continue;
@@ -2758,6 +2764,7 @@ class Game {
     this.sfCopy?.sync();
     this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.ui.drawOverlay(g));
     if (this.world.starfighterMode && !this.paused) (this.craftStock ||= new CraftStock(this.world, this.renderer)).frame(now, performance.now() - now);
+    if (starfighter) steady.worked(performance.now() - now);
     diag.end();
   }
 }
@@ -2771,7 +2778,6 @@ async function boot() {
     sessionStorage.removeItem('swr-relinked');
     sessionStorage.removeItem('swr-module-retry');
   } catch {}
-  await offerDesktopApp(new URLSearchParams(location.search));
   const tag = document.createElement('div');
   tag.id = 'buildTag';
   tag.textContent = 'build ' + build;
@@ -2806,6 +2812,8 @@ async function boot() {
   setTimeout(warmDynamicMaps, 4000);
   const anyMap = m => isDynamic(m) || [maps, landMaps, customMaps.space, customMaps.land].some(l => l.includes(m));
   const launch = setup => {
+    // a networked game's names came from other players' pages
+    if (setup.net || setup.shooterNet) cleanSetupNames(setup);
     if (setup.mode === 'galactic' && setup.net && !galaxyFrameSetup()) {
       startGalaxyFrame(setup);
       return Promise.resolve();
@@ -3227,6 +3235,10 @@ async function boot() {
       // Deep Strike testing: &dsrole=defend puts you on the defending side, &dsvariant=capital|station|convoy fixes the target.
       ...(params.has('sfmode') && sfModeKey(params.get('sfmode')) === 'deep_strike'
         ? { sfOptions: { attackerTeam: params.get('dsrole') === 'defend' ? 1 : 0, ...(params.get('dsvariant') ? { variant: params.get('dsvariant') } : {}) } }
+        : {}),
+      // Fleet Battle testing: &fbsquads=84|32 sets the squadrons a side, &fbmore the larger fleets.
+      ...(params.has('sfmode') && sfModeKey(params.get('sfmode')) === 'bf2_fleet_battle' && (params.has('fbsquads') || params.has('fbmore'))
+        ? { sfOptions: { ...(params.has('fbsquads') ? { squads: +params.get('fbsquads') } : {}), ...(params.has('fbmore') ? { moreShips: true } : {}) } }
         : {}),
       teamFactions: params.has('sfmode') ? sfPicks([getTeam1(), getTeam2()], FACTIONS) : [getTeam1(), getTeam2()],
       players: players.map(p => ({ ...p, ...(mptest && p.human ? { peer: 0, name: 'Test' } : {}) })),
@@ -3899,15 +3911,25 @@ async function boot() {
       showMessage('Could not join: ' + e.message);
       return;
     }
+    const { dataFingerprint } = await import('./game/multiplayer.js');
     const setup = await new Promise(res => {
+      // asked again until the host has let this page in
+      const ask = () => {
+        S.send(0, { k: 'hello', name: params.get('name') || 'Player', data: dataFingerprint() });
+        S.send(0, { k: 'sh-hello' });
+      };
+      const again = setInterval(ask, 1000);
       const off = S.on('message', (from, m) => {
-        if (m && m.k === 'sh-setup') {
+        if (m && (m.k === 'sh-setup' || m.k === 'refuse')) {
           off();
-          res(m.setup);
+          clearInterval(again);
+          res(m.k === 'sh-setup' ? m.setup : null);
+          if (m.k === 'refuse') showMessage('Could not join: ' + String(m.why || 'refused'));
         }
       });
-      S.send(0, { k: 'sh-hello' });
+      ask();
     });
+    if (!setup) return;
     audio.unlock?.();
     launch({ ...setup, direct: true, shooterNet: { role: 'client', session: S, room, me: S.id } });
     return;

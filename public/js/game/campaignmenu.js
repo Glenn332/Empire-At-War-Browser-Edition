@@ -1,6 +1,6 @@
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
-import { iconAtlas, iconCanvasRect } from '../icons.js';
+import { iconAtlas, iconCanvasRect, tintCanvas } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { loadCampaignData } from './galaxy.js';
@@ -347,11 +347,7 @@ async function drawCampaignPreview(dlg, campaign) {
   blip.height = rect.h;
   const x = blip.getContext('2d');
   x.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
-  x.globalCompositeOperation = 'multiply';
-  x.fillStyle = `rgb(${neutralColor().join(',')})`;
-  x.fillRect(0, 0, rect.w, rect.h);
-  x.globalCompositeOperation = 'destination-in';
-  x.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+  tintCanvas(x, rect.w, rect.h, neutralColor());
   const url = blip.toDataURL();
   host.querySelector(':scope > .campaign-preview')?.remove();
   const layer = document.createElement('div');

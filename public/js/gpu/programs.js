@@ -1329,10 +1329,16 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   let h = P.view * vec4f(i.center.xyz, 1.0); let f = normalize((P.view * vec4f(i.dir.xyz, 0.0)).xyz);
   let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
   let A = h.xyz + f * i.center.w * 0.5; let B = h.xyz - f * i.center.w * 0.5;
-  let sd = B.xy - A.xy; let sl = length(sd); let p = vec3f(select(vec2f(1.0, 0.0), vec2f(-sd.y, sd.x) / sl, sl > 1e-5), 0.0);
+  // the width runs across the bolt as seen on screen (the two ends projected), or a bolt flying toward or away from
+  // the eye is drawn as a slanted band
+  var sd = B.xy / max(-B.z, 1e-3) - A.xy / max(-A.z, 1e-3); var sl = length(sd);
+  if (sl < 1e-6) { sd = B.xy - A.xy; sl = length(sd); }
+  let p = vec3f(select(vec2f(1.0, 0.0), vec2f(-sd.y, sd.x) / sl, sl > 1e-6), 0.0);
+  // the rounded ends reach out along the bolt as seen on screen, so a climbing or diving bolt keeps full ends
+  let cap = select(f, vec3f(-sd / sl, 0.0), sl > 1e-6);
   let c = i32(i.position.x + 0.5);
-  var P3 = B - f * s; var uv = vec2f(0.0, 1.0);
-  if (c == 0) { P3 = A + f * s; uv = vec2f(1.0, 0.0); } else if (c == 1) { P3 = A + p * s; uv = vec2f(0.5, 0.0); } else if (c == 2) { P3 = A - p * s; uv = vec2f(1.0, 0.5); }
+  var P3 = B - cap * s; var uv = vec2f(0.0, 1.0);
+  if (c == 0) { P3 = A + cap * s; uv = vec2f(1.0, 0.0); } else if (c == 1) { P3 = A + p * s; uv = vec2f(0.5, 0.0); } else if (c == 2) { P3 = A - p * s; uv = vec2f(1.0, 0.5); }
   else if (c == 3) { P3 = B + p * s; uv = vec2f(0.0, 0.5); } else if (c == 4) { P3 = B - p * s; uv = vec2f(0.5, 1.0); }
   o.vUv = i.cell.xy + uv * i.cell.z;
   o.pos = glDepth(P.proj * vec4f(P3, 1.0));
@@ -1393,7 +1399,10 @@ const kiteSpec = {
   o.vTint = i.tint;
   let h = P.view * vec4f(i.center.xyz, 1.0); let f = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
   let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
-  let fl = length(f.xy); let back = select(vec2f(0.0, -1.0), -f.xy / fl, fl > 1e-5); let side = vec2f(-back.y, back.x);
+  let fl = length(f.xy);
+  // the bolt's direction on screen, with perspective (f.xy alone skews a bolt moving toward or away from the eye)
+  let sd = f.xy * -h.z + h.xy * f.z; let sl = length(sd);
+  let back = select(select(vec2f(0.0, -1.0), -f.xy / fl, fl > 1e-5), -sd / sl, sl > 1e-5); let side = vec2f(-back.y, back.x);
   let k = max(1.0, i.center.w * fl);
   let c = i32(i.position.x + 0.5);
   var off = -back * s; var uv = vec2f(1.0, 1.0);

@@ -293,16 +293,16 @@ export class PlanetOverview extends NativePanel {
 
   covers(cx, cy) {
     if (this.root.hidden) return false;
-    const x = (cx - parseFloat(this.root.style.left)) / this.scale,
-      y = -(cy - parseFloat(this.root.style.top)) / this.scale;
+    const x = (cx - this.at.x) / this.scale,
+      y = -(cy - this.at.y) / this.scale;
     for (const [n, mesh] of this.shell)
       if ((/^Q[123]_FRAME$/.test(n) || n.startsWith('LAND_ART_ALT')) && uiMeshDepthAt(mesh, x, y) > -Infinity) return true;
     return false;
   }
 
   hitControl(e, mesh) {
-    const x = (e.clientX - parseFloat(this.root.style.left)) / this.scale,
-      y = -(e.clientY - parseFloat(this.root.style.top)) / this.scale;
+    const x = (e.clientX - this.at.x) / this.scale,
+      y = -(e.clientY - this.at.y) / this.scale;
     return uiMeshDepthAt(mesh, x, y) > -Infinity;
   }
 
@@ -519,8 +519,10 @@ export class PlanetOverview extends NativePanel {
       slot.el.appendChild(slot.badgeEl);
     }
     slot.badgeEl.hidden = false;
-    slot.badgeEl.style.left = slot.img.offsetLeft + 'px';
-    slot.badgeEl.style.top = slot.img.offsetTop + 'px';
+    // where the icon's box sits before it is snapped (snapIcon keeps it)
+    const [left, top] = slot.img._baseOffset || [slot.img.offsetLeft, slot.img.offsetTop];
+    slot.badgeEl.style.left = left + 'px';
+    slot.badgeEl.style.top = top + 'px';
   }
 
   movePad(source, target) {
@@ -645,9 +647,13 @@ export class PlanetOverview extends NativePanel {
           rect = name && iconCanvasRect(name);
         mark.img.hidden = !name || !rect;
         if (name && rect) {
-          mark.img.src = iconUrl(name);
+          if (mark.img._icon !== name) mark.img.src = iconUrl(name);
           mark.img.style.width = rect.w + 'px';
           mark.img.style.height = rect.h + 'px';
+          mark.img._icon = name;
+          mark.img._iconSrc = mark.img.getAttribute('src');
+          mark.img._iconBase = { w: rect.w, h: rect.h };
+          this.queueIconSnap();
           mark.img.title = db.t(mark.tips[pick]) || '';
         }
       }

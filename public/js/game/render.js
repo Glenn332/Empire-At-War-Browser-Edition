@@ -7,6 +7,16 @@ import { diag } from '../diag.js';
 // The layer of the scenery drawn as a backdrop (main.js placeScenery), and the near plane it is drawn with.
 export const BACKDROP_LAYER = 2;
 const BACKDROP_NEAR = 50;
+const sfLook = new THREE.Vector3(),
+  sfView = new THREE.Frustum(),
+  sfViewMatrix = new THREE.Matrix4(),
+  sfWide = new THREE.Frustum(),
+  sfWideMatrix = new THREE.Matrix4();
+const NO_SF_BACKDROP = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nobackdrop');
+const NO_BD_THREAD = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nobdthread');
+// ?rthread: space battles are drawn on the render worker (mirror.js sends the scene, renderworker.js draws it)
+const RENDER_THREAD = typeof location !== 'undefined' && new URLSearchParams(location.search).has('rthread') && mirrorSupported(),
+  RENDER_THREAD_WAIT_MS = 10000;
 // The layer of the pilot's cockpit, drawn after everything else with its own near plane. The world is drawn with a
 // near plane no closer than WORLD_NEAR: one as near as the cockpit's leaves the depth buffer too coarse far off, and
 // the surfaces of ships and planets flicker through each other.
@@ -48,6 +58,10 @@ import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels } from './shotmodels.js';
 import { FAR_BOLT_STRIDE } from './sffarbolts.js';
+import { farGeometry } from './farmesh.js';
+import { BACKDROP_CRAFT, BACKDROP_OUTER, BACKDROP_SHIPS, SfBackdrop, layBackdrop } from './sfbackdrop.js';
+import { SfBackdropLink } from './sfbackdroplink.js';
+import { SfBackdropArt, backdropKinds } from './sfbackdropart.js';
 import { LaserBatch } from './laser.js';
 import { engineNozzlesForUnit, starfighterProfileForType } from './sfdefs.js';
 import { TractorBeams } from './tractorbeam.js';
@@ -55,8 +69,10 @@ import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { MirrorRenderer, mirrorSupported } from '../mirror.js';
 import { drawIonHull } from './sfion.js';
 import { beginHyperFx, drawHyper, endHyperFx, engineFlare } from './sfhyperfx.js';
+import { drawWear } from './sfdamage.js';
 import { isFlightView } from './sfcinecams.js';
 
 // Scenery that is not near the camera steps its idle animation at most this often (seconds); near is within
@@ -77,6 +93,8 @@ const ownEngineGlow = u =>
     m => !m.hidden && !m.collision && /engine|thrust|exhaust/i.test(m.name) && m.subs.some(s => /additive/i.test(s.material?.shader || ''))
   ));
 const SHOT_FX_SCALE = false;
+// ?nofar: far ships are drawn with all their triangles.
+const NO_FAR = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nofar');
 const NO_INSTANCING = typeof location !== 'undefined' && new URLSearchParams(location.search).get('instancing') === '0';
 const boneShown = (b, root) => {
   for (; b && b !== root; b = b.parent) if (!b.visible) return false;
@@ -768,6 +786,26 @@ async function startGPU() {
   }
 }
 
+// The renderer that draws on the render worker, or null where the worker cannot draw as the page would (no worker, no
+// WebGPU on it where the page has it, or no answer in time): the page then draws itself.
+async function startRenderThread() {
+  let r = null;
+  try {
+    const webgpu = wantGPU();
+    r = new MirrorRenderer({ ...glOptions(), webgpu, programs: ['./gpu/programs-space.js', './gpu/programs-lens.js'] });
+    const on = await Promise.race([r.started, new Promise(res => setTimeout(res, RENDER_THREAD_WAIT_MS, 'late'))]);
+    if (on === (webgpu ? 'webgpu' : 'webgl')) {
+      if (webgpu) r.gpuEnv(lighting, programSources);
+      return r;
+    }
+    console.warn('render worker:', on, '- drawn on the page');
+  } catch (e) {
+    console.warn('render worker', e, '- drawn on the page');
+  }
+  r?.dispose();
+  return null;
+}
+
 const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true });
 
 // How long a still piece of scenery in a Starfighter battle (a turretless unit, or a map prop) of radius r at x, y, z
@@ -788,6 +826,11 @@ const sceneryPhase = i => ((i * 0.618034) % 1) * SCENERY_ANIM_STEP;
 
 export class Renderer {
   static async create(container, spare = null) {
+    if (spare?.isMirror) return new Renderer(container, null, spare);
+    if (RENDER_THREAD && !spare) {
+      const r = await startRenderThread();
+      if (r) return new Renderer(container, null, r);
+    }
     if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
     return new Renderer(container, await startGPU());
   }
@@ -809,6 +852,7 @@ export class Renderer {
     this.scene = new THREE.Scene();
     this.bgScene = new THREE.Scene();
     this.backdrops = 0;
+    this.farShips = !NO_FAR;
     this.backdropBalls = []; // the spheres the backdrops reach to (main.js placeScenery)
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
     this.rig = new CameraRig(this.camera);
@@ -858,7 +902,7 @@ export class Renderer {
     this.dom.remove();
     this.overlay.remove();
     if (keep) return this.renderer;
-    if (this.gpu) this.gpu.dispose();
+    if (this.gpu || this.renderer.isMirror) (this.gpu || this.renderer).dispose();
     else {
       releaseRenderer(this.renderer);
       this.renderer.dispose();
@@ -1192,11 +1236,14 @@ export class Renderer {
       for (const u of world.units) {
         if (u.dead || !u.casters || !u.obj.visible || !this.castsShadowInView(u)) continue;
         for (const m of u.casters) {
-          let b = batches.get(m.geometry);
-          if (!b) batches.set(m.geometry, (b = { n: 0, im: null }));
+          // (in flight, with no more triangles than half a dot of the shadow map can show)
+          const ball = m.geometry.boundingSphere,
+            shape = fly && this.farShips && ball ? farGeometry(m.geometry, (ball.radius * 2 * u.obj.scale.x) / (half / sh.size)) : m.geometry;
+          let b = batches.get(shape);
+          if (!b) batches.set(shape, (b = { n: 0, im: null }));
           if (!b.im || b.n === b.im.instanceMatrix.count) {
             const cap = b.im ? b.im.instanceMatrix.count * 2 : 8,
-              im = new THREE.InstancedMesh(m.geometry, sh.depth, cap);
+              im = new THREE.InstancedMesh(shape, sh.depth, cap);
             im.frustumCulled = false;
             im.matrixAutoUpdate = false;
             im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1338,6 +1385,10 @@ export class Renderer {
         const v = c.str(k).split(',').map(parseFloat);
         return v.length >= 3 && v.every(Number.isFinite) ? new THREE.Color(v[0] / 255, v[1] / 255, v[2] / 255) : new THREE.Color(...d);
       };
+      const alpha = (k, d) => {
+        const v = c.str(k).split(',').map(parseFloat);
+        return v.length >= 4 && Number.isFinite(v[3]) ? v[3] / 255 : d;
+      };
       const material = new THREE.ShaderMaterial({
         transparent: false,
         depthWrite: false,
@@ -1353,14 +1404,14 @@ export class Renderer {
           cells: { value: new THREE.Vector2(nx, ny) },
           tint: { value: rgb('SpaceFOWColor', [1, 1, 1]) },
           tintRed: { value: rgb('SpaceReinforceFOWColor', [1, 0, 0]) },
+          tintRedAlpha: { value: alpha('SpaceReinforceFOWColor', 254 / 255) },
           haveGrid: { value: 0 },
-          placing: { value: 0 },
-          redLit: { value: 1 }
+          placing: { value: 0 }
         },
         vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `
           uniform sampler2D state, grid, gridRed;
-          uniform vec2 cells; uniform vec3 tint, tintRed; uniform float haveGrid, placing, redLit;
+          uniform vec2 cells; uniform vec3 tint, tintRed; uniform float tintRedAlpha, haveGrid, placing;
           varying vec2 vUv;
           void main() {
             vec2 m = vUv * 3.0 - 1.0;
@@ -1371,11 +1422,10 @@ export class Renderer {
             float cellMask = smoothstep(0.1, 0.34, max(g.r, max(g.g, g.b)));
             vec3 blue = mix(vec3(0.0), vec3(0.78, 0.8, 0.84) * tint, cellMask);
             float blueA = mix(0.32, 0.09, cellMask);
-            float redMask = smoothstep(0.2, 0.6, r.r);
-            vec3 red = r.rgb * tintRed;
-            float redA = mix(0.05, 0.42, redMask);
-            red = mix(mix(blue * 0.35, red, cellMask), red, redLit);
-            redA = mix(blueA, redA, redLit);
+            // Placing reinforcements: as in the original game a cell takes SpaceReinforceFOWColor and only the grid
+            // texture's alpha shapes it (its colour is not used), so the lines stay clear between tinted triangles.
+            vec3 red = tintRed;
+            float redA = tintRedAlpha * r.a;
             vec3 col = mix(blue, red, placing);
             float a = mix(blueA, redA, placing);
             col = mix(vec3(0.008, 0.02, 0.04), col, haveGrid);
@@ -1410,15 +1460,6 @@ export class Renderer {
         material.uniforms.grid.value = loadTexture('W_SPACE_FOW_GRID.DDS');
         material.uniforms.gridRed.value = loadTexture('W_SPACE_REINFORCE_FOW_GRID.DDS');
         material.uniforms.haveGrid.value = 1;
-        loadTextureCanvas('W_SPACE_REINFORCE_FOW_GRID.DDS')
-          .then(cv => {
-            if (!cv) return;
-            const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
-            let top = 0;
-            for (let i = 0; i < d.length; i += 4) top = Math.max(top, d[i], d[i + 1], d[i + 2]);
-            material.uniforms.redLit.value = top >= 100 ? 1 : 0;
-          })
-          .catch(() => {});
       });
     }
     // The grid is a HUD visual: cinematic camera and H (hide HUD) hide it while fog keeps updating.
@@ -2216,7 +2257,8 @@ export class Renderer {
     const sp = this.sprites;
     sp.begin();
     this.ownSprites.begin();
-    const ps = this.particles;
+    const ps = this.particles,
+      drag = Math.exp(-dt * 1.5);
     let n = 0;
     for (let i = 0; i < ps.length; i++) {
       const p = ps[i];
@@ -2225,8 +2267,7 @@ export class Renderer {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      const k = p.age / p.life,
-        drag = Math.exp(-dt * 1.5);
+      const k = p.age / p.life;
       p.vx *= drag;
       p.vy *= drag;
       p.vz *= drag;
@@ -2308,10 +2349,30 @@ export class Renderer {
     if (world) {
       const stamp = ++this.shotStamp;
       if ((cullShots = !!world.starfighterMode)) _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+      const SX = cullShots ? world.shotStore() : null,
+        sides = _frustum.planes;
       for (const p of world.projectiles) {
         p.fxSeen = stamp;
         if (p.hidden) continue;
         const P = p.def;
+        // (a bolt that is nowhere near the view has nothing more to it once its effects are started: most of them are)
+        if (SX !== null && p.fxs !== null && !p.missile) {
+          const row = p.row,
+            x = SX.x[row],
+            y = SX.y[row],
+            z = SX.z[row],
+            model = P._shotModel,
+            reach = -(100 + p.length + p.width * laserGrow + (model && model.ready ? model.ready.reach * model.scale * (p.vfx || 1) : 0));
+          let out = false;
+          for (let i = 0; i < 4; i++) {
+            const n = sides[i].normal;
+            if (n.x * x + n.y * y + n.z * z + sides[i].constant < reach) {
+              out = true;
+              break;
+            }
+          }
+          if (out) continue;
+        }
         if (lit && hulls.length && _frustum.containsPoint(_boltAt.set(p.x, p.y, p.z))) {
           const reach = (p.missile ? SPACE_BOLT.missile : SPACE_BOLT.radius) * zk;
           let gap = Infinity,
@@ -2356,7 +2417,7 @@ export class Renderer {
         if (look) {
           if (look.parts.length && (!cullShots || shotShown(p.x, p.y, p.z, look.reach * p.def._shotModel.scale * (p.vfx || 1))))
             this.shotModels.add(
-              look.parts,
+              this.shotModels.partsAt(look, p.age || 0),
               p.def._shotModel.scale * (p.vfx || 1),
               p.x,
               p.y,
@@ -2542,7 +2603,10 @@ export class Renderer {
           }
         }
         if (u.turrets.length) this.aimTurrets(u, dt);
-        if (u.model && u.model.billboards.length) updateBillboards(u.model, cam, !!world?.starfighterMode);
+        // (a unit's glows that face the camera are turned only while it is in view: turning them poses the whole model
+        // again, and off screen that shows nowhere; it is turned the frame it comes into view)
+        if (u.model && u.model.billboards.length && (!world.starfighterMode || shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 2 + 100)))
+          updateBillboards(u.model, cam, !!world?.starfighterMode);
         if (u.shieldMesh) {
           const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
@@ -2603,13 +2667,14 @@ export class Renderer {
           }
         }
         const flare = u.hyper && world.starfighterMode ? engineFlare(u) : 0;
-        // (in the starfighter modes, not on a ship whose model lights its own engines: the two would show as a double glow)
+        // (in the starfighter modes, not on a ship whose model lights its own engines: the two would show as a double glow;
+        // nor on one out of view)
         if (
           u.isMobile &&
           (!u.hyper || flare > 0) &&
           u.engineGlows.length &&
           !(u.isFighter && world.possessedEntityId && u.id === world.possessedEntityId) &&
-          !(world.starfighterMode && ownEngineGlow(u))
+          !(world.starfighterMode && (ownEngineGlow(u) || !shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 4)))
         ) {
           const thrust = (u.retreatFlight || flare ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1))) * (1 + 1.8 * flare);
           const V = u.view || u,
@@ -2632,6 +2697,7 @@ export class Renderer {
             sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
+        if (u.sfWear !== undefined && shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 1.5)) drawWear(u, world.starfighterMode.time, world.time, dt, sp, cam.position, this);
         if (!u.smokingPoints) continue;
         for (const hp of u.hardpoints) {
           if (hp.alive || !hp.smoke) continue;
@@ -2746,9 +2812,116 @@ export class Renderer {
     diag.lap('overlay');
   }
 
+  // While a battle loads: takes every picture of the battle beyond it, so it is all there when the battle first shows. Gives
+  // up after `most` milliseconds (the rest are then taken as the battle runs).
+  async readySfBackdrop(world, most = 45000) {
+    const until = performance.now() + most;
+    do {
+      this.updateSfBackdrop(world, 0, this.renderer);
+      if (!this.sfBackdrop || (this.sfBackdropArt.done && this.sfBackdropArt.mesh?.parent)) return;
+      await new Promise(r => setTimeout(r, 0));
+    } while (performance.now() < until && !this.sfBackdropArt.gone && this.sfBackdropArt.tiles.length);
+  }
+
+  // The battle beyond a Fleet Battle's own (sfbackdrop.js), drawn with the backdrops.
+  updateSfBackdrop(world, dt, r) {
+    const mode = world?.starfighterMode;
+    if (this.sfBackdropOf !== world) {
+      this.sfBackdropOf = world;
+      if (this.sfBackdrop) {
+        for (const b of [this.sfBackdrop.glows, this.sfBackdrop.bolts, this.sfBackdrop.smoke]) {
+          this.scene.remove(b.mesh);
+          b.mesh.geometry.dispose();
+          b.mesh.material.dispose();
+        }
+        if (this.sfBackdropArt.mesh) this.scene.remove(this.sfBackdropArt.mesh);
+        this.sfBackdropArt.dispose();
+        this.sfBackdropLink?.stop();
+        this.sfBackdrop = this.sfBackdropArt = this.sfBackdropBall = this.sfBackdropLink = null;
+        this.backdrops--;
+      }
+    }
+    if (!this.sfBackdrop) {
+      // (once the battle has its two sides)
+      if (mode?.kind !== 'bf2_fleet_battle' || NO_SF_BACKDROP || mode.options?.noBackdrop || !(mode.teamState.size > 1)) return;
+      const glows = new SpriteBatch(12000, glowTex()),
+        bolts = new BoltBatch(7000, boltTex()),
+        smoke = new SpriteBatch(10000, glowTex()),
+        sides = [...mode.teamState.values()],
+        teams = sides.map(s => s.team),
+        kinds = sides.map(s => backdropKinds(world, s));
+      // (the smoke takes light away, from the sky and the ships' pictures)
+      smoke.mesh.material.blendSrc = THREE.ZeroFactor;
+      smoke.mesh.material.blendDst = THREE.OneMinusSrcColorFactor;
+      smoke.mesh.renderOrder = 4.5;
+      for (const b of [glows, bolts, smoke]) {
+        b.mesh.layers.set(BACKDROP_LAYER);
+        this.scene.add(b.mesh);
+      }
+      const laid = layBackdrop(world.battleSeed >>> 0, world.min, world.max, {
+        floors: mode.mapFloors?.() || [],
+        solids: mode.mapSolids?.() || [],
+        lengths: kinds.map(k => k.map(x => x.length)),
+        fame: kinds.map(k => k.map(x => x.fame)),
+        lines: !!mode.options?.lines,
+        // (half of it: half the ships and craft, so half the fire, in the same layout)
+        ...(mode.options?.halfBackdrop ? { ships: BACKDROP_SHIPS / 2, outer: BACKDROP_OUTER / 2, craft: BACKDROP_CRAFT / 2 } : {})
+      });
+      this.sfBackdropArt = new SfBackdropArt(laid, kinds, world.min, world.max);
+      // (how far it reaches from the middle of the map: the backdrop pass's far plane takes it all in)
+      const mid = new THREE.Vector3((world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2, 0);
+      this.sfBackdropBall = new THREE.Sphere(mid, Math.max(0, ...laid.ships.map(q => Math.hypot(q.x - mid.x, q.y - mid.y, q.z) + q.length + (q.far || 0))));
+      const tints = teams.map((t, i) => (/EMPIRE|IMPERIAL|WARLORD/i.test(t?.factionName || t?.faction || '') ? [0.25, 1, 0.3] : i ? [0.35, 0.55, 1] : [1, 0.25, 0.18]));
+      this.sfBackdrop = new SfBackdrop(laid, glows, bolts, tints, smoke);
+      // (its glows, bolts and smoke worked out on a thread of their own: ?nobdthread keeps them on the page)
+      if (!NO_BD_THREAD) this.sfBackdropLink = new SfBackdropLink(this.sfBackdrop, laid, tints);
+      this.sfBackdropAt = world.time;
+      this.backdrops++;
+    }
+    // (between the battle's steps its time runs on with the frames, never more than a step ahead)
+    this.sfBackdropAt = Math.max(world.time - 0.1, Math.min(world.time + 1 / 30, this.sfBackdropAt + (dt || 0)));
+    const eye = this.camera.position;
+    // (getWorldDirection also brings the camera's own matrices up to date)
+    const look = this.camera.getWorldDirection(sfLook),
+      sides = sfView.setFromProjectionMatrix(sfViewMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)).planes;
+    if (!this.sfBackdropLink?.frame(this.sfBackdropAt, this.sfBackdropAt + (dt || 0), eye, look, this.camera, sfWide, sfWideMatrix)) this.sfBackdrop.frame(this.sfBackdropAt, eye, look, sides);
+    const art = this.sfBackdropArt;
+    if (!art.done) art.step(r);
+    // (no fire before the ships it comes from)
+    for (const b of [this.sfBackdrop.glows, this.sfBackdrop.bolts, this.sfBackdrop.smoke]) b.mesh.visible = art.done;
+    if (art.mesh && !art.mesh.parent) {
+      art.mesh.layers.set(BACKDROP_LAYER);
+      this.scene.add(art.mesh);
+    }
+    art.near(this.sfBackdropAt, eye, this.scene, BACKDROP_LAYER, sides);
+    art.place(this.sfBackdropAt, eye, sides);
+  }
+
+  // Draws what is on `layer` of the scene: the objects right under it that are on that layer, with all they hold. (The rest is
+  // not even looked through: a Fleet Battle's ships have thousands of parts, and none of them is on a layer of its own.)
+  drawLayer(r, cam, layer) {
+    const scene = this.scene,
+      all = scene.children;
+    scene.children = all.filter(o => o.layers.isEnabled(layer));
+    cam.layers.set(layer);
+    try {
+      r.render(scene, cam);
+    } finally {
+      scene.children = all;
+      cam.layers.set(0);
+    }
+  }
+
   draw(world, r, dt) {
+    // (the render worker two frames behind: this frame is not sent, so that the page never runs ahead of it)
+    if (r.isMirror && r.behind()) {
+      r.skip();
+      return;
+    }
+    this.updateSfBackdrop(world, dt, r);
     const cam = this.camera;
     r.autoClear = false;
+    r.gpuLabel = 'shadows';
     this.updateShadows(world, r);
     diag.lap('shadows');
     refreshModEffects();
@@ -2758,6 +2931,7 @@ export class Renderer {
     const offscreen = post.begin();
     r.clear();
     // (the sky's models are centred on the middle of the map, not on the camera: from near an edge its far side is further off)
+    r.gpuLabel = 'sky';
     const skyFar = this.skyFar && this.skyFar + cam.position.length();
     if (skyFar > cam.far) {
       const far = cam.far;
@@ -2768,6 +2942,7 @@ export class Renderer {
       cam.updateProjectionMatrix();
     } else r.render(this.bgScene, cam);
     r.clearDepth();
+    r.gpuLabel = 'backdrop';
     if (this.backdrops) {
       // The backdrops (main.js placeScenery), with a near plane suited to their distance, behind everything else.
       // Its far plane takes in the whole of each, however far it reaches, so none is cut off as the view turns.
@@ -2779,9 +2954,7 @@ export class Renderer {
       cam.near = Math.max(near, BACKDROP_NEAR);
       cam.far = reach * 1.02;
       cam.updateProjectionMatrix();
-      cam.layers.set(BACKDROP_LAYER);
-      r.render(this.scene, cam);
-      cam.layers.set(0);
+      this.drawLayer(r, cam, BACKDROP_LAYER);
       cam.near = near;
       cam.far = far;
       cam.updateProjectionMatrix();
@@ -2814,6 +2987,7 @@ export class Renderer {
     const ownSp = this.ownSprites.mesh;
     ownSp.visible = this.ownSprites.count > 0;
     ownSp.layers.set(ownObj ? COCKPIT_LAYER : 0);
+    r.gpuLabel = 'world';
     if (world && !NO_INSTANCING) {
       for (const o of this.scene.children) if (!o.userData.ship && !o.userData.still) o.updateMatrixWorld();
       this.instances ||= new Instances(this.scene);
@@ -2821,6 +2995,8 @@ export class Renderer {
       this.instances.renderer = r;
       this.instances.camera = cam;
       this.instances.waitJumps = !!world.starfighterMode;
+      this.instances.far = !!world.starfighterMode && this.farShips;
+      this.instances.high = this.height * r.getPixelRatio();
       this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
       this.instances.hidden = this.instances.put.length;
       this.scene.matrixWorldAutoUpdate = false;
@@ -2831,6 +3007,7 @@ export class Renderer {
     if (nearWorld) {
       cam.near = pitNear;
       cam.updateProjectionMatrix();
+      r.gpuLabel = 'own craft';
       if (ownObj) {
         ownObj.visible = true;
         ownObj.updateMatrixWorld(true);
@@ -2840,12 +3017,10 @@ export class Renderer {
           o.layers.set(COCKPIT_LAYER);
         });
         r.clearDepth();
-        cam.layers.set(COCKPIT_LAYER);
         const auto = this.scene.matrixWorldAutoUpdate;
         this.scene.matrixWorldAutoUpdate = false;
-        r.render(this.scene, cam);
+        this.drawLayer(r, cam, COCKPIT_LAYER);
         this.scene.matrixWorldAutoUpdate = auto;
-        cam.layers.set(0);
         ownSp.layers.set(0);
         let i = 0;
         ownObj.traverse(o => {
@@ -2853,21 +3028,24 @@ export class Renderer {
         });
       }
     }
+    r.gpuLabel = 'cockpit';
     if (pitShown) {
       r.clearDepth();
       cam.near = pitNear;
       cam.updateProjectionMatrix();
-      cam.layers.set(COCKPIT_LAYER);
       const auto = this.scene.matrixWorldAutoUpdate;
       this.scene.matrixWorldAutoUpdate = false;
-      r.render(this.scene, cam);
+      this.drawLayer(r, cam, COCKPIT_LAYER);
       this.scene.matrixWorldAutoUpdate = auto;
-      cam.layers.set(0);
     }
     diag.lap('draw');
+    r.gpuLabel = 'post';
     if (offscreen) post.end(cam);
+    r.gpuLabel = 'flare';
     if (post.flare) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
+    r.gpuLabel = null;
     if (r.endFrame) r.endFrame();
+    if (r.isMirror) r.flush();
     diag.lap('post');
   }
 

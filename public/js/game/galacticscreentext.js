@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
-import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
+import { componentFont, loadComponentFont, paintNativeText, snapNativeTextNow } from '../nativefont.js';
 import { iconUrl } from '../icons.js';
 import { dialogFontPixels, dialogStaticText, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { languageRevision } from '../language.js';
@@ -68,22 +68,29 @@ export class GalacticScreenText {
     if (!id) return;
     const token = Symbol();
     this.requests.set(id, token);
-    const old = this.rows.filter(r => r.id === id);
-    for (const r of old) r.el.remove();
-    this.rows = this.rows.filter(r => r.id !== id);
-    if (request.remove) {
-      this.layout();
-      return;
-    }
-    const text = requestText(request);
-    const duration = request.duration === undefined ? 5 : Number.isFinite(+request.duration) ? +request.duration : 0;
-    const teletype = request.teletype !== false;
-    if (this.bitmap && !this.bitmap.has(text)) {
+    const text = request.remove ? '' : requestText(request);
+    // Text whose glyphs still have to be rasterised replaces the old rows once they are ready. Taking the old rows away
+    // first left a gap for a frame or more, and every line below jumped up and back when a script rewrote its lines.
+    if (!request.remove && this.bitmap && !this.bitmap.has(text)) {
       this.bitmap.ensure(text).then(() => {
         if (this.requests.get(id) === token) this.show(request, { silent, preserve });
       });
       return;
     }
+    for (const r of this.rows) if (r.id === id) r.el.remove();
+    this.rows = this.rows.filter(r => r.id !== id);
+    if (request.remove) {
+      this.layout();
+      return;
+    }
+    const duration = request.duration === undefined ? 5 : Number.isFinite(+request.duration) ? +request.duration : 0;
+    // A timed text with no time left is gone before it is drawn. TR shows its "Era" header with no time (the string
+    // "nil", read as 0): adding the row put it above the date line for one frame and every line below dropped a row.
+    if (duration !== -1 && (preserve?.duration ?? duration) <= 0) {
+      this.layout();
+      return;
+    }
+    const teletype = request.teletype !== false;
     const kind = String(request.kind || '').toUpperCase(),
       colorKey = { HINT: 'Hint_Text_Color', SYSTEM: 'System_Text_Color', TASK: 'Task_Text_Color' }[kind] || 'Speech_Text_Color';
     if (kind === 'HINT' && !silent) this.game.audio?.play('GUI_Text_Hint_SFX');
@@ -127,22 +134,23 @@ export class GalacticScreenText {
       this.paint(row);
     }
     this.layout();
+    if (this.root.isConnected) snapNativeTextNow(this.root);
   }
 
   paint(row) {
     const text = row.teletype ? row.text.slice(0, Math.min(1023, Math.trunc(row.progress))) : row.text;
-    if (text !== row.shown) {
-      row.shown = text;
-      row.el.textContent = text;
-      if (this.bitmap)
-        paintNativeText(row.el, text, this.bitmap, {
-          scaleX: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
-          scaleY: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
-          top: row.el.style.color,
-          outline: yes(this.textComponent?.val('Text_Outline')),
-          quadScale: this.textComponent?.num('Scale', 1) ?? 1
-        });
-    }
+    if (text === row.shown) return false;
+    row.shown = text;
+    row.el.textContent = text;
+    if (this.bitmap)
+      paintNativeText(row.el, text, this.bitmap, {
+        scaleX: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
+        scaleY: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
+        top: row.el.style.color,
+        outline: yes(this.textComponent?.val('Text_Outline')),
+        quadScale: this.textComponent?.num('Scale', 1) ?? 1
+      });
+    return true;
   }
 
   update(dt) {
@@ -157,6 +165,7 @@ export class GalacticScreenText {
       return true;
     });
     const rate = db.constants.num('Text_Reveal_Rate', 120);
+    let revealed = null;
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
       if (!r.teletype || r.progress >= r.text.length) continue;
@@ -169,9 +178,11 @@ export class GalacticScreenText {
       r.progress = Math.min(r.text.length, r.progress + (this.clock - r.last) * rate);
       r.last = this.clock;
       if (Math.trunc(r.progress) > before) this.game.audio?.play(token(this.textComponent, 'Mouse_Over_SFX'));
-      this.paint(r);
+      if (this.paint(r)) (revealed ||= []).push(r.el);
     }
     if (changed) this.layout();
+    // a line growing letter by letter gets a new canvas each time: snap it before it is shown
+    if (revealed && this.root.isConnected) for (const el of revealed) snapNativeTextNow(el);
   }
 
   resize() {

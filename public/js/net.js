@@ -14,6 +14,9 @@ const PART = 20000,
   MAX_OPEN_PARTS = 4,
   FAST_MAX = 15000,
   FAST_BACKLOG = 256 * 1024;
+// what a host takes from one joiner: a joiner sends orders and now and then a desync report, never a whole game
+const PEER_MAX_PARTS = 1000,
+  PEER_OPEN_PARTS = 2;
 // a gated host hears only 'hello' from a peer it has not admitted, and drops it if it isn't admitted in time
 const ADMIT_WAIT = 120000,
   PASSWORD_TRIES = 5;
@@ -58,6 +61,51 @@ export async function listGames() {
   if (!r.ok) throw new Error('lobby service: ' + r.status);
   return r.json();
 }
+
+// A player name from another player's page: at most 24 characters, without control, zero-width or text-direction
+// characters (they can make one name look like another's, or flip the text around it)
+const NAME_JUNK =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]/g;
+export const NAME_MAX = 24;
+export function cleanName(name, fallback = 'Player') {
+  return (
+    String(name ?? '')
+      .replace(NAME_JUNK, '')
+      .trim()
+      .slice(0, NAME_MAX)
+      .trim() || fallback
+  );
+}
+
+// The names in a game setup another page sent (the players' and the spectators'), cleaned the same way
+export function cleanSetupNames(setup) {
+  if (!setup || typeof setup !== 'object') return setup;
+  if (Array.isArray(setup.players))
+    for (const p of setup.players)
+      if (p && typeof p === 'object' && p.name !== undefined) p.name = cleanName(p.name, p.human ? 'Player' : '');
+  if (Array.isArray(setup.spectatorNames)) setup.spectatorNames = setup.spectatorNames.map(n => cleanName(n));
+  return setup;
+}
+
+// How often each sender may do something (a chat line, say): a burst, then a steady rate. Returns whether this one is
+// let through.
+export function rateGate(burst, perSecond) {
+  const left = new Map();
+  return key => {
+    const now = performance.now();
+    let b = left.get(key);
+    if (!b) left.set(key, (b = { n: burst, at: now }));
+    b.n = Math.min(burst, b.n + ((now - b.at) / 1000) * perSecond);
+    b.at = now;
+    if (left.size > 512) for (const [k, v] of left) if (v.n >= burst - 1 && k !== key) left.delete(k);
+    if (b.n < 1) return false;
+    b.n--;
+    return true;
+  };
+}
+// chat from other players: a few lines at once, then one every two seconds
+export const CHAT_BURST = 5,
+  CHAT_RATE = 0.5;
 
 export const newGameId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('');
@@ -115,129 +163,124 @@ class Emitter {
   }
 }
 
+// One peer's link. Messages go through the lobby relay until a direct WebRTC link opens. Only the host offers a
+// direct link, and only to a peer it has let in (an ungated host lets everyone in at once): a peer that is still
+// knocking, or that gives the wrong password, never learns the host's address. A joiner only answers the host's
+// offer. If the direct link doesn't open in time, the two stay on the relay; in a Starfighter battle (watchHost) the host
+// offers again later, and a direct link that fails goes back to the relay.
 class Link {
-  constructor(session, peer, initiator) {
+  constructor(session, peer, offer) {
     this.session = session;
     this.peer = peer;
-    this.initiator = initiator;
-    this.mode = 'connecting';
-    this.queue = [];
-    // which try at a direct connection this is (0, the first), and how many tries the relay has had
-    this.gen = 0;
+    this.mode = 'relay';
+    this.pc = null;
+    this.dc = null;
+    this.fast = null;
+    this.signals = Promise.resolve();
+    // which offer of a direct link this is (0, the first), and how many times the relay has been given another try at one
+    this.gen = -1;
     this.tries = 0;
-    if (typeof RTCPeerConnection === 'undefined') {
-      this.pc = null;
-      queueMicrotask(() => this.useRelay());
-      return;
-    }
-    this.openPc();
-    this.timer = setTimeout(() => {
-      if (this.mode === 'connecting') this.useRelay();
-    }, DIRECT_TIMEOUT);
-  }
-
-  // A peer connection for this try: the joined page (the initiator) opens the channels and makes the offer.
-  openPc() {
-    const pc = (this.pc = new RTCPeerConnection({ iceServers: STUN }));
-    pc.onicecandidate = e => {
-      if (e.candidate && pc === this.pc) this.signal({ ice: e.candidate.toJSON() });
-    };
-    pc.onconnectionstatechange = () => {
-      if (pc !== this.pc) return;
-      const st = pc.connectionState;
-      if (st === 'failed' && this.mode === 'connecting') this.useRelay();
-      else if (st === 'failed' && this.mode === 'direct') this.fallBack();
-      else if (st === 'failed' && this.mode === 'relay') this.retryFailed();
-      else if (st === 'closed' && this.mode === 'direct') this.session.lost(this.peer);
-    };
-    if (this.initiator) {
-      this.attach(pc.createDataChannel('game', { ordered: true }));
-      this.attachFast(pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
-      pc.createOffer()
-        .then(o => pc.setLocalDescription(o))
-        .then(() => pc === this.pc && this.signal({ sdp: pc.localDescription.toJSON() }))
-        .catch(() => (this.mode === 'relay' ? this.retryFailed() : this.useRelay()));
-    } else {
-      pc.ondatachannel = e => pc === this.pc && (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel));
-    }
-  }
-
-  // On the relay in a Starfighter battle: the joined page tries for a direct link again after the next delay.
-  retryLater() {
-    if (typeof RTCPeerConnection === 'undefined' || !this.initiator || !this.session.watchHost || this.mode !== 'relay' || this.tries >= RETRY_DIRECT.length) return;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.retry(), RETRY_DIRECT[this.tries++]);
-  }
-
-  retry() {
-    if (this.mode !== 'relay' || this.session.closing) return;
-    this.gen++;
-    this.openPc();
-    clearTimeout(this.retryGiveUp);
-    this.retryGiveUp = setTimeout(() => this.retryFailed(), DIRECT_TIMEOUT);
-  }
-
-  retryFailed() {
-    clearTimeout(this.retryGiveUp);
-    if (this.mode !== 'relay') return;
-    try {
-      this.pc?.close();
-    } catch {}
-    this.retryLater();
-  }
-
-  // A try's channel opened while on the relay: the link is direct from now on (the battle's numbered news mends anything
-  // the two ways delivered out of turn).
-  upgrade() {
-    if (this.mode !== 'relay') return;
-    clearTimeout(this.retryGiveUp);
-    this.mode = 'direct';
-    this.tries = 0;
-    this.session.emit('link', this.peer, 'direct');
+    if (offer) this.offer();
   }
 
   signal(d) {
-    this.session.out({ t: 'to', to: this.peer, d: { rtc: { ...d, g: this.gen } } });
+    this.session.out({ t: 'to', to: this.peer, d: { rtc: this.gen > 0 ? { ...d, g: this.gen } : d } });
   }
 
-  async onSignal(d) {
-    if (typeof RTCPeerConnection === 'undefined') return;
-    // (an offer of a later try, while on the relay, gets a fresh connection; a signal of an earlier try is dropped)
-    const g = d.g || 0;
-    if (g > this.gen && !this.initiator && this.mode === 'relay' && d.sdp?.type === 'offer') {
-      this.gen = g;
-      try {
-        this.pc?.close();
-      } catch {}
-      this.openPc();
-    }
-    if (g !== this.gen || !this.pc) return;
+  newPc() {
+    this.dropPc();
+    const pc = (this.pc = new RTCPeerConnection({ iceServers: STUN }));
+    pc.onicecandidate = e => {
+      if (e.candidate && this.pc === pc) this.signal({ ice: e.candidate.toJSON() });
+    };
+    pc.onconnectionstatechange = () => {
+      if (this.pc !== pc) return;
+      const st = pc.connectionState;
+      if (st !== 'failed' && st !== 'closed') return;
+      if (this.mode !== 'direct') this.giveUpTry();
+      else if (st === 'failed') this.fallBack();
+      else this.session.lost(this.peer);
+    };
+    this.timer = setTimeout(() => {
+      if (this.pc === pc && this.mode !== 'direct') this.giveUpTry();
+    }, DIRECT_TIMEOUT);
+    return pc;
+  }
+
+  dropPc() {
+    clearTimeout(this.timer);
+    const pc = this.pc;
+    this.pc = this.dc = this.fast = null;
     try {
-      if (d.sdp) {
-        await this.pc.setRemoteDescription(d.sdp);
-        if (d.sdp.type === 'offer') {
-          await this.pc.setLocalDescription(await this.pc.createAnswer());
-          this.signal({ sdp: this.pc.localDescription.toJSON() });
-        }
-      } else if (d.ice) await this.pc.addIceCandidate(d.ice);
-    } catch (e) {
-      console.warn('[net] signal', e);
-    }
+      pc?.close();
+    } catch {}
   }
 
-  attach(dc) {
+  // A try at a direct link that came to nothing: the relay goes on.
+  giveUpTry() {
+    this.dropPc();
+    this.retryLater();
+  }
+
+  // On the relay in a Starfighter battle: the host offers a direct link again after the next delay.
+  retryLater() {
+    const S = this.session;
+    if (!S.host || !S.watchHost || S.closing || this.mode !== 'relay' || this.tries >= RETRY_DIRECT.length) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.offer(), RETRY_DIRECT[this.tries++]);
+  }
+
+  // the host: offer this peer a direct link
+  offer() {
+    if (!this.session.host || this.mode !== 'relay' || this.pc || typeof RTCPeerConnection === 'undefined') return;
+    this.gen++;
+    const pc = this.newPc();
+    this.attach(pc.createDataChannel('game', { ordered: true }), pc);
+    this.attachFast(pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
+    pc.createOffer()
+      .then(o => pc.setLocalDescription(o))
+      .then(() => this.pc === pc && this.signal({ sdp: pc.localDescription.toJSON() }))
+      .catch(() => this.pc === pc && this.giveUpTry());
+  }
+
+  // signals are taken one at a time, in order: a candidate must not be added before the description it belongs to
+  onSignal(d) {
+    this.signals = this.signals.then(() => this.takeSignal(d)).catch(e => console.warn('[net] signal', e));
+  }
+
+  async takeSignal(d) {
+    if (this.mode === 'closed' || !d || typeof d !== 'object') return;
+    const sdp = d.sdp && typeof d.sdp === 'object' ? d.sdp : null;
+    if (sdp?.type === 'offer') {
+      if (this.session.host || this.mode === 'direct' || typeof RTCPeerConnection === 'undefined') return;
+      this.gen = d.g || 0;
+      const pc = this.newPc();
+      pc.ondatachannel = e => (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel, pc));
+      await pc.setRemoteDescription(sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      if (this.pc === pc) this.signal({ sdp: pc.localDescription.toJSON() });
+    } else if ((d.g || 0) !== this.gen) {
+      // (of an earlier try)
+    } else if (sdp?.type === 'answer') {
+      if (this.session.host && this.pc && this.pc.signalingState === 'have-local-offer') await this.pc.setRemoteDescription(sdp);
+    } else if (d.ice && this.pc) await this.pc.addIceCandidate(d.ice);
+  }
+
+  attach(dc, pc) {
     this.dc = dc;
     dc.onopen = () => {
-      if (dc !== this.dc) return;
-      if (this.mode === 'relay') this.upgrade();
-      else this.ready('direct');
+      if (this.pc !== pc || this.mode !== 'relay') return;
+      clearTimeout(this.timer);
+      this.mode = 'direct';
+      this.tries = 0;
+      this.session.emit('link', this.peer, 'direct');
     };
     dc.onmessage = e => {
       const m = parse(e.data);
       if (m !== undefined) this.session.receive(this.peer, m);
     };
     dc.onclose = () => {
-      if (dc !== this.dc || this.mode !== 'direct') return;
+      if (this.dc !== dc || this.mode !== 'direct') return;
       const st = this.pc.connectionState;
       // (in a Starfighter battle any channel that closes under a link falls back: the peer's page may still be there)
       if (st === 'failed' || st === 'disconnected' || this.session.watchHost) this.fallBack();
@@ -290,42 +333,18 @@ class Link {
     S.out({ t: 'to', to: this.peer, d: { relay: true } });
   }
 
-  useRelay() {
-    if (this.mode !== 'connecting') return;
-    this.session.out({ t: 'to', to: this.peer, d: { relay: true } });
-    this.ready('relay');
-  }
-
+  // the other side can't keep a direct link: both go on over the relay
   forceRelay() {
-    if (this.mode === 'connecting') return this.ready('relay');
-    if (this.mode !== 'direct') return;
+    const was = this.mode;
+    this.dropPc();
+    if (was !== 'direct') return;
     this.mode = 'relay';
-    try {
-      this.pc?.close();
-    } catch {}
     this.session.emit('link', this.peer, 'relay');
     this.retryLater();
   }
 
-  ready(mode) {
-    if (this.mode !== 'connecting') return;
-    clearTimeout(this.timer);
-    this.mode = mode;
-    if (mode === 'relay')
-      try {
-        this.pc?.close();
-      } catch {}
-    for (const m of this.queue) this.send(m);
-    this.queue = [];
-    this.session.emit('link', this.peer, mode);
-    if (mode === 'relay') this.retryLater();
-  }
-
   send(msg) {
-    if (this.mode === 'connecting') {
-      this.queue.push(msg);
-      return;
-    }
+    if (this.mode === 'closed') return;
     const s = JSON.stringify(msg);
     if (s.length <= PART) {
       this.sendText(s);
@@ -347,17 +366,12 @@ class Link {
   }
 
   close() {
-    clearTimeout(this.timer);
     clearTimeout(this.retryTimer);
-    clearTimeout(this.retryGiveUp);
-    try {
-      this.dc?.close();
-      this.pc?.close();
-    } catch {}
+    this.dropPc();
     this.mode = 'closed';
   }
   direct() {
-    return this.mode === 'direct' && this.dc?.readyState === 'open' && this.pc.connectionState === 'connected';
+    return this.mode === 'direct' && this.dc?.readyState === 'open' && this.pc?.connectionState === 'connected';
   }
 }
 
@@ -402,7 +416,7 @@ export class NetSession extends Emitter {
         this.ping = ticker(PING_EVERY, () => ws.readyState === 1 && ws.send('{"t":"ping"}'));
         for (const m of this.outbox.splice(0)) ws.send(JSON.stringify(m));
         if (first) {
-          if (!this.host) this.links.set(0, new Link(this, 0, true));
+          if (!this.host) this.links.set(0, new Link(this, 0, false));
           this.emit('open', this.id);
           resolve?.(this.id);
         } else this.emit('back');
@@ -460,7 +474,7 @@ export class NetSession extends Emitter {
 
   control(msg) {
     if (msg.t === 'join' && this.host) {
-      this.links.set(msg.id, new Link(this, msg.id, false));
+      this.links.set(msg.id, new Link(this, msg.id, !this.gated));
       if (this.gated)
         this.waits.set(
           msg.id,
@@ -476,8 +490,10 @@ export class NetSession extends Emitter {
       const link = this.links.get(msg.from),
         d = msg.d || {};
       if (!link) return;
-      if (d.rtc) link.onSignal(d.rtc);
-      else if (d.relay) link.forceRelay();
+      // a gated host talks about a direct link only with peers it let in: its address stays hidden from the rest
+      if (d.rtc) {
+        if (!this.gated || this.admitted.has(msg.from)) link.onSignal(d.rtc);
+      } else if (d.relay) link.forceRelay();
       else if (typeof d.m === 'string') {
         const m = parse(d.m);
         if (m !== undefined) this.receive(msg.from, m);
@@ -501,12 +517,13 @@ export class NetSession extends Emitter {
         key = from + ':' + msg._part;
       const i = msg.i;
       // (in a starfighter battle, watchHost, only the host sends big messages)
-      if (!Number.isInteger(n) || n < 2 || n > (from === 0 || !this.watchHost ? MAX_PARTS : PEER_PARTS) || !Number.isInteger(i) || i < 0 || i >= n) return;
+      const most = !this.host ? MAX_PARTS : this.watchHost ? PEER_PARTS : PEER_MAX_PARTS;
+      if (!Number.isInteger(n) || n < 2 || n > most || !Number.isInteger(i) || i < 0 || i >= n) return;
       if (typeof msg.s !== 'string' || msg.s.length > PART) return;
       let got = this.pieces.get(key);
       if (!got) {
         const open = [...this.pieces.keys()].filter(k => k.startsWith(from + ':'));
-        if (open.length >= MAX_OPEN_PARTS) this.pieces.delete(open.shift());
+        if (open.length >= (this.host ? PEER_OPEN_PARTS : MAX_OPEN_PARTS)) this.pieces.delete(open.shift());
         // (all of a peer's open split messages together: no more pieces than the largest one message may have)
         let held = open.reduce((t, k) => t + this.pieces.get(k).n, 0);
         while (this.watchHost && open.length && held + n > MAX_PARTS) {
@@ -563,6 +580,7 @@ export class NetSession extends Emitter {
     this.admitted.add(peer);
     clearTimeout(this.waits.get(peer));
     this.waits.delete(peer);
+    this.links.get(peer).offer();
   }
 
   askPassword(peer, wrong) {
