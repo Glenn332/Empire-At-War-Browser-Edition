@@ -4865,7 +4865,9 @@ export class LandGame {
     if (R) {
       R.begin();
       const teams = new Set();
-      for (const u of this.endScreen || this.track?.on ? [] : w.units) {
+      // selection rings and highlight marks are HUD: H (hide HUD) takes them away with the rest
+      const hidden = document.body.classList.contains('hud-hidden');
+      for (const u of this.endScreen || this.track?.on || hidden ? [] : w.units) {
         if (!u.squad.selected || u.dead || u.inside) continue;
         const own = u.side === me;
         const tm = this.teamRing(u.squad);
@@ -4883,7 +4885,7 @@ export class LandGame {
         // on land a selection ring is a mark on the ground under the unit, like its highlight mark
         R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t, u.side);
       }
-      if (!this.endScreen && !this.track?.on) {
+      if (!this.endScreen && !this.track?.on && !hidden) {
         this.drawHighlights(R);
         this.drawHealRanges(R);
       }
