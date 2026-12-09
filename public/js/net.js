@@ -10,6 +10,11 @@ const PART = 20000,
 // what a host takes from one joiner: a joiner sends orders and now and then a desync report, never a whole game
 const PEER_MAX_PARTS = 1000,
   PEER_OPEN_PARTS = 2;
+// what all of one sender's unfinished split messages may hold together (one largest message), and how long one may
+// sit without a new piece before it is dropped
+const PARTS_HELD = MAX_PARTS * PART,
+  PEER_PARTS_HELD = PEER_MAX_PARTS * PART,
+  PART_IDLE = 300000;
 // a gated host hears only 'hello' from a peer it has not admitted, and drops it if it isn't admitted in time
 const ADMIT_WAIT = 120000,
   PASSWORD_TRIES = 5;
@@ -450,15 +455,33 @@ export class NetSession extends Emitter {
       const most = this.host ? PEER_MAX_PARTS : MAX_PARTS;
       if (!Number.isInteger(n) || n < 2 || n > most || !Number.isInteger(i) || i < 0 || i >= n) return;
       if (typeof msg.s !== 'string' || msg.s.length > PART) return;
+      const now = Date.now(),
+        mine = k => k.startsWith(from + ':');
+      for (const [k, v] of this.pieces) if (mine(k) && now - v.at > PART_IDLE) this.pieces.delete(k);
       let got = this.pieces.get(key);
       if (!got) {
-        const open = [...this.pieces.keys()].filter(k => k.startsWith(from + ':'));
+        const open = [...this.pieces.keys()].filter(mine);
         if (open.length >= (this.host ? PEER_OPEN_PARTS : MAX_OPEN_PARTS)) this.pieces.delete(open[0]);
-        this.pieces.set(key, (got = { n, have: 0, s: new Array(n) }));
+        this.pieces.set(key, (got = { n, have: 0, size: 0, at: now, s: new Array(n) }));
       }
       // each piece once, by its index: a repeated or out-of-range piece can't grow the buffer
       if (got.n !== n || got.s[i] !== undefined) return;
+      // all of this sender's unfinished messages together stay within one largest message: the oldest go first
+      const budget = this.host ? PEER_PARTS_HELD : PARTS_HELD;
+      let held = msg.s.length;
+      for (const [k, v] of this.pieces) if (mine(k)) held += v.size;
+      for (const k of [...this.pieces.keys()].filter(k => mine(k) && k !== key)) {
+        if (held <= budget) break;
+        held -= this.pieces.get(k).size;
+        this.pieces.delete(k);
+      }
+      if (held > budget) {
+        this.pieces.delete(key);
+        return;
+      }
       got.s[i] = msg.s;
+      got.size += msg.s.length;
+      got.at = now;
       if (++got.have < n) return;
       this.pieces.delete(key);
       msg = parse(got.s.join(''));

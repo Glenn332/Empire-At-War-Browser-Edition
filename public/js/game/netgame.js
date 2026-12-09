@@ -29,6 +29,20 @@ const MAX_CMD_CHARS = 32768,
   // a battle report lists every surviving unit and structure, so it may be much larger than an order
   MAX_RESULT_CHARS = 1 << 21;
 const REPORT_WAIT = 15000;
+// A turn from the host is taken only in the shape the host sends: a turn number not run yet and not far ahead, and a
+// list of [player, order] pairs of sane length. Anything else is dropped (the game then waits for a real turn), so a
+// bad host can stall a game but not break a player's loop or fill their memory with turns.
+const TURNS_AHEAD = 1024,
+  MAX_TURN_LIST = 8192;
+export function turnShape(m, now) {
+  if (!Number.isInteger(m.n) || m.n < now || m.n > now + TURNS_AHEAD) return false;
+  const cmds = m.cmds;
+  if (!Array.isArray(cmds) || cmds.length > MAX_TURN_LIST) return false;
+  for (const e of cmds)
+    if (!Array.isArray(e) || e.length !== 2 || !Number.isInteger(e[0]) || !e[1] || typeof e[1] !== 'object' || Array.isArray(e[1]) || typeof e[1].c !== 'string')
+      return false;
+  return true;
+}
 const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume']);
 // an order as a peer receives it: plain data made in this window
 export function wireCopy(cmd) {
@@ -232,6 +246,7 @@ export class Lockstep {
   }
 
   receive(from, m) {
+    if (!m || typeof m !== 'object' || typeof m.k !== 'string') return;
     // the host hears only the players and spectators of this game
     if (this.host && !this.peers.includes(from)) return;
     if (m.k === 'ping') {
@@ -293,7 +308,9 @@ export class Lockstep {
         if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h);
       }
     } else {
-      if (m.k === 'turn') this.turns.set(m.n, m.cmds);
+      if (m.k === 'turn') {
+        if (from === 0 && this.turns.size < TURNS_AHEAD && turnShape(m, Math.floor(this.tick / TURN))) this.turns.set(m.n, m.cmds);
+      }
       else if (m.k === 'go') this.begin();
       else if (m.k === 'desync') this.desync(m.n, !!m.alone);
       else if (m.k === 'resume') this.lift(m.n);
