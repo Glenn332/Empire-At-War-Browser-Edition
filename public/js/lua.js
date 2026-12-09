@@ -15,9 +15,11 @@ export async function loadFengari() {
     return (F = globalThis.fengari);
   }
   if (typeof document === 'undefined') {
-    const m = await import('fengari');
-    installLua50Tables((await import('fengari/src/ltable.js')).default);
-    return (F = m.default || m);
+    // Node (tools and tests) runs the same bundle as the page, with its string and pattern limits
+    const { readFile } = await import('node:fs/promises');
+    new Function('window', await readFile(new URL('../vendor/fengari/fengari-web.js', import.meta.url), 'utf8'))(globalThis);
+    installLua50Tables(globalThis.fengariLtable);
+    return (F = globalThis.fengari);
   }
   await new Promise((res, rej) => {
     const s = document.createElement('script');
