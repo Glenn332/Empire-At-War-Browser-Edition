@@ -571,11 +571,23 @@ class System {
       t.trailAcc -= emit;
       if (emit) {
         const cr = Math.cos(f.rot),
-          sr = Math.sin(f.rot);
+          sr = Math.sin(f.rot),
+          co = Math.cos(f.roll || 0),
+          so = Math.sin(f.roll || 0),
+          cq = Math.cos(f.pitch || 0),
+          sq = Math.sin(f.pitch || 0);
         for (const p of parts) {
-          const wx = p.world ? p.x : f.x + cr * p.x - sr * p.y,
-            wy = p.world ? p.y : f.y + sr * p.x + cr * p.y,
-            wz = p.world ? p.z : f.z + p.z;
+          let wx = p.x,
+            wy = p.y,
+            wz = p.z;
+          if (!p.world) {
+            const lx = p.x * co + p.z * so,
+              rz = p.z * co - p.x * so,
+              ly = p.y * cq + rz * sq;
+            wx = f.x + cr * lx - sr * ly;
+            wy = f.y + sr * lx + cr * ly;
+            wz = f.z + rz * cq - p.y * sq;
+          }
           for (let k = 0; k < emit; k++) this.spawn(t, 0, [wx, wy, wz]);
         }
       }
@@ -677,9 +689,14 @@ class System {
             vy = p.vy + p.ry,
             vz = p.vz + p.rz;
           if (!p.world) {
-            const t = vx;
-            vx = cr * t - sr * vy;
-            vy = sr * t + cr * vy;
+            // into the world the way the particle's place was: roll, pitch, then heading (a climbing shot's glow
+            // streaks along its climb, not flat along the ground)
+            const ax = vx * co + vz * so,
+              az = vz * co - vx * so,
+              ay = vy * cq + az * sq;
+            vz = az * cq - vy * sq;
+            vx = cr * ax - sr * ay;
+            vy = sr * ax + cr * ay;
           } else {
             vx += ivx;
             vy += ivy;

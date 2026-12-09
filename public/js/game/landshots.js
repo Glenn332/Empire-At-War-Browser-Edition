@@ -9,6 +9,12 @@ const _q = new THREE.Quaternion(),
   _X = new THREE.Vector3(1, 0, 0),
   _up = new THREE.Vector3(0, 0, 1);
 
+// how fast a shot climbs, the lob of an arcing shot included
+function riseOf(s) {
+  const k = Math.max(0, 1 - s.left / s.total);
+  return (s.vz || 0) + (s.arc ? (s.arc * 4 * (1 - 2 * k) * (s.speed ?? s.w.speed)) / Math.max(1, s.total) : 0);
+}
+
 export class Shots {
   constructor(scene, fx) {
     this.scene = scene;
@@ -78,6 +84,8 @@ export class Shots {
             f.y = s.y;
             f.z = s.z;
             f.rot = Math.atan2(s.vy, s.vx) + Math.PI / 2;
+            // the effect tips up or down with the shot's flight, its arc included, as a shot model does
+            f.pitch = Math.atan2(riseOf(s), Math.hypot(s.vx, s.vy) || 1e-3);
             f.scale = 1;
             f.vx = s.vx;
             f.vy = s.vy;
@@ -116,8 +124,7 @@ export class Shots {
           idle.pose();
         }
         const sp = Math.hypot(s.vx, s.vy) || 1e-3,
-          k = Math.max(0, 1 - s.left / s.total);
-        const rise = s.vz + (s.arc ? (s.arc * 4 * (1 - 2 * k) * (s.speed ?? s.w.speed)) / Math.max(1, s.total) : 0);
+          rise = riseOf(s);
         it.holder.position.set(s.x, s.y, s.z);
         it.holder.quaternion
           .setFromAxisAngle(_up, Math.atan2(s.vy, s.vx) + Math.PI / 2)

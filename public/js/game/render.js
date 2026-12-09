@@ -1603,6 +1603,8 @@ export class Renderer {
         f.z = p.z + az * lx - dz * ly + uz * lz;
         f.rot = Math.atan2(dy, dx) + Math.PI / 2;
         f.roll = 0;
+        // the shot's effects tip up or down with its flight, as its model does
+        f.pitch = Math.asin(Math.max(-1, Math.min(1, dz)));
         f.scale = SHOT_FX_SCALE ? scale : 1;
         f.vx = p.vx;
         f.vy = p.vy;
