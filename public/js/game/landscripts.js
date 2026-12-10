@@ -30,6 +30,22 @@ function march(w, q, x, y, fight = true) {
   q.march = fight ? { x: o.x, y: o.y } : null;
 }
 
+// A guard order: the squad holds a spot (post) or follows a guarded unit (post.follow), fights what comes within the
+// guard range of it and goes back to it after a chase (World.tickOrders). A structure is guarded from where it stands.
+function guardAt(w, q, x, y, follow = null) {
+  if (later(q, () => guardAt(w, q, x, y, follow))) return;
+  const need = Math.max(1, ...q.members.map(u => u.need || 1)),
+    spot = w.isOpen(x, y, need) ? { x, y } : w.nearestOpen(x, y, need) || w.nearestOpen(x, y);
+  if (!spot) return;
+  q.foe = null;
+  q.march = null;
+  q.leash = null;
+  q.legs = null;
+  q.post = follow ? { x: spot.x, y: spot.y, follow } : { x: spot.x, y: spot.y };
+  const lead = q.members[0];
+  if (lead && Math.hypot(lead.x - spot.x, lead.y - spot.y) > 60) w.order(q, spot.x, spot.y);
+}
+
 class PointThing {
   constructor(world, pt) {
     this.world = world;
@@ -574,9 +590,15 @@ export class LandScripts {
           else for (const q of l) w.attack(q, t);
         } else for (const q of l) march(w, q, t.x, t.y, true);
       },
-      guard: (us, t) => {
-        for (const q of squads(us)) {
-          march(w, q, t.x + 25, t.y, true);
+      guard: (us, t, through, spot) => {
+        const list = squads(us),
+          at = t ? { x: t.x, y: t.y } : spot;
+        if (!at || !list.length) return;
+        const follow = t && t.members && !t.structure && !t.isPoint ? t : null,
+          places = list.length > 1 ? w.places(list, at.x, at.y) : null;
+        for (const q of list) {
+          const p = places?.get(q) || at;
+          guardAt(w, q, p.x, p.y, follow);
         }
       },
       stop: us => {

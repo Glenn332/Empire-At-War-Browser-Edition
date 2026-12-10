@@ -51,13 +51,58 @@ const FLASH_HEIGHTS = [70, -90, 110, -40, 50, -120];
 // The older single-ship field a slot fell back to, for a fleet whose slot is empty.
 const SLOT_FALLBACK = { capital: 'flagship', cruiser: 'heavyFrigate', frigate: 'lightFrigate', escortFrigate: 'escort', carrier: 'lightFrigate', corvette: 'raider', convoy: 'convoy', command: 'command', station: 'station' };
 const entryName = e => (Array.isArray(e) ? e[0] : e);
+// How nimble a ship is, from its own game data (top speed times turn rate): only compared within one side's ships.
+const agility = t => t.num('Max_Speed', 0) * t.num('Max_Rate_Of_Turn', 0);
+const isCorvette = t => /(^|\W)Corvette(\W|$)/i.test(t.str('CategoryMask') || '');
+const corvetteSplits = new WeakMap();
 
 export const fleetMethods = {
   // One ship for a slot of a side's fleet (sffactions.js): a seeded pick between the slot's ships, so a faction's
   // variants all take their turn; a fleet without the slot keeps its older single ship. `taken`: see pickShip.
   pickFor(st, slot, taken = null) {
     const f = st.fleet;
+    const split = this.kind === 'bf2_fleet_battle' && slot === 'corvette' && this.corvetteSplit(f);
+    if (split) return pickShip({ ships: split }, slot, taken);
     return (f.ships?.[slot]?.length && pickShip(f, slot, taken)) || f[SLOT_FALLBACK[slot]] || null;
+  },
+
+  // Which of a side's corvettes roam a Fleet Battle and which do not, by how nimble each is in the game's own data, so it is
+  // the same in every mod: of every corvette in its 'corvette' (roaming, Fleet Battle) and 'escortFrigate' (escorts that
+  // hold station) slots, the nimblest half roam (with any that are just as nimble as the last of them), the rest hold.
+  // Ships of those slots that are not corvettes (a frigate escort) stay where the table put them. Null where there is
+  // nothing to share out: the slots are used as the table has them. Fleet Battle only for now (user 2026-12-09: Flash
+  // Action's and Deep Strike's escorts wait for those modes' own reviews).
+  corvetteSplit(f) {
+    if (corvetteSplits.has(f)) return corvetteSplits.get(f);
+    let split = null;
+    const roam = f.ships?.corvette || [],
+      hold = f.ships?.escortFrigate || [];
+    if (roam.length && hold.length) {
+      const seen = new Set(),
+        all = [];
+      for (const e of [...roam, ...hold]) {
+        const n = entryName(e),
+          t = db.type(n);
+        if (!t || !isCorvette(t) || seen.has(n)) continue;
+        seen.add(n);
+        all.push({ n, a: agility(t) });
+      }
+      all.sort((x, y) => y.a - x.a || (x.n < y.n ? -1 : 1));
+      if (all.length >= 2 && all[0].a > all[all.length - 1].a) {
+        let k = Math.max(1, Math.floor(all.length / 2));
+        while (k < all.length && all[k].a === all[k - 1].a) k++;
+        const fast = new Set(all.slice(0, k).map(x => x.n)),
+          slow = new Set(all.slice(k).map(x => x.n));
+        // (each keeps its weight from the slot it is now in, if the table listed it there)
+        const pick = (names, own) => [...names].map(n => own.find(e => entryName(e) === n) || n);
+        const others = list => list.filter(e => !seen.has(entryName(e)));
+        const corvette = [...pick(fast, roam), ...others(roam)],
+          escortFrigate = [...pick(slow, hold), ...others(hold)];
+        if (corvette.length && escortFrigate.length) split = { corvette, escortFrigate };
+      }
+    }
+    corvetteSplits.set(f, split);
+    return split;
   },
 
   // The first ship of a slot (or its older single field): whether the slot has anything at all.
@@ -67,7 +112,9 @@ export const fleetMethods = {
 
   // The largest hull of a slot's ships, for laying out lanes before the pick is made.
   slotHull(f, slot) {
-    const names = (f.ships?.[slot] || []).map(entryName);
+    // (corvettes as they are shared out between roaming and holding: corvetteSplit)
+    const split = this.kind === 'bf2_fleet_battle' && slot === 'corvette' && this.corvetteSplit(f);
+    const names = ((split && split[slot]) || f.ships?.[slot] || []).map(entryName);
     if (!names.length && f[SLOT_FALLBACK[slot]]) names.push(f[SLOT_FALLBACK[slot]]);
     let best = null;
     for (const h of names.map(n => this.hullOf(n)).filter(Boolean))

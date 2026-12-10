@@ -1479,6 +1479,19 @@ export function sfSource() {
   return 'base';
 }
 
+// Submods: the mods turned on with the supported mod the Starfighter modes play by (sfSource), by name. They may change
+// its balance, its ships' behaviour and add factions; the Starfighter modes keep the supported mod's set-up: only factions
+// with a row of its own are offered (sfFactionOffer), craft fly on one stat curve (sfstats.js), and capital ships are
+// as the mods have them. None when no supported mod is on (an unknown mod plays by the base game's rows).
+export function sfSubmods() {
+  const parent = sfSource();
+  if (parent === 'base') return [];
+  const mods = contentNow()?.mods || [];
+  // (a supported mod found by its units alone, from a folder of its own, cannot be told from its submods: none named)
+  if (!mods.some(m => String(m.workshop || '') === parent)) return [];
+  return mods.filter(m => String(m.workshop || '') !== parent).map(m => m.name || 'a mod');
+}
+
 // The row of an engine faction name in a source: by the source's own map, then as the base game names them.
 export function sfIdentity(factionName, source = sfSource()) {
   const k = String(factionName || '').toUpperCase();

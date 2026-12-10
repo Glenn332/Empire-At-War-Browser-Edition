@@ -167,6 +167,15 @@ Every slot in `SF_SLOTS` needs a ship, except `command` when the row has `noComm
 - **Roles.** `roles.raider` picks Flash Action's raiders, and `roles.line` picks Fleet Battle's smallest line ship. If
   they are left out, the first and last corvette are used. The offer check doesn't check either, so make sure both
   exist.
+- **Corvettes in Fleet Battle.** Fleet Battle's roaming corvettes and focus-fire corvettes are not rolled from
+  `corvette` alone. `corvetteSplit()` in `sffleet.js` pools every ship in `corvette` and `escortFrigate` whose
+  `CategoryMask` includes `Corvette`, and ranks them by `Max_Speed` times `Max_Rate_Of_Turn`, compared only within that
+  faction's own pool. The nimblest half roams, plus any ships that tie with the last of that half. A ship in those slots
+  that isn't a corvette, such as a frigate escort, stays in the slot you gave it. Corvettes come one at a time, never
+  in pairs. So check the mod's speed and turn values, not just which slot you put a corvette in. If a heavy ship
+  (Hammerhead, Tartan) ends up roaming while a light one (CR90, Raider) holds back, the mod's own data says it is the
+  nimbler ship. Call `corvetteSplit()` on each faction's fleet to see the result. Flash Action
+  and Deep Strike still use the slots as written.
 - **Faction names.** `label` is the normal name. Add `short` when the HUD needs a shorter one, such as `Separatists`.
 
 ### The Hangar

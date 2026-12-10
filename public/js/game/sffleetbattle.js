@@ -12,7 +12,7 @@
 // wreckage (mapBlocks).
 // The battle is won on tickets: each side starts with 250 for every 16 squadrons it fields (bf2StartTickets), and loses
 // one for each of its starfighters shot down (a human pilot's the same as an AI's), and fifteen for each of its
-// focus-fire corvettes, pairs of which jump into the fight every minute or so.
+// focus-fire corvettes, one of which jumps into the fight every half minute or so, the sides in turn.
 // Nothing jumps in until the pre-match Hangar timer runs out (see bf2Launch).
 // Large maps only (sfmodes.js).
 // Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
@@ -414,11 +414,9 @@ export const bf2Methods = {
     // (when the last of them is out of its jump: the opening lasts until a little after, sfmode.js)
     this.bf2ArrivedBy = end;
     for (const st of sides) {
-      // Spawn a coordinated 2-ship corvette element plus an independent flanker across the 3D cube: the side's corvettes
-      // (the only ships pilots can destroy here), picked in turn.
-      const lead = this.bf2Roamer(st, this.pickFor(st, 'corvette'));
-      if (ROAMERS >= 2) this.bf2Roamer(st, this.pickFor(st, 'corvette'), false, null, lead);
-      for (let i = 2; i < ROAMERS; i++) this.bf2Roamer(st, this.pickFor(st, 'corvette'));
+      // The side's roaming corvettes, each on its own somewhere in the 3D cube (never in pairs: user 2026-12-09), picked
+      // from its nimble corvettes (sffleet.js corvetteSplit).
+      for (let i = 0; i < ROAMERS; i++) this.bf2Roamer(st, this.pickFor(st, 'corvette'));
     }
   },
 
@@ -1486,7 +1484,8 @@ export const bf2Methods = {
     // Focus-fire corvettes, the two sides in turn.
     this.corvetteTimer -= dt;
     if (this.corvetteTimer <= 0) {
-      this.corvetteTimer = 55 + simRandom() * 15;
+      // (one corvette at a time, the sides in turn: as many as the pairs of old, never two together)
+      this.corvetteTimer = 27 + simRandom() * 8;
       const st = this.teams[this.corvetteSide % 2] && this.teamState.get(this.teams[this.corvetteSide % 2].id);
       this.corvetteSide++;
       if (st) this.bf2Corvettes(st);
@@ -1513,8 +1512,8 @@ export const bf2Methods = {
     }
   },
 
-  // A pair of side `st`'s anti-fighter corvettes jumps into the middle of the battle and starts making runs on the
-  // enemy fleet: a prize worth fifteen of its tickets each to the enemy.
+  // One of side `st`'s nimble corvettes jumps in on its own, somewhere near the middle of the battle, and starts making
+  // runs on the enemy fleet: a prize worth fifteen of its tickets to the enemy. A side has at most MAX_CORVETTES.
   bf2Corvettes(st) {
     const live = st.escorts.filter(e => e && !e.dead && e.sfFocus).length;
     if (live >= MAX_CORVETTES) return;
@@ -1522,12 +1521,9 @@ export const bf2Methods = {
     const cx = (w.min.x + w.max.x) / 2,
       cy = (w.min.y + w.max.y) / 2;
     const span = Math.min(MAX_LANE, w.max.y - w.min.y) / 2;
-    const y0 = cy + (simRandom() - 0.5) * span;
     const spawned = [];
-    for (let i = live; i < MAX_CORVETTES; i++) {
-      const at = { x: cx + (simRandom() - 0.5) * 1600, y: y0 + (i - live - 0.5) * 900 };
-      const e = this.bf2Roamer(st, this.pickFor(st, 'corvette'), true, at);
-      if (!e) continue;
+    const e = this.bf2Roamer(st, this.pickFor(st, 'corvette'), true, { x: cx + (simRandom() - 0.5) * 1600, y: cy + (simRandom() - 0.5) * span });
+    if (e) {
       e.sfFocus = true;
       spawned.push(e);
     }

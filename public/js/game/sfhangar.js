@@ -589,7 +589,9 @@ export class HangarPicker {
     const len = this.roster.length;
     if (!len) return false;
     const prev = this.selectedIdx;
-    if (dx !== 0) {
+    // (from nothing picked, the first move lands on the first card)
+    if (this.selectedIdx < 0) this.selectedIdx = 0;
+    else if (dx !== 0) {
       this.selectedIdx = (this.selectedIdx + dx + len) % len;
     } else if (dy !== 0) {
       const cols = this._getCols();
@@ -634,7 +636,9 @@ export class HangarPicker {
     this._lastRenderKey = '';
     this._stickDir = '0,0';
     this._stickNextTime = 0;
-    if (this.selectedIdx >= this.roster.length) this.selectedIdx = 0;
+    // (the Hangar opens with nothing picked: the pilot chooses, and nothing launches until they do; a pick already held
+    // for the battle's start shows as picked)
+    this.selectedIdx = this.roster.findIndex(r => r.key === hudState?.queuedShip);
     this.visible = true;
     if (this.el) {
       this.el.style.display = 'flex';
@@ -816,7 +820,7 @@ export class HangarPicker {
         </div>
         <div class="eaw-bp-bar">
           <div class="eaw-bp-value">BATTLE POINTS: ${bp.toLocaleString()}</div>
-          ${preMatchSec > 0 ? `<div class="eaw-bp-status" style="color:#ffd87a;">${st.preMatchWait ? `WAITING FOR ${st.preMatchWait} PILOT${st.preMatchWait === 1 ? '' : 'S'}` : `ALL SQUADRONS LAUNCH IN ${seconds(preMatchSec)}`}</div>` : ''}
+          ${preMatchSec > 0 ? `<div class="eaw-bp-status" style="color:#ffd87a;">${st.preMatchWait ? `WAITING FOR ${st.preMatchWait} PILOT${st.preMatchWait === 1 ? '' : 'S'}` : `BATTLE STARTS IN ${seconds(preMatchSec)}`}</div>` : ''}
         </div>
       </div>
 

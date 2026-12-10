@@ -58,6 +58,7 @@ export const SHIP_MARKS = {
   sfGoal: [SENT],
   sfStrike: [SENT, 'the strike squadron it is sent after or guards'],
   sfLeash: [SENT, 'the place it stays near, and how far from it it may go ({ x, y, z, r }; none: it roams)'],
+  sfPairAt: [SENT, "a Fleet Battle squadron's wingman pairs, each with a sector of its own: by the first craft's id, the sector, its leash, its enemy and when it last changed sector"],
   sfPairs: [SENT, 'its craft in wingman pairs, and the craft that was worked out for (sfPairKey)'],
   sfPairKey: [SENT],
   sfSeek: [SENT, 'the enemy craft it goes looking for with nothing else to do, and when it looks again (sfSeekUntil)'],

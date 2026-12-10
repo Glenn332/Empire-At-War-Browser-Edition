@@ -1402,6 +1402,18 @@ function shooterOf(world, u, secs) {
   return by?.isFighter && fightable(u, by) && (!world.canSee || world.canSee(u.player, by)) ? by : null;
 }
 
+// Whether a wingman pair is in a fight: one of its craft is on an enemy craft within PAIR_BUSY, or is being shot at or
+// has one on its tail (sfai.js: a pair in a fight takes the sector the fight carries it to).
+const PAIR_BUSY = 2500;
+export function pairBusy(world, pair) {
+  for (const f of pair || []) {
+    const fg = !f.dead && !f.hyper ? f.fstate?.fotg : null;
+    if (!fg) continue;
+    if ((fightable(f, fg.foe) && between(f, fg.foe) < PAIR_BUSY) || fightable(f, fg.sixThreat) || shooterOf(world, f, 3)) return true;
+  }
+  return false;
+}
+
 // Splits a squadron's craft into pairs. Pairs stay together; only craft whose wingman is gone are paired again, and an
 // odd one out joins the last pair. A craft flown by a person is in none (its squadmates take its orders instead).
 function pairUp(world, squad) {
@@ -1478,11 +1490,15 @@ function takeTarget(world, u, fg, e) {
   return e;
 }
 
-// The leash this craft's squadron fights inside, if its director set one; keeps `fg.leashBack`, whether the craft is on
+// The leash this craft's squadron fights inside, if its director set one (or its wingman pair's own sector in a Fleet
+// Battle: squad.sfPairAt, none while the craft is in a fight); keeps `fg.leashBack`, whether the craft is on
 // its way back inside it. (A squadron a person leads has none.)
 function leashOf(u, fg, squad) {
-  const L = squad && !squad.direct ? squad.sfLeash : null;
-  if (!L || !(L.r > 0)) {
+  const P = squad && !squad.direct && squad.sfLeash && fg.pair ? squad.sfPairAt?.[fg.pair[0].id] : null;
+  const L = P || (squad && !squad.direct ? squad.sfLeash : null);
+  // (a pair with a sector of its own is not held back while it fights or goes after the enemy its commander gave it: its
+  // sector follows the fight, sfai.js pairSectors)
+  if (!L || !(L.r > 0) || (P && (fightable(u, P.foe) || (fightable(u, fg.foe) && between(u, fg.foe) < PAIR_BUSY) || fightable(u, fg.sixThreat)))) {
     fg.leashBack = false;
     return null;
   }
@@ -1796,8 +1812,10 @@ function seekClaims(world, u, squad) {
 // The enemy craft a squadron with nothing to do goes looking for: the nearest, a little further for each friendly
 // squadron already on its way to that squadron. One answer for the whole squadron, so it travels together.
 function seekTarget(world, u, squad, leash) {
-  if (fightable(u, squad.sfSeek) && world.time < squad.sfSeekUntil) return squad.sfSeek;
-  squad.sfSeekUntil = world.time + SEEK_EVERY;
+  // (a Fleet Battle wingman pair with its own sector looks for its own: sfai.js pairSectors)
+  const box = leash?.head ? leash : squad;
+  if (fightable(u, box.sfSeek) && world.time < box.sfSeekUntil) return box.sfSeek;
+  box.sfSeekUntil = world.time + SEEK_EVERY;
   // (how many are on their way to each, counted once there is one it may take: an escort often has none in its leash)
   let claimed = null;
   const take = leash ? leash.r * LEASH_TAKE : 0;
@@ -1815,7 +1833,7 @@ function seekTarget(world, u, squad, leash) {
       }
     }
   }
-  return (squad.sfSeek = best);
+  return (box.sfSeek = best);
 }
 
 // Where a craft with nothing to fight goes, in `out`: x, y, z, and `r`, how far out it circles once there (0: it flies
@@ -2003,10 +2021,13 @@ function decide(world, u, fg, dt, ctx) {
 }
 
 function evaluateDirective(world, u, dt, ctx) {
-  const { squad, lead, mode, top, low, gzBase, protectUnit = null, exactTarget = null } = ctx;
-  let tgt = ctx.tgt;
   const fg = getFotgState(u);
   const sf = !!world.starfighterMode;
+  // (a Fleet Battle wingman pair with its own sector goes after its own enemy, not its squadron's: sfai.js pairFoes)
+  const P = sf && ctx.squad && !ctx.squad.direct && ctx.squad.sfLeash && fg.pair ? ctx.squad.sfPairAt?.[fg.pair[0].id] : null;
+  if (P) ctx = { ...ctx, tgt: P.foe && !P.foe.dead ? P.foe : null };
+  const { squad, lead, mode, top, low, gzBase, protectUnit = null, exactTarget = null } = ctx;
+  let tgt = ctx.tgt;
   const leash = sf ? leashOf(u, fg, squad) : null;
   const profile = shipRoleProfile(u);
   const skill = skillVs(world, u, foeOf(fg));

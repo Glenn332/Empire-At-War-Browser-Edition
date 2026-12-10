@@ -139,6 +139,7 @@ import { switchTarget } from './game/switchsides.js';
 import { restoreWindowSize } from './windowsize.js';
 import { EXTRA_FX_TIP, extraFxSetting, setExtraFx } from './game/extrafx.js';
 import { guardNativeUI } from './nativeui.js';
+import { stepCutsceneSkip } from './game/cutsceneskip.js';
 const AI_STEP_MS = 4,
   AI_STEP_WORK = 80;
 
@@ -2718,6 +2719,7 @@ class Game {
     const storyDelta = this.paused || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     this.scripts?.updateStory(storyDelta);
     this.tacticalCinematics?.update(storyDelta);
+    stepCutsceneSkip(this);
     this.tacticalMovies?.update(real, !!this.paused || (!!this.menus?.open && !this.setup.attract));
     this.movies?.update(real);
     this.tacticalStory?.update();
@@ -3611,6 +3613,7 @@ async function boot() {
     ['optSpaceTickets', 'swr-space-tickets', 'spaceShooterTickets', 1200, 100, 4000, 1, {}, 'With Battlefront mode in space on: each side starts with this many tickets. Every fighter or bomber sent in to replace a lost one costs one, a corvette 3, a frigate 6, a capital ship 12 and a super capital 25. A side out of tickets with no fighters or warships left loses; destroying a station still wins as usual.'],
     ['optShooterCap', 'swr-shooter-cap', 'shooterCap', 50, 10, 200, 1, {}, 'With Battlefront mode on: the most soldiers each side has on the field at once. Fallen soldiers respawn until a side is back at this number. Vehicles and units from buildings are not counted.'],
     ['optShooterTickets', 'swr-shooter-tickets', 'shooterTickets', 150, 50, 500, 1, { 0: 150, 1: 150 }, 'With Battlefront mode on: each side starts with this many reinforcement tickets. Every soldier lost costs one, every vehicle two, and a side holding more than half the points drains the others by one every 5 s. A side out of tickets loses.'],
+    ['optShooterSkyShips', 'swr-shooter-sky-ships', 'shooterSkyShips', 3, 0, 8, 1, {}, 'With Battlefront mode on, in skirmish land battles: how many ships of each type every side flies in the sky (fighter squadrons, frigates, capital ships). Fighters go up to the full number; warships stay within the room the sky battle has, at most one capital ship. All the way left is an empty sky, with no strafing runs. Galactic conquest battles never have ships in the sky. In multiplayer every player gets the host setting.'],
     ['optShooterConquest', 'swr-shooter-conquest', 'shooterConquest', 20, 10, 50, 10, {}, 'With Battlefront mode on, in conquest land battles: each infantry company a side sends is worth its soldier count times this many tickets. Vehicles are worth one each and do not respawn.'],
     ['optShooterFocus', 'swr-shooter-focus', 'shooterFocus', 100, 0, 100, 100, { 0: 0, 1: 100 }, 'With Battlefront mode on: how much the edges of the view soften while you aim down the sights. All the way left is off.'],
     ['optAutosave', 'swr-autosave-minutes', 'autosaveMinutes', 0, 0, 60, 1, {}, 'In galactic conquest: saves the game after this many minutes of unpaused play on the galaxy map, and the advisor says so. In multiplayer only the host saves, with its own setting, and every player sees the notice. All the way left is off.'],

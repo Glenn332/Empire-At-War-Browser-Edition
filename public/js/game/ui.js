@@ -82,6 +82,7 @@ import { playerSpecial, specialTargets } from './superweapon.js';
 import { spaceBarWidth } from './healthbars.js';
 import { officerForFaction } from './sffactions.js';
 import { AT_SLACK, shownAt } from './unitposes.js';
+import { escapeStoryCutscene } from './cutsceneskip.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -702,10 +703,10 @@ export class UI {
     }
     if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
     const game = this.game;
+    const storyEscape = () => (game.scripts ? game.scripts.storyEscape() : !!game.storyEscape?.());
     if (
       e.code === 'Escape' &&
-      (game.controlsLocked || game.tacticalCinematics?.on || game.tacticalMovies?.active) &&
-      (game.scripts ? game.scripts.storyEscape() : !!game.storyEscape?.())
+      escapeStoryCutscene(game, storyEscape)
     ) {
       e.preventDefault();
       return;
@@ -1876,20 +1877,10 @@ export class UI {
     }
     if (this.hangarPicker?.visible) {
       this.hangarPicker.update(hud);
-      // Before the battle goes live, the squadron highlighted when the Hangar opens is the pick until the pilot picks
-      // another (A, Enter or a second click): it is sent once, so a pilot who picks nothing still jumps in with everyone
-      // else. Moving over the cards only looks at them.
-      if (!sf.matchLive && (hud?.preMatchTimer ?? 0) > 0.05 && hud?.needsPick) {
-        const entry = this.hangarPicker.roster?.[this.hangarPicker.selectedIdx];
-        if (entry && !hud.queuedShip && !this.sfQueuedSent && this.hangarPicker.canLaunch(entry).ok) {
-          this.sfQueuedSent = entry.key;
-          this.hangarPicker.onLaunch?.(entry.key);
-        }
-      } else this.sfQueuedSent = null;
       // The picked craft's cockpit and the flight view's speed streaks are made in the Hangar, for the craft picked:
       // made as the pilot takes the craft, they cost the frame the battle goes live (togglePossession) about 80 ms more.
       if (!sf.matchLive && (hud?.preMatchTimer ?? 0) > 0.05 && hud.preMatchTimer < SF_COCKPIT_WARM_AT) {
-        const t = db.type(this.hangarPicker.roster?.[this.hangarPicker.selectedIdx]?.key || ''),
+        const t = db.type(hud.queuedShip || this.hangarPicker.roster?.[this.hangarPicker.selectedIdx]?.key || ''),
           craft = t && (t.has('Squadron_Units') ? t.list('Squadron_Units')[0] : t.name);
         if (craft && craft !== this.sfCockpitWarm) {
           this.sfCockpitWarm = craft;
@@ -1913,14 +1904,6 @@ export class UI {
               }
             }
         }
-      }
-      // 10-second Pre-Match Hangar Lobby auto-launch when countdown reaches 0 (throttled for MP lockstep).
-      const nowMs = performance.now();
-      if (!sf.matchLive && (hud?.preMatchTimer ?? 1) <= 0.05 && hud?.needsPick && nowMs - (this.sfAutoLaunchAt || 0) > 650) {
-        this.sfAutoLaunchAt = nowMs;
-        const roster = this.hangarPicker.roster || [],
-          queued = roster.findIndex(r => r.key === hud.queuedShip);
-        this.hangarPicker.tryLaunch(queued >= 0 ? queued : this.hangarPicker.selectedIdx || 0);
       }
     }
     // Camera ownership in Starfighter Mode: never show the top-down RTS camera.

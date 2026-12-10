@@ -12,6 +12,7 @@ import { snapshot, snapshotNow, listSaves, putSave, getSave, deleteSave, downloa
 import { SCRIPTS_LOST_WARNING } from './tacticalsave.js';
 import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex } from './galacticspeed.js';
 import { inApp } from '../platform.js';
+import { SF_SENS, SF_SENS_RANGE, setSfSens } from './sfplayerflight.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
@@ -73,17 +74,39 @@ const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SPACE_SKILL', input: 'optSpaceSkill', label: 'Enemy pilot skill', min: 0, max: 100, step: 10, show: v => `${v}%`, space: true },
   { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
+  { id: 'IDC_TWEAK_SHOOTER_SKY_SHIPS', input: 'optShooterSkyShips', label: 'Sky ships per type', min: 0, max: 8, step: 1, show: v => (v > 0 ? String(v) : 'Off') },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
   { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
   { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
   { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Galactic autosave every', min: 0, max: 60, step: 1, show: v => (v > 0 ? `${v} min` : 'Off'), gc: true },
   { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true }
 ];
+// The Starfighter modes' own sensitivity (the pilot's settings, kept in this browser: sfplayerflight.js SF_SENS).
+const SF_SENS_SLIDERS = [
+  {
+    id: 'IDC_TWEAK_SF_MOUSE',
+    kind: 'mouse',
+    label: 'Starfighter mouse sensitivity',
+    tip: "How far the mouse moves your craft's stick in the Starfighter modes."
+  },
+  {
+    id: 'IDC_TWEAK_SF_PAD',
+    kind: 'pad',
+    label: 'Starfighter controller sensitivity',
+    tip: 'How the aim stick answers in the Starfighter modes: higher turns harder from a small push, lower is finer near the middle. Full push is always a full turn.'
+  },
+  {
+    id: 'IDC_TWEAK_SF_CENTRE',
+    kind: 'centre',
+    label: 'Starfighter stick centring',
+    tip: 'How fast the mouse stick springs back to the middle when you stop moving the mouse, in the Starfighter modes. Off: it stays where you left it, so the craft keeps turning until you move the mouse back.'
+  }
+];
 const TWEAK_EXTRA = [
   'IDC_TWEAK_PARTICLE_COUNT_LABEL',
   'IDC_TWEAK_PARTICLE_COUNT',
   'IDC_TWEAK_PARTICLE_COUNT_VALUE',
-  ...TWEAK_SLIDERS.flatMap(s => [s.id + '_LABEL', s.id, s.id + '_VALUE'])
+  ...[...TWEAK_SLIDERS, ...SF_SENS_SLIDERS].flatMap(s => [s.id + '_LABEL', s.id, s.id + '_VALUE'])
 ];
 const SPACE_BATTLEFRONT = { id: 'IDC_TWEAK_SPACE_SHOOTER', input: 'optSpaceShooter', label: 'Battlefront mode (space battles)' };
 const BATTLEFRONT = { id: 'IDC_TWEAK_SHOOTER', input: 'optShooter', label: 'Battlefront mode (land battles)' };
@@ -909,7 +932,8 @@ export class Menus {
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
       ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
       ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input })),
-      { ctls: [checkCtl(SF_FLIGHT, 0)], gap: true }
+      { ctls: [checkCtl(SF_FLIGHT, 0)], gap: true },
+      ...SF_SENS_SLIDERS.map((t, i) => ({ ctls: sliderCtl(t.id, 0), gap: i === 0 }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -1005,6 +1029,15 @@ export class Menus {
         },
         range / s.step + 1
       );
+    }
+    for (const s of SF_SENS_SLIDERS) {
+      const [lo, hi] = SF_SENS_RANGE[s.kind],
+        steps = Math.round((hi - lo) / 0.05),
+        show = v => dlg.setText(s.id + '_VALUE', s.kind === 'centre' && v <= 0 ? 'Off' : `${v.toFixed(2)}x`);
+      dlg.setText(s.id + '_LABEL', s.label);
+      for (const id of [s.id + '_LABEL', s.id]) dlg.ctl(id) && (dlg.ctl(id).title = s.tip);
+      show(SF_SENS[s.kind]);
+      dlg.slider(s.id, (SF_SENS[s.kind] - lo) / (hi - lo), v => show(setSfSens(s.kind, Math.round((lo + v * (hi - lo)) * 20) / 20)), steps + 1);
     }
     dlg.on('IDC_OK_IN_GAME', () => this.pop());
   }

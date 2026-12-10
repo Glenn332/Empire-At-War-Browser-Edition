@@ -913,6 +913,9 @@ export class LandSquad {
   }
   get order() {
     if (this.foe && this.foe.members.length) return { kind: 'attack', target: this.foe };
+    // a squad on guard has its orders even while it stands still: scripts (Has_Active_Orders), the free store and the
+    // computer player leave it at its post
+    if (this.post && !this.pending && !this.busy) return { kind: 'guard', x: this.post.x, y: this.post.y, target: this.post.follow || null };
     return this.pending || this.busy || this.members.some(u => u.path && u.path.length) ? { kind: 'move' } : IDLE_ORDER;
   }
   cats() {
@@ -3642,7 +3645,14 @@ export class LandWorld {
         fighting = q.foe || q.members.some(u => u.target);
       if (q.foe && !q.foe.members.length) q.foe = null;
       if (q.post) {
-        if (q.foe && Math.hypot(lead.x - q.post.x, lead.y - q.post.y) > guard * 2) {
+        const follow = q.post.follow;
+        if (follow) {
+          if (!follow.members.length) q.post = { x: q.post.x, y: q.post.y };
+          else if (Math.hypot(follow.x - q.post.x, follow.y - q.post.y) > 60) q.post = { x: follow.x, y: follow.y, follow };
+        }
+        // a guard engages what comes within its type's Guard_Chase_Range of the spot it guards
+        const chase = lead.type.num('Guard_Chase_Range', guard);
+        if (q.foe && Math.hypot(lead.x - q.post.x, lead.y - q.post.y) > chase * 2) {
           q.foe = null;
           for (const u of q.members) u.target = null;
           this.order(q, q.post.x, q.post.y);
@@ -3652,7 +3662,7 @@ export class LandWorld {
           const e = this.nearestFoe(
             { x: q.post.x, y: q.post.y, side: q.side, type: lead.type, prioSet: lead.prioSet, antiAir: lead.antiAir ?? false },
             this.units,
-            guard
+            chase
           );
           if (e) {
             this.attack(q, e.squad);

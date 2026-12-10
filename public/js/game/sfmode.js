@@ -553,12 +553,11 @@ export class StarfighterMode {
       if (!ps.player.human || ps.player.left || (ps.squad && !ps.squad.dead)) continue;
       const st = this.teamState.get(ps.player.team?.id);
       if (!st) continue;
-      const roster = rosterForFaction(st.team.factionName || st.team.faction || ps.player.factionName);
-      // (a pick can fail by now: two pilots of a side may both have picked its one Hero; the free craft never does)
-      const free = roster.find(r => !r.bp)?.key,
-        keys = [ps.queuedShip, ps.lastShipKey, free].filter((k, i, a) => k && a.indexOf(k) === i && roster.some(r => r.key === k));
+      // Only a pilot who picked a craft in the Hangar jumps in now; the others stay in the Hangar until they pick one.
+      // (a pick can fail by now, as when two pilots of a side both picked its one Hero: that pilot stays and picks again)
+      const key = ps.queuedShip;
       ps.queuedShip = null;
-      for (const key of keys) if (this.spawnPlayerSquadron(ps.player, key).ok) break;
+      if (key) this.spawnPlayerSquadron(ps.player, key);
     }
     R.launched?.(this);
     if (open > 0) this.world.onEvent('sfOpening', { duration: open, kind: this.kind, variant: this.variant || null });

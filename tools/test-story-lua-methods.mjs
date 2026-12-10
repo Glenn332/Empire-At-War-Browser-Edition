@@ -25,8 +25,14 @@ const scripts = Object.assign(Object.create(ScriptHost.prototype), {
   land: false,
   missing: new Map(),
   wrapped: new WeakMap(),
-  cmd: { joinTeam: (q, p) => joins.push([q, p]), leaveTeam: q => leaves.push(q) }
+  cmd: {
+    joinTeam: (q, p) => joins.push([q, p]),
+    leaveTeam: q => leaves.push(q),
+    guard: (us, target, through, spot) => guards.push({ us, target, spot })
+  },
+  plans: { block: until => ({ until }) }
 });
+const guards = [];
 const ship = { type: db.type('Corellian_Corvette'), player: pa, x: 0, y: 0, z: 0, maxSpeed: 5, statuses: [{ kind: 'TRACTOR' }] };
 const o = scripts.wrap(ship);
 o.Highlight(true, 50);
@@ -57,4 +63,14 @@ B.Set_Black_Market_Tutorial(true);
 assert.equal(pb.blackMarketTutorial, true);
 B.Disable_Bombing_Run(true);
 assert.equal(pb.bombingRunOff, true);
+
+// story scripts post defenders with unit.Guard_Target(unit.Get_Position()): a position is held, an object followed
+const guard = { type: db.type('Corellian_Corvette'), player: pb, x: 400, y: -250, z: 0, maxSpeed: 5 };
+const guardWrap = scripts.wrap(guard);
+assert(guardWrap.Guard_Target(scripts.pos(400, -250, 0)), 'guarding a position blocks like the other orders');
+assert.deepEqual(guards.pop(), { us: [guard], target: null, spot: { x: 400, y: -250 } }, 'a position becomes a guard post');
+guardWrap.Guard_Target(o);
+assert.deepEqual(guards.pop(), { us: [guard], target: ship, spot: undefined }, 'an object is guarded itself');
+assert.equal(guardWrap.Guard_Target(undefined), undefined, 'nothing to guard gives no order');
+assert.equal(guards.length, 0);
 console.log('ok');

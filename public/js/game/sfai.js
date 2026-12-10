@@ -5,7 +5,7 @@
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { skillOf } from './sfdifficulty.js';
-import { localOdds } from './sfdogfightai.js';
+import { localOdds, pairBusy } from './sfdogfightai.js';
 import { DS_STRIKE_HITS } from './sfdeepstrike.js';
 import { sfSquadsPerSide } from './sfmodes.js';
 import { ELITE_BP_COST, normalizeSquadStats, strikeWeight } from './sfstats.js';
@@ -22,6 +22,16 @@ const SHARE_OUT = 1500;
 // and how far from that centre the squadron's leash lets it fight.
 const SECTOR_PULL = 2;
 const SECTOR_LEASH = 1300;
+// Fleet Battle: each wingman pair of an AI squadron holds a sector of its own. A pair in a fight takes the sector it
+// has been carried toward once it is PAIR_FOLLOW of its leash from its own and that one is nearer by PAIR_NEARER; a pair
+// sent to fill a short sector, or that moved, is not sent again for PAIR_SETTLE seconds.
+const PAIR_SETTLE = 20;
+const PAIR_FOLLOW = 0.6;
+const PAIR_NEARER = 0.8;
+// How far from its sector's middle the enemy a pair is given may be, in leashes (a pair keeps one it is fighting).
+const PAIR_REACH = 2.5;
+// How far from its sector's middle a pair may fight: more room than a squadron's, as two craft chase further.
+const PAIR_LEASH = 2200;
 // Elite bombers and heavy strikers go out with the bomber waves, Elite interceptors with the fighter waves.
 const isBomberEntry = r => (r.kind ? r.kind === 'bomber' : /BOMBER|HEAVY/i.test(r.role || ''));
 const leadOf = sq => (sq?.isSquad ? sq.fighters.find(f => !f.dead) : sq) || null;
@@ -349,6 +359,131 @@ export const aiMethods = {
       if (!c) sq.sfLeash = null;
       else sq.sfLeash = Object.assign(sq.sfLeash || {}, { x: c.x, y: c.y, z: c.z || 0, r });
     }
+    if (this.kind === 'bf2_fleet_battle') this.pairSectors(st);
+  },
+
+  // Fleet Battle: gives each wingman pair of the side's AI squadrons that the commander left free to split (pairFoes) a
+  // sector of its own (`sq.sfPairAt`, by the pair's first craft: { s, moved, x, y, z, r, head, foe }; the fighter AI
+  // reads it as the pair's leash, and `foe` as the pair's target). A new pair takes the sector the fewest of the side's
+  // pairs hold (a squadron's first pair its squadron's own while that is so), nearest first.
+  // A pair in a fight (chasing or chased: pairBusy) that has been carried out toward another sector takes that sector
+  // as its own, so it is never called back from a chase. Then each sector left with fewer than its share gets a pair
+  // that is not in a fight from the nearest sector with more than its share, so the side's pairs stay spread over the
+  // battle's width and height.
+  pairSectors(st) {
+    const at = this.fleetSectors(),
+      count = new Array(at.length).fill(0),
+      all = [],
+      fresh = [];
+    for (const sq of st.aiFighters) {
+      if (sq.dead || !sq.sfLeash || !sq.sfPairs?.length || !sq.sfPairAt) {
+        sq.sfPairAt = null;
+        continue;
+      }
+      const was = sq.sfPairAt,
+        now = {};
+      sq.sfPairs.forEach((p, n) => {
+        const head = p[0];
+        if (!head || head.dead) return;
+        const k = was[head.id];
+        if (k && k.s < at.length) {
+          k.head = head;
+          k.pair = p;
+          now[head.id] = k;
+          count[k.s]++;
+          all.push(k);
+        } else fresh.push({ sq, now, head, p, first: n === 0 });
+      });
+      sq.sfPairAt = now;
+    }
+    // (no sector holds more than its share, `high`: a pair goes to the nearest with room, never across the battle)
+    const high = Math.max(1, Math.ceil((all.length + fresh.length) / at.length)),
+      nearestRoom = (from, s) => {
+        for (let i = 0; i < at.length; i++) if ((count[i] < high || i === s) && (s < 0 || dist3(at[i], from) < dist3(at[s], from))) s = i;
+        return s;
+      };
+    for (const { sq, now, head, p, first } of fresh) {
+      const own = sq.sfSector % at.length;
+      const s = nearestRoom(head, first && count[own] < high ? own : -1);
+      const k = { s, moved: this.time, x: 0, y: 0, z: 0, r: PAIR_LEASH, head, pair: p, foe: null };
+      now[head.id] = k;
+      count[s]++;
+      all.push(k);
+    }
+    // (a pair in a fight moves its sector with the fight; one out of a fight and far from its sector takes the nearest
+    // sector with room for it)
+    for (const k of all) {
+      k.busy = pairBusy(this.world, k.pair);
+      if (dist3(k.head, at[k.s]) < PAIR_LEASH * (k.busy ? PAIR_FOLLOW : 1)) continue;
+      let s = k.s;
+      if (k.busy) for (let i = 0; i < at.length; i++) if (dist3(at[i], k.head) < dist3(at[s], k.head)) s = i;
+      else s = nearestRoom(k.head, k.s);
+      if (s === k.s || dist3(at[s], k.head) > dist3(at[k.s], k.head) * PAIR_NEARER) continue;
+      count[k.s]--;
+      count[s]++;
+      k.s = s;
+      k.moved = this.time;
+    }
+    // (a sector short of pairs gets the nearest pair out of a fight from a sector with two more than it, and more than
+    // its share)
+    const low = Math.floor(all.length / at.length);
+    for (let s = 0; s < at.length; s++) {
+      if (count[s] >= low && count[s] > 0) continue;
+      let give = null;
+      for (const k of all) {
+        if (k.busy || count[k.s] < count[s] + 2 || count[k.s] <= low || this.time - k.moved < PAIR_SETTLE) continue;
+        if (!give || dist3(k.head, at[s]) < dist3(give.head, at[s])) give = k;
+      }
+      if (!give) continue;
+      count[give.s]--;
+      count[s]++;
+      give.s = s;
+      give.moved = this.time;
+      give.foe = null;
+    }
+    for (const k of all) Object.assign(k, { x: at[k.s].x, y: at[k.s].y, z: at[k.s].z || 0 });
+  },
+
+  // Fleet Battle: the enemy craft each wingman pair of `squads` goes after (sfPairAt's `foe`): one in reach of the pair's
+  // own sector (the enemy's squadrons are split into pairs too, so a squadron is no target), the nearest to the pair,
+  // with every pair already on one putting it further away. A pair keeps its enemy while that is still in reach, or
+  // while the pair is in a fight.
+  pairFoes(squads, foes, points) {
+    const pairs = squads.flatMap(sq => Object.values(sq.sfPairAt).filter(k => k.head && !k.head.dead));
+    if (!pairs.length) return;
+    const reach = PAIR_LEASH * PAIR_REACH,
+      home = k => points[k.s % points.length],
+      near = new Map();
+    // (the enemy craft by the sector they are in reach of, so each pair looks only at its own)
+    for (const q of foes)
+      for (const e of q.isSquad ? q.fighters : [q]) {
+        if (e.dead || e.hyper) continue;
+        for (let i = 0; i < points.length; i++)
+          if (dist3(e, points[i]) < reach) {
+            if (!near.has(i)) near.set(i, []);
+            near.get(i).push(e);
+          }
+      }
+    const on = new Map();
+    const fresh = [];
+    for (const k of pairs) {
+      const e = k.foe;
+      if (e && !e.dead && !e.hyper && (k.busy || dist3(e, home(k)) < reach)) on.set(e, (on.get(e) || 0) + 1);
+      else fresh.push(k);
+    }
+    for (const k of fresh) {
+      let best = null,
+        bs = Infinity;
+      for (const e of near.get(k.s % points.length) || []) {
+        const s = dist3(k.head, e) + (on.get(e) || 0) * SHARE_OUT;
+        if (s < bs) {
+          bs = s;
+          best = e;
+        }
+      }
+      k.foe = best;
+      if (best) on.set(best, (on.get(best) || 0) + 1);
+    }
   },
 
   // One side's orders, the most important first: strikes are answered and escorted at every difficulty, then come
@@ -475,9 +610,18 @@ export const aiMethods = {
       // are worth attacking, when there are no enemy squadrons.
       const points = this.fleetSectors();
       for (const sq of squads) if (sq.sfSector === undefined) sq.sfSector = this.freeSector(st, points.length);
+      // (the squadrons with nothing more pressing to do split into their wingman pairs, each with its own sector and
+      // its own enemy: pairSectors, pairFoes)
+      const free = new Set(pool);
       this.pairOff([...pool], enemyFighters, taken, give, (sq, at) => SECTOR_PULL * dist3(at, points[sq.sfSector % points.length]));
       const corvettes = enemy.escorts.filter(u => u && !u.dead && !u.hyper && u.sfFocus);
-      if (corvettes.length) for (const sq of [...pool]) give(sq, 'attack', nearest(arrival(leadOf(sq)), corvettes));
+      if (corvettes.length)
+        for (const sq of [...pool]) {
+          give(sq, 'attack', nearest(arrival(leadOf(sq)), corvettes));
+          free.delete(sq);
+        }
+      for (const sq of squads) sq.sfPairAt = free.has(sq) ? sq.sfPairAt || {} : null;
+      this.pairFoes(squads.filter(sq => sq.sfPairAt), enemyFighters, points);
       return;
     }
     if (this.kind === 'deep_strike') {

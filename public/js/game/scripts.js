@@ -109,7 +109,9 @@ export class ScriptHost {
         if (!x || x.dead || !p || x.player.team === p.team) return;
         orderAttack(us, x, hp || null, through | 0);
       },
-      guard: (us, t, through) => orderGuard(us, t, undefined, undefined, through | 0),
+      // a guarded object is followed; without one the units hold the given spot
+      guard: (us, t, through, spot) =>
+        t ? orderGuard(us, t, undefined, undefined, through | 0) : spot ? orderGuard(us, null, spot.x, spot.y, through | 0) : 0,
       stop: us => orderStop(us),
       ability: (e, kind, on, target) => useAbility(this.world, e, kind, on, target),
       build: (e, type, check) => !!(this.world.scriptBuild && this.world.scriptBuild(e, type, check)),
@@ -320,7 +322,7 @@ export class ScriptHost {
       return {
         foe: q.foe && q.foe.members && q.foe.members.length ? q.foe : null,
         march: q.march ? { x: q.march.x, y: q.march.y } : null,
-        post: q.post ? { x: q.post.x, y: q.post.y } : null,
+        post: q.post ? { ...q.post } : null,
         leash: q.leash || null,
         legs: q.legs ? q.legs.map(l => ({ x: l.x, y: l.y })) : null,
         dest: pts.length ? { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length } : null
@@ -1045,11 +1047,19 @@ export class ScriptHost {
         self.cmd.attack([e], t);
         return self.plans.block(() => gone(e) || gone(t));
       },
+      // Guard_Target takes an object, which the unit follows, or a position (Get_Position, a marker's spot), which it holds:
+      // story scripts post their defenders with unit.Guard_Target(unit.Get_Position())
       Guard_Target: o => {
-        const t = self.of(o);
-        if (!t || gone(t)) return undefined;
-        self.cmd.guard([e], t);
-        return self.plans.block(() => gone(e) || gone(t));
+        const guarded = self.of(o);
+        if (guarded) {
+          if (gone(guarded)) return undefined;
+          self.cmd.guard([e], guarded);
+          return self.plans.block(() => gone(e) || gone(guarded));
+        }
+        const spot = self.at(o);
+        if (!spot) return undefined;
+        self.cmd.guard([e], null, 0, { x: spot.x, y: spot.y });
+        return self.plans.block(() => gone(e));
       },
       Divert: (o, threat) => {
         const p = self.at(o);
@@ -2282,9 +2292,9 @@ export class ScriptHost {
         return cmd.attack(us, t, hp, through);
       };
     if (cmd.guard)
-      out.guard = (us, t, through) => {
-        if (D.on) log('guard', us, 'guard ' + nameOf(t));
-        return cmd.guard(us, t, through);
+      out.guard = (us, t, through, spot) => {
+        if (D.on) log('guard', us, 'guard ' + (t ? nameOf(t) : targetOf(spot)));
+        return cmd.guard(us, t, through, spot);
       };
     if (cmd.stop)
       out.stop = us => {
@@ -2348,7 +2358,7 @@ export class ScriptHost {
             this.errors.set(name + '.On_Unit_Service', r.error);
             break;
           }
-          if (e.order && e.order !== before) {
+          if (this.freeStoreOrdered(e, before)) {
             e.order.fs = true;
             e.fsKind = e.order.kind;
           }
@@ -2362,6 +2372,14 @@ export class ScriptHost {
       return;
     }
     this.add(inst);
+  }
+
+  // Whether On_Unit_Service gave the unit its orders. A land squad's order is worked out afresh on every read, so
+  // there it is the step from idle to busy; a unit that kept its own orders (a guard post) stays out of the free store.
+  freeStoreOrdered(e, before) {
+    if (!e.order) return false;
+    if (!this.land) return e.order !== before;
+    return (!before || before.kind === 'idle') && e.order.kind !== 'idle';
   }
 
   freeStoreWrap(inst) {

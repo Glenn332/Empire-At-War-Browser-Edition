@@ -27,7 +27,7 @@ import { listingContent, listLocalPref, setListLocalPref, describeListing, detai
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackSave } from './savegame.js';
 import { inApp } from '../platform.js';
 import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
-import { sfFactionsOf } from './sffactions.js';
+import { SF_SOURCES, sfFactionsOf, sfSource, sfSubmods } from './sffactions.js';
 import { hardcoreLabel } from './sfhardcore.js';
 
 // The AI difficulty a Starfighter battle's listing names (`ai`), as its AI list shows it.
@@ -244,6 +244,14 @@ export const gameTypeName = g =>
   T(g.text, g.fallback)
     .replace(/\s*[([][^)\]]*(?:not\s+supported|unsupported)[^)\]]*[)\]]/gi, '')
     .trim() || g.fallback;
+// In a Starfighter mode with submods on: which mod's Starfighter set-up is played, and that the submods' own factions
+// are not offered (sffactions.js sfSubmods).
+const submodNote = () => {
+  const subs = sfSubmods();
+  if (!subs.length) return '';
+  const parent = SF_SOURCES[sfSource()]?.label || 'the supported mod';
+  return ` Played with ${parent}'s Starfighter set-up. Submods on: ${subs.join(', ')}. Only factions ${parent} has are offered.`;
+};
 export const gameTypeAbout = g => {
   const text = T(g.desc, g.about || '');
   return UNSUPPORTED.test(text) ? g.about || '' : text;
@@ -392,7 +400,7 @@ async function hostOptions({ name, campaigns, landMaps, customMaps = { land: [] 
   }
   const describe = () => {
     const g = gameType(type);
-    dlg.setText('IDC_GAME_TYPE_DESCRIPTION_TEXT', gameTypeAbout(g));
+    dlg.setText('IDC_GAME_TYPE_DESCRIPTION_TEXT', gameTypeAbout(g) + (isSfMode(type) ? submodNote() : ''));
     const d = dlg.ctl('IDC_GAME_TYPE_DESCRIPTION_TEXT');
     if (d) d.style.whiteSpace = 'normal';
   };

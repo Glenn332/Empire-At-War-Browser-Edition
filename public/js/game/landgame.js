@@ -166,6 +166,7 @@ import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
+import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -198,6 +199,17 @@ const iconOf = t => {
 const CSS = `
 #landend { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 30; pointer-events: none; font: 700 54px "EmpireAtWar-Bold", "Segoe UI", sans-serif; color: #ffd421; text-shadow: 0 0 14px #000, 0 0 4px #000; }
 `;
+
+// A unit of the Neutral player (a story map's bystanders, such as Thyferra's Field Commander) is no enemy: its HUD
+// marks take the Neutral faction's own colour, as the original draws a neutral owner, not the enemy red.
+const neutralOwned = (world, unit) => unit.side === world.wild && !unit.squad?.native;
+let neutralColor = null;
+const neutralFactionColor = () =>
+  (neutralColor ??= (() => {
+    const rgb = db.faction('Neutral')?.vec('Color', [150, 150, 150]) || [150, 150, 150];
+    return `rgb(${rgb.slice(0, 3).map(n => Math.round(n)).join(',')})`;
+  })());
+const healthColor = fraction => (fraction > 0.5 ? '#35e04a' : fraction > 0.25 ? '#e0c435' : '#e04535');
 
 function hostileOwner(t, o) {
   const affil = t.list('Affiliation').map(f => f.trim().toUpperCase());
@@ -2597,10 +2609,10 @@ export class LandGame {
       w = this.world;
     const addEventListener = (ev, fn, opts) => this.listen(ev, this.setup.attract && ev !== 'resize' ? () => {} : fn, opts);
     addEventListener('keydown', e => {
+      const storyEscape = () => !!this.scripts?.host.storyEscape();
       if (
         e.code === 'Escape' &&
-        (this.controlsLocked || this.tacticalCinematics?.on || this.tacticalMovies?.active) &&
-        this.scripts?.host.storyEscape()
+        escapeStoryCutscene(this, storyEscape)
       ) {
         e.preventDefault();
         return;
@@ -3508,6 +3520,11 @@ export class LandGame {
         this.stepCommanders(LAND_TICK);
         this.stepEnd(LAND_TICK);
         this.acc -= LAND_TICK;
+        // a skipped cutscene ends on the step that hands control back: the battle goes on at its own speed from there
+        if (this.cutsceneSkip) {
+          stepCutsceneSkip(this);
+          if (!this.cutsceneSkip) this.acc = Math.min(this.acc, LAND_TICK);
+        }
       }
     } else if (dt > 0) {
       for (let left = dt; left > 1e-5; left -= 1 / 30) {
@@ -3603,6 +3620,7 @@ export class LandGame {
       if (this.shooter) this.shooter.frame(real, cam);
     }
     this.tacticalCinematics?.update(dt);
+    stepCutsceneSkip(this);
     this.tacticalCinematics?.paint();
     this.drawMarks();
     planetClock.value += dt;
@@ -5265,7 +5283,7 @@ export class LandGame {
       const n = this.ui.groups?.numberOf(q);
       if (n !== undefined) drawGroupBadge(g, n, Math.round(x - wd / 2) + wd + 3, Math.round(y) + thick / 2, Math.max(9, Math.round(11 * uiScale)));
     };
-    const barColor = (u, f) => (w.ally(u.side, me) ? (f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535') : '#e04535');
+    const barColor = (u, f) => (w.ally(u.side, me) || neutralOwned(w, u) ? healthColor(f) : '#e04535');
     // one unit's own bar (and shield bar) over it, at its screen point s
     const unitBar = (u, s, barZ) => {
       const grow = barGrowth(u.x, u.y, barZ),
@@ -5502,8 +5520,9 @@ export class LandGame {
         const cx = s[0] - ((list.length - 1) * step) / 2 + i * step,
           cy = s[1] - size / 2 - 8;
         const selected = !!u.squad?.selected && u.side === me,
-          enemy = !w.ally(u.side, me);
-        const col = selected ? '#ffd421' : enemy ? '#ff4d3d' : '#35e04a',
+          neutral = neutralOwned(w, u),
+          enemy = !neutral && !w.ally(u.side, me);
+        const col = selected ? '#ffd421' : neutral ? neutralFactionColor() : enemy ? '#ff4d3d' : '#35e04a',
           ix = Math.round(cx - size / 2),
           iy = Math.round(cy - size / 2);
         g.fillStyle = 'rgba(4,10,20,0.55)';
@@ -5517,7 +5536,7 @@ export class LandGame {
         const f = Math.max(0, Math.min(1, hp ?? u.health / u.maxHealth));
         g.fillStyle = 'rgba(0,0,0,.7)';
         g.fillRect(ix - 1, iy + size + 2, size + 2, 5);
-        g.fillStyle = enemy ? '#e04535' : f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535';
+        g.fillStyle = enemy ? '#e04535' : healthColor(f);
         g.fillRect(ix, iy + size + 3, Math.round(size * f), 3);
         hits.push({ x: cx, y: cy, r: size / 2 + 2, u: u.inside && !u.inside.away ? u.inside : u });
       });
