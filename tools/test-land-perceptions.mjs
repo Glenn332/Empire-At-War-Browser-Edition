@@ -59,4 +59,14 @@ assert.equal(see('Game.IsLandControlGame', null), 0, 'a team land game is no lan
 w.landControl = true;
 assert.equal(see('Game.IsLandControlGame', null), 1, 'the capture control points game');
 assert.equal(see('Game.IsSetupPhase', null), 0, 'no setup phase: SetupPhaseEnabled is off in the game constants');
+const { db } = await import('../public/js/gamedata.js');
+const company = db.type('Rebel_Tank_Buster_Squad') || [...db.types.values()].find(t => t.list('Company_Units').length);
+const worth = company.list('Company_Units').reduce((n, x) => n + (db.type(x) ? db.type(x).num('AI_Combat_Power', 30) : 0), 0);
+assert(worth > 0, company.name + ' has units with combat power');
+w.ready = [[company], [company, company], [company]];
+team[2] = 0;
+assert.equal(see('Variable_Self.ReinforcementsUnnormalized', null), worth, 'own waiting companies');
+assert.equal(see('Variable_Enemy.ReinforcementsUnnormalized', null), 2 * worth, "the enemy's waiting companies, not an ally's");
+team[2] = 2;
+assert.equal(see('Variable_Enemy.ReinforcementsUnnormalized', null), 3 * worth, 'every enemy side is summed');
 console.log('ok');

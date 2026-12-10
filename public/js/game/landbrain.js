@@ -785,19 +785,21 @@ export class Mind extends Reason {
           return this.norm(this.sum(own, c, att, types), this.sum(own, null, 0));
         case 'REINFORCEMENTSUNNORMALIZED': {
           // the companies waiting to land, by the units in them that the category and type lists let through
-          // (Need_Heroes_Landed asks for LandHero only)
-          if (!self) return 0;
+          // (Need_Heroes_Landed asks for LandHero only). For Variable_Enemy it is every enemy's waiting companies,
+          // counted in full as the engine does: no fog, and no check that they may land yet.
           let n = 0;
-          for (const ty of w.ready[side] || [])
-            for (const x of ty.list('Company_Units')) {
-              const ut = db.type(x);
-              if (!ut || (types.length && !types.includes(upperName(ut)))) continue;
-              if (c) {
-                const has = ut.categories();
-                if (!c.some(k => has.has(k) || (k === 'HERO' && [...has].some(y => /HERO/.test(y))))) continue;
+          const sides = self ? [side] : w.ready.map((_, s) => s).filter(s => s !== side && s !== w.wild && !w.ally(s, side));
+          for (const s of sides)
+            for (const ty of w.ready[s] || [])
+              for (const x of ty.list('Company_Units')) {
+                const ut = db.type(x);
+                if (!ut || (types.length && !types.includes(upperName(ut)))) continue;
+                if (c) {
+                  const has = ut.categories();
+                  if (!c.some(k => has.has(k) || (k === 'HERO' && [...has].some(y => /HERO/.test(y))))) continue;
+                }
+                n += ut.num('AI_Combat_Power', 30);
               }
-              n += ut.num('AI_Combat_Power', 30);
-            }
           return n;
         }
         case 'TACTICALBUILTSTRUCTURECOUNT':
