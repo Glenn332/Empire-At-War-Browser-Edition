@@ -34,7 +34,16 @@ const RELAY_BYTES_RATE = { host: 16 * 1024 * 1024, join: 512 * 1024 };
 const HALL_BURST = 20,
   HALL_RATE = 2;
 
-const ipOf = req => req.headers.get('CF-Connecting-IP') || '';
+// An address, for the per-address limits. An IPv6 address counts by its /64, the block one connection is given.
+const ipOf = req => {
+  const ip = req.headers.get('CF-Connecting-IP') || '';
+  if (!ip.includes(':')) return ip;
+  const [head, tail = ''] = ip.toLowerCase().split('::'),
+    a = head ? head.split(':') : [],
+    b = tail ? tail.split(':') : [],
+    groups = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
+  return groups.slice(0, 4).map(g => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+};
 // the room keeps only a hash of its host's owner key; a host that sends none (an older page) gets a key nobody holds,
 // so its code is never opened again
 const ownerHash = async key => {
@@ -43,18 +52,29 @@ const ownerHash = async key => {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 };
 
-// a token bucket per socket, kept in memory: it starts full again if the object is evicted, which is fine
+// a token bucket per socket, kept in memory: it starts full again if the object is evicted, which is fine. `cost` is
+// how many messages this one counts as. What a socket sends over its budget is counted too, wearing off at the same
+// rate: one that is a whole burst over is closed, as every message it sends is still a request to pay for.
 const buckets = new WeakMap(),
   byteBuckets = new WeakMap();
+const OVERSPENT = 4008;
 function spend(ws, burst, rate, cost = 1, store = buckets) {
   const now = Date.now();
   let b = store.get(ws);
-  if (!b) store.set(ws, (b = { left: burst, at: now }));
-  b.left = Math.min(burst, b.left + ((now - b.at) / 1000) * rate);
+  if (!b) store.set(ws, (b = { left: burst, at: now, over: 0 }));
+  const gained = ((now - b.at) / 1000) * rate;
+  b.left = Math.min(burst, b.left + gained);
+  b.over = Math.max(0, b.over - gained);
   b.at = now;
-  if (b.left < cost) return false;
-  b.left -= cost;
-  return true;
+  if (b.left >= cost) {
+    b.left -= cost;
+    return true;
+  }
+  if (++b.over > burst)
+    try {
+      ws.close(OVERSPENT, 'too many messages');
+    } catch {}
+  return false;
 }
 
 const allows = (entry, origin) => {
@@ -239,6 +259,7 @@ export class Hall {
   }
 
   async webSocketMessage(ws, raw) {
+    if (!spend(ws, HALL_BURST, HALL_RATE)) return;
     if (typeof raw !== 'string' || raw.length > 1024) return;
     let msg;
     try {
@@ -246,7 +267,6 @@ export class Hall {
     } catch {
       return;
     }
-    if (!spend(ws, HALL_BURST, HALL_RATE)) return;
     const me = ws.deserializeAttachment() || {};
     me.at = Date.now();
     if (msg.t === 'name') {
@@ -312,7 +332,9 @@ function cleanMeta(meta) {
     content: cleanContent(meta.content),
     locked: !!meta.locked,
     started: !!meta.started,
-    hotjoin: !!meta.hotjoin
+    hotjoin: !!meta.hotjoin,
+    // (a Starfighter battle's AI difficulty, for the list's AI column)
+    ai: s(meta.ai, 16)
   };
 }
 
@@ -422,6 +444,10 @@ export class Lobby {
   }
 
   async webSocketMessage(ws, raw) {
+    const me = ws.deserializeAttachment() || {},
+      burst = RELAY_BURST[me.role] || RELAY_BURST.join,
+      rate = RELAY_RATE[me.role] || RELAY_RATE.join;
+    if (!spend(ws, burst, rate)) return;
     if (typeof raw !== 'string' || raw.length > MAX_FRAME) return;
     let msg;
     try {
@@ -429,7 +455,6 @@ export class Lobby {
     } catch {
       return;
     }
-    const me = ws.deserializeAttachment() || {};
     if (msg.t === 'ping') return this.send(ws, { t: 'pong' });
     if (msg.t === 'bye') {
       me.bye = true;
@@ -442,11 +467,17 @@ export class Lobby {
     }
     if (msg.t === 'to') {
       const role = me.role === 'host' ? 'host' : 'join';
-      if (!spend(ws, RELAY_BURST[role], RELAY_RATE[role])) return;
       if (!spend(ws, RELAY_BYTES_BURST[role], RELAY_BYTES_RATE[role], raw.length, byteBuckets)) return;
       if (msg.to === '*') {
         if (me.role !== 'host') return;
-        for (const s of this.sockets()) if (s.ws !== ws) this.send(s.ws, { t: 'from', from: me.id, d: msg.d });
+        // (one message for each player it reaches, the one already paid for among them)
+        const to = this.sockets().filter(s => s.ws !== ws);
+        if (to.length > 1 && !spend(ws, burst, rate, to.length - 1)) return;
+        const out = JSON.stringify({ t: 'from', from: me.id, d: msg.d });
+        for (const s of to)
+          try {
+            s.ws.send(out);
+          } catch {}
         return;
       }
       if (me.role !== 'host' && msg.to !== 0) return;
@@ -455,8 +486,12 @@ export class Lobby {
       return;
     }
     if (msg.t === 'meta' && me.role === 'host' && !me.counted) {
-      // at most one listing write every few seconds; the latest one is kept and sent when the gap is over
-      this.meta = cleanMeta(msg.meta);
+      // at most one listing write every few seconds; the latest one is kept and sent when the gap is over. A listing
+      // the registry refused is not sent again until the game's details change.
+      const meta = cleanMeta(msg.meta),
+        said = JSON.stringify(meta);
+      if (this.refused && said === this.refusedMeta) return;
+      this.meta = meta;
       const wait = (this.metaAt || 0) + META_GAP - Date.now();
       if (wait > 0) {
         this.metaTimer ||= setTimeout(() => {
@@ -470,7 +505,12 @@ export class Lobby {
     }
     if (me.role !== 'host') return;
     if (msg.t === 'lock') {
-      await this.ctx.storage.put('locked', !!msg.on);
+      // (written only when it changes)
+      const on = !!msg.on;
+      if (this.locked === undefined) this.locked = !!(await this.ctx.storage.get('locked'));
+      if (on === this.locked) return;
+      this.locked = on;
+      await this.ctx.storage.put('locked', on);
       return;
     }
     if (msg.t === 'kick' && Number.isInteger(msg.id) && msg.id !== 0) {
@@ -503,6 +543,7 @@ export class Lobby {
     const refused = meta && res.ok === false;
     if (refused !== !!this.refused) this.send(ws, { t: 'listing', ok: !refused, why: res.why || '' });
     this.refused = refused;
+    this.refusedMeta = refused ? JSON.stringify(meta) : null;
   }
 
   async webSocketClose(ws, code) {

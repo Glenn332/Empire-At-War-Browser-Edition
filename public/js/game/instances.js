@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { instanceable, alphaInstanceable, skinBatchable } from '../model.js';
 import { CollectJobs } from './collectjobs.js';
+import { farGeometry } from './farmesh.js';
 import { mergeableGeometry, mergeGeometries, mergeKey } from './landinstances.js';
 
 const ROW = 24 * 4;
@@ -59,6 +60,10 @@ const SPACE_DECALS = !(typeof location !== 'undefined' && new URLSearchParams(lo
 // plan) and is drawn from that list until one of its parts reports a change (ours, see reportVisibility in model.js).
 const DRAW_PLANS = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('nodrawplans'));
 const NOT_PLANNABLE = false;
+// A far ship is drawn with fewer triangles (farmesh.js) while none of its surface moves by more than this many pixels
+// for it, and without the parts that are smaller than SEEN pixels (the Starfighter modes; Instances.far).
+const MOVED = 0.8,
+  SEEN = 1;
 
 // Whether this part and everything between it and its unit is shown. Null when one of them cannot report a change:
 // such a unit is checked part by part every frame, as before. Every node on the way learns which unit it draws for.
@@ -78,6 +83,7 @@ export class Instances {
   static checked = 0;
   static skins = true;
   static drawPlans = DRAW_PLANS;
+  static keeps = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('nokeeps'));
 
   constructor(scene) {
     this.scene = scene;
@@ -116,7 +122,12 @@ export class Instances {
         n: 0,
         cap: 0,
         im: null,
-        tint: null
+        tint: null,
+        // (every pool has all its fields from the start, so the loops over them see one shape)
+        pid: undefined,
+        compiling: undefined,
+        fadeTwin: null,
+        fars: null
       };
       this.size(p, 8);
       byGeo.set(mesh.geometry, p);
@@ -168,6 +179,20 @@ export class Instances {
       } else p.ready = true;
     }
     return p;
+  }
+
+  // The batch a part goes in when one unit of its own space is `pixels` wide on screen: its own, one with fewer
+  // triangles, or null when it is too small to see.
+  farPool(p, pixels) {
+    const ball = p.src.boundingSphere,
+      wide = ball ? ball.radius * 2 * pixels : Infinity;
+    if (wide < SEEN) return null;
+    if (p.skinned || p.mat.transparent || wide > MOVED * 256) return p;
+    const src = farGeometry(p.src, wide / MOVED);
+    if (src === p.src) return p;
+    let far = p.fars?.get(src);
+    if (!far) (p.fars ||= new Map()).set(src, (far = this.poolFor({ material: p.mat, geometry: src, renderOrder: p.order })));
+    return far;
   }
 
   size(p, cap) {
@@ -256,6 +281,7 @@ export class Instances {
     u.instMoves = !u.instTurretsOnly || u.turrets.length > 0;
     u.instPosed = -1;
     u.instPlan = null;
+    u.instKeep = null;
     this.units.add(u);
     return list;
   }
@@ -355,7 +381,7 @@ export class Instances {
     return plan;
   }
 
-  drawPlanned(plan, world, fading, tintRed, tintGreen, tintBlue, tintAlpha) {
+  drawPlanned(plan, world, fading, pixels, tintRed, tintGreen, tintBlue, tintAlpha) {
     const jobs = this.jobs,
       unitKey = jobs ? jobs.addUnit(world) : -1;
     for (let i = 0; i < plan.length; i += 2) {
@@ -364,7 +390,7 @@ export class Instances {
       if (fading && !pool.mat.transparent) {
         const fadePool = (pool.fadeTwin ||= this.fadePool(pool));
         if (fadePool.ready) pool = fadePool;
-      }
+      } else if (pixels && (pool = this.farPool(pool, pixels)) === null) continue;
       if (pool.n === pool.cap) this.size(pool, pool.cap * 2);
       if (jobs) jobs.add(unitKey, offset, pool.pid, pool.n);
       else if (offset === null) {
@@ -418,12 +444,25 @@ export class Instances {
     }
     const J = this.jobs;
     if (J) J.begin();
+    const eye = cam.position,
+      focal = this.far ? (cam.projectionMatrix.elements[5] * this.high) / 2 : 0;
     let drawn = 0;
     for (const u of units) {
       if (u.dead || !u.obj) continue;
       const obj = u.obj;
       let list = u.instList;
-      if (!list || ((u.id + stamp) & 63) === 0) list = this.scan(u);
+      // (a ship drawn at next to no size, still in its hyperspace jump or not yet placed, is taken in, and its parts
+      // joined, once it shows, rather than every ship of a fleet that has just jumped at once)
+      if (!list && this.waitJumps && obj.scale.x < 1e-3) {
+        obj.visible = false;
+        put.push(obj);
+        continue;
+      }
+      let scanned = false;
+      if (!list || ((u.id + stamp) & 63) === 0) {
+        list = this.scan(u);
+        scanned = true;
+      }
       u.instStamp = stamp;
       if (!obj.visible) continue;
       let pose = -1;
@@ -440,6 +479,9 @@ export class Instances {
         !!u.buildAnim ||
         !!u.construction ||
         u.pendingProxies.length > 0;
+      // A still piece of scenery whose idle animation was not stepped this frame (render.js) has every part where it
+      // was last frame: no need to place them all again.
+      const kept = whole && u.animIdle && !!u.anim && !u.isMobile && !u.turrets?.length && obj.parent === scene && !(u.instWarm > 0) && !u.buildAnim && !u.construction && !u.pendingProxies.length;
       if (u.instWarm > 0) u.instWarm--;
       // the shadow pass places a static unit's parts from its current matrix and their offsets (see updateShadows)
       u.instStatic = !whole;
@@ -452,7 +494,11 @@ export class Instances {
         put.push(obj);
         continue;
       }
-      if (whole) obj.updateWorldMatrix(obj.parent !== scene, true);
+      if (kept) {
+        // (its matrices are last frame's)
+      } else if (whole) {
+        if (u.instFresh !== stamp) obj.updateWorldMatrix(obj.parent !== scene, true);
+      }
       else obj.matrixWorld.copy(obj.matrix);
       if (!inView) {
         // Only the shadow pass, which has already drawn this frame, needs a ship off screen; it keeps
@@ -465,7 +511,16 @@ export class Instances {
         tg = 0,
         tb = 0,
         ta = 0;
-      if (u.hyper) ta = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
+      if (u.hyper) {
+        // The starfighter modes light a jumping hull rather than darken it (sfhyperfx.js sets its glow).
+        const g = u.hyperGlow;
+        if (g) {
+          tr = g[0];
+          tg = g[1];
+          tb = g[2];
+          ta = g[3];
+        } else ta = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
+      }
       else if (u.haze && u.haze.color.w !== 0) {
         const c = u.haze.color;
         tr = c.x;
@@ -474,14 +529,74 @@ export class Instances {
         ta = c.w;
       }
       const fading = ta < -1.001;
+      // (how many pixels a unit of its own space is wide, at its nearest; 0: drawn in full)
+      const pixels = focal && !fading ? (focal * obj.scale.x) / Math.max(1, Math.hypot(u.x - eye.x, u.y - eye.y, (u.z || 0) - eye.z) - (u.visualRadius || 50)) : 0;
       const world = obj.matrixWorld;
       const plannable = Instances.drawPlans && !whole && !castsShadow && !u.shieldMesh;
       if (plannable && u.instPlan) {
-        drawn += this.drawPlanned(u.instPlan, world.elements, fading, tr, tg, tb, ta);
+        drawn += this.drawPlanned(u.instPlan, world.elements, fading, pixels, tr, tg, tb, ta);
         obj.visible = false;
         put.push(obj);
         continue;
       }
+      // A kept piece of scenery none of whose parts has reported a change since its last full pass (instKeep, made
+      // below) goes into the batches that pass found, part by part, without checking each part again. A part whose
+      // batch row still holds what it wrote there last frame is not written again: nothing has moved it since.
+      const keep = Instances.keeps && kept && !scanned && !castsShadow ? u.instKeep : null;
+      if (keep && !Instances.check) {
+        const still = keep.pose === u.model.poseVersion,
+          parts = keep.list;
+        for (let i = 0; i < parts.length; i++) {
+          const e = parts[i];
+          let p = e.pool;
+          if (fading && !p.mat.transparent) {
+            const f = (e.fpool ||= this.fadePool(p));
+            if (f.ready) p = f;
+          } else if (pixels && (p = this.farPool(p, pixels)) === null) continue;
+          if (p.n === p.cap) this.size(p, p.cap * 2);
+          const a = p.im.instanceMatrix.array,
+            at = p.n * 16;
+          if (!still || e.keepStamp !== stamp - 1 || e.keepRows !== a || e.keepAt !== p.n) {
+            const me = e.mesh.matrixWorld.elements;
+            for (let k = 0; k < 16; k++) a[at + k] = me[k];
+          }
+          e.keepStamp = stamp;
+          e.keepRows = a;
+          e.keepAt = p.n;
+          const t = p.tint.array,
+            tt = p.n * 4;
+          t[tt] = tr;
+          t[tt + 1] = tg;
+          t[tt + 2] = tb;
+          t[tt + 3] = ta;
+          p.n++;
+          drawn++;
+        }
+        if (!keep.rest) {
+          obj.visible = false;
+          put.push(obj);
+        }
+        continue;
+      }
+      // (with Instances.check, a unit that could go the way above goes the full way and counts every difference)
+      let vi = 0;
+      const keepable =
+        !keep &&
+        whole &&
+        !u.instKeep &&
+        !!u.anim &&
+        !!u.model &&
+        !u.isMobile &&
+        !u.turrets?.length &&
+        obj.parent === scene &&
+        !u.buildAnim &&
+        !u.construction &&
+        !u.pendingProxies.length &&
+        !u.instMerges &&
+        !castsShadow;
+      const making = keepable ? (this.keepOut ||= []) : null;
+      let makeable = keepable;
+      if (making) making.length = 0;
       if (u.instMerges && (u.anim || u.buildAnim)) this.unmerge(u);
       if (u.instMerges)
         for (let i = 0; i < list.length; i++) {
@@ -518,7 +633,7 @@ export class Instances {
           if (fading && !p.mat.transparent) {
             const fp = (e.fpool ||= this.fadePool(p));
             if (fp.ready) p = fp;
-          }
+          } else if (pixels) p = this.farPool(p, pixels) || p;
           if (p.n === p.cap) this.size(p, p.cap * 2);
           if (defer0) {
             if (uk < 0) uk = J.addUnit(world.elements);
@@ -589,6 +704,12 @@ export class Instances {
           rest++;
           continue;
         }
+        if (pixels && !e.skin) {
+          const far = this.farPool(p, pixels);
+          // (a list made to be drawn from later has all the parts)
+          if (far === null && !making) continue;
+          p = far || p;
+        }
         if (p.n === p.cap) this.size(p, p.cap * 2);
         if (defer) {
           if (uk < 0) uk = J.addUnit(world.elements);
@@ -602,7 +723,21 @@ export class Instances {
           const a = p.im.instanceMatrix.array,
             me = m.matrixWorld.elements,
             at = p.n * 16;
+          if (keep) {
+            Instances.checked++;
+            if (keep.list[vi++] !== e) Instances.mismatches++;
+            else if (keep.pose === u.model.poseVersion && e.keepStamp === stamp - 1 && e.keepRows === a && e.keepAt === p.n)
+              for (let k = 0; k < 16; k++)
+                if (a[at + k] !== Math.fround(me[k])) {
+                  Instances.mismatches++;
+                  break;
+                }
+          }
           for (let k = 0; k < 16; k++) a[at + k] = me[k];
+          e.keepStamp = stamp;
+          e.keepRows = a;
+          e.keepAt = p.n;
+          if (making) making.push(e);
         } else if (castsShadow) {
           // shadow casters keep their own world matrix current, as other readers of a caster expect
           const a = p.im.instanceMatrix.array,
@@ -610,7 +745,10 @@ export class Instances {
             at = p.n * 16;
           for (let k = 0; k < 16; k++) a[at + k] = me[k];
         } else mulInto(p.im.instanceMatrix.array, p.n * 16, world.elements, e.local.elements);
-        if (e.skin) p.rows[p.n] = e.skin.mats;
+        if (e.skin) {
+          p.rows[p.n] = e.skin.mats;
+          makeable = false;
+        }
         const t = p.tint.array,
           tt = p.n * 4;
         t[tt] = tr;
@@ -636,6 +774,10 @@ export class Instances {
           });
         }
       }
+      if (keep && (vi !== keep.list.length || rest !== keep.rest)) Instances.mismatches++;
+      if (u.instKeep) u.instKeep.pose = u.model.poseVersion;
+      else if (makeable && list.every(e => !e.members && shownUnder(u, obj, e.mesh) !== null))
+        u.instKeep = { list: making.slice(), rest, pose: u.model.poseVersion };
       if (!rest) {
         obj.visible = false;
         put.push(obj);
@@ -658,6 +800,30 @@ export class Instances {
       p.tint.needsUpdate = true;
     }
     this.drawn = drawn;
+  }
+
+  // The pools a model's parts will be drawn from, made, and their shaders readied for the screen, before any unit has
+  // the model: a Starfighter battle's opening ships, in its Hangar countdown (sfcraftstock.js). Otherwise each new kind
+  // of ship's pools are made, and their shaders compiled, in the frames after go-live.
+  warmModel(root, renderer, camera) {
+    const fresh = [];
+    root.traverse(o => {
+      if (!o.isMesh || o.isInstancedMesh || !o.geometry) return;
+      const decal = !instanceable.has(o.material);
+      if (decal && !(SPACE_DECALS && alphaInstanceable.has(o.material) && !o.isSkinnedMesh)) return;
+      if (this.pools.get(o.material)?.has(o.geometry)) return;
+      fresh.push(this.poolFor(o, false, decal));
+    });
+    for (const p of fresh) {
+      const was = p.im.visible;
+      p.im.visible = true;
+      try {
+        renderer.compile(p.im, camera);
+      } finally {
+        p.im.visible = was;
+      }
+    }
+    return fresh.length;
   }
 
   prepare(renderer, camera) {

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { openGame } from './tools/megfs.mjs';
 import { NativeFonts } from './tools/native-fonts.mjs';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GAME = process.env.SWR_GAME || path.resolve(HERE, '..', 'Star Wars Empire at War');
@@ -73,6 +74,16 @@ function send(res, code, body, type = 'text/plain; charset=utf-8', extra = {}) {
   res.end(body);
 }
 
+// A game file has the same address whatever game folder and mods are mounted, and browsers keep it for a day. So each
+// browser holds a cookie naming what was mounted when it last opened a page here, and one that names anything else (or
+// has none) is told to clear its cache before the page loads. Cookies are shared between ports, so each port has its own.
+const MOUNTED_ID = crypto.createHash('sha1').update(JSON.stringify([GAME, ...MODS].map(dir => path.resolve(dir)))).digest('hex').slice(0, 16);
+const MOUNTED_COOKIE = `swr-mounted-${PORT}=${MOUNTED_ID}`;
+function clearOtherFiles(req) {
+  if ((req.headers.cookie || '').split(/;\s*/).includes(MOUNTED_COOKIE)) return {};
+  return { 'Clear-Site-Data': '"cache"', 'Set-Cookie': `${MOUNTED_COOKIE}; Path=/; Max-Age=31536000; SameSite=Lax` };
+}
+
 function serveStatic(req, res, rel) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'forbidden');
@@ -82,7 +93,7 @@ function serveStatic(req, res, rel) {
       'Content-Type': mime(file),
       'Content-Length': st.size,
       'Cache-Control': 'no-cache',
-      ...(/\.html$/i.test(file) ? { 'Document-Policy': 'js-profiling' } : {}),
+      ...(/\.html$/i.test(file) ? { 'Document-Policy': 'js-profiling', ...(STATIC ? {} : clearOtherFiles(req)) } : {}),
       ...(/consolelog\.js$/i.test(file) ? { SourceMap: 'consolelog.js.map' } : {})
     });
     if (req.method === 'HEAD') return res.end();

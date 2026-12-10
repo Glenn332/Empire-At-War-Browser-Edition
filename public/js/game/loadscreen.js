@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { openDialog } from './dialogs.js';
+import { sfBriefing } from './sfbriefing.js';
 
 let active = null;
 
@@ -75,7 +76,11 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
           .join(',')})`
       : white;
   const name = planet ? db.t(planet.str('Text_ID')) || planet.name : db.t(map.textId) || map.planet || '';
-  dlg.setText('IDC_STATIC_PLANET_NAME', `${db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE')} ${name}`, colour);
+  // A Starfighter battle's title and text are its mode's (a map with no planet of its own names none).
+  const ownPlanet = db.type(setup.campaign?.planetType || map.planet);
+  const brief = !land && setup.starfighterMode ? sfBriefing(setup, ownPlanet ? name : '', db.t(map.textId) || '') : null;
+  if (brief) dlg.setText('IDC_STATIC_PLANET_NAME', brief.title, colour);
+  else dlg.setText('IDC_STATIC_PLANET_NAME', `${db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE')} ${name}`, colour);
   if (owner) dlg.setText('IDC_STATIC_FACTION', db.t(owner.str('Text_ID')) || owner.name, colour);
   if (!skirmish) dlg.setText('IDC_STATIC_CREDIT', planet ? String(Math.round(planet.num('Planet_Credit_Value', 0))).padStart(4) : '0', white);
   dlg.setText('IDC_STATIC_NATIVE', text('Describe_Population'), white);
@@ -86,7 +91,9 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
     dlg.textList('IDC_LIST_TACTICAL', text('Describe_Tactical'), 'rgb(50,200,255)');
     dlg.textList('IDC_LIST_ADVANTAGE', text('Describe_Advantage'));
   }
-  dlg.textList('IDC_LIST_REFERENCE', text('Describe_History'));
+  // (the list's heading, "Historical Reference", is the skirmish screen's first control with no name of its own)
+  if (brief && skirmish) dlg.setText('IDC_STATIC', 'Briefing:');
+  dlg.textList('IDC_LIST_REFERENCE', brief ? brief.text : text('Describe_History'));
 
   if (setup.net) active.rows = playerRows(dlg, setup);
   else
@@ -225,6 +232,15 @@ function playerRows(dlg, setup) {
       unhook();
     }
   };
+}
+
+// Takes the screen away when the battle could not be started, so the message saying why can be seen.
+export function dropLoadScreen() {
+  const screen = active;
+  if (!screen) return;
+  active = null;
+  screen.rows?.close();
+  screen.dlg.close();
 }
 
 export async function endLoadScreen({ direct = false, hold = () => {}, unlock = () => {} } = {}) {

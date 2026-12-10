@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+// (by its path, not 'three': the render worker loads this file too, and a worker has no import map)
+import * as THREE from '../../vendor/three/build/three.module.js';
 
 export const LENS_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 

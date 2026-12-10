@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { orderMove, orderAttack, orderGuard, orderStop, orderPlaced } from './orders.js';
 import { Beacons, beaconType } from './beacons.js';
 import { playerSpecial } from './superweapon.js';
+import { applyDirect } from './spacebattlehooks.js';
 import { spaceCheat } from './cheats.js';
 
 export const ids = list => list.map(e => e.id);
@@ -181,8 +182,22 @@ export function execute(world, player, cmd) {
     case 'retreat':
       world.retreat?.request(player);
       return {};
+    case 'bfSteer': {
+      // (flying a craft, the 13th field, only where the battle allows it: Squadron piloting on, or a Starfighter mode)
+      if (Array.isArray(cmd.m) && cmd.m[12] && !(world.fotgAI || world.starfighterMode)) return {};
+      applyDirect(world, cmd.id, cmd.m, player);
+      return {};
+    }
+    case 'sfSpawn': {
+      const res = world.starfighterMode?.spawnPlayerSquadron(player, String(cmd.ship || ''));
+      return res && !res.ok ? { why: res.why } : {};
+    }
     case 'left':
       player.left = true;
+      for (const q of world.squads || []) if (q.player === player && q.direct) q.direct = null;
+      for (const u of world.units || []) if (u.player === player && u.direct) u.direct = null;
+      world.setPossessed?.(player, 0);
+      world.starfighterMode?.onPlayerLeft?.(player);
       return {};
   }
   return {};

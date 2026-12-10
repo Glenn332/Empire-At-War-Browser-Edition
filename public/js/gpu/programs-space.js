@@ -141,7 +141,7 @@ const POST_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(
 const screenVS = `
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
-@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(vec4f(i.position.xy, 0.0, 1.0)); return o; }`;
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glScreen(vec4f(i.position.xy, 0.0, 1.0)); return o; }`;
 const screen = (name, test, spec) =>
   simple({
     name,
@@ -238,4 +238,122 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 }`
 });
 
-families.push(sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
+
+// The hyperspace tunnel the player rides in on (chaseview.js): a tapered tube fixed to the camera (cloud, bloom, streak lines), and
+// the bright vanishing point at its far end. Both mirror the GLSL there line for line.
+const hyperTunnel = simple({
+  name: 'hyperTunnel',
+  params: [
+    ['uTime', 'f'],
+    ['uHyper', 'f']
+  ],
+  match: m => m.isShaderMaterial && only(m, 'uTime', 'uHyper') && m.fragmentShader.includes('Film hyperspace'),
+  vertex: () => [
+    ['position', 3, 0],
+    ['uv', 2, 1]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
+fn tunHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn tunNoiseP(p: vec2f, per: f32) -> f32 {
+  let i = floor(p);
+  var f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let x0 = tunWrap(i.x, per);
+  let x1 = tunWrap(i.x + 1.0, per);
+  let a = tunHash(vec2f(x0, i.y));
+  let b = tunHash(vec2f(x1, i.y));
+  let c = tunHash(vec2f(x0, i.y + 1.0));
+  let d = tunHash(vec2f(x1, i.y + 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let ride = clamp((1.0 - D.uHyper) / 0.28, 0.0, 1.0);
+  let exitT = clamp((0.64 - D.uHyper) / 0.64, 0.0, 1.0);
+  let dropped = select(0.0, 1.0, D.uHyper < 0.68);
+  let x = v.vUv.x;
+  let z = v.vUv.y;
+  let t = D.uTime;
+  let sw = z * 0.45 + t * 0.04;
+  let warp = tunNoiseP(vec2f((x + sw) * 5.0, z * 2.5 - t * 1.3), 5.0);
+  let xs = x + sw + (warp - 0.5) * 0.09;
+  let n1 = tunNoiseP(vec2f(xs * 6.0, z * 3.0 - t * 1.9), 6.0);
+  let n2 = tunNoiseP(vec2f(xs * 12.0, z * 6.0 - t * 2.6), 12.0);
+  let n3 = tunNoiseP(vec2f(xs * 24.0, z * 11.0 - t * 3.4), 24.0);
+  let n4 = tunNoiseP(vec2f(xs * 48.0, z * 19.0 - t * 4.6), 48.0);
+  let wisp = tunNoiseP(vec2f(xs * 40.0 + z * 4.0, z * 2.2 - t * 4.2), 40.0);
+  let fine = 1.0 - smoothstep(0.55, 0.95, z);
+  let cloud = clamp(n1 * 0.48 + n2 * 0.28 + (n3 * 0.16 + n4 * 0.08) * fine + (0.24 - 0.24 * fine) * 0.5, 0.0, 1.0);
+  let fold = smoothstep(0.5, 0.85, n3) * fine;
+  let deep = vec3f(0.02, 0.09, 0.3);
+  let mid = vec3f(0.16, 0.42, 0.78);
+  let pale = vec3f(0.7, 0.86, 0.98);
+  var col = mix(deep * 0.75, mid, smoothstep(0.3, 0.7, cloud));
+  col = mix(col, deep * 0.4, (1.0 - smoothstep(0.22, 0.42, cloud)) * 0.45);
+  col += pale * fold * fold * 0.22 * smoothstep(0.38, 0.72, cloud);
+  col += pale * pow(max(wisp, 1e-6), 3.0) * 0.6 * smoothstep(0.35, 0.8, cloud);
+  col += pale * pow(max(z, 1e-6), 5.0) * 0.9;
+  let bloom = smoothstep(0.25, 0.75, ride);
+  let rays = pow(max(tunNoiseP(vec2f(x * 90.0, z * 1.2 - t * 2.0), 90.0), 1e-6), 2.0);
+  col = mix(col, vec3f(0.62, 0.84, 0.96) + rays * 0.25, bloom * 0.8);
+  let white = smoothstep(0.55, 0.8, ride) * (1.0 - 0.55 * smoothstep(0.85, 1.0, ride));
+  col = mix(col, vec3f(0.93, 0.97, 1.0), white * 0.85);
+  let cells = 420.0;
+  let cx = x * cells;
+  let ci = floor(cx);
+  let h = tunHash(vec2f(ci, 7.13));
+  let h2 = tunHash(vec2f(ci, 19.7));
+  let width = (0.16 + 0.22 * h2) * mix(0.3, 1.0, smoothstep(0.0, 0.6, z));
+  let line = 1.0 - smoothstep(width * 0.5, width * 0.5 + 0.18, abs(fract(cx) - 0.5));
+  let len = mix(0.88, 0.04, smoothstep(0.05, 0.65, exitT));
+  let seg = fract(z * (2.0 + 2.5 * h) + t * (2.6 + 2.2 * h) + h * 17.0);
+  let on = (1.0 - smoothstep(len - 0.05, len, seg)) * smoothstep(0.0, 0.04, seg) * step(0.22, h2);
+  let hole = 1.0 - smoothstep(0.78 - 0.45 * exitT, 0.98 - 0.45 * exitT, z);
+  let streak = line * on * mix(1.0, hole, max(dropped, smoothstep(0.85, 1.0, ride)));
+  let streakCol = mix(vec3f(0.42, 0.62, 0.95), vec3f(0.88, 0.95, 1.0), h);
+  let edgeFade = smoothstep(0.0, 0.08, z);
+  if (dropped < 0.5) {
+    let s = smoothstep(0.72, 0.95, ride);
+    col = mix(col * (1.0 - 0.3 * s), streakCol + 0.15, streak * s);
+    return vec4f(col, edgeFade);
+  }
+  let bg = mix(vec3f(0.55, 0.78, 0.92), vec3f(0.02, 0.05, 0.14), smoothstep(0.0, 0.2, exitT));
+  let bgA = (1.0 - smoothstep(0.1, 0.55, exitT)) * (0.35 + 0.65 * hole);
+  let sA = streak * (1.0 - smoothstep(0.75, 1.0, exitT));
+  let alpha = sA + bgA * (1.0 - sA);
+  if (alpha < 0.01) { discard; }
+  let c = (streakCol * sA + bg * bgA * (1.0 - sA)) / alpha;
+  return vec4f(c, alpha * edgeFade);
+}`
+});
+
+const hyperTunnelCap = simple({
+  name: 'hyperTunnelCap',
+  params: [['uHyper', 'f']],
+  match: m => m.isShaderMaterial && only(m, 'uHyper') && m.fragmentShader.includes('float d = length(vUv - 0.5) * 2.0;'),
+  vertex: () => [
+    ['position', 3, 0],
+    ['uv', 2, 1]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let d = length(v.vUv - 0.5) * 2.0;
+  let ride = clamp((1.0 - D.uHyper) / 0.28, 0.0, 1.0);
+  let exitT = clamp((0.64 - D.uHyper) / 0.64, 0.0, 1.0);
+  let a = (1.0 - smoothstep(0.92, 1.0, d)) * (1.0 - smoothstep(0.0, 0.3, exitT));
+  if (a < 0.01) { discard; }
+  let core = mix(vec3f(0.72, 0.9, 1.0), vec3f(0.97, 0.99, 1.0), 1.0 - d);
+  let s = smoothstep(0.8, 1.0, ride);
+  var col = mix(core, mix(vec3f(0.3, 0.45, 0.62), vec3f(0.62, 0.8, 0.92), d), s);
+  col = mix(col, vec3f(0.02, 0.05, 0.14), smoothstep(0.0, 0.12, exitT));
+  return vec4f(col, a);
+}`
+});
+
+families.push(sprites, beams, ringCut, spaceFog, bright, blur, combine, flare, hyperTunnel, hyperTunnelCap);

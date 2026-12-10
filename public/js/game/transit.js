@@ -56,7 +56,8 @@ let inPlace = null;
 export function setInPlace(hooks) {
   inPlace = hooks;
 }
-const canInPlace = () => inPlace && window.parent === window && !(window.game?.setup?.net || window.game?.net);
+// (a network game, RTS or Starfighter, leaves by loading the page again: that closes its session, so the others hear of it)
+const canInPlace = () => inPlace && window.parent === window && !(window.game?.setup?.net || window.game?.net || window.game?.setup?.sfNet);
 
 function carried(setup) {
   const snap = setup && setup.restore,

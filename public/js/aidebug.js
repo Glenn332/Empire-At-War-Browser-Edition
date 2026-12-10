@@ -1799,7 +1799,11 @@ async function run(text) {
 
 export function toggleConsole(on) {
   if (!con) buildConsole();
-  const open = on ?? con.root.style.display === 'none';
+  let open = on ?? con.root.style.display === 'none';
+  // (not in a multiplayer game, unless its host turned Cheats on: a Starfighter battle's set-up has no such option)
+  const g = globalThis.game,
+    setup = g?.setup;
+  if (open && g && (setup?.net || setup?.sfNet || g.lock) && !setup?.cheats) open = false;
   con.root.style.display = open ? 'flex' : 'none';
   if (open) {
     try {

@@ -21,7 +21,7 @@ const lens = simple({
   code: () => `
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
-@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(vec4f(i.position.xy, 0.0, 1.0)); return o; }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glScreen(vec4f(i.position.xy, 0.0, 1.0)); return o; }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let uv = v.vUv;
   var c = textureSampleLevel(mapT, mapS, uv, 0.0).rgb;

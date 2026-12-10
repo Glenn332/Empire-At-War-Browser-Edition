@@ -1,4 +1,4 @@
-import { ChunkReader, fetchBinary, fetchHead, findFiles } from './vfs.js';
+import { ChunkReader, fetchBinary, fetchHead, fetchPart, findFiles } from './vfs.js';
 import { db } from './gamedata.js';
 import { loadTextureCanvas, decodeTGA } from './dds.js';
 
@@ -111,6 +111,66 @@ export async function skirmishMaps() {
   });
   return out;
 }
+// The width and height of a map's play area, without loading the map: the play bounds chunk (0x103) sits in the
+// map's top container after its environments and objects, so only the chunk headers on the way and that chunk itself
+// are read. Null when it cannot be read; dynamic maps answer from their size.
+const playSizes = new Map();
+export function mapPlaySize(name) {
+  const key = String(name).toUpperCase();
+  if (dynamicOf(name)) return Promise.resolve(dynamic.playSize?.(name) || null);
+  if (!playSizes.has(key)) playSizes.set(key, readPlaySize(mapPath(name)).catch(() => null));
+  return playSizes.get(key);
+}
+async function readPlaySize(path) {
+  const head = await fetchHead(path, 4096);
+  if (!head) return null;
+  const at = async (p, n) => {
+    if (p + n <= head.byteLength) return new DataView(head, p, n);
+    const part = await fetchPart(path, p, n);
+    return part && part.bytes.byteLength >= n ? new DataView(part.bytes, 0, n) : null;
+  };
+  // The top-level container (type 1).
+  let p = 0,
+    inner = -1;
+  for (let i = 0; i < 16; i++) {
+    const h = await at(p, 8);
+    if (!h) return null;
+    const type = h.getUint32(0, true),
+      raw = h.getUint32(4, true);
+    if (type === 1 && raw >>> 31) {
+      inner = p + 8;
+      break;
+    }
+    p += 8 + (raw & 0x7fffffff);
+  }
+  if (inner < 0) return null;
+  let min = null,
+    max = null;
+  for (let q = inner, i = 0; i < 64; i++) {
+    const h = await at(q, 8);
+    if (!h) return null;
+    const type = h.getUint32(0, true),
+      size = h.getUint32(4, true) & 0x7fffffff;
+    if (type === 0x103) {
+      const body = await at(q + 8, size);
+      if (!body) return null;
+      for (let m = 0; m + 2 <= size; ) {
+        const t = body.getUint8(m),
+          n = body.getUint8(m + 1);
+        if (n === 12 && (t === 4 || t === 5 || t === 7 || t === 8)) {
+          const v = [body.getFloat32(m + 2, true), body.getFloat32(m + 6, true)];
+          if (t === 7 || (t === 4 && !min)) min = v;
+          if (t === 8 || (t === 5 && !max)) max = v;
+        }
+        m += 2 + n;
+      }
+      return min && max ? { width: max[0] - min[0], height: max[1] - min[1] } : null;
+    }
+    q += 8 + size;
+  }
+  return null;
+}
+
 export const mapHeader = name => listed.get(String(name).toUpperCase()) || dynamicOf(name)?.header(name) || null;
 export const controlMap = name => !!mapHeader(name)?.tag.includes('CONTROL');
 export function mapTitle(name) {

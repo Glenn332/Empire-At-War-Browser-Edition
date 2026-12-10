@@ -198,8 +198,13 @@ export class MirrorRenderer {
     const off = canvas.transferControlToOffscreen();
     this.done = typeof SharedArrayBuffer !== 'undefined' && self.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4)) : null;
     this.worker = new Worker(new URL('./renderworker.js', import.meta.url), { type: 'module' });
+    // what the worker draws with once it has started: 'webgpu', 'webgl', or 'failed'
+    this.started = new Promise(res => (this.onStarted = res));
     this.worker.onmessage = e => this.answer(e.data);
-    this.worker.onerror = e => console.warn('render worker failed', e.message || e);
+    this.worker.onerror = e => {
+      console.warn('render worker failed', e.message || e);
+      this.onStarted('failed');
+    };
     this.worker.postMessage({ init: { canvas: off, params: { ...params }, done: this.done } }, [off]);
     this.webgpu = !!params.webgpu;
     if (this.webgpu) canvas.style.transform = 'scaleY(-1)';
@@ -452,6 +457,16 @@ export class MirrorRenderer {
     return this.done ? Atomics.load(this.done, 0) : this.frameNo - this.pending;
   }
 
+  // (as the page's own renderers do it: `buffer` filled once the worker has drawn all that was asked for before)
+  async readRenderTargetPixelsAsync(t, x, y, w, h, buffer) {
+    const id = this.next++;
+    this.ops.push(['readTarget', id, this.rt(t), x, y, w, h]);
+    const got = new Promise(res => this.reads.set(id, res));
+    this.send(false);
+    buffer.set((await got).data);
+    return buffer;
+  }
+
   readPixels() {
     const id = this.next++;
     this.ops.push(['read', id]);
@@ -497,6 +512,7 @@ export class MirrorRenderer {
       if (res) res(d.pixels);
     }
     if (d.error) console.warn('render worker:', d.error);
+    if (d.started) this.onStarted(d.started);
     if (d.gpuLost) dropGPU();
   }
 
@@ -553,6 +569,7 @@ export class MirrorRenderer {
     set('toneMappingExposure', this.toneMappingExposure);
     set('checkShaderErrors', this.debug.checkShaderErrors);
     set('localClippingEnabled', this.localClippingEnabled);
+    set('syncPipelines', !!this.syncPipelines);
     if (this.clippingPlanes.length) this.warn('renderer.clippingPlanes');
     if (d) this.ops.push(['state', d]);
   }

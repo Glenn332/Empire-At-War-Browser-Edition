@@ -1223,6 +1223,8 @@ registerDynamicMaps({
   is: isDynamic,
   title: dynamicTitle,
   header: name => ({ kind: 2, players: dynamicSize(name).players, f3: 0, textId: '', planet: '', tag: '', custom: 0 }),
+  // The play area stops 400 inside the map's edge (generateDynamicMap).
+  playSize: name => ({ width: (dynamicSize(name).half - 400) * 2, height: (dynamicSize(name).half - 400) * 2 }),
   load: generateDynamicMap,
   preview: dynamicPreview
 });

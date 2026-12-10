@@ -13,11 +13,6 @@ const take = bytes => {
   const l = spare.get(size);
   return l && l.length ? l.pop() : new ArrayBuffer(size);
 };
-const copy = (src, n) => {
-  const out = new Float32Array(take(n * 4), 0, n);
-  out.set(src.subarray(0, n));
-  return out;
-};
 
 onmessage = ev => {
   const m = ev.data;
@@ -34,30 +29,35 @@ onmessage = ev => {
     sim.ownModes = new Set(m.own || []);
     for (const b of m.free || []) give(b);
     const dead = sim.step(m.dt, m.frames);
-    const batches = [],
-      move = [];
+    // Every batch's columns go in one buffer (centre, tint, cell, slot, then direction, each `count` long, from `at`),
+    // passed back and forth with the page: two buffers a message rather than four or five for each batch, which the
+    // page's garbage collector had to sweep.
+    let size = 0;
+    for (const b of sim.batches.values()) if (b.count || !b.told) size += b.count * (b.dir ? 17 : 13);
+    const pack = take(size * 4),
+      P = new Float32Array(pack),
+      batches = [];
+    let at = 0;
+    const put = (src, n) => {
+      P.set(src.subarray(0, n), at);
+      at += n;
+    };
     for (const b of sim.batches.values()) {
       if (!b.count && b.told) continue;
       const n = b.count,
-        out = {
-          key: b.key,
-          count: n,
-          center: copy(b.center, n * 4),
-          tint: copy(b.tint, n * 4),
-          cell: copy(b.cell, n * 4),
-          slot: copy(b.slot, n),
-          dir: b.dir ? copy(b.dir, n * 4) : null
-        };
+        out = { key: b.key, count: n, at, dir: !!b.dir };
+      put(b.center, n * 4);
+      put(b.tint, n * 4);
+      put(b.cell, n * 4);
+      put(b.slot, n);
+      if (b.dir) put(b.dir, n * 4);
       if (!b.told) {
         out.desc = b.desc;
         b.told = true;
       }
       batches.push(out);
-      move.push(out.center.buffer, out.tint.buffer, out.cell.buffer, out.slot.buffer);
-      if (out.dir) move.push(out.dir.buffer);
     }
     const framesBuf = m.frames.buffer;
-    move.push(framesBuf);
-    postMessage({ type: 'drawn', batches, dead, total: sim.total, framesBuf }, move);
+    postMessage({ type: 'drawn', batches, pack, dead, total: sim.total, framesBuf }, [pack, framesBuf]);
   }
 };

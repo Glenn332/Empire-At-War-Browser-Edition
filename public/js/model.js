@@ -671,6 +671,24 @@ function emissiveAdditiveColor(emissive) {
   return new THREE.Color(level, level, level);
 }
 
+let additiveOverlayBias = false;
+// Starfighter modes draw the world with a near plane of 1.5 (versus 20 in RTS), which reduces 24-bit depth precision
+// at battle distances so additive surface overlays (lightmaps and Hutt red sail/fin shells layered 0.5-2.5 model units
+// over an opaque hull) can Z-fight against the hull underneath. Toggled on only for Starfighter battles so RTS stays
+// identical to upstream.
+export function setAdditiveOverlayBias(on) {
+  const next = !!on;
+  if (additiveOverlayBias === next) return;
+  additiveOverlayBias = next;
+  for (const m of materialCache.values()) {
+    if (!m?.userData?.additiveOverlay) continue;
+    m.polygonOffset = next;
+    m.polygonOffsetFactor = next ? -2 : 0;
+    m.polygonOffsetUnits = next ? -4 : 0;
+    m.needsUpdate = true;
+  }
+}
+
 function makeMaterial(mat, format, teamColor, selfShadow = false) {
   const shader = mat.shader;
   const p = mat.params;
@@ -802,6 +820,9 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
     side: (additive || alpha) && !/nebula/.test(shader) ? THREE.FrontSide : THREE.DoubleSide,
     transparent: additive || alpha,
     depthWrite: !(additive || alpha),
+    polygonOffset: additiveOverlayBias && nativeAdditive && !nebula,
+    polygonOffsetFactor: additiveOverlayBias && nativeAdditive && !nebula ? -2 : 0,
+    polygonOffsetUnits: additiveOverlayBias && nativeAdditive && !nebula ? -4 : 0,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
   });
   if (defines.REFLECT) m.clone = keepSkyAtlas;
@@ -811,6 +832,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
     m.blending = THREE.CustomBlending;
   }
   m.userData.additive = additive;
+  m.userData.additiveOverlay = nativeAdditive && !nebula;
   m.userData.alpha = alpha;
   if (shader === 'skydome.fx') m.userData.ignoresLightScale = true;
   if (emissiveAdditive) m.userData.lightScaleGain = Math.max(1, 1 + (Number(p.Emissive) || 0));
@@ -1313,9 +1335,14 @@ function rigIndex(bones) {
 // The nodes of a model report when they hide or show, and its meshes when they get another material or geometry, to
 // the unit that draws them in batches (ours). A unit none of whose parts changed is then drawn from the list it made
 // last time, instead of being checked part by part every frame: with thousands of fighters on screen those checks
-// were most of the cost of collecting the batches. See Instances.collect.
+// were most of the cost of collecting the batches. An idling piece of scenery keeps such a list too (instKeep). See
+// Instances.collect.
 function dropDrawPlan(part) {
-  if (part.drawnBy) part.drawnBy.instPlan = null;
+  const unit = part.drawnBy;
+  if (unit) {
+    unit.instPlan = null;
+    unit.instKeep = null;
+  }
 }
 function reportVisibility(prototype) {
   Object.defineProperty(prototype, 'visible', {
@@ -1531,10 +1558,18 @@ function shareRestPose(model, bones, sharedRest) {
   );
 }
 const prebuilt = new Map();
+// (a model built for one team colour is the same for any colour of that value: makeMaterial keys by the value)
+const sameColor = (a, b) => a === b || (!!a && !!b && a.equals(b));
 export function prebuildModel(model, teamColor, n) {
   let list = prebuilt.get(model);
   if (!list) prebuilt.set(model, (list = []));
   for (let i = 0; i < n; i++) list.push({ teamColor, inst: buildModel(model, { teamColor, fresh: true }) });
+  return n > 0 ? list[list.length - 1].inst : null;
+}
+export function prebuiltCount(model, teamColor) {
+  let n = 0;
+  for (const e of prebuilt.get(model) || []) if (sameColor(e.teamColor, teamColor)) n++;
+  return n;
 }
 export function dropPrebuilt() {
   prebuilt.clear();
@@ -1546,7 +1581,7 @@ const seeThrough = shader => shader === 'meshshield.fx' || (shader !== 'planet.f
 export function buildModel(model, { teamColor = null, showHidden = false, alt = 0, alts = false, fresh = false, headless = false } = {}) {
   if (!fresh && !headless && !showHidden && !alt && !alts) {
     const list = prebuilt.get(model),
-      i = list ? list.findIndex(e => e.teamColor === teamColor) : -1;
+      i = list ? list.findIndex(e => sameColor(e.teamColor, teamColor)) : -1;
     if (i >= 0) return list.splice(i, 1)[0].inst;
   }
   diag.note('model');
@@ -1732,8 +1767,11 @@ const _rel = new THREE.Matrix4(),
 const _bx = new THREE.Vector3(),
   _by = new THREE.Vector3(),
   _bz = new THREE.Vector3();
-export function updateBillboards(inst, camera) {
+// `level`: for a camera that rolls (a starfighter's): each quad is kept upright to the world rather than to the screen,
+// so a glow or ring round a planet or black hole stays put as the view banks, instead of turning with it.
+export function updateBillboards(inst, camera, level = false) {
   if (inst.billboards.length) inst.poseVersion++;
+  levelUp.on = level;
   for (const { bone, mode } of inst.billboards) {
     bone.parent.getWorldQuaternion(_pq).invert();
     if (mode === 6) {
@@ -1748,7 +1786,7 @@ export function updateBillboards(inst, camera) {
       // the same place with its front toward the camera.
       bone.parent.getWorldPosition(_pin);
       camera.getWorldPosition(_by).sub(_pin).normalize();
-      _bz.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      levelUp(camera, _by, _bz);
       _bx.crossVectors(_bz, _by).normalize();
       _bz.crossVectors(_by, _bx);
       _by.negate();
@@ -1760,7 +1798,21 @@ export function updateBillboards(inst, camera) {
       bone.position.copy(_bx).applyQuaternion(_pq).multiplyScalar(bone.userData.rest.p.length());
       continue;
     }
-    _q.copy(camera.quaternion);
+    if (level) {
+      // (facing the camera's place, as the quad faces the screen, with the world's up for its up)
+      bone.parent.getWorldPosition(_pin);
+      camera.getWorldPosition(_bz).sub(_pin).normalize();
+      levelUp(camera, _bz, _by);
+      _bx.crossVectors(_by, _bz).normalize();
+      _by.crossVectors(_bz, _bx);
+      _q.setFromRotationMatrix(_m.makeBasis(_bx, _by, _bz));
+    } else _q.copy(camera.quaternion);
     bone.quaternion.copy(_pq.multiply(_q));
   }
+}
+// The up a billboard facing along `toward` takes: the camera's own, or with a rolling camera the world's (+z), but for
+// one looked at from nearly straight above or below.
+function levelUp(camera, toward, out) {
+  if (levelUp.on && Math.abs(toward.z) < 0.97) return out.set(0, 0, 1);
+  return out.set(0, 1, 0).applyQuaternion(camera.quaternion);
 }

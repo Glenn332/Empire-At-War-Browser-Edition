@@ -273,7 +273,7 @@ export function cachedPose(u, dt, world) {
     const a = A.anim,
       f = Math.max(0, A.time * a.fps);
     e = entryOf(inst.model, a);
-    [f0, f1] = frameKeys(a, f, A.loop);
+    [f0, f1] = frameKeys(a, f, A.loop, A.whole);
     k = f - Math.floor(f);
   } else e = entryOf(inst.model, REST);
   frameOf(e, f0);

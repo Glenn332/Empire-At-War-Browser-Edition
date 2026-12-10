@@ -91,6 +91,8 @@ export class FighterDecisions {
     for (const f of s.fighters) if (f.dead || !f.slot || !f.fstate) return false;
     const mode = s.mode || 'idle',
       tgt = mode === 'combat' && s.target && !s.target.dead ? s.target : null;
+    if (s.direct && s.direct.battlefront) return false;
+    if (this.world.fotgAI !== false && !s.direct) return false;
     if (tgt && tgt.isSquad && !s.approach) return false;
     if (tgt && !s.aim) return false;
     if (mode === 'move' && !(s.routed && s.route) && !s.goal) return false;

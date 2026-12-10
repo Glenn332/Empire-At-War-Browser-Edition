@@ -37,6 +37,76 @@ export class ObjType {
     this.props = new Map();
     this.subs = new Map();
     this.parent = null;
+    // The caches the game keeps on a type (its values read once, and what other modules work out from them) start out
+    // here, so every type keeps one layout and reading a type stays fast.
+    this._raw = undefined;
+    this._num = undefined;
+    this._bool = undefined;
+    this._list = undefined;
+    this._beh = undefined;
+    this._cat = undefined;
+    this._own = undefined;
+    this._levels = undefined;
+    this._look = undefined;
+    this._upperName = undefined;
+    this.collidable = undefined;
+    this.upperCategory = undefined;
+    this._incModDefs = undefined;
+    this._missileShield = undefined;
+    this._popCapacity = undefined;
+    this._prio = undefined;
+    this._swap = undefined;
+    this._fx = undefined;
+    this._made = undefined;
+    this._hideFogged = undefined;
+    this._normalDamage = undefined;
+    this._blastImmune = undefined;
+    this._blastTiers = undefined;
+    this._blastMax = undefined;
+    this._aeDelay = undefined;
+    this._clones = undefined;
+    this._heal = undefined;
+    this._dec = undefined;
+    this._rtz = undefined;
+    this._maxAtk = undefined;
+    this._fixedR = undefined;
+    this._cbm = undefined;
+    this._src = undefined;
+    this._props = undefined;
+    this._presence = undefined;
+    this._modeKinds = undefined;
+    this._footprint = undefined;
+    this._cinematicExtents = undefined;
+    this._boxHalf = undefined;
+    this._hardExt = undefined;
+    this._obstacleCircle = undefined;
+    this._laneLayers = undefined;
+    this._laneExt = undefined;
+    this._decideConstants = undefined;
+    this._craft = undefined;
+    this._riderIcon = undefined;
+    this._highlight = undefined;
+    this._healRanges = undefined;
+    this._wingV = undefined;
+    this._landBeh = undefined;
+    this._landMade = undefined;
+    this._imposing = undefined;
+    this._fogs = undefined;
+    this._dmgTrack = undefined;
+    this._demolition = undefined;
+    this._basePart = undefined;
+    this._barred = undefined;
+    this._sfKind = undefined;
+    this._sfClass = undefined;
+    this._sfArch = undefined;
+    this._sfFlight = undefined;
+    this._sfSquadSize = undefined;
+    this._sfLengthM = undefined;
+    this._sfSpeedScale = undefined;
+    this._sfModelMetres = undefined;
+    this._sbfProfile = undefined;
+    this._sbfRoleProfile = undefined;
+    this._fly = undefined;
   }
   raw(k) {
     if (sealed) {
@@ -292,6 +362,20 @@ export const db = {
   },
   faction(name) {
     return name ? sealedLookup(factionNames, this.factions, name) : undefined;
+  },
+  // A type made after loading, `name` deriving from `base` (as a Variant_Of_Existing_Type does) with `props` of its
+  // own: the Starfighter modes' named aces (sffactions.js). Once made, it stays.
+  derive(name, base, props = {}) {
+    const key = name.trim().toUpperCase();
+    if (this.types.has(key)) return this.types.get(key);
+    const t = new ObjType(base.tag, name);
+    t.parent = base;
+    for (const [k, v] of Object.entries(props)) t.props.set(k.toLowerCase(), [String(v)]);
+    this.types.set(key, t);
+    this.typesByCrc.set(crc32(key), t);
+    // (a name looked up before it was made is remembered as missing)
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
+    return t;
   },
   t(id) {
     if (!id) return '';

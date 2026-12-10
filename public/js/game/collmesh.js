@@ -29,6 +29,27 @@ export function shapeOf(model) {
   return meshSet(model, shapeCache, mesh => !mesh.collision && !mesh.hidden && !/SHADOW|LIGHT|_ALT[1-9]|SHIELD|STEALTH/i.test(mesh.name || ''));
 }
 
+const solidCache = new WeakMap();
+
+// Every solid surface a pilot can see and should bump into: the visible hull (EaW often flags the render mesh itself
+// as the collision mesh) plus any separate collision shells, without shadows, light cards, shields or blast decals.
+export function solidOf(model) {
+  return meshSet(
+    model,
+    solidCache,
+    mesh => !mesh.hidden && !/(^|[\s_-])(SHADOW|LIGHT|LIGHTS|BLAST|SHIELD|STEALTH)($|[\s_-\d])|_ALT[1-9]/i.test(mesh.name || '')
+  );
+}
+
+// Makes the solid and collision shapes of `models` now (each is made once, on its first use otherwise).
+export function warmSolids(models) {
+  for (const m of models)
+    if (m && m.meshes) {
+      solidOf(m);
+      collisionOf(m);
+    }
+}
+
 function meshSet(model, store, keep) {
   if (!model) return null;
   if (store.has(model)) return store.get(model);
@@ -155,6 +176,60 @@ export function collisionBoxOf(model) {
   return out;
 }
 
+// A float32 as a uint32 that sorts as the float does (with -0 as +0, which compare equal).
+const keyF = new Float32Array(1),
+  keyU = new Uint32Array(keyF.buffer);
+function sortKey(v) {
+  keyF[0] = v + 0;
+  const u = keyU[0];
+  return (u & 0x80000000 ? ~u : u | 0x80000000) >>> 0;
+}
+
+// Sorts order[lo, hi) by key[order[i]], keeping the order of equal keys: the order a stable sort by the float gives.
+function stableSortBy(order, lo, hi, key, tmp, counts) {
+  const n = hi - lo;
+  if (n < 64) {
+    for (let i = lo + 1; i < hi; i++) {
+      const v = order[i],
+        k = key[v];
+      let j = i - 1;
+      while (j >= lo && key[order[j]] > k) {
+        order[j + 1] = order[j];
+        j--;
+      }
+      order[j + 1] = v;
+    }
+    return;
+  }
+  let src = order,
+    dst = tmp,
+    so = lo,
+    dO = 0;
+  for (let shift = 0; shift < 32; shift += 8) {
+    counts.fill(0);
+    for (let i = 0; i < n; i++) counts[(key[src[so + i]] >>> shift) & 255]++;
+    // (a byte every key shares sorts nothing)
+    if (counts[(key[src[so]] >>> shift) & 255] === n) continue;
+    let sum = 0;
+    for (let b = 0; b < 256; b++) {
+      const c = counts[b];
+      counts[b] = sum;
+      sum += c;
+    }
+    for (let i = 0; i < n; i++) {
+      const v = src[so + i];
+      dst[dO + counts[(key[v] >>> shift) & 255]++] = v;
+    }
+    const s = src,
+      o = so;
+    src = dst;
+    so = dO;
+    dst = s;
+    dO = o;
+  }
+  if (src !== order) order.set(src.subarray(so, so + n), lo);
+}
+
 function build(list) {
   const n = list.length,
     T = new Float32Array(n * 9),
@@ -165,6 +240,42 @@ function build(list) {
     order[i] = i;
     for (let k = 0; k < 3; k++) cen[i * 3 + k] = (t[k] + t[3 + k] + t[6 + k]) / 3;
   });
+  const keys = [0, 1, 2].map(ax => {
+      const K = new Uint32Array(n);
+      for (let i = 0; i < n; i++) K[i] = sortKey(cen[i * 3 + ax]);
+      return K;
+    }),
+    tmp = new Int32Array(n),
+    counts = new Int32Array(256);
+  // each triangle's own box (lowest x, y, z, then highest)
+  const TB = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) {
+    const o = i * 9,
+      b = i * 6;
+    let x0 = Infinity,
+      y0 = Infinity,
+      z0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity,
+      z1 = -Infinity;
+    for (let v = 0; v < 9; v += 3) {
+      const x = T[o + v],
+        y = T[o + v + 1],
+        z = T[o + v + 2];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    TB[b] = x0;
+    TB[b + 1] = y0;
+    TB[b + 2] = z0;
+    TB[b + 3] = x1;
+    TB[b + 4] = y1;
+    TB[b + 5] = z1;
+  }
   const box = [],
     left = [],
     right = [],
@@ -179,18 +290,13 @@ function build(list) {
       y1 = -Infinity,
       z1 = -Infinity;
     for (let i = lo; i < hi; i++) {
-      const o = order[i] * 9;
-      for (let v = 0; v < 9; v += 3) {
-        const x = T[o + v],
-          y = T[o + v + 1],
-          z = T[o + v + 2];
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-        if (z < z0) z0 = z;
-        if (z > z1) z1 = z;
-      }
+      const b = order[i] * 6;
+      if (TB[b] < x0) x0 = TB[b];
+      if (TB[b + 1] < y0) y0 = TB[b + 1];
+      if (TB[b + 2] < z0) z0 = TB[b + 2];
+      if (TB[b + 3] > x1) x1 = TB[b + 3];
+      if (TB[b + 4] > y1) y1 = TB[b + 4];
+      if (TB[b + 5] > z1) z1 = TB[b + 5];
     }
     box.push(x0, y0, z0, x1, y1, z1);
     left.push(-1);
@@ -199,9 +305,7 @@ function build(list) {
     count.push(hi - lo);
     if (hi - lo > 4) {
       const ax = x1 - x0 >= y1 - y0 && x1 - x0 >= z1 - z0 ? 0 : y1 - y0 >= z1 - z0 ? 1 : 2;
-      const part = order.subarray(lo, hi),
-        sorted = Array.from(part).sort((a, b) => cen[a * 3 + ax] - cen[b * 3 + ax]);
-      part.set(sorted);
+      stableSortBy(order, lo, hi, keys[ax], tmp, counts);
       const mid = (lo + hi) >> 1;
       count[id] = 0;
       left[id] = make(lo, mid);
@@ -275,6 +379,101 @@ export function meshHit(C, ox, oy, oz, dx, dy, dz) {
     }
   }
   return best <= 1 ? best : -1;
+}
+
+export function meshHitNormal(C, ox, oy, oz, dx, dy, dz, outNormal) {
+  const { T, order, box, left, right, first, count } = C,
+    stack = _stack;
+  let best = 2,
+    bestTri = -1,
+    sp = 0;
+  stack[sp++] = 0;
+  const ix = 1 / (dx || 1e-12),
+    iy = 1 / (dy || 1e-12),
+    iz = 1 / (dz || 1e-12);
+  while (sp) {
+    const id = stack[--sp],
+      b = id * 6;
+    let t0 = 0,
+      t1 = best,
+      a = (box[b] - ox) * ix,
+      c = (box[b + 3] - ox) * ix;
+    if (a > c) {
+      const s = a;
+      a = c;
+      c = s;
+    }
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    a = (box[b + 1] - oy) * iy;
+    c = (box[b + 4] - oy) * iy;
+    if (a > c) {
+      const s = a;
+      a = c;
+      c = s;
+    }
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    a = (box[b + 2] - oz) * iz;
+    c = (box[b + 5] - oz) * iz;
+    if (a > c) {
+      const s = a;
+      a = c;
+      c = s;
+    }
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (!(t0 <= t1) || t0 > 1) continue;
+    if (left[id] >= 0) {
+      stack[sp++] = left[id];
+      stack[sp++] = right[id];
+      continue;
+    }
+    for (let i = first[id], e = first[id] + count[id]; i < e; i++) {
+      const o = order[i] * 9;
+      const t = triangle(T, o, ox, oy, oz, dx, dy, dz);
+      if (t >= 0 && t < best) {
+        best = t;
+        bestTri = o;
+      }
+    }
+  }
+  if (best > 1 || bestTri < 0) return -1;
+  if (outNormal) {
+    const ax = T[bestTri],
+      ay = T[bestTri + 1],
+      az = T[bestTri + 2];
+    const e1x = T[bestTri + 3] - ax,
+      e1y = T[bestTri + 4] - ay,
+      e1z = T[bestTri + 5] - az;
+    const e2x = T[bestTri + 6] - ax,
+      e2y = T[bestTri + 7] - ay,
+      e2z = T[bestTri + 8] - az;
+    let nx = e1y * e2z - e1z * e2y,
+      ny = e1z * e2x - e1x * e2z,
+      nz = e1x * e2y - e1y * e2x;
+    const nl = Math.hypot(nx, ny, nz);
+    if (nl > 1e-9) {
+      nx /= nl;
+      ny /= nl;
+      nz /= nl;
+      // Ensure the surface normal always faces back against the incoming ray.
+      if (nx * dx + ny * dy + nz * dz > 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+      outNormal.x = nx;
+      outNormal.y = ny;
+      outNormal.z = nz;
+    } else {
+      const rl = Math.hypot(dx, dy, dz) || 1;
+      outNormal.x = -dx / rl;
+      outNormal.y = -dy / rl;
+      outNormal.z = -dz / rl;
+    }
+  }
+  return best;
 }
 const _stack = new Int32Array(256);
 function triangle(T, o, ox, oy, oz, dx, dy, dz) {
