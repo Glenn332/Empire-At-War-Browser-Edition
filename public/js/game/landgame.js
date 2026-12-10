@@ -4804,6 +4804,7 @@ export class LandGame {
       players: [],
       teamFactions: [],
       campaign: cb.campaignName,
+      ...(cb.difficulty ? { difficulty: cb.difficulty } : {}),
       restore: cb.galaxy,
       result: this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [] }
     });

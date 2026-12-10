@@ -1810,7 +1810,15 @@ class Game {
       mpBattleParent().mpBattles.returned(result);
       return;
     }
-    stageStart({ mode: 'galactic', players: [], teamFactions: [], campaign: cb.campaignName, restore: galaxy || cb.galaxy, result });
+    stageStart({
+      mode: 'galactic',
+      players: [],
+      teamFactions: [],
+      campaign: cb.campaignName,
+      ...(cb.difficulty ? { difficulty: cb.difficulty } : {}),
+      restore: galaxy || cb.galaxy,
+      result
+    });
   }
 
   tacticalCredits() {

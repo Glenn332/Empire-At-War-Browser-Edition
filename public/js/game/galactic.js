@@ -3377,6 +3377,8 @@ export class GalacticGame {
         planet: b.p,
         planetType: pl.type.name,
         campaignName: g.campaign.name,
+        // the galaxy is rebuilt from this record after the battle, so it keeps the chosen difficulty
+        difficulty: this.setup.difficulty,
         galaxy: snap,
         storyPlots,
         autoResolve: this.autoResolveFor(b),
@@ -3678,6 +3680,8 @@ export class GalacticGame {
         planet: b.p,
         planetType: pl.type.name,
         campaignName: g.campaign.name,
+        // the galaxy is rebuilt from this record after the battle, so it keeps the chosen difficulty
+        difficulty: this.setup.difficulty,
         galaxy: snap,
         storyPlots,
         galacticPerceptions: this.galacticPerceptions(b),

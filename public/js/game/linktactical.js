@@ -158,6 +158,7 @@ export function linkedTacticalSetup(game, request) {
       planet: p.index,
       planetType: p.type.name,
       campaignName: g.campaign.name,
+      difficulty: game.setup.difficulty,
       galaxy: snapshotGalaxy(g),
       sides: owners,
       storyPlots,
