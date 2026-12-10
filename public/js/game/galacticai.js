@@ -14,7 +14,7 @@ import { planetIncome, playerIncome, fiscalCycleSeconds, orbitFleets } from './g
 import { relation } from './galacticrelation.js';
 import { blackMarketItems } from './blackmarket.js';
 import { antiStealth } from './galacticdetect.js';
-import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
+import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { retainsResidualInfluence, surfaceReachable } from './galacticpolitics.js';
 
 const KEYS = new Map(),
@@ -224,7 +224,7 @@ export function galacticControllerName(game, player) {
 }
 
 export function galacticTargetMatches(game, player, planet, bits) {
-  if (planet.background || planet.destroyed || planet.restricted || (game.galaxy.autoReveal === false && !planet.revealed && !game.galaxy.humans)) return false;
+  if (planet.background || planet.destroyed || planet.restricted || (game.galaxy.autoReveal === false && !planetRevealed(planet) && !game.galaxy.humans)) return false;
   // (in multiplayer the story's reveal state is the humans' map: AI opponents still see the whole galaxy)
   if (key(planet.owner) === key(player.faction)) return !!(bits & 1);
   const faction = db.faction(planet.owner);

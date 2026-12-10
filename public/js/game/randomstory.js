@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { planetRevealed } from './planetstats.js';
 import { simRandom } from './simrandom.js';
 import { relation } from './galacticrelation.js';
 import { groundLevel } from './galacticproduction.js';
@@ -46,7 +47,7 @@ function setup(local) {
 
 function objectLists(g, local) {
   const mine = o => key(o) === key(local),
-    known = p => g.autoReveal !== false || !!p.revealed;
+    known = p => g.autoReveal !== false || planetRevealed(p);
   const lists = { myPlanets: [], otherPlanets: [], myHeroes: [], otherHeroes: [] };
   for (const p of g.planets) {
     if (p.background) continue;

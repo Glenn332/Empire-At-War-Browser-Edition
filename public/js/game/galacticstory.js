@@ -34,7 +34,7 @@ import { playScriptMusic, startStrategicMusic } from './galacticmusic.js';
 import { galacticStoryReward } from './storyrewards.js';
 import { aidebug as D, who, group, nameOf } from '../aidebug.js';
 import { flashSpawned, tutorialFx } from './tutorialrewards.js';
-import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
+import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 
@@ -1258,7 +1258,7 @@ export class GalacticStoryHost extends StoryPlots {
         Is_Planet_Destroyed: () => !!p.destroyed,
         Is_Corrupted: () => (p.currentCorruption ?? -1) !== -1,
         Get_Is_Planet_AI_Usable: () =>
-          !p.background && !p.destroyed && !p.restricted && (this.game.galaxy.autoReveal !== false || !!p.revealed),
+          !p.background && !p.destroyed && !p.restricted && (this.game.galaxy.autoReveal !== false || planetRevealed(p)),
         Change_Owner: owner => {
           if (owner?.__faction) {
             const old = planetFactionChange(this.game, p, owner.__faction);
