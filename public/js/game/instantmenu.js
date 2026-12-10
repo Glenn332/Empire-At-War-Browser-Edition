@@ -1,3 +1,4 @@
+import { helloRefusal } from './mathcheck.js';
 import { db, factionColor } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { contentNow } from '../content.js';
@@ -1031,8 +1032,9 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         const i = players.findIndex(p => p.kind === 'human' && p.peer === from),
           s = players[i];
         if (m.k === 'hello') {
-          if (m.version !== mp.version || m.data !== mp.data) {
-            net.send(from, { k: 'refuse', why: "Your game version or game data differs from the host's." });
+          const refusal = helloRefusal(m, mp.data, mp.version);
+          if (refusal) {
+            net.send(from, { k: 'refuse', why: refusal });
             setTimeout(() => net.kick(from), 300);
             return;
           }

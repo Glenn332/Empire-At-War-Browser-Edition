@@ -24,6 +24,7 @@ import { contentNow } from '../content.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackSave } from './savegame.js';
 import { inApp } from '../platform.js';
+import { browserMath, helloRefusal } from './mathcheck.js';
 import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
 
 const T = (id, fallback) => {
@@ -63,6 +64,8 @@ export function dataFingerprint() {
   }
   return (h >>> 0).toString(16) + ':' + db.types.size;
 }
+
+export { browserMath, helloRefusal };
 
 export function inviteLink(gameId, kind = 'internet') {
   const u = inApp() ? new URL('play.html', SITE + '/') : new URL(location.pathname, location.origin);
@@ -1294,8 +1297,9 @@ async function openStaging(args) {
     track('message', (from, m) => {
       const i = slots.findIndex(s => s.kind === 'human' && s.peer === from);
       if (m.k === 'hello') {
-        if (m.version !== version || m.data !== data) {
-          net.send(from, { k: 'refuse', why: "Your game version or game data differs from the host's." });
+        const refusal = helloRefusal(m, data, version);
+        if (refusal) {
+          net.send(from, { k: 'refuse', why: refusal });
           setTimeout(() => net.kick(from), 300);
           return;
         }
@@ -1380,7 +1384,7 @@ async function openStaging(args) {
         if (m.wrong) addChat('', T('TEXT_BAD_PASSWORD', 'The password is not right.'));
         askPassword().then(pw => {
           if (pw === null) leave(null);
-          else net.send(0, { k: 'hello', name, version, data, password: pw });
+          else net.send(0, { k: 'hello', name, version, data, math: browserMath(), password: pw });
         });
       } else if (m.k === 'kicked') leave('The host removed you from the game.');
       else if (m.k === 'hot' && m.setup) {
@@ -1406,7 +1410,7 @@ async function openStaging(args) {
       }
     });
     // said again until the host answers: a hot-join host may still be loading its battle
-    const hello = () => net.send(0, { k: 'hello', name, version, data, ...(password ? { password } : {}) });
+    const hello = () => net.send(0, { k: 'hello', name, version, data, math: browserMath(), ...(password ? { password } : {}) });
     hello();
     const helloAgain = setInterval(hello, 4000);
     track('message', () => clearInterval(helloAgain));

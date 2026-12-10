@@ -1,3 +1,5 @@
+// first: the battle math must be the same on every computer (see detmath.js)
+import './detmath.js';
 import { tacticalIntro } from './game/tacticalintro.js';
 import { cheatsAllowed, applyBattlePopulation } from './game/cheats.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
@@ -3544,11 +3546,11 @@ async function boot() {
       showMessage('Could not join: ' + e.message);
       return;
     }
-    const { dataFingerprint } = await import('./game/multiplayer.js');
+    const { dataFingerprint, browserMath } = await import('./game/multiplayer.js');
     const setup = await new Promise(res => {
       // asked again until the host has let this page in
       const ask = () => {
-        S.send(0, { k: 'hello', name: mpName(), data: dataFingerprint() });
+        S.send(0, { k: 'hello', name: mpName(), data: dataFingerprint(), math: browserMath() });
         S.send(0, { k: 'sh-hello' });
       };
       const again = setInterval(ask, 1000);

@@ -1,3 +1,4 @@
+import '../detmath.js';
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
