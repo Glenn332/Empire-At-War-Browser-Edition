@@ -200,8 +200,11 @@ function barred(galaxy, fleet, to) {
   const planet = galaxy.planets[to];
   if (!planet?.restricted) return false;
   const owner = galaxy.players.find(p => p.faction === fleet.owner);
-  // multiplayer humans carry an AI type name ("Human"), so ask who is human instead of reading owner.ai
-  return !!owner && (galaxy.humans ? isHumanFaction(galaxy, fleet.owner) : !owner.ai) && !galaxy.storyEntry?.(fleet, planet);
+  // Humans can carry an AI type name: "Human" in multiplayer, the campaign's human type (such as "ScriptableHuman") in a
+  // story campaign. So ask who is human instead of reading owner.ai alone.
+  if (!owner) return false;
+  const human = galaxy.humans ? isHumanFaction(galaxy, fleet.owner) : !owner.ai || /human/i.test(owner.ai);
+  return human && !galaxy.storyEntry?.(fleet, planet);
 }
 
 function validPath(galaxy, from, to, path) {

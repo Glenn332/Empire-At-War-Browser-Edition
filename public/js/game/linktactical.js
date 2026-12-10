@@ -115,13 +115,25 @@ export function linkedTacticalSetup(game, request) {
   // it to the attacker's forces, and mission scripts find it without spawning it (AotR's Endor: Rogue Squadron for the
   // Rebels, the E_TIE_Defender_S scout for the Empire). One already in the attacking fleet is not doubled.
   // A hero company flies as its own ship in space (Boba_Fett_Team is Slave_I there), so that ship counts as the hero too.
+  // A company whose units include the hero brings it as well (Tyber_Zann_Team_No_Peacebringer is Tyber_Zann_Passenger
+  // on the ground at Bespin).
   const heroType = db.type(request.hero || ''),
-    heroShip = space && heroType ? companySpaceForm(heroType) : null;
+    heroShip = space && heroType ? companySpaceForm(heroType) : null,
+    holds = name =>
+      db
+        .type(name || '')
+        ?.list('Company_Units')
+        .some(n => key(n) === key(request.hero));
   if (
     request.sandbox &&
     request.hero &&
     !attacker.units.some(
-      u => key(u.type) === key(request.hero) || key(u.company) === key(request.hero) || (heroShip && key(u.type) === key(heroShip.name))
+      u =>
+        key(u.type) === key(request.hero) ||
+        key(u.company) === key(request.hero) ||
+        (heroShip && key(u.type) === key(heroShip.name)) ||
+        holds(u.type) ||
+        holds(u.company)
     )
   )
     attacker.units.push({ gid: 'hero', type: request.hero, markerId: -1, pathfinder: false });
@@ -168,6 +180,9 @@ export function linkedTacticalSetup(game, request) {
       planetOwner: defender.weapons?.length ? defending : null,
       planetWeapons: defender.weapons || [],
       globalValues: game.globalValues?.() || {},
+      // a story battle is fought inside the campaign too, so its AI scripts read galactic values as in any battle
+      // (FundTacticalStructures funds the Empire at Bespin from Land_Tactical_Budget_Clamped)
+      galacticPerceptions: game.galacticPerceptions?.({ p: p.index }) || {},
       abilityOverrides: campaignPowers(g.players),
       // the players of a story battle are the campaign's own, with their galactic credits
       treasury: game.tacticalTreasury?.({ attacker: request.attacker, defender: request.defender, p: p.index }) || null,

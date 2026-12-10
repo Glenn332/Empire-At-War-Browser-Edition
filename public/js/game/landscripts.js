@@ -7,6 +7,7 @@ import { bombingRun, orbitalBombard, garrison, ungarrison, canGarrison } from '.
 import { bribeCost, setSide as changeSide } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
+import { remember } from './campaignland.js';
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const power = q =>
@@ -154,6 +155,10 @@ class LandView {
     this.markersAt = undefined;
     this.markerList = [];
     this.heldPoints = new WeakSet();
+    // Squads a script spawned whose models are still loading. The original makes a spawned unit whole at once, so
+    // the script's own searches find it straight away (Dathomir's intro spawns Tyber Zann, then looks him up with
+    // Find_First_Object in the same step).
+    this.spawned = [];
   }
   scriptMarkers() {
     const w = this.w,
@@ -272,6 +277,10 @@ class LandView {
       // Neutral objects count too: the engine's object searches see every owner, and story scripts find neutral
       // characters this way (Find_First_Object("UMP_Chewbacca") on Kessel).
       this.list = this.w.squads.filter(q => q.members.length && !q.arriving);
+      if (this.spawned.length) {
+        this.spawned = this.spawned.filter(q => !q.dead && q.forming && !this.w.squads.includes(q));
+        this.list.push(...this.spawned);
+      }
     }
     return this.list;
   }
@@ -518,6 +527,7 @@ export class LandScripts {
       cmd: s.cmd(),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
+      spawnFromPool: (t, p, at) => s.spawnFromPool(t, p, at),
       grantUpgrade: (t, p) => game.world.grant(p.id, t),
       targetThing: t => (t.unit && t.unit.squad ? t.unit.squad : t.site ? s.view.site(t.site) : t.point ? s.view.point(t.point) : null)
     }).catch(e => {
@@ -579,6 +589,9 @@ export class LandScripts {
         } else for (const q of l) march(w, q, x, y, !!attack);
       },
       attack: (us, t) => {
+        // A target a script has just spawned is still loading; the original has it whole at once, so the attack
+        // waits for it rather than turning into a walk to its spot (Silri's attack on the governor at Dathomir).
+        if (later(t, () => this.cmd().attack(us, t))) return;
         const all = squads(us).filter(q => !later(q, () => this.cmd().attack([q], t))),
           // an attack on a unit of its own team (a plan sending a task force to a friendly structure) is an attack-move
           // to it: closing on a target it will never shoot would leave the squad pressing into it for good
@@ -784,15 +797,39 @@ export class LandScripts {
     const o = w.isOpen(at.x, at.y) ? at : w.nearestOpen(at.x, at.y) || at;
     const hostile = !!player && player === w.hostilePlayer;
     w.spawning = null;
-    w.spawn(type.name, o.x, o.y, 0, hostile ? w.wild : player.id).catch(e => console.warn('script spawn', type.name, e));
+    const done = w.spawn(type.name, o.x, o.y, 0, hostile ? w.wild : player.id).catch(e => console.warn('script spawn', type.name, e));
     const made = w.spawning || [],
       q = made[0],
       by = this.host?.current?.e;
     if (q) q.scriptPosition = { x: o.x, y: o.y, z: at.z, preserveFormation: true };
     if (hostile) for (const s of made) s.native = true;
     if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by, made);
+    if (made.length && this.view) {
+      this.view.spawned.push(...made);
+      this.view.refresh();
+      done.then(() => this.view.refresh());
+    }
     if (all) return made.slice();
     return q || null;
+  }
+
+  // Spawn_From_Reinforcement_Pool on land. The pool is the side's waiting reinforcements: in a story battle, the
+  // companies that did not land first (Urai Fen at Bespin, where the intro takes him out of the pool beside Tyber).
+  // The company leaves the pool and stands at the spot at once, and the campaign keeps it as that company.
+  spawnFromPool(type, player, at) {
+    const g = this.game,
+      w = g.world,
+      rd = player && w.ready[player.id],
+      same = t => t && t.name.toUpperCase() === type.name.toUpperCase(),
+      i = rd ? rd.findIndex(same) : -1;
+    if (i < 0) return null;
+    rd.splice(i, 1);
+    const book = g.invasionBook,
+      record = book?.waiting.find(r => r.side === player.id && same(r.type));
+    if (record) book.waiting.splice(book.waiting.indexOf(record), 1);
+    const made = this.spawnNow(type, player, at, true) || [];
+    if (record && made.length) remember(book, record.gid, made[0]);
+    return made;
   }
 
   perceive(p, name, e) {

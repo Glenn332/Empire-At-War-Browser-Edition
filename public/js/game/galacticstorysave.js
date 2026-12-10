@@ -124,6 +124,13 @@ function describeObject(host, o) {
     };
   }
   if (o.__force) return { k: 'fl', o: (o.__objects || []).map(x => describeObject(host, { __object: x })) };
+  if (o.__moveBlock)
+    return {
+      k: 'mb',
+      o: o.__moveBlock.objects.map(x => describeObject(host, { __object: x })),
+      to: o.__moveBlock.to,
+      born: o.__moveBlock.born
+    };
   if (o.__type) return { k: 'ty', n: o.__type.name };
   if (o.__faction !== undefined) return { k: 'pc', n: o.__faction };
   if (o.__pos) return { k: 'ps', x: o.x, y: o.y, z: o.z };
@@ -220,6 +227,12 @@ function resolveObject(host, d) {
       return host.position(d.x, d.y, d.z);
     case 'fl':
       return host.fleet(d.o.map(x => resolveObject(host, x)));
+    case 'mb':
+      return host.moveBlock(
+        d.o.map(x => resolveObject(host, x)?.__object).filter(o => o && !o.dead),
+        d.to,
+        d.born
+      );
     case 'wt': {
       const list = host.weightedTypes.Create();
       for (const [name, w] of d.it) list.Add_Type(name, w);

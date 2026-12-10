@@ -41,7 +41,7 @@ function staysInTransport(t) {
   return inner.length ? inner.every(stays) : stays(t);
 }
 
-function remember(book, gid, squad) {
+export function remember(book, gid, squad) {
   const squads = squad ? squad.mates || [squad] : [];
   book.companies.set(gid, squads);
   takeUnitName(squads, book.names?.get(gid));

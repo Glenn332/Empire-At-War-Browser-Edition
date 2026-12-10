@@ -101,17 +101,21 @@ export function raiseGround(g, pl, owner) {
   return fleet;
 }
 
-export function canLand(g, fleet, p, { raid = false } = {}) {
+// story: the landing a story's INVADE_PLANET orders. It goes ahead on a planet the story closed to invasion and past
+// enemies in orbit, as a raid does (Bespin in the Zann campaign is closed until Tyber Zann and Urai Fen are both in
+// orbit, and then invaded for you, even with an Imperial shuttle waiting there)
+export function canLand(g, fleet, p, { raid = false, story = false } = {}) {
   const pl = g.planets[p];
   return (
     !!pl &&
     !pl.background &&
-    (pl.owner === fleet.owner || pl.invasionEnabled !== false) &&
+    (pl.owner === fleet.owner || story || pl.invasionEnabled !== false) &&
     surfaceReachable(pl) &&
     fleet.planet === p &&
     !fleet.leg &&
     fleet.units.some(u => carriedCompany(u) && planetAllowsCompany(pl, carriedCompany(u))) &&
     (raid ||
+      story ||
       (!(pl.station && hostile(fleet.owner, pl.stationOwner || pl.owner)) &&
         !g.fleets.some(f => f !== fleet && f.planet === p && !f.leg && f.units.length && !hidden(f) && hostile(fleet.owner, f.owner))))
   );

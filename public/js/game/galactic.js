@@ -3624,9 +3624,9 @@ export class GalacticGame {
     return !!this.battles.invade(p, owner, former, units);
   }
 
-  land(fleet, p, { records = null, raid = false } = {}) {
+  land(fleet, p, { records = null, raid = false, story = false } = {}) {
     const chosen = records ? fleet.units.filter(u => records.includes(u)) : fleet.units;
-    if (this.busy || fleet.owner !== this.me || !canLand(this.galaxy, fleet, p, { raid })) return false;
+    if (this.busy || fleet.owner !== this.me || !canLand(this.galaxy, fleet, p, { raid, story })) return false;
     const pl = this.galaxy.planets[p],
       troops = invasionForces(this.galaxy, p, fleet.owner).filter(({ gid }) => {
         const [fi, ui] = gid.split(':').map(Number);

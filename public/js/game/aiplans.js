@@ -795,6 +795,20 @@ export class Plans {
   endSelection() {
     this.pass = null;
   }
+  // Prevent_AI_Usage takes a unit a plan already holds out of that plan, so the AI no longer uses it at all. In the
+  // original the mission script starts before the AI's first plans, so its guards are never taken; here the first
+  // plans can run first (Bespin's point guards were already in a defensive rush when the script marked them).
+  letGo(e) {
+    const inst = e && e.aiPlan;
+    if (!inst) return;
+    e.aiPlan = null;
+    unset(e);
+    for (const f of inst.forces || []) f.units = f.units.filter(x => x !== e);
+    for (const list of inst.staffed ? inst.staffed.values() : []) {
+      const i = list.indexOf(e);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
   unheld(e, ai, o = {}) {
     return !!o.all || !e.aiPlan || e.aiPlan.state === 'over' || this.open(e, ai);
   }

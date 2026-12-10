@@ -5866,6 +5866,9 @@ export class LandWorld {
     const soak = Math.min(u.shield, amount);
     u.shield -= soak;
     u.health -= amount - soak;
+    // Set_Cannot_Be_Killed: the unit still takes damage but keeps a sliver of health, as in space (Bespin's refineries,
+    // a gas droid emptying at the shuttle, IG-88 at the server, Tyber at a guard outpost)
+    if (u.cannotDie && u.health < 1) u.health = Math.min(1, u.maxHealth || 1);
     u.lastHit = this.time;
     this.trackDamage(u, amount, from);
     if (this.onHurt && amount > 0) this.onHurt(u, from, amount);

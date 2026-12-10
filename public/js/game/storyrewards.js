@@ -217,7 +217,7 @@ export function galacticStoryReward(host, e) {
           key(f.owner) === key(owner) &&
           f.units.some(u => u.carries && (!present(p[1]) || key((u.carries || u.type).name) === key(p[1])))
       );
-      if (fleet) game.invadeFrom?.(fleet, q.index) ?? game.land?.(fleet, q.index);
+      if (fleet) game.invadeFrom?.(fleet, q.index) ?? game.land?.(fleet, q.index, { story: true });
       return true;
     }
     case 'POSITION_CAMERA':

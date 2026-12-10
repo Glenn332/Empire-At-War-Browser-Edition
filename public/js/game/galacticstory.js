@@ -90,9 +90,11 @@ const memberNames = holder => {
   }
   return names;
 };
+// Event parameter lists are separated by commas or spaces, as the original reads them
+// (Underworld_ActII_M06_Start names its two heroes with a space between them).
 const split = s =>
   String(s || '')
-    .split(',')
+    .split(/[\s,]+/)
     .map(s => s.trim())
     .filter(Boolean);
 
@@ -1719,13 +1721,25 @@ export class GalacticStoryHost extends StoryPlots {
         fleet.owner,
         'fleet of ' + group([...records]) + (from !== to.index ? ' from ' + nameOf(g.planets[from]) : '') + ' to ' + nameOf(to)
       );
-    const born = g.time || 0,
+    return this.moveBlock(
+      objects.filter(o => !o.dead),
+      to.index,
+      g.time || 0,
+      fleet
+    );
+  }
+  // The block a fleet's Move_To hands BlockOnCommand. It is saved with the thread that waits on it, so a game saved
+  // while a scripted fleet is under way (Thrawn's attacks on Saleucami and Ryloth) waits on the same move after a load.
+  moveBlock(objects, to, born, fleet = null) {
+    const g = this.game.galaxy,
+      records = new Set(objects.map(o => o.record || o)),
       holders = () => g.fleets.filter(f => f.units.some(u => records.has(u) && !u.dead));
-    const arrived = () => holders().some(f => !f.leg && f.planet === to.index),
-      gone = () => !holders().some(f => f.leg || f.planet === to.index || f === fleet);
+    const arrived = () => holders().some(f => !f.leg && f.planet === to),
+      gone = () => !holders().some(f => f.leg || f.planet === to || f === fleet);
     return {
       __wrap: true,
       __name: 'Block',
+      __moveBlock: { objects, to, born },
       Is_Valid: () => true,
       IsFinished: () => (g.time || 0) > born && (arrived() || gone()),
       Result: () => arrived()
@@ -2588,8 +2602,14 @@ export class GalacticStoryHost extends StoryPlots {
         inst.running = thread;
         const result = vm.resume(thread, thread.arg);
         inst.running = null;
-        if (result.error) throw new Error(result.error);
-        if (result.done || result.value === false) {
+        if (result.error?.includes('@@need')) throw new Error(result.error);
+        // An error in a thread the script made with Create_Thread ends that thread only, as in a battle: the
+        // script and its other threads go on (Thrawn_Attacks_Saleucami failing must not stop Story_Mode_Service).
+        if (result.error) {
+          this.errors.set(inst.name + ' (thread)', result.error);
+          console.error('Story script ' + inst.name + ' thread stopped: ' + result.error);
+        }
+        if (result.error || result.done || result.value === false) {
           vm.free(thread.ref);
           inst.threads.splice(inst.threads.indexOf(thread), 1);
         }

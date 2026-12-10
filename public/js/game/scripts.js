@@ -1149,6 +1149,7 @@ export class ScriptHost {
         }),
       Prevent_AI_Usage: on => {
         e.noAI = e.scriptNoAI = on !== false;
+        if (e.noAI) self.plans?.letGo(e);
       },
       Suspend_Locomotor: on =>
         whenFormed(() => {
@@ -1270,6 +1271,7 @@ export class ScriptHost {
         e.selectable = on !== false;
       },
       Despawn: () => {
+        if (e.passenger) return e.despawn(w);
         for (const u of e.isSquad ? e.fighters.slice() : [e]) w.removeUnit(u);
         if (!e.isSquad) w.handOverStation?.(e);
         if (e.isSquad) {
@@ -1835,6 +1837,11 @@ export class ScriptHost {
         p = this.inBattle(playerOf(vm.get(3, L)));
       const pool = p && (p.reinforcements || []),
         i = t && pool ? pool.findIndex(x => (x?.type || x) === t) : -1;
+      if (this.game.spawnFromPool) {
+        const made = t && at && p ? this.game.spawnFromPool(t, p, at) : null;
+        vm.push(made ? made.map(x => this.wrap(x)) : undefined, L);
+        return 1;
+      }
       if (!t || !at || !p || i < 0) {
         vm.push(undefined, L);
         return 1;

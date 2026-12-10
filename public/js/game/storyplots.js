@@ -23,9 +23,11 @@ const parameterText = v =>
         : v?.__faction
           ? v.__faction
           : String(v ?? '');
+// Event parameter lists are separated by commas or spaces, as the original reads them
+// (Underworld_ActII_M06_Start names its two heroes with a space between them).
 const split = s =>
   String(s || '')
-    .split(',')
+    .split(/[\s,]+/)
     .map(s => s.trim())
     .filter(Boolean);
 const prereqNames = s =>

@@ -47,6 +47,7 @@ export class ShipPassenger {
     this.abilities = [];
     this.selectable = false;
     this.passenger = true;
+    this.removed = false;
   }
   get x() {
     return this.carrier.x;
@@ -62,7 +63,18 @@ export class ShipPassenger {
   }
   get dead() {
     const c = this.carrier;
-    return !c || !!c.dead || (!!c.isSquad && !c.fighters.length);
+    return this.removed || !c || !!c.dead || (!!c.isSquad && !c.fighters.length);
+  }
+  // Despawn takes the passenger off its ship and leaves the ship (Carida's intro despawns the Tyber who came in his
+  // shuttle, as the Peacebringer takes his place)
+  despawn(world) {
+    this.removed = true;
+    const riders = world?.flagshipRiders,
+      list = riders?.get(this.carrier);
+    if (!list) return;
+    const i = list.indexOf(this.type);
+    if (i >= 0) list.splice(i, 1);
+    if (!list.length) riders.delete(this.carrier);
   }
   get player() {
     return this.carrier.player;
