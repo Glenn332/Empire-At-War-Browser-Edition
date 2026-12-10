@@ -57,11 +57,15 @@ export function galacticStoryReward(host, e) {
       return true;
     }
     case 'STORY_ELEMENT': {
+      // switches on a plot the campaign's plot list loaded (suspended) at the start; a name the list does not hold
+      // does nothing
       if (!present(p[0])) return true;
-      host
-        .readPlot(p[0] + '.xml', '', owner)
-        .then(plot => host.startPlot?.(plot))
-        .catch(error => host.errors.set(e.name, error.message));
+      const name = key(p[0] + '.xml'),
+        named = [...host.plots.values()].filter(q => key(q.name) === name),
+        plot = named.find(q => key(q.owner) === key(owner)) || named[0];
+      if (!plot) return true;
+      plot.active = true;
+      host.startPlot?.(plot);
       return true;
     }
     case 'REMOVE_UNIT': {

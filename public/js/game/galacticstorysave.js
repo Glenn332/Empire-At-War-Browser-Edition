@@ -508,7 +508,9 @@ export async function restoreStory(host, data) {
   for (const sp of data.plots) {
     const plot = [...host.plots.values()].find(p => key(p.name) === key(sp.name) && key(p.owner) === key(sp.owner));
     if (!plot) continue;
+    // a plot a save had switched on stays on, also one an older save loaded late that now reads as suspended
     if (sp.suspended) plot.active = false;
+    else if (plot.active === false) plot.active = true;
     for (const se of sp.events) {
       const e = plot.events.get(key(se.name));
       if (!e) continue;
