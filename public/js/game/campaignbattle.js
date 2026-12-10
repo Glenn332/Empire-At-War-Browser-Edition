@@ -616,10 +616,12 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   return book;
 }
 
+// A campaign side is its faction: a story script that allies it with another side (Make_Ally moves its player onto
+// that team, FoC's Kuat mission joins the Zann Consortium to the Rebels) does not leave its own side beaten.
+const onSide = (p, team) => p.team === team || (!!p.factionName && p.factionName === team.factionName);
 export function sideBeaten(w, team) {
-  for (const u of w.units)
-    if (!u.dead && u.player.team === team && u.player.id >= 0 && spaceVictoryRelevant(u.type)) return false;
-  for (const s of w.squads) if (!s.dead && s.player.team === team && s.player.id >= 0 && spaceVictoryRelevant(s.type)) return false;
+  for (const u of w.units) if (!u.dead && u.player.id >= 0 && onSide(u.player, team) && spaceVictoryRelevant(u.type)) return false;
+  for (const s of w.squads) if (!s.dead && s.player.id >= 0 && onSide(s.player, team) && spaceVictoryRelevant(s.type)) return false;
   return true;
 }
 export const spaceVictoryRelevant = t => t.bool('Victory_Relevant', false) || t.bool('Space_Victory_Relevant', false);
@@ -642,7 +644,7 @@ export function battleResult(w, book, cb, winnerTeam) {
   const attackers = new Set((cb.attacker.units || []).map(u => u.gid));
   for (const [gid, e] of book.entity) {
     const team = w.teams[attackers.has(gid) ? cb.attacker.team : cb.defender.team],
-      changedSides = !!team && w.teams.includes(e.player?.team) && e.player.team !== team;
+      changedSides = !!team && w.teams.includes(e.player?.team) && !onSide(e.player, team);
     if ((splitAlive(e) || e.retreated) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !e.retreated)) alive.push(gid);
   }
   const squadrons = new Map();

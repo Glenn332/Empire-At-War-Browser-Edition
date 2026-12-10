@@ -1248,9 +1248,12 @@ class Game {
       // a squadron has no model of its own (its fighters do), and the map's squadrons fight: Geonosis's X-wings
       if (!isSquadronType(o.type) && !getModelData(o.type.str('Space_Model_Name'))) continue;
       // In_Background only says where an object draws: a tactical superweapon placed on the map (AotR's Endor Death
-      // Star, far out behind the battle) is still a unit the mission's scripts find and fire
+      // Star, far out behind the battle) is still a unit the mission's scripts find and fire, and so is a selectable
+      // one (the Eclipse in its Kuat dock, which FoC's M12 finds with Find_First_Object and hands to the Empire)
       const scenery =
-        (o.type.bool('In_Background') && !isTacticalSuperweapon(o.type)) || o.type.bool('Is_Decoration') || !o.type.behaviors().size;
+        (o.type.bool('In_Background') && !isTacticalSuperweapon(o.type) && !o.type.behaviors().has('SELECTABLE')) ||
+        o.type.bool('Is_Decoration') ||
+        !o.type.behaviors().size;
       if (scenery) {
         if (!again) this.placeScenery(o);
         continue;
@@ -1853,7 +1856,8 @@ class Game {
       );
       return;
     }
-    const won = winner === this.human.team;
+    // in a campaign battle the winning side is a faction, which a story alliance may have moved the player away from
+    const won = winner === this.human.team || (!!this.setup.campaign && !!winner && winner.factionName === this.human.factionName);
     this.reportView?.finished(winner);
     const s = this.human.stats,
       t = this.world.time;
