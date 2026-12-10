@@ -33,6 +33,65 @@ export class TacticalMarker {
     return this.type.categories();
   }
 }
+// A hero aboard a ship in space (Attach_To_Flagship_During_Space_Battle) is still an object of its own for scripts:
+// found by its type, its parent object is the ship, and it goes down with the ship.
+export class ShipPassenger {
+  constructor(type, ship) {
+    this.type = type;
+    this.carrier = ship;
+    this.id = ship.id + 0.5;
+    this.hint = '';
+    this.members = [];
+    this.fighters = [];
+    this.hardpoints = [];
+    this.abilities = [];
+    this.selectable = false;
+    this.passenger = true;
+  }
+  get x() {
+    return this.carrier.x;
+  }
+  get y() {
+    return this.carrier.y;
+  }
+  get z() {
+    return this.carrier.z || 0;
+  }
+  get heading() {
+    return this.carrier.heading;
+  }
+  get dead() {
+    const c = this.carrier;
+    return !c || !!c.dead || (!!c.isSquad && !c.fighters.length);
+  }
+  get player() {
+    return this.carrier.player;
+  }
+  get healthFrac() {
+    return this.dead ? 0 : this.carrier.healthFrac ?? 1;
+  }
+  get scriptType() {
+    return this.type;
+  }
+  cats() {
+    return this.type.categories();
+  }
+}
+const passengerCache = new WeakMap();
+// The passengers of every ship that carries one, made once per ship and type.
+export function shipPassengers(world) {
+  const out = [];
+  for (const [ship, types] of world?.flagshipRiders || []) {
+    let mine = passengerCache.get(ship);
+    if (!mine) passengerCache.set(ship, (mine = new Map()));
+    for (const t of types) {
+      let o = mine.get(t);
+      if (!o) mine.set(t, (o = new ShipPassenger(t, ship)));
+      if (!o.dead) out.push(o);
+    }
+  }
+  return out;
+}
 export const tacticalObjectType = object => object?.scriptType || db.type(object?.type.str('Create_Team_Type')) || object?.type;
 const hintTypes = new WeakMap();
 function hasHint(type) {

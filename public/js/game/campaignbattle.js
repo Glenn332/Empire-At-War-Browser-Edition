@@ -527,6 +527,17 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       aboard = lead ? field.filter(u => u.companyType && ridesFlagship(u.companyType)) : [];
     const companies = [],
       spawned = [];
+    // A hero who rides a ship is a passenger of the flagship, or with no flagship of its own transport (Tyber Zann's
+    // shuttle): missions find it by type and take the ship as its parent (Find_First_Object("TYBER_ZANN_PASSENGER")).
+    const board = (ship, company) => {
+      const riders = (w.flagshipRiders ||= new Map()),
+        list = riders.get(ship) || [];
+      for (const n of company.list('Company_Units')) {
+        const t = db.type(n);
+        if (t && flagshipRider(t)) list.push(t);
+      }
+      if (list.length) riders.set(ship, list);
+    };
     const placed = field.filter(r => !aboard.includes(r));
     for (const { u, x, y } of arrange(placed, at, facing)) {
       const e = w.spawn(u.type, p, x, y, facing);
@@ -537,6 +548,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       if (superPosition && !e.isSquad && e.type.ownCategories().has('SUPER')) placeAtMarker(e, superPosition);
       spawned.push([u, e]);
       if (u.companyType) companies.push([u.companyType, e]);
+      if (u.companyType && ridesFlagship(u.companyType)) board(e, u.companyType);
       if (hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
       takeUnitName(e, u.unitName);
@@ -557,15 +569,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
         continue;
       }
       w.carryBonuses?.(u.companyType, p, e);
-      if (flagship) {
-        const riders = (w.flagshipRiders ||= new Map()),
-          list = riders.get(flagship) || [];
-        for (const n of u.companyType.list('Company_Units')) {
-          const t = db.type(n);
-          if (t && flagshipRider(t)) list.push(t);
-        }
-        riders.set(flagship, list);
-      }
+      board(e, u.companyType);
       if (!flagship && hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
       takeUnitName(e, u.unitName);

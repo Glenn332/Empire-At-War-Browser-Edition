@@ -2,6 +2,7 @@ import { retreatDestination } from './fleetretreat.js';
 import { db, autoColors } from '../gamedata.js';
 import { snapshotGalaxy, enteredOrbit } from './galaxy.js';
 import { carriedCompany, companySpaceForm } from './invasion.js';
+import { ridesFlagship } from './campaignbattle.js';
 import { destroyPlanet } from './planetdestruction.js';
 import { StoryFlags } from './storyflags.js';
 import { adjustCredits } from './galacticeconomy.js';
@@ -79,7 +80,8 @@ export function linkedTacticalSetup(game, request) {
     return {
       gid,
       type: (form || (space ? record.type : company || record.type)).name,
-      ...(form ? { company: company.name } : {}),
+      // a hero who rides the ship (Tyber Zann in his shuttle) comes along as its passenger, as in a galactic battle
+      ...(form || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
       markerId: record.markerId ?? -1,
       pathfinder: !!record.pathfinder
     };

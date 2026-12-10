@@ -1,4 +1,4 @@
-import { hintedObjects } from './tacticalobjects.js';
+import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
 import { tacticalCost } from './tacticalrules.js';
@@ -33,6 +33,7 @@ const scriptMarkers = w => {
   const out = [];
   for (const list of w.mapObjects?.values() || []) for (const o of list) if (o?.mapMarker && !o.dead) out.push(o);
   for (const o of w.upgradeObjects || []) if (!o.dead) out.push(o);
+  for (const o of shipPassengers(w)) out.push(o);
   return out;
 };
 const body = e => (e && !e.isSquad && e.members ? e.members[0] : lead(e));
@@ -1813,7 +1814,17 @@ export class ScriptHost {
         vm.push(undefined, L);
         return 1;
       }
-      return whenArt(L, t, () => this.wrap(w.spawn(t, p, at.x, at.y, 0, { hyperspace: true })));
+      // The engine hands back a blocking status, not the unit: IsFinished() turns true once the unit has come in
+      // (out of hyperspace, or formed up on land) and Result() is the table of what arrived. PGSpawnUnits'
+      // ReinforceList and BlockOnCommand wait on it, and only then run the mission's callback.
+      return whenArt(L, t, () => {
+        const e = w.spawn(t, p, at.x, at.y, 0, { hyperspace: true });
+        const arrived = () =>
+          !e ||
+          gone(e) ||
+          !(e.forming || e.arriving || (e.isSquad ? e.fighters : e.members || [e]).some(u => u && u.hyper && typeof u.hyper === 'object'));
+        return this.plans.block(arrived, () => (e && !gone(e) ? [this.wrap(e)] : undefined));
+      });
     };
     createObject.__raw = reinforceUnit.__raw = true;
     vm.global('Create_Generic_Object', createObject);
