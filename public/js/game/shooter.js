@@ -5311,7 +5311,8 @@ export class Shooter {
           if (t && k && !out.has('gid:' + gid + '>' + uname)) out.set('gid:' + gid + '>' + uname, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
         }
       else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
-      for (const q of w.squads) {
+      // Field heroes are cards for the player to take, never something a bot respawns as (the bots' list asks for vehicles).
+      for (const q of vehicles ? [] : w.squads) {
         const m = q.members[0];
         if (q.side !== side || q.members.length !== 1 || !this.fieldHero(q)) continue;
         out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
@@ -5519,7 +5520,8 @@ export class Shooter {
     }
     const opts = this.options[s] || [],
       feet = opts.filter(c => c.foot && !c.hero && (!c.gid || c.spare > 0)),
-      cars = opts.filter(c => !c.foot),
+      // A hero card is no vehicle: a bot taking one would spawn a copy of the hero.
+      cars = opts.filter(c => !c.foot && !c.hero && !c.heroSpawn),
       pts = this.points(s);
     this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
