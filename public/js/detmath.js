@@ -8,8 +8,10 @@
 // answer, and installDetMath puts them on the realm's Math object so every caller (the simulation, three.js, the Lua
 // scripts) uses them.
 //
-// Math.pow, the ** operator, Math.hypot and Math.sqrt are left to the browser: they agree across the browsers checked,
-// and mathFingerprint() (compared in the lobby) covers them, so a browser where they differ is refused before a game.
+// Math.pow is ours too: the browser's gives different last bits on Windows, Linux and between releases. The ** operator
+// cannot be replaced, so the simulation uses it only for squares (exact everywhere) and Math.pow for any other power.
+// Math.hypot and Math.sqrt are left to the browser: they agree across the systems checked, and mathFingerprint()
+// (compared in the lobby) covers them, so a browser where they differ is refused before a game.
 //
 // The algorithms are ports of FreeBSD's msun / Sun's fdlibm (rem_pio2 as in musl), under this notice:
 //
@@ -633,9 +635,204 @@ export function log2(x) {
   return valLo + valHi;
 }
 
+// ---- pow (x ** 2 stays the exact product x * x everywhere; any other power goes through Math.pow) ----
+
+const POW_BP = [1, 1.5],
+  POW_DP_HI = [0, 5.84962487220764160156e-1],
+  POW_DP_LO = [0, 1.35003920212974897128e-8],
+  POW_TWO53 = 9007199254740992,
+  POW_HUGE = 1e300,
+  POW_TINY = 1e-300,
+  POW_L1 = 5.99999999999994648725e-1,
+  POW_L2 = 4.28571428578550184252e-1,
+  POW_L3 = 3.33333329818377432918e-1,
+  POW_L4 = 2.72728123808534006489e-1,
+  POW_L5 = 2.30660745775561754067e-1,
+  POW_L6 = 2.06975017800338417784e-1,
+  POW_P1 = 1.66666666666666019037e-1,
+  POW_P2 = -2.77777777770155933842e-3,
+  POW_P3 = 6.61375632143793436117e-5,
+  POW_P4 = -1.6533902205465251539e-6,
+  POW_P5 = 4.13813679705723846039e-8,
+  POW_LG2 = 6.93147180559945286227e-1,
+  POW_LG2_HI = 6.93147182464599609375e-1,
+  POW_LG2_LO = -1.90465429995776804525e-9,
+  POW_OVT = 8.0085662595372944372e-17,
+  POW_CP = 9.61796693925975554329e-1,
+  POW_CP_HI = 9.61796700954437255859e-1,
+  POW_CP_LO = -7.02846165095275826516e-9,
+  POW_IVLN2 = 1.442695040888963387,
+  POW_IVLN2_HI = 1.44269502162933349609,
+  POW_IVLN2_LO = 1.92596299112661746887e-8,
+  POW_TWOM54 = 5.55111512312578270212e-17;
+
+// z * 2^n with one rounding, for a result that may be subnormal
+function scaleByPowerOfTwo(z, n) {
+  const exponent = ((hiWord(z) >> 20) & 0x7ff) + n;
+  if (exponent > 0x7fe) return z * Infinity;
+  if (exponent > 0) return withHi(z, (hiWord(z) & 0x800fffff) | (exponent << 20));
+  if (exponent <= -54) return z * 0;
+  return withHi(z, (hiWord(z) & 0x800fffff) | ((exponent + 54) << 20)) * POW_TWOM54;
+}
+
+// 0 when y is not an integer, 1 when it is odd, 2 when it is even (only asked for |y| >= 1)
+function integerKind(iy, ly) {
+  if (iy >= 0x43400000) return 2;
+  if (iy < 0x3ff00000) return 0;
+  const exponent = (iy >> 20) - 0x3ff;
+  if (exponent > 20) {
+    const bits = ly >>> (52 - exponent);
+    return (bits << (52 - exponent)) >>> 0 === ly ? 2 - (bits & 1) : 0;
+  }
+  if (ly !== 0) return 0;
+  const bits = iy >> (20 - exponent);
+  return bits << (20 - exponent) === iy ? 2 - (bits & 1) : 0;
+}
+
+export function pow(x, y) {
+  const hx = hiWord(x),
+    lx = loWord(x) >>> 0,
+    hy = hiWord(y),
+    ly = loWord(y) >>> 0,
+    iy = hy & 0x7fffffff;
+  let ix = hx & 0x7fffffff;
+
+  if ((iy | ly) === 0) return 1;
+  if (x !== x || y !== y) return NaN;
+  // here JavaScript differs from C: 1 ** Infinity is NaN
+  if (iy === 0x7ff00000 && ly === 0) {
+    if (((ix - 0x3ff00000) | lx) === 0) return NaN;
+    if (ix >= 0x3ff00000) return hy >= 0 ? y : 0;
+    return hy < 0 ? -y : 0;
+  }
+  if (hx === 0x3ff00000 && lx === 0) return 1;
+
+  const yKind = hx < 0 ? integerKind(iy, ly) : 0;
+
+  if (ly === 0) {
+    if (iy === 0x3ff00000) return hy < 0 ? 1 / x : x;
+    if (hy === 0x40000000) return x * x;
+    if (hy === 0x3fe00000 && hx >= 0) return Math.sqrt(x);
+  }
+
+  let ax = Math.abs(x);
+  if (lx === 0 && (ix === 0x7ff00000 || ix === 0 || ix === 0x3ff00000)) {
+    let z = hy < 0 ? 1 / ax : ax;
+    if (hx < 0) {
+      if (((ix - 0x3ff00000) | yKind) === 0) z = NaN;
+      else if (yKind === 1) z = -z;
+    }
+    return z;
+  }
+
+  // a negative base needs an integer power
+  if (hx < 0 && yKind === 0) return NaN;
+  const sign = hx < 0 && yKind === 1 ? -1 : 1;
+
+  // log2(|x|) as t1 + t2
+  let t1, t2;
+  if (iy > 0x41e00000) {
+    // |y| > 2^31
+    if (iy > 0x43f00000) {
+      if (ix <= 0x3fefffff) return hy < 0 ? Infinity : 0;
+      if (ix >= 0x3ff00000) return hy > 0 ? Infinity : 0;
+    }
+    if (ix < 0x3fefffff) return hy < 0 ? sign * Infinity : sign * 0;
+    if (ix > 0x3ff00000) return hy > 0 ? sign * Infinity : sign * 0;
+    // |1 - x| <= 2^-20: log(x) from its series
+    const t = ax - 1,
+      w = t * t * (0.5 - t * (3.3333333333333331e-1 - t * 0.25)),
+      u = POW_IVLN2_HI * t,
+      v = t * POW_IVLN2_LO - w * POW_IVLN2;
+    t1 = withLo(u + v, 0);
+    t2 = v - (t1 - u);
+  } else {
+    let n = 0;
+    if (ix < 0x00100000) {
+      ax *= POW_TWO53;
+      n -= 53;
+      ix = hiWord(ax);
+    }
+    n += (ix >> 20) - 0x3ff;
+    const j = ix & 0x000fffff;
+    let k;
+    ix = j | 0x3ff00000;
+    if (j <= 0x3988e) k = 0;
+    else if (j < 0xbb67a) k = 1;
+    else {
+      k = 0;
+      n += 1;
+      ix -= 0x00100000;
+    }
+    ax = withHi(ax, ix);
+
+    // ss = sHi + sLo = (x - 1) / (x + 1) or (x - 1.5) / (x + 1.5)
+    const u0 = ax - POW_BP[k],
+      v0 = 1 / (ax + POW_BP[k]),
+      ss = u0 * v0,
+      sHi = withLo(ss, 0),
+      tHi0 = fromWords(((ix >> 1) | 0x20000000) + 0x00080000 + (k << 18), 0),
+      tLo0 = ax - (tHi0 - POW_BP[k]),
+      sLo = v0 * (u0 - sHi * tHi0 - sHi * tLo0);
+    let s2 = ss * ss,
+      r = s2 * s2 * (POW_L1 + s2 * (POW_L2 + s2 * (POW_L3 + s2 * (POW_L4 + s2 * (POW_L5 + s2 * POW_L6)))));
+    r += sLo * (sHi + ss);
+    s2 = sHi * sHi;
+    const tHi = withLo(3 + s2 + r, 0),
+      tLo = r - (tHi - 3 - s2),
+      u = sHi * tHi,
+      v = sLo * tHi + tLo * ss,
+      pHi = withLo(u + v, 0),
+      pLo = v - (pHi - u),
+      zHi = POW_CP_HI * pHi,
+      zLo = POW_CP_LO * pHi + pLo * POW_CP + POW_DP_LO[k],
+      t = n;
+    t1 = withLo(zHi + zLo + POW_DP_HI[k] + t, 0);
+    t2 = zLo - (t1 - t - POW_DP_HI[k] - zHi);
+  }
+
+  // y * log2(|x|) as pHi + pLo
+  const y1 = withLo(y, 0);
+  const pLo = (y - y1) * t1 + y * t2;
+  let pHi = y1 * t1;
+  let z = pLo + pHi;
+  const j = hiWord(z),
+    i = loWord(z);
+  if (j >= 0x40900000) {
+    if (((j - 0x40900000) | i) !== 0 || pLo + POW_OVT > z - pHi) return sign * POW_HUGE * POW_HUGE;
+  } else if ((j & 0x7fffffff) >= 0x4090cc00) {
+    if (((j - (0xc090cc00 | 0)) | i) !== 0 || pLo <= z - pHi) return sign * POW_TINY * POW_TINY;
+  }
+
+  // 2^(pHi + pLo)
+  const magnitude = j & 0x7fffffff;
+  let k = (magnitude >> 20) - 0x3ff,
+    n = 0;
+  if (magnitude > 0x3fe00000) {
+    n = j + (0x00100000 >> (k + 1));
+    k = ((n & 0x7fffffff) >> 20) - 0x3ff;
+    const whole = fromWords(n & ~(0x000fffff >> k), 0);
+    n = ((n & 0x000fffff) | 0x00100000) >> (20 - k);
+    if (j < 0) n = -n;
+    pHi -= whole;
+  }
+  const t = withLo(pLo + pHi, 0),
+    u = t * POW_LG2_HI,
+    v = (pLo - (t - pHi)) * POW_LG2 + t * POW_LG2_LO;
+  z = u + v;
+  const w = v - (z - u),
+    zz = z * z,
+    c = z - zz * (POW_P1 + zz * (POW_P2 + zz * (POW_P3 + zz * (POW_P4 + zz * POW_P5)))),
+    r = (z * c) / (c - 2) - (w + z * w);
+  z = 1 - (r - z);
+  const high = hiWord(z) + (n << 20);
+  z = high >> 20 <= 0 ? scaleByPowerOfTwo(z, n) : withHi(z, high);
+  return sign * z;
+}
+
 // ---- installing and checking ----
 
-const OURS = { sin, cos, tan, atan, atan2, asin, acos, exp, log, log2 };
+const OURS = { sin, cos, tan, atan, atan2, asin, acos, exp, log, log2, pow };
 
 // ?browsermath (or SWR_BROWSERMATH in Node) leaves the browser's own functions in place, for timing comparisons. The
 // lobby check then turns away players on a normal page.
@@ -687,7 +884,6 @@ export function mathFingerprint(M = globalThis.Math) {
     mix(M.log(d));
     mix(M.log2(d));
     mix(M.pow(d, c * 3));
-    mix(d ** (c * 3));
     mix(a ** 2);
     mix(M.hypot(a, b));
     mix(M.hypot(a, b, c));
