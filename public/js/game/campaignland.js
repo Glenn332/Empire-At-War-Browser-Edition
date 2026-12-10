@@ -84,13 +84,12 @@ export async function placeLandInvasion(w, map, cb) {
     };
   const defs = markers(map, 'Defending Forces Position'),
     defend = defs[0];
-  // A story map the player lands on with nobody defending it (the Empire's Kashyyyk) has no defenders' position:
-  // the attacker only needs its entry.
-  if (!defend && (d.units?.length || 0) > 0) throw new Error('Campaign land map has no Defending Forces Position');
+  // A side places its forces only where the map has its marker: a story map without a defenders' position (the
+  // Empire's Kashyyyk) or without any start marker (Carida, where only the map's own units fight) leaves that side's
+  // forces out of the battle, unharmed.
   const entries = markers(map, 'Attacker Entry Position');
   const d3 = (p, q) => (p.x - q.x) ** 2 + (p.y - q.y) ** 2 + ((p.z || 0) - (q.z || 0)) ** 2;
   let entry = defend ? [...entries].sort((p, q) => d3(p, defend) - d3(q, defend))[0] : entries[0];
-  if (!entry) throw new Error('Campaign land map has no Attacker Entry Position');
   const book = {
     companies: new Map(),
     structures: new Map(),
@@ -102,7 +101,7 @@ export async function placeLandInvasion(w, map, cb) {
     pending: 0,
     absent: [],
     planetType: db.type(cb.planetType),
-    anchors: { [a.side]: entry, ...(defend ? { [d.side]: defend } : {}) },
+    anchors: { ...(entry ? { [a.side]: entry } : {}), ...(defend ? { [d.side]: defend } : {}) },
     contained: new Map(),
     names: recordNames([...(a.units || []), ...(d.units || []), ...(d.structures || [])])
   };
@@ -210,6 +209,10 @@ export async function placeLandInvasion(w, map, cb) {
   for (let i = 0; i < d.units.length; i++) {
     const r = d.units[i],
       t = db.type(r.type);
+    if (!defend) {
+      book.absent.push(r.gid);
+      continue;
+    }
     if (t && staysInTransport(t)) {
       stay(r, t, d.side);
       continue;
@@ -219,12 +222,16 @@ export async function placeLandInvasion(w, map, cb) {
   const preventer = w.units.find(
     u => !u.dead && u.side !== a.side && u.type.behaviors().has('DUMMY_GROUND_STRUCTURE') && u.type.num('Reinforcement_Prevention_Radius', 0) !== 0
   );
-  if (preventer) {
+  if (preventer && entries.length) {
     const at = { x: preventer.x, y: preventer.y, z: preventer.z || 0 };
     entry = [...entries].sort((p, q) => d3(q, at) - d3(p, at))[0];
     book.anchors[a.side] = entry;
   }
   const landing = a.units.filter(u => {
+    if (!entry) {
+      book.absent.push(u.gid);
+      return false;
+    }
     const t = db.type(u.type);
     if (!t || !staysInTransport(t)) return true;
     stay(u, t, a.side);
