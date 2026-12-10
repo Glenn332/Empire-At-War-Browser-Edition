@@ -26,7 +26,7 @@ import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
+import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
@@ -1223,8 +1223,9 @@ class Game {
             if (!u.isSquad) {
               u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);
               u.syncObj();
-              u.mapIndex = mapIndex;
             }
+            // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
+            u.mapIndex = mapIndex;
           }
           if (u && o.type.tag.toLowerCase() === 'starbase' && of[0].team && !of[0].team.station)
             of[0].team.station = of[0].team.firstStation = u;
@@ -1242,7 +1243,8 @@ class Game {
         w.addField(o.type, o.pos[0], o.pos[1], o.type.num('Scale_Factor', 1) * (o.scale || 1));
         this.addRadarField(w, o);
       }
-      if (!getModelData(o.type.str('Space_Model_Name'))) continue;
+      // a squadron has no model of its own (its fighters do), and the map's squadrons fight: Geonosis's X-wings
+      if (!isSquadronType(o.type) && !getModelData(o.type.str('Space_Model_Name'))) continue;
       // In_Background only says where an object draws: a tactical superweapon placed on the map (AotR's Endor Death
       // Star, far out behind the battle) is still a unit the mission's scripts find and fire
       const scenery =

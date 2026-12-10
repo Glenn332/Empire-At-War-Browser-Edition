@@ -391,6 +391,7 @@ export class MpBattles {
     if (game.fadeEl) game.fadeEl.style.opacity = '0';
     if (b.linkedSession) this.finishLinked(b, r);
     else game.applyResult(r);
+    game.battleEndClosed?.();
     game.galacticBattleChanged();
     game.ai?.invalidate();
     game.syncFleetViews();

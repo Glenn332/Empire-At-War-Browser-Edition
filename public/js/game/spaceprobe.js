@@ -1,4 +1,5 @@
 import { activeLanguage } from '../language.js';
+import { edition } from '../edition.js';
 import { snapshot, saveRefs } from './savegame.js';
 import { isPlainObject } from './plainobject.js';
 import { campaignWorldState } from './spacecampaign.js';
@@ -55,6 +56,7 @@ export function battleSnapshot(game, save = null, refs = null) {
         }
       : null,
     language: activeLanguage,
+    edition: edition(),
     autofire: !!w.autofire,
     fog: !!w.fog,
     cheats: !!w.cheats,

@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { expansion } from '../edition.js';
 const key = s =>
   String(s || '')
     .trim()
@@ -67,7 +68,12 @@ export function setSandboxObjectives(host, game, plot, constants) {
     const list = [goodHere && goodLeader, evilHere && evilLeader].filter(Boolean);
     if (list.length) kill = { text: 'TEXT_TACTICAL_PRIMARY_KILL_EVIL_LEADER', list };
   }
-  const primary = 'TEXT_TACTICAL_PRIMARY_' + (space ? 'SPACE' : 'LAND') + (defends(game) ? '_DEFEND' : '_ATTACK');
+  // Empire at War names the enemy faction at the end of the key (TEXT_TACTICAL_PRIMARY_LAND_ATTACK_REBEL); Forces of
+  // Corruption's keys have no faction.
+  const sides = game.setup?.teamFactions || [],
+    enemy = defends(game) ? sides[0] : sides[1];
+  const primary =
+    'TEXT_TACTICAL_PRIMARY_' + (space ? 'SPACE' : 'LAND') + (defends(game) ? '_DEFEND' : '_ATTACK') + (!expansion() && enemy ? '_' + key(enemy) : '');
   for (const name of ['Sandbox_Objective_1', 'Sandbox_Objective_1_Complete']) {
     const e = ev(name);
     if (e) e.rewards[0] = primary;

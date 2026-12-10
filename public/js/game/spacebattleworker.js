@@ -1,6 +1,7 @@
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
+import { useEdition } from '../edition.js';
 import { setTacticalRules } from './tacticalrules.js';
 import { loadMap } from '../ted.js';
 import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
@@ -130,6 +131,7 @@ async function setUp(m, events) {
     ms[k] = Math.round(n - t);
     t = n;
   };
+  useEdition(m.edition);
   await loadGameData(() => {}, { language: m.language });
   lap('data');
   const map = m.map

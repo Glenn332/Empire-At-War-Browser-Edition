@@ -976,9 +976,16 @@ export class LandGame {
               q.native = true;
               for (const m of q.members) m.captures = false;
             }
-          } else if (beh(o.type).has('WALL') && (await addWall(world, o))) {
-          } else if (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o))) {
-          } else await this.addProp(o, side, mapIndex);
+          } else {
+            // walls and indigenous houses are map objects too: a mission finds them by their hint (Fondor's houses)
+            const placed =
+              (beh(o.type).has('WALL') && (await addWall(world, o))) ||
+              (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o)));
+            if (placed) {
+              world.mapObjects.set(mapIndex, [placed]);
+              placed.mapIndex = mapIndex;
+            } else await this.addProp(o, side, mapIndex);
+          }
         } catch (e) {
           console.warn('map object', name, e);
         }
@@ -4515,8 +4522,16 @@ export class LandGame {
         u.target = null;
         u.died = -1e9;
         if (!lost) u.retreated = true;
+        // a structure left behind is gone from its squad and its pad, as a destroyed one is, so the story's
+        // DESTROY_ALL and the victory checks stop counting it
+        if (u.site?.structure === u) u.site.structure = null;
+        if (u.structure) w.unstamp?.(u);
+        if (u.squad) u.squad.members = u.squad.members.filter(m => m !== u);
       },
+      // A finished retreat clears a story's hold on victory (ENABLE_VICTORY 0) before the other side wins, as the
+      // original does and as space battles here do: Fondor holds victory all battle and the Rebels may retreat.
       end: enemy => {
+        if (this.tacticalStory) this.tacticalStory.disableDepth = 0;
         w.winner = this.teams[enemy];
         this.end(w.winner === this.myTeam);
       },
