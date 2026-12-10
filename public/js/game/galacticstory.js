@@ -1770,6 +1770,34 @@ export class GalacticStoryHost extends StoryPlots {
     if (heroes.length && waiting('STORY_MOVE').some(e => heroes.some(h => this.heroMatches(e, h, planet)))) return true;
     return live.some(u => u.carries) && waiting('STORY_LAND_ON').some(e => this.arrivalMatches(e, planet, object));
   }
+  // Before an invasion lands, the original game asks the story whether a waiting STORY_LAND_ON or STORY_DEPLOY whose
+  // reward is LINK_TACTICAL names this planet. STORY_LAND_ON is checked for each troop that is not a named hero. For
+  // STORY_DEPLOY, the troop's type or a hero in its company must also be the named hero (Urai Fen at Saleucami,
+  // Tyber Zann at Hypori). When one matches, there is no land battle: the landing is told to the story, whose
+  // LINK_TACTICAL starts the story battle with the troops still in orbit. When none matches but such an event waits
+  // for the planet itself (its hero not along), the invasion is turned back and the story hears STORY_INVASION_BOUNCED.
+  invasionLinked(planet, records) {
+    const at = key(planet.type?.name),
+      links = type => (this.eventTypes.get(type) || []).filter(e => e.reward === 'LINK_TACTICAL' && this.waiting(e)),
+      landOn = links('STORY_LAND_ON').filter(e => split(e.params[0]).some(n => key(n) === at)),
+      deploy = links('STORY_DEPLOY').filter(e => split(e.params[1]).some(n => key(n) === at));
+    if (!landOn.length && !deploy.length) return null;
+    const heroes = rec => this.fleetHeroes([rec]),
+      takes = rec =>
+        (landOn.length > 0 && !(rec.carries || rec.type).bool('Is_Named_Hero')) ||
+        heroes(rec).some(h => deploy.some(e => this.heroMatches(e, h, planet)));
+    if (!records.some(takes)) {
+      this.signalArrival('STORY_INVASION_BOUNCED', planet);
+      return 'bounced';
+    }
+    for (const rec of records) {
+      const types = new Set();
+      addTypes(types, rec);
+      this.signalArrival('STORY_LAND_ON', planet, { owner: rec.owner, types, count: 1, raid: false });
+      for (const h of heroes(rec)) this.signalHero('STORY_DEPLOY', h, planet);
+    }
+    return 'linked';
+  }
   invasionBounced(planet) {
     const names = new Set([key(planet.type?.name), key(planet.name)]);
     const e = (this.eventTypes.get('STORY_INVASION_BOUNCED') || []).find(

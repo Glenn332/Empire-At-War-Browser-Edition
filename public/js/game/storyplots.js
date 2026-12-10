@@ -134,7 +134,10 @@ export class StoryPlots {
     const list = this.delayed;
     if (!list?.length) return;
     this.delayed = [];
-    for (const r of list) if (r.type === 'STORY_MISSION_LOST') this.signalMissionLost(r.name);
+    for (const r of list) {
+      if (r.type === 'STORY_MISSION_LOST') this.signalMissionLost(r.name);
+      else if (r.type === 'STORY_GENERIC') this.generic?.(r.name);
+    }
   }
   signalMissionLost(name) {
     for (const e of [...(this.eventTypes.get('STORY_MISSION_LOST') || [])])

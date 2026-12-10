@@ -729,7 +729,11 @@ export class GalacticGame {
     const story = this.story;
     if (!story) return;
     story.pollEvents?.(true);
-    story.generic('battle_end_closed');
+    // The story of a mode that is not running queues what it is told, in order. A lost story battle has queued
+    // STORY_MISSION_LOST, so the closed dialog waits behind it: a failed mission's plots hear of the loss first and
+    // then of the closed dialog (FoC's Saleucami failure brings Urai Fen back that way).
+    if (story.delayed?.length) story.queueDelayed({ type: 'STORY_GENERIC', name: 'battle_end_closed' });
+    else story.generic('battle_end_closed');
   }
   abortLinkedTactical(error) {
     abortLinkedMission(this, error);
@@ -3629,6 +3633,14 @@ export class GalacticGame {
         return chosen.includes(this.galaxy.fleets[fi].units[ui]);
       });
     if (!troops.length) return false;
+    if (pl.owner !== fleet.owner) {
+      const records = troops.map(({ gid }) => {
+          const [fi, ui] = gid.split(':').map(Number);
+          return this.galaxy.fleets[fi].units[ui];
+        }),
+        linked = this.story?.invasionLinked?.(pl, records);
+      if (linked) return linked === 'linked';
+    }
     if (pl.owner !== fleet.owner && this.story?.invasionBounced?.(pl)) return false;
     if (pl.owner !== fleet.owner) {
       if (!pl.garrison.length && !pl.groundStructures.length) {
