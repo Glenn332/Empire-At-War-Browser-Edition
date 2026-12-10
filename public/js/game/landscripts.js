@@ -160,6 +160,9 @@ class LandView {
     // Find_First_Object in the same step).
     this.spawned = [];
   }
+  revealScriptObjects(type) {
+    this.game.revealScriptObjects?.(type);
+  }
   scriptMarkers() {
     const w = this.w,
       at = w.points.length + ':' + (w.mapObjects?.size || 0) + ':' + w.units.length;

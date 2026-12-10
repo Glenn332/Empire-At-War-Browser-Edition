@@ -1572,7 +1572,12 @@ export class ScriptHost {
     vm.global('Find_All_Objects_With_Hint', (...args) =>
       args.length === 1 && typeof args[0] === 'string' ? hintedObjects(this, null, args[0]).map(o => this.wrap(o)) : undefined
     );
-    const typeOf = n => (n && n.__type) || db.type(String(n || ''));
+    // a map prop or land sky gets its script object when a script first asks for its type
+    const typeOf = n => {
+      const t = (n && n.__type) || db.type(String(n || ''));
+      if (t) w.revealScriptObjects?.(t);
+      return t;
+    };
     const playerOf = n => this.present((n && n.__player) || null);
     const live = () => [...w.selectables()].filter(e => !gone(e));
     const objects = () => {

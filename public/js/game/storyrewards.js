@@ -26,7 +26,12 @@ export function galacticStoryReward(host, e) {
     owner = e.plot?.owner || game.me;
   const player = name => g.players.find(q => key(q.faction) === key(name));
   const planetsOfType = name => g.planets.filter(q => key(q.type.name) === key(name) || key(q.name) === key(name));
-  const objectsOfType = name => host.objects().filter(o => !o.dead && key(o.type.name) === key(name));
+  // A hero inside a company is found by its own type as well, as the scripts' Find_First_Object finds it: the Zann
+  // campaign's Act III start removes Bossk (in Bossk_Team) and the old Tyber_Zann_Passenger (in his No_Peacebringer team).
+  const objectsOfType = name =>
+    host.objectIndex
+      ? (host.objectIndex().byType.get(key(name)) || []).filter(o => !o.dead)
+      : host.objects().filter(o => !o.dead && key(o.type.name) === key(name));
   switch (e.reward) {
     case 'CREDITS': {
       const q = player(owner);

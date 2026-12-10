@@ -4806,6 +4806,9 @@ export class LandWorld {
         entries.push({ units: m, cx: 1.5 * (rows * (2 * X + gap) - gap), cy: 1.5 * (cols * (2 * Y + gap) - gap) });
       } else
         for (const u of m) {
+          // A structure that cannot move stands where it was put, as spawn() keeps it: Coruscant's vault mission
+          // places its power-node terminals in the reactor pit, where a search for open ground took them far away.
+          if (u.kind === 'STRUCTURE' && !(u.speed > 0)) continue;
           const g = u.type.num('FormationSpacing', 0) * 20;
           entries.push({ units: [u], cx: 2 * soldierExtent(u, 'X') + g, cy: 2 * soldierExtent(u, 'Y') + g });
         }

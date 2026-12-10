@@ -1414,14 +1414,10 @@ export class LandGame {
           grp.matrixWorldAutoUpdate = false;
         }
         entry = { grp, holder: grp, inst, x: o.pos[0], y: o.pos[1], scriptHidden: false, cells: null, removed: false, type: o.type, rot: [...(o.rot || [0, 0, 0])], scale: o.scale || 1 };
+        entry.source = { o, file, mapIndex };
         (this.props ||= []).push(entry);
         this.world.bonusSource(o.type, side);
-        if (o.hint) {
-          const prop = new TacticalMarker(o, () => this.world.sidePlayers[this.world.wild]);
-          prop.members = [entry];
-          prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
-          this.world.mapObjects.set(mapIndex, [prop]);
-        }
+        if (o.hint) this.propMarker(entry);
         if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
           const cells = [],
             c = this.world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
@@ -1433,6 +1429,36 @@ export class LandGame {
       }
     }
     return entry;
+  }
+
+  // The script object of a map prop. A prop with a hint gets one as the map is placed; any other gets one when a
+  // script first looks for its type (Coruscant's vault mission finds the holocron prop UM05_CINE_HOLOCRON by type),
+  // since the original makes every map object a game object the scripts can find.
+  propMarker(entry) {
+    if (entry.marker || !entry.source) return entry.marker || null;
+    const { o, file, mapIndex } = entry.source,
+      prop = new TacticalMarker(o, () => this.world.sidePlayers[this.world.wild]);
+    prop.members = [entry];
+    prop.prop = { grp: entry.grp, inst: entry.inst, file, entry: (this.propAnims || []).find(p => p.grp === entry.grp) || null };
+    if (mapIndex >= 0) this.world.mapObjects.set(mapIndex, [prop]);
+    return (entry.marker = prop);
+  }
+  // Gives the props of a type, and the environment's land skies of that type, their script objects. The skies are
+  // objects in the original too: Coruscant's vault mission hides its interior sky (GIRDER_SKY_INTERIOR) for the
+  // outside shots and shows it again after. Hiding one hides its dome.
+  revealScriptObjects(type) {
+    const seen = (this.scriptRevealed ||= new Set());
+    if (!type || seen.has(type)) return;
+    seen.add(type);
+    for (const entry of this.props || []) if (entry.type === type && !entry.removed) this.propMarker(entry);
+    const env = this.map?.environment,
+      roots = env && this.environmentSkies?.get(env)?.roots;
+    for (const sky of roots || [])
+      if (sky.type === type) {
+        const marker = new TacticalMarker({ type, pos: [0, 0, 0] }, () => this.world.sidePlayers[this.world.wild]);
+        marker.members = [{ holder: sky.root, scriptHidden: false }];
+        this.world.mapObjects.set('sky:' + type.name, [marker]);
+      }
   }
 
   // Moves a prop (sandbox editing): its model to the spot and turn given, and, when block is set, the ground it holds
@@ -2012,7 +2038,7 @@ export class LandGame {
     this.environmentSkies ||= new Map();
     let entry = this.environmentSkies.get(env);
     if (!entry) {
-      entry = { sky: new THREE.Scene(), ticks: [] };
+      entry = { sky: new THREE.Scene(), ticks: [], roots: [] };
       this.environmentSkies.set(env, entry);
       entry.loading = (async () => {
         for (const type of (env && env.landSkies) || []) {
@@ -2047,6 +2073,7 @@ export class LandGame {
               o.frustumCulled = false;
             });
           entry.sky.add(inst.root);
+          entry.roots.push({ type, root: inst.root });
           break;
         }
       })();
