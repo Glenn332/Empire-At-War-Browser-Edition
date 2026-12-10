@@ -783,7 +783,7 @@ export class ScriptHost {
       __entity: e,
       __name: e.type.name,
       Is_Valid: () => !gone(e) || self.dying === e,
-      Service_Wrapper: () => {},
+      Service_Wrapper: () => self.serviceProximity(e),
       Get_Owner: () => self.player(self.owner(e)),
       Get_Type: () => self.type(e.scriptType || e.type),
       Get_Game_Scoring_Type: () => self.type(e.type),
@@ -2595,16 +2595,56 @@ export class ScriptHost {
   // fighters, not the squadrons: SLAVE_I.LUA ("Don't track sub-squadron individuals") and the FoC hero
   // scripts turn a fighter or bomber into its squadron with Get_Parent_Object(). Land still reports the
   // squads or companies of world.selectables(). In space the units come from the unit grid, in world order.
-  queueProximity(inst, prox) {
+  //
+  // The engine calls the callbacks there and then, inside the object's Service_Wrapper(): PGBASE's PumpEvents
+  // services every Register_Prox object (Process_Proximities) and the script's own Object before it marks the thread
+  // as pumping, and each callback is a protected call of its own, so its error ends that callback only.
+  //
+  // A callback that sleeps cannot yield out of that protected call in the engine. The stock scripts avoid it: the
+  // Sleeps of M04's Prox_StartDestroyers_B and M06's PROX_Dialog_Prison01_Frontdoor are commented out, and the other
+  // callbacks hand waits to Create_Thread or Register_Timer. Coruscant's Prox_AdeptsTaunts still sleeps until its
+  // chatter ends. Here such a callback goes on as a thread of the script, with its own ThreadValues, and its prox
+  // fires no more callbacks until it ends. Run from the GetEvent queue instead, it set the pumping thread's
+  // InPumpEvents and ended the mission's main thread.
+  serviceProximity(e) {
+    const inst = this.current;
+    if (!inst || !inst.prox?.length || gone(e)) return;
+    const running = inst.running;
+    try {
+      for (const prox of inst.prox.filter(p => p.of === e && !p.busy)) {
+        for (const o of this.proximityHits(prox)) {
+          if (gone(e) || !inst.prox.includes(prox) || prox.busy) break;
+          const t = this.vm.threadOf(prox.fn, inst.name + ' (proximity)');
+          if (!t) break;
+          t.id = ++inst.threadIds;
+          t.values = new Map();
+          inst.running = t;
+          const r = this.vm.resume(t, this.wrap(e), this.wrap(o));
+          if (r.done) {
+            if (r.error) this.errors.set(inst.name + ' (proximity)', r.error);
+            this.vm.free(t.ref);
+            continue;
+          }
+          prox.busy = t;
+          t.prox = prox;
+          inst.threads.push(t);
+        }
+      }
+    } finally {
+      inst.running = running;
+    }
+  }
+  proximityHits(prox) {
     const w = this.world,
       centre = prox.of;
     const take = o => {
       if (o === centre || gone(o) || (prox.who && o.player !== prox.who) || dist(o, centre) > prox.range) return;
-      inst.events.push({ fn: prox.fn, params: [this.wrap(centre), this.wrap(o)] });
+      hits.push(o);
     };
+    const hits = [];
     if (typeof w.near !== 'function' || !w.squads) {
       for (const o of w.selectables()) take(o);
-      return;
+      return hits;
     }
     const own = centre.isSquad ? centre.fighters : null;
     for (const unit of w.near(centre, prox.range, (this.proximityNear ||= [])))
@@ -2612,6 +2652,7 @@ export class ScriptHost {
       else if (unit.squad) {
         if (!unit.squad.dead && !(own && own.includes(unit))) take(unit);
       } else if (unit.selectable && !(unit.isPad && unit.padChild)) take(unit);
+    return hits;
   }
 
   service(inst) {
@@ -2646,7 +2687,7 @@ export class ScriptHost {
         inst.next = clock + 0.1;
         return;
       }
-    } else for (const p of inst.prox) if (!gone(p.of)) this.queueProximity(inst, p);
+    }
     if (inst.poll && !inst.pollEachStep) inst.poll();
     this.current = inst;
     let r;
@@ -2671,6 +2712,7 @@ export class ScriptHost {
             break;
           }
           if (tr.done || tr.value === false) {
+            if (t.prox) t.prox.busy = null;
             if (tr.error && !inst.exit) this.errors.set(inst.plan ? inst.name : inst.name + ' (thread)', tr.error);
             vm.free(t.ref);
             inst.threads = inst.threads.filter(x => x !== t);

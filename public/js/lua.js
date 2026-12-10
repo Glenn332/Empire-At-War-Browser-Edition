@@ -832,6 +832,18 @@ export class LuaVM {
     if (luaTrace.on) luaTrace.event(this, 'thread', name, []);
     return { co, ref, started: false, name };
   }
+  // A new thread that runs the function a LuaRef holds.
+  threadOf(fn, name = '') {
+    const { lua, aux, L } = this;
+    const co = lua.lua_newthread(L),
+      ref = aux.luaL_ref(L, lua.LUA_REGISTRYINDEX);
+    lua.lua_rawgeti(co, lua.LUA_REGISTRYINDEX, fn.ref);
+    if (lua.lua_type(co, -1) !== lua.LUA_TFUNCTION) {
+      aux.luaL_unref(L, lua.LUA_REGISTRYINDEX, ref);
+      return null;
+    }
+    return { co, ref, started: false, name };
+  }
   limitRun(Lx) {
     const { lua } = this;
     // only the outermost call from JS starts the count: a script calling back in through the game can't reset it
