@@ -363,6 +363,20 @@ export const db = {
   faction(name) {
     return name ? sealedLookup(factionNames, this.factions, name) : undefined;
   },
+  // A type made after loading, `name` deriving from `base` (as a Variant_Of_Existing_Type does) with `props` of its
+  // own: the Starfighter modes' named aces (sffactions.js). Once made, it stays.
+  derive(name, base, props = {}) {
+    const key = name.trim().toUpperCase();
+    if (this.types.has(key)) return this.types.get(key);
+    const t = new ObjType(base.tag, name);
+    t.parent = base;
+    for (const [k, v] of Object.entries(props)) t.props.set(k.toLowerCase(), [String(v)]);
+    this.types.set(key, t);
+    this.typesByCrc.set(crc32(key), t);
+    // (a name looked up before it was made is remembered as missing)
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
+    return t;
+  },
   t(id) {
     if (!id) return '';
     const s = this.text.get(id.trim().toUpperCase());

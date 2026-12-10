@@ -67,6 +67,15 @@ export const GUNS = {
     raider: { damage: 0.7 },
     station: {},
     transport: {}
+  },
+  1886416517: {
+    flagship: {},
+    cruiser: {},
+    frigate: {},
+    corvette: {},
+    raider: {},
+    station: {},
+    transport: {}
   }
 };
 
@@ -241,6 +250,7 @@ export function pilotArmor(target, from, proj, damageType, shield) {
 
 // Brings a newly spawned fleet ship's shield recharge, hardpoint health and gun range to its class's (MATCH).
 export function matchShip(u, deepStrike = false) {
+  freeGunsAtCraft(u);
   const c = shipClass(u);
   if (!c || c === 'transport' || c === 'station') return;
   const t = tables();
@@ -265,8 +275,20 @@ export function matchShip(u, deepStrike = false) {
   }
 }
 
+// A game whose ships' heavy guns may not fire at craft (`gunsAtCraft` in SF_SOURCES: Humanity's Retaliation, where the
+// Covenant ships' only guns that may are a few short pulse lasers): in the Starfighter modes every gun may, so its ships
+// can be matched to their class's threat like any other game's. Torpedoes and missiles keep their restrictions.
+const CRAFT_CATEGORIES = ['FIGHTER', 'BOMBER'];
+function freeGunsAtCraft(u) {
+  if (!SF_SOURCES[sfSource()]?.gunsAtCraft) return;
+  for (const h of u.hardpoints || [])
+    if (h.isWeapon && h.restrict?.size && isGun(h.proj) && CRAFT_CATEGORIES.some(c => h.restrict.has(c)))
+      h.restrict = new Set([...h.restrict].filter(c => !CRAFT_CATEGORIES.includes(c)));
+}
+
 // Deep Strike's Starbase, as STATION has it.
 export function matchStation(u) {
+  freeGunsAtCraft(u);
   u.health = u.maxHealth = STATION.hull;
   if (u.maxShield > 0 || STATION.shield) {
     u.shield = u.maxShield = STATION.shield;

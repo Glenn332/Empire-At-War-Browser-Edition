@@ -135,7 +135,18 @@ const CRAFT_SIZE_M = {
   uv_starviper: [21, 'z'],
   uv_virago: [21, 'z'],
   havoc: [22, 'y'],
-  bs_slave1_space: [21.5, 'z']
+  bs_slave1_space: [21.5, 'z'],
+  // Humanity's Retaliation (Halo), lengths from Halopedia
+  unsc_sabre: [24.6, 'y'],
+  unsc_broad: [20.2, 'y'],
+  unsc_baselard_2: [19.6, 'y'],
+  unsc_shortsword: [27.3, 'y'],
+  unsc_longsword: [64.1, 'y'],
+  unsc_c712: [33.5, 'y'],
+  covn_seraph_2: [23.9, 'y'],
+  covn_banshee: [10.9, 'y'],
+  covn_cerastes: [41, 'y'],
+  covn_tarasque: [28, 'y'] // *
 };
 
 const sideOf = (box, axis) => box.max[axis] - box.min[axis];

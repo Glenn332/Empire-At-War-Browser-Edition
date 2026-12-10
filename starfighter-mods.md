@@ -91,8 +91,15 @@ Start from each station's `Tactical_Buildable_Objects_Multiplayer`, then follow 
 - **Categories.** FotR's Venator and Providence are `Frigate`. TR can file an MC80 as `Frigate` with a capital
   `Ship_Class`. Compare hull length, role, hull and shields, and guns. Some mods also give corvettes `FIGHTER_LOCOMOTOR`
   in `<SpaceBehavior>` so they bank in RTS (Battlefront Commander GCW's `Corellian_Corvette`). In Starfighter modes
-  `sim.js` (`Unit.isFighter`) excludes `CORVETTE`, `FRIGATE`, `CAPITAL` and `SUPER` categories from `isFighter` so they
-  remain fleet ships while plain RTS stays unchanged.
+  `sim.js` (`sfShipOnFighterLocomotor()`, used by `Unit.isFighter` and `spawn()`) treats `CORVETTE`, `FRIGATE`, `CAPITAL`
+  and `SUPER` categories as ships: no fighter, spawned alone rather than in a squadron of one, so the mode can place
+  them (Humanity's Retaliation's Covenant CRS). Plain RTS stays unchanged.
+- **Energy damage.** In the Starfighter modes only an ion shot (`Projectile_Disables_Engines_When_Power_Drained`, or
+  `ION` in its name) drains a starfighter's power. Humanity's Retaliation's Covenant plasma cannons do energy damage,
+  and UNSC craft carry 500 power, which soaked up nearly half of every Covenant hit: UNSC won every Flash Action.
+- **Very large Starbases.** A unit lists enemies within its longest gun's reach of its middle. A Starbase lists them
+  within that reach of any part of its hull (`scanRange()` in `scanjobs.js`): Humanity's Retaliation's Covenant
+  Starbase is wider than its guns reach.
 
 ### Read the mod's scripts
 
@@ -104,9 +111,11 @@ run them, so anything a script does shows only in the browser.
   the libraries it loads. Search them for calls that move, spawn, remove or change a unit: `Teleport`,
   `Teleport_And_Face`, `Spawn_Unit`, `Create_Generic_Object`, `Despawn`, `Change_Owner`, `Hide`, `Override_Max_Speed`,
   `Set_Cannot_Be_Killed` and the like.
-- **The mode places its ships.** In the Starfighter modes a script cannot move, hide or jump a ship the mode placed
-  (`u.sfSlot` or `u.sfStation`: `modeOwns()` in `scripts.js`, used by `place()`, `Hide`, `Cinematic_Hyperspace_In` and
-  `Cancel_Hyperspace`). Remake's `liblayerz.lua` teleports every capital ship onto
+- **The mode places its ships.** In the Starfighter modes a script cannot move, hide or jump a ship the mode placed,
+  or change whether it can be hurt, fire or launch fighters (`u.sfSlot` or `u.sfStation`: `modeOwns()` in `scripts.js`,
+  used by `place()`, `Hide`, `Cinematic_Hyperspace_In`, `Cancel_Hyperspace`, `Make_Invulnerable`, `Prevent_All_Fire`
+  and `Set_Garrison_Spawn`). Humanity's Retaliation's layer script turns each ship off and on again, which would
+  make the Hangar ship mortal. Remake's `liblayerz.lua` teleports every capital ship onto
   its own height layers just after it spawns. Without this guard it squashes a Fleet Battle's stacked fleets into one
   band about 500 high, with ships inside each other, and only in the page.
 - **Bookkeeping units.** Some scripts and `Destruction_Survivors` add invisible units for the strategy game's
@@ -197,6 +206,23 @@ change what it has: a `bomber` archetype has shields and a dorsal auto-turret, a
 and auto-turret against `test-sf-altfire.mjs` and `crafts.mjs` before writing it. Adding Remake found eleven
 descriptions that left something out. If there are too many
 craft, choose by what is iconic, then different, then right for the era.
+
+### Named aces
+
+A mod with too few hero craft, or one whose hero squadron shares its craft with a free one, can fill the gap with a
+**named ace**: a stronger copy of a craft that already exists. List it in the source's `aces` in `SF_SOURCES`:
+
+```js
+aces: { HR_Noble_Six_Squadron: { from: 'B312_Squadron' } }
+```
+
+`ensureAces()` in `sffactions.js` builds the squadron from its `from` squadron with `db.derive()`, and gives it its
+own copy of each craft, named `<ace>__<craft>`. The copy is needed because a squadron's craft types are shared: the
+first `kind` that `markCraft()` sets on a type wins, and the last archetype does, so a hero copy that shared the free
+craft's type would turn the free craft into a hero. Give `count` to fly the ace with more craft than its squadron has (its last craft repeated): Master Chief's Broadsword
+and the two Covenant lances fly four. Use the ace's name in the roster, `crafts` and the AI lists like
+any other squadron, and give it an archetype, a `tweak` and a `size` there. The copy keeps the model, guns and
+engines, so the Hangar card, cockpit and scale come from the original craft. Humanity's Retaliation uses six.
 
 AI craft come from `aiFighters` and `aiBombers`. Pick different jobs, and include every squadron in them in `crafts`,
 even one that isn't in the Hangar. `markCraft()` marks an AI-only fighter as multirole and an AI-only bomber as bomber.
@@ -580,7 +606,7 @@ Starbase is `station`. Hangars have none.
   shorter. A ship whose longest weapon is a missile still has its longest *gun* brought to the class's range.
 - **The Starbase** has one value in every game: 88,200 hull, 22,000 shields and 37 a second (`STATION`, `matchStation()`).
 - **Gun damage to craft** (`gunsVsFighter()`, used by `damageScale()`) is measured, not worked out. `SHIP_GUN_FIT` in
-  `sfshipfit.js` holds each ship's share, by game (`base`, TR `1125571106`, FotR `1976399102`) and `class:type`,
+  `sfshipfit.js` holds each ship's share, by game (`base`, TR `1125571106`, FotR `1976399102`, HR `1886416517` and the rest) and `class:type`,
   including `station` and `transport` entries. A ship not listed there falls back to `GUNS` (which has a row per game
   and class, including `transport`), times how its weapons compare with the class's middle ship (`gunRating()`), kept
   within 3× (`FIT_MAX`). Measure a new mod, and re-measure whenever a mod's fleet line-ups or slots change (see
@@ -619,8 +645,17 @@ killed, twice around from five starting angles, in Flash Action and in Deep Stri
 It records the gun damage a second. One sample point around a ship isn't enough: where the fighter is relative to the
 guns can change the result twofold. `fit` averages each ship's runs, brings each class to its target in the table
 above and keeps each ship within `SPREAD` of its class's middle ship. Games with no file in `sf-guns/` keep their
-entries. `SWR_GAME`, `SWR_WORKSHOP`, `OUT`, `CRAFT`, `ORBITS`, `STARTS` and `MODES` change the defaults (see the
+entries. `SWR_GAME`, `SWR_WORKSHOP`, `OUT`, `CRAFT`, `ORBIT`, `ORBITS`, `STARTS` and `MODES` change the defaults (see the
 tool's header). Re-measure after the mod updates its ships.
+
+**Check which guns may fire at craft.** Many mods stop a ship's heavy guns from firing at craft
+(`Fire_Category_Restrictions`), so only its point defence counts against a fighter, and `matchShip()` shortens that
+point defence along with the ship's other guns. A ship that measures 0 keeps its unscaled guns. Humanity's
+Retaliation's Covenant ships carry two to ten pulse lasers that reach under 300 once matched, so nearly all measure
+0, even with the fighter hugging the hull (`HUG=1 ORBIT=150`). For such a mod, set `gunsAtCraft: true` on its
+`SF_SOURCES` entry: in the Starfighter modes its ships' guns may then fire at fighters and bombers
+(`freeGunsAtCraft()` in `sfshipguns.js`, from `matchShip()` and `matchStation()`), so the fit can bring each ship to
+its class's threat. Torpedoes and missiles keep their restrictions. Measure after setting it.
 
 In Git Bash, from the probe folder:
 

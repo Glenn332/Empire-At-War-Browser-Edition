@@ -36,7 +36,14 @@ export const COCKPITS = [
   'gen_veteran',
   'gen_hutt',
   'gen_gunboat',
-  'gen_corporate'
+  'gen_corporate',
+  // Humanity's Retaliation (Halo)
+  'halo_sabre',
+  'halo_broadsword',
+  'halo_longsword',
+  'halo_banshee',
+  'halo_seraph',
+  'halo_cov_heavy'
 ];
 
 const CRAFT = {
@@ -166,6 +173,13 @@ const CRAFT = {
 const word = w => new RegExp(`(^|[^A-Z])${w}([^A-Z]|$)`);
 const TIE = word('TIE');
 const NAMES = [
+  // Humanity's Retaliation's craft, by their own names (a named ace's craft ends in the name of the one it copies)
+  [/(^|_)(B312_)?SABRE$/, 'halo_sabre'],
+  [/(^|_)(BROADSWORD|BASELARD)$/, 'halo_broadsword'],
+  [/(^|_)(LATE_)?LONGSWORD$|(^|_)SHORTSWORD$/, 'halo_longsword'],
+  [/(^|_)BANSHEE$/, 'halo_banshee'],
+  [/(^|_)SERAPH$/, 'halo_seraph'],
+  [/(^|_)(TARASQUE|CERASTES)$/, 'halo_cov_heavy'],
   [/VADER/, 'tie_advanced'],
   [/SLAVE[-_ ]?(I|1)\b|SLAVE_I/, 'slave1'],
   [/STAR_?VIPER/, 'zann_starviper'],

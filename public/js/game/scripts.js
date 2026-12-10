@@ -749,8 +749,9 @@ export class ScriptHost {
     const w = this.world,
       self = this;
     const members = () => (self.land && e.members && !e.mapMarker ? e.members.filter(u => !u.dead) : e.isSquad ? e.fighters : [e]);
-    // A ship a Starfighter mode placed: the mode brings it in and keeps it where it is (place, Hide and the hyperspace
-    // calls leave it alone).
+    // A ship a Starfighter mode placed: the mode brings it in, keeps it where it is and sets what it may do (place, Hide,
+    // the hyperspace calls, Make_Invulnerable, Prevent_All_Fire and Set_Garrison_Spawn leave it alone: Humanity's
+    // Retaliation's layer script turns each ship off and on again, which would make a Hangar ship mortal).
     const modeOwns = u => !!(w.starfighterMode && (u.sfSlot || u.sfStation));
     const place = (x, y, heading, z) => {
       const dx = x - e.x,
@@ -1135,13 +1136,13 @@ export class ScriptHost {
       },
       Make_Invulnerable: on => {
         if (self.cmd.invulnerable) return self.cmd.invulnerable(e, on !== false);
-        for (const u of members()) u.invulnerable = on !== false;
+        for (const u of members()) if (!modeOwns(u)) u.invulnerable = on !== false;
       },
       Set_Cannot_Be_Killed: on => {
         for (const u of members()) u.cannotDie = on !== false;
       },
       Prevent_All_Fire: on => {
-        for (const u of members()) u.holdFire = on !== false;
+        for (const u of members()) if (!modeOwns(u)) u.holdFire = on !== false;
       },
       Prevent_AI_Usage: on => {
         e.noAI = e.scriptNoAI = on !== false;
@@ -1150,7 +1151,7 @@ export class ScriptHost {
         for (const u of members()) u.suspended = on !== false;
       },
       Set_Garrison_Spawn: on => {
-        for (const u of members()) u.noGarrison = on === false;
+        for (const u of members()) if (!modeOwns(u)) u.noGarrison = on === false;
       },
       Is_Selectable: () => e.selectable !== false,
       Is_In_Nebula: () => members().some(u => u.inNebula),

@@ -899,6 +899,150 @@ export const SCOPES = {
       text(g, score + '%', C - 14, C - 26, 18, 'right');
       text(g, range(sol), -C + 14, C - 26, 18, 'left');
     }
+  },
+  // Humanity's Retaliation (Halo). The UNSC's screens are green-on-black or blue-on-black tactical displays; the
+  // Covenant's are holograms in their script.
+  //
+  // The Sabre's: two curved brackets either side of the aim, as its own screen has them, closing as the nose comes on
+  halo_sabre: {
+    col: '#6dff5e',
+    target: '#d6ffcc',
+    hot: '#ffcf3a',
+    draw(g, sol, st) {
+      const near = sol ? sol.near : 0,
+        gap = 74 - near * 40;
+      if (sol?.on) g.strokeStyle = st.hot;
+      for (const s of [-1, 1]) {
+        ring(g, 62, s < 0 ? Math.PI * 0.75 : -Math.PI * 0.25, s < 0 ? Math.PI * 1.25 : Math.PI * 0.25, s * (gap - 62), 0);
+        line(g, [s * (gap + 6), -44], [s * (gap + 22), -44]);
+        line(g, [s * (gap + 6), 44], [s * (gap + 22), 44]);
+      }
+      g.globalAlpha = 0.35;
+      line(g, [-110, 0], [-70, 0]);
+      line(g, [70, 0], [110, 0]);
+      g.globalAlpha = 1;
+      cross(g, 7, 2);
+      if (!sol) return;
+      plot(g, st, sol, (x, y) => (ring(g, 11, 0, Math.PI * 2, x, y), g.fillRect(x - 2, y - 2, 4, 4)));
+      text(g, range(sol), 0, C - 8, 17);
+    }
+  },
+  // The Broadsword's: a ring of ticks that fills as the range closes
+  halo_broadsword: {
+    col: '#4fb6ff',
+    target: '#e0f2ff',
+    hot: '#ffa040',
+    draw(g, sol, st) {
+      const filled = sol ? Math.round((1 - reach(sol)) * 24) : 0;
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2 - Math.PI / 2;
+        g.globalAlpha = k < filled ? 0.95 : 0.25;
+        if (sol?.on) g.strokeStyle = st.hot;
+        line(g, [Math.cos(a) * 96, Math.sin(a) * 96], [Math.cos(a) * 112, Math.sin(a) * 112]);
+      }
+      g.globalAlpha = 0.6;
+      ring(g, 40);
+      g.globalAlpha = 1;
+      line(g, [0, -40], [0, -28]);
+      line(g, [0, 28], [0, 40]);
+      if (!sol) return;
+      plot(g, st, sol, (x, y) => (line(g, [x - 12, y], [x + 12, y]), line(g, [x, y - 12], [x, y + 12]), ring(g, 8, 0, Math.PI * 2, x, y)));
+      text(g, range(sol), C - 10, -C + 26, 17, 'right');
+    }
+  },
+  // The Longsword's: a pitch ladder, with the aim boxed on it
+  halo_longsword: {
+    col: '#ffb43a',
+    target: '#fff0c8',
+    hot: '#6dff5e',
+    draw(g, sol, st) {
+      const off = sol && !sol.mark.out ? sol.lead.y * 0.4 : 0;
+      g.globalAlpha = 0.45;
+      for (let k = -3; k <= 3; k++) {
+        if (!k) continue;
+        const y = k * 30 + (off % 30);
+        line(g, [-90, y], [-40, y]);
+        line(g, [40, y], [90, y]);
+      }
+      g.globalAlpha = 1;
+      line(g, [-100, 0], [-24, 0], [-14, 10]);
+      line(g, [100, 0], [24, 0], [14, 10]);
+      if (!sol) return;
+      plot(g, st, sol, (x, y) => g.strokeRect(x - 13, y - 13, 26, 26));
+      text(g, range(sol), -C + 12, C - 14, 17, 'left');
+      if (sol.on) (g.lineWidth = 5), g.strokeRect(-30, -30, 60, 60);
+    }
+  },
+  // The Banshee's: three glyphs that turn about the aim and meet when the shot is good
+  halo_banshee: {
+    col: '#d46cff',
+    target: '#ffe4ff',
+    hot: '#5ce1ff',
+    moves: true,
+    draw(g, sol, st, time = 0) {
+      const near = sol ? sol.near : 0,
+        r = 96 - near * 56,
+        spin = time * 0.8;
+      if (sol?.on) g.strokeStyle = st.hot;
+      for (let k = 0; k < 3; k++) {
+        const a = spin + (k * Math.PI * 2) / 3;
+        poly(g, 3, 14, a + Math.PI, Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.globalAlpha = 0.3;
+      ring(g, 104);
+      g.globalAlpha = 1;
+      ring(g, 5);
+      if (!sol) return;
+      plot(g, st, sol, (x, y) => (poly(g, 3, 13, -Math.PI / 2, x, y), poly(g, 3, 13, Math.PI / 2, x, y)));
+      text(g, range(sol), 0, C - 5, 16);
+    }
+  },
+  // The Seraph's: rings of script about the aim, the inner ones lit as the range closes
+  halo_seraph: {
+    col: '#8a7dff',
+    target: '#eef0ff',
+    hot: '#4fe8ff',
+    moves: true,
+    draw(g, sol, st, time = 0) {
+      const lit = sol ? 1 - reach(sol) : 0;
+      for (const [i, r] of [[0, 110], [1, 80], [2, 50]].entries()) {
+        const on = lit > i / 3;
+        g.globalAlpha = on ? 0.85 : 0.22;
+        if (on && sol?.on) g.strokeStyle = st.hot;
+        const turn = time * (r[0] % 2 ? -0.4 : 0.3);
+        for (let k = 0; k < 8; k++) ring(g, r[1], turn + (k * Math.PI) / 4, turn + (k * Math.PI) / 4 + Math.PI / 6);
+      }
+      g.globalAlpha = 1;
+      if (!sol) return;
+      plot(g, st, sol, (x, y) => (ring(g, 12, 0, Math.PI * 2, x, y), poly(g, 4, 6, 0, x, y)));
+      text(g, range(sol), C - 10, C - 12, 17, 'right');
+    }
+  },
+  // The heavy craft's: a lattice of cells, the one under the aim lit
+  halo_cov_heavy: {
+    col: '#ff6ad8',
+    target: '#ffe6fa',
+    hot: '#6ce8ff',
+    draw(g, sol, st) {
+      const r = 22,
+        at = sol && !sol.mark.out ? [sol.lead.x, sol.lead.y] : null;
+      for (let row = -3; row <= 3; row++)
+        for (let col = -3; col <= 3; col++) {
+          const x = (col + (row & 1 ? 0.5 : 0)) * r * 1.73,
+            y = row * r * 1.5;
+          if (Math.hypot(x, y) > 110) continue;
+          const hit = at && Math.hypot(at[0] - x, at[1] - y) < r;
+          g.globalAlpha = hit ? 0.9 : 0.2;
+          if (hit && sol.on) g.strokeStyle = st.hot;
+          poly(g, 6, r * 0.9, Math.PI / 6, x, y);
+          g.strokeStyle = st.col;
+        }
+      g.globalAlpha = 1;
+      if (!sol) return;
+      plot(g, st, sol, (x, y) => poly(g, 6, 12, 0, x, y));
+      text(g, range(sol), 0, C - 5, 16);
+    }
+
   }
 };
 

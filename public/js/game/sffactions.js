@@ -59,7 +59,9 @@ const CALLSIGNS = {
   CSA: ['Espo Two', 'Sparhawk Three', 'Myrsk Four', 'Bonadan Five', 'Etti Six', 'Espo Seven', 'Sparhawk Five', 'Myrsk Two', 'Bonadan Three', 'Etti Four', 'Ammuud Two', 'Orron Three', 'Ammuud Four', 'Orron Five', 'Kalla Six', 'Kalla Two'],
   EOTH: ['Spike Two', 'Gray Three', 'Nirauan Four', 'Hand Five', 'Admonitor Six', 'Spike Seven', 'Gray Five', 'Nirauan Two', 'Hand Three', 'Admonitor Four', 'Strikefast Two', 'Frontier Three', 'Strikefast Four', 'Frontier Five', 'Csilla Six', 'Csilla Two'],
   MANDALORIANS: ['Fang Two', 'Beskar Three', 'Mythosaur Four', 'Concord Five', 'Keldabe Six', 'Fang Seven', 'Beskar Five', 'Mythosaur Two', 'Concord Three', 'Keldabe Four', 'Talon Two', 'Galaar Three', 'Viper Four', 'Talon Five', 'Galaar Six', 'Viper Two'],
-  BLACK_SUN: ['Vigo Two', 'Virago Three', 'Sunspear Four', 'Kihraxz Five', 'Viper Six', 'Vigo Seven', 'Virago Five', 'Sunspear Two', 'Kihraxz Three', 'Viper Four', 'Krayt Two', 'Scurrg Three', 'Talon Four', 'Krayt Five', 'Scurrg Six', 'Talon Seven']
+  BLACK_SUN: ['Vigo Two', 'Virago Three', 'Sunspear Four', 'Kihraxz Five', 'Viper Six', 'Vigo Seven', 'Virago Five', 'Sunspear Two', 'Kihraxz Three', 'Viper Four', 'Krayt Two', 'Scurrg Three', 'Talon Four', 'Krayt Five', 'Scurrg Six', 'Talon Seven'],
+  UNSC: ['Hawk Two', 'Viper Three', 'Raven Four', 'Talon Five', 'Lancer Six', 'Hawk Seven', 'Viper Five', 'Raven Two', 'Talon Three', 'Lancer Four', 'Sword Two', 'Kestrel Three', 'Sword Four', 'Kestrel Five', 'Harrier Six', 'Harrier Two'],
+  COVENANT: ['Blade Two', 'Zealot Three', 'Fang Four', 'Wraith Five', 'Storm Six', 'Blade Seven', 'Zealot Five', 'Fang Two', 'Wraith Three', 'Storm Four', 'Spear Two', 'Ember Three', 'Spear Four', 'Ember Five', 'Shadow Six', 'Shadow Two']
 };
 
 // The faction rows. `officer` is the base game announcer whose lines (RHD, EHD or UHD) a Starfighter battle plays
@@ -75,6 +77,7 @@ const TR = '1125571106'; // Thrawn's Revenge
 const EAWR = '1770851727'; // Empire at War Remake 4.0
 const BFC = '2712013423'; // Star Wars Battlefront Commander GCW
 const AOTR = '1397421866'; // Awakening of the Rebellion
+const HR = '1886416517'; // Humanity's Retaliation
 
 export const SF_FACTIONS = {
   REBELLION: {
@@ -1396,6 +1399,129 @@ export const SF_FACTIONS = {
         }
       }
     }
+  },
+  // Humanity's Retaliation (Halo): the UNSC and the Covenant. Lengths are canon (Halopedia); a ship with none known
+  // (* Buckler) is drawn by its model. Named aces (HR's source `aces`) fill the hero and second-craft places the mod
+  // has no craft for.
+  UNSC: {
+    label: 'UNSC',
+    callsigns: CALLSIGNS.UNSC,
+    officer: 'RHD',
+    sources: {
+      [HR]: {
+        command: [['UNSC_PUNIC', 2], ['UNSC_ETERNITY', 1, 1], ['UNSC_INFINITY', 1, 1]],
+        capital: [['UNSC_AUTUMN', 2], ['UNSC_VALIANT', 1], ['UNSC_VINDICATION', 1]],
+        cruiser: [['UNSC_MARATHON', 2], ['UNSC_HALCYON', 2]],
+        frigate: [['UNSC_STRIDENT', 2], ['UNSC_PARIS', 2], ['UNSC_STALWART', 1]],
+        escortFrigate: [['UNSC_HALBERD', 1], ['UNSC_DILIGENCE_REFIT', 1], ['UNSC_HILLSBOROUGH', 1]],
+        carrier: [['UNSC_EPOCH', 2], ['UNSC_PHOENIX', 1], ['UNSC_POSEIDON', 2]],
+        corvette: ['UNSC_GLADIUS', 'UNSC_SCHOLTE', 'UNSC_Buckler', 'UNSC_MAKO'],
+        convoy: ['UNSC_CHARON'],
+        station: ['Skirmish_Rebel_Star_Base_5'],
+        roles: { raider: 'UNSC_GLADIUS', line: 'UNSC_SCHOLTE' },
+        aiFighters: ['Sabre_Squadron', 'Broadsword_Squadron', 'Baselard_Squadron'],
+        aiBombers: ['Shortsword_Squadron', 'Late_Longsword_Squadron'],
+        roster: [
+          { key: 'Sabre_Squadron', kind: 'multirole', name: 'Sabre', role: 'Fighter', desc: 'Shielded space superiority fighter with a missile pod.', bp: 0 },
+          { key: 'Broadsword_Squadron', kind: 'multirole', name: 'Broadsword', role: 'Fighter', desc: 'Heavy strike fighter with twin cannons and missiles.', bp: 0 },
+          { key: 'Baselard_Squadron', kind: 'interceptor', name: 'Baselard', role: 'Interceptor', desc: 'Light, fast assault fighter.', bp: 0 },
+          { key: 'Shortsword_Squadron', kind: 'bomber', name: 'Shortsword', role: 'Bomber', desc: 'Long-range bomber with a heavy ordnance load.', bp: 0 },
+          { key: 'Longsword_Squadron', kind: 'interceptor', name: 'C709 Longsword', role: 'Interceptor', desc: 'Big interceptor with an autocannon and missiles.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Late_Longsword_Squadron', kind: 'bomber', name: 'C712 Longsword', role: 'Heavy Bomber', desc: 'Anti-ship spaceplane with coilguns and missiles.', bp: ELITE_BP_COST, elite: true },
+          { key: 'HR_Noble_Six_Squadron', kind: 'hero', name: 'Noble Six', role: 'Hero', desc: "Noble Six's Sabre with a wing of Sabres.", bp: HERO_BP_COST, hero: true },
+          { key: 'HR_Chief_Broadsword_Squadron', kind: 'hero', name: "Master Chief's Broadsword", role: 'Hero', desc: 'John-117 in a Broadsword, with three wingmen.', bp: HERO_BP_COST, hero: true }
+        ],
+        crafts: {
+          Sabre_Squadron: { arch: 'multirole' },
+          Broadsword_Squadron: { arch: 'multirole' },
+          Baselard_Squadron: { arch: 'interceptor' },
+          Shortsword_Squadron: { arch: 'bomber' },
+          Longsword_Squadron: { arch: 'interceptor' },
+          Late_Longsword_Squadron: { arch: 'heavyBomber' },
+          HR_Noble_Six_Squadron: { arch: 'heroAce', as: 'multirole' },
+          HR_Chief_Broadsword_Squadron: { arch: 'heroAce', as: 'multirole', size: 4 }
+        },
+        lengths: {
+          UNSC_INFINITY: 5694,
+          UNSC_ETERNITY: 5694,
+          UNSC_PUNIC: 4000,
+          UNSC_AUTUMN: 1425,
+          UNSC_VALIANT: 1518,
+          UNSC_VINDICATION: 1580,
+          UNSC_MARATHON: 1192,
+          UNSC_HALCYON: 1171,
+          UNSC_STRIDENT: 575,
+          UNSC_PARIS: 535,
+          UNSC_STALWART: 478,
+          UNSC_CHARON: 490,
+          UNSC_HALBERD: 485,
+          UNSC_DILIGENCE_REFIT: 550,
+          UNSC_HILLSBOROUGH: 526,
+          UNSC_EPOCH: 2563,
+          UNSC_PHOENIX: 2500,
+          UNSC_POSEIDON: 719,
+          UNSC_GLADIUS: 243,
+          UNSC_SCHOLTE: 258,
+          UNSC_MAKO: 162
+        }
+      }
+    }
+  },
+  COVENANT: {
+    label: 'Covenant',
+    callsigns: CALLSIGNS.COVENANT,
+    officer: 'EHD',
+    sources: {
+      [HR]: {
+        command: ['COVN_CAS'],
+        dreadnought: ['COVN_ORS'],
+        dreadnoughts: [1, 1],
+        capital: [['COVN_CCS', 2], ['COVN_RCS', 1]],
+        cruiser: ['COVN_CPV'],
+        frigate: ['COVN_CAR'],
+        escortFrigate: ['COVN_CRS'],
+        carrier: ['COVN_DDS'],
+        corvette: ['COVN_CRS', 'COVN_SDV'],
+        convoy: ['COVN_CRS'],
+        station: ['Skirmish_Empire_Star_Base_5'],
+        roles: { raider: 'COVN_CRS', line: 'COVN_SDV' },
+        aiFighters: ['Seraph_Squadron', 'HR_Morsam_Seraph_Squadron', 'Banshee_Squadron'],
+        aiBombers: ['Cerastes_Squadron', 'Tarasque_Squadron'],
+        roster: [
+          { key: 'Seraph_Squadron', kind: 'multirole', name: 'Seraph', role: 'Fighter', desc: 'Shielded fighter with plasma cannons.', bp: 0 },
+          { key: 'HR_Morsam_Seraph_Squadron', kind: 'multirole', name: 'Morsam Seraph', role: 'Fighter', desc: 'Larger, tougher Seraph pattern.', bp: 0 },
+          { key: 'Banshee_Squadron', kind: 'interceptor', name: 'Banshee', role: 'Interceptor', desc: 'Small, quick strike fighter.', bp: 0 },
+          { key: 'Cerastes_Squadron', kind: 'bomber', name: 'Gigas', role: 'Bomber', desc: 'World-striker fighter-bomber.', bp: 0 },
+          { key: 'HR_Ultra_Banshee_Squadron', kind: 'interceptor', name: 'Ultra Banshee', role: 'Interceptor', desc: 'Banshees flown by Ultra pilots.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Tarasque_Squadron', kind: 'bomber', name: 'Tarasque', role: 'Heavy Bomber', desc: 'Heavy shielded strike craft.', bp: ELITE_BP_COST, elite: true },
+          { key: 'HR_Zealot_Seraph_Squadron', kind: 'hero', name: 'Zealot Lance', role: 'Hero', desc: 'A Zealot and his lance of Seraphs.', bp: HERO_BP_COST, hero: true },
+          { key: 'HR_SpecOps_Banshee_Squadron', kind: 'hero', name: 'Spec Ops Lance', role: 'Hero', desc: 'Spec Ops Sangheili in Banshees.', bp: HERO_BP_COST, hero: true }
+        ],
+        crafts: {
+          // (a Seraph squadron is two craft, a UNSC fighter squadron three: each Seraph carries half as much again)
+          Seraph_Squadron: { arch: 'multirole', tweak: { sfHull: 105, sfShield: 52, laserDmg: 6.2 } },
+          HR_Morsam_Seraph_Squadron: { arch: 'multirole', tweak: { sfHull: 125, sfShield: 62, laserDmg: 6.2, sfEffSpeed: 4.6 } },
+          Banshee_Squadron: { arch: 'interceptor' },
+          // (two to a squadron against the Shortsword's three, as the Seraph)
+          Cerastes_Squadron: { arch: 'bomber', tweak: { sfHull: 105, sfShield: 60 } },
+          HR_Ultra_Banshee_Squadron: { arch: 'interceptor' },
+          Tarasque_Squadron: { arch: 'heavyBomber' },
+          HR_Zealot_Seraph_Squadron: { arch: 'heroAce', as: 'multirole', size: 4 },
+          HR_SpecOps_Banshee_Squadron: { arch: 'heroAce', as: 'interceptor', size: 4 }
+        },
+        lengths: {
+          COVN_CAS: 5346,
+          COVN_ORS: 3000,
+          COVN_DDS: 3000,
+          COVN_RCS: 2000,
+          COVN_CCS: 1782,
+          COVN_CPV: 1664,
+          COVN_CAR: 1000,
+          COVN_SDV: 956,
+          COVN_CRS: 300
+        }
+      }
+    }
   }
 };
 
@@ -1463,6 +1589,25 @@ export const SF_SOURCES = {
     speedScale: 0.75,
     modelMetres: 2,
     factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'BLACK_SUN' }
+  },
+  // aces: named aces, each a copy of one of the mod's own squadrons (`from`) with craft of its own, so the faction table
+  // can give it a Hangar place and a profile apart from the squadron it is copied from (ensureAces)
+  [HR]: {
+    label: "Humanity's Retaliation",
+    marker: 'UNSC_INFINITY',
+    // (its ships' heavy guns may not fire at craft in the mod: sfshipguns.js lets them in the Starfighter modes)
+    gunsAtCraft: true,
+    speedScale: 0.4,
+    modelMetres: 2,
+    factions: { REBEL: 'UNSC', EMPIRE: 'COVENANT' },
+    aces: {
+      HR_Noble_Six_Squadron: { from: 'B312_Squadron' }, // (its wingmen are the free Sabre)
+      HR_Chief_Broadsword_Squadron: { from: 'Broadsword_Squadron', count: 4 },
+      HR_Morsam_Seraph_Squadron: { from: 'Seraph_Squadron' },
+      HR_Ultra_Banshee_Squadron: { from: 'Banshee_Squadron' },
+      HR_Zealot_Seraph_Squadron: { from: 'Seraph_Squadron', count: 4 },
+      HR_SpecOps_Banshee_Squadron: { from: 'Banshee_Squadron', count: 4 }
+    }
   }
 };
 
@@ -1470,6 +1615,9 @@ export const SF_SOURCES = {
 // types are in the game data: the list can name one whose files the page does not read (a game folder chosen in the
 // browser takes the place of the server's files, its mods with them).
 export function sfSource() {
+  return ensureAces(findSource());
+}
+function findSource() {
   const mods = contentNow()?.mods || [];
   for (let i = mods.length - 1; i >= 0; i--) {
     const id = mods[i].workshop;
@@ -1477,6 +1625,30 @@ export function sfSource() {
   }
   for (const [key, s] of Object.entries(SF_SOURCES)) if (key !== 'base' && s.marker && db.type?.(s.marker)) return key;
   return 'base';
+}
+
+// A source's named aces, made once its mod is in play (on every page and battle thread alike, so a joined page knows
+// them too): the squadron, deriving from the one it copies, and each of its craft, so marks and profiles set on the
+// ace (markCraft) never reach the squadron it was copied from. Returns the source.
+const ACE_JOIN = '__';
+function ensureAces(source) {
+  const aces = SF_SOURCES[source]?.aces;
+  if (!aces || !db.derive) return source;
+  for (const [name, { from, count }] of Object.entries(aces)) {
+    if (db.type(name)) continue;
+    const base = db.type(from);
+    if (!base) continue;
+    // (`count`: the ace flies with more craft than its squadron has, its last craft repeated)
+    const units = base.list('Squadron_Units').slice();
+    while (count && units.length && units.length < count) units.push(units[units.length - 1]);
+    const craft = new Map();
+    for (const u of new Set(units)) {
+      const t = db.type(u);
+      if (t) craft.set(u, db.derive(name + ACE_JOIN + u, t).name);
+    }
+    db.derive(name, base, { Squadron_Units: units.map(u => craft.get(u) || u).join(', ') });
+  }
+  return source;
 }
 
 // Submods: the mods turned on with the supported mod the Starfighter modes play by (sfSource), by name. They may change

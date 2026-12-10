@@ -1,4 +1,4 @@
-import { ScanAhead } from './scanjobs.js';
+import { ScanAhead, scanRange } from './scanjobs.js';
 import { hardcoreOn, hardcoreHull, killable } from './sfhardcore.js';
 const SEARCH = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 // A starfighter battle's copy on a joined page (sfnet.js) leaves out the work of the step whose results it never uses
@@ -363,6 +363,11 @@ export function footprintOf(type) {
 // mod's orbital turret station that inherits a satellite pad under another name. A space station or a ship that
 // builds defenses around itself (Alliance Rebellion's stations and construction ships) stays a fighting unit: it
 // can be targeted and it keeps its side in the battle.
+// In a Starfighter mode a corvette, frigate or capital that flies on a fighter's locomotor (Humanity's Retaliation's
+// Covenant CRS) is a ship: it is no fighter and spawns alone, not in a squadron of its own.
+const sfShipOnFighterLocomotor = (world, cats) =>
+  !!world?.starfighterMode && (cats.has('CORVETTE') || cats.has('FRIGATE') || cats.has('CAPITAL') || cats.has('SUPER'));
+
 const SHIP_LOCOMOTORS = ['STARSHIP_LOCOMOTOR', 'SIMPLE_SPACE_LOCOMOTOR', 'FIGHTER_LOCOMOTOR'];
 const buildPadTypes = new WeakMap();
 const isSpaceStationType = (type, behaviors) => type.tag.toLowerCase() === 'starbase' || behaviors.has('DUMMY_STAR_BASE');
@@ -955,9 +960,7 @@ export class Unit {
     const beh = type.behaviors(),
       cats = type.categories();
     this.revealsFiring = beh.has('REVEAL');
-    this.isFighter =
-      beh.has('FIGHTER_LOCOMOTOR') &&
-      !(world?.starfighterMode && (cats.has('CORVETTE') || cats.has('FRIGATE') || cats.has('CAPITAL') || cats.has('SUPER')));
+    this.isFighter = beh.has('FIGHTER_LOCOMOTOR') && !sfShipOnFighterLocomotor(world, cats);
     this.isMobile = beh.has('FIGHTER_LOCOMOTOR') || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
     this.isPad = isBuildPadType(type, beh);
     this.isStation = type.tag.toLowerCase() === 'starbase';
@@ -2894,7 +2897,7 @@ export class World {
     }
     let e;
     type = createdTeam(type) || type;
-    if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
+    if (isSquadronType(type) || (type.behaviors().has('FIGHTER_LOCOMOTOR') && !sfShipOnFighterLocomotor(this, type.categories()))) {
       e = new Squad(this, type, player, x, y, heading);
       this.squads.push(e);
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
@@ -3911,7 +3914,15 @@ export class World {
       }
       amount = (d - took) / k;
     }
-    if (proj && target.energy && target.energy.value > 0 && proj.bool('Projectile_Does_Energy_Damage')) {
+    // (in a Starfighter mode only an ion shot drains a starfighter's power: Humanity's Retaliation's Covenant plasma
+    // cannons also do energy damage, and a craft's power would soak it up before its hull)
+    if (
+      proj &&
+      target.energy &&
+      target.energy.value > 0 &&
+      proj.bool('Projectile_Does_Energy_Damage') &&
+      !(this.starfighterMode && this.sfFighter(target) && !proj.bool('Projectile_Disables_Engines_When_Power_Drained') && !/(^|_)ION/i.test(proj.name))
+    ) {
       const k = db.damageMod(damageType, target.shieldArmor) || 1,
         d = amount * k,
         drained = Math.min(target.energy.value, d);
@@ -5954,7 +5965,7 @@ export class World {
 
   scan(u) {
     if (this.calmTeams?.has(u.player.team)) return this.holdScan(u);
-    const range = u.maxRange + 250;
+    const range = scanRange(u);
     const r2 = range * range;
     const list = u.enemies;
     list.length = 0;

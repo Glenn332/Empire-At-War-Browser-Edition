@@ -15,7 +15,8 @@ import { sfIdentity, sfSource } from './sffactions.js';
 import { activeLoadScreen } from './loadscreen.js';
 
 const FOTR = '1976399102',
-  TR = '1125571106';
+  TR = '1125571106',
+  HR = '1886416517';
 
 // The opening theme lasts at least this long once the battle is live, and no longer than THEME_MOST (in seconds of
 // battle): in between, it gives way when the pilot's side first fights.
@@ -102,6 +103,19 @@ export const SF_THEMES = {
       start: ['UND_Zann_Consortium_Theme.MP3', 'UND_Tybers_Plan.MP3', 'UND_Corruption_Has_Begun.MP3'],
       win: ['UND_Zann_Consortium_Theme_Edit.MP3', 'UND_Zann_Consortium_Theme.MP3']
     }
+  },
+  // Humanity's Retaliation: the Halo 3 music it carries
+  UNSC: {
+    [HR]: {
+      start: ['halo3battlemusicthebrave.mp3', 'MenuMusic_Brothers_In_Arms_Redux.mp3', 'halo3battlemusicfinishfight.mp3'],
+      win: ['Halo3MenuMusic.mp3', 'halo3ambientmusictribute.mp3']
+    }
+  },
+  COVENANT: {
+    [HR]: {
+      start: ['halo3battlemusicthreegates.mp3', "Halo 3 Soundtrack - (Crow's Nest) Brutes.mp3", 'halo3battlemusicthehour.mp3'],
+      win: ['halo3battlemusicthreegates.mp3']
+    }
   }
 };
 
@@ -125,7 +139,9 @@ export const SF_OPENING = {
   CIS: ['TPM_Droid_Invasion_Intro.MP3', 'CW_Space_Battle_1.MP3', 'CW_Space_Battle_3.MP3'],
   REPUBLIC: ['Battle_of_Coruscant.MP3', 'CW_Space_Battle_2.MP3', 'CW_BattleOfQuell.MP3'],
   MANDALORIANS: UNDERWORLD_ATTACK,
-  BLACK_SUN: UNDERWORLD_ATTACK
+  BLACK_SUN: UNDERWORLD_ATTACK,
+  UNSC: ['halo3battlemusicinfiltrate.mp3', 'halo3battlemusicjourney.mp3'],
+  COVENANT: ['halo3battlemusicintrusion.mp3', 'halo3battlemusickillademon.mp3']
 };
 
 // Heroes (by their Hangar key) whose themes are among the music files. The others have their faction's.

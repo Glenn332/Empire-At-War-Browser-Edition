@@ -184,6 +184,16 @@ const DS_MOD = {
     escortGuns: 0.12,
     intercept: 1.25,
     strike: { cruiser: 0.8, escort: 1.4, transport: 1.4, systems: 0.8, stationSystems: 0.9, capital: 0.66, station: 0.52 }
+  },
+  // Humanity's Retaliation: its Starbases and Covenant convoy (warships, not freighters) carry many guns
+  '1886416517': {
+    tickets: 80,
+    stationTickets: 96,
+    convoyTickets: 92,
+    gunsScale: 0.15,
+    escortGuns: 0.1,
+    intercept: 1.2,
+    strike: { cruiser: 0.9, escort: 1.5, transport: 1.6, systems: 0.9, stationSystems: 1.6, capital: 0.9, station: 1.7 }
   }
 };
 function dsTune() {

@@ -3,6 +3,9 @@ import { DF, DS, DecideScene, decideSquad } from './fighterdecide.js';
 
 export const UNIT_CELL = 1024;
 export const UNIT_PAD = 200;
+// How far out a unit lists enemies. A Starfighter mode's Starbase lists what its guns reach from anywhere on its hull:
+// Humanity's Retaliation's Covenant Starbase is wider than its guns reach from its middle.
+export const scanRange = u => u.maxRange + 250 + (u.sfRole === 'station' ? Math.max(u.hitA || 0, u.hitB || 0) : 0);
 export const CAP_UNITS = 1 << 15;
 export const CAP_REQS = 1 << 15;
 export const OUT_CAP = 1 << 20;
@@ -393,7 +396,7 @@ export class ScanAhead {
       const o = units[i];
       sh.x[i] = o.x;
       sh.y[i] = o.y;
-      sh.range[i] = o.maxRange + 250;
+      sh.range[i] = scanRange(o);
       sh.team[i] = o.player.team ? o.player.team.id : -1;
       sh.ok[i] = o.dead ? -1 : o.player.id >= 0 && o.targetableUnit && !o.hyper ? 1 : 0;
       sh.seen[i] = o.seenBy | 0;

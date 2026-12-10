@@ -1065,7 +1065,7 @@ export class CockpitView {
             ? { base: '#241c16', hi: '#3c2f24', accent: '#ffaa38', warn: '#ff5d38' }
             : { base: '#1e2632', hi: '#323f52', accent: '#56dcff', warn: '#ffb347' };
     const bulkheadTex = theme
-      ? CockpitView.makePanelTexture('wall', { w: 1024, h: 1024, texture: theme.texture, colors: theme.wall, accent: theme.texture === 'plates' || theme.texture === 'inlay' ? theme.trim[theme.texture === 'inlay' ? 2 : 0] : theme.lights[0] })
+      ? CockpitView.makePanelTexture('wall', { w: 1024, h: 1024, texture: theme.texture, colors: theme.wall, accent: theme.texture === 'plates' || theme.texture === 'inlay' || theme.texture === 'unsc' ? theme.trim[theme.texture === 'inlay' ? 2 : 0] : theme.lights[0] })
       : CockpitView.makePanelTexture('bulkhead', bulkheadLook);
     const seatTex = CockpitView.makePanelTexture('seat', {
       base: theme ? theme.seat || '#1a1f27' : isImperial ? '#1a1f27' : isIg2000 ? '#2b3138' : isZann ? '#2a2018' : '#232933'
@@ -1185,7 +1185,7 @@ export class CockpitView {
         ledL: ledLMat,
         ledR: ledRMat
       });
-      const at = { gen_droid: 1, gen_republic: 1, gen_chiss: 1, gen_gunboat: 1 };
+      const at = { gen_droid: 1, gen_republic: 1, gen_chiss: 1, gen_gunboat: 1, halo_broadsword: 1, halo_seraph: 1 };
       mountScope({ key: 'theme_sc', side: at[variant] || -1, shape: theme.square <= 2 && variant !== 'gen_droid' ? 'cyl' : 'box' });
     } else if (isTieBall) {
       // --- GALACTIC EMPIRE SPHERICAL TIE POD FAMILY (TIE/ln, Interceptor, Advanced x1, Bomber, Defender) ---
