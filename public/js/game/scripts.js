@@ -1692,9 +1692,13 @@ export class ScriptHost {
       return typeof value === 'number' ? value : undefined;
     });
     vm.global('Find_Object_Type', n => this.type(typeOf(n)));
+    // On land each soldier of a squad is an object of its own type in the original: a script that looks for the
+    // soldier's type (Geonosis's GEONOSIAN, Fondor's CIVILIAN_INDEPENDENT_AI) gets one entry for each live soldier,
+    // so its counts and caps match. The entry is the soldier's squad, the object scripts here act on.
+    const soldiersOfType = (e, t) => (this.land && e.members && !ofType(e, t) ? e.members.filter(u => !u.dead && u.type === t).length : 0);
     vm.global('Find_First_Object', n => {
       const t = typeOf(n);
-      return t ? this.wrap(objects().find(e => ofType(e, t))) : undefined;
+      return t ? this.wrap(objects().find(e => ofType(e, t) || soldiersOfType(e, t) > 0)) : undefined;
     });
     vm.global('Find_All_Objects_Of_Type', (a, b) => {
       const p = playerOf(a),
@@ -1706,14 +1710,16 @@ export class ScriptHost {
           .filter(e => lead(e) && hasProp(e.scriptType || lead(e).type, a) && (!of || this.owner(e) === of))
           .map(e => this.wrap(e));
       }
+      if (t) {
+        const out = [];
+        for (const e of objects()) {
+          if (ofType(e, t)) out.push(this.wrap(e));
+          else for (let n = soldiersOfType(e, t); n > 0; n--) out.push(this.wrap(e));
+        }
+        return out;
+      }
       return objects()
-        .filter(e =>
-          t
-            ? ofType(e, t)
-            : p
-              ? this.owner(e) === p && (!cat?.length || (lead(e) && cat.some(c => lead(e).type.categories().has(c))))
-              : false
-        )
+        .filter(e => (p ? this.owner(e) === p && (!cat?.length || (lead(e) && cat.some(c => lead(e).type.categories().has(c)))) : false))
         .map(e => this.wrap(e));
     });
     const lua = vm.lua;

@@ -84,10 +84,12 @@ export async function placeLandInvasion(w, map, cb) {
     };
   const defs = markers(map, 'Defending Forces Position'),
     defend = defs[0];
-  if (!defend) throw new Error('Campaign land map has no Defending Forces Position');
+  // A story map the player lands on with nobody defending it (the Empire's Kashyyyk) has no defenders' position:
+  // the attacker only needs its entry.
+  if (!defend && (d.units?.length || 0) > 0) throw new Error('Campaign land map has no Defending Forces Position');
   const entries = markers(map, 'Attacker Entry Position');
   const d3 = (p, q) => (p.x - q.x) ** 2 + (p.y - q.y) ** 2 + ((p.z || 0) - (q.z || 0)) ** 2;
-  let entry = [...entries].sort((p, q) => d3(p, defend) - d3(q, defend))[0];
+  let entry = defend ? [...entries].sort((p, q) => d3(p, defend) - d3(q, defend))[0] : entries[0];
   if (!entry) throw new Error('Campaign land map has no Attacker Entry Position');
   const book = {
     companies: new Map(),
@@ -100,7 +102,7 @@ export async function placeLandInvasion(w, map, cb) {
     pending: 0,
     absent: [],
     planetType: db.type(cb.planetType),
-    anchors: { [a.side]: entry, [d.side]: defend },
+    anchors: { [a.side]: entry, ...(defend ? { [d.side]: defend } : {}) },
     contained: new Map(),
     names: recordNames([...(a.units || []), ...(d.units || []), ...(d.structures || [])])
   };

@@ -86,15 +86,18 @@ export function linkedTacticalSetup(game, request) {
   };
   const units = (owner, defender = false) => {
     if (!request.sandbox || !humanSide(owner)) return [];
-    if (!space && defender)
-      return p.garrison.flatMap((u, i) => (u.owner === owner && !u.dead ? [add('g:' + i, u, owner, 'garrison')] : []));
-    return g.fleets.flatMap((f, fi) =>
+    const garrison = () => p.garrison.flatMap((u, i) => (u.owner === owner && !u.dead ? [add('g:' + i, u, owner, 'garrison')] : []));
+    if (!space && defender) return garrison();
+    // An empty planet is taken the moment the troops land, before the story's STORY_LAND_ON starts its battle
+    // (the Empire's Kashyyyk): the troops are on the ground by then and fight for the attacker.
+    const landed = !space && p.owner === owner ? garrison() : [];
+    return landed.concat(g.fleets.flatMap((f, fi) =>
       f.planet === p.index && !f.leg
         ? f.units.flatMap((u, ui) =>
             !u.dead && shipOwner(u, f) === owner && (space || carriedCompany(u)) ? [add(fi + ':' + ui, u, owner, 'fleet')] : []
           )
         : []
-    );
+    ));
   };
   const attacker = { team: 0, side: side(owners[0]), units: units(owners[0]) },
     defender = {
