@@ -3363,7 +3363,7 @@ export class GalacticGame {
       );
     };
     const myTeam = this.net && (b.humans || []).length ? 0 : b.attacker === this.me ? 0 : 1;
-    const storyPlots = this.story?.startTactical(pl, true) || [];
+    const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'space');
     const storyMap = takeStoryMap(this, 'space');
     const snap = snapshotGalaxy(g);
@@ -3674,7 +3674,7 @@ export class GalacticGame {
       b = this.battle,
       pl = g.planets[b.p],
       myTeam = this.net && (b.humans || []).length ? 0 : b.attacker === this.me ? 0 : 1;
-    const storyPlots = this.story?.startTactical(pl, false) || [];
+    const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'land');
     const storyMap = takeStoryMap(this, 'land');
     const snap = snapshotGalaxy(g);
@@ -4323,7 +4323,10 @@ export class GalacticGame {
     b.t += real;
     this.fadeEl.style.opacity = Math.max(0, Math.min(1, (b.t - b.zoom) / b.fade));
     if (b.t >= b.zoom + b.fade && !b.gone) {
-      if (!b.linked && !this.mpBattles && !this.storySavedForBattle(b, real)) return false;
+      if (!b.linked && !this.mpBattles) {
+        this.battleStoryPlots(b, this.galaxy.planets[b.p]);
+        if (!this.storySavedForBattle(b, real)) return false;
+      }
       b.gone = true;
       if (b.linked && !this.mpBattles) {
         launchLinkedMission(this, b.linked).catch(error => {
@@ -4345,6 +4348,12 @@ export class GalacticGame {
       }
     }
     return false;
+  }
+
+  // A battle starts the story missions waiting for one at its planet once. They fire before the story is saved for
+  // the battle, so the galaxy that comes back from the battle out of that save still knows the battle began.
+  battleStoryPlots(b, pl) {
+    return (b.storyPlots ??= this.story?.startTactical(pl, b.mode !== 'land') || []);
   }
 
   // The galaxy comes back from a battle out of its snapshot, and story scripts that could not be saved stay stopped
