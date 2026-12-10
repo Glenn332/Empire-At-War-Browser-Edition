@@ -23,10 +23,11 @@ const type =
 assert(type, 'a planet type with a name');
 assert.equal(battlePlanetName({ setup: { campaign: { planetType: type.name } }, map: {} }), db.t(type.str('Text_ID')));
 assert.equal(
-  battlePlanetName({ setup: {}, map: { planet: 'Skirmish - Somewhere' } }),
-  'Somewhere',
-  'a skirmish names the place its map does'
+  battlePlanetName({ setup: {}, map: { planet: type.name } }),
+  db.t(type.str('Text_ID')),
+  'a skirmish names the planet its map is set at'
 );
+assert.equal(battlePlanetName({ setup: {}, map: { planet: 'Somewhere' } }), 'Somewhere', 'a planet without a type keeps its own name');
 assert.equal(battlePlanetName({ setup: {}, map: {} }), '');
 
 const unit = { dead: false, type: [...db.types.values()].find(t => t.name) };

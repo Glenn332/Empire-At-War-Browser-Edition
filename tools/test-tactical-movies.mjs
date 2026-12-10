@@ -59,7 +59,9 @@ globalThis.ImageData = class {
   }
 };
 globalThis.Worker = class {
-  constructor() {
+  constructor(url) {
+    // only the Bink decoder runs in this stand-in: files are fetched on the page
+    if (/fetchworker\.js$/.test(String(url))) throw new Error('no fetch worker here');
     this.dead = false;
     this.messages = [];
   }

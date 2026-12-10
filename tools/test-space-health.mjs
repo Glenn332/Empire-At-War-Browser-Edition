@@ -173,7 +173,7 @@ const quiet = u => {
 
   for (const h of mc.hardpoints) h.health = h.maxHealth;
   mc.health = mc.maxHealth * 0.5;
-  mc.heal = { range: 0, percent: 0.1, amount: 0, interval: 1, timer: 0, cats: [] };
+  mc.heal = { style: 'Space_Automatic', range: 0, percent: 0.1, amount: 0, interval: 1, timer: 0, cats: [] };
   w.updateHeal(mc, DT);
   near(mc.health, mc.maxHealth * 0.6, 'no hardpoint hurt: the hull is healed instead');
   mc.heal = undefined;

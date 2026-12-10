@@ -5,11 +5,17 @@ import { openGame } from './megfs.mjs';
 import { effectInfo, selectEffectTechnique, effectLOD } from '../public/js/fxo.js';
 import { GalacticModelFade } from '../public/js/game/galacticfade.js';
 const mod = process.argv.indexOf('--mod'),
-  archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
+  gameFolder = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)),
+  archive = openGame(gameFolder, mod < 0 ? [] : [process.argv[mod + 1]]),
+  baseArchive = mod < 0 ? archive : openGame(gameFolder, []);
 globalThis.fetch = async input => {
-  const path = String(input),
-    key = archive.resolve(decodeURIComponent(path.replace(/^asset\//, ''))),
-    bytes = key && archive.read(key);
+  // a "?base" request asks for the game's own copy of a file, under any mod
+  const [path, query = ''] = String(input)
+      .replace(/^asset\//, '')
+      .split('?'),
+    source = /(^|&)base(&|$)/.test(query) ? baseArchive : archive,
+    key = source.resolve(decodeURIComponent(path)),
+    bytes = key && source.read(key);
   return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
 };
 const { loadALO } = await import('../public/js/alo.js'),

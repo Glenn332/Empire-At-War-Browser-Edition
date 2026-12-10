@@ -14,7 +14,7 @@ const { ScriptUI } = await import('../public/js/game/scriptui.js');
 const { loadALO } = await import('../public/js/alo.js');
 const pickAt = (meshes, x, y) => {
   const shell = { centered: true, dialog: true, screenX: 0, screenY: 0, root: { hidden: false, style: {} } };
-  const controls = new Map([...meshes].map(([name, mesh]) => [name, { name, mesh, shell }]));
+  const controls = new Map([...meshes].map(([name, mesh]) => [name, { name, mesh, shell, clickable: !mesh.noCollision }]));
   return ScriptUI.prototype.pick.call(
     { game: { overlayScale: () => 1 }, guiScale: () => 1, controls, modal: true, state: () => ({ visible: true, enabled: true }) },
     x,

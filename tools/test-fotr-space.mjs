@@ -192,7 +192,7 @@ for (const TENDER of TENDERS) {
   }
   // the overlay draws with it
   const src = readFileSync(new URL('../public/js/game/ui.js', import.meta.url), 'utf8');
-  assert(/const w = overlayBarWidth\(s, hasIcon, r, size, grabHealth\)/.test(src), 'drawOverlay sizes the bar with overlayBarWidth');
+  assert(/const w = (?:Math\.round\()?overlayBarWidth\(s, hasIcon, r, size, grabHealth\)/.test(src), 'drawOverlay sizes the bar with overlayBarWidth');
 }
 
 // 5. Build queue items show the encyclopedia popup of what they build, as the unit buttons do.

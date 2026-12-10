@@ -85,6 +85,7 @@ const scripts = Object.assign(Object.create(ScriptHost.prototype), {
   plans: {
     ready: true,
     update() {},
+    letGo() {},
     block(done) {
       return { __wrap: true, Is_Finished: done };
     }
