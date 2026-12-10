@@ -960,8 +960,10 @@ export class LandGame {
             };
             const u = await world.finishSite(site, o.type, side);
             if (u) {
-              world.mapObjects.set(mapIndex, [u]);
-              u.mapIndex = mapIndex;
+              // scripts hold a map structure by its squad, like any other land object (hull, damage, owner)
+              const q = u.squad || u;
+              world.mapObjects.set(mapIndex, [q]);
+              u.mapIndex = q.mapIndex = mapIndex;
             }
           } else if (authoredMapOwner(setup, o) && missionMapActor(setup, o)) {
             const owner = this.factions.indexOf(authoredMapOwner(setup, o)),
@@ -982,8 +984,9 @@ export class LandGame {
               (beh(o.type).has('WALL') && (await addWall(world, o))) ||
               (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o)));
             if (placed) {
-              world.mapObjects.set(mapIndex, [placed]);
-              placed.mapIndex = mapIndex;
+              const q = placed.squad || placed;
+              world.mapObjects.set(mapIndex, [q]);
+              placed.mapIndex = q.mapIndex = mapIndex;
             } else await this.addProp(o, side, mapIndex);
           }
         } catch (e) {

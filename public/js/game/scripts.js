@@ -748,6 +748,12 @@ export class ScriptHost {
     const w = this.world,
       self = this;
     const members = () => (self.land && e.members && !e.mapMarker ? e.members.filter(u => !u.dead) : e.isSquad ? e.fighters : [e]);
+    // A squad Spawn_Unit just made may still be forming with no members yet; the engine spawns it whole, so a
+    // flag set right away has to wait for the members and then reach all of them.
+    const whenFormed = go => {
+      if (self.land && e.forming && !e.members?.length) (e.scriptQueue ||= []).push(go);
+      else return go();
+    };
     const place = (x, y, heading, z) => {
       const dx = x - e.x,
         dy = y - e.y;
@@ -1122,29 +1128,35 @@ export class ScriptHost {
         return !!(self.cmd.build && self.cmd.build(e, t, check === true));
       },
       Stop: () => self.cmd.stop([e]),
-      Hide: on => {
-        if (self.cmd.hide) return self.cmd.hide(e, on !== false);
-        for (const u of members()) u.scriptHidden = on !== false;
-      },
-      Make_Invulnerable: on => {
-        if (self.cmd.invulnerable) return self.cmd.invulnerable(e, on !== false);
-        for (const u of members()) u.invulnerable = on !== false;
-      },
-      Set_Cannot_Be_Killed: on => {
-        for (const u of members()) u.cannotDie = on !== false;
-      },
-      Prevent_All_Fire: on => {
-        for (const u of members()) u.holdFire = on !== false;
-      },
+      Hide: on =>
+        whenFormed(() => {
+          if (self.cmd.hide) return self.cmd.hide(e, on !== false);
+          for (const u of members()) u.scriptHidden = on !== false;
+        }),
+      Make_Invulnerable: on =>
+        whenFormed(() => {
+          if (self.cmd.invulnerable) return self.cmd.invulnerable(e, on !== false);
+          for (const u of members()) u.invulnerable = on !== false;
+        }),
+      Set_Cannot_Be_Killed: on =>
+        whenFormed(() => {
+          for (const u of members()) u.cannotDie = on !== false;
+        }),
+      Prevent_All_Fire: on =>
+        whenFormed(() => {
+          for (const u of members()) u.holdFire = on !== false;
+        }),
       Prevent_AI_Usage: on => {
         e.noAI = e.scriptNoAI = on !== false;
       },
-      Suspend_Locomotor: on => {
-        for (const u of members()) u.suspended = on !== false;
-      },
-      Set_Garrison_Spawn: on => {
-        for (const u of members()) u.noGarrison = on === false;
-      },
+      Suspend_Locomotor: on =>
+        whenFormed(() => {
+          for (const u of members()) u.suspended = on !== false;
+        }),
+      Set_Garrison_Spawn: on =>
+        whenFormed(() => {
+          for (const u of members()) u.noGarrison = on === false;
+        }),
       Is_Selectable: () => e.selectable !== false,
       Is_In_Nebula: () => members().some(u => u.inNebula),
       Is_In_Asteroid_Field: () => members().some(u => u.inAsteroids),

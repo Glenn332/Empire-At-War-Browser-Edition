@@ -269,7 +269,9 @@ class LandView {
   get units() {
     if (this.at !== this.w.time) {
       this.at = this.w.time;
-      this.list = this.w.squads.filter(q => q.members.length && !q.arriving && (q.side >= 0 || !!q.type?.str?.('Lua_Script')));
+      // Neutral objects count too: the engine's object searches see every owner, and story scripts find neutral
+      // characters this way (Find_First_Object("UMP_Chewbacca") on Kessel).
+      this.list = this.w.squads.filter(q => q.members.length && !q.arriving);
     }
     return this.list;
   }
