@@ -992,15 +992,40 @@ impl Server {
     }
 }
 
-/// WebKitGTK's DMA-BUF renderer shows a blank window with NVIDIA's own driver; it is turned off
-/// there unless the player chose a setting of their own.
+/// WebKitGTK's DMA-BUF renderer shows a blank window with NVIDIA's own driver, because it cannot
+/// allocate its GBM buffers ("Failed to create GBM buffer ... Invalid argument"). Turning the
+/// renderer off also turns off accelerated compositing: every frame of the game is then drawn in
+/// software on the page's thread, a few frames a second (issue #13). Handing the frames over in
+/// shared memory instead keeps the GPU drawing. Ubuntu's WebKitGTK, the one the AppImage carries,
+/// switches the renderer off for NVIDIA by itself (its disable-nvidia-dmabuf patch) unless
+/// WEBKIT_FORCE_DMABUF_RENDERER is set. A setting of the player's own is left as it is.
 #[cfg(target_os = "linux")]
 fn prepare_linux_webview() {
-    const SETTING: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
-    if std::env::var_os(SETTING).is_none() && Path::new("/proc/driver/nvidia").exists() {
+    let chosen = |key: &str| std::env::var_os(key).is_some();
+    for (key, value) in nvidia_webview_env(Path::new("/proc/driver/nvidia").exists(), chosen) {
         // still one thread: nothing else reads the environment yet
-        unsafe { std::env::set_var(SETTING, "1") };
+        unsafe { std::env::set_var(key, value) };
     }
+}
+
+/// The WebKit settings the app makes with NVIDIA's own driver, when the player made none.
+#[cfg(any(target_os = "linux", test))]
+fn nvidia_webview_env(
+    nvidia: bool,
+    chosen: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, &'static str)> {
+    const OWN: [&str; 3] = [
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+        "WEBKIT_FORCE_DMABUF_RENDERER",
+        "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
+    ];
+    if !nvidia || OWN.iter().any(|key| chosen(key)) {
+        return vec![];
+    }
+    vec![
+        ("WEBKIT_FORCE_DMABUF_RENDERER", "1"),
+        ("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1"),
+    ]
 }
 
 /// The app: the desktop binary calls it from main, Android and iOS start it themselves.
@@ -1229,6 +1254,37 @@ fn mark_fullscreen(h: isize, on: bool) {
             if list.HrInit().is_ok() {
                 let _ = list.MarkFullscreenWindow(HWND(h as _), on);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod nvidia_webview_tests {
+    use super::nvidia_webview_env;
+
+    #[test]
+    fn nvidia_keeps_the_gpu_through_shared_memory() {
+        assert_eq!(
+            nvidia_webview_env(true, |_| false),
+            vec![
+                ("WEBKIT_FORCE_DMABUF_RENDERER", "1"),
+                ("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1"),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_drivers_and_the_players_own_settings_are_left_alone() {
+        assert!(nvidia_webview_env(false, |_| false).is_empty());
+        for own in [
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
+            "WEBKIT_FORCE_DMABUF_RENDERER",
+            "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
+        ] {
+            assert!(
+                nvidia_webview_env(true, |key| key == own).is_empty(),
+                "{own}"
+            );
         }
     }
 }
