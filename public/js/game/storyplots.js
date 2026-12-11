@@ -216,6 +216,16 @@ export class StoryPlots {
     resetCombatEvent(event);
     if (TIMED.has(event.type)) this.timedEvents.add(event);
   }
+  // A reset event listens again once its prerequisites are complete, so one whose prerequisites finished before the
+  // reset (outside the reset branch) is live straight away. A mission's retry branch depends on this.
+  resetEvents(events) {
+    for (const event of events) this.resetEvent(event);
+    for (const event of events)
+      if (!event.active && event.type !== 'STORY_TRIGGER' && this.prerequisites(event)) {
+        event.active = true;
+        if (event.type === 'STORY_ELAPSED') event.elapsedFrom = this.time;
+      }
+  }
 
   combatSnapshot() {
     return [...this.plots.values()].map(p => ({
@@ -273,7 +283,7 @@ export class StoryPlots {
         return this.eventWrapperOf(plot, e);
       },
       Reset: () => {
-        for (const e of plot.events.values()) this.resetEvent(e);
+        this.resetEvents([...plot.events.values()]);
       },
       Activate: () => {
         plot.active = true;
@@ -615,7 +625,7 @@ export class StoryPlots {
         }
         this.resetDepth++;
         try {
-          for (const event of e.plot.events.values()) if (event.branch === p[0]) this.resetEvent(event);
+          this.resetEvents([...e.plot.events.values()].filter(event => event.branch === p[0]));
           const trigger = p[1] && e.plot.events.get(key(p[1]));
           if (trigger) this.fire(trigger, true);
         } finally {
@@ -624,10 +634,7 @@ export class StoryPlots {
         break;
       }
       case 'RESET_EVENT':
-        for (const name of [...(p[0] ? [p[0]] : []), ...(e.rewardList || [])]) {
-          const event = e.plot.events.get(key(name));
-          if (event) this.resetEvent(event);
-        }
+        this.resetEvents([...(p[0] ? [p[0]] : []), ...(e.rewardList || [])].map(name => e.plot.events.get(key(name))).filter(Boolean));
         break;
       case 'DISABLE_AUTORESOLVE':
         this.errors.set(e.name, 'DISABLE AUTORESOLVE in no longer working.  This should not be used.');
