@@ -1657,18 +1657,18 @@ export class GalacticStoryHost extends StoryPlots {
       __name: 'Fleet',
       __force: true,
       __objects: objects,
-      Is_Valid: () => objects.some(o => !o.dead),
-      Get_Unit_Table: () => objects.filter(o => !o.dead).map(o => this.object(o)),
+      Is_Valid: () => objects.some(o => !(o.dead || o.record?.dead)),
+      Get_Unit_Table: () => objects.filter(o => !(o.dead || o.record?.dead)).map(o => this.object(o)),
       Get_Type: () => {
-        const live = objects.filter(o => !o.dead),
+        const live = objects.filter(o => !(o.dead || o.record?.dead)),
           squad = live.length === 1 && forceKind(live[0].type) === 'squadron';
         return this.type(squad ? live[0].type : db.type('Galactic_Fleet') || live[0]?.type);
       },
-      Contains_Hero: () => objects.some(o => !o.dead && this.containedHeroes(o).length),
-      Get_Contained_Heroes: () => objects.filter(o => !o.dead).flatMap(o => this.containedHeroes(o).map(h => this.object(h))),
-      Contains_Object_Type: type => objects.some(o => !o.dead && this.containsType(o.type, type)),
+      Contains_Hero: () => objects.some(o => !(o.dead || o.record?.dead) && this.containedHeroes(o).length),
+      Get_Contained_Heroes: () => objects.filter(o => !(o.dead || o.record?.dead)).flatMap(o => this.containedHeroes(o).map(h => this.object(h))),
+      Contains_Object_Type: type => objects.some(o => !(o.dead || o.record?.dead) && this.containsType(o.type, type)),
       Destroy_Contained_Objects: fraction => {
-        const live = objects.filter(o => !o.dead),
+        const live = objects.filter(o => !(o.dead || o.record?.dead)),
           keep = Math.round((1 - Math.max(0, Math.min(1, +fraction || 0))) * live.length);
         for (let n = live.length; n > keep; n--) this.despawn(live.splice(Math.floor(simRandom() * live.length), 1)[0]);
       },

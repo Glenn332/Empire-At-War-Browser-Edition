@@ -3487,8 +3487,14 @@ export class GalacticGame {
             if (this.shipInBattle(u, f, r) && !alive.has(fi + ':' + ui)) lost.push([u, owner, r.sides.find(o => o !== owner) ?? r.sides[1]]);
           });
       });
+    const sunk = [];
     g.fleets.forEach((f, fi) => {
-      if (f.planet === r.planet && !f.leg) f.units = f.units.filter((u, ui) => alive.has(fi + ':' + ui) || !this.shipInBattle(u, f, r));
+      if (f.planet === r.planet && !f.leg)
+        f.units = f.units.filter((u, ui) => {
+          const kept = alive.has(fi + ':' + ui) || !this.shipInBattle(u, f, r);
+          if (!kept) sunk.push(u);
+          return kept;
+        });
     });
     g.fleets = g.fleets.filter(f => f.units.length);
     if ((r.victoryType === 11 || r.victoryType === 12) && r.sides)
@@ -3526,6 +3532,13 @@ export class GalacticGame {
     if (r.planetDestroyed) destroyPlanet(this, pl, false);
     told(pl, lost, r.winner === 'attacker' ? 0 : 1, true);
     for (const u of wrecked) u.dead = true;
+    // Ships lost in the battle are gone for good: story scripts holding them (a fleet from Assemble_Fleet) see them
+    // as no longer valid, as after auto resolve.
+    for (const u of sunk) {
+      u.dead = true;
+      const object = story?.objectWrappers?.get(u)?.__object;
+      if (object) object.dead = true;
+    }
     this.logBattle(r, tally);
     this.lastResult = r;
   }
