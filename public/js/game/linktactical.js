@@ -166,6 +166,10 @@ export function linkedTacticalSetup(game, request) {
     preBuilt: false,
     teamFactions,
     players,
+    // the campaign's AI player type of each computer faction (AI_Player_Control), for the players the map adds
+    aiPlayerTypes: Object.fromEntries(
+      g.players.filter(q => q.ai && !/human/i.test(q.ai)).map(q => [String(q.faction).toUpperCase(), q.ai])
+    ),
     linkedTactical: { ...request },
     tacticalStoryPlot: request.plot,
     campaign: {
@@ -490,14 +494,38 @@ export function missionMapActor(setup, object) {
       (setup.mode === 'land' && beh.has('WALK_LOCOMOTOR')))
   );
 }
+// The team a mission faction fights beside: the first side one of the two lists as an ally (the faction's Allies)
+// while neither lists the other as an enemy. -1 when it stands alone.
+export function alliedTeam(teamFactions, owner) {
+  const up = s => String(s || '').toUpperCase(),
+    lists = (a, b, tag) => !!db.faction(a)?.list(tag).some(n => up(n) === up(b));
+  return teamFactions.findIndex(
+    f => up(f) !== up(owner) && (lists(f, owner, 'Allies') || lists(owner, f, 'Allies')) && !lists(f, owner, 'Enemies') && !lists(owner, f, 'Enemies')
+  );
+}
 export function ensureMissionPlayers(setup, map) {
   if (!setup.linkedTactical) return;
   for (const o of map.objects) {
     const owner = authoredMapOwner(setup, o);
-    if (!owner || db.faction(owner)?.bool('Is_Neutral') || setup.teamFactions.includes(owner) || !missionMapActor(setup, o)) continue;
-    const team = setup.teamFactions.length;
+    if (
+      !owner ||
+      db.faction(owner)?.bool('Is_Neutral') ||
+      setup.teamFactions.includes(owner) ||
+      setup.players.some(p => p.faction === owner) ||
+      !missionMapActor(setup, o)
+    )
+      continue;
+    // A faction allied with a side (the Ewok-owned Falcon at Corellia, for the Rebels) is its own player on that
+    // side's team; any other gets a team of its own.
+    const side = alliedTeam(setup.teamFactions, owner),
+      aiPlayerType = setup.aiPlayerTypes?.[owner.toUpperCase()],
+      player = { human: false, auto: true, color: '#f7c90d', difficulty: 'medium', ...(aiPlayerType ? { aiPlayerType } : {}) };
+    if (side >= 0) {
+      setup.players.push({ ...player, team: side, faction: owner });
+      continue;
+    }
+    setup.players.push({ ...player, team: setup.teamFactions.length });
     setup.teamFactions.push(owner);
-    setup.players.push({ team, human: false, auto: true, color: '#f7c90d', difficulty: 'medium' });
   }
   autoColors(setup.players, setup.teamFactions, ['#3686f2', '#e0352b', '#f7c90d', '#3fc45a', '#b05cf0', '#ff8a1f', '#27c9c9', '#f06aa8']);
 }

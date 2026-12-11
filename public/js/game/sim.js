@@ -584,11 +584,12 @@ export const HYPER = (() => {
 })();
 
 export class Player {
-  constructor(id, team, { human = false, credits = 6000, color = null, popCap = 0, name = '', difficulty = 'medium' } = {}) {
+  constructor(id, team, { human = false, credits = 6000, color = null, popCap = 0, name = '', difficulty = 'medium', faction = '' } = {}) {
     this.id = id;
     this.team = team;
     team.players.push(this);
-    this.faction = db.faction(team.factionName);
+    // a mission ally (linktactical alliedTeam) is its own faction on the team of the side it fights beside
+    this.faction = (faction && db.faction(faction)) || db.faction(team.factionName);
     this.factionName = this.faction.name;
     this.human = human;
     this.name = name || (human ? 'You' : 'Bot ' + id);

@@ -500,6 +500,7 @@ class Game {
           popCap,
           color: cfg.color ? new THREE.Color(cfg.color) : null,
           difficulty: cfg.difficulty,
+          faction: cfg.faction,
           name: cfg.human ? (this.setup.net ? cfg.name || 'Player' : 'You') : `Bot ${++bots}`
         })
       );
@@ -1266,7 +1267,9 @@ class Game {
           ? teams.find(t => t.players.length && new RegExp('\\b' + t.factionName + '\\b', 'i').test(o.type.str('Affiliation')))
           : null;
       const attractOwner = this.setup.attract && !authored && o.owner >= 0 && factionOrder[o.owner] ? this.scriptPlayer(factionOrder[o.owner].name) : null;
-      const u = w.spawn(o.type, attractOwner || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
+      // a mission ally is its own player on the side's team (linktactical alliedTeam): its objects are its own
+      const ally = authored ? w.players.find(p => p.id >= 0 && p.factionName === authored && p.team.factionName !== authored) : null;
+      const u = w.spawn(o.type, attractOwner || ally || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
       if (u) w.mapObjects.set(mapIndex, [u]);
       if (u && !u.isSquad) {
         u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);

@@ -277,7 +277,7 @@ function spaceSnapshot(game, name) {
       fog: setup.fog,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
-      players: setup.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty }))
+      players: setup.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }))
     },
     mode: 'space',
     summary: {

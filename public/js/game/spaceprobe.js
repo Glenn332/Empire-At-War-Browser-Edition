@@ -78,6 +78,7 @@ export function battleSnapshot(game, save = null, refs = null) {
       .map(p => ({
         id: p.id,
         team: w.teams.indexOf(p.team),
+        faction: p.factionName.toUpperCase() !== String(p.team.factionName).toUpperCase() ? p.factionName : undefined,
         human: !!p.human,
         credits: p.credits,
         popCap: p.popCapFixed,

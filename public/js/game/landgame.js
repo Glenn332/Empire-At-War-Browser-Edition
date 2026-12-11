@@ -3,7 +3,7 @@ import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
-import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlayers, missionMapActor } from './linktactical.js';
+import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
@@ -350,7 +350,7 @@ export class LandGame {
     this.me = setup.players.indexOf(human);
     this.teams = setup.players.map(p => p.team);
     this.myTeam = human.team;
-    this.factions = setup.players.map(p => setup.teamFactions[p.team] || setup.teamFactions[0]);
+    this.factions = setup.players.map(p => p.faction || setup.teamFactions[p.team] || setup.teamFactions[0]);
     this.ai = setup.players.map(() => ({ timer: 4 + simRandom() * 3, wait: null, sleep: 0 }));
     this.view = { x: 0, y: 0, dist: 460, yaw: -90 * DEG, pitch: 55 * DEG };
     this.keys = new Set();
@@ -734,7 +734,7 @@ export class LandGame {
     startEnvironment(map, setup);
     if (!setup.attract && (await showLoadScreen({ setup, map, land: true }))) hideSplash();
     this.teams = this.players.map(p => p.team);
-    this.factions = this.players.map(p => setup.teamFactions[p.team]);
+    this.factions = this.players.map(p => p.faction || setup.teamFactions[p.team]);
     if (setup.linkedTactical) {
       let team = Math.max(-1, ...this.teams) + 1;
       for (const o of map.objects || []) {
@@ -743,8 +743,10 @@ export class LandGame {
         if (!faction || faction.bool('Is_Neutral') || /^(NEUTRAL|HOSTILE)$/i.test(faction.name) || !missionMapActor(setup, o)) continue;
         if (faction.bool('Can_Control_Planets') && o.type.bool('Is_Branched_Map_Discardable', true) && !o.type.bool('Is_Marker')) continue;
         if (this.factions.some(f => String(f).toUpperCase() === faction.name.toUpperCase())) continue;
+        // a faction allied with a side fights on that side's team (linktactical alliedTeam)
+        const beside = alliedTeam(setup.teamFactions, faction.name);
         this.factions.push(faction.name);
-        this.teams.push(team++);
+        this.teams.push(beside >= 0 ? beside : team++);
       }
     }
     while (this.ai.length < this.players.length) this.ai.push({ timer: 4, wait: null, sleep: 0 });
@@ -1532,7 +1534,7 @@ export class LandGame {
         fog: s.fog,
         ...(s.spectate ? { spectate: true } : {}),
         teamFactions: s.teamFactions.slice(),
-        players: s.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty }))
+        players: s.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }))
       },
       mode: 'land',
       summary: {

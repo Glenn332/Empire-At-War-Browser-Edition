@@ -260,7 +260,7 @@ export function autoColors(players, teamFactions, palette) {
   const used = new Set(players.filter(p => !p.auto && p.color).map(p => String(p.color).toLowerCase()));
   for (const p of players) {
     if (!p.auto && p.color) continue;
-    const own = factionColor(teamFactions[p.team]);
+    const own = factionColor(p.faction || teamFactions[p.team]);
     p.color = own && !used.has(own) ? own : palette.find(c => !used.has(c.toLowerCase())) || p.color || palette[0];
     used.add(String(p.color).toLowerCase());
   }

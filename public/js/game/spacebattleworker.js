@@ -193,6 +193,7 @@ async function setUp(m, events) {
         popCap: p.popCap,
         color: new THREE.Color(p.color),
         difficulty: p.difficulty,
+        faction: p.faction,
         name: p.name
       })
     );
