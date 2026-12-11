@@ -103,17 +103,26 @@ export class SpaceMirror {
         wk.onerror = e => console.error('route thread', e.message);
         wk.postMessage({ kind: 'port', port: m.port }, [m.port]);
         this.jobWorkers.push(wk);
-      } else if (m.ok === false) console.error('space worker:', m.error);
+      } else if (m.ok === false) {
+        console.error('space worker:', m.error);
+        if (!this.ready) this.onFail(new Error('the battle thread could not set up the battle'));
+      }
     };
-    this.worker.onerror = e => console.error('space worker', e.message);
+    this.worker.onerror = e => {
+      console.error('space worker', e.message);
+      // a battle thread that dies before it is ready (out of memory, a script that failed to load) would leave the
+      // loading screen waiting for it for ever
+      if (!this.ready) this.onFail(new Error('the battle thread stopped while setting up the battle' + (e.message ? ': ' + e.message : '')));
+    };
     this.worker.postMessage({
       ...start,
       k: 'run',
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs')
     });
-    this.whenReady = new Promise(res => {
+    this.whenReady = new Promise((res, rej) => {
       this.onReady = res;
+      this.onFail = rej;
     });
     game.execute = (pid, cmd) => {
       this.pending.push([pid, this.ours(cmd)]);

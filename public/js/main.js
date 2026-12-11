@@ -33,7 +33,7 @@ import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames } from './game/unitnames.js';
-import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
+import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './game/netgame.js';
 import { ticker, NetSession, cleanSetupNames } from './net.js';
 import { execute } from './game/commands.js';
 import { SkirmishAI } from './game/ai.js';
@@ -60,7 +60,7 @@ import { openSandbox, sandboxSetup } from './game/sandboxmenu.js';
 import { Sandbox, spaceSandboxWorld } from './game/sandbox.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
-import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress } from './game/loadscreen.js';
+import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress, showLoadWait } from './game/loadscreen.js';
 import { LandGame } from './game/landgame.js';
 import { SpaceShooter, spaceShooterWanted, spaceCfg, saveSpaceCfg } from './game/spaceshooter.js';
 import { SpaceNet } from './game/spacenet.js';
@@ -312,6 +312,7 @@ class Game {
 
   async start() {
     const { mapFile, credits, popCap, teamFactions } = this.setup;
+    if (this.setup.net && !this.setup.attract) this.stopBeacon = loadBeacon(this.setup.net);
     $('lobby').classList.add('hidden');
     if (!this.setup.attract) showSplash();
     progress('Loading map', 0);
@@ -2132,6 +2133,11 @@ class Game {
     return true;
   }
 
+  // the loading screen's word on who a multiplayer battle waits for (Lockstep.showWait); null once it begins
+  loadWait(info, skip = null) {
+    showLoadWait(waitText(info), skip);
+  }
+
   async prepareLockstep() {
     progress('Preparing the battle', 1);
     const humans = this.world.players.filter(p => p.human);
@@ -2571,6 +2577,8 @@ async function boot() {
       // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
       if (game.ended) return;
       console.error(e);
+      // a multiplayer battle's loading beacon tells the others it could not start
+      window.loadFailed = String(e?.message || e || 'failed');
       if (setup.linkedTactical && window.parent !== window) window.parent.game?.abortLinkedTactical(e.message);
       else showMessage('Failed to start: ' + e.message);
     });

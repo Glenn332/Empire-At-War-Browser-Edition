@@ -29,6 +29,13 @@ const MAX_CMD_CHARS = 32768,
   // a battle report lists every surviving unit and structure, so it may be much larger than an order
   MAX_RESULT_CHARS = 1 << 21;
 const REPORT_WAIT = 15000;
+// A battle waiting for a player who has not finished loading: after this long the host may go on without them (the
+// computer takes their side, as when a player leaves). Straight away when their battle could not start at all.
+export const LOAD_SKIP_MS = 60000;
+// how often a loading machine tells the others how far it got
+const BEACON_MS = 2000;
+// a waiting machine says it has heard nothing from a player after this long
+const LOAD_QUIET_MS = 10000;
 // A turn from the host is taken only in the shape the host sends: a turn number not run yet and not far ahead, and a
 // list of [player, order] pairs of sane length. Anything else is dropped (the game then waits for a real turn), so a
 // bad host can stall a game but not break a player's loop or fill their memory with turns.
@@ -43,7 +50,48 @@ export function turnShape(m, now) {
       return false;
   return true;
 }
-const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume']);
+const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout']);
+// While a multiplayer battle loads, each machine tells the others which loading step it is on (a joiner the host, the
+// host everyone), until its battle begins. The host can then tell a player still loading from one that is gone or
+// whose battle failed to start, and the players can see what the host is doing.
+export function loadBeacon(net, stage = loadStage) {
+  if (!net?.session) return () => {};
+  const say = () => {
+    const now = stage() || {},
+      m = { k: 'loading', stage: String(now.stage || '').slice(0, 64) };
+    if (now.failed) m.failed = true;
+    try {
+      if (net.me === 0) net.session.broadcast(m);
+      else net.session.send(0, m);
+    } catch {}
+  };
+  say();
+  const timer = setInterval(say, BEACON_MS);
+  return () => clearInterval(timer);
+}
+// The loading screen's words for a lockstep's waitInfo().
+export function waitText(info) {
+  if (!info) return '';
+  if (info.leftOut)
+    return 'The host went on without you.' + (info.campaign ? ' You are back in the galaxy once the battle is over.' : '');
+  if (info.lost) return 'The connection to the host was lost.';
+  if (!info.pending.length) return '';
+  const one = e =>
+    e.failed
+      ? `${e.name} (the battle could not start on their machine)`
+      : e.quiet * 1000 >= LOAD_QUIET_MS
+        ? `${e.name} (no word for ${e.quiet} s)`
+        : `${e.name}${e.stage ? ` (${e.stage.toLowerCase()})` : ''}`;
+  let text = 'Waiting for ' + info.pending.map(one).join(', ');
+  const left = Math.ceil(LOAD_SKIP_MS / 1000) - info.waited;
+  if (info.host && !info.canSkip && info.waited >= 10 && left > 0) text += `. You can go on without them in ${left} s.`;
+  return text;
+}
+function loadStage() {
+  const g = globalThis;
+  return { stage: g.loadLog?.at?.(-1)?.[1] || '', failed: !!g.loadFailed };
+}
+
 // an order as a peer receives it: plain data made in this window
 export function wireCopy(cmd) {
   if (!cmd || typeof cmd !== 'object') return cmd;
@@ -143,6 +191,19 @@ export class Lockstep {
         for (const p of this.peers) if (!this.gone.has(p)) this.session.send(p, { k: 'ping', t });
       } else this.session.send(0, { k: 'ping', t });
     }, 2000);
+    // what each machine last said while loading: { at, stage, failed }
+    this.heardAt = new Map();
+    if (!game.galactic) this.connectionNow();
+  }
+
+  // A battle starts on a connection that may already have changed: a player the host lost while this battle was still
+  // loading left before this lockstep was listening, and a joiner may already have lost the host.
+  connectionNow() {
+    const lobby = this.session.raw || this.session;
+    if (!(lobby?.links instanceof Map)) return;
+    if (this.host) {
+      for (const p of this.peers) if (!lobby.links.has(p)) this.dropped(p);
+    } else if (!lobby.links.has(0) || (lobby.closing && !lobby.roomless)) this.lost = true;
   }
 
   tx(peer, m) {
@@ -154,12 +215,14 @@ export class Lockstep {
 
   close() {
     this.closed = true;
+    this.game.stopBeacon?.();
     clearTimeout(this.reportTimer);
     this.onMessage?.();
     this.offLeave?.();
     this.offClosed?.();
     clearInterval(this.pinger);
     clearInterval(this.loadedTimer);
+    clearInterval(this.waitTimer);
   }
 
   frame(owed, limit, extra, stepMs = 0) {
@@ -211,13 +274,17 @@ export class Lockstep {
         return;
       }
       this.go = done;
+      this.waitSince = performance.now();
+      clearInterval(this.waitTimer);
+      this.waitTimer = setInterval(() => this.showWait(), 1000);
       if (this.host) {
         this.loaded.add(0);
         this.checkLoaded();
+        if (!this.started) this.showWait();
         return;
       }
       const say = () => {
-        if (!this.started) this.tx(0, { k: 'loaded' });
+        if (!this.started && !this.leftOut) this.tx(0, { k: 'loaded' });
         else clearInterval(this.loadedTimer);
       };
       say();
@@ -234,8 +301,53 @@ export class Lockstep {
     if (this.started) return;
     this.started = true;
     clearInterval(this.loadedTimer);
+    clearInterval(this.waitTimer);
+    this.game.loadWait?.(null);
+    this.game.stopBeacon?.();
     this.go?.();
     if (this.host && this.net.speed && this.net.speed !== 1 && this.net.sessionSpeed === undefined) this.setSpeed(this.net.speed);
+  }
+
+  // Who this machine is still waiting for before the battle can begin, and what each last said.
+  waitInfo() {
+    const now = performance.now(),
+      waited = now - (this.waitSince ?? now),
+      name = p =>
+        p === 0 && !this.host
+          ? this.player(this.hostPlayer)?.name || 'the host'
+          : this.watcherNames.get(p) || this.player(this.playerOf.get(p))?.name || 'a player';
+    const ids = this.host ? this.peers.filter(p => !this.loaded.has(p) && !this.gone.has(p)) : this.leftOut || this.lost ? [] : [0];
+    const pending = ids.map(p => {
+      const h = this.heardAt.get(p);
+      return { peer: p, name: name(p), stage: h?.stage || '', quiet: Math.round((h ? now - h.at : waited) / 1000), failed: !!h?.failed };
+    });
+    return {
+      host: this.host,
+      waited: Math.round(waited / 1000),
+      pending,
+      lost: !this.host && !!this.lost,
+      leftOut: !!this.leftOut,
+      campaign: !!this.game.setup?.campaign,
+      canSkip: this.host && !this.game.galactic && pending.length > 0 && (waited >= LOAD_SKIP_MS || pending.some(e => e.failed))
+    };
+  }
+
+  // the loading screen's line about who the battle waits for
+  showWait() {
+    if (this.started || this.closed) return;
+    const info = this.waitInfo();
+    this.game.loadWait?.(info, info.canSkip ? () => this.skipWaiting() : null);
+  }
+
+  // The host goes on without the players that have not loaded: each is let go as if they had left (the computer takes
+  // their side, or their partner plays it on), and told so.
+  skipWaiting() {
+    if (!this.host || this.started) return;
+    for (const { peer, name } of this.waitInfo().pending) {
+      this.tx(peer, { k: 'leftout' });
+      console.warn('[lockstep] going on without', name, 'who had not finished loading');
+      this.dropped(peer);
+    }
   }
 
   // The host runs its own order from a JSON copy, exactly as its peers get it over the wire. That also keeps the order
@@ -249,6 +361,16 @@ export class Lockstep {
     if (!m || typeof m !== 'object' || typeof m.k !== 'string') return;
     // the host hears only the players and spectators of this game
     if (this.host && !this.peers.includes(from)) return;
+    if (!this.started) {
+      const h = this.heardAt.get(from) || { stage: '', failed: false };
+      h.at = performance.now();
+      if (m.k === 'loading') {
+        h.stage = typeof m.stage === 'string' ? m.stage.slice(0, 64) : '';
+        h.failed = m.failed === true;
+      }
+      this.heardAt.set(from, h);
+      if (m.k === 'loading') return;
+    } else if (m.k === 'loading') return;
     if (m.k === 'ping') {
       this.session.send(from, { k: 'pong', t: m.t });
       return;
@@ -296,6 +418,11 @@ export class Lockstep {
         }
       }
       else if (m.k === 'loaded') {
+        // a player the battle went on without stays out of it: it would start from a turn long gone
+        if (this.gone.has(from)) {
+          this.tx(from, { k: 'leftout' });
+          return;
+        }
         this.loaded.add(from);
         if (this.started) this.tx(from, { k: 'go' });
         else this.checkLoaded();
@@ -311,7 +438,15 @@ export class Lockstep {
       if (m.k === 'turn') {
         if (from === 0 && this.turns.size < TURNS_AHEAD && turnShape(m, Math.floor(this.tick / TURN))) this.turns.set(m.n, m.cmds);
       }
-      else if (m.k === 'go') this.begin();
+      else if (m.k === 'go') {
+        if (!this.leftOut) this.begin();
+      } else if (m.k === 'leftout') {
+        if (from !== 0 || this.started || this.leftOut) return;
+        this.leftOut = true;
+        clearInterval(this.loadedTimer);
+        this.game.stopBeacon?.();
+        this.showWait();
+      }
       else if (m.k === 'desync') this.desync(m.n, !!m.alone);
       else if (m.k === 'resume') this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);

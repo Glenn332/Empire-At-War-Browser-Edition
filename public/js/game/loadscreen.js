@@ -227,10 +227,68 @@ function playerRows(dlg, setup) {
   };
 }
 
+// A line under the loading bars about who the battle is waiting for, and the host's button to go on without them.
+// Without the dialog it goes in the plain loading text.
+export function showLoadWait(text, skip = null) {
+  const dlg = active?.dlg;
+  if (!dlg) {
+    const t = document.getElementById('loadText');
+    if (t && text) t.textContent = text;
+    let b = document.getElementById('loadSkip');
+    if (skip && t && !b) {
+      b = document.createElement('button');
+      b.id = 'loadSkip';
+      b.textContent = 'Continue without them';
+      t.after(b);
+    }
+    if (b) {
+      b.hidden = !skip;
+      b.onclick = skip;
+    }
+    return;
+  }
+  let w = active.wait;
+  if (!w) {
+    const like = dlg.ctl('IDC_BEGIN_BUTTON'),
+      left = like ? parseFloat(like.style.left) : 0,
+      top = like ? parseFloat(like.style.top) : 0,
+      width = like ? parseFloat(like.style.width) : 0;
+    const line = document.createElement('div');
+    line.className = 'dlg-txt load-wait';
+    line.style.cssText = `position:absolute;right:${dlg.el.offsetWidth - left - width}px;top:${top - 26 * dlg.kx}px;width:${560 * dlg.kx}px;text-align:right;font-size:13px;color:#c8b46a;text-shadow:0 0 3px #000`;
+    dlg.el.appendChild(line);
+    // the begin button's twin, so it takes the dialog's own button art and lettering
+    let button = null;
+    if (like) {
+      const wide = Math.max(width, 240 * dlg.kx);
+      button = dlg.clone('IDC_BEGIN_BUTTON', 'IDC_LOAD_SKIP', left + width - wide);
+      if (button) {
+        button.style.width = wide + 'px';
+        dlg.setText('IDC_LOAD_SKIP', 'Continue without them');
+        dlg.on('IDC_LOAD_SKIP', () => w.skip?.());
+      }
+    }
+    w = active.wait = { line, button };
+  }
+  w.line.textContent = text || '';
+  w.line.hidden = !text;
+  w.skip = skip
+    ? () => {
+        w.skip = null;
+        if (w.button) dlg.show('IDC_LOAD_SKIP', false);
+        skip();
+      }
+    : null;
+  if (w.button) dlg.show('IDC_LOAD_SKIP', !!skip);
+}
+
 export async function endLoadScreen({ direct = false, hold = () => {}, unlock = () => {} } = {}) {
   const screen = active;
   if (!screen) return;
   const { dlg } = screen;
+  screen.wait?.line.remove();
+  screen.wait?.button?.remove();
+  screen.wait = null;
   dlg.progress('IDC_PROGRESS_SOLO', 1);
   screen.rows?.mine(1);
   screen.rows?.close();

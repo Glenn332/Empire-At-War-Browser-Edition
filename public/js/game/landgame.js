@@ -153,12 +153,12 @@ import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import { executeLand } from './landcommands.js';
-import { Lockstep, TURN, CHAT_MAX, chatText } from './netgame.js';
+import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './netgame.js';
 import { unitHash } from './desyncreport.js';
 import { ticker } from '../net.js';
 import { openDialog } from './dialogs.js';
 
-import { showLoadScreen, endLoadScreen } from './loadscreen.js';
+import { showLoadScreen, endLoadScreen, showLoadWait } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
 import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
 import { drawGroupBadge } from './controlgroups.js';
@@ -640,6 +640,11 @@ export class LandGame {
     if (!mine) this.audio.play('GUI_Common_Chat_Receive');
   }
 
+  // the loading screen's word on who a multiplayer battle waits for (Lockstep.showWait); null once it begins
+  loadWait(info, skip = null) {
+    showLoadWait(waitText(info), skip);
+  }
+
   async prepareLockstep() {
     this.progress('Preparing the battle', 1);
     if (this.scripts) await this.scripts.host.preloadAll();
@@ -719,6 +724,7 @@ export class LandGame {
   async start() {
     const P = this.progress,
       setup = this.setup;
+    if (setup.net && !setup.attract) this.stopBeacon = loadBeacon(setup.net);
     $('lobby').classList.add('hidden');
     if (!setup.attract) showSplash();
     else document.body.classList.add('attract', 'hud-hidden');
