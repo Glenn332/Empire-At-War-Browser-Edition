@@ -167,6 +167,21 @@ export class MpBattles {
     this.game = game;
     this.count = 0;
     this.current = null;
+    // the page's memory around each battle this machine fought, for bug reports: a figure that grows from battle to
+    // battle means finished battles are being kept
+    this.memory = [];
+  }
+
+  noteMemory({ id, mode }, key) {
+    const m = typeof performance !== 'undefined' && performance.memory;
+    if (!m) return;
+    let entry = this.memory.find(e => e.battle === id);
+    if (!entry) {
+      entry = { battle: id, mode, at: Math.round(this.game.galaxy?.time || 0) };
+      this.memory.push(entry);
+      if (this.memory.length > 100) this.memory.shift();
+    }
+    entry[key] = Math.round(m.usedJSHeapSize / 1048576);
   }
 
   humansOf(b) {
@@ -281,6 +296,7 @@ export class MpBattles {
     if (game.mouse) game.mouse.in = false;
     game.setUIPause('mp-battle', true);
     game.audio?.hold?.();
+    this.noteMemory(b, 'beforeMB');
     const frame = (b.frame = document.createElement('iframe'));
     frame.title = 'Tactical battle';
     frame.allow = 'autoplay';
@@ -426,8 +442,14 @@ export class MpBattles {
       renderer?.dispose?.();
       renderer?.forceContextLoss?.();
     }
-    b.frame.remove();
+    discardFrame(b.frame);
     b.frame = null;
+    // read again once the battle had time to be let go; the timer keeps only the battle's number (its setup holds what the
+    // battle frame made, and would keep that frame alive until then)
+    const done = { id: b.id, mode: b.mode };
+    setTimeout(() => {
+      if (!game.over) this.noteMemory(done, 'afterMB');
+    }, 30000);
     for (const [el, inert] of this.covered || []) el.inert = inert;
     game.setUIPause('mp-battle', false);
     game.audio?.release?.();
@@ -436,6 +458,29 @@ export class MpBattles {
     game.last = performance.now();
     game.fit();
     requestAnimationFrame(game.frame);
+  }
+}
+
+// Takes a game frame away: it unloads its page first (about:blank) and only then leaves the document, so the old page
+// is torn down as a page leaving, and nothing of it can outlive the frame for long (a battle frame holds its own copy
+// of the game data, about 1 GB on big mods).
+export function discardFrame(frame) {
+  if (!frame) return;
+  frame.style.display = 'none';
+  frame.removeAttribute('allow');
+  let gone = false;
+  const remove = () => {
+    if (gone) return;
+    gone = true;
+    clearTimeout(timer);
+    frame.remove();
+  };
+  const timer = setTimeout(remove, 2000);
+  try {
+    frame.addEventListener('load', remove, { once: true });
+    frame.src = 'about:blank';
+  } catch {
+    remove();
   }
 }
 

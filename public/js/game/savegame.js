@@ -885,9 +885,20 @@ async function unpackCapped(blob, limit) {
 
 // One write at a time per slot (across tabs where the browser has Web Locks): two overlapping
 // saves could otherwise each delete the payload the other one just wrote.
+// A page in a frame (the multiplayer galaxy) queues here instead: Chromium kept every multiplayer battle frame closed
+// before such a lock alive for good, about 1 GB each on big mods. Its autosaves use slots of their own (see
+// galacticautosave.js), so no other tab writes them.
 const slotQueue = new Map();
+const topPage = () => {
+  try {
+    return window.top === window;
+  } catch {
+    return false;
+  }
+};
 function inSlot(id, fn) {
-  if (typeof navigator !== 'undefined' && navigator.locks?.request) return navigator.locks.request('swr-save' + OWN + ':' + id, fn);
+  if (typeof navigator !== 'undefined' && navigator.locks?.request && (typeof window === 'undefined' || topPage()))
+    return navigator.locks.request('swr-save' + OWN + ':' + id, fn);
   const run = (slotQueue.get(id) || Promise.resolve()).then(fn, fn);
   const tail = run.catch(() => {});
   slotQueue.set(id, tail);

@@ -5,11 +5,13 @@ import { snapshot, putSave, listSaves, deleteSave } from './savegame.js';
 // saved into one of window.autosaveKeep slots (gcauto1, gcauto2, ...). Each autosave writes the empty or oldest slot,
 // so the list never holds more autosaves than the setting; slots past a lowered setting are removed at the next one.
 // In multiplayer only the host saves, with its own settings, and tells every player through a lockstep command so the
-// notice shows in each one's advisor tooltip.
+// notice shows in each one's advisor tooltip. A multiplayer galaxy saves into slots of its own (gcmpauto1, ...): it
+// runs in a frame, where saves skip the browser's cross-tab lock (see savegame.js), so no other tab may write them.
 const PREFIX = 'gcauto',
+  MP_PREFIX = 'gcmpauto',
   RETRY = 5;
 const label = () => String(db.t('TEXT_GUI_AUTO_SAVE') || '').replace(/^[\s[\]]+|[\s[\]]+$/g, '') || 'Auto Save';
-const slotOf = id => (id.startsWith(PREFIX) && /^\d+$/.test(id.slice(PREFIX.length)) ? +id.slice(PREFIX.length) : 0);
+const slotOf = (id, prefix = PREFIX) => (id.startsWith(prefix) && /^\d+$/.test(id.slice(prefix.length)) ? +id.slice(prefix.length) : 0);
 
 function allowed(game) {
   const s = game.setup || {};
@@ -99,14 +101,16 @@ export class GalacticAutosave {
 
   async write(snap) {
     const keep = this.keep,
+      prefix = this.game.net ? MP_PREFIX : PREFIX,
+      slotIn = id => slotOf(id, prefix),
       saves = await listSaves().catch(() => []),
-      slots = saves.filter(s => slotOf(s.id));
-    for (const s of slots) if (slotOf(s.id) > keep) await deleteSave(s.id).catch(() => {});
-    const used = new Map(slots.filter(s => slotOf(s.id) <= keep).map(s => [slotOf(s.id), s.saved || '']));
+      slots = saves.filter(s => slotIn(s.id));
+    for (const s of slots) if (slotIn(s.id) > keep) await deleteSave(s.id).catch(() => {});
+    const used = new Map(slots.filter(s => slotIn(s.id) <= keep).map(s => [slotIn(s.id), s.saved || '']));
     let slot = 0;
     for (let i = 1; i <= keep && !slot; i++) if (!used.has(i)) slot = i;
     if (!slot) slot = [...used].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] - b[0]))[0][0];
-    await putSave(snap, PREFIX + slot);
+    await putSave(snap, prefix + slot);
     return slot;
   }
 }

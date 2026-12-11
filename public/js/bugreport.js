@@ -309,7 +309,8 @@ function outerMultiplayer(own) {
         mode: gameMode(game),
         time: game?.galaxy?.time ?? game?.world?.time ?? null,
         reports: reports.map(report => report.text),
-        lockstep: lock ? lockInfo(game, lock) : null
+        lockstep: lock ? lockInfo(game, lock) : null,
+        ...(game?.mpBattles?.memory?.length ? { battleMemory: game.mpBattles.memory.slice() } : {})
       });
     } catch {
       break;
@@ -352,6 +353,14 @@ function lockInfo(game, lock) {
   };
 }
 
+// "Memory around battles: #1 space 690 -> 702 MB, #2 land 702 -> 1650 MB" (JS heap before the battle and 30 s after it)
+function battleMemoryLines(multiplayer) {
+  const list = multiplayer?.battleMemory || multiplayer?.outer?.find(o => o.battleMemory)?.battleMemory;
+  if (!list?.length) return [];
+  const mb = v => (Number.isFinite(v) ? v : '?');
+  return [`Memory around battles: ${list.slice(-12).map(e => `#${e.battle} ${e.mode} ${mb(e.beforeMB)} -> ${mb(e.afterMB)} MB`).join(', ')}`];
+}
+
 const lockLine = l => `yes, ${l.host ? 'host' : 'client'}, turn ${l.tick}${l.desynced ? `, DESYNCED${l.desyncAt != null ? ` at check turn ${l.desyncAt}` : ''}` : ''}`;
 
 async function multiplayerInfo(game) {
@@ -361,6 +370,7 @@ async function multiplayerInfo(game) {
   if (!lock && !reports.length && !outer.length) return null;
   const out = { reports: reports.map(report => report.text) };
   if (outer.length) out.outer = outer;
+  if (game?.mpBattles?.memory?.length) out.battleMemory = game.mpBattles.memory.slice();
   if (lock) {
     out.lockstep = lockInfo(game, lock);
     out.unitsNow = await currentUnits(game, lock);
@@ -532,6 +542,7 @@ function summaryText({ created, game, system, app, content, multiplayer, picture
     `Mode: ${state.mode}${state.setup?.mapFile || state.setup?.map ? `  map ${state.setup.mapFile || state.setup.map}` : ''}${state.time != null ? `  game time ${Number(state.time).toFixed(1)}` : ''}${state.paused ? '  paused' : ''}${state.over ? '  over' : ''}`,
     `Multiplayer: ${multiplayer ? (multiplayer.lockstep ? lockLine(multiplayer.lockstep) : multiplayer.outer?.length ? 'only around this page' : 'no game, earlier desync reports kept') : 'no'}`,
     ...(multiplayer?.outer || []).map(o => `  ${o.mode === 'galactic' ? 'Galaxy' : 'Around it'} (${o.page}): ${o.lockstep ? lockLine(o.lockstep) : 'no game'}, desync reports ${o.reports.length}`),
+    ...battleMemoryLines(multiplayer),
     `Desync reports: ${multiplayer?.reports?.length || 0}${(multiplayer?.outer || []).some(o => o.reports.length) ? ' (more around this page, see multiplayer.json)' : ''}`,
     `Console: ${Object.entries(window.swrConsoleLog?.counts || {}).map(([level, count]) => `${count} ${level}`).join(', ') || 'not recorded'}`,
     `Screenshot: ${picture ? 'included' : 'not included (screen capture was declined or is not available)'}`,
