@@ -5068,7 +5068,7 @@ export class World {
     const inReach = o => dist2(u, o) <= (reach + o.hitRadius) ** 2;
     const rate = o => (set ? priorityOf(set, o.type) : 1);
     let cur =
-      u.target && !u.target.dead && !inJump(u.target) && u.target.targetableUnit && u.target.seenBy & bit && inReach(u.target)
+      u.target && !u.target.dead && !inJump(u.target) && u.target.targetableUnit && !u.target.noOpportunity && u.target.seenBy & bit && inReach(u.target)
         ? u.target
         : null;
     if (cur) {
@@ -7172,10 +7172,11 @@ export class World {
       rate = o => (set ? priorityOf(set, o.type) : 1),
       low = db.constants.num('Health_Low_Percent_Threshold', 0.33);
     let keep = cur && !cur.dead ? (cur.isSquad ? cur.fighters[0] : cur) : null;
-    if (keep && !respond(keep, false)) keep = null;
+    // a target that a script has since taken out of opportunity fire is let go of, like one that left the answer range
+    if (keep && (keep.noOpportunity || !respond(keep, false))) keep = null;
     const team = s.player.team,
       sight = s.player.bit,
-      valid = o => !(o.dead || o.player.team === team || o.player.id < 0 || !o.targetableUnit || inJump(o) || !(o.seenBy & sight));
+      valid = o => !(o.dead || o.player.team === team || o.player.id < 0 || !o.targetableUnit || inJump(o) || o.noOpportunity || !(o.seenBy & sight));
     const was0 = s.fireTarget && !s.fireTarget.dead ? (s.fireTarget.isSquad ? s.fireTarget.fighters[0] : s.fireTarget) : null,
       was = was0 && valid(was0) ? was0 : null;
     const wp = !!lead.weapon;

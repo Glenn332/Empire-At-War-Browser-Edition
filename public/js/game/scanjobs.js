@@ -395,7 +395,7 @@ export class ScanAhead {
       sh.y[i] = o.y;
       sh.range[i] = o.maxRange + 250;
       sh.team[i] = o.player.team ? o.player.team.id : -1;
-      sh.ok[i] = o.dead ? -1 : o.player.id >= 0 && o.targetableUnit && !o.hyper ? 1 : 0;
+      sh.ok[i] = o.dead ? -1 : o.player.id >= 0 && o.targetableUnit && !o.hyper && !o.limbo && !o.noOpportunity ? 1 : 0;
       sh.seen[i] = o.seenBy | 0;
       sh.bit[i] = o.player.bit | 0;
     }
