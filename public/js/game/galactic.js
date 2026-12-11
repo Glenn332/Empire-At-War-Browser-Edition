@@ -3497,7 +3497,10 @@ export class GalacticGame {
         });
     });
     g.fleets = g.fleets.filter(f => f.units.length);
-    if ((r.victoryType === 11 || r.victoryType === 12) && r.sides)
+    // A victory a story script hands out (16) ends the battle with the loser's ships still on the field: they leave
+    // the planet like the reserves of a destroyed side, and a defending station does not outlive the attacker's win.
+    const storyWin = r.victoryType === 16;
+    if ((r.victoryType === 11 || r.victoryType === 12 || storyWin) && r.sides)
       this.battles.retreat(r.planet, r.winner === 'attacker' ? r.sides[1] : r.sides[0]);
     const stationOwner = pl.stationOwner || pl.owner,
       killer = r.sides?.find(o => o !== stationOwner) ?? null,
@@ -3506,7 +3509,7 @@ export class GalacticGame {
         !!pl.station && (!r.sides || stationOwner === r.sides[1]) && (r.stationFought === undefined || pl.station.name === r.stationFought);
     let next = pl.station,
       level = pl.spaceLevel || 0;
-    if (fought && (!r.station || r.stationLevel <= 0)) next = null;
+    if (fought && (!r.station || r.stationLevel <= 0 || (storyWin && r.winner === 'attacker'))) next = null;
     else if (fought && r.stationLevel !== undefined && r.stationLevel < level) {
       const seen = new Set();
       level = r.stationLevel;
