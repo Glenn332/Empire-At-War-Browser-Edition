@@ -3497,8 +3497,9 @@ export class GalacticGame {
         });
     });
     g.fleets = g.fleets.filter(f => f.units.length);
-    // A victory a story script hands out (16) ends the battle with the loser's ships still on the field: they leave
-    // the planet like the reserves of a destroyed side, and a defending station does not outlive the attacker's win.
+    // A victory a story script hands out (16) costs the loser the ships it still had on the field; what it had
+    // waiting leaves the planet like the reserves of a destroyed side, and a defending station does not outlive the
+    // attacker's win.
     const storyWin = r.victoryType === 16;
     if ((r.victoryType === 11 || r.victoryType === 12 || storyWin) && r.sides)
       this.battles.retreat(r.planet, r.winner === 'attacker' ? r.sides[1] : r.sides[0]);

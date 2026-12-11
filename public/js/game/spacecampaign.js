@@ -247,7 +247,7 @@ export function campaignVictoryStep(game) {
   if (!result) return null;
   game.world.winner = result.team;
   return {
-    ...battleResult(game.world, game.campaignBook, game.setup.campaign, result.team.id),
+    ...battleResult(game.world, game.campaignBook, game.setup.campaign, result.team.id, { fieldLost: result.type === 16 }),
     ...game.tacticalCampaign?.result(game.campaignBook),
     sides: game.setup.teamFactions.slice(),
     victoryType: result.type,

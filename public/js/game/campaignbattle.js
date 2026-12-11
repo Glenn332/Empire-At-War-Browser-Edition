@@ -639,13 +639,17 @@ function wholeTeamLost(e) {
 const splitFighters = e => (e.split ? e.fighters.concat(...e.split.map(q => q.fighters)) : e.fighters);
 const splitAlive = e => !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
 
-export function battleResult(w, book, cb, winnerTeam) {
+// fieldLost: a victory handed out by a story script. The loser's ships still on the field are lost with the battle
+// (the original game leaves none of them in orbit or at a neighbouring planet); ships that had retreated or were
+// still waiting as reinforcements are kept.
+export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}) {
+  const gone = (e, team) => fieldLost && team !== w.teams[winnerTeam] && !e.retreated;
   const alive = book.absent.slice();
   const attackers = new Set((cb.attacker.units || []).map(u => u.gid));
   for (const [gid, e] of book.entity) {
     const team = w.teams[attackers.has(gid) ? cb.attacker.team : cb.defender.team],
       changedSides = !!team && w.teams.includes(e.player?.team) && !onSide(e.player, team);
-    if ((splitAlive(e) || e.retreated) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !e.retreated)) alive.push(gid);
+    if ((splitAlive(e) || e.retreated) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !e.retreated) && !gone(e, team)) alive.push(gid);
   }
   const squadrons = new Map();
   for (const [gid, e] of book.entity) {
@@ -681,7 +685,7 @@ export function battleResult(w, book, cb, winnerTeam) {
       const e = book.called && book.called.get(team) && book.called.get(team).find(x => x.type === u.type && !called.has(x));
       if (e) {
         called.set(e, true);
-        if ((!e.dead || e.retreated) && !w.parentModeDeaths?.has(e)) alive.push(u.gid);
+        if ((!e.dead || e.retreated) && !w.parentModeDeaths?.has(e) && !gone(e, t)) alive.push(u.gid);
       }
     }
   }
