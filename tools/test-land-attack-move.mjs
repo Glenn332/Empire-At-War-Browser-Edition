@@ -118,8 +118,13 @@ far.members = [];
 tick();
 assert.equal(G.foe, null, 'A dead target pops the attack');
 assert.equal(a.foe, null);
+assert.equal(G.leash, null, 'The target death ends the leash');
+for (const unit of world.units) if (unit.squad === far) unit.dead = true;
+const next = make(1, a.members[0].x + 100, 30);
+tick();
+assert.equal(G.foe, next, 'After a long fight the next foe in range is taken, the old leash no longer refusing it');
 console.log(
   JSON.stringify({
-    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death'
+    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death, leash ends with the target'
   })
 );

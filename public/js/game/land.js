@@ -3865,7 +3865,11 @@ export class LandWorld {
     const live = this.marchSquads(G);
     if (!live.length) return;
     if (G.foe) {
-      if (!G.foe.members.length || !live.some(q => q.foe === G.foe)) this.marchPop(G, live);
+      // the target's death also ends the leash, so the next foe on the way is taken wherever the leash had got to
+      if (!G.foe.members.length) {
+        G.leash = null;
+        this.marchPop(G, live);
+      } else if (!live.some(q => q.foe === G.foe)) this.marchPop(G, live);
       else if (this.time >= G.checkAt) {
         G.checkAt = this.time + 1;
         if (this.chaseOver(G, live) && !this.allInRange(live, G.foe)) this.marchPop(G, live);
