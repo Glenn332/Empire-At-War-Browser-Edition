@@ -80,6 +80,43 @@ const socketOf = async p => {
   return r.socket || null;
 };
 
+// A player coming back while the lobby still holds its old socket (the connection died without a close): the old
+// socket gives way and the game goes on. Before, the host was turned away with 4004 and the whole game was lost.
+{
+  const reg = new Registry(ctxFor());
+  const env = { REGISTRY: { idFromName: () => 0, get: () => ({ fetch: (u, init) => reg.fetch(new Request(u, init)) }) } };
+  const room = new Lobby(ctxFor(), env);
+  await room.fetch(req('https://lobby/lobby/abcdefg?role=host&lobby=abcdefg&name=H', '1.1.1.1'));
+  await room.fetch(req('https://lobby/lobby/abcdefg?role=join&name=J', '2.2.2.2'));
+  const [hws, jws] = room.ctx.sockets;
+  const hostTok = hws.sent.find(m => m.t === 'welcome').token,
+    joinWelcome = jws.sent.find(m => m.t === 'welcome');
+
+  // a wrong token is still refused
+  await room.fetch(req('https://lobby/lobby/abcdefg?resume=0&token=nope&name=H', '1.1.1.1'));
+  assert.equal(room.ctx.sockets.length, 2, 'a resume with the wrong token is refused');
+  assert.equal(hws.closed, null, 'and the real host keeps its socket');
+
+  // the host comes back with its token while its old socket still looks alive
+  await room.fetch(req('https://lobby/lobby/abcdefg?resume=0&token=' + encodeURIComponent(hostTok) + '&name=H', '1.1.1.1'));
+  const back = room.ctx.sockets.at(-1);
+  assert.equal(back.closed, null, 'the returning host is let back in');
+  assert.ok(back.sent.some(m => m.t === 'welcome' && m.id === 0 && m.resumed), 'as the host, resumed');
+  assert.equal(hws.closed?.code, 4005, 'its old socket gives way');
+  assert.equal(room.sockets().filter(s => s.a.id === 0).length, 1, 'one host socket in the room');
+  await room.webSocketClose(hws, 4005);
+  assert.equal(((await room.ctx.storage.get('away')) || {})[0], undefined, 'the old socket closing does not mark the host away');
+
+  // messages reach the host on its new socket
+  await room.webSocketMessage(jws, JSON.stringify({ t: 'to', to: 0, d: { m: 'hi' } }));
+  assert.ok(back.sent.some(m => m.t === 'from' && m.d?.m === 'hi'), 'the joiner reaches the returned host');
+
+  // a joiner comes back the same way
+  await room.fetch(req('https://lobby/lobby/abcdefg?resume=' + joinWelcome.id + '&token=' + encodeURIComponent(joinWelcome.token) + '&name=J', '2.2.2.2'));
+  assert.equal(jws.closed?.code, 4005, "the joiner's old socket gives way");
+  assert.equal(room.ctx.sockets.at(-1).closed, null, 'the joiner is let back in');
+}
+
 // origins: no ALLOWED_ORIGINS means no other site, not every site
 {
   const lobbies = { fetch: async () => new RealResponse('[]') };

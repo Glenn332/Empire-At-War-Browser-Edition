@@ -383,7 +383,19 @@ export class Lobby {
     if (resume !== null) {
       id = Number(resume);
       const known = await this.ctx.storage.get('tok:' + id);
-      if (!known || known !== token || present.some(s => s.a.id === id)) return refuse(4004, 'no such game');
+      if (!known || known !== token) return refuse(4004, 'no such game');
+      // The player's old socket can still look alive here when its connection died without a close (until it goes
+      // stale). The player holds the token, so it is them coming back: the old socket gives way instead of the game
+      // turning them away (a host turned away lost the whole game).
+      for (const s of present.filter(s => s.a.id === id)) {
+        s.a.counted = true;
+        try {
+          s.ws.serializeAttachment(s.a);
+        } catch {}
+        try {
+          s.ws.close(4005, 'replaced');
+        } catch {}
+      }
       role = id === 0 ? 'host' : 'join';
       const away = (await this.ctx.storage.get('away')) || {};
       delete away[id];
