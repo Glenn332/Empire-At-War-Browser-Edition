@@ -96,6 +96,42 @@ const MIP_FILTERS = new Set([
   THREE.LinearMipmapLinearFilter
 ]);
 
+// Box-filters one level of raw pixels (rows padded to `align` bytes) down so its larger side
+// is `cap`, keeping the aspect ratio. Each output pixel averages the source pixels it covers.
+export function shrinkPixels(m, comps, float, align, cap) {
+  const sw = m.width,
+    sh = m.height,
+    k = cap / Math.max(sw, sh),
+    dw = Math.max(1, Math.floor(sw * k)),
+    dh = Math.max(1, Math.floor(sh * k)),
+    bpc = float ? 4 : 1,
+    srcRow = (Math.ceil((sw * comps * bpc) / align) / bpc) * align,
+    dstRow = (Math.ceil((dw * comps * bpc) / align) / bpc) * align,
+    Kind = float ? Float32Array : Uint8Array,
+    src = new Kind(m.data.buffer, m.data.byteOffset, Math.floor(m.data.byteLength / bpc)),
+    out = new Kind(dstRow * dh),
+    sum = new Float64Array(comps),
+    x0s = new Int32Array(dw + 1);
+  for (let x = 0; x <= dw; x++) x0s[x] = Math.min(sw, Math.round((x * sw) / dw));
+  for (let y = 0; y < dh; y++) {
+    const y0 = Math.min(sh - 1, Math.round((y * sh) / dh)),
+      y1 = Math.max(y0 + 1, Math.min(sh, Math.round(((y + 1) * sh) / dh)));
+    for (let x = 0; x < dw; x++) {
+      const x0 = Math.min(sw - 1, x0s[x]),
+        x1 = Math.max(x0 + 1, x0s[x + 1]);
+      sum.fill(0);
+      for (let sy = y0; sy < y1; sy++) {
+        let i = sy * srcRow + x0 * comps;
+        for (let sx = x0; sx < x1; sx++) for (let c = 0; c < comps; c++) sum[c] += src[i++];
+      }
+      const n = (y1 - y0) * (x1 - x0),
+        o = y * dstRow + x * comps;
+      for (let c = 0; c < comps; c++) out[o + c] = float ? sum[c] / n : Math.round(sum[c] / n);
+    }
+  }
+  return { data: out, width: dw, height: dh };
+}
+
 function blendOf(m) {
   if (m.blending === THREE.NoBlending || (m.blending === THREE.NormalBlending && m.transparent === false)) return undefined;
   const add = (s, d, op = 'add') => ({ srcFactor: s, dstFactor: d, operation: op });
@@ -184,7 +220,13 @@ export class GPURenderer {
       return null;
     }
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
-    const asked = adapter.requestDevice({ requiredFeatures });
+    // The default device limit is 8192, but mods ship bigger textures (12800x12800 galaxy maps,
+    // 16384x8192 planets): ask for whatever the adapter supports. Textures still over it are
+    // scaled down at upload.
+    const requiredLimits = {};
+    const maxDim = adapter.limits?.maxTextureDimension2D;
+    if (maxDim > 8192) requiredLimits.maxTextureDimension2D = maxDim;
+    const asked = adapter.requestDevice({ requiredFeatures, requiredLimits });
     const device = await within(asked);
     if (!device) {
       console.warn('webgpu: no device in ' + wait + ' ms');
@@ -1841,7 +1883,20 @@ export class GPURenderer {
       fmt = (comps === 1 ? 'r' : comps === 2 ? 'rg' : 'rgba') + (float ? '32float' : '8unorm');
       const bpp = comps * (float ? 4 : 1),
         align = t.unpackAlignment || 4;
-      const mips = t.mipmaps && t.mipmaps.length ? t.mipmaps : [{ data: img.data, width: w, height: h }];
+      let mips = t.mipmaps && t.mipmaps.length ? t.mipmaps : [{ data: img.data, width: w, height: h }];
+      // Larger than the device allows: start at the first mip level that fits, or scale the
+      // top level down when there is none (uncompressed mod textures such as a 12800x12800
+      // galaxy map usually have a single level).
+      const cap = d.limits.maxTextureDimension2D;
+      if (Math.max(w, h) > cap && !t.isData3DTexture) {
+        let skip = 0;
+        while (skip < mips.length - 1 && Math.max(mips[skip].width, mips[skip].height) > cap) skip++;
+        mips = mips.slice(skip);
+        const top = mips[0];
+        if (Math.max(top.width, top.height) > cap) mips = [shrinkPixels(top, comps, float, align, cap)];
+        w = mips[0].width;
+        h = mips[0].height;
+      }
       levels = mips.length;
       mips.forEach((m, k) => {
         const tight = m.width * bpp,
