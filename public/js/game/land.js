@@ -3803,16 +3803,22 @@ export class LandWorld {
     return live.some(q => q.members.some(m => this.attackedBy(m, foe)));
   }
 
-  marchTake(G, live, foe) {
+  // Whether the group takes a foe is asked for the squad that found it (or was hit by it): its own
+  // Attack_Move_Response_Range, plus Autonomous_Move_Extension_Vs_Attacker when the foe has hit one of its members, and
+  // its own distance from the leash, so a short-ranged leader does not make the whole group refuse what its other
+  // squads may still take.
+  marchTake(G, live, foe, finder = live[0]) {
     if (!foe || !foe.members.length || foe === G.foe) return false;
     const { L, u } = this.marchLead(live),
-      f = this.marchNum(L, 'Attack_Move_Response_Range');
+      f = this.marchNum(finder, 'Attack_Move_Response_Range');
     if (f < 0) return false;
     G.route ||= this.marchRoute(u, L.march);
     if (G.leash) {
-      const R = f + (this.marchHit(live, foe) ? this.marchNum(L, 'Autonomous_Move_Extension_Vs_Attacker') : 0),
+      const at = finder.members.find(m => !m.dead) || finder.members[0],
+        hit = finder.members.some(m => this.attackedBy(m, foe)),
+        R = f + (hit ? this.marchNum(finder, 'Autonomous_Move_Extension_Vs_Attacker') : 0),
         P = this.leashAt(G);
-      if (Math.hypot(u.x - P.x, u.y - P.y) > R) return false;
+      if (Math.hypot(at.x - P.x, at.y - P.y) > R) return false;
     }
     let v = Infinity;
     for (const q of live) for (const m of q.members) if (!m.dead && m.speed > 0) v = Math.min(v, m.speed);
@@ -3876,17 +3882,12 @@ export class LandWorld {
       }
       return;
     }
-    // Whether the group takes a foe depends on the group and the foe, not on which of its squads saw the foe, and
-    // a refusal changes nothing: a foe the group has refused in this pass is not put to it again.
-    let refused = null;
     for (const q of live) {
       const f = this.marchNum(q, 'Attack_Move_Response_Range');
       if (f < 0) continue;
       const u = q.members.find(m => !m.dead && m.weapon) || q.members[0],
         e = this.nearestFoe(u, this.units, q.maxRange + f);
-      if (!e || (refused && refused.has(e.squad))) continue;
-      if (this.marchTake(G, live, e.squad)) return;
-      (refused ||= new Set()).add(e.squad);
+      if (e && this.marchTake(G, live, e.squad, q)) return;
     }
   }
 
@@ -5169,7 +5170,7 @@ export class LandWorld {
     if (q.march) {
       const G = this.marchGroup(q),
         live = this.marchSquads(G);
-      if (live.length && !G.foe) this.marchTake(G, live, from.squad);
+      if (live.length && !G.foe) this.marchTake(G, live, from.squad, q);
       return;
     }
     const lead = q.members.find(m => !m.dead) || u,
