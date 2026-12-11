@@ -13,6 +13,7 @@ import { db } from '../gamedata.js';
 import { parseStoryDialog } from './galacticstorydialog.js';
 import { openDialog } from './dialogs.js';
 import { bonusMissions } from './bonusmissions.js';
+import { obliterate } from './galacticobliterate.js';
 
 const key = s =>
   String(s || '')
@@ -20,6 +21,9 @@ const key = s =>
     .toUpperCase();
 const xmlPath = s => (/^DATA[\\/]/i.test(String(s)) ? String(s).replace(/\\/g, '/') : 'Data/XML/' + String(s).replace(/\\/g, '/'));
 const SHORTCUT = /^MISSION_?(\d+)([A-Z]?)$/;
+// a campaign may carry ways in per act instead ("JumpA2"): the act's start with what the acts before handed out
+const ACT_SHORTCUT = /^JUMP_?A(?:CT)?_?(\d+)$/;
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
 const NUMBER_WORDS = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN'];
 
 async function readEvents(name, seen, out) {
@@ -69,7 +73,25 @@ export async function campaignMissions(campaign) {
   const shortcuts = [...byFile.values()].sort((a, b) => b.length - a.length)[0] || [];
   shortcuts.sort((a, b) => a.number - b.number || a.part.localeCompare(b.part));
   if (shortcuts.length) shortcuts[0].first = true;
-  if (!shortcuts.length) return [];
+  if (!shortcuts.length) {
+    const acts = events
+      .filter(e => ACT_SHORTCUT.test(key(e.name)) && e.type === 'STORY_TRIGGER' && !e.reward && !e.prereqs.length && used.has(key(e.name)))
+      .map(e => ({ event: e.name, act: +ACT_SHORTCUT.exec(key(e.name))[1] }))
+      .filter((a, i, all) => a.act > 1 && all.findIndex(b => b.act === a.act) === i)
+      .sort((a, b) => a.act - b.act);
+    if (!acts.length) return [];
+    const raw = (db.t('TEXT_ACT') || 'Act').trim(),
+      word = raw === raw.toUpperCase() ? raw[0] + raw.slice(1).toLowerCase() : raw;
+    return [{ event: null, act: 1, first: true }, ...acts].map(a => ({
+      ...a,
+      number: a.act,
+      part: '',
+      title: word + ' ' + (ROMAN[a.act] || a.act),
+      label: word + ' ' + (ROMAN[a.act] || a.act),
+      dialog: '',
+      chapter: -1
+    }));
+  }
   // the holocron dialog: the one the plots open at the most chapters
   const chapters = new Map();
   for (const e of events) {
@@ -211,6 +233,33 @@ function openChapter(story, mission) {
   story.game.storyDialog?.refreshSummary();
 }
 
+// A shortcut stands in for the events a played campaign would have reached. Where one of those is the story handing a
+// planet to a side, the shortcut may skip it and the planet would stay with its old owner, so it is handed over here.
+// A played campaign had beaten the planet's defenders by then; left in place they would take it straight back.
+function handOver(story, triggered) {
+  const game = story.game,
+    g = game.galaxy,
+    gives = e => e && !e.disabled && key(e.type) === 'STORY_TRIGGER' && key(e.reward) === 'PLANET_FACTION',
+    given = new Set(triggered.filter(e => gives(e) && e.completed)),
+    fire = new Set();
+  for (const e of triggered)
+    for (const names of e.prereqs || []) {
+      if (names.length !== 1) continue;
+      const other = e.plot?.events.get(key(names[0]));
+      if (gives(other) && !other.completed) fire.add(other);
+    }
+  for (const e of [...given, ...fire]) {
+    const planet = g.planets.find(q => key(q.type.name) === key(e.rewards[0]) || key(q.name) === key(e.rewards[0])),
+      to = db.faction(e.rewards[1])?.name;
+    if (!planet || !to || planet.background) continue;
+    const others = new Set([planet.owner, planet.stationOwner, ...planet.garrison.map(u => u.owner)]);
+    for (const f of g.fleets) if (f.planet === planet.index && !f.leg) others.add(f.owner);
+    for (const owner of others) if (owner && key(owner) !== key(to)) obliterate(game, planet, owner);
+  }
+  // only the handover itself: what else follows from that event belongs to the mission the shortcut skips
+  for (const e of fire) story.reward(e);
+}
+
 // Start the running campaign at one of its missions. Returns false when the campaign has no such way in.
 export async function startAtMission(game, event) {
   const story = game.story,
@@ -236,10 +285,19 @@ export async function startAtMission(game, event) {
   const opening = game.pendingLinkedTactical;
   story.triggeredEvents = [];
   story.fireLevels(hits, true);
-  const triggered = story.triggeredEvents;
+  let triggered = story.triggeredEvents;
   story.triggeredEvents = null;
+  // an act's way in triggers nothing by name: what it started are the events waiting on it
+  if (!triggered.length) triggered = hits.flatMap(h => (h.dependents || []).filter(d => d.completed));
+  if (at > 0) handOver(story, triggered);
   if (at > 0) skipPassed(story, triggered);
   if (at > 0) openChapter(story, missions[at]);
+  // An act's way in also runs what the acts before left open, down to their task lines. Those tasks belong to
+  // missions that are over; the act's own briefing follows from its opening.
+  if (at > 0 && missions[at].act) {
+    story.storyGoals.length = 0;
+    story.game.storyDialog?.refreshSummary();
+  }
   // The campaign's opening may already have queued its first linked mission while the story was set up. A later
   // mission replaces that opening, so the queued battle is dropped.
   if (at > 0 && opening && game.pendingLinkedTactical === opening) game.pendingLinkedTactical = null;
@@ -265,7 +323,7 @@ export async function pickMission(campaign, { audio = null } = {}) {
   dlg.setText('IDC_LOAD_GAME_BUTTON', db.t('TEXT_BUTTON_BEGIN') || 'Begin');
   const rows = missions.map((m, i) => ({
     key: i,
-    label: m.bonus ? 'Bonus:  ' + m.title : m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || 'Mission'),
+    label: m.bonus ? 'Bonus:  ' + m.title : m.label || m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || 'Mission'),
     note: ''
   }));
   return new Promise(done => {
