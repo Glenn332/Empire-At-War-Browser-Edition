@@ -1998,8 +1998,13 @@ export class LandWorld {
       top = fine.box[5] + 1;
       depth = top - fine.box[2] + 1;
     }
-    for (let s = 0; s < w; s += 10)
-      for (let q = 0; q < d; q += 10) {
+    // Samples every 10 units from the box edge. A side thinner than one step gets its one sample on its middle line
+    // instead of the edge: the edge sample of a thin, fine-tuned slab (Kessel's prison doors, UMP_Moving_Door, are
+    // about 5.5 deep) misses the collision mesh, so the closed door would hold no cells and units would walk through.
+    const s0 = w < 10 ? w / 2 : 0,
+      q0 = d < 10 ? d / 2 : 0;
+    for (let s = s0; s < w; s += 10)
+      for (let q = q0; q < d; q += 10) {
         const lx = s + ox,
           ly = q + oy,
           x = o.pos[0] + c * lx - sn * ly,
