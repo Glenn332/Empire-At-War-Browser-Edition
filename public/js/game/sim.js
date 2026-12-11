@@ -3982,6 +3982,7 @@ export class World {
       u.obj.scale.setScalar(u.scale);
       u.syncObj();
       u.hyper = null;
+      if (h.resumes) u.suspended = false;
       return;
     }
     const i = Math.floor(h.f),

@@ -2811,6 +2811,30 @@ export class LandWorld {
     return lead;
   }
 
+  // A build pad the map places on its own, with no capture point under it (Fresia's EMPIRE_BUILD_PAD). The original
+  // makes any object with TACTICAL_BUILD_OBJECTS a working pad, so a script can give it an owner and Build() on it
+  // (Fresia's anti-aircraft guns). It belongs to its map team, or to nobody until a script hands it over.
+  addPlainPad(o, side, hint = '') {
+    const site = {
+      base: true,
+      plain: true,
+      hint,
+      side,
+      point: null,
+      pad: o.type,
+      x: o.pos[0],
+      y: o.pos[1],
+      z: o.pos[2],
+      rot: o.rot,
+      scale: o.scale || 1,
+      options: side >= 0 && side < this.factions.length ? buildsFor(o.type, this.factions[side]) : [],
+      structure: null,
+      building: null
+    };
+    this.sites.push(site);
+    return site;
+  }
+
   addBaseSite(o, side, built = false) {
     const faction = this.factions[side];
     let options = [];

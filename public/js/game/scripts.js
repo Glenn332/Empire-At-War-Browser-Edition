@@ -506,7 +506,29 @@ export class ScriptHost {
   wrap(x) {
     if (!x) return undefined;
     let w = this.wrapped.get(x);
-    if (!w) this.wrapped.set(x, (w = x.isPlayerObject ? this.playerWrap(x) : x.isTypeObject ? this.typeWrap(x) : this.unitWrap(x)));
+    if (!w)
+      this.wrapped.set(
+        x,
+        (w = x.isPlayerObject ? this.playerWrap(x) : x.isTypeObject ? this.typeWrap(x) : this.isSoldier(x) ? this.soldierWrap(x) : this.unitWrap(x))
+      );
+    return w;
+  }
+  // On land the original makes each soldier of a team an object of its own, with its own type, and the team its
+  // parent: a script finds R2 by DROID_R2D2 and takes the droid team with Get_Parent_Object(), and an area watch
+  // (Register_Prox) reports the soldiers in range, not the team. Here a team acts as one squad, so the soldier's
+  // object answers for itself (type, health, position, parent) and passes every order on to its team.
+  isSoldier(u) {
+    const q = this.land && u && !u.isSquad && u.squad;
+    return !!(q && q.members?.includes(u) && q.type !== u.type);
+  }
+  soldierWrap(u) {
+    const team = this.wrap(u.squad),
+      own = this.unitWrap(u),
+      w = Object.assign({}, team);
+    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Get_Health', 'Get_Bone_Position', 'Get_Owner'])
+      if (own[name]) w[name] = own[name];
+    w.Get_Parent_Object = () => team;
+    w.__soldier = u;
     return w;
   }
   player(p) {
@@ -1240,9 +1262,15 @@ export class ScriptHost {
       },
       Cinematic_Hyperspace_In: frames => {
         w.startHyperspace(e);
+        // The engine's hyperspace-in suspends the ship's locomotor for the jump and resumes it on arrival, so a
+        // ship a script froze with Suspend_Locomotor(true) before the jump can move again afterwards (Kuat's intro
+        // brings the Sundered Heart in this way and only unfreezes it on its skip path).
         for (const u of members()) {
           u.scriptHidden = false;
-          if (u.hyper) u.hyper.f = Math.max(0, 25 - (+frames || 0));
+          if (u.hyper) {
+            u.hyper.f = Math.max(0, 25 - (+frames || 0));
+            u.hyper.resumes = true;
+          }
         }
       },
       Cancel_Hyperspace: () => {
@@ -1714,11 +1742,17 @@ export class ScriptHost {
     vm.global('Find_Object_Type', n => this.type(typeOf(n)));
     // On land each soldier of a squad is an object of its own type in the original: a script that looks for the
     // soldier's type (Geonosis's GEONOSIAN, Fondor's CIVILIAN_INDEPENDENT_AI) gets one entry for each live soldier,
-    // so its counts and caps match. The entry is the soldier's squad, the object scripts here act on.
-    const soldiersOfType = (e, t) => (this.land && e.members && !ofType(e, t) ? e.members.filter(u => !u.dead && u.type === t).length : 0);
+    // so its counts and caps match. The entry is the soldier's object (soldierWrap), whose orders reach its squad.
+    const soldiersOfType = (e, t) => (this.land && e.members && !ofType(e, t) ? e.members.filter(u => !u.dead && u.type === t) : []);
     vm.global('Find_First_Object', n => {
       const t = typeOf(n);
-      return t ? this.wrap(objects().find(e => ofType(e, t) || soldiersOfType(e, t) > 0)) : undefined;
+      if (!t) return undefined;
+      for (const e of objects()) {
+        if (ofType(e, t)) return this.wrap(e);
+        const soldier = soldiersOfType(e, t)[0];
+        if (soldier) return this.wrap(soldier);
+      }
+      return undefined;
     });
     vm.global('Find_All_Objects_Of_Type', (a, b) => {
       const p = playerOf(a),
@@ -1734,7 +1768,7 @@ export class ScriptHost {
         const out = [];
         for (const e of objects()) {
           if (ofType(e, t)) out.push(this.wrap(e));
-          else for (let n = soldiersOfType(e, t); n > 0; n--) out.push(this.wrap(e));
+          else for (const soldier of soldiersOfType(e, t)) out.push(this.wrap(soldier));
         }
         return out;
       }
@@ -2634,12 +2668,28 @@ export class ScriptHost {
       inst.running = running;
     }
   }
+  // The engine's area watch asks the object grid for every object whose bounding box meets a box reaching the range
+  // out from the watched object on each axis, so a ship counts once its hull edge is that close, not its centre
+  // (Kessel's prisoner shuttles are rescued by the Sundered Heart coming alongside, 75 from the shuttle). On land
+  // the objects found are the soldiers themselves, each reported on its own.
   proximityHits(prox) {
     const w = this.world,
-      centre = prox.of;
+      centre = prox.of,
+      r = prox.range;
+    const inBox = o => {
+      const hl = o.halfLen ?? o.radius ?? 0,
+        hw = o.halfWid ?? o.radius ?? 0,
+        c = Math.abs(Math.cos(o.heading || 0)),
+        s = Math.abs(Math.sin(o.heading || 0));
+      return Math.abs(o.x - centre.x) <= r + c * hl + s * hw && Math.abs(o.y - centre.y) <= r + s * hl + c * hw;
+    };
     const take = o => {
-      if (o === centre || gone(o) || (prox.who && o.player !== prox.who) || dist(o, centre) > prox.range) return;
-      hits.push(o);
+      if (o === centre || gone(o) || (prox.who && o.player !== prox.who)) return;
+      if (this.land && o.members?.length && !o.mapMarker && o.members.some(u => this.isSoldier(u))) {
+        for (const u of o.members) if (!u.dead && u !== centre && inBox(u)) hits.push(u);
+        return;
+      }
+      if (inBox(o)) hits.push(o);
     };
     const hits = [];
     if (typeof w.near !== 'function' || !w.squads) {
@@ -2647,7 +2697,7 @@ export class ScriptHost {
       return hits;
     }
     const own = centre.isSquad ? centre.fighters : null;
-    for (const unit of w.near(centre, prox.range, (this.proximityNear ||= [])))
+    for (const unit of w.near(centre, r * Math.SQRT2 + 200, (this.proximityNear ||= [])))
       if (unit.dead) continue;
       else if (unit.squad) {
         if (!unit.squad.dead && !(own && own.includes(unit))) take(unit);

@@ -73,7 +73,7 @@ import { BenchOverlay } from '../benchoverlay.js';
 import { loadBrain, Mind, target, buildGoal, aiFreeStore } from './landbrain.js';
 import { loadPrioritySets } from './priorities.js';
 import { weaponFireSound } from './weaponswap.js';
-import { LandScripts } from './landscripts.js';
+import { LandScripts, SiteThing } from './landscripts.js';
 import { TacticalStoryHost } from './tacticalstory.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
@@ -972,6 +972,14 @@ export class LandGame {
               world.mapObjects.set(mapIndex, q.mates || [q]);
               for (const member of q.mates || [q]) member.mapIndex = mapIndex;
             }
+          } else if (!team && beh(o.type).has('TACTICAL_BUILD_OBJECTS') && !beh(o.type).has('CAPTURE_POINT')) {
+            // a plain build pad: drawn as its map model, a working pad for the scripts (world.addPlainPad)
+            const entry = await this.addProp(o, side, mapIndex);
+            if (entry) entry.source = null;
+            const site = world.addPlainPad(o, side >= 0 ? side : world.wild, o.hint || '');
+            site.thing = new SiteThing(world, site);
+            site.thing.mapSite = true;
+            world.mapObjects.set(mapIndex, [site.thing]);
           } else if (!team && beh(o.type).has('WEAPON') && beh(o.type).has('WALK_LOCOMOTOR') && !o.type.has('Company_Units')) {
             const q = await world.spawn(o.type.name, o.pos[0], o.pos[1], o.rot[2] * DEG, world.wild);
             if (q) {

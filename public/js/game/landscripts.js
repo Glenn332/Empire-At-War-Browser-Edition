@@ -91,7 +91,7 @@ class PointThing {
   }
 }
 
-class SiteThing {
+export class SiteThing {
   constructor(world, site) {
     this.world = world;
     this.site = site;
@@ -118,6 +118,9 @@ class SiteThing {
   }
   get side() {
     return this.site.base ? this.site.side : this.site.point.side;
+  }
+  get hint() {
+    return this.site.hint || '';
   }
   get player() {
     const w = this.world,
@@ -171,7 +174,7 @@ class LandView {
       const held = this.heldPoints;
       for (const u of w.units) if (u.capturable) held.add(u.capturable);
       const out = w.points.filter(pt => !held.has(pt)).map(pt => this.point(pt));
-      for (const list of w.mapObjects?.values() || []) for (const o of list) if (o?.mapMarker) out.push(o);
+      for (const list of w.mapObjects?.values() || []) for (const o of list) if (o?.mapMarker || o?.mapSite) out.push(o);
       this.markerList = out;
     }
     return this.markerList;
@@ -312,7 +315,7 @@ class LandView {
   }
   site(s) {
     let e = this.points.get(s);
-    if (!e) this.points.set(s, (e = new SiteThing(this.w, s)));
+    if (!e) this.points.set(s, (e = s.thing || new SiteThing(this.w, s)));
     return e;
   }
   openPads(p) {
@@ -668,6 +671,11 @@ export class LandScripts {
         }
         if (q.mapMarker) {
           q.player = p;
+          return;
+        }
+        if (q.isSite && q.site.base) {
+          q.site.side = side;
+          q.site.options = side < w.factions.length ? buildsFor(q.site.pad, w.factions[side]) : [];
           return;
         }
         if (!q.members) return;
