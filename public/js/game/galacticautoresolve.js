@@ -233,7 +233,8 @@ export function subtractForces(roster, initial, contrast, attackOnly = [], scale
     const s = u.spawns && u.spawns[0],
       type = s ? s.type : u.parts[0];
     if (!type) continue;
-    const original = f(f(strategicPower(type) * (s ? s.count : 1)) * scale);
+    // a unit with spawned squadrons strikes with one squadron of its first kind, whatever their number
+    const original = f(f(strategicPower(type)) * scale);
     if (!(original > 0)) continue;
     let factor = 0;
     const cats = typeMask(type);
