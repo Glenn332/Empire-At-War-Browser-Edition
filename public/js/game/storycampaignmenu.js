@@ -3,6 +3,7 @@ import { tutorialSuggestionDue, markTutorialSuggestion } from './tutorialprofile
 import { openDialog } from './dialogs.js';
 import { loadCampaignData } from './galaxy.js';
 import { expansion } from '../edition.js';
+import { pickMission } from './storymissions.js';
 
 export const MAIN_CAMPAIGN = 'Full_Story_Campaign_Underworld';
 const MAIN_CAMPAIGNS = () => (expansion() ? { A: MAIN_CAMPAIGN } : { A: 'Full_Story_Campaign_Rebel', B: 'Full_Story_Campaign_Empire' });
@@ -77,10 +78,16 @@ export async function openMainCampaignMenu({ start, cancel = null, audio = null 
   dlg.radios(ids, ids[1], id => {
     difficulty = ['easy', 'medium', 'hard'][ids.indexOf(id)];
   });
-  const play = side => {
+  const play = async side => {
     const campaign = names[side] && mainCampaign(data.campaigns, names[side]);
     if (closed || starting || !campaign) return;
     starting = true;
+    // the mission list: the first entry is the campaign's normal start, the others begin at that mission
+    const mission = await pickMission(campaign, { audio });
+    if (!mission) {
+      starting = false;
+      return;
+    }
     dlg.enable('IDC_CANCEL_BUTTON', false);
     dlg.enable('IDC_MAIN_CAMPAIGN_START', false);
     dlg.show('IDC_LOAD_FACTION_' + side + '_PROGRESS', true);
@@ -92,7 +99,8 @@ export async function openMainCampaignMenu({ start, cancel = null, audio = null 
       difficulty,
       players: [],
       teamFactions: [],
-      options: { groundAutoResolve: false }
+      options: { groundAutoResolve: false },
+      ...(mission.event && !mission.first ? { storyMission: mission.event } : {})
     });
   };
   dlg.on('IDC_CANCEL_BUTTON', back);

@@ -1,3 +1,4 @@
+import { startAtMission } from './storymissions.js';
 import { expansion } from '../edition.js';
 import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
@@ -571,6 +572,8 @@ export class GalacticGame {
     this.pendingBattle = new PendingBattle(this);
     this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
+    // a campaign started from the mission list begins at that mission's own way in
+    if (!this.setup.restore && this.setup.storyMission) await startAtMission(this, this.setup.storyMission);
     if (hs?.battles) this.battles.restore(hs.battles);
     if (this.setup.result) {
       this.applyResult(this.setup.result);

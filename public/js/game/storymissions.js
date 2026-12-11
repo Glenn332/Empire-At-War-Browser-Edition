@@ -1,0 +1,296 @@
+// Mission select for a story campaign.
+//
+// A story campaign's plots carry their own way into every mission: bare story triggers ("Mission_7") that nothing
+// leads to, which the act plots list as a second prerequisite next to the normal one. Firing one hands out the heroes
+// and planets that mission expects and starts its intro. The mission titles come from the campaign's holocron dialog,
+// which has one chapter per mission in the same order.
+//
+// The triggers do not give the player the fleet a played campaign would have built by then, so a picked mission also
+// gets a standard force bought from what the side can build at that point of the campaign.
+import { parseXML } from '../xml.js';
+import { fetchText } from '../vfs.js';
+import { db } from '../gamedata.js';
+import { parseStoryDialog } from './galacticstorydialog.js';
+import { openDialog } from './dialogs.js';
+
+const key = s =>
+  String(s || '')
+    .trim()
+    .toUpperCase();
+const xmlPath = s => (/^DATA[\\/]/i.test(String(s)) ? String(s).replace(/\\/g, '/') : 'Data/XML/' + String(s).replace(/\\/g, '/'));
+const SHORTCUT = /^MISSION_?(\d+)([A-Z]?)$/;
+const NUMBER_WORDS = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN'];
+
+async function readEvents(name, seen, out) {
+  if (!name || seen.has(key(name))) return;
+  seen.add(key(name));
+  const src = await fetchText(xmlPath(name)).catch(() => null);
+  if (!src) return;
+  for (const root of parseXML(src).children)
+    for (const node of root.children) {
+      if (/^(Active|Suspended)_Plot$/i.test(node.tag)) await readEvents(node.text.trim(), seen, out);
+      else if (/^Event$/i.test(node.tag))
+        out.push({
+          file: key(name),
+          name: node.attrs?.Name ?? node.attrs?.name ?? '',
+          type: key(node.val('Event_Type')),
+          reward: key(node.val('Reward_Type')),
+          prereqs: node.all('Prereq').flatMap(p => p.text.split(/[\s,]+/).filter(Boolean)),
+          dialog: node.val('Story_Dialog').trim(),
+          chapter: node.val('Story_Chapter').trim()
+        });
+    }
+}
+
+function storyFiles(campaign) {
+  const faction = campaign.str('Starting_Active_Player'),
+    entries = campaign.list('Story_Name'),
+    files = [];
+  for (let i = 0; i + 1 < entries.length; i += 2) if (key(entries[i]) === key(faction)) files.push(entries[i + 1]);
+  const own = campaign.str(faction + '_Story_Name');
+  if (own) files.push(own);
+  return files;
+}
+
+// The missions a campaign can be started at, in order: { event, number, part, title }.
+export async function campaignMissions(campaign) {
+  const events = [];
+  const seen = new Set();
+  for (const file of storyFiles(campaign)) await readEvents(file, seen, events);
+  const used = new Set(events.flatMap(e => e.prereqs.map(key)));
+  const byFile = new Map();
+  for (const e of events) {
+    const m = SHORTCUT.exec(key(e.name));
+    if (!m || e.type !== 'STORY_TRIGGER' || e.reward || e.prereqs.length || !used.has(key(e.name))) continue;
+    if (!byFile.has(e.file)) byFile.set(e.file, []);
+    byFile.get(e.file).push({ event: e.name, number: +m[1], part: m[2] });
+  }
+  const shortcuts = [...byFile.values()].sort((a, b) => b.length - a.length)[0] || [];
+  shortcuts.sort((a, b) => a.number - b.number || a.part.localeCompare(b.part));
+  if (shortcuts.length) shortcuts[0].first = true;
+  if (!shortcuts.length) return [];
+  // the holocron dialog: the one the plots open at the most chapters
+  const chapters = new Map();
+  for (const e of events) {
+    if (!e.dialog || e.chapter === '') continue;
+    if (!chapters.has(key(e.dialog))) chapters.set(key(e.dialog), { name: e.dialog, set: new Set() });
+    chapters.get(key(e.dialog)).set.add(+e.chapter);
+  }
+  const holocron = [...chapters.values()].sort((a, b) => b.set.size - a.set.size)[0];
+  // The chapters run up to the last mission. A campaign whose opening mission has no holocron entry has fewer chapters
+  // than missions, so the two lists are matched from the end.
+  let source = null;
+  if (holocron) source = await fetchText('Data/Scripts/Story/' + holocron.name.replace(/\.txt$/i, '') + '.txt').catch(() => null);
+  const count = holocron ? Math.max(...holocron.set) + 1 : 0,
+    faction = key(campaign.str('Starting_Active_Player'));
+  shortcuts.forEach((s, i) => {
+    const chapter = i - (shortcuts.length - count),
+      line = source && chapter >= 0 ? parseStoryDialog(source, chapter).find(c => key(c.op) === 'TEXT') : null;
+    s.title = (line && db.t(line.value).trim()) || '';
+    s.dialog = holocron && chapter >= 0 ? holocron.name : '';
+    s.chapter = chapter;
+    // a mission without a chapter: its title line, where the game text has one under the usual name
+    for (let act = 1; !s.title && act <= 9; act++) {
+      const id = 'TEXT_STORY_' + faction + '_ACT0' + act + '_MISSION_' + (NUMBER_WORDS[s.number] || s.number) + '_00';
+      if (db.text?.has?.(id)) s.title = db.t(id).trim();
+    }
+  });
+  return shortcuts;
+}
+
+const hasBehavior = (t, b) => t.list('Behavior').some(x => key(x) === b);
+const BUILD_TABS = ['Build_Tab_Space_Units', 'Build_Tab_Land_Units'];
+
+// What a side would field at this point of its campaign (progress 0 at the first mission, 1 at the last): the costliest
+// few ship and ground unit types it can build at the matching tech level, bought round-robin from a budget.
+export function standardForce(g, owner, progress) {
+  const player = g.players.find(p => key(p.faction) === key(owner));
+  if (!player) return [];
+  const p = Math.max(0, Math.min(1, progress)),
+    tech = Math.max(player.tech || 0, Math.round(1 + p * Math.max(0, (player.maxTech || 5) - 1)));
+  const pool = [...db.types.values()].filter(
+    t =>
+      t.num('Build_Cost_Credits', 0) > 0 &&
+      t.list('Affiliation').some(n => key(n) === key(owner)) &&
+      BUILD_TABS.some(f => t.bool(f)) &&
+      t.num('Tech_Level', 0) <= tech &&
+      !t.num('Build_Advances_Tech_Level', 0) &&
+      !t.num('Build_Limit_Current_Per_Player', 0) &&
+      !t.num('Build_Limit_Lifetime_Per_Player', 0) &&
+      !t.bool('Is_Named_Hero') &&
+      !['DUMMY_GROUND_BASE', 'DUMMY_STAR_BASE', 'DUMMY_GROUND_STRUCTURE', 'DUMMY_ORBITAL_STRUCTURE'].some(b => hasBehavior(t, b))
+  );
+  const buy = (types, budget) => {
+    const best = types.sort((a, b) => b.num('Build_Cost_Credits', 0) - a.num('Build_Cost_Credits', 0)).slice(0, 4),
+      out = [];
+    for (let again = true; again; ) {
+      again = false;
+      for (const t of best) {
+        const cost = t.num('Build_Cost_Credits', 0);
+        if (cost > budget) continue;
+        budget -= cost;
+        out.push(t);
+        again = true;
+      }
+    }
+    return out;
+  };
+  const space = pool.filter(t => t.num('Required_Star_Base_Level', 0) > 0 && !(t.num('Required_Ground_Base_Level', 0) > 0)),
+    ground = pool.filter(t => t.num('Required_Ground_Base_Level', 0) > 0);
+  return [...buy(space, 8000 + 40000 * p), ...buy(ground, 3000 + 15000 * p)];
+}
+
+// A shortcut into the middle of an act switches the act on, which starts the act's first mission, and then triggers a
+// later mission's start directly. The missions between are over as far as the story goes, but their goals still
+// wait: entering a planet, moving a hero. Everything that only leads up to a directly triggered event is behind the
+// picked mission, so what still waits there is switched off and the holocron entries it opened are taken out.
+function skipPassed(story, triggered) {
+  const behind = new Set(),
+    todo = [...triggered];
+  while (todo.length) {
+    const e = todo.pop();
+    for (const names of e.prereqs || [])
+      for (const n of names) {
+        const before = e.plot?.events.get(key(n));
+        if (before && !behind.has(before)) {
+          behind.add(before);
+          todo.push(before);
+        }
+      }
+  }
+  const ahead = new Set(triggered);
+  for (const e of behind) {
+    if (ahead.has(e) || e.completed || e.disabled || key(e.type) === 'STORY_TRIGGER') continue;
+    if ((e.dependents || []).every(d => behind.has(d) || ahead.has(d))) e.disabled = true;
+  }
+  const names = new Set([...behind].filter(e => !ahead.has(e)).map(e => e.name));
+  for (let i = story.storyGoals.length - 1; i >= 0; i--) if (names.has(story.storyGoals[i].eventName)) story.storyGoals.splice(i, 1);
+  story.game.storyDialog?.refreshSummary();
+}
+
+// The holocron after a shortcut shows the picked mission. Entries of earlier chapters, which the act opened on its way
+// in, are taken out. Some shortcuts set a mission up without its briefing: the event that opens its chapter waits on
+// the end of the mission before, which is never played. Where nothing that runs by itself (a timer, a line of speech)
+// still leads to that event, it is fired here, and the briefing follows from it as it does in a played campaign.
+const SELF_RUNNING = new Set(['STORY_ELAPSED', 'STORY_SPEECH_DONE', 'STORY_MOVIE_DONE', 'STORY_TRIGGER']);
+// The timers and speech lines now running that lead to one of the events without the player doing anything.
+function runningToward(events) {
+  const seen = new Set(),
+    todo = [...events],
+    running = new Set();
+  while (todo.length) {
+    const e = todo.pop();
+    for (const names of e.prereqs || [])
+      for (const n of names) {
+        const before = e.plot?.events.get(key(n));
+        if (!before || seen.has(before) || before.completed || before.disabled) continue;
+        seen.add(before);
+        if (!SELF_RUNNING.has(key(before.type))) continue;
+        if (before.active && key(before.type) !== 'STORY_TRIGGER') running.add(before);
+        else todo.push(before);
+      }
+  }
+  return running;
+}
+function openChapter(story, mission) {
+  if (!mission?.dialog) return;
+  const opens = [];
+  for (const plot of story.plots.values())
+    if (plot.active !== false) for (const e of plot.events.values()) if (e.dialog && key(e.dialog) === key(mission.dialog)) opens.push(e);
+  const mine = opens.filter(e => +e.chapter === mission.chapter),
+    early = opens.filter(e => +e.chapter < mission.chapter),
+    coming = runningToward(mine);
+  // An earlier mission's chapter still on its way does not open, and what it opened already leaves the list. The
+  // act's opening that leads up to it keeps running: it also sets the tech level and reveals the act's planets.
+  for (const e of early) if (!e.completed) e.disabled = true;
+  const names = new Set(early.map(e => e.name));
+  for (let i = story.storyGoals.length - 1; i >= 0; i--) if (names.has(story.storyGoals[i].eventName)) story.storyGoals.splice(i, 1);
+  if (mine.length && !mine.some(e => e.completed) && !coming.size) story.fireLevels([mine[0]], true);
+  story.game.storyDialog?.refreshSummary();
+}
+
+// Start the running campaign at one of its missions. Returns false when the campaign has no such way in.
+export async function startAtMission(game, event) {
+  const story = game.story,
+    g = game.galaxy;
+  if (!story || !event) return false;
+  const hits = [];
+  for (const plot of story.plots.values()) {
+    const e = plot.events.get(key(event));
+    if (e) hits.push(e);
+  }
+  if (!hits.length) return false;
+  const missions = await campaignMissions(g.campaign).catch(() => []),
+    at = missions.findIndex(m => key(m.event) === key(event)),
+    owner = game.me;
+  if (at > 0) {
+    const mine = g.planets.filter(q => !q.background && key(q.owner) === key(owner)),
+      player = g.players.find(p => key(p.faction) === key(owner)),
+      home = (player && g.planets[player.home]) || null,
+      base = home && mine.includes(home) ? home : mine.sort((a, b) => (b.spaceLevel || 0) - (a.spaceLevel || 0))[0];
+    if (base)
+      for (const t of standardForce(g, owner, at / Math.max(1, missions.length - 1))) story.spawnReward([t.name, base.type.name], owner);
+  }
+  const opening = game.pendingLinkedTactical;
+  story.triggeredEvents = [];
+  story.fireLevels(hits, true);
+  const triggered = story.triggeredEvents;
+  story.triggeredEvents = null;
+  if (at > 0) skipPassed(story, triggered);
+  if (at > 0) openChapter(story, missions[at]);
+  // The campaign's opening may already have queued its first linked mission while the story was set up. A later
+  // mission replaces that opening, so the queued battle is dropped.
+  if (at > 0 && opening && game.pendingLinkedTactical === opening) game.pendingLinkedTactical = null;
+  g.storyMission = event;
+  return true;
+}
+
+// The mission list shown after a campaign and side are picked. Resolves to the picked mission, or null when the
+// player backs out. The first mission is the campaign's normal start.
+export async function pickMission(campaign, { audio = null } = {}) {
+  const missions = await campaignMissions(campaign).catch(() => []);
+  if (missions.length < 2) return missions[0] || { event: null };
+  const dlg = await openDialog('IDD_LOAD_GAME_DIALOG', { stretch: true, nativeFrame: true });
+  if (!dlg) return missions[0];
+  for (const id of ['IDC_CHECK_RECORDINGS', 'IDC_DELETE_GAME_BUTTON']) dlg.show(id, false);
+  dlg.setText('IDC_STATIC_MEDIUM', db.t(campaign.str('Text_ID')) || 'Campaign');
+  dlg.setText('IDC_SAVED_GAMES_TEXT', 'Missions');
+  dlg.setText('IDC_LOAD_GAME_BUTTON', db.t('TEXT_BUTTON_BEGIN') || 'Begin');
+  const rows = missions.map((m, i) => ({
+    key: i,
+    label: m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || 'Mission'),
+    note: ''
+  }));
+  return new Promise(done => {
+    let list = null,
+      closed = false;
+    const finish = row => {
+      if (closed) return;
+      closed = true;
+      removeEventListener('keydown', onKey, true);
+      dlg.close();
+      done(row ? missions[row.key] : null);
+    };
+    const onKey = e => {
+      if (e.code !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      finish(null);
+    };
+    list = dlg.list(
+      'IDC_SAVE_GAME_LIST',
+      rows,
+      () => dlg.enable('IDC_LOAD_GAME_BUTTON', !!list?.selected()),
+      row => finish(row)
+    );
+    dlg.enable('IDC_LOAD_GAME_BUTTON', !!list?.selected());
+    dlg.on('IDC_LOAD_GAME_BUTTON', () => {
+      audio?.play?.('GUI_Button_Press_2_SFX');
+      const cur = list?.selected();
+      if (cur) finish(cur);
+    });
+    dlg.on('IDC_LOAD_CANCEL_BUTTON', () => finish(null));
+    dlg.on('IDC_DIALOG_CLOSE_BUTTON', () => finish(null));
+    addEventListener('keydown', onKey, true);
+  });
+}

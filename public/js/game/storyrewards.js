@@ -52,7 +52,10 @@ export function galacticStoryReward(host, e) {
     case 'TRIGGER_EVENT': {
       for (const plot of [...host.plots.values()]) {
         const ev = plot.events.get(key(p[0]));
-        if (ev) host.fire(ev, true);
+        if (ev) {
+          host.triggeredEvents?.push(ev);
+          host.fire(ev, true);
+        }
       }
       return true;
     }

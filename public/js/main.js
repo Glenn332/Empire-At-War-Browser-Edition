@@ -2901,7 +2901,11 @@ async function boot() {
     audio.unlock();
     if (params.get('mode') === 'galactic') {
       new GalacticGame(
-        { campaign: params.get('campaign') || 'Sandbox_Equal_Footing_Empire', faction: params.get('faction') },
+        {
+          campaign: params.get('campaign') || 'Sandbox_Equal_Footing_Empire',
+          faction: params.get('faction'),
+          ...(params.get('mission') ? { storyMission: params.get('mission') } : {})
+        },
         { audio, progress }
       )
         .start()

@@ -328,6 +328,25 @@ export class StoryPlots {
     }
   }
 
+  // Fires events with their follow-up triggers taken level by level: everything waiting on the fired events takes
+  // effect before anything waiting on those. A campaign's mission shortcuts are written for this order: one trigger
+  // blocks an earlier mission's intro while its neighbour, a level down, would start it.
+  fireLevels(events, force = false) {
+    if (this.levelQueue) return events.map(e => this.fire(e, force)).some(Boolean);
+    let any = false;
+    this.levelQueue = [];
+    try {
+      for (const e of events) any = this.fire(e, force) || any;
+      while (this.levelQueue.length) {
+        const level = this.levelQueue;
+        this.levelQueue = [];
+        for (const e of level) this.fire(e);
+      }
+    } finally {
+      this.levelQueue = null;
+    }
+    return any;
+  }
   prerequisites(e) {
     return !e.prereqs.length || e.prereqs.some(names => names.every(n => e.plot.events.get(key(n))?.completed));
   }
@@ -393,7 +412,10 @@ export class StoryPlots {
         dependent.active = true;
         dependent.sideFrom = this.sideContext || null;
         if (dependent.type === 'STORY_ELAPSED' && dependent.elapsedFrom === null) dependent.elapsedFrom = this.time;
-        if (dependent.type === 'STORY_TRIGGER') this.fire(dependent);
+        if (dependent.type === 'STORY_TRIGGER') {
+          if (this.levelQueue) this.levelQueue.push(dependent);
+          else this.fire(dependent);
+        }
       }
     if (e.perpetual) {
       e.completed = false;
