@@ -318,8 +318,13 @@ export async function pickMission(campaign, { audio = null } = {}) {
   const dlg = await openDialog('IDD_LOAD_GAME_DIALOG', { stretch: true, nativeFrame: true });
   if (!dlg) return missions[0];
   for (const id of ['IDC_CHECK_RECORDINGS', 'IDC_DELETE_GAME_BUTTON']) dlg.show(id, false);
-  dlg.setText('IDC_STATIC_MEDIUM', db.t(campaign.str('Text_ID')) || 'Campaign');
-  dlg.setText('IDC_SAVED_GAMES_TEXT', 'Missions');
+  const name = db.t(campaign.str('Text_ID')) || 'Campaign',
+    heading = dlg.ctl('IDC_STATIC_MEDIUM');
+  // a dialog whose heading has no room for a line of its own (its box is lower than its text) names the campaign
+  // above the list instead
+  const room = !!heading && parseFloat(heading.style.height) >= parseFloat(heading.style.fontSize);
+  dlg.setText('IDC_STATIC_MEDIUM', room ? name : '');
+  dlg.setText('IDC_SAVED_GAMES_TEXT', room ? 'Missions' : name);
   dlg.setText('IDC_LOAD_GAME_BUTTON', db.t('TEXT_BUTTON_BEGIN') || 'Begin');
   const rows = missions.map((m, i) => ({
     key: i,

@@ -1241,8 +1241,9 @@ export async function openDialog(
       d.style.setProperty('--over', await u('Radio_Mouse_Over'));
       const off = nativeFonts ? await image(tex(id, c.skin || c.id, 'Radio_Off')) : null;
       if (off) {
+        // on a dialog stretched across a wide screen the lamp widens with the socket painted on the backdrop
         d._nativeReflow = () => {
-          d.style.width = off.w + 'px';
+          d.style.width = off.w * KX + 'px';
           d.style.height = off.h + 'px';
         };
         d._nativeReflow();
