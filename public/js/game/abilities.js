@@ -201,7 +201,10 @@ export function parseAbilities(type) {
       else if (kind === 'LASER_DEFENSE') duration = sn('Defense_Duration_In_Secs', 30);
       else if (kind === 'LEECH_SHIELDS') duration = sn('Duration_In_Secs', 25);
       else if (kind === 'CORRUPT_SYSTEMS') duration = 0;
-      else if (kind === 'TRACTOR_BEAM') duration = 20;
+      // A tractor beam with no Expiration_Seconds (every stock one) holds until it is broken: the target dies or leaves
+      // its activation range, or the tractor beam hardpoint goes. The Rebel Corellia mission counts on it holding the
+      // Falcon, and wins as soon as the Falcon is free.
+      else if (kind === 'TRACTOR_BEAM') duration = duration || Infinity;
       else if (kind === 'FULL_SALVO' && !duration) duration = 7;
       else if (kind === 'SELF_DESTRUCT' && !duration) duration = 3.5;
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
@@ -403,6 +406,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
     if (kind === 'DEFEND' && world.inIonStorm && world.inIonStorm(lead)) return 'Shields do not work inside an ion storm';
     if (kind === 'INTERDICT' && lead.hardpoints?.some(h => h.kind === 'HARD_POINT_GRAVITY_WELL' && !h.alive))
       return 'The gravity well is destroyed';
+    if (kind === 'TRACTOR_BEAM' && !tractorReady(lead)) return 'The tractor beam is destroyed';
     if (st0.cooldown > 0) return `Recharging (${Math.ceil(st0.cooldown)}s)`;
     if (def.target === 'unit') {
       let t = target && target.isSquad ? target.fighters[0] : target;
@@ -442,6 +446,9 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   return any ? null : 'Not ready';
 }
 
+// The engine lets a tractor beam start, and keep holding, only while one of the ship's tractor beam hardpoints is alive.
+const tractorReady = u => !!u.hardpoints?.some(h => h.kind === 'HARD_POINT_TRACTOR_BEAM' && h.alive);
+
 export function recharge(u, st, secs) {
   if (secs === undefined) {
     const m = u && u.cmods;
@@ -459,7 +466,7 @@ function swapWeapon(u) {
 function retarget(u, st, target) {
   st.data = { target, t: st.data ? st.data.t : 0 };
   const kind = st.def.kind;
-  if ((kind === 'TRACTOR_BEAM' || kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
+  if ((kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
 }
 
 function start(world, u, st, target) {
@@ -578,7 +585,10 @@ function start(world, u, st, target) {
     case 'DEPLOY_SQUAD':
       if (!world.deploySquad(u)) st.cooldown = 0;
       break;
+    // A tractor beam only holds and slows its target, it gives the ship no attack order: Corellia's Star Destroyer
+    // tractors the Falcon without turning all its guns on it.
     case 'TRACTOR_BEAM':
+      break;
     case 'ENERGY_WEAPON':
     case 'LEECH_SHIELDS':
       if (!u.squad) u.target = target;
@@ -695,7 +705,7 @@ export function tickAbilities(world, u, dt) {
         }
         break;
       case 'TRACTOR_BEAM':
-        if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.15)) {
+        if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.15) || !tractorReady(u)) {
           ended(world, u, st);
           continue;
         }
