@@ -100,7 +100,8 @@ export async function openMainCampaignMenu({ start, cancel = null, audio = null 
       players: [],
       teamFactions: [],
       options: { groundAutoResolve: false },
-      ...(mission.event && !mission.first ? { storyMission: mission.event } : {})
+      ...(mission.event && !mission.first ? { storyMission: mission.event } : {}),
+      ...(mission.bonus ? { storyBonus: mission.bonus } : {})
     });
   };
   dlg.on('IDC_CANCEL_BUTTON', back);

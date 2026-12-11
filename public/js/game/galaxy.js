@@ -389,6 +389,7 @@ export function snapshotGalaxy(g) {
     autoReveal: g.autoReveal,
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
     ...(g.groundAutoResolve !== undefined ? { groundAutoResolve: !!g.groundAutoResolve } : {}),
+    ...(g.storyBonus ? { storyBonus: g.storyBonus } : {}),
     ...(g.randomEvents !== undefined ? { randomEvents: !!g.randomEvents } : {}),
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
     ...(g.spacePopCap ? { spacePopCap: g.spacePopCap } : {}),
@@ -567,6 +568,7 @@ export function applyGalaxy(g, s) {
   if (Object.hasOwn(s, 'autoReveal')) g.autoReveal = s.autoReveal;
   if (Object.hasOwn(s, 'campaignAutoResolve')) g.campaignAutoResolve = s.campaignAutoResolve;
   if (Object.hasOwn(s, 'groundAutoResolve')) g.groundAutoResolve = !!s.groundAutoResolve;
+  if (s.storyBonus) g.storyBonus = s.storyBonus;
   if (Object.hasOwn(s, 'randomEvents')) g.randomEvents = !!s.randomEvents;
   g.landPopCap = s.landPopCap | 0;
   g.spacePopCap = s.spacePopCap | 0;

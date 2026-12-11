@@ -2904,7 +2904,8 @@ async function boot() {
         {
           campaign: params.get('campaign') || 'Sandbox_Equal_Footing_Empire',
           faction: params.get('faction'),
-          ...(params.get('mission') ? { storyMission: params.get('mission') } : {})
+          ...(params.get('mission') ? { storyMission: params.get('mission') } : {}),
+          ...(params.get('bonus') ? { storyBonus: params.get('bonus') } : {})
         },
         { audio, progress }
       )

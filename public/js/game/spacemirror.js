@@ -4,7 +4,7 @@ import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
-import { pageOverlay } from '../vfs.js';
+import { pageOverlay, providedFile, hasProvided } from '../vfs.js';
 
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
@@ -142,8 +142,13 @@ export class SpaceMirror {
     let result;
     try {
       const o = await pageOverlay();
-      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : null;
+      // files the page provides itself (a bonus mission's) go first; without a mod folder the thread reads the rest itself
+      const mine = m.op === 'read' || m.op === 'readGame' ? providedFile(m.args[0]) : undefined;
+      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : hasProvided() ? { names: [], whole: false } : null;
+      else if (mine) result = mine;
       else if (o) result = await o[m.op](...m.args);
+      else if (m.op === 'rank') result = -1;
+      else if (m.op === 'find') result = m.args[1] || [];
     } catch (e) {
       console.warn('space worker file', m.op, m.args && m.args[0], e);
     }

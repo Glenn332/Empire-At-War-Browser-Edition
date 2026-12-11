@@ -1,4 +1,5 @@
 import { startAtMission } from './storymissions.js';
+import { provideBonus } from './bonusmissions.js';
 import { expansion } from '../edition.js';
 import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
@@ -337,6 +338,9 @@ export class GalacticGame {
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
     else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
+    if (!this.setup.restore && this.setup.storyBonus) g.storyBonus = this.setup.storyBonus;
+    // a bonus mission's own plots and scripts, in place before the story loads
+    await provideBonus(g.storyBonus);
     // the lobby's "auto-resolve all ground battles" choice; a save from before it existed keeps the old prompt
     applyGroundAutoResolve(g, this.setup);
     // a save goes on with the names it was dealing; a new galactic game starts a new deal

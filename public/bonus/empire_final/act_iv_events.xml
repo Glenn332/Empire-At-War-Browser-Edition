@@ -1,0 +1,65 @@
+<?xml version="1.0" ?>
+<Story>
+
+	<!-- The act's script waits for this event; the act's own plot no longer has one of this name. -->
+	<Event Name="Empire_ActIV_Mission_Twelve_01">
+		<Event_Type>STORY_TRIGGER</Event_Type>
+		<Prereq>Empire_ActIV_Holocron_EndGame_Entry</Prereq>
+	</Event>
+
+	<!-- The script has picked the last planet. -->
+	<Event Name="Empire_ActIV_M12_Final_Planet_Text">
+		<Event_Type>STORY_TRIGGER</Event_Type>
+		<Reward_Type>SCREEN_TEXT</Reward_Type>
+		<Reward_Param1>TEXT_BONUS_EMPIRE_LAST_STAND_PLANET</Reward_Param1>
+		<Reward_Param2>15</Reward_Param2>
+		<Prereq>Empire_ActIV_M12_Final_Planet_PreReq</Prereq>
+	</Event>
+
+	<!-- The last stand is fought, not auto-resolved. The script names the planet. -->
+	<Event Name="Empire_ActIV_M12_Last_Stand_At_Yavin">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_LAST_STAND_AT_YAVIN</Event_Param2>
+		<Reward_Type>ENABLE_AUTORESOLVE</Reward_Type>
+		<Reward_Param1>Yavin</Reward_Param1>
+		<Reward_Param2>1</Reward_Param2>
+		<Prereq>Empire_ActIV_Mission_Twelve_01</Prereq>
+	</Event>
+
+	<Event Name="Empire_ActIV_M12_Last_Stand_At_AlzocIII">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_LAST_STAND_AT_ALZOCIII</Event_Param2>
+		<Reward_Type>ENABLE_AUTORESOLVE</Reward_Type>
+		<Reward_Param1>AlzocIII</Reward_Param1>
+		<Reward_Param2>1</Reward_Param2>
+		<Prereq>Empire_ActIV_Mission_Twelve_01</Prereq>
+	</Event>
+
+	<Event Name="Empire_ActIV_M12_Last_Stand_At_Shola">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_LAST_STAND_AT_SHOLA</Event_Param2>
+		<Reward_Type>ENABLE_AUTORESOLVE</Reward_Type>
+		<Reward_Param1>Shola</Reward_Param1>
+		<Reward_Param2>1</Reward_Param2>
+		<Prereq>Empire_ActIV_Mission_Twelve_01</Prereq>
+	</Event>
+
+	<Event Name="Empire_ActIV_M12_Last_Stand_At_Hoth">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_LAST_STAND_AT_HOTH</Event_Param2>
+		<Reward_Type>ENABLE_AUTORESOLVE</Reward_Type>
+		<Reward_Param1>Hoth</Reward_Param1>
+		<Reward_Param2>1</Reward_Param2>
+		<Prereq>Empire_ActIV_Mission_Twelve_01</Prereq>
+	</Event>
+
+	<Event Name="Empire_ActIV_M12_Last_Stand_At_Polus">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_LAST_STAND_AT_POLUS</Event_Param2>
+		<Reward_Type>ENABLE_AUTORESOLVE</Reward_Type>
+		<Reward_Param1>Polus</Reward_Param1>
+		<Reward_Param2>1</Reward_Param2>
+		<Prereq>Empire_ActIV_Mission_Twelve_01</Prereq>
+	</Event>
+
+</Story>

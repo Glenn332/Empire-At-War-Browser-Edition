@@ -12,6 +12,7 @@ import { fetchText } from '../vfs.js';
 import { db } from '../gamedata.js';
 import { parseStoryDialog } from './galacticstorydialog.js';
 import { openDialog } from './dialogs.js';
+import { bonusMissions } from './bonusmissions.js';
 
 const key = s =>
   String(s || '')
@@ -160,7 +161,8 @@ function skipPassed(story, triggered) {
   }
   const ahead = new Set(triggered);
   for (const e of behind) {
-    if (ahead.has(e) || e.completed || e.disabled || key(e.type) === 'STORY_TRIGGER') continue;
+    // a flag check is no goal: the act's own start waits on one, and the shortcut sets that flag a step later
+    if (ahead.has(e) || e.completed || e.disabled || ['STORY_TRIGGER', 'STORY_FLAG'].includes(key(e.type))) continue;
     if ((e.dependents || []).every(d => behind.has(d) || ahead.has(d))) e.disabled = true;
   }
   const names = new Set([...behind].filter(e => !ahead.has(e)).map(e => e.name));
@@ -249,6 +251,11 @@ export async function startAtMission(game, event) {
 // player backs out. The first mission is the campaign's normal start.
 export async function pickMission(campaign, { audio = null } = {}) {
   const missions = await campaignMissions(campaign).catch(() => []);
+  // bonus missions close the list; each starts at one of the campaign's missions with its own additions
+  for (const b of await bonusMissions(campaign).catch(() => [])) {
+    const at = missions.find(m => key(m.event) === key(b.start));
+    if (at) missions.push({ ...at, first: false, bonus: b.name, title: b.title });
+  }
   if (missions.length < 2) return missions[0] || { event: null };
   const dlg = await openDialog('IDD_LOAD_GAME_DIALOG', { stretch: true, nativeFrame: true });
   if (!dlg) return missions[0];
@@ -258,7 +265,7 @@ export async function pickMission(campaign, { audio = null } = {}) {
   dlg.setText('IDC_LOAD_GAME_BUTTON', db.t('TEXT_BUTTON_BEGIN') || 'Begin');
   const rows = missions.map((m, i) => ({
     key: i,
-    label: m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || 'Mission'),
+    label: m.bonus ? 'Bonus:  ' + m.title : m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || 'Mission'),
     note: ''
   }));
   return new Promise(done => {
