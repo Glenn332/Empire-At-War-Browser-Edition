@@ -3865,6 +3865,29 @@ export class LandWorld {
     return true;
   }
 
+  // whether a member of the squad has a member of the foe within its own weapon range
+  squadInReach(squad, foe) {
+    return squad.members.some(
+      m => !m.dead && m.range > 0 && foe.members.some(e => !e.dead && Math.hypot(e.x - m.x, e.y - m.y) <= m.range + this.edgeOf(e))
+    );
+  }
+
+  // A squad the group will not send after a foe still fights one within its own weapon range, as in the original
+  // game a unit keeps a target it can reach without moving whatever the leash says; it goes on with the march once
+  // nothing it fights is in reach any more.
+  fightInReach(squad, foe) {
+    if (!foe || !foe.members.length || !this.squadInReach(squad, foe)) return false;
+    this.attack(squad, foe);
+    return true;
+  }
+
+  releaseOwnFight(squad) {
+    squad.foe = null;
+    squad.spot = null;
+    for (const u of squad.members) u.target = null;
+    this.order(squad, squad.march.x, squad.march.y);
+  }
+
   groupMarch(G) {
     if (G.at === this.time) return;
     G.at = this.time;
@@ -3883,11 +3906,19 @@ export class LandWorld {
       return;
     }
     for (const q of live) {
+      if (q.foe) {
+        if (!q.foe.members.length || !this.squadInReach(q, q.foe)) this.releaseOwnFight(q);
+        else if (this.marchTake(G, live, q.foe, q)) return;
+        continue;
+      }
       const f = this.marchNum(q, 'Attack_Move_Response_Range');
       if (f < 0) continue;
       const u = q.members.find(m => !m.dead && m.weapon) || q.members[0],
         e = this.nearestFoe(u, this.units, q.maxRange + f);
       if (e && this.marchTake(G, live, e.squad, q)) return;
+      if (e && this.fightInReach(q, e.squad)) continue;
+      const near = this.nearestFoe(u, this.units, q.maxRange);
+      if (near && near !== e) this.fightInReach(q, near.squad);
     }
   }
 
@@ -5170,7 +5201,7 @@ export class LandWorld {
     if (q.march) {
       const G = this.marchGroup(q),
         live = this.marchSquads(G);
-      if (live.length && !G.foe) this.marchTake(G, live, from.squad, q);
+      if (live.length && !G.foe && !q.foe && !this.marchTake(G, live, from.squad, q)) this.fightInReach(q, from.squad);
       return;
     }
     const lead = q.members.find(m => !m.dead) || u,
@@ -5572,9 +5603,12 @@ export class LandWorld {
       }
       const l = share <= low;
       let take = !best;
+      // As in the original game, a foe of a better priority takes the place of the one found so far, and so does a
+      // foe that is no better but can be fired at now or, failing that, is nearer: a vehicle next to the unit can win
+      // over infantry further off that comes before it in the priority set.
       if (!take) {
         if (l !== bl) take = l;
-        else if (p !== bp) take = p < bp;
+        else if (p < bp) take = true;
         else {
           const f = this.canFireNow(u, e, gun);
           if (bf === null) bf = this.canFireNow(u, best, gun);
@@ -5645,7 +5679,8 @@ export class LandWorld {
       pn = this.priorityFor(set, n),
       pc = this.priorityFor(set, c);
     if (pn < 0) return false;
-    if (pn !== pc) return pc < 0 || pn < pc;
+    // a better priority wins outright; one that is no better still wins when it can be fired at now or is nearer
+    if (pc < 0 || pn < pc) return true;
     const fn = this.canFireNow(u, n, gun),
       fc = this.canFireNow(u, c, gun);
     if (fn !== fc) return fn;
