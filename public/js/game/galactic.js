@@ -127,7 +127,7 @@ import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
-import { campaignPowers, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
+import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
 
 // the planet labels on the galaxy map show income with its sign, "+12" or "-3", as in the original game
@@ -3373,6 +3373,7 @@ export class GalacticGame {
     const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'space');
     const storyMap = takeStoryMap(this, 'space');
+    const fog = campaignFog(g, 'space');
     const snap = snapshotGalaxy(g);
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
     return {
@@ -3381,7 +3382,7 @@ export class GalacticGame {
       credits: 0,
       popCap: g.spacePopCap || 0,
       popFree: battlePopulationFree(g),
-      fog: true,
+      fog,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
       campaign: {
@@ -3396,6 +3397,7 @@ export class GalacticGame {
         galacticPerceptions: this.galacticPerceptions(b),
         globalValues: this.globalValues(),
         abilityOverrides: campaignPowers(this.galaxy.players),
+        reinforcementsOff: campaignReinforcementsOff(this.galaxy.players),
         treasury: this.tacticalTreasury(b),
         tech: this.techLevels(),
         blackMarket: this.blackMarketOwned(),
@@ -3701,6 +3703,9 @@ export class GalacticGame {
     const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'land');
     const storyMap = takeStoryMap(this, 'land');
+    const fog = campaignFog(g, 'land');
+    // a land battle switches the story fog back on for the battles after it
+    delete g.storyFogOff;
     const snap = snapshotGalaxy(g);
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
     return {
@@ -3709,7 +3714,7 @@ export class GalacticGame {
       credits: 0,
       popCap: g.landPopCap || 0,
       popFree: battlePopulationFree(g),
-      fog: true,
+      fog,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
       campaign: {
@@ -3723,6 +3728,7 @@ export class GalacticGame {
         galacticPerceptions: this.galacticPerceptions(b),
         globalValues: this.globalValues(),
         abilityOverrides: campaignPowers(this.galaxy.players),
+        reinforcementsOff: campaignReinforcementsOff(this.galaxy.players),
         treasury: this.tacticalTreasury(b),
         orbitOwners: [...new Set(g.fleets.filter(f => f.planet === b.p && !f.leg && f.units.length).map(f => f.owner))],
         bombingRun: orbitBombingRun(g, b.p, b.attacker),

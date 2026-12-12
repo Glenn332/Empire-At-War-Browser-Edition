@@ -70,6 +70,15 @@ export function powerSwitchedOff(world, faction, type, def) {
   return !!name && !powerOn(world, faction, type?.name || type, name, true);
 }
 
+// The campaign switches a battle starts with: the factions whose reinforcements a story turned off (the flag sits on
+// each galaxy player, as the original keeps it on the one player object both modes share) and the story fog switch.
+// A land battle always starts with its fog on, as the original switches it on when a land battle begins; a space
+// battle keeps the switch as the galaxy left it.
+export function campaignReinforcementsOff(players) {
+  return (players || []).filter(p => p?.reinforcementsDisabled).map(p => key(p.faction));
+}
+export const campaignFog = (galaxy, mode) => mode === 'land' || !galaxy?.storyFogOff;
+
 // Battle story rewards whose effect is on the galaxy (TacticalStoryHost.galaxyReward), replayed by the galaxy's story
 // host when the battle hands back.
 const GALAXY_REWARDS = new Set([
@@ -78,6 +87,8 @@ const GALAXY_REWARDS = new Set([
   'TUTORIAL_PLAYER',
   'LOAD_CAMPAIGN',
   'BUILDABLE_UNIT',
+  'DISABLE_REINFORCEMENTS',
+  'ENABLE_FOW',
   'LOCK_UNIT',
   'ENABLE_BUILDABLE',
   'DISABLE_BUILDABLE',

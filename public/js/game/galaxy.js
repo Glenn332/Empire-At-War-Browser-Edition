@@ -393,6 +393,7 @@ export function snapshotGalaxy(g) {
     ...(g.randomEvents !== undefined ? { randomEvents: !!g.randomEvents } : {}),
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
     ...(g.spacePopCap ? { spacePopCap: g.spacePopCap } : {}),
+    ...(g.storyFogOff ? { storyFogOff: true } : {}),
     aiPathfinders: !!g.aiPathfinders,
     ...(g.diplomacy ? { diplomacy: { ...g.diplomacy } } : {}),
     visibility: g.visibility
@@ -433,6 +434,7 @@ export function snapshotGalaxy(g) {
       builtCounts: { ...p.builtCounts },
       blackMarket: (p.blackMarket || []).slice(),
       ...(p.abilityOverrides ? { abilityOverrides: { ...p.abilityOverrides } } : {}),
+      ...(p.reinforcementsDisabled ? { reinforcementsDisabled: true } : {}),
       ...(p.blackMarketTutorial ? { blackMarketTutorial: true } : {}),
       ...(p.sabotageTutorial ? { sabotageTutorial: true } : {}),
       corruptionMissions: (p.corruptionMissions || Array(8).fill(0)).slice()
@@ -572,6 +574,8 @@ export function applyGalaxy(g, s) {
   if (Object.hasOwn(s, 'randomEvents')) g.randomEvents = !!s.randomEvents;
   g.landPopCap = s.landPopCap | 0;
   g.spacePopCap = s.spacePopCap | 0;
+  if (s.storyFogOff) g.storyFogOff = true;
+  else delete g.storyFogOff;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;
   g.visibility = s.visibility ? visibilityState(s.visibility) : null;
   if (s.interfaceViews) g.interfaceViews = structuredClone(s.interfaceViews);
@@ -612,6 +616,8 @@ export function applyGalaxy(g, s) {
         overrideState.any = true;
       }
       else delete player.abilityOverrides;
+      if (saved.reinforcementsDisabled) player.reinforcementsDisabled = true;
+      else delete player.reinforcementsDisabled;
       player.corruptionMissions = (saved.corruptionMissions || Array(8).fill(0)).slice();
     }
   }

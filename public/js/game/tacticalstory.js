@@ -145,6 +145,7 @@ export class TacticalStoryHost extends StoryPlots {
         else openRetryDialog(game);
         break;
       case 'DISABLE_REINFORCEMENTS': {
+        if (!String(p[0] ?? '').trim()) break;
         const on = (parseInt(p[0], 10) || 0) === 0,
           list = (game.reinforcementsEnabled ||= {});
         const off = (game.world.reinforcementsOff ||= new Set());
@@ -154,6 +155,8 @@ export class TacticalStoryHost extends StoryPlots {
           else off.add(key(f));
         }
         game.ui?.refresh?.();
+        // the flag is the galaxy player's own too: the battles after this one start with it
+        this.galaxyReward(e);
         break;
       }
       case 'SET_ADVISOR': {
@@ -165,6 +168,7 @@ export class TacticalStoryHost extends StoryPlots {
         const on = (parseInt(p[0], 10) || 0) !== 0;
         if (game.world) game.world.fog = on;
         if (game.setup) game.setup.fog = on;
+        this.galaxyReward(e);
         break;
       }
       case 'SET_SANDBOX_OBJECTIVES':

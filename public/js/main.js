@@ -588,6 +588,11 @@ class Game {
       this.campaignBook.called = new Map();
       world.market = cbk.blackMarket || {};
       if (cbk.abilityOverrides && Object.keys(cbk.abilityOverrides).length) world.powerOverrides = JSON.parse(JSON.stringify(cbk.abilityOverrides));
+      // the factions whose reinforcements a campaign story turned off
+      if (cbk.reinforcementsOff?.length) {
+        world.reinforcementsOff = new Set(cbk.reinforcementsOff.map(f => String(f).toUpperCase()));
+        this.reinforcementsEnabled = Object.fromEntries([...world.reinforcementsOff].map(f => [f, false]));
+      }
       if (cbk.treasury) {
         world.tacticalSessions = [];
         for (const p of world.players) {

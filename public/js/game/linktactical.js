@@ -11,7 +11,7 @@ import { defeatHeroStory } from './galacticbattleevents.js';
 import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
-import { campaignPowers, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
+import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
 import { battlePopulationFree } from './cheats.js';
 const key = s => String(s || '').toUpperCase();
@@ -156,13 +156,16 @@ export function linkedTacticalSetup(game, request) {
   }
   const context = space ? game.story?.battleContext(p, owners) : null;
   const storyPlots = [];
+  const fog = campaignFog(g, space ? 'space' : 'land');
+  // a land battle switches the story fog back on for the battles after it
+  if (!space) delete g.storyFogOff;
   const setup = {
     mode: request.mode,
     mapFile: request.map,
     credits: 0,
     popCap: 0,
     popFree: battlePopulationFree(g),
-    fog: true,
+    fog,
     preBuilt: false,
     teamFactions,
     players,
@@ -188,6 +191,7 @@ export function linkedTacticalSetup(game, request) {
       // (FundTacticalStructures funds the Empire at Bespin from Land_Tactical_Budget_Clamped)
       galacticPerceptions: game.galacticPerceptions?.({ p: p.index }) || {},
       abilityOverrides: campaignPowers(g.players),
+      reinforcementsOff: campaignReinforcementsOff(g.players),
       // the players of a story battle are the campaign's own, with their galactic credits
       treasury: game.tacticalTreasury?.({ attacker: request.attacker, defender: request.defender, p: p.index }) || null,
       bombingRun: space ? null : orbitBombingRun(g, p.index, request.attacker),

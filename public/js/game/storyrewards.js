@@ -117,6 +117,28 @@ export function galacticStoryReward(host, e) {
     case 'DISABLE_DIRECT_INVASION':
       game.directInvasion = false;
       return true;
+    // Reinforcements on or off for every player, or for the faction in Reward_Param2; a battle the player fights later
+    // starts with it. Reward_Param1 0 turns them on and any other number off, as the battle reward does; left out it
+    // does nothing.
+    case 'DISABLE_REINFORCEMENTS': {
+      if (!present(p[0])) return true;
+      const on = atoi(p[0]) === 0,
+        players = present(p[1]) ? [player(p[1])] : g.players;
+      if (!players[0]) {
+        host.unsupported?.('DISABLE_REINFORCEMENTS:' + p[1]);
+        return true;
+      }
+      for (const q of players) {
+        if (on) delete q.reinforcementsDisabled;
+        else q.reinforcementsDisabled = true;
+      }
+      return true;
+    }
+    // The story fog switch: the next space battles are fought with the fog off (0 or left out) or on.
+    case 'ENABLE_FOW':
+      if (present(p[0]) && atoi(p[0]) !== 0) delete g.storyFogOff;
+      else g.storyFogOff = true;
+      return true;
     case 'SET_ADVISOR': {
       const q = player(owner);
       if (q) advisorHints(q).Galactic = atoi(p[0]) !== 0;

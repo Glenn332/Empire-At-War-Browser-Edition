@@ -1044,6 +1044,11 @@ export class LandGame {
     if (setup.campaign) world.market = this.factions.map(f => setup.campaign.blackMarket?.[f] || []);
     if (setup.campaign?.abilityOverrides && Object.keys(setup.campaign.abilityOverrides).length)
       world.powerOverrides = JSON.parse(JSON.stringify(setup.campaign.abilityOverrides));
+    // the factions whose reinforcements a campaign story turned off
+    if (setup.campaign?.reinforcementsOff?.length) {
+      world.reinforcementsOff = new Set(setup.campaign.reinforcementsOff.map(f => String(f).toUpperCase()));
+      this.reinforcementsEnabled = Object.fromEntries([...world.reinforcementsOff].map(f => [f, false]));
+    }
     if (setup.campaign) world.defenderSide = setup.campaign.defender.side;
     setupBombard(world, setup.campaign || null);
     if (setup.campaign) {
