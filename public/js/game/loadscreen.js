@@ -23,6 +23,9 @@ function textureUrl(name) {
 }
 
 export async function showLoadScreen({ setup, map, land, staged = false }) {
+  // The parent runs the shared loading screen and owns the multiplayer session.
+  // The embedded space simulation only receives player identity and spectators.
+  if (setup.orbitalSpace && setup.orbitalRTS) return null;
   const skirmish = !setup.campaign;
   const id = skirmish ? 'IDD_SKIRMISH_BATTLE_LOAD_DIALOG' : land ? 'IDD_LAND_BATTLE_LOAD_DIALOG' : 'IDD_SPACE_BATTLE_LOAD_DIALOG';
   const dlg = await openDialog(id, { modal: true, nativeImages: true, nativeFonts: true, nativeLists: true }).catch(() => null);

@@ -141,6 +141,22 @@ const land = game.battle.setup;
 assert.equal(land.net.me, 0);
 assert.ok(!land.shooterNet && !land.orbitalNet);
 const orbit = orbitalSpaceSetup(land);
+// Only the parent has the session that sends multiplayer loading progress.
+const { showLoadScreen } = await import('../public/js/game/loadscreen.js');
+const embedded = { ...orbit, net: { me: land.net.me, spectators: land.net.spectators } };
+let dialogOpened = false;
+globalThis.document = {
+  get body() {
+    dialogOpened = true;
+    throw new Error('Unexpected loading dialog in the space frame');
+  }
+};
+try {
+  assert.equal(await showLoadScreen({ setup: embedded, land: false }), null);
+  assert.equal(dialogOpened, false);
+} finally {
+  delete globalThis.document;
+}
 assert.equal(land.orbitalRTS, true);
 assert.equal(land.shooter, false);
 assert.equal(orbit.spaceShooter, false);

@@ -222,7 +222,7 @@ export class OrbitalRTS {
     clearTimeout(this.timer);
     this.frame.remove();
     if (error) console.warn('Planetary space load failed', this.spaceSetup.mapFile, error);
-    if (!this.retry && this.gc && !this.game.setup.net) {
+    if (!this.retry && this.gc) {
       this.game.progress('Retrying space battle', 1);
       this.loadSpace(true);
       return;
