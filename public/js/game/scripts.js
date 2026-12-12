@@ -2745,7 +2745,10 @@ export class ScriptHost {
       if (inst.fs && w.time < inst.mainAt) r = { done: false };
       else {
         const waits = vm.requireWaits;
+        // a failing call in a story script (a mod's broken event handler) is skipped and the script goes on
+        if (inst.thread && inst.story) inst.thread.isolate = true;
         r = inst.thread ? vm.resume(inst.thread) : { done: false };
+        this.reportSkipped(inst, r.skipped);
         // The main thread stopped in a require whose file is still on its way: in the engine that code
         // runs at once, so try again next step instead of a whole service interval later.
         inst.loading = !r.done && vm.requireWaits !== waits;
@@ -2755,8 +2758,10 @@ export class ScriptHost {
         for (const t of inst.threads.slice()) {
           if (t.blocked && !t.blocked.ready) continue;
           inst.running = t;
+          if (inst.story) t.isolate = true;
           const tr = vm.resume(t, t.arg);
           inst.running = null;
+          this.reportSkipped(inst, tr.skipped);
           if (tr.error && tr.error.includes('@@need')) {
             r = { done: true, error: tr.error };
             break;
@@ -2794,6 +2799,22 @@ export class ScriptHost {
       inst.state = 'over';
     }
     if (inst.loading && inst.state === 'run') inst.next = clock;
+  }
+
+  // Each failed call once per script, so a handler that fails on every service doesn't flood the log.
+  reportSkipped(inst, skipped) {
+    if (!skipped) return;
+    const seen = (this.skippedSeen ||= new WeakMap()).get(inst) || new Set();
+    this.skippedSeen.set(inst, seen);
+    for (const s of skipped) {
+      const key = s.call + ' ' + s.error;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      this.errors.set(inst.name + ' (skipped ' + s.call + ')', s.text);
+      console.error(
+        'Story script ' + inst.name + ': the call into ' + s.call + ' from ' + s.from + ' failed and was skipped, the script goes on: ' + s.text
+      );
+    }
   }
 
   async prime() {

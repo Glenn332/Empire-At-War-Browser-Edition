@@ -2610,12 +2610,17 @@ export class GalacticStoryHost extends StoryPlots {
     const vm = this.vm;
     this.current = inst;
     try {
+      // a failing call in a story script (a mod's broken event handler) is skipped and the script goes on
+      if (inst.thread) inst.thread.isolate = true;
       const r = inst.thread ? vm.resume(inst.thread) : { done: false };
+      this.reportSkipped(inst, r.skipped);
       if (r.error) throw new Error(r.error);
       for (const thread of inst.threads.slice()) {
         inst.running = thread;
+        thread.isolate = true;
         const result = vm.resume(thread, thread.arg);
         inst.running = null;
+        this.reportSkipped(inst, result.skipped);
         if (result.error?.includes('@@need')) throw new Error(result.error);
         // An error in a thread the script made with Create_Thread ends that thread only, as in a battle: the
         // script and its other threads go on (Thrawn_Attacks_Saleucami failing must not stop Story_Mode_Service).
@@ -2648,6 +2653,22 @@ export class GalacticStoryHost extends StoryPlots {
     } finally {
       this.current = null;
       inst.running = null;
+    }
+  }
+
+  // Each failed call once per script, so a handler that fails on every service doesn't flood the log.
+  reportSkipped(inst, skipped) {
+    if (!skipped) return;
+    const seen = (this.skippedSeen ||= new WeakMap()).get(inst) || new Set();
+    this.skippedSeen.set(inst, seen);
+    for (const s of skipped) {
+      const key = s.call + ' ' + s.error;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      this.errors.set(inst.name + ' (skipped ' + s.call + ')', s.text);
+      console.error(
+        'Story script ' + inst.name + ': the call into ' + s.call + ' from ' + s.from + ' failed and was skipped, the script goes on: ' + s.text
+      );
     }
   }
 
