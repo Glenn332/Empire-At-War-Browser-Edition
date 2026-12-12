@@ -218,6 +218,25 @@ export const GAME_TYPES = [
     about: 'Command land and space forces in one RTS match. Switch fronts independently while both battles continue.'
   }
 ];
+const battlefrontLists = [
+  { id: 'IDC_PLANETARY_PAIR_LIST', variant: 'orbital' },
+  { id: 'IDC_STAGING_MAP_LIST', variant: 'land' },
+  { id: 'IDC_PLANETARY_SPACE_LIST', variant: 'space' }
+];
+
+function battlefrontLayout(dialog) {
+  const list = dialog?.controls.find(control => control.id === 'IDC_STAGING_MAP_LIST');
+  if (!list) return {};
+  const height = Math.floor((list.h - 8) / 3);
+  const controls = battlefrontLists.map(({ id }, index) => ({
+    ...list, id, y: list.y + index * (height + 4), h: height
+  }));
+  return {
+    adjust: control => control.id === list.id ? { ...control, y: control.y + height + 4, h: height } : control,
+    extra: controls.filter(control => control.id !== list.id)
+  };
+}
+
 // Keep the existing lobby type identifiers so saved lobby preferences and listings still work.
 export function planetaryMapPicker(dialog, settings, official, custom, changed) {
   const battlefront = settings.type === 'planetary';
@@ -225,8 +244,7 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
   const rowsFor = (catalog, other) => skirmishMapRows(kind, catalog, planetaryPairs(catalog, other));
   const standardRows = rowsFor(official, custom);
   const customRows = rowsFor(custom, official);
-  const list = dialog.ctl('IDC_STAGING_MAP_LIST');
-  list.classList.toggle('battlefront-maps', battlefront);
+  const lists = battlefront ? battlefrontLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: 'orbital' }];
   const matches = row => row.file === settings.mapFile && row.spaceMap === settings.spaceMap;
   const choose = row => {
     settings.mapFile = row?.file || null;
@@ -237,14 +255,24 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     const different = selected && !matches(selected);
     choose(selected);
     let filling = true;
-    const picker = dialog.list('IDC_STAGING_MAP_LIST', rows, row => {
-      if (filling || matches(row)) return;
-      choose(row);
-      changed();
-    });
-    if (selected) picker.select(selected.key);
+    for (const { id, variant } of lists) {
+      const list = dialog.ctl(id);
+      list.classList.toggle('battlefront-maps', battlefront);
+      const picker = dialog.list(id, rows.filter(row => row.variant === variant), row => {
+        if (filling || matches(row)) return;
+        // Switching fronts keeps the other lists at their current scroll positions.
+        for (const other of lists) {
+          if (other.id !== id) dialog.ctl(other.id).querySelector('.sel')?.classList.remove('sel');
+        }
+        choose(row);
+        changed();
+      });
+      if (selected?.variant === variant) {
+        picker.select(selected.key);
+        list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+      }
+    }
     filling = false;
-    list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
     if (!initial && different) changed();
   };
   dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);
@@ -1129,8 +1157,10 @@ async function openStaging(args) {
       }
     });
   if (host && (resume?.ib || (!resume && options?.type === 'instant'))) return instant(null, resume?.ib || null);
-  const paired = host && planetaryType(resume?.st?.type || options?.type);
-  const dlg = await openDialog(K.staging, { ...SCREEN, modal: false });
+  const stagingType = resume?.st?.type || options?.type;
+  const paired = host && planetaryType(stagingType);
+  const layout = host && stagingType === 'planetary' ? battlefrontLayout((await loadDialogs())?.dialogs.get(K.staging)) : {};
+  const dlg = await openDialog(K.staging, { ...SCREEN, modal: false, ...layout });
   if (!dlg) return false;
   if (host) password = options?.password || '';
   for (const id of K.stagingOff) dlg.enable(id, false);

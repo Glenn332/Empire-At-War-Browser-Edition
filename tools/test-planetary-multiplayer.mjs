@@ -54,11 +54,12 @@ assert.equal(planetaryPairs(custom, official).size, 0);
 const solo = skirmishMapRows('orbitalRTS', official, pairs);
 assert.deepEqual(solo.map(row => [row.file, row.spaceMap]), [['desert.ted', 'orbit.ted']]);
 for (const type of ['planetary', 'planetaryRTS']) {
+  lists.clear();
   const settings = { type };
   let changes = 0;
   planetaryMapPicker(dialog, settings, official, custom, () => changes++);
   const list = lists.get('IDC_STAGING_MAP_LIST');
-  assert.equal(lists.size, 1);
+  assert.equal(lists.size, type === 'planetaryRTS' ? 1 : 3);
   assert.equal(changes, 0);
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, 'orbit.ted');
@@ -66,14 +67,18 @@ for (const type of ['planetary', 'planetaryRTS']) {
     assert.deepEqual(list.rows, solo);
     continue;
   }
-  assert.deepEqual(list.rows.map(row => row.note), ['Planetary', 'Land', 'Land', 'Space', 'Space']);
+  const combined = lists.get('IDC_PLANETARY_PAIR_LIST');
+  const spaceList = lists.get('IDC_PLANETARY_SPACE_LIST');
+  assert.deepEqual(combined.rows.map(row => row.note), ['Planetary']);
+  assert.deepEqual(list.rows.map(row => row.note), ['Land', 'Land']);
+  assert.deepEqual(spaceList.rows.map(row => row.note), ['Space', 'Space']);
   list.select('land:desert.ted');
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, undefined);
-  list.select('space:nebula.ted');
+  spaceList.select('space:nebula.ted');
   assert.equal(settings.mapFile, 'nebula.ted');
   assert.equal(settings.spaceMap, undefined);
-  list.select('orbital:desert.ted');
+  combined.select('orbital:desert.ted');
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, 'orbit.ted');
   assert.equal(changes, 3);
