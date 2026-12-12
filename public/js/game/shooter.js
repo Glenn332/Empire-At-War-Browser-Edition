@@ -8425,6 +8425,12 @@ export class Shooter {
         e.stopImmediatePropagation();
         return;
       }
+      if (this.link && pressed(e, 'SHOOTER_MAP')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) this.link.maps.toggle();
+        return;
+      }
       if (this.ov?.on && pressed(e, 'SHOOTER_OVERLORD')) {
         e.stopImmediatePropagation();
         e.preventDefault();
@@ -9751,7 +9757,8 @@ export class Shooter {
       x = cv.getContext('2d'),
       F = this.mapFrame(this.mapCv),
       w = this.world,
-      ground = this.groundImage(),
+      preview = this.link?.maps.surface,
+      ground = preview || this.groundImage(),
       t = performance.now() / 1000,
       S = cv.width / F.W;
     x.setTransform(S, 0, 0, S, 0, 0);
@@ -9760,7 +9767,8 @@ export class Shooter {
     if (ground) {
       const C = 20;
       x.imageSmoothingEnabled = true;
-      x.drawImage(ground, F.lo[0] / C, (F.side - F.hi[1]) / C, (F.hi[0] - F.lo[0]) / C, (F.hi[1] - F.lo[1]) / C, F.ox, F.oy, (F.hi[0] - F.lo[0]) * F.k, (F.hi[1] - F.lo[1]) * F.k);
+      if (preview) x.drawImage(preview, F.ox, F.oy, F.W - 2 * F.ox, F.W - 2 * F.oy);
+      else x.drawImage(ground, F.lo[0] / C, (F.side - F.hi[1]) / C, (F.hi[0] - F.lo[0]) / C, (F.hi[1] - F.lo[1]) / C, F.ox, F.oy, (F.hi[0] - F.lo[0]) * F.k, (F.hi[1] - F.lo[1]) * F.k);
       x.fillStyle = 'rgba(0,0,0,0.3)';
       x.fillRect(0, 0, F.W, F.W);
     }
@@ -10185,7 +10193,7 @@ export class Shooter {
     this.drawVehicleHud(now);
     this.drawCompass(u);
     this.drawFeed(now);
-    if (this.bigMap.style.display !== 'none' && now >= (this.bigAt || 0)) {
+    if (!this.link && this.bigMap.style.display !== 'none' && now >= (this.bigAt || 0)) {
       this.bigAt = now + 100;
       this.drawMap(this.bigCv);
     }

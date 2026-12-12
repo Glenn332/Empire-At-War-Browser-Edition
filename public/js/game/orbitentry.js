@@ -8,7 +8,7 @@ import { heightAt } from './terrain.js';
 //  - the planet below: the space map's own (its planet prop, the largest one below the battle) taken from its place
 //    in the sky over the first `planet.reach` of the way down to under the craft; a map without one gets the
 //    battlefield's planet as the galaxy draws it. Its edge `planet.from` (radians) below the horizon, coming up to
-//    `planet.to`, turning `planet.spin` (radians a second, `planet.dive` more on the way down) under the craft, lit
+//    `planet.to`, moving with the horizontal component of the flight, lit
 //    `planet.light` times as strongly as the galaxy lights it (its globe cut `planet.cut` times finer, to be seen
 //    this close), `planet.haze` lost to the air before the cloud, gone in it by `planet.gone`
 //  - the air: a haze of the battlefield's own fog colour from `haze` (the sky turning from black to it over `sky`),
@@ -27,7 +27,7 @@ import { heightAt } from './terrain.js';
 // deep in the cloud, lit all round; seen from under the deck at least `below` of that, the sky's light on them), and in space how far past the air's reach anything is drawn
 // (`cut` times it: none of the space battle shows through the cloud)
 export const ENTRY = {
-  planet: { from: 0.07, to: 0.04, spin: 0.004, dive: 0.03, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
+  planet: { from: 0.07, to: 0.04, altitude: 2400, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
   haze: 0.35,
   sky: 0.3,
   cloud: 0.78,
@@ -161,7 +161,6 @@ export class OrbitEntry {
     this.k = 0;
     this.heat = 0;
     this.inner = 0;
-    this.dt = 0;
     this.fog = null;
     this.sky = null;
     this.flare = false;
@@ -190,9 +189,9 @@ export class OrbitEntry {
 
   // ---- the space side ----
 
-  // Each frame of the way down (dt: real seconds): `by` going `k` of the way, keeping `inner` (space units) round
+  // Each frame of the way down: `by` going `k` of the way, keeping `inner` (space units) round
   // the eye clear of the air. False when someone else is going down.
-  step(by, k, dt, inner) {
+  step(by, k, inner) {
     if (this.by && this.by !== by) return false;
     if (!this.by) {
       this.by = by;
@@ -200,17 +199,16 @@ export class OrbitEntry {
     }
     const G = ENTRY.glow;
     this.k = k;
-    this.dt = dt;
     this.inner = inner;
     this.heat = G.most * smooth(G.from, G.at, k) * (1 - smooth(G.at, G.to, k));
     this.spaceAir(k);
     return true;
   }
 
-  // Where the eye is (the space game's camera), the craft's heading: the planet under it, the heat round it.
-  place(by, eye, heading) {
+  // Place the planet and clouds around the camera as the craft moves.
+  place(by, eye, craft) {
     if (this.by !== by) return;
-    this.placePlanet(eye, heading);
+    this.placePlanet(eye, craft);
     this.placeGlow(eye);
     this.placeDeck();
     this.cut();
@@ -443,10 +441,12 @@ export class OrbitEntry {
       const prop = this.mapPlanet(),
         name = this.shooter.game.map?.planet,
         file = !prop && name && lib.db.type(name)?.str('Galactic_Model_Name');
-      this.planet = { root: null, prop, r0: 1, spin: 0, fades: [], sun: null };
+      this.planet = { root: null, prop, r0: 1, fades: [], sun: null };
       this.planet.ready = prop ? this.borrowPlanet(prop) : file ? this.loadPlanet(file) : null;
     }
     const Q = this.planet;
+    Q.previousX = Q.previousY = null;
+    Q.rotation = null;
     if (Q.prop) Q.propSeen = Q.prop.visible;
     Promise.resolve(Q.ready).then(() => {
       if (!this.by || this.planet !== Q || !Q.root) return;
@@ -519,7 +519,7 @@ export class OrbitEntry {
 
   // the planet under the eye, its edge coming up toward the horizon on the way down, turning under the craft (the
   // map's own coming there from its place in the sky)
-  placePlanet(eye, heading) {
+  placePlanet(eye, craft) {
     const P = this.planet,
       lib = this.link.lib;
     if (!P?.root || !P.root.parent) return;
@@ -537,14 +537,22 @@ export class OrbitEntry {
       P.prop.visible = b > 0 ? false : P.propSeen;
       root.visible = b > 0;
     }
-    if (b > 0) P.spin += this.dt * (E.spin + E.dive * k);
     const S = R / P.r0;
     root.position.set(eye.x, eye.y, eye.z - D);
     if (P.from) root.position.lerpVectors(P.from.pos, root.position, b);
     root.scale.setScalar(P.from ? P.from.scale * Math.pow(S / P.from.scale, b) : S);
-    // (the ground going by under the craft the way it flies)
-    (P.axis ||= root.position.clone()).set(-Math.sin(heading), Math.cos(heading), 0);
-    root.quaternion.setFromAxisAngle(P.axis, -P.spin).multiply(P.base);
+    // A turn changes the direction of the next step only. Scale the angle by
+    // the distance to the globe so the ground does not race past near the cloud.
+    const x = craft.x - (P.previousX ?? craft.x),
+      y = craft.y - (P.previousY ?? craft.y),
+      angle = (b * Math.hypot(x, y) * (D - R)) / (R * E.altitude);
+    P.previousX = craft.x;
+    P.previousY = craft.y;
+    (P.axis ||= root.position.clone()).set(-y, x, 0).normalize();
+    P.rotation ||= P.base.clone();
+    P.increment ||= P.base.clone();
+    P.rotation.premultiply(P.increment.setFromAxisAngle(P.axis, -angle)).normalize();
+    root.quaternion.copy(P.rotation);
     root.updateMatrixWorld(true);
     // hazier as the air thickens (`planet.haze` of it at most, the sky's colour showing through), gone in the cloud
     const seen = (1 - E.haze * smooth(ENTRY.haze, ENTRY.cloud, kk)) * (1 - smooth(ENTRY.cloud, E.gone, kk));

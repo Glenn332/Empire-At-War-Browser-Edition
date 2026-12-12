@@ -16,7 +16,7 @@ import { AIR } from './shooter.js';
 // seconds of flight short of the ground the nose is pulled up, and how hard (times the craft's climb rate)
 export const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 const BOOST = { mult: 1.75, turn: 0.72, drain: 0.34, fill: 0.13 };
-const SPEED = { gain: 0.5, lose: 0.8, grip: 5 };
+const SPEED = { gain: 0.5, lose: 0.8, grip: 5, entrySeconds: 2.5 };
 const CAM = { back: 4.3, up: 1.15, ahead: 18, look: 0.62, follow: 9, size: 14, pull: 0.28, fov: 68, boostFov: 12, speedFov: 3, settle: 2.2, focus: 5 };
 const FLOOR = { ahead: 0.9, pull: 0.9 };
 const DEG = Math.PI / 180;
@@ -49,8 +49,8 @@ function settings() {
 
 export class SpaceFlight {
   // from: the craft as it was flown in space, turned to the battlefield (q: its pose as [x, y, z, w]; turn, lift,
-  // roll: its rates, radians a second; lo: its slowest as a share of its fastest; throttle; speed: share of its
-  // fastest it was going; theta: how far the battlefield is turned from the space battle; size: the craft's size
+  // roll: its rates, radians a second; lo: its slowest as a share of its fastest; throttle; velocity in space units per
+  // second; theta: how far the battlefield is turned from the space battle; size: the craft's size
   // the space camera framed it by, in land units; camDist: the space camera's distance setting)
   constructor(from) {
     this.q = new THREE.Quaternion().fromArray(from.q || [0, 0, 0, 1]);
@@ -61,21 +61,25 @@ export class SpaceFlight {
     this.roll = from.roll || 90 * DEG;
     this.lo = clamp(from.lo ?? 0.12, 0, 0.9);
     this.throttle = clamp(from.throttle ?? 0.6, 0, 1);
-    this.k0 = clamp(from.speed ?? 0.8, 0, BOOST.mult);
-    this.v = null;
-    this.vel = new THREE.Vector3();
-    this.av = { p: 0, y: 0, r: 0 };
+    // Keep motion in craft lengths per second as the model changes scale. The surface
+    // throttle takes over gradually while the craft is still in the cloud.
+    this.vel = new THREE.Vector3().fromArray(from.velocity).multiplyScalar(from.scale).applyAxisAngle(Z, from.theta || 0);
+    this.v = this.vel.length();
+    this.entrySpeed = this.v;
+    this.entryTime = 0;
+    this.av = from.angular;
     this.stick = { x: 0, y: 0 };
     this.ctl = { pitch: 0, yaw: 0, roll: 0, boost: false };
-    this.meter = 1;
+    this.meter = from.meter;
     this.boosting = false;
-    this.pull = 0;
-    this.camQ = null;
+    this.pull = from.pull;
+    this.camQ = from.camera ? new THREE.Quaternion().fromArray(from.camera) : null;
+    if (this.camQ && from.theta) this.camQ.premultiply(_q.setFromAxisAngle(Z, from.theta));
     this.at = null;
     this.cfg = settings();
     this.size = from.size || 0;
     this.camDist = from.camDist || 1;
-    this.fov = 0;
+    this.fov = from.fov;
     this.near = 1;
     this.shake = 0;
     this.focusK = 0;
@@ -130,6 +134,7 @@ export class SpaceFlight {
   // Taken again after a while out of it (parked and flown off again): level, the way it faces, from its slowest.
   fresh(u) {
     this.q.setFromAxisAngle(Z, u.heading || 0);
+    this.entryTime = 1;
     this.v = 0;
     this.vel.set(0, 0, 0);
     this.av.p = this.av.y = this.av.r = 0;
@@ -169,7 +174,6 @@ export class SpaceFlight {
     _f.copy(X).applyQuaternion(this.q);
     // speed: from its slowest to its fastest by the throttle, more on the boost while the meter lasts
     const top = Math.max(1, u.speed || 1) * this.power;
-    if (this.v === null) this.v = top * this.k0;
     if (c.boost && this.meter > 0.15) this.boosting = true;
     if (!c.boost || this.meter <= 0.02) this.boosting = false;
     let want = top * (this.lo + (1 - this.lo) * this.throttle);
@@ -177,6 +181,11 @@ export class SpaceFlight {
       want = top * BOOST.mult;
       this.meter = Math.max(0, this.meter - BOOST.drain * dt);
     } else this.meter = Math.min(1, this.meter + BOOST.fill * dt);
+    if (this.entryTime < 1) {
+      this.entryTime = Math.min(1, this.entryTime + dt / SPEED.entrySeconds);
+      const progress = this.entryTime * this.entryTime * (3 - 2 * this.entryTime);
+      want = this.entrySpeed + (want - this.entrySpeed) * progress;
+    }
     const gap = want - this.v;
     this.v += clamp(gap, -top * SPEED.lose * dt, top * SPEED.gain * dt * (this.boosting ? 2 : 1));
     // the ground: short of it the nose is pulled up, never into it

@@ -165,6 +165,7 @@ export class OrbitLink {
 
   joined(space) {
     this.space = space;
+    this.maps.join(space);
     // (held until the land battle is past its loading screen: the two start together)
     if (!this.game.begun && this.host) space.paused = true;
     this.muteSpace(true);
@@ -179,17 +180,11 @@ export class OrbitLink {
     const doc = this.frameEl.contentDocument,
       script = doc.createElement('script');
     script.type = 'module';
-    script.textContent = `import * as THREE from 'three';
-import { db } from '${new URL('../gamedata.js', import.meta.url).href}';
-import { orderMove } from '${new URL('./orders.js', import.meta.url).href}';
-import { TroopBay } from '${new URL('./troopbay.js', import.meta.url).href}';
-import { loadModel, lighting, planetLighting } from '${new URL('../model.js', import.meta.url).href}';
-import { drawMap } from '${new URL('./spacemenus.js', import.meta.url).href}';
-window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting, drawMap };`;
+    script.src = new URL('./orbitspace.js', import.meta.url).href;
     doc.head.appendChild(script);
   }
 
-  // those, once loaded: { THREE, db, orderMove, TroopBay, loadModel, lighting, planetLighting, drawMap }
+  // Available after the space frame loads orbitspace.js.
   get lib() {
     return (this.ready && this.frameEl?.contentWindow?.orbitalSpace) || null;
   }
@@ -232,6 +227,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     if (!this.ready || this.inSpace) return false;
     const shooter = this.shooter;
     this.inSpace = true;
+    shooter.bigMap.style.display = 'none';
     shooter.panel.style.display = 'none';
     shooter.hud.style.visibility = 'hidden';
     // (the battle's opening card, if the player went up before it was over: it is over)
@@ -269,6 +265,7 @@ window.orbitalSpace = { THREE, db, orderMove, TroopBay, loadModel, lighting, pla
     if (!this.inSpace) return;
     const win = this.frameEl.contentWindow;
     this.inSpace = false;
+    this.shooter.bigMap.style.display = 'none';
     try {
       if (win.document.pointerLockElement) win.document.exitPointerLock?.();
     } catch {}

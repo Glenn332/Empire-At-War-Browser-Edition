@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { heightAt, CELL } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 import { AnimState } from '../ala.js';
+import { APPROACH_SPEED, approachProgress } from './orbitdive.js';
 import { TroopBay, bayExit } from './troopbay.js';
 import { buildsFor, isHeroCompany } from './land.js';
 
 // A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
 // longest flight (s)
-const LAUNCH = { speed: 320, min: 4, max: 14 };
+const LAUNCH = { speed: APPROACH_SPEED, min: 4, max: 14 };
 // how often the host tells another player riding a wave through the space battle where its transport is (s)
 const DROP_NET = 0.1;
 const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], detour: 1.8, slack: 60, linger: 2.5, out: 12 },
@@ -885,15 +886,18 @@ export class ShuttleWaves {
     const eye = bay.eyeWorld(_p);
     if (shake) {
       const t = performance.now() / 1000,
-        a = shake * bay.H * 3;
+        a = shake * bay.H * (sh.link ? 0.35 : 3);
       eye.x += Math.sin(t * 21) * a;
       eye.y += Math.sin(t * 17 + 1.3) * a;
       eye.z += Math.sin(t * 25 + 2.1) * a;
     }
     cam.position.copy(eye);
-    cam.up.set(0, 0, 1);
-    const cp = Math.cos(sh.pitch);
-    cam.lookAt(eye.x + Math.cos(sh.yaw) * cp, eye.y + Math.sin(sh.yaw) * cp, eye.z + Math.sin(sh.pitch));
+    if (sh.link) bay.orientCamera(cam);
+    else {
+      cam.up.set(0, 0, 1);
+      const horizontal = Math.cos(sh.pitch);
+      cam.lookAt(eye.x + Math.cos(sh.yaw) * horizontal, eye.y + Math.sin(sh.yaw) * horizontal, eye.z + Math.sin(sh.pitch));
+    }
     sh.setFov(cam, ROOM.fov, 5);
     const v = sh.game.view;
     v.x = c.x;
@@ -903,7 +907,8 @@ export class ShuttleWaves {
       // (another player's page, its wave still in space: the landing zone as the host has it)
       const lz = R.F ? R.F.o : craft ? { x: craft.x, y: craft.y } : this.netDrops?.get(R.key)?.o || c,
         n = R.F ? R.F.load.length : (R.V?.seats || []).length,
-        launch = away ? away.launch : this.netLaunch(R);
+        // A shuttle arriving from orbit is already descending during the landing clip countdown.
+        launch = away ? away.launch : craft?.from ? 0 : this.netLaunch(R);
       bay.screen(
         landed
           ? ['RAMP DOWN', 'GO GO GO', `TROOPS ${n}`]
@@ -1135,14 +1140,15 @@ export class ShuttleWaves {
         // the flight never climbs: a launch point below the clip's start keeps its height, and the difference is
         // carried into the clip and given up as the clip comes down
         keep = Math.max(-drop * 0.8, Math.min(0, off.z)),
-        dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, Math.hypot(off.x, off.y, off.z - keep) / LAUNCH.speed));
+        distance = Math.hypot(off.x, off.y, off.z - keep),
+        dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, distance / LAUNCH.speed));
       if (C.hold < dur) C.hold = dur;
-      C.launch = { base: C.holder.position.clone(), off, keep, dur, drop, cz0: this.centroid(C, W).z };
+      C.launch = { base: C.holder.position.clone(), off, keep, dur, distance, drop, cz0: this.centroid(C, W).z };
     }
     const L = C.launch;
     if (C.hold > 0) {
       const k = C.hold > L.dur ? 0 : 1 - C.hold / L.dur,
-        e = k * k * (3 - 2 * k);
+        e = C.from ? approachProgress(k, L.distance, L.dur) : k * k * (3 - 2 * k);
       C.holder.position.set(L.base.x + L.off.x * (1 - e), L.base.y + L.off.y * (1 - e), L.base.z + L.off.z + (L.keep - L.off.z) * e);
       C.holder.updateMatrixWorld(true);
       return;

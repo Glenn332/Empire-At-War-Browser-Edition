@@ -1,7 +1,6 @@
 import { DIVE } from './orbitdive.js';
 import { smooth } from './orbitentry.js';
 import { HYPER } from './sim.js';
-import { HyperView } from './orbithyper.js';
 
 // Orbital Battlefront: a player riding a drop ship (see orbitdrops.js) starts in the space battle. From boarding
 // until the transport dives out of it, the screen is the space game's, seen from inside the troop bay riding in the
@@ -162,8 +161,8 @@ export class OrbitRide {
       land = R.bay;
     this.hold(this.link.space.spaceShooter);
     // (the transport is not drawn round the riders, the bay being its inside: see orbitdrops.js awayOf)
-    // (the bay going over with the transport's nose as it dives, `BAY.lean` as far: the eye stays level, as a
-    // rider's does, so the windows lean down toward the planet)
+    // (the bay going over with the transport's nose as it dives, `BAY.lean` as far: the rider stays upright in the
+    // cabin while the view through the windows banks)
     const dk = D.stage === 'dive' && u.diving ? Math.min(1, u.diving.t / DIVE.time) : 0,
       bank = BAY.bank * smooth(0, BAY.turns, dk) * (1 - smooth(1 - BAY.turns, 1, dk)) * Math.sin(dk * Math.PI * 2);
     bay.place({ x: u.x, y: u.y }, u.heading || 0, (u.z || 0) - bay.H * BAY.floor, u.diving ? Math.max(0, -(u.pitch || 0)) * BAY.lean : 0, bank);
@@ -182,7 +181,7 @@ export class OrbitRide {
     bay.step(dt, null);
     // coming in out of hyperspace: its tunnel round the bay (see orbithyper.js)
     const h = u.hyper;
-    if (h && !on.hyper && !on.hyperDone) on.hyper = new HyperView(this.link.lib.THREE, this.link.space.spaceShooter.r.scene, bay.L);
+    if (h && !on.hyper && !on.hyperDone) on.hyper = new this.link.lib.HyperView(this.link.lib.THREE, this.link.space.spaceShooter.r.scene, bay.L);
     if (on.hyper) {
       if (h) on.hyperH = h.h;
       if (!on.hyper.step(on.hyperH || 0, h ? h.f : null, HYPER.show, dt) && !h) {
@@ -193,7 +192,7 @@ export class OrbitRide {
     }
     // how far into its dive the transport is (0 before it)
     const k = (on.k = dk);
-    this.link.entry.step(this, k, dt, bay.L * INNER);
+    this.link.entry.step(this, k, bay.L * INNER);
     // (the land battle under the cloud from the moment it is reached, so its first frame is in it)
     if (k >= 1) this.cloud();
     const now = performance.now();
@@ -212,9 +211,6 @@ export class OrbitRide {
     const { D, bay } = this.on,
       cam = this.link.space.spaceShooter.r.camera,
       eye = bay.eyeWorld(cam.position),
-      yaw = (D.unit.heading || 0) + bay.me.yaw,
-      pitch = bay.me.pitch,
-      cp = Math.cos(pitch),
       fov = this.shooter.game.camera?.fov;
     if (fov && cam.fov !== fov) {
       cam.fov = fov;
@@ -229,10 +225,9 @@ export class OrbitRide {
       eye.y += Math.sin(t * 19 + 1.3) * a;
       eye.z += Math.sin(t * 29 + 2.1) * a;
     }
-    cam.up.set(0, 0, 1);
-    cam.lookAt(eye.x + Math.cos(yaw) * cp, eye.y + Math.sin(yaw) * cp, eye.z + Math.sin(pitch));
+    bay.orientCamera(cam);
     this.on.hyper?.place(eye);
-    this.link.entry.place(this, eye, D.unit.heading || 0);
+    this.link.entry.place(this, eye, D.unit);
   }
 
   // down through the cloud on the land battle's side, the bay round the eye kept clear of it

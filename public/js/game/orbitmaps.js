@@ -1,5 +1,7 @@
+import { loadMapPreview } from '../ted.js';
+
 // Orbital Battlefront: both battles' maps wherever the player chooses where to fight. The land deploy screen and
-// the land battle's big map (M) show the space battle's map beside the battlefield's; the space deploy screen shows
+// both battles' big map (M) show the space battle's map beside the battlefield's; the space deploy screen shows
 // the battlefield's beside its own. Each map is drawn by its own game's map drawing; a click on the other battle's
 // map picks it (on the land deploy screen: the start in space; on the space deploy screen: back to the surface).
 
@@ -11,6 +13,7 @@ const LAND_CSS = `
 .orbit-maplabel { margin: 0 0 8px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
 .orbit-chosen .orbit-maplabel { color: #eef3f8; }
 .orbit-chosen .sh-mapwrap { box-shadow: 0 0 0 2px #eef3f8; }
+.sh-bigmap.orbit-two { z-index: 65; }
 .sh-bigmap .orbit-maps { display: flex; gap: 24px; }
 .sh-bigmap .orbit-maps canvas { width: min(64vh, 44vw); height: min(64vh, 44vw); }
 `;
@@ -32,7 +35,36 @@ export class OrbitMaps {
   constructor(link) {
     this.link = link;
     this.at = 0;
-    this.views = new Map();
+    this.loadBackground(link.game, 'surface');
+    if (!document.getElementById('orbit-maps-css')) {
+      const style = document.createElement('style');
+      style.id = 'orbit-maps-css';
+      style.textContent = LAND_CSS;
+      document.head.appendChild(style);
+    }
+  }
+
+  async loadBackground(game, battle) {
+    const file = game.setup.mapFile;
+    if (!file) return;
+    const image = await loadMapPreview(file).catch(() => null);
+    if (!image || this.disposed) return;
+    if (battle === 'surface') this.surface = image;
+    else game.spaceShooter.orbitBackground = image;
+  }
+
+  join(space) {
+    this.loadBackground(space, 'space');
+    space.spaceShooter.toggleOrbitMap = () => {
+      if (!this.link.inSpace) return;
+      this.toggle();
+    };
+  }
+
+  toggle() {
+    const map = this.shooter.bigMap;
+    map.style.display = map.style.display === 'none' ? 'flex' : 'none';
+    this.at = 0;
   }
 
   get shooter() {
@@ -57,6 +89,7 @@ export class OrbitMaps {
     }
     if (sh.bigMap && sh.bigMap.style.display !== 'none') {
       this.bigMap();
+      sh.drawMap(sh.bigCv);
       this.drawSpace(this.bigCv);
     }
     if (L.inSpace && L.ready && L.space.spaceShooter.state === 'deploy') {
@@ -73,12 +106,6 @@ export class OrbitMaps {
       body = sh.panel.querySelector('.sh-body'),
       own = body?.querySelector('.sh-mapbox');
     if (!own) return;
-    if (!document.getElementById('orbit-maps-css')) {
-      const style = document.createElement('style');
-      style.id = 'orbit-maps-css';
-      style.textContent = LAND_CSS;
-      document.head.appendChild(style);
-    }
     sh.panel.classList.add('orbit-two');
     own.prepend(label(document, 'Surface battle'));
     this.landBox = own;
@@ -123,6 +150,7 @@ export class OrbitMaps {
         c.append(label(document, text), cv);
         return c;
       };
+    sh.bigMap.classList.add('orbit-two');
     row.className = 'orbit-maps';
     const cv = document.createElement('canvas');
     cv.width = cv.height = 760;
@@ -131,8 +159,7 @@ export class OrbitMaps {
     this.bigCv = cv;
   }
 
-  // The space battle's map, drawn by the space game's own map drawing on a canvas of this page (a view of its
-  // Space Battlefront with that canvas as its map), or a waiting line while it loads.
+  // Draw into the parent page without changing the deploy screen hit testing.
   drawSpace(cv) {
     if (!cv) return;
     const L = this.link,
@@ -148,15 +175,7 @@ export class OrbitMaps {
       x.fillText(L.failed ? 'THE SPACE BATTLE DID NOT LOAD' : 'THE SPACE BATTLE IS LOADING', cv.width / 2, cv.height / 2);
       return;
     }
-    const ss = L.space.spaceShooter;
-    let view = this.views.get(cv);
-    if (!view || Object.getPrototypeOf(view) !== ss) {
-      view = Object.create(ss, { mapEl: { value: cv, writable: true }, mapView: { value: {}, writable: true } });
-      this.views.set(cv, view);
-    }
-    try {
-      draw(view);
-    } catch {}
+    draw(L.space.spaceShooter, cv);
   }
 
   // ---- the space side ----
@@ -193,6 +212,7 @@ export class OrbitMaps {
 
   dispose() {
     this.deployBox?.remove();
-    this.views.clear();
+    this.disposed = true;
+    if (this.link.ready) this.link.space.spaceShooter.toggleOrbitMap = null;
   }
 }

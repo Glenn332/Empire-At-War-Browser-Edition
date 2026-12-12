@@ -882,6 +882,12 @@ export class SpaceShooter {
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
+    if (this.toggleOrbitMap && this.state !== 'intro' && pressed(e, 'SHOOTER_MAP')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) this.toggleOrbitMap();
+      return;
+    }
     // The movie and squad cameras (Space by default) hide the whole HUD; pressed on the intro or deploy screen
     // they stayed on unseen and left the overlord view without its interface after launch.
     if ((this.state === 'intro' || this.state === 'deploy') && (pressed(e, 'BATTLE_CAM') || pressed(e, 'SQUAD_CAM'))) {

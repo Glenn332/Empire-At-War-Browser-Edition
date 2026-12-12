@@ -245,8 +245,7 @@ export function refreshDeploy(ss, all) {
   ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${L.isFighter ? 'Pilot' : 'Captain'} · ${esc(cls)}</div><div class="ss-stats">${bar('Hull', mine.hull / top.hull)}${bar('Shields', mine.shield / top.shield)}${bar('Firepower', mine.guns / top.guns)}${bar('Speed', mine.speed / top.speed)}</div></div>`;
 }
 
-export function drawMap(ss) {
-  const cv = ss.mapEl;
+export function drawMap(ss, cv = ss.mapEl) {
   if (!cv) return;
   const x = cv.getContext('2d'),
     w = ss.world,
@@ -256,11 +255,22 @@ export function drawMap(ss) {
     sy = w.max.y - w.min.y,
     s = (W - pad * 2) / Math.max(sx, sy),
     team = ss.game.human.team,
-    to = (px, py) => [pad + (px - w.min.x) * s, W - pad - (py - w.min.y) * s];
-  (ss.mapView ||= {}).to = to;
+    left = ss.toggleOrbitMap ? (W - sx * s) / 2 : pad,
+    top = ss.toggleOrbitMap ? (W - sy * s) / 2 : W - pad - sy * s,
+    to = (px, py) => [left + (px - w.min.x) * s, top + (w.max.y - py) * s];
+  if (cv === ss.mapEl) (ss.mapView ||= {}).to = to;
   x.clearRect(0, 0, W, W);
   x.fillStyle = 'rgba(6,10,16,0.92)';
   x.fillRect(0, 0, W, W);
+  const background = ss.orbitBackground;
+  if (background) {
+    x.globalAlpha = 0.7;
+    const scale = (W - pad * 2) / Math.max(background.width, background.height),
+      width = background.width * scale,
+      height = background.height * scale;
+    x.drawImage(background, (W - width) / 2, (W - height) / 2, width, height);
+    x.globalAlpha = 1;
+  }
   x.strokeStyle = 'rgba(255,255,255,0.06)';
   x.lineWidth = 1;
   for (let i = 1; i < 8; i++) {

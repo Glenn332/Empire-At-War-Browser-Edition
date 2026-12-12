@@ -138,7 +138,7 @@ export class OrbitCraft {
 
   frame(dt) {
     if (this.busy || !this.link.ready || !this.battle) return this.cue(null);
-    if (this.link.inSpace) this.watchSpace(dt);
+    if (this.link.inSpace) this.watchSpace();
     else {
       this.link.entry.stop(this);
       this.watchLand(dt);
@@ -147,7 +147,7 @@ export class OrbitCraft {
 
   // ---- down ----
 
-  watchSpace(dt) {
+  watchSpace() {
     const ss = this.link.space.spaceShooter,
       u = ss.me,
       flying = ss.state === 'fly' && u && !u.dead && u.isFighter && !ss.lift,
@@ -162,7 +162,7 @@ export class OrbitCraft {
       k = clamp((DIVE.air - below) / (DIVE.air - DIVE.edge), 0, 1),
       eye = ss.r.camera.position;
     // into the planet's air on the way down (and out of it again climbing back up)
-    if (k > 0 && E.step(this, k, dt, Math.hypot(eye.x - u.x, eye.y - u.y, eye.z - (u.z || 0)) * DIVE.clear)) E.place(this, eye, u.heading || 0);
+    if (k > 0 && E.step(this, k, Math.hypot(eye.x - u.x, eye.y - u.y, eye.z - (u.z || 0)) * DIVE.clear)) E.place(this, eye, u);
     else E.stop(this);
     // (no boosting through the cloud: it is passed at the craft's own pace)
     ss.noBoost = E.clouded();
@@ -196,7 +196,14 @@ export class OrbitCraft {
         roll: F.roll,
         lo: u.minSpeed > 0 ? Math.min(u.minSpeed, fast * 0.6) / fast : 0.12,
         throttle: ss.throttle,
-        speed: (u.speed || 0) / fast,
+        pitch: u.pitch,
+        velocity: ss.vel.toArray(),
+        scale: modelScale(),
+        angular: { ...ss.av },
+        camera: ss.cam.ready ? ss.cam.q.toArray() : null,
+        fov: ss.cam.fov,
+        pull: ss.pull,
+        meter: ss.boost,
         // the space camera's framing: the craft's size as it frames it, drawn larger on land, and its distance setting
         size: FIGHTER.sizeOf(u) * modelScale(),
         camDist: ss.cam?.dist || 1,
@@ -267,11 +274,10 @@ export class OrbitCraft {
     v.z = heightAt(w.terrain, v.x, v.y) + (v.handling ? v.handling.ceil - CLIMB.hint - CLIMB.arrive : AIR.ceil);
     v.heading = heading;
     shooter.yaw = heading;
-    shooter.pitch = -0.4;
-    const A = shooter.A;
-    A.yaw = heading;
-    A.pitch = -0.4;
-    A.v = v.speed * AIR.cruise;
+    const controls = shooter.A;
+    controls.yaw = heading;
+    controls.pitch = shooter.pitch = fly?.pitch ?? -0.4;
+    controls.v = v.handling?.v ?? v.speed * AIR.cruise;
     return v;
   }
 
