@@ -919,7 +919,9 @@ export class LandSquad {
     // a squad on guard has its orders even while it stands still: scripts (Has_Active_Orders), the free store and the
     // computer player leave it at its post
     if (this.post && !this.pending && !this.busy) return { kind: 'guard', x: this.post.x, y: this.post.y, target: this.post.follow || null };
-    return this.pending || this.busy || this.members.some(u => u.path && u.path.length) ? { kind: 'move' } : IDLE_ORDER;
+    // a move whose plan failed keeps its order and plans again every 2 s (moveTry): the squad is still moving, so a
+    // computer plan does not take it as arrived and give it its next order
+    return this.pending || this.busy || this.moveTry || this.members.some(u => u.path && u.path.length) ? { kind: 'move' } : IDLE_ORDER;
   }
   cats() {
     return this.members[0] && this.members[0].type ? this.members[0].type.categories() : this.type.categories();
