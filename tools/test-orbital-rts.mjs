@@ -56,6 +56,54 @@ const company = [...db.types.values()].find(
 );
 const { companyTransport } = await import('../public/js/game/invasion.js');
 galaxy.fleets.push({ planet: planet.index, owner: game.me, path: [], units: [{ type: companyTransport(company), carries: company, owner: game.me }] });
+const { PendingBattle } = await import('../public/js/game/galacticpending.js');
+
+function invadeHypori(escorted) {
+  const galaxy = startingGalaxy(data, campaign);
+  const planet = galaxy.planets.find(candidate => candidate.type.name.toUpperCase() === 'HYPORI');
+  const invasion = Object.assign(Object.create(GalacticGame.prototype), {
+    galaxy,
+    setup: {},
+    me: 'Rebel',
+    viewSnap: () => ({}),
+    galacticPerceptions: () => ({}),
+    globalValues: () => ({}),
+    setFastForward() {},
+    planetInfo: { close() {} },
+    select() {},
+    fadeEl: {},
+    ai: { plans: {}, controllers: new Map() }
+  });
+  Object.defineProperty(invasion, 'noSave', { value: true });
+  invasion.battles = new GalacticBattles(invasion);
+  invasion.pendingBattle = new PendingBattle(invasion);
+  invasion.battles.dirty.clear();
+  const brigade = db.type('Rebel_Light_Tank_Brigade');
+  const units = [{ type: companyTransport(brigade), carries: brigade, owner: invasion.me }];
+  const fleet = { planet: planet.index, owner: invasion.me, path: [], units };
+  galaxy.fleets.push(fleet);
+  assert.equal(invasion.surfaceRaid(fleet, planet.index), true);
+  galaxy.battleModes = { rts: true };
+  assert.equal(invasion.surfaceRaid(fleet, planet.index), false);
+  if (escorted) units.push({ type: db.type('Calamari_Cruiser'), owner: invasion.me });
+  invasion.checkConflict(fleet, planet.index);
+  invasion.battles.update();
+  return invasion.battleSetup();
+}
+
+const convoy = invadeHypori(false);
+assert.equal(convoy.mode, 'space');
+assert.equal(convoy.campaign.attacker.units.length, 1);
+assert.ok(db.type(convoy.campaign.attacker.units[0].type).bool('Hyperspace'));
+const paired = invadeHypori(true);
+assert.equal(paired.orbitalRTS, true);
+assert.equal(paired.campaign.orbital.from, 'space');
+const hypori = new OrbitalRTS({ setup: paired, world: {} });
+assert.deepEqual(hypori.spaceSetup.campaign.attacker.units.map(unit => unit.type), ['Calamari_Cruiser']);
+const fallback = hypori.standaloneSpace();
+assert.equal(fallback.orbitalSpace, false);
+assert.deepEqual(fallback.campaign.attacker.units.map(unit => unit.type), [convoy.campaign.attacker.units[0].type, 'Calamari_Cruiser']);
+
 const { MpBattles } = await import('../public/js/game/galacticmpbattle.js');
 const { runCommand } = await import('../public/js/game/galacticnet.js');
 game.net = { lock: { hostPlayer: 0 } };
@@ -72,6 +120,10 @@ runCommand(game, 'Rebel', { c: 'battleModes', modes: { orbital: true } });
 assert.equal(galaxy.battleModes.rts, false);
 runCommand(game, 'Rebel', { c: 'battleModes', modes: { rts: true } });
 assert.equal(game.orbitalWanted(game.battle), true);
+game.orbitalForces(game.battle);
+assert.ok(!game.battle.orbital);
+assert.ok(game.battleSetup().campaign.attacker.units.some(unit => unit.type === companyTransport(company).name));
+galaxy.fleets.at(-1).units.push({ type: db.type('Calamari_Cruiser'), owner: game.me });
 game.orbitalForces(game.battle);
 new MpBattles(game).begin(game.battle);
 const land = game.battle.setup;

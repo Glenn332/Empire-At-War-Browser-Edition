@@ -72,7 +72,8 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
         .join(',')})`
     : null;
   const name = planet ? db.t(planet.str('Text_ID')) || planet.name : db.t(map.textId) || map.planet || '';
-  dlg.setText('IDC_STATIC_PLANET_NAME', `${db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE')} ${name}`, colour);
+  const briefing = setup.campaign?.orbital ? 'Planetary Battle' : db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE');
+  dlg.setText('IDC_STATIC_PLANET_NAME', `${briefing} ${name}`, colour);
   if (owner) dlg.setText('IDC_STATIC_FACTION', db.t(owner.str('Text_ID')) || owner.name, colour);
   if (!skirmish) dlg.setText('IDC_STATIC_CREDIT', planet ? String(Math.round(planet.num('Planet_Credit_Value', 0))).padStart(4) : '0');
   dlg.setText('IDC_STATIC_NATIVE', text('Describe_Population'));

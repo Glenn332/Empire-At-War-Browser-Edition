@@ -1403,8 +1403,16 @@ export class LandGame {
       await this.scripts.host.settle().catch(e => console.warn('scripts settle', e));
     if (!q.has('nowarm')) await this.warmFrames().catch(e => console.warn('warm frames', e));
     if (spaceReady) {
+      if (!this.orbitalRTS.ready) P('Loading space battle', 1);
       await spaceReady;
-      if (this.modeSuspended) return;
+      if (this.modeSuspended || this.orbitalRTS.gone) return;
+      if (this.orbitalRTS.failed) {
+        const space = this.orbitalRTS.standaloneSpace();
+        if (space) {
+          P('Planetary battle unavailable · engaging in space first', 1);
+          return stageStart(space);
+        }
+      }
       if (this.lock) await this.startLockstep();
     }
     if (!setup.attract) hideSplash();

@@ -62,16 +62,37 @@ export class OrbitalRTS {
   }
 
   open() {
-    const frame = (this.frame = document.createElement('iframe'));
-    frame.title = 'Planetary space battle';
-    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden;z-index:60';
-    frame.src = location.pathname + '?orbital-space' + (new URLSearchParams(location.search).has('webgl') ? '&webgl' : '');
-    document.body.appendChild(frame);
     window.addEventListener('keydown', this.key, true);
     return new Promise(resolve => {
       this.loaded = resolve;
-      this.timer = setTimeout(() => this.fail(), 180000);
+      this.loadSpace(false);
     });
+  }
+
+  loadSpace(retry) {
+    this.retry = retry;
+    const frame = (this.frame = document.createElement('iframe'));
+    frame.title = 'Planetary space battle';
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden;z-index:60';
+    const webgl = new URLSearchParams(location.search).has('webgl');
+    frame.src = location.pathname + '?orbital-space' + (retry ? '&webgl&nowarm' : webgl ? '&webgl' : '');
+    this.timer = setTimeout(() => this.fail(new Error('Space battle timed out')), 180000);
+    document.body.appendChild(frame);
+  }
+
+  // Keep the original fleet order and transports when orbit has to run separately.
+  standaloneSpace() {
+    const orbital = this.game.setup.campaign?.orbital;
+    if (!orbital?.fleet || this.game.setup.net) return null;
+    const { space, fleet } = orbital;
+    const campaign = space.campaign;
+    return {
+      ...space,
+      direct: false,
+      orbitalRTS: false,
+      orbitalSpace: false,
+      campaign: { ...campaign, attacker: { ...campaign.attacker, units: fleet } }
+    };
   }
 
   join(space, lib) {
@@ -209,13 +230,19 @@ export class OrbitalRTS {
     }
   }
 
-  fail() {
+  fail(error) {
     if (this.gone || this.failed || (this.ready && !this.game.lock?.spaceUnavailable)) return;
     this.ready = false;
     this.space = null;
-    this.failed = true;
     clearTimeout(this.timer);
     this.frame.remove();
+    if (error) console.warn('Planetary space load failed', this.spaceSetup.mapFile, error);
+    if (!this.retry && this.gc && !this.game.setup.net) {
+      this.game.progress('Retrying space battle', 1);
+      this.loadSpace(true);
+      return;
+    }
+    this.failed = true;
     this.loaded?.();
     this.companies.connect(null);
     if (this.surface !== undefined) this.game.end(this.surface);

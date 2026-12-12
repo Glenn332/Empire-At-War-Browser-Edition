@@ -2066,7 +2066,7 @@ export class GalacticGame {
             );
           else if (!overRadar && surface)
             this.order(
-              f.planet === surface.p ? orders.land(g, f, surface.p) : orders.move(g, f, surface.p, null, { raid: isRaidForce(f) })
+              f.planet === surface.p ? orders.land(g, f, surface.p) : orders.move(g, f, surface.p, null, { raid: this.surfaceRaid(f, surface.p) })
             );
           else if (orbit)
             this.order(f.planet === orbit.p ? orders.transfer(g, f, orbit.slot, null, orbit.f) : orders.move(g, f, orbit.p, orbit.slot));
@@ -2083,7 +2083,7 @@ export class GalacticGame {
           } else if (this.moveFleet(f, special.p)) special.record.pendingAbility = special.p;
         } else if (!overRadar && surface) {
           if (f.planet === surface.p) this.land(f, surface.p);
-          else if (this.moveFleet(f, surface.p) && isRaidForce(f)) f.raid = surface.p;
+          else if (this.moveFleet(f, surface.p) && this.surfaceRaid(f, surface.p)) f.raid = surface.p;
         } else if (orbit) {
           if (f.planet === orbit.p) {
             if (transferFleetUnits(this.galaxy, f, this.me, orbit.slot, null, orbit.f)) this.galacticBattleChanged();
@@ -3276,6 +3276,14 @@ export class GalacticGame {
     const troops = invasionForces(this.galaxy, battle.p, battle.attacker);
     const records = this.battles.landRecords(troops.map(unit => unit.gid)).filter(record => record && !record.dead && !record.raiding);
     if (!records.length) return;
+    // Without an escort the transports themselves fight in space and can retreat.
+    // Moving them to the surface here would leave the attacking orbit empty.
+    const escorted = this.galaxy.fleets.some(fleet =>
+      fleet.planet === battle.p && !fleet.leg && fleet.units.some(unit =>
+        !unit.dead && !unit.raiding && shipOwner(unit, fleet) === battle.attacker && !carriedCompany(unit)
+      )
+    );
+    if (!escorted) return;
     battle.orbital = true;
     battle.records = records;
     battle.leads = [records.find(record => record.pathfinder) || records[0]];
@@ -3300,7 +3308,8 @@ export class GalacticGame {
     // (the troops' transports are not in the space battle: their companies fight on the surface, brought down by
     // drop ship, see orbitride.js)
     const troops = new Set(land.campaign.attacker.units.map(u => u.gid));
-    space.campaign.attacker.units = space.campaign.attacker.units.filter(u => !troops.has(u.gid));
+    const fleet = space.campaign.attacker.units;
+    space.campaign.attacker.units = fleet.filter(unit => !troops.has(unit.gid));
     const rts = !!this.galaxy.battleModes?.rts;
     space.spaceShooter = !rts;
     space.orbitalRTS = rts;
@@ -3311,6 +3320,8 @@ export class GalacticGame {
     land.orbitalRTS = rts;
     land.orbital = true;
     land.campaign.orbital = { space, from: mode };
+    // A standalone space battle needs the complete roster if the paired load fails.
+    if (rts && !this.net) land.campaign.orbital.fleet = fleet;
     return land;
   }
 
@@ -3597,6 +3608,14 @@ export class GalacticGame {
     if (!fleet) return false;
     if (!this.fleetViews.has(fleet)) await this.fleetView(fleet);
     return true;
+  }
+
+  // The Raid slot remains an explicit way to bypass orbit. A normal surface
+  // order in Planetary mode must face a defending fleet or station first.
+  surfaceRaid(fleet, planet) {
+    if (!isRaidForce(fleet)) return false;
+    const modes = this.galaxy.battleModes;
+    return !(modes?.rts || modes?.orbital) || !blocks(this.galaxy, planet, fleet.owner, fleet);
   }
 
   raidLanding(units, p) {
