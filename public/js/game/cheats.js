@@ -28,6 +28,8 @@ export class CheatFlags {
     this.population = new Set();
     this.unlimitedGalacticPopulation = false;
     this.galacticPopulation = new Set();
+    // galactic factions whose ordered fleets jump straight to the destination: no hyperlanes, no travel time
+    this.teleportFleets = new Set();
   }
 
   populationLifted(owner) {
@@ -330,6 +332,9 @@ export function galacticCheat(game, faction, cmd, tools) {
     case 'galacticpopulation':
       setPopulation(flags, 'unlimitedGalacticPopulation', flags.galacticPopulation, factionKey(faction), cmd);
       return { ok: true };
+    case 'teleport':
+      flags.toggle(flags.teleportFleets, factionKey(faction), switchValue(cmd.on));
+      return { ok: true };
     case 'win':
       game.victory?.storyVictory(faction);
       return { ok: true };
@@ -359,6 +364,9 @@ export function applyBattlePopulation(world, popFree, ownersOf) {
   if (popFree === true) flags.unlimitedPopulation = true;
   else if (Array.isArray(popFree)) for (const name of popFree) for (const owner of ownersOf(factionKey(name))) flags.population.add(owner);
 }
+
+// a fleet of this owner that is ordered to move goes straight to the destination and arrives on the next galaxy step
+export const fleetsTeleport = (galaxy, owner) => !!galaxy.cheatFlags && galaxy.cheatFlags.teleportFleets.has(factionKey(owner));
 
 export function galacticCreditCapLifted(galaxy, owner) {
   return !!galaxy.cheatFlags && galaxy.cheatFlags.uncappedCredits.has(owner);

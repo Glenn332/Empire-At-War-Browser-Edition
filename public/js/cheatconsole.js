@@ -20,6 +20,7 @@ const switchesOf = game => {
         reveal: false,
         unlimitedpopcap: false,
         unlimitedgalacticpopcap: false,
+        teleportfleets: false,
         // the same two switches turned on for this player only
         'unlimitedpopcap me': false,
         'unlimitedgalacticpopcap me': false,
@@ -107,7 +108,8 @@ const SWITCH_ORDERS = {
   instantbuild: 'build',
   godmodeall: 'godall',
   unlimitedpopcap: 'population',
-  unlimitedgalacticpopcap: 'galacticpopulation'
+  unlimitedgalacticpopcap: 'galacticpopulation',
+  teleportfleets: 'teleport'
 };
 
 const CHEATS = [
@@ -127,6 +129,7 @@ const CHEATS = [
       ', in space and on the ground, for every side (computer players too) or with me for you only; galaxy: the same in its battles'
   ],
   ['unlimitedgalacticpopcap [on|off] [me]', 'galaxy: units cost no population, for every faction (computer players too) or with me for yours only'],
+  ['teleportfleets [on|off]', 'galaxy: your fleets jump straight to any planet you send them to, past the hyperlanes, and arrive at once'],
   ['reveal [on|off]', 'galaxy and battles: lifts the fog of war on your screen'],
   ['win', 'galaxy: you win the campaign; battles: you win the battle']
 ];
@@ -172,6 +175,7 @@ function runCheat(args, print) {
     case 'godmodeall':
     case 'unlimitedpopcap':
     case 'unlimitedgalacticpopcap':
+    case 'teleportfleets':
     case 'reveal': {
       // the population switches take "me" (either side of on/off) to turn it on or off for this player only
       const words = args.slice(1).map(word => word.toLowerCase()),
@@ -180,7 +184,7 @@ function runCheat(args, print) {
         on = switchValue(words.find(word => word !== 'me' || !me), switches[key]);
       if (on === null) return print(name + ' takes on or off' + (name.endsWith('popcap') ? ', and me for you only' : ''));
       if (name === 'godmodeall' && !battle) return print('godmodeall is for battles');
-      if (name === 'unlimitedgalacticpopcap' && battle) return print('unlimitedgalacticpopcap is for the galaxy');
+      if ((name === 'unlimitedgalacticpopcap' || name === 'teleportfleets') && battle) return print(name + ' is for the galaxy');
       switches[key] = on;
       if (name === 'reveal') reveal(game, on);
       else sendCheat(game, mode, { k: SWITCH_ORDERS[name], on, ...(me ? { me: true } : {}) });
@@ -260,7 +264,7 @@ function completeCheat(args) {
 addCommand(
   'cheats',
   '[cheat] ...',
-  'credits, unlimited credits, instant build, research, spawn, heal, godmode and more. Alone: the list',
+  'credits, unlimited credits, instant build, research, spawn, teleport fleets, heal, godmode and more. Alone: the list',
   runCheat,
   completeCheat
 );
