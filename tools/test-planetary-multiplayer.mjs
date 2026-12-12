@@ -5,13 +5,58 @@ import { Overlord } from '../public/js/game/overlord.js';
 import { SpaceOverlord } from '../public/js/game/spaceoverlord.js';
 import { OrbitMapControls } from '../public/js/game/orbitmapcontrols.js';
 import { channel } from '../public/js/game/galacticmpbattle.js';
-import { GAME_TYPES } from '../public/js/game/multiplayer.js';
+import { GAME_TYPES, planetaryMapPicker } from '../public/js/game/multiplayer.js';
 import { pairedSpaceMap } from '../public/js/game/lobby.js';
 import { db } from '../public/js/gamedata.js';
 
 db.constants = { num: (key, fallback) => fallback };
 assert.equal(GAME_TYPES.find(mode => mode.type === 'planetary').fallback, 'Planetary Battlefront');
 assert.equal(pairedSpaceMap('land.ted', ['space.ted']), 'space.ted');
+const lists = new Map();
+const buttons = new Map();
+const dialog = {
+  on(id, click) { buttons.set(id, click); },
+  ctl() { return { classList: { add() {} }, querySelector() {} }; },
+  list(id, rows, pick) {
+    const list = {
+      rows,
+      select(key) {
+        const row = rows.find(candidate => candidate.key === key);
+        if (row) pick(row);
+      }
+    };
+    lists.set(id, list);
+    return list;
+  }
+};
+const official = { land: ['surface.ted', 'desert.ted'], space: ['orbit.ted', 'nebula.ted'] };
+const custom = { land: [], space: ['custom.ted'] };
+for (const type of ['planetary', 'planetaryRTS']) {
+  const settings = { type };
+  const changes = [];
+  planetaryMapPicker(dialog, settings, official, custom, different => changes.push(different));
+  const landList = () => lists.get('IDC_STAGING_MAP_LIST');
+  const spaceList = () => lists.get('IDC_PLANETARY_SPACE_LIST');
+  assert.deepEqual(changes, []);
+  assert.equal(landList().rows.length, 2);
+  assert.equal(spaceList().rows.length, 2);
+  assert.ok(landList().rows.every(row => row.note === 'Land'));
+  assert.ok(spaceList().rows.every(row => row.note === 'Space'));
+  spaceList().select('nebula.ted');
+  assert.ok(settings.previewSpace);
+  landList().select('desert.ted');
+  assert.equal(settings.spaceMap, 'nebula.ted');
+  assert.equal(settings.previewSpace, false);
+  spaceList().select('nebula.ted');
+  assert.deepEqual(changes, [true, true, false]);
+  buttons.get('IDC_SELECT_CUSTOM_MAPS')();
+  spaceList().select('custom.ted');
+  buttons.get('IDC_SELECT_OFFICIAL_MAPS')();
+  assert.equal(settings.mapFile, 'desert.ted');
+  assert.equal(settings.spaceMap, 'custom.ted');
+  assert.ok(spaceList().rows.some(row => row.key === settings.spaceMap));
+}
+
 const players = [{ human: true, peer: 0 }, { human: true, peer: 1, peers: [1, 2] }];
 const setup = { players, spectators: [3], orbital: true, orbitalNet: {}, overlord: false };
 const moved = [];
