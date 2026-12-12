@@ -850,10 +850,7 @@ export class SpaceShooter {
       this.keys.clear();
       this.mouse.l = this.mouse.r = this.mouse.m = false;
     });
-    on(document, 'pointerlockchange', () => {
-      this.locks = document.pointerLockElement === this.r.dom;
-      this.resume.classList.toggle('hidden', this.locks || !this.flying);
-    });
+    on(document, 'pointerlockchange', () => this.updatePointerLock());
   }
 
   // Ends the RTS movie camera and the unit track camera: both hide the HUD, and the craft and overlord views
@@ -874,7 +871,7 @@ export class SpaceShooter {
 
   inView(e) {
     const t = e.target;
-    return !!t && (t === this.r.dom || this.r.dom.contains(t) || t === document.body);
+    return !!t && (t === this.orbitLink?.shooter.canvas() || t === this.r.dom || this.r.dom.contains(t) || t === document.body);
   }
 
   keyDown(e) {
@@ -1052,7 +1049,25 @@ export class SpaceShooter {
     return isDecor(u);
   }
 
+  // A Planetary flight keeps one lock on the surface canvas across both views.
+  updatePointerLock() {
+    const target = this.orbitLink?.shooter.canvas() || this.r.dom;
+    this.locks = (!this.orbitLink || this.orbitLink.inSpace) && target.ownerDocument.pointerLockElement === target;
+    this.resume.classList.toggle('hidden', this.locks || !this.flying);
+  }
+
+  unlockPointer() {
+    if (this.orbitLink && !this.orbitLink.inSpace) return;
+    const target = this.orbitLink?.shooter.canvas() || this.r.dom;
+    if (target.ownerDocument.pointerLockElement === target) target.ownerDocument.exitPointerLock();
+  }
+
   lockPointer() {
+    if (this.orbitLink) {
+      if (this.orbitLink.inSpace) this.orbitLink.shooter.lock();
+      this.updatePointerLock();
+      return;
+    }
     try {
       const p = this.r.dom.requestPointerLock?.();
       if (p && p.catch) p.catch(() => {});
@@ -1654,13 +1669,13 @@ export class SpaceShooter {
     return GROUPS;
   }
 
-  openDeploy() {
+  openDeploy(keepPointer = false) {
     this.state = 'deploy';
     this.deploy.classList.remove('hidden');
     this.card.classList.add('hidden');
     this.resume.classList.add('hidden');
     document.body.classList.remove('ss-fly');
-    if (document.pointerLockElement === this.r.dom) document.exitPointerLock?.();
+    if (!keepPointer) this.unlockPointer();
     this.r.cameraOverride = null;
     this.setNear(this.camNear);
     this.r.camera.fov = this.camFov;
@@ -2113,9 +2128,10 @@ export class SpaceShooter {
     }
     if (!this.me) return;
     this.lift = null;
+    const keepPointer = !!this.me.leftSpace;
     this.freeHome();
     this.release();
-    this.openDeploy();
+    this.openDeploy(keepPointer);
   }
 
   wantsPad(H) {
@@ -4452,7 +4468,7 @@ export class SpaceShooter {
     this.card.classList.add('hidden');
     this.resume.classList.add('hidden');
     document.body.classList.remove('ss-fly');
-    if (document.pointerLockElement === this.r.dom) document.exitPointerLock?.();
+    this.unlockPointer();
   }
 
   camera(dt) {

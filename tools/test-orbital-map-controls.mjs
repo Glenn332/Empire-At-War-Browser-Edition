@@ -114,4 +114,32 @@ space.world.time = 2;
 squadron.order.kind = 'idle';
 space.ov.frame(0.1);
 assert.equal(squadron.held, false);
-console.log('Orbital marker picking, orders, handoff and release passed');
+// The deploy maps keep single clicks for choosing a spawn. Only a second click takes control.
+land.spaceOffered = () => true;
+for (const [inSpace, unit] of [[false, second], [true, fighter]]) {
+  listeners.clear();
+  const deployment = new OrbitMapControls({ link }, canvas, inSpace, true);
+  assert.equal(listeners.has('pointerdown'), false);
+  deployment.mark(unit, 300, 240);
+  const click = detail => listeners.get('click')({ ...eventAt(300, 240), detail });
+  taken = null;
+  deployment.take = picked => { taken = picked; };
+  land.readyAt = 21;
+  click(1);
+  click(2);
+  assert.equal(taken, null);
+  land.readyAt = 20;
+  click(1);
+  assert.equal(taken, null);
+  deployment.markers[0].x += 60;
+  click(2);
+  assert.equal(taken, unit);
+  deployment.markers[0].x = 300;
+  taken = null;
+  click(1);
+  unit.dead = true;
+  click(2);
+  assert.equal(taken, null);
+  unit.dead = false;
+}
+console.log('Orbital marker picking, deployment, orders, handoff and release passed');

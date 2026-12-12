@@ -927,7 +927,7 @@ const GROUPS = [
       [
         'Battlefront Planetary maps and atmospheric entry',
         P,
-        'Our own extension. Open the map from the surface or space to see both battles with live units over their map previews and separate team ticket totals above each map. Hover over a marker to see health and activity. In solo battles select or drag across squads and ships, Shift to add, right-click to move and double-click to take control across battles. Add host validation for multiplayer map commands. Fighters carry velocity, camera angle and boost into the atmosphere, easing into surface flight. Shuttle passengers stay upright relative to the cabin. Check entry timing across more craft and mod maps and verify multiplayer handoffs.'
+        'Our own extension. Open the map from the surface or space to see both battles with live units over their map previews and separate team ticket totals above each map. Hover over a marker to see health and activity. In solo battles select or drag across squads and ships, Shift to add, right-click to move and double-click to take control across battles. Add host validation for multiplayer map commands. Double-click a friendly unit on either solo deployment map to take control after the respawn delay. Fighters keep mouse control, velocity, camera angle and boost across atmospheric entry. Shuttle passengers stay upright relative to the cabin. Check entry timing across more craft and mod maps and verify multiplayer handoffs.'
       ],
       [
         'Battlefront mode in space battles',

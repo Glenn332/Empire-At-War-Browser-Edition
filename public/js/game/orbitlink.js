@@ -172,6 +172,7 @@ export class OrbitLink {
   joined(space) {
     this.space = space;
     this.maps.join(space);
+    space.spaceShooter.orbitLink = this;
     // (held until the land battle is past its loading screen: the two start together)
     if (!this.game.begun && this.host) space.paused = true;
     this.muteSpace(true);
@@ -230,7 +231,7 @@ export class OrbitLink {
   }
 
   // Up to the space battle: its own deploy screen comes up (or wherever the player left it).
-  goSpace() {
+  goSpace(keepPointer = false) {
     if (!this.ready || this.inSpace || this.gc?.space) return false;
     const shooter = this.shooter;
     if (this.gc?.surface) {
@@ -246,7 +247,8 @@ export class OrbitLink {
       shooter.introUntil = Math.min(shooter.introUntil || 0, performance.now());
       shooter.introEl.style.display = 'none';
     }
-    if (document.pointerLockElement) document.exitPointerLock?.();
+    if (!keepPointer && document.pointerLockElement) document.exitPointerLock?.();
+    this.space.spaceShooter.updatePointerLock();
     this.frameEl.contentWindow.orbitalHidden = false;
     this.frameEl.classList.add('shown');
     this.muteSpace(false);
@@ -275,11 +277,12 @@ export class OrbitLink {
   goSurface() {
     if (!this.inSpace || (this.gc?.surface && !this.gc.ended)) return;
     const win = this.frameEl.contentWindow;
+    const space = this.space.spaceShooter;
+    if (this.shooter.state !== 'alive') space.unlockPointer();
     this.inSpace = false;
+    space.updatePointerLock();
     this.maps.close(false);
-    try {
-      if (win.document.pointerLockElement) win.document.exitPointerLock?.();
-    } catch {}
+    this.frameEl.blur();
     win.orbitalHidden = true;
     this.frameEl.classList.remove('shown');
     this.muteSpace(true);
@@ -344,6 +347,10 @@ export class OrbitLink {
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     if (this.game.fogLift) this.game.fogLift = null;
     if (this.game.netType) this.game.netType = null;
+    if (this.ready) {
+      this.space.spaceShooter.unlockPointer();
+      this.space.spaceShooter.orbitLink = null;
+    }
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

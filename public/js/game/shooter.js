@@ -8455,6 +8455,10 @@ export class Shooter {
     return this.game.renderer.domElement;
   }
 
+  get spaceMouse() {
+    return this.link?.inSpace && document.pointerLockElement === this.canvas() ? this.link.space.spaceShooter : null;
+  }
+
   lock() {
     if (this.link?.maps.open) return;
     const c = this.canvas();
@@ -8464,6 +8468,15 @@ export class Shooter {
   input() {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
+    const onMouse = (type, method, surface) => {
+      const route = event => {
+        const space = this.spaceMouse;
+        if (!space) return surface(event);
+        event.stopImmediatePropagation();
+        space[method](event);
+      };
+      g.listen(type, route, { capture: true, passive: false });
+    };
     on('keydown', e => {
       if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
@@ -8565,7 +8578,7 @@ export class Shooter {
       }
       if (this.state === 'alive' && this.owns(e)) e.stopImmediatePropagation();
     });
-    on('mousemove', e => {
+    onMouse('mousemove', 'mouseMove', e => {
       if ((this.state !== 'alive' && !this.waves?.inRoom()) || document.pointerLockElement !== this.canvas()) return;
       e.stopImmediatePropagation();
       const C = this.cfg,
@@ -8578,7 +8591,7 @@ export class Shooter {
       this.yaw = wrap(this.yaw - e.movementX * SENS * k * a);
       this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * a * (C.invert ? -1 : 1)));
     });
-    on('mousedown', e => {
+    onMouse('mousedown', 'mouseDown', e => {
       if (this.introUntil > performance.now()) this.introUntil = 0;
       if (!this.owns(e)) return;
       if (this.state === 'command') return;
@@ -8599,13 +8612,13 @@ export class Shooter {
         this.zoom = true;
       }
     });
-    on('mouseup', e => {
+    onMouse('mouseup', 'mouseUp', e => {
       if (e.button === 0) this.fire = false;
       if (e.button === 2) this.zoom = false;
       this.ownHandling()?.pit?.button(e.button, false);
       if (this.state === 'alive' && this.owns(e)) e.stopImmediatePropagation();
     });
-    on('wheel', e => {
+    onMouse('wheel', 'wheel', e => {
       if (!this.owns(e)) return;
       // Aiming down the sights: wheel up looks through the scope, wheel down comes back out.
       if (this.state === 'alive' && this.zoom && !this.seatOf() && !this.melee && e.deltaY) {
@@ -8620,7 +8633,7 @@ export class Shooter {
       } else if (this.state === 'command' && this.ov?.wheelCommand(e)) e.stopImmediatePropagation();
     });
     on('contextmenu', e => {
-      if (this.state === 'alive') e.preventDefault();
+      if (this.spaceMouse || this.state === 'alive') e.preventDefault();
     });
     on('blur', () => {
       this.keys.clear();
@@ -8630,6 +8643,7 @@ export class Shooter {
     document.addEventListener(
       'pointerlockchange',
       () => {
+        if (this.link?.inSpace) this.link.space.spaceShooter.updatePointerLock();
         if (document.pointerLockElement !== this.canvas()) {
           this.fire = this.zoom = false;
           this.keys.clear();
@@ -9757,7 +9771,9 @@ export class Shooter {
     this.mapCv.addEventListener('mousedown', e => this.mapClick(e));
     this.mapCv.addEventListener('mousemove', e => {
       this.mapHover = this.mapPoint(e);
-      this.mapCv.style.cursor = this.mapHover ? 'pointer' : 'default';
+      const controls = this.link?.maps.deployLandControls;
+      const marker = controls?.nearest(controls.point(e));
+      this.mapCv.style.cursor = this.mapHover || (marker && controls.canTake(marker.unit)) ? 'pointer' : 'default';
     });
   }
 
@@ -9995,7 +10011,7 @@ export class Shooter {
     const now = performance.now();
     if (now >= (this.mapAt || 0)) {
       this.mapAt = now + 50;
-      this.drawMap();
+      this.drawMap(this.mapCv, this.link?.maps.deployLandControls);
     }
     if (!force && now < (this.panelAt || 0)) return;
     this.panelAt = now + 400;

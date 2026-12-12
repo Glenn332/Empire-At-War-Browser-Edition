@@ -361,7 +361,7 @@ const syncPage = (id, value) => {
 export function openSettings(ss) {
   if (!ss.setEl) buildSettings(ss);
   ss.setEl.classList.remove('hidden');
-  if (document.pointerLockElement) document.exitPointerLock?.();
+  ss.unlockPointer();
 }
 
 function buildSettings(ss) {
@@ -536,5 +536,5 @@ export function showEnd(ss, won, next) {
     next && next();
   };
   document.body.appendChild(el);
-  if (document.pointerLockElement) document.exitPointerLock?.();
+  ss.unlockPointer();
 }

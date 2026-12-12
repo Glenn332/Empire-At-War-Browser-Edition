@@ -265,7 +265,7 @@ export class SpaceOverlord {
     this.pull = 0;
     ss.keys.clear();
     ss.mouse.l = ss.mouse.r = false;
-    if (document.pointerLockElement) document.exitPointerLock?.();
+    ss.unlockPointer();
     ss.card.classList.add('hidden');
     ss.resume.classList.add('hidden');
     document.body.classList.remove('ss-fly', 'space-shooter-on');

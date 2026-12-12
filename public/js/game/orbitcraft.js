@@ -421,7 +421,7 @@ export class OrbitCraft {
 
   // the player off the battlefield and at the controls of `q` in the space battle
   toSpace(ss, q) {
-    this.link.goSpace();
+    this.link.goSpace(true);
     // (the battle area's edge timer from the dive down is over: the craft comes back well inside it)
     ss.oobAt = 0;
     if (ss.warnings) ss.warnings.edge = false;
@@ -444,7 +444,7 @@ export class OrbitCraft {
       // battle has it)
       if (ss.state !== 'deploy') ss.leave();
       shooter.departed();
-      link.goSpace();
+      link.goSpace(true);
       let q = null;
       for (let i = 0; i < CLIMB.wait * 20 && !q && link.inSpace && !ss.me && !link.game.over; i++) {
         q = SN.mirror?.byW?.get(id) || null;
@@ -452,6 +452,7 @@ export class OrbitCraft {
       }
       // (unless the player took another craft up there meanwhile)
       if (q && !ss.me) this.toSpace(ss, q);
+      else if (!ss.me) ss.unlockPointer();
     } finally {
       this.busy = false;
     }

@@ -1,13 +1,29 @@
 // Markers are collected by the map painters so picking uses exactly the positions
 // and visibility of the last displayed frame, even when the other battle is hidden.
 export class OrbitMapControls {
-  constructor(maps, canvas, space) {
+  constructor(maps, canvas, space, deployment = false) {
     this.maps = maps;
     this.link = maps.link;
     this.canvas = canvas;
     this.space = space;
     this.markers = [];
     this.selected = new Set();
+    canvas.addEventListener('click', event => {
+      // Keep the first target even when it moves between clicks.
+      if (event.detail === 1) this.firstPick = deployment ? this.nearest(this.point(event))?.unit : this.clicked;
+      if (event.detail !== 2 || event.shiftKey || !this.firstPick) return;
+      const unit = this.firstPick;
+      this.firstPick = null;
+      if (this.markers.some(marker => marker.unit === unit) && this.canTake(unit)) this.take(unit);
+    });
+    // Deployment keeps its existing single-click spawn selection and has no order tools.
+    if (deployment) {
+      canvas.addEventListener('pointermove', event => {
+        const marker = this.nearest(this.point(event));
+        canvas.title = marker ? this.describe(marker, true) : '';
+      });
+      return;
+    }
     this.status = document.createElement('div');
     this.status.className = 'orbit-map-status';
     canvas.after(this.status);
@@ -21,13 +37,6 @@ export class OrbitMapControls {
     });
     canvas.addEventListener('pointercancel', () => this.reset());
     canvas.addEventListener('pointerup', event => this.up(event));
-    canvas.addEventListener('click', event => {
-      // The first click identifies the craft even if it moves between clicks.
-      if (event.detail === 1) this.firstPick = this.clicked;
-      if (event.detail !== 2 || event.shiftKey || !this.firstPick) return;
-      const unit = this.firstPick;
-      if (this.markers.some(marker => marker.unit === unit) && this.canTake(unit)) this.take(unit);
-    });
   }
 
   get shooter() {
