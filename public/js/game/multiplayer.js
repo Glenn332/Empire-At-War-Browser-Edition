@@ -218,16 +218,21 @@ export const GAME_TYPES = [
     about: 'Command land and space forces in one RTS match. Switch fronts independently while both battles continue.'
   }
 ];
+const planetaryList = 'IDC_PLANETARY_PAIR_LIST';
 const surfaceList = 'IDC_STAGING_MAP_LIST';
 const spaceList = 'IDC_PLANETARY_SPACE_LIST';
 
 function planetaryLayout(dialog) {
   const list = dialog?.controls.find(control => control.id === surfaceList);
   if (!list) return {};
-  const height = Math.floor((list.h - 4) / 2);
+  const height = Math.floor((list.h - 8) / 3);
+  const position = index => ({ y: list.y + index * (height + 4), h: height });
   return {
-    adjust: control => control.id === surfaceList ? { ...control, h: height } : control,
-    extra: [{ ...list, id: spaceList, y: list.y + height + 4, h: height }]
+    adjust: control => control.id === surfaceList ? { ...control, ...position(1) } : control,
+    extra: [
+      { ...list, id: planetaryList, ...position(0) },
+      { ...list, id: spaceList, ...position(2) }
+    ]
   };
 }
 
@@ -237,10 +242,17 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
   settings.mapFile ||= official.land[0] || custom.land[0];
   settings.spaceMap ||= pairedSpaceMap(settings.mapFile, allSpace);
   let catalog = official.land.length || official.space.length ? official : custom;
-  const fillList = (id, files, field, label) => {
-    const selected = settings[field];
+  const pairs = new Map();
+  for (const pool of [official, custom]) {
+    const choices = new Map();
+    for (const surface of pool.land) {
+      const orbit = pairedSpaceMap(surface, pool.space, null) || pairedSpaceMap(surface, allSpace, null);
+      if (orbit) choices.set(surface, orbit);
+    }
+    pairs.set(pool, choices);
+  }
+  const fillList = (id, files, selected, label, choose) => {
     const choices = selected && !files.includes(selected) ? [selected, ...files] : files;
-    let filling = true;
     const rows = choices.map(file => {
       const players = mapHeader(file)?.players;
       const name = mapTitle(file);
@@ -248,24 +260,46 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     }).sort((first, second) => first.name.localeCompare(second.name));
     const list = dialog.ctl(id);
     list.classList.add('battlefront-maps');
-    dialog.list(id, rows, row => {
-      if (filling) return;
-      const different = row.key !== settings[field];
-      settings[field] = row.key;
-      settings.previewSpace = field === 'spaceMap';
-      if (settings.previewSpace) settings.spaceChosen = true;
-      else if (different && !settings.spaceChosen) {
-        settings.spaceMap = pairedSpaceMap(row.key, allSpace);
-        fillSpace();
-      }
-      changed(different);
-    }).select(selected);
+    let filling = true;
+    const picker = dialog.list(id, rows, row => {
+      if (!filling) choose(row.key);
+    });
+    if (selected) picker.select(selected);
     filling = false;
     list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   };
-  const fillSpace = () => fillList(spaceList, catalog.space, 'spaceMap', 'Space');
+  const fillPairs = () => {
+    const choices = pairs.get(catalog);
+    const selected = settings.spaceMap && choices.get(settings.mapFile) === settings.spaceMap ? settings.mapFile : null;
+    fillList(planetaryList, [...choices.keys()], selected, 'Planetary', surface => {
+      const orbit = choices.get(surface);
+      const different = surface !== settings.mapFile || orbit !== settings.spaceMap;
+      Object.assign(settings, { mapFile: surface, spaceMap: orbit, spaceChosen: false, previewSpace: false });
+      fillLand();
+      fillSpace();
+      changed(different);
+    });
+  };
+  const fillLand = () => fillList(surfaceList, catalog.land, settings.mapFile, 'Land', surface => {
+    const different = surface !== settings.mapFile;
+    settings.mapFile = surface;
+    settings.previewSpace = false;
+    if (different && !settings.spaceChosen) {
+      settings.spaceMap = pairs.get(catalog).get(surface) || allSpace[0];
+      fillSpace();
+    }
+    fillPairs();
+    changed(different);
+  });
+  const fillSpace = () => fillList(spaceList, catalog.space, settings.spaceMap, 'Space', orbit => {
+    const different = orbit !== settings.spaceMap;
+    Object.assign(settings, { spaceMap: orbit, spaceChosen: true, previewSpace: true });
+    fillPairs();
+    changed(different);
+  });
   const fill = () => {
-    fillList(surfaceList, catalog.land, 'mapFile', 'Land');
+    fillPairs();
+    fillLand();
     fillSpace();
   };
   dialog.on('IDC_SELECT_OFFICIAL_MAPS', () => {

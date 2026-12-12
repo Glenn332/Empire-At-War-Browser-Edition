@@ -450,9 +450,9 @@ export async function openLobby({
   return true;
 }
 
-export function pairedSpaceMap(surface, maps) {
+export function pairedSpaceMap(surface, maps, fallback = maps[0]) {
   const planet = mapHeader(surface)?.planet?.toUpperCase();
-  return maps.find(file => planet && mapHeader(file)?.planet?.toUpperCase() === planet) || maps[0];
+  return maps.find(file => planet && mapHeader(file)?.planet?.toUpperCase() === planet) || fallback;
 }
 
 export async function advancedOptions(st, { multiplayer = false } = {}) {

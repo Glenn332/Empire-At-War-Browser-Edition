@@ -8,6 +8,7 @@ import { channel } from '../public/js/game/galacticmpbattle.js';
 import { GAME_TYPES, planetaryMapPicker } from '../public/js/game/multiplayer.js';
 import { pairedSpaceMap } from '../public/js/game/lobby.js';
 import { db } from '../public/js/gamedata.js';
+import { skirmishMaps } from '../public/js/ted.js';
 
 db.constants = { num: (key, fallback) => fallback };
 assert.equal(GAME_TYPES.find(mode => mode.type === 'planetary').fallback, 'Planetary Battlefront');
@@ -29,7 +30,22 @@ const dialog = {
     return list;
   }
 };
-const official = { land: ['surface.ted', 'desert.ted'], space: ['orbit.ted', 'nebula.ted'] };
+// Only one surface and orbit share a planet. An unrelated fallback must never be shown as a pair.
+const originalFetch = globalThis.fetch;
+const files = ['surface.ted', 'desert.ted', 'orbit.ted', 'nebula.ted'];
+globalThis.fetch = async input => {
+  const path = String(input);
+  if (path.startsWith('api/find')) return Response.json(files);
+  const index = files.findIndex(file => path.includes(file));
+  const planet = Buffer.from(['Forest', 'Desert', 'Desert', 'Cloud'][index], 'utf16le');
+  const header = Buffer.alloc(22 + planet.length);
+  header.writeUInt32LE(header.length - 8, 4);
+  header.set([1, 4, index < 2 ? 1 : 2, 0, 0, 0, 2, 4, 2, 0, 0, 0, 9, planet.length], 8);
+  header.set(planet, 22);
+  return new Response(header);
+};
+const official = await skirmishMaps();
+globalThis.fetch = originalFetch;
 const custom = { land: [], space: ['custom.ted'] };
 for (const type of ['planetary', 'planetaryRTS']) {
   const settings = { type };
@@ -55,6 +71,13 @@ for (const type of ['planetary', 'planetaryRTS']) {
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, 'custom.ted');
   assert.ok(spaceList().rows.some(row => row.key === settings.spaceMap));
+  const combined = lists.get('IDC_PLANETARY_PAIR_LIST');
+  assert.deepEqual(combined.rows.map(row => [row.note, row.key]), [['Planetary', 'desert.ted']]);
+  combined.select('desert.ted');
+  assert.equal(settings.mapFile, 'desert.ted');
+  assert.equal(settings.spaceMap, 'orbit.ted');
+  assert.equal(changes.at(-1), true);
+  assert.equal(settings.spaceChosen, false);
 }
 
 const players = [{ human: true, peer: 0 }, { human: true, peer: 1, peers: [1, 2] }];
