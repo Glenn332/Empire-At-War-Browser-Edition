@@ -1188,6 +1188,12 @@ class Game {
       mapSides.set(f, p);
       return p;
     };
+    // the hull fraction the map editor gave an object (ted.js health): it starts at that share of its health
+    const startHealth = (u, o) => {
+      const f = o.health;
+      if (!u || !(f > 0 && f < 1)) return;
+      for (const x of u.isSquad ? u.fighters : [u]) if (x.maxHealth > 0) x.health = x.maxHealth * f;
+    };
     for (const [mapIndex, o] of map.objects.entries()) {
       const n = o.role ? `TEAM_${String(o.team).padStart(2, '0')}_${o.role}` : o.type.name.toUpperCase();
       const heading = o.rot[2] * DEG;
@@ -1227,6 +1233,7 @@ class Game {
         if (f && !of.length && /^(yes|true)$/i.test(f.str('Is_Playable'))) continue;
         if (of.length && !(o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker'))) {
           const u = w.spawn(o.type, of[0], o.pos[0], o.pos[1], heading);
+          startHealth(u, o);
           if (u) {
             w.mapObjects.set(mapIndex, [u]);
             if (!u.isSquad) {
@@ -1275,6 +1282,7 @@ class Game {
       // a mission ally is its own player on the side's team (linktactical alliedTeam): its objects are its own
       const ally = authored ? w.players.find(p => p.id >= 0 && p.factionName === authored && p.team.factionName !== authored) : null;
       const u = w.spawn(o.type, attractOwner || ally || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
+      startHealth(u, o);
       if (u) w.mapObjects.set(mapIndex, [u]);
       if (u && !u.isSquad) {
         u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);

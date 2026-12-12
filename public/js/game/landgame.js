@@ -184,6 +184,12 @@ const nextTask = () =>
   });
 
 const DEG = Math.PI / 180;
+// the hull fraction a map object was placed with (ted.js health): its units start at that share of their health
+const startHealth = (list, o) => {
+  const f = o.health;
+  if (!(f > 0 && f < 1)) return;
+  for (const x of list) for (const m of x.members || [x]) if (m && m.maxHealth > 0) m.health = m.maxHealth * f;
+};
 const beh = t => (t._landBeh ||= new Set([...t.list('Behavior'), ...t.list('LandBehavior')].map(x => x.toUpperCase())));
 const $ = id => document.getElementById(id);
 const nameOf = t => db.t(t.str('Text_ID')) || t.name.replace(/^UC_/, '').replace(/_/g, ' ');
@@ -968,6 +974,7 @@ export class LandGame {
             };
             const u = await world.finishSite(site, o.type, side);
             if (u) {
+              startHealth([u], o);
               // scripts hold a map structure by its squad, like any other land object (hull, damage, owner)
               const q = u.squad || u;
               world.mapObjects.set(mapIndex, [q]);
@@ -977,6 +984,7 @@ export class LandGame {
             const owner = this.factions.indexOf(authoredMapOwner(setup, o)),
               q = await world.spawn(o.type.name, o.pos[0], o.pos[1], o.rot[2] * DEG, owner < 0 ? world.wild : owner);
             if (q) {
+              startHealth(q.mates || [q], o);
               world.mapObjects.set(mapIndex, q.mates || [q]);
               for (const member of q.mates || [q]) member.mapIndex = mapIndex;
             }
@@ -991,6 +999,7 @@ export class LandGame {
           } else if (!team && beh(o.type).has('WEAPON') && beh(o.type).has('WALK_LOCOMOTOR') && !o.type.has('Company_Units')) {
             const q = await world.spawn(o.type.name, o.pos[0], o.pos[1], o.rot[2] * DEG, world.wild);
             if (q) {
+              startHealth([q], o);
               q.native = true;
               for (const m of q.members) m.captures = false;
             }
@@ -1000,6 +1009,7 @@ export class LandGame {
               (beh(o.type).has('WALL') && (await addWall(world, o))) ||
               (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o)));
             if (placed) {
+              startHealth([placed], o);
               const q = placed.squad || placed;
               world.mapObjects.set(mapIndex, [q]);
               placed.mapIndex = q.mapIndex = mapIndex;
@@ -1204,8 +1214,18 @@ export class LandGame {
     world.onCaptureStart = (pt, taker) => transition(pt, 'Begin_Control_Transition_Radar_Event', pt.side, taker);
     world.onFx = (name, x, y, z) => {
       scorch(decals, name, x, y);
-      const t = db.type(name);
-      burst(t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name, x, y, z);
+      const t = db.type(name),
+        file = t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
+      if (!file) return;
+      // an effect seen for the first time is still loading: it plays once it has loaded, in the same spot (an
+      // ability's effects, such as the bribe's, are not among those warmed up at the start of the battle)
+      if (fx.state(file) === 'loading') {
+        const at = world.time;
+        Promise.resolve(loadParticles(file))
+          .then(d => d && world.time - at < 1 && burst(file, x, y, z))
+          .catch(() => null);
+      } else burst(file, x, y, z);
+      if (t && t.num('Particle_Lifetime_Frames', 0) > 0) this.effectModel(t, file, x, y, z);
     };
     world.onSound = (name, x, y, side, from) => {
       if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
@@ -3612,6 +3632,7 @@ export class LandGame {
       if (p.proxies?.length) this.stepPropProxies(p);
     }
     if (this.unitProxyFx?.length) this.stepUnitProxyFx(this.paused ? 0 : real * (this.speed || 1));
+    if (this.effectModels?.length) this.stepEffectModels(this.paused ? 0 : real * (this.speed || 1));
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
     this.pauseShell?.update();
@@ -4660,6 +4681,41 @@ export class LandGame {
       P.grp.matrixWorldAutoUpdate = true;
     }
     P.entry.anim = new AnimState(P.inst, a, { loop: !!loop });
+  }
+
+  // The meshes of a particle object (the bribe's spinning credit sign, w_bribery_credit): the engine places the object
+  // with its model, idle animation and Scale_Factor and removes it after Particle_Lifetime_Frames. Its emitters, if
+  // any, play through the particle manager; an effect with no meshes stops here.
+  async effectModel(t, file, x, y, z) {
+    if (this.setup.headless || !this.scene) return;
+    const kinds = (this.effectMeshes ||= new Map()),
+      key = file.toUpperCase();
+    if (kinds.get(key) === false) return;
+    const w = this.world,
+      until = w.time + t.num('Particle_Lifetime_Frames', 0) * LAND_TICK;
+    const inst = await loadModel(file).catch(() => null);
+    const meshes = !!inst && inst.meshByName.size > 0;
+    kinds.set(key, meshes);
+    if (!meshes || this.disposed || w.time >= until) return;
+    const grp = new THREE.Group();
+    grp.add(inst.root);
+    grp.position.set(x, y, z);
+    grp.scale.setScalar(t.num('Scale_Factor', 1));
+    grp.visible = !w.viewFogged(x, y);
+    this.scene.add(grp);
+    const idle = beh(t).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
+    (this.effectModels ||= []).push({ grp, anim: idle ? new AnimState(inst, idle, { loop: true }) : null, until });
+  }
+  stepEffectModels(dt) {
+    const w = this.world;
+    this.effectModels = this.effectModels.filter(e => {
+      if (w.time >= e.until || this.disposed) {
+        this.scene.remove(e.grp);
+        return false;
+      }
+      e.anim?.step(dt);
+      return true;
+    });
   }
 
   propEntry(grp, inst, anim) {

@@ -491,12 +491,14 @@ function parseObject(r, c) {
     if (a.type !== 0x459) continue;
     for (const b of r.chunks(a.start, a.end)) {
       if (b.type !== 0x4b0) continue;
-      const o = { id: 0, crc: 0, owner: -1, type: null, pos: [0, 0, 0], rot: [0, 0, 0], scale: 1, hint };
+      // health: the hull fraction the map editor gave the object (a damaged AT-ST and Dark Troopers in FoC's first
+      // mission, the tutorials' wrecked bases); the engine starts the object at that share of its health
+      const o = { id: 0, crc: 0, owner: -1, type: null, pos: [0, 0, 0], rot: [0, 0, 0], scale: 1, health: 1, hint };
       for (const k of r.minis(b)) {
         if (k.type === 0) o.id = r.u32(k.start);
         else if (k.type === 1) o.crc = r.u32(k.start);
         else if (k.type === 2) o.owner = r.dv.getInt32(k.start, true);
-        else if (k.type === 3) o.scale = r.f32(k.start);
+        else if (k.type === 3) o.health = r.f32(k.start);
         else if (k.type === 4) o.pos = r.vec(k.start, 3);
         else if (k.type === 5) o.rot = r.vec(k.start, 3);
       }

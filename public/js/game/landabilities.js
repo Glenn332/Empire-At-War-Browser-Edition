@@ -1060,10 +1060,10 @@ function start(world, q, st, c, tgt) {
     case 'TARGETED_HACK': {
       fx(world, sv('Bribed_Effect'), t, t.aimZ + sn('Effect_Z_Offset', 0));
       if (kind === 'TACTICAL_BRIBE') {
-        for (const u of t.squad.members) {
-          u.bribed = true;
-          fx(world, sv('Bribed_Effect_Small'), u, u.aimZ || 0);
-        }
+        // the engine puts both effects on the unit the bribe was aimed at, the small one at its feet, not one on
+        // every member of its squad
+        fx(world, sv('Bribed_Effect_Small'), t, 0);
+        for (const u of t.squad.members) u.bribed = true;
         const cloak = q.abilityState('STEALTH');
         if (cloak && cloak.active) finish(world, q, cloak);
       }
