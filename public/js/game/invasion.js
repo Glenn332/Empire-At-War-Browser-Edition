@@ -157,7 +157,9 @@ export function applyInvasionResult(g, r) {
   if (!pl || !r.sides || !Array.isArray(r.participants)) return;
   const [attacker, defender] = r.sides,
     alive = new Set(r.alive),
-    involved = new Set(r.participants);
+    involved = new Set(r.participants),
+    reserves = new Set(r.reserves),
+    blockaded = r.orbitWinner === 'defender';
   for (const f of g.fleets) for (const u of f.units) delete u.raiding;
   const won = r.winner === 'attacker',
     landed = [];
@@ -165,7 +167,7 @@ export function applyInvasionResult(g, r) {
     if (f.planet !== r.planet || f.leg || f.owner !== attacker) return;
     f.units = f.units.filter((u, ui) => {
       const id = fi + ':' + ui;
-      if (!involved.has(id)) return true;
+      if (!involved.has(id) || reserves.has(id)) return true;
       if (!alive.has(id)) {
         u.dead = true;
         return false;
@@ -206,11 +208,12 @@ export function applyInvasionResult(g, r) {
   pl.groundStructures = pl.groundStructures.filter((u, i) => retain(u, 's:' + i));
   if (won) {
     const oldOwner = pl.owner;
+    if (blockaded && pl.station) pl.stationOwner ||= oldOwner;
     changeController(pl, attacker, g);
     ownerCorruption(pl, oldOwner, attacker, g);
     const capacity = db.constants.num('Max_Ground_Forces_On_Planet', 10);
     for (const u of landed) {
-      if (pl.garrison.length < capacity) {
+      if (blockaded || pl.garrison.length < capacity) {
         pl.garrison.push(u);
         landedOnSurface(g, pl, u);
       } else {
@@ -225,16 +228,26 @@ export function applyInvasionResult(g, r) {
         enteredOrbit(pl, attacker, [u]);
       }
     }
-    if (pl.station && (pl.stationOwner || oldOwner) !== attacker) {
-      pl.station = null;
-      pl.spaceLevel = 0;
-      pl.stationOwner = null;
+    if (!blockaded) {
+      if (pl.station && (pl.stationOwner || oldOwner) !== attacker) {
+        pl.station = null;
+        pl.spaceLevel = 0;
+        pl.stationOwner = null;
+      }
+      pl.orbitalStructures = pl.orbitalStructures.filter(record => {
+        if (record.owner === attacker) return true;
+        record.dead = true;
+        return false;
+      });
     }
-    pl.orbitalStructures = pl.orbitalStructures.filter(u => {
-      if (u.owner === attacker) return true;
-      u.dead = true;
-      return false;
-    });
+  }
+  if (!won && r.orbitWinner && r.trained) {
+    const capacity = db.constants.num('Max_Ground_Forces_On_Planet', 10);
+    for (const name of r.trained) {
+      if (pl.garrison.length >= capacity) break;
+      const type = db.type(name);
+      if (type) pl.garrison.push({ type, owner: defender });
+    }
   }
   if (Array.isArray(r.tacticalStructures))
     pl.tacticalStructures = r.tacticalStructures.flatMap(u => {

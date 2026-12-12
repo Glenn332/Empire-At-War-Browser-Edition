@@ -58,6 +58,7 @@ export class ShuttleWaves {
   }
 
   add(e) {
+    if (this.sh.world.planetary?.cutOff(e.side)) return this.lose(e);
     this.clock();
     if (!e.car && e.who !== 'bot') return this.board(e);
     if (!e.car) {
@@ -484,6 +485,7 @@ export class ShuttleWaves {
   }
 
   async direct(side, e) {
+    if (this.sh.world.planetary?.cutOff(side)) return this.lose(e);
     const sh = this.sh,
       w = sh.world,
       z = e.point || sh.home(side) || sh.hq(side);
@@ -544,6 +546,11 @@ export class ShuttleWaves {
   }
 
   fly(F, hold) {
+    if (this.sh.world.planetary?.cutOff(F.side)) {
+      for (const rider of F.load) this.lose(rider);
+      F.gone = true;
+      return;
+    }
     const sh = this.sh,
       w = sh.world,
       N = sh.game.shooterNet,
@@ -634,7 +641,7 @@ export class ShuttleWaves {
     };
     // over a full space battle the wave flies through it first (see orbitdrops.js), and is lost if shot down there
     // (in multiplayer the host flies it; another player riding it is told where it is, see sendDrops)
-    const drops = this.hostDrops();
+    const drops = w.planetary && (w.planetary.space || side !== w.planetary.attacker) ? null : this.hostDrops();
     const sent =
       drops &&
       drops.send(F, comp, hold, {

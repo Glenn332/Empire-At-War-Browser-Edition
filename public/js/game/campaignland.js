@@ -254,16 +254,27 @@ export async function placeLandInvasion(w, map, cb) {
     }
     w.showOwner(p);
   }
+  if (cb.orbital) {
+    book.trained = [];
+    w.onCompanyTrained = (side, type) => {
+      if (side !== d.side) return;
+      const gid = 'local:' + book.trained.length;
+      book.trained.push({ gid, type: type.name });
+      book.waiting.push({ gid, type, side });
+    };
+  }
   const reinforce = w.reinforce.bind(w);
   w.reinforce = async (side, name, x, y, heading, landed = null, opts = null) => {
     if (landed || opts?.cargo) return reinforce(side, name, x, y, heading, landed, opts);
+    if (w.planetary?.cutOff(side)) return null;
     const record = book.waiting.find(r => r.side === side && r.type.name.toUpperCase() === name.toUpperCase());
     if (record) book.waiting.splice(book.waiting.indexOf(record), 1);
     book.pending++;
     try {
       const made = await reinforce(side, name, x, y, heading);
       if (record) {
-        if (made && made.pending) {
+        if (!made && w.planetary?.cutOff(side)) book.waiting.push(record);
+        else if (made && made.pending) {
           book.transports.set(made, record.gid);
         } else remember(book, record.gid, made);
       }
@@ -390,12 +401,27 @@ export function consolidatedCompanies(records, companies, untouched = new Set(),
   return ids;
 }
 
+function survivingRecruits(book, side, untouched) {
+  const survivors = new Set(consolidatedCompanies(book.trained, book.companies, untouched, side));
+  return book.trained.filter(record => survivors.has(record.gid)).map(record => record.type);
+}
+
 export function landInvasionResult(w, book, cb, winnerSide) {
   const untouched = new Set([...book.absent, ...book.waiting.map(u => u.gid)]);
   for (const [t, id] of book.transports) if (t.stage === 'land' && !t.craft.dead) untouched.add(id);
   for (const [id, home] of book.contained || []) if (!home.dead) untouched.add(id);
+  // Keep undeployed companies out of casualty consolidation with landed companies of the same type.
+  const reserves = new Set();
+  if (cb.orbital) {
+    for (const record of cb.attacker.units) {
+      if (untouched.has(record.gid) && !book.companies.has(record.gid)) reserves.add(record.gid);
+    }
+    for (const [transport, id] of book.transports) if (transport.recalled) reserves.add(id);
+  }
+  const deployed = reserves.size ? cb.attacker.units.filter(record => !reserves.has(record.gid)) : cb.attacker.units;
   const ids = [
-    ...consolidatedCompanies(cb.attacker.units, book.companies, untouched, cb.attacker.side),
+    ...reserves,
+    ...consolidatedCompanies(deployed, book.companies, untouched, cb.attacker.side),
     ...consolidatedCompanies(cb.defender.units, book.companies, untouched, cb.defender.side)
   ];
   for (const id of book.absent) if (id.startsWith('s:')) ids.push(id);
@@ -417,6 +443,8 @@ export function landInvasionResult(w, book, cb, winnerSide) {
         !book.structures.get(id)?.some(u => w.parentModeDeaths?.has(u.squad || u))
     ),
     participants: cb.attacker.units.map(u => u.gid),
+    ...(cb.orbital ? { reserves: [...reserves] } : {}),
+    ...(book.trained?.length ? { trained: survivingRecruits(book, cb.defender.side, untouched) } : {}),
     tacticalStructures: [...new Set([...(book.records || []), ...(book.persistent?.values() || [])])]
       .filter(p => !p.unit || (!p.unit.dead && p.site?.structure === p.unit))
       .map(({ type, owner, position }) => ({ type, owner, position: position.slice() }))

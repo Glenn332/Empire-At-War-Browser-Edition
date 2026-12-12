@@ -261,8 +261,37 @@ export class OrbitDrops {
     return z;
   }
 
-  // One step of the space battle (inside its tick; over an Orbital Battlefront each land frame, by the space
-  // game's clock, see skymirror.js).
+  leaveOrbit(drop) {
+    const unit = drop.unit;
+    if (!unit) return null;
+    let entry = null;
+    if (drop.stage === 'dive') {
+      entry = this.battle.drawnOver(unit);
+      const { terrain } = this.battle.sky.world;
+      const clamp = value => Math.max(0, Math.min(this.battle.sky.mapSide, value));
+      entry.z = Math.max(entry.z, heightAt(terrain, clamp(entry.x), clamp(entry.y)) + DROP.entry);
+      drop.last = { x: entry.x, y: entry.y, z: entry.z };
+    }
+    unit.leftSpace = true;
+    this.space.removeUnit(unit);
+    return entry;
+  }
+
+  resolveOrbit(campaign) {
+    for (const drop of this.drops.splice(0)) {
+      const unit = drop.unit;
+      if (unit?.dead) {
+        drop.lost();
+        continue;
+      }
+      const entry = this.leaveOrbit(drop);
+      if (drop.stage !== 'dive' && campaign.cutOff(drop.F.side)) {
+        if (drop.F.o.inOrbit) drop.F.o.recalled = true;
+        drop.lost();
+      } else drop.land(entry);
+    }
+  }
+
   step(dt) {
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const D = this.drops[i];
@@ -319,14 +348,7 @@ export class OrbitDrops {
       // the dive out of the battle (see orbitdive.js), then the landing shuttle takes over from where it is drawn
       if (!diveStep(u, dt)) continue;
       this.drops.splice(i, 1);
-      const at = this.battle.drawnOver(u),
-        T = this.battle.sky.world.terrain,
-        S = this.battle.sky.mapSide;
-      at.z = Math.max(at.z, heightAt(T, Math.max(0, Math.min(S, at.x)), Math.max(0, Math.min(S, at.y))) + DROP.entry);
-      D.last = { x: at.x, y: at.y, z: at.z };
-      // out of the space battle (its copy over the battlefield goes quietly)
-      u.leftSpace = true;
-      this.space.removeUnit(u);
+      const at = this.leaveOrbit(D);
       D.land(at);
     }
   }

@@ -147,6 +147,7 @@ export class OrbitMapControls {
   }
 
   down(event) {
+    if (this.space ? this.link.gc?.space : this.link.gc?.surface) return;
     event.preventDefault();
     if (!this.bounds || this.link.game.shooterNet) return;
     this.pointer = this.point(event);

@@ -1,22 +1,13 @@
-// Orbital Battlefront in a galactic conquest: the battle at a planet is its space battle and its land battle at
-// once, and the two are decided together.
-//  - space: the space game decides it as any campaign space battle (a side beaten, its station destroyed, a retreat);
-//    decided, it goes on for whoever is still up there (see main.js campaignVictoryStep)
-//  - surface: the land battle decides it as any invasion (see landgame.js); an attacker that brought no troops has
-//    nothing at stake down there, the defender holds it
-//  - orbit gates the surface: the planet falls only to an attacker that wins on the surface and holds space at the
-//    end; losing space ends the battle at once, the invasion failed
-// The battle ends when space is decided and the surface is too (or has nothing at stake). Its result is both
-// battles' (see galactic.js applyOrbitalResult): the space part's losses, station and retreat, then the surface's.
-// In multiplayer the host decides it all; every other player's page hears what the host's did (the land battle's
-// events, see shooternet.js) and tells its player as their side has it.
-
+// Planetary conquest resolves both fronts independently. The surface decides
+// ownership and the space result decides which fleet can remain in orbit.
 const key = x => String(x ?? '').toUpperCase();
 
 // the end screen's title for each outcome: [the attacker's, the defender's]
 const TITLES = {
+  destroyed: ['Planet destroyed', 'Planet destroyed'],
   planetTaken: ['Victory: planet taken', 'Defeat: planet lost'],
-  planetHeld: ['Orbit taken, invasion beaten back', 'Planet held, orbit lost'],
+  planetHeld: ['Space victory · Invasion repelled', 'Planet held · Orbit lost'],
+  blockaded: ['Planet captured · Enemy blockade', 'Planet lost · Orbit held'],
   orbitOnly: ['Victory: orbit taken', 'Orbit lost, planet held'],
   invasionFailed: ['Defeat: space battle lost', 'Victory: orbit held']
 };
@@ -39,6 +30,7 @@ export class OrbitGC {
     this.space = null;
     this.surface = null;
     this.net = this.game.shooterNet || null;
+    this.game.world.planetary = this;
     this.game.orbitalHold = winner => this.surfaceDecided(winner);
     this.game.orbitalOutcome = land => this.combine(land);
     this.game.orbitalShelter = u => this.shelter(u);
@@ -50,6 +42,8 @@ export class OrbitGC {
   // What the host's page told its player, heard on another player's page.
   heard(what) {
     if (this.ended) return;
+    if (what === 'orbitTaken' || what === 'orbitHeld') this.space = what === 'orbitTaken' ? 'attacker' : 'defender';
+    if (what === 'surfaceTaken' || what === 'surfaceHeld') this.surface = what === 'surfaceTaken' ? 'attacker' : 'defender';
     this.tell(what);
     if (what === 'orbitTaken' || what === 'orbitHeld') this.backDown();
     if (TITLES[what]) this.over(what);
@@ -57,14 +51,15 @@ export class OrbitGC {
 
   // (a player up in the space battle once it is decided comes back down to the battle still being fought)
   backDown() {
-    if (this.link.inSpace && !this.game.orbitalRTS) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
+    if (this.link.inSpace && this.game.orbitalRTS) this.link.goSurface();
+    else if (this.link.inSpace) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
   }
 
-  // The battle over as `how` went: the player's victory as their side's part went (an attacker wins by taking orbit,
-  // a defender by keeping the planet), the end screen named as their side has it.
+  // A captured planet counts as an invasion victory even under blockade.
   over(how) {
     this.ended = true;
-    this.won = this.mine === 'attacker' ? how !== 'invasionFailed' : how !== 'planetTaken';
+    this.won = how === 'destroyed' ? this.mine === this.space :
+      this.mine === 'attacker' ? how !== 'invasionFailed' : !['planetTaken', 'blockaded'].includes(how);
     const g = this.game;
     if (g.orbitalRTS) g.orbitalRTS.title = TITLES[how][this.mine === 'attacker' ? 0 : 1];
     if (g.shooter) g.shooter.endTitle = TITLES[how][this.mine === 'attacker' ? 0 : 1];
@@ -109,10 +104,20 @@ export class OrbitGC {
     return this.side(this.game.me);
   }
 
-  // Whether a land side (player index) has anything in the space battle to start from: its station, a ship, a
-  // squadron. Before the space battle is up, by what it brings (the defender its station or a fleet in orbit, the
-  // attacker its fleet); then by what is still alive up there.
+  label(title, winner) {
+    return winner ? title + (this.mine === winner ? ' · Victory' : ' · Defeat') : title;
+  }
+
+  cutOff(side) {
+    return side === this.attacker && this.space === 'defender';
+  }
+
+  canEvacuate(side) {
+    return !this.surface && (this.space ? this.side(side) === this.space : this.spaceOpen(side));
+  }
+
   spaceOpen(playerIndex) {
+    if (this.space) return false;
     const space = this.link.ready ? this.link.world : null,
       faction = key(this.game.factions[playerIndex]);
     if (space)
@@ -134,16 +139,32 @@ export class OrbitGC {
     if (this.link.failed) return false;
     if (!this.surface) {
       this.surface = this.stake ? this.side(winner) : 'defender';
+      if (!this.space && !this.link.inSpace && this.link.ready) {
+        if (this.game.orbitalRTS) this.link.show(true);
+        else if (this.spaceOpen(this.game.me)) this.link.goSpace();
+      }
       if (this.stake && !this.closes()) this.tell(this.surface === 'attacker' ? 'surfaceTaken' : 'surfaceHeld');
     }
-    return !this.close();
+    this.close();
+    return true;
   }
 
   // The space battle decided: its outcome so far (`winner`: 'attacker' or 'defender').
   spaceDecided(outcome) {
     if (this.space || this.ended) return;
     this.space = outcome.winner === 'attacker' ? 'attacker' : 'defender';
-    // (an attacker without troops is done once space is: the surface has nothing at stake)
+    if (outcome.planetDestroyed) {
+      this.surface = 'defender';
+      this.destroyed = true;
+    }
+    // Finish dives already past the orbital battle. Recall other inbound
+    // companies if their fleet lost, and let the winning side land normally.
+    const drops = this.link.drops || this.game.shooter?.sky?.space?.drops;
+    drops?.resolveOrbit(this);
+    if (this.space === 'defender') {
+      this.game.world.ready[this.attacker].length = 0;
+      this.game.orbitalRTS?.recallPending(this.attacker);
+    }
     if (!this.stake) this.surface ||= 'defender';
     if (!this.closes()) {
       this.tell(this.space === 'attacker' ? 'orbitTaken' : 'orbitHeld');
@@ -154,23 +175,21 @@ export class OrbitGC {
 
   // whether the battle is over as things stand
   closes() {
-    if (this.space === 'defender') return true;
-    return this.space === 'attacker' && !!this.surface;
+    return !!this.space && !!this.surface;
   }
 
-  // Ends the battle when it is over: the surface's winner as orbit allows.
   close() {
-    if (this.ended || !this.closes()) return false;
-    const planet = this.space === 'attacker' && this.surface === 'attacker',
-      g = this.game,
-      w = g.world,
-      landWinner = planet ? this.attacker : 1 - this.attacker;
-    g.landWinner = landWinner;
-    w.winner = g.teams[landWinner];
-    const how = planet ? 'planetTaken' : this.space === 'defender' ? 'invasionFailed' : this.stake ? 'planetHeld' : 'orbitOnly';
+    if (this.ended || !this.closes() || this.game.tacticalStory?.disableDepth) return false;
+    const captured = this.surface === 'attacker';
+    const game = this.game;
+    game.landWinner = captured ? this.attacker : 1 - this.attacker;
+    game.world.winner = game.teams[game.landWinner];
+    const how = this.destroyed ? 'destroyed' : this.space === 'attacker'
+      ? captured ? 'planetTaken' : this.stake ? 'planetHeld' : 'orbitOnly'
+      : captured ? 'blockaded' : 'invasionFailed';
     this.tell(how);
     this.over(how);
-    g.end(this.won);
+    game.end(this.won);
     return true;
   }
 
@@ -178,15 +197,17 @@ export class OrbitGC {
     const mine = this.mine,
       text = {
         orbitTaken: mine === 'attacker' ? 'Orbit is ours. Take the surface.' : 'The enemy holds orbit. Hold the surface.',
-        orbitHeld: mine === 'attacker' ? 'We have lost the space battle.' : 'Orbit is held.',
-        surfaceTaken: mine === 'attacker' ? 'The surface is ours. Hold orbit to take the planet.' : 'The surface is lost. Hold orbit.',
+        orbitHeld: mine === 'attacker' ? 'Orbit lost. No further reinforcements or air support.' : 'Orbit is held.',
+        surfaceTaken: mine === 'attacker' ? 'The planet is ours. Win in space to secure orbit.' : 'The surface is lost. Hold orbit.',
         surfaceHeld: mine === 'attacker' ? 'The invasion is beaten back. Win in space to hold orbit.' : 'The surface is held.',
+        destroyed: 'The planet has been destroyed.',
         planetTaken: mine === 'attacker' ? 'The planet is ours.' : 'The planet has fallen.',
         planetHeld: mine === 'attacker' ? 'Orbit is ours, but the planet holds.' : 'The planet holds.',
         orbitOnly: mine === 'attacker' ? 'Orbit is ours.' : 'Orbit is lost, but the planet holds.',
-        invasionFailed: mine === 'attacker' ? 'Without orbit the invasion has failed.' : 'The invasion has failed.'
+        blockaded: mine === 'attacker' ? 'Planet captured under blockade.' : 'Planet lost. We still hold orbit.',
+        invasionFailed: mine === 'attacker' ? 'The invasion has failed.' : 'The invasion has failed.'
       }[what];
-    const good = { orbitTaken: 'attacker', surfaceTaken: 'attacker', planetTaken: 'attacker', orbitOnly: 'attacker', planetHeld: 'attacker' }[what];
+    const good = { blockaded: 'attacker', orbitTaken: 'attacker', surfaceTaken: 'attacker', planetTaken: 'attacker', orbitOnly: 'attacker', planetHeld: 'attacker' }[what];
     if (text) this.game.message?.(text, (good ? good === mine : mine === 'defender') ? 'good' : 'bad');
     // (passed on to the other players, see heard)
     if (text && this.net?.role === 'host') this.net.events.push(['orb', what]);
@@ -198,6 +219,12 @@ export class OrbitGC {
     const spaceGame = this.link.space,
       space = spaceGame?.orbitalSpaceOutcome?.() || null;
     if (!space) return { mode: 'orbital', planet: land.planet, sides: land.sides, winner: land.winner, land };
+    if (space.planetDestroyed) {
+      const reserves = new Set(land.reserves);
+      land.alive = land.alive.filter(id => reserves.has(id));
+      land.trained = [];
+      land.tacticalStructures = [];
+    }
     const { credits, globalValues, powers, galaxyRewards, galaxy, upgradesBuilt, storyDelayed, ...part } = space;
     if (credits) land.credits = this.credits(land.credits || {}, credits);
     return { mode: 'orbital', planet: land.planet, sides: land.sides, winner: land.winner, land, space: part };
@@ -224,6 +251,7 @@ export class OrbitGC {
   }
 
   dispose() {
+    if (this.game.world?.planetary === this) this.game.world.planetary = null;
     if (this.game.orbitalHold) this.game.orbitalHold = null;
     if (this.game.orbitalOutcome) this.game.orbitalOutcome = null;
     if (this.game.orbitalShelter) this.game.orbitalShelter = null;

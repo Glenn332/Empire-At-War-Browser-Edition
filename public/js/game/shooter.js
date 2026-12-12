@@ -1337,6 +1337,7 @@ export class Shooter {
     const C = this.conquest;
     if (!C) return;
     const P = C.pools.get(gid);
+    if (P) P.deployed = true;
     for (const m of q.mates ? q.mates.flatMap(x => x.members) : q.members)
       if (!C.byUnit.has(m)) {
         C.byUnit.set(m, gid);
@@ -1393,7 +1394,7 @@ export class Shooter {
       const k = this.ticketTeam(s);
       if (!teams.has(k)) continue;
       let n = cars.get(s) || 0;
-      for (const P of C.pools.values()) if (P.side === s) n += P.lives;
+      for (const pool of C.pools.values()) if (pool.side === s) n += w.planetary?.cutOff(s) ? pool.alive : pool.lives;
       sum.set(k, (sum.get(k) || 0) + n);
     }
     for (let s = 0; s < T.length; s++) if (sum.has(this.ticketTeam(s))) T[s] = sum.get(this.ticketTeam(s));
@@ -1407,6 +1408,7 @@ export class Shooter {
   }
 
   conquestClasses(side) {
+    if (this.world.planetary?.cutOff(side)) return [];
     const C = this.conquest,
       out = [];
     if (!C?.ready) return out;
@@ -1504,7 +1506,7 @@ export class Shooter {
     if (!C?.ready) return null;
     for (const P of C.pools.values()) {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
-      if (spare <= 0 || !P.units[0]) continue;
+      if (this.world.planetary?.cutOff(P.side) || spare <= 0 || !P.units[0]) continue;
       const units = this.poolUnits(P);
       for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) (out[P.side] ||= []).push([P.type.name, c.unit.name, spare, P.gid]);
     }
@@ -1516,6 +1518,7 @@ export class Shooter {
       cb = this.game.setup.campaign;
     if (!C?.ready || winner === null || winner === undefined) return false;
     const loser = winner === cb.attacker.side ? cb.defender.side : cb.attacker.side;
+    if (this.world.planetary?.cutOff(loser)) return false;
     for (const P of C.pools.values()) if (P.side === loser && P.lives > P.alive && this.points(loser).length) return true;
     return false;
   }
@@ -1525,9 +1528,11 @@ export class Shooter {
     if (!C?.ready || !out || !Array.isArray(out.alive)) return;
     const alive = new Set(out.alive);
     for (const P of C.pools.values()) {
-      if (P.lives > 0) alive.add(P.gid);
+      const stranded = this.world.planetary?.cutOff(P.side) && (P.deployed || !out.reserves?.includes(P.gid));
+      if (stranded ? P.alive > 0 : P.lives > 0) alive.add(P.gid);
       else alive.delete(P.gid);
     }
+    if (out.reserves) out.reserves = out.reserves.filter(id => !C.pools.get(id)?.deployed);
     out.alive = [...alive];
   }
 

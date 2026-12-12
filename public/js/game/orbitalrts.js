@@ -165,8 +165,17 @@ export class OrbitalRTS {
     };
   }
 
+  recallPending(side) {
+    for (const transport of this.game.world.transports) {
+      if (transport.side !== side || !transport.inOrbit) continue;
+      transport.recalled = true;
+      transport.inOrbit = false;
+      transport.craft.dead = true;
+    }
+  }
+
   launch(transport) {
-    if (this.failed) return;
+    if (this.failed || this.gc?.space || (this.gc && transport.side !== this.gc.attacker)) return;
     transport.inOrbit = true;
     transport.holder.visible = false;
     if (!this.drops) return this.pending.push(transport);
@@ -175,13 +184,15 @@ export class OrbitalRTS {
     const lost = () => {
       transport.craft.dead = true;
       transport.inOrbit = false;
-      if (transport.side === this.game.me) this.game.say('Reinforcement transport lost in orbit');
+      if (transport.side === this.game.me && !transport.recalled) this.game.say('Reinforcement transport lost in orbit');
     };
     const plan = this.drops.battle.plan.find(entry => entry.S.side === transport.side);
     const type = plan && this.drops.craftFor(db.type(transport.typeName), plan.faction);
     const craft = type && this.drops.spaceType(type);
     if (!craft) return queueMicrotask(land);
     const send = () => {
+      if (!transport.inOrbit) return;
+      if (this.gc?.space) return land();
       if (!this.gone && !this.drops.send(flight, transport.typeName, transport.hold, { land, lost })) land();
     };
     if (!this.loading.has(craft)) this.loading.set(craft, this.space.fetchArt([craft], false, false));

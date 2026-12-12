@@ -291,8 +291,10 @@ export class OrbitLink {
     this.syncPause();
     // (a fighter flown between the battles: every player's own, the host making the change in both battles for
     // the others, see orbitcraft.js; the squadrons sent down: the host's battles)
-    this.craft.frame(dt);
-    if (this.host) this.air.frame();
+    if (!this.gc?.surface && !this.gc?.space) {
+      this.craft.frame(dt);
+      if (this.host) this.air.frame();
+    }
     this.ride.frame(dt);
     this.entry.frame();
     this.cockpit.frame(dt);

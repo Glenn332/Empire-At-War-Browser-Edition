@@ -85,11 +85,11 @@ function landFieldCombatants(shooter, sides, skip = () => false) {
 export function landConquestRosters(shooter, sides, waiting = []) {
   const C = shooter.conquest,
     factions = shooter.game.factions,
-    pooled = unit => !!C?.byUnit.has(unit);
+    pooled = unit => !shooter.world?.planetary?.cutOff(unit.side) && !!C?.byUnit.has(unit);
   return sides.map(side => {
     const roster = landFieldCombatants(shooter, [side], pooled);
     for (const pool of C?.pools.values() || []) {
-      if (pool.side !== side || pool.lives <= 0) continue;
+      if (pool.side !== side || pool.lives <= 0 || shooter.world?.planetary?.cutOff(side)) continue;
       const soldiers = shooter.poolUnits(pool).filter(type => !shooter.isDummy(type));
       roster.push(...reserveCombatants(soldiers.slice(0, 1), Math.ceil(pool.lives / shooter.conquestMult()), factions[side], { pool, dead: false }));
     }

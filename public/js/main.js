@@ -98,7 +98,7 @@ import { storyTypes, scriptTypes } from './game/storyart.js';
 import { openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
 import { showRetreatLine } from './game/retreat.js';
-import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, campaignOutcome, tacticalCredits } from './game/spacecampaign.js';
+import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, tacticalCredits } from './game/spacecampaign.js';
 import { installTacticalBattle, superweaponMusic } from './game/tacticalbattle.js';
 import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
@@ -1775,14 +1775,14 @@ class Game {
   }
 
   campaignVictoryStep() {
-    // (an Orbital Battlefront's space battle: decided, it goes on for whoever is still up here, and its land
-    // battle ends the two together, see orbitgc.js)
+    // Preserve the verdict and treasury while the other front finishes.
     if (this.setup.orbitalSpace) {
       if (this.orbitalWin || this.over) return;
       const was = this.world.winner,
         outcome = campaignVictoryStep(this);
       if (!outcome) return;
-      this.orbitalWin = { team: this.world.winner, type: outcome.victoryType };
+      if (this.world.tacticalSessions) outcome.credits = this.tacticalCredits();
+      this.orbitalWin = outcome;
       this.world.winner = was;
       (window.parent.game?.orbitalRTS || window.parent.game?.shooter?.link)?.gc?.spaceDecided(outcome);
       return;
@@ -1793,13 +1793,8 @@ class Game {
     this.world.onEvent('gameover', { winner: this.world.winner, ready: true });
   }
 
-  // An Orbital Battlefront's space battle as it ends: its outcome now (what was lost after it was decided too),
-  // with what the treasuries spent up here.
   orbitalSpaceOutcome() {
-    if (!this.orbitalWin) return null;
-    const out = campaignOutcome(this, this.orbitalWin.team, this.orbitalWin.type);
-    if (this.world.tacticalSessions) out.credits = this.tacticalCredits();
-    return out;
+    return this.orbitalWin || null;
   }
 
   returnToGalaxy() {
@@ -1987,6 +1982,7 @@ class Game {
   }
 
   command(cmd) {
+    if (this.orbitalWin) return { why: 'The space battle is over' };
     if (this.observer) return null;
     if (this.spectator) {
       this.message('You are watching this battle.', 'bad');
@@ -2430,7 +2426,7 @@ class Game {
       this.spaceNet?.afterMirror(real);
       diag.lap('logic');
     } else if (this.lock) this.lockFrame(real);
-    else if (!this.paused && !this.tacticalMovies?.pausesMode) {
+    else if (!this.orbitalWin && !this.paused && !this.tacticalMovies?.pausesMode) {
       const w = this.world;
       this.settle();
       this.owed = Math.min((this.owed || 0) + real * this.speed, 4 * TICK);
@@ -2455,6 +2451,7 @@ class Game {
           this.spaceNet?.hostStep();
           this.midStep = false;
           this.owed -= TICK;
+          if (this.orbitalWin) break;
           continue;
         }
         w.updateSome(Math.ceil(w.units.length * Math.min(1, (this.owed + real * this.speed) / TICK)));
@@ -2463,7 +2460,7 @@ class Game {
       this.present(this.owed / TICK);
       diag.lap('logic');
     }
-    const storyDelta = this.paused || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
+    const storyDelta = this.orbitalWin || this.paused || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     this.scripts?.updateStory(storyDelta);
     this.tacticalCinematics?.update(storyDelta);
     this.tacticalMovies?.update(real, !!this.paused || (!!this.menus?.open && !this.setup.attract));

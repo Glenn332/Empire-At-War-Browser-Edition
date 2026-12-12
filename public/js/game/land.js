@@ -2673,6 +2673,7 @@ export class LandWorld {
   }
 
   cantReinforce(side, typeName, x, y, extraPop = 0) {
+    if (this.planetary?.cutOff(side)) return 'Orbit lost. Reinforcements cannot land.';
     const t = db.type(typeName);
     if (!t) return 'Unknown unit';
     if (this.popUsed(side) + extraPop + this.popOf(t) > this.popCap(side) && !this.shooter?.passesFieldCap(t))
@@ -3007,7 +3008,7 @@ export class LandWorld {
       hitRadius: Math.max(20, type.num('Select_Box_Scale', 90) * 0.3),
       captures: false,
       inaccuracy: type.tuples('Targeting_Fire_Inaccuracy').map(([c, v]) => [c.toUpperCase(), parseFloat(v)]),
-      builds: buildsFor(type, this.factions[side], this.campaign).filter(t => t.has('Company_Units') || isUpgrade(t)),
+      builds: this.productionOptions(type, side).filter(t => t.has('Company_Units') || isUpgrade(t)),
       queue: [],
       income: inc
         ? {
@@ -3196,6 +3197,18 @@ export class LandWorld {
     }
   }
 
+  productionOptions(type, side) {
+    const faction = this.factions[side];
+    const options = buildsFor(type, faction, this.campaign);
+    if (this.planetary && !this.shooter && side === this.campaignSides.defender) {
+      // Planetary defenders can train local companies at surviving factories.
+      for (const company of buildsFor(type, faction)) {
+        if (company.has('Company_Units') && !isHeroCompany(company) && !options.includes(company)) options.push(company);
+      }
+    }
+    return options;
+  }
+
   buy(u, type, side = u.side) {
     const why = this.cantBuy(u, type, side);
     if (why) return why;
@@ -3210,7 +3223,7 @@ export class LandWorld {
   }
 
   cantBuy(u, type, side = u.side) {
-    if (u.dead || !this.ally(u.side, side) || !buildsFor(u.type, this.factions[side], this.campaign).includes(type)) return 'Not sold here';
+    if (u.dead || !this.ally(u.side, side) || !this.productionOptions(u.type, side).includes(type)) return 'Not sold here';
     if (this.shooter && !isUpgrade(type)) return 'Units arrive by respawning';
     if (this.queueOf(side, type).length >= 5) return 'The queue is full';
     if (isHeroCompany(type)) {
@@ -3971,7 +3984,10 @@ export class LandWorld {
           this.grant(side, q.type);
           if (this.campaign && q.type.behaviors().has('DUMMY_UPGRADE'))
             (this.builtUpgrades ||= []).push({ type: q.type.name, owner: this.factions[side] });
-        } else this.ready[side].push(q.type);
+        } else {
+          this.ready[side].push(q.type);
+          this.onCompanyTrained?.(side, q.type);
+        }
         if (this.onReady) this.onReady(side, q.type);
       }
     });
@@ -4038,6 +4054,10 @@ export class LandWorld {
       ? await Promise.all(['LAND', 'TAKEOFF'].map(k => Promise.resolve(loadALA(animName(file, k))).catch(() => null)))
       : [null, null];
     await turn.ready;
+    if (pending && this.planetary?.cutOff(side)) {
+      unpend();
+      return null;
+    }
     if (!inst) {
       // what comes next takes turns of its own
       turn.done();

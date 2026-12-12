@@ -3259,31 +3259,26 @@ export class GalacticGame {
     return [side(b.attacker, 0), side(b.defender, 1)];
   }
 
-  // Orbital Battlefront in a galactic conquest: with it on, a battle the player fights at a planet with a surface
-  // to fight on is the space battle and the land battle at once (see orbitlink.js), whichever of the two started
-  // it: a fleet meeting the planet's defenders in orbit, or troops landing on a planet nobody holds in space any
-  // more. Raids and story battles keep their own battles.
-  orbitalWanted(b) {
-    // (in multiplayer the host's setting, from the lobby, the same on every machine)
-    const modes = this.galaxy.battleModes;
-    const on = modes?.orbital || (!this.net && modes?.rts);
-    if (!on || b.linked || b.raid) return false;
-    const pl = this.galaxy.planets[b.p];
-    return !!pl && !pl.background && surfaceReachable(pl) && !!pl.type.str('Land_Tactical_Map').trim() && !!pl.type.str('Space_Tactical_Map').trim();
+  // Combine an incoming fleet battle with an invasion only when the two sides
+  // are also opponents on the ground. A relief fleet fights for orbit alone.
+  orbitalWanted(battle) {
+    const galaxy = this.galaxy;
+    const modes = galaxy.battleModes;
+    if (!(modes?.orbital || (!this.net && modes?.rts)) || battle.linked || battle.raid || battle.mode !== 'space') return false;
+    const planet = galaxy.planets[battle.p];
+    return !!planet && planet.owner === battle.defender && planet.invasionEnabled !== false &&
+      !planet.background && surfaceReachable(planet) && !!planet.type.str('Land_Tactical_Map').trim() &&
+      !!planet.type.str('Space_Tactical_Map').trim() &&
+      [planet.garrison, planet.groundStructures].some(records => records.some(record => !record.dead && record.owner === battle.defender));
   }
 
-  // Every company the attacker has in orbit goes down to the surface battle (as each invasion's reinforcements
-  // do), the fleet's pathfinder (or its first company) leading; a battle begun in space notes that the planet's
-  // orbit was held when it began.
-  orbitalForces(b) {
-    b.orbital = true;
-    b.spaceHeld = b.mode === 'space';
-    if (b.mode !== 'space') return;
-    const g = this.galaxy,
-      records = this.battles.landRecords(invasionForces(g, b.p, b.attacker).map(u => u.gid)),
-      lead = records.find(r => r.pathfinder) || records[0];
-    b.records = records;
-    b.leads = lead ? [lead] : [];
+  orbitalForces(battle) {
+    const troops = invasionForces(this.galaxy, battle.p, battle.attacker);
+    const records = this.battles.landRecords(troops.map(unit => unit.gid)).filter(record => record && !record.dead && !record.raiding);
+    if (!records.length) return;
+    battle.orbital = true;
+    battle.records = records;
+    battle.leads = [records.find(record => record.pathfinder) || records[0]];
   }
 
   // Both battles' setups in one: the land battle's, the page's own, carrying the space battle's for the space game
@@ -3309,15 +3304,13 @@ export class GalacticGame {
     const rts = !!this.galaxy.battleModes?.rts && !this.net;
     space.spaceShooter = !rts;
     space.orbitalRTS = rts;
-    // In a land invasion the attacker already controls an undefended orbit, even with transports alone.
-    if (rts && mode === 'land') space.campaign.orbitSecured = true;
     space.orbitalSpace = true;
     // (started at once in its frame: the land battle's own briefing is the one the player sees)
     space.direct = true;
     land.shooter = !rts;
     land.orbitalRTS = rts;
     land.orbital = true;
-    land.campaign.orbital = { space, from: mode, spaceHeld: !!b.spaceHeld };
+    land.campaign.orbital = { space, from: mode };
     return land;
   }
 
@@ -3401,29 +3394,32 @@ export class GalacticGame {
     };
   }
 
-  // An Orbital Battlefront's result (see orbitgc.js): the space battle's part first (its losses, the station, the
-  // loser's retreat), then the surface battle's. The space part takes the fleets' ships apart, so the troops in the
-  // surface part are found again where their records are now; their transports were never in the space battle and
-  // come through it as they were. The battle's own credits, scripts and story records come back once, with the
-  // surface part.
-  applyOrbitalResult(r) {
-    const g = this.galaxy,
-      { space, land, mode, ...common } = r,
-      fleetId = gid => /^\d+:\d+$/.test(String(gid)),
-      recordOf = gid => {
-        const [fi, ui] = String(gid).split(':').map(Number);
-        return g.fleets[fi]?.units[ui] || null;
-      },
-      troops = (land?.participants || []).filter(fleetId),
-      kept = new Map([...troops, ...(land?.alive || []).filter(fleetId)].map(gid => [gid, recordOf(gid)]));
-    if (space) this.applyResult({ ...space, alive: [...(space.alive || []), ...troops] });
-    if (!land) return;
-    const where = rec => {
-        const fi = g.fleets.findIndex(f => f.units.includes(rec));
-        return fi >= 0 ? fi + ':' + g.fleets[fi].units.indexOf(rec) : null;
-      },
-      again = list => (list || []).map(gid => (kept.has(gid) ? kept.get(gid) && where(kept.get(gid)) : gid)).filter(Boolean);
-    this.applyResult({ ...land, ...common, alive: again(land.alive), participants: again(land.participants) });
+  // The space result removes ships and changes fleet indices. Keep company
+  // identities until the ground casualties and garrison have been settled.
+  applyOrbitalResult(result) {
+    const { space, land, mode, ...common } = result;
+    if (!land) return space && this.applyResult(space);
+    const galaxy = this.galaxy;
+    const companies = new Map();
+    for (const id of land.participants || []) {
+      const [fleetIndex, unitIndex] = id.split(':').map(Number);
+      const record = galaxy.fleets[fleetIndex]?.units[unitIndex];
+      if (record) companies.set(id, record);
+    }
+    if (space) {
+      this.applyResult({ ...space, deferRetreat: true, alive: [...(space.alive || []), ...companies.keys()] });
+    }
+    const currentIds = new Map();
+    galaxy.fleets.forEach((fleet, fleetIndex) => {
+      if (fleet.planet !== land.planet || fleet.leg) return;
+      fleet.units.forEach((record, unitIndex) => currentIds.set(record, fleetIndex + ':' + unitIndex));
+    });
+    const remap = (ids = []) => ids.map(id => companies.has(id) ? currentIds.get(companies.get(id)) : id).filter(Boolean);
+    this.applyResult({
+      ...land, ...common, orbitWinner: space?.winner,
+      alive: remap(land.alive), participants: remap(land.participants), reserves: remap(land.reserves)
+    });
+    if (space) this.battles.retreat(space.planet, space.sides[space.winner === 'attacker' ? 1 : 0]);
   }
 
   applyResult(r) {
@@ -3506,7 +3502,7 @@ export class GalacticGame {
       if (f.planet === r.planet && !f.leg) f.units = f.units.filter((u, ui) => alive.has(fi + ':' + ui) || !this.shipInBattle(u, f, r));
     });
     g.fleets = g.fleets.filter(f => f.units.length);
-    if ((r.victoryType === 11 || r.victoryType === 12) && r.sides)
+    if (!r.deferRetreat && (r.victoryType === 11 || r.victoryType === 12) && r.sides)
       this.battles.retreat(r.planet, r.winner === 'attacker' ? r.sides[1] : r.sides[0]);
     const stationOwner = pl.stationOwner || pl.owner,
       killer = r.sides?.find(o => o !== stationOwner) ?? null,

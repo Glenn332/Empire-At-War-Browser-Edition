@@ -100,6 +100,7 @@ export function factionRelated(owner, other, friendly) {
 }
 export function orbitBlockaded(g, p) {
   if (!p) return false;
+  if (p.station && p.stationOwner && p.stationOwner !== p.owner && !factionRelated(p.owner, p.stationOwner, true)) return true;
   for (const f of g.fleets) {
     if (f.planet !== p.index || f.leg || !f.units.some(u => !u.dead)) continue;
     return !f.owner || !p.owner || !factionRelated(p.owner, f.owner, true);

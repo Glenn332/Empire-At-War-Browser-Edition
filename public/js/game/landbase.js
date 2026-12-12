@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { buildsFor, isUpgrade, landUnit, landHealth } from './land.js';
+import { isUpgrade, landUnit, landHealth } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { categoryOf } from './projflight.js';
@@ -758,11 +758,13 @@ export function bombRunCharge(world, side) {
   return (world.time - start) / (ready - start) || 1;
 }
 export const canBomb = (world, side) =>
+  !world.planetary?.cutOff(side) &&
   !world.sidePlayers?.[side]?.bombingRunOff &&
   (orbitRunReady(world, side) || !!bombTicket(world, side)) &&
   !world.bombing.some(b => b.side === side && !b.flown);
 
 export function bombingRun(world, side, x, y) {
+  if (world.planetary?.cutOff(side)) return 'Orbit lost. Bombing runs unavailable.';
   const orbit = orbitRunReady(world, side) ? bombRunOf(world, side) : null,
     ticket = orbit ? null : bombTicket(world, side);
   if (!orbit && !ticket) return 'No bombing run available';
@@ -943,6 +945,7 @@ export function enableBombard(world, side, on = true, ship = null) {
   r.readyAt = world.time + bombardInterval();
 }
 export const bombardEnabled = (world, side) => {
+  if (world.planetary?.cutOff(side)) return false;
   const p = world.sidePlayers?.[side],
     r = world.orbitals && world.orbitals[side];
   if (p && p.bombardmentRemoved !== undefined) return !p.bombardmentRemoved;
@@ -1676,7 +1679,7 @@ export function tickCapturables(world) {
     }
     u.builds =
       pt.side >= 0 && pt.side < world.factions.length
-        ? buildsFor(u.type, world.factions[pt.side], world.campaign).filter(t => t.has('Company_Units') || isUpgrade(t))
+        ? world.productionOptions(u.type, pt.side).filter(t => t.has('Company_Units') || isUpgrade(t))
         : [];
   }
 }

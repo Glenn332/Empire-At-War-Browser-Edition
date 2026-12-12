@@ -88,6 +88,11 @@ export class PlanetaryOverview {
     if (this.hint.hidden !== hideHint) this.hint.hidden = hideHint;
     if (!this.open || performance.now() < this.nextDraw) return;
     this.nextDraw = performance.now() + 120;
+    const campaign = this.link.gc;
+    if (campaign) {
+      this.land.button.firstChild.textContent = campaign.label('Land', campaign.surface);
+      this.space.button.firstChild.textContent = campaign.label('Space', campaign.space);
+    }
     game.ui.drawRadar(this.land.canvas, this.land.radar);
     // The hidden space renderer skips its normal fog pass. Refresh the visibility grid
     // without drawing a 3D frame, including on the first look from the surface.

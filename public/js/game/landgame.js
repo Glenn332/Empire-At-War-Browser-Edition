@@ -3309,7 +3309,7 @@ export class LandGame {
     if (!scripted && !ai.wait && w.time >= (ai.next || 0) && !w.queues[side].units.length) {
       const sold = [];
       for (const u of mine)
-        for (const t of buildsFor(u.type, faction, w.campaign)) if (t.has('Company_Units') || isUpgrade(t)) sold.push([u, t]);
+        for (const t of w.productionOptions(u.type, side)) if (t.has('Company_Units') || isUpgrade(t)) sold.push([u, t]);
       const pick = (test, most) => {
         let n = Math.floor(simRandom() * (most + 1));
         const can = () => sold.filter(([u, t]) => test(t) && !w.cantBuy(u, t, side));
@@ -3396,7 +3396,11 @@ export class LandGame {
 
   stepEnd(dt) {
     const w = this.world;
-    tickGarrisons(w).catch(e => console.error('garrison', e));
+    if (w.planetary?.surface && !this.invasionVictory) {
+      w.planetary.close();
+      return;
+    }
+    if (!w.planetary?.surface) tickGarrisons(w).catch(e => console.error('garrison', e));
     if (this.setup.type === 'control') this.dominationStep(dt);
     if (this.invasionVictory && !this.over) {
       this.invasionVictory.left -= dt;
@@ -3496,12 +3500,14 @@ export class LandGame {
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
-    if (this.lock) this.lockFrame(real);
+    if (w.planetary?.surface && !this.lock && this.netRole !== 'client') {
+      if (dt > 0) this.stepEnd(dt);
+    } else if (this.lock) this.lockFrame(real);
     else if (this.netRole === 'client') {
       if (dt > 0) this.shooterNet?.clientStep(dt);
     } else if (dt > 0 && w.interp) {
       this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
-      while (this.acc >= LAND_TICK && !this.over) {
+      while (this.acc >= LAND_TICK && !this.over && !w.planetary?.surface) {
         w.update(LAND_TICK);
         this.cinematicTransports?.update();
         if (this.scripts) this.scripts.update(LAND_TICK);
@@ -4427,7 +4433,7 @@ export class LandGame {
   }
 
   canRetreat() {
-    return !!this.invasionBook && !this.spectator && !this.over && this.tacticalWinner === undefined;
+    return !!this.invasionBook && !this.world.planetary?.surface && !this.spectator && !this.over && this.tacticalWinner === undefined;
   }
   retreatClicked() {
     if (!this.canRetreat()) return;
@@ -4450,6 +4456,9 @@ export class LandGame {
       sides = [cb.attacker.side, cb.defender.side],
       game = this;
     const mine = side => w.units.filter(u => !u.dead && u.side === side);
+    const evacuationPoint = side =>
+      w.points.some(point => point.side >= 0 && w.ally(point.side, side) && point.type?.num('Reinforcement_Enabling_Radius', 0) > 0) ||
+      w.units.some(unit => !unit.dead && w.ally(unit.side, side) && unit.type.num('Reinforcement_Enabling_Radius', 0) > 0);
     return new RetreatCoordinator({
       prefix: 'Land',
       campaign: !!this.invasionBook,
@@ -4463,12 +4472,13 @@ export class LandGame {
       isSide: s => sides.includes(s),
       units: s => mine(s).filter(u => !u.structure),
       everything: mine,
-      blocker: s => (mine(s).some(u => hasRetreatPrevention(u.type)) ? 4 : 0),
-      retreatReachable: s =>
-        w.points.some(p => p.side >= 0 && w.ally(p.side, s) && p.type?.num('Reinforcement_Enabling_Radius', 0) > 0) ||
-        w.units.some(u => !u.dead && w.ally(u.side, s) && u.type.num('Reinforcement_Enabling_Radius', 0) > 0),
+      blocker: side => {
+        if (w.planetary && (!w.planetary.canEvacuate(side) || !evacuationPoint(side))) return 3;
+        return mine(side).some(unit => hasRetreatPrevention(unit.type)) ? 4 : 0;
+      },
+      retreatReachable: evacuationPoint,
       keptAnyway: u => !!u.type?.behaviors?.().has('TRANSPORT'),
-      blockaded: s => (cb.orbitOwners || []).some(o => String(o).toUpperCase() !== String(this.factions[s]).toUpperCase()),
+      blockaded: s => w.planetary?.space ? !w.planetary.canEvacuate(s) : (cb.orbitOwners || []).some(o => String(o).toUpperCase() !== String(this.factions[s]).toUpperCase()),
       isLocal: s => (this.setup.net ? !!this.players[s]?.human : s === this.me),
       begin: state => {
         w.retreatState = state;
@@ -4528,7 +4538,8 @@ export class LandGame {
     const book = this.invasionBook,
       sides = [cb.attacker.side, cb.defender.side],
       shooter = this.shooter?.conquest?.ready ? this.shooter : null,
-      rosters = shooter ? landConquestRosters(shooter, sides, book?.waiting || []) : landRosters(w, this.factions, sides, book?.waiting || []),
+      waiting = (book?.waiting || []).filter(record => !w.planetary?.cutOff(record.side)),
+      rosters = shooter ? landConquestRosters(shooter, sides, waiting) : landRosters(w, this.factions, sides, waiting),
       { winner, doomed } = resolveTactical(rosters, cb, { space: false });
     const lose = e => {
       if (e.pool) {
@@ -4557,7 +4568,7 @@ export class LandGame {
     if (side < 0) return false;
     this.tacticalStory.disableDepth = 0;
     if (this.tacticalWinner !== undefined) return true;
-    if (this.orbitalRTS?.gc && this.orbitalHeld(side)) return true;
+    if (this.setup.orbital && this.orbitalHeld(side)) return true;
     this.world.winner = this.teams[side];
     this.end(this.world.winner === this.myTeam, { frames: suppress ? 30 : 210, suppress });
     return true;

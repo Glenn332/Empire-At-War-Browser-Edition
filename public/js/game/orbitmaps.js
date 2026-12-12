@@ -205,6 +205,11 @@ export class OrbitMaps {
   }
 
   updateTickets() {
+    const campaign = this.link.gc;
+    if (campaign) {
+      this.surfaceTickets.previousElementSibling.textContent = campaign.label('Surface battle', campaign.surface);
+      this.spaceTickets.previousElementSibling.textContent = campaign.label('Space battle', campaign.space);
+    }
     this.shooter.drawTickets(this.surfaceTickets);
     const space = this.link.space?.spaceShooter,
       totals = space?.tickets();
