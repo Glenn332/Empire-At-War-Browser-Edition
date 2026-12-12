@@ -351,6 +351,16 @@ export class Lobby {
   find(id) {
     return this.sockets().find(s => s.a.id === id);
   }
+  recipients(sender, destination) {
+    // Individual messages also carry admission replies. Group delivery only reaches admitted guests.
+    if (destination !== '*' && !Array.isArray(destination)) return [this.find(destination)].filter(Boolean);
+    let selected = null;
+    if (destination !== '*') {
+      if (!destination.length || destination.length > MAX_PEERS || !destination.every(id => Number.isSafeInteger(id) && id > 0)) return [];
+      selected = new Set(destination);
+    }
+    return this.sockets().filter(player => player.ws !== sender && !player.a.pending && (!selected || selected.has(player.a.id)));
+  }
   send(ws, msg) {
     try {
       ws.send(JSON.stringify(msg));
@@ -482,7 +492,7 @@ export class Lobby {
     countLobbyEvent(resume !== null ? 'resumes' : role === 'host' ? 'rooms' : 'joins');
     if (!credentials) this.ctx.acceptWebSocket(socket);
     socket.serializeAttachment({ id, role, name, ip, gated, pending, at: Date.now() });
-    this.send(socket, { t: 'welcome', id, token, resumed: resume !== null });
+    this.send(socket, { t: 'welcome', id, token, resumed: resume !== null, relayGroups: role === 'host' });
     if (host && resume === null) this.send(host.ws, { t: 'join', id, name });
   }
 
@@ -530,9 +540,7 @@ export class Lobby {
     if (msg.t === 'to') {
       if (me.role !== 'host' && msg.to !== 0) return;
       if (!this.relay.accept(ws, me, msg.d, raw)) return;
-      const recipients = msg.to === '*'
-        ? this.sockets().filter(player => player.ws !== ws && !player.a.pending)
-        : [this.find(msg.to)].filter(Boolean);
+      const recipients = this.recipients(ws, msg.to);
       if (!recipients.length) return;
       const frame = JSON.stringify({ t: 'from', from: me.id, d: msg.d });
       if (!this.relay.forward(me, msg.d, frame, recipients.length)) {

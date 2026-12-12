@@ -310,14 +310,14 @@ class Link {
 
   send(msg) {
     if (this.mode === 'closed') return;
-    const s = JSON.stringify(msg);
-    if (s.length <= PART) {
-      this.sendText(s);
-      return;
-    }
-    const id = ++this.session.parts,
-      n = Math.ceil(s.length / PART);
-    for (let i = 0; i < n; i++) this.sendText(JSON.stringify({ _part: id, i, n, s: s.slice(i * PART, (i + 1) * PART) }));
+    this.sendEncoded(JSON.stringify(msg));
+  }
+
+  sendEncoded(text) {
+    if (text.length <= PART) return this.sendText(text);
+    const id = ++this.session.parts;
+    const count = Math.ceil(text.length / PART);
+    for (let i = 0; i < count; i++) this.sendText(JSON.stringify({ _part: id, i, n: count, s: text.slice(i * PART, (i + 1) * PART) }));
   }
 
   sendText(text) {
@@ -366,6 +366,7 @@ export class NetSession extends Emitter {
     super();
     this.links = new Map();
     this.transfers = new RelayQueue(this);
+    this.relayGroups = false;
     this.id = null;
     this.host = false;
     this.parts = 0;
@@ -410,6 +411,7 @@ export class NetSession extends Emitter {
         const first = this.id === null;
         this.connected = true;
         this.id = msg.id;
+        this.relayGroups = this.host && msg.relayGroups === true;
         this.#token = msg.token;
         this.retries = 0;
         this.ping?.stop();
@@ -573,8 +575,22 @@ export class NetSession extends Emitter {
   sendFast(peer, msg) {
     this.links.get(peer)?.sendFast(msg);
   }
-  broadcast(msg, except = null) {
-    for (const [p, l] of this.links) if (p !== except && (!this.gated || this.admitted.has(p))) l.send(msg);
+  broadcast(message, except = null) {
+    // Only group live relay links. A queued transfer must finish before the next order for that peer.
+    const group = this.relayGroups && this.connected && this.ws?.readyState === 1;
+    let text, recipients;
+    for (const [peer, link] of this.links) {
+      if (peer === except || (this.gated && !this.admitted.has(peer)) || link.mode === 'closed') continue;
+      if (!group) {
+        link.send(message);
+        continue;
+      }
+      text ??= JSON.stringify(message);
+      if (text.length <= PART && link.mode === 'relay' && !this.transfers.has(peer)) {
+        (recipients ||= []).push(peer);
+      } else link.sendEncoded(text);
+    }
+    if (recipients) this.out({ t: 'to', to: recipients.length === 1 ? recipients[0] : recipients, d: { m: text } });
   }
 
   // the host let this peer in (right game, right password, a seat): from now on it hears and is heard

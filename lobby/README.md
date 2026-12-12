@@ -26,7 +26,9 @@ Use HTTPS for custom services. Plain HTTP is supported only on localhost and 127
   Invocation logs are disabled. Keep request URLs, player information and message bodies out of logs.
 - Watch `rooms`, `joins`, `resumes`, `admissions`, `deliveries` and `waitingBytes`, `playBytes`,
   `transferBytes`. Bytes count each recipient of a relay message. Direct connections bypass these
-  counters. Check `senderLimit`, `hallLimit`, `pendingRejected` and `sendError` when investigating interruptions.
+  counters. The Worker advertises relayGroups to hosts. Shared turns use one host message with
+  a list of relay recipients. Every delivered copy counts toward the room budget. Split transfers
+  and messages queued behind them keep their per-player pacing. Older Workers use individual sends. Check `senderLimit`, `hallLimit`, `pendingRejected` and `sendError` when investigating interruptions.
 - Before enabling production enforcement, check `waitingLimit`, `playLimit` and `transferLimit`
   during full rooms, large mod saves, resyncs, hot joins and reconnects. Tune the allowances in
   `src/relay.js` if normal games reach them. In enforcement mode a room overrun closes the sending

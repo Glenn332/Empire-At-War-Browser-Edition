@@ -100,4 +100,55 @@ try {
 } finally {
   console.log = originalLog;
 }
+// A full room at ten turns a second used to run out of host messages in under a minute.
+{
+  const session = new NetSession();
+  const room = new RelayBudget(true);
+  session.host = session.gated = session.connected = true;
+  const peers = Array.from({ length: 99 }, (_, index) => index + 1);
+  for (const peer of peers) {
+    session.control({ t: 'join', id: peer });
+    clearTimeout(session.waits.get(peer));
+    session.admitted.add(peer);
+  }
+  const frames = [];
+  session.ws = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(raw) {
+      const packet = JSON.parse(raw);
+      const recipients = Array.isArray(packet.to) ? packet.to.length : 1;
+      const frame = JSON.stringify({ t: 'from', from: 0, d: packet.d });
+      assert.ok(room.accept(this, host, packet.d, raw));
+      assert.ok(room.forward(host, packet.d, frame, recipients));
+      frames.push(packet);
+    }
+  };
+  const turn = { k: 'turn', n: 0, cmds: [] };
+  session.broadcast(turn);
+  assert.equal(frames.length, peers.length, 'older lobby receives individual messages');
+  frames.length = 0;
+  session.relayGroups = true;
+  for (let i = 0; i < 600; i++) {
+    now += 100;
+    session.broadcast({ ...turn, n: i });
+    assert.deepEqual(frames[i].to, peers);
+  }
+  assert.equal(frames.length, 600, 'one host frame per turn');
+  frames.length = 0;
+  const direct = [];
+  Object.assign(session.links.get(1), { mode: 'direct', dc: { readyState: 'open', send: text => direct.push(JSON.parse(text)) } });
+  session.admitted.delete(2);
+  session.ws.bufferedAmount = 5000000;
+  session.send(3, { k: 'save', data: 'a'.repeat(24000) });
+  session.broadcast(turn, 4);
+  assert.deepEqual(direct, [turn]);
+  assert.equal(frames.length, 1);
+  assert.deepEqual(frames[0].to, peers.slice(4), 'exclude direct, pending, queued and excepted peers');
+  session.ws.bufferedAmount = 0;
+  session.transfers.flush();
+  assert.deepEqual(frames.slice(1).map(packet => packet.to), [3, 3, 3]);
+  assert.deepEqual(JSON.parse(frames.at(-1).d.m), turn, 'the turn follows both save fragments');
+  session.transfers.clear();
+}
 console.log('relay budgets ok');

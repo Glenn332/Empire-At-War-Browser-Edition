@@ -331,6 +331,28 @@ const socketOf = async p => {
   await send(returningHost, { t: 'to', to: '*', d: { m: 'broadcast' } });
   assert.equal(returningPlayer.sent.at(-1).d.m, 'broadcast');
   assert.equal(second.sent.length, 1);
+
+  assert.equal(returningHost.sent[0].relayGroups, true);
+  const third = await connect('role=join');
+  const fourth = await connect('role=join');
+  const thirdId = third.sent[0].id;
+  await send(returningHost, { t: 'admit', id: thirdId });
+  await send(returningHost, { t: 'admit', id: fourth.sent[0].id });
+  const targets = [id, thirdId, id, second.sent[0].id, 999];
+  const group = { t: 'to', to: targets, d: { m: 'shared turn' } };
+  const deliveries = socket => socket.sent.filter(message => message.d?.m === 'shared turn').length;
+  await send(returningPlayer, group);
+  assert.equal(deliveries(third), 0, 'only a host can forward to a group');
+  room.relay.play.messages = room.relay.play.maximumMessages;
+  await send(returningHost, group);
+  assert.equal(deliveries(returningPlayer), 1, 'a repeated ID receives one copy');
+  assert.equal(deliveries(third), 1);
+  assert.equal(deliveries(second), 0, 'pending player');
+  assert.equal(deliveries(fourth), 0, 'admitted player outside the group');
+  assert.equal(deliveries(player), 0, 'replaced socket');
+  assert.equal(room.relay.play.messages, room.relay.play.maximumMessages - 2, 'charge each delivered copy');
+  for (const to of [[id, 0], [id, null], [id, '2'], Array(109).fill(id)]) await send(returningHost, { ...group, to });
+  assert.equal(deliveries(returningPlayer), 1);
 }
 // Owner and reconnect secrets are exchanged only inside the socket. A token is replaced atomically.
 {
