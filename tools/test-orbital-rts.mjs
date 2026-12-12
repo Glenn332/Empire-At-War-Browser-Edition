@@ -51,28 +51,46 @@ const saved = snapshotGalaxy(galaxy);
 applyGalaxy(galaxy, saved);
 applyGroundAutoResolve(galaxy, { restore: saved, options: { battleModes: {} } });
 assert.equal(game.orbitalWanted(game.battle), true);
+const company = [...db.types.values()].find(
+  type => type.has('Company_Transport_Unit') && type.has('Company_Units') && type.list('Affiliation').includes('Rebel')
+);
+const { companyTransport } = await import('../public/js/game/invasion.js');
+galaxy.fleets.push({ planet: planet.index, owner: game.me, path: [], units: [{ type: companyTransport(company), carries: company, owner: game.me }] });
+const { MpBattles } = await import('../public/js/game/galacticmpbattle.js');
+const { runCommand } = await import('../public/js/game/galacticnet.js');
+game.net = { lock: { hostPlayer: 0 } };
+game.setup.net = { me: 0, session: {} };
+game.setup.players = ['Rebel', 'Empire'].map((faction, peer) => ({ faction, peer, human: true }));
+game.isHuman = faction => game.setup.players.some(player => player.faction === faction);
+game.playable = () => true;
+game.playerName = faction => faction;
+game.actingPid = 1;
+runCommand(game, 'Empire', { c: 'battleModes', modes: { orbital: true } });
+assert.equal(galaxy.battleModes.rts, true);
+game.actingPid = 0;
+runCommand(game, 'Rebel', { c: 'battleModes', modes: { orbital: true } });
+assert.equal(galaxy.battleModes.rts, false);
+runCommand(game, 'Rebel', { c: 'battleModes', modes: { rts: true } });
+assert.equal(game.orbitalWanted(game.battle), true);
 game.orbitalForces(game.battle);
-const land = game.battleSetup();
+new MpBattles(game).begin(game.battle);
+const land = game.battle.setup;
+assert.equal(land.net.me, 0);
+assert.ok(!land.shooterNet && !land.orbitalNet);
 const orbit = orbitalSpaceSetup(land);
 assert.equal(land.orbitalRTS, true);
 assert.equal(land.shooter, false);
 assert.equal(orbit.spaceShooter, false);
+assert.deepEqual(orbit.players.map(player => player.peer), [0, 1]);
+assert.deepEqual(land.players.map(player => player.peer), [0, 1]);
+assert.notEqual(land.seed, orbit.seed);
 assert.equal(orbit.spaceWorker, false);
 assert.equal(orbit.campaign.planet, planet.index);
-game.battle.mode = 'land';
-const cleared = game.battleSetup().campaign.orbital.space;
-const { campaignCheck } = await import('../public/js/game/spacecampaign.js');
-let victor;
-campaignCheck({
-  setup: cleared,
-  world: { teams: ['invader', 'defender'], units: [], squads: [] },
-  tacticalVictory: {
-    request: team => {
-      victor = team;
-    }
-  }
-});
-assert.equal(victor, 'invader');
+const invasion = game.battle;
+game.battle = { ...invasion, mode: 'land', orbital: false };
+assert.equal(game.orbitalWanted(game.battle), false);
+assert.ok(!game.landBattleSetup().orbitalRTS);
+game.battle = invasion;
 galaxy.battleModes = { orbital: true };
 const battlefront = game.battleSetup();
 assert.ok(battlefront.shooter && battlefront.campaign.orbital.space.spaceShooter);
@@ -90,9 +108,6 @@ const link = new OrbitalRTS(surface);
 const space = new World({ scene: new THREE.Scene(), map: { playMin: [-4000, -4000], playMax: [4000, 4000] } });
 for (const [index, faction] of surface.factions.entries()) space.addPlayer(new Player(index, space.addTeam(new Team(index, faction))));
 link.frame = { contentWindow: { addEventListener() {} } };
-const company = [...db.types.values()].find(
-  type => type.has('Company_Transport_Unit') && type.has('Company_Units') && type.list('Affiliation').includes('Rebel')
-);
 const shuttle = () => ({ side: 0, x: 800, y: 1200, hold: 0, typeName: company.name, craft: { squad: {} }, holder: { visible: true } });
 const { tacticalKeys, keysOf } = await import('../public/js/game/keybinds.js');
 assert.deepEqual(keysOf('ORBITAL_MAP'), ['KeyM']);
@@ -139,11 +154,27 @@ for (const inSpace of [true, false]) {
   assert.equal(link.overview.open, false);
 }
 delete link.overview;
+// Loading a transport can delay a tick, but only the simulation can launch it.
+surface.lock = {};
+link.space.settle = () => {};
+link.space.artHeld = () => false;
+let finishLoading;
+link.companies.loading.clear();
+link.space.fetchArt = () => new Promise(resolve => { finishLoading = resolve; });
+const waiting = shuttle();
+surface.world.orbitalLaunch(waiting);
+assert.equal(link.prepareTick(), false);
+finishLoading();
+await Promise.resolve();
+assert.equal(link.drops.drops.length, 0);
+assert.ok(link.prepareTick());
+assert.equal(link.drops.drops[0].F.o, waiting);
 const results = [];
 surface.end = won => results.push(won);
 link.decided(true, false);
+assert.ok(!waiting.inOrbit);
 assert.deepEqual(results, []);
 link.decided(false, true);
 assert.deepEqual(results, [true]);
 assert.match(link.title, /Land won .* Space lost/);
-console.log('Campaign choices, save restoration, paired setups, shuttle arrival and loss passed');
+console.log('Campaign choices, paired setups, shuttle arrival, loading and loss passed');

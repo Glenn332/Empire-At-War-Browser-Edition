@@ -208,8 +208,17 @@ export const GAME_TYPES = [
     desc: '',
     fallback: 'Planetary Battlefront',
     about: 'Fight in space and on the surface in one Battlefront match. Double-click friendly units to take control or open the map to give orders.'
+  },
+  {
+    id: 7,
+    type: 'planetaryRTS',
+    text: '',
+    desc: '',
+    fallback: 'Planetary',
+    about: 'Command land and space forces in one RTS match. Switch fronts independently while both battles continue.'
   }
 ];
+const planetaryType = type => type === 'planetary' || type === 'planetaryRTS';
 const gameType = t => GAME_TYPES.find(g => g.type === t) || GAME_TYPES[2];
 // Game data (the stock text or a mod's) may mark a game type as not supported, as the original multiplayer did for
 // campaigns. This engine runs every type it lists, so such a note is left out of the name and such a description is
@@ -860,7 +869,7 @@ async function campaignOptions(st, campaign) {
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
     hotJoinBox(dlg, st);
     popCapSliders(dlg, st);
-    battleChecks(dlg, st, undefined, true, true);
+    battleChecks(dlg, st);
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
     dlg.enable(id, custom);
@@ -1103,7 +1112,7 @@ async function openStaging(args) {
     mapFile:
       type0 === 'campaign'
         ? campaigns[0]?.name
-        : type0 === 'land' || type0 === 'planetary'
+        : type0 === 'land' || planetaryType(type0)
           ? landMaps[0]
           : type0 === 'control'
             ? landMaps.find(controlMap) || landMaps[0]
@@ -1194,7 +1203,7 @@ async function openStaging(args) {
     name: st.name,
     host: name,
     map: st.mapFile,
-    mode: campaign() ? 'galactic' : ['control', 'planetary'].includes(st.type) ? st.type : isLand(st.mapFile) ? 'land' : 'space',
+    mode: campaign() ? 'galactic' : st.type === 'control' || planetaryType(st.type) ? st.type : isLand(st.mapFile) ? 'land' : 'space',
     locked: !!password,
     players: humans().length,
     slots: slots.filter(s => s.kind === 'human' || s.kind === 'open').length,
@@ -1231,7 +1240,7 @@ async function openStaging(args) {
     for (const s of slots) if (s.peer !== 0) s.ready = false;
   };
   const spaceTeams = () => !campaign() && !isLand(st.mapFile);
-  const hotjoinOn = () => !!st.hotjoin;
+  const hotjoinOn = () => st.type !== 'planetaryRTS' && !!st.hotjoin;
   const teamCount = () => (spaceTeams() ? MAX_TEAMS : 2);
   const usedTeams = () =>
     [...new Set(slots.filter(s => s.kind !== 'closed' && s.kind !== 'open' && s.team !== SPECTATOR_TEAM).map(s => s.team))].sort(
@@ -1542,7 +1551,7 @@ async function openStaging(args) {
     const used = usedTeams();
     starts.show(m, key, { teams }, team => st.teamFactions?.[isDynamic(m) ? (used[team] ?? team) : team]);
   };
-  dlg.enable('IDC_LOAD_GAME', host);
+  dlg.enable('IDC_LOAD_GAME', host && st.type !== 'planetaryRTS');
   for (const id of ['IDC_STAGING_MAP_LIST', 'IDC_SELECT_OFFICIAL_MAPS', 'IDC_SELECT_CUSTOM_MAPS']) dlg.show(id, host);
   for (const id of ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT']) dlg.show(id, !host);
   if (!host) dlg.enable('IDC_SELECT_OPTIONS', false);
@@ -1559,7 +1568,7 @@ async function openStaging(args) {
       const P = pool();
       return campaign()
         ? campaigns.map(c => ({ key: c.name, name: c.label, label: c.label })).sort(byName)
-        : st.type === 'land' || st.type === 'planetary'
+        : st.type === 'land' || planetaryType(st.type)
           ? P.land.map(row).sort(byName)
           : st.type === 'control'
             ? P.land.filter(controlMap).map(row).sort(byName)
@@ -1759,8 +1768,9 @@ async function openStaging(args) {
             ['Fog of War', st.fog ? yes : no]
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      rows.push(['Battlefront mode', st.type === 'planetary' ? 'Planetary' : st.shooter ? yes : no]);
-      rows.push(['Hot join', st.hotjoin ? yes : no]);
+      if (st.type === 'planetaryRTS') rows.push(['Game type', typeLabel(st.type)]);
+      else rows.push(['Battlefront mode', st.type === 'planetary' ? 'Planetary' : st.shooter ? yes : no]);
+      rows.push(['Hot join', hotjoinOn() ? yes : no]);
       rows.push(['Cheats', st.cheats ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
@@ -1836,7 +1846,7 @@ async function openStaging(args) {
   });
   dlg.show('IDC_LOAD_GAME', true);
   dlg.on('IDC_LOAD_GAME', async () => {
-    if (!host) return;
+    if (!host || st.type === 'planetaryRTS') return;
     const id = await pickSave(st.type, text => addChat('', text));
     if (id) useSave(id);
   });
@@ -1969,10 +1979,10 @@ async function openStaging(args) {
       return;
     }
     note.textContent = '';
-    const planetary = st.type === 'planetary';
+    const planetary = planetaryType(st.type);
     const spaceMap = planetary && pairedSpaceMap(st.mapFile, [...maps, ...customMaps.space]);
     if (planetary && (!spaceMap || !isLand(st.mapFile))) {
-      note.textContent = 'Planetary Battlefront needs both a surface and a space map.';
+      note.textContent = 'Planetary needs both a surface and a space map.';
       return;
     }
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
@@ -1987,9 +1997,11 @@ async function openStaging(args) {
       teamFactions: used.map(t => st.teamFactions[t]),
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
-      ...(planetary
-        ? { shooter: true, orbital: true, spaceMap, craftScale: hostCraftScale() }
-        : st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
+      ...(st.type === 'planetaryRTS'
+        ? { orbital: true, orbitalRTS: true, spaceMap, spaceWorker: false }
+        : planetary
+          ? { shooter: true, orbital: true, spaceMap, craftScale: hostCraftScale() }
+          : st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
       // the host keeps the game open: players take the open seats while the battle runs
       ...(hotjoinOn() ? { hotjoin: true } : {}),
       // the host lets every player use the console cheats

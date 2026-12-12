@@ -532,7 +532,7 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
     gun.onclick = null;
     gun.style.pointerEvents = 'none';
   }
-  if (multiplayer) dlg.el.appendChild(gun);
+  if (multiplayer && st.type !== 'planetaryRTS') dlg.el.appendChild(gun);
   if (hot) {
     hot.style.top = parseFloat(gun.style.top) + 30 + 'px';
     hot.lastChild.textContent = 'Hot join';
@@ -541,7 +541,7 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
       st.hotjoin = !st.hotjoin;
       showHot();
     };
-    dlg.el.appendChild(hot);
+    if (st.type !== 'planetaryRTS') dlg.el.appendChild(hot);
     showHot();
   }
   // multiplayer: the host may let every player use the console cheats

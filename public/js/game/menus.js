@@ -968,7 +968,7 @@ export class Menus {
     const mayChange = !g.net || !!g.net.host;
     const st = { landPopCap: galaxy.landPopCap || 0, spacePopCap: galaxy.spacePopCap || 0 };
     st.battleModes = galaxy.battleModes;
-    battleChecks(dlg, st, modes => g.order({ c: 'battleModes', modes }), mayChange, !!g.net);
+    battleChecks(dlg, st, modes => g.order({ c: 'battleModes', modes }), mayChange);
     let sent = { ...st },
       timer = 0;
     // one order per settled value, not one per step of a drag

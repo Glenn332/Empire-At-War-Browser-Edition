@@ -460,9 +460,21 @@ export class LandGame {
     return r;
   }
   execute(pid, cmd) {
+    const planetary = this.orbitalRTS;
+    if (cmd.c === 'spaceOrder') {
+      if (!planetary?.space || planetary.spaceFinished) return;
+      const player = planetary.world.players[pid];
+      if (player && typeof cmd.order?.c === 'string') return planetary.lib.execute(planetary.world, player, cmd.order);
+      return;
+    }
+    if (planetary?.landFinished && cmd.c !== 'left') return;
     return executeLand(this, pid, cmd);
   }
   commandResult(cmd, r) {
+    if (cmd.c === 'spaceOrder') {
+      if (r) this.orbitalRTS.space.commandResult(cmd.order, r);
+      return;
+    }
     if (!r || !r.why) return;
     if (r.soft) {
       this.say(r.why);
@@ -532,6 +544,18 @@ export class LandGame {
       mixInt(u32[1]);
     };
     mix(w.time);
+    const planetary = this.orbitalRTS;
+    if (planetary?.space) {
+      mixInt(planetary.lib.stateHash(planetary.world));
+      mixInt(planetary.spaceFinished);
+      mixInt(planetary.landFinished);
+      for (const drop of planetary.drops.drops) {
+        mixInt(drop.unit?.id);
+        mixInt(drop.F.side);
+        mix(drop.t);
+        mix(drop.wait);
+      }
+    }
     for (const x of simRandomState()) mixInt(x);
     for (const c of w.credits) mix(c);
     mixInt(w.units.length);
@@ -564,6 +588,12 @@ export class LandGame {
     return true;
   }
   takeOver(p, pid) {
+    const space = this.orbitalRTS?.space;
+    if (space && !this.orbitalRTS.spaceFinished) {
+      const player = space.world.players[pid];
+      space.takeOver(player);
+      player.left = true;
+    }
     const cfg = this.players[pid];
     if (!cfg || !cfg.human || this.world.beaten.has(this.teams[pid])) return false;
     cfg.human = false;
@@ -625,6 +655,7 @@ export class LandGame {
     box.focus();
   }
   chatLine(from, text, team, mine) {
+    if (this.orbitalRTS?.inSpace) return this.orbitalRTS.space.chatLine(from, text, team, mine);
     if (!from) return;
     this.say(chatText(from, text, team), 'chat', from.color || '');
     if (!mine) this.audio.play('GUI_Common_Chat_Receive');
@@ -636,9 +667,24 @@ export class LandGame {
     await Promise.all(this.freeStoreJobs || []);
     this.speed = 1;
     this.lock = new Lockstep(this, this.setup.net);
+    if (this.orbitalRTS) {
+      // A single-front snapshot cannot resume a paired battle.
+      this.lock.noResync = true;
+      return;
+    }
+    await this.startLockstep();
+  }
+
+  async startLockstep() {
     this.progress('Waiting for the other players', 1);
     await this.lock.ready();
-    if (globalThis.autofireDefault) this.command({ c: 'autofire', on: true });
+    const planetary = this.orbitalRTS;
+    if (this.lock.spaceUnavailable) planetary?.fail();
+    else if (planetary) planetary.companies.connect(planetary.drops);
+    if (globalThis.autofireDefault && !this.spectator) {
+      this.command({ c: 'autofire', on: true });
+      planetary?.space?.command({ c: 'autofire', on: true });
+    }
     this.missTicker = ticker(1000 / 30, () => {
       if (this.over) {
         this.missTicker.stop();
@@ -653,6 +699,7 @@ export class LandGame {
   }
 
   lockFrame(real) {
+    if (this.orbitalRTS && !this.begun) return;
     const lock = this.lock;
     const behind = lock.behind();
     if (this.paused) this.owed = 0;
@@ -679,18 +726,27 @@ export class LandGame {
       // a company or transport the last tick asked for is still loading: it must come in before the next tick on
       // every machine, so no tick runs until it is placed (World.spawnTurn)
       const loading = () => w.spawnsPending > 0 && ((lock.blocked = 'loading arriving units'), true);
-      while (!this.over && this.owed >= LAND_TICK && !loading() && lock.step()) {
+      const planetary = this.orbitalRTS?.space ? this.orbitalRTS : null;
+      while (!this.over && this.owed >= LAND_TICK && !loading()) {
+        if (planetary && !planetary.prepareTick()) {
+          lock.blocked = 'waiting for space battle';
+          break;
+        }
+        if (!lock.step()) break;
         if (this.paused) {
           this.owed = 0;
           break;
         }
-        w.update(LAND_TICK);
-        this.cinematicTransports?.update();
-        if (this.scripts) this.scripts.update(LAND_TICK);
-        this.landRetreat?.step(LAND_TICK);
-        this.stepCommanders(LAND_TICK);
-        this.stepEnd(LAND_TICK);
-        this.scripts?.host.updateStory(LAND_TICK);
+        planetary?.stepSpace(LAND_TICK);
+        if (!planetary?.landFinished) {
+          w.update(LAND_TICK);
+          this.cinematicTransports?.update();
+          if (this.scripts) this.scripts.update(LAND_TICK);
+          this.landRetreat?.step(LAND_TICK);
+          this.stepCommanders(LAND_TICK);
+          this.stepEnd(LAND_TICK);
+          this.scripts?.host.updateStory(LAND_TICK);
+        } else if (planetary.gc) this.stepEnd(LAND_TICK);
         lock.stepped();
         this.owed -= LAND_TICK;
         await nextTask();
@@ -1349,6 +1405,7 @@ export class LandGame {
     if (spaceReady) {
       await spaceReady;
       if (this.modeSuspended) return;
+      if (this.lock) await this.startLockstep();
     }
     if (!setup.attract) hideSplash();
     $('loading').classList.add('hidden');
@@ -3423,6 +3480,8 @@ export class LandGame {
         // buildings still standing don't keep the battle going.
         if (!this.orbitalHeld(this.teams.indexOf(w.winner))) this.end(w.winner === this.myTeam);
       }
+    } else if (this.lock && this.orbitalRTS?.space) {
+      if (w.winner !== undefined) this.orbitalRTS.decided(false, w.winner === this.myTeam);
     } else if (this.observer) {
       if (!this.over && w.winner !== undefined) {
         this.spectatorView?.followTeam(w.winner);

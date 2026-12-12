@@ -16,7 +16,8 @@ export function orbitalSpaceSetup(setup) {
     popCap,
     fog,
     preBuilt,
-    spectate
+    spectate,
+    ...(setup.net ? { seed: (setup.seed ^ 0x5bd1e995) >>> 0, cheats: setup.cheats, spectatorNames: setup.spectatorNames } : {})
   };
   // The transports are part of the live space world, so their orders run on its simulation thread.
   return { ...battle, direct: true, spaceWorker: false, orbitalSpace: true, orbitalRTS: true, spaceShooter: false };
@@ -84,7 +85,7 @@ export class OrbitalRTS {
     this.frame.contentWindow.addEventListener('keydown', this.key, true);
     this.last = this.world.time;
     this.drops = new OrbitDrops(this.dropBattle());
-    this.companies.connect(this.drops);
+    if (!this.game.lock) this.companies.connect(this.drops);
     clearTimeout(this.timer);
     this.ready = true;
     this.loaded?.();
@@ -132,6 +133,11 @@ export class OrbitalRTS {
       this.space.paused = true;
       return;
     }
+    if (this.game.lock) {
+      this.space.paused = this.game.paused;
+      this.space.speed = this.game.speed;
+      return;
+    }
     const active = this.inSpace ? this.space : this.game;
     const background = this.inSpace ? this.game : this.space;
     background.paused = active.paused;
@@ -139,6 +145,30 @@ export class OrbitalRTS {
     const elapsed = this.world.time - this.last;
     this.last = this.world.time;
     if (elapsed > 0) this.drops.step(elapsed);
+  }
+
+  get spaceFinished() {
+    return !!this.gc?.space || this.orbit !== undefined;
+  }
+
+  get landFinished() {
+    return !!this.gc?.surface || this.surface !== undefined;
+  }
+
+  // Restore simulation positions before the shared turn hashes or executes orders.
+  prepareTick() {
+    this.space.settle();
+    if (this.companies.waiting.length) {
+      if (this.companies.waiting.some(job => !job.ready)) return false;
+      for (const job of this.companies.waiting.splice(0)) job.run();
+    }
+    return this.spaceFinished || (this.world.paths.ready() && !this.space.artHeld());
+  }
+
+  stepSpace(seconds) {
+    if (this.spaceFinished) return;
+    this.space.stepPlanetary();
+    if (!this.spaceFinished && !this.landFinished) this.drops.step(seconds);
   }
 
   dropBattle() {
@@ -167,6 +197,7 @@ export class OrbitalRTS {
     const front = space ? 'orbit' : 'surface';
     if (this[front] !== undefined) return;
     this[front] = won;
+    if (this.game.lock) this.drops.resolveOrbit({ surface: this.landFinished, cutOff: () => false });
     if (this.orbit !== undefined && this.surface !== undefined) {
       this.goSurface();
       this.title = 'Land ' + (this.surface ? 'won' : 'lost') + ' · Space ' + (this.orbit ? 'won' : 'lost');
@@ -179,7 +210,8 @@ export class OrbitalRTS {
   }
 
   fail() {
-    if (this.gone || this.ready || this.failed) return;
+    if (this.gone || this.failed || (this.ready && !this.game.lock?.spaceUnavailable)) return;
+    this.ready = false;
     this.space = null;
     this.failed = true;
     clearTimeout(this.timer);

@@ -95,7 +95,7 @@ export function battleRows(width, top, step) {
   }));
 }
 
-export function battleChecks(dialog, settings, change = () => {}, enabled = true, multiplayer = false) {
+export function battleChecks(dialog, settings, change = () => {}, enabled = true) {
   const modes = { ...settings.battleModes };
   settings.battleModes = modes;
   const refresh = () => {
@@ -103,7 +103,7 @@ export function battleChecks(dialog, settings, change = () => {}, enabled = true
       const id = battleId(key);
       if (!dialog.ctl(id)) continue;
       const individual = key === 'land' || key === 'space';
-      const allowed = enabled && !(individual && (modes.orbital || modes.rts)) && !(multiplayer && key === 'rts');
+      const allowed = enabled && !(individual && (modes.orbital || modes.rts));
       dialog.setText(id, label);
       dialog.check(id, !!modes[key], checked => {
         if (!allowed) return refresh();

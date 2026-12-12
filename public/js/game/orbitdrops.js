@@ -85,6 +85,7 @@ export class CompanyFlights {
     this.game = link.game;
     this.pending = [];
     this.loading = new Map();
+    this.waiting = [];
     this.game.world.orbitalLaunch = transport => this.launch(transport);
   }
 
@@ -109,6 +110,7 @@ export class CompanyFlights {
 
   launch(transport) {
     if (this.unavailable || this.link.failed || this.link.gc?.space || (this.link.gc && transport.side !== this.link.gc.attacker)) return;
+    if (this.game.lock && (this.link.landFinished || this.link.spaceFinished)) return;
     transport.inOrbit = true;
     transport.holder.visible = false;
     if (!this.drops) return this.pending.push(transport);
@@ -122,14 +124,26 @@ export class CompanyFlights {
     const plan = this.drops.battle.plan.find(entry => entry.S.side === transport.side);
     const type = plan && this.drops.craftFor(db.type(transport.typeName), plan.faction);
     const craft = type && this.drops.spaceType(type);
-    if (!craft) return queueMicrotask(land);
+    if (!craft) {
+      if (this.game.lock) this.waiting.push({ ready: true, run: land });
+      else queueMicrotask(land);
+      return;
+    }
     const send = () => {
       if (!transport.inOrbit) return;
-      if (this.link.gc?.space) return land();
+      if (this.link.gc?.space || (this.game.lock && (this.link.landFinished || this.link.spaceFinished))) return land();
       if (!this.link.gone && !this.drops.send(flight, transport.typeName, transport.hold, { land, lost })) land();
     };
     if (!this.loading.has(craft)) this.loading.set(craft, this.link.space.fetchArt([craft], false, false));
-    this.loading.get(craft).then(send, land);
+    const loading = this.loading.get(craft);
+    if (!this.game.lock) return loading.then(send, land);
+    // Asset completion order varies across machines. Commit launches in request order at the next tick.
+    const job = { ready: false, run: send };
+    this.waiting.push(job);
+    const ready = () => {
+      job.ready = true;
+    };
+    loading.then(ready, ready);
   }
 
   arrive(transport) {

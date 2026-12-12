@@ -183,6 +183,7 @@ export class Lockstep {
   }
 
   ready() {
+    this.spaceUnavailable ||= !!this.game.orbitalRTS?.failed;
     return new Promise(done => {
       if (this.started) {
         done();
@@ -195,7 +196,7 @@ export class Lockstep {
         return;
       }
       const say = () => {
-        if (!this.started) this.tx(0, { k: 'loaded' });
+        if (!this.started) this.tx(0, { k: 'loaded', spaceUnavailable: this.spaceUnavailable });
         else clearInterval(this.loadedTimer);
       };
       say();
@@ -205,7 +206,7 @@ export class Lockstep {
 
   checkLoaded() {
     if (this.started || !this.go || !this.peers.every(p => this.loaded.has(p) || this.gone.has(p))) return;
-    this.bc({ k: 'go' });
+    this.bc({ k: 'go', spaceUnavailable: this.spaceUnavailable });
     this.begin();
   }
   begin() {
@@ -265,8 +266,11 @@ export class Lockstep {
       }
       else if (m.k === 'loaded') {
         this.loaded.add(from);
-        if (this.started) this.tx(from, { k: 'go' });
-        else this.checkLoaded();
+        if (this.started) this.tx(from, { k: 'go', spaceUnavailable: this.spaceUnavailable });
+        else {
+          if (this.game.orbitalRTS && m.spaceUnavailable) this.spaceUnavailable = true;
+          this.checkLoaded();
+        }
       } else if (m.k === 'chat' && this.chatId(from) !== undefined) this.chat(this.chatId(from), m.text, !!m.team);
       else if (m.k === 'ack') {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
@@ -283,8 +287,10 @@ export class Lockstep {
       }
     } else {
       if (m.k === 'turn') this.turns.set(m.n, m.cmds);
-      else if (m.k === 'go') this.begin();
-      else if (m.k === 'desync') this.desync(m.n);
+      else if (m.k === 'go') {
+        this.spaceUnavailable = !!m.spaceUnavailable;
+        this.begin();
+      } else if (m.k === 'desync') this.desync(m.n);
       else if (m.k === 'resume') this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);
     }

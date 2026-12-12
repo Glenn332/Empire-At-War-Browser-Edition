@@ -393,7 +393,7 @@ export function runCommand(game, faction, cmd) {
     case 'battleModes': {
       if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
       const { land, space, orbital, rts } = cmd.modes || {};
-      g.battleModes = { land: !!land, space: !!space, orbital: !!orbital, rts: !game.net && !orbital && !!rts };
+      g.battleModes = { land: !!land, space: !!space, orbital: !!orbital, rts: !orbital && !!rts };
       return { ok: true };
     }
     case 'popcaps': {

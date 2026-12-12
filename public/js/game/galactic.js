@@ -3264,7 +3264,7 @@ export class GalacticGame {
   orbitalWanted(battle) {
     const galaxy = this.galaxy;
     const modes = galaxy.battleModes;
-    if (!(modes?.orbital || (!this.net && modes?.rts)) || battle.linked || battle.raid || battle.mode !== 'space') return false;
+    if (!(modes?.orbital || modes?.rts) || battle.linked || battle.raid || battle.mode !== 'space') return false;
     const planet = galaxy.planets[battle.p];
     return !!planet && planet.owner === battle.defender && planet.invasionEnabled !== false &&
       !planet.background && surfaceReachable(planet) && !!planet.type.str('Land_Tactical_Map').trim() &&
@@ -3301,7 +3301,7 @@ export class GalacticGame {
     // drop ship, see orbitride.js)
     const troops = new Set(land.campaign.attacker.units.map(u => u.gid));
     space.campaign.attacker.units = space.campaign.attacker.units.filter(u => !troops.has(u.gid));
-    const rts = !!this.galaxy.battleModes?.rts && !this.net;
+    const rts = !!this.galaxy.battleModes?.rts;
     space.spaceShooter = !rts;
     space.orbitalRTS = rts;
     space.orbitalSpace = true;

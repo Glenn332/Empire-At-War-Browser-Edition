@@ -297,6 +297,7 @@ const WARM_BATCH = 48;
 class Game {
   constructor(setup) {
     this.setup = setup;
+    if (setup.orbitalSpace && setup.orbitalRTS && setup.net) this.planetaryHost = window.parent.game;
     this.audio = audio;
     this.paused = false;
     this.speed = setup.net || setup.benchmark || setup.attract ? 1 : tacticalSpeed();
@@ -810,7 +811,7 @@ class Game {
     this.over = true;
     clearInterval(this.attractCycle);
     this.missTicker?.stop();
-    this.lock?.close();
+    if (!this.planetaryHost) this.lock?.close();
     if (this.mirror?.worker) this.mirror.stop();
     this.world?.paths?.stop?.();
     this.front?.dispose();
@@ -1990,7 +1991,7 @@ class Game {
       return null;
     }
     if (this.lock) {
-      this.lock.command(cmd);
+      this.lock.command(this.planetaryHost ? { c: 'spaceOrder', order: cmd } : cmd);
       return null;
     }
     if (this.mirror) {
@@ -2155,6 +2156,10 @@ class Game {
       ...(this.freeStores || [])
     ]);
     this.speed = 1;
+    if (this.planetaryHost) {
+      this.lock = this.planetaryHost.lock;
+      return;
+    }
     this.lock = new Lockstep(this, this.setup.net);
     progress('Waiting for the other players', 1);
     await this.lock.ready();
@@ -2352,6 +2357,30 @@ class Game {
     else this.lockFrame(real);
   }
 
+  stepPlanetary() {
+    this.giveLateModels();
+    this.world.updateBegin(TICK);
+    this.finishSpaceTick();
+    this.scripts?.updateStory(TICK);
+  }
+
+  finishSpaceTick() {
+    const w = this.world;
+    w.updateSome(Infinity);
+    w.updateEnd();
+    this.midStep = false;
+    diag.lap('logic');
+    if (!w.aiSuspended) this.stepAIs();
+    if (this.scripts) this.scripts.update(TICK);
+    if (this.advisor) this.advisor.update(TICK);
+    this.campaignVictoryStep();
+    this.instant?.step(TICK);
+    this.retreat?.step(TICK);
+    this.stepCinematicJumps(TICK);
+    diag.lap('ai');
+    this.remember();
+  }
+
   lockFrame(real) {
     const w = this.world,
       lock = this.lock;
@@ -2376,19 +2405,7 @@ class Game {
         if (!this.paused) w.updateSome(Math.ceil(w.units.length * Math.min(1, (this.owed + real * this.speed) / TICK)));
         break;
       }
-      w.updateSome(Infinity);
-      w.updateEnd();
-      this.midStep = false;
-      diag.lap('logic');
-      if (!w.aiSuspended) this.stepAIs();
-      if (this.scripts) this.scripts.update(TICK);
-      if (this.advisor) this.advisor.update(TICK);
-      this.campaignVictoryStep();
-      this.instant?.step(TICK);
-      this.retreat?.step(TICK);
-      this.stepCinematicJumps(TICK);
-      diag.lap('ai');
-      this.remember();
+      this.finishSpaceTick();
       lock.stepped();
       this.owed -= TICK;
     }
@@ -2426,6 +2443,9 @@ class Game {
       this.mirror.frame(real);
       this.spaceNet?.afterMirror(real);
       diag.lap('logic');
+    } else if (this.planetaryHost) {
+      this.settle();
+      this.present(Math.min(1, (this.planetaryHost.owed || 0) / TICK));
     } else if (this.lock) this.lockFrame(real);
     else if (!this.orbitalWin && !this.paused && !this.tacticalMovies?.pausesMode) {
       const w = this.world;
@@ -2462,7 +2482,7 @@ class Game {
       diag.lap('logic');
     }
     const storyDelta = this.orbitalWin || this.paused || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
-    this.scripts?.updateStory(storyDelta);
+    if (!this.planetaryHost) this.scripts?.updateStory(storyDelta);
     this.tacticalCinematics?.update(storyDelta);
     this.tacticalMovies?.update(real, !!this.paused || (!!this.menus?.open && !this.setup.attract));
     this.movies?.update(real);
@@ -3498,7 +3518,13 @@ async function boot() {
     // (in multiplayer on the battle's own channel for its space battle, see galacticmpbattle.js)
     const net = window.parent.game.setup.orbitalNet;
     if (orbitalSpace.orbitalRTS) window.orbitalHidden = true;
-    await launch({ ...JSON.parse(JSON.stringify(orbitalSpace)), ...(net ? { shooterNet: net } : {}) });
+    const setup = JSON.parse(JSON.stringify(orbitalSpace));
+    if (net) setup.shooterNet = net;
+    if (setup.orbitalRTS && orbitalParent.setup.net) {
+      const { me, spectators } = orbitalParent.setup.net;
+      setup.net = { me, spectators };
+    }
+    await launch(setup);
     if (orbitalSpace.orbitalRTS) {
       if (!window.game?.world) return orbitalParent.orbitalRTS.fail();
       try {
