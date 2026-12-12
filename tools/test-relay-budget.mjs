@@ -77,8 +77,10 @@ for (const hosting of [true, false]) {
   assert.ok(room.forward(host, command, 'turn', 7));
   const pending = { role: 'join', pending: true };
   const socket = {};
-  const hello = { m: JSON.stringify({ k: 'hello', password: 'private' }) };
-  for (let i = 0; i < 8; i++) assert.ok(room.accept(socket, pending, hello, hello.m));
+  const legacy = { m: JSON.stringify({ k: 'hello', password: 'private' }) };
+  assert.equal(room.accept({}, pending, legacy, legacy.m), false);
+  const hello = { m: JSON.stringify({ k: 'hello', login: 'request' }) };
+  for (let i = 0; i < 12; i++) assert.ok(room.accept(socket, pending, hello, hello.m));
   assert.equal(room.accept(socket, pending, hello, hello.m), false);
   now += 1000;
   assert.ok(room.accept(socket, pending, hello, hello.m));

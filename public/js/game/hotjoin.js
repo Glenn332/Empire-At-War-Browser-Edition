@@ -64,7 +64,6 @@ export class HotJoin {
     this.seats = hot.seats || [];
     this.version = hot.version;
     this.data = hot.data;
-    this.password = hot.password || '';
     this.meta = hot.meta || null;
     this.stagingState = { ...(hot.st || {}), hot: true };
     this.browsing = new Set();
@@ -118,7 +117,7 @@ export class HotJoin {
     if (!this.open) return this.refuse(from, 'The battle is over.');
     const refusal = helloRefusal(m, this.data, this.version);
     if (refusal) return this.refuse(from, refusal);
-    if (this.password && m.password !== this.password) return this.session.askPassword(from, m.password !== undefined);
+    if (!this.session.passwordAccepted(from, m)) return;
     if (!this.seats.some(s => s.peer === null)) return this.refuse(from, 'The game is full.');
     this.browsing.add(from);
     this.names.set(from, cleanName(m.name));

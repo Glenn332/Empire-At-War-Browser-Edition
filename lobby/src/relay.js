@@ -46,7 +46,7 @@ function greeting(data) {
   if (typeof data?.m !== 'string' || Object.keys(data).length !== 1) return false;
   try {
     const message = JSON.parse(data.m);
-    return message?.k === 'hello' && message._part === undefined;
+    return message?.k === 'hello' && message._part === undefined && message.password === undefined;
   } catch {
     return false;
   }
@@ -78,7 +78,8 @@ export class RelayBudget {
     let sender = this.senders.get(socket);
     if (!sender) this.senders.set(socket, (sender = {}));
     if (!sender[kind]) {
-      if (player.pending) sender[kind] = new Allowance(8, 1, 64 * 1024, 8 * 1024);
+      // A greeting followed by up to five complete password exchanges, even on a fast connection.
+      if (player.pending) sender[kind] = new Allowance(12, 1, 64 * 1024, 8 * 1024);
       else if (player.role === 'host') sender[kind] = new Allowance(8000, 800, 256 * megabyte, 16 * megabyte);
       else sender[kind] = new Allowance(2000, 200, 8 * megabyte, 512 * 1024);
     }

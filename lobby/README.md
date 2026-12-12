@@ -2,8 +2,16 @@
 
 The nightly Worker enforces room allowances. Production counts how often rooms would go over them
 (`ROOM_LIMITS = "observe"`). The edge, per-socket and admission checks apply in both environments.
-A deployment is required for changes to take effect. Roll out the Worker before the game client.
-Older hosts still use their existing browser admission checks until they update.
+Release the Worker and game clients together after active games finish. The /session/ protocol
+requires updated clients on every platform. Old clients cannot create, join or resume rooms.
+Invite codes and the saved ownership keys on the default service stay the same.
+
+Locked games use OPAQUE with a fresh registration for each hosted session. The host checks a
+one-use proof before admitting each player. No room password travels over the connection.
+The first WebSocket message carries the owner key or reconnect token. Only hashes of these
+credentials are stored by the Worker. Tokens last 24 hours, rotate on every reconnect and
+refresh after 12 hours of play. A disconnected player still has only 45 seconds to return.
+Use HTTPS for custom services. Plain HTTP is supported only on localhost and 127.0.0.1.
 
 ## Check a rollout
 

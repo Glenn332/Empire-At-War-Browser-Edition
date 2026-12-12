@@ -1,3 +1,4 @@
+import { startRoomLogin } from '../roompassword.js';
 import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog, loadDialogs } from './dialogs.js';
@@ -337,10 +338,7 @@ async function hostOptions({ name, campaigns, landMaps, customMaps = { land: [] 
     nameBox.maxLength = 48;
     nameBox.value = name;
   }
-  if (passBox) {
-    passBox.maxLength = 24;
-    passBox.type = 'password';
-  }
+  if (passBox) configurePassword(passBox);
   // local (non-workshop) mods are listed only by count unless the host opts in to showing their names
   const localCount = (contentNow()?.mods || []).filter(m => !/^\d{1,20}$/.test(String(m.workshop ?? ''))).length;
   if (passBox && localCount) {
@@ -386,16 +384,24 @@ async function hostOptions({ name, campaigns, landMaps, customMaps = { land: [] 
   });
 }
 
+const PASSWORD_WARNING = 'Use a unique game password. Never reuse a personal password.';
+function configurePassword(field) {
+  field.type = 'password';
+  field.maxLength = 24;
+  field.autocomplete = 'new-password';
+  field.placeholder = 'Game only. Never reuse.';
+  field.title = PASSWORD_WARNING;
+  field.setAttribute('aria-description', PASSWORD_WARNING);
+}
+
 async function askPassword() {
   const dlg = await openDialog('IDD_ENTER_GAME_PASSWORD_DIALOG', SCREEN);
   if (!dlg) {
-    const p = prompt(T('TEXT_ENTER_GAME_PASSWORD', 'Enter the password for this game:'));
-    return p === null ? null : p;
+    return prompt(PASSWORD_WARNING + '\n' + T('TEXT_ENTER_GAME_PASSWORD', 'Enter the password for this game:'));
   }
   const box = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
   if (box) {
-    box.type = 'password';
-    box.maxLength = 24;
+    configurePassword(box);
     box.focus();
   }
   return new Promise(done => {
@@ -647,12 +653,26 @@ export async function openMultiplayer({
   }
   refresh();
 
-  const enter = async (gameId, host, options = null, password = '') => {
+  const enter = async (gameId, host, options = null, locked = false) => {
     if (busy) return;
     busy = true;
     storeName(myName());
     const net = new NetSession();
+    let initialLogin = null;
     try {
+      if (!host && locked) {
+        const password = await askPassword();
+        if (password === null) {
+          busy = false;
+          return;
+        }
+        initialLogin = await startRoomLogin(password);
+      }
+      if (host && options?.password) {
+        const registration = net.protect(gameId, options.password);
+        delete options.password;
+        await registration;
+      }
       await net.connect(gameId, { host, name: myName(), gated: true });
     } catch (e) {
       busy = false;
@@ -661,6 +681,7 @@ export async function openMultiplayer({
     }
     stop();
     const ok = await openStaging({
+      initialLogin,
       net,
       host,
       name: myName(),
@@ -678,7 +699,6 @@ export async function openMultiplayer({
       K,
       kind,
       options,
-      password,
       back: () => {
         openMultiplayer({ maps, landMaps, customMaps, factions, audio, launch, relaunch, quit, back, version, kind });
       }
@@ -714,14 +734,7 @@ export async function openMultiplayer({
       say('That game is full.');
       return;
     }
-    if (picked.locked) {
-      const id = picked.id;
-      askPassword().then(pw => {
-        if (pw !== null) enter(id, false, null, pw);
-      });
-      return;
-    }
-    enter(picked.id, false);
+    enter(picked.id, false, null, picked.locked);
   };
   dlg.on(K.host, async () => {
     if (busy) return;
@@ -1073,7 +1086,6 @@ async function openStaging(args) {
     options = null,
     resume = null
   } = args;
-  let password = args.password || '';
   const offs = [];
   const track = (ev, fn) => {
     const off = net.on(ev, fn);
@@ -1120,7 +1132,6 @@ async function openStaging(args) {
         version,
         data,
         kind,
-        password: host ? options?.password || '' : '',
         invites: host ? inviteLines(net.gameId, kind) : null,
         initial,
         resume: resumed,
@@ -1132,7 +1143,6 @@ async function openStaging(args) {
     });
   if (host && (resume?.ib || (!resume && options?.type === 'instant'))) return instant(null, resume?.ib || null);
   const dlg = await openDialog(K.staging, { ...SCREEN, modal: false });
-  if (host) password = options?.password || '';
   for (const id of K.stagingOff) dlg.enable(id, false);
   if (!dlg) return false;
   const fLabel = f => T(db.faction(f).str('Text_ID'), f);
@@ -1249,7 +1259,7 @@ async function openStaging(args) {
     host: name,
     map: st.mapFile,
     mode: campaign() ? 'galactic' : st.type === 'control' ? 'control' : isLand(st.mapFile) ? 'land' : 'space',
-    locked: !!password,
+    locked: net.locked,
     players: humans().length,
     slots: slots.filter(s => s.kind === 'human' || s.kind === 'open').length,
     version,
@@ -1303,10 +1313,7 @@ async function openStaging(args) {
           setTimeout(() => net.kick(from), 300);
           return;
         }
-        if (password && m.password !== password) {
-          net.askPassword(from, m.password !== undefined);
-          return;
-        }
+        if (!net.passwordAccepted(from, m)) return;
         if (slots.some(s => s.kind === 'human' && s.peer === from)) return;
         const who = cleanName(m.name);
         const free = slots.find(s => s.kind === 'open' && s.was && s.was === who) || slots.find(s => s.kind === 'open');
@@ -1363,7 +1370,33 @@ async function openStaging(args) {
       publish();
     });
   } else {
+    const hello = fields => net.send(0, { k: 'hello', name, version, data, math: browserMath(), ...fields });
+    let asking = false;
+    let login = args.initialLogin;
+    delete args.initialLogin;
+    let awaitingPrompt = !!login;
+    const requestPassword = async () => {
+      if (asking || left || login) return;
+      asking = true;
+      try {
+        const password = await askPassword();
+        if (left) return;
+        if (password === null) return leave(null);
+        login = await startRoomLogin(password);
+        if (!left) hello({ login: login.login });
+      } catch {
+        leave('Could not start the secure password check.');
+      } finally {
+        asking = false;
+      }
+    };
+    const forgetLogin = () => {
+      login = null;
+      awaitingPrompt = false;
+    };
+    offs.push(forgetLogin);
     const offMessage = track('message', (from, m) => {
+      if (m.k === 'state' || m.k === 'refuse' || m.k === 'kicked') forgetLogin();
       if (m.k === 'state' && m.ib) {
         if (left) return;
         left = true;
@@ -1382,10 +1415,14 @@ async function openStaging(args) {
       else if (m.k === 'refuse') leave(m.why);
       else if (m.k === 'password') {
         if (m.wrong) addChat('', T('TEXT_BAD_PASSWORD', 'The password is not right.'));
-        askPassword().then(pw => {
-          if (pw === null) leave(null);
-          else net.send(0, { k: 'hello', name, version, data, math: browserMath(), password: pw });
-        });
+        if (awaitingPrompt) {
+          awaitingPrompt = false;
+          hello({ login: login.login });
+        } else requestPassword();
+      } else if (m.k === 'challenge' && login && !awaitingPrompt && !left) {
+        const proof = login.finish(m.response);
+        login = null;
+        hello({ proof });
       } else if (m.k === 'kicked') leave('The host removed you from the game.');
       else if (m.k === 'hot' && m.setup) {
         // the host's battle is already running: load straight into it (a lockstep battle comes with the host's save)
@@ -1410,7 +1447,6 @@ async function openStaging(args) {
       }
     });
     // said again until the host answers: a hot-join host may still be loading its battle
-    const hello = () => net.send(0, { k: 'hello', name, version, data, math: browserMath(), ...(password ? { password } : {}) });
     hello();
     const helloAgain = setInterval(hello, 4000);
     track('message', () => clearInterval(helloAgain));
@@ -2089,7 +2125,7 @@ async function openStaging(args) {
     started = true;
     const hot = host && setup.hotjoin && hotSeats;
     const stagingState = JSON.parse(JSON.stringify({ ...st, save: null }));
-    const hotJoin = hot ? { hot: { seats: hotSeats, version, data, password, st: stagingState, meta: kind !== 'lan' ? listingMeta() : null } } : {};
+    const hotJoin = hot ? { hot: { seats: hotSeats, version, data, st: stagingState, meta: kind !== 'lan' ? listingMeta() : null } } : {};
     if (host && !hot) net.lock(true);
     clearInterval(beat);
     for (const off of offs) off();

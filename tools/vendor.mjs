@@ -3,6 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+{
+  const source = path.join(here, '..', 'node_modules', '@serenity-kit', 'opaque');
+  const destination = path.join(here, '..', 'public', 'vendor', 'opaque');
+  fs.mkdirSync(destination, { recursive: true });
+  const moduleSource = fs.readFileSync(path.join(source, 'esm', 'index.js'), 'utf8');
+  fs.writeFileSync(path.join(destination, 'index.js'), moduleSource.replace(/^[ \t]+$/gm, ''));
+  fs.copyFileSync(path.join(source, 'LICENSE'), path.join(destination, 'LICENSE'));
+}
+
 const src = path.join(here, '..', 'node_modules', 'three');
 const dst = path.join(here, '..', 'public', 'vendor', 'three');
 for (const f of ['build/three.module.js', 'examples/jsm/controls/OrbitControls.js', 'LICENSE']) {

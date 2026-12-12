@@ -38,7 +38,7 @@ export class RelayQueue {
 
   flush() {
     const socket = this.session.ws;
-    if (!this.queues.size || socket?.readyState !== 1 || this.session.closing) return;
+    if (!this.queues.size || socket?.readyState !== 1 || this.session.connected === false || this.session.closing) return;
     const now = performance.now();
     const host = this.session.host;
     const burst = (host ? 32 : 4) * megabyte;
