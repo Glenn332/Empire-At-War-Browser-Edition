@@ -1,3 +1,4 @@
+import { matchesSnapshot } from './matchdata.js';
 import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
@@ -867,7 +868,7 @@ const PEER_SAVE_MAX = 128 * 1024 * 1024;
 const TOO_LARGE = 'The saved game is too large.';
 async function unpackCapped(blob, limit) {
   const reader = blob.stream().pipeThrough(new DecompressionStream('gzip')).getReader(),
-    text = new TextDecoder(),
+    text = new TextDecoder('utf-8', { fatal: true }),
     parts = [];
   let size = 0;
   for (;;) {
@@ -1048,7 +1049,8 @@ export async function packSave(snap) {
 }
 
 export async function unpackSave(p, limit = PEER_SAVE_MAX) {
-  if (!p || typeof p !== 'object') throw new Error('The saved game could not be read.');
+  if (!p || typeof p !== 'object' || Array.isArray(p) || (p.json !== undefined && p.gz !== undefined))
+    throw new Error('The saved game could not be read.');
   if (typeof p.json === 'string' && p.json) {
     if (p.json.length > limit) throw new Error(TOO_LARGE);
     return upgrade(JSON.parse(p.json));
@@ -1059,6 +1061,16 @@ export async function unpackSave(p, limit = PEER_SAVE_MAX) {
     bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return upgrade(JSON.parse(await unpackCapped(new Blob([bytes]), limit)));
+}
+
+// Diagnostic reports share the compression format but are never restored as games.
+export async function unpackMatchSave(packed, setup) {
+  const snapshot = await unpackSave(packed);
+  if (!Number.isInteger(snapshot?.version) || snapshot.version < 1) throw new Error('Invalid multiplayer save version.');
+  const reason = validate(snapshot);
+  if (reason) throw new Error(reason);
+  if (!matchesSnapshot(snapshot, setup)) throw new Error('The saved game does not match this multiplayer game.');
+  return snapshot;
 }
 
 export async function importSaveFile(file) {

@@ -78,6 +78,7 @@ assert.notEqual(Object.getPrototypeOf(otherRealm.alive), Array.prototype, 'the t
   const session = { on: () => () => {}, send() {}, broadcast() {} };
   const game = {
     setup: {
+      mode: 'galactic',
       players: [
         { human: true, peer: 0 },
         { human: true, peer: 1 }

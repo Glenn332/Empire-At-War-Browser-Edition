@@ -1,4 +1,6 @@
 import { db } from '../gamedata.js';
+import { validMatchSetup } from './matchdata.js';
+import { acceptsOrder } from './netorders.js';
 import { execute } from './commands.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
 import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
@@ -41,13 +43,16 @@ const LOAD_QUIET_MS = 10000;
 // bad host can stall a game but not break a player's loop or fill their memory with turns.
 const TURNS_AHEAD = 1024,
   MAX_TURN_LIST = 8192;
-export function turnShape(m, now) {
+export function turnShape(m, now, lock = null) {
   if (!Number.isInteger(m.n) || m.n < now || m.n > now + TURNS_AHEAD) return false;
   const cmds = m.cmds;
   if (!Array.isArray(cmds) || cmds.length > MAX_TURN_LIST) return false;
-  for (const e of cmds)
-    if (!Array.isArray(e) || e.length !== 2 || !Number.isInteger(e[0]) || !e[1] || typeof e[1] !== 'object' || Array.isArray(e[1]) || typeof e[1].c !== 'string')
-      return false;
+  for (const entry of cmds) {
+    if (!Array.isArray(entry) || entry.length !== 2 || !Number.isInteger(entry[0])) return false;
+    const command = entry[1];
+    if (!command || typeof command !== 'object' || Array.isArray(command) || typeof command.c !== 'string') return false;
+    if (lock && !acceptsOrder(lock, entry[0], command)) return false;
+  }
   return true;
 }
 const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout']);
@@ -162,12 +167,16 @@ export class Lockstep {
     this.peers = [...new Set([...this.playerOf.keys(), ...(net.spectators || [])])].filter(p => p !== 0);
     this.gone = new Set(net.gone || []);
     this.hostPlayer = this.playerOf.get(0) ?? -1;
+    this.playing = new Set(this.playerOf.values());
+    this.galactic = game.galactic === true || game.setup.mode === 'galactic';
+    this.cheatsEnabled = game.setup.cheats === true;
+    this.turnUsage = new Map();
     this.watchers = (net.spectators || []).filter(p => !this.playerOf.has(p));
     this.watcherNames = new Map(this.watchers.map((p, i) => [p, game.setup.spectatorNames?.[i] || 'Spectator']));
     this.myChat = this.chatId(this.me);
     this.resumed = -1;
     this.pausedAt = -1;
-    this.onMessage = this.session.on('message', (from, m) => this.receive(from, m));
+    this.onMessage = this.session.on('message', (from, message, wireLength) => this.receive(from, message, wireLength));
     this.offLeave = this.session.on('leave', peer => this.dropped(peer));
     this.offClosed = this.session.on('closed', why => {
       if (!this.game.over)
@@ -352,15 +361,51 @@ export class Lockstep {
 
   // The host runs its own order from a JSON copy, exactly as its peers get it over the wire. That also keeps the order
   // log from holding objects made in a battle window that has closed: any one of them keeps that whole window alive.
-  command(cmd) {
-    if (this.host) this.collected.push([this.hostPlayer, wireCopy(cmd)]);
-    else this.tx(0, { k: 'cmd', cmd });
+  command(command) {
+    if (!this.host) return this.tx(0, { k: 'cmd', cmd: command });
+    const copy = wireCopy(command);
+    if (acceptsOrder(this, this.hostPlayer, copy)) this.collected.push([this.hostPlayer, copy]);
   }
 
-  receive(from, m) {
+  collectOrder(player, command, wireLength) {
+    let usage = this.turnUsage.get(player);
+    if (usage?.count >= MAX_TURN_CMDS || !command || typeof command !== 'object') return;
+    const report = command.c === 'result';
+    if (report && (usage?.report || this.game.mpBattles?.current?.id !== command.id)) return;
+    // The decoded frame length already bounds its order. Only measure the exact order near a limit
+    // or when a local transport did not provide a frame length.
+    const limit = report ? MAX_RESULT_CHARS : MAX_CMD_CHARS;
+    // A normal frame adds only a small envelope. Avoid walking huge selections before the size check.
+    if (wireLength > limit * 2) return;
+    if (!acceptsOrder(this, player, command, true)) return;
+    let size = wireLength;
+    if (!Number.isSafeInteger(size) || size <= 0 || size > limit || (!report && (usage?.exact || (usage?.characters || 0) + size > MAX_TURN_CHARS))) {
+      try {
+        size = JSON.stringify(command).length;
+        if (!report && usage && !usage.exact && usage.characters + size > MAX_TURN_CHARS) {
+          usage.exact = true;
+          usage.characters = 0;
+          for (const [sender, order] of this.collected)
+            if (sender === player && order.c !== 'result') usage.characters += JSON.stringify(order).length;
+        }
+      } catch {
+        return;
+      }
+      if (size > limit) return;
+    }
+    if (!usage) this.turnUsage.set(player, (usage = { count: 0, characters: 0, report: false, exact: false }));
+    if (report) usage.report = true;
+    else {
+      if (usage.characters + size > MAX_TURN_CHARS) return;
+      usage.characters += size;
+    }
+    usage.count++;
+    this.collected.push([player, command]);
+  }
+
+  receive(from, m, wireLength) {
     if (!m || typeof m !== 'object' || typeof m.k !== 'string') return;
-    // the host hears only the players and spectators of this game
-    if (this.host && !this.peers.includes(from)) return;
+    if (this.host ? !this.peers.includes(from) : from !== 0) return;
     if (!this.started) {
       const h = this.heardAt.get(from) || { stage: '', failed: false };
       h.at = performance.now();
@@ -403,21 +448,9 @@ export class Lockstep {
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
     if (this.host) {
       const pid = this.playerOf.get(from);
-      if (m.k === 'cmd' && pid !== undefined && !this.gone.has(from) && m.cmd && typeof m.cmd.c === 'string') {
-        // a peer flooding orders could stall every machine: keep a turn's worth that a person could give, of a sane size
-        const size = JSON.stringify(m.cmd).length,
-          result = m.cmd.c === 'result',
-          used = (this.turnChars ||= new Map()).get(pid) || 0;
-        if (
-          this.collected.filter(([p]) => p === pid).length < MAX_TURN_CMDS &&
-          size <= (result ? MAX_RESULT_CHARS : MAX_CMD_CHARS) &&
-          (result || used + size <= MAX_TURN_CHARS)
-        ) {
-          if (!result) this.turnChars.set(pid, used + size);
-          this.collected.push([pid, m.cmd]);
-        }
-      }
-      else if (m.k === 'loaded') {
+      if (m.k === 'cmd') {
+        if (pid !== undefined && !this.gone.has(from)) this.collectOrder(pid, m.cmd, wireLength);
+      } else if (m.k === 'loaded') {
         // a player the battle went on without stays out of it: it would start from a turn long gone
         if (this.gone.has(from)) {
           this.tx(from, { k: 'leftout' });
@@ -436,7 +469,8 @@ export class Lockstep {
       }
     } else {
       if (m.k === 'turn') {
-        if (from === 0 && this.turns.size < TURNS_AHEAD && turnShape(m, Math.floor(this.tick / TURN))) this.turns.set(m.n, m.cmds);
+        if (this.turns.size < TURNS_AHEAD && !this.turns.has(m.n) && turnShape(m, Math.floor(this.tick / TURN), this))
+          this.turns.set(m.n, m.cmds);
       }
       else if (m.k === 'go') {
         if (!this.leftOut) this.begin();
@@ -639,13 +673,16 @@ export class Lockstep {
   async gotReport(from, packed, rec = null) {
     const R = this.reportFor;
     // only the peers this report asked, once each, before anything is unpacked
-    if (!R || (from !== 0 && (!R.peers.has(from) || R.got.has(from)))) return;
+    if (!R || R.done || (from !== 0 && (!R.peers.has(from) || R.requested?.has(from)))) return;
+    // Reserve this report before the first await so duplicate deliveries cannot unpack in parallel.
+    if (from !== 0) (R.requested ||= new Set()).add(from);
     try {
       if (!rec) rec = await (this.saveMod || (await import('./savegame.js'))).unpackSave(packed);
     } catch (e) {
       console.error('[lockstep] desync report from a player could not be read', e);
       return;
     }
+    if (this.reportFor !== R || R.done || !rec || rec.bad !== R.n || !Array.isArray(rec.orders)) return;
     if (from === 0) R.mine = rec;
     else if (R.peers.has(from)) R.got.set(from, rec);
     if (R.mine && [...R.peers].every(p => R.got.has(p) || this.gone.has(p))) this.finishReport();
@@ -735,7 +772,7 @@ export class Lockstep {
   seatJoin(p, { peer, name }) {
     if (!p) return;
     const live = [...(p.peers || [p.peer])].filter(x => x !== undefined && x !== null && (x === 0 || (this.peers.includes(x) && !this.gone.has(x))));
-    if (p.human && live.length) p.peers = [...live, peer];
+    if (p.human && live.length) Object.assign(p, { peer: live[0], peers: [...live, peer] });
     else {
       Object.assign(p, { human: true, peer, name });
       delete p.peers;
@@ -763,20 +800,21 @@ export class Lockstep {
   }
 
   resyncFrom(from, m) {
-    if (this.host || from !== 0 || this.closed || !(m.to > this.epoch) || !this.net.relaunch || !m.save || !m.setup) return;
+    if (this.host || from !== 0 || this.closed || this.resyncing || m.to !== this.epoch + 1 || !this.net.relaunch || !m.save) return;
+    if (!validMatchSetup(m.setup, this.cheatsEnabled, this.game.setup, this.me)) return this.giveUp();
     this.resyncing = true;
     if (typeof m.report === 'string' && m.report) this.showReport(m.report);
     if (typeof m.join === 'string' && m.join) this.game.message(`${m.join.slice(0, 80)} joined the game. Loading the host's ${this.game.galactic ? 'galaxy' : 'battle'}…`);
     else this.game.message("Loading the host's battle…", 'bad');
     import('./savegame.js')
-      .then(({ unpackSave }) => unpackSave(m.save))
+      .then(({ unpackMatchSave }) => unpackMatchSave(m.save, m.setup))
       .then(
         snap => {
           if (!this.closed) this.relaunch(m.setup, snap, m.to);
         },
         e => {
           console.error('[lockstep] resync', e);
-          this.giveUp();
+          if (!this.closed) this.giveUp();
         }
       );
   }
@@ -841,7 +879,7 @@ export class Lockstep {
         while (this.issued < n + DELAY) {
           const t = ++this.issued,
             cmds = this.collected.splice(0);
-          this.turnChars?.clear();
+          this.turnUsage.clear();
           this.turns.set(t, cmds);
           this.bc({ k: 'turn', n: t, cmds });
         }

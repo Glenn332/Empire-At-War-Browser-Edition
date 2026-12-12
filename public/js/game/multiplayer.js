@@ -1,3 +1,4 @@
+import { matchesSnapshot, validMatchSetup } from './matchdata.js';
 import { startRoomLogin } from '../roompassword.js';
 import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
@@ -23,7 +24,7 @@ import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
-import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackSave } from './savegame.js';
+import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
 import { browserMath, helloRefusal } from './mathcheck.js';
 import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
@@ -1372,6 +1373,7 @@ async function openStaging(args) {
   } else {
     const hello = fields => net.send(0, { k: 'hello', name, version, data, math: browserMath(), ...fields });
     let asking = false;
+    let loadingMatch = false;
     let login = args.initialLogin;
     delete args.initialLogin;
     let awaitingPrompt = !!login;
@@ -1396,6 +1398,7 @@ async function openStaging(args) {
     };
     offs.push(forgetLogin);
     const offMessage = track('message', (from, m) => {
+      if (from !== 0) return;
       if (m.k === 'state' || m.k === 'refuse' || m.k === 'kicked') forgetLogin();
       if (m.k === 'state' && m.ib) {
         if (left) return;
@@ -1424,26 +1427,27 @@ async function openStaging(args) {
         login = null;
         hello({ proof });
       } else if (m.k === 'kicked') leave('The host removed you from the game.');
-      else if (m.k === 'hot' && m.setup) {
-        // the host's battle is already running: load straight into it (a lockstep battle comes with the host's save)
-        note.textContent = 'Joining the battle...';
-        if (!m.save) begin(m.setup);
-        else
-          unpackSave(m.save).then(
-            snap => begin({ ...m.setup, restore: snap.mode === 'galactic' ? snap.galaxy : snap }, +m.epoch || 0, +m.gen || 0),
-            e => leave('The battle could not be read: ' + e.message)
-          );
-      } else if (m.k === 'start') {
-        // only a game this player said it was ready for
-        if (!slots.find(s => s.kind === 'human' && s.peer === net.id)?.ready) return;
-        if (!m.save) begin(m.setup);
-        else {
-          note.textContent = 'Opening the saved game...';
-          unpackSave(m.save).then(
-            snap => begin({ ...m.setup, restore: snap.mode === 'galactic' ? snap.galaxy : snap }),
-            e => leave('The saved game could not be read: ' + e.message)
-          );
-        }
+      else if (m.k === 'hot' || m.k === 'start') {
+        if (left || started || loadingMatch) return;
+        const joining = m.k === 'hot';
+        if (joining ? !st.hot : !slots.find(slot => slot.kind === 'human' && slot.peer === net.id)?.ready) return;
+        const needsSave = joining ? !(m.setup?.shooter || m.setup?.spaceShooter) || m.setup?.mode === 'galactic' : !!st.save;
+        // An instant battle advertises its open seats through the space staging screen.
+        const instant = joining && st.type === 'space' && m.setup?.type === 'instant';
+        if (needsSave !== (m.save !== undefined) || (!instant && m.setup?.type !== st.type) || !validMatchSetup(m.setup, st.cheats, null, net.id))
+          return leave('The match settings do not agree with the lobby.');
+        if (joining && m.epoch !== undefined && (!Number.isSafeInteger(m.epoch) || m.epoch < 0)) return;
+        if (m.save === undefined) return begin(m.setup);
+        loadingMatch = true;
+        note.textContent = joining ? 'Joining the battle...' : 'Opening the saved game...';
+        unpackMatchSave(m.save, m.setup).then(
+          snapshot => {
+            if (left || started) return;
+            const restore = snapshot.mode === 'galactic' ? snapshot.galaxy : snapshot;
+            begin({ ...m.setup, restore }, joining ? m.epoch : 0, joining ? m.gen : 0);
+          },
+          error => leave('The saved game could not be read: ' + error.message)
+        );
       }
     });
     // said again until the host answers: a hot-join host may still be loading its battle
@@ -1504,6 +1508,10 @@ async function openStaging(args) {
     }
     const base = snap.setup,
       mp = snap.multiplayer;
+    if (!matchesSnapshot(snap, { ...base, mode: snap.mode, type: st.type })) {
+      addChat('', 'That multiplayer save has invalid match data.');
+      return;
+    }
     if (campaign()) {
       const want = String(base.campaign).toUpperCase();
       if (!(await loadCampaignData()).campaigns.has(want)) {
@@ -1585,6 +1593,7 @@ async function openStaging(args) {
       ...base,
       mode: snap.mode,
       type: st.type,
+      cheats: st.cheats === true,
       players,
       seed: crypto.getRandomValues(new Uint32Array(1))[0],
       restoreSlot: snap.multiplayer.saver,

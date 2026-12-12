@@ -278,7 +278,7 @@ class Link {
     };
     dc.onmessage = e => {
       const m = parse(e.data);
-      if (m !== undefined) this.session.receive(this.peer, m);
+      if (m !== undefined) this.session.receive(this.peer, m, e.data.length);
     };
     dc.onclose = () => {
       if (this.dc === dc && this.mode === 'direct') this.session.lost(this.peer);
@@ -289,7 +289,7 @@ class Link {
     this.fast = dc;
     dc.onmessage = e => {
       const m = parse(e.data);
-      if (m !== undefined) this.session.receive(this.peer, m);
+      if (m !== undefined) this.session.receive(this.peer, m, e.data.length);
     };
   }
 
@@ -497,12 +497,12 @@ export class NetSession extends Emitter {
       } else if (d.relay) link.forceRelay();
       else if (typeof d.m === 'string') {
         const m = parse(d.m);
-        if (m !== undefined) this.receive(msg.from, m);
+        if (m !== undefined) this.receive(msg.from, m, d.m.length);
       }
     }
   }
 
-  receive(from, msg) {
+  receive(from, msg, wireLength) {
     if (this.gated && !this.admitted.has(from) && (!msg || msg._part !== undefined || msg.k !== 'hello')) return;
     if (msg && msg._part !== undefined) {
       // a peer's split message: bound its size and how many are open at once, so a bad peer can't eat memory
@@ -541,10 +541,11 @@ export class NetSession extends Emitter {
       got.at = now;
       if (++got.have < n) return;
       this.pieces.delete(key);
+      wireLength = got.size;
       msg = parse(got.s.join(''));
       if (msg === undefined) return;
     }
-    this.emit('message', from, msg);
+    this.emit('message', from, msg, wireLength);
   }
 
   lost(peer) {

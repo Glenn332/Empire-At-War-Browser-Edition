@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { Lockstep, turnShape } from '../public/js/game/netgame.js';
+import { cheatsAllowed } from '../public/js/game/cheats.js';
+import { execute } from '../public/js/game/commands.js';
+import { executeLand } from '../public/js/game/landcommands.js';
+import { runCommand } from '../public/js/game/galacticnet.js';
+
+const session = { on: () => () => {}, send() {}, broadcast() {} };
+function match(mode, cheats, me = 0) {
+  const players = [{ human: true, peer: 0 }, { human: true, peer: 4, peers: [4, 5] }, { human: false }];
+  const game = {
+    setup: { players, cheats, mode },
+    galactic: mode === 'galactic',
+    landBattle: mode === 'land',
+    anyoneSetsSpeed: mode === 'galactic',
+    world: { players: [{}, {}] }
+  };
+  const lock = new Lockstep(game, { session, me, spectators: [6] });
+  lock.started = true;
+  return lock;
+}
+
+const order = (lock, command, peer = 4) => {
+  const message = { k: 'cmd', cmd: command };
+  const before = lock.collected.length;
+  lock.receive(peer, message, JSON.stringify(message).length);
+  return lock.collected.length > before;
+};
+const credits = { c: 'cheat', k: 'credits', n: 50 };
+assert.ok(cheatsAllowed({}, false));
+assert.equal(cheatsAllowed({ cheats: 'false' }, true), false);
+for (const mode of ['space', 'land', 'galactic']) {
+  for (const enabled of [false, true]) {
+    const lock = match(mode, enabled);
+    try {
+      const cheats = [
+        credits,
+        { k: 'spawn', type: 'Mod_Unit', n: 5, p: 2 },
+        { k: 'build', on: true },
+        { k: 'research', max: true },
+        { k: 'unlimited', on: false },
+        { k: 'population', me: true, on: true },
+        { k: 'win' },
+        ...(mode === 'galactic'
+          ? [
+              { k: 'galacticpopulation', on: true },
+              { k: 'teleport', on: true }
+            ]
+          : [
+              { k: 'god', u: [1, 2], on: false },
+              { k: 'godall', on: true },
+              { k: 'heal', u: [2] }
+            ])
+      ];
+      for (const fields of cheats) {
+        const command = { c: 'cheat', ...fields };
+        assert.equal(order(lock, command), enabled, mode + ' ' + fields.k);
+        assert.equal(turnShape({ n: 3, cmds: [[1, command]] }, 2, lock), enabled);
+      }
+      lock.command(credits);
+      assert.equal(
+        lock.collected.some(([player]) => player === 0),
+        enabled
+      );
+      assert.equal(order(lock, credits, 6), false, 'spectators cannot issue orders');
+      assert.equal(order(lock, { c: 'cheat', k: 'unknown' }), false);
+      assert.equal(order(lock, { ...credits, n: '50' }), false);
+      assert.equal(order(lock, { c: 'left' }), false);
+      assert.equal(order(lock, { c: 'pause' }), false);
+      assert.equal(order(lock, { c: 'desyncdump', n: 1 }), false);
+      assert.equal(order(lock, { c: 'popcaps', land: 3, space: 4 }), false);
+      assert.equal(order(lock, { c: 'speed', s: 2 }), mode === 'galactic');
+      assert.equal(order(lock, { c: 'unknown' }), false);
+      const game = lock.game;
+      game.net = { lock };
+      game.world.cheats = cheatsAllowed(game.setup, true);
+      game.world.credits = [0, 0];
+      game.world.addCredits = (player, amount) => (game.world.credits[player.id] += amount);
+      game.galaxy = { players: [{ faction: 'Custom', credits: 0 }] };
+      if (mode === 'space') execute(game.world, { id: 1 }, credits);
+      if (mode === 'land') executeLand(game, 1, credits);
+      if (mode === 'galactic') runCommand(game, 'Custom', credits);
+      assert.equal(mode === 'galactic' ? game.galaxy.players[0].credits : game.world.credits[1], enabled ? 50 : 0);
+    } finally {
+      lock.close();
+    }
+  }
+}
+
+{
+  const lock = match('space', false);
+  try {
+    const move = { c: 'move', u: [1, 2], x: 45, y: -300 };
+    assert.equal(order(lock, { ...move, u: [2, 2] }), false);
+    assert.equal(order(lock, { ...move, x: Infinity }), false);
+    assert.equal(order(lock, { c: 'formmove', p: [null] }), false);
+    assert.equal(order(lock, { ...move, extra: 'a'.repeat(32768) }), false);
+    assert.ok(order(lock, { ...move, player: 0 }, 5));
+    assert.equal(lock.collected[0][0], 1, 'a shared seat is selected by connection');
+    for (let i = 1; i < 64; i++) assert.ok(order(lock, move));
+    assert.equal(order(lock, move, 5), false);
+  } finally {
+    lock.close();
+  }
+}
+{
+  const lock = match('galactic', false);
+  try {
+    const report = { c: 'result', id: 7, r: { winner: 'defender' } };
+    assert.equal(order(lock, report), false);
+    lock.game.mpBattles = { current: { id: 7 } };
+    assert.ok(order(lock, report));
+    assert.equal(order(lock, report), false);
+  } finally {
+    lock.close();
+  }
+}
+{
+  const lock = match('land', false, 4);
+  try {
+    const move = { c: 'move', u: [1], t: 7 };
+    const turn = { k: 'turn', n: 2, cmds: [[1, move]] };
+    lock.receive(5, turn);
+    lock.receive(0, { ...turn, cmds: [[2, move]] });
+    lock.receive(0, { ...turn, cmds: [[1, credits]] });
+    assert.equal(lock.turns.has(2), false);
+    lock.receive(0, turn);
+    lock.receive(0, { ...turn, cmds: [] });
+    assert.deepEqual(lock.turns.get(2), turn.cmds);
+  } finally {
+    lock.close();
+  }
+}
+console.log('match orders ok');

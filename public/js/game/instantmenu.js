@@ -4,6 +4,7 @@ import { iconUrl } from '../icons.js';
 import { contentNow } from '../content.js';
 import { listingContent, listLocalPref } from './lobbycontent.js';
 import { loadMap, mapTitle, mapHeader, loadMapPreview } from '../ted.js';
+import { validMatchSetup } from './matchdata.js';
 import { PALETTE } from './slotrows.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, seedBar, dynamicTurn, shareDynamicMap } from './dynamicmap.js';
 import {
@@ -1098,6 +1099,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   } else if (net) {
     offs.push(
       net.on('message', (from, m) => {
+        if (from !== 0) return;
         if (m.k === 'state' && m.ib) {
           Object.assign(st, m.ib.st);
           players = Array.isArray(m.ib.players) ? m.ib.players : [];
@@ -1106,6 +1108,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         } else if (m.k === 'chat') say(cleanName(m.name, ''), m.text);
         else if (m.k === 'refuse') close(false, m.why);
         else if (m.k === 'start' && m.setup && players.find(mine)?.ready) {
+          if (!validMatchSetup(m.setup, false, null, net.id) || m.setup.type !== 'instant') return close(false, 'Invalid instant battle settings.');
           close(true);
           audio?.unlock?.();
           start(m.setup);

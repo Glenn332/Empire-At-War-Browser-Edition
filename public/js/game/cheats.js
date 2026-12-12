@@ -10,7 +10,7 @@ export const UNLIMITED_POPULATION = 9999;
 const MAX_SPAWN_COUNT = 50;
 
 export function cheatsAllowed(setup, networked) {
-  return !networked || !!(setup && setup.cheats);
+  return !networked || setup?.cheats === true;
 }
 
 // Who has which cheat switched on. Owners are the space Player, the land side index or the galactic faction name.

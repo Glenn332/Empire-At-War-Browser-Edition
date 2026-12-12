@@ -138,8 +138,8 @@ export function channel(session, tag) {
     on(ev, fn) {
       if (ev === 'message')
         return sub(
-          session.on('message', (from, m) => {
-            if (m && m.k === tag) fn(from, m.m);
+          session.on('message', (from, message, wireLength) => {
+            if (message && message.k === tag) fn(from, message.m, wireLength);
           })
         );
       return sub(session.on(ev, fn));
@@ -197,7 +197,7 @@ export class MpBattles {
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' ? game.landBattleSetup() : game.battleSetup();
     if (b.mode === 'land' && game.setup.shooter) b.setup.shooter = true;
-    if (game.setup.cheats) b.setup.cheats = true;
+    if (game.setup.cheats === true) b.setup.cheats = true;
     if (b.mode !== 'land' && game.setup.spaceShooter) {
       b.setup.spaceShooter = true;
       if (game.setup.craftScale) b.setup.craftScale = game.setup.craftScale;
