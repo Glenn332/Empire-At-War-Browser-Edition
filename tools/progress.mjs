@@ -630,7 +630,7 @@ const GROUPS = [
     'space',
     [
       ['Runs in the browser, no install', D],
-      ['Game data in private storage (OPFS): a tar of the game folder read through its archives', D],
+      ['Game data in private storage (OPFS): game and mod archives stream into storage with cancellation, tar and MEG checks and a switch to the replacement game only after indexing succeeds', D],
       ['Offline via Service Worker', D],
       ['No game data hosted or downloaded: players bring their own folder or archive', D],
       ['Build stamp and self-reload', P, 'not yet exercised by a real deploy'],

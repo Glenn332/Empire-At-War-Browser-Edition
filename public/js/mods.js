@@ -4,6 +4,7 @@ import { languageName } from './localizedmedia.js';
 import { languageId } from './language.js';
 import { expansion } from './edition.js';
 import { localFolder, localMods, inApp } from './localfolder.js';
+import { importCheckpoint, readMeg } from './archive.js';
 const up = s => s.toUpperCase();
 
 function db() {
@@ -222,30 +223,8 @@ async function walk(dir, rel) {
   return { handle: h, path: real.join('/') };
 }
 
-async function megEntries(file) {
-  const head = new DataView(await file.slice(0, 8).arrayBuffer());
-  const nNames = head.getUint32(0, true),
-    nFiles = head.getUint32(4, true);
-  const buf = await file.slice(0, Math.min(file.size, 64 + nNames * 300 + nFiles * 20)).arrayBuffer();
-  const dv = new DataView(buf),
-    bytes = new Uint8Array(buf),
-    names = [];
-  let p = 8;
-  for (let i = 0; i < nNames; i++) {
-    const len = dv.getUint16(p, true);
-    p += 2;
-    let s = '';
-    for (let k = 0; k < len; k++) s += String.fromCharCode(bytes[p + k]);
-    names.push(s);
-    p += len;
-  }
-  const out = [];
-  for (let i = 0; i < nFiles; i++, p += 20)
-    out.push([up(names[dv.getUint32(p + 16, true)]), dv.getUint32(p + 12, true), dv.getUint32(p + 8, true)]);
-  return out;
-}
-
-async function scanRoot(acc, root, prefix, more, progress) {
+async function scanRoot(acc, root, prefix, more, progress, signal) {
+  const checkpoint = importCheckpoint(signal);
   const { megs, files, gone, stamps, loose: sigs } = acc;
   const data = await child(root, 'Data', 'directory');
   if (!data) return false;
@@ -260,15 +239,18 @@ async function scanRoot(acc, root, prefix, more, progress) {
     const at = megs.push(prefix + hit.path) - 1,
       file = await hit.handle.getFile();
     stamps[at] = stampOf(file);
-    for (const [key, off, size] of await megEntries(file)) {
-      files[key] = [at, off, size];
+    await readMeg(file, (key, offset, size) => {
+      files[key] = [at, offset, size];
       gone.delete(key);
-    }
+    }, signal);
   }
   const seen = [];
   const loose = async (dir, rel) => {
+    signal?.throwIfAborted();
     const here = [];
     for await (const [name, h] of dir.entries()) {
+      const pause = checkpoint();
+      if (pause) await pause;
       if (h.kind === 'directory') await loose(h, rel + '/' + name);
       else if (!/\.meg$/i.test(name)) {
         here.push([rel + '/' + name, h]);
@@ -276,6 +258,8 @@ async function scanRoot(acc, root, prefix, more, progress) {
       }
     }
     for (let i = 0; i < here.length; i += 64) {
+      const pause = checkpoint();
+      if (pause) await pause;
       const part = here.slice(i, i + 64),
         sizes = await Promise.all(part.map(([, h]) => h.getFile().then(f => f.size)));
       part.forEach(([path], k) => {
@@ -345,9 +329,9 @@ async function megsChanged(m) {
   return false;
 }
 
-export async function scan(handle, progress = () => {}) {
+export async function scan(handle, progress = () => {}, signal) {
   const acc = fresh();
-  if (!(await scanRoot(acc, handle, '', [], progress)))
+  if (!(await scanRoot(acc, handle, '', [], progress, signal)))
     throw new Error("This folder has no Data folder in it: choose the mod's own folder.");
   return done(acc);
 }
@@ -355,7 +339,7 @@ export async function scan(handle, progress = () => {}) {
 const EXPANSION_DIRS = ['corruption', 'EAWX'],
   GAME_EXES = ['StarWarsG.exe', 'swfoc.exe', 'sweaw.exe'];
 
-export async function scanGame(handle, progress = () => {}, language = 0, { expansion = true } = {}) {
+export async function scanGame(handle, progress = () => {}, language = 0, { expansion = true, signal } = {}) {
   const acc = fresh();
   const patches = [
     'Data/Patch.meg',
@@ -367,7 +351,7 @@ export async function scanGame(handle, progress = () => {}, language = 0, { expa
   for (const name of expansion ? ['GameData', ...EXPANSION_DIRS] : ['GameData']) {
     const root = await child(handle, name, 'directory');
     if (root && (await child((await child(root, 'Data', 'directory')) || root, 'megafiles.xml', 'file')))
-      any = (await scanRoot(acc, root, root.name + '/', patches, progress)) || any;
+      any = (await scanRoot(acc, root, root.name + '/', patches, progress, signal)) || any;
   }
   if (!any)
     throw new Error(
@@ -388,7 +372,12 @@ export async function scanGame(handle, progress = () => {}, language = 0, { expa
         return t;
       };
     acc.stamps[at] = stampOf(exeFile);
+    const checkpoint = importCheckpoint(signal);
     for (let i = 0; i + 12 < d.length; i++) {
+      if (i % 262144 === 0) {
+        const pause = checkpoint();
+        if (pause) await pause;
+      }
       if (d[i] !== 0 || d[i + 1] !== 1 || d[i + 2] !== 0 || d[i + 3] !== 0) continue;
       const n = dv.getUint16(i + 4);
       if (n < 8 || n > 40 || i + 12 + n * 16 > d.length) continue;
@@ -566,7 +555,7 @@ export async function addModFolder(handle, progress, { compat = false } = {}) {
   return mod;
 }
 
-export async function addModArchive(file, progress = () => {}) {
+export async function addModArchive(file, progress = () => {}, signal) {
   const { storeTar, tarTree, fileStream } = await import('./pack.js');
   const dir = await modDir(),
     name = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tar`;
@@ -575,23 +564,30 @@ export async function addModArchive(file, progress = () => {}) {
     file.size,
     dir,
     name,
-    (f, n) => progress(`copying ${Math.round(f * 100)}% · ${n.toLocaleString()} files`),
-    "the mod's folder"
+    (fraction, count, last, lowSpace) => progress(`copying ${Math.round(fraction * 100)}% · ${count.toLocaleString()} files${lowSpace ? ' · low storage' : ''}`),
+    "the mod's folder",
+    signal
   );
   try {
+    const checkpoint = importCheckpoint(signal);
     let base = null;
     for (const p of paths.keys()) {
+      const pause = checkpoint();
+      if (pause) await pause;
       const m = /^((?:[^/]+\/)*?)data\//.exec(p);
       if (m && (base === null || m[1].length < base.length)) base = m[1];
     }
     if (base === null) throw new Error("This archive has no Data folder in it: make the .tar of the mod's own folder.");
     const tar = await handle.getFile(),
-      root = tarTree(tar, paths, base);
-    const found = await scan(root, progress);
+      root = await tarTree(tar, paths, base, signal);
+    const found = await scan(root, progress, signal);
     const used = new Set([...found.megs, ...Object.values(found.files).filter(e => typeof e === 'string')]),
       entries = {};
-    for (const [low, [off, size, path]] of paths)
+    for (const [low, [off, size, path]] of paths) {
+      const pause = checkpoint();
+      if (pause) await pause;
       if (low.startsWith(base) && used.has(path.slice(base.length))) entries[path.slice(base.length)] = [off, size];
+    }
     const folder = folderOf(paths, base),
       info = (await infoName(root)) || (await workshopNames([folder || '']))[folder];
     const mod = {
@@ -603,7 +599,8 @@ export async function addModArchive(file, progress = () => {}) {
       scanned: Date.now(),
       ...found
     };
-    mod.id = await tx('readwrite', s => s.add(mod));
+    signal?.throwIfAborted();
+    mod.id = await tx('readwrite', store => store.add(mod));
     return mod;
   } catch (e) {
     await dir.removeEntry(name).catch(() => {});

@@ -247,7 +247,7 @@ Regenerate with `node tools/progress.mjs`.
 ### Platform — 85.3%
 
 - ✅ Runs in the browser, no install
-- ✅ Game data in private storage (OPFS): a tar of the game folder read through its archives
+- ✅ Game data in private storage (OPFS): game and mod archives stream into storage with cancellation, tar and MEG checks and a switch to the replacement game only after indexing succeeds
 - ✅ Offline via Service Worker
 - ✅ No game data hosted or downloaded: players bring their own folder or archive
 - ✅ GitHub Pages deploy

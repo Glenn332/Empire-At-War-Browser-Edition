@@ -1246,6 +1246,7 @@
             <input id="file" type="file" accept=".tar,.gz,.tgz,application/x-tar,application/gzip" hidden />
             <div class="bar"><div id="bar"></div></div>
             <p id="status" class="status"></p>
+            <button type="button" class="ask hidden" id="cancelGameImport">Cancel import</button>
             <div id="stored"></div>
             <p class="note">
               A copy of the game folder in one file, kept in this browser's own storage.
@@ -1262,6 +1263,7 @@
         <p class="modadd"><button id="addMod">Add a mod folder…</button><button id="addModArchive">Import a mod archive…</button></p>
         <input id="modFile" type="file" accept=".tar,.gz,.tgz,application/x-tar,application/gzip" hidden />
         <p id="modStatus" class="status"></p>
+        <button type="button" class="ask hidden" id="cancelModImport">Cancel import</button>
         <div id="profiles" class="profiles hidden">
           <h3>Mod profiles</h3>
           <div id="profileList"></div>
@@ -2188,18 +2190,29 @@
         }
       }
 
-      async function run(file, size, plain) {
-        if (busy) return;
-        const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-        const held = (await packInfo())?.tarSize || 0;
-        if (plain && est && est.quota && size > est.quota - (est.usage || 0) + held) {
-          status(
-            `Not enough room: the archive needs ${mb(size)}, this browser lets the page keep ${mb(est.quota - (est.usage || 0) + held)}. Free up disk space and try again.`,
-            'bad'
-          );
-          return;
-        }
+      function beginImport(buttonId) {
         busy = true;
+        const controller = new AbortController();
+        const button = $(buttonId);
+        button.classList.remove('hidden');
+        button.onclick = () => {
+          button.disabled = true;
+          controller.abort();
+        };
+        return {
+          signal: controller.signal,
+          finish() {
+            button.classList.add('hidden');
+            button.onclick = null;
+            button.disabled = false;
+            busy = false;
+          }
+        };
+      }
+
+      async function run(file, size) {
+        if (busy) return;
+        const task = beginImport('cancelGameImport');
         status('Importing…');
         const t = { name: file.name, size, read: 0, files: 0, last: '', stage: '' };
         let kept = 0;
@@ -2209,9 +2222,9 @@
           const r = await importPack(
             fileStream(file),
             size,
-            (f, n, last) => {
+            (f, n, last, lowSpace) => {
               $('bar').style.width = Math.round(f * 100) + '%';
-              status(`Importing… ${n.toLocaleString()} files`);
+              status(`Importing… ${n.toLocaleString()} files${lowSpace ? ' · low storage' : ''}`);
               Object.assign(t, { read: f * size, files: n, last: last || t.last });
               if (performance.now() - kept > 500) {
                 kept = performance.now();
@@ -2222,24 +2235,23 @@
               status(text + '…');
               t.stage = text;
               trace(t);
-            }
+            },
+            task.signal
           );
           status(
             `Imported ${r.files.toLocaleString()} files (${mb(r.tarSize)}) in ${((performance.now() - t0) / 1000).toFixed(0)} s. Ready to launch, also offline.`,
             'ok'
           );
         } catch (e) {
-          console.error(e);
-          status(
-            e.name === 'QuotaExceededError'
-              ? 'Import failed: the browser ran out of storage space for this site. Free up disk space, or use the installed game folder instead.'
-              : 'Import failed: ' + e.message,
-            'bad'
-          );
+          if (e.name === 'AbortError') status('Import cancelled.');
+          else status(e.name === 'QuotaExceededError'
+            ? 'Storage full. A replacement needs space for both copies until the new archive is ready. Free space or use the installed folder.'
+            : 'Import failed. ' + e.message, 'bad');
           $('bar').style.width = '0';
+        } finally {
+          trace(null);
+          task.finish();
         }
-        trace(null);
-        busy = false;
         refresh();
       }
 
@@ -2251,7 +2263,7 @@
           status(`“${f.name}” is not a .tar. See “How to make one” below.`, 'bad');
           return;
         }
-        run(f, f.size, !/\.t?gz$/i.test(f.name));
+        run(f, f.size);
       };
       drop.onclick = () => file.click();
       file.onchange = () => {
@@ -2792,33 +2804,23 @@
           modStatus(`“${f.name}” is not a .tar. Make a .tar of the mod's folder, as for the game.`, 'bad');
           return;
         }
-        const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-        if (!/\.t?gz$/i.test(f.name) && est && est.quota && f.size > est.quota - (est.usage || 0)) {
-          modStatus(
-            `Not enough room: the archive needs ${mb(f.size)}, this browser lets the page keep ${mb(est.quota - (est.usage || 0))} more. Free up disk space and try again.`,
-            'bad'
-          );
-          return;
-        }
-        busy = true;
+        const task = beginImport('cancelModImport');
         const t0 = performance.now();
         modStatus(`Importing ${f.name}…`);
         try {
-          const m = await addModArchive(f, t => modStatus(`Importing ${f.name}: ${t}`));
+          const m = await addModArchive(f, text => modStatus(`Importing ${f.name} · ${text}`), task.signal);
           modStatus(
             `${m.name} imported in ${((performance.now() - t0) / 1000).toFixed(0)} s: ${m.count.toLocaleString()} files. It loads the next time a battle starts.`,
             'ok'
           );
         } catch (e) {
-          console.error(e);
-          modStatus(
-            e.name === 'QuotaExceededError'
-              ? 'Import failed: the browser ran out of storage space for this site. Free up disk space, or add the mod folder instead.'
-              : 'Import failed: ' + e.message,
-            'bad'
-          );
+          if (e.name === 'AbortError') modStatus('Import cancelled.');
+          else modStatus(e.name === 'QuotaExceededError'
+            ? 'Storage full. Free space or add the mod folder instead.'
+            : 'Import failed. ' + e.message, 'bad');
+        } finally {
+          task.finish();
         }
-        busy = false;
         showMods();
         refresh();
       };

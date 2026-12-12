@@ -19,8 +19,10 @@ function loadPack() {
       if (!navigator.storage || !navigator.storage.getDirectory) return null;
       const root = await navigator.storage.getDirectory();
       const idx = await (await root.getFileHandle('index.json')).getFile();
-      const tar = await (await root.getFileHandle('game.tar')).getFile();
       const data = JSON.parse(await idx.text());
+      const name = data.archive ?? 'game.tar';
+      if (!/^game(?:-[0-9a-f-]{36})?\.tar$/.test(name)) return null;
+      const tar = await (await root.getFileHandle(name)).getFile();
       if (data.tarSize !== tar.size) return null;
       return { index: new Map(Object.entries(data.files)), eaw: data.eaw ? new Map(Object.entries(data.eaw)) : null, file: tar };
     } catch {
