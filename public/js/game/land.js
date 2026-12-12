@@ -54,6 +54,8 @@ const LOGIC_FPS = 30,
 const ROPE_SLIDE = 3.9 * LOGIC_FPS;
 export const landSpeedFactor = () => db.constants.num('Object_Max_Speed_Multiplier_Land', 1);
 const SLICE_MS = 1.5;
+const LANDING_CLEARANCE = 100,
+  TRANSPORT_RADIUS = 30;
 const SHAPE = { head: 18, waist: 8, foot: 1, step: 10 };
 const FOE_CELL = 128,
   FOE_PAD = 24,
@@ -2678,19 +2680,23 @@ export class LandWorld {
     if (!t) return 'Unknown unit';
     if (this.popUsed(side) + extraPop + this.popOf(t) > this.popCap(side) && !this.shooter?.passesFieldCap(t))
       return this.shooter ? 'Too many units on the field' : 'Population limit reached - hold more reinforcement points';
-    if (
-      !this.points.some(p => p.reinforce && p.side >= 0 && this.ally(p.side, side) && Math.hypot(p.x - x, p.y - y) <= p.enable) &&
-      !(this.shooter && this.shooter.nearHome(side, x, y))
-    )
+    if (!this.reinforcementPointAt(side, x, y) && !this.shooter?.nearHome(side, x, y))
       return 'Not near a reinforcement point you hold';
     if (!this.nearestOpen(x, y)) return 'No room there';
-    if (
-      this.units.some(
-        u => u.structure && !u.dead && !this.ally(u.side, side) && u.noReinforce > 0 && Math.hypot(u.x - x, u.y - y) <= u.noReinforce
-      )
-    )
-      return 'Too close to the enemy base';
+    if (this.reinforcementBlocked(side, x, y)) return 'Too close to the enemy base';
     return null;
+  }
+
+  reinforcementPointAt(side, x, y) {
+    return this.points.find(point =>
+      point.reinforce && point.side >= 0 && this.ally(point.side, side) && Math.hypot(point.x - x, point.y - y) <= point.enable
+    );
+  }
+
+  reinforcementBlocked(side, x, y) {
+    return this.units.some(unit =>
+      unit.structure && !unit.dead && unit.noReinforce > 0 && !this.ally(unit.side, side) && Math.hypot(unit.x - x, unit.y - y) <= unit.noReinforce
+    );
   }
 
   updatePoints(dt) {
@@ -4080,6 +4086,13 @@ export class LandWorld {
           .map(n => db.type(n))
           .filter(Boolean)
       : [type];
+    // Reserve in call order before launching into orbit, so the flight, animation
+    // and company all use the same destination even when flights arrive out of order.
+    if (this.orbitalLaunch && !landed && !cargo) {
+      const spot = this.companyLandingSpot(side, x, y, kinds);
+      x = spot.x;
+      y = spot.y;
+    }
     const airborne = kinds.length > 0 && kinds.every(k => /flying/i.test(k.str('MovementClass')));
     const above = airborne ? Math.min(...kinds.map(k => k.num('Hover_Offset', 0))) : 0;
     holder.position.set(x, y, heightAt(this.terrain, x, y) + above);
@@ -4148,7 +4161,7 @@ export class LandWorld {
       weapon: null,
       turret: null,
       kind: 'VEHICLE',
-      hitRadius: 30,
+      hitRadius: TRANSPORT_RADIUS,
       captures: false,
       inaccuracy: [],
       untargetable,
@@ -4178,11 +4191,43 @@ export class LandWorld {
     return t;
   }
 
-  transportNear(t) {
-    for (const o of this.transports)
-      if (o !== t && !o.craft.dead && (o.landing || o.stage === 'unload') && o.stage !== 'leave' && Math.hypot(o.x - t.x, o.y - t.y) < 100)
-        return true;
-    return false;
+  companyLandingSpot(side, x, y, kinds) {
+    const requested = { x, y };
+    const occupied = (px, py) => this.transports.some(other =>
+      !other.craft.dead && other.stage !== 'leave' && Math.hypot(other.x - px, other.y - py) < LANDING_CLEARANCE
+    );
+    if (!occupied(x, y)) return requested;
+    const point = this.reinforcementPointAt(side, x, y);
+    if (!point) return requested;
+    const vehicle = kinds.find(kind => !/infantry|flying/i.test(kind.str('MovementClass')) && !inCategory(kind, 'INFANTRY'));
+    const need = vehicle ? this.needOf(vehicle.str('MovementClass'), 2) : 1;
+    const origin = this.isOpen(x, y, need) ? requested : this.nearestOpen(x, y, need);
+    if (!origin) return requested;
+
+    // Search nearby rings in a fixed order on every peer. Keep the original
+    // queue when the pad has only one reachable landing spot.
+    for (let ring = 1; ring <= 3; ring++) {
+      const radius = ring * (LANDING_CLEARANCE + CELL);
+      const samples = 12 * ring;
+      for (let i = 0; i < samples; i++) {
+        const angle = (i * 2 * Math.PI) / samples;
+        const px = x + radius * Math.cos(angle);
+        const py = y + radius * Math.sin(angle);
+        if (Math.hypot(px - point.x, py - point.y) > point.enable || !this.inPlay(px, py) || occupied(px, py)) continue;
+        if (!this.isOpen(px, py, need) || !this.sameZone(origin.x, origin.y, px, py, need) || this.reinforcementBlocked(side, px, py)) continue;
+        if (this.units.some(unit => !unit.dead && !unit.inside && !unit.flies &&
+          Math.hypot(unit.x - px, unit.y - py) < TRANSPORT_RADIUS + (unit.hitRadius || 0))) continue;
+        return { x: px, y: py };
+      }
+    }
+    return requested;
+  }
+
+  transportNear(transport) {
+    return this.transports.some(other =>
+      other !== transport && !other.craft.dead && (other.landing || other.stage === 'unload') &&
+      other.stage !== 'leave' && Math.hypot(other.x - transport.x, other.y - transport.y) < LANDING_CLEARANCE
+    );
   }
   holdInTransport(t, q) {
     const all = (q.mates || [q]).flatMap(s => s.members).filter(u => !u.dead && !u.inside),
@@ -4228,7 +4273,7 @@ export class LandWorld {
         this.squads = this.squads.filter(q => q !== t.craft.squad);
         continue;
       }
-      if (t.stage === 'land' && (t.hold > 0 || (!t.cargo && this.transportNear?.(t)))) {
+      if (t.stage === 'land' && (t.hold > 0 || (!t.landing && !t.cargo && this.transportNear?.(t)))) {
         if (t.hold > 0) t.hold -= dt;
         this.transports[k++] = t;
         continue;

@@ -293,6 +293,51 @@ assert.equal(
   assert.equal(out[0].carries, ctype);
   assert(!ep.garrison.some(u => u.owner === foe), 'and is no longer on the surface');
 }
+// Companies ordered onto the same pad reserve space before leaving orbit.
+{
+  const point = { x: 500, y: 500, enable: 250, reinforce: true, side: 0 };
+  const world = Object.assign(Object.create(LandWorld.prototype), {
+    points: [point],
+    transports: [],
+    units: [{ structure: true, side: 1, x: 640, y: 500, noReinforce: 100 }],
+    ally: (first, second) => first === second,
+    isOpen: (x, y) => y >= 500,
+    sameZone: (startX, startY, x) => x >= 380,
+    inPlay: () => true
+  });
+  const reserve = () => {
+    const spot = world.companyLandingSpot(0, point.x, point.y, []);
+    const transport = { ...spot, craft: { dead: false }, inOrbit: true, stage: 'land' };
+    world.transports.push(transport);
+    return transport;
+  };
+  const first = reserve();
+  assert.equal(first.x, point.x);
+  assert.equal(first.y, point.y);
+  for (let i = 0; i < 3; i++) {
+    const next = reserve();
+    assert.ok(next.y >= 500 && next.x >= 380);
+    assert.ok(!world.reinforcementBlocked(0, next.x, next.y));
+    assert.ok(Math.hypot(next.x - point.x, next.y - point.y) <= point.enable);
+    for (const other of world.transports)
+      if (other !== next) assert.ok(Math.hypot(next.x - other.x, next.y - other.y) >= 100);
+  }
+  point.enable = 50;
+  const queued = reserve();
+  assert.equal(queued.x, first.x);
+  assert.equal(queued.y, first.y);
+  first.inOrbit = queued.inOrbit = false;
+  first.stage = 'unload';
+  queued.anim = { step: () => true };
+  world.updateTransports(1 / 30);
+  assert.ok(!queued.landing);
+  first.stage = 'leave';
+  first.anim = { step: () => true };
+  world.updateTransports(1 / 30);
+  assert.ok(queued.landing);
+  assert.ok(world.transports.slice(1, 4).every(transport => !transport.landing));
+}
+
 let finishSpawn;
 const pending = { arriving: true, members: [0] },
   transport = {
