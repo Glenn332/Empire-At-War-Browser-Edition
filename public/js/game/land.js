@@ -4133,8 +4133,11 @@ export class LandWorld {
       invulnUntil: untargetable ? Infinity : 0
     }));
     cs.members.push(cu);
-    this.units.push(cu);
-    this.squads.push(cs);
+    if (!landed && !cargo) this.orbitalLaunch?.(t);
+    if (!t.inOrbit) {
+      this.units.push(cu);
+      this.squads.push(cs);
+    }
     this.transports.push(t);
     if (landed) {
       if (t.anim) t.anim.step(1e4);
@@ -4190,6 +4193,10 @@ export class LandWorld {
   updateTransports(dt) {
     let k = 0;
     for (const t of this.transports) {
+      if (t.inOrbit) {
+        this.transports[k++] = t;
+        continue;
+      }
       if (t.craft.dead) {
         if (t.stage === 'land' && t.onLost) t.onLost(t);
         while (t.queue?.length) this.loseInTransport(t.queue.shift());

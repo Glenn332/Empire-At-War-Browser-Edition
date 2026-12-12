@@ -1784,7 +1784,7 @@ class Game {
       if (!outcome) return;
       this.orbitalWin = { team: this.world.winner, type: outcome.victoryType };
       this.world.winner = was;
-      window.parent.game?.shooter?.link?.gc?.spaceDecided(outcome);
+      (window.parent.game?.orbitalRTS || window.parent.game?.shooter?.link)?.gc?.spaceDecided(outcome);
       return;
     }
     const outcome = campaignVictoryStep(this);
@@ -1842,6 +1842,10 @@ class Game {
   }
 
   gameOver(winner, ready = false) {
+    if (this.setup.orbitalRTS && this.setup.orbitalSpace) {
+      window.parent.game.orbitalRTS.decided(true, winner === this.human.team);
+      return;
+    }
     this.over = true;
     if (this.observer) {
       const t = this.world.time;
@@ -2226,6 +2230,10 @@ class Game {
   }
 
   toggleMenu() {
+    if (this.setup.orbitalRTS && this.setup.orbitalSpace) {
+      window.parent.game.orbitalRTS.goSurface();
+      return window.parent.game.toggleMenu();
+    }
     this.menus.toggle().then(ok => {
       if (!ok) this.plainMenu();
     });
@@ -2570,6 +2578,7 @@ async function boot() {
       // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
       if (game.ended) return;
       console.error(e);
+      if (setup.orbitalSpace && setup.orbitalRTS) return window.parent.game?.orbitalRTS?.fail();
       if (setup.linkedTactical && window.parent !== window) window.parent.game?.abortLinkedTactical(e.message);
       else showMessage('Failed to start: ' + e.message);
     });
@@ -2933,6 +2942,7 @@ async function boot() {
         ...lmp,
         mode: 'land',
         benchmark: lbench,
+        ...(params.has('orbitalrts') ? { orbitalRTS: true, orbital: true, spaceMap: pref || quickSpace[0] } : {}),
         direct: true,
         preBuilt: params.get('prebuilt') !== '0',
         mapFile: [...quickLand, ...customMaps.land].find(m => m.toUpperCase().includes(want)) || quickLand[0],
@@ -3220,77 +3230,6 @@ async function boot() {
     box.onchange = () => setExtraFx(box.checked);
   }
   {
-    const box = $('optShooter');
-    let on = false;
-    try {
-      on = localStorage.getItem('swr-shooter') === '1';
-    } catch {}
-    box.checked = on;
-    window.shooterMode = on;
-    box.parentElement.title =
-      'Battlefront mode: land skirmish battles are played from one soldier in first or third person, the AI runs both armies, soldiers fight alone, vehicles need someone inside, no fog of war and long range shots. Takes effect from the next land battle. Not in multiplayer or the campaign.';
-    box.onchange = () => {
-      window.shooterMode = box.checked;
-      try {
-        localStorage.setItem('swr-shooter', box.checked ? '1' : '0');
-      } catch {}
-    };
-  }
-  {
-    const box = $('optSpaceShooter');
-    let on = false;
-    try {
-      on = localStorage.getItem('swr-space-shooter') === '1';
-    } catch {}
-    box.checked = on;
-    window.spaceShooterMode = on;
-    box.parentElement.title =
-      'Battlefront mode in space: skirmish space battles are played from one ship of your fleet while the AI runs both fleets. Fly a fighter or bomber yourself from a chase view, or captain a corvette, frigate or capital ship with fire at will, focus fire on a target and its subsystems, and route power between engines, weapons and shields. No fog of war. Takes effect from the next space battle. Not in multiplayer or the campaign.';
-    box.onchange = () => {
-      window.spaceShooterMode = box.checked;
-      try {
-        localStorage.setItem('swr-space-shooter', box.checked ? '1' : '0');
-      } catch {}
-    };
-  }
-  {
-    // Orbital Battlefront: the land and space Battlefront modes together (it turns both on, and their settings
-    // carry over); turning either of them off turns it off
-    const box = $('optOrbital'),
-      land = $('optShooter'),
-      space = $('optSpaceShooter');
-    let on = false;
-    try {
-      on = localStorage.getItem('swr-orbital') === '1';
-    } catch {}
-    const set = value => {
-      box.checked = value;
-      window.orbitalMode = value;
-      try {
-        localStorage.setItem('swr-orbital', value ? '1' : '0');
-      } catch {}
-    };
-    set(on && land.checked && space.checked);
-    box.parentElement.title =
-      'Battlefront in space and on land at once: a land Battlefront battle with a full space battle fought overhead. Start in a shuttle to the surface or in a fighter from a hangar, fly up through the clouds into the space battle and back down, take command of a warship and bring it down to bombard the battlefield. Turns on Battlefront mode for land and space battles and uses their settings. Takes effect from the next land battle. In a galactic conquest (multiplayer too, as the host sets it) the space battle and the invasion at a planet are one battle.';
-    box.onchange = () => {
-      set(box.checked);
-      if (!box.checked) return;
-      for (const other of [land, space])
-        if (!other.checked) {
-          other.checked = true;
-          other.onchange?.();
-        }
-    };
-    for (const other of [land, space]) {
-      const before = other.onchange;
-      other.onchange = () => {
-        before?.();
-        if (!other.checked && box.checked) set(false);
-      };
-    }
-  }
-  {
     const box = $('optShooterOverlord');
     let on = false;
     try {
@@ -3555,11 +3494,23 @@ async function boot() {
     return;
   }
   // the space battle of a galactic conquest's Orbital Battlefront, run in its land battle's frame (see orbitlink.js)
-  const orbitalSpace = params.has('orbital-space') && window.parent !== window && window.parent.game?.shooter?.link?.spaceSetup;
+  const orbitalParent = params.has('orbital-space') && window.parent !== window && window.parent.game;
+  const orbitalSpace = orbitalParent && (orbitalParent.orbitalRTS || orbitalParent.shooter?.link)?.spaceSetup;
   if (orbitalSpace) {
     // (in multiplayer on the battle's own channel for its space battle, see galacticmpbattle.js)
     const net = window.parent.game.setup.orbitalNet;
+    if (orbitalSpace.orbitalRTS) window.orbitalHidden = true;
     await launch({ ...JSON.parse(JSON.stringify(orbitalSpace)), ...(net ? { shooterNet: net } : {}) });
+    if (orbitalSpace.orbitalRTS) {
+      if (!window.game?.world) return orbitalParent.orbitalRTS.fail();
+      try {
+        await import('./game/orbitspace.js');
+        orbitalParent.orbitalRTS.join(window.game, window.orbitalSpace);
+      } catch (error) {
+        console.error(error);
+        orbitalParent.orbitalRTS.fail();
+      }
+    }
     return;
   }
   const mpParent = params.has('mp-battle') && mpBattleParent();

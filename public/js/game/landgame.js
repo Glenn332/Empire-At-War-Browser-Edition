@@ -22,6 +22,7 @@ import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation,
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
 import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
+import { OrbitalRTS } from './orbitalrts.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
@@ -356,6 +357,7 @@ export class LandGame {
 
   dispose() {
     clearSkyAtlas();
+    this.orbitalRTS?.dispose();
     this.shooter?.dispose();
     this.fx?.dispose();
     releaseTacticalSpeech(this);
@@ -783,6 +785,7 @@ export class LandGame {
     world.clearShots = !setup.net;
     world.fowOn = setup.fog !== false;
     world.cheats = cheatsAllowed(setup, !!setup.net);
+    if (setup.orbitalRTS) this.orbitalRTS = new OrbitalRTS(this);
     if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;
@@ -1338,10 +1341,15 @@ export class LandGame {
       delete this.setup.keepReport;
     }
     window.game = this;
+    const spaceReady = this.orbitalRTS?.open();
     if (this.setup.benchmark) await this.startBenchmark(this.setup.benchmark);
     if (this.scripts && !setup.net && this.netRole !== 'client' && !q.has('nowarm') && !this.savedScripts)
       await this.scripts.host.settle().catch(e => console.warn('scripts settle', e));
     if (!q.has('nowarm')) await this.warmFrames().catch(e => console.warn('warm frames', e));
+    if (spaceReady) {
+      await spaceReady;
+      if (this.modeSuspended) return;
+    }
     if (!setup.attract) hideSplash();
     $('loading').classList.add('hidden');
     await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
@@ -1355,6 +1363,7 @@ export class LandGame {
       this.sandbox = new Sandbox(this, landSandboxWorld(this));
     } else if (!setup.campaign)
       this.say('Take reinforcement points with infantry, build from your command centre, destroy the enemy command centre');
+    this.orbitalRTS?.startView();
   }
 
   // A map prop: its model placed as the map has it, an idle animation when it has one, and the ground it blocks.
@@ -3417,13 +3426,15 @@ export class LandGame {
         this.end(true);
       }
     } else if (!this.over && !this.sandbox && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
-      if (this.lock && w.winner === undefined) this.knockedOut();
+      if (this.orbitalRTS && !this.orbitalRTS.failed) this.orbitalRTS.decided(false, w.winner === this.myTeam);
+      else if (this.lock && w.winner === undefined) this.knockedOut();
       else this.end(w.winner === this.myTeam);
     }
   }
 
   frame(now) {
     if (this.modeSuspended) return;
+    this.orbitalRTS?.sync();
     if (!this.warming) requestAnimationFrame(this.frame);
     // (a call without a usable time counts as no time passed, so the view and timers never take a NaN)
     if (!Number.isFinite(now)) now = this.last ?? performance.now();
@@ -3713,7 +3724,7 @@ export class LandGame {
     const R = this.gpuOn ? this.gpu : this.renderer;
     this.refreshSkyAtlas(R);
     refreshModEffects();
-    const skip = R.isMirror && R.behind();
+    const skip = this.orbitalRTS?.inSpace || (R.isMirror && R.behind());
     R.autoClear = false;
     const draw = eye => {
       for (const d of this.sky.children) d.position.setFromMatrixPosition(eye.matrixWorld);
@@ -4546,6 +4557,7 @@ export class LandGame {
     if (side < 0) return false;
     this.tacticalStory.disableDepth = 0;
     if (this.tacticalWinner !== undefined) return true;
+    if (this.orbitalRTS?.gc && this.orbitalHeld(side)) return true;
     this.world.winner = this.teams[side];
     this.end(this.world.winner === this.myTeam, { frames: suppress ? 30 : 210, suppress });
     return true;
@@ -4701,6 +4713,7 @@ export class LandGame {
       : won
         ? db.t('TEXT_WIN_TACTICAL') || db.t('TEXT_VICTORY') || 'Victory'
         : db.t('TEXT_LOSE_TACTICAL') || db.t('TEXT_DEFEAT') || 'Defeat';
+    if (this.orbitalRTS?.title) d.textContent = this.orbitalRTS.title;
     const ownEnd = !!this.shooter;
     if (!suppress && !ownEnd) document.body.appendChild(d);
     const f = db.faction(this.factions[this.me]);

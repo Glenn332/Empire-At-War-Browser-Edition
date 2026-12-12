@@ -24,7 +24,7 @@ import { heightAt } from './terrain.js';
 // Whether a land battle is an Orbital Battlefront: a galactic conquest battle is when the galaxy made it one (see
 // galactic.js orbitalWanted), any other land battle by the option or the page's address.
 export const orbitalWanted = setup =>
-  setup?.campaign ? !!setup.orbital : new URLSearchParams(location.search).has('orbital') || !!globalThis.orbitalMode;
+  !!setup?.orbital || (!setup?.campaign && new URLSearchParams(location.search).has('orbital'));
 
 // Whether a land battle's Orbital Battlefront can be fought as it is played: alone, or in a multiplayer galactic
 // conquest, whose battle carries its space battle's own channel (see galacticmpbattle.js). There the host runs
@@ -55,7 +55,7 @@ const BUTTON_CSS = `
 `;
 
 // a game's sound off (its own volume kept to come back to) or back on
-const quiet = (audio, off) => {
+export const quiet = (audio, off) => {
   if (!audio?.setMasterVolume) return;
   if (off && audio.savedMaster == null) {
     audio.savedMaster = audio.masterVolume;
@@ -136,7 +136,11 @@ export class OrbitLink {
     if (planet) q.set('map', planet);
     // (a galactic conquest battle: the campaign's own space battle, its fleets and station, handed to the frame
     // as it starts, see main.js)
-    this.spaceSetup = this.game.setup.campaign?.orbital?.space || null;
+    const setup = this.game.setup;
+    this.spaceSetup = setup.campaign?.orbital?.space || (setup.spaceMap ? {
+      mode: 'space', mapFile: setup.spaceMap, direct: true, spaceShooter: true,
+      players: setup.players, teamFactions: setup.teamFactions, credits: setup.credits, popCap: setup.popCap, fog: false
+    } : null);
     const frame = document.createElement('iframe');
     frame.className = 'orbit-frame';
     frame.src = this.spaceSetup ? `${location.pathname}?orbital-space` : `${location.pathname}?${q.toString().replace(/=(&|$)/g, '$1')}`;

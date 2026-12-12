@@ -199,13 +199,9 @@ export class MpBattles {
     else b.setup = b.mode === 'land' && !b.orbital ? game.landBattleSetup() : game.battleSetup();
     // (an Orbital Battlefront: the land battle's setup, carrying its space battle's, see galactic.js)
     const space = b.setup.campaign?.orbital?.space || null;
-    if ((b.mode === 'land' || space) && game.setup.shooter) b.setup.shooter = true;
     if (game.setup.cheats) for (const s of [b.setup, space]) if (s) s.cheats = true;
     const spaceSetup = space || (b.mode !== 'land' ? b.setup : null);
-    if (spaceSetup && game.setup.spaceShooter) {
-      spaceSetup.spaceShooter = true;
-      if (game.setup.craftScale) spaceSetup.craftScale = game.setup.craftScale;
-    }
+    if (spaceSetup?.spaceShooter && game.setup.craftScale) spaceSetup.craftScale = game.setup.craftScale;
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {
       // (a player a hot joiner shares is played from each of their pages)

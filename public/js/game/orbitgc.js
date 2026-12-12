@@ -57,7 +57,7 @@ export class OrbitGC {
 
   // (a player up in the space battle once it is decided comes back down to the battle still being fought)
   backDown() {
-    if (this.link.inSpace) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
+    if (this.link.inSpace && !this.game.orbitalRTS) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
   }
 
   // The battle over as `how` went: the player's victory as their side's part went (an attacker wins by taking orbit,
@@ -66,6 +66,7 @@ export class OrbitGC {
     this.ended = true;
     this.won = this.mine === 'attacker' ? how !== 'invasionFailed' : how !== 'planetTaken';
     const g = this.game;
+    if (g.orbitalRTS) g.orbitalRTS.title = TITLES[how][this.mine === 'attacker' ? 0 : 1];
     if (g.shooter) g.shooter.endTitle = TITLES[how][this.mine === 'attacker' ? 0 : 1];
     if (this.link.inSpace) this.link.goSurface();
   }

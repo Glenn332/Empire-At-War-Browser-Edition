@@ -390,6 +390,12 @@ export function runCommand(game, faction, cmd) {
       return {};
     case 'left':
       return {};
+    case 'battleModes': {
+      if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
+      const { land, space, orbital, rts } = cmd.modes || {};
+      g.battleModes = { land: !!land, space: !!space, orbital: !!orbital, rts: !game.net && !orbital && !!rts };
+      return { ok: true };
+    }
     case 'popcaps': {
       // the GC Settings menu: in multiplayer only the host's change counts, so every peer fights with the same caps
       if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};

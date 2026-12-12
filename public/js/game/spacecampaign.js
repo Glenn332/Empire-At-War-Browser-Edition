@@ -220,6 +220,10 @@ export function campaignCheck(game) {
   const w = game.world,
     cb = game.setup.campaign;
   if (!cb || game.over || game.tacticalVictory.winner) return;
+  if (cb.orbitSecured && sideBeaten(w, w.teams[cb.defender.team])) {
+    game.tacticalVictory.request(w.teams[cb.attacker.team], 11, 0);
+    return;
+  }
   const station = game.campaignBook?.station;
   if (db.constants.bool('Space_Station_Destruction_Forces_Retreat') && station && station.dead) {
     game.tacticalVictory.request(w.teams[cb.attacker.team], 15, 210);

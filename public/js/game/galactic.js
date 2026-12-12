@@ -3265,10 +3265,11 @@ export class GalacticGame {
   // more. Raids and story battles keep their own battles.
   orbitalWanted(b) {
     // (in multiplayer the host's setting, from the lobby, the same on every machine)
-    const on = this.net ? !!(this.setup.orbital && this.setup.shooter && this.setup.spaceShooter) : !!globalThis.orbitalMode;
+    const modes = this.galaxy.battleModes;
+    const on = modes?.orbital || (!this.net && modes?.rts);
     if (!on || b.linked || b.raid) return false;
     const pl = this.galaxy.planets[b.p];
-    return !!pl && !pl.background && surfaceReachable(pl) && !!pl.type.str('Land_Tactical_Map').trim();
+    return !!pl && !pl.background && surfaceReachable(pl) && !!pl.type.str('Land_Tactical_Map').trim() && !!pl.type.str('Space_Tactical_Map').trim();
   }
 
   // Every company the attacker has in orbit goes down to the surface battle (as each invasion's reinforcements
@@ -3286,7 +3287,7 @@ export class GalacticGame {
   }
 
   // Both battles' setups in one: the land battle's, the page's own, carrying the space battle's for the space game
-  // run beside it (both Battlefront).
+  // run beside it. Both battles use the same controls, either Battlefront or RTS.
   orbitalBattleSetup() {
     const b = this.battle,
       mode = b.mode;
@@ -3305,11 +3306,16 @@ export class GalacticGame {
     // drop ship, see orbitride.js)
     const troops = new Set(land.campaign.attacker.units.map(u => u.gid));
     space.campaign.attacker.units = space.campaign.attacker.units.filter(u => !troops.has(u.gid));
-    space.spaceShooter = true;
+    const rts = !!this.galaxy.battleModes?.rts && !this.net;
+    space.spaceShooter = !rts;
+    space.orbitalRTS = rts;
+    // In a land invasion the attacker already controls an undefended orbit, even with transports alone.
+    if (rts && mode === 'land') space.campaign.orbitSecured = true;
     space.orbitalSpace = true;
     // (started at once in its frame: the land battle's own briefing is the one the player sees)
     space.direct = true;
-    land.shooter = true;
+    land.shooter = !rts;
+    land.orbitalRTS = rts;
     land.orbital = true;
     land.campaign.orbital = { space, from: mode, spaceHeld: !!b.spaceHeld };
     return land;
@@ -3355,6 +3361,7 @@ export class GalacticGame {
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
     return {
       mode: 'space',
+      spaceShooter: !!(g.battleModes?.space || g.battleModes?.orbital) && !g.battleModes?.rts,
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
       popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.spacePopCap || 0,
@@ -3692,6 +3699,7 @@ export class GalacticGame {
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
     return {
       mode: 'land',
+      shooter: !!(g.battleModes?.land || g.battleModes?.orbital) && !g.battleModes?.rts,
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
       popCap: battlePopulationLifted(g) ? UNLIMITED_POPULATION : g.landPopCap || 0,

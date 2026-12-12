@@ -33,6 +33,7 @@ export function campaignDefaults(campaign, faction) {
     autoResolve: 2,
     groundAutoResolve: false,
     randomEvents: true,
+    battleModes: {},
     landPopCap: 0,
     spacePopCap: 0
   };
@@ -58,6 +59,7 @@ export function applyGroundAutoResolve(g, setup) {
   const events = setup?.options?.randomEvents;
   if (events !== undefined) g.randomEvents = !!events;
   setPopCaps(g, setup?.options);
+  if (!setup?.restore) g.battleModes = { ...setup?.options?.battleModes };
 }
 
 // Pop cap overrides for the battles a galactic conquest fights. 0 keeps the game's own caps (the faction's space cap,
@@ -78,10 +80,45 @@ export function setPopCaps(g, o) {
   for (const r of POP_ROWS) if (o[r.key] !== undefined) g[r.key] = popValue(r, o[r.key]);
 }
 
-// Grows a slider dialog by two rows for the land and space pop cap sliders. Everything is measured from the dialog's
-// own controls, so a mod that rearranges the dialog keeps its layout: the rows copy a slider row of the dialog when it
-// has one with its label and value beside the slider, else they get plain rows across the dialog's width. They go
-// under the lowest settings control, and every group box that spans that line grows with them.
+const battleChoices = [
+  ['land', 'Battlefront land'],
+  ['space', 'Battlefront space'],
+  ['orbital', 'Full orbital Battlefront'],
+  ['rts', 'Full orbital RTS']
+];
+const battleId = key => 'IDC_SWR_BATTLE_' + key.toUpperCase();
+
+export function battleRows(width, top, step) {
+  return battleChoices.map(([key, text], index) => ({
+    id: battleId(key), text, kind: 'CONTROL', cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP',
+    x: 24, y: top + step * index, w: width - 48, h: Math.min(24, step)
+  }));
+}
+
+export function battleChecks(dialog, settings, change = () => {}, enabled = true, multiplayer = false) {
+  const modes = { ...settings.battleModes };
+  settings.battleModes = modes;
+  const refresh = () => {
+    for (const [key, label] of battleChoices) {
+      const id = battleId(key);
+      if (!dialog.ctl(id)) continue;
+      const individual = key === 'land' || key === 'space';
+      const allowed = enabled && !(individual && (modes.orbital || modes.rts)) && !(multiplayer && key === 'rts');
+      dialog.setText(id, label);
+      dialog.check(id, !!modes[key], checked => {
+        if (!allowed) return refresh();
+        modes[key] = checked;
+        if (checked && !individual) modes[key === 'rts' ? 'orbital' : 'rts'] = false;
+        refresh();
+        change({ ...modes });
+      });
+      dialog.enable(id, allowed);
+    }
+  };
+  refresh();
+}
+
+// Fit the pop cap sliders and battle choices under the last row of the game or mod dialog.
 export function popCapRowsLayout(def) {
   if (!def?.controls?.length) return {};
   const cs = def.controls,
@@ -139,11 +176,12 @@ export function popCapRowsLayout(def) {
     below = Math.max(0, ...spans.filter(c => !grows.has(c)).map(c => c.y + c.h + 8));
   const top = Math.min(0, ...parts.map(c => c.dy)),
     first = Math.max(lowest.y + step, line + 6, below - top),
-    grow = first - lowest.y + step * (POP_ROWS.length - 1);
+    grow = first - lowest.y + step * (POP_ROWS.length + battleChoices.length - 1);
   const extra = POP_ROWS.flatMap((r, i) =>
     parts.map(({ dy, ...c }, k) => ({ ...c, id: r.id + ['_TEXT', '', '_VALUE'][k], text: '', y: first + step * i + dy }))
   );
-  const ours = c => POP_ROWS.some(r => c.id.startsWith(r.id));
+  extra.push(...battleRows(W, first + step * POP_ROWS.length, step));
+  const ours = c => c.id.startsWith('IDC_SWR_BATTLE_') || POP_ROWS.some(r => c.id.startsWith(r.id));
   return {
     size: { w: def.w, h: def.h + grow },
     extra,

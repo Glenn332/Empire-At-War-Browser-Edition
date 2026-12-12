@@ -383,6 +383,7 @@ export function snapshotGalaxy(g) {
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
     ...(g.groundAutoResolve !== undefined ? { groundAutoResolve: !!g.groundAutoResolve } : {}),
     ...(g.randomEvents !== undefined ? { randomEvents: !!g.randomEvents } : {}),
+    ...(g.battleModes && Object.values(g.battleModes).some(Boolean) ? { battleModes: { ...g.battleModes } } : {}),
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
     ...(g.spacePopCap ? { spacePopCap: g.spacePopCap } : {}),
     aiPathfinders: !!g.aiPathfinders,
@@ -560,6 +561,7 @@ export function applyGalaxy(g, s) {
   if (Object.hasOwn(s, 'campaignAutoResolve')) g.campaignAutoResolve = s.campaignAutoResolve;
   if (Object.hasOwn(s, 'groundAutoResolve')) g.groundAutoResolve = !!s.groundAutoResolve;
   if (Object.hasOwn(s, 'randomEvents')) g.randomEvents = !!s.randomEvents;
+  g.battleModes = { ...s.battleModes };
   g.landPopCap = s.landPopCap | 0;
   g.spacePopCap = s.spacePopCap | 0;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;

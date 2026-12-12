@@ -68,6 +68,7 @@ export const ACTIONS = [
   { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
   { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] },
   // galactic map: step the selection through the player's own planets
+  { id: 'ORBITAL_SWITCH', page: 5, extra: { col: 0, row: 18 }, label: 'RTS: Switch Space / Land', keys: ['KeyO'] },
   { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
   { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.

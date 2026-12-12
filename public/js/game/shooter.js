@@ -540,6 +540,7 @@ const _fwd = new THREE.Vector3(),
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 export const shooterWanted = setup =>
+  !setup.orbitalRTS &&
   setup.mode === 'land' &&
   !setup.net &&
   !setup.campaign?.linked &&
@@ -547,7 +548,7 @@ export const shooterWanted = setup =>
   !setup.restore &&
   (!setup.benchmark || new URLSearchParams(location.search).has('shooter')) &&
   !setup.spectate &&
-  (new URLSearchParams(location.search).has('shooter') || !!globalThis.shooterMode || !!setup.shooter);
+  (new URLSearchParams(location.search).has('shooter') || !!setup.shooter);
 
 export class Shooter {
   constructor(game) {

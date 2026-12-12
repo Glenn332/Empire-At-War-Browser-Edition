@@ -3,7 +3,7 @@ import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { battlefrontResolver } from './battlefrontresolve.js';
-import { popCapSliders } from './campaignsettings.js';
+import { popCapSliders, battleChecks, battleRows } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
@@ -80,13 +80,13 @@ const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true }
 ];
 const TWEAK_EXTRA = [
+  'IDC_TWEAK_SPACE_TITLE',
+  'IDC_TWEAK_LAND_TITLE',
   'IDC_TWEAK_PARTICLE_COUNT_LABEL',
   'IDC_TWEAK_PARTICLE_COUNT',
   'IDC_TWEAK_PARTICLE_COUNT_VALUE',
   ...TWEAK_SLIDERS.flatMap(s => [s.id + '_LABEL', s.id, s.id + '_VALUE'])
 ];
-const SPACE_BATTLEFRONT = { id: 'IDC_TWEAK_SPACE_SHOOTER', input: 'optSpaceShooter', label: 'Battlefront mode (space battles)' };
-const BATTLEFRONT = { id: 'IDC_TWEAK_SHOOTER', input: 'optShooter', label: 'Battlefront mode (land battles)' };
 const SPACE_CHECKS = [
   { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
   { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Mouse left and right rolls' },
@@ -803,7 +803,7 @@ export class Menus {
     const W = 520,
       top = Math.max(56, title ? title.y + title.h + 14 : 56),
       row = 34,
-      back = top + row * 2 + 24,
+      back = top + row * 6 + 24,
       shift = (W - base) / 2,
       wide = title && title.x <= 2 && title.x + title.w >= base - 2;
     const ids = ['IDC_SWR_LAND_POP_CAP', 'IDC_SWR_SPACE_POP_CAP'];
@@ -813,7 +813,7 @@ export class Menus {
         { kind: 'LTEXT', text: '', id: id + '_TEXT', x: 24, y: top + row * i + 4, w: 170, h: 20, style: '' },
         { kind: 'CONTROL', text: '', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 200, y: top + row * i + 2, w: W - 330, h: 20 },
         { kind: 'LTEXT', text: '', id: id + '_VALUE', x: W - 120, y: top + row * i + 4, w: 96, h: 20, style: '' }
-      ]),
+      ]).concat(battleRows(W, top + row * 2, row)),
       adjust: c =>
         c.id === 'IDC_OK_IN_GAME'
           ? { ...c, x: c.x + shift, y: back }
@@ -821,7 +821,7 @@ export class Menus {
             ? wide
               ? { ...c, w: W }
               : { ...c, kind: 'LTEXT', x: 24 }
-            : ids.some(id => c.id.startsWith(id))
+            : c.id.startsWith('IDC_SWR_BATTLE_') || ids.some(id => c.id.startsWith(id))
               ? null
               : { ...c, x: c.x + shift }
     });
@@ -831,6 +831,8 @@ export class Menus {
     for (const c of def?.controls || []) if (c !== title && c.id !== 'IDC_OK_IN_GAME' && c.kind !== 'GROUPBOX' && !/^IDC_STATIC$/.test(c.id)) dlg.show(c.id, false);
     const mayChange = !g.net || !!g.net.host;
     const st = { landPopCap: galaxy.landPopCap || 0, spacePopCap: galaxy.spacePopCap || 0 };
+    st.battleModes = galaxy.battleModes;
+    battleChecks(dlg, st, modes => g.order({ c: 'battleModes', modes }), mayChange, !!g.net);
     let sent = { ...st },
       timer = 0;
     // one order per settled value, not one per step of a drag
@@ -867,23 +869,24 @@ export class Menus {
       panelH = VISIBLE * row + 8,
       back = top + panelH + 18,
       shift = (W - 321) / 2;
-    const checks = [...TWEAKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
+    const checks = [...TWEAKS, ...SPACE_CHECKS, ...BATTLEFRONT_CHECKS];
     const checkCtl = (t, x) => ({ kind: 'CONTROL', text: '', id: t.id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y: 0, w: W - 64 - x, h: 23 });
     const sliderCtl = (id, x) => [
       { kind: 'LTEXT', text: '', id: id + '_LABEL', x: 4 + x, y: 0, w: 250 - x, h: 20, style: '' },
       { kind: 'CONTROL', text: '', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 258, y: 0, w: W - 398, h: 20 },
       { kind: 'LTEXT', text: '', id: id + '_VALUE', x: W - 130, y: 0, w: 70, h: 20, style: '' }
     ];
+    const heading = (id, text) => ({ kind: 'LTEXT', id, text, x: 0, y: 0, w: W - 64, h: 20, style: '' });
     const rows = [
       ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
       ...TWEAK_SLIDERS.filter(t => t.gc).map(t => ({ ctls: sliderCtl(t.id, 0) })),
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
-      { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
-      ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
-      ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
-      { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
-      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
-      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
+      { ctls: [heading('IDC_TWEAK_SPACE_TITLE', 'Battlefront (space)')] },
+      ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent) })),
+      ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)] })),
+      { ctls: [heading('IDC_TWEAK_LAND_TITLE', 'Battlefront (land)')], gap: true },
+      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)] })),
+      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent) }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -924,7 +927,6 @@ export class Menus {
     const layout = () => {
       let y = 0;
       for (const r of rows) {
-        const shown = !r.sub || !!$(r.sub)?.checked;
         if (r.gap) {
           y += gap;
           rule.style.top = y - gap / 2 - 2 + 'px';
@@ -932,10 +934,10 @@ export class Menus {
         for (const c of r.ctls) {
           const el = dlg.ctl(c.id);
           if (!el) continue;
-          el.hidden = !shown;
-          if (shown) el.style.top = y + dy(c) + 'px';
+          if (c.text) dlg.setText(c.id, c.text);
+          el.style.top = y + dy(c) + 'px';
         }
-        if (shown) y += row;
+        y += row;
       }
       inner.style.height = y + 4 + 'px';
     };
@@ -946,7 +948,6 @@ export class Menus {
       if (input?.parentElement?.title && c) c.title = input.parentElement.title;
       dlg.check(t.id, !!input?.checked, on => {
         setInput(t.input, on);
-        if (t === BATTLEFRONT || t === SPACE_BATTLEFRONT) layout();
       });
     }
     layout();

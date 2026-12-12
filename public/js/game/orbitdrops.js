@@ -83,7 +83,7 @@ export class OrbitDrops {
     this.w = battle.w;
     this.drops = [];
     this.byFaction = new Map();
-    this.warm();
+    if (battle.sky.sh) this.warm();
   }
 
   // The space battle the transports fly through: the sky battle's own, or the space game's over an Orbital
@@ -101,7 +101,7 @@ export class OrbitDrops {
 
   // A side's player in that battle (the space game's by faction).
   spacePlayer(plan) {
-    if (!this.battle.mirror) return plan.player;
+    if (!this.battle.mirror || this.battle.sharedPlayers) return plan.player;
     const name = p => String(p.factionName || p.team?.faction?.name || '').toUpperCase();
     return this.space.players.find(p => p.id >= 0 && name(p) === plan.faction) || null;
   }

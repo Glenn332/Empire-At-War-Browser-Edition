@@ -1058,7 +1058,7 @@ export class SpectatorView {
     el('span', 'sp-tag', head, 'Battle report');
     const h2 = el('h2', '', head);
     if (mine >= 0) {
-      h2.textContent = won ? T('TEXT_WIN_BATTLE', 'Victory!') : T('TEXT_LOST_BATTLE', 'Defeat!');
+      h2.textContent = this.game.orbitalRTS?.title || (won ? T('TEXT_WIN_BATTLE', 'Victory!') : T('TEXT_LOST_BATTLE', 'Defeat!'));
       h2.classList.add(won ? 'won' : 'lost');
     } else h2.textContent = this.winnerTitle(this.winner);
     el('span', 'sp-rep-time', head).textContent = `${planet ? planet + ' · ' : ''}${clock(t)}`;

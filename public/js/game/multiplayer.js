@@ -24,7 +24,7 @@ import { contentNow } from '../content.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackSave } from './savegame.js';
 import { inApp } from '../platform.js';
-import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
+import { battleChecks, optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);
@@ -851,6 +851,7 @@ async function campaignOptions(st, campaign) {
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
     hotJoinBox(dlg, st);
     popCapSliders(dlg, st);
+    battleChecks(dlg, st, undefined, true, true);
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
     dlg.enable(id, custom);
@@ -871,6 +872,7 @@ async function campaignOptions(st, campaign) {
         tech: C.num('MP_Default_Start_Tech_Level', 1),
         maxTech: C.num('MP_Default_Max_Tech_Level', 5),
         autoResolve: C.num('MP_Default_Allow_Auto_Resolve', 2) === 0 ? 0 : 2,
+        battleModes: {},
         groundAutoResolve: false,
         randomEvents: true,
         landPopCap: 0,
@@ -1101,7 +1103,7 @@ async function openStaging(args) {
     credits: type0 === 'campaign' ? C.num('MP_Default_Credits', 6000) : 6000,
     popCap: 0,
     fog: true,
-    shooter: !!globalThis.shooterMode,
+    shooter: false,
     preBuilt: true,
     tech: C.num('MP_Default_Start_Tech_Level', 1),
     maxTech: C.num('MP_Default_Max_Tech_Level', 5),
@@ -1417,6 +1419,7 @@ async function openStaging(args) {
         // a save from before the option keeps the old prompt until the host turns it on
         groundAutoResolve: o.groundAutoResolve ?? false,
         randomEvents: o.randomEvents ?? true,
+        battleModes: o.battleModes || {},
         landPopCap: o.landPopCap ?? 0,
         spacePopCap: o.spacePopCap ?? 0
       });
@@ -1909,9 +1912,7 @@ async function openStaging(args) {
         campaign: variant.name,
         singlePlayerCampaign: !!entry.variants,
         humanTypes,
-        ...(globalThis.shooterMode ? { shooter: true } : {}),
-        ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
-        ...(globalThis.orbitalMode && globalThis.shooterMode && globalThis.spaceShooterMode ? { orbital: true } : {}),
+        ...(st.battleModes?.space || st.battleModes?.orbital ? { craftScale: hostCraftScale() } : {}),
         ...(hotjoinOn() ? { hotjoin: true } : {}),
         ...(st.cheats ? { cheats: true } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
@@ -1922,6 +1923,7 @@ async function openStaging(args) {
           autoResolve: st.autoResolve,
           groundAutoResolve: st.groundAutoResolve === true,
           ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {}),
+          battleModes: st.battleModes,
           landPopCap: st.landPopCap || 0,
           spacePopCap: st.spacePopCap || 0
         },
