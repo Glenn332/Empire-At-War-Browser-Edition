@@ -239,6 +239,9 @@ export function startingGalaxy(data, campaign) {
   const startingForces = c.tuples('Starting_Forces').map(([f, pl, typeName], order) => ({ f, at: at(pl), typeName, order }));
   // Forces are placed planet by planet, but a script listing them (Find_All_Objects_Of_Type) sees them in the order
   // the campaign file gives them; `born` keeps that order.
+  // The first faction listed at a planet owns it; later factions' forces there are guests (a smuggler on an enemy world
+  // in Tutorial_Four, TR's Independent era marker on every From the Ground Up start planet).
+  const claimed = new Set();
   for (const [f, pl, typeName, order] of planets.flatMap((_, i) =>
     startingForces.filter(e => e.at === i).map(e => [e.f, i, e.typeName, e.order])
   )) {
@@ -247,7 +250,10 @@ export function startingGalaxy(data, campaign) {
       fac = db.faction(f);
     if (!p || !type || !fac) continue;
     p.forces.push({ faction: fac.name, type });
-    p.owner = fac.name;
+    if (!claimed.has(pl)) {
+      claimed.add(pl);
+      p.owner = fac.name;
+    }
     const record = placeStartingForce(p, fac.name, type, fleets, 0);
     if (record) record.born = order;
   }
