@@ -1545,6 +1545,7 @@ export class LandGame {
       en = u => (u.energy ? { en: [r1(u.energy.value), +u.energy.tick.toFixed(3), +u.energy.every.toFixed(3)] } : {});
     const live = w.squads.filter(q => !q.structure && !q.arriving && q.members.length);
     const { scripts, lost } = trySaveBattleScripts(this, this.thingRef(live));
+    const players = s.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }));
     return {
       format: 'sw-revival-save',
       version,
@@ -1563,7 +1564,9 @@ export class LandGame {
         fog: s.fog,
         ...(s.spectate ? { spectate: true } : {}),
         teamFactions: s.teamFactions.slice(),
-        players: s.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }))
+        players,
+        // a sandbox battle loads as a sandbox again
+        ...(this.sandbox ? this.sandbox.setupForSave(players) : {})
       },
       mode: 'land',
       summary: {
@@ -1702,7 +1705,8 @@ export class LandGame {
               })
             }
           : {}),
-        ...(scripts ? { scripts } : {})
+        ...(scripts ? { scripts } : {}),
+        ...(this.sandbox ? { sandbox: this.sandbox.saveState() } : {})
       },
       ...(s.campaign && this.invasionBook ? { campaign: this.landCampaign(live) } : {})
     };

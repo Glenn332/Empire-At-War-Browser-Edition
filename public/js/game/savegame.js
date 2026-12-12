@@ -261,6 +261,7 @@ function spaceSnapshot(game, name) {
   const campaign = setup.campaign && game.campaignBook ? spaceCampaign(game, ref) : undefined;
   const thingRef = u => (u.squad ? (r => (r ? r + '.' + u.squad.fighters.indexOf(u) : null))(ref(u.squad)) : ref(u));
   const { scripts, lost } = trySaveBattleScripts(game, thingRef);
+  const players = setup.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }));
   return {
     format: 'sw-revival-save',
     version: SAVE_VERSION,
@@ -278,7 +279,9 @@ function spaceSnapshot(game, name) {
       fog: setup.fog,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
-      players: setup.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }))
+      players,
+      // a sandbox battle loads as a sandbox again
+      ...(game.sandbox ? game.sandbox.setupForSave(players) : {})
     },
     mode: 'space',
     summary: {
@@ -302,6 +305,7 @@ function spaceSnapshot(game, name) {
         ...(p.manualSpan ? { manual: [p.manualStart, p.manualSpan] } : {})
       })),
       entities: ents.map(e => (e.isSquad ? squad(e) : unit(e))),
+      ...(game.sandbox ? { sandbox: game.sandbox.saveState(ref) } : {}),
       ...(w.carried && w.carried.length
         ? { carried: w.carried.map(c => ({ p: c.owner.id, type: c.type.name, company: c.company.name })) }
         : {}),

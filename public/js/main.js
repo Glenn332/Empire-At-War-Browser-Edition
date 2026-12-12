@@ -773,10 +773,10 @@ class Game {
     else if (this.instant) {
       this.message(`${db.t(map.textId) || map.planet} — the last fleet standing wins`);
       this.instant.intro();
-    } else if (this.setup.sandbox) {
-      this.message(`${db.t(map.textId) || map.planet} — sandbox`);
-      this.sandbox = new Sandbox(this, spaceSandboxWorld(this));
-    } else if (this.campaignBook && (this.setup.campaign?.linked?.cinematic ?? 1) === 1) campaignIntro(this);
+    } else if (this.setup.sandbox) this.message(`${db.t(map.textId) || map.planet} — sandbox`);
+    else if (this.campaignBook && (this.setup.campaign?.linked?.cinematic ?? 1) === 1) campaignIntro(this);
+    // a loaded sandbox save gets its tools too (the sandbox state comes back from the save)
+    if (this.setup.sandbox) this.sandbox = new Sandbox(this, spaceSandboxWorld(this));
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
     if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
