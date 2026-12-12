@@ -120,7 +120,7 @@ export class OrbitMaps {
       // (a side with nothing left up there, in a galactic conquest, cannot start in space: see orbitgc.js)
       this.deployHint.textContent = !open
         ? 'Nothing of yours is left in the space battle'
-        : this.deploySpaceControls ? 'Click for space · Double-click a unit to take control' : 'Click to fight in space: hangar, fighters and ships';
+        : 'Click for space · Double-click a unit to take control';
     }
     if (sh.bigMap && sh.bigMap.style.display !== 'none') {
       this.bigMap();
@@ -172,11 +172,9 @@ export class OrbitMaps {
     this.deployHint = hint;
     this.deployBox = box;
     this.deployCv = cv;
-    if (!this.link.game.shooterNet) {
-      this.deployLandControls = new OrbitMapControls(this, sh.mapCv, false, true);
-      this.deploySpaceControls = new OrbitMapControls(this, cv, true, true);
-      own.querySelector('.sh-maphint').textContent = 'Click a spawn point · Double-click a unit to take control';
-    }
+    this.deployLandControls = new OrbitMapControls(this, sh.mapCv, false, true);
+    this.deploySpaceControls = new OrbitMapControls(this, cv, true, true);
+    own.querySelector('.sh-maphint').textContent = 'Click a spawn point · Double-click a unit to take control';
   }
 
   pick(where) {
@@ -209,7 +207,7 @@ export class OrbitMaps {
     this.spaceTickets = addMap('Space battle', this.bigCv);
     this.landControls = new OrbitMapControls(this, surface, false);
     this.spaceControls = new OrbitMapControls(this, this.bigCv, true);
-    this.shooter.bigMap.querySelector('.sh-maphint').textContent = this.link.game.shooterNet
+    this.shooter.bigMap.querySelector('.sh-maphint').textContent = this.link.game.setup?.shooterNet?.spectator
       ? 'Hover for details · M to close'
       : 'Click or drag to select · Shift to add · Right-click to move · Double-click to take control · M to close';
   }
@@ -270,7 +268,7 @@ export class OrbitMaps {
     cv.className = 'ss-map';
     cv.width = cv.height = 440;
     cv.title = 'Back down to the land battle';
-    if (!this.link.game.shooterNet) this.returnControls = new OrbitMapControls(this, cv, false, true);
+    this.returnControls = new OrbitMapControls(this, cv, false, true);
     cv.addEventListener('mousedown', event => {
       event.stopPropagation();
       if (event.button !== 0 || this.link.gc?.surface) return;
@@ -281,9 +279,7 @@ export class OrbitMaps {
     });
     const hint = doc.createElement('div');
     hint.className = 'ss-hint';
-    hint.textContent = this.returnControls
-      ? 'Click terrain for surface deployment · Double-click a unit to take control'
-      : 'Click to go back down to the surface battle';
+    hint.textContent = 'Click terrain for surface deployment · Double-click a unit to take control';
     this.surfaceHint = hint;
     box.append(cv, hint);
     own.after(box);

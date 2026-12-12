@@ -512,6 +512,7 @@ class Game {
       }
       if (cfg.human && this.setup.net) p.autofire = !!cfg.autofire;
     });
+    if (!this.human && this.setup.shooterNet?.spectator) this.human = world.players[0];
     if (this.setup.spectate || (!this.setup.campaign && this.setup.net?.spectators?.includes(this.setup.net.me))) {
       this.observer = true;
       this.spectator = true;

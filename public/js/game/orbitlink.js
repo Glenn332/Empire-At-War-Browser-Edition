@@ -27,10 +27,8 @@ import { heightAt } from './terrain.js';
 export const orbitalWanted = setup =>
   !!setup?.orbital || (!setup?.campaign && new URLSearchParams(location.search).has('orbital'));
 
-// Whether a land battle's Orbital Battlefront can be fought as it is played: alone, or in a multiplayer galactic
-// conquest, whose battle carries its space battle's own channel (see galacticmpbattle.js). There the host runs
-// both battles and every other player's two games follow the host's (shooternet.js, spacenet.js): what passes
-// between the two battles (drops, squadrons sent down, the battle's outcome) is the host's to do.
+// Multiplayer skirmishes and campaigns carry a separate space channel.
+// The host runs both battles and handles transfers between them.
 export const orbitalPlayable = game => !game.shooterNet || !!game.setup?.orbitalNet;
 
 // the eye's height over the ground (world units) up to which the battlefield's fog stays as the map has it; higher
@@ -141,7 +139,8 @@ export class OrbitLink {
     const setup = this.game.setup;
     this.spaceSetup = setup.campaign?.orbital?.space || (setup.spaceMap ? {
       mode: 'space', mapFile: setup.spaceMap, direct: true, spaceShooter: true,
-      players: setup.players, teamFactions: setup.teamFactions, credits: setup.credits, popCap: setup.popCap, fog: false
+      players: setup.players, teamFactions: setup.teamFactions, credits: setup.credits, popCap: setup.popCap, fog: false,
+      ...(setup.orbitalNet ? { seed: setup.seed, craftScale: setup.craftScale, spaceWorker: false } : {})
     } : null);
     const frame = document.createElement('iframe');
     frame.className = 'orbit-frame';
@@ -173,6 +172,8 @@ export class OrbitLink {
     this.space = space;
     this.maps.join(space);
     space.spaceShooter.orbitLink = this;
+    // Late arrivals update the surface roster. Use it for space ownership as well.
+    if (this.game.setup.orbitalNet && !this.game.setup.campaign) space.setup.players = this.game.setup.players;
     // (held until the land battle is past its loading screen: the two start together)
     if (!this.game.begun && this.host) space.paused = true;
     this.muteSpace(true);
@@ -351,6 +352,7 @@ export class OrbitLink {
       this.space.spaceShooter.unlockPointer();
       this.space.spaceShooter.orbitLink = null;
     }
+    if (!this.game.setup.campaign) this.game.setup.orbitalNet?.session.close();
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

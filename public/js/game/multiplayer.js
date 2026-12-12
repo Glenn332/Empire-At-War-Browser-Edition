@@ -14,7 +14,8 @@ const hostCraftScale = () => {
   }
 };
 import { LOBBY, SITE } from '../deploy.js';
-import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { channel } from './galacticmpbattle.js';
+import { advancedOptions, pairedSpaceMap, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
@@ -199,6 +200,14 @@ export const GAME_TYPES = [
     fallback: 'Instant Battle',
     about:
       'Space only. Every player buys a fleet from the same budget, any number of fleets on up to ten teams come in from the edges of the map, and the last team with ships left wins.'
+  },
+  {
+    id: 6,
+    type: 'planetary',
+    text: '',
+    desc: '',
+    fallback: 'Planetary Battlefront',
+    about: 'Fight in space and on the surface in one Battlefront match. Double-click friendly units to take control or open the map to give orders.'
   }
 ];
 const gameType = t => GAME_TYPES.find(g => g.type === t) || GAME_TYPES[2];
@@ -1094,7 +1103,7 @@ async function openStaging(args) {
     mapFile:
       type0 === 'campaign'
         ? campaigns[0]?.name
-        : type0 === 'land'
+        : type0 === 'land' || type0 === 'planetary'
           ? landMaps[0]
           : type0 === 'control'
             ? landMaps.find(controlMap) || landMaps[0]
@@ -1103,7 +1112,7 @@ async function openStaging(args) {
     credits: type0 === 'campaign' ? C.num('MP_Default_Credits', 6000) : 6000,
     popCap: 0,
     fog: true,
-    shooter: false,
+    shooter: type0 === 'planetary',
     preBuilt: true,
     tech: C.num('MP_Default_Start_Tech_Level', 1),
     maxTech: C.num('MP_Default_Max_Tech_Level', 5),
@@ -1185,7 +1194,7 @@ async function openStaging(args) {
     name: st.name,
     host: name,
     map: st.mapFile,
-    mode: campaign() ? 'galactic' : st.type === 'control' ? 'control' : isLand(st.mapFile) ? 'land' : 'space',
+    mode: campaign() ? 'galactic' : ['control', 'planetary'].includes(st.type) ? st.type : isLand(st.mapFile) ? 'land' : 'space',
     locked: !!password,
     players: humans().length,
     slots: slots.filter(s => s.kind === 'human' || s.kind === 'open').length,
@@ -1550,7 +1559,7 @@ async function openStaging(args) {
       const P = pool();
       return campaign()
         ? campaigns.map(c => ({ key: c.name, name: c.label, label: c.label })).sort(byName)
-        : st.type === 'land'
+        : st.type === 'land' || st.type === 'planetary'
           ? P.land.map(row).sort(byName)
           : st.type === 'control'
             ? P.land.filter(controlMap).map(row).sort(byName)
@@ -1750,7 +1759,7 @@ async function openStaging(args) {
             ['Fog of War', st.fog ? yes : no]
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      rows.push(['Battlefront mode', st.shooter ? yes : no]);
+      rows.push(['Battlefront mode', st.type === 'planetary' ? 'Planetary' : st.shooter ? yes : no]);
       rows.push(['Hot join', st.hotjoin ? yes : no]);
       rows.push(['Cheats', st.cheats ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
@@ -1960,6 +1969,12 @@ async function openStaging(args) {
       return;
     }
     note.textContent = '';
+    const planetary = st.type === 'planetary';
+    const spaceMap = planetary && pairedSpaceMap(st.mapFile, [...maps, ...customMaps.space]);
+    if (planetary && (!spaceMap || !isLand(st.mapFile))) {
+      note.textContent = 'Planetary Battlefront needs both a surface and a space map.';
+      return;
+    }
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
     const setup = {
       mode: isLand(st.mapFile) ? 'land' : 'space',
@@ -1972,8 +1987,9 @@ async function openStaging(args) {
       teamFactions: used.map(t => st.teamFactions[t]),
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
-      // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
-      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
+      ...(planetary
+        ? { shooter: true, orbital: true, spaceMap, craftScale: hostCraftScale() }
+        : st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
       // the host keeps the game open: players take the open seats while the battle runs
       ...(hotjoinOn() ? { hotjoin: true } : {}),
       // the host lets every player use the console cheats
@@ -2019,7 +2035,10 @@ async function openStaging(args) {
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
     if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
-      launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name, ...hotJoin } });
+      const player = { role: host ? 'host' : 'client', me: net.id, name, spectator: !!setup.spectators?.includes(net.id) };
+      const shooterNet = { ...player, session: net, ...hotJoin };
+      const orbitalNet = setup.orbital ? { ...player, session: channel(net, 'planetary-space') } : undefined;
+      launch({ ...setup, shooterNet, orbitalNet });
       return;
     }
     const link = !campaign() ? netFor() : { session: net, me: net.id, relaunch };

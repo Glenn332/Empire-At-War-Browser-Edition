@@ -99,13 +99,13 @@ export class SpaceOverlord {
     };
   }
 
-  issue(command, entities) {
+  issue(command, entities, submit = this.command || this.ss.game.command) {
     const director = this.ss.director, game = this.ss.game;
     for (const entity of entities) this.free(entity);
     const previous = director.bypass;
     director.bypass = true;
     try {
-      const result = (this.command || game.command).call(game, command);
+      const result = submit.call(game, command);
       for (const entity of entities) this.hold(entity);
       return result;
     } finally {
@@ -172,9 +172,8 @@ export class SpaceOverlord {
 
   // ---- what can be taken ----
 
-  takeable(e) {
-    const ss = this.ss,
-      me = ss.game.human;
+  takeable(e, me = this.ss.game.human) {
+    const ss = this.ss;
     if (!e || e.dead || e.hyper || e.player.team !== me.team || e.player.id < 0) return false;
     if (e.isSquad) {
       const f = e.fighters[0];

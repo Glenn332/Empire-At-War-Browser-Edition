@@ -6581,7 +6581,7 @@ export class Shooter {
       p = this.from,
       // (up to the space battle needs no class of the surface: a side may have nothing left down here)
       toSpace = this.startIn === 'space' && this.spaceOffered() && !(c && (c.hero || c.heroSpawn || c.vehicle));
-    if (w.planetary?.surface || (!c && !toSpace) || this.spawning || this.state === 'alive') return;
+    if (this.link?.maps.claiming || w.planetary?.surface || (!c && !toSpace) || this.spawning || this.state === 'alive') return;
     if (w.time < this.readyAt) return;
     if (toSpace) {
       if (this.spaceStart()) this.link.goSpace();
@@ -6750,6 +6750,10 @@ export class Shooter {
       this.yaw = t.heading || this.yaw;
       this.note(`${this.nameOf(t.type)}: fire from inside, ${this.keyText('SHOOTER_ENTER')} to get out`);
     }
+  }
+
+  get respawnDelay() {
+    return RESPAWN;
   }
 
   peerSide(peer) {

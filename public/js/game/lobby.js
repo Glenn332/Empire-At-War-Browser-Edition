@@ -432,9 +432,7 @@ export async function openLobby({
     for (const p of players) p.team = used.indexOf(p.team);
     remember();
     dlg.close();
-    const planet = mapHeader(st.mapFile)?.planet?.toUpperCase();
-    const availableSpace = [...official.space, ...customMaps.space, ...dynamic];
-    const spaceMap = availableSpace.find(file => planet && mapHeader(file)?.planet?.toUpperCase() === planet) || availableSpace[0];
+    const spaceMap = pairedSpaceMap(st.mapFile, [...official.space, ...customMaps.space, ...dynamic]);
     start({
       mode: st.mode,
       ...(st.kind === 'battlefront' ? (st.mode === 'land' ? { shooter: true } : { spaceShooter: true }) : {}),
@@ -450,6 +448,11 @@ export async function openLobby({
     });
   });
   return true;
+}
+
+export function pairedSpaceMap(surface, maps) {
+  const planet = mapHeader(surface)?.planet?.toUpperCase();
+  return maps.find(file => planet && mapHeader(file)?.planet?.toUpperCase() === planet) || maps[0];
 }
 
 export async function advancedOptions(st, { multiplayer = false } = {}) {
@@ -524,6 +527,11 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
     gun.classList.toggle('on', st.shooter);
     showHot();
   };
+  if (multiplayer && st.type === 'planetary') {
+    gun.lastChild.textContent = 'Planetary Battlefront';
+    gun.onclick = null;
+    gun.style.pointerEvents = 'none';
+  }
   if (multiplayer) dlg.el.appendChild(gun);
   if (hot) {
     hot.style.top = parseFloat(gun.style.top) + 30 + 'px';
@@ -564,10 +572,10 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
       st.credits = toC(toV(6000));
       st.popCap = 0;
       st.fog = true;
-      st.shooter = false;
+      st.shooter = st.type === 'planetary';
       st.hotjoin = false;
       st.cheats = false;
-      gun.classList.toggle('on', false);
+      gun.classList.toggle('on', st.shooter);
       cheats?.classList.toggle('on', false);
       showHot();
       show();

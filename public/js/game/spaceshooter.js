@@ -716,6 +716,10 @@ export class SpaceShooter {
     this.startIntro();
   }
 
+  get respawnDelayMs() {
+    return 3800;
+  }
+
   get flying() {
     return this.state === 'fly' && !!this.me;
   }
@@ -1740,7 +1744,7 @@ export class SpaceShooter {
   }
 
   launch() {
-    if (this.state !== 'deploy') return;
+    if (this.state !== 'deploy' || this.orbitLink?.maps.claiming) return;
     this.refreshList(true);
     const e = this.pick;
     if (!e || !this.cands.includes(e)) {
@@ -4067,7 +4071,7 @@ export class SpaceShooter {
     }
     if (this.state === 'dead') {
       this.pain = Math.max(0, this.pain - real * 0.6);
-      if (now - this.deathAt > 3800) this.openDeploy();
+      if (now - this.deathAt > this.respawnDelayMs) this.openDeploy();
       return;
     }
     const u = this.me;

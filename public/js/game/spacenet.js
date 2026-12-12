@@ -349,6 +349,7 @@ export class SpaceNet {
     this.cfg = cfg;
     this.role = cfg.role;
     this.peers = new Set();
+    this.mapReadyAt = new Map();
     this.names = new Map();
     this.feet = new Map();
     this.crew = new HangarCrew(this.world);
@@ -461,6 +462,7 @@ export class SpaceNet {
         r = kill.call(w, u, a);
       if (was && u.dead) {
         if (P && P.me === u) {
+          this.mapReadyAt.set(P.peer, performance.now() + this.game.spaceShooter.respawnDelayMs);
           this.session.send(P.peer, { k: 'ss-died', by: a && a.id ? a.id : 0 });
           this.free(P.peer);
         }
@@ -504,11 +506,11 @@ export class SpaceNet {
     return { map, list };
   }
 
-  playerOf(peer) {
+  playerOf(peer, fallback = this.game.human) {
     const g = this.game,
       w = this.world,
       i = (g.setup.players || []).findIndex(c => (c.human && c.peer === peer) || (c.peers && c.peers.includes(peer)));
-    return (i >= 0 && w.players[i]) || g.human;
+    return (i >= 0 && w.players[i]) || fallback;
   }
 
   // A player some person plays (the host or a joiner). The director gives a side's craft to one of them, so
@@ -749,6 +751,7 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    this.mapReadyAt.delete(peer);
     this.feet.delete(peer);
     this.game.spaceShooter?.seats.free(peer);
     this.free(peer);
@@ -965,6 +968,7 @@ export class SpaceNet {
     } else if (m.k === 'ss-took') {
       if (!m.ok && s && this.own === m.id) {
         s.say('That craft is taken', '#ff6a5a', 1.6);
+        if (s.ent === this.ownEnt) s.leave();
         this.forget();
       }
     } else if (m.k === 'ss-hit' && s) {

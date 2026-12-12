@@ -417,7 +417,7 @@ export class Overlord {
     o.stop(t + d + 0.02);
   }
 
-  release() {
+  release(notify = true) {
     const sh = this.sh,
       w = sh.world,
       b = sh.body;
@@ -444,7 +444,7 @@ export class Overlord {
     if (!sh.netClient) {
       w.dropCombatMod(b, 'shooter-player');
       b.squad.noAI = false;
-    } else sh.game.shooterNet?.session?.send(0, { k: 'sh-free' });
+    } else if (notify) sh.game.shooterNet?.session?.send(0, { k: 'sh-free' });
     b.squad.selectable = undefined;
     b.holder.visible = !b.inside;
     sh.body = null;
@@ -544,15 +544,13 @@ export class Overlord {
     this.possessFrom(body, ride, u);
   }
 
-  remoteTake(peer, id) {
+  remoteTake(peer, id, fromMap = false) {
     const sh = this.sh,
       N = sh.game.shooterNet;
-    if (!this.on || !N) return null;
+    if ((!this.on && !fromMap) || !N) return null;
     const u = N.byId.get(+id),
       side = sh.peerSide(peer);
     if (!this.takeable(u, side)) return null;
-    const had = sh.remotes.get(peer);
-    if (had && !had.dead) this.remoteFree(peer);
     let body = u,
       ride = null;
     if (u.squad.crew || u.thief) {
@@ -562,6 +560,7 @@ export class Overlord {
     }
     const q = body.squad,
       hero = heroic(body.type);
+    this.remoteFree(peer);
     this.unhold(q);
     if (ride) this.unhold(ride);
     q.noAI = true;

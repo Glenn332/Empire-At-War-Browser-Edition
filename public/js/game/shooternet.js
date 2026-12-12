@@ -1,4 +1,5 @@
 import { orderCompany, productionMenu } from './planetarydeploy.js';
+import { mapOrder } from './orbitalorders.js';
 import { NetSession } from '../net.js';
 import { heightAt } from './terrain.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
@@ -30,6 +31,7 @@ export class ShooterNet {
     this.byId = new Map();
     this.next = 1;
     this.peers = new Set();
+    this.mapReadyAt = new Map();
     this.sent = new Map();
     this.events = [];
     this.snapAt = 0;
@@ -57,6 +59,7 @@ export class ShooterNet {
       S.on('join', (p, name) => this.names.set(p, String(name || 'Player ' + p).slice(0, 24)));
       S.on('leave', p => {
         this.peers.delete(p);
+        this.mapReadyAt.delete(p);
         this.release(p);
         this.stats.delete(p);
       });
@@ -64,7 +67,9 @@ export class ShooterNet {
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
-      S.on('message', (from, m) => this.clientMessage(m));
+      S.on('message', (from, m) => {
+        if (from === 0 || m?.k !== 'sh-map-result') this.clientMessage(m);
+      });
       S.on('closed', () => {
         const g = this.game;
         g.shooter?.announce('The host left the game', 'bad');
@@ -97,7 +102,7 @@ export class ShooterNet {
   }
 
   setupFor() {
-    const { shooterNet, net, benchmark, ...rest } = this.game.setup;
+    const { shooterNet, orbitalNet, net, benchmark, ...rest } = this.game.setup;
     return JSON.parse(JSON.stringify({ ...rest, benchmark: 0 }));
   }
 
@@ -130,6 +135,9 @@ export class ShooterNet {
     };
     const died = w.onDeath;
     w.onDeath = u => {
+      const peer = u.remote?.peer;
+      if (peer != null && this.game.shooter?.remotes.get(peer) === u)
+        this.mapReadyAt.set(peer, w.time + this.game.shooter.respawnDelay);
       if (died) died(u);
       if (this.peers.size && this.ids.has(u)) this.events.push(['die', this.ids.get(u), u.lastDamage || '', Math.round(u.x * Q), Math.round(u.y * Q), Math.round(u.heading * 100)]);
     };
@@ -182,6 +190,11 @@ export class ShooterNet {
     }
     else if (m.k === 'sh-deploy') this.deployFor(from, m);
     else if (m.k === 'sh-orb') this.orbitFor(from, m);
+    else if (m.k === 'sh-map-move') mapOrder(this, from, m);
+    else if (m.k === 'sh-map-take') {
+      const result = mapOrder(this, from, m);
+      this.session.send(from, { k: 'sh-map-result', r: m.r, result });
+    }
     else if (m.k === 'sh-cmd') this.game.shooter?.ov?.remoteCommand(from, m.cmd);
     else if (m.k === 'sh-free') this.game.shooter?.ov?.remoteFree(from);
     else if (m.k === 'sh-take') {
@@ -275,11 +288,29 @@ export class ShooterNet {
     const sh = this.game.shooter,
       u = sh?.remotes.get(peer);
     if (!u) return;
+    if (sh.link && sh.ov) return sh.ov.remoteFree(peer);
     sh.remoteExit(peer);
     sh.remotes.delete(peer);
     if (u.dead) return;
     u.remote = null;
     if (u.squad) u.squad.noAI = false;
+  }
+
+  requestMapUnit(space, id) {
+    if (this.mapRequest) return null;
+    const request = (this.req = (this.req || 0) + 1);
+    return new Promise(resolve => {
+      const finish = result => {
+        clearTimeout(timer);
+        this.mapRequest = null;
+        if (!result || space) return resolve(result);
+        const body = this.byId.get(result.id);
+        resolve(body && !body.dead ? { body, drive: result.drive } : null);
+      };
+      const timer = setTimeout(() => finish(null), SEND.wait * 1000);
+      this.mapRequest = { request, finish };
+      this.session.send(0, { k: 'sh-map-take', space, id, r: request });
+    });
   }
 
   async requestTake(id) {
@@ -497,7 +528,8 @@ export class ShooterNet {
 
   clientMessage(m) {
     if (!m || typeof m.k !== 'string') return;
-    if (m.k === 'sh-all') this.roster(m);
+    if (m.k === 'sh-map-result' && this.mapRequest?.request === m.r) this.mapRequest?.finish(m.result);
+    else if (m.k === 'sh-all') this.roster(m);
     else if (m.k === 'sh-s') this.snapshot(m);
     else if (m.k === 'sh-e' && Array.isArray(m.e)) for (const ev of m.e) this.event(ev, +m.t || this.hostT);
     else if (m.k === 'sh-you' && this.wantYou && this.wantYou.r === m.r) {
