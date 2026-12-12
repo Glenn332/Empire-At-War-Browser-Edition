@@ -58,6 +58,8 @@ export async function openLobby({
     official = { space: maps.filter(m => !isDynamic(m)), land: landMaps };
   const listFor = (custom, mode) =>
     mode === 'space' ? liveMaps([...(custom ? customMaps.space : official.space), ...dynamic]) : (custom ? customMaps : official)[mode];
+  const officialPairs = planetaryPairs(official, customMaps);
+  const customPairs = planetaryPairs(customMaps, official);
   const onlyCustom = mode => !official[mode].length && !!customMaps[mode].length;
   const st = {
     preBuilt: typeof saved.preBuilt === 'boolean' ? saved.preBuilt : true,
@@ -111,7 +113,6 @@ export async function openLobby({
   }
   for (let t = 0; t < MAX_TEAMS; t++) if (!factions.includes(st.teamFactions[t])) st.teamFactions[t] = factions[t % factions.length];
   const fLabel = f => T(db.faction(f).str('Text_ID'), f);
-  const mapName = mapTitle;
   let note = null;
   const playing = s => s.kind !== 'closed' && s.team !== SPECTATOR_TEAM;
   const teamsUsed = () => [...new Set(slots.filter(playing).map(s => s.team))].sort((a, b) => a - b);
@@ -143,17 +144,6 @@ export async function openLobby({
       if (c && c.x + c.w > mapList.x - 8) dlg.ctl(id).style.width = mapList.x - 8 - c.x + 'px';
     }
   }
-  const players = { get: m => mapHeader(m)?.players || 0 };
-  const mapRows = list =>
-    list
-      .map(m => ({ key: m, name: mapName(m), label: (players.get(m) ? `(${players.get(m)}) ` : '') + mapName(m) }))
-      .sort(
-        (a, b) =>
-          isDynamic(b.key) - isDynamic(a.key) ||
-          (isDynamic(a.key)
-            ? DYNAMIC_SIZES.indexOf(dynamicSize(a.key)) - DYNAMIC_SIZES.indexOf(dynamicSize(b.key))
-            : a.name.localeCompare(b.name))
-      );
   const previews = new Map();
   const starts = startMarks(dlg, team => `${T('TEXT_TEAM', 'Team')} ${team + 1}`);
   const markStarts = () => {
@@ -201,21 +191,21 @@ export async function openLobby({
     return true;
   };
   const fillMaps = () => {
-    const officialAvailable = st.kind === 'battlefront' ? official.land.length || official.space.length : official[st.mode].length;
+    const officialAvailable = st.kind === 'orbitalRTS' ? officialPairs.size :
+      st.kind === 'battlefront' ? official.land.length || official.space.length : official[st.mode].length;
+    if (st.kind === 'orbitalRTS' && !customPairs.size) st.custom = false;
+    dlg.enable('IDC_SELECT_CUSTOM_MAPS', st.kind !== 'orbitalRTS' || !!customPairs.size);
     if (!officialAvailable) st.custom = true;
     dlg.enable('IDC_SELECT_OFFICIAL_MAPS', !!officialAvailable);
     dlg.ctl('IDC_STAGING_MAP_LIST').classList.toggle('battlefront-maps', st.kind === 'battlefront');
-    const variants = st.kind === 'battlefront' ? ['land', 'space', 'orbital'] : [st.kind === 'orbitalRTS' ? 'orbital' : st.kind];
-    const rows = variants.flatMap(variant => {
-      const mode = variant === 'orbital' ? 'land' : variant;
-      const suffix = st.kind === 'battlefront' ? { land: 'Land', space: 'Space', orbital: 'Planetary' }[variant] : '';
-      return mapRows(listFor(st.custom, mode)).map(row => ({
-        ...row, variant, mode, file: row.key, key: variant + ':' + row.key, note: suffix
-      }));
-    });
+    const rows = skirmishMapRows(st.kind, {
+      land: listFor(st.custom, 'land'),
+      space: listFor(st.custom, 'space')
+    }, st.custom ? customPairs : officialPairs);
     const choose = row => {
       st.mode = row.mode;
       st.variant = row.variant;
+      st.spaceMap = row.spaceMap;
       st.mapFile = lastMap[lastKey()] = row.file;
     };
     const selected = rows.find(row => row.variant === st.variant && row.file === lastMap[lastKey()]) ||
@@ -248,12 +238,13 @@ export async function openLobby({
   const kinds = [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
   if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
   kinds.push({ key: 'battlefront', label: 'Battlefront' });
-  if (landMaps.length || customMaps.land.length) kinds.push({ key: 'orbitalRTS', label: 'Planetary' });
+  if (officialPairs.size || customPairs.size) kinds.push({ key: 'orbitalRTS', label: 'Planetary' });
+  else if (st.kind === 'orbitalRTS') st.kind = st.variant = st.mode;
   dlg
     .list('IDC_GAME_TYPE_LIST', kinds, row => {
       if (st.kind !== row.key) {
         st.kind = row.key;
-        st.variant = row.key === 'orbitalRTS' ? 'orbital' : row.key === 'battlefront' ? 'land' : row.key;
+        st.variant = row.key === 'orbitalRTS' || row.key === 'battlefront' ? 'orbital' : row.key;
         st.mode = st.variant === 'space' ? 'space' : 'land';
         fillMaps();
         refresh();
@@ -424,7 +415,7 @@ export async function openLobby({
       fillMaps();
       return;
     }
-    if (!st.mapFile) return;
+    if (!st.mapFile || (orbital() && !st.spaceMap)) return;
     if (spectate && st.kind === 'battlefront') {
       note.textContent = 'Choose a team to play Battlefront.';
       return;
@@ -432,11 +423,10 @@ export async function openLobby({
     for (const p of players) p.team = used.indexOf(p.team);
     remember();
     dlg.close();
-    const spaceMap = pairedSpaceMap(st.mapFile, [...official.space, ...customMaps.space, ...dynamic]);
     start({
       mode: st.mode,
       ...(st.kind === 'battlefront' ? (st.mode === 'land' ? { shooter: true } : { spaceShooter: true }) : {}),
-      ...(orbital() ? { orbital: true, spaceMap, orbitalRTS: st.kind === 'orbitalRTS' } : {}),
+      ...(orbital() ? { orbital: true, spaceMap: st.spaceMap, orbitalRTS: st.kind === 'orbitalRTS' } : {}),
       preBuilt: st.preBuilt,
       mapFile: st.mapFile,
       credits: st.credits,
@@ -450,9 +440,41 @@ export async function openLobby({
   return true;
 }
 
-export function pairedSpaceMap(surface, maps, fallback = maps[0]) {
-  const planet = mapHeader(surface)?.planet?.toUpperCase();
-  return maps.find(file => planet && mapHeader(file)?.planet?.toUpperCase() === planet) || fallback;
+// A Planetary skirmish requires both tactical maps for the same planet.
+export function planetaryPairs(catalog, other) {
+  const planet = file => mapHeader(file)?.planet?.trim().toUpperCase();
+  const orbits = new Map();
+  for (const file of [...catalog.space, ...other.space]) {
+    const name = planet(file);
+    if (name && !orbits.has(name)) orbits.set(name, file);
+  }
+  const pairs = new Map();
+  for (const surface of catalog.land) {
+    const orbit = orbits.get(planet(surface));
+    if (orbit) pairs.set(surface, orbit);
+  }
+  return pairs;
+}
+
+export function skirmishMapRows(kind, catalog, pairs) {
+  const variants = kind === 'battlefront' ? ['orbital', 'land', 'space'] : [kind === 'orbitalRTS' ? 'orbital' : kind];
+  return variants.flatMap(variant => {
+    const mode = variant === 'orbital' ? 'land' : variant;
+    const files = variant === 'orbital' ? [...pairs.keys()] : catalog[mode];
+    const note = kind === 'battlefront' ? { land: 'Land', space: 'Space', orbital: 'Planetary' }[variant] : '';
+    return files.map(file => {
+      const name = mapTitle(file);
+      const players = mapHeader(file)?.players;
+      const label = (players ? '(' + players + ') ' : '') + name;
+      const spaceMap = variant === 'orbital' ? pairs.get(file) : undefined;
+      return { key: variant + ':' + file, file, name, label, note, variant, mode, spaceMap };
+    }).sort((first, second) =>
+      isDynamic(second.file) - isDynamic(first.file) ||
+      (isDynamic(first.file)
+        ? DYNAMIC_SIZES.indexOf(dynamicSize(first.file)) - DYNAMIC_SIZES.indexOf(dynamicSize(second.file))
+        : first.name.localeCompare(second.name))
+    );
+  });
 }
 
 export async function advancedOptions(st, { multiplayer = false } = {}) {
@@ -528,7 +550,7 @@ export async function advancedOptions(st, { multiplayer = false } = {}) {
     showHot();
   };
   if (multiplayer && st.type === 'planetary') {
-    gun.lastChild.textContent = 'Planetary Battlefront';
+    gun.lastChild.textContent = 'Battlefront';
     gun.onclick = null;
     gun.style.pointerEvents = 'none';
   }

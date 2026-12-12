@@ -15,7 +15,7 @@ const hostCraftScale = () => {
 };
 import { LOBBY, SITE } from '../deploy.js';
 import { channel } from './galacticmpbattle.js';
-import { advancedOptions, pairedSpaceMap, SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { advancedOptions, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
@@ -206,8 +206,8 @@ export const GAME_TYPES = [
     type: 'planetary',
     text: '',
     desc: '',
-    fallback: 'Planetary Battlefront',
-    about: 'Fight in space and on the surface in one Battlefront match. Double-click friendly units to take control or open the map to give orders.'
+    fallback: 'Battlefront',
+    about: 'Fight on land, in space or on both fronts with a Planetary map. Double-click friendly units to take control or open the map to give orders.'
   },
   {
     id: 7,
@@ -218,100 +218,42 @@ export const GAME_TYPES = [
     about: 'Command land and space forces in one RTS match. Switch fronts independently while both battles continue.'
   }
 ];
-const planetaryList = 'IDC_PLANETARY_PAIR_LIST';
-const surfaceList = 'IDC_STAGING_MAP_LIST';
-const spaceList = 'IDC_PLANETARY_SPACE_LIST';
-
-function planetaryLayout(dialog) {
-  const list = dialog?.controls.find(control => control.id === surfaceList);
-  if (!list) return {};
-  const height = Math.floor((list.h - 8) / 3);
-  const position = index => ({ y: list.y + index * (height + 4), h: height });
-  return {
-    adjust: control => control.id === surfaceList ? { ...control, ...position(1) } : control,
-    extra: [
-      { ...list, id: planetaryList, ...position(0) },
-      { ...list, id: spaceList, ...position(2) }
-    ]
-  };
-}
-
-// A host can mix official and custom maps. Keep both choices visible when switching catalogs.
+// Keep the existing lobby type identifiers so saved lobby preferences and listings still work.
 export function planetaryMapPicker(dialog, settings, official, custom, changed) {
-  const allSpace = [...official.space, ...custom.space];
-  settings.mapFile ||= official.land[0] || custom.land[0];
-  settings.spaceMap ||= pairedSpaceMap(settings.mapFile, allSpace);
-  let catalog = official.land.length || official.space.length ? official : custom;
-  const pairs = new Map();
-  for (const pool of [official, custom]) {
-    const choices = new Map();
-    for (const surface of pool.land) {
-      const orbit = pairedSpaceMap(surface, pool.space, null) || pairedSpaceMap(surface, allSpace, null);
-      if (orbit) choices.set(surface, orbit);
-    }
-    pairs.set(pool, choices);
-  }
-  const fillList = (id, files, selected, label, choose) => {
-    const choices = selected && !files.includes(selected) ? [selected, ...files] : files;
-    const rows = choices.map(file => {
-      const players = mapHeader(file)?.players;
-      const name = mapTitle(file);
-      return { key: file, name, label: (players ? '(' + players + ') ' : '') + name, note: label };
-    }).sort((first, second) => first.name.localeCompare(second.name));
-    const list = dialog.ctl(id);
-    list.classList.add('battlefront-maps');
+  const battlefront = settings.type === 'planetary';
+  const kind = battlefront ? 'battlefront' : 'orbitalRTS';
+  const rowsFor = (catalog, other) => skirmishMapRows(kind, catalog, planetaryPairs(catalog, other));
+  const standardRows = rowsFor(official, custom);
+  const customRows = rowsFor(custom, official);
+  const list = dialog.ctl('IDC_STAGING_MAP_LIST');
+  list.classList.toggle('battlefront-maps', battlefront);
+  const matches = row => row.file === settings.mapFile && row.spaceMap === settings.spaceMap;
+  const choose = row => {
+    settings.mapFile = row?.file || null;
+    settings.spaceMap = row?.spaceMap;
+  };
+  const fill = (rows, initial = false) => {
+    const selected = rows.find(matches) || rows[0];
+    const different = selected && !matches(selected);
+    choose(selected);
     let filling = true;
-    const picker = dialog.list(id, rows, row => {
-      if (!filling) choose(row.key);
+    const picker = dialog.list('IDC_STAGING_MAP_LIST', rows, row => {
+      if (filling || matches(row)) return;
+      choose(row);
+      changed();
     });
-    if (selected) picker.select(selected);
+    if (selected) picker.select(selected.key);
     filling = false;
     list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+    if (!initial && different) changed();
   };
-  const fillPairs = () => {
-    const choices = pairs.get(catalog);
-    const selected = settings.spaceMap && choices.get(settings.mapFile) === settings.spaceMap ? settings.mapFile : null;
-    fillList(planetaryList, [...choices.keys()], selected, 'Planetary', surface => {
-      const orbit = choices.get(surface);
-      const different = surface !== settings.mapFile || orbit !== settings.spaceMap;
-      Object.assign(settings, { mapFile: surface, spaceMap: orbit, spaceChosen: false, previewSpace: false });
-      fillLand();
-      fillSpace();
-      changed(different);
-    });
-  };
-  const fillLand = () => fillList(surfaceList, catalog.land, settings.mapFile, 'Land', surface => {
-    const different = surface !== settings.mapFile;
-    settings.mapFile = surface;
-    settings.previewSpace = false;
-    if (different && !settings.spaceChosen) {
-      settings.spaceMap = pairs.get(catalog).get(surface) || allSpace[0];
-      fillSpace();
-    }
-    fillPairs();
-    changed(different);
-  });
-  const fillSpace = () => fillList(spaceList, catalog.space, settings.spaceMap, 'Space', orbit => {
-    const different = orbit !== settings.spaceMap;
-    Object.assign(settings, { spaceMap: orbit, spaceChosen: true, previewSpace: true });
-    fillPairs();
-    changed(different);
-  });
-  const fill = () => {
-    fillPairs();
-    fillLand();
-    fillSpace();
-  };
-  dialog.on('IDC_SELECT_OFFICIAL_MAPS', () => {
-    catalog = official;
-    fill();
-  });
-  dialog.on('IDC_SELECT_CUSTOM_MAPS', () => {
-    catalog = custom;
-    fill();
-  });
-  fill();
-  return fill;
+  dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);
+  dialog.enable('IDC_SELECT_CUSTOM_MAPS', !!customRows.length);
+  dialog.on('IDC_SELECT_OFFICIAL_MAPS', () => fill(standardRows));
+  dialog.on('IDC_SELECT_CUSTOM_MAPS', () => fill(customRows));
+  const refresh = () => fill(!standardRows.length || customRows.some(matches) ? customRows : standardRows, true);
+  refresh();
+  return refresh;
 }
 
 const planetaryType = type => type === 'planetary' || type === 'planetaryRTS';
@@ -387,11 +329,14 @@ export function campaignVariant(entry, faction) {
   return entry.variants?.find(v => String(v.str('Starting_Active_Player')).toUpperCase() === key) || entry.campaign;
 }
 
-async function hostOptions({ name, campaigns, landMaps, customMaps = { land: [] } }) {
+async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
+  const official = { space: maps, land: landMaps };
+  const hasPairs = planetaryPairs(official, customMaps).size || planetaryPairs(customMaps, official).size;
   const types = GAME_TYPES.filter(
     g =>
+      (g.type !== 'planetaryRTS' || hasPairs) &&
       (g.type !== 'campaign' || campaigns.length) &&
-      (g.type === 'campaign' || g.type === 'space' || g.type === 'instant' || landMaps.length || customMaps.land.length)
+      (g.type === 'campaign' || g.type === 'space' || g.type === 'instant' || g.type === 'planetary' || landMaps.length || customMaps.land.length)
   );
   let type = (() => {
     try {
@@ -798,7 +743,7 @@ export async function openMultiplayer({
   };
   dlg.on(K.host, async () => {
     if (busy) return;
-    const o = await hostOptions({ name: myName(), campaigns, landMaps, customMaps });
+    const o = await hostOptions({ name: myName(), campaigns, maps, landMaps, customMaps });
     if (o) enter(newGameId(), true, o);
   });
   if (K.refresh)
@@ -1185,8 +1130,7 @@ async function openStaging(args) {
     });
   if (host && (resume?.ib || (!resume && options?.type === 'instant'))) return instant(null, resume?.ib || null);
   const paired = host && planetaryType(resume?.st?.type || options?.type);
-  const layout = paired ? planetaryLayout((await loadDialogs())?.dialogs.get(K.staging)) : {};
-  const dlg = await openDialog(K.staging, { ...SCREEN, modal: false, ...layout });
+  const dlg = await openDialog(K.staging, { ...SCREEN, modal: false });
   if (!dlg) return false;
   if (host) password = options?.password || '';
   for (const id of K.stagingOff) dlg.enable(id, false);
@@ -1210,11 +1154,13 @@ async function openStaging(args) {
     mapFile:
       type0 === 'campaign'
         ? campaigns[0]?.name
-        : type0 === 'land' || planetaryType(type0)
-          ? landMaps[0]
-          : type0 === 'control'
-            ? landMaps.find(controlMap) || landMaps[0]
-            : maps.find(m => /KUAT/i.test(m)) || maps[0],
+        : planetaryType(type0)
+          ? null
+          : type0 === 'land'
+            ? landMaps[0]
+            : type0 === 'control'
+              ? landMaps.find(controlMap) || landMaps[0]
+              : maps.find(m => /KUAT/i.test(m)) || maps[0],
     teamFactions: factionsFor,
     credits: type0 === 'campaign' ? C.num('MP_Default_Credits', 6000) : 6000,
     popCap: 0,
@@ -1337,7 +1283,7 @@ async function openStaging(args) {
   const unready = () => {
     for (const s of slots) if (s.peer !== 0) s.ready = false;
   };
-  const spaceTeams = () => !campaign() && !isLand(st.mapFile);
+  const spaceTeams = () => !campaign() && !planetaryType(st.type) && !isLand(st.mapFile);
   const hotjoinOn = () => st.type !== 'planetaryRTS' && !!st.hotjoin;
   const teamCount = () => (spaceTeams() ? MAX_TEAMS : 2);
   const usedTeams = () =>
@@ -1632,7 +1578,6 @@ async function openStaging(args) {
   });
   dockSeedBar(dlg, seeds);
   const starts = startMarks(dlg, team => `${T('TEXT_TEAM', 'Team')} ${team + 1}`);
-  const previewFile = () => planetaryType(st.type) && st.previewSpace ? st.spaceMap : st.mapFile;
   const preview = async m => {
     seeds.update();
     const teams = Math.max(2, usedTeams().length),
@@ -1645,7 +1590,7 @@ async function openStaging(args) {
           .catch(() => '')
       );
     const url = await previews.get(key);
-    if (previewFile() !== m) return;
+    if (st.mapFile !== m) return;
     dlg.setImage('IDC_IMAGE', url);
     const used = usedTeams();
     starts.show(m, key, { teams }, team => st.teamFactions?.[isDynamic(m) ? (used[team] ?? team) : team]);
@@ -1655,11 +1600,9 @@ async function openStaging(args) {
   for (const id of ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT']) dlg.show(id, !host);
   if (!host) dlg.enable('IDC_SELECT_OPTIONS', false);
   if (paired) {
-    fillMaps = planetaryMapPicker(dlg, st, { land: landMaps, space: maps }, customMaps, different => {
-      if (different) {
-        dropSave();
-        unready();
-      }
+    fillMaps = planetaryMapPicker(dlg, st, { land: landMaps, space: maps }, customMaps, () => {
+      dropSave();
+      unready();
       publish();
     });
   } else if (host) {
@@ -1874,10 +1817,10 @@ async function openStaging(args) {
             [T('TEXT_POP_CAP', 'Unit Max'), String(st.popCap || 'Default')],
             ['Fog of War', st.fog ? yes : no]
           ];
-      if (planetaryType(st.type)) rows.splice(0, 1, ['Land', mapName(st.mapFile)], ['Space', mapName(st.spaceMap)]);
+      if (st.spaceMap) rows[0] = [T('TEXT_MAP', 'Map'), mapName(st.mapFile) + ' (Planetary)'];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      if (st.type === 'planetaryRTS') rows.push(['Game type', typeLabel(st.type)]);
-      else rows.push(['Battlefront mode', st.type === 'planetary' ? 'Planetary' : st.shooter ? yes : no]);
+      if (planetaryType(st.type)) rows.push(['Game type', typeLabel(st.type)]);
+      else rows.push(['Battlefront mode', st.shooter ? yes : no]);
       rows.push(['Hot join', hotjoinOn() ? yes : no]);
       rows.push(['Cheats', st.cheats ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
@@ -1896,7 +1839,7 @@ async function openStaging(args) {
         });
       });
     }
-    if (!campaign()) preview(previewFile());
+    if (!campaign() && st.mapFile) preview(st.mapFile);
     else {
       starts.clear();
       dlg.setImage('IDC_IMAGE', '');
@@ -2087,8 +2030,8 @@ async function openStaging(args) {
       return;
     }
     note.textContent = '';
-    const planetary = planetaryType(st.type);
-    const spaceMap = planetary && st.spaceMap;
+    const planetary = st.type === 'planetaryRTS' || (st.type === 'planetary' && !!st.spaceMap);
+    const spaceMap = st.spaceMap;
     if (planetary && (!spaceMap || !isLand(st.mapFile))) {
       note.textContent = 'Planetary needs both a surface and a space map.';
       return;

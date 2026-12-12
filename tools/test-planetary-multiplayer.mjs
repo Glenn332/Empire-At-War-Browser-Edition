@@ -6,18 +6,19 @@ import { SpaceOverlord } from '../public/js/game/spaceoverlord.js';
 import { OrbitMapControls } from '../public/js/game/orbitmapcontrols.js';
 import { channel } from '../public/js/game/galacticmpbattle.js';
 import { GAME_TYPES, planetaryMapPicker } from '../public/js/game/multiplayer.js';
-import { pairedSpaceMap } from '../public/js/game/lobby.js';
+import { planetaryPairs, skirmishMapRows } from '../public/js/game/lobby.js';
 import { db } from '../public/js/gamedata.js';
 import { skirmishMaps } from '../public/js/ted.js';
 
 db.constants = { num: (key, fallback) => fallback };
-assert.equal(GAME_TYPES.find(mode => mode.type === 'planetary').fallback, 'Planetary Battlefront');
-assert.equal(pairedSpaceMap('land.ted', ['space.ted']), 'space.ted');
+assert.equal(GAME_TYPES.find(mode => mode.type === 'planetary').fallback, 'Battlefront');
+assert.equal(GAME_TYPES.find(mode => mode.type === 'planetaryRTS').fallback, 'Planetary');
 const lists = new Map();
 const buttons = new Map();
 const dialog = {
   on(id, click) { buttons.set(id, click); },
-  ctl() { return { classList: { add() {} }, querySelector() {} }; },
+  enable() {},
+  ctl() { return { classList: { toggle() {} }, querySelector() {} }; },
   list(id, rows, pick) {
     const list = {
       rows,
@@ -46,38 +47,40 @@ globalThis.fetch = async input => {
 };
 const official = await skirmishMaps();
 globalThis.fetch = originalFetch;
-const custom = { land: [], space: ['custom.ted'] };
+const custom = { land: ['custom-land.ted'], space: ['custom.ted'] };
+const pairs = planetaryPairs(official, custom);
+assert.deepEqual([...pairs], [['desert.ted', 'orbit.ted']]);
+assert.equal(planetaryPairs(custom, official).size, 0);
+const solo = skirmishMapRows('orbitalRTS', official, pairs);
+assert.deepEqual(solo.map(row => [row.file, row.spaceMap]), [['desert.ted', 'orbit.ted']]);
 for (const type of ['planetary', 'planetaryRTS']) {
   const settings = { type };
-  const changes = [];
-  planetaryMapPicker(dialog, settings, official, custom, different => changes.push(different));
-  const landList = () => lists.get('IDC_STAGING_MAP_LIST');
-  const spaceList = () => lists.get('IDC_PLANETARY_SPACE_LIST');
-  assert.deepEqual(changes, []);
-  assert.equal(landList().rows.length, 2);
-  assert.equal(spaceList().rows.length, 2);
-  assert.ok(landList().rows.every(row => row.note === 'Land'));
-  assert.ok(spaceList().rows.every(row => row.note === 'Space'));
-  spaceList().select('nebula.ted');
-  assert.ok(settings.previewSpace);
-  landList().select('desert.ted');
-  assert.equal(settings.spaceMap, 'nebula.ted');
-  assert.equal(settings.previewSpace, false);
-  spaceList().select('nebula.ted');
-  assert.deepEqual(changes, [true, true, false]);
-  buttons.get('IDC_SELECT_CUSTOM_MAPS')();
-  spaceList().select('custom.ted');
-  buttons.get('IDC_SELECT_OFFICIAL_MAPS')();
-  assert.equal(settings.mapFile, 'desert.ted');
-  assert.equal(settings.spaceMap, 'custom.ted');
-  assert.ok(spaceList().rows.some(row => row.key === settings.spaceMap));
-  const combined = lists.get('IDC_PLANETARY_PAIR_LIST');
-  assert.deepEqual(combined.rows.map(row => [row.note, row.key]), [['Planetary', 'desert.ted']]);
-  combined.select('desert.ted');
+  let changes = 0;
+  planetaryMapPicker(dialog, settings, official, custom, () => changes++);
+  const list = lists.get('IDC_STAGING_MAP_LIST');
+  assert.equal(lists.size, 1);
+  assert.equal(changes, 0);
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, 'orbit.ted');
-  assert.equal(changes.at(-1), true);
-  assert.equal(settings.spaceChosen, false);
+  if (type === 'planetaryRTS') {
+    assert.deepEqual(list.rows, solo);
+    continue;
+  }
+  assert.deepEqual(list.rows.map(row => row.note), ['Planetary', 'Land', 'Land', 'Space', 'Space']);
+  list.select('land:desert.ted');
+  assert.equal(settings.mapFile, 'desert.ted');
+  assert.equal(settings.spaceMap, undefined);
+  list.select('space:nebula.ted');
+  assert.equal(settings.mapFile, 'nebula.ted');
+  assert.equal(settings.spaceMap, undefined);
+  list.select('orbital:desert.ted');
+  assert.equal(settings.mapFile, 'desert.ted');
+  assert.equal(settings.spaceMap, 'orbit.ted');
+  assert.equal(changes, 3);
+  buttons.get('IDC_SELECT_CUSTOM_MAPS')();
+  assert.equal(settings.spaceMap, undefined);
+  buttons.get('IDC_SELECT_OFFICIAL_MAPS')();
+  assert.equal(settings.spaceMap, 'orbit.ted');
 }
 
 const players = [{ human: true, peer: 0 }, { human: true, peer: 1, peers: [1, 2] }];
