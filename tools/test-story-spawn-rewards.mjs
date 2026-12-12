@@ -79,7 +79,13 @@ const { StoryPlots } = await import('../public/js/game/storyplots.js');
 const ev = (name, extra = {}) => ({ name, type: 'STORY_TRIGGER', prereqs: [['X']], completed: true, active: true, elapsedFrom: 5, ...extra });
 const plot = { events: new Map() };
 for (const n of ['A', 'B', 'C', 'D']) plot.events.set(n, ev(n));
-const fake = { errors: new Map(), timedEvents: new Set(), resetEvent: StoryPlots.prototype.resetEvent };
+const fake = {
+  errors: new Map(),
+  timedEvents: new Set(),
+  resetEvent: StoryPlots.prototype.resetEvent,
+  resetEvents: StoryPlots.prototype.resetEvents,
+  prerequisites: StoryPlots.prototype.prerequisites
+};
 const reset = (rewards, rewardList = [], reward = 'RESET_EVENT') =>
   StoryPlots.prototype.commonReward.call(fake, { name: 'R', plot, reward, rewards, rewardList });
 assert.equal(reset(['a'], ['C']), true);
@@ -90,6 +96,15 @@ assert.deepEqual(
 );
 assert.equal(plot.events.get('A').active, false, 'a reset event waits for its prerequisites again');
 assert.equal(plot.events.get('A').elapsedFrom, null);
+{
+  const elapsed = ev('E', { type: 'STORY_ELAPSED', prereqs: [['B']], plot });
+  plot.events.set('E', elapsed);
+  fake.time = 42;
+  reset(['E']);
+  assert.equal(elapsed.active, true, 'a reset event whose prerequisites are already complete listens again at once');
+  assert.equal(elapsed.elapsedFrom, 42, 'a reset elapsed event counts from the reset');
+  plot.events.delete('E');
+}
 reset([], [], 'DISABLE_AUTORESOLVE');
 assert.ok(fake.errors.has('R'), 'DISABLE_AUTORESOLVE only reports that it no longer works');
 console.log('ok reset');
