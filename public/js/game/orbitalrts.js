@@ -54,7 +54,7 @@ export class OrbitalRTS {
 
   open() {
     const frame = (this.frame = document.createElement('iframe'));
-    frame.title = 'Orbital RTS space battle';
+    frame.title = 'Planetary space battle';
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden;z-index:60';
     frame.src = location.pathname + '?orbital-space' + (new URLSearchParams(location.search).has('webgl') ? '&webgl' : '');
     document.body.appendChild(frame);

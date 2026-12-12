@@ -204,12 +204,13 @@ export async function openLobby({
     const officialAvailable = st.kind === 'battlefront' ? official.land.length || official.space.length : official[st.mode].length;
     if (!officialAvailable) st.custom = true;
     dlg.enable('IDC_SELECT_OFFICIAL_MAPS', !!officialAvailable);
+    dlg.ctl('IDC_STAGING_MAP_LIST').classList.toggle('battlefront-maps', st.kind === 'battlefront');
     const variants = st.kind === 'battlefront' ? ['land', 'space', 'orbital'] : [st.kind === 'orbitalRTS' ? 'orbital' : st.kind];
     const rows = variants.flatMap(variant => {
       const mode = variant === 'orbital' ? 'land' : variant;
-      const prefix = st.kind !== 'battlefront' ? '' : { land: 'Land', space: 'Space', orbital: 'Full orbital' }[variant] + ' · ';
+      const suffix = st.kind === 'battlefront' ? { land: 'Land', space: 'Space', orbital: 'Planetary' }[variant] : '';
       return mapRows(listFor(st.custom, mode)).map(row => ({
-        ...row, variant, mode, file: row.key, key: variant + ':' + row.key, label: prefix + row.label
+        ...row, variant, mode, file: row.key, key: variant + ':' + row.key, note: suffix
       }));
     });
     const choose = row => {
@@ -247,7 +248,7 @@ export async function openLobby({
   const kinds = [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
   if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
   kinds.push({ key: 'battlefront', label: 'Battlefront' });
-  if (landMaps.length || customMaps.land.length) kinds.push({ key: 'orbitalRTS', label: 'Full orbital RTS' });
+  if (landMaps.length || customMaps.land.length) kinds.push({ key: 'orbitalRTS', label: 'Planetary' });
   dlg
     .list('IDC_GAME_TYPE_LIST', kinds, row => {
       if (st.kind !== row.key) {

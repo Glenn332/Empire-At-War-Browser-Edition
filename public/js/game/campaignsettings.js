@@ -83,8 +83,8 @@ export function setPopCaps(g, o) {
 const battleChoices = [
   ['land', 'Battlefront land'],
   ['space', 'Battlefront space'],
-  ['orbital', 'Full orbital Battlefront'],
-  ['rts', 'Full orbital RTS']
+  ['orbital', 'Battlefront Planetary'],
+  ['rts', 'Planetary']
 ];
 const battleId = key => 'IDC_SWR_BATTLE_' + key.toUpperCase();
 

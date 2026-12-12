@@ -915,12 +915,12 @@ const GROUPS = [
         'our own extension: during a land or space Battlefront battle the in-game menu (Escape) has an Auto-Resolve button under Options, asking Yes or No first. In a skirmish the units each side still has in the field and its remaining tickets, counted as more of its own soldiers or fighters, are weighed the way galactic auto resolve weighs a fight, and every team but the winner loses. In a galactic conquest battle, single player and multiplayer, it is the campaign auto resolve with its rules (only where the campaign allows auto resolve, not in the first seconds or after a retreat, as in the original game), with each Battlefront company counted by the lives it has left; casualties go back to the galaxy. A multiplayer client asks the host, which settles the battle for the client side. Multiplayer skirmishes do not offer it'
       ],
       [
-        'Battle selection and full orbital RTS',
+        'Battle selection and Planetary mode',
         P,
-        'Our own extension. Choose Battlefront in skirmish for land, space or both, or Full orbital RTS to command both battles. Tweaks adjusts Battlefront settings. Advanced and GC Settings keep the battle choices with each campaign. In solo full orbital RTS press O to switch fronts. Company transports cross the space battle before landing. Test more campaign invasions and mod transports. Add combined tactical saves and synchronized multiplayer RTS switching.'
+        'Our own extension. Choose Battlefront in skirmish for Land, Space or Planetary maps. Choose Planetary in the mode list to command both battles in RTS. Tweaks adjusts Battlefront settings. Advanced and GC Settings keep the battle choices with each campaign. In solo Planetary mode press O to switch fronts. Company transports cross the space battle before landing. Test more campaign invasions and mod transports. Add combined tactical saves and synchronized multiplayer RTS switching.'
       ],
       [
-        'Orbital Battlefront maps and atmospheric entry',
+        'Battlefront Planetary maps and atmospheric entry',
         P,
         'Our own extension. Open the map from the surface or space to see both battles with live units over their map previews and separate team ticket totals above each map. Hover over a marker to see health and activity. In solo battles select or drag across squads and ships, Shift to add, right-click to move and double-click to take control across battles. Add host validation for multiplayer map commands. Fighters carry velocity, camera angle and boost into the atmosphere, easing into surface flight. Shuttle passengers stay upright relative to the cabin. Check entry timing across more craft and mod maps and verify multiplayer handoffs.'
       ],
