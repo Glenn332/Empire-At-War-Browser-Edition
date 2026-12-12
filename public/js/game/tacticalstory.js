@@ -336,6 +336,12 @@ export class TacticalStoryHost extends StoryPlots {
       }
       case 'TUTORIAL_PLAYER':
       case 'LOAD_CAMPAIGN':
+      // a player's build list and tech cap are the galaxy player's own: they change there, as in the original game
+      case 'BUILDABLE_UNIT':
+      case 'LOCK_UNIT':
+      case 'ENABLE_BUILDABLE':
+      case 'DISABLE_BUILDABLE':
+      case 'SET_MAX_TECH_LEVEL':
         // the galaxy's share: it takes these when the battle hands back
         this.galaxyReward(e);
         break;

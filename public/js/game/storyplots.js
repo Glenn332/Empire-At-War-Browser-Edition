@@ -670,6 +670,32 @@ export class StoryPlots {
       case 'SET_FLAG':
         this.flags.set(p[0], p[1]);
         break;
+      // plays the named sound event once, as a button click sound plays
+      case 'SFX':
+        if (p[0]) this.game?.audio?.play(String(p[0]).trim());
+        break;
+      // fires the named event in every plot of this galaxy or battle
+      case 'TRIGGER_EVENT':
+        for (const plot of [...this.plots.values()]) {
+          const event = plot.events.get(key(String(p[0] ?? '').trim()));
+          if (event) {
+            this.triggeredEvents?.push(event);
+            this.fire(event, true);
+          }
+        }
+        break;
+      // switches on a plot the plot list loaded (suspended) at the start; a name the list does not hold does nothing
+      case 'STORY_ELEMENT': {
+        if (!p[0]) break;
+        const owner = e.plot?.owner || this.game?.me,
+          name = key(String(p[0]).trim() + '.xml'),
+          named = [...this.plots.values()].filter(plot => key(plot.name) === name),
+          plot = named.find(candidate => key(candidate.owner) === key(owner)) || named[0];
+        if (!plot) break;
+        plot.active = true;
+        this.startPlot?.(plot);
+        break;
+      }
       // the story goal list, on the galaxy and in a battle alike
       case 'REMOVE_STORY_GOAL': {
         const index = this.storyGoals.findIndex(g => g.tag === p[0]);

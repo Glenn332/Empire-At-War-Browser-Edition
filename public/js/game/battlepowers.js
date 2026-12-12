@@ -76,7 +76,12 @@ const GALAXY_REWARDS = new Set([
   'GIVE_BLACK_MARKET',
   'SET_TECH_LEVEL',
   'TUTORIAL_PLAYER',
-  'LOAD_CAMPAIGN'
+  'LOAD_CAMPAIGN',
+  'BUILDABLE_UNIT',
+  'LOCK_UNIT',
+  'ENABLE_BUILDABLE',
+  'DISABLE_BUILDABLE',
+  'SET_MAX_TECH_LEVEL'
 ]);
 export function plainGalaxyRewards(list) {
   if (!Array.isArray(list)) return undefined;

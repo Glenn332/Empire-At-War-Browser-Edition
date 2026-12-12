@@ -49,28 +49,6 @@ export function galacticStoryReward(host, e) {
       setPlanetsDiscovered(g, owner, planets, on);
       return true;
     }
-    case 'TRIGGER_EVENT': {
-      for (const plot of [...host.plots.values()]) {
-        const ev = plot.events.get(key(p[0]));
-        if (ev) {
-          host.triggeredEvents?.push(ev);
-          host.fire(ev, true);
-        }
-      }
-      return true;
-    }
-    case 'STORY_ELEMENT': {
-      // switches on a plot the campaign's plot list loaded (suspended) at the start; a name the list does not hold
-      // does nothing
-      if (!present(p[0])) return true;
-      const name = key(p[0] + '.xml'),
-        named = [...host.plots.values()].filter(q => key(q.name) === name),
-        plot = named.find(q => key(q.owner) === key(owner)) || named[0];
-      if (!plot) return true;
-      plot.active = true;
-      host.startPlot?.(plot);
-      return true;
-    }
     case 'REMOVE_UNIT': {
       const list = objectsOfType(p[0]);
       for (const o of present(p[1]) ? list : list.slice(0, 1)) host.despawn(o);
