@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CloudDeck } from './orbitclouds.js';
 
-const DURATION = 1600;
+const DURATION = 2200;
 const smooth = (start, end, value) => {
   const fraction = Math.min(1, Math.max(0, (value - start) / (end - start)));
   return fraction * fraction * (3 - 2 * fraction);
@@ -16,10 +16,64 @@ export function flightPose(height) {
   return {
     distance: space ? -0.62 * travel : 1.65 * travel,
     altitude: space ? 1.5 + (1 - travel) * 3 : -0.45 + travel * 2,
-    banks: smooth(0.06, 0.78, depth),
-    mist: smooth(0.28, 0.91, depth),
+    approach: space ? depth : 0,
+    banks: smooth(space ? 0.55 : 0.06, 0.88, depth),
+    mist: smooth(space ? 0.65 : 0.28, 0.91, depth),
     hud: 1 - smooth(0, 0.25, depth)
   };
+}
+
+// The glow around a map planet can be much larger than its globe. Measure
+// the round mesh in world coordinates, ignoring flat scenery and light cards.
+export function planetSphere(space) {
+  let globe = null;
+  let priority = -1;
+  const planet = space.map?.planet?.toLowerCase();
+  const extent = new THREE.Vector3();
+  for (const { group, type } of space.scenery || []) {
+    if (!group.visible || group.parent !== space.renderer.scene || group.position.z >= 0) continue;
+    // Some skies contain a larger companion planet or moon.
+    const name = (type?.name || '').toLowerCase();
+    const rank = planet && name.startsWith(planet) ? 2 : name.includes('backdrop') ? 1 : 0;
+    if (rank < priority) continue;
+    group.updateMatrixWorld(true);
+    group.traverseVisible(mesh => {
+      if (!mesh.isMesh || !mesh.geometry?.attributes.position) return;
+      const geometry = mesh.geometry;
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      geometry.boundingBox.getSize(extent);
+      const sphere = geometry.boundingSphere;
+      if (Math.min(extent.x, extent.y, extent.z) < 1.6 * sphere.radius) return;
+      const bounds = sphere.clone().applyMatrix4(mesh.matrixWorld);
+      if (bounds.center.z >= 0 || !(bounds.radius > 0)) return;
+      if (rank > priority || bounds.radius > globe.radius) {
+        priority = rank;
+        globe = bounds;
+      }
+    });
+  }
+  return globe;
+}
+
+// Turn toward the actual planet before closing the distance. Interpolating
+// altitude geometrically keeps the ground expanding as the horizon leaves view.
+export function approachPlanet(camera, globe, progress) {
+  const direction = globe.center.clone().sub(camera.position);
+  const height = direction.length() - globe.radius;
+  const arrival = Math.max(camera.near * 3, globe.radius * 0.04);
+  if (height <= arrival) return;
+  direction.normalize();
+  // Sweep past the fleet before descending so a ship under the cursor
+  // does not fill the screen as the camera crosses the orbital plane.
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  right.addScaledVector(direction, -right.dot(direction));
+  const arc = 0.14 * smooth(0, 0.35, progress) * (1 - smooth(0.35, 1, progress));
+  direction.addScaledVector(right, -arc).normalize();
+  const turn = new THREE.Quaternion().setFromUnitVectors(camera.getWorldDirection(new THREE.Vector3()), direction);
+  camera.quaternion.premultiply(new THREE.Quaternion().slerp(turn, smooth(0, 0.46, progress)));
+  const altitude = height * (arrival / height) ** (progress * progress);
+  camera.position.copy(globe.center).addScaledVector(direction, -(globe.radius + altitude));
 }
 
 // Fine vapour close to the lens hides the change of renderer. Generate the
@@ -85,6 +139,7 @@ export class PlanetaryFlight {
     this.active = true;
     this.link.game.keys.clear();
     this.link.space.ui.keys.clear();
+    this.globe = planetSphere(this.link.space);
     this.spaceZoom = this.link.space.renderer.camera.zoom;
     this.link.space.renderer.planetaryFlight = this;
     for (const body of this.bodies) body.classList.add('planetary-travel');
@@ -112,13 +167,16 @@ export class PlanetaryFlight {
     const renderer = space ? this.link.space.renderer : this.link.game;
     const distance = space ? renderer.rig.dist : renderer.view.dist;
     const camera = renderer.camera;
-    // The distant planet stays centred on the eye. Narrow the lens as we
-    // approach it so it grows in the sky while nearby ships pass the camera.
-    if (space) {
-      camera.zoom = this.spaceZoom * (1 - 2.8 * this.view.distance);
-      camera.updateProjectionMatrix();
+    if (space && this.globe) {
+      approachPlanet(camera, this.globe, this.view.approach);
+    } else {
+      // A map without a planet still has a passage through the clouds.
+      if (space) {
+        camera.zoom = this.spaceZoom * (1 - 2.8 * this.view.distance);
+        camera.updateProjectionMatrix();
+      }
+      camera.translateZ(distance * this.view.distance);
     }
-    camera.translateZ(distance * this.view.distance);
     camera.updateMatrixWorld();
     const deck = space ? this.spaceDeck : this.landDeck;
     const inner = Math.max(camera.near, distance * (space ? 0.017 : 0.09));

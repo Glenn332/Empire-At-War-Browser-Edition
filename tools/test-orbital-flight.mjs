@@ -1,10 +1,43 @@
 import assert from 'node:assert/strict';
-import { Group, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Group, Mesh, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { approachProgress, diveStart, diveStep } from '../public/js/game/orbitdive.js';
 import { SpaceFlight } from '../public/js/game/orbitflight.js';
 import { TroopBay } from '../public/js/game/troopbay.js';
 import { drawMap } from '../public/js/game/spacemenus.js';
-import { flightPose } from '../public/js/game/planetaryflight.js';
+import { approachPlanet, flightPose, planetSphere } from '../public/js/game/planetaryflight.js';
+
+// A panned view must reach the globe, ignoring its larger halo and neighbouring planet.
+{
+  const scene = new Group();
+  const group = new Group();
+  group.position.set(4200, 1700, -6300);
+  group.scale.setScalar(2);
+  group.add(new Mesh(new PlaneGeometry(4000, 4000)), new Mesh(new SphereGeometry(1200)));
+  const companion = new Group();
+  companion.position.set(-5000, 0, -8000);
+  companion.add(new Mesh(new SphereGeometry(3100)));
+  scene.add(group, companion);
+  const scenery = [{ group: companion, type: { name: 'Gas_Backdrop' } }, { group, type: { name: 'YavinIV_Backdrop' } }];
+  const globe = planetSphere({ renderer: { scene }, scenery, map: { planet: 'Yavin' } });
+  assert.ok(globe.center.distanceTo(group.position) < 0.01);
+  assert.ok(Math.abs(globe.radius - 2400) < 0.01);
+  let previous = Infinity;
+  for (let i = 0; i <= 100; i++) {
+    const eye = new PerspectiveCamera(43, 16 / 9, 20, 90000);
+    eye.position.set(-3000, -4000, 800);
+    const progress = i / 100;
+    approachPlanet(eye, globe, progress);
+    eye.updateMatrixWorld();
+    const distance = eye.position.distanceTo(globe.center);
+    assert.ok(distance < previous && distance > globe.radius + eye.near);
+    previous = distance;
+    if (progress >= 0.46) {
+      const centre = globe.center.clone().project(eye);
+      assert.ok(Math.hypot(centre.x, centre.y) < 1e-6);
+    }
+  }
+  assert.ok(previous < 1.05 * globe.radius);
+}
 
 for (const height of [0, 1]) {
   const view = flightPose(height);
@@ -22,7 +55,7 @@ for (let i = 1; i < 50; i++) {
   const land = flightPose(progress);
   const orbit = flightPose(1 - progress);
   assert.ok(land.distance > 0 && orbit.distance < 0);
-  assert.ok(Math.abs(land.mist - orbit.mist) < 1e-8);
+  assert.ok(orbit.mist <= land.mist);
   assert.ok(land.distance > flightPose(progress - 0.01).distance);
   assert.ok(orbit.distance < flightPose(1 - progress + 0.01).distance);
 }
