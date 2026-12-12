@@ -127,6 +127,27 @@ export function conquerStory(host, planet) {
       if (e.battleCount >= (parseInt(e.params[0], 10) || 0)) host.fire(e);
     }
 }
+// Any change of who holds a planet, by battle, politics or a story reward: (planets, unused, filter on the new owner).
+// An empty planet list takes every planet.
+export function politicalControlStory(host, planet) {
+  for (const e of host.eventTypes.get('STORY_POLITICAL_CONTROL') || []) {
+    if (!active(e)) continue;
+    const planets = list(e.params[0]);
+    if (planets.length && !planets.includes(key(planet.type?.name || planet.name))) continue;
+    if (factionFilter(host, e, e.params[2] || 'FILTER_FRIENDLY_ONLY', planet.owner)) host.fire(e);
+  }
+}
+// A hero taken out of play by another side (neutralized): (hero types, counts, filter on the side that took it).
+// The hero answers to its own type and to its team type.
+export function captureHeroStory(host, heroTypes, captor) {
+  const names = heroTypes.filter(Boolean).map(type => key(type.name));
+  for (const e of host.eventTypes.get('STORY_CAPTURE_HERO') || []) {
+    if (!active(e)) continue;
+    const wanted = list(e.params[0]),
+      index = wanted.findIndex(name => names.includes(name));
+    if (index >= 0 && factionFilter(host, e, e.params[2], captor)) counted(host, e, index, 1);
+  }
+}
 export function destroyStory(host, type, scoringType, planet) {
   for (const t of type === scoringType ? [type] : [type, scoringType])
     for (const e of host.eventTypes.get('STORY_DESTROY') || []) {

@@ -4,7 +4,7 @@ import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { resetCombatEvent } from './galacticbattleevents.js';
 import { ObjectiveList, objectiveReward } from './objectives.js';
-const TIMED = new Set(['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT']);
+const TIMED = new Set(['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']);
 const eventAlias = type => (type === 'STORY_CORRUPTION_INCREASED' ? 'STORY_CORRUPTION_CHANGED' : type);
 import { objectivePanel } from './objectivepanel.js';
 const key = s =>
@@ -34,6 +34,11 @@ const prereqNames = s =>
   String(s || '')
     .split(/[\s,]+/)
     .filter(Boolean);
+const difficultyLevel = value => {
+  const name = key(String(value || '').trim()).replace(/^DIFFICULTY_/, '');
+  return name === 'EASY' || name === 'HARD' ? name : name === 'NORMAL' || name === 'MEDIUM' ? 'NORMAL' : null;
+};
+const difficultyNames = s => new Set(split(s).map(difficultyLevel).filter(Boolean));
 const nameSets = new Map();
 const FILTERS = [
   'FILTER_NONE',
@@ -730,9 +735,19 @@ export class StoryPlots {
     return requests;
   }
 
+  // The level the local player plays at: EASY, NORMAL or HARD.
+  storyDifficulty() {
+    return difficultyLevel(this.game?.setup?.difficulty) || 'NORMAL';
+  }
+
   pollEvents(flagsOnly = false, phase = 'all') {
     const ordered = [...this.timedEvents].sort((a, b) => this.storyRank(a) - this.storyRank(b)),
-      kinds = phase === 'elapsed' ? ['STORY_ELAPSED'] : phase === 'late' ? ['STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT'] : ['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT'];
+      kinds =
+        phase === 'elapsed'
+          ? ['STORY_ELAPSED']
+          : phase === 'late'
+            ? ['STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']
+            : ['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL'];
     for (const kind of kinds) for (const e of ordered) if (e.type === kind) this.pollEvent(e, flagsOnly);
   }
   pollEvent(e, flagsOnly) {
@@ -749,6 +764,9 @@ export class StoryPlots {
         const objective = this.objectives.items.find(o => o.id === String(e.params[1] ?? '').trim());
         if (objective && objective.state === 0) this.fire(e);
         else e.disabled = true;
+      } else if (e.type === 'STORY_DIFFICULTY_LEVEL') {
+        // fires once it is active and the game is played at one of the named levels (Easy, Normal or Medium, Hard)
+        if (difficultyNames(e.params[0]).has(this.storyDifficulty())) this.fire(e);
       } else if (e.type === 'STORY_FLAG') {
         const target = (parseInt(e.params[1], 10) || 0) | 0,
           mode = String(e.params[2] || '').trim();

@@ -12,6 +12,7 @@ import { openRetryDialog } from './retrydialog.js';
 import { storyWorldReward } from './storyworldrewards.js';
 import { installTacticalSpeech } from './tacticalspeech.js';
 import { setBattlePower } from './battlepowers.js';
+import { pollUnitMotion, pollGarrisons, recordMoveOrder } from './tacticalunitevents.js';
 const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
@@ -415,6 +416,13 @@ export class TacticalStoryHost extends StoryPlots {
     if (result && clear) flags.delete(id);
     return result;
   }
+  // The local player plays at the level of its battle side, else the level the game was set up with.
+  storyDifficulty() {
+    const human = key(this.game.human?.factionName || this.factionOf({ side: this.game.me })),
+      player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === human),
+      level = key(player?.difficulty || this.game.setup?.difficulty || 'normal');
+    return level === 'EASY' || level === 'HARD' ? level : 'NORMAL';
+  }
   controlFor(faction) {
     return this.pendingControl?.get(key(faction)) || null;
   }
@@ -425,6 +433,8 @@ export class TacticalStoryHost extends StoryPlots {
     this.pollDestroyed();
     this.pollProximity();
     this.pollFogReveal();
+    pollUnitMotion(this);
+    pollGarrisons(this);
   }
   pollFogReveal() {
     const objects = (this.eventTypes.get('STORY_FOG_OBJECT_REVEAL') || []).filter(e => this.waiting(e)),
@@ -459,9 +469,18 @@ export class TacticalStoryHost extends StoryPlots {
       find = id => (id ? all.find(u => u.id === id && !u.dead) : null),
       units = (Array.isArray(cmd?.u) ? cmd.u : []).map(find).filter(Boolean);
     if (cmd?.c === 'move' && !cmd.t && cmd.x !== undefined)
-      for (const u of units) this.commanded(u.type?.name, { x: +cmd.x || 0, y: +cmd.y || 0, z: +cmd.z || 0 });
+      for (const u of units) {
+        const at = { x: +cmd.x || 0, y: +cmd.y || 0, z: +cmd.z || 0 };
+        recordMoveOrder(this, u, at);
+        this.commanded(u.type?.name, at);
+      }
     else if (cmd?.c === 'formmove')
-      for (const [id, x, y] of Array.isArray(cmd.p) ? cmd.p : []) this.commanded(find(id)?.type?.name, { x: +x || 0, y: +y || 0, z: 0 });
+      for (const [id, x, y] of Array.isArray(cmd.p) ? cmd.p : []) {
+        const unit = find(id),
+          at = { x: +x || 0, y: +y || 0, z: 0 };
+        recordMoveOrder(this, unit, at);
+        this.commanded(unit?.type?.name, at);
+      }
     else if (cmd?.c === 'guard' && cmd.t) {
       const target = find(cmd.t);
       if (target) for (const u of units) this.guarded(u.type?.name, target.type?.name);

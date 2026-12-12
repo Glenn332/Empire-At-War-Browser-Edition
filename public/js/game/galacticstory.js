@@ -20,7 +20,16 @@ import { groundLevel, raiseTech, engineRoll } from './galacticproduction.js';
 import { advisorHints } from './galacticlogdata.js';
 import { strategicStealth, setPlanetsDiscovered } from './galacticfog.js';
 import { markerSpawned, markerDespawned } from './galacticviews.js';
-import { battleStory, battleClassSummary, destroyStory, destroyBaseStory, conquerStory, scoringCall } from './galacticbattleevents.js';
+import {
+  battleStory,
+  battleClassSummary,
+  destroyStory,
+  destroyBaseStory,
+  conquerStory,
+  politicalControlStory,
+  captureHeroStory,
+  scoringCall
+} from './galacticbattleevents.js';
 import { strategicPower } from './galacticforces.js';
 import { groundActivated } from './planetdestruction.js';
 import { orderMove, pullIn, findPath } from './fleets.js';
@@ -2012,6 +2021,7 @@ export class GalacticStoryHost extends StoryPlots {
     else {
       const target = row.object.record || row.object;
       this.despawn(row.object);
+      captureHeroStory(this, [row.type, row.object.type], object.owner);
       scheduleHeroRespawn(this.game, target, planet, row.object.owner, object.owner, row.targetTime ?? 0, true);
     }
     owner.credits -= row.cost;
@@ -2115,10 +2125,14 @@ export class GalacticStoryHost extends StoryPlots {
     for (const record of planet.orbitalStructures)
       if (key(record.owner) !== key(owner)) this.combatDeath(record, planet, record.owner, owner);
   }
+  storyDifficulty() {
+    return level(this.game.setup?.difficulty).toUpperCase();
+  }
   planetCaptured(planet, oldOwner) {
     if (oldOwner === planet.owner) return;
     ownerCorruption(planet, oldOwner, planet.owner, this.game.galaxy);
     conquerStory(this, planet);
+    politicalControlStory(this, planet);
     this.scoringCall('Galactic_Planet_Faction_Change', this.planet(planet), this.player(planet.owner), this.player(oldOwner));
     this.game.victory?.ownershipChanged();
     this.objectCache = null;
