@@ -1,6 +1,7 @@
 import { loadMapPreview } from '../ted.js';
 import { keyNames, keysOf, onBindingsChange } from './keybinds.js';
 import { Radar } from './radar.js';
+import { minimapPoint } from './landhud.js';
 
 // The two overview radars keep their own scale-dependent textures. Opening the
 // map must not resize either command bar's icon, field or grid layers.
@@ -33,9 +34,36 @@ export class PlanetaryOverview {
     button.type = 'button';
     button.innerHTML = '<span></span><canvas width="720" height="720"></canvas>';
     button.firstChild.textContent = name;
-    button.onclick = () => this.link.travel(inSpace);
+    const canvas = button.lastChild;
+    button.onclick = event => {
+      // The title and keyboard activation switch fronts without changing the saved view.
+      if (event.target === canvas) this.focus(inSpace, canvas.getBoundingClientRect(), event.clientX, event.clientY);
+      this.link.travel(inSpace);
+    };
     this.dialog.firstChild.appendChild(button);
-    return { button, canvas: button.lastChild };
+    return { button, canvas };
+  }
+
+  // Set the destination before the flight so the camera comes out of the
+  // clouds over the chosen spot. A radar click here never sends unit orders.
+  focus(inSpace, rect, clientX, clientY) {
+    const battle = inSpace ? this.link.space : this.link.game;
+    if (battle.controlsLocked) return;
+    battle.ui.mouse.moved = false;
+    if (inSpace) {
+      const { min, max } = battle.world;
+      const point = minimapPoint(rect, clientX, clientY, [min.x, min.y], [max.x, max.y]);
+      if (battle.ui.track?.on) battle.ui.endTrack();
+      battle.ui.following = null;
+      const rig = battle.renderer.rig;
+      rig.x = point.x;
+      rig.y = point.y;
+      rig.clamp();
+    } else {
+      const { playMin, playMax } = battle.map;
+      if (battle.track?.on) battle.endTrack();
+      battle.lookAt(minimapPoint(rect, clientX, clientY, playMin, playMax));
+    }
   }
 
   get open() {
@@ -52,7 +80,7 @@ export class PlanetaryOverview {
     mapBadge.textContent = mapKey;
     this.land.button.setAttribute('aria-current', String(!inSpace));
     this.space.button.setAttribute('aria-current', String(inSpace));
-    this.dialog.lastChild.textContent = 'Select a battle to view  ·  ' + switchKey + ' to switch  ·  ' + mapKey + ' or Esc to close';
+    this.dialog.lastChild.textContent = 'Click a map to center the camera  ·  ' + switchKey + ' to switch  ·  ' + mapKey + ' or Esc to close';
   }
 
   toggle() {
