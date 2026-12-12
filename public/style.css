@@ -1950,6 +1950,7 @@ body.attract #buildTag {
 .dlg-btn:hover {
   background: var(--over);
 }
+.dlg-btn[aria-pressed='true'],
 .dlg-btn:active {
   background: var(--down);
 }

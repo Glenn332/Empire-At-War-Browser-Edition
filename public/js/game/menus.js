@@ -59,55 +59,136 @@ function setInput(id, value) {
   }
 }
 
-const TWEAK_SLIDERS = [
-  { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: v => String(v), space: true },
-  { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: v => (v > 0 ? String(v) : 'Off'), space: true },
-  { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capital ships per side', min: 0, max: 10, step: 1, show: v => (v > 0 ? String(v) : 'Off'), space: true },
-  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Tickets', min: 100, max: 4000, step: 50, show: v => String(v), space: true },
-  { id: 'IDC_TWEAK_SPACE_SENS', input: 'optSpaceSens', label: 'Mouse sensitivity', min: 30, max: 250, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
-  { id: 'IDC_TWEAK_SPACE_CENTRE', input: 'optSpaceCentre', label: 'Stick centring', min: 0, max: 30, step: 1, show: v => (v ? (v / 10).toFixed(1) : 'Off'), space: true },
-  { id: 'IDC_TWEAK_SPACE_CAM', input: 'optSpaceCam', label: 'Camera distance', min: 60, max: 200, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
-  { id: 'IDC_TWEAK_SPACE_STICKY', input: 'optSpaceSticky', label: 'Sticky aim strength', min: 0, max: 200, step: 10, show: v => (v ? `${v}%` : 'Off'), space: true },
-  { id: 'IDC_TWEAK_SPACE_SPEED', input: 'optSpaceSpeed', label: 'Fighter speed', min: 50, max: 200, step: 5, show: v => `${v}%`, space: true },
-  { id: 'IDC_TWEAK_SPACE_SIZE', input: 'optSpaceSize', label: 'Fighter size', min: 100, max: 400, step: 25, show: v => `${(v / 100).toFixed(2)}x`, space: true },
-  { id: 'IDC_TWEAK_SPACE_SKILL', input: 'optSpaceSkill', label: 'Enemy pilot skill', min: 0, max: 100, step: 10, show: v => `${v}%`, space: true },
-  { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
-  { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
-  { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
-  { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
-  { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
-  { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Galactic autosave every', min: 0, max: 60, step: 1, show: v => (v > 0 ? `${v} min` : 'Off'), gc: true },
-  { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true }
+const TWEAK_PAGES = [
+  {
+    name: 'Interface',
+    section: 'General',
+    groups: [
+      {
+        title: 'Battle display',
+        settings: [
+          { id: 'IDC_TWEAK_CAPTURE_BARS', input: 'optCaptureBars', label: 'Show capture progress bars' },
+          { id: 'IDC_TWEAK_ALL_UNIT_ICONS', input: 'optAllUnitIcons', label: 'Show icons above all units' },
+          { id: 'IDC_TWEAK_HARDPOINT_BARS', input: 'optHardpointBars', label: 'Show health bars on hardpoints' },
+          { id: 'IDC_TWEAK_KEY_LABELS', input: 'optKeyLabels', label: 'Show hotkeys on HUD buttons' }
+        ]
+      },
+      {
+        title: 'Effects and recording',
+        settings: [
+          { id: 'IDC_TWEAK_PARTICLE_COUNT', label: 'Particle limit', ...PARTICLE_CAP, show: value => value.toLocaleString('en-US') },
+          { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug reports' },
+          { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
+        ]
+      }
+    ]
+  },
+  {
+    name: 'Unit orders',
+    groups: [
+      {
+        title: 'Reinforcements',
+        settings: [
+          { id: 'IDC_TWEAK_MULTI_PLACE', input: 'optMultiPlace', label: 'Call in several reinforcements at once' },
+          { id: 'IDC_TWEAK_REINFORCE_TURN', input: 'optReinforceTurn', label: 'Rotate reinforcements with the wheel or by dragging' }
+        ]
+      },
+      {
+        title: 'Movement and combat',
+        settings: [
+          { id: 'IDC_TWEAK_LINE_MOVE', input: 'optLineMove', label: 'Right-drag to move units into a line' },
+          { id: 'IDC_TWEAK_DIRECT_CONTROL', input: 'optDirectControl', label: 'Allow direct control of a unit' },
+          { id: 'IDC_TWEAK_CLEAR_SHOTS', input: 'optClearShots', label: 'Land units move to get a clear shot' }
+        ]
+      }
+    ]
+  },
+  {
+    name: 'Galactic Conquest',
+    groups: [
+      {
+        title: 'Galaxy map',
+        settings: [
+          { id: 'IDC_TWEAK_PLANET_FINDER', input: 'optPlanetFinder', label: 'Show planet finder and events panel' }
+        ]
+      },
+      {
+        title: 'Autosaves',
+        settings: [
+          { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Save every', min: 0, max: 60, step: 1, show: value => (value > 0 ? `${value} min` : 'Off') },
+          { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Autosaves to keep', min: 1, max: 20, step: 1, show: String }
+        ]
+      }
+    ]
+  },
+  {
+    name: 'Land',
+    section: 'Battlefront',
+    groups: [
+      {
+        title: 'Ground forces',
+        settings: [
+          { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: String },
+          { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: String },
+          { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: value => `${(value / 10).toFixed(1)}x` },
+          { id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }
+        ]
+      },
+      {
+        title: 'Camera effects',
+        settings: [
+          { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: value => (value > 0 ? `${value}%` : 'Off') },
+          { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: value => (value > 0 ? `${value}%` : 'Off') }
+        ]
+      }
+    ]
+  },
+  {
+    name: 'Space',
+    groups: [
+      {
+        title: 'Fleets',
+        settings: [
+          { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: String },
+          { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capital ships per side', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Tickets', min: 100, max: 4000, step: 50, show: String },
+          { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
+        ]
+      },
+      {
+        title: 'Fighters',
+        settings: [
+          { id: 'IDC_TWEAK_SPACE_SPEED', input: 'optSpaceSpeed', label: 'Fighter speed', min: 50, max: 200, step: 5, show: value => `${value}%` },
+          { id: 'IDC_TWEAK_SPACE_SIZE', input: 'optSpaceSize', label: 'Fighter size', min: 100, max: 400, step: 25, show: value => `${(value / 100).toFixed(2)}x` },
+          { id: 'IDC_TWEAK_SPACE_SKILL', input: 'optSpaceSkill', label: 'Enemy pilot skill', min: 0, max: 100, step: 10, show: value => `${value}%` }
+        ]
+      }
+    ]
+  },
+  {
+    name: 'Flight controls',
+    groups: [
+      {
+        title: 'Piloting',
+        settings: [
+          { id: 'IDC_TWEAK_SPACE_SENS', input: 'optSpaceSens', label: 'Mouse sensitivity', min: 30, max: 250, step: 5, show: value => `${(value / 100).toFixed(2)}x` },
+          { id: 'IDC_TWEAK_SPACE_CENTRE', input: 'optSpaceCentre', label: 'Stick centring', min: 0, max: 30, step: 1, show: value => (value ? (value / 10).toFixed(1) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_CAM', input: 'optSpaceCam', label: 'Camera distance', min: 60, max: 200, step: 5, show: value => `${(value / 100).toFixed(2)}x` },
+          { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
+          { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Roll with horizontal mouse movement' }
+        ]
+      },
+      {
+        title: 'Targeting',
+        settings: [
+          { id: 'IDC_TWEAK_SPACE_ASSIST', input: 'optSpaceAssist', label: 'Aim assist' },
+          { id: 'IDC_TWEAK_SPACE_STICKY', input: 'optSpaceSticky', label: 'Sticky aim strength', min: 0, max: 200, step: 10, show: value => (value ? `${value}%` : 'Off') }
+        ]
+      }
+    ]
+  }
 ];
-const TWEAK_EXTRA = [
-  'IDC_TWEAK_SPACE_TITLE',
-  'IDC_TWEAK_LAND_TITLE',
-  'IDC_TWEAK_PARTICLE_COUNT_LABEL',
-  'IDC_TWEAK_PARTICLE_COUNT',
-  'IDC_TWEAK_PARTICLE_COUNT_VALUE',
-  ...TWEAK_SLIDERS.flatMap(s => [s.id + '_LABEL', s.id, s.id + '_VALUE'])
-];
-const SPACE_CHECKS = [
-  { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
-  { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Mouse left and right rolls' },
-  { id: 'IDC_TWEAK_SPACE_ASSIST', input: 'optSpaceAssist', label: 'Aim assist' },
-  { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
-];
-const BATTLEFRONT_CHECKS = [{ id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }];
-const TWEAKS = [
-  { id: 'IDC_TWEAK_CAPTURE_BARS', input: 'optCaptureBars', label: 'Show capture progress bars' },
-  { id: 'IDC_TWEAK_ALL_UNIT_ICONS', input: 'optAllUnitIcons', label: 'Show unit icon on all units' },
-  { id: 'IDC_TWEAK_HARDPOINT_BARS', input: 'optHardpointBars', label: 'Show health bars on hardpoints' },
-  { id: 'IDC_TWEAK_KEY_LABELS', input: 'optKeyLabels', label: 'Show hotkeys on HUD buttons' },
-  { id: 'IDC_TWEAK_MULTI_PLACE', input: 'optMultiPlace', label: 'Call in several reinforcements at once' },
-  { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug report replays' },
-  { id: 'IDC_TWEAK_REINFORCE_TURN', input: 'optReinforceTurn', label: 'Turn reinforcements with the wheel and by dragging' },
-  { id: 'IDC_TWEAK_LINE_MOVE', input: 'optLineMove', label: 'Send selected units to a line with a right-drag' },
-  { id: 'IDC_TWEAK_DIRECT_CONTROL', input: 'optDirectControl', label: 'Direct control of a unit' },
-  { id: 'IDC_TWEAK_CLEAR_SHOTS', input: 'optClearShots', label: 'Land units move to get a clear shot' },
-  { id: 'IDC_TWEAK_PLANET_FINDER', input: 'optPlanetFinder', label: 'Planet finder and events panel (galactic conquest)' },
-  { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
-].filter(t => !t.app || inApp());
 
 const NATIVE = { nativeImages: true, nativeFonts: true, nativeLists: true };
 const checkBox = (id, x, y, w, h) => ({ kind: 'CONTROL', text: '', id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y, w, h });
@@ -136,6 +217,61 @@ function keyboardGrid(def) {
     firstRowY: frame.y + 20,
     lastRowY: frame.y + frame.h - 33
   };
+}
+
+function bindTweak(dialog, setting) {
+  const { id, label, min, max, step, show } = setting;
+  const input = setting.input && $(setting.input);
+  const tip = setting.input ? input?.parentElement?.title : 'Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.';
+  if (tip) dialog.ctl(id).title = tip;
+  if (!show) {
+    dialog.setText(id, label, '#fff5db');
+    dialog.check(id, !!input?.checked, checked => setInput(setting.input, checked));
+    return;
+  }
+  dialog.setText(id + '_LABEL', label);
+  if (tip) dialog.ctl(id + '_LABEL').title = tip;
+  const current = setting.input ? Number(input?.value ?? min) : particleCap();
+  const display = value => dialog.setText(id + '_VALUE', show(value));
+  display(current);
+  const steps = (max - min) / step;
+  dialog.slider(
+    id,
+    (current - min) / (max - min),
+    fraction => {
+      const value = min + Math.round(fraction * steps) * step;
+      if (setting.input) {
+        setInput(setting.input, value);
+        display(value);
+      } else display(setParticleCap(value));
+    },
+    steps + 1
+  );
+}
+
+function tweakPage(page, index) {
+  const controls = [];
+  const settings = [];
+  let y = 62;
+  for (const group of page.groups) {
+    controls.push({ kind: 'LTEXT', id: 'IDC_TWEAK_GROUP_' + index + '_' + controls.length, text: group.title, x: 265, y, w: 450, h: 22 });
+    y += 28;
+    for (const setting of group.settings) {
+      if (setting.app && !inApp()) continue;
+      settings.push(setting);
+      const { id } = setting;
+      if (setting.show) {
+        controls.push(
+          { kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 220, h: 22 },
+          { kind: 'CONTROL', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 490, y: y + 2, w: 158, h: 20 },
+          { kind: 'RTEXT', id: id + '_VALUE', x: 654, y: y + 4, w: 66, h: 22 }
+        );
+      } else controls.push(checkBox(id, 265, y, 455, 23));
+      y += 31;
+    }
+    y += 13;
+  }
+  return { ...page, button: 'IDC_TWEAK_PAGE_' + index, controls, settings };
 }
 
 export class Menus {
@@ -860,128 +996,55 @@ export class Menus {
   }
 
   async tweaks() {
-    const W = 520,
-      top = 50,
-      row = 26,
-      gap = 14,
-      indent = 20,
-      VISIBLE = 10,
-      panelH = VISIBLE * row + 8,
-      back = top + panelH + 18,
-      shift = (W - 321) / 2;
-    const checks = [...TWEAKS, ...SPACE_CHECKS, ...BATTLEFRONT_CHECKS];
-    const checkCtl = (t, x) => ({ kind: 'CONTROL', text: '', id: t.id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y: 0, w: W - 64 - x, h: 23 });
-    const sliderCtl = (id, x) => [
-      { kind: 'LTEXT', text: '', id: id + '_LABEL', x: 4 + x, y: 0, w: 250 - x, h: 20, style: '' },
-      { kind: 'CONTROL', text: '', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 258, y: 0, w: W - 398, h: 20 },
-      { kind: 'LTEXT', text: '', id: id + '_VALUE', x: W - 130, y: 0, w: 70, h: 20, style: '' }
-    ];
-    const heading = (id, text) => ({ kind: 'LTEXT', id, text, x: 0, y: 0, w: W - 64, h: 20, style: '' });
-    const rows = [
-      ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
-      ...TWEAK_SLIDERS.filter(t => t.gc).map(t => ({ ctls: sliderCtl(t.id, 0) })),
-      { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
-      { ctls: [heading('IDC_TWEAK_SPACE_TITLE', 'Battlefront (space)')] },
-      ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent) })),
-      ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)] })),
-      { ctls: [heading('IDC_TWEAK_LAND_TITLE', 'Battlefront (land)')], gap: true },
-      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)] })),
-      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent) }))
-    ];
-    const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
-    const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
-      size: { w: W, h: back + 53 },
-      extra: rows.flatMap(r => r.ctls),
-      adjust: c =>
-        c.id === 'IDC_OK_IN_GAME'
-          ? { ...c, x: c.x + shift, y: back }
-          : c.id === 'IDC_STATIC_IN_GAME_OPTIONS'
-            ? { ...c, kind: 'LTEXT', x: 24 }
-            : checks.some(t => t.id === c.id) || TWEAK_EXTRA.includes(c.id)
-              ? null
-              : { ...c, x: c.x + shift }
-    });
-    if (!dlg) return;
-    dlg.setText('IDC_STATIC_IN_GAME_OPTIONS', 'Tweaks');
-    for (const id of [
-      'IDC_IN_GAME_OPTIONS_AUDIO',
-      'IDC_IN_GAME_OPTIONS_VIDEO',
-      'IDC_IN_GAME_OPTIONS_NETWORK',
-      'IDC_IN_GAME_OPTIONS_KEYBOARD',
-      'IDC_IN_GAME_OPTIONS_GAMEPLAY'
-    ])
-      dlg.show(id, false);
-    const panel = document.createElement('div');
-    panel.className = 'dlg-tweaks';
-    panel.style.cssText =
-      `position:absolute;left:20px;top:${top}px;width:${W - 40}px;height:${panelH}px;overflow-y:auto;overflow-x:hidden;` +
-      'box-sizing:border-box;background:rgba(0,0,0,0.35);border:1px solid rgba(140,170,200,0.35);scrollbar-width:thin;scrollbar-color:rgba(160,190,220,0.6) transparent';
-    const inner = document.createElement('div');
-    inner.style.cssText = 'position:relative;left:8px;top:4px';
-    panel.appendChild(inner);
-    dlg.el.appendChild(panel);
-    const rule = document.createElement('div');
-    rule.style.cssText = `position:absolute;left:0;width:${W - 64}px;height:0;border-top:1px solid rgba(140,170,200,0.35)`;
-    inner.appendChild(rule);
-    for (const r of rows) for (const c of r.ctls) if (dlg.ctl(c.id)) inner.appendChild(dlg.ctl(c.id));
-    const layout = () => {
-      let y = 0;
-      for (const r of rows) {
-        if (r.gap) {
-          y += gap;
-          rule.style.top = y - gap / 2 - 2 + 'px';
-        }
-        for (const c of r.ctls) {
-          const el = dlg.ctl(c.id);
-          if (!el) continue;
-          if (c.text) dlg.setText(c.id, c.text);
-          el.style.top = y + dy(c) + 'px';
-        }
-        y += row;
+    const pages = TWEAK_PAGES.map(tweakPage);
+    const extra = [{ kind: 'GROUPBOX', id: 'IDC_TWEAK_PANEL', x: 245, y: 45, w: 495, h: 348 }];
+    let y = 62;
+    for (const page of pages) {
+      if (page.section) {
+        extra.push({ kind: 'CTEXT', id: page.button + '_TITLE', text: page.section, x: 26, y, w: 200, h: 22 });
+        y += 31;
       }
-      inner.style.height = y + 4 + 'px';
+      extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls);
+      y += 45;
+    }
+    const width = 765;
+    const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
+      size: { w: width, h: 458 },
+      extra,
+      adjust: control => {
+        if (control.id === 'IDC_OK_IN_GAME') return { ...control, x: (width - control.w) / 2, y: 407 };
+        if (control.id === 'IDC_STATIC_IN_GAME_OPTIONS') return { ...control, kind: 'CTEXT', x: 24, w: width - 48 };
+      }
+    });
+    if (!dialog) return;
+    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', 'Tweaks');
+    for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
+    dialog.ctl('IDC_TWEAK_PANEL').style.backgroundColor = 'rgba(0, 0, 0, 0.44)';
+    const highlight = '#ffda66';
+    for (const control of extra) if (control.text) dialog.setText(control.id, control.text.toUpperCase(), highlight);
+    const select = selected => {
+      for (const page of pages) {
+        const active = page === selected;
+        dialog.ctl(page.button).setAttribute('aria-pressed', String(active));
+        dialog.setText(page.button, page.name, active ? '#19160c' : null);
+        for (const control of page.controls) dialog.show(control.id, active);
+      }
     };
-    for (const t of checks) {
-      const input = $(t.input),
-        c = dlg.ctl(t.id);
-      dlg.setText(t.id, t.label);
-      if (input?.parentElement?.title && c) c.title = input.parentElement.title;
-      dlg.check(t.id, !!input?.checked, on => {
-        setInput(t.input, on);
+    for (const page of pages) {
+      const button = dialog.ctl(page.button);
+      button.setAttribute('role', 'button');
+      button.tabIndex = 0;
+      button.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        button.click();
       });
+      dialog.on(page.button, () => select(page));
+      for (const setting of page.settings) bindTweak(dialog, setting);
     }
-    layout();
-    const P = PARTICLE_CAP,
-      span = P.max - P.min,
-      showCap = v => dlg.setText('IDC_TWEAK_PARTICLE_COUNT_VALUE', v.toLocaleString('en-US'));
-    dlg.setText('IDC_TWEAK_PARTICLE_COUNT_LABEL', 'Particle count');
-    const tip = 'Most particles alive at once. Higher keeps more smoke, sparks and engine glow in big battles, at a cost in frame rate.';
-    for (const id of ['IDC_TWEAK_PARTICLE_COUNT_LABEL', 'IDC_TWEAK_PARTICLE_COUNT']) {
-      const c = dlg.ctl(id);
-      if (c) c.title = tip;
-    }
-    showCap(particleCap());
-    dlg.slider('IDC_TWEAK_PARTICLE_COUNT', (particleCap() - P.min) / span, v => showCap(setParticleCap(P.min + v * span)), span / P.step + 1);
-    for (const s of TWEAK_SLIDERS) {
-      const input = $(s.input),
-        range = s.max - s.min,
-        now = Math.max(s.min, Math.min(s.max, +(input?.value ?? s.min) || s.min));
-      dlg.setText(s.id + '_LABEL', s.label);
-      dlg.setText(s.id + '_VALUE', s.show(now));
-      const tip = input?.parentElement?.title;
-      if (tip) for (const id of [s.id + '_LABEL', s.id]) dlg.ctl(id) && (dlg.ctl(id).title = tip);
-      dlg.slider(
-        s.id,
-        (now - s.min) / range,
-        v => {
-          const val = Math.round((s.min + v * range) / s.step) * s.step;
-          setInput(s.input, val);
-          dlg.setText(s.id + '_VALUE', s.show(val));
-        },
-        range / s.step + 1
-      );
-    }
-    dlg.on('IDC_OK_IN_GAME', () => this.pop());
+    select(pages[0]);
+    dialog.on('IDC_OK_IN_GAME', () => this.pop());
   }
 
   async audio() {
