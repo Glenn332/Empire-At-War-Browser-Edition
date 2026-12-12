@@ -17,7 +17,7 @@ import { powerSwitchedOff } from './battlepowers.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
-import { withKey, keysOf, keyName, onBindingsChange } from './keybinds.js';
+import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
 
@@ -1165,8 +1165,8 @@ export class CommandBar {
         keyBadge(b, id);
       keyBadge(this.bOptions, null, 'Escape');
       orders.forEach(([, , text, id], i) => {
-        this.orderButtons[i].title = withKey(text, id);
-        keyBadge(this.orderButtons[i], id);
+        this.orderButtons[i].title = withKey(text, id, game.setup);
+        keyBadge(this.orderButtons[i], id, tacticalKeys(id, game.setup)[0]);
       });
       this.abilityTips();
     };

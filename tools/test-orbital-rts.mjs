@@ -94,6 +94,10 @@ const company = [...db.types.values()].find(
   type => type.has('Company_Transport_Unit') && type.has('Company_Units') && type.list('Affiliation').includes('Rebel')
 );
 const shuttle = () => ({ side: 0, x: 800, y: 1200, hold: 0, typeName: company.name, craft: { squad: {} }, holder: { visible: true } });
+const { tacticalKeys, keysOf } = await import('../public/js/game/keybinds.js');
+assert.deepEqual(keysOf('ORBITAL_MAP'), ['KeyM']);
+assert.deepEqual(tacticalKeys('MOVE', surface.setup), ['Shift+KeyM']);
+assert.deepEqual(tacticalKeys('MOVE', {}), ['KeyM']);
 const first = shuttle();
 surface.world.orbitalLaunch(first);
 assert.ok(first.inOrbit && !first.holder.visible);
@@ -118,6 +122,23 @@ link.drops.drops[0].unit.dead = true;
 link.drops.step(0.1);
 assert.ok(second.craft.dead && !second.inOrbit);
 assert.equal(surface.world.units.length, 1);
+surface.begun = true;
+link.space.ui = { keys: new Set() };
+link.overview = {
+  open: false,
+  toggle() { this.open = !this.open; }
+};
+const press = (code, shiftKey = false) => link.key({ code, shiftKey, preventDefault() {}, stopImmediatePropagation() {} });
+for (const inSpace of [true, false]) {
+  link.inSpace = inSpace;
+  press('KeyM', true);
+  assert.equal(link.overview.open, false);
+  press('KeyM');
+  assert.equal(link.overview.open, true);
+  press('Escape');
+  assert.equal(link.overview.open, false);
+}
+delete link.overview;
 const results = [];
 surface.end = won => results.push(won);
 link.decided(true, false);

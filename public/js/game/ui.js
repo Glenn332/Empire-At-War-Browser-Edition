@@ -2465,7 +2465,7 @@ export class UI {
       cmds.className = 'commands';
       if (canCommand) {
         const COMMANDS = [
-          ['move', 'i_button_command_bar_move.tga', withKey('Move', 'MOVE') + ' — go there, ignoring enemies on the way'],
+          ['move', 'i_button_command_bar_move.tga', withKey('Move', 'MOVE', this.game.setup) + ' — go there, ignoring enemies on the way'],
           ['attack', 'i_button_command_bar_attack.tga', withKey('Attack', 'ATTACK') + ' — attack the enemy you click'],
           [
             'attackmove',

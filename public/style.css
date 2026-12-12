@@ -2610,3 +2610,74 @@ body.attract #buildTag {
 .cursor-refresh * {
   cursor: default !important;
 }
+
+.planetary-hint,
+.planetary-overview {
+  font: 600 clamp(13px, 1.65vh, 20px)/1.35 'EmpireAtWar-Medium', 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: rgba(4, 12, 23, 0.94);
+  border: 1px solid #577b9d;
+  box-shadow: inset 0 0 12px #203c58, 0 2px 8px #0009;
+}
+.planetary-hint:not([hidden]) {
+  position: fixed;
+  z-index: 61;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.35em 0.9em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.planetary-hint kbd {
+  font: inherit;
+  color: var(--gold);
+  border: 1px solid #8e8153;
+  padding: 0 0.32em;
+  border-radius: 3px;
+}
+.planetary-hint kbd + span + kbd {
+  margin-left: 0.9em;
+}
+.planetary-overview {
+  padding: 1em;
+  text-align: center;
+}
+.planetary-overview::backdrop {
+  background: rgba(0, 4, 10, 0.72);
+}
+.planetary-fronts {
+  display: flex;
+  gap: 1em;
+  margin-bottom: 1em;
+}
+.planetary-fronts button {
+  padding: 0;
+  border: 1px solid var(--line);
+  background: #0a1929;
+  color: var(--ink);
+  font: inherit;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.planetary-fronts button[aria-current=true] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.planetary-fronts button:hover,
+.planetary-fronts button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.planetary-fronts span {
+  display: block;
+  padding: 0.55em;
+}
+.planetary-fronts canvas {
+  width: min(43vw, 72vh);
+  height: min(43vw, 72vh);
+  display: block;
+}

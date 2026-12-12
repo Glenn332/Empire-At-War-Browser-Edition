@@ -788,16 +788,15 @@ export class LandUI {
     return false;
   }
 
-  drawRadar() {
-    const cv = $('minimap'),
-      g = cv.getContext('2d'),
+  drawRadar(cv = $('minimap'), overview) {
+    const g = cv.getContext('2d'),
       w = this.world,
       W = cv.width,
       H = cv.height,
       me = this.me,
       game = this.game;
     this.ground ||= this.radarGround();
-    const R = (this.radar ||= new Radar()),
+    const R = overview || (this.radar ||= new Radar()),
       S = R.settings;
     const side = (game.terrain.size - 1) * CELL,
       lo = game.map.playMin,
@@ -830,7 +829,8 @@ export class LandUI {
       const c = tone(s);
       if (!t.icon) {
         g.fillStyle = c.rgb;
-        g.fillRect(Math.round(X(x) - t.blip / 2), Math.round(Y(y) - t.blip / 2), t.blip, t.blip);
+        const size = overview ? Math.max(t.blip, W / 110) : t.blip;
+        g.fillRect(Math.round(X(x) - size / 2), Math.round(Y(y) - size / 2), size, size);
         return;
       }
       let img = c.icons.get(t.icon);

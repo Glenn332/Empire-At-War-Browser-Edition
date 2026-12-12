@@ -2,7 +2,8 @@ import { OrbitGC } from './orbitgc.js';
 import { OrbitDrops } from './orbitdrops.js';
 import { CELL } from './terrain.js';
 import { db } from '../gamedata.js';
-import { keysOf, keyNames, pressed } from './keybinds.js';
+import { keysOf, pressed } from './keybinds.js';
+import { PlanetaryOverview } from './planetaryoverview.js';
 import { quiet } from './orbitlink.js';
 
 export function orbitalSpaceSetup(setup) {
@@ -43,12 +44,22 @@ export class OrbitalRTS {
         event.target?.matches?.('input,textarea,[contenteditable]')
       )
         return;
-      if (!pressed(event, 'ORBITAL_SWITCH')) return;
+      const move = event.shiftKey && event.code === 'KeyM' && keysOf('ORBITAL_MAP').includes('KeyM') && pressed(event, 'MOVE');
+      const map = !move && pressed(event, 'ORBITAL_MAP');
+      const close = this.overview?.open && event.code === 'Escape';
+      if (!map && !close && !pressed(event, 'ORBITAL_SWITCH')) {
+        if (this.overview?.open) event.stopImmediatePropagation();
+        return;
+      }
       event.stopImmediatePropagation();
       event.preventDefault();
       if (event.repeat) return;
       if (!this.space) game.say('Space battle unavailable');
-      else this.show(!this.inSpace);
+      else if (map || close) {
+        this.game.keys.clear();
+        this.space.ui.keys.clear();
+        this.overview.toggle();
+      } else this.show(!this.inSpace);
     };
   }
 
@@ -89,14 +100,15 @@ export class OrbitalRTS {
     this.space.paused = this.game.paused;
     const campaign = this.game.setup.campaign?.orbital;
     if (campaign?.from === 'space' || this.gc?.spaceFirst(this.game.me)) this.show(true);
-    const current = this.inSpace ? this.space : this.game;
-    current.message?.(keyNames(keysOf('ORBITAL_SWITCH')) + ' · Switch between space and land', 'good');
+    this.overview = new PlanetaryOverview(this);
   }
 
   show(inSpace) {
+    this.overview?.close();
     if (!this.space || this.inSpace === inSpace) return;
     this.sync();
     this.inSpace = inSpace;
+    this.overview?.labels();
     this.game.keys.clear();
     this.space.ui.keys.clear();
     this.frame.contentWindow.orbitalHidden = !inSpace;
@@ -118,6 +130,7 @@ export class OrbitalRTS {
 
   sync() {
     if (!this.space || !this.game.begun) return;
+    this.overview?.update();
     if (this.game.over) {
       this.space.paused = true;
       return;
@@ -216,6 +229,7 @@ export class OrbitalRTS {
     this.loaded?.();
     clearTimeout(this.timer);
     window.removeEventListener('keydown', this.key, true);
+    this.overview?.dispose();
     this.gc?.dispose();
     quiet(this.game.audio, false);
     this.frame?.remove();

@@ -917,7 +917,7 @@ const GROUPS = [
       [
         'Battle selection and Planetary mode',
         P,
-        'Our own extension. Choose Battlefront in skirmish for Land, Space or Planetary maps. Choose Planetary in the mode list to command both battles in RTS. Tweaks adjusts Battlefront settings. Advanced and GC Settings keep the battle choices with each campaign. In solo Planetary mode press O to switch fronts. Company transports cross the space battle before landing. Test more campaign invasions and mod transports. Add combined tactical saves and synchronized multiplayer RTS switching.'
+        'Our own extension. Choose Battlefront in skirmish for Land, Space or Planetary maps. Choose Planetary in the mode list to command both battles in RTS. Tweaks adjusts Battlefront settings. Advanced and GC Settings keep the battle choices with each campaign. In solo Planetary mode the HUD shows the current shortcuts. Press O to switch fronts or M for live land and space maps with radar visibility. Click either map to enter that battle. Shift+M issues Move with the default bindings. Company transports cross the space battle before landing. Test more campaign invasions and mod transports. Add combined tactical saves and synchronized multiplayer RTS switching.'
       ],
       [
         'Battlefront Planetary maps and atmospheric entry',
