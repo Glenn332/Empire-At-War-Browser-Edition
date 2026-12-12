@@ -10,7 +10,7 @@ import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
 import { snapshot, snapshotNow, listSaves, putSave, getSave, deleteSave, downloadSave, importSaveFile } from './savegame.js';
 import { SCRIPTS_LOST_WARNING } from './tacticalsave.js';
-import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex } from './galacticspeed.js';
+import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, TACTICAL_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex, tacticalIndex, saveTacticalIndex } from './galacticspeed.js';
 import { inApp } from '../platform.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
@@ -1366,7 +1366,7 @@ export class Menus {
       } catch {}
     };
     const strategic = !!g.galactic,
-      was = { speed: g.speed, auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
+      was = { speed: g.speed, tactical: tacticalIndex(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
     const setDelayed = on => {
       delayed = on;
       g.delayTooltips = on;
@@ -1394,6 +1394,18 @@ export class Menus {
           STRATEGIC_FRAMES.length,
           !g.speedLocked?.()
         );
+      // battles: the engine's five steps, saved for the next battle too
+      else
+        dlg.slider(
+          'IDC_GAME_SPEED_SLIDER',
+          strategicIndexOf(g.speed) / (STRATEGIC_FRAMES.length - 1),
+          v => {
+            const i = Math.round(v * (STRATEGIC_FRAMES.length - 1));
+            saveTacticalIndex(i);
+            g.setSpeed?.(strategicMultiplier(i));
+          },
+          STRATEGIC_FRAMES.length
+        );
       dlg.check('IDC_ABILITIES_DEFAULT_TO_AUTOFIRE', $('optAutofire').checked, on => setInput('optAutofire', on));
       dlg.check('IDC_SIMPLIFIED_FACTION_COLORS', simplified, setSimplified);
       dlg.check('IDC_DELAY_TOOLTIPS', delayed, setDelayed);
@@ -1405,9 +1417,7 @@ export class Menus {
     };
     show();
     for (const id of [
-      // battles have no speed slider (ours): they start at normal speed and fast forward doubles it
-      'IDC_GAME_SPEED_SLIDER',
-      ...(strategic ? [] : ['IDC_STRATEGIC_GAME_SPEED_SLIDER']),
+      ...(strategic ? ['IDC_GAME_SPEED_SLIDER'] : ['IDC_STRATEGIC_GAME_SPEED_SLIDER']),
       'IDC_ALTERNATE_MOUSE_CONTROLS',
       'IDC_ABSOLUTE_SCROLLING',
       ...(g.galactic ? [] : ['IDC_AUTORESOLVE']),
@@ -1432,6 +1442,9 @@ export class Menus {
       if (strategic) {
         g.setSpeed?.(was.speed);
         saveStrategicIndex(strategicIndexOf(was.speed));
+      } else {
+        saveTacticalIndex(was.tactical);
+        if (g.speed !== was.speed) g.setSpeed?.(was.speed);
       }
       setInput('optAutofire', was.auto);
       setSimplified(was.simplified);
@@ -1447,6 +1460,9 @@ export class Menus {
       if (strategic) {
         g.setSpeed(strategicMultiplier(STRATEGIC_DEFAULT));
         saveStrategicIndex(STRATEGIC_DEFAULT);
+      } else {
+        saveTacticalIndex(TACTICAL_DEFAULT);
+        g.setSpeed?.(strategicMultiplier(TACTICAL_DEFAULT));
       }
       setInput('optAutofire', true);
       difficulty = 'medium';

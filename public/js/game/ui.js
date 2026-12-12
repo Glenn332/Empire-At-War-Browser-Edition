@@ -1,4 +1,4 @@
-import { FAST_FORWARD } from './galacticspeed.js';
+import { stepSpeed } from './galacticspeed.js';
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
@@ -620,13 +620,13 @@ export class UI {
       game.togglePause();
       return;
     }
-    // Two battle speeds (ours): normal and fast forward, as the fast forward button.
+    // The speed keys step through the Game Speed slider's five rates (ours).
     if (pressed(e, 'SPEED_UP')) {
-      game.setSpeed(FAST_FORWARD);
+      game.setSpeed(stepSpeed(game.speed, 1));
       return;
     }
     if (pressed(e, 'SPEED_DOWN')) {
-      game.setSpeed(1);
+      game.setSpeed(stepSpeed(game.speed, -1));
       return;
     }
     if (pressed(e, 'STOP')) {
