@@ -917,7 +917,7 @@ const GROUPS = [
       [
         'Orbital Battlefront maps and atmospheric entry',
         P,
-        'Our own extension. Open the map from the surface or space to see both battles with live units over their map previews. Fighters carry velocity, camera angle and boost into the atmosphere, easing into surface flight. Shuttle passengers stay upright relative to the cabin. Check entry timing across more craft and mod maps and verify multiplayer handoffs.'
+        'Our own extension. Open the map from the surface or space to see both battles with live units over their map previews and separate team ticket totals above each map. Fighters carry velocity, camera angle and boost into the atmosphere, easing into surface flight. Shuttle passengers stay upright relative to the cabin. Check entry timing across more craft and mod maps and verify multiplayer handoffs.'
       ],
       [
         'Battlefront mode in space battles',

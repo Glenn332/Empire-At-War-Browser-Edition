@@ -1614,21 +1614,21 @@ export class Shooter {
     document.body.appendChild(e);
   }
 
-  drawTickets() {
-    if (!this.ticketEl) return;
-    const T = this.teamTickets(),
-      key = T.map(e => `${e.mine ? 1 : 0}${e.label}:${e.t}`).join('|');
-    if (this.ticketKey === key) return;
-    this.ticketKey = key;
-    this.ticketEl.replaceChildren(
-      ...T.map(e => {
-        const sp = document.createElement('span'),
-          b = document.createElement('b');
-        if (e.mine) sp.className = 'mine';
-        sp.textContent = e.label;
-        b.textContent = String(e.t);
-        sp.appendChild(b);
-        return sp;
+  drawTickets(container = this.ticketEl, teams = null) {
+    if (!container) return;
+    teams ??= this.teamTickets();
+    const key = teams.map(team => `${team.mine ? 1 : 0}${team.label}:${team.t}`).join('|');
+    if (container.ticketKey === key) return;
+    container.ticketKey = key;
+    container.replaceChildren(
+      ...teams.map(team => {
+        const faction = document.createElement('span'),
+          count = document.createElement('b');
+        if (team.mine) faction.className = 'mine';
+        faction.textContent = team.label;
+        count.textContent = String(team.t);
+        faction.appendChild(count);
+        return faction;
       })
     );
   }

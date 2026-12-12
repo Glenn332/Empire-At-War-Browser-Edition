@@ -15,7 +15,10 @@ const LAND_CSS = `
 .orbit-chosen .sh-mapwrap { box-shadow: 0 0 0 2px #eef3f8; }
 .sh-bigmap.orbit-two { z-index: 65; }
 .sh-bigmap .orbit-maps { display: flex; gap: 24px; }
-.sh-bigmap .orbit-maps canvas { width: min(64vh, 44vw); height: min(64vh, 44vw); }
+.sh-bigmap .orbit-maps > div { width: min(61vh, 44vw); }
+.sh-bigmap .orbit-maps canvas { width: 100%; height: auto; }
+.orbit-maps .sh-tickets { position: static; transform: none; justify-content: center; flex-wrap: wrap; min-height: calc(22px * var(--eaw-k, 1) + 10px); }
+.orbit-maps .sh-tickets span { gap: 8px; padding-inline: 10px; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 `;
 
 const SPACE_CSS = `
@@ -89,6 +92,7 @@ export class OrbitMaps {
     }
     if (sh.bigMap && sh.bigMap.style.display !== 'none') {
       this.bigMap();
+      this.updateTickets();
       sh.drawMap(sh.bigCv);
       this.drawSpace(this.bigCv);
     }
@@ -141,22 +145,37 @@ export class OrbitMaps {
 
   bigMap() {
     if (this.bigCv) return;
-    const sh = this.shooter,
-      own = sh.bigCv,
-      box = own.parentElement,
-      row = document.createElement('div'),
-      col = (text, cv) => {
-        const c = document.createElement('div');
-        c.append(label(document, text), cv);
-        return c;
-      };
-    sh.bigMap.classList.add('orbit-two');
+    const surface = this.shooter.bigCv,
+      row = document.createElement('div');
+    this.shooter.bigMap.classList.add('orbit-two');
     row.className = 'orbit-maps';
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = 760;
-    box.insertBefore(row, own);
-    row.append(col('Surface battle', own), col('Space battle', cv));
-    this.bigCv = cv;
+    surface.before(row);
+    const addMap = (title, canvas) => {
+      const column = document.createElement('div'),
+        tickets = document.createElement('div');
+      tickets.className = 'sh-tickets';
+      tickets.setAttribute('role', 'group');
+      tickets.setAttribute('aria-label', title + ' tickets');
+      column.append(label(document, title), tickets, canvas);
+      row.append(column);
+      return tickets;
+    };
+    this.bigCv = document.createElement('canvas');
+    this.bigCv.width = this.bigCv.height = 760;
+    this.surfaceTickets = addMap('Surface battle', surface);
+    this.spaceTickets = addMap('Space battle', this.bigCv);
+  }
+
+  updateTickets() {
+    this.shooter.drawTickets(this.surfaceTickets);
+    const space = this.link.space?.spaceShooter,
+      totals = space?.tickets();
+    if (!totals) return this.shooter.drawTickets(this.spaceTickets, []);
+    const factions = space.sides();
+    this.shooter.drawTickets(this.spaceTickets, [
+      { mine: true, label: factions.ours.join(' + ') || 'Allies', t: totals.ours },
+      { mine: false, label: factions.theirs.join(' + ') || 'Enemy', t: totals.theirs }
+    ]);
   }
 
   // Draw into the parent page without changing the deploy screen hit testing.
