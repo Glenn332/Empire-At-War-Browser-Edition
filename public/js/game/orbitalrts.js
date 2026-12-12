@@ -1,7 +1,6 @@
 import { OrbitGC } from './orbitgc.js';
-import { OrbitDrops } from './orbitdrops.js';
+import { CompanyFlights, OrbitDrops } from './orbitdrops.js';
 import { CELL } from './terrain.js';
-import { db } from '../gamedata.js';
 import { keysOf, pressed } from './keybinds.js';
 import { PlanetaryOverview } from './planetaryoverview.js';
 import { quiet } from './orbitlink.js';
@@ -28,11 +27,9 @@ export class OrbitalRTS {
     this.game = game;
     this.spaceSetup = orbitalSpaceSetup(game.setup);
     this.inSpace = false;
-    this.pending = [];
-    this.loading = new Map();
     game.noSave = true;
     if (game.setup.campaign) this.gc = new OrbitGC(this);
-    game.world.orbitalLaunch = transport => this.launch(transport);
+    this.companies = new CompanyFlights(this);
     this.key = event => {
       const current = this.inSpace ? this.space : this.game;
       if (
@@ -87,7 +84,7 @@ export class OrbitalRTS {
     this.frame.contentWindow.addEventListener('keydown', this.key, true);
     this.last = this.world.time;
     this.drops = new OrbitDrops(this.dropBattle());
-    for (const transport of this.pending.splice(0)) this.launch(transport);
+    this.companies.connect(this.drops);
     clearTimeout(this.timer);
     this.ready = true;
     this.loaded?.();
@@ -165,49 +162,6 @@ export class OrbitalRTS {
     };
   }
 
-  recallPending(side) {
-    for (const transport of this.game.world.transports) {
-      if (transport.side !== side || !transport.inOrbit) continue;
-      transport.recalled = true;
-      transport.inOrbit = false;
-      transport.craft.dead = true;
-    }
-  }
-
-  launch(transport) {
-    if (this.failed || this.gc?.space || (this.gc && transport.side !== this.gc.attacker)) return;
-    transport.inOrbit = true;
-    transport.holder.visible = false;
-    if (!this.drops) return this.pending.push(transport);
-    const flight = { side: transport.side, o: transport };
-    const land = () => this.arrive(transport);
-    const lost = () => {
-      transport.craft.dead = true;
-      transport.inOrbit = false;
-      if (transport.side === this.game.me && !transport.recalled) this.game.say('Reinforcement transport lost in orbit');
-    };
-    const plan = this.drops.battle.plan.find(entry => entry.S.side === transport.side);
-    const type = plan && this.drops.craftFor(db.type(transport.typeName), plan.faction);
-    const craft = type && this.drops.spaceType(type);
-    if (!craft) return queueMicrotask(land);
-    const send = () => {
-      if (!transport.inOrbit) return;
-      if (this.gc?.space) return land();
-      if (!this.gone && !this.drops.send(flight, transport.typeName, transport.hold, { land, lost })) land();
-    };
-    if (!this.loading.has(craft)) this.loading.set(craft, this.space.fetchArt([craft], false, false));
-    this.loading.get(craft).then(send, land);
-  }
-
-  arrive(transport) {
-    if (this.gone || !transport.inOrbit) return;
-    transport.inOrbit = false;
-    transport.hold = 0;
-    transport.holder.visible = true;
-    this.game.world.units.push(transport.craft);
-    this.game.world.squads.push(transport.craft.squad);
-  }
-
   decided(space, won) {
     if (this.gc || this.game.over) return;
     const front = space ? 'orbit' : 'surface';
@@ -231,7 +185,7 @@ export class OrbitalRTS {
     clearTimeout(this.timer);
     this.frame.remove();
     this.loaded?.();
-    for (const transport of this.pending.splice(0)) this.arrive(transport);
+    this.companies.connect(null);
     if (this.surface !== undefined) this.game.end(this.surface);
   }
 

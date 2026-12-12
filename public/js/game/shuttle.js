@@ -57,6 +57,19 @@ export class ShuttleWaves {
     return false;
   }
 
+  launchPending() {
+    for (const flight of this.flights.values()) {
+      if (flight.waitingForOrbit === undefined) continue;
+      const hold = Math.max(0, flight.waitingForOrbit - this.sh.world.time);
+      delete flight.waitingForOrbit;
+      this.fly(flight, hold);
+    }
+  }
+
+  cancelWaiting(side) {
+    for (const rider of this.queues[side]?.splice(0) || []) this.lose(rider);
+  }
+
   add(e) {
     if (this.sh.world.planetary?.cutOff(e.side)) return this.lose(e);
     this.clock();
@@ -546,9 +559,14 @@ export class ShuttleWaves {
   }
 
   fly(F, hold) {
-    if (this.sh.world.planetary?.cutOff(F.side)) {
+    if (this.sh.world.planetary?.surface || this.sh.world.planetary?.cutOff(F.side)) {
       for (const rider of F.load) this.lose(rider);
       F.gone = true;
+      return;
+    }
+    const link = this.sh.link;
+    if (link?.companies && !link.transfersReady && !link.gc.space && F.side === link.gc.attacker) {
+      F.waitingForOrbit = this.sh.world.time + hold;
       return;
     }
     const sh = this.sh,

@@ -1477,7 +1477,7 @@ export class SpaceShooter {
   // resolve, a skirmish by the director (field units plus tickets). Returns false when it was refused.
   resolveFor(player) {
     const g = this.game;
-    if (g.over || g.world.winner || !player || !battlefrontResolveAllowed(g)) return false;
+    if (g.over || g.orbitalWin || g.world.winner || !player || !battlefrontResolveAllowed(g)) return false;
     if (g.setup.campaign) return !!g.autoResolveNow(player);
     return this.director.resolveSkirmish(player);
   }
@@ -4006,6 +4006,7 @@ export class SpaceShooter {
 
   frame(real) {
     const g = this.game;
+    if (g.orbitalWin) return;
     this.padStep(real);
     this.ov.frame(real);
     if (this.state === 'over') return;

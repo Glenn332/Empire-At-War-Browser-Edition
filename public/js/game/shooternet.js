@@ -1,3 +1,4 @@
+import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { NetSession } from '../net.js';
 import { heightAt } from './terrain.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
@@ -153,6 +154,17 @@ export class ShooterNet {
     };
   }
 
+  planetaryOrder(from, message) {
+    const game = this.game;
+    const side = game.players.findIndex(player => (player.human && player.peer === from) || player.peers?.includes(from));
+    if (side < 0 || !game.world.planetary || game.world.planetary.surface || game.over) return;
+    let why;
+    if (message.k === 'sh-retreat') {
+      if (game.landRetreat?.request(side)) why = 'No ground evacuation available';
+    } else if (typeof message.name === 'string') why = orderCompany(game.world, side, message.name);
+    if (why) this.session.send(from, { k: 'sh-why', t: why });
+  }
+
   hostMessage(from, m) {
     if (!m || typeof m.k !== 'string') return;
     if (m.k === 'sh-hello') this.session.send(from, { k: 'sh-setup', setup: this.setupFor() });
@@ -162,6 +174,7 @@ export class ShooterNet {
     else if (m.k === 'sh-rp') this.game.shooter?.waves?.remotePos(from, m);
     else if (m.k === 'sh-ab') this.game.shooter?.remoteAbility(from, m);
     else if (m.k === 'sh-exit') this.game.shooter?.remoteExit(from);
+    else if (m.k === 'sh-train' || m.k === 'sh-retreat') this.planetaryOrder(from, m);
     else if (m.k === 'sh-ar') this.game.shooter?.autoResolve(this.game.shooter.peerSide(from), from);
     else if (m.k === 'sh-enter') {
       const got = this.game.shooter?.remoteSeat(from);
@@ -425,16 +438,26 @@ export class ShooterNet {
       msg.T = sh.tickets.slice();
       msg.TS = sh.ticketStart;
     }
+    let production;
     if (w.time >= this.rosterAt) {
       this.rosterAt = w.time + ROSTER.every;
       msg.pl = this.playerRows();
       if (sh) msg.fv = sh.freeRideIds();
+      if (w.planetary) {
+        msg.withdrawing = this.game.landRetreat?.active?.player ?? -1;
+        production = productionMenu(w, w.planetaryDefender);
+      }
       const cl = sh?.netClassRows();
       if (cl) msg.cl = cl;
       const dm = sh?.netDummyRows();
       if (dm) msg.dm = dm;
     }
-    for (const p of this.peers) (this.session.sendFast ? this.session.sendFast(p, msg) : this.session.send(p, msg));
+    for (const peer of this.peers) {
+      const defender = production && g.players[w.planetaryDefender];
+      const snapshot = defender && (defender.peer === peer || defender.peers?.includes(peer)) ? { ...msg, production } : msg;
+      if (this.session.sendFast) this.session.sendFast(peer, snapshot);
+      else this.session.send(peer, snapshot);
+    }
   }
 
   hookClient() {
@@ -629,6 +652,8 @@ export class ShooterNet {
       sh.tickets = m.T.map(v => +v || 0);
       if (+m.TS > 0) sh.ticketStart = +m.TS;
     }
+    if (m.production) this.production = m.production;
+    if (Number.isInteger(m.withdrawing)) this.withdrawing = m.withdrawing;
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;
     if (Array.isArray(m.dm)) sh?.learnNet(m.dm);
     if (m.fv && typeof m.fv === 'object') {

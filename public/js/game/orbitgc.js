@@ -12,9 +12,6 @@ const TITLES = {
   invasionFailed: ['Defeat: space battle lost', 'Victory: orbit held']
 };
 
-// how long after the space battle is decided a player still up there is taken back down to the surface battle (ms)
-const BACK_DOWN = 4000;
-
 // how far from its home a defender without a base shield keeps its forces while no invader is ashore
 const HOME_HOLD = 300;
 
@@ -43,7 +40,10 @@ export class OrbitGC {
   heard(what) {
     if (this.ended) return;
     if (what === 'orbitTaken' || what === 'orbitHeld') this.space = what === 'orbitTaken' ? 'attacker' : 'defender';
-    if (what === 'surfaceTaken' || what === 'surfaceHeld') this.surface = what === 'surfaceTaken' ? 'attacker' : 'defender';
+    if (what === 'surfaceTaken' || what === 'surfaceHeld') {
+      this.surface = what === 'surfaceTaken' ? 'attacker' : 'defender';
+      this.link.goSpace();
+    }
     this.tell(what);
     if (what === 'orbitTaken' || what === 'orbitHeld') this.backDown();
     if (TITLES[what]) this.over(what);
@@ -51,8 +51,7 @@ export class OrbitGC {
 
   // (a player up in the space battle once it is decided comes back down to the battle still being fought)
   backDown() {
-    if (this.link.inSpace && this.game.orbitalRTS) this.link.goSurface();
-    else if (this.link.inSpace) setTimeout(() => !this.ended && this.link.goSurface(), BACK_DOWN);
+    if (this.link.inSpace) this.link.goSurface();
   }
 
   // A captured planet counts as an invasion victory even under blockade.
@@ -121,7 +120,9 @@ export class OrbitGC {
     const space = this.link.ready ? this.link.world : null,
       faction = key(this.game.factions[playerIndex]);
     if (space)
-      return space.units.some(u => !u.dead && (u.isStation || u.isMobile || u.isFighter) && key(u.player?.factionName || u.player?.team?.faction?.name) === faction);
+      return space.units.some(unit => !unit.dead && !unit.retreated && !unit.dropFor &&
+        (unit.isStation || unit.isMobile || unit.isFighter) &&
+        key(unit.player?.factionName || unit.player?.team?.faction?.name) === faction);
     const sc = this.link.spaceSetup?.campaign,
       own = playerIndex === this.attacker ? sc?.attacker : sc?.defender;
     return !!own && ((own.units || []).length > 0 || !!own.station);
@@ -139,14 +140,26 @@ export class OrbitGC {
     if (this.link.failed) return false;
     if (!this.surface) {
       this.surface = this.stake ? this.side(winner) : 'defender';
+      this.stranded = this.space === 'defender';
+      // Withdraw transports that can no longer land before freezing this front.
+      if (!this.space) {
+        this.drops?.resolveOrbit(this);
+        this.link.companies?.recallPending(this.attacker);
+        this.game.shooter?.waves?.cancelWaiting(this.attacker);
+      }
+      this.game.shooter?.conquestTally();
       if (!this.space && !this.link.inSpace && this.link.ready) {
         if (this.game.orbitalRTS) this.link.show(true);
-        else if (this.spaceOpen(this.game.me)) this.link.goSpace();
+        else this.link.goSpace();
       }
       if (this.stake && !this.closes()) this.tell(this.surface === 'attacker' ? 'surfaceTaken' : 'surfaceHeld');
     }
     this.close();
     return true;
+  }
+
+  get drops() {
+    return this.link.drops || this.game.shooter?.sky?.space?.drops;
   }
 
   // The space battle decided: its outcome so far (`winner`: 'attacker' or 'defender').
@@ -159,11 +172,12 @@ export class OrbitGC {
     }
     // Finish dives already past the orbital battle. Recall other inbound
     // companies if their fleet lost, and let the winning side land normally.
-    const drops = this.link.drops || this.game.shooter?.sky?.space?.drops;
-    drops?.resolveOrbit(this);
-    if (this.space === 'defender') {
+    this.drops?.resolveOrbit(this);
+    if (!this.surface && this.space === 'defender') {
       this.game.world.ready[this.attacker].length = 0;
-      this.game.orbitalRTS?.recallPending(this.attacker);
+      this.link.companies?.recallPending(this.attacker);
+      this.game.shooter?.waves?.cancelWaiting(this.attacker);
+      this.game.shooter?.conquestTally();
     }
     if (!this.stake) this.surface ||= 'defender';
     if (!this.closes()) {

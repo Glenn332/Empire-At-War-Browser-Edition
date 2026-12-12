@@ -77,6 +77,71 @@ const SPACE_MOVERS = ['SIMPLE_SPACE_LOCOMOTOR', 'STARSHIP_LOCOMOTOR'];
 const flies = t => !!t && t.has('Space_Model_Name') && SPACE_MOVERS.some(b => t.behaviors().has(b));
 const scripted = /cinematic|_cin$|tutorial|prologue|_lua|death_clone/i;
 
+// Whole companies (including vehicles and heroes) use the same route as
+// Battlefront passenger waves. The landing craft waits for the space map.
+export class CompanyFlights {
+  constructor(link) {
+    this.link = link;
+    this.game = link.game;
+    this.pending = [];
+    this.loading = new Map();
+    this.game.world.orbitalLaunch = transport => this.launch(transport);
+  }
+
+  connect(drops) {
+    this.drops = drops;
+    this.unavailable = !drops;
+    for (const transport of this.pending.splice(0)) {
+      if (!transport.inOrbit) continue;
+      if (drops && !this.link.gc?.space) this.launch(transport);
+      else this.arrive(transport);
+    }
+  }
+
+  recallPending(side) {
+    for (const transport of this.game.world.transports) {
+      if (transport.side !== side || !transport.inOrbit) continue;
+      transport.recalled = true;
+      transport.inOrbit = false;
+      transport.craft.dead = true;
+    }
+  }
+
+  launch(transport) {
+    if (this.unavailable || this.link.failed || this.link.gc?.space || (this.link.gc && transport.side !== this.link.gc.attacker)) return;
+    transport.inOrbit = true;
+    transport.holder.visible = false;
+    if (!this.drops) return this.pending.push(transport);
+    const flight = { side: transport.side, o: transport, load: [] };
+    const land = () => this.arrive(transport);
+    const lost = () => {
+      transport.craft.dead = true;
+      transport.inOrbit = false;
+      if (transport.side === this.game.me && !transport.recalled) this.game.say('Reinforcement transport lost in orbit');
+    };
+    const plan = this.drops.battle.plan.find(entry => entry.S.side === transport.side);
+    const type = plan && this.drops.craftFor(db.type(transport.typeName), plan.faction);
+    const craft = type && this.drops.spaceType(type);
+    if (!craft) return queueMicrotask(land);
+    const send = () => {
+      if (!transport.inOrbit) return;
+      if (this.link.gc?.space) return land();
+      if (!this.link.gone && !this.drops.send(flight, transport.typeName, transport.hold, { land, lost })) land();
+    };
+    if (!this.loading.has(craft)) this.loading.set(craft, this.link.space.fetchArt([craft], false, false));
+    this.loading.get(craft).then(send, land);
+  }
+
+  arrive(transport) {
+    if (this.link.gone || !transport.inOrbit) return;
+    transport.inOrbit = false;
+    transport.hold = 0;
+    transport.holder.visible = true;
+    this.game.world.units.push(transport.craft);
+    this.game.world.squads.push(transport.craft.squad);
+  }
+}
+
 export class OrbitDrops {
   constructor(battle) {
     this.battle = battle;
@@ -285,7 +350,7 @@ export class OrbitDrops {
         continue;
       }
       const entry = this.leaveOrbit(drop);
-      if (drop.stage !== 'dive' && campaign.cutOff(drop.F.side)) {
+      if (campaign.surface || (drop.stage !== 'dive' && campaign.cutOff(drop.F.side))) {
         if (drop.F.o.inOrbit) drop.F.o.recalled = true;
         drop.lost();
       } else drop.land(entry);

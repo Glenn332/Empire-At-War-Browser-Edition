@@ -102,6 +102,7 @@ export class OrbitMapControls {
   }
 
   canTake(unit) {
+    if (this.space ? this.link.gc?.space : this.link.gc?.surface) return false;
     const land = this.link.shooter,
       space = this.link.space?.spaceShooter;
     if (!this.available(unit) || this.link.craft.busy || land.waves?.riding() || land.spawning || land.ov.blend || space?.ov.blend)

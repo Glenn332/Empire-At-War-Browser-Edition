@@ -203,7 +203,7 @@ export function executeLand(game, side, cmd) {
       for (let i = 0; i < n && !why; i++) {
         const s = siteFor(),
           u = b && b.members[0];
-        why = s ? w.startSite(s, t, side) : u ? w.buy(u, t, side) : 'Cannot be built there';
+        why = s ? w.startSite(s, t, side) : u ? w.buy(u, t, side, true) : 'Cannot be built there';
       }
       return why && n === 1 ? { why } : {};
     }

@@ -240,7 +240,7 @@ export class LandUI {
         const s = siteFor(b, t);
         if (s) return w.startSite(s, t, this.me);
         const u = b.members[0];
-        return u ? w.buy(u, t, this.me) : 'Cannot be built there';
+        return u ? w.buy(u, t, this.me, true) : 'Cannot be built there';
       },
       queuesOf: b => {
         if (b.isPad) return b.buildQueues;

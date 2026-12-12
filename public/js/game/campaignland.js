@@ -68,6 +68,7 @@ export async function placeLandInvasion(w, map, cb) {
   const a = cb.attacker,
     d = cb.defender;
   w.campaignAttacker = a.side;
+  if (cb.orbital) w.planetaryDefender = d.side;
   if (cb.linked && !cb.linked.sandbox)
     return {
       companies: new Map(),
@@ -261,10 +262,21 @@ export async function placeLandInvasion(w, map, cb) {
       const gid = 'local:' + book.trained.length;
       book.trained.push({ gid, type: type.name });
       book.waiting.push({ gid, type, side });
+      return w.shooter?.trainCompany(gid, type, side);
     };
   }
   const reinforce = w.reinforce.bind(w);
   w.reinforce = async (side, name, x, y, heading, landed = null, opts = null) => {
+    if (opts?.cargo && cb.orbital) {
+      // The final shuttle may be handing its passengers over to the land map
+      // when the fleet withdraws. Wait for the landing craft to be registered.
+      book.pending++;
+      try {
+        return await reinforce(side, name, x, y, heading, landed, opts);
+      } finally {
+        book.pending--;
+      }
+    }
     if (landed || opts?.cargo) return reinforce(side, name, x, y, heading, landed, opts);
     if (w.planetary?.cutOff(side)) return null;
     const record = book.waiting.find(r => r.side === side && r.type.name.toUpperCase() === name.toUpperCase());
@@ -401,9 +413,12 @@ export function consolidatedCompanies(records, companies, untouched = new Set(),
   return ids;
 }
 
-function survivingRecruits(book, side, untouched) {
+function survivingRecruits(book, side, untouched, pools) {
   const survivors = new Set(consolidatedCompanies(book.trained, book.companies, untouched, side));
-  return book.trained.filter(record => survivors.has(record.gid)).map(record => record.type);
+  return book.trained.filter(record => {
+    const pool = pools?.get(record.gid);
+    return pool ? pool.lives > 0 : survivors.has(record.gid);
+  }).map(record => record.type);
 }
 
 export function landInvasionResult(w, book, cb, winnerSide) {
@@ -444,7 +459,7 @@ export function landInvasionResult(w, book, cb, winnerSide) {
     ),
     participants: cb.attacker.units.map(u => u.gid),
     ...(cb.orbital ? { reserves: [...reserves] } : {}),
-    ...(book.trained?.length ? { trained: survivingRecruits(book, cb.defender.side, untouched) } : {}),
+    ...(book.trained?.length ? { trained: survivingRecruits(book, cb.defender.side, untouched, w.shooter?.conquest?.pools) } : {}),
     tacticalStructures: [...new Set([...(book.records || []), ...(book.persistent?.values() || [])])]
       .filter(p => !p.unit || (!p.unit.dead && p.site?.structure === p.unit))
       .map(({ type, owner, position }) => ({ type, owner, position: position.slice() }))

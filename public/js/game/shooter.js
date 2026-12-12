@@ -19,6 +19,7 @@ import { weaponFireSound } from './weaponswap.js';
 import { pressed, held, keysOf, keyName } from './keybinds.js';
 import { canGarrison, putInside, ungarrison } from './landbase.js';
 import { Overlord } from './overlord.js';
+import { PlanetaryDeploy } from './planetarydeploy.js';
 import { ShuttleWaves } from './shuttle.js';
 import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
@@ -1305,23 +1306,46 @@ export class Shooter {
     return out;
   }
 
+  addCompanyPool(gid, type, side) {
+    if (!type || isHeroCompany(type)) return false;
+    const infantry = this.leafTypes(type).filter(unit =>
+      /infantry/i.test(unit.str('MovementClass')) && !inCategory(unit, 'HERO') && !inCategory(unit, 'STRUCTURE') &&
+      unit.tag !== 'GroundStructure' && !unit.bool('Is_Named_Hero')
+    );
+    if (!infantry.length) return false;
+    const units = infantry.map(unit => this.isDummy(unit) ? this.realOf(unit) || unit : unit);
+    const size = this.nominalSoldiers(type);
+    this.conquest.pools.set(gid, {
+      gid, side, type, units, dummy: this.isDummy(infantry[0]) ? infantry[0] : null,
+      lives: Math.round(size * this.conquestMult()), size, alive: 0, pending: 0
+    });
+    return true;
+  }
+
+  trainCompany(gid, type, side) {
+    if (!this.conquest?.ready || !this.addCompanyPool(gid, type, side)) return false;
+    this.conquestTally();
+    this.standSince?.delete(this.world.team[side]);
+    this.ticketStart = Math.max(this.ticketStart, ...this.tickets);
+    return true;
+  }
+
   conquestSetup() {
     const C = this.conquest,
       cb = this.game.setup.campaign,
       book = this.game.invasionBook;
     if (!C || C.ready || !cb || !book || book.pending) return;
-    const mult = this.conquestMult();
-    for (const sideRec of [cb.attacker, cb.defender]) {
-      for (const rec of sideRec.units || []) {
-        const t = db.type(rec.type);
-        if (!t || isHeroCompany(t)) continue;
-        const leaves = this.leafTypes(t).filter(
-          k => /infantry/i.test(k.str('MovementClass')) && !inCategory(k, 'HERO') && !inCategory(k, 'STRUCTURE') && k.tag !== 'GroundStructure' && !k.bool('Is_Named_Hero')
-        );
-        if (!leaves.length) continue;
-        const real = leaves.map(k => (this.isDummy(k) ? this.realOf(k) || k : k));
-        const size = this.nominalSoldiers(t);
-        C.pools.set(rec.gid, { gid: rec.gid, side: sideRec.side, type: t, units: real, dummy: this.isDummy(leaves[0]) ? leaves[0] : null, lives: Math.round(size * mult), size, alive: 0, pending: 0 });
+    for (const force of [cb.attacker, cb.defender]) {
+      for (const record of force.units || []) this.addCompanyPool(record.gid, db.type(record.type), force.side);
+    }
+    // A company supplies either Battlefront respawns or a whole RTS drop.
+    // Keep its campaign record until a soldier actually deploys.
+    if (cb.orbital) {
+      for (const record of book.waiting) {
+        if (!C.pools.has(record.gid)) continue;
+        const ready = this.world.ready[record.side];
+        const index = ready.indexOf(record.type);
+        if (index >= 0) ready.splice(index, 1);
       }
     }
     C.ready = true;
@@ -1408,7 +1432,7 @@ export class Shooter {
   }
 
   conquestClasses(side) {
-    if (this.world.planetary?.cutOff(side)) return [];
+    if (this.world.planetary?.cutOff(side) || this.world.planetary?.surface) return [];
     const C = this.conquest,
       out = [];
     if (!C?.ready) return out;
@@ -1455,6 +1479,7 @@ export class Shooter {
     for (const q of [...this.crewed]) {
       const v = q.members[0];
       if (!v || v.dead || q.crew.in || C.crewed.has(q) || q.side < 0 || n >= CONQUEST.crewMax) continue;
+      if (w.planetary?.cutOff(q.side)) continue;
       C.crewed.add(q);
       const t = this.crewType(q.side);
       if (!t) continue;
@@ -1527,12 +1552,15 @@ export class Shooter {
     const C = this.conquest;
     if (!C?.ready || !out || !Array.isArray(out.alive)) return;
     const alive = new Set(out.alive);
+    const campaign = this.world.planetary;
     for (const P of C.pools.values()) {
-      const stranded = this.world.planetary?.cutOff(P.side) && (P.deployed || !out.reserves?.includes(P.gid));
+      const stranded = campaign?.stranded && P.side === campaign.attacker && (P.deployed || !out.reserves?.includes(P.gid));
       if (stranded ? P.alive > 0 : P.lives > 0) alive.add(P.gid);
       else alive.delete(P.gid);
     }
     if (out.reserves) out.reserves = out.reserves.filter(id => !C.pools.get(id)?.deployed);
+    // Local recruits have no fleet or garrison id yet.
+    for (const record of this.game.invasionBook?.trained || []) alive.delete(record.gid);
     out.alive = [...alive];
   }
 
@@ -1544,6 +1572,12 @@ export class Shooter {
     const since = (this.standSince ||= new Map()),
       standingOf = team => w.units.filter(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native).length;
     for (let side = 0; side < T.length; side++) {
+      // After losing orbit the landing force fights until its last unit falls.
+      // Ground victory checks include vehicles, heroes and descending craft.
+      if (w.planetary?.cutOff(side)) {
+        since.delete(w.team[side]);
+        continue;
+      }
       if (T[side] > 0) continue;
       const team = w.team[side];
       if (team === undefined || w.beaten.has(team)) continue;
@@ -1607,7 +1641,7 @@ export class Shooter {
       const done = new Set();
       for (let s = 0; s < this.tickets.length; s++) {
         const k = this.ticketTeam(s);
-        if (w.team[s] === team || done.has(k) || this.tickets[s] <= 0) continue;
+        if (w.team[s] === team || done.has(k) || this.tickets[s] <= 0 || w.planetary?.cutOff(s)) continue;
         done.add(k);
         this.spend(s, 1);
       }
@@ -5365,15 +5399,15 @@ export class Shooter {
     const w = this.world,
       faction = this.game.factions[side],
       out = new Map();
-    const netCls = this.netClient && this.conquest ? this.game.shooterNet?.netClasses?.[side] : null;
+    const netCls = this.netClient && this.conquest ? this.game.shooterNet?.netClasses?.[side] || [] : null;
     if (this.conquest?.ready || netCls) {
-      if (netCls)
+      if (netCls && !w.planetary?.cutOff(side))
         for (const [cname, uname, spare, gid] of netCls) {
           const t = db.type(cname),
             k = db.type(uname);
           if (t && k && !out.has('gid:' + gid + '>' + uname)) out.set('gid:' + gid + '>' + uname, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
         }
-      else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
+      else if (!netCls) for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
       for (const q of w.squads) {
         const m = q.members[0];
         if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
@@ -6460,6 +6494,7 @@ export class Shooter {
   }
 
   income(dt) {
+    if (this.game.setup.campaign?.orbital) return;
     const w = this.world,
       g = (INCOME_PER_MIN / 60) * dt;
     for (let s = 0; s < this.game.factions.length; s++) {
@@ -6546,7 +6581,7 @@ export class Shooter {
       p = this.from,
       // (up to the space battle needs no class of the surface: a side may have nothing left down here)
       toSpace = this.startIn === 'space' && this.spaceOffered() && !(c && (c.hero || c.heroSpawn || c.vehicle));
-    if ((!c && !toSpace) || this.spawning || this.state === 'alive') return;
+    if (w.planetary?.surface || (!c && !toSpace) || this.spawning || this.state === 'alive') return;
     if (w.time < this.readyAt) return;
     if (toSpace) {
       if (this.spaceStart()) this.link.goSpace();
@@ -6583,6 +6618,7 @@ export class Shooter {
     const cost = this.tickets ? 0 : c.cost;
     if (this.tickets && this.tickets[this.me] <= 0) return;
     if (!p || w.credits[this.me] < cost) return;
+    if (w.planetary?.cutOff(this.me)) return;
     if (this.netClient) return this.netDeploy(c, p);
     if (this.waves.on() && !heroic) {
       if (this.waves.waiting(this.me, 'me')) return;
@@ -6619,6 +6655,7 @@ export class Shooter {
   boardFailed(shot = false) {
     if (this.boardCost) this.world.credits[this.me] += this.boardCost;
     this.boardCost = 0;
+    if (this.world.planetary?.surface) return;
     this.flash(shot ? 'Your shuttle was shot down' : 'Could not deploy');
     if (this.state !== 'alive' && !this.game.over) this.openDeploy();
   }
@@ -6721,6 +6758,7 @@ export class Shooter {
   }
 
   async remoteDeploy(peer, name, x, y, vid = 0, notify = null, unit = '') {
+    if (this.world.planetary?.surface) return null;
     const w = this.world,
       side = this.peerSide(peer),
       had = this.remotes.get(peer);
@@ -6866,7 +6904,7 @@ export class Shooter {
   // it for the client's side.
   autoResolve(side = this.me, peer = null) {
     const g = this.game;
-    if (g.over || !battlefrontResolveAllowed(g)) return false;
+    if (g.over || this.world.planetary?.surface || !battlefrontResolveAllowed(g)) return false;
     if (this.netClient) {
       g.shooterNet?.session?.send(0, { k: 'sh-ar' });
       return true;
@@ -7793,6 +7831,7 @@ export class Shooter {
     const take = this.footless(this.me);
     for (const q of this.crewed) {
       const v = q.members[0];
+      if (this.world.planetary?.cutOff(this.me) && !this.botCrew(q)) continue;
       if (!v || v.dead || !this.world.ally(q.side, this.me) || (q.crew.in && !(take && this.botCrew(q))) || q === this.rideQ || v.health < v.maxHealth * VEH.bail) continue;
       out.push({ company: q.type, unit: v.type, cost: 0, vehicle: q });
     }
@@ -7816,7 +7855,7 @@ export class Shooter {
       this.eject(bot, q, false);
       return bot;
     }
-    if (!v) return null;
+    if (!v || w.planetary?.cutOff(side)) return null;
     const a = v.heading + Math.PI / 2,
       o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y };
     // A company spawner is no body: it has no model and cannot be hit. Take a soldier its script makes.
@@ -8663,6 +8702,11 @@ export class Shooter {
   }
 
   frame(real, cam) {
+    if (this.link?.gc?.surface) {
+      if (this.game.over && !this.ended) this.endStats();
+      this.link.frame();
+      return;
+    }
     if (this.state === 'command' && this.ov?.on) this.ov.frame(real, cam);
     else {
       if (this.state === 'alive') this.ov?.tickAlive(real);
@@ -9461,7 +9505,7 @@ export class Shooter {
     this.panel.style.display = 'none';
     const g = this.game,
       w = this.world,
-      won = w.winner === g.myTeam,
+      won = g.orbitalWon?.() ?? w.winner === g.myTeam,
       el = document.createElement('div');
     el.className = 'sh-end';
     el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
@@ -9940,6 +9984,7 @@ export class Shooter {
   }
 
   openDeploy() {
+    if (this.world.planetary?.surface) return;
     this.panel.style.display = 'flex';
     this.listKey = '';
     this.refreshDeploy(true);
@@ -10056,6 +10101,10 @@ export class Shooter {
         foot.insertBefore(t, b);
       }
     }
+    if (g.setup.campaign?.orbital && this.tipEl && !g.spectator && !g.setup.shooterNet?.spectator) {
+      this.planetaryDeploy ||= new PlanetaryDeploy(this);
+      this.planetaryDeploy.update();
+    }
     // Orbital Battlefront: fight here on the surface, or go up to the space battle (the Space Battlefront's own
     // deploy screen)
     // (with nothing left to field down here, the space battle is the only start; an attacker that brought no troops
@@ -10130,6 +10179,8 @@ export class Shooter {
     }
     this.wait.textContent = this.heroLanding
       ? 'Your hero is landing - you take command when they reach the ground'
+      : w.planetary?.cutOff(this.me) && !free
+      ? 'Orbit lost · No reinforcements. Use M to take over a surviving unit.'
       : out && !spaceChosen
       ? 'No tickets left'
       : locked

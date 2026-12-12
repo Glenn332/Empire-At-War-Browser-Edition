@@ -3200,7 +3200,7 @@ export class LandWorld {
   productionOptions(type, side) {
     const faction = this.factions[side];
     const options = buildsFor(type, faction, this.campaign);
-    if (this.planetary && !this.shooter && side === this.campaignSides.defender) {
+    if (side === this.planetaryDefender) {
       // Planetary defenders can train local companies at surviving factories.
       for (const company of buildsFor(type, faction)) {
         if (company.has('Company_Units') && !isHeroCompany(company) && !options.includes(company)) options.push(company);
@@ -3209,7 +3209,10 @@ export class LandWorld {
     return options;
   }
 
-  buy(u, type, side = u.side) {
+  buy(u, type, side = u.side, ordered = false) {
+    // Battlefront also runs a commander for the human side. Only the player
+    // can spend that treasury on extra companies.
+    if (this.shooter && !isUpgrade(type) && this.isHumanSide?.(side) && !ordered) return 'Player order required';
     const why = this.cantBuy(u, type, side);
     if (why) return why;
     this.credits[side] -= costOf(type, this.factions[side]);
@@ -3224,7 +3227,7 @@ export class LandWorld {
 
   cantBuy(u, type, side = u.side) {
     if (u.dead || !this.ally(u.side, side) || !this.productionOptions(u.type, side).includes(type)) return 'Not sold here';
-    if (this.shooter && !isUpgrade(type)) return 'Units arrive by respawning';
+    if (this.shooter && !isUpgrade(type) && side !== this.planetaryDefender) return 'Units arrive by respawning';
     if (this.queueOf(side, type).length >= 5) return 'The queue is full';
     if (isHeroCompany(type)) {
       const team = this.teamSides(side);
@@ -3985,8 +3988,7 @@ export class LandWorld {
           if (this.campaign && q.type.behaviors().has('DUMMY_UPGRADE'))
             (this.builtUpgrades ||= []).push({ type: q.type.name, owner: this.factions[side] });
         } else {
-          this.ready[side].push(q.type);
-          this.onCompanyTrained?.(side, q.type);
+          if (!this.onCompanyTrained?.(side, q.type)) this.ready[side].push(q.type);
         }
         if (this.onReady) this.onReady(side, q.type);
       }

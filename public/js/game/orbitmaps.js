@@ -131,6 +131,10 @@ export class OrbitMaps {
     }
     if (L.inSpace && L.ready && L.space.spaceShooter.state === 'deploy') {
       this.spaceDeploy();
+      if (this.surfaceHint && L.gc?.surface) {
+        this.surfaceHint.textContent = L.gc.label('Surface battle', L.gc.surface);
+        this.landCv.title = this.surfaceHint.textContent;
+      }
       if (this.landCv) sh.drawMap(this.landCv);
     }
   }
@@ -267,6 +271,7 @@ export class OrbitMaps {
     const hint = doc.createElement('div');
     hint.className = 'ss-hint';
     hint.textContent = 'Click to go back down to the surface battle';
+    this.surfaceHint = hint;
     box.append(cv, hint);
     own.after(box);
     this.landCv = cv;

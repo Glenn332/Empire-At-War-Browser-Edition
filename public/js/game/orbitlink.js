@@ -18,6 +18,7 @@ import { OrbitCockpit } from './orbitcockpit.js';
 import { OrbitMaps } from './orbitmaps.js';
 import { OrbitDogfight } from './orbitdogfight.js';
 import { OrbitGC } from './orbitgc.js';
+import { CompanyFlights } from './orbitdrops.js';
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
 
@@ -80,6 +81,7 @@ export class OrbitLink {
     this.dogfight = new OrbitDogfight(this);
     // (a galactic conquest battle: the two decided together, see orbitgc.js)
     this.gc = shooter.game.setup.campaign?.orbital ? new OrbitGC(this) : null;
+    if (this.gc && this.host) this.companies = new CompanyFlights(this);
     this.watching = false;
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
@@ -175,6 +177,7 @@ export class OrbitLink {
     this.muteSpace(true);
     this.backButton();
     this.reachModules();
+    if (this.gc?.surface && !this.gc.space) this.goSpace();
   }
 
   // The space game's own data, orders, troop bay, models and lights, for what the land battle puts into its battle (drop ships and
@@ -228,8 +231,12 @@ export class OrbitLink {
 
   // Up to the space battle: its own deploy screen comes up (or wherever the player left it).
   goSpace() {
-    if (!this.ready || this.inSpace) return false;
+    if (!this.ready || this.inSpace || this.gc?.space) return false;
     const shooter = this.shooter;
+    if (this.gc?.surface) {
+      shooter.waves.endRoom();
+      this.ride.end();
+    }
     this.inSpace = true;
     this.maps.close(false);
     shooter.panel.style.display = 'none';
@@ -266,7 +273,7 @@ export class OrbitLink {
 
   // Back down to the land battle's deploy screen.
   goSurface() {
-    if (!this.inSpace) return;
+    if (!this.inSpace || (this.gc?.surface && !this.gc.ended)) return;
     const win = this.frameEl.contentWindow;
     this.inSpace = false;
     this.maps.close(false);
@@ -287,6 +294,14 @@ export class OrbitLink {
     this.at = now;
     // (both battles' maps, the space one waiting while it loads)
     this.maps.frame();
+    if (this.companies && !this.transfersReady) {
+      const sky = this.shooter.sky?.space;
+      if ((sky?.drops && this.lib) || this.failed || sky?.failed || this.gc.space) {
+        this.transfersReady = true;
+        this.companies.connect(sky?.drops || null);
+        this.shooter.waves.launchPending();
+      }
+    }
     if (!this.ready || !this.backEl) return;
     this.syncPause();
     // (a fighter flown between the battles: every player's own, the host making the change in both battles for
@@ -298,7 +313,7 @@ export class OrbitLink {
     this.ride.frame(dt);
     this.entry.frame();
     this.cockpit.frame(dt);
-    const atDeploy = this.inSpace && this.space.spaceShooter.state === 'deploy';
+    const atDeploy = this.inSpace && !this.gc?.surface && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
 
