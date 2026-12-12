@@ -227,7 +227,7 @@ export class OrbitLink {
     if (!this.ready || this.inSpace) return false;
     const shooter = this.shooter;
     this.inSpace = true;
-    shooter.bigMap.style.display = 'none';
+    this.maps.close(false);
     shooter.panel.style.display = 'none';
     shooter.hud.style.visibility = 'hidden';
     // (the battle's opening card, if the player went up before it was over: it is over)
@@ -265,7 +265,7 @@ export class OrbitLink {
     if (!this.inSpace) return;
     const win = this.frameEl.contentWindow;
     this.inSpace = false;
-    this.shooter.bigMap.style.display = 'none';
+    this.maps.close(false);
     try {
       if (win.document.pointerLockElement) win.document.exitPointerLock?.();
     } catch {}

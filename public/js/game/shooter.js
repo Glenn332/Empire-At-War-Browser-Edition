@@ -3815,7 +3815,10 @@ export class Shooter {
       if (down(12)) this.ability(0);
       if (down(14)) this.ability(1);
       if (down(15)) this.ability(2);
-      if (down(13)) this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
+      if (down(13)) {
+        if (this.link) this.link.maps.toggle();
+        else this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
+      }
       this.scoreEl.style.display = B(8) || held(this.keys, 'SHOOTER_SCORES') ? 'block' : 'none';
       if (down(9)) this.openSettings();
     }
@@ -8408,6 +8411,7 @@ export class Shooter {
   }
 
   lock() {
+    if (this.link?.maps.open) return;
     const c = this.canvas();
     if (document.pointerLockElement !== c) c.requestPointerLock?.()?.catch?.(() => {});
   }
@@ -8429,6 +8433,10 @@ export class Shooter {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!e.repeat) this.link.maps.toggle();
+        return;
+      }
+      if (this.link?.maps.open) {
+        e.stopImmediatePropagation();
         return;
       }
       if (this.ov?.on && pressed(e, 'SHOOTER_OVERLORD')) {
@@ -8591,6 +8599,7 @@ export class Shooter {
   // the game menu opens here, as it would on Escape. Not when we let it go ourselves (settings, death, the end),
   // nor when the Escape reached the page (the game's own handler opens the menu then).
   lostLock() {
+    if (this.link?.maps.open || this.link?.inSpace) return;
     const g = this.game;
     if (this.gone || g.over || g.menus?.open || (this.state !== 'alive' && !this.waves?.inRoom())) return;
     if (this.setEl && this.setEl.style.display !== 'none') return;
@@ -9752,7 +9761,7 @@ export class Shooter {
     this.refreshDeploy(true);
   }
 
-  drawMap(cv = this.mapCv) {
+  drawMap(cv = this.mapCv, controls) {
     const big = cv !== this.mapCv,
       x = cv.getContext('2d'),
       F = this.mapFrame(this.mapCv),
@@ -9761,6 +9770,7 @@ export class Shooter {
       ground = preview || this.groundImage(),
       t = performance.now() / 1000,
       S = cv.width / F.W;
+    controls?.begin(F.ox * S, F.oy * S, F.k * S, F.lo[0], F.hi[1], F.hi[0], F.lo[1]);
     x.setTransform(S, 0, 0, S, 0, 0);
     x.fillStyle = '#05080b';
     x.fillRect(0, 0, F.W, F.W);
@@ -9789,6 +9799,7 @@ export class Shooter {
       x.fillStyle = ally ? `rgba(${PAL.allyRGB},0.9)` : `rgba(${PAL.enemyRGB},0.9)`;
       const px = F.X(u.x),
         py = F.Y(u.y);
+      controls?.mark(u, px * S, py * S);
       if (u.structure) x.fillRect(px - 3, py - 3, 6, 6);
       else x.fillRect(px - 1.5, py - 1.5, soldier(u) ? 3 : 4.5, soldier(u) ? 3 : 4.5);
     }

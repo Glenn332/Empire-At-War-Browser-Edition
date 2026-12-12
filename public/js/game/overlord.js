@@ -489,9 +489,9 @@ export class Overlord {
     if (left && g.ui?.select) g.ui.select([left]);
   }
 
-  takeOver(u) {
+  takeOver(u, fromMap = false) {
     const sh = this.sh;
-    if (!this.on || this.blend || !this.takeable(u)) return false;
+    if ((!this.on && !fromMap) || this.blend || !this.takeable(u)) return false;
     if (sh.netClient) {
       this.netTake(u);
       return true;
@@ -510,9 +510,11 @@ export class Overlord {
   possessFrom(body, ride, shown) {
     const sh = this.sh,
       g = sh.game;
-    this.startBlend('in', sh.nameOf(shown.type), 'Taking control');
+    if (this.on) {
+      this.startBlend('in', sh.nameOf(shown.type), 'Taking control');
+      this.leaveCommand();
+    }
     g.ui?.select?.([]);
-    this.leaveCommand();
     sh.role = this.roleFor(body);
     this.unhold(body.squad);
     if (ride) this.unhold(ride);

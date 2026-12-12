@@ -1,3 +1,4 @@
+import { OrbitMapControls } from './orbitmapcontrols.js';
 import { loadMapPreview } from '../ted.js';
 
 // Orbital Battlefront: both battles' maps wherever the player chooses where to fight. The land deploy screen and
@@ -13,11 +14,15 @@ const LAND_CSS = `
 .orbit-maplabel { margin: 0 0 8px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
 .orbit-chosen .orbit-maplabel { color: #eef3f8; }
 .orbit-chosen .sh-mapwrap { box-shadow: 0 0 0 2px #eef3f8; }
-.sh-bigmap.orbit-two { z-index: 65; }
+.sh-bigmap.orbit-two { z-index: 65; pointer-events: auto; user-select: none; }
+.sh-bigmap.orbit-two .sh-panel { max-height: 98vh; overflow-y: auto; }
+.orbit-map-status { height: 2.6em; margin-top: 8px; font: 600 calc(13px * var(--eaw-k, 1))/1.3 var(--sh-ui); color: var(--sh-text); overflow-wrap: anywhere; }
+.orbit-maps canvas { touch-action: none; }
 .sh-bigmap .orbit-maps { display: flex; gap: 24px; }
-.sh-bigmap .orbit-maps > div { width: min(61vh, 44vw); }
-.sh-bigmap .orbit-maps canvas { width: 100%; height: auto; }
-.orbit-maps .sh-tickets { position: static; transform: none; justify-content: center; flex-wrap: wrap; min-height: calc(22px * var(--eaw-k, 1) + 10px); }
+.sh-bigmap .orbit-maps > div { width: min(56vh, 43vw); }
+.sh-bigmap .orbit-maps canvas { width: 100%; height: auto; flex: none; }
+.orbit-maps > div { display: flex; flex-direction: column; }
+.orbit-maps .sh-tickets { flex: 1; align-items: center; position: static; transform: none; justify-content: center; flex-wrap: wrap; min-height: calc(22px * var(--eaw-k, 1) + 10px); }
 .orbit-maps .sh-tickets span { gap: 8px; padding-inline: 10px; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 `;
 
@@ -64,10 +69,36 @@ export class OrbitMaps {
     };
   }
 
+  get open() {
+    return this.shooter.bigMap?.style.display === 'flex';
+  }
+
   toggle() {
-    const map = this.shooter.bigMap;
-    map.style.display = map.style.display === 'none' ? 'flex' : 'none';
+    if (this.open) return this.close();
+    this.bigMap();
+    this.shooter.bigMap.style.display = 'flex';
+    const owner = this.link.inSpace ? this.link.frameEl.contentDocument : document;
+    if (owner.pointerLockElement) owner.exitPointerLock();
+    this.shooter.fire = this.shooter.zoom = false;
+    this.shooter.keys.clear();
+    if (this.link.inSpace) {
+      const space = this.link.space.spaceShooter;
+      space.keys.clear();
+      space.mouse.l = space.mouse.r = false;
+    }
     this.at = 0;
+  }
+
+  close(lock = true) {
+    this.shooter.bigMap.style.display = 'none';
+    this.landControls?.reset();
+    this.spaceControls?.reset();
+    if (!lock) return;
+    if (this.link.inSpace) {
+      const space = this.link.space.spaceShooter;
+      this.link.frameEl.contentWindow.focus();
+      if (['fly', 'foot', 'gun'].includes(space.state)) space.lockPointer();
+    } else if (this.shooter.state === 'alive' || this.shooter.waves?.inRoom()) this.shooter.lock();
   }
 
   get shooter() {
@@ -93,8 +124,10 @@ export class OrbitMaps {
     if (sh.bigMap && sh.bigMap.style.display !== 'none') {
       this.bigMap();
       this.updateTickets();
-      sh.drawMap(sh.bigCv);
-      this.drawSpace(this.bigCv);
+      sh.drawMap(sh.bigCv, this.landControls);
+      this.landControls.paint();
+      this.drawSpace(this.bigCv, this.spaceControls);
+      this.spaceControls.paint();
     }
     if (L.inSpace && L.ready && L.space.spaceShooter.state === 'deploy') {
       this.spaceDeploy();
@@ -164,6 +197,11 @@ export class OrbitMaps {
     this.bigCv.width = this.bigCv.height = 760;
     this.surfaceTickets = addMap('Surface battle', surface);
     this.spaceTickets = addMap('Space battle', this.bigCv);
+    this.landControls = new OrbitMapControls(this, surface, false);
+    this.spaceControls = new OrbitMapControls(this, this.bigCv, true);
+    this.shooter.bigMap.querySelector('.sh-maphint').textContent = this.link.game.shooterNet
+      ? 'Hover for details · M to close'
+      : 'Click or drag to select · Shift to add · Right-click to move · Double-click to take control · M to close';
   }
 
   updateTickets() {
@@ -179,7 +217,7 @@ export class OrbitMaps {
   }
 
   // Draw into the parent page without changing the deploy screen hit testing.
-  drawSpace(cv) {
+  drawSpace(cv, controls) {
     if (!cv) return;
     const L = this.link,
       draw = L.lib?.drawMap;
@@ -194,7 +232,7 @@ export class OrbitMaps {
       x.fillText(L.failed ? 'THE SPACE BATTLE DID NOT LOAD' : 'THE SPACE BATTLE IS LOADING', cv.width / 2, cv.height / 2);
       return;
     }
-    draw(L.space.spaceShooter, cv);
+    draw(L.space.spaceShooter, cv, controls);
   }
 
   // ---- the space side ----
