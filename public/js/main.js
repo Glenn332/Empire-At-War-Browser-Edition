@@ -2596,7 +2596,7 @@ async function boot() {
       // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
       if (game.ended) return;
       console.error(e);
-      if (setup.orbitalSpace && setup.orbitalRTS) throw e;
+      if (setup.orbitalSpace && (setup.orbitalRTS || window.parent.game?.shooter?.link?.spaceReady)) throw e;
       if (setup.linkedTactical && window.parent !== window) window.parent.game?.abortLinkedTactical(e.message);
       else showMessage('Failed to start: ' + e.message);
     });
@@ -3524,15 +3524,19 @@ async function boot() {
       const { me, spectators } = orbitalParent.setup.net;
       setup.net = { me, spectators };
     }
-    if (!orbitalSpace.orbitalRTS) return launch(setup);
-    const link = orbitalParent.orbitalRTS;
+    const link = orbitalParent.orbitalRTS || orbitalParent.shooter.link;
+    if (!orbitalSpace.orbitalRTS && !link.spaceReady) return launch(setup);
+    const currentFrame = () => (link.frameEl || link.frame)?.contentWindow === window;
     try {
       await launch(setup);
       if (!window.game?.world) throw new Error('Space battle did not start');
       await import('./game/orbitspace.js');
-      if (link.frame.contentWindow === window) link.join(window.game, window.orbitalSpace);
+      if (!currentFrame()) return;
+      if (orbitalSpace.orbitalRTS) link.join(window.game, window.orbitalSpace);
+      else if (window.game.spaceShooter) link.joined(window.game);
+      else throw new Error('Space Battlefront did not start');
     } catch (error) {
-      if (link.frame.contentWindow === window) link.fail(error);
+      if (currentFrame()) link.fail(error);
     }
     return;
   }

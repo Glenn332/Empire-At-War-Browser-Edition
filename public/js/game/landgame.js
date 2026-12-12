@@ -23,6 +23,7 @@ import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './p
 import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { OrbitalRTS } from './orbitalrts.js';
+import { standaloneSpace } from './orbitlink.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
@@ -1397,17 +1398,18 @@ export class LandGame {
       delete this.setup.keepReport;
     }
     window.game = this;
-    const spaceReady = this.orbitalRTS?.open();
+    const planetary = this.orbitalRTS || (setup.campaign?.orbital && !this.shooterNet && !setup.net && this.shooter?.openOrbit());
+    const spaceReady = this.orbitalRTS?.open() || planetary?.spaceReady;
     if (this.setup.benchmark) await this.startBenchmark(this.setup.benchmark);
     if (this.scripts && !setup.net && this.netRole !== 'client' && !q.has('nowarm') && !this.savedScripts)
       await this.scripts.host.settle().catch(e => console.warn('scripts settle', e));
     if (!q.has('nowarm')) await this.warmFrames().catch(e => console.warn('warm frames', e));
     if (spaceReady) {
-      if (!this.orbitalRTS.ready) P('Loading space battle', 1);
+      if (!planetary.ready) P('Loading space battle', 1);
       await spaceReady;
-      if (this.modeSuspended || this.orbitalRTS.gone) return;
-      if (this.orbitalRTS.failed) {
-        const space = this.orbitalRTS.standaloneSpace();
+      if (this.modeSuspended || planetary.gone) return;
+      if (planetary.failed) {
+        const space = standaloneSpace(setup);
         if (space) {
           P('Planetary battle unavailable · engaging in space first', 1);
           return stageStart(space);

@@ -62,6 +62,21 @@ export const quiet = (audio, off) => {
   } else if (!off) audio.restoreMaster?.();
 };
 
+// Restore the whole attacking fleet, including transports, before fighting orbit separately.
+export function standaloneSpace(setup) {
+  const orbital = setup.campaign?.orbital;
+  if (!orbital?.fleet || setup.net || setup.shooterNet) return null;
+  const { space, fleet } = orbital;
+  const campaign = space.campaign;
+  return {
+    ...space,
+    direct: false,
+    orbitalRTS: false,
+    orbitalSpace: false,
+    campaign: { ...campaign, attacker: { ...campaign.attacker, units: fleet } }
+  };
+}
+
 export class OrbitLink {
   constructor(shooter) {
     this.shooter = shooter;
@@ -94,6 +109,11 @@ export class OrbitLink {
         T = shooter.world?.terrain;
       return cam && T ? Math.max(1, (cam.position.z - heightAt(T, cam.position.x, cam.position.y)) / FOG.clear) : 1;
     };
+    if (this.gc && !this.game.shooterNet && !this.game.setup.net) {
+      this.spaceReady = new Promise(resolve => {
+        this.loaded = resolve;
+      });
+    }
     this.open();
   }
 
@@ -145,9 +165,15 @@ export class OrbitLink {
     const frame = document.createElement('iframe');
     frame.className = 'orbit-frame';
     frame.src = this.spaceSetup ? `${location.pathname}?orbital-space` : `${location.pathname}?${q.toString().replace(/=(&|$)/g, '$1')}`;
+    if (this.retry) frame.src += '&webgl&nowarm';
+    else if (this.spaceSetup && q.has('webgl')) frame.src += '&webgl';
     frame.setAttribute('allow', 'autoplay; fullscreen; pointer-lock');
     document.body.appendChild(frame);
     this.frameEl = frame;
+    if (this.spaceReady) {
+      this.timer = setTimeout(() => this.fail(new Error('Space battle timed out')), LOAD.wait);
+      return;
+    }
     const started = performance.now(),
       look = () => {
         if (this.gone) return;
@@ -168,6 +194,22 @@ export class OrbitLink {
     look();
   }
 
+  fail(error) {
+    if (this.gone || this.failed) return;
+    clearTimeout(this.timer);
+    this.frameEl.remove();
+    this.space = null;
+    console.warn('Planetary Battlefront space load failed', this.spaceSetup.mapFile, error);
+    if (!this.retry) {
+      this.retry = true;
+      this.game.progress('Retrying space battle', 1);
+      this.open();
+      return;
+    }
+    this.failed = true;
+    this.loaded();
+  }
+
   joined(space) {
     this.space = space;
     this.maps.join(space);
@@ -178,7 +220,9 @@ export class OrbitLink {
     if (!this.game.begun && this.host) space.paused = true;
     this.muteSpace(true);
     this.backButton();
-    this.reachModules();
+    if (!this.lib) this.reachModules();
+    clearTimeout(this.timer);
+    this.loaded?.();
     if (this.gc?.surface && !this.gc.space) this.goSpace();
   }
 
@@ -337,6 +381,8 @@ export class OrbitLink {
 
   dispose() {
     this.gone = true;
+    clearTimeout(this.timer);
+    this.loaded?.();
     this.craft.dispose();
     this.air.dispose();
     this.ride.dispose();

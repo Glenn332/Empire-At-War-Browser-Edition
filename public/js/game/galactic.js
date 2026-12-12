@@ -3321,7 +3321,7 @@ export class GalacticGame {
     land.orbital = true;
     land.campaign.orbital = { space, from: mode };
     // A standalone space battle needs the complete roster if the paired load fails.
-    if (rts && !this.net) land.campaign.orbital.fleet = fleet;
+    if (!this.net) land.campaign.orbital.fleet = fleet;
     return land;
   }
 

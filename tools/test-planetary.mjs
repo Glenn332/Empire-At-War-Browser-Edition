@@ -25,6 +25,25 @@ const { landInvasionResult, invasionWinner } = await import('../public/js/game/c
 const { LandWorld } = await import('../public/js/game/land.js');
 const { bombingRun, canBombard } = await import('../public/js/game/landbase.js');
 
+// The first ground tick queues bot replacements while players use a separate deploy delay.
+{
+  const shooter = Object.assign(Object.create(Shooter.prototype), {
+    game: { factions: ['Rebel', 'Empire'] },
+    world: {
+      time: 1, beaten: new Set(), team: [0, 1], transports: [],
+      points: [{ reinforce: true, side: 0 }],
+      ally: (first, second) => first === second
+    },
+    respawns: [],
+    spawningN: [],
+    fieldCap: () => 1,
+    popUsed: () => 0
+  });
+  shooter.respawnBots();
+  assert.ok(shooter.respawns[1][0] < shooter.respawns[0][0]);
+  assert.ok(Number.isFinite(shooter.respawnDelay));
+}
+
 const data = await loadCampaignData();
 const campaign = [...data.campaigns.values()].find(record => record.list('Locations').length > 20);
 const types = [...db.types.values()];

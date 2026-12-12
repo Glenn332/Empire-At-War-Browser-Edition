@@ -58,7 +58,8 @@ const { companyTransport } = await import('../public/js/game/invasion.js');
 galaxy.fleets.push({ planet: planet.index, owner: game.me, path: [], units: [{ type: companyTransport(company), carries: company, owner: game.me }] });
 const { PendingBattle } = await import('../public/js/game/galacticpending.js');
 
-function invadeHypori(escorted) {
+const { standaloneSpace } = await import('../public/js/game/orbitlink.js');
+function invadeHypori(escorted, modes = { rts: true }) {
   const galaxy = startingGalaxy(data, campaign);
   const planet = galaxy.planets.find(candidate => candidate.type.name.toUpperCase() === 'HYPORI');
   const invasion = Object.assign(Object.create(GalacticGame.prototype), {
@@ -83,7 +84,7 @@ function invadeHypori(escorted) {
   const fleet = { planet: planet.index, owner: invasion.me, path: [], units };
   galaxy.fleets.push(fleet);
   assert.equal(invasion.surfaceRaid(fleet, planet.index), true);
-  galaxy.battleModes = { rts: true };
+  galaxy.battleModes = modes;
   assert.equal(invasion.surfaceRaid(fleet, planet.index), false);
   if (escorted) units.push({ type: db.type('Calamari_Cruiser'), owner: invasion.me });
   invasion.checkConflict(fleet, planet.index);
@@ -100,9 +101,19 @@ assert.equal(paired.orbitalRTS, true);
 assert.equal(paired.campaign.orbital.from, 'space');
 const hypori = new OrbitalRTS({ setup: paired, world: {} });
 assert.deepEqual(hypori.spaceSetup.campaign.attacker.units.map(unit => unit.type), ['Calamari_Cruiser']);
-const fallback = hypori.standaloneSpace();
+const fallback = standaloneSpace(paired);
 assert.equal(fallback.orbitalSpace, false);
 assert.deepEqual(fallback.campaign.attacker.units.map(unit => unit.type), [convoy.campaign.attacker.units[0].type, 'Calamari_Cruiser']);
+
+const battlefrontConvoy = invadeHypori(false, { orbital: true });
+assert.equal(battlefrontConvoy.mode, 'space');
+assert.equal(battlefrontConvoy.spaceShooter, true);
+assert.deepEqual(battlefrontConvoy.campaign.attacker.units, convoy.campaign.attacker.units);
+const battlefrontPair = invadeHypori(true, { orbital: true });
+assert.ok(battlefrontPair.shooter && battlefrontPair.campaign.orbital.space.spaceShooter);
+const battlefrontFallback = standaloneSpace(battlefrontPair);
+assert.ok(battlefrontFallback.spaceShooter && !battlefrontFallback.orbitalSpace);
+assert.deepEqual(battlefrontFallback.campaign.attacker.units, fallback.campaign.attacker.units);
 
 const { MpBattles } = await import('../public/js/game/galacticmpbattle.js');
 const { runCommand } = await import('../public/js/game/galacticnet.js');

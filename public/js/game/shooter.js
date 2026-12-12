@@ -1022,7 +1022,7 @@ export class Shooter {
     q.members.length = 0;
   }
 
-  respawnDelay(side) {
+  botRespawnDelay(side) {
     const w = this.world;
     let own = 0,
       foe = 0;
@@ -5534,7 +5534,7 @@ export class Shooter {
       let coming = 0;
       for (const t of w.transports) if (t.side === s && t.stage === 'land' && !t.cargo) coming += this.sizeOf(db.type(t.typeName));
       const want = this.fieldCap() - this.popUsed(s) - coming - q.length - (this.spawningN[s] || 0);
-      const delay = this.benchN ? 0 : this.respawnDelay(s);
+      const delay = this.benchN ? 0 : this.botRespawnDelay(s);
       for (let i = 0; i < want; i++) q.push(now + delay);
       let n = 0;
       while (q.length && q[0] <= now && n < (this.benchN ? 12 : BOT_RESPAWN.perTick)) {
@@ -8752,9 +8752,14 @@ export class Shooter {
     this.sky?.step(dt, this.game.camera);
     // the Orbital Battlefront's space battle, fought alongside in the space game's own frame (alone, or a
     // multiplayer galactic conquest's)
-    if (!this.link && orbitalWanted(this.game.setup) && orbitalPlayable(this.game) && !this.ended) this.link = new OrbitLink(this);
+    if (!this.link) this.openOrbit();
     this.link?.frame();
     this.musicStep(dt);
+  }
+
+  openOrbit() {
+    if (!this.link && orbitalWanted(this.game.setup) && orbitalPlayable(this.game) && !this.ended) this.link = new OrbitLink(this);
+    return this.link;
   }
 
   // How hot the fight is around the player, 0 to 1: shots and blasts nearby, hits taken, kills, air strikes.
@@ -10876,6 +10881,7 @@ export class Shooter {
   }
 
   dispose() {
+    this.link?.dispose();
     this.waves?.dispose();
     if (this.game.shotLooks) this.game.shotLooks.boost = null;
     for (const f of this.flashPool || []) f.parent?.remove(f);

@@ -80,21 +80,6 @@ export class OrbitalRTS {
     document.body.appendChild(frame);
   }
 
-  // Keep the original fleet order and transports when orbit has to run separately.
-  standaloneSpace() {
-    const orbital = this.game.setup.campaign?.orbital;
-    if (!orbital?.fleet || this.game.setup.net) return null;
-    const { space, fleet } = orbital;
-    const campaign = space.campaign;
-    return {
-      ...space,
-      direct: false,
-      orbitalRTS: false,
-      orbitalSpace: false,
-      campaign: { ...campaign, attacker: { ...campaign.attacker, units: fleet } }
-    };
-  }
-
   join(space, lib) {
     if (this.failed || this.gone) return;
     this.space = space;
