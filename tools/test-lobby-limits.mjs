@@ -271,4 +271,58 @@ const socketOf = async p => {
   await old.left(0);
   assert.ok(!(await opens(old, 'hijklmn', theirs)), 'a code first hosted with no key stays closed');
 }
+// The edge checks happen before the room, hall or list is opened. Reconnects have their own allowance.
+{
+  const keys = [];
+  const environment = { REQUEST_LIMIT: { limit: async ({ key }) => { keys.push(key); return { success: false }; } } };
+  for (const path of ['lobbies', 'hall', 'lobby/abcdef?role=host', 'lobby/abcdef', 'lobby/abcdef?resume=0']) {
+    const response = await worker.fetch(req('https://lobby/' + path, '1.2.3.4', { Upgrade: 'websocket' }), environment);
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get('Retry-After'), '60');
+  }
+  assert.deepEqual(keys, ['list', 'hall', 'host', 'join', 'resume'].map(category => category + ':1.2.3.4'));
+}
+
+{
+  const context = ctxFor();
+  const environment = { ROOM_LIMITS: 'enforce' };
+  let room = new Lobby(context, environment);
+  const connect = async query => {
+    await room.fetch(req('https://lobby/lobby/abcdef?lobby=abcdef&' + query));
+    return context.sockets.at(-1);
+  };
+  const resume = socket => {
+    const welcome = socket.sent[0];
+    return connect('resume=' + welcome.id + '&token=' + welcome.token);
+  };
+  const send = (socket, message) => room.webSocketMessage(socket, JSON.stringify(message));
+  const relay = (socket, data) => send(socket, { t: 'to', to: 0, d: data });
+  const host = await connect('role=host&gated=1');
+  const first = await connect('role=join');
+  const second = await connect('role=join');
+  const player = await resume(first);
+  const id = player.sent[0].id;
+  const before = host.sent.length;
+  await send(second, { t: 'admit', id });
+  await relay(player, { m: '{"k":"chat"}' });
+  await relay(player, { m: '{"k":"hello"}', rtc: {} });
+  await relay(player, { m: JSON.stringify({ k: 'hello', text: 'a'.repeat(17000) }) });
+  await send(host, { t: 'to', to: '*', d: { m: 'state' } });
+  assert.equal(player.sent.length, 1, 'a pending player hears no broadcast');
+  assert.equal(host.sent.length, before);
+  await relay(player, { m: '{"k":"hello"}' });
+  assert.equal(host.sent.length, before + 1);
+  const returningHost = await resume(host);
+  await send(returningHost, { t: 'admit', id });
+  await relay(player, { m: 'ready' });
+  assert.equal(returningHost.sent.at(-1).d.m, 'ready');
+  room = new Lobby(context, environment);
+  const returningPlayer = await resume(player);
+  await relay(returningPlayer, { m: 'again' });
+  await relay(player, { m: 'old socket' });
+  assert.equal(returningHost.sent.at(-1).d.m, 'again');
+  await send(returningHost, { t: 'to', to: '*', d: { m: 'broadcast' } });
+  assert.equal(returningPlayer.sent.at(-1).d.m, 'broadcast');
+  assert.equal(second.sent.length, 1);
+}
 console.log('lobby limits ok');

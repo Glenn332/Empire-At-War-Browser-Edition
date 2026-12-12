@@ -1,3 +1,4 @@
+import { RelayQueue } from './relayqueue.js';
 import { LOBBY } from './deploy.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
@@ -315,9 +316,10 @@ class Link {
     for (let i = 0; i < n; i++) this.sendText(JSON.stringify({ _part: id, i, n, s: s.slice(i * PART, (i + 1) * PART) }));
   }
 
-  sendText(s) {
-    if (this.mode === 'direct' && this.dc?.readyState === 'open') this.dc.send(s);
-    else this.session.out({ t: 'to', to: this.peer, d: { m: s } });
+  sendText(text) {
+    if (this.mode === 'closed') return;
+    if (this.mode === 'direct' && this.dc?.readyState === 'open' && !this.session.transfers.has(this.peer)) this.dc.send(text);
+    else this.session.transfers.send(this.peer, text);
   }
 
   close() {
@@ -333,6 +335,7 @@ export class NetSession extends Emitter {
   constructor() {
     super();
     this.links = new Map();
+    this.transfers = new RelayQueue(this);
     this.id = null;
     this.host = false;
     this.parts = 0;
@@ -360,7 +363,7 @@ export class NetSession extends Emitter {
       (this.token
         ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token)
         : this.host
-          ? '&role=host&owner=' + ownerKey(this.gameId)
+          ? '&role=host&owner=' + ownerKey(this.gameId) + (this.gated ? '&gated=1' : '')
           : '&role=join');
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = e => {
@@ -373,6 +376,7 @@ export class NetSession extends Emitter {
         this.ping?.stop();
         this.ping = ticker(PING_EVERY, () => ws.readyState === 1 && ws.send('{"t":"ping"}'));
         for (const m of this.outbox.splice(0)) ws.send(JSON.stringify(m));
+        this.transfers.flush();
         if (first) {
           if (!this.host) this.links.set(0, new Link(this, 0, false));
           this.emit('open', this.id);
@@ -389,6 +393,11 @@ export class NetSession extends Emitter {
         return;
       }
       if (this.closing) return;
+      if (e.code === 4012) {
+        this.close();
+        this.emit('closed', 'Multiplayer relay capacity exceeded');
+        return;
+      }
       if (e.code === 4004 || e.code === 4000 || e.code === 4003) {
         this.roomGone();
         return;
@@ -414,6 +423,7 @@ export class NetSession extends Emitter {
       return;
     }
     this.closing = true;
+    this.transfers.clear();
     this.emit('closed', 'host left');
   }
 
@@ -495,6 +505,8 @@ export class NetSession extends Emitter {
     if (!link) return;
     link.close();
     this.links.delete(peer);
+    this.transfers.remove(peer);
+    for (const key of this.pieces.keys()) if (key.startsWith(peer + ':')) this.pieces.delete(key);
     this.admitted.delete(peer);
     this.tries.delete(peer);
     clearTimeout(this.waits.get(peer));
@@ -519,6 +531,7 @@ export class NetSession extends Emitter {
   // the host let this peer in (right game, right password, a seat): from now on it hears and is heard
   admit(peer) {
     if (!this.links.has(peer)) return;
+    if (this.gated) this.out({ t: 'admit', id: peer });
     this.admitted.add(peer);
     clearTimeout(this.waits.get(peer));
     this.waits.delete(peer);
@@ -562,6 +575,8 @@ export class NetSession extends Emitter {
     if (this.onHide) removeEventListener('pagehide', this.onHide);
     for (const l of this.links.values()) l.close();
     this.links.clear();
+    this.transfers.clear();
+    this.pieces.clear();
     for (const t of this.waits.values()) clearTimeout(t);
     this.waits.clear();
     try {

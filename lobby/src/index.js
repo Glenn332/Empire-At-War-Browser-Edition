@@ -1,3 +1,4 @@
+import { RelayBudget, countLobbyEvent } from './relay.js';
 import { cleanContent } from './content.js';
 const MAX_FRAME = 64 * 1024;
 const MAX_PEERS = 108;
@@ -24,13 +25,6 @@ const JOIN_BURST = 20,
 const META_GAP = 3000;
 // how long a data centre reuses the game list before asking the registry again
 const LIST_CACHE_SECONDS = 5;
-// relayed messages a socket may send: a burst (a saved game in pieces) and a steady rate after it
-const RELAY_BURST = { host: 8000, join: 2000 };
-const RELAY_RATE = { host: 800, join: 200 };
-// and the bytes they carry: a joiner only sends orders, its own craft and now and then a report, while the host sends
-// whole saved games
-const RELAY_BYTES_BURST = { host: 256 * 1024 * 1024, join: 8 * 1024 * 1024 };
-const RELAY_BYTES_RATE = { host: 16 * 1024 * 1024, join: 512 * 1024 };
 const HALL_BURST = 20,
   HALL_RATE = 2;
 
@@ -43,19 +37,26 @@ const ownerHash = async key => {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 };
 
-// a token bucket per socket, kept in memory: it starts full again if the object is evicted, which is fine
-const buckets = new WeakMap(),
-  byteBuckets = new WeakMap();
-function spend(ws, burst, rate, cost = 1, store = buckets) {
+const buckets = new WeakMap();
+function spend(socket, burst, rate) {
   const now = Date.now();
-  let b = store.get(ws);
-  if (!b) store.set(ws, (b = { left: burst, at: now }));
-  b.left = Math.min(burst, b.left + ((now - b.at) / 1000) * rate);
-  b.at = now;
-  if (b.left < cost) return false;
-  b.left -= cost;
+  let bucket = buckets.get(socket);
+  if (!bucket) buckets.set(socket, (bucket = { left: burst, at: now }));
+  bucket.left = Math.min(burst, bucket.left + ((now - bucket.at) / 1000) * rate);
+  bucket.at = now;
+  if (bucket.left < 1) return false;
+  bucket.left--;
   return true;
 }
+
+async function limited(request, environment, category) {
+  const address = ipOf(request);
+  if (!address || !environment.REQUEST_LIMIT) return false;
+  const result = await environment.REQUEST_LIMIT.limit({ key: category + ':' + address });
+  return !result.success;
+}
+
+const cooldown = headers => json({ error: 'too many requests' }, 429, { ...headers, 'Retry-After': '60' });
 
 const allows = (entry, origin) => {
   if (entry === '*' || entry === origin) return true;
@@ -89,6 +90,7 @@ export default {
     if (!c.ok) return json({ error: 'origin not allowed' }, 403);
 
     if (url.pathname === '/lobbies' && req.method === 'GET') {
+      if (await limited(req, env, 'list')) return cooldown(c.headers);
       // every player's browser polls the list: keep it a few seconds in this data centre's cache, so those polls
       // share one registry call instead of each costing a Durable Object request
       const key = new Request('https://lobby-cache.internal/lobbies');
@@ -119,11 +121,14 @@ export default {
     }
     if (url.pathname === '/hall') {
       if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket expected' }, 426, c.headers);
+      if (await limited(req, env, 'hall')) return cooldown(c.headers);
       return env.HALL.get(env.HALL.idFromName('main')).fetch(req);
     }
     const m = url.pathname.match(/^\/lobby\/([A-Za-z0-9_-]{6,32})$/);
     if (m) {
       if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket expected' }, 426, c.headers);
+      const category = url.searchParams.has('resume') ? 'resume' : url.searchParams.get('role') === 'host' ? 'host' : 'join';
+      if (await limited(req, env, category)) return cooldown(c.headers);
       const room = env.LOBBY.get(env.LOBBY.idFromName(m[1]));
       const fwd = new URL(req.url);
       fwd.searchParams.set('lobby', m[1]);
@@ -246,7 +251,8 @@ export class Hall {
     } catch {
       return;
     }
-    if (!spend(ws, HALL_BURST, HALL_RATE)) return;
+    if (!msg || typeof msg !== 'object') return;
+    if (!spend(ws, HALL_BURST, HALL_RATE)) return countLobbyEvent('hallLimit');
     const me = ws.deserializeAttachment() || {};
     me.at = Date.now();
     if (msg.t === 'name') {
@@ -321,6 +327,7 @@ export class Lobby {
     this.ctx = ctx;
     this.env = env;
     this.joins = new Map();
+    this.relay = new RelayBudget(env.ROOM_LIMITS === 'enforce');
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
   }
 
@@ -348,15 +355,17 @@ export class Lobby {
       ws.send(JSON.stringify(msg));
     } catch {}
   }
-  joinAllowed(ip) {
+  joinAllowed(address) {
     const now = Date.now();
-    let b = this.joins.get(ip);
-    if (!b) this.joins.set(ip, (b = { left: JOIN_BURST, at: now }));
-    b.left = Math.min(JOIN_BURST, b.left + ((now - b.at) / 1000) * JOIN_RATE);
-    b.at = now;
-    if (this.joins.size > 4096) for (const [k, v] of this.joins) if (v.left >= JOIN_BURST - 1) this.joins.delete(k);
-    if (b.left < 1) return false;
-    b.left--;
+    let bucket = this.joins.get(address);
+    if (!bucket) {
+      if (this.joins.size >= 4096) this.joins.delete(this.joins.keys().next().value);
+      this.joins.set(address, (bucket = { left: JOIN_BURST, at: now }));
+    }
+    bucket.left = Math.min(JOIN_BURST, bucket.left + ((now - bucket.at) / 1000) * JOIN_RATE);
+    bucket.at = now;
+    if (bucket.left < 1) return false;
+    bucket.left--;
     return true;
   }
   registry() {
@@ -380,10 +389,13 @@ export class Lobby {
     const resume = url.searchParams.get('resume'),
       token = url.searchParams.get('token');
     let id, role;
+    let gated = false, pending = false;
     if (resume !== null) {
       id = Number(resume);
       const known = await this.ctx.storage.get('tok:' + id);
-      if (!known || known !== token) return refuse(4004, 'no such game');
+      if (!known || (known.token ?? known) !== token) return refuse(4004, 'no such game');
+      gated = !!known.gated;
+      pending = !!known.pending;
       // The player's old socket can still look alive here when its connection died without a close (until it goes
       // stale). The player holds the token, so it is them coming back: the old socket gives way instead of the game
       // turning them away (a host turned away lost the whole game).
@@ -415,20 +427,23 @@ export class Lobby {
       if (ip && present.filter(s => s.a.ip === ip).length >= ROOM_PER_IP) return refuse(4010, 'too many connections from this address');
       if (role === 'join' && ip && !this.joinAllowed(ip)) return refuse(4010, 'too many tries from this address: wait a minute');
       if (role === 'join') {
+        pending = !!host.a.gated;
         id = (await this.ctx.storage.get('next')) || 1;
         await this.ctx.storage.put('next', id + 1);
       } else {
         id = 0;
+        gated = url.searchParams.get('gated') === '1';
         await this.ctx.storage.put('owner', owner);
         await this.ctx.storage.put('lobby', lobby);
         await this.ctx.storage.put('ip', ip);
       }
     }
-    const tok = resume !== null ? token : crypto.randomUUID();
-    await this.ctx.storage.put('tok:' + id, tok);
+    const sessionToken = resume !== null ? token : crypto.randomUUID();
+    if (resume === null) await this.ctx.storage.put('tok:' + id, { token: sessionToken, gated, pending });
+    countLobbyEvent(resume !== null ? 'resumes' : role === 'host' ? 'rooms' : 'joins');
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, role, name, ip, at: Date.now() });
-    this.send(server, { t: 'welcome', id, token: tok, resumed: resume !== null });
+    server.serializeAttachment({ id, role, name, ip, gated, pending, at: Date.now() });
+    this.send(server, { t: 'welcome', id, token: sessionToken, resumed: resume !== null });
     if (host && resume === null) this.send(host.ws, { t: 'join', id, name });
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -442,6 +457,7 @@ export class Lobby {
       return;
     }
     const me = ws.deserializeAttachment() || {};
+    if (!msg || typeof msg !== 'object' || me.counted) return;
     if (msg.t === 'ping') return this.send(ws, { t: 'pong' });
     if (msg.t === 'bye') {
       me.bye = true;
@@ -453,20 +469,39 @@ export class Lobby {
       return;
     }
     if (msg.t === 'to') {
-      const role = me.role === 'host' ? 'host' : 'join';
-      if (!spend(ws, RELAY_BURST[role], RELAY_RATE[role])) return;
-      if (!spend(ws, RELAY_BYTES_BURST[role], RELAY_BYTES_RATE[role], raw.length, byteBuckets)) return;
-      if (msg.to === '*') {
-        if (me.role !== 'host') return;
-        for (const s of this.sockets()) if (s.ws !== ws) this.send(s.ws, { t: 'from', from: me.id, d: msg.d });
+      if (me.role !== 'host' && msg.to !== 0) return;
+      if (!this.relay.accept(ws, me, msg.d, raw)) return;
+      const recipients = msg.to === '*'
+        ? this.sockets().filter(player => player.ws !== ws && !player.a.pending)
+        : [this.find(msg.to)].filter(Boolean);
+      if (!recipients.length) return;
+      const frame = JSON.stringify({ t: 'from', from: me.id, d: msg.d });
+      if (!this.relay.forward(me, msg.d, frame, recipients.length)) {
+        ws.close(4012, 'room relay capacity exceeded');
         return;
       }
-      if (me.role !== 'host' && msg.to !== 0) return;
-      const target = this.find(msg.to);
-      if (target) this.send(target.ws, { t: 'from', from: me.id, d: msg.d });
+      for (const recipient of recipients) {
+        try {
+          recipient.ws.send(frame);
+        } catch {
+          countLobbyEvent('sendError');
+        }
+      }
       return;
     }
-    if (msg.t === 'meta' && me.role === 'host' && !me.counted) {
+    if (me.role !== 'host') return;
+    if (msg.t === 'admit' && me.gated && Number.isSafeInteger(msg.id) && msg.id > 0) {
+      if (!spend(ws, 128, 16)) return;
+      const key = 'tok:' + msg.id;
+      const record = await this.ctx.storage.get(key);
+      if (!record?.pending) return;
+      await this.ctx.storage.put(key, { ...record, pending: false });
+      countLobbyEvent('admissions');
+      const target = this.find(msg.id);
+      if (target) target.ws.serializeAttachment({ ...target.a, pending: false });
+      return;
+    }
+    if (msg.t === 'meta') {
       // at most one listing write every few seconds; the latest one is kept and sent when the gap is over
       this.meta = cleanMeta(msg.meta);
       const wait = (this.metaAt || 0) + META_GAP - Date.now();
@@ -480,7 +515,6 @@ export class Lobby {
       await this.list(ws);
       return;
     }
-    if (me.role !== 'host') return;
     if (msg.t === 'lock') {
       await this.ctx.storage.put('locked', !!msg.on);
       return;
