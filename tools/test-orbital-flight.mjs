@@ -4,6 +4,28 @@ import { approachProgress, diveStart, diveStep } from '../public/js/game/orbitdi
 import { SpaceFlight } from '../public/js/game/orbitflight.js';
 import { TroopBay } from '../public/js/game/troopbay.js';
 import { drawMap } from '../public/js/game/spacemenus.js';
+import { flightPose } from '../public/js/game/planetaryflight.js';
+
+for (const height of [0, 1]) {
+  const view = flightPose(height);
+  assert.equal(view.hud, 1);
+  assert.equal(view.mist, 0);
+  assert.equal(view.banks, 0);
+  assert.ok(Math.abs(view.distance) === 0);
+}
+for (const height of [0.46, 0.5, 0.54]) {
+  assert.equal(flightPose(height).mist, 1);
+  assert.equal(flightPose(height).hud, 0);
+}
+for (let i = 1; i < 50; i++) {
+  const progress = i / 100;
+  const land = flightPose(progress);
+  const orbit = flightPose(1 - progress);
+  assert.ok(land.distance > 0 && orbit.distance < 0);
+  assert.ok(Math.abs(land.mist - orbit.mist) < 1e-8);
+  assert.ok(land.distance > flightPose(progress - 0.01).distance);
+  assert.ok(orbit.distance < flightPose(1 - progress + 0.01).distance);
+}
 
 const shuttle = { x: 0, y: 0, z: 0, speed: 150 };
 diveStart(shuttle);

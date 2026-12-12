@@ -3089,6 +3089,18 @@ async function boot() {
     };
   }
   {
+    const box = $('optPlanetaryFlight');
+    box.parentElement.title = 'Turn this off to switch instantly in Planetary RTS. Each player controls their own camera.';
+    try {
+      box.checked = localStorage.getItem('swr-planetary-flight') !== '0';
+    } catch {}
+    box.onchange = () => {
+      try {
+        localStorage.setItem('swr-planetary-flight', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
     const box = $('optRecordBattles');
     let on = true;
     try {

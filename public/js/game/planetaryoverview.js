@@ -33,7 +33,7 @@ export class PlanetaryOverview {
     button.type = 'button';
     button.innerHTML = '<span></span><canvas width="720" height="720"></canvas>';
     button.firstChild.textContent = name;
-    button.onclick = () => this.link.show(inSpace);
+    button.onclick = () => this.link.travel(inSpace);
     this.dialog.firstChild.appendChild(button);
     return { button, canvas: button.lastChild };
   }

@@ -3,6 +3,7 @@ import { CompanyFlights, OrbitDrops } from './orbitdrops.js';
 import { CELL } from './terrain.js';
 import { keysOf, pressed } from './keybinds.js';
 import { PlanetaryOverview } from './planetaryoverview.js';
+import { PlanetaryFlight } from './planetaryflight.js';
 import { quiet } from './orbitlink.js';
 
 export function orbitalSpaceSetup(setup) {
@@ -32,6 +33,14 @@ export class OrbitalRTS {
     if (game.setup.campaign) this.gc = new OrbitGC(this);
     this.companies = new CompanyFlights(this);
     this.key = event => {
+      if (this.flight?.active) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        if (event.repeat) return;
+        this.flight.finish();
+        if (pressed(event, 'ORBITAL_MAP')) this.overview.toggle();
+        return;
+      }
       const current = this.inSpace ? this.space : this.game;
       if (
         !game.begun ||
@@ -57,7 +66,7 @@ export class OrbitalRTS {
         this.game.keys.clear();
         this.space.ui.keys.clear();
         this.overview.toggle();
-      } else this.show(!this.inSpace);
+      } else this.travel(!this.inSpace);
     };
   }
 
@@ -107,7 +116,20 @@ export class OrbitalRTS {
     this.overview = new PlanetaryOverview(this);
   }
 
+  travel(inSpace) {
+    this.overview?.close();
+    if (!this.space || this.inSpace === inSpace) return;
+    if (!document.getElementById('optPlanetaryFlight')?.checked) return this.show(inSpace);
+    this.flight ||= new PlanetaryFlight(this);
+    this.flight.start(inSpace);
+  }
+
   show(inSpace) {
+    this.flight?.cancel();
+    this.setView(inSpace);
+  }
+
+  setView(inSpace) {
     this.overview?.close();
     if (!this.space || this.inSpace === inSpace) return;
     this.sync();
@@ -238,6 +260,7 @@ export class OrbitalRTS {
     this.loaded?.();
     clearTimeout(this.timer);
     window.removeEventListener('keydown', this.key, true);
+    this.flight?.dispose();
     this.overview?.dispose();
     this.gc?.dispose();
     quiet(this.game.audio, false);

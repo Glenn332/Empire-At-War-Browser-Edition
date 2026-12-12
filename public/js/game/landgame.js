@@ -3807,6 +3807,7 @@ export class LandGame {
       R.clearDepth();
       R.render(this.scene, eye);
     };
+    if (!skip) this.orbitalRTS?.flight?.pose(false);
     cam.updateMatrixWorld();
     this.sendTextures();
     const B = this.noBatch ? null : (this.batches ||= new LandInstances(this.scene, this.renderer, this.camera));

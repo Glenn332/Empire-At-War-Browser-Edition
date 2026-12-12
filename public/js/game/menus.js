@@ -122,6 +122,17 @@ const TWEAK_PAGES = [
     ]
   },
   {
+    name: 'Planetary',
+    groups: [
+      {
+        title: 'RTS camera',
+        settings: [
+          { id: 'IDC_TWEAK_PLANETARY_FLIGHT', input: 'optPlanetaryFlight', label: 'Fly through clouds when switching between land and space' }
+        ]
+      }
+    ]
+  },
+  {
     name: 'Land',
     section: 'Battlefront',
     groups: [
@@ -1005,7 +1016,7 @@ export class Menus {
         y += 31;
       }
       extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls);
-      y += 45;
+      y += 40;
     }
     const width = 765;
     const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {

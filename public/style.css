@@ -2612,6 +2612,24 @@ body.attract #buildTag {
   cursor: default !important;
 }
 
+.planetary-flight {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 10000;
+  cursor: none;
+  touch-action: none;
+}
+.planetary-flight canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.planetary-travel :is(#hud, #view canvas.overlay, .objective-panel, .planetary-hint, #buildTag) {
+  opacity: var(--planetary-hud);
+  pointer-events: none;
+}
 .planetary-hint,
 .planetary-overview {
   font: 600 clamp(13px, 1.65vh, 20px)/1.35 'EmpireAtWar-Medium', 'Segoe UI', sans-serif;
