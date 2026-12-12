@@ -553,7 +553,11 @@ export class Mind extends Reason {
     this.sees = sees;
     const w = world;
     this.friends = w.units.filter(u => !u.dead && u.side >= 0 && w.ally(u.side, side) && !u.bomber);
-    this.foes = w.units.filter(u => !u.dead && u.side >= 0 && !w.ally(u.side, side) && !u.bomber && !u.inside);
+    // the neutral side is no one's enemy (its native wildlife aside, as in world.enemy): FoC's first mission starts its
+    // prisoners neutral, and counting them as Zann's force made the Empire want to retreat and run Burn_Units_Land
+    this.foes = w.units.filter(
+      u => !u.dead && u.side >= 0 && !w.ally(u.side, side) && (u.side !== w.wild || !!u.squad?.native) && !u.bomber && !u.inside
+    );
     const weigh = (u, att) => power(u) * (att ? 1 - (1 - Math.max(0, Math.min(1, u.health / (u.maxHealth || 1)))) * att : 1);
     this.weigh = weigh;
     const sum = (list, c, att = 0, types = null) => list.reduce((n, u) => n + (inCats(u, c) && named(u, types) ? weigh(u, att) : 0), 0);

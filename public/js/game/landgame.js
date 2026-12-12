@@ -985,6 +985,9 @@ export class LandGame {
               q = await world.spawn(o.type.name, o.pos[0], o.pos[1], o.rot[2] * DEG, owner < 0 ? world.wild : owner);
             if (q) {
               startHealth(q.mates || [q], o);
+              // the engine keeps a unit the map places on its own (no company, no team) out of its AI's free store, so
+              // no free-store service or plan ever moves it: only scripts and its own targeting do (Kessel's Dark Troopers)
+              if (!o.type.has('Company_Units') && !beh(o.type).has('TEAM')) for (const m of q.mates || [q]) m.loose = true;
               world.mapObjects.set(mapIndex, q.mates || [q]);
               for (const member of q.mates || [q]) member.mapIndex = mapIndex;
             }
@@ -1362,6 +1365,7 @@ export class LandGame {
                           !s.members[0].flies &&
                           !s.aiPlan &&
                           !s.noAI &&
+                          !s.loose &&
                           !s.mine &&
                           !s.busy &&
                           !s.pending &&

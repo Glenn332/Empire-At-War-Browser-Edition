@@ -453,6 +453,7 @@ class Commander {
         !q.arriving &&
         !q.native &&
         !q.noAI &&
+        !q.loose &&
         !q.members[0].inside &&
         !q.members[0].flies
     );
