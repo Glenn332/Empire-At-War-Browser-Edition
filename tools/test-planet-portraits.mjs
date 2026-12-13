@@ -4,12 +4,16 @@ import * as THREE from 'three';
 import { openGame } from './megfs.mjs';
 import { effectInfo, selectEffectTechnique, effectLOD } from '../public/js/fxo.js';
 import { GalacticModelFade } from '../public/js/game/galacticfade.js';
-const mod = process.argv.indexOf('--mod'),
-  archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
+const mod = process.argv.indexOf('--mod');
+const install = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
+const baseArchive = openGame(install);
+const archive = mod < 0 ? baseArchive : openGame(install, [process.argv[mod + 1]]);
 globalThis.fetch = async input => {
-  const path = String(input),
-    key = archive.resolve(decodeURIComponent(path.replace(/^asset\//, ''))),
-    bytes = key && archive.read(key);
+  // Shader selection compares the active asset with the unmodified install.
+  const request = new URL(input, 'http://localhost/');
+  const files = request.searchParams.has('base') ? baseArchive : archive;
+  const key = files.resolve(decodeURIComponent(request.pathname.replace(/^\/asset\//, '')));
+  const bytes = key && files.read(key);
   return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
 };
 const { loadALO } = await import('../public/js/alo.js'),
