@@ -145,6 +145,25 @@ export class GroundTactics {
     return fallback;
   }
 
+  // Try one short move off the congested route before abandoning a post.
+  sidestep(team, goal, now) {
+    const leader = team.lead;
+    const world = this.shooter.world;
+    const direction = bearing(leader, goal);
+    const flank = this.command.flank(team);
+    for (const turn of [1.25, -1.25, 2.1, -2.1]) {
+      const spot = offset(leader, direction + flank * turn, 48);
+      if (!this.open(leader, spot) || !world.clear(leader.x, leader.y, spot.x, spot.y, footMask(leader))) continue;
+      const duration = Math.min(3, 48 / leader.speed + 0.3);
+      if (!this.shooter.send(leader.squad, spot.x, spot.y, null, duration)) continue;
+      team.route = null;
+      team.reassigned = true;
+      team.moveAt = now + duration;
+      return true;
+    }
+    return false;
+  }
+
   regroup(team, goal, now) {
     if (!goal || now < team.swapAt) return;
     team.swapAt = now + 3;
@@ -238,6 +257,29 @@ export class GroundTactics {
     return false;
   }
 
+  // A loaded carrier bypasses ordinary driving. Retry the drop once after
+  // a short detour, then let the riders walk if the route stays blocked.
+  delivering(vehicle, state, trip, now) {
+    const shooter = this.shooter;
+    if (now >= trip.unloadAt || distance(vehicle, trip.drop) <= 85) return false;
+    if (trip.resumeAt) {
+      if (now < trip.resumeAt && shooter.destOf(vehicle)) return true;
+      trip.resumeAt = 0;
+      trip.last = { x: vehicle.x, y: vehicle.y, time: now };
+      return shooter.vorder(vehicle.squad, trip.drop.x, trip.drop.y) !== false;
+    }
+    if (!shooter.destOf(vehicle)) return false;
+    if (!trip.last || distance(vehicle, trip.last) > 14) {
+      trip.last = { x: vehicle.x, y: vehicle.y, time: now };
+    }
+    if (now - trip.last.time < 5) return true;
+    if (trip.retried) return false;
+    trip.retried = true;
+    if (!this.steer(vehicle, vehicle.heading + state.sign * 1.8, 70, state)) return false;
+    trip.resumeAt = now + Math.min(3, 70 / vehicle.speed + 0.4);
+    return true;
+  }
+
   ferry(vehicle, state, now, threatened) {
     const shooter = this.shooter;
     const world = shooter.world;
@@ -247,7 +289,8 @@ export class GroundTactics {
     const passengers = trip?.passengers;
     if (passengers) for (const squad of passengers) if (!vehicle.holds.includes(squad)) passengers.delete(squad);
     if (passengers?.size) {
-      if (!threatened && now < trip.unloadAt && distance(vehicle, trip.drop) > 85 && shooter.destOf(vehicle)) return;
+      if (!threatened && !trip.unloading && this.delivering(vehicle, state, trip, now)) return;
+      trip.unloading = true;
       if (!canExit(world, vehicle)) {
         if (now >= state.routeAt) {
           this.steer(vehicle, vehicle.heading + Math.PI / 2, 70, state);
@@ -280,7 +323,10 @@ export class GroundTactics {
     }
     if (!boarded.size) return;
     const unloadAt = now + Math.min(35, distance(vehicle, drop) / vehicle.speed * 2 + 5);
-    this.trips.set(vehicle, { passengers: boarded, drop, unloadAt });
+    this.trips.set(vehicle, {
+      passengers: boarded, drop, unloadAt, last: { x: vehicle.x, y: vehicle.y, time: now },
+      resumeAt: 0, retried: false, unloading: false
+    });
     shooter.vorder(vehicle.squad, drop.x, drop.y);
   }
 

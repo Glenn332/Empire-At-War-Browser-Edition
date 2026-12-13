@@ -14,6 +14,7 @@ export class GroundCommand {
     this.losses = new Map();
     this.groups = new Map();
     this.vehicleGroups = new Map();
+    this.blockedEscorts = new WeakMap();
   }
 
   lost(unit) {
@@ -202,10 +203,12 @@ export class GroundCommand {
     const groups = [];
     for (const { vehicle, role } of vehicles) {
       const old = previous.get(vehicle);
+      const blocked = this.blockedEscorts.get(vehicle);
       let chosen = null;
       let best = Infinity;
       for (const team of eligible) {
         if (this.groups.has(team)) continue;
+        if (blocked?.post === team.post && blocked.until > shooter.world.time) continue;
         const kept = old?.post === team.post && old.teams.includes(team);
         const separation = distance(team.lead, vehicle);
         if (separation > (kept ? 900 : 600)) continue;
@@ -300,6 +303,7 @@ export class GroundCommand {
       if (shooter.vorder(vehicle.squad, spot.x, spot.y) !== false) return true;
     }
     // A formation on a foot-only route must never hold up its escort.
+    this.blockedEscorts.set(vehicle, { post: group.post, until: now + 12 });
     this.vehicleGroups.delete(vehicle);
     for (const member of group.teams) this.groups.delete(member);
     return false;

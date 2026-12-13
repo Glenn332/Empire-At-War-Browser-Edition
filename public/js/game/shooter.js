@@ -2650,6 +2650,10 @@ export class Shooter {
         continue;
       }
       if (!modeOf(L) && now >= T.moveAt) {
+        if (dest && dist > hold && now - T.sAt >= STALL.still / 2 && T.sidestepAt !== T.sAt) {
+          T.sidestepAt = T.sAt;
+          if (this.tactics.sidestep(T, goal, now)) continue;
+        }
         T.moveAt = now + (there ? 2 : 1.5);
         if (!there && (T.reassigned || !dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
           const b = this.boundTo(L, goal.x, goal.y, T);

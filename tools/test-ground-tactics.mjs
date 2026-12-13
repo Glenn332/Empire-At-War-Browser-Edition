@@ -325,5 +325,77 @@ function scenario(count) {
   assert.equal(command.plans.get(0), previous);
 }
 
+{
+  const { shooter, world, spawn, orders } = fixture();
+  const carrier = spawn(false, { slots: 1, holds: [], accepts: new Set(['INFANTRY']), ports: 0 });
+  shooter.carriers.set(carrier.type, true);
+  const rider = spawn(true);
+  world.points.push({ side: 1, x: 850, y: 250 });
+  shooter.drivers();
+  carrier.x += 20;
+  world.time += 5;
+  shooter.drivers();
+  assert.equal(orders.length, 1);
+  world.time += 5;
+  shooter.drivers();
+  assert.equal(rider.inside, carrier);
+  assert.notEqual(orders.at(-1).y, 250);
+  world.time += 3;
+  shooter.drivers();
+  assert.equal(orders.at(-1).x, 850);
+  world.time += 5;
+  world.isOpen = () => false;
+  shooter.drivers();
+  assert.equal(rider.inside, carrier);
+  world.isOpen = () => true;
+  world.time += 2;
+  shooter.drivers();
+  assert.equal(rider.inside, null);
+  assert.equal(orders.at(-1).x, 50);
+}
+
+{
+  const { shooter, world, command, orders } = scenario(1);
+  command.update();
+  const team = shooter.teams[0];
+  const leader = team.lead;
+  team.sx = leader.x;
+  team.sy = leader.y;
+  const objective = team.post;
+  team.spot = objective;
+  leader.path = [objective];
+  world.time += 8;
+  leader.squad.held = {};
+  shooter.march();
+  assert.equal(orders.length, 0);
+  leader.squad.held = null;
+  shooter.march();
+  assert.equal(orders.length, 1);
+  assert.ok(Math.abs(orders[0].y - leader.y) > 30);
+  world.time += 2;
+  shooter.march();
+  assert.ok(orders.at(-1).x > leader.x + 100);
+  world.time += 6;
+  shooter.march();
+  assert.ok(team.avoid.has(objective));
+}
+
+{
+  const { command, spawn, world } = scenario(1);
+  const vehicle = spawn(false);
+  command.update();
+  assert.ok(command.vehicleGroups.has(vehicle));
+  world.reaches = () => false;
+  assert.equal(command.follow(vehicle, {}, world.time), false);
+  world.time += 2;
+  command.update();
+  assert.equal(command.vehicleGroups.has(vehicle), false);
+  world.time += 12;
+  world.reaches = () => true;
+  command.update();
+  assert.ok(command.vehicleGroups.has(vehicle));
+}
+
+console.log('Blocked routes, delayed exits, escort retries and player control passed');
 console.log('Commander priorities, reserves, reinforcement timing and temporary groups passed');
 console.log('Land Battlefront contacts, cover, evasion, squad progress, crew control, vehicle spacing and transport passed');
