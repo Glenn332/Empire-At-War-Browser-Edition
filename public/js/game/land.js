@@ -808,6 +808,30 @@ export const incomeSplit = inc => {
 };
 export const landHealth = (type, none) => type.num('Tactical_Health', none) * db.constants.num('Object_Max_Health_Multiplier_Land', 1);
 
+const unitNames = v =>
+  String(v || '')
+    .split(/[\s,|]+/)
+    .filter(Boolean)
+    .map(x => x.toUpperCase());
+
+// Every Force_Healing_Ability of a land object, structure or unit. The engine ticks the ability on whatever object
+// carries it: a hero with a small Heal_Range and itself in Applicable_Unit_Types heals itself (Force Restoration).
+export const landHeals = type =>
+  (type.sub ? type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : []).map(a => ({
+    style: a.val('Activation_Style'),
+    range: a.num('Heal_Range', 0),
+    amount: a.num('Heal_Amount', 0),
+    percent: a.num('Heal_Percent', 0),
+    every: Math.max(0.2, a.num('Heal_Interval_In_Secs', 1)),
+    single: !/^(no|false)$/i.test(a.val('Single_Target_Heal', 'Yes').trim()),
+    timer: 0,
+    cats: unitNames(a.val('Applicable_Unit_Categories')),
+    types: unitNames(a.val('Applicable_Unit_Types')),
+    excluded: unitNames(a.val('Excluded_Unit_Types')),
+    sfx: a.val('SFXEvent_Target_Affected'),
+    fx: a.val('Target_Particle_Effect')
+  }));
+
 export class LandSquad {
   constructor(world, type, side, extra = {}) {
     this.world = world;
@@ -3128,31 +3152,7 @@ export class LandWorld {
           }
         : null,
       isBase: /COMMAND.?CENTER|PALACE/i.test(type.name),
-      heals: (type.sub ? type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : []).map(a => ({
-        style: a.val('Activation_Style'),
-        range: a.num('Heal_Range', 0),
-        amount: a.num('Heal_Amount', 0),
-        percent: a.num('Heal_Percent', 0),
-        every: Math.max(0.2, a.num('Heal_Interval_In_Secs', 1)),
-        timer: 0,
-        cats: a
-          .val('Applicable_Unit_Categories')
-          .split(/[\s,|]+/)
-          .filter(Boolean)
-          .map(x => x.toUpperCase()),
-        types: a
-          .val('Applicable_Unit_Types')
-          .split(/[\s,|]+/)
-          .filter(Boolean)
-          .map(x => x.toUpperCase()),
-        excluded: a
-          .val('Excluded_Unit_Types')
-          .split(/[\s,|]+/)
-          .filter(Boolean)
-          .map(x => x.toUpperCase()),
-        sfx: a.val('SFXEvent_Target_Affected'),
-        fx: a.val('Target_Particle_Effect')
-      }))
+      heals: landHeals(type)
     });
     this.arm(u, type, side, () => 1);
     if (!u.weapon) this.armHardPoints(u, type, inst);
@@ -4024,6 +4024,49 @@ export class LandWorld {
   // shares it with the owner's team, Full_Amount_To_Everyone gives each of them the whole amount (every stock FoC
   // stream), else it is divided - Split_Favors_Owner keeps Owner_Income_Percentage for the owner and the allies
   // divide the rest. A stream with no split tag at all keeps the earlier rule (base buildings pay the team).
+  // Force_Healing_Ability ticks, for structures and units alike. Each tick picks the allied, hurt, applicable objects
+  // within Heal_Range (the healer itself included); Single_Target_Heal mends only the least healthy one, otherwise all.
+  // With no range the healer mends itself.
+  tickHeals(u, dt) {
+    for (const h of u.heals) {
+      if (!runsAutomatically(h.style, 'land', HEAL_DEFAULT_STYLE)) continue;
+      if ((h.timer += dt) < h.every) continue;
+      if (u.noForce > this.time) {
+        h.timer = h.every;
+        continue;
+      }
+      h.timer -= h.every;
+      if (!(h.range > 0)) {
+        if (u.health < u.maxHealth) u.health = Math.min(u.maxHealth, u.health + h.amount + u.maxHealth * h.percent);
+        continue;
+      }
+      let worst = null,
+        wf = 1;
+      const all = h.single === false ? [] : null;
+      for (const o of this.units) {
+        if (o.dead || o.inside || o.structure || !this.ally(o.side, u.side) || !(o.health > 0) || o.health >= o.maxHealth) continue;
+        if ((o.x - u.x) ** 2 + (o.y - u.y) ** 2 > h.range * h.range) continue;
+        const name = o.type.name.toUpperCase();
+        if (h.excluded.includes(name)) continue;
+        if (h.cats.length || h.types.length) {
+          const mask = (o.type._catMask ??= o.type.str('CategoryMask').toUpperCase().split(/[\s|,]+/));
+          if (!h.cats.some(c => mask.includes(c)) && !h.types.includes(name)) continue;
+        }
+        if (all) all.push(o);
+        const f = o.health / o.maxHealth;
+        if (f < wf) {
+          wf = f;
+          worst = o;
+        }
+      }
+      for (const o of all || (worst ? [worst] : [])) {
+        o.health = Math.min(o.maxHealth, o.health + h.amount + o.maxHealth * h.percent);
+        if (this.onFx) this.onFx(h.fx, o.x, o.y, o.z + o.aimZ);
+        if (this.onSound) this.onSound(h.sfx, o.x, o.y, u.side, o);
+      }
+    }
+  }
+
   incomeShares(u) {
     const inc = u.income,
       team = this.teamSides(u.side);
@@ -4073,7 +4116,11 @@ export class LandWorld {
       this.losingTeamBonus(0.5);
     }
     for (const u of this.units) {
-      if (!u.structure || u.dead || u.side < 0) continue;
+      if (u.dead || u.side < 0) continue;
+      if (!u.structure) {
+        if (u.heals && !u.inside) this.tickHeals(u, dt);
+        continue;
+      }
       // a map structure of the wild side (neutral or hostile) earns for no one
       if (u.income && u.side < this.wild && !this.shooter && !(u.income.skirmish && this.campaign) && (u.income.timer += dt) >= u.income.every) {
         u.income.timer -= u.income.every;
@@ -4083,45 +4130,7 @@ export class LandWorld {
           if (this.earned) this.earned[s] += g;
         }
       }
-      for (const h of u.heals || []) {
-        if (!runsAutomatically(h.style, 'land', HEAL_DEFAULT_STYLE)) continue;
-        if ((h.timer += dt) < h.every) continue;
-        if (u.noForce > this.time) {
-          h.timer = h.every;
-          continue;
-        }
-        h.timer -= h.every;
-        if (!(h.range > 0)) {
-          if (u.health < u.maxHealth) u.health = Math.min(u.maxHealth, u.health + h.amount + u.maxHealth * h.percent);
-          continue;
-        }
-        let worst = null,
-          wf = 1;
-        for (const o of this.units) {
-          if (o.dead || o.structure || !this.ally(o.side, u.side) || o.health >= o.maxHealth) continue;
-          if ((o.x - u.x) ** 2 + (o.y - u.y) ** 2 > h.range * h.range) continue;
-          const name = o.type.name.toUpperCase(),
-            mask = o.type
-              .str('CategoryMask')
-              .toUpperCase()
-              .split(/[\s|,]+/);
-          if (
-            h.excluded.includes(name) ||
-            ((h.cats.length || h.types.length) && !h.cats.some(c => mask.includes(c)) && !h.types.includes(name))
-          )
-            continue;
-          const f = o.health / o.maxHealth;
-          if (f < wf) {
-            wf = f;
-            worst = o;
-          }
-        }
-        if (worst) {
-          worst.health = Math.min(worst.maxHealth, worst.health + h.amount + worst.maxHealth * h.percent);
-          if (this.onFx) this.onFx(h.fx, worst.x, worst.y, worst.z + worst.aimZ);
-          if (this.onSound) this.onSound(h.sfx, worst.x, worst.y, u.side, worst);
-        }
-      }
+      if (u.heals) this.tickHeals(u, dt);
     }
     this.queues.forEach((qs, side) => {
       for (const list of [qs.units, qs.upgrades]) {
@@ -4726,6 +4735,8 @@ export class LandWorld {
         const span = inst.box ? Math.max(inst.box.max.x - inst.box.min.x, inst.box.max.y - inst.box.min.y) * holder.scale.x : Infinity;
         u.need = this.needOf(t.str('MovementClass'), walksAsFoot || span <= CELL ? 1 : 2);
         u.abilityKinds = new Set();
+        u.heals = landHeals(t);
+        if (!u.heals.length) u.heals = undefined;
         u.needsDeploy = landAbilities(t).some(d => d.kind === 'DEPLOY');
         u.stopTurn = t.num('Stopped_Rate_Of_Turn', 0) > 0 ? t.num('Stopped_Rate_Of_Turn', 0) * LOGIC_FPS * DEG : u.turn;
         {
