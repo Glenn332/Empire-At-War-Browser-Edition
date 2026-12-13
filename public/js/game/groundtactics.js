@@ -1,4 +1,5 @@
 import { canExit, canGarrison, putInside, ungarrison } from './landbase.js';
+import { GroundCommand } from './groundcommand.js';
 import { CAT } from './projflight.js';
 
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
@@ -14,6 +15,7 @@ const ready = ability => !ability.active && !(ability.cooldown > 0);
 export class GroundTactics {
   constructor(shooter) {
     this.shooter = shooter;
+    this.command = new GroundCommand(shooter);
     this.reports = new Map();
     this.hazards = [];
     this.traffic = [];
@@ -160,7 +162,7 @@ export class GroundTactics {
       if (state.mode === 'fight' && (member === anchor || index % 2 !== team.phase || !advance)) continue;
       if (!advance && team.post && distance(member, team.post) <= (team.post.radius || 100) * 0.65) continue;
       if (now < state.followAt || shooter.destOf(member)) continue;
-      const side = (team.n % 2 ? 1 : -1) * (index % 2 ? 1 : -1);
+      const side = this.command.flank(team) * (index % 2 ? 1 : -1);
       const length = Math.min(95, distance(member, goal));
       if (length < 20) continue;
       const destination = advance ? offset(member, bearing(member, goal) + side * 0.56, length) :
@@ -289,25 +291,6 @@ export class GroundTactics {
     this.trips.delete(vehicle);
   }
 
-  // Use the nearby squad's current objective to pick a support position
-  // alongside its route, leaving room for the formation in the middle.
-  escort(vehicle) {
-    let nearest = null;
-    let gap = 450;
-    for (const team of this.shooter.teams) {
-      if (team.side !== vehicle.side || !team.post || team.lead.dead) continue;
-      const separation = distance(team.lead, vehicle);
-      if (separation >= gap) continue;
-      gap = separation;
-      nearest = team;
-    }
-    if (!nearest) return null;
-    const direction = bearing(nearest.lead, nearest.post);
-    const side = nearest.n % 2 ? 1 : -1;
-    const position = offset(nearest.lead, direction + side * 0.6, Math.min(140, distance(nearest.lead, nearest.post)));
-    return this.shooter.world.clear(vehicle.x, vehicle.y, position.x, position.y, vehicle.need) ? position : null;
-  }
-
   drive(vehicle, state, now) {
     const shooter = this.shooter;
     const world = shooter.world;
@@ -350,6 +333,7 @@ export class GroundTactics {
       return;
     }
     if (!visible || !range) {
+      if (this.command.follow(vehicle, state, now)) return;
       if (state.later) {
         const [x, y] = state.later;
         state.later = null;
@@ -358,8 +342,7 @@ export class GroundTactics {
       }
       if (!destination && !vehicle.setup && !squad.aiPlan && now >= state.routeAt) {
         state.routeAt = now + 4;
-        const escort = role === 'light' || role === 'walker';
-        const goal = (escort && !shooter.shelterOf(vehicle) && this.escort(vehicle)) || shooter.objective(vehicle);
+        const goal = shooter.objective(vehicle);
         const spot = goal && world.nearestOpen(goal.x, goal.y, vehicle.need);
         if (spot && distance(spot, vehicle) > 50) shooter.vorder(squad, spot.x, spot.y);
       }

@@ -216,4 +216,114 @@ function fixture() {
   assert.equal(calls.length, 2);
 }
 
+function scenario(count) {
+  const match = fixture();
+  const { world, shooter, spawn } = match;
+  const base = { x: 150, y: 210, side: 0, reinforce: true };
+  const near = { x: 1050, y: 230, side: 1, reinforce: true };
+  const far = { x: 1750, y: 300, side: 1, reinforce: true };
+  world.points.push(base, near, far);
+  shooter.points = side => world.points.filter(post => post.side === side && post.reinforce);
+  shooter.ticketStart = 100;
+  shooter.tickets = [100, 100];
+  for (let i = 0; i < count; i++) {
+    const lead = spawn(true, { x: 200 + i * 40 });
+    shooter.teams.push({ n: i + 1, side: 0, lead, mates: [lead] });
+  }
+  return { ...match, base, near, far, command: shooter.tactics.command };
+}
+
+{
+  const { command, shooter, near, base } = scenario(6);
+  command.update();
+  const plan = command.plans.get(0);
+  assert.equal(plan.primary, near);
+  assert.equal(plan.reserve.post, base);
+  assert.ok(shooter.teams.filter(team => team.post === near).length >= 2);
+  base.taker = 1;
+  command.update();
+  assert.ok(shooter.teams.filter(team => team.post === base).length >= 3);
+  assert.equal(plan.reserve.role, 'defend');
+  assert.equal(command.plans.get(0).priority, base);
+  base.taker = -1;
+  shooter.tickets[0] = 15;
+  command.update();
+  assert.equal(command.plans.get(0).reserve, null);
+  assert.ok(shooter.teams.every(team => team.post === near));
+}
+
+{
+  const { command, shooter, near, far, world } = scenario(6);
+  command.update();
+  world.time += 13;
+  for (let i = 0; i < 3; i++) command.lost({ x: near.x, y: near.y, side: 0 });
+  command.update();
+  const plan = command.plans.get(0);
+  assert.equal(plan.primary, far);
+  assert.equal(plan.regroup, true);
+  assert.ok(shooter.teams.every(team => team.post !== near));
+  shooter.respawns = [[24, 25, 26]];
+  command.update();
+  assert.equal(command.plans.get(0).regroup, false);
+  world.planetary = { cutOff: () => true };
+  command.update();
+  assert.equal(command.plans.get(0).regroup, true);
+  world.time += 20;
+  command.update();
+  assert.equal(command.plans.get(0).regroup, false);
+}
+
+{
+  const { command, shooter, spawn, near, orders, world } = scenario(2);
+  const vehicle = spawn(false, { x: 80 });
+  command.update();
+  const group = command.vehicleGroups.get(vehicle);
+  assert.equal(group.post, near);
+  assert.equal(group.teams.length, 2);
+  assert.equal(command.flank(group.teams[0]), -command.flank(group.teams[1]));
+  shooter.drivers();
+  assert.equal(orders[0].squad, vehicle.squad);
+  assert.ok(orders[0].x < near.x);
+  vehicle.squad.held = {};
+  command.update();
+  assert.equal(command.groups.size, 0);
+  world.time += 3;
+  shooter.drivers();
+  assert.equal(orders.length, 1);
+  vehicle.squad.held = null;
+  command.update();
+  assert.equal(command.groups.size, 2);
+  vehicle.squad.crew.in.remote = {};
+  command.update();
+  assert.equal(command.groups.size, 0);
+}
+
+{
+  const { command, shooter, spawn, world, near, base } = scenario(3);
+  const walker = spawn(false, { x: 60, speed: 35, v: 30 });
+  walker.type.str = key => key === 'MovementClass' ? 'Walker' : '';
+  command.update();
+  const group = command.vehicleGroups.get(walker);
+  const team = group.teams[0];
+  const waypoint = { x: team.lead.x + 260, y: team.lead.y };
+  assert.equal(command.advance(team, team.lead, waypoint).x, team.lead.x + 120);
+  walker.v = 0;
+  assert.equal(command.advance(team, team.lead, waypoint), waypoint);
+  world.reaches = () => false;
+  assert.equal(command.follow(walker, {}, world.time), false);
+  assert.equal(command.vehicleGroups.size, 0);
+  assert.equal(command.groups.size, 0);
+  const forward = { x: 900, y: 200, side: 0 };
+  assert.equal(command.spawnPoint(0, [base, forward]), forward);
+  near.side = 0;
+  base.taker = 1;
+  command.update();
+  assert.equal(command.spawnPoint(0, [base, forward]), base);
+  shooter.netClient = true;
+  const previous = command.plans.get(0);
+  command.update();
+  assert.equal(command.plans.get(0), previous);
+}
+
+console.log('Commander priorities, reserves, reinforcement timing and temporary groups passed');
 console.log('Land Battlefront contacts, cover, evasion, squad progress, crew control, vehicle spacing and transport passed');

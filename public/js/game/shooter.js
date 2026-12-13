@@ -196,7 +196,7 @@ const REACH = 1600,
     normal: { cover: 0.6, aim: 1, react: [0.25, 0.6] },
     hard: { cover: 0.85, aim: 0.7, react: [0.18, 0.4] }
   },
-  TEAM = { size: 4, join: 450, tick: 2, bound: 260, slot: 24, follow: 45, guard: 350, look: 300, reroute: 80, routeAge: 12, offRoute: 140 },
+  TEAM = { size: 4, join: 450, tick: 2, bound: 260, slot: 24, follow: 45, look: 300, reroute: 80, routeAge: 12, offRoute: 140 },
   SUPP = { near: 26, add: 0.3, decay: 2.5, cover: 0.55, aim: 2 },
   ACC = { base: 0.012, tSpeed: 60, own: 40, settle: 0.35, settleT: 2.5 },
   VEH = { bail: 0.2 },
@@ -2496,107 +2496,21 @@ export class Shooter {
       T.mates.length = 0;
     }
     this.teams = this.teams.filter(T => T.mates.length > 0);
-    for (let s = 0; s < this.game.factions.length; s++) this.directSide(s);
+    this.tactics.command.update();
   }
 
-  directSide(side) {
-    const w = this.world,
-      teams = this.teams.filter(T => T.side === side);
-    if (!teams.length) return;
-    const foes = this.tactics.contacts(side, w.time).filter(contact => !contact.structure),
-      bases = this.points(side),
-      fromBase = p => bases.reduce((m, b) => Math.min(m, Math.hypot(b.x - p.x, b.y - p.y)), Infinity),
-      G = TEAM.guard,
-      asks = [];
-    for (const p of w.points) {
-      if (p.locked) continue;
-      const own = p.side >= 0 && w.ally(p.side, side),
-        taking = p.taker >= 0 && !w.ally(p.taker, side),
-        value = p.reinforce ? 1.5 : 1;
-      let threat = 0;
-      for (const e of foes) if (Math.abs(e.x - p.x) < G && Math.abs(e.y - p.y) < G && Math.hypot(e.x - p.x, e.y - p.y) < G) threat++;
-      const want = Math.min(3, 1 + Math.floor(threat / 4));
-      if (own) {
-        if (taking || threat) asks.push({ p, role: 'defend', want, score: value * 2 + threat * 0.2 + (taking ? 1 : 0) });
-      } else asks.push({ p, role: 'attack', want, score: value - fromBase(p) / 1500 });
-    }
-    asks.sort((a, b) => b.score - a.score);
-    const free = new Set(teams),
-      armor = foes.filter(contact => (contact.kind === 'VEHICLE' || contact.kind === 'AIR') && !contact.foot);
-    if (armor.length && teams.length >= 3) {
-      let hunter = null,
-        hs = 0;
-      for (const T of teams) {
-        const n = T.mates.filter(m => this.antiArmor(m)).length;
-        if (n > hs || (n === hs && n > 0 && T.role === 'hunt')) {
-          hs = n;
-          hunter = T;
-        }
-      }
-      if (hunter) {
-        let prey = hunter.prey && !hunter.prey.dead && armor.includes(hunter.prey) ? hunter.prey : null;
-        if (!prey) {
-          let bd = Infinity;
-          for (const e of armor) {
-            const d = Math.hypot(e.x - hunter.lead.x, e.y - hunter.lead.y);
-            if (d < bd) {
-              bd = d;
-              prey = e;
-            }
-          }
-        }
-        this.task(hunter, 'hunt', null, prey);
-        free.delete(hunter);
-      }
-    }
-    for (const A of asks)
-      for (const T of free)
-        if (A.want > 0 && T.post === A.p && T.role === A.role && this.canGo(T, A.p)) {
-          A.want--;
-          free.delete(T);
-        }
-    for (const A of asks)
-      while (A.want > 0 && free.size) {
-        let best = null,
-          bd = Infinity;
-        for (const T of free) {
-          if (!this.canGo(T, A.p)) continue;
-          const d = Math.hypot(T.lead.x - A.p.x, T.lead.y - A.p.y);
-          if (d < bd) {
-            bd = d;
-            best = T;
-          }
-        }
-        if (!best) break;
-        this.task(best, A.role, A.p, null);
-        free.delete(best);
-        A.want--;
-      }
-    const atk = asks.filter(A => A.role === 'attack');
-    let i = 0;
-    for (const T of free) {
-      let A = null;
-      for (let k = 0; k < atk.length && !A; k++) {
-        const c = atk[(i + k) % atk.length];
-        if (this.canGo(T, c.p)) A = c;
-      }
-      i++;
-      if (A) this.task(T, 'attack', A.p, null);
-      else {
-        const any = asks.find(c => this.canGo(T, c.p));
-        if (any) this.task(T, any.role, any.p, null);
-        else this.task(T, 'push', null, null);
-      }
-    }
-  }
-
-  task(T, role, p, prey) {
-    if (T.role === role && T.post === p && T.prey === prey) return;
-    T.role = role;
-    T.post = p;
-    T.prey = prey;
-    T.spot = null;
-    T.moveAt = 0;
+  task(team, role, post, prey) {
+    if (team.role === role && team.post === post && team.prey === prey) return;
+    team.role = role;
+    team.post = post;
+    team.prey = prey;
+    team.spot = null;
+    team.route = null;
+    team.reassigned = true;
+    team.fails = 0;
+    team.sAt = this.world.time;
+    team.moveAt = 0;
+    team.swapAt = 0;
   }
 
   goalOf(T) {
@@ -2670,9 +2584,10 @@ export class Shooter {
       const p = this.alongRoute(T, L, gx, gy, need);
       if (p) {
         if (T.role !== 'attack') return p;
-        const angle = Math.atan2(p.y - L.y, p.x - L.x) + (T.n % 2 ? 1 : -1) * Math.PI / 2;
-        const flank = { x: p.x + Math.cos(angle) * 70, y: p.y + Math.sin(angle) * 70 };
-        return w.clear(L.x, L.y, flank.x, flank.y, need) && w.clear(flank.x, flank.y, p.x, p.y, need) ? flank : p;
+        const waypoint = this.tactics.command.advance(T, L, p);
+        const angle = Math.atan2(waypoint.y - L.y, waypoint.x - L.x) + this.tactics.command.flank(T) * Math.PI / 2;
+        const flank = { x: waypoint.x + Math.cos(angle) * 70, y: waypoint.y + Math.sin(angle) * 70 };
+        return w.clear(L.x, L.y, flank.x, flank.y, need) && w.clear(flank.x, flank.y, waypoint.x, waypoint.y, need) ? flank : waypoint;
       }
     }
     const ux = (gx - L.x) / d,
@@ -2736,10 +2651,12 @@ export class Shooter {
       }
       if (!modeOf(L) && now >= T.moveAt) {
         T.moveAt = now + (there ? 2 : 1.5);
-        if (!there && (!dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
+        if (!there && (T.reassigned || !dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
           const b = this.boundTo(L, goal.x, goal.y, T);
-          if (b && this.send(L.squad, b.x, b.y, null, 0.5)) T.fails = 0;
-          else if (this.freeTrapped(L, goal)) T.fails = 0;
+          if (b && this.send(L.squad, b.x, b.y, null, 0.5)) {
+            T.fails = 0;
+            T.reassigned = false;
+          } else if (this.freeTrapped(L, goal)) T.fails = 0;
           else if (++T.fails >= STALL.fails) {
             this.giveUp(T);
             continue;
@@ -4815,6 +4732,7 @@ export class Shooter {
             else if (!u.structure && (this.dealt.get(u) || 0) > 0) this.creditAssist(u, this.dealt.get(u));
           }
           this.peerCredit(u, from, shot);
+          this.tactics.command.lost(u);
           if (u.side >= 0) this.losses[u.side] = (this.losses[u.side] || 0) + 1;
           if (this.tickets && u.side >= 0 && u.side < this.tickets.length && !u.structure)
             this.spend(u.side, u.foot ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
@@ -5590,7 +5508,7 @@ export class Shooter {
     }
     const kinds = pick.units || [pick.unit],
       t = kinds[Math.floor(Math.random() * kinds.length)],
-      p = pts[Math.floor(Math.random() * pts.length)],
+      p = this.tactics.command.spawnPoint(s, pts),
       need = t.str('MovementClass').match(/infantry/i) ? 1 : 3,
       o = this.spawnNear(p, need);
     if (!o) return false;
