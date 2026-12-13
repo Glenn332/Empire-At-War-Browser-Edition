@@ -295,4 +295,27 @@ struct VOut {
   });
 }
 
-families.push(bayProgram(true), bayProgram(false), sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
+const bayField = simple({
+  name: 'bayField',
+  match: material => !!material.userData?.bayField,
+  params: [['time', 'f']],
+  vertex: () => [['position', 3, 0]],
+  code: () => `
+struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f }
+@vertex fn vs(@location(0) position: vec3f) -> VOut {
+  return VOut(glDepth(P.proj * D.modelView * vec4f(position, 1.0)), position.xy / 0.948);
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let p = abs(v.field);
+  let edge = max(0.0, min(min(1.0 - p.x, 0.46 - p.y), (1.34 - p.x - p.y) * 0.7071));
+  let ripple = sin(v.field.x * 17.0 + D.time * 1.3) + sin(v.field.x * 31.0 - D.time);
+  let band = 0.5 + 0.5 * cos(v.field.y * 22.0 - D.time * 2.4 + ripple * 0.25);
+  let lines = sin(v.field.y * 340.0 + ripple + D.time * 3.0) * (1.0 - smoothstep(0.003, 0.015, fwidth(v.field.y)));
+  let glow = exp(-edge * 13.0) * (0.38 + 0.10 * band);
+  let veil = 0.064 + 0.028 * band + 0.012 * lines;
+  let light = vec3f(0.06, 0.43, 1.0) * (veil + glow) + vec3f(0.46, 0.9, 1.0) * (exp(-edge * 115.0) + 0.19 * exp(-abs(edge - 0.053) * 125.0));
+  return vec4f(light, 1.0);
+}`
+});
+
+families.push(bayField, bayProgram(true), bayProgram(false), sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);

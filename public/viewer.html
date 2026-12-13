@@ -226,6 +226,8 @@
           camera.updateProjectionMatrix();
         }
         controls.update();
+        const field = window.viewer.bay?.field;
+        if (field) field.material.uniforms.time.value = performance.now() / 1000;
         if (current) updateBillboards(current, camera);
         renderer.render(scene, camera);
         requestAnimationFrame(frame);

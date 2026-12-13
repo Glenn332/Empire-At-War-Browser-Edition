@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { db, spawnList } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { portalMaterial } from './bayportal.js';
+import { portalMaterial, containmentMaterial } from './bayportal.js';
 
 // Stay in model coordinates even if the ship is already banking or in hyperspace.
 function relativeMatrix(node, root) {
@@ -144,6 +144,7 @@ async function design(model, type, parts) {
     depth: result.depth,
     span: result.span,
     anchored: result.anchored,
+    membranes: containmentGeometry(result.depth),
     lining: bayLining(result.seams, result.depth)
   };
 }
@@ -168,6 +169,10 @@ export async function fitCapitalBay(model, type) {
   entrance.scale.setScalar(bay.span);
   entrance.scale.y *= bay.verticalScale || 1;
   entrance.add(new THREE.Mesh(bay.lining, deckMaterial(!!bay.depth)));
+  const field = new THREE.Mesh(bay.membranes, containmentMaterial);
+  field.name = 'Atmospheric containment';
+  field.raycast = () => {};
+  entrance.add(field);
   const fighter = carriedFighter(type);
   if (fighter) {
     const parked = await parkedFighters(fighter, bay.verticalScale);
@@ -198,6 +203,7 @@ export async function fitCapitalBay(model, type) {
   entrance.updateWorldMatrix(true, true);
   return {
     entrance,
+    field,
     depth: bay.depth,
     span: bay.span,
     anchored: bay.anchored,
@@ -217,6 +223,7 @@ export class CapitalBays {
 
   update() {
     const world = this.game.world;
+    containmentMaterial.uniforms.time.value = world.time;
     if (world.time < this.next) return;
     this.next = world.time + 0.4;
     for (const [unit, entry] of this.fitted) {
@@ -268,6 +275,22 @@ const outline = [
   [-1, 0.34],
   [-1, -0.34]
 ];
+// Fit both fields inside the trim in one draw. Keep the local position
+// centered on each opening so the shimmer follows a banking ship.
+function containmentGeometry(depth) {
+  const vertices = [];
+  const indices = [];
+  for (const z of depth ? [-0.085, -depth + 0.085] : [-0.085]) {
+    const start = vertices.length / 3;
+    for (const [x, y] of outline) vertices.push(x * 0.948, y * 0.948, z);
+    for (let i = 2; i < outline.length; i++) indices.push(start, start + i - 1, start + i);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
 const decks = new Map();
 function deckMaterial(through) {
   if (decks.has(through)) return decks.get(through);

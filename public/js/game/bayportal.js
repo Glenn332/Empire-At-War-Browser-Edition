@@ -1,5 +1,36 @@
 import * as THREE from 'three';
 
+// Add light without dimming the runway or writing a solid surface into depth.
+export const containmentMaterial = new THREE.ShaderMaterial({
+  uniforms: { time: { value: 0 } },
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  forceSinglePass: true,
+  blending: THREE.AdditiveBlending,
+  vertexShader: `
+    varying vec2 field;
+    void main() {
+      field = position.xy / 0.948;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    varying vec2 field;
+    uniform float time;
+    void main() {
+      vec2 p = abs(field);
+      float edge = max(0.0, min(min(1.0 - p.x, 0.46 - p.y), (1.34 - p.x - p.y) * 0.7071));
+      float ripple = sin(field.x * 17.0 + time * 1.3) + sin(field.x * 31.0 - time);
+      float band = 0.5 + 0.5 * cos(field.y * 22.0 - time * 2.4 + ripple * 0.25);
+      float lines = sin(field.y * 340.0 + ripple + time * 3.0) * (1.0 - smoothstep(0.003, 0.015, fwidth(field.y)));
+      float glow = exp(-edge * 13.0) * (0.38 + 0.10 * band);
+      float veil = 0.064 + 0.028 * band + 0.012 * lines;
+      vec3 light = vec3(0.06, 0.43, 1.0) * (veil + glow) + vec3(0.46, 0.9, 1.0) * (exp(-edge * 115.0) + 0.19 * exp(-abs(edge - 0.053) * 125.0));
+      gl_FragColor = vec4(light, 1.0);
+    }`
+});
+containmentMaterial.userData.bayField = true;
+
 // Project the full deck through the mouth at z = -0.105. Adding a multiple
 // of the eye in homogeneous coordinates leaves clip x, y and w unchanged.
 // Only depth changes, so parallax survives even on a very thin ship.
