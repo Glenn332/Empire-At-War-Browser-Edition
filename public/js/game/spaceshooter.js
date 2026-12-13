@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
-import { disabled, moveInside } from './boarding.js';
+import { canSee, disabled, moveInside } from './boarding.js';
 import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
@@ -2266,6 +2266,7 @@ export class SpaceShooter {
       this.foot.face = this.foot.yaw;
       this.foot.near = lift.i;
       this.foot.walker.set(this.foot.x, this.foot.y, 0, this.foot.face);
+      this.net?.boarding.start(this.foot);
     } else if (launching && lift.t >= 2 * LAUNCH.lift) {
       // Hand control back over the clear centerline. The flight step
       // continues to carry the fighter with the deck until it exits.
@@ -2346,7 +2347,7 @@ export class SpaceShooter {
     try {
       g.ui.select([]);
     } catch {}
-    if (H.ship && (!this.net || this.net.role === 'host')) this.foot.boarding = new BoardingParty(this.foot, me);
+    if (H.ship) this.foot.boarding = new BoardingParty(this.foot, me);
     this.r.cameraOverride = dt => this.footCamera(dt);
     this.setNear(Math.max(0.3, P * 0.2));
     this.lockPointer();
@@ -2357,6 +2358,7 @@ export class SpaceShooter {
     if (!this.foot) return;
     if (this.foot.boarding) {
       this.r.camera.userData.shipInterior = false;
+      this.net?.boarding.stop();
       this.foot.boarding.dispose(this.foot);
     }
     this.foot.walker.dispose();
@@ -5071,14 +5073,19 @@ export class SpaceShooter {
 
   // In a multiplayer hangar: the other players walking it carry their names over their heads.
   drawCrewNames(g) {
-    const crew = this.net && this.net.crew;
+    const crew = this.foot?.boarding ? this.net?.boarding.crew : this.net?.crew;
     if (!crew) return;
     for (const C of crew.walkers.values()) {
       if (!C.name || !C.walker.holder.visible || C.H.gone) continue;
+      if (this.foot?.boarding) {
+        const party = this.foot.boarding;
+        if (C.H !== (party.inside ? party.frame : party.deck)) continue;
+        if (party.inside && !canSee(party.plan, this.foot, C)) continue;
+      }
       const top = C.H.toWorld(C.x, C.y, C.H.F * FOOT.tall * 1.2, _fa);
       this.r.project(top.x, top.y, top.z, _s);
       if (_s.behind) continue;
-      label(g, C.name, _s.x, _s.y, { size: 11, color: COL.ally, align: 'center', spacing: 0.08 });
+      label(g, C.name, _s.x, _s.y, { size: 11, color: C.team === this.game.human.team ? COL.ally : COL.foe, align: 'center', spacing: 0.08 });
     }
   }
 

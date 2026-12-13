@@ -135,3 +135,88 @@ export function moveInside(plan, actor, x, y) {
 export function canSee(plan, from, to) {
   return trace(plan, from, to.x - from.x, to.y - from.y, 1) === 1;
 }
+
+const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
+export function accessPoint(deck, index) {
+  const slot = deck.slots[index];
+  const side = Math.sign(slot.y);
+
+  // The gap between two pad markings is clear even on short ships.
+  const neighbor = deck.slots
+    .filter(other => other.y === slot.y && other !== slot)
+    .sort((first, second) => Math.abs(first.x - slot.x) - Math.abs(second.x - slot.x))[0];
+  return { x: neighbor ? (slot.x + neighbor.x) / 2 : 0, y: side * deck.span * 0.86 };
+}
+export function makeGuard(index, terminal) {
+  return {
+    index,
+    health: 3,
+    cooldown: 1.6,
+    warning: 0,
+    x: index ? terminal.x : 10,
+    y: index ? Math.sign(terminal.y) * 5 : 0,
+    patrol: 1
+  };
+}
+
+export function shotContact(plan, foot, origin, aim, actors) {
+  let range = trace(plan, origin, aim.x, aim.y, 30);
+  let victim = null;
+  for (const guard of actors) {
+    if (guard === foot || (guard.team === foot.team && foot.team !== undefined) || !guard.health || !canSee(plan, foot, guard)) continue;
+    const along = ((guard.x - origin.x) * aim.x + (guard.y - origin.y) * aim.y) / (aim.x ** 2 + aim.y ** 2);
+    if (along < 0 || along >= range) continue;
+    const height = origin.z + aim.z * along;
+    if (height < 0 || height > 1.12 || Math.hypot(origin.x + aim.x * along - guard.x, origin.y + aim.y * along - guard.y) > 0.34) continue;
+    range = along;
+    victim = guard;
+  }
+
+  return { range, victim };
+}
+
+export function advanceGuard(plan, guard, attackers, seconds, fire) {
+  let foot = null;
+  let closest = 14;
+  for (const actor of attackers) {
+    const gap = distance(guard, actor);
+    if (actor.health && gap < closest && canSee(plan, guard, actor)) {
+      foot = actor;
+      closest = gap;
+    }
+  }
+  const visible = !!foot;
+  const destination = visible
+    ? foot
+    : guard.index
+      ? { x: guard.x, y: Math.sign(plan.terminals[guard.index].y) * (guard.patrol > 0 ? 7 : 1.4) }
+      : { x: guard.patrol > 0 ? 15 : 7, y: 0 };
+  const angle = Math.atan2(destination.y - guard.y, destination.x - guard.x);
+  const gap = distance(guard, destination);
+  const moving = gap > (visible ? 5 : 0.18);
+  if (moving) {
+    const speed = seconds * (visible ? 1.25 : 0.8);
+    moveInside(plan, guard, speed * Math.cos(angle), speed * Math.sin(angle));
+  } else if (!visible) guard.patrol *= -1;
+
+  guard.angle = angle;
+  guard.moving = moving;
+  if (!visible) {
+    guard.cooldown = 1.15;
+    guard.warning = 0;
+  } else if (guard.warning > 0) {
+    guard.warning -= seconds;
+    if (guard.warning <= 0) {
+      fire(guard, guard.aim);
+
+      for (const target of attackers)
+        if (distance(guard.aim, target) < 0.48 && canSee(plan, guard, target)) {
+          target.health = Math.max(0, target.health - 12);
+        }
+      guard.cooldown = 1.35;
+    }
+  } else if ((guard.cooldown -= seconds) <= 0) {
+    guard.warning = 0.48;
+    guard.aim = { x: foot.x, y: foot.y, z: 0.66 };
+  }
+}
