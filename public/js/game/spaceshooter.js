@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
-import { canSee, disabled, moveInside } from './boarding.js';
+import { canSee, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
 import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
@@ -757,6 +757,7 @@ export class SpaceShooter {
       }
     };
     w.damage = (t, amount, o) => {
+      if (t.isFighter && !o?.script && sheltered(t)) return;
       const me = this.me,
         from = o && o.from;
       // another player's craft (multiplayer, spacenet.js) takes damage as this player's own does
@@ -2266,7 +2267,8 @@ export class SpaceShooter {
       this.foot.face = this.foot.yaw;
       this.foot.near = lift.i;
       this.foot.walker.set(this.foot.x, this.foot.y, 0, this.foot.face);
-      this.net?.boarding.start(this.foot);
+      if (this.net) this.net.boarding.start(this.foot);
+      else this.foot.restoreTargeting = shelterFighter(fighter);
     } else if (launching && lift.t >= 2 * LAUNCH.lift) {
       // Hand control back over the clear centerline. The flight step
       // continues to carry the fighter with the deck until it exits.
@@ -2358,6 +2360,7 @@ export class SpaceShooter {
     if (!this.foot) return;
     if (this.foot.boarding) {
       this.r.camera.userData.shipInterior = false;
+      this.foot.restoreTargeting?.();
       this.net?.boarding.stop();
       this.foot.boarding.dispose(this.foot);
     }
@@ -2372,6 +2375,7 @@ export class SpaceShooter {
     if (H.ship) {
       if (H.gone) return this.leave();
       H.refresh();
+      H.showParked(this.me);
     }
     if (H.gone) {
       this.endFoot();

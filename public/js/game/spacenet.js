@@ -766,7 +766,7 @@ export class SpaceNet {
     const R = this.remote.get(peer),
       w = this.world,
       u = R && R.me;
-    if (!u || u.dead || u.id !== m.u) return;
+    if (!u || u.dead || u.id !== m.u || this.boarding.members.has(peer)) return;
     const proj = db.type(m.p);
     if (!proj) return;
     let tgt = null;

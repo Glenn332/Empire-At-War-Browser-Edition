@@ -1,6 +1,24 @@
 // The ship's own hardpoints decide which compartments are worth boarding.
 // Keep progress on the ship, independent of the pilot or a rebuilt model.
 const records = new WeakMap();
+
+// The pilot and parked craft share a life. Only the boarding encounter can
+// end it while the fighter is sheltered inside the hull.
+const parked = new WeakSet();
+export function shelterFighter(fighter) {
+  const targetable = fighter.targetableUnit;
+  parked.add(fighter);
+  fighter.targetableUnit = false;
+  return () => {
+    parked.delete(fighter);
+    fighter.targetableUnit = targetable;
+  };
+}
+
+export function sheltered(fighter) {
+  return parked.has(fighter);
+}
+
 const systems = [
   ['HARD_POINT_SHIELD_GENERATOR', 'Shields'],
   ['HARD_POINT_ENGINE', 'Propulsion'],

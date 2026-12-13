@@ -10,6 +10,7 @@ import {
   makeGuard,
   moveInside,
   sabotage,
+  shelterFighter,
   shotContact
 } from './boarding.js';
 
@@ -82,6 +83,7 @@ export class BoardingNet {
   remove(peer) {
     const member = this.members.get(peer);
     if (!member) return;
+    member.restoreTargeting();
     member.room.people.delete(member);
     this.members.delete(peer);
     if (peer !== host && member.fighter.obj) member.fighter.obj.scale.setScalar(member.scale);
@@ -130,6 +132,7 @@ export class BoardingNet {
       index,
       serial: message.serial,
       fighter,
+      restoreTargeting: shelterFighter(fighter),
       scale: fighter.obj.scale.x,
       team: fighter.player.team,
       name: local ? String(this.net.cfg.name || 'Host') : this.net.peerName(peer),

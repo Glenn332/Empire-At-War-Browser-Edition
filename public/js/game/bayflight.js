@@ -11,6 +11,7 @@ export class BayFlight {
     this.inverse = new THREE.Matrix4();
     this.previous = new THREE.Matrix4();
     this.rotation = new THREE.Quaternion();
+    this.axes = new THREE.Matrix4();
     this.previousRotation = new THREE.Quaternion();
     this.motion = new THREE.Vector3();
     this.start = new THREE.Vector3();
@@ -51,7 +52,7 @@ export class BayFlight {
     fighter.x = position.x;
     fighter.y = position.y;
     fighter.z = position.z;
-    this.rotation.copy(ship.obj.quaternion).multiply(this.previousRotation.invert());
+    this.rotation.setFromRotationMatrix(this.axes.extractRotation(ship.obj.matrix)).multiply(this.previousRotation.invert());
     pilot.q.premultiply(this.rotation).normalize();
     pilot.vel.applyQuaternion(this.rotation);
     if (pilot.cam.ready) pilot.cam.q.premultiply(this.rotation);
@@ -60,7 +61,7 @@ export class BayFlight {
 
   remember(ship) {
     this.previous.copy(this.inverse);
-    this.previousRotation.copy(ship.obj.quaternion);
+    this.previousRotation.setFromRotationMatrix(this.axes.extractRotation(ship.obj.matrix));
   }
 
   // Clip the whole step to the passage. Testing both ends of this interval

@@ -85,6 +85,13 @@ for (const direction of [1, -1]) {
     assert.ok(floor.distanceTo(expected) < 1e-6);
     assert.ok(floor.addScaledVector(deck.up, slot.rest).distanceTo(fighter) < 1e-6);
   }
+  const actual = new THREE.Vector3().copy(fighter);
+  move();
+  deck.refresh();
+  deck.showParked(fighter);
+  const drawn = new THREE.Vector3().setFromMatrixPosition(fighter.obj.matrix);
+  assert.ok(drawn.distanceTo(deck.toWorld(slot.x, slot.y, slot.rest, new THREE.Vector3())) < 1e-6);
+  assert.equal(actual.distanceTo(fighter), 0);
   pilot.board(0);
   assert.equal(pilot.state, 'foot');
   pilot.footPress('KeyE');
@@ -103,6 +110,14 @@ for (const direction of [1, -1]) {
   const relative = ship.obj.quaternion.clone().invert().multiply(pilot.q);
   assert.ok(Math.abs(new THREE.Vector3(1, 0, 0).applyQuaternion(relative).x - direction) < 1e-6);
 }
+// A network frame can update the displayed matrix without touching the simulation quaternion.
+const displayed = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.13, -0.26, 1.4));
+ship.obj.matrix.compose(ship.obj.position, displayed, ship.obj.scale);
+bay.deck.refresh();
+assert.ok(bay.deck.group.quaternion.angleTo(displayed) < 1e-6);
+flight.locate(ship, bay);
+flight.remember(ship);
+assert.ok(flight.previousRotation.angleTo(displayed) < 1e-6);
 ship.dead = true;
 assert.ok(bay.deck.gone);
 assert.equal(pilot.landPad(fighter), null);

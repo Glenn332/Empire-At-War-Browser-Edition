@@ -10,7 +10,17 @@ entrance.position.x = 60;
 entrance.scale.set(30, 18, 30);
 ship.obj.add(entrance);
 const bay = { entrance, depth: 4, span: 30, pads: [-0.64, 0, 0.64].map(offset => ({ along: -2 + offset, across: 0.6 })) };
-const fighter = team => ({ isFighter: true, player: { team, id: team }, obj: new THREE.Group(), x: 0, y: 0, z: 0, syncObj() {} });
+const fighter = team => ({
+  health: 70,
+  targetableUnit: true,
+  isFighter: true,
+  player: { team, id: team },
+  obj: new THREE.Group(),
+  x: 0,
+  y: 0,
+  z: 0,
+  syncObj() {}
+});
 const messages = new Map();
 const world = {
   units: [ship],
@@ -24,10 +34,14 @@ const world = {
   }
 };
 const pilot = {
+  world,
+  lastBy: new WeakMap(),
+  died() {},
   toEuler: SpaceShooter.prototype.toEuler,
   bayFlight: { passage: target => (target === ship ? bay : null) },
   seats: { free() {} }
 };
+SpaceShooter.prototype.hook.call(pilot);
 const network = new SpaceNet({ spaceShooter: pilot, world, setup: {} }, { role: 'host' });
 network.session = {
   send(peer, message) {
@@ -69,6 +83,9 @@ const first = join(1, 1),
   defender = join(3, 2);
 assert.equal(join(4, 1), undefined, 'no more free pads');
 assert.deepEqual([first.index, second.index, defender.index], [0, 1, 2]);
+assert.equal(second.fighter.targetableUnit, false);
+world.damage(second.fighter, 80);
+assert.equal(second.fighter.health, 70, 'outside damage cannot kill a pilot on the flight deck');
 ship.obj.position.set(45, 10, 5);
 ship.obj.rotation.z = 0.8;
 ship.obj.updateMatrix();
@@ -127,6 +144,9 @@ send(2, 'exit');
 assert.equal(second.inside, false);
 send(2, 'leave');
 assert.ok(!boarding.members.has(2));
+assert.equal(second.fighter.targetableUnit, true);
+world.damage(second.fighter, 10);
+assert.equal(second.fighter.health, 60, 'normal damage resumes on takeoff');
 send(1, 'leave', { serial: 0 });
 assert.ok(boarding.members.has(1));
 walk(1, 12);
@@ -147,7 +167,9 @@ assert.equal(replacement.health, 100);
 network.remote.delete(5);
 network.drop(5);
 assert.ok(!boarding.members.has(5));
+assert.equal(replacement.fighter.targetableUnit, true);
 ship.dead = true;
 tick(1);
 assert.equal(boarding.members.size, 0);
+assert.equal(first.fighter.targetableUnit, true);
 console.log('Shared defenders, player combat, pad allocation, team checks, timed sabotage and cleanup passed');

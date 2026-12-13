@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 const vertical = new THREE.Vector3(0, 0, 1);
+const modelTurn = new THREE.Quaternion().setFromAxisAngle(vertical, Math.PI / 2);
 const ease = fraction => THREE.MathUtils.smoothstep(fraction, 0, 1);
 const mix = THREE.MathUtils.lerp;
 
@@ -30,6 +31,7 @@ export class CapitalDeck {
     this.focus = new THREE.Vector3();
     this.view = new THREE.Quaternion();
     this.up = new THREE.Vector3();
+    this.axes = new THREE.Matrix4();
     this.inverse = new THREE.Quaternion();
     this.origin = new THREE.Vector3();
     this.attitude = new THREE.Quaternion();
@@ -46,7 +48,8 @@ export class CapitalDeck {
     // The entrance axes in model space are +Y,+Z,+X. Leave the unequal
     // aperture scales out of the walking frame so the pilot stays upright.
     group.position.copy(bay.entrance.position).applyMatrix4(ship.obj.matrix);
-    group.quaternion.copy(ship.obj.quaternion);
+    // Interpolation writes the displayed pose directly into the matrix.
+    group.quaternion.setFromRotationMatrix(this.axes.extractRotation(ship.obj.matrix));
     this.up.copy(vertical).applyQuaternion(group.quaternion);
     group.position.add(this.point.set((-bay.depth * this.span) / 2, 0, -this.H / 2).applyQuaternion(group.quaternion));
     this.inverse.copy(group.quaternion).invert();
@@ -67,6 +70,16 @@ export class CapitalDeck {
     out.y = point.y;
     out.z = point.z;
     return out;
+  }
+
+  // The local fighter and the remote carrier interpolate on different clocks.
+  // Draw the parked model at the same displayed pose as the walking surface.
+  showParked(fighter) {
+    const slot = this.slots[this.index];
+    const position = this.toWorld(slot.x, slot.y, slot.rest, this.eye);
+    const rotation = this.view.multiplyQuaternions(this.group.quaternion, this.heading).multiply(modelTurn);
+    fighter.obj.matrix.compose(position, rotation, fighter.obj.scale);
+    fighter.obj.matrixWorldNeedsUpdate = true;
   }
 
   available(fighter) {
