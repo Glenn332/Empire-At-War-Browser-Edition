@@ -239,4 +239,46 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 }`
 });
 
-families.push(sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
+const bayPortal = simple({
+  name: 'bayPortal',
+  match: material => !!material.userData?.bayPortal,
+  textures: ['map'],
+  vertex: () => [['position', 3, 0], ['uv', 2, 1], ['aColor', 3, 2]],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) tint: vec3f }
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) eye: vec3f, @location(1) local: vec3f, @location(2) tile: vec2f, @location(3) tint: vec3f
+}
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  let basis = mat3x3f(D.modelView[0].xyz, D.modelView[1].xyz, D.modelView[2].xyz);
+  o.eye = -(D.modelView[3].xyz * basis) / dot(basis[0], basis[0]);
+  o.local = i.position;
+  o.tile = i.uv;
+  o.tint = i.tint;
+  let shift = max(0.0, -i.position.z - 0.105) * 0.94 / max(0.001, o.eye.z + 0.105);
+  o.pos = glDepth(P.proj * D.modelView * vec4f(i.position + o.eye * shift, 1.0 + shift));
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  var surface = textureSample(mapT, mapS, v.tile).rgb * v.tint;
+  if (v.eye.z <= -0.045) { discard; }
+  if (v.local.z < -0.105) {
+    let p = abs(mix(v.eye.xy, v.local.xy, (v.eye.z + 0.105) / (v.eye.z - v.local.z)));
+    let edge = min(min(0.92 - p.x, 0.4232 - p.y), 1.2328 - p.x - p.y);
+    if (edge < 0.0) { discard; }
+    let haze = 0.022 + 0.22 * exp(-edge * 29.0) + 0.028 * abs(v.local.z);
+    let lamp = abs(fract((-v.local.z - 0.2) / 0.49 + 0.5) - 0.5);
+    let strip = abs(fract(v.local.x / 0.28 + 0.5) - 0.5);
+    let arch = exp(-lamp * 7.0) * smoothstep(0.05, 0.4, v.local.y);
+    let reflection = exp(-strip * 6.0) * exp(-lamp * 4.0) * smoothstep(0.37, 0.39, -v.local.y);
+    let side = smoothstep(0.69, 0.89, abs(v.local.x)) * exp(-lamp * 5.0);
+    surface *= 0.74 + 0.26 * cos(lamp * 6.283);
+    surface += vec3f(0.18, 0.55, 1.0) * haze + vec3f(0.62, 0.8, 1.0) * (0.32 * arch + 0.19 * reflection + 0.15 * side);
+  }
+  return vec4f(surface, 1.0);
+}`
+});
+
+families.push(bayPortal, sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);

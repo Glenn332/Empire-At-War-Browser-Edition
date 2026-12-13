@@ -53,7 +53,7 @@
     <script type="module">
       import * as THREE from 'three';
       import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-      import { loadModel, updateBillboards } from './js/model.js';
+      import { loadModel, updateBillboards, lighting } from './js/model.js';
       import { findFiles } from './js/vfs.js';
       import { startServiceWorker } from './js/pack.js';
       await startServiceWorker();
@@ -76,7 +76,10 @@
 
       async function show(name) {
         if (current) scene.remove(current.root);
-        const inst = await loadModel(name, { teamColor: new THREE.Color(0.8, 0.1, 0.1), showHidden: params.has('hidden') });
+        const type = ships.get(name.toUpperCase());
+        const teamColor = type ? uncolorized(type, type.list('Affiliation')[0]) : new THREE.Color(0.8, 0.1, 0.1);
+        window.viewer.bay = null;
+        const inst = await loadModel(name, { teamColor, showHidden: params.has('hidden') && !type });
         if (!inst) {
           info.textContent = 'missing ' + name;
           return;
@@ -88,7 +91,40 @@
         controls.target.copy(c);
         camera.position.set(c.x - r * 1.6, c.y - r * 1.6, c.z + r * 1.2);
         info.textContent = `${name}  bones=${inst.bones.length} meshes=${inst.meshByName.size} proxies=${inst.proxies.length} r=${r.toFixed(0)}`;
-        history.replaceState(null, '', '?model=' + name + (params.has('hidden') ? '&hidden' : ''));
+        params.set('model', name);
+        history.replaceState(null, '', '?' + params);
+        if (!params.has('bay')) return;
+        intact(inst);
+        window.viewer.attachments = type ? await attachParts(inst, type, teamColor) : [];
+        const bay = await fitCapitalBay(inst, type);
+        if (current !== inst) return;
+        if (!bay) {
+          info.textContent += ' · no suitable surface';
+          return;
+        }
+        const entrance = bay.entrance;
+        const rotation = entrance.quaternion;
+        const view = params.get('bay');
+        const wide = view === 'wide';
+        const offset = wide ? new THREE.Vector3(0.33, -0.32, 1) :
+          view === 'angle' ? new THREE.Vector3(-0.54, 0.17, 1) : new THREE.Vector3(0.1, 0.085, 1);
+        offset.applyQuaternion(rotation);
+        controls.target.copy(wide ? c : entrance.position);
+        camera.up.set(0, 1, 0).applyQuaternion(rotation);
+        if (wide) {
+          const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(rotation);
+          if (Math.abs(axis.y) < Math.abs(axis.x)) camera.up.copy(axis);
+        }
+        camera.position.copy(controls.target).addScaledVector(offset, wide ? r * 1.94 : bay.span * 2.06);
+        camera.near = Math.max(0.01, bay.span * 0.06);
+        camera.updateProjectionMatrix();
+        lighting.sunDir.value.set(-0.45, 0.65, 0.85).normalize().applyQuaternion(rotation);
+        lighting.sunColor.value.setRGB(0.68, 0.68, 0.68);
+        lighting.sunSpecular.value.setRGB(0.4, 0.4, 0.4);
+        lighting.ambient.value.setRGB(0.3, 0.32, 0.39);
+        controls.update();
+        info.textContent += bay.anchored ? ' · hangar marker' : ' · hull placement';
+        window.viewer.bay = bay;
       }
       const params = new URLSearchParams(location.search);
       const info = document.getElementById('info'),
@@ -114,9 +150,53 @@
             })
         );
       }
+      const ships = new Map();
+      let fitCapitalBay, uncolorized, intact, attachParts;
+      if (params.has('bay')) {
+        const { db, loadGameData } = await import('./js/gamedata.js');
+        ({ fitCapitalBay } = await import('./js/game/capitalbay.js'));
+        ({ uncolorized } = await import('./js/game/teamcolor.js'));
+        ({ intact, attachParts } = await import('./js/game/shipdisplay.js'));
+        await loadGameData();
+        const debris = new Set();
+        for (const type of db.types.values()) {
+          for (const row of type.tuples('Death_Clone')) {
+            for (const name of row) if (db.type(name)) debris.add(name.toUpperCase());
+          }
+        }
+        for (const type of db.types.values()) {
+          if (!/^(capital|super)/i.test(type.str('Ship_Class'))) continue;
+          const file = type.str('Space_Model_Name').split('\\').pop().toUpperCase();
+          if (!file || debris.has(type.name.toUpperCase()) || /_(D|DC)\.ALO$/i.test(file)) continue;
+          const previous = ships.get(file);
+          if (!previous || (!previous.list('Affiliation').length && type.list('Affiliation').length) ||
+              (!previous.list('HardPoints').length && type.list('HardPoints').length)) ships.set(file, type);
+        }
+        all.splice(0, all.length, ...ships.keys());
+        const views = document.createElement('div');
+        for (const [mode, label] of [['wide', 'Hull'], ['close', 'Entrance'], ['angle', 'Side view']]) {
+          const button = document.createElement('button');
+          button.textContent = label;
+          button.onclick = () => {
+            params.set('bay', mode);
+            show(params.get('model'));
+          };
+          views.append(button);
+        }
+        info.before(views);
+        addEventListener('keydown', event => {
+          if (event.code !== 'KeyH' || event.target === q) return;
+          const panel = document.getElementById('ui');
+          panel.hidden = !panel.hidden;
+        });
+        views.append(' H hides controls');
+        scene.background = new THREE.Color(0.004, 0.008, 0.017);
+        if (params.has('clean')) document.getElementById('ui').hidden = true;
+      }
       q.oninput = refresh;
       refresh();
-      show(params.get('model') || 'EV_STARDESTROYER.ALO');
+      const requested = params.get('model') || 'EV_STARDESTROYER.ALO';
+      show(params.has('bay') && !ships.has(requested.toUpperCase()) ? all[0] : requested);
 
       function frame() {
         const w = innerWidth,

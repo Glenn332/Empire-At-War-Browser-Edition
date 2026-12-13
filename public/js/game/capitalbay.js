@@ -1,0 +1,435 @@
+import * as THREE from 'three';
+import { db, spawnList } from '../gamedata.js';
+import { loadModel } from '../model.js';
+import { portalMaterial } from './bayportal.js';
+
+// Stay in model coordinates even if the ship is already banking or in hyperspace.
+function relativeMatrix(node, root) {
+  const matrix = new THREE.Matrix4();
+  for (let parent = node; parent && parent !== root; parent = parent.parent) {
+    if (parent.matrixAutoUpdate) parent.updateMatrix();
+    matrix.premultiply(parent.matrix);
+  }
+  return matrix;
+}
+
+function hullParts(model, restPose = false) {
+  const parts = [];
+  for (const group of new Set(model.meshByName.values())) {
+    if (!group.visible || group.userData.hiddenByDefault || /BLAST|GIRDER|SHADOW|COLLISION|^SHIELD$/i.test(group.name)) continue;
+    for (const mesh of group.children) {
+      if (!mesh.isMesh || !mesh.visible || !mesh.geometry.index || (!restPose && mesh.material.defines?.SKINNED)) continue;
+      const matrix = relativeMatrix(mesh, model.flat || model.root);
+      parts.push({ mesh, matrix, indices: mesh.geometry.index.array, solid: !mesh.material.transparent });
+    }
+  }
+  return parts;
+}
+
+function markers(model, type) {
+  const bays = [];
+  const obstacles = [];
+  const position = node => new THREE.Vector3().setFromMatrixPosition(relativeMatrix(node, model.root));
+  for (const name of type?.list('HardPoints') || []) {
+    const part = db.hardpoint(name);
+    if (!part) continue;
+    const bone = model.bone(part.str('Attachment_Bone')) || model.bone(part.str('Collision_Mesh')) || model.bone(part.str('Fire_Bone_A'));
+    if (!bone) continue;
+    if (part.str('Type').toUpperCase() === 'HARD_POINT_FIGHTER_BAY') bays.push(position(bone));
+    else obstacles.push(position(bone));
+  }
+  const bayName = /hang[ae]r|fighter.?bay|launch.?bay|dock.?bay/i;
+  if (!bays.length) for (const bone of model.bones) if (bayName.test(bone.name)) bays.push(position(bone));
+  return { bays, obstacles };
+}
+
+const pending = new Map();
+const cache = new WeakMap();
+let worker,
+  sequence = 0;
+
+function submit(request) {
+  if (typeof Worker === 'undefined') return import('./bayplacement.js').then(module => module.prepareBay(request));
+  if (!worker) {
+    worker = new Worker(new URL('./bayworker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }) => {
+      const job = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error) job.reject(new Error(data.error));
+      else job.resolve(data.result);
+      if (!pending.size) {
+        worker.terminate();
+        worker = null;
+      }
+    };
+    worker.onerror = event => {
+      for (const job of pending.values()) job.reject(new Error(event.message));
+      pending.clear();
+      worker.terminate();
+      worker = null;
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, { resolve, reject });
+    worker.postMessage(
+      { id, request },
+      request.parts.map(part => part.positions.buffer)
+    );
+  });
+}
+
+function rebuild(source, cut) {
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(source.attributes)) {
+    const { array, itemSize, normalized } = attribute;
+    const values = new array.constructor(array.length + (itemSize * cut.added.length) / 6);
+    values.set(array);
+    for (let i = 0, index = array.length; i < cut.added.length; i += 6) {
+      for (let component = 0; component < itemSize; component++) {
+        let value = 0;
+        for (let j = 0; j < 3; j++) value += array[cut.added[i + j] * itemSize + component] * cut.added[i + j + 3];
+        values[index++] = value;
+      }
+    }
+    geometry.setAttribute(name, new THREE.BufferAttribute(values, itemSize, normalized));
+  }
+  geometry.setIndex(new THREE.BufferAttribute(cut.indices, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+async function design(model, type, parts) {
+  const { bays, obstacles } = markers(model, type);
+  const result = await submit({
+    bounds: [model.box.min.toArray(), model.box.max.toArray()],
+    bays: bays.map(point => point.toArray()),
+    obstacles: obstacles.map(point => point.toArray()),
+    parts: parts.map(({ mesh, matrix, indices, solid }) => ({
+      positions: mesh.geometry.attributes.position.clone().applyMatrix4(matrix).array,
+      indices,
+      solid
+    }))
+  });
+  if (!result) return null;
+  const geometry = result.cuts.map((cut, index) => cut && rebuild(parts[index].mesh.geometry, cut));
+  return {
+    geometry,
+    pose: new THREE.Matrix4().fromArray(result.pose),
+    span: result.span,
+    anchored: result.anchored,
+    lining: bayLining(result.seams)
+  };
+}
+
+export async function fitCapitalBay(model, type) {
+  const parts = hullParts(model);
+  if (!parts.length) return null;
+  let variants = cache.get(model.model);
+  if (!variants) cache.set(model.model, (variants = new Map()));
+  const key = parts.map(part => part.mesh.geometry.id).join(',') + ':' + (type?.list('HardPoints') || []).join(',');
+  if (!variants.has(key)) variants.set(key, design(model, type, parts));
+  const bay = await variants.get(key);
+  if (!bay) return null;
+  const entrance = new THREE.Group();
+  entrance.name = 'Recessed hangar';
+  entrance.applyMatrix4(bay.pose);
+  entrance.scale.setScalar(bay.span);
+  entrance.add(new THREE.Mesh(bay.lining, deckMaterial()));
+  const fighter = carriedFighter(type);
+  if (fighter) for (const mesh of await parkedFighters(fighter)) entrance.add(mesh.clone());
+  const replacements = [];
+  parts.forEach(({ mesh }, index) => {
+    const geometry = bay.geometry[index];
+    if (!geometry) return;
+    const source = mesh.geometry;
+    mesh.traverse(child => {
+      if (child.geometry !== source) return;
+      replacements.push({ child, source });
+      child.geometry = geometry;
+    });
+  });
+  (model.flat || model.root).add(entrance);
+  entrance.updateWorldMatrix(true, true);
+  return {
+    entrance,
+    span: bay.span,
+    anchored: bay.anchored,
+    remove() {
+      entrance.removeFromParent();
+      for (const { child, source } of replacements) child.geometry = source;
+    }
+  };
+}
+
+export class CapitalBays {
+  constructor(game) {
+    this.game = game;
+    this.fitted = new Map();
+    this.next = 0;
+  }
+
+  update() {
+    const world = this.game.world;
+    if (world.time < this.next) return;
+    this.next = world.time + 0.4;
+    for (const [unit, entry] of this.fitted) {
+      if (unit.dead || unit.model !== entry.model) this.fitted.delete(unit);
+    }
+    for (const unit of world.units) {
+      if (
+        !unit.model ||
+        unit.dead ||
+        unit.isFighter ||
+        unit.isStation ||
+        !unit.isMobile ||
+        this.fitted.has(unit) ||
+        (unit.sizeClass !== 'CAPITAL' && unit.sizeClass !== 'SUPER' && !/^(capital|super)/i.test(unit.type.str('Ship_Class')))
+      )
+        continue;
+      const entry = { model: unit.model, bay: null };
+      this.fitted.set(unit, entry);
+      fitCapitalBay(unit.model, unit.type)
+        .then(bay => {
+          if (!bay) return;
+          if (unit.dead || this.fitted.get(unit) !== entry) return bay.remove();
+          entry.bay = bay;
+          if (unit.instList) this.game.renderer.instances?.release(unit);
+        })
+        .catch(error => console.warn('Unable to fit hangar', unit.type.name, error));
+    }
+  }
+
+  dispose() {
+    for (const [unit, entry] of this.fitted) {
+      if (!entry.bay) continue;
+      entry.bay.remove();
+      if (unit.instList) this.game.renderer.instances?.release(unit);
+    }
+    this.fitted.clear();
+  }
+}
+
+// One shared draw for the jambs, recessed deck, bulkheads and lights.
+// Coordinates use the opening half-width. The hull skin is at z = 0.
+const outline = [
+  [-0.88, -0.46],
+  [0.88, -0.46],
+  [1, -0.34],
+  [1, 0.34],
+  [0.88, 0.46],
+  [-0.88, 0.46],
+  [-1, 0.34],
+  [-1, -0.34]
+];
+let deck;
+function deckMaterial() {
+  if (deck) return deck;
+  const size = 128;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const seam = x < 2 || y < 2 || (x === 65 && y < 64) || (y === 64 && x > 64);
+      const vent = x > 72 && x < 119 && y > 10 && y < 28 && y % 4 < 2;
+      const value = seam || vent ? 118 : 226 + (((x * 331) ^ (y * 113)) % 29);
+      pixels.set([value, value, value, 255], (x + y * size) * 4);
+    }
+  const map = new THREE.DataTexture(pixels, size, size);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  deck = portalMaterial(map);
+  return deck;
+}
+
+function bayLining(seams) {
+  const vertices = [],
+    colors = [],
+    coordinates = [];
+  function panel(first, second, third, fourth, color, intensity = 1) {
+    const tint = new THREE.Color(color).multiplyScalar(intensity);
+    const width = Math.hypot(...second.map((value, index) => value - first[index])) * 6;
+    const height = Math.hypot(...fourth.map((value, index) => value - first[index])) * 6;
+    for (const point of [first, second, third, first, third, fourth]) {
+      vertices.push(...point);
+      colors.push(tint.r, tint.g, tint.b);
+    }
+    coordinates.push(0.1, 0.1, width + 0.1, 0.1, width + 0.1, height + 0.1, 0.1, 0.1, width + 0.1, height + 0.1, 0.1, height + 0.1);
+  }
+  function face(x, y, z, width, height, color, intensity) {
+    panel(
+      [x - width / 2, y - height / 2, z],
+      [x + width / 2, y - height / 2, z],
+      [x + width / 2, y + height / 2, z],
+      [x - width / 2, y + height / 2, z],
+      color,
+      intensity
+    );
+  }
+  function deckStrip(x, y, front, rear, width, color, intensity) {
+    panel([x - width / 2, y, front], [x + width / 2, y, front], [x + width / 2, y, rear], [x - width / 2, y, rear], color, intensity);
+  }
+  function ring(front, outer, rear, inner, color) {
+    for (let i = 0; i < outline.length; i++) {
+      const first = outline[i],
+        second = outline[(i + 1) % outline.length];
+      const at = (point, scale, z) => [point[0] * scale, point[1] * scale, z];
+      panel(
+        at(first, outer, front),
+        at(second, outer, front),
+        at(second, inner, rear),
+        at(first, inner, rear),
+        color,
+        i === 0 ? 1.2 : i === 4 ? 0.54 : 0.8
+      );
+    }
+  }
+  // Each cut hull edge joins its own length of reveal, including sloping armour.
+  for (let i = 0; i < seams.length; i += 6) {
+    const [x, y, z, otherX, otherY, otherZ] = seams.slice(i, i + 6);
+    panel([x, y, z], [otherX, otherY, otherZ], [otherX, otherY, -0.17], [x, y, -0.17], 0x495663);
+  }
+  ring(-0.035, 1.001, -0.058, 0.948, 0x89949e);
+  ring(-0.058, 0.948, -0.105, 0.948, 0x344354);
+  ring(-0.095, 0.948, -0.103, 0.92, 0x91dcff);
+  ring(-0.105, 0.92, -3.6, 0.92, 0x536378);
+  for (const depth of [-0.16, -0.65, -1.14, -1.63, -2.12, -2.61, -3.1, -3.54]) {
+    ring(depth, 0.924, depth, 0.88, 0x667587);
+    ring(depth, 0.88, depth - 0.025, 0.88, 0x17202b);
+    ring(depth - 0.025, 0.88, depth - 0.025, 0.924, 0x394659);
+    for (const side of [-1, 1]) {
+      face(side * 0.83, 0.31, depth + 0.003, 0.085, 0.026, 0xffac46, 2);
+      face(side * 0.897, 0.04, depth + 0.003, 0.014, 0.36, 0xc0eaff, 2);
+    }
+    for (let i = -2; i <= 2; i++) {
+      deckStrip(i * 0.28, 0.398, depth, depth - 0.082, 0.21, 0xcbeaff, 2);
+      face(i * 0.28, 0.4, depth + 0.002, 0.21, 0.014, 0xcbeaff, 2);
+    }
+  }
+  face(0, 0, -3.6, 1.84, 0.85, 0x303d50);
+  face(0, -0.089, -3.59, 0.95, 0.63, 0x131b29);
+  for (const side of [-1, 1]) {
+    face(side * 0.22, -0.102, -3.585, 0.424, 0.57, 0x526074);
+    face(side * 0.46, -0.1, -3.58, 0.012, 0.56, 0xffbd66, 1.8);
+    for (let i = 0; i < 6; i++) face(side * 0.221, -0.31 + i * 0.086, -3.578, 0.42, 0.013, 0x293447);
+    for (let i = 0; i < 4; i++) {
+      face(side * 0.638, 0.12 - i * 0.105, -3.575, 0.25, 0.085, 0x161e2a);
+      face(side * 0.638, 0.15 - i * 0.105, -3.57, 0.18, 0.009, 0x769ccb);
+    }
+  }
+  for (let i = -7; i <= 7; i++) {
+    face(i * 0.095, 0.283, -3.57, 0.09, 0.077, 0x0d1523);
+    face(i * 0.095, 0.286, -3.56, 0.072, 0.04, i % 4 === 0 ? 0x917143 : 0xcbe7fb, 1.4);
+  }
+  face(0, 0.205, -3.56, 0.84, 0.018, 0xe3f6ff, 2);
+  deckStrip(0, -0.396, -0.107, -3.6, 1.58, 0x75849a);
+  deckStrip(0, -0.395, -0.108, -3.56, 0.72, 0x4c5c71);
+  for (const side of [-1, 1]) {
+    deckStrip(side * 0.34, -0.393, -0.109, -3.56, 0.012, 0xffbc53);
+    deckStrip(side * 0.38, -0.393, -0.109, -3.56, 0.038, 0x202c3d);
+    for (let i = 0; i < 26; i++) {
+      const depth = -0.11 - i * 0.132;
+      deckStrip(side * 0.38, -0.391, depth, depth - 0.065, 0.018, 0xd3faff, 2);
+    }
+    for (let i = 0; i < 5; i++) face(side * 0.97, -0.24 + i * 0.12, -0.023, 0.018, 0.06, 0xc3ebff, 2);
+    for (const depth of [-0.85, -1.83, -2.81]) {
+      deckStrip(side * 0.606, -0.392, depth + 0.22, depth - 0.22, 0.36, 0x303b47);
+      for (const edge of [-1, 1]) deckStrip(side * 0.606, -0.39, depth + edge * 0.22, depth + edge * 0.22 - 0.02, 0.34, 0xffca70);
+    }
+  }
+  for (let i = 0; i < 11; i++) deckStrip(0, -0.392, -0.15 - i * 0.3, -0.29 - i * 0.3, 0.016, 0xe8ecf1);
+  for (let i = -6; i <= 6; i++) face(i * 0.115, -0.428, -0.022, 0.07, 0.014, 0xffb450, 1.8);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coordinates, 2));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+const parked = new WeakMap();
+const factionFighters = new Map();
+
+function carriedFighter(type) {
+  if (!type) return null;
+  const member = squadron => db.type(squadron.list('Squadron_Units')[0]);
+  const suitable = craft => craft?.str('Space_Model_Name') && /^fighter/i.test(craft.str('Ship_Class'));
+  for (const wing of spawnList(type, 0)) {
+    const craft = member(wing.type) || wing.type;
+    if (suitable(craft)) return craft;
+  }
+  const faction = type.list('Affiliation')[0]?.toUpperCase();
+  if (!faction) return null;
+  if (!factionFighters.has(faction)) {
+    const candidates = [];
+    for (const squadron of db.types.values()) {
+      if (!squadron.has('Squadron_Units') || !squadron.list('Affiliation').some(name => name.toUpperCase() === faction)) continue;
+      const craft = member(squadron);
+      if (suitable(craft) && !craft.bool('Is_Named_Hero')) candidates.push(craft);
+    }
+    factionFighters.set(faction, candidates[0]);
+  }
+  return factionFighters.get(faction);
+}
+
+function parkedFighters(type) {
+  if (!parked.has(type))
+    parked.set(
+      type,
+      buildFighters(type).catch(() => [])
+    );
+  return parked.get(type);
+}
+
+// Bake the parked craft into deck coordinates so they use the same portal
+// projection as the walls. Reuse the model's actual paint and UVs.
+async function buildFighters(type) {
+  const model = await loadModel(type.str('Space_Model_Name'));
+  if (!model) return [];
+  const center = model.box.getCenter(new THREE.Vector3());
+  const size = model.box.getSize(new THREE.Vector3());
+  const scale = 0.32 / Math.max(size.x, size.y, size.z);
+  const meshes = [];
+  const light = new THREE.Vector3(0.35, -0.5, 0.8).normalize();
+  for (const { mesh, matrix, indices, solid } of hullParts(model, true)) {
+    const map = mesh.material.uniforms?.map?.value;
+    const { uv, normal } = mesh.geometry.attributes;
+    if (!solid || !map || !uv || !normal) continue;
+    const positions = mesh.geometry.attributes.position.clone().applyMatrix4(matrix);
+    const normals = normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(relativeMatrix(mesh, model.root)));
+    const vertices = [],
+      coordinates = [],
+      colors = [],
+      triangles = [];
+    const direction = new THREE.Vector3();
+    for (const [x, z] of [
+      [-0.6, -0.85],
+      [0.6, -0.85],
+      [-0.6, -1.83],
+      [0.6, -2.81]
+    ]) {
+      const start = vertices.length / 3;
+      for (let i = 0; i < positions.count; i++) {
+        vertices.push(
+          x + (positions.getX(i) - center.x) * scale,
+          -0.383 + (positions.getZ(i) - model.box.min.z) * scale,
+          z - (positions.getY(i) - center.y) * scale
+        );
+        coordinates.push(uv.getX(i), uv.getY(i));
+        const shade = 0.34 + 0.75 * Math.max(0, direction.fromBufferAttribute(normals, i).dot(light));
+        colors.push(shade, shade, shade * 1.08);
+      }
+      for (const index of indices) triangles.push(start + index);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coordinates, 2));
+    geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setIndex(triangles);
+    meshes.push(new THREE.Mesh(geometry, portalMaterial(map)));
+  }
+  return meshes;
+}

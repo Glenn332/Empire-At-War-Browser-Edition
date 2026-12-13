@@ -1,0 +1,55 @@
+import * as THREE from 'three';
+
+// Project the full deck through the mouth at z = -0.105. Adding a multiple
+// of the eye in homogeneous coordinates leaves clip x, y and w unchanged.
+// Only depth changes, so parallax survives even on a very thin ship.
+const vertexShader = `
+attribute vec3 aColor;
+varying vec3 eye;
+varying vec3 local;
+varying vec2 tile;
+varying vec3 tint;
+void main() {
+  mat3 basis = mat3(modelViewMatrix);
+  eye = -(modelViewMatrix[3].xyz * basis) / dot(basis[0], basis[0]);
+  local = position;
+  tile = uv;
+  tint = aColor;
+  float shift = max(0.0, -position.z - 0.105) * 0.94 / max(0.001, eye.z + 0.105);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position + eye * shift, 1.0 + shift);
+}`;
+const fragmentShader = `
+uniform sampler2D map;
+varying vec3 eye;
+varying vec3 local;
+varying vec2 tile;
+varying vec3 tint;
+void main() {
+  vec3 surface = texture2D(map, tile).rgb * tint;
+  if (eye.z <= -0.045) discard;
+  if (local.z < -0.105) {
+    vec2 p = abs(mix(eye.xy, local.xy, (eye.z + 0.105) / (eye.z - local.z)));
+    float edge = min(min(0.92 - p.x, 0.4232 - p.y), 1.2328 - p.x - p.y);
+    if (edge < 0.0) discard;
+    float haze = 0.022 + 0.22 * exp(-edge * 29.0) + 0.028 * abs(local.z);
+    float lamp = abs(fract((-local.z - 0.2) / 0.49 + 0.5) - 0.5);
+    float strip = abs(fract(local.x / 0.28 + 0.5) - 0.5);
+    float arch = exp(-lamp * 7.0) * smoothstep(0.05, 0.4, local.y);
+    float reflection = exp(-strip * 6.0) * exp(-lamp * 4.0) * smoothstep(0.37, 0.39, -local.y);
+    float side = smoothstep(0.69, 0.89, abs(local.x)) * exp(-lamp * 5.0);
+    surface *= 0.74 + 0.26 * cos(lamp * 6.283);
+    surface += vec3(0.18, 0.55, 1.0) * haze + vec3(0.62, 0.8, 1.0) * (0.32 * arch + 0.19 * reflection + 0.15 * side);
+  }
+  gl_FragColor = vec4(surface, 1.0);
+}`;
+
+export function portalMaterial(map) {
+  const material = new THREE.ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    uniforms: { map: { value: map } },
+    side: THREE.DoubleSide
+  });
+  material.userData.bayPortal = true;
+  return material;
+}

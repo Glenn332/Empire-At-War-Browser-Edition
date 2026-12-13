@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CapitalBays } from './capitalbay.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
 import { addStatus, refreshMods } from './abilities.js';
@@ -554,6 +555,7 @@ export class SpaceShooter {
   constructor(game) {
     this.game = game;
     this.world = game.world;
+    this.capitalBays = new CapitalBays(game);
     this.r = game.renderer;
     this.state = 'deploy';
     this.me = null;
@@ -4030,6 +4032,7 @@ export class SpaceShooter {
     this.padStep(real);
     this.ov.frame(real);
     if (this.state === 'over') return;
+    this.capitalBays.update();
     if (!g.over && !g.endScreen && !g.paused) this.director.step(real);
     if (this.settling?.size && !g.paused) this.settle(real);
     if (g.over || g.endScreen) {
@@ -5693,6 +5696,7 @@ export class SpaceShooter {
   dispose() {
     this.finish();
     this.calm(null);
+    this.capitalBays.dispose();
     this.ov.dispose();
     this.director.dispose();
     this.unhook();
