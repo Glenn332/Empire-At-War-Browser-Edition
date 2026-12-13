@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { BoardingParty } from './boardingparty.js';
+import { disabled, moveInside } from './boarding.js';
 import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
@@ -2344,6 +2346,7 @@ export class SpaceShooter {
     try {
       g.ui.select([]);
     } catch {}
+    if (H.ship && (!this.net || this.net.role === 'host')) this.foot.boarding = new BoardingParty(this.foot, me);
     this.r.cameraOverride = dt => this.footCamera(dt);
     this.setNear(Math.max(0.3, P * 0.2));
     this.lockPointer();
@@ -2352,6 +2355,10 @@ export class SpaceShooter {
 
   endFoot() {
     if (!this.foot) return;
+    if (this.foot.boarding) {
+      this.r.camera.userData.shipInterior = false;
+      this.foot.boarding.dispose(this.foot);
+    }
     this.foot.walker.dispose();
     if (this.foot.H.ship) this.foot.H.group.removeFromParent();
     this.foot = null;
@@ -2369,8 +2376,9 @@ export class SpaceShooter {
       this.openDeploy();
       return;
     }
+    const boarding = F.boarding;
     const g = this.game,
-      P = F.P,
+      P = boarding?.inside ? 1 : F.P,
       paused = !!g.paused || !!(g.menus && g.menus.open);
     F.yaw -= this.mouse.dx * 0.0032 * CFG.sens;
     F.pitch = clamp(F.pitch + this.mouse.dy * 0.0028 * CFG.sens * (CFG.invert ? -1 : 1), -0.7, 1);
@@ -2396,23 +2404,26 @@ export class SpaceShooter {
         sy = Math.sin(F.yaw),
         mx = (cy * fw + sy * st) / Math.max(1, len),
         my = (sy * fw - cy * st) / Math.max(1, len);
-      let nx = F.x + mx * sp,
-        ny = F.y + my * sp;
-      nx = clamp(nx, -H.D / 2 + P * 0.6, H.D / 2 - P * 1.5);
-      ny = clamp(ny, -H.W / 2 + P * 0.6, H.W / 2 - P * 0.6);
-      for (const sl of H.slots) {
-        if (!sl.holder) continue;
-        const dx = nx - sl.x,
-          dy = ny - sl.y,
-          d = Math.hypot(dx, dy),
-          R = H.F * 0.42;
-        if (d < R && d > 1e-3) {
-          nx = sl.x + (dx / d) * R;
-          ny = sl.y + (dy / d) * R;
+      if (boarding?.inside) moveInside(boarding.plan, F, mx * sp, my * sp);
+      else {
+        let nx = F.x + mx * sp,
+          ny = F.y + my * sp;
+        nx = clamp(nx, -H.D / 2 + P * 0.6, H.D / 2 - P * 1.5);
+        ny = clamp(ny, -H.W / 2 + P * 0.6, H.W / 2 - P * 0.6);
+        for (const sl of H.slots) {
+          if (!sl.holder) continue;
+          const dx = nx - sl.x,
+            dy = ny - sl.y,
+            d = Math.hypot(dx, dy),
+            R = H.F * 0.42;
+          if (d < R && d > 1e-3) {
+            nx = sl.x + (dx / d) * R;
+            ny = sl.y + (dy / d) * R;
+          }
         }
+        F.x = nx;
+        F.y = ny;
       }
-      F.x = nx;
-      F.y = ny;
       const want = Math.atan2(my, mx),
         e = Math.atan2(Math.sin(want - F.face), Math.cos(want - F.face));
       F.face += e * Math.min(1, real * 10);
@@ -2427,9 +2438,15 @@ export class SpaceShooter {
     F.cool -= real;
     if (!paused && (this.mouse.l || (pad.active && pad.held[BTN.RT])) && F.cool <= 0) {
       F.cool = FOOT.every;
-      this.footFire();
+      if (boarding?.inside) {
+        if (boarding.fire(F, this)) this.tone('hit');
+      } else this.footFire();
     }
     this.stepBolts(real);
+    if (boarding?.inside) {
+      if (!paused) boarding.step(F, this, Math.min(0.1, real));
+      return;
+    }
     let near = -1,
       bd = (H.F * FOOT.reach) ** 2;
     H.slots.forEach((sl, i) => {
@@ -2518,6 +2535,7 @@ export class SpaceShooter {
     const F = this.foot,
       cam = this.r.camera;
     if (!F) return;
+    if (F.boarding?.inside) return F.boarding.camera(F, cam);
     const H = F.H,
       P = F.P,
       cy = Math.cos(F.yaw),
@@ -2562,13 +2580,24 @@ export class SpaceShooter {
   footPress(code) {
     const F = this.foot;
     if (!F) return;
-    if (code === 'KeyE') return this.board(F.near);
+    if (code === 'KeyE') return this.useFoot();
     if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
+  }
+
+  useFoot() {
+    const foot = this.foot;
+    if (!foot || this.game?.paused || this.game?.menus?.open) return;
+    if (foot.boarding?.interact(foot)) {
+      this.r.camera.userData.shipInterior = foot.boarding.inside;
+      if (!foot.boarding.inside) this.setNear(Math.max(0.3, foot.P * 0.2));
+      return;
+    }
+    this.board(foot.near);
   }
 
   board(i) {
     const F = this.foot;
-    if (!F || i < 0) {
+    if (!F || F.boarding?.inside || i < 0) {
       this.tone('empty');
       return;
     }
@@ -3117,7 +3146,7 @@ export class SpaceShooter {
         }
         if (down(BTN.A)) this.launch();
       } else if (this.state === 'foot') {
-        if (down(BTN.A)) this.board(this.foot ? this.foot.near : -1);
+        if (down(BTN.A)) this.useFoot();
         if (down(BTN.MENU)) this.leave();
         if (down(BTN.VIEW)) this.toggleHelp();
       } else if (this.state === 'fly') {
@@ -4899,15 +4928,110 @@ export class SpaceShooter {
     g.beginPath();
     g.arc(W / 2, H / 2, 2, 0, Math.PI * 2);
     g.fill();
-    if (F.near >= 0) {
+    const boarding = F.boarding;
+    const prompt = boarding?.prompt(F);
+    if (prompt) keyTip(g, this.pad.active ? 'A' : 'E', prompt, W / 2, H * 0.66, { size: 13 });
+    if (boarding?.inside) this.drawBoarding(g, W, H, F, boarding);
+    else if (!prompt && F.near >= 0) {
       const sl = F.H.slots[F.near],
         t = sl.type;
       keyTip(g, this.pad.active ? 'A' : 'E', `Board ${t ? db.t(t.str('Text_ID')) || t.name : 'craft'}`, W / 2, H * 0.64, { size: 13 });
-    } else if (F.H.ship) label(g, 'Return to your fighter  ·  Shift to run  ·  Enter for the ship list', W / 2, H - 34, { size: 10, align: 'center' });
-    else label(g, 'Walk to a fighter or bomber  \u00b7  Shift to run  \u00b7  Enter for the ship list', W / 2, H - 34, { size: 10, align: 'center' });
+    } else if (F.H.ship) {
+      if (!prompt)
+        label(g, 'Return to your fighter  ·  Shift to run  ·  Enter for the ship list', W / 2, H - 34, { size: 10, align: 'center' });
+    } else
+      label(g, 'Walk to a fighter or bomber  \u00b7  Shift to run  \u00b7  Enter for the ship list', W / 2, H - 34, {
+        size: 10,
+        align: 'center'
+      });
+    if (boarding && !boarding.inside && !prompt) {
+      const point = boarding.door.getWorldPosition(_v);
+      point.addScaledVector(F.H.up, 1.94 * F.P);
+      this.r.project(point.x, point.y, point.z, _s);
+      const visible = !_s.behind && _s.x > 0 && _s.x < this.r.width && _s.y > 0 && _s.y < this.r.height;
+      const offset = boarding.door.position;
+      const left = Math.cos(F.yaw) * (offset.y - F.y) - Math.sin(F.yaw) * (offset.x - F.x) > 0;
+      label(
+        g,
+        visible ? 'Ship access' : left ? '‹ Ship access' : 'Ship access ›',
+        visible ? (_s.x * W) / this.r.width : left ? 90 : W - 90,
+        visible ? (_s.y * H) / this.r.height : H / 2,
+        { size: 12, color: COL.own, align: 'center' }
+      );
+    }
     this.drawFeed(g, W, H);
     this.drawTickets(g);
     g.restore();
+  }
+
+  drawBoarding(g, W, H, foot, boarding) {
+    const record = boarding.record;
+    if (boarding.hurt > 0) {
+      g.strokeStyle = COL.foe;
+      g.lineWidth = boarding.hurt * 32;
+      g.strokeRect(0, 0, W, H);
+    }
+    if (boarding.hit > 0) {
+      g.strokeStyle = COL.text;
+      g.lineWidth = 2;
+      for (const x of [-1, 1])
+        for (const y of [-1, 1]) {
+          g.beginPath();
+          g.moveTo(W / 2 + x * 6, H / 2 + y * 6);
+          g.lineTo(W / 2 + x * 11, H / 2 + y * 11);
+          g.stroke();
+        }
+    }
+    const left = 32,
+      top = H - 156;
+    g.fillStyle = 'rgba(5,13,22,.86)';
+    g.fillRect(left - 12, top - 19, 240, 154);
+    label(g, boarding.hostile ? 'Sabotage' : 'Allied ship', left, top, { size: 13, color: COL.text });
+    record.targets.forEach((target, index) => {
+      const done = disabled(target);
+      label(g, index + 1 + '   ' + target.name + (done ? '  ·  Offline' : ''), left, top + 25 + index * 20, {
+        size: 11,
+        color: done ? COL.own : COL.text
+      });
+    });
+    label(g, 'Health   ' + boarding.health, left, top + 95, { size: 11, color: COL.text });
+    meter(g, left, top + 110, 205, 5, boarding.health / 100, boarding.health > 30 ? COL.own : COL.foe);
+    const middle = W - 124,
+      scale = 8;
+    g.fillStyle = 'rgba(5,13,22,.86)';
+    g.fillRect(middle - 96, top - 50, 192, 192);
+    for (const [x, y] of boarding.plan.cells) {
+      g.fillStyle = '#384955';
+      g.fillRect(middle - (y + 2) * scale, top + 110 - (x + 2) * scale, 4 * scale, 4 * scale);
+    }
+    boarding.plan.terminals.forEach((terminal, index) => {
+      label(g, String(index + 1), middle - terminal.y * scale, top + 110 - terminal.x * scale, {
+        size: 14,
+        align: 'center',
+        color: disabled(record.targets[index]) ? COL.own : '#ffba57'
+      });
+    });
+    label(g, 'Hangar', middle, top + 130, { size: 10, align: 'center', color: COL.own });
+    g.save();
+    g.translate(middle - foot.y * scale, top + 110 - foot.x * scale);
+    g.rotate(-foot.yaw);
+    g.beginPath();
+    g.moveTo(0, -7);
+    g.lineTo(-5, 5);
+    g.lineTo(5, 5);
+    g.closePath();
+    g.fillStyle = COL.text;
+    g.fill();
+    g.restore();
+    if (boarding.action) {
+      label(g, 'Sabotaging ' + record.targets[boarding.action.index].name, W / 2, H * 0.65, { align: 'center', color: COL.text });
+      meter(g, W / 2 - 90, H * 0.68, 180, 4, boarding.action.elapsed / 2, COL.own);
+    } else if (boarding.messageTime > 0 || (boarding.hostile && record.targets.every(disabled))) {
+      label(g, boarding.messageTime > 0 ? boarding.message : 'Systems offline · Return to the hangar', W / 2, H * 0.78, {
+        align: 'center',
+        color: COL.own
+      });
+    }
   }
 
   drawHitMarks(g, x, y) {

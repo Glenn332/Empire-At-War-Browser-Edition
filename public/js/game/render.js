@@ -2367,7 +2367,7 @@ export class Renderer {
     } else r.render(this.scene, cam);
     diag.lap('draw');
     if (offscreen) post.end(cam);
-    if (post.flare) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
+    if (post.flare && !cam.userData.shipInterior) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
     if (r.endFrame) r.endFrame();
     diag.lap('post');
   }
