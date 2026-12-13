@@ -448,7 +448,18 @@ export class ScriptUI {
 
   pick(clientX, clientY) {
     const scale = this.guiScale(),
-      modal = this.modal;
+      modal = this.modal,
+      frames = new Map();
+    // A shell on the command bar sits in the bar's root, which the HUD places and zooms itself (hud.js placeHudRoot):
+    // its buttons stand at left/bottom offsets from that root's bottom-left corner, in the root's zoomed units.
+    const frameOf = root => {
+      let f = frames.get(root);
+      if (!f) {
+        const box = root.getBoundingClientRect();
+        frames.set(root, (f = { left: box.left, bottom: box.bottom, zoom: root.currentCSSZoom || scale }));
+      }
+      return f;
+    };
     let best = null,
       depth = -Infinity;
     for (const rec of this.controls.values()) {
@@ -458,8 +469,9 @@ export class ScriptUI {
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const x = (shell.centered ? (clientX - shell.screenX) / scale : clientX / scale) - moved[0];
-      const y = (shell.centered ? (shell.screenY - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
+      const f = shell.centered ? null : frameOf(shell.root);
+      const x = (f ? (clientX - f.left) / f.zoom : (clientX - shell.screenX) / scale) - moved[0];
+      const y = (f ? (f.bottom - clientY) / f.zoom : (shell.screenY - clientY) / scale) - moved[1];
       for (let i = 0; i < mesh.indices.length; i += 3) {
         const a = mesh.verts[mesh.indices[i]],
           b = mesh.verts[mesh.indices[i + 1]],
