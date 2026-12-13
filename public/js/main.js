@@ -1,3 +1,4 @@
+import { skySettings } from './game/skysettings.js';
 import { tacticalIntro } from './game/tacticalintro.js';
 import { cheatsAllowed } from './game/cheats.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
@@ -3306,6 +3307,10 @@ async function boot() {
     ['optSpaceShips', 'swr-space-ships', 'spaceShooterShips', 4, 0, 20, 1, {}, 'With Battlefront mode in space on: how many corvettes and frigates each side keeps in the battle; both sides always have the same number. Missing ones arrive by hyperspace, picked from what the side can build at its station, while it has tickets left. All the way left is off.'],
     ['optSpaceCapitals', 'swr-space-capitals', 'spaceShooterCapitals', 2, 0, 10, 1, {}, 'With Battlefront mode in space on: how many capital ships (Star Destroyers, Mon Calamari cruisers and the like) each side keeps in the battle; both sides always have the same number. They come from what the stations of the side can build, at any station level. All the way left is off.'],
     ['optSpaceTickets', 'swr-space-tickets', 'spaceShooterTickets', 1200, 100, 4000, 1, {}, 'With Battlefront mode in space on: each side starts with this many tickets. Every fighter or bomber sent in to replace a lost one costs one, a corvette 3, a frigate 6, a capital ship 12 and a super capital 25. A side out of tickets with no fighters or warships left loses; destroying a station still wins as usual.'],
+    ...skySettings.map(({ input, key, flag, initial, max, label }) => [
+      input, key, flag, initial, 0, max, 1, {},
+      label + ' per side in the next Battlefront land skirmish. The host sets the limits. Capital ships take the first available map edges, followed by frigates and corvettes.'
+    ]),
     ['optShooterCap', 'swr-shooter-cap', 'shooterCap', 50, 10, 200, 1, {}, 'With Battlefront mode on: the most soldiers each side has on the field at once. Fallen soldiers respawn until a side is back at this number. Vehicles and units from buildings are not counted.'],
     ['optShooterTickets', 'swr-shooter-tickets', 'shooterTickets', 150, 50, 500, 1, { 0: 150, 1: 150 }, 'With Battlefront mode on: each side starts with this many reinforcement tickets. Every soldier lost costs one, every vehicle two, and a side holding more than half the points drains the others by one every 5 s. A side out of tickets loses.'],
     ['optShooterConquest', 'swr-shooter-conquest', 'shooterConquest', 20, 10, 50, 10, {}, 'With Battlefront mode on, in conquest land battles: each infantry company a side sends is worth its soldier count times this many tickets. Vehicles are worth one each and do not respawn.'],

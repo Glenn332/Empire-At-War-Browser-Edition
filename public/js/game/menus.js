@@ -1,3 +1,4 @@
+import { skySettings } from './skysettings.js';
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
@@ -155,6 +156,15 @@ const TWEAK_PAGES = [
     ]
   },
   {
+    name: 'Land sky',
+    groups: [{ title: 'Land skirmish only · per side', settings: skySettings }],
+    notes: [
+      'Set all four to Off for clear skies.',
+      'Warships share the available map edges.',
+      'Conquest and Planetary use their own fleets.'
+    ]
+  },
+  {
     name: 'Space',
     groups: [
       {
@@ -281,6 +291,10 @@ function tweakPage(page, index) {
       y += 31;
     }
     y += 13;
+  }
+  for (const note of page.notes || []) {
+    controls.push({ kind: 'LTEXT', id: 'IDC_TWEAK_NOTE_' + index + '_' + controls.length, note, x: 265, y, w: 450, h: 22 });
+    y += 24;
   }
   return { ...page, button: 'IDC_TWEAK_PAGE_' + index, controls, settings };
 }
@@ -1016,7 +1030,7 @@ export class Menus {
         y += 31;
       }
       extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls);
-      y += 40;
+      y += 34;
     }
     const width = 765;
     const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -1032,7 +1046,10 @@ export class Menus {
     for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
     dialog.ctl('IDC_TWEAK_PANEL').style.backgroundColor = 'rgba(0, 0, 0, 0.44)';
     const highlight = '#ffda66';
-    for (const control of extra) if (control.text) dialog.setText(control.id, control.text.toUpperCase(), highlight);
+    for (const control of extra) {
+      if (control.text) dialog.setText(control.id, control.text.toUpperCase(), highlight);
+      if (control.note) dialog.setText(control.id, control.note);
+    }
     const select = selected => {
       for (const page of pages) {
         const active = page === selected;

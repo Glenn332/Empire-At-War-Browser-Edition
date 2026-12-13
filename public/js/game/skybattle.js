@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { db } from '../gamedata.js';
+import { db, spawnList } from '../gamedata.js';
+import { skyLimits } from './skysettings.js';
 import { loadMap, skirmishMaps } from '../ted.js';
 import { preloadModels } from '../model.js';
 import { World, Team, Player, modelsForType, resetEntityIds } from './sim.js';
@@ -8,6 +9,8 @@ import { orderMove } from './orders.js';
 import { loadPrioritySets } from './priorities.js';
 import { instantRoster, shipsOf } from './instantbattle.js';
 import { shipClass } from './campaignbattle.js';
+import { spaceBattleType } from './invasion.js';
+import { shipOwner } from './galacticowner.js';
 import { LaserBatch } from './laser.js';
 import { fireSound } from './weaponswap.js';
 import { addStatus } from './abilities.js';
@@ -58,16 +61,14 @@ export const SPACE = {
   // a frigate pair in each other), so their wrecks fall clear of the battlefield's middle: each duel has its own
   // place in the space battle, `apart` space units out from the middle in one of four directions, too far for any
   // weapon or sensor to reach another (or the fighters), its ships starting `gap` of their range apart along it.
-  // The fighters (three squadrons a side, launched one every `launch` seconds and replaced when lost) fight in the
-  // space battle's middle, drawn over the battlefield's, flying out from their capital ship's hull.
-  fleet: { capitals: 1, frigates: 3 },
+  // Squadrons launch one at a time and fight over the middle of the battlefield.
   // The full battle: over an Orbital Battlefront, the space game's own battle on its whole map, fought in orbit
   // (see skymirror.js: none of its ships are drawn here), its map laid over the battlefield; `margin`: how far
   // (world units) past the battlefield a point of it still counts as over it.
-  full: { frigates: 3, capitals: 1, margin: 600 },
+  full: { margin: 600 },
   // (drawn `inset` world units inside their edge: the battlefield's edge is where the scene ends)
   duels: { apart: 3600, gap: 0.65, inset: 450 },
-  spare: { squadrons: 3, launch: 3 },
+  spare: { launch: 3 },
   // fighters dogfight this high over the battlefield (world units over the ground at its middle), well below the
   // capital ships; a fresh one dives down to it over `lowIn` seconds after launch. Only how they are drawn: the
   // space battle itself (and so every screen's) is unchanged.
@@ -277,6 +278,46 @@ export function skyFleet(faction) {
   return out;
 }
 
+function takeShips(pool, count) {
+  if (!pool.length) return [];
+  return Array.from({ length: count }, (_, index) => pool[index % pool.length].name);
+}
+
+export function skirmishSkyFleet(roster, edges, limits = skyLimits()) {
+  const capitals = takeShips(roster.capitals, Math.min(edges, limits.skyCapitals));
+  const escorts = takeShips(roster.frigates, Math.min(edges - capitals.length, limits.skyFrigates));
+  const fighters = takeShips(roster.fighters.slice(0, 2), limits.skyFighters);
+  const bombers = takeShips(roster.bombers.slice(0, 2), limits.skyBombers);
+  return { ships: capitals.concat(escorts), squads: fighters.concat(bombers) };
+}
+
+// A standalone conquest land battle has no live space scene. Only fleets
+// stationed here and their starting carrier complements can appear overhead.
+export function conquestSkyFleet(campaign, faction, edges) {
+  const ships = [];
+  const squads = [];
+  const maxSquadrons = 8;
+  const addSquad = (type, count = 1) => {
+    if (!type.has('Squadron_Units') || shipClass(type) > 1) return;
+    for (let index = 0; index < count && squads.length < maxSquadrons; index++) squads.push(type.name);
+  };
+  for (const fleet of campaign.galaxy?.fleets || []) {
+    if (fleet.planet !== campaign.planet || fleet.leg) continue;
+    for (const [name, carried, , attributes] of fleet.units) {
+      const type = db.type(name);
+      if (!type || shipOwner(attributes || {}, fleet) !== faction) continue;
+      const ship = spaceBattleType({ type, carries: carried && db.type(carried) });
+      if (ship.has('Squadron_Units')) addSquad(ship);
+      else if (ship.has('Space_Model_Name') && shipClass(ship) >= 3) {
+        ships.push(ship);
+        for (const wing of spawnList(ship, campaign.tech?.[faction] || 0)) addSquad(wing.type, wing.start);
+      }
+    }
+  }
+  ships.sort((first, second) => shipClass(second) - shipClass(first));
+  return { ships: ships.slice(0, edges).map(type => type.name), squads };
+}
+
 export class SkyBattle {
   constructor(sky) {
     this.sky = sky;
@@ -334,6 +375,29 @@ export class SkyBattle {
     const sky = this.sky,
       sides = sky.sides.slice(0, 2);
     if (sides.length < 2) throw new Error('needs two sides');
+    if (info?.disabled) {
+      this.disabled = true;
+      return;
+    }
+    const full = info ? info.full : this.wantsFull();
+    const edges = info?.edges || this.openEdges();
+    const campaign = this.game.setup.campaign;
+    const limits = campaign || full || info ? null : skyLimits(orbitalWanted(this.game.setup) ? {} : globalThis);
+    const fleetPlan = info?.plan || sides.map(({ side }) => {
+      const faction = this.game.factions[side];
+      if (full || (limits && !Object.values(limits).some(Boolean))) return { side, ships: [], squads: [] };
+      const fleet = campaign ? conquestSkyFleet(campaign, faction, edges.length) :
+        skirmishSkyFleet(skyFleet(faction), edges.length, limits);
+      return { side, ...fleet };
+    });
+    if (!full) {
+      if (!fleetPlan.some(fleet => fleet.ships.length || fleet.squads.length)) {
+        this.disabled = true;
+        if (this.net?.role === 'host') this.net.skyStart({ disabled: true });
+        return;
+      }
+      sky.configureFleet(fleetPlan);
+    }
     if (!info) {
       // any two-player space map does (its bounds and obstacles are all the World needs): the usual one, else the
       // first the install (or mod) lists
@@ -348,28 +412,7 @@ export class SkyBattle {
           }
       }
       if (!file) throw new Error('no space map');
-      const N = SPACE.fleet,
-        full = this.wantsFull(),
-        edges = this.openEdges();
-      info = {
-        seed: (Math.random() * 4294967296) >>> 0,
-        map: file,
-        full,
-        // the map edges the duels are drawn along (not the bases' own), one duel each: the capital ships' first
-        edges,
-        plan: sides.map(S => {
-          const F = skyFleet(this.game.factions[S.side]);
-          return {
-            side: S.side,
-            ships: (full
-              ? [...F.capitals.slice(0, SPACE.full.capitals), ...F.frigates.slice(0, SPACE.full.frigates)]
-              : [...F.capitals.slice(0, N.capitals), ...F.frigates.slice(0, Math.min(N.frigates, edges.length - N.capitals))]
-            ).map(t => t.name),
-            // fighter squadrons only (bombers have no warships to hunt here): the two the side flies most
-            squads: Array.from({ length: SPACE.spare.squadrons }, (_, i) => (F.fighters[i % Math.max(1, Math.min(2, F.fighters.length))] || F.bombers[0])?.name).filter(Boolean)
-          };
-        })
-      };
+      info = { seed: (Math.random() * 4294967296) >>> 0, map: file, full, edges, plan: fleetPlan };
     }
     const map = await loadMap(info.map, { teams: 2 });
     if (!map) throw new Error('no space map ' + info.map);
@@ -381,8 +424,6 @@ export class SkyBattle {
       ships: P.ships.map(n => db.type(n)).filter(Boolean),
       squads: P.squads.map(n => db.type(n)).filter(Boolean)
     }));
-    // (over an Orbital Battlefront the space battle's own fleets fight: a side need have no sky fleet of its own)
-    if (!info.full && plan.some(p => !p.ships.length)) throw new Error('a side has no warships');
     const names = new Set(),
       types = new Set();
     // (over an Orbital Battlefront none of the space battle's ships are drawn here, see skymirror.js)
@@ -425,7 +466,7 @@ export class SkyBattle {
       this.plan = plan;
       plan.forEach((p, i) => {
         const team = w.addTeam(new Team(i, this.game.factions[p.S.side])),
-          color = this.colorOf(p.S.side, p.ships[0]),
+          color = this.colorOf(p.S.side, p.ships[0] || p.squads[0]),
           player = w.addPlayer(new Player(i, team, { credits: 0, color }));
         player.popCap = 9999;
         p.player = player;
@@ -996,6 +1037,7 @@ export class SkyBattle {
 
   // ---- the frame ----
   step(dt) {
+    if (this.disabled) return;
     if (!this.ready) {
       // a client runs the host's battle once it knows it
       // (over an Orbital Battlefront, once the space game is up)
@@ -1221,37 +1263,37 @@ export class SkyBattle {
     // each side's squadrons, one at a time, flown out from its capital ship (else a frigate) to the middle; a
     // squadron launches together, then each of its fighters is a unit of its own (a one-ship squadron in the space
     // battle) that picks its own enemy, so the dogfight spreads into many chases instead of one clump
-    for (const p of this.plan) {
-      if (!p.squads.length || now < (p.squadAt || 0)) continue;
-      const alive = (p.groups ||= []).filter(G => G.some(s => !s.dead && s.fighters?.some(f => !f.dead)));
-      p.groups = alive;
-      if (alive.length >= p.squads.length) continue;
-      const home = (p.live || []).filter(l => !l.e.dead && !l.e.hyper),
-        from = (home.find(l => l.kind === 'capital') || home[0])?.e;
-      if (!from) continue;
-      p.squadAt = now + Math.round(SPACE.spare.launch / SPACE.tick);
-      const n = (p.launched = (p.launched || 0) + 1),
-        t = p.squads[n % p.squads.length],
-        members = t.has('Squadron_Units') ? t.list('Squadron_Units').map(m => db.type(m)).filter(Boolean) : [t],
-        x0 = this.O.x - p.dir * 500,
-        y0 = this.O.y + ((n % 3) - 1) * 250,
-        skyFrom = this.layer(from.x, from.y, from.z, 0, new THREE.Vector3()),
-        G = [];
-      members.forEach((m, i) => {
-        const e = this.w.spawn(m, p.player, x0 - p.dir * (i % 3) * 30, y0 + (i - (members.length - 1) / 2) * 35, p.dir > 0 ? 0 : Math.PI);
-        if (!e) return;
-        // drawn leaving the hull it came from
-        e.skyFrom = skyFrom;
-        // flown by our pilot (see pilots), not the space game's circling dogfight
-        e.direct = { throttle: 1, turn: 0, firing: false, target: null };
-        e.skyPilot = { phase: 'pick', until: 0, alt: (simRandom() - 0.5) * 2 };
-        // a fighter over a land battle goes down in a few passes, not after minutes of space dogfighting
-        for (const f of e.fighters || [e]) addStatus(this.w, f, { kind: 'SKY_PILOT', source: null, dur: Infinity, damageTaken: 1 / SPACE.pilot.toughness });
-        G.push(e);
+    for (const fleet of this.plan) {
+      if (!fleet.squads.length || now < fleet.squadAt) continue;
+      // Launch every slot before replacing losses, then replace like for like.
+      const groups = (fleet.groups ||= []);
+      const slot = groups.length < fleet.squads.length ? groups.length :
+        groups.findIndex(group => !group.some(squadron => !squadron.dead && squadron.fighters?.some(member => !member.dead)));
+      if (slot < 0) continue;
+      const home = (fleet.live || []).filter(entry => !entry.e.dead && !entry.e.hyper);
+      const from = (home.find(entry => entry.kind === 'capital') || home[0])?.e;
+      if (!from && fleet.ships.length) continue;
+      fleet.squadAt = now + Math.round(SPACE.spare.launch / SPACE.tick);
+      const launch = (fleet.launched = (fleet.launched || 0) + 1);
+      const type = fleet.squads[slot];
+      const members = type.has('Squadron_Units') ? type.list('Squadron_Units').map(name => db.type(name)).filter(Boolean) : [type];
+      const x = this.O.x - fleet.dir * 500;
+      const y = this.O.y + ((launch % 3) - 1) * 250;
+      const origin = from ? this.layer(from.x, from.y, from.z, 0, new THREE.Vector3()) : null;
+      const group = [];
+      members.forEach((member, index) => {
+        const craft = this.w.spawn(member, fleet.player, x - fleet.dir * (index % 3) * 30, y + (index - (members.length - 1) / 2) * 35, fleet.dir > 0 ? 0 : Math.PI);
+        if (!craft) return;
+        craft.skyFrom = origin;
+        craft.direct = { throttle: 1, turn: 0, firing: false, target: null };
+        craft.skyPilot = { phase: 'pick', until: 0, alt: (simRandom() - 0.5) * 2 };
+        for (const fighter of craft.fighters || [craft]) {
+          addStatus(this.w, fighter, { kind: 'SKY_PILOT', source: null, dur: Infinity, damageTaken: 1 / SPACE.pilot.toughness });
+        }
+        group.push(craft);
       });
-      if (!G.length) continue;
-      p.groups.push(G);
-      this.attack(p, G);
+      groups[slot] = group;
+      if (group.length) this.attack(fleet, group);
     }
   }
 

@@ -135,14 +135,6 @@ export function airForces(faction) {
 
 const isHero = t => /HERO/i.test(t.str('CategoryMask')) || t.bool('Is_Named_Hero');
 const costOf = t => t.num('Build_Cost_Credits', 0) || t.num('Tactical_Build_Cost_Multiplayer', 0) || 500;
-// One of a list by weight.
-const pickCheap = (list, w) => {
-  const sum = w.reduce((a, b) => a + b, 0);
-  let r = Math.random() * sum;
-  for (let i = 0; i < list.length; i++) if ((r -= w[i]) <= 0) return list[i];
-  return list[list.length - 1];
-};
-
 // The first laser a ship fires, from its own projectiles or its hardpoints.
 function laserOf(t) {
   for (const n of t.list('Projectile_Types')) {
@@ -306,20 +298,33 @@ export class SkyWar {
     this.kites = new LaserBatch(700, true, true);
     this.scene.add(this.beams.mesh, this.kites.mesh);
     this.looks = new Map();
-    this.sides = [];
-    const g = this.game;
-    for (let s = 0; s < g.factions.length; s++) {
-      const f = airForces(g.factions[s]);
-      if (f.fighters.length || f.bombers.length || f.capital) this.sides.push({ side: s, ...f });
-    }
+    this.sides = this.game.factions.map((faction, side) => ({ side, fighters: [], bombers: [] }));
     this.frame();
-    // capital ships first: fighters launch from them, a few at a time
-    if (!this.orbital) {
-      for (const S of this.sides) if (S.capital) this.capital(S);
-      for (const S of this.sides) for (let i = 0; i < SKY.perSide; i++) this.waiting.push({ S, at: i * SKY.launchGap + Math.random() });
-    }
-    // the real space battle takes over the sky once it is up (until then, or if it cannot start, the sky's own)
     this.space = new SkyBattle(this);
+  }
+
+  // The loading scene and low passes use the same ships as the host's plan.
+  // Never borrow a disabled class from the faction's general roster.
+  configureFleet(plan) {
+    for (const fleet of plan) {
+      const side = this.sides[fleet.side];
+      if (!side) continue;
+      side.capital = fleet.ships.map(name => db.type(name)).find(type => type && shipClass(type) >= 5);
+      if (side.capital) this.capital(side);
+      const wings = [];
+      for (const name of fleet.squads) {
+        const squadron = db.type(name);
+        const member = squadron?.list('Squadron_Units').map(unit => db.type(unit)).find(Boolean);
+        if (!member) continue;
+        const kind = shipClass(squadron) === 1 ? 'bomber' : 'fighter';
+        const pool = kind === 'bomber' ? side.bombers : side.fighters;
+        pool.push(member);
+        wings.push({ type: member, kind });
+      }
+      for (let index = 0; index < Math.min(SKY.perSide, wings.length * 2); index++) {
+        this.waiting.push({ side: side.side, ...wings[index % wings.length], at: index * SKY.launchGap + Math.random() });
+      }
+    }
   }
 
   // An Orbital Battlefront's sky (while its space battle is there to be in it).
@@ -397,18 +402,13 @@ export class SkyWar {
   }
 
   // A fighter launches from its side's capital ship and dives toward the battle.
-  spawn(S) {
-    const fighters = S.fighters.length > 0,
-      pool = fighters ? S.fighters : S.bombers;
-    if (!pool.length) return;
-    const type = pickCheap(pool, fighters ? S.fightersW : S.bombersW),
-      kind = S.fighters.includes(type) ? 'fighter' : 'bomber',
-      C = this.center,
-      at = this.launchPoint(S.side),
-      F = new THREE.Vector3(C.x - at.x + rand(-300, 300), C.y - at.y + rand(-300, 300), 0).normalize();
-    F.z = SKY.pitch[0];
-    F.normalize();
-    this.crafts.push(new Craft(this, S.side, type, kind, at, F));
+  spawn({ side, type, kind }) {
+    const center = this.center;
+    const origin = this.launchPoint(side);
+    const direction = new THREE.Vector3(center.x - origin.x + rand(-300, 300), center.y - origin.y + rand(-300, 300), 0).normalize();
+    direction.z = SKY.pitch[0];
+    direction.normalize();
+    this.crafts.push(new Craft(this, side, type, kind, origin, direction));
   }
 
   // The capital ships circle the battle slowly, on opposite sides and staggered, broadside to each other like two
@@ -497,7 +497,7 @@ export class SkyWar {
 
   // ---- the frame ----
   step(dt, camera) {
-    if (!(dt > 0)) return;
+    if (!(dt > 0) || this.space?.disabled) return;
     this.time += dt;
     this.cam = camera?.position;
     if (this.space?.ready && !this.handed) this.handOver();
@@ -523,8 +523,7 @@ export class SkyWar {
         this.crash(c, dt);
         if (c.gone || c.wrecked) {
           live.splice(i, 1);
-          const S = this.sides.find(s => s.side === c.side);
-          if (S) this.waiting.push({ S, at: now + rand(SKY.respawn[0], SKY.respawn[1]) });
+          if (!this.handed) this.waiting.push({ side: c.side, type: c.type, kind: c.kind, at: now + rand(SKY.respawn[0], SKY.respawn[1]) });
         }
         continue;
       }
@@ -606,7 +605,7 @@ export class SkyWar {
     }
     for (let i = this.waiting.length - 1; i >= 0; i--)
       if (now >= this.waiting[i].at) {
-        this.spawn(this.waiting[i].S);
+        this.spawn(this.waiting[i]);
         this.waiting.splice(i, 1);
       }
   }
