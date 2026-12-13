@@ -84,7 +84,7 @@ const turnBetween = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 // Where a shooter walks in its hangar, as a crew row (or null when it is not on foot).
 const footRow = (key, s, playerId, name = '') => {
   const F = s && s.state === 'foot' ? s.foot : null;
-  if (!F) return null;
+  if (!F || F.H.ship) return null;
   const r = v => Math.round(v * 100) / 100;
   return [key, r(F.x), r(F.y), r(F.face), F.moving ? 1 : F.aiming ? 2 : 0, playerId, name];
 };
@@ -1230,6 +1230,7 @@ export class SpaceNet {
       SS.launch.call(s);
     };
     s.board = i => {
+      if (s.foot?.H.ship) return SS.board.call(s, i);
       const H = this.H;
       if (!s.foot || i < 0 || !H || !H.ready(i)) {
         s.tone('empty');
@@ -1278,7 +1279,7 @@ export class SpaceNet {
     const s = this.game.spaceShooter,
       u = s && s.me;
     this.forget();
-    if (u && u === s.me && s.state === 'fly') {
+    if (u && u === s.me && (s.state === 'fly' || s.foot?.H.ship)) {
       s.died(u);
       if (!u.dead) this.world.removeUnit(u);
     }

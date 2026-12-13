@@ -164,6 +164,26 @@ function parkingCenters(length) {
   return length > 6 ? [-1.6, -length + 1.6] : [-length / 2];
 }
 
+const parkedOffsets = [
+  [-0.6, 0.64],
+  [0.6, 0.64],
+  [-0.6, 0],
+  [0.6, -0.64]
+];
+
+function deckPads(length, stocked) {
+  const pads = [];
+  for (const center of parkingCenters(length)) {
+    for (const offset of [0.64, 0, -0.64]) {
+      for (const side of [-0.6, 0.6]) {
+        const occupied = stocked && parkedOffsets.some(([across, along]) => across === side && along === offset);
+        pads.push({ across: side, along: center + offset, occupied });
+      }
+    }
+  }
+  return pads;
+}
+
 export async function fitCapitalBay(model, type) {
   const parts = hullParts(model);
   if (!parts.length) return null;
@@ -184,8 +204,8 @@ export async function fitCapitalBay(model, type) {
   field.raycast = () => {};
   entrance.add(field);
   const fighter = carriedFighter(type);
-  if (fighter) {
-    const parked = await parkedFighters(fighter, bay.verticalScale);
+  const parked = fighter ? await parkedFighters(fighter, bay.verticalScale) : [];
+  if (parked.length) {
     for (const center of bay.depth ? parkingCenters(bay.depth) : [0]) {
       for (const mesh of parked) {
         const craft = mesh.clone();
@@ -214,6 +234,7 @@ export async function fitCapitalBay(model, type) {
   return {
     entrance,
     field,
+    pads: bay.depth ? deckPads(bay.depth, parked.length > 0) : [],
     front: bay.front,
     rear: bay.rear,
     depth: bay.depth,
@@ -506,12 +527,7 @@ async function buildFighters(type, through, width) {
       triangles = [];
     const direction = new THREE.Vector3();
     for (const [x, z] of through
-      ? [
-          [-0.6, 0.64],
-          [0.6, 0.64],
-          [-0.6, 0],
-          [0.6, -0.64]
-        ]
+      ? parkedOffsets
       : [
           [-0.6, -0.85],
           [0.6, -0.85],

@@ -942,7 +942,7 @@ const GROUPS = [
       [
         'Battlefront capital ship hangars',
         P,
-        'Our own extension. Paired openings on the outer hull connect across a lit flight deck with parked fighters. Translucent blue atmospheric fields shimmer at both ends. Keep a single shielded entrance where a passage cannot fit. Inspect intact models in viewer.html?bay=wide. Pilot fighters through either side of moving ships with deck-relative flight and a low chase camera. Add landing and boarding inside these ships.'
+        'Our own extension. Paired openings on the outer hull connect across a lit flight deck with parked fighters. Translucent blue atmospheric fields shimmer at both ends. Keep a single shielded entrance where a passage cannot fit. Inspect intact models in viewer.html?bay=wide. Pilot fighters through either side of moving ships with deck-relative flight and a low chase camera. Slow down inside a through-hangar and press E to land, walk on the moving deck and reboard the same fighter. Add access to ship corridors, alternate parked fighters and shared multiplayer deck crews.'
       ],
       [
         'Battlefront mode in space battles',
