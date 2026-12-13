@@ -1,3 +1,5 @@
+import { Vector3 } from 'three';
+import { smooth } from './orbitentry.js';
 import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
@@ -20,16 +22,15 @@ import { FIGHTER } from './spaceshooter.js';
 // past the craft the eye keeps clear of the air (times the camera's distance to it), and how long (s) a dive that did
 // not happen waits before the next try
 // CLIMB: how near the ceiling (world units) and how far nose up (the flier's pitch) the climb counts, how long it
-// must be held (s), how far under the ceiling the hint and the cloud start (`hint`), how far into the cloud above
-// the ceiling takes the craft before the climb is held (`deck`, of the way: the rest is the hold), where the craft
+// must be held (s), how far under the ceiling the climb hint starts (`hint`), where the craft
 // comes out in space (space units up from the bottom limit, its nose up, and at least `inside` times the battle's
 // turn-back margin in from its edges), how high over the ground a craft from space flies (`ceil`: well over the
 // land fliers' own ceiling and over the capital ships drawn above the battlefield, room to fight up there before
-// the cloud), how far under the cloud a craft coming down from space starts (`arrive`), and how long (s) another
+// the cloud), how far below that hint a craft coming down from space starts (`arrive`), and how long (s) another
 // player's page in multiplayer waits at most for its craft to come back into its copy of the space battle (`wait`)
 
-const DIVE = { edge: 260, nose: -0.3, hint: 1100, air: 2600, clear: 1.3, retry: 2 };
-export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, deck: 0.45, ceil: 3000, arrive: 100, wait: 120 };
+const DIVE = { edge: 260, nose: -0.3, hint: 1900, air: 2900, depth: 1250, clear: 1.3, retry: 2 };
+export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, ceil: 3000, arrive: 100, wait: 120 };
 
 const CUE_CSS = `
 .orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
@@ -128,6 +129,8 @@ export class OrbitCraft {
     this.hold = 0;
     this.busy = false;
     this.cues = new Map();
+    this.plasmaBudget = 0;
+    this.plasmaOffset = new Vector3();
   }
 
   // the sky battle over the battlefield, while it copies the space battle
@@ -138,7 +141,7 @@ export class OrbitCraft {
 
   frame(dt) {
     if (this.busy || !this.link.ready || !this.battle) return this.cue(null);
-    if (this.link.inSpace) this.watchSpace();
+    if (this.link.inSpace) this.watchSpace(dt);
     else {
       this.link.entry.stop(this);
       this.watchLand(dt);
@@ -147,28 +150,60 @@ export class OrbitCraft {
 
   // ---- down ----
 
-  watchSpace() {
-    const ss = this.link.space.spaceShooter,
-      u = ss.me,
-      flying = ss.state === 'fly' && u && !u.dead && u.isFighter && !ss.lift,
-      E = this.link.entry;
+  watchSpace(seconds) {
+    const pilot = this.link.space.spaceShooter,
+      craft = pilot.me,
+      flying = pilot.state === 'fly' && craft && !craft.dead && craft.isFighter && !pilot.lift,
+      entry = this.link.entry;
+    // A map takeover can leave the surface without flying out through the deck.
+    if (entry.up > 0) entry.clearLand();
     if (!flying) {
-      E.stop(this);
-      ss.noBoost = false;
+      entry.stop(this);
+      pilot.noBoost = false;
       return this.cue(null);
     }
-    const lim = ss.flightLimits.z,
-      below = lim + (u.z || 0),
-      k = clamp((DIVE.air - below) / (DIVE.air - DIVE.edge), 0, 1),
-      eye = ss.r.camera.position;
+    const limit = pilot.flightLimits.z,
+      below = limit + (craft.z || 0),
+      progress = clamp((DIVE.air - below) / (DIVE.air - DIVE.edge), 0, 1),
+      eye = pilot.r.camera.position;
     // into the planet's air on the way down (and out of it again climbing back up)
-    if (k > 0 && E.step(this, k, Math.hypot(eye.x - u.x, eye.y - u.y, eye.z - (u.z || 0)) * DIVE.clear)) E.place(this, eye, u);
-    else E.stop(this);
+    const descent = clamp(-pilot.vel.z / Math.max(1, craft.maxSpeed), 0, 1);
+    if (progress > 0 && entry.step(this, progress, Math.hypot(eye.x - craft.x, eye.y - craft.y, eye.z - (craft.z || 0)) * DIVE.clear)) {
+      // Only a descending pilot heats up. Levelling off or pulling away cools the hull.
+      const pressure = Math.sqrt(descent);
+      entry.heat *= pressure * 1.5;
+      entry.place(this, eye, craft);
+      if (descent > 0) {
+        pilot.cam.shake = Math.max(pilot.cam.shake, entry.heat * 0.65 + smooth(0.55, 1, progress) * pressure * 0.13);
+        if (entry.heat > 0.01 && !this.link.space.paused) this.plasma(pilot, craft, entry.heat, seconds);
+      }
+    } else entry.stop(this);
     // (no boosting through the cloud: it is passed at the craft's own pace)
-    ss.noBoost = E.clouded();
+    pilot.noBoost = entry.clouded();
     // (after a dive the host turned down, a moment before asking again)
-    if (below < DIVE.edge && (u.pitch || 0) < DIVE.nose && !(performance.now() < this.retryAt)) return this.dive(ss, u);
-    this.cue(below < DIVE.hint && (u.pitch || 0) < 0.1 ? 'The planet below: dive to fight over the surface' : null, 1 - below / DIVE.hint);
+    if (below < DIVE.edge && (craft.pitch || 0) < DIVE.nose && !(performance.now() < this.retryAt)) return this.dive(pilot, craft);
+    if (below >= DIVE.hint || craft.pitch > 0.1) return this.cue(null);
+    const stage = progress < 0.5 ? 'Atmospheric entry' : 'Cloud tops';
+    this.cue(stage + ' · Dive to the surface', (DIVE.hint - below) / (DIVE.hint - DIVE.edge));
+  }
+
+  // Shed glowing air from the leading edges. The particles carry only part of the
+  // craft velocity, so the wake trails behind through turns without steering the pilot.
+  plasma(pilot, craft, heat, seconds) {
+    this.plasmaBudget += heat * 320 * seconds;
+    const size = FIGHTER.sizeOf(craft);
+    while (this.plasmaBudget >= 1) {
+      this.plasmaBudget--;
+      const angle = Math.random() * Math.PI * 2;
+      const radius = size * (0.45 + Math.random() * 0.4);
+      const offset = this.plasmaOffset.set(size * 0.25, Math.cos(angle) * radius, Math.sin(angle) * radius * 0.6).applyQuaternion(pilot.q);
+      const velocity = pilot.vel;
+      pilot.r.spawnParticle(
+        craft.x + offset.x, craft.y + offset.y, craft.z + offset.z,
+        velocity.x * 0.55 + offset.x, velocity.y * 0.55 + offset.y, velocity.z * 0.55 + offset.z,
+        size * 0.26, size * 0.5, 0.12 + Math.random() * 0.12, 1, 0.32 + Math.random() * 0.35, 0.08, heat
+      );
+    }
   }
 
   async dive(ss, u) {
@@ -222,11 +257,8 @@ export class OrbitCraft {
       u.leftSpace = true;
       ss.leave();
       this.link.space.world.removeUnit(u);
-      // down through the cloud on the land battle's side, the craft in front of the eye kept clear of it
-      this.link.entry.cloud(() => {
-        const cam = shooter.game.camera;
-        return cam && !v.dead ? Math.hypot(cam.position.x - v.x, cam.position.y - v.y, cam.position.z - (v.z || 0)) * DIVE.clear : 0;
-      });
+      // Start inside the same bank before exposing the surface camera.
+      this.fighterCloud(v, 1);
       this.link.entry.stop(this);
       this.link.goSurface();
       shooter.panel.style.display = 'none';
@@ -349,29 +381,40 @@ export class OrbitCraft {
 
   // ---- up ----
 
-  watchLand(dt) {
+  fighterCloud(craft, density) {
+    const shooter = this.link.shooter;
+    this.link.entry.rise(density, () => {
+      const eye = shooter.game.camera?.position;
+      return eye && !craft.dead ? Math.hypot(eye.x - craft.x, eye.y - craft.y, eye.z - craft.z) * DIVE.clear : 0;
+    });
+    if (craft.handling) craft.handling.noBoost = density > 0;
+  }
+
+  watchLand(seconds) {
     const shooter = this.link.shooter,
-      v = shooter.state === 'alive' && shooter.rideQ?.members?.[0];
-    if (!v || v.dead || !v.fromSpace || v.pilot !== shooter.A) {
+      craft = shooter.state === 'alive' && shooter.rideQ?.members?.[0];
+    if (!craft || craft.dead || !craft.fromSpace || craft.pilot !== shooter.A) {
       this.hold = 0;
       this.link.entry.rise(0);
       return this.cue(null);
     }
-    if (v.handling) v.handling.noBoost = this.link.entry.clouded();
-    const ceil = heightAt(shooter.world.terrain, v.x, v.y) + (v.handling?.ceil || AIR.ceil),
-      high = v.z > ceil - CLIMB.near,
+    const ceiling = heightAt(shooter.world.terrain, craft.x, craft.y) + (craft.handling?.ceil || AIR.ceil),
+      high = craft.z > ceiling - CLIMB.near,
       up = shooter.A.pitch > CLIMB.nose;
-    this.hold = high && up ? this.hold + dt : 0;
-    // (up near the ceiling the cloud deck is overhead, and climbing out goes into it: the space battle takes over in
-    // the thick of it, as the way down hands over)
-    const near = Math.max(0, Math.min(1, (v.z - (ceil - CLIMB.hint)) / CLIMB.hint));
-    this.link.entry.rise(CLIMB.deck * near + (1 - CLIMB.deck) * (this.hold / CLIMB.hold), () => {
-      const cam = shooter.game.camera;
-      return cam && !v.dead ? Math.hypot(cam.position.x - v.x, cam.position.y - v.y, cam.position.z - (v.z || 0)) * DIVE.clear : 0;
-    });
-    if (this.hold >= CLIMB.hold) return this.climb(v);
+    this.hold = high && up ? this.hold + seconds : 0;
+    // The pilot can level off inside a bank, reverse course or dive straight
+    // through. Use height above terrain so even a fast dive clears in time.
+    const distance = ceiling - CLIMB.hint - CLIMB.arrive - craft.z;
+    const density = 1 - smooth(0, DIVE.depth, distance);
+    this.fighterCloud(craft, density);
+    if (density && craft.handling) {
+      const descent = clamp(-craft.handling.vel.z / Math.max(1, craft.speed), 0, 1);
+      craft.handling.shake = Math.max(craft.handling.shake, density * Math.sqrt(descent) * 0.13);
+    }
+    if (this.hold >= CLIMB.hold) return this.climb(craft);
     if (this.hold > 0) this.cue('Climbing out to the space battle', this.hold / CLIMB.hold);
-    else this.cue(v.z > ceil - CLIMB.hint ? 'Pull up to climb back to the space battle' : null);
+    else if (density && (up || craft.z > ceiling - CLIMB.hint)) this.cue('Pull up to climb back to the space battle');
+    else this.cue(density ? 'Cloud layer · Dive to the battlefield' : null, distance / DIVE.depth);
   }
 
   climb(v) {

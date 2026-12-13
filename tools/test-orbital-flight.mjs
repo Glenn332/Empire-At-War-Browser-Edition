@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { Group, Mesh, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { Color, Group, Mesh, Vector2, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { approachProgress, diveStart, diveStep } from '../public/js/game/orbitdive.js';
+import { OrbitCraft } from '../public/js/game/orbitcraft.js';
+import { OrbitEntry } from '../public/js/game/orbitentry.js';
 import { SpaceFlight } from '../public/js/game/orbitflight.js';
 import { TroopBay } from '../public/js/game/troopbay.js';
 import { drawMap } from '../public/js/game/spacemenus.js';
@@ -58,6 +60,108 @@ for (let i = 1; i < 50; i++) {
   assert.ok(orbit.mist <= land.mist);
   assert.ok(land.distance > flightPose(progress - 0.01).distance);
   assert.ok(orbit.distance < flightPose(1 - progress + 0.01).distance);
+}
+
+// A pilot can cool off, hold altitude inside the cloud, double back and clear it.
+{
+  const pilot = {};
+  const craft = {
+    x: 10, y: 10, z: -1750, pitch: -0.8, maxSpeed: 200, speed: 200, isFighter: true,
+    pilot, fromSpace: {}, handling: { ceil: 3000, vel: new Vector3(0, 0, -180), shake: 0 }
+  };
+  const particles = [];
+  const spaceShooter = {
+    me: craft, state: 'fly', flightLimits: { z: 3200 }, q: new Quaternion(),
+    vel: new Vector3(0, 0, -180), cam: { shake: 0 },
+    r: { camera: new PerspectiveCamera(), spawnParticle: (...args) => particles.push(args) }
+  };
+  const shooter = {
+    A: pilot, rideQ: { members: [craft] }, state: 'alive', game: {},
+    world: { terrain: { size: 2, heights: new Float32Array(4).fill(100) } }
+  };
+  const link = { shooter, space: { spaceShooter } };
+  const entry = link.entry = new OrbitEntry(link);
+  const flight = new OrbitCraft(link);
+  flight.cue = () => {};
+  flight.watchSpace(0.05);
+  assert.ok(entry.heat > 0.3 && spaceShooter.cam.shake > 0);
+  assert.ok(particles.length > 0 && particles.every(values => values.every(Number.isFinite)));
+  spaceShooter.vel.z = 100;
+  flight.watchSpace(0.05);
+  assert.equal(entry.heat, 0);
+  entry.stop(flight);
+  function descend(altitude) {
+    craft.z = altitude + 100;
+    flight.watchLand(1 / 60);
+    return entry.landDepth().e;
+  }
+  assert.equal(descend(2600), 0);
+  assert.equal(craft.handling.noBoost, true);
+  const halfway = descend(1975);
+  assert.ok(halfway > 0 && halfway < 1);
+  shooter.world.time = 60;
+  entry.frame();
+  assert.equal(descend(1975), halfway);
+  assert.ok(descend(2200) < halfway);
+  assert.equal(descend(1300), 1);
+  assert.equal(craft.handling.noBoost, false);
+  assert.equal(shooter.game.fogOver, null);
+  assert.equal(descend(1975), halfway);
+  craft.dead = true;
+  flight.watchLand(0);
+  assert.equal(entry.clouded(), false);
+}
+
+// A planet off to either side arcs below the cabin and fills more of the window.
+for (const side of [-1, 1]) {
+  const entry = new OrbitEntry({ space: { spaceShooter: { r: { skyFar: 30000 } } } });
+  const eye = new Vector3(100, 200, 400);
+  const root = new Group();
+  new Group().add(root);
+  entry.planet = {
+    root, r0: 1400, base: new Quaternion(), fades: [],
+    from: { pos: new Vector3(100, side * 7000, -1800), scale: 1 }
+  };
+  let previous = 0;
+  for (let frame = 0; frame <= 100; frame++) {
+    entry.k = frame / 100;
+    entry.placePlanet(eye, eye);
+    const apparentRadius = 1400 * root.scale.x / root.position.distanceTo(eye);
+    assert.ok(apparentRadius >= previous - 1e-8 && apparentRadius < 1);
+    previous = apparentRadius;
+  }
+  assert.ok(previous > 0.99);
+  assert.equal(root.position.y, eye.y);
+}
+
+// Sweep the passenger view over a plain, a foggy map and an abrupt ridge.
+for (const fogEnd of [0, 4800]) {
+  const game = { camera: new PerspectiveCamera(70, 1, 0.3, 30000), scene: new Group() };
+  const world = { time: 0, terrain: { size: 2, heights: new Float32Array(4) } };
+  const entry = new OrbitEntry({ shooter: { game, world } });
+  entry.landDeck = { draw() {}, hide() {} };
+  entry.cloud(() => 50);
+  let previous = 0;
+  let hazyFrames = 0;
+  for (let frame = 0; frame < 480; frame++) {
+    world.time = frame / 60;
+    const altitude = Math.max(100, 2400 - world.time * 300);
+    // Fly over a ridge while looking at the same patch of ground beyond it.
+    if (frame === 121) world.terrain.heights.fill(600);
+    game.camera.position.z = altitude;
+    entry.frame();
+    const range = new Vector2(fogEnd * 0.4, fogEnd);
+    entry.landAir(new Color(), range);
+    const visibility = range.y ? Math.max(0, Math.min(1, (range.y - altitude) / (range.y - range.x))) : 1;
+    const ground = visibility * (1 - (entry.shell?.visible ? entry.shell.material.opacity : 0));
+    assert.ok(ground >= previous - 0.001 && ground - previous < 0.04, JSON.stringify({ frame, previous, ground, fogEnd }));
+    if (ground > 0.1 && ground < 0.9) hazyFrames++;
+    previous = ground;
+  }
+  assert.ok(hazyFrames > 60, JSON.stringify({ hazyFrames, fogEnd }));
+  assert.equal(previous, 1);
+  assert.equal(game.fogOver, null);
+  assert.equal(game.scene.children.length, 0);
 }
 
 const shuttle = { x: 0, y: 0, z: 0, speed: 150 };

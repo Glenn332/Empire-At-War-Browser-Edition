@@ -27,14 +27,14 @@ import { heightAt } from './terrain.js';
 // deep in the cloud, lit all round; seen from under the deck at least `below` of that, the sky's light on them), and in space how far past the air's reach anything is drawn
 // (`cut` times it: none of the space battle shows through the cloud)
 export const ENTRY = {
-  planet: { from: 0.07, to: 0.04, altitude: 2400, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
+  planet: { from: 0.40, to: 0.055, altitude: 2400, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
   haze: 0.35,
   sky: 0.3,
   cloud: 0.78,
   glow: { from: 0.25, at: 0.55, to: 0.85, most: 0.32, color: [1, 0.42, 0.14] },
-  hold: 2.5,
-  clear: 4.5,
-  low: 0.6,
+  hold: 0.75,
+  clear: 6.25,
+  low: 0.72,
   far: 90000,
   thick: 45,
   patch: 0.6,
@@ -526,7 +526,7 @@ export class OrbitEntry {
     const E = ENTRY.planet,
       r = this.ss.r,
       kk = this.k,
-      k = smooth(0, 1, kk),
+      k = smooth(0, ENTRY.cloud, kk),
       b = P.from ? smooth(0, E.reach, kk) : 1,
       below = E.from + (E.to - E.from) * k,
       R = (r.skyFar || 30000) * E.size,
@@ -537,10 +537,25 @@ export class OrbitEntry {
       P.prop.visible = b > 0 ? false : P.propSeen;
       root.visible = b > 0;
     }
-    const S = R / P.r0;
-    root.position.set(eye.x, eye.y, eye.z - D);
-    if (P.from) root.position.lerpVectors(P.from.pos, root.position, b);
-    root.scale.setScalar(P.from ? P.from.scale * Math.pow(S / P.from.scale, b) : S);
+    // Approach along an arc. A straight line between the scenery and the
+    // point below the passenger can take the globe right through the cabin.
+    if (P.from && b < 1) {
+      const direction = root.position.subVectors(P.from.pos, eye);
+      const distance = Math.max(1, direction.length());
+      const radius = Math.max(0.001, P.from.scale * P.r0);
+      const initialAngle = Math.acos(Math.min(1, Math.max(-1, -direction.z / distance)));
+      const angle = initialAngle * (1 - b);
+      const bearing = Math.atan2(direction.y, direction.x);
+      const horizon = Math.acos(Math.min(1, radius / distance));
+      const size = radius * Math.pow(R / radius, b);
+      const range = size / Math.cos(horizon + (below - horizon) * b);
+      direction.set(Math.cos(bearing) * Math.sin(angle), Math.sin(bearing) * Math.sin(angle), -Math.cos(angle));
+      root.position.multiplyScalar(range).add(eye);
+      root.scale.setScalar(size / P.r0);
+    } else {
+      root.position.set(eye.x, eye.y, eye.z - D);
+      root.scale.setScalar(R / P.r0);
+    }
     // A turn changes the direction of the next step only. Scale the angle by
     // the distance to the globe so the ground does not race past near the cloud.
     const x = craft.x - (P.previousX ?? craft.x),
@@ -596,7 +611,7 @@ export class OrbitEntry {
     this.shooter.game.fogOver = (tint, range) => this.landAir(tint, range);
   }
 
-  // A craft climbing out of the land battle: `f` of the way into the cloud above (0: under it, clear; 1: in the
+  // A fighter crossing the cloud in either direction: `f` of the way into the cloud above (0: under it, clear; 1: in the
   // thick of it, where the space battle takes over), `inner` what it keeps clear round the eye (world units).
   rise(f, inner) {
     if (this.cloudAt !== null) return;
@@ -652,8 +667,7 @@ export class OrbitEntry {
     // (still coming down through space: the land battle is not seen yet, its cloud waits)
     if (this.by) return;
     this.cloudAt += dt;
-    // (the cloud is up high: a craft coming down fast is out of its underside by `low` of the way to the ground,
-    // whatever the time)
+    // A fast shuttle catches up to the underside as it descends.
     const cam = this.shooter.game.camera,
       w = this.shooter.world,
       all = ENTRY.hold + ENTRY.clear;
@@ -661,7 +675,11 @@ export class OrbitEntry {
       const h = cam.position.z - heightAt(w.terrain, cam.position.x, cam.position.y);
       // (from the highest it has been since the hand-over: the first frames may be from before the camera got there)
       this.cloudH = Math.max(this.cloudH ?? h, h);
-      if (h < this.cloudH && this.cloudH > 0) this.cloudAt = Math.max(this.cloudAt, Math.min(1, (this.cloudH - h) / (this.cloudH * ENTRY.low)) * all);
+      if (h < this.cloudH && this.cloudH > 0) {
+        const descent = Math.min(1, (this.cloudH - h) / (this.cloudH * ENTRY.low));
+        // A ridge or a delayed position update must not clear the entire deck in one frame.
+        this.cloudAt += Math.min(dt * 0.5, Math.max(0, descent * all - this.cloudAt));
+      }
     }
     if (this.cloudAt < all) return;
     this.clearLand();
@@ -674,14 +692,16 @@ export class OrbitEntry {
       own = range.y > 0,
       far = own ? range.y : ENTRY.far,
       inner = Math.max(0, this.cloudInner?.() || 0),
-      // (the banks streaming past: more so as the cloud breaks up, gaps opening and closing)
-      wobble = 1 + ENTRY.patch * (1 + e) * (patchy(performance.now() / 1000) - 0.5),
-      end = Math.min(far, inner + ENTRY.thick * Math.pow(far / ENTRY.thick, e) * wobble),
-      start = Math.min(end * 0.9, Math.max(inner * (1 - e), (own ? range.x : far) * e * e));
+      // Keep a broad band of haze between the cabin and the ground. Restore
+      // the map's own near fog limit only after the distant terrain is visible.
+      close = Math.min(far, inner + ENTRY.thick),
+      end = close + (far - close) * e * (own ? 1 : e),
+      restore = smooth(0.65, 1, e),
+      start = Math.min(inner, close * 0.9) * (1 - restore) + (own ? range.x : far * 0.5) * restore;
     const to = own ? [tint.r, tint.g, tint.b] : ENTRY.white;
     mixInto(tint, ENTRY.white, to, e);
-    range.set(start, end);
-    this.landSky(tint, 1 - e, end);
+    range.set(Math.min(start, end - 0.001), end);
+    this.landSky(tint, 1 - e, inner + ENTRY.thick);
     // (the deck's banks: streaming past, then overhead as the craft comes out under them, thinning away)
     const cam = this.shooter.game.camera;
     if (cam && inner > 0) {
@@ -691,8 +711,8 @@ export class OrbitEntry {
     }
   }
 
-  // The land battle's sky behind the cloud: its sky is drawn ahead of time, unfogged, so a shell of the cloud's colour
-  // round the eye at the cloud's reach covers it as much as the cloud is thick (`thick`: 0 to 1; null: gone).
+  // A fading veil just outside the cabin covers the sky and terrain together.
+  // Keeping its radius fixed prevents its edge sweeping across the ground.
   landSky(tint, thick, reach) {
     const game = this.shooter.game,
       cam = game.camera;

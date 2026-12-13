@@ -14,7 +14,7 @@ import { HYPER } from './sim.js';
 // it leans with, and how far it banks (radians) in the S-turns of its way down (one way then the other, from `turns`
 // of the way down to the same short of the end), each side's windows dipping toward the planet in turn
 
-const BAY = { floor: 0.5, near: 0.3, lean: 0.25, bank: 0.42, turns: 0.12 };
+const BAY = { floor: 0.5, near: 0.3, lean: 0.11, bank: 0.065, turns: 0.12 };
 
 // The way into the atmosphere (the planet below, the air, the heat and the cloud) is the link's (see orbitentry.js):
 // the bay keeps its own length round the eye clear of it (`inner` times), and shakes in the heat of entry.
