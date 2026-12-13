@@ -15,8 +15,12 @@ void main() {
   local = position;
   tile = uv;
   tint = aColor;
+  #ifdef THROUGH_DECK
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #else
   float shift = max(0.0, -position.z - 0.105) * 0.94 / max(0.001, eye.z + 0.105);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position + eye * shift, 1.0 + shift);
+  #endif
 }`;
 const fragmentShader = `
 uniform sampler2D map;
@@ -26,12 +30,17 @@ varying vec2 tile;
 varying vec3 tint;
 void main() {
   vec3 surface = texture2D(map, tile).rgb * tint;
+  #ifdef THROUGH_DECK
+  {
+    float haze = 0.035;
+  #else
   if (eye.z <= -0.045) discard;
   if (local.z < -0.105) {
     vec2 p = abs(mix(eye.xy, local.xy, (eye.z + 0.105) / (eye.z - local.z)));
     float edge = min(min(0.92 - p.x, 0.4232 - p.y), 1.2328 - p.x - p.y);
     if (edge < 0.0) discard;
     float haze = 0.022 + 0.22 * exp(-edge * 29.0) + 0.028 * abs(local.z);
+    #endif
     float lamp = abs(fract((-local.z - 0.2) / 0.49 + 0.5) - 0.5);
     float strip = abs(fract(local.x / 0.28 + 0.5) - 0.5);
     float arch = exp(-lamp * 7.0) * smoothstep(0.05, 0.4, local.y);
@@ -43,8 +52,9 @@ void main() {
   gl_FragColor = vec4(surface, 1.0);
 }`;
 
-export function portalMaterial(map) {
+export function portalMaterial(map, through = false) {
   const material = new THREE.ShaderMaterial({
+    defines: through ? { THROUGH_DECK: 1 } : {},
     vertexShader,
     fragmentShader,
     uniforms: { map: { value: map } },

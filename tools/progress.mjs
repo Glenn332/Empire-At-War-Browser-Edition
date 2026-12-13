@@ -942,7 +942,7 @@ const GROUPS = [
       [
         'Battlefront capital ship hangars',
         P,
-        'Our own extension. Recessed entrances use ship hardpoints, bones and hull depth. A perspective portal shows a longer deck and parked fighters from outside. Inspect intact models in viewer.html?bay=wide. Add playable landing and boarding inside these ships.'
+        'Our own extension. Paired openings on the outer hull connect across a lit flight deck with parked fighters. Keep a single recessed entrance where a passage cannot fit. Inspect intact models in viewer.html?bay=wide. Add playable landing and boarding inside these ships.'
       ],
       [
         'Battlefront mode in space battles',

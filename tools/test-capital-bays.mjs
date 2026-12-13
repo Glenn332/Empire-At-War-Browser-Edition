@@ -36,7 +36,9 @@ ship.updateMatrixWorld(true);
 const bay = await fitCapitalBay(first.model);
 assert.ok(bay?.anchored);
 assert.equal(bay.entrance.parent, first.model.flat);
-assert.ok(bay.entrance.position.distanceTo(first.model.bones[0].position) < 0.4);
+assert.ok(bay.depth);
+assert.equal(bay.entrance.position.x, 25);
+assert.ok(Math.abs(bay.depth * bay.span - 28) < 0.001);
 assert.notEqual(first.mesh.geometry, geometry);
 assert.equal(other.mesh.geometry, geometry);
 assert.deepEqual(geometry.attributes.position.array, original);
@@ -47,9 +49,16 @@ const outward = new THREE.Vector3(0, 0, 1).transformDirection(bay.entrance.matri
 const outside = center.clone().addScaledVector(outward, 30);
 const ray = new THREE.Raycaster(outside, outward.clone().negate());
 first.mesh.material.side = THREE.DoubleSide;
-const intersections = ray.intersectObject(first.mesh);
-assert.ok(intersections.length);
-assert.ok(Math.abs(intersections[0].distance - 48) < 0.001, 'opening leaves the opposite hull intact');
+const reverse = new THREE.Raycaster(center.clone().addScaledVector(outward, -120), outward);
+for (const sightline of [ray, reverse]) {
+  assert.equal(sightline.intersectObject(ship, true).length, 0, 'both mouths and the runway are clear');
+}
+assert.equal(bay.entrance.children[0].material.defines.THROUGH_DECK, 1);
+const wall = new THREE.Raycaster(
+  bay.entrance.localToWorld(new THREE.Vector3(0, 0, -bay.depth / 2)),
+  new THREE.Vector3(0, -1, 0).transformDirection(bay.entrance.matrixWorld)
+);
+assert.ok(wall.intersectObject(bay.entrance, true).length, 'continuous floor between the openings');
 const deck = bay.entrance.children[0].geometry;
 deck.computeBoundingBox();
 assert.ok(deck.boundingBox.min.z < -3, 'room for the side pads and approach');
@@ -62,6 +71,21 @@ assert.equal(first.mesh.geometry, geometry);
 assert.equal(bay.entrance.parent, null);
 assert.notEqual(other.mesh.geometry, geometry);
 copy.remove();
+// A large flat bridge would win a search based on opening size alone.
+const wedge = hull({}, new THREE.BoxGeometry(28, 54, 2), false);
+const tower = new THREE.Mesh(new THREE.BoxGeometry(14, 24, 12), new THREE.MeshBasicMaterial());
+tower.position.z = 7;
+wedge.mesh.parent.add(tower);
+wedge.model.box.setFromObject(wedge.mesh.parent);
+const flank = await fitCapitalBay(wedge.model);
+assert.ok(flank?.depth);
+assert.equal(flank.entrance.position.x, 25);
+assert.equal(flank.depth * flank.span, 28);
+assert.ok(Math.abs(flank.entrance.position.z) < 1, 'entrance stays below bridge');
+assert.equal(tower.geometry.attributes.position.count, 24);
+const narrow = hull({}, new THREE.BoxGeometry(2.4, 54, 6), false);
+const single = await fitCapitalBay(narrow.model);
+assert.ok(single && !single.depth, 'retain a single entrance when the passage cannot fit');
 const thin = hull({}, new THREE.BoxGeometry(32, 54, 0.05), false);
 assert.equal(await fitCapitalBay(thin.model), null);
 const blast = new THREE.Group();

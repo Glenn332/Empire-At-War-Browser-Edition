@@ -103,15 +103,103 @@ function assess(grid, x, y, radius, best, hints, underside) {
   return { pose, span: span * 0.94, score, anchored: distance < 35 };
 }
 
-function locateBay(bounds, markersFound, parts) {
+// In the side projection x is bow/stern, y is height and depth runs
+// from port to starboard. Both lips must fit the same straight prism.
+function throughSite(grid, overhead, hints, blocked) {
+  const { width, height, step, box, front, back } = grid;
+  let best = null;
+  // Compare each side with the full silhouette at this longitudinal
+  // station. A narrower deckhouse or bridge must never qualify as a flank.
+  const port = new Float32Array(width).fill(Infinity);
+  const starboard = new Float32Array(width).fill(-Infinity);
+  let beam = 0;
+  for (let index = 0; index < front.length; index++) {
+    const column = index % width;
+    port[column] = Math.min(port[column], back[index]);
+    starboard[column] = Math.max(starboard[column], front[index]);
+    beam = Math.max(beam, starboard[column] - port[column]);
+  }
+  for (const radius of [18, 15, 12, 10, 8, 6, 5, 4]) {
+    for (let margin = Math.ceil(0.46 * radius); margin >= Math.max(1, Math.floor(radius * 0.29)); margin--) {
+      const verticalScale = Math.min(1, margin / (0.46 * radius));
+      if (best && radius + 2.5 * margin + 26 <= best.score) break;
+      const span = radius * step;
+      for (let y = margin + 1; y < height - margin - 1; y++) {
+        candidate: for (let x = radius + 1; x < width - radius - 1; x += 2) {
+          const center = y * width + x;
+          if (front[center] - back[center] < Math.max(2.7 * span, 0.3 * beam)) continue;
+          if (starboard[x] - front[center] > span * 0.28 || back[center] - port[x] > span * 0.28) continue;
+          let near = Infinity,
+            far = -Infinity,
+            outer = -Infinity,
+            opposite = Infinity;
+          for (let j = -margin; j <= margin; j++) {
+            for (let i = -radius; i <= radius; i++) {
+              const index = center + j * width + i;
+              if (starboard[x + i] - front[index] > span * 0.85 || back[index] - port[x + i] > span * 0.85) continue candidate;
+              if (blocked && Number.isFinite(blocked[index])) continue candidate;
+              near = Math.min(near, front[index]);
+              far = Math.max(far, back[index]);
+              outer = Math.max(outer, front[index]);
+              opposite = Math.min(opposite, back[index]);
+              if (near - far < 2.7 * span || Math.max(outer - near, far - opposite) > span * 1.65) continue candidate;
+            }
+          }
+          const horizontal = box.min.x + x * step;
+          const altitude = box.min.y + y * step;
+          const depth = (near - far) / span;
+          const uneven = (outer - near + far - opposite) / span;
+          let distance = Infinity;
+          for (const point of hints.bays) distance = Math.min(distance, Math.hypot(point.x - horizontal, point.y - altitude) / step);
+          const score =
+            radius +
+            2.5 * margin -
+            uneven * 4 -
+            Math.abs(depth - 6) * 0.3 +
+            (14 * (near - far)) / beam +
+            verticalScale * 5 -
+            Math.abs(x - width / 2) * 0.055 -
+            Math.abs(y - height / 2) * 0.15 +
+            Math.max(0, 7 - distance * 0.25);
+          if (best && score <= best.score) continue;
+          for (const point of hints.obstacles) {
+            if (Math.abs(point.x - horizontal) < span * 1.2 && Math.abs(point.y - altitude) < span * 0.7) continue candidate;
+          }
+          // Reject separated pods or gaps between wings. In the underside
+          // projection the vertical coordinate is ship X and depth is -Z.
+          const first = Math.ceil((far - overhead.box.min.y) / step);
+          const last = Math.floor((near - overhead.box.min.y) / step);
+          for (let row = first; row <= last; row++) {
+            for (let column = x - radius; column <= x + radius; column++) {
+              const index = row * overhead.width + column;
+              if (-overhead.front[index] > altitude - margin * step || -overhead.back[index] < altitude + margin * step) continue candidate;
+            }
+          }
+          const pose = new THREE.Matrix4().makeBasis(...surfaces[2]).setPosition(near, horizontal, altitude);
+          best = { pose, span, depth, verticalScale, score, anchored: distance < 18 };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function locateBay(bounds, markersFound, parts, attachments) {
   const size = bounds.getSize(new THREE.Vector3());
   const length = Math.max(size.x, size.y, size.z);
   if (!Number.isFinite(length) || length <= 0) return null;
   let best = null;
-  for (const basis of surfaces) {
-    const grid = project(parts, basis, bounds, length);
+  const overhead = project(parts, surfaces[0], bounds, length);
+  const side = project(parts, surfaces[2], bounds, length);
+  for (const basis of [surfaces[2], surfaces[0], surfaces[1], surfaces[3]]) {
+    const grid = basis === surfaces[2] ? side : basis === surfaces[0] ? overhead : project(parts, basis, bounds, length);
     const projectPoint = point => point.clone().applyMatrix4(grid.transform);
     const hints = { bays: markersFound.bays.map(projectPoint), obstacles: markersFound.obstacles.map(projectPoint) };
+    if (grid === side) {
+      const blocked = attachments.length ? project(attachments, basis, bounds, length).front : null;
+      const passage = throughSite(grid, overhead, hints, blocked);
+      if (passage) return passage;
+    }
     for (const radius of [15, 12, 9, 7]) {
       const margin = Math.round(radius * 0.46) + 1;
       for (const hint of hints.bays) {
@@ -133,7 +221,7 @@ function locateBay(bounds, markersFound, parts) {
 
 // Subtract a chamfered aperture from the triangles. Keep interpolation
 // weights for the original UVs, normal map basis and faction colour mask.
-const planes = [
+const recessPlanes = [
   [0, 0, 1, 0.65],
   [0, 0, -1, 0.61],
   [1, 0, 0, 1],
@@ -147,7 +235,8 @@ const planes = [
 ];
 const gap = (point, plane) => point.x * plane[0] + point.y * plane[1] + point.z * plane[2] - plane[3];
 
-function cutPart(part, inverse, seams) {
+function cutPart(part, inverse, seams, depth) {
+  const planes = depth ? recessPlanes.slice(2) : recessPlanes;
   const { indices, positions, solid } = part;
   const local = positions.applyMatrix4(inverse);
   const added = [];
@@ -203,26 +292,35 @@ function cutPart(part, inverse, seams) {
     for (let j = 0; j < polygon.length; j++) {
       const first = polygon[j].point,
         second = polygon[(j + 1) % polygon.length].point;
-      if (Math.min(first.z, second.z) < -0.15) continue;
-      if (planes.some((plane, index) => index >= 2 && Math.abs(gap(first, plane)) < 1e-5 && Math.abs(gap(second, plane)) < 1e-5))
+      if (Math.min(first.z, second.z) < -0.15 && (!depth || Math.max(first.z, second.z) > -depth + 0.15)) continue;
+      if (planes.some((plane, index) => (depth || index >= 2) && Math.abs(gap(first, plane)) < 1e-5 && Math.abs(gap(second, plane)) < 1e-5))
         seams.push(...first.toArray(), ...second.toArray());
     }
   }
   return changed ? { indices: new Uint32Array(output), added: new Float32Array(added) } : null;
 }
 
-export function prepareBay({ parts, bounds, bays, obstacles }) {
+export function prepareBay({ parts, bounds, bays, obstacles, hullCount = parts.length }) {
   const point = values => vector().fromArray(values);
   const geometry = parts.map(part => ({ ...part, positions: new THREE.BufferAttribute(part.positions, 3) }));
   const box = new THREE.Box3(point(bounds[0]), point(bounds[1]));
-  const site = locateBay(box, { bays: bays.map(point), obstacles: obstacles.map(point) }, geometry);
+  const attachments = geometry.splice(hullCount);
+  const site = locateBay(box, { bays: bays.map(point), obstacles: obstacles.map(point) }, geometry, attachments);
   if (!site) return null;
   const inverse = site.pose
     .clone()
-    .scale(vector(site.span, site.span, site.span))
+    .scale(vector(site.span, site.span * (site.verticalScale || 1), site.span))
     .invert();
   const seams = [];
-  const cuts = geometry.map(part => cutPart(part, inverse, seams));
+  const cuts = geometry.map(part => cutPart(part, inverse, seams, site.depth));
   if (seams.length < 6 * 8) return null;
-  return { pose: site.pose.elements, span: site.span, anchored: site.anchored, seams, cuts };
+  return {
+    verticalScale: site.verticalScale,
+    depth: site.depth,
+    pose: site.pose.elements,
+    span: site.span,
+    anchored: site.anchored,
+    seams,
+    cuts
+  };
 }

@@ -105,17 +105,23 @@
         const entrance = bay.entrance;
         const rotation = entrance.quaternion;
         const view = params.get('bay');
+        const flank = bay.depth && view === 'flank';
+        const inside = bay.depth && view === 'inside';
+        const reverse = bay.depth && view === 'reverse';
         const wide = view === 'wide';
-        const offset = wide ? new THREE.Vector3(0.33, -0.32, 1) :
-          view === 'angle' ? new THREE.Vector3(-0.54, 0.17, 1) : new THREE.Vector3(0.1, 0.085, 1);
+        const offset = wide ? new THREE.Vector3(0.33, bay.depth ? 0.31 : -0.32, 1) :
+          flank ? new THREE.Vector3(0.52, 0.17, 1) :
+          view === 'angle' ? new THREE.Vector3(-0.54, 0.17, 1) : new THREE.Vector3(0.03, 0.035, reverse ? -1 : 1);
         offset.applyQuaternion(rotation);
         controls.target.copy(wide ? c : entrance.position);
+        if (reverse || inside) controls.target.copy(entrance.localToWorld(new THREE.Vector3(0, 0, -bay.depth)));
         camera.up.set(0, 1, 0).applyQuaternion(rotation);
         if (wide) {
           const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(rotation);
           if (Math.abs(axis.y) < Math.abs(axis.x)) camera.up.copy(axis);
         }
-        camera.position.copy(controls.target).addScaledVector(offset, wide ? r * 1.94 : bay.span * 2.06);
+        camera.position.copy(controls.target).addScaledVector(offset, wide ? r * 1.78 : bay.span * (flank ? 5.2 : 2.28));
+        if (inside) camera.position.copy(entrance.localToWorld(new THREE.Vector3(0.12, -0.13, -0.28)));
         camera.near = Math.max(0.01, bay.span * 0.06);
         camera.updateProjectionMatrix();
         lighting.sunDir.value.set(-0.45, 0.65, 0.85).normalize().applyQuaternion(rotation);
@@ -123,7 +129,7 @@
         lighting.sunSpecular.value.setRGB(0.4, 0.4, 0.4);
         lighting.ambient.value.setRGB(0.3, 0.32, 0.39);
         controls.update();
-        info.textContent += bay.anchored ? ' · hangar marker' : ' · hull placement';
+        info.textContent += bay.depth ? ' · through-hangar' : bay.anchored ? ' · hangar marker' : ' · hull placement';
         window.viewer.bay = bay;
       }
       const params = new URLSearchParams(location.search);
@@ -174,7 +180,7 @@
         }
         all.splice(0, all.length, ...ships.keys());
         const views = document.createElement('div');
-        for (const [mode, label] of [['wide', 'Hull'], ['close', 'Entrance'], ['angle', 'Side view']]) {
+        for (const [mode, label] of [['wide', 'Hull'], ['close', 'Entrance'], ['angle', 'Side view'], ['flank','Flank'], ['inside','Inside'], ['reverse','Opposite']]) {
           const button = document.createElement('button');
           button.textContent = label;
           button.onclick = () => {
@@ -191,6 +197,18 @@
         });
         views.append(' H hides controls');
         scene.background = new THREE.Color(0.004, 0.008, 0.017);
+        // The distant stars stay behind both openings as the camera orbits.
+        const stars = new THREE.BufferGeometry();
+        const positions = [], colors = [];
+        for (let i = 0; i < 24000; i++) {
+          const direction = new THREE.Vector3().randomDirection();
+          positions.push(...direction.multiplyScalar(90000).toArray());
+          const brightness = 0.12 + Math.random() ** 5 * 0.88;
+          colors.push(0.76 * brightness, 0.87 * brightness, brightness);
+        }
+        stars.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        stars.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        scene.add(new THREE.Points(stars, new THREE.PointsMaterial({ size: 1.4, sizeAttenuation: false, vertexColors: true })));
         if (params.has('clean')) document.getElementById('ui').hidden = true;
       }
       q.oninput = refresh;

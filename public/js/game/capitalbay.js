@@ -100,13 +100,36 @@ function rebuild(source, cut) {
   return geometry;
 }
 
+// Attachment pivots can sit far from the plates they support. Reserve the
+// actual projected triangles so an intact plate cannot cover either exit.
+async function attachmentParts(model, type) {
+  const blockers = [];
+  for (const name of type?.list('HardPoints') || []) {
+    const part = db.hardpoint(name);
+    const file = part?.str('Model_To_Attach');
+    if (!file) continue;
+    const bone = model.bone(part.str('Attachment_Bone')) || model.bone(part.str('Collision_Mesh'));
+    if (!bone) continue;
+    const attachment = await loadModel(file).catch(() => null);
+    if (!attachment) continue;
+    const anchor = relativeMatrix(bone, model.root);
+    for (const item of hullParts(attachment, true)) {
+      if (!item.solid) continue;
+      item.matrix.premultiply(anchor);
+      blockers.push(item);
+    }
+  }
+  return blockers;
+}
+
 async function design(model, type, parts) {
   const { bays, obstacles } = markers(model, type);
   const result = await submit({
     bounds: [model.box.min.toArray(), model.box.max.toArray()],
     bays: bays.map(point => point.toArray()),
     obstacles: obstacles.map(point => point.toArray()),
-    parts: parts.map(({ mesh, matrix, indices, solid }) => ({
+    hullCount: parts.length,
+    parts: parts.concat(await attachmentParts(model, type)).map(({ mesh, matrix, indices, solid }) => ({
       positions: mesh.geometry.attributes.position.clone().applyMatrix4(matrix).array,
       indices,
       solid
@@ -117,10 +140,17 @@ async function design(model, type, parts) {
   return {
     geometry,
     pose: new THREE.Matrix4().fromArray(result.pose),
+    verticalScale: result.verticalScale,
+    depth: result.depth,
     span: result.span,
     anchored: result.anchored,
-    lining: bayLining(result.seams)
+    lining: bayLining(result.seams, result.depth)
   };
+}
+
+// Keep parking near both entrances even on very wide ships.
+function parkingCenters(length) {
+  return length > 6 ? [-1.6, -length + 1.6] : [-length / 2];
 }
 
 export async function fitCapitalBay(model, type) {
@@ -136,9 +166,23 @@ export async function fitCapitalBay(model, type) {
   entrance.name = 'Recessed hangar';
   entrance.applyMatrix4(bay.pose);
   entrance.scale.setScalar(bay.span);
-  entrance.add(new THREE.Mesh(bay.lining, deckMaterial()));
+  entrance.scale.y *= bay.verticalScale || 1;
+  entrance.add(new THREE.Mesh(bay.lining, deckMaterial(!!bay.depth)));
   const fighter = carriedFighter(type);
-  if (fighter) for (const mesh of await parkedFighters(fighter)) entrance.add(mesh.clone());
+  if (fighter) {
+    const parked = await parkedFighters(fighter, bay.verticalScale);
+    for (const center of bay.depth ? parkingCenters(bay.depth) : [0]) {
+      for (const mesh of parked) {
+        const craft = mesh.clone();
+        craft.position.z = center;
+        if (bay.depth) {
+          craft.scale.y = 1 / bay.verticalScale;
+          craft.position.y = 0.383 * (craft.scale.y - 1);
+        }
+        entrance.add(craft);
+      }
+    }
+  }
   const replacements = [];
   parts.forEach(({ mesh }, index) => {
     const geometry = bay.geometry[index];
@@ -154,6 +198,7 @@ export async function fitCapitalBay(model, type) {
   entrance.updateWorldMatrix(true, true);
   return {
     entrance,
+    depth: bay.depth,
     span: bay.span,
     anchored: bay.anchored,
     remove() {
@@ -223,9 +268,9 @@ const outline = [
   [-1, 0.34],
   [-1, -0.34]
 ];
-let deck;
-function deckMaterial() {
-  if (deck) return deck;
+const decks = new Map();
+function deckMaterial(through) {
+  if (decks.has(through)) return decks.get(through);
   const size = 128;
   const pixels = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++)
@@ -241,11 +286,12 @@ function deckMaterial() {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  deck = portalMaterial(map);
+  const deck = portalMaterial(map, through);
+  decks.set(through, deck);
   return deck;
 }
 
-function bayLining(seams) {
+function bayLining(seams, passage) {
   const vertices = [],
     colors = [],
     coordinates = [];
@@ -290,13 +336,27 @@ function bayLining(seams) {
   // Each cut hull edge joins its own length of reveal, including sloping armour.
   for (let i = 0; i < seams.length; i += 6) {
     const [x, y, z, otherX, otherY, otherZ] = seams.slice(i, i + 6);
-    panel([x, y, z], [otherX, otherY, otherZ], [otherX, otherY, -0.17], [x, y, -0.17], 0x495663);
+    const lip = passage && z < -passage / 2 ? -passage + 0.17 : -0.17;
+    panel([x, y, z], [otherX, otherY, otherZ], [otherX, otherY, lip], [x, y, lip], 0x495663);
   }
-  ring(-0.035, 1.001, -0.058, 0.948, 0x89949e);
-  ring(-0.058, 0.948, -0.105, 0.948, 0x344354);
-  ring(-0.095, 0.948, -0.103, 0.92, 0x91dcff);
-  ring(-0.105, 0.92, -3.6, 0.92, 0x536378);
-  for (const depth of [-0.16, -0.65, -1.14, -1.63, -2.12, -2.61, -3.1, -3.54]) {
+  function frame(origin, direction) {
+    const at = distance => origin + direction * distance;
+    ring(at(0.035), 1.001, at(0.058), 0.948, 0x89949e);
+    ring(at(0.058), 0.948, at(0.105), 0.948, 0x344354);
+    ring(at(0.095), 0.948, at(0.103), 0.92, 0x91dcff);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) face(side * 0.97, -0.24 + i * 0.12, at(0.023), 0.018, 0.06, 0xc3ebff, 2);
+    }
+    for (let i = -6; i <= 6; i++) face(i * 0.115, -0.428, at(0.022), 0.07, 0.014, 0xffb450, 1.8);
+  }
+  const length = passage || 3.6;
+  const end = passage ? -length + 0.105 : -length;
+  frame(0, -1);
+  if (passage) frame(-length, 1);
+  ring(-0.105, 0.92, end, 0.92, 0x536378);
+  const intervals = Math.min(36, Math.round((length - 0.4) / 0.49));
+  for (let index = 0; index <= intervals; index++) {
+    const depth = -0.16 - (index * (length - 0.36)) / intervals;
     ring(depth, 0.924, depth, 0.88, 0x667587);
     ring(depth, 0.88, depth - 0.025, 0.88, 0x17202b);
     ring(depth - 0.025, 0.88, depth - 0.025, 0.924, 0x394659);
@@ -309,39 +369,39 @@ function bayLining(seams) {
       face(i * 0.28, 0.4, depth + 0.002, 0.21, 0.014, 0xcbeaff, 2);
     }
   }
-  face(0, 0, -3.6, 1.84, 0.85, 0x303d50);
-  face(0, -0.089, -3.59, 0.95, 0.63, 0x131b29);
-  for (const side of [-1, 1]) {
-    face(side * 0.22, -0.102, -3.585, 0.424, 0.57, 0x526074);
-    face(side * 0.46, -0.1, -3.58, 0.012, 0.56, 0xffbd66, 1.8);
-    for (let i = 0; i < 6; i++) face(side * 0.221, -0.31 + i * 0.086, -3.578, 0.42, 0.013, 0x293447);
-    for (let i = 0; i < 4; i++) {
-      face(side * 0.638, 0.12 - i * 0.105, -3.575, 0.25, 0.085, 0x161e2a);
-      face(side * 0.638, 0.15 - i * 0.105, -3.57, 0.18, 0.009, 0x769ccb);
+  if (!passage) {
+    face(0, 0, -3.6, 1.84, 0.85, 0x303d50);
+    face(0, -0.089, -3.59, 0.95, 0.63, 0x131b29);
+    for (const side of [-1, 1]) {
+      face(side * 0.22, -0.102, -3.585, 0.424, 0.57, 0x526074);
+      face(side * 0.46, -0.1, -3.58, 0.012, 0.56, 0xffbd66, 1.8);
+      for (let i = 0; i < 6; i++) face(side * 0.221, -0.31 + i * 0.086, -3.578, 0.42, 0.013, 0x293447);
+      for (let i = 0; i < 4; i++) {
+        face(side * 0.638, 0.12 - i * 0.105, -3.575, 0.25, 0.085, 0x161e2a);
+        face(side * 0.638, 0.15 - i * 0.105, -3.57, 0.18, 0.009, 0x769ccb);
+      }
     }
+    for (let i = -7; i <= 7; i++) {
+      face(i * 0.095, 0.283, -3.57, 0.09, 0.077, 0x0d1523);
+      face(i * 0.095, 0.286, -3.56, 0.072, 0.04, i % 4 === 0 ? 0x917143 : 0xcbe7fb, 1.4);
+    }
+    face(0, 0.205, -3.56, 0.84, 0.018, 0xe3f6ff, 2);
   }
-  for (let i = -7; i <= 7; i++) {
-    face(i * 0.095, 0.283, -3.57, 0.09, 0.077, 0x0d1523);
-    face(i * 0.095, 0.286, -3.56, 0.072, 0.04, i % 4 === 0 ? 0x917143 : 0xcbe7fb, 1.4);
-  }
-  face(0, 0.205, -3.56, 0.84, 0.018, 0xe3f6ff, 2);
-  deckStrip(0, -0.396, -0.107, -3.6, 1.58, 0x75849a);
-  deckStrip(0, -0.395, -0.108, -3.56, 0.72, 0x4c5c71);
+  deckStrip(0, -0.396, -0.107, end, 1.58, 0x75849a);
+  deckStrip(0, -0.395, -0.108, end, 0.72, 0x4c5c71);
   for (const side of [-1, 1]) {
-    deckStrip(side * 0.34, -0.393, -0.109, -3.56, 0.012, 0xffbc53);
-    deckStrip(side * 0.38, -0.393, -0.109, -3.56, 0.038, 0x202c3d);
-    for (let i = 0; i < 26; i++) {
-      const depth = -0.11 - i * 0.132;
+    deckStrip(side * 0.34, -0.393, -0.109, end, 0.012, 0xffbc53);
+    deckStrip(side * 0.38, -0.393, -0.109, end, 0.038, 0x202c3d);
+    for (let depth = -0.11; depth - 0.065 > end; depth -= 0.132) {
       deckStrip(side * 0.38, -0.391, depth, depth - 0.065, 0.018, 0xd3faff, 2);
     }
-    for (let i = 0; i < 5; i++) face(side * 0.97, -0.24 + i * 0.12, -0.023, 0.018, 0.06, 0xc3ebff, 2);
-    for (const depth of [-0.85, -1.83, -2.81]) {
+    const pads = passage ? parkingCenters(length).flatMap(center => [center + 0.64, center, center - 0.64]) : [-0.85, -1.83, -2.81];
+    for (const depth of pads) {
       deckStrip(side * 0.606, -0.392, depth + 0.22, depth - 0.22, 0.36, 0x303b47);
       for (const edge of [-1, 1]) deckStrip(side * 0.606, -0.39, depth + edge * 0.22, depth + edge * 0.22 - 0.02, 0.34, 0xffca70);
     }
   }
-  for (let i = 0; i < 11; i++) deckStrip(0, -0.392, -0.15 - i * 0.3, -0.29 - i * 0.3, 0.016, 0xe8ecf1);
-  for (let i = -6; i <= 6; i++) face(i * 0.115, -0.428, -0.022, 0.07, 0.014, 0xffb450, 1.8);
+  for (let depth = -0.15; depth - 0.14 > end; depth -= 0.3) deckStrip(0, -0.392, depth, depth - 0.14, 0.016, 0xe8ecf1);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
@@ -350,7 +410,8 @@ function bayLining(seams) {
   return geometry;
 }
 
-const parked = new WeakMap();
+const recessedCraft = new WeakMap();
+const passageCraft = new WeakMap();
 const factionFighters = new Map();
 
 function carriedFighter(type) {
@@ -375,23 +436,27 @@ function carriedFighter(type) {
   return factionFighters.get(faction);
 }
 
-function parkedFighters(type) {
-  if (!parked.has(type))
-    parked.set(
-      type,
-      buildFighters(type).catch(() => [])
+function parkedFighters(type, verticalScale) {
+  const parked = verticalScale ? passageCraft : recessedCraft;
+  if (!parked.has(type)) parked.set(type, new Map());
+  const variants = parked.get(type);
+  const size = verticalScale && verticalScale < 0.48 ? 0.23 : 0.32;
+  if (!variants.has(size))
+    variants.set(
+      size,
+      buildFighters(type, !!verticalScale, size).catch(() => [])
     );
-  return parked.get(type);
+  return variants.get(size);
 }
 
 // Bake the parked craft into deck coordinates so they use the same portal
 // projection as the walls. Reuse the model's actual paint and UVs.
-async function buildFighters(type) {
+async function buildFighters(type, through, width) {
   const model = await loadModel(type.str('Space_Model_Name'));
   if (!model) return [];
   const center = model.box.getCenter(new THREE.Vector3());
   const size = model.box.getSize(new THREE.Vector3());
-  const scale = 0.32 / Math.max(size.x, size.y, size.z);
+  const scale = width / Math.max(size.x, size.y, size.z);
   const meshes = [];
   const light = new THREE.Vector3(0.35, -0.5, 0.8).normalize();
   for (const { mesh, matrix, indices, solid } of hullParts(model, true)) {
@@ -405,12 +470,19 @@ async function buildFighters(type) {
       colors = [],
       triangles = [];
     const direction = new THREE.Vector3();
-    for (const [x, z] of [
-      [-0.6, -0.85],
-      [0.6, -0.85],
-      [-0.6, -1.83],
-      [0.6, -2.81]
-    ]) {
+    for (const [x, z] of through
+      ? [
+          [-0.6, 0.64],
+          [0.6, 0.64],
+          [-0.6, 0],
+          [0.6, -0.64]
+        ]
+      : [
+          [-0.6, -0.85],
+          [0.6, -0.85],
+          [-0.6, -1.83],
+          [0.6, -2.81]
+        ]) {
       const start = vertices.length / 3;
       for (let i = 0; i < positions.count; i++) {
         vertices.push(
@@ -429,7 +501,7 @@ async function buildFighters(type) {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coordinates, 2));
     geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(triangles);
-    meshes.push(new THREE.Mesh(geometry, portalMaterial(map)));
+    meshes.push(new THREE.Mesh(geometry, portalMaterial(map, through)));
   }
   return meshes;
 }
