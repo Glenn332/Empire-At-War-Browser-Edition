@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { Color, Group, Mesh, Vector2, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { approachProgress, diveStart, diveStep } from '../public/js/game/orbitdive.js';
 import { OrbitCraft } from '../public/js/game/orbitcraft.js';
@@ -110,6 +111,31 @@ for (let i = 1; i < 50; i++) {
   craft.dead = true;
   flight.watchLand(0);
   assert.equal(entry.clouded(), false);
+}
+
+// The map glow has 25 vertices and is larger than the textured globe.
+{
+  const scene = new Group();
+  const planet = new Group();
+  const glow = new Mesh(new PlaneGeometry(14, 14, 4, 4));
+  const surface = new Mesh(new SphereGeometry(5));
+  planet.add(glow, surface);
+  planet.position.z = -300;
+  const flare = new Group();
+  flare.position.z = -200;
+  flare.add(new Mesh(new PlaneGeometry(90, 90, 4, 4)));
+  scene.add(planet, flare);
+  const space = { spaceShooter: { r: { scene } }, scenery: [{ group: flare }, { group: planet }] };
+  const entry = new OrbitEntry({ space, lib: { THREE } });
+  assert.equal(entry.mapPlanet(), planet);
+  entry.planet = { prop: planet, fades: [] };
+  entry.borrowPlanet(planet);
+  assert.equal(entry.planet.root.children.length, 1);
+  assert.ok(Math.abs(entry.planet.r0 - 5) < 0.001);
+  glow.geometry.addEventListener('dispose', () => assert.fail('map glow must survive the descent'));
+  entry.dropPlanet();
+  assert.equal(glow.parent, planet);
+  assert.ok(glow.visible && planet.visible);
 }
 
 // A planet off to either side arcs below the cabin and fills more of the window.

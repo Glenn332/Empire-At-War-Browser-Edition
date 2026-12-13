@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { globeGeometry } from './planetaryflight.js';
 import { CloudDeck } from './orbitclouds.js';
 import { heightAt } from './terrain.js';
 
@@ -407,10 +408,9 @@ export class OrbitEntry {
       if (!g || g.parent !== r?.scene || g.position.z >= 0) continue;
       let size = 0;
       g.updateMatrixWorld(true);
-      g.traverse(o => {
-        if (!o.isMesh || (o.geometry?.attributes.position?.count || 0) <= 4) return;
-        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
-        size = Math.max(size, o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis());
+      g.traverseVisible(mesh => {
+        if (!mesh.isMesh || !globeGeometry(mesh.geometry)) return;
+        size = Math.max(size, mesh.geometry.boundingSphere.radius * mesh.matrixWorld.getMaxScaleOnAxis());
       });
       if (size > most) {
         most = size;
@@ -489,17 +489,16 @@ export class OrbitEntry {
     const P = this.planet,
       realm = this.link.frameEl?.contentWindow || globalThis;
     root.updateMatrixWorld(true);
+    const excluded = [];
     let r0 = 0,
       n = 0;
     root.traverse(o => {
       if (!o.isMesh || !o.geometry) return;
-      // (its flat glows face the galaxy map's camera, not one this close: the globe's own shading has its air)
-      if ((o.geometry.attributes.position?.count || 0) <= 4) {
-        o.visible = false;
+      if (!globeGeometry(o.geometry)) {
+        excluded.push(o);
         return;
       }
       if (own) o.material = Array.isArray(o.material) ? o.material.map(ownMaterial) : ownMaterial(o.material);
-      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
       const b = o.geometry.boundingSphere;
       o.geometry = rounder(o.geometry, ENTRY.planet.cut, b.center, b.radius, this.link.lib.THREE, realm);
       r0 = Math.max(r0, b.center.length() + b.radius * o.matrixWorld.getMaxScaleOnAxis());
@@ -514,6 +513,9 @@ export class OrbitEntry {
       o.renderOrder = 10 + n++;
       o.frustumCulled = false;
     });
+    // Detach after traversal. The discarded cards still share the map's
+    // geometry and materials and must stay out of the copy's disposal pass.
+    for (const mesh of excluded) mesh.removeFromParent();
     P.r0 = r0 || 1;
   }
 

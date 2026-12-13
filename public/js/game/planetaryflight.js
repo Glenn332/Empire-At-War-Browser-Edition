@@ -23,13 +23,23 @@ export function flightPose(height) {
   };
 }
 
+// A glow can be a subdivided plane. Vertex count alone cannot distinguish
+// it from a globe, and rounding its vertices turns it into a second planet.
+export function globeGeometry(geometry) {
+  if (!geometry?.attributes.position) return false;
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox;
+  const radius = geometry.boundingSphere.radius;
+  return radius > 0 && Math.min(max.x - min.x, max.y - min.y, max.z - min.z) >= 1.6 * radius;
+}
+
 // The glow around a map planet can be much larger than its globe. Measure
 // the round mesh in world coordinates, ignoring flat scenery and light cards.
 export function planetSphere(space) {
   let globe = null;
   let priority = -1;
   const planet = space.map?.planet?.toLowerCase();
-  const extent = new THREE.Vector3();
   for (const { group, type } of space.scenery || []) {
     if (!group.visible || group.parent !== space.renderer.scene || group.position.z >= 0) continue;
     // Some skies contain a larger companion planet or moon.
@@ -38,14 +48,8 @@ export function planetSphere(space) {
     if (rank < priority) continue;
     group.updateMatrixWorld(true);
     group.traverseVisible(mesh => {
-      if (!mesh.isMesh || !mesh.geometry?.attributes.position) return;
-      const geometry = mesh.geometry;
-      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-      if (!geometry.boundingBox) geometry.computeBoundingBox();
-      geometry.boundingBox.getSize(extent);
-      const sphere = geometry.boundingSphere;
-      if (Math.min(extent.x, extent.y, extent.z) < 1.6 * sphere.radius) return;
-      const bounds = sphere.clone().applyMatrix4(mesh.matrixWorld);
+      if (!mesh.isMesh || !globeGeometry(mesh.geometry)) return;
+      const bounds = mesh.geometry.boundingSphere.clone().applyMatrix4(mesh.matrixWorld);
       if (bounds.center.z >= 0 || !(bounds.radius > 0)) return;
       if (rank > priority || bounds.radius > globe.radius) {
         priority = rank;
