@@ -46,6 +46,10 @@ class FakeElement {
     return Promise.resolve();
   }
   pause() {}
+  // audio.js lets go of a music element by taking its src away
+  removeAttribute(name) {
+    delete this[name];
+  }
   addEventListener() {}
 }
 const dB = gain => 20 * Math.log10(gain);
