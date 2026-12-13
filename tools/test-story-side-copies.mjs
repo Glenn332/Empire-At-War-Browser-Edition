@@ -9,6 +9,7 @@ const xml = `<Story_Mode>
   <Event Name="Flag"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>EMPIRE_FLAG</Event_Param1></Event>
   <Event Name="Later"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0.2</Event_Param1><Story_Dialog>Dialog_Side</Story_Dialog><Story_Dialog_Popup>False</Story_Dialog_Popup><Prereq>Flag</Prereq></Event>
   <Event Name="Clicked"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>CLICKED</Event_Param1><Perpetual>true</Perpetual></Event>
+  <Event Name="Pick"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>PICKED</Event_Param1><Perpetual>true</Perpetual><Reward_Type>TRIGGER_AI</Reward_Type><Reward_Param1>PICKED_FLAG</Reward_Param1><Reward_Param2></Reward_Param2></Event>
 </Story_Mode>`;
 const lua = `
 function Base_Definitions()
@@ -28,6 +29,8 @@ function On_Clicked()
 end
 function main()
   local me = Find_Player("local")
+  -- each faction's copy names itself on a shared event, as Thrawn's Revenge does for its zoom and filter events
+  Get_Story_Plot("sidetest.xml").Get_Event("Pick").Set_Reward_Parameter(1, me.Get_Faction_Name())
   Find_Player("Underworld").Give_Money(100)
   me.Give_Money(1000)
   GlobalValue.Set("ROLL_" .. me.Get_Faction_Name(), GameRandom(1, 1000000))
@@ -103,6 +106,18 @@ assert.ok(asEmpire.texts.includes('TEXT_CLICK_EMPIRE') && !asEmpire.texts.includ
 assert.equal(asEmpire.clicked.EMPIRE - asEmpire.after.EMPIRE, 7);
 assert.equal(asEmpire.clicked.REBEL, asEmpire.after.REBEL, 'the click does not run in the host side script');
 
+// a shared event each copy named its own faction on raises the flag for the faction whose player fired it
+const pick = host => {
+  host.aiFlags.clear();
+  for (const side of ['EMPIRE', 'REBEL']) host.asSide(side, () => host.signal('STORY_AI_NOTIFICATION', 'PICKED'));
+  host.signal('STORY_AI_NOTIFICATION', 'PICKED');
+  return Object.fromEntries([...host.aiFlags].map(([f, ids]) => [f, [...ids]]));
+};
+assert.deepEqual(pick(asEmpire.host), { EMPIRE: ['PICKED_FLAG|'], REBEL: ['PICKED_FLAG|'] }, 'each side gets its own flag');
+asEmpire.host.aiFlags.clear();
+asEmpire.host.asSide('EMPIRE', () => asEmpire.host.signal('STORY_AI_NOTIFICATION', 'PICKED'));
+assert.deepEqual([...asEmpire.host.aiFlags.keys()], ['EMPIRE'], 'the second side firing reaches only the second side');
+
 const asRebel = await play('Rebel', null);
 assert.deepEqual(asRebel.texts, ['TEXT_SHARED', 'TEXT_FOR_REBEL'], 'the host side sees only its own story');
 assert.equal(asRebel.after.EMPIRE, asEmpire.after.EMPIRE, 'both machines agree on the world');
@@ -121,6 +136,7 @@ assert.equal(copyAgain.side, 'EMPIRE', 'the copy keeps its side through a save')
 assert.equal(copyAgain.main, mainAgain);
 assert.deepEqual(mainAgain.copies, [copyAgain]);
 assert.equal(mainAgain.plot.instance, mainAgain, 'the plot keeps its main script');
+assert.deepEqual(pick(again), { EMPIRE: ['PICKED_FLAG|'], REBEL: ['PICKED_FLAG|'] }, 'the per-side values survive a save');
 const textsBefore = asEmpire.texts.length;
 again.asSide('EMPIRE', () => again.signal('STORY_AI_NOTIFICATION', 'CLICKED'));
 assert.equal(asEmpire.texts.at(-1), 'TEXT_CLICK_EMPIRE', 'the restored copy still answers its side');

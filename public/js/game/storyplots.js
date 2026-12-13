@@ -247,6 +247,7 @@ export class StoryPlots {
         elapsedFrom: e.elapsedFrom,
         params: e.params.slice(),
         rewards: e.rewards.slice(),
+        ...(e.sideRewards ? { sideRewards: structuredClone(e.sideRewards) } : {}),
         reward: e.reward
       }))
     }));
@@ -262,6 +263,7 @@ export class StoryPlots {
             ...state,
             params: state.params.slice(),
             rewards: state.rewards.slice(),
+            ...(state.sideRewards ? { sideRewards: structuredClone(state.sideRewards) } : {}),
             remainingCounts: state.remainingCounts?.slice() || null
           });
       }
@@ -307,7 +309,12 @@ export class StoryPlots {
         __eventRef: e,
         Is_Valid: () => true,
         Set_Reward_Parameter: (i, v) => {
-          e.rewards[+i] = parameterText(v);
+          // In a multiplayer galaxy each human faction runs its own copy of a shared story script, and the copies
+          // share the plot's events. A copy's value is kept for its faction (Thrawn's Revenge names its own faction
+          // on the planet-zoom and build-filter events), and is used when that faction's player fires the event.
+          const side = this.current?.side;
+          if (side) ((e.sideRewards ||= {})[side] ||= {})[+i] = parameterText(v);
+          else (e.sharedRewards || e.rewards)[+i] = parameterText(v);
         },
         Set_Event_Parameter: (i, v) => {
           // a planet handed over by its Lua object (AotR's Zhar and Zaarin stories set their planets this way)
@@ -355,6 +362,14 @@ export class StoryPlots {
   prerequisites(e) {
     return !e.prereqs.length || e.prereqs.some(names => names.every(n => e.plot.events.get(key(n))?.completed));
   }
+  // An event's reward values as one faction's copy of a shared story script set them (see Set_Reward_Parameter).
+  rewardsFor(e, side) {
+    const own = side && e.sideRewards?.[side];
+    if (!own) return e.rewards;
+    const out = e.rewards.slice();
+    for (const [i, v] of Object.entries(own)) out[+i] = v;
+    return out;
+  }
   fire(e, force = false, subject = null) {
     if (e.disabled || (!force && (e.completed || !(e.active ?? this.prerequisites(e))))) return false;
     if (e.singleOnly && (this.game?.setup?.net || this.game?.net)) return false;
@@ -386,12 +401,18 @@ export class StoryPlots {
     if (e.type === 'STORY_ELAPSED') e.elapsedFrom = this.time;
     if (!e.perpetual) this.timedEvents.delete(e);
     const firing = this.firingPlot,
-      was = this.firingSubject;
+      was = this.firingSubject,
+      shared = e.rewards;
     this.firingPlot = e.plot;
     this.firingSubject = subject;
+    // the reward runs with the values the firing faction's script copy gave it
+    e.rewards = this.rewardsFor(e, this.sideContext);
+    if (e.rewards !== shared) e.sharedRewards ||= shared;
     try {
       this.reward(e);
     } finally {
+      e.rewards = shared;
+      if (e.sharedRewards === shared) delete e.sharedRewards;
       this.firingPlot = firing;
       this.firingSubject = was;
     }

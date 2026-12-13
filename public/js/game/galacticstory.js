@@ -418,7 +418,7 @@ export class GalacticStoryHost extends StoryPlots {
     const want = key(name),
       out = [];
     for (const e of this.eventTypes.get('STORY_AI_NOTIFICATION') || [])
-      if (e.params.some(x => key(x) === want)) out.push(JSON.stringify([e.reward, e.rewards]));
+      if (e.params.some(x => key(x) === want)) out.push(JSON.stringify([e.reward, this.rewardsFor(e, this.current?.side)]));
     return out.join(';');
   }
 
