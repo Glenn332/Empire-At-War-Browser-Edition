@@ -241,6 +241,9 @@ export function startingGalaxy(data, campaign) {
   // the campaign file gives them; `born` keeps that order.
   // The first faction listed at a planet owns it; later factions' forces there are guests (a smuggler on an enemy world
   // in Tutorial_Four, TR's Independent era marker on every From the Ground Up start planet).
+  // Ships and fighter squadrons sit in orbit and claim no planet: a faction whose only starting forces at a planet are
+  // ships is a guest there, and with no other claim the planet stays neutral. TR's Custom GC places every faction
+  // marker as one of the player's ships, and the original starts those maps with every planet neutral.
   const claimed = new Set();
   for (const [f, pl, typeName, order] of planets.flatMap((_, i) =>
     startingForces.filter(e => e.at === i).map(e => [e.f, i, e.typeName, e.order])
@@ -250,7 +253,8 @@ export function startingGalaxy(data, campaign) {
       fac = db.faction(f);
     if (!p || !type || !fac) continue;
     p.forces.push({ faction: fac.name, type });
-    if (!claimed.has(pl)) {
+    const orbitOnly = ['starship', 'squadron'].includes(forceKind(type));
+    if (!claimed.has(pl) && !orbitOnly) {
       claimed.add(pl);
       p.owner = fac.name;
     }
