@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
@@ -556,6 +557,7 @@ export class SpaceShooter {
     this.game = game;
     this.world = game.world;
     this.capitalBays = new CapitalBays(game);
+    this.bayFlight = new BayFlight(this.capitalBays);
     this.r = game.renderer;
     this.state = 'deploy';
     this.me = null;
@@ -2014,6 +2016,7 @@ export class SpaceShooter {
     this.cam.lookYaw = this.cam.lookPitch = 0;
     this.dust.length = 0;
     this.inside.clear();
+    this.bayFlight.reset();
     this.pv = this.rv = 0;
     this.ta = this.pa = this.ra = this.sa = 0;
     this.zBase = u.isFighter ? 0 : u.type.num('Layer_Z_Adjust', 0);
@@ -2084,6 +2087,7 @@ export class SpaceShooter {
     const u = this.me,
       e = this.ent;
     if (!u || !e) return;
+    this.bayFlight.reset();
     // a captained capital ship is drawn at the attitude it was flown at; let it level out from there instead of
     // snapping back to its own (level) pose in one frame
     const v = u.view;
@@ -3300,6 +3304,7 @@ export class SpaceShooter {
     const w = this.world,
       F = w.flight(u),
       c = this.ctl;
+    this.bayFlight.carry(u, this, dt);
     this.qPrev.copy(this.q);
     this.stepAt = performance.now();
     if (c.drift && !this.drifting && this.boost > DRIFT.min && u.speed > u.maxSpeed * 0.6) {
@@ -3328,7 +3333,7 @@ export class SpaceShooter {
       _q.setFromAxisAngle(_v.divideScalar(ang), ang);
       this.q.multiply(_q).normalize();
     }
-    this.sticky(u, dt);
+    if (!this.bayFlight.carrier && !this.bayFlight.approach) this.sticky(u, dt);
     _f.copy(X).applyQuaternion(this.q);
     if (Math.abs(u.z + _f.z * 50) > ZLIM && Math.sign(_f.z) === Math.sign(u.z)) {
       _v.copy(Y).applyQuaternion(this.q);
@@ -3366,19 +3371,20 @@ export class SpaceShooter {
     let nx = u.x + this.vel.x * dt,
       ny = u.y + this.vel.y * dt,
       nz = u.z + this.vel.z * dt;
-    const hit = this.crash(u, nx, ny, nz);
+    const hit = this.bayFlight.sweep(u, nx, ny, nz) || this.crash(u, nx, ny, nz);
     if (hit) {
-      const ax = u.x - hit.x,
-        ay = u.y - hit.y,
-        az = u.z - (hit.z || 0),
-        al = Math.hypot(ax, ay, az) || 1;
+      this.bayFlight.approach = null;
       const sp = u.speed;
-      this.vel.set((ax / al) * sp * 0.5, (ay / al) * sp * 0.5, (az / al) * sp * 0.5);
+      if (hit.normal) {
+        this.vel.reflect(hit.normal).multiplyScalar(0.35);
+      } else {
+        this.vel.set(u.x - hit.x, u.y - hit.y, u.z - (hit.z || 0)).normalize().multiplyScalar(sp * 0.5);
+      }
       u.speed = sp * 0.35;
       this.sa = 0;
-      nx = u.x + this.vel.x * dt;
-      ny = u.y + this.vel.y * dt;
-      nz = u.z + this.vel.z * dt;
+      nx = hit.normal ? u.x : u.x + this.vel.x * dt;
+      ny = hit.normal ? u.y : u.y + this.vel.y * dt;
+      nz = hit.normal ? u.z : u.z + this.vel.z * dt;
       if (this.warnings.crash <= w.time) {
         this.warnings.crash = w.time + 1.2;
         const dmg = (u.maxHealth + u.maxShield) * clamp(0.06 + (sp / Math.max(1, top)) * 0.18, 0.06, 0.3);
@@ -3389,7 +3395,7 @@ export class SpaceShooter {
         this.cam.shake = 1;
         if (u.dead) return;
       }
-    }
+    } else this.bayFlight.finish(this.vel);
     u.x = clamp(nx, w.min.x, w.max.x);
     u.y = clamp(ny, w.min.y, w.max.y);
     u.z = clamp(nz, -ZLIM, ZLIM);
@@ -3456,6 +3462,10 @@ export class SpaceShooter {
       ez = nz + (dz / dl) * r;
     const inside = this.inside;
     for (const o of near) {
+      if (o === this.bayFlight.candidate) {
+        inside.delete(o);
+        continue;
+      }
       if (o === u || o.dead || o.isFighter) continue;
       const cc = o.cull;
       if (cc && (Math.abs(nx - cc[0]) > cc[3] + r + 4 || Math.abs(ny - cc[1]) > cc[4] + r + 4 || Math.abs(nz - cc[2]) > cc[5] + r + 4)) {
@@ -4525,6 +4535,7 @@ export class SpaceShooter {
         cam.position.y += (Math.random() - 0.5) * k;
         cam.position.z += (Math.random() - 0.5) * k;
       }
+      this.bayFlight.constrainCamera(u, cam.position);
       cam.up.copy(_u);
       _v.set(u.x, u.y, u.z).addScaledVector(_f, S * 18).addScaledVector(_u, Hh * 0.62);
       cam.lookAt(_v);

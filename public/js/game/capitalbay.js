@@ -137,7 +137,17 @@ async function design(model, type, parts) {
   });
   if (!result) return null;
   const geometry = result.cuts.map((cut, index) => cut && rebuild(parts[index].mesh.geometry, cut));
+  let front = 0,
+    rear = -(result.depth || 0);
+  if (result.depth) {
+    for (let index = 2; index < result.seams.length; index += 3) {
+      front = Math.max(front, result.seams[index]);
+      rear = Math.min(rear, result.seams[index]);
+    }
+  }
   return {
+    front,
+    rear,
     geometry,
     pose: new THREE.Matrix4().fromArray(result.pose),
     verticalScale: result.verticalScale,
@@ -204,6 +214,8 @@ export async function fitCapitalBay(model, type) {
   return {
     entrance,
     field,
+    front: bay.front,
+    rear: bay.rear,
     depth: bay.depth,
     span: bay.span,
     anchored: bay.anchored,
