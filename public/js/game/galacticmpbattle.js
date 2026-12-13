@@ -131,6 +131,10 @@ export function channel(session, tag) {
     get id() {
       return session.id;
     },
+    // whether this machine hosts the session (the battle loading screen relays progress through the host)
+    get host() {
+      return session.host;
+    },
     // the lobby connection itself (hot join listens and lists there)
     get raw() {
       return session.raw || session;
