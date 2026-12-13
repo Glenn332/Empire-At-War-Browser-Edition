@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
-import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque, drawIcon, tintCanvas, cssRgb } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
@@ -28,6 +28,7 @@ import { ChaseView } from './chaseview.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
 import { spaceBarWidth } from './healthbars.js';
+import { grabBarArt, grabIconSize, grabHealthWidth, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -1968,8 +1969,8 @@ export class UI {
     const unit = Math.min(this.r.height / 768, this.r.width / 1024);
     const iconSize = Math.max(22, Math.round(28 * unit));
     const gb = this.grabBar(),
-      grab = gb && gb.blank ? Math.max(16, Math.round(gb.blank.w * gb.scale * unit)) : 0;
-    const grabHealth = gb && gb.health ? Math.max(10, Math.round(gb.health.w * gb.healthScale * unit)) : 0;
+      grab = grabIconSize(gb, unit);
+    const grabHealth = grabHealthWidth(gb, unit);
     this.overlayFrame = (this.overlayFrame || 0) + 1;
     this.logicFramesShown = this.logicFramesSince();
     for (const s of this.world.selectablesInto((this.shown ||= []))) {
@@ -2205,29 +2206,8 @@ export class UI {
   }
 
   grabBar() {
-    if (this._grab !== undefined) return this._grab;
-    const c = this.game.hudAssets?.comps?.get('ST_GRAB_BAR'),
-      tex = k => (c?.val(k) || '').trim().split(/\s+/).filter(Boolean)[0] || '';
-    const rgba = (c?.val('Color') || '')
-        .trim()
-        .split(/[\s,]+/)
-        .map(Number),
-      hb = this.game.hudAssets?.comps?.get('ST_HEALTH_BAR');
-    const health = hb && iconCanvasRect((hb.val('Bar_Texture_Name') || '').trim().split(/\s+/)[0] || '');
-    return (this._grab = c
-      ? {
-          blank: iconCanvasRect(tex('Blank_Texture_Name')),
-          selected: iconCanvasRect(tex('Selected_Texture_Name')),
-          over: iconCanvasRect(tex('Mouse_Over_Texture_Name')),
-          lit: new Set(
-            ['Blank_Texture_Name', 'Selected_Texture_Name', 'Mouse_Over_Texture_Name'].filter(k => iconOpaque(tex(k))).map(k => k[0])
-          ),
-          scale: c.num('Scale', 1),
-          alpha: rgba.length >= 4 && Number.isFinite(rgba[3]) ? rgba[3] / 255 : 1,
-          health,
-          healthScale: hb ? hb.num('Scale', 1) : 1
-        }
-      : null);
+    if (this._grab === undefined) this._grab = grabBarArt(this.game.hudAssets?.comps);
+    return this._grab;
   }
 
   drawUnitIcon(g, s, x, y, enemy, size) {
@@ -2291,69 +2271,9 @@ export class UI {
   }
 
   iconStamp(name, rect, color, size, mode, alpha, selected, pad, s) {
-    const key = name + '|' + color + '|' + size + '|' + mode + '|' + alpha;
-    const stamps = this.iconStamps || (this.iconStamps = new Map());
-    let stamp = stamps.get(key);
-    if (!stamp) {
-      const pr = Math.min(devicePixelRatio, 2),
-        dim = size + pad * 2;
-      stamp = document.createElement('canvas');
-      stamp.width = Math.ceil(dim * pr);
-      stamp.height = Math.ceil(dim * pr);
-      const c = stamp.getContext('2d');
-      c.scale(pr, pr);
-      const art = (r, x, y, w, h, ctx = c) => drawIcon(ctx, iconAtlas(), r.x, r.y, r.w, r.h, x, y, w, h);
-      const bar = this.grabBar();
-      const tinted = (r, inset = 0) => {
-        const n = size - inset * 2;
-        const t = document.createElement('canvas');
-        t.width = t.height = Math.ceil(n * pr);
-        const tc = t.getContext('2d');
-        tc.scale(pr, pr);
-        art(r, 0, 0, n, n, tc);
-        tintCanvas(tc, t.width, t.height, cssRgb(tc, color));
-        c.drawImage(t, pad + inset, pad + inset, n, n);
-      };
-      c.globalAlpha = alpha * (bar ? bar.alpha : 1);
-      const lit = r => {
-        c.globalCompositeOperation = 'lighter';
-        art(r, pad, pad, size, size);
-        c.globalCompositeOperation = 'source-over';
-      };
-      if (bar) {
-        if (bar.blank) {
-          if (bar.lit.has('B')) lit(bar.blank);
-          else tinted(bar.blank);
-        }
-        const inset = Math.round((size * 7) / 60);
-        tinted(rect, inset);
-      } else {
-        c.fillStyle = 'rgba(4,10,20,0.55)';
-        c.fillRect(pad, pad, size, size);
-        c.lineWidth = 1.75;
-        c.strokeStyle = color;
-        c.beginPath();
-        c.roundRect(pad - 0.5, pad - 0.5, size + 1, size + 1, 3.5);
-        c.stroke();
-        art(rect, pad, pad, size, size);
-      }
-      c.globalAlpha = 1;
-      const top = bar && (mode === 2 ? bar.selected : mode === 1 ? bar.over : null);
-      if (top && bar.lit.has(mode === 2 ? 'S' : 'M')) lit(top);
-      else if (top) art(top, pad, pad, size, size);
-      else if (mode && !bar) {
-        c.lineWidth = 3;
-        c.strokeStyle = mode === 2 ? '#ffd421' : color;
-        c.beginPath();
-        c.roundRect(pad - 1.5, pad - 1.5, size + 3, size + 3, 4.5);
-        c.stroke();
-      }
-      if (stamps.size > 400) {
-        stamps.clear();
-        this.stampGen = (this.stampGen || 0) + 1;
-      }
-      stamps.set(key, stamp);
-    }
+    const stamps = (this.grabStamps ||= new GrabIconStamps()),
+      stamp = stamps.stamp(this.grabBar(), name, rect, color, size, mode, alpha, pad);
+    this.stampGen = stamps.generation;
     let seen = this.iconSeen.get(s);
     if (!seen) this.iconSeen.set(s, (seen = {}));
     seen.stamp = stamp;

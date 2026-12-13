@@ -28,10 +28,12 @@ import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { Menus } from './menus.js';
 import { loadHudAssets } from './hud.js';
 import { LandUI, sidePlayersOf } from './landhud.js';
+import { VictoryNotice } from './victorynotice.js';
 import { TacticalPauseShell } from './pauseshell.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
 import { landBarWidth } from './healthbars.js';
+import { grabBarArt, grabIconSize, GrabIconStamps, ICON_MODE } from './grabicon.js';
 // The bar over a squad of soldiers, its thickness, and how fast bars grow as the camera closes in: measured on the
 // original game's bars at two zoom levels (our own fit).
 const SQUAD_BAR_WIDTH = 22,
@@ -202,10 +204,6 @@ const iconOf = t => {
   return n ? iconUrl(n) : '';
 };
 
-const CSS = `
-#landend { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 30; pointer-events: none; font: 700 54px "EmpireAtWar-Bold", "Segoe UI", sans-serif; color: #ffd421; text-shadow: 0 0 14px #000, 0 0 4px #000; }
-`;
-
 // A unit of the Neutral player (a story map's bystanders, such as Thyferra's Field Commander) is no enemy: its HUD
 // marks take the Neutral faction's own colour, as the original draws a neutral owner, not the enemy red.
 const neutralOwned = (world, unit) => unit.side === world.wild && !unit.squad?.native;
@@ -215,6 +213,7 @@ const neutralFactionColor = () =>
     const rgb = db.faction('Neutral')?.vec('Color', [150, 150, 150]) || [150, 150, 150];
     return `rgb(${rgb.slice(0, 3).map(n => Math.round(n)).join(',')})`;
   })());
+const FOG_PAINT_RATE = 30;
 const healthColor = fraction => (fraction > 0.5 ? '#35e04a' : fraction > 0.25 ? '#e0c435' : '#e04535');
 
 function hostileOwner(t, o) {
@@ -391,6 +390,7 @@ export class LandGame {
     this.spectatorView = null;
     this.reportView?.destroy();
     this.reportView = null;
+    this.victoryNotice?.remove();
     this.bench?.dispose?.();
     const R = this.renderer;
     if (R?.isMirror) R.dispose?.();
@@ -2193,12 +2193,6 @@ export class LandGame {
   }
 
   buildHud() {
-    if (!document.getElementById('landHudCss')) {
-      const st = document.createElement('style');
-      st.id = 'landHudCss';
-      st.textContent = CSS;
-      document.head.appendChild(st);
-    }
     const bars = (this.bars = document.createElement('canvas'));
     bars.className = 'overlay';
     $('view').appendChild(bars);
@@ -3644,13 +3638,14 @@ export class LandGame {
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
     this.pauseShell?.update();
+    const fogged = this.setup.fog !== false && !this.reveal && !this.tacticalCinematics?.on;
+    if (fogged) this.paintLiveFog(real);
     if ((this.hudTimer -= real) <= 0) {
       this.hudTimer = 0.25;
       this.ui.refresh();
-      if (this.setup.fog !== false && !this.reveal && !this.tacticalCinematics?.on) {
+      if (fogged) {
         w.updateSight(this.me);
         for (const u of w.units) u.holder.visible = u.seen && !u.inside && !u.scriptHidden && !u.netHidden;
-        paintFog(this.terrain, w.eyes, true, this.paused ? 0 : 0.25 * (this.speed || 1), db.constants.num('LandFOWRegrowTime', 6));
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;
       } else {
         w.viewSide = undefined;
@@ -4820,15 +4815,12 @@ export class LandGame {
     if (!won && this.useRetry) {
       if (this.retryPending) return;
       this.retryPending = true;
-      const d = document.createElement('div');
-      d.id = 'landend';
-      d.textContent = db.t('TEXT_LOSE_TACTICAL') || db.t('TEXT_DEFEAT') || 'Defeat';
-      if (!suppress) document.body.appendChild(d);
+      if (!suppress) this.showEndNotice(db.t('TEXT_LOSE_TACTICAL'), false);
       const f = db.faction(this.factions[this.me]);
       if (!suppress) this.audio.play(f.str('SFXEvent_HUD_Lost_Land_Battle'));
       setTimeout(
         () => {
-          d.remove();
+          this.victoryNotice?.remove();
           openRetryDialog(this);
         },
         (frames / 30) * 1000
@@ -4848,15 +4840,14 @@ export class LandGame {
     }
     this.over = !this.invasionBook;
     this.reportView?.finished(this.tacticalWinner);
-    const d = document.createElement('div');
-    d.id = 'landend';
-    d.textContent = this.observer
-      ? this.spectatorView?.winnerTitle(this.tacticalWinner) || 'Battle over'
-      : won
-        ? db.t('TEXT_WIN_TACTICAL') || db.t('TEXT_VICTORY') || 'Victory'
-        : db.t('TEXT_LOSE_TACTICAL') || db.t('TEXT_DEFEAT') || 'Defeat';
     const ownEnd = !!this.shooter;
-    if (!suppress && !ownEnd) document.body.appendChild(d);
+    if (!suppress && !ownEnd)
+      this.showEndNotice(
+        this.observer
+          ? this.spectatorView?.winnerTitle(this.tacticalWinner) || 'Battle over'
+          : db.t(won ? 'TEXT_WIN_TACTICAL' : 'TEXT_LOSE_TACTICAL'),
+        won || this.observer
+      );
     const f = db.faction(this.factions[this.me]);
     if (!suppress) this.audio.play(f.str(won ? 'SFXEvent_HUD_Won_Land_Battle' : 'SFXEvent_HUD_Lost_Land_Battle'));
     const ev = db.music.get(f.str(won ? 'Music_Event_Tactical_Win' : 'Music_Event_Tactical_Lose').toUpperCase());
@@ -4885,11 +4876,31 @@ export class LandGame {
         return;
       }
       showSummary(this, won, this.myTeam).then(shown => {
-        if (shown) d.remove();
+        if (shown) this.victoryNotice?.remove();
       });
     };
     if (this.invasionBook) this.invasionVictory = { left: frames / 30, finish };
     else setTimeout(finish, 2500);
+  }
+
+  // The ground's fog follows the player's units as they move, repainted up to FOG_PAINT_RATE times a second (as
+  // smooth as the space fog grid); which enemies are seen still updates on the HUD's quarter-second cadence.
+  paintLiveFog(real) {
+    this.fogPaintWait = (this.fogPaintWait || 0) - real;
+    this.fogPaintElapsed = (this.fogPaintElapsed || 0) + (this.paused ? 0 : real * (this.speed || 1));
+    if (this.fogPaintWait > 0) return;
+    this.fogPaintWait = 1 / FOG_PAINT_RATE;
+    paintFog(this.terrain, this.world.fogEyes(this.me), true, this.fogPaintElapsed, db.constants.num('LandFOWRegrowTime', 6));
+    this.fogPaintElapsed = 0;
+  }
+
+  // the same win/lose line a space battle shows
+  showEndNotice(text, won) {
+    if (!this.victoryNotice) {
+      this.victoryNotice = new VictoryNotice();
+      this.listen('resize', () => this.victoryNotice.render());
+    }
+    this.victoryNotice.show(text, won);
   }
 
   returnToGalaxy() {
@@ -5134,10 +5145,12 @@ export class LandGame {
       const ui = this.ui,
         m = ui.mouse,
         dn = this.down,
-        h = ui.hover,
+        // the unit under the mouse is picked every frame, as in space, so its health bar shows at once
+        picked = m.inside && !this.menus?.open ? this.unitAt(m.x, m.y) : null,
+        h = ui.updateHover(picked),
         k = this.keys,
         sel = ui.selection.filter(s => !s.dead && !s.isPad && s.side === this.me),
-        hu = h && m.inside && !ui.armed && !ui.placing ? this.unitAt(m.x, m.y) : null;
+        hu = h && !ui.armed && !ui.placing ? picked : null;
       (this.pointers ||= new Pointers(this.renderer.domElement)).set(
         tacticalPointer({
           land: true,
@@ -5560,6 +5573,14 @@ export class LandGame {
     }
   }
 
+  // the owner's colour on a unit's icon frame, as space colours it by its player
+  iconColor(unit) {
+    const w = this.world;
+    if (neutralOwned(w, unit)) return neutralFactionColor();
+    const color = unit.side >= 0 ? w.colors?.[unit.side] : null;
+    return color ? (color._hex ||= '#' + color.getHexString()) : '#9aa7b4';
+  }
+
   drawHeroIcons(g, at) {
     const w = this.world,
       me = this.me,
@@ -5567,8 +5588,14 @@ export class LandGame {
       atlas = iconAtlas();
     hits.length = 0;
     if (!atlas) return;
-    const size = Math.max(22, Math.round(28 * Math.min(innerHeight / 768, innerWidth / 1024))),
-      step = size + 2;
+    // the same framed icon a space battle draws over a hero: ST_GRAB_BAR art tinted the owner's colour
+    const hudScale = Math.min(innerHeight / 768, innerWidth / 1024),
+      grabBar = (this.grabBar ??= grabBarArt(this.ui?.bar?.comps)),
+      size = grabIconSize(grabBar, hudScale) || Math.max(22, Math.round(28 * hudScale)),
+      step = size + 4,
+      pad = 12,
+      stamps = (this.grabStamps ||= new GrabIconStamps()),
+      hovered = this.ui.hover;
     const heroes = (this.heroTypes ||= new Map());
     const heroOf = u => {
       let r = heroes.get(u.type);
@@ -5611,14 +5638,7 @@ export class LandGame {
       if (q.spot || q.members.some(heroOf)) continue;
       const own = iconOf(q.type) || iconOf(u.type);
       if (!own) continue;
-      let hp = 0,
-        max = 0;
-      for (const m of q.members)
-        if (!m.dead) {
-          hp += m.health;
-          max += m.maxHealth;
-        }
-      add(q.members.length > 1 ? q : u, { u, rect: own, f: max ? hp / max : 0 });
+      add(q.members.length > 1 ? q : u, { u, rect: own });
     }
     for (const [host, list] of groups) {
       let x = 0,
@@ -5647,28 +5667,17 @@ export class LandGame {
       }
       const s = at(x, y, z + top * 2.2 + 4);
       if (!s) continue;
-      list.forEach(({ u, rect, f: hp }, i) => {
+      list.forEach(({ u, rect }, i) => {
         const cx = s[0] - ((list.length - 1) * step) / 2 + i * step,
           cy = s[1] - size / 2 - 8;
-        const selected = !!u.squad?.selected && u.side === me,
-          neutral = neutralOwned(w, u),
-          enemy = !neutral && !w.ally(u.side, me);
-        const col = selected ? '#ffd421' : neutral ? neutralFactionColor() : enemy ? '#ff4d3d' : '#35e04a',
+        const selected = !!u.squad?.selected && w.ally(u.side, me),
+          mode = selected ? ICON_MODE.selected : hovered && hovered === u.squad ? ICON_MODE.hovered : ICON_MODE.plain,
+          alpha = mode ? 1 : 0.9,
+          name = rect.x + ',' + rect.y + ',' + rect.w + ',' + rect.h,
+          stamp = stamps.stamp(grabBar, name, rect, this.iconColor(u), size, mode, alpha, pad),
           ix = Math.round(cx - size / 2),
           iy = Math.round(cy - size / 2);
-        g.fillStyle = 'rgba(4,10,20,0.55)';
-        g.fillRect(ix, iy, size, size);
-        g.drawImage(atlasIcon(rect, size), ix, iy, size, size);
-        g.strokeStyle = col;
-        g.lineWidth = selected ? 2.5 : 1.75;
-        g.beginPath();
-        g.roundRect(ix - 0.5, iy - 0.5, size + 1, size + 1, 3.5);
-        g.stroke();
-        const f = Math.max(0, Math.min(1, hp ?? u.health / u.maxHealth));
-        g.fillStyle = 'rgba(0,0,0,.7)';
-        g.fillRect(ix - 1, iy + size + 2, size + 2, 5);
-        g.fillStyle = enemy ? '#e04535' : healthColor(f);
-        g.fillRect(ix, iy + size + 3, Math.round(size * f), 3);
+        g.drawImage(stamp, ix - pad, iy - pad, size + pad * 2, size + pad * 2);
         hits.push({ x: cx, y: cy, r: size / 2 + 2, u: u.inside && !u.inside.away ? u.inside : u });
       });
     }

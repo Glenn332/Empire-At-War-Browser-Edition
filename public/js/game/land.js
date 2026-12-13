@@ -2482,7 +2482,9 @@ export class LandWorld {
     this.paintPoint(pt);
   }
 
-  updateSight(side) {
+  // What a side sees from: each of its units and posts, pings and reveals, as [x, y, range squared, eye height].
+  // `all` is set while the whole map is revealed to it.
+  sightEyes(side) {
     const eyes = [];
     for (const u of this.units)
       if (!u.dead && this.ally(u.side, side))
@@ -2497,14 +2499,30 @@ export class LandWorld {
         eyes.push([p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)) ** 2, p.z + 30]);
     for (const p of this.pings) if (this.ally(p.side, side)) eyes.push([p.x, p.y, p.r ** 2, 1e6]);
     let all = this.revealUntil[side] > this.time;
-    if (this.reveals.length) {
-      this.reveals = this.reveals.filter(r => r.until > this.time && !(r.by && (r.by.state === 'over' || r.by.env !== r.env)));
-      for (const r of this.reveals)
-        if (r.team.id === this.team[side]) {
-          if (r.r >= 1e6) all = true;
-          else eyes.push([r.x, r.y, r.r * r.r, 1e6]);
-        }
-    }
+    for (const r of this.reveals)
+      if (this.revealLive(r) && r.team.id === this.team[side]) {
+        if (r.r >= 1e6) all = true;
+        else eyes.push([r.x, r.y, r.r * r.r, 1e6]);
+      }
+    return { eyes, all };
+  }
+
+  // The fog the side's player sees, as [x, y, range] circles (null while all is revealed), from where its units
+  // stand right now: the ground's fog follows them every frame while what is seen updates on its own cadence.
+  fogEyes(side) {
+    const { eyes, all } = this.sightEyes(side);
+    if (all) return null;
+    for (const eye of eyes) eye[2] = Math.sqrt(eye[2]);
+    return eyes;
+  }
+
+  revealLive(reveal) {
+    return reveal.until > this.time && !(reveal.by && (reveal.by.state === 'over' || reveal.by.env !== reveal.env));
+  }
+
+  updateSight(side) {
+    if (this.reveals.length) this.reveals = this.reveals.filter(reveal => this.revealLive(reveal));
+    const { eyes, all } = this.sightEyes(side);
     this.eyes = all ? null : eyes.map(e => [e[0], e[1], Math.sqrt(e[2])]);
     const g = all ? null : (this.viewEyeGrid = gridEyes(this.viewEyeGrid, eyes));
     for (const u of this.units) {
