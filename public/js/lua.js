@@ -709,9 +709,11 @@ export class LuaVM {
     const attempt = this.guard(L2 => {
       lua.lua_settop(L2, 1);
       const name = lua.lua_tojsstring(L2, 1) || '',
+        // ../ parts stay a path (require("../../CustomFactionName") reads a file in Data); the host resolves it.
+        relative = /(^|[\\/])\.\.[\\/]/.test(name),
         key = name
           .replace(/\.lua$/i, '')
-          .replace(/[\\.]/g, '/')
+          .replace(relative ? /\\/g : /[\\.]/g, '/')
           .toUpperCase();
       lua.lua_rawgeti(L2, lua.LUA_REGISTRYINDEX, loaded);
       lua.lua_getfield(L2, -1, this.str(key));

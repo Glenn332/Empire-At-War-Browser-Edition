@@ -62,10 +62,17 @@ const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
     .toUpperCase();
-const moduleKey = s =>
-  key(s)
-    .replace(/\.LUA$/i, '')
-    .replace(/\./g, '/');
+// A name with ../ parts is a path from the script folders, as the engine's require reads it: TR's Custom GC requires
+// "../../CustomFactionName", which is Data\CustomFactionName.lua.
+const moduleKey = s => {
+  const k = key(s).replace(/\\/g, '/').replace(/\.LUA$/i, '');
+  if (!/(^|\/)\.\.\//.test(k)) return k.replace(/\./g, '/');
+  const out = ['DATA', 'SCRIPTS', 'LIBRARY'];
+  for (const part of k.split('/'))
+    if (part === '..') out.pop();
+    else if (part && part !== '.') out.push(part);
+  return out[0] === 'DATA' && out[1] === 'SCRIPTS' ? out.slice(2).join('/') : out.join('/');
+};
 const yes = s => /^(true|yes|1)$/i.test(String(s));
 // Objects newest first, as the engine walks its object list from the back: script spawns latest first, then the
 // campaign starting forces from the last one in the file to the first. Objects with no birth stamp keep their
@@ -125,7 +132,11 @@ const runsInGalaxy = src => /["']Galactic["']/.test(src) || !/Get_Game_Mode\s*\(
 export class GalacticStoryHost extends StoryPlots {
   static async create(game, { warm = true } = {}) {
     const restoring = !!game.setup?.restore;
-    const files = await findFiles('SCRIPTS\\\\.*\\.LUA$').catch(() => []);
+    const files = [
+      ...(await findFiles('SCRIPTS\\\\.*\\.LUA$').catch(() => [])),
+      // Lua files right in Data, which scripts reach with require("../../Name").
+      ...(await findFiles('(^|\\\\)DATA\\\\[^\\\\]+\\.LUA$').catch(() => []))
+    ];
     if (!files.length && !restoring) return null;
     const host = new GalacticStoryHost(game, await loadFengari(), files);
     game.story = host;
