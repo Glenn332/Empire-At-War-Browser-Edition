@@ -48,6 +48,7 @@ import {
 } from './projflight.js';
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
+import { arrange } from './fleetlayout.js';
 import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
@@ -266,6 +267,33 @@ export function footprintOf(type) {
   }
   if (r > 0 || !type.str('Space_Model_Name')) type._footprint = r || 40;
   return r || 40;
+}
+
+// A spot for every unit waiting in a call-in pool: the fleet formation a side's ships take at the start of a campaign
+// space battle, centred on the call-in point and facing the way the ships arrive.
+function callInSlots(pool, at, heading) {
+  return new Map(
+    arrange(
+      pool.filter(e => e && e.type),
+      at,
+      heading
+    ).map(({ u, x, y }) => [u, { x, y }])
+  );
+}
+// Whether a ship called in at x,y would come down on a ship still coming out of hyperspace there. The arrival test
+// passes over ships in hyperspace, so separate call-ins at one point (the computer player's plans each bring their
+// own ship in, a fraction of a second apart) all landed on the spot of the first. On its own slot a ship leaves out
+// the ships of its call-in that landed on theirs (`own`): the formation keeps those slots apart. A ship pushed off its
+// slot counts for all of them, and searching round a blocked slot counts them all.
+function landingTaken(world, type, x, y, own) {
+  if (isSquadronType(type) || isCompanyType(type)) return false;
+  const r = footprintOf(type);
+  for (const u of world.units) {
+    if (u.dead || !u.hyper || u.isFighter || u.squad || own?.has(u)) continue;
+    const d = r + footprintOf(u.type);
+    if ((u.hyper.tx - x) ** 2 + (u.hyper.ty - y) ** 2 < d * d) return true;
+  }
+  return false;
 }
 
 // A build pad raises what it builds in place. Besides pads without health of their own and types named as pads, any
@@ -3028,11 +3056,20 @@ export class World {
     if (this.popRoom(p) < reinforcePop(type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
+    // The units of one call-in come down in the fleet formation, each in its own slot round the call-in point. One
+    // after another on the point itself, each landed on the one before: a ship still coming out of hyperspace does
+    // not block the arrival test. A blocked slot, or one another call-in's ship is still landing on, is searched round
+    // as the point was.
+    st.slots ||= callInSlots(pool, at, th);
+    st.own ||= new Set();
+    const slot = st.slots.get(entry),
+      home = slot || at,
+      onSlot = !!slot && st.r === 0;
     for (let i = 0; i < 10; i++) {
       const a = th + i * 0.6283185;
-      const x = Math.min(this.max.x, Math.max(this.min.x, at.x - Math.cos(a) * st.r));
-      const y = Math.min(this.max.y, Math.max(this.min.y, at.y - Math.sin(a) * st.r));
-      if (!this.cantReinforce(p, x, y, footprintOf(type), type, th)) {
+      const x = Math.min(this.max.x, Math.max(this.min.x, home.x - Math.cos(a) * st.r));
+      const y = Math.min(this.max.y, Math.max(this.min.y, home.y - Math.sin(a) * st.r));
+      if (!this.cantReinforce(p, x, y, footprintOf(type), type, th) && !landingTaken(this, type, x, y, onSlot ? st.own : null)) {
         pool.pop();
         const k = p.reinforcements.indexOf(type),
           j = p.aiPool ? p.aiPool.indexOf(entry) : -1;
@@ -3040,6 +3077,7 @@ export class World {
         if (j >= 0) p.aiPool.splice(j, 1);
         this.onReinforce?.(p.factionName, type?.name ?? type);
         const e = this.spawn(type, p, x, y, th, { hyperspace: true });
+        if (e && onSlot) st.own.add(e);
         this.bonusArrival(p, type, e);
         this.audio.playFor(p, p.faction.str('Reinforcements_Enroute_SFXEvent'));
         this.onEvent('built', { player: p, type, entity: e });
