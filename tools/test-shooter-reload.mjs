@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-globalThis.window ??= globalThis;
+globalThis.window ??= new EventTarget();
 globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const { Shooter } = await import('../public/js/game/shooter.js');
 
