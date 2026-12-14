@@ -16,7 +16,7 @@ import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
-import { rawMouseInput, setRawMouseInput } from './rawmouse.js';
+import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
@@ -1117,7 +1117,7 @@ export class Menus {
       wasHardware = hardwareMouse();
     dlg.setText('IDC_RAW_MOUSE_INPUT', 'Raw Mouse Input');
     const rawInputBox = dlg.ctl('IDC_RAW_MOUSE_INPUT');
-    if (rawInputBox) rawInputBox.title = 'Use mouse movement without system acceleration in land and space Battlefront when supported. Takes effect the next time the game captures the mouse.';
+    if (rawInputBox) rawInputBox.title = 'Use mouse movement without system acceleration in all modes, including direct control, where supported. Applies on the next mouse capture.';
     dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', 'Capture the mouse');
     const captureBox = dlg.ctl('IDC_FULLSCREEN_MOUSE_CAPTURE');
     if (captureBox) captureBox.title = FULLSCREEN_MOUSE_TIP;

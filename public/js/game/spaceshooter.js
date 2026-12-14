@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { lockBattlefrontMouse } from './rawmouse.js';
+import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
 import { addStatus, refreshMods } from './abilities.js';
@@ -1038,7 +1038,7 @@ export class SpaceShooter {
   }
 
   lockPointer() {
-    lockBattlefrontMouse(this.r.dom);
+    lockMouse(this.r.dom);
   }
 
   press(code, shift) {

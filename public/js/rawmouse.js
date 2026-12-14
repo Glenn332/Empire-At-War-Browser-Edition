@@ -15,11 +15,17 @@ export function setRawMouseInput(checked) {
   } catch {}
 }
 
-export async function lockBattlefrontMouse(canvas) {
-  if (!canvas?.requestPointerLock || document.pointerLockElement === canvas) return;
+// Other open battles and the galaxy map can share the setting across frames.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', event => {
+    if (event.key === STORAGE_KEY || event.key === null) enabled = event.newValue === '1';
+  });
+
+export async function lockMouse(element) {
+  if (!element?.requestPointerLock || document.pointerLockElement === element) return;
   if (enabled) {
     try {
-      await canvas.requestPointerLock({ unadjustedMovement: true });
+      await element.requestPointerLock({ unadjustedMovement: true });
       return;
     } catch (error) {
       // Only retry when the platform rejects raw input. Respect a denied capture.
@@ -27,6 +33,6 @@ export async function lockBattlefrontMouse(canvas) {
     }
   }
   try {
-    await canvas.requestPointerLock();
+    await element.requestPointerLock();
   } catch {}
 }
