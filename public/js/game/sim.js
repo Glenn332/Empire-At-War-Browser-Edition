@@ -1092,13 +1092,15 @@ export class Unit {
     const destroyable = this.hardpoints.filter(h => h.destroyable);
     this.hpDriven = destroyable.length > 0;
     this.hpDies = this.hpDriven && t.bool('Should_Be_Destroyed_When_All_Hardpoints_Destroyed', true);
-    if (db.type(t.list('Projectile_Types')[0]) && !this.hardpoints.some(h => h.isWeapon)) {
+    // WEAPON fires the unit's own projectiles independently of armed hardpoints.
+    const projectileTypes = t.list('Projectile_Types');
+    if (db.type(projectileTypes[0]) && (t.behaviors().has('WEAPON') || !this.hardpoints.some(hardpoint => hardpoint.isWeapon))) {
       const muzzles = this.model ? this.modelMuzzles() : [],
         scatter = o => new Map(o.tuples('Targeting_Fire_Inaccuracy').map(([c, v]) => [c.toUpperCase(), parseFloat(v)])),
         own = scatter(t),
         swap = swapMode(t);
-      this.weapons = t.list('Projectile_Types').map(n => {
-        const proj = db.type(n);
+      this.weapons = projectileTypes.map(projectileName => {
+        const proj = db.type(projectileName);
         const recharge = proj ? fireNum(t, proj, 'Projectile_Fire_Recharge_Seconds', 2) : 0;
         return proj
           ? {

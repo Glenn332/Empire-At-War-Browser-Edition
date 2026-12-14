@@ -17,7 +17,7 @@ globalThis.fetch = async input => {
   return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
 };
 const THREE = await import('../public/vendor/three/build/three.module.js');
-const { db, loadGameData } = await import('../public/js/gamedata.js');
+const { db, loadGameData, ObjType } = await import('../public/js/gamedata.js');
 await loadGameData();
 const S = await import('../public/js/game/sim.js');
 const { loadMap } = await import('../public/js/ted.js');
@@ -336,6 +336,28 @@ const bolt = T('Proj_Ship_Turbolaser_Green');
       /^Proj_Ship/i.test(t.name)
   );
   assert(homing, 'a homing ship missile');
+  {
+    const { w: world, empire, rebel } = battle(17);
+    const victory = T('Victory_Destroyer');
+    const mixed = new ObjType(victory.tag, 'Test_Mixed_Victory');
+    mixed.parent = victory;
+    mixed.props.set('spacebehavior', [victory.str('SpaceBehavior') + ', WEAPON']);
+    mixed.props.set('projectile_types', [homing.name]);
+    const ship = world.spawn(mixed, empire, 0, 0);
+    const target = world.spawn(T('Corellian_Corvette'), rebel, 300, 0);
+    const gun = ship.hardpoints.find(hardpoint => hardpoint.isWeapon && hardpoint.proj !== homing);
+    assert(gun, 'the ship still has its hardpoint guns');
+    assert.equal(ship.weapon?.proj, homing, 'the ship also has its own missile launcher');
+    ship.target = target;
+    ship.weapon.cooldown = 0;
+    world.updateTurret(ship, DT);
+    world.updateTurret(ship, DT);
+    assert.equal(world.projectiles.length, 1);
+    assert.equal(world.projectiles[0].def, homing);
+    gun.target = target;
+    world.fireHardpoint(ship, gun);
+    assert.equal(world.projectiles[1].def, gun.proj);
+  }
   const flight = (jam, atHound) => {
     const { w, empire, rebel, run } = battle(6);
     const hound = w.spawn(T('Houndstooth'), rebel, 0, 0);
