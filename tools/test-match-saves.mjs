@@ -70,6 +70,17 @@ assert.ok(!validMatchSetup({ ...setup, spectators: [0] }, true));
 assert.ok(!matchesSnapshot({ ...land, battle: { ...land.battle, squads: [null] } }, landSetup));
 assert.ok(!matchesSnapshot({ ...space, battle: { ...space.battle, entities: [{ ...entity, x: null }] } }, setup));
 assert.ok(!matchesSnapshot({ ...galaxy, galaxy: { ...galaxy.galaxy, campaign: 'Other' } }, campaign));
+// A loaded campaign may get more seats, and its players may change to any side of the saved galaxy (co-op included).
+const reseated = [
+  { human: true, peer: 0, faction: 'Other' },
+  { human: true, peer: 3, faction: 'Other' },
+  { human: true, peer: 5, faction: 'custom_faction' }
+];
+assert.ok(matchesSnapshot(galaxy, { ...campaign, players: reseated }));
+assert.deepEqual(await unpackMatchSave(await packSave(galaxy), { ...campaign, players: reseated }), galaxy);
+assert.ok(!matchesSnapshot(galaxy, { ...campaign, players: [...reseated, { human: true, peer: 6, faction: 'Not_In_Save' }] }));
+assert.ok(!matchesSnapshot(galaxy, { ...campaign, players: [{ peer: 0, faction: 'Other' }] }));
+assert.ok(!matchesSnapshot({ ...space, setup: { ...setup, players: [...players, players[1]] } }, { ...setup, players: [...players, players[1]] }));
 const invalid = async save => assert.rejects(unpackMatchSave(await packSave(save), setup));
 await invalid({ ...space, version: 500 });
 await invalid({ ...space, format: 'different' });

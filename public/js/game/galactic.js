@@ -2746,7 +2746,12 @@ export class GalacticGame {
     const key = x => String(x || '').toUpperCase(),
       slots = this.setup.players || [],
       humans = slots.filter(p => p.human),
-      opt = this.setup.options || {};
+      opt = this.setup.options || {},
+      restore = this.setup.restore;
+    // A loaded game keeps every side of the saved galaxy, and a side its humans played that nobody plays now goes to
+    // the computer. Read before g.humans is set from the seats below.
+    const savedSides = new Set((restore?.players || []).map(p => key(p.faction))),
+      savedHumans = new Set(restore ? g.humans || [] : []);
     g.humans = [...new Set(humans.map(p => key(db.faction(p.faction)?.name || p.faction)))];
     const chosen = new Set(slots.map(p => key(db.faction(p.faction)?.name || p.faction)));
     const neutral = [...db.factions.values()].find(f => f.bool('Is_Neutral'))?.name || null;
@@ -2762,6 +2767,7 @@ export class GalacticGame {
     const absent = f => {
       const t = db.faction(f);
       if (everyFaction && unseated(f)) return false;
+      if (savedSides.has(key(t?.name || f))) return false;
       return !!t && !chosen.has(key(t.name)) && !t.bool('Create_Player_In_Multiplayer_Games', !t.bool('Is_Playable'));
     };
     const gone = new Set(this.setup.singlePlayerCampaign ? [] : g.players.filter(p => absent(p.faction)).map(p => key(p.faction)));
@@ -2795,14 +2801,20 @@ export class GalacticGame {
     for (const p of g.players) {
       // a human slot wins over an AI slot on the same faction (that faction is in g.humans either way)
       const mine = s => key(db.faction(s.faction)?.name || s.faction) === key(p.faction),
-        slot = slots.find(s => s.human && mine(s)) || slots.find(mine) || (everyFaction && unseated(p.faction) ? fill : null);
+        abandoned = savedHumans.has(key(p.faction)) && !g.humans.includes(key(p.faction)),
+        slot =
+          slots.find(s => s.human && mine(s)) ||
+          slots.find(mine) ||
+          (abandoned ? { human: false, difficulty: p.difficulty || fill.difficulty } : null) ||
+          (everyFaction && unseated(p.faction) ? fill : null);
       if (!slot) continue;
       if (!slot.human && slot.difficulty) p.difficulty = slot.difficulty; // each AI slot keeps its own difficulty
       p.humanType = slot.human ? this.setup.humanTypes?.[key(p.faction)] || 'Human' : undefined;
       // A computer slot plays the AI player type a single-player campaign gives its faction (none there: the
       // faction's Basic_AI). A multiplayer campaign names types for empty seats only (AI_Player_Control ..., None, an
       // AI with no galactic template), so there a computer slot plays the faction's Basic_AI.
-      p.ai = slot.human ? p.humanType : p.ai && !/human/i.test(p.ai) && !multiplayerCampaign ? p.ai : null;
+      // (a side the humans left plays its Basic_AI too: its saved type is the human one)
+      p.ai = slot.human ? p.humanType : p.ai && !/human/i.test(p.ai) && !multiplayerCampaign && !abandoned ? p.ai : null;
       if (custom && Number.isFinite(+opt.credits)) p.credits = +opt.credits;
       if (custom && Number.isFinite(+opt.maxTech)) p.maxTech = +opt.maxTech;
       if (custom && Number.isFinite(+opt.tech)) p.tech = Math.min(p.maxTech || +opt.tech, +opt.tech);

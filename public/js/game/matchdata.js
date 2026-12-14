@@ -112,25 +112,9 @@ export function matchesSnapshot(snapshot, setup) {
   const multiplayer = snapshot.multiplayer;
   if (snapshot.mode !== setup.mode || !record(saved) || !record(multiplayer) || saved.restore !== undefined || saved.net !== undefined)
     return false;
-  if (
-    !records(saved.players) ||
-    saved.players.length !== setup.players.length ||
-    !records(multiplayer.slots) ||
-    multiplayer.slots.length !== setup.players.length
-  )
-    return false;
+  if (!records(saved.players) || !records(multiplayer.slots) || multiplayer.slots.length !== saved.players.length) return false;
   if (setup.type && multiplayer.type !== setup.type) return false;
   if (!Number.isInteger(snapshot.version) || snapshot.version < 1 || saved.shooterNet !== undefined) return false;
-  if (
-    !multiplayer.slots.every((slot, index) => {
-      const player = setup.players[index];
-      if (!record(player) || typeof slot.human !== 'boolean') return false;
-      return setup.mode === 'galactic'
-        ? sameName(slot.faction, player.faction) && sameName(saved.players[index].faction, player.faction)
-        : Number.isInteger(player.team) && slot.team === player.team && saved.players[index].team === player.team;
-    })
-  )
-    return false;
   if (setup.mode === 'galactic') {
     const galaxy = snapshot.galaxy;
     return (
@@ -140,9 +124,23 @@ export function matchesSnapshot(snapshot, setup) {
       records(galaxy.players) &&
       records(galaxy.planets) &&
       records(galaxy.fleets) &&
-      galaxy.fleets.every(fleet => Number.isInteger(fleet.planet) && Array.isArray(fleet.units))
+      galaxy.fleets.every(fleet => Number.isInteger(fleet.planet) && Array.isArray(fleet.units)) &&
+      multiplayer.slots.every((slot, index) => typeof slot.human === 'boolean' && sameName(slot.faction, saved.players[index].faction)) &&
+      // a loaded campaign may get more seats and its players may change sides, but only to a side of the saved galaxy
+      setup.players.every(
+        player => record(player) && typeof player.human === 'boolean' && galaxy.players.some(side => sameName(side.faction, player.faction))
+      )
     );
   }
+  if (saved.players.length !== setup.players.length) return false;
+  if (
+    !multiplayer.slots.every((slot, index) => {
+      const player = setup.players[index];
+      if (!record(player) || typeof slot.human !== 'boolean') return false;
+      return Number.isInteger(player.team) && slot.team === player.team && saved.players[index].team === player.team;
+    })
+  )
+    return false;
   return (
     saved.mapFile === setup.mapFile &&
     Array.isArray(saved.teamFactions) &&

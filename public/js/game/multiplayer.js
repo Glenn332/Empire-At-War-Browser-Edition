@@ -1271,6 +1271,10 @@ async function openStaging(args) {
   const single = () => campaign() && !!campaignOf(st.mapFile)?.variants,
     menuEntry = () => campaign() && !!campaignOf(st.mapFile)?.menu;
   const lead = () => slots.find(s => s.kind === 'human' && s.peer === 0)?.faction;
+  // A loaded campaign: seats can be added and players may change sides, to any side of the saved galaxy. A side no
+  // seat plays goes to the computer when the game starts.
+  const campaignSave = () => campaign() && !!st.save;
+  const sideChoices = () => (campaignSave() && st.save.sides?.length ? st.save.sides : sidesOf(st.mapFile));
   const together = () => {
     if (!menuEntry() || st.save) return;
     for (const s of slots) if (s.kind === 'human' && lead()) s.faction = lead();
@@ -1338,6 +1342,12 @@ async function openStaging(args) {
         }
       } else if (m.k === 'mine') {
         const s = slots[i];
+        if (campaignSave()) {
+          if (typeof m.faction === 'string' && st.save.sides.includes(m.faction)) s.faction = m.faction;
+          unready();
+          publish();
+          return;
+        }
         if (s.saved) return;
         if (Number.isInteger(m.team) && ((m.team >= 0 && m.team < teamCount()) || (m.team === SPECTATOR_TEAM && !campaign())))
           s.team = m.team;
@@ -1573,22 +1583,39 @@ async function openStaging(args) {
       }
     }
     loaded = snap;
-    st.save = { id, name: snap.name };
-    addChat('', `Loaded "${snap.name}". Each slot keeps its side; whoever takes a slot plays it. Pick a map to start a new game instead.`);
+    st.save = { id, name: snap.name, ...(campaign() ? { sides: savedSides(snap) } : {}) };
+    if (campaign()) {
+      addChat('', `Loaded "${snap.name}". Each slot keeps its side unless its player picks another, also one to share in co-op.`);
+      addChat('', 'More slots can be added. A side nobody plays is taken over by the computer. Pick a map to start a new game instead.');
+    } else addChat('', `Loaded "${snap.name}". Each slot keeps its side; whoever takes a slot plays it. Pick a map to start a new game instead.`);
     unready();
     publish();
     fillMaps();
   };
+  // the playable sides of a saved galaxy, the ones its seats played first
+  const savedSides = snap => {
+    const sides = [...snap.multiplayer.slots, ...(snap.galaxy?.players || [])]
+      .map(p => db.faction(p.faction))
+      .filter(f => f?.bool('Is_Playable') && !f.bool('Is_Neutral'))
+      .map(f => f.name);
+    return [...new Set(sides)];
+  };
+  // A saved slot left open is played by the computer, as a side nobody picks is; open and closed slots added to a
+  // loaded campaign are dropped (they come after the saved ones, so the saved seats keep their places).
+  const savedSeat = s => s.kind !== 'closed' && (s.kind !== 'open' || (campaignSave() && s.saved));
   const startSaved = async () => {
     const snap = loaded,
       base = snap.setup;
-    const players = slots.map((s, i) => {
+    const players = slots.filter(savedSeat).map((s, i) => {
       const p = { ...(base.players[i] || {}) };
       for (const k of ['peer', 'peers', 'name', 'left', 'difficulty']) delete p[k];
-      return s.kind === 'human'
-        ? { ...p, human: true, peer: s.peer, name: s.name, color: s.color, auto: false }
-        : { ...p, human: false, difficulty: s.kind, color: s.color, auto: false };
+      if (campaign()) p.faction = s.faction;
+      if (s.kind === 'human') return { ...p, human: true, peer: s.peer, name: s.name, color: s.color, auto: false };
+      const savedDifficulty = snap.multiplayer.slots[i]?.difficulty,
+        difficulty = AI_KINDS.includes(s.kind) ? s.kind : AI_KINDS.includes(savedDifficulty) ? savedDifficulty : 'medium';
+      return { ...p, human: false, difficulty, color: s.color, auto: false };
     });
+    const saver = snap.multiplayer.saver;
     const setup = {
       ...base,
       mode: snap.mode,
@@ -1596,7 +1623,8 @@ async function openStaging(args) {
       cheats: st.cheats === true,
       players,
       seed: crypto.getRandomValues(new Uint32Array(1))[0],
-      restoreSlot: snap.multiplayer.saver,
+      // the saver's camera, for whoever plays that seat on the same side
+      restoreSlot: players[saver] && players[saver].faction === base.players[saver]?.faction ? saver : -1,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker')
     };
     note.textContent = 'Sending the saved game to the players...';
@@ -1798,7 +1826,7 @@ async function openStaging(args) {
       if (campaign())
         dlg.combo(
           `IDC_PLAYER_FACTION_${r}`,
-          sidesOf(st.mapFile).map(f => ({ value: f, label: fLabel(f) })),
+          sideChoices().map(f => ({ value: f, label: fLabel(f) })),
           s.faction,
           v => change('faction', v)
         );
@@ -1829,8 +1857,10 @@ async function openStaging(args) {
       // with hot join the host sets up the open slots too: the side each joining player will take
       const seatSetup = host && s.kind === 'open' && hotjoinOn();
       for (const k of ['FACTION', 'COLOR', 'TEAM']) dlg.enable(`IDC_PLAYER_${k}_${r}`, (filled || seatSetup) && editable && !s.saved);
+      // in a loaded campaign a player picks a side, and the host sets the side of a computer or open seat
+      if (campaignSave()) dlg.enable(`IDC_PLAYER_FACTION_${r}`, editable && (filled || (host && s.kind === 'open')));
       for (const k of ['FACTION', 'COLOR']) dlg.show(`IDC_PLAYER_${k}_${r}`, s.team !== SPECTATOR_TEAM);
-      if (menuEntry() && s.kind === 'human' && s.peer !== 0) dlg.enable(`IDC_PLAYER_FACTION_${r}`, false);
+      if (menuEntry() && !st.save && s.kind === 'human' && s.peer !== 0) dlg.enable(`IDC_PLAYER_FACTION_${r}`, false);
       if (campaign()) dlg.show(`IDC_PLAYER_TEAM_${r}`, false);
       const mark = dlg.ctl(`IDC_ACCEPT_PLAYER_${r}`);
       if (mark) {
@@ -1916,8 +1946,10 @@ async function openStaging(args) {
     add: host
       ? () => {
           const i = slots.length;
-          if (i >= MAX_SLOTS || st.save) return;
-          slots.push({ kind: 'closed', peer: null, name: '', team: i % 2, color: PALETTE[i % PALETTE.length], auto: true, ready: false });
+          if (i >= MAX_SLOTS || (st.save && !campaignSave())) return;
+          const seat = { kind: 'closed', peer: null, name: '', team: i % 2, color: PALETTE[i % PALETTE.length], auto: true, ready: false };
+          if (campaignSave()) seat.faction = sideChoices()[0];
+          slots.push(seat);
           unready();
           publish();
         }
@@ -1968,7 +2000,7 @@ async function openStaging(args) {
     if (!st.mapFile) return;
     const players = slots.filter(s => s.kind !== 'closed' && s.kind !== 'open');
     if (st.save && loaded) {
-      const open = slots.find(s => s.kind === 'open');
+      const open = !campaign() && slots.find(s => s.kind === 'open');
       if (open) {
         note.textContent = `${open.was}'s slot needs a player or a computer.`;
         return;
