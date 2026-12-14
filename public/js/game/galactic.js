@@ -44,6 +44,7 @@ import { startUnitNames, unitNameField } from './unitnames.js';
 import { openDialog } from './dialogs.js';
 import { STRATEGIC_FRAMES } from './galacticspeed.js';
 import { embarkGround, canLand, landFriendly, invasionForces, applyInvasionResult, spaceBattleType, carriedCompany, companySpaceForm, onLanded } from './invasion.js';
+import { battleUnits, battleGid } from './battleunits.js';
 import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn } from './fleets.js';
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
@@ -3343,6 +3344,8 @@ export class GalacticGame {
       b = this.battle,
       pl = g.planets[b.p];
     if (b.mode === 'land') return this.landBattleSetup();
+    // every unit has its id before the roster names it (battleunits.js)
+    stampIds(g);
     // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
     const units = owner => {
       const here = g.fleets.filter(f => f.planet === b.p && !f.leg),
@@ -3360,6 +3363,7 @@ export class GalacticGame {
                 company = carriedCompany(u);
               return {
                 gid: fi + ':' + ui,
+                nid: u.nid,
                 type: type.name,
                 ...unitNameField(u),
                 ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
@@ -3415,7 +3419,7 @@ export class GalacticGame {
           team: 1,
           units: units(b.defender),
           station: pl.station && (pl.stationOwner || pl.owner) === b.defender ? pl.station.name : null,
-          orbital: pl.orbitalStructures.flatMap((s, i) => (s.owner === b.defender ? [{ gid: 'o:' + i, type: s.type.name, ...unitNameField(s) }] : []))
+          orbital: pl.orbitalStructures.flatMap((s, i) => (s.owner === b.defender ? [{ gid: 'o:' + i, nid: s.nid, type: s.type.name, ...unitNameField(s) }] : []))
         }
       }
     };
@@ -3435,9 +3439,11 @@ export class GalacticGame {
     if (r.credits) this.applyTacticalCredits(r);
     if (r.mode !== 'land') this.victory.superweaponBattle(r);
     this.victory.tacticalDeaths(r);
+    // the units the battle fought with, found by id: their places in the lists may have moved since it began
+    const gids = battleUnits(this.galaxy, r.unitIds);
     const story = this.story,
       context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides) : null,
-      tally = this.battleTally(r);
+      tally = this.battleTally(r, gids);
     const told = (planet, dead, winnerIndex, space) => {
       if (r.sides && planet) this.ai?.plans?.conflict?.(planet, r.sides, space, false);
       if (!story) return;
@@ -3458,22 +3464,25 @@ export class GalacticGame {
         pl = g.planets[r.planet],
         old = pl?.owner,
         alive = new Set(r.alive || []),
+        involved = new Set(r.participants || []),
         dead = [];
       if (pl && story && r.sides) {
         const [attacker, defender] = r.sides;
-        for (const gid of r.participants || []) {
-          const [fi, ui] = String(gid).split(':').map(Number),
-            u = g.fleets[fi]?.units[ui];
-          if (u && !alive.has(gid)) dead.push([u, attacker, defender]);
-        }
+        g.fleets.forEach((f, fi) =>
+          f.units.forEach((u, ui) => {
+            const gid = battleGid(gids, u, fi + ':' + ui);
+            if (involved.has(gid) && !alive.has(gid)) dead.push([u, attacker, defender]);
+          })
+        );
+        const lost = gid => gid !== undefined && !alive.has(gid);
         pl.garrison.forEach((u, i) => {
-          if (u.owner === defender && !alive.has('g:' + i)) dead.push([u, defender, attacker]);
+          if (u.owner === defender && lost(battleGid(gids, u, 'g:' + i))) dead.push([u, defender, attacker]);
         });
         pl.groundStructures.forEach((u, i) => {
-          if (u.owner === defender && !alive.has('s:' + i)) dead.push([u, defender, attacker]);
+          if (u.owner === defender && lost(battleGid(gids, u, 's:' + i))) dead.push([u, defender, attacker]);
         });
       }
-      applyInvasionResult(this.galaxy, r);
+      applyInvasionResult(this.galaxy, r, gids);
       if (old !== pl?.owner) {
         this.victory.ownershipChanged();
         story?.planetCaptured(pl, old);
@@ -3487,20 +3496,25 @@ export class GalacticGame {
       alive = new Set(r.alive),
       pl = g.planets[r.planet];
     if (!pl) return;
+    // a ship is lost when it fought and is not among the survivors; one that was not in the battle stays
+    const shipLost = (u, f, fi, ui) => {
+      const gid = battleGid(gids, u, fi + ':' + ui);
+      return gid !== undefined && !alive.has(gid) && this.shipInBattle(u, f, r);
+    };
     const lost = [];
     if (story && r.sides)
       g.fleets.forEach((f, fi) => {
         if (f.planet === r.planet && !f.leg && this.inBattle(f, r))
           f.units.forEach((u, ui) => {
             const owner = shipOwner(u, f);
-            if (this.shipInBattle(u, f, r) && !alive.has(fi + ':' + ui)) lost.push([u, owner, r.sides.find(o => o !== owner) ?? r.sides[1]]);
+            if (shipLost(u, f, fi, ui)) lost.push([u, owner, r.sides.find(o => o !== owner) ?? r.sides[1]]);
           });
       });
     const sunk = [];
     g.fleets.forEach((f, fi) => {
       if (f.planet === r.planet && !f.leg)
         f.units = f.units.filter((u, ui) => {
-          const kept = alive.has(fi + ':' + ui) || !this.shipInBattle(u, f, r);
+          const kept = !shipLost(u, f, fi, ui);
           if (!kept) sunk.push(u);
           return kept;
         });
@@ -3539,7 +3553,10 @@ export class GalacticGame {
     if (baseLost) pl.stationOwner = null;
     // orbital structures go down with the starbase, as in autoresolve
     const orbitalIds = new Set(r.orbitalFought || []),
-      wrecked = pl.orbitalStructures.filter((u, i) => baseLost || (orbitalIds.has('o:' + i) && !alive.has('o:' + i)));
+      wrecked = pl.orbitalStructures.filter((u, i) => {
+        const gid = battleGid(gids, u, 'o:' + i);
+        return baseLost || (orbitalIds.has(gid) && !alive.has(gid));
+      });
     pl.orbitalStructures = pl.orbitalStructures.filter(u => !wrecked.includes(u));
     for (const u of wrecked) lost.push([u, u.owner, r.sides?.find(o => o !== u.owner) ?? killer]);
     if (r.planetDestroyed) destroyPlanet(this, pl, false);
@@ -3558,7 +3575,7 @@ export class GalacticGame {
 
   // Losses on each side of a fought battle, counted before the result is applied, from the side of the local
   // player (or the attacker when they only watched). A landing on a planet nobody defends is no battle.
-  battleTally(r) {
+  battleTally(r, gids = null) {
     const g = this.galaxy,
       pl = g.planets[r.planet];
     if (!pl || !r.sides || !r.winner) return null;
@@ -3568,22 +3585,25 @@ export class GalacticGame {
       alive = new Set(r.alive || []),
       tally = { side, mine: 0, theirs: 0, defenders: 0 };
     const count = (owner, gid) => {
-      if (alive.has(gid)) return;
+      if (gid === undefined || alive.has(gid)) return;
       if (up(owner) === up(side)) tally.mine++;
       else tally.theirs++;
     };
     if (r.mode === 'land') {
-      for (const gid of r.participants || []) {
-        const [fi, ui] = String(gid).split(':').map(Number);
-        if (g.fleets[fi]?.units[ui]) count(g.fleets[fi].owner, gid);
-      }
+      const involved = new Set(r.participants || []);
+      g.fleets.forEach((f, fi) =>
+        f.units.forEach((u, ui) => {
+          const gid = battleGid(gids, u, fi + ':' + ui);
+          if (involved.has(gid)) count(f.owner, gid);
+        })
+      );
       const defender = up(r.sides[1]);
-      pl.garrison.forEach((u, i) => up(u.owner) === defender && (tally.defenders++, count(u.owner, 'g:' + i)));
-      pl.groundStructures.forEach((u, i) => up(u.owner) === defender && (tally.defenders++, count(u.owner, 's:' + i)));
+      pl.garrison.forEach((u, i) => up(u.owner) === defender && (tally.defenders++, count(u.owner, battleGid(gids, u, 'g:' + i))));
+      pl.groundStructures.forEach((u, i) => up(u.owner) === defender && (tally.defenders++, count(u.owner, battleGid(gids, u, 's:' + i))));
     } else {
       g.fleets.forEach((f, fi) => {
         if (f.planet === r.planet && !f.leg)
-          f.units.forEach((u, ui) => this.shipInBattle(u, f, r) && count(shipOwner(u, f), fi + ':' + ui));
+          f.units.forEach((u, ui) => this.shipInBattle(u, f, r) && count(shipOwner(u, f), battleGid(gids, u, fi + ':' + ui)));
       });
       tally.defenders = 1;
     }
@@ -3700,6 +3720,8 @@ export class GalacticGame {
       b = this.battle,
       pl = g.planets[b.p],
       myTeam = this.net && (b.humans || []).length ? 0 : b.attacker === this.me ? 0 : 1;
+    // every unit has its id before the roster names it (battleunits.js)
+    stampIds(g);
     const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'land');
     const storyMap = takeStoryMap(this, 'land');
@@ -3752,7 +3774,7 @@ export class GalacticGame {
         defender: {
           side: myTeam === 0 ? 1 : 0,
           units: pl.garrison.flatMap((u, i) =>
-            u.owner === b.defender ? [{ gid: 'g:' + i, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
+            u.owner === b.defender ? [{ gid: 'g:' + i, nid: u.nid, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
           ),
           tacticalStructures: (pl.tacticalStructures || []).map(u => ({
             type: u.type.name,
@@ -3761,7 +3783,7 @@ export class GalacticGame {
           })),
           tech: g.players.find(p => p.faction === b.defender)?.tech || 0,
           structures: pl.groundStructures.flatMap((u, i) =>
-            u.owner === b.defender ? [{ gid: 's:' + i, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
+            u.owner === b.defender ? [{ gid: 's:' + i, nid: u.nid, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
           )
         }
       }

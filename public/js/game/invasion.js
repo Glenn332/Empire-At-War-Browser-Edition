@@ -6,6 +6,7 @@ import { retreatDestination } from './fleetretreat.js';
 import { orderMove } from './fleets.js';
 import { unitNameField } from './unitnames.js';
 import { hidden } from './galacticrelation.js';
+import { battleGid } from './battleunits.js';
 
 export const carriedCompany = u => u.carries || (forceKind(u.type) === 'company' ? u.type : null);
 export const companyTransport = type => type && db.type(type.list('Company_Transport_Unit')[0]);
@@ -149,14 +150,16 @@ export function invasionForces(g, p, attacker) {
       ? f.units.flatMap((u, ui) => {
           const type = carriedCompany(u);
           return type && planetAllowsCompany(g.planets[p], type)
-            ? [{ gid: fi + ':' + ui, type: type.name, ...(u.pathfinder ? { pathfinder: true } : {}), ...unitNameField(u) }]
+            ? [{ gid: fi + ':' + ui, ...(u.nid ? { nid: u.nid } : {}), type: type.name, ...(u.pathfinder ? { pathfinder: true } : {}), ...unitNameField(u) }]
             : [];
         })
       : []
   );
 }
 
-export function applyInvasionResult(g, r) {
+// gids: the battle's units with the ids it knew them by (battleUnits); without it the result's ids are places in the
+// fleet and planet lists as they stand now.
+export function applyInvasionResult(g, r, gids = null) {
   const pl = g.planets[r.planet];
   if (!pl || !r.sides || !Array.isArray(r.participants)) return;
   const [attacker, defender] = r.sides,
@@ -168,7 +171,7 @@ export function applyInvasionResult(g, r) {
   g.fleets.forEach((f, fi) => {
     if (f.planet !== r.planet || f.leg || f.owner !== attacker) return;
     f.units = f.units.filter((u, ui) => {
-      const id = fi + ':' + ui;
+      const id = battleGid(gids, u, fi + ':' + ui);
       if (!involved.has(id)) return true;
       if (!alive.has(id)) {
         u.dead = true;
@@ -185,14 +188,15 @@ export function applyInvasionResult(g, r) {
     });
   });
   g.fleets = g.fleets.filter(f => f.units.length);
+  // a defending unit that was not in the battle (no id) is not lost with it
   const retain = (u, id) => {
-    const keep = won ? u.owner === attacker : u.owner !== defender || alive.has(id);
+    const keep = won ? u.owner === attacker : u.owner !== defender || id === undefined || alive.has(id);
     if (!keep) u.dead = true;
     return keep;
   };
-  const garrisonIds = new Map(pl.garrison.map((u, i) => [u, 'g:' + i]));
+  const garrisonIds = new Map(pl.garrison.map((u, i) => [u, battleGid(gids, u, 'g:' + i)]));
   const evacuees = won
-    ? pl.garrison.filter((u, i) => u.owner === defender && !u.dead && alive.has('g:' + i) && companyTransport(u.type))
+    ? pl.garrison.filter(u => u.owner === defender && !u.dead && alive.has(garrisonIds.get(u)) && companyTransport(u.type))
     : [];
   pl.garrison = pl.garrison.filter(u => !evacuees.includes(u));
   if (evacuees.length) {
@@ -207,7 +211,7 @@ export function applyInvasionResult(g, r) {
     if (dest && dest !== pl) orderMove(g, fleet, dest.index, null, 0, { free: true });
   }
   pl.garrison = pl.garrison.filter(u => retain(u, garrisonIds.get(u)));
-  pl.groundStructures = pl.groundStructures.filter((u, i) => retain(u, 's:' + i));
+  pl.groundStructures = pl.groundStructures.filter((u, i) => retain(u, battleGid(gids, u, 's:' + i)));
   if (won) {
     const oldOwner = pl.owner;
     changeController(pl, attacker, g);

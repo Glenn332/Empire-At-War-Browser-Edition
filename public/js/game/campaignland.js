@@ -3,6 +3,7 @@ import { markers } from './campaignbattle.js';
 import { takeUnitName } from './unitnames.js';
 import { tickGarrisons } from './landgarrison.js';
 import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
+import { rosterUnitIds } from './battleunits.js';
 
 const normalize = s => s.toUpperCase().replace(/[\s_]+/g, ' ');
 const relevant = t => t.bool('Victory_Relevant', true) || t.bool('Land_Victory_Relevant');
@@ -439,6 +440,7 @@ export function landInvasionResult(w, book, cb, winnerSide) {
         !book.structures.get(id)?.some(u => w.parentModeDeaths?.has(u.squad || u))
     ),
     participants: cb.attacker.units.map(u => u.gid),
+    unitIds: rosterUnitIds(cb),
     tacticalStructures: [...new Set([...(book.records || []), ...(book.persistent?.values() || [])])]
       .filter(p => !p.unit || (!p.unit.dead && p.site?.structure === p.unit))
       .map(({ type, owner, position }) => ({ type, owner, position: position.slice() }))

@@ -6,6 +6,7 @@ import { resolveNetLinked } from './linkednet.js';
 import { snapshotGalaxy } from './galaxy.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { plainGalaxyRewards, plainPowers } from './battlepowers.js';
+import { rosterUnitIds } from './battleunits.js';
 
 const key = x => String(x || '').toUpperCase();
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -39,7 +40,9 @@ export function checkedResult(galaxy, b, r) {
     planet: b.p,
     sides,
     winner: r.winner,
-    alive: [...new Set(list(r.alive).filter(id => typeof id === 'string' && roster.has(id)))].sort()
+    alive: [...new Set(list(r.alive).filter(id => typeof id === 'string' && roster.has(id)))].sort(),
+    // which galactic unit each roster entry is comes from the setup, never from the report
+    unitIds: rosterUnitIds(cb)
   };
   if (Number.isInteger(r.victoryType)) out.victoryType = r.victoryType;
   const pl = galaxy.planets[b.p];
