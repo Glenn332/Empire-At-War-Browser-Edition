@@ -28,7 +28,7 @@ import { ChaseView } from './chaseview.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
 import { showsHealthBar } from './healthbars.js';
-import { grabBarArt, grabIconSize, grabHealthWidth, GrabIconStamps } from './grabicon.js';
+import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -2007,19 +2007,24 @@ export class UI {
         g.globalAlpha = 1;
       }
       if (!s.isPad) {
-        // whole pixels: a bar filled at a fractional position gets soft, blended edges
+        const squadronBar = s.isSquad && hasIcon && gb?.health;
         const w = Math.round(overlayBarWidth(s, hasIcon, r, size, grabHealth)),
-          x = Math.round(p.x - w / 2),
-          y = Math.round(hasIcon ? p.y + size / 2 + 9 : p.y - r - 9);
+          centerX = squadronBar ? Math.trunc(p.x) + squadronBar.offsetX * unit : p.x,
+          x = Math.round(centerX - w / 2),
+          y = squadronBar ? Math.trunc(p.y) - squadronBar.offsetY * unit : Math.round(hasIcon ? p.y + size / 2 + 9 : p.y - r - 9);
         const showHealth = showsHealthBar(s, s.selected, s === this.hover, hasIcon);
         if (showHealth) {
-          g.fillStyle = 'rgba(0,0,0,0.6)';
-          g.fillRect(x - 1, y - 1, w + 2, 5);
-          const f = s.healthFrac;
-          g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-          g.fillRect(x, y, Math.round(w * f), 3);
-          const n = this.groups.numberOf(s);
-          if (n !== undefined) drawGroupBadge(g, n, x - 3, y + 1.5, 10, true);
+          const fraction = s.healthFrac;
+          if (squadronBar) {
+            drawSquadronHealth(g, iconAtlas(), squadronBar, centerX, y, unit, fraction);
+          } else {
+            g.fillStyle = 'rgba(0,0,0,0.6)';
+            g.fillRect(x - 1, y - 1, w + 2, 5);
+            g.fillStyle = fraction > 0.5 ? '#5fe067' : fraction > 0.25 ? '#f2c744' : '#ff5a4d';
+            g.fillRect(x, y, Math.round(w * fraction), 3);
+          }
+          const groupNumber = this.groups.numberOf(s);
+          if (groupNumber !== undefined) drawGroupBadge(g, groupNumber, x - 3, squadronBar ? y : y + 1.5, 10, true);
         }
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),

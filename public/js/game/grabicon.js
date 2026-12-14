@@ -1,8 +1,47 @@
 import { iconCanvasRect, iconAtlas, iconOpaque, drawIcon, tintCanvas, cssRgb } from '../icons.js';
 
+// Resolve the full set of squadron bar textures once when loading the HUD.
+export function squadronHealthArt(component, lookup = iconCanvasRect) {
+  if (!component) return null;
+  const textures = key => component.val(key).split(/[\s,]+/).filter(Boolean).map(lookup);
+  const backgrounds = textures('Bar_Texture_Name'),
+    overlays = textures('Bar_Overlay_Name'),
+    lastLevel = (backgrounds.length || overlays.length) - 1,
+    size = backgrounds[0] || overlays[0];
+  if (!size) return null;
+  const [offsetX, offsetY] = component.val('Offset').split(/[\s,]+/).map(Number);
+  return {
+    backgrounds,
+    overlays,
+    lastLevel,
+    maximum: component.num('Max_Bar_Level', lastLevel),
+    smooth: /^(true|yes|1)$/i.test(component.val('Smooth_Bar')),
+    offsetX: offsetX || 0,
+    offsetY: offsetY || 0,
+    scale: component.num('Scale', 1),
+    width: size.w
+  };
+}
+
+function drawHealthLayer(context, atlas, texture, x, y, scale, fraction) {
+  if (!texture || !fraction) return;
+  const width = texture.w * scale,
+    height = texture.h * scale;
+  context.drawImage(atlas, texture.x, texture.y, texture.w, texture.h, x - width / 2, y - height / 2, width * fraction, height);
+}
+
+// Smooth_Bar shortens the chosen overlay from the right, keeping its left edge fixed.
+export function drawSquadronHealth(context, atlas, health, centerX, centerY, hudScale, fraction) {
+  const level = Math.max(0, Math.min(health.lastLevel, Math.ceil(fraction * health.maximum))),
+    fill = health.smooth && health.lastLevel ? level / health.lastLevel : 1,
+    scale = health.scale * hudScale;
+  drawHealthLayer(context, atlas, health.backgrounds[level], centerX, centerY, scale, 1);
+  drawHealthLayer(context, atlas, health.overlays[level], centerX, centerY, scale, fill);
+}
+
 // The frame round a hero's (or squadron's) icon over it in a tactical battle, space and land alike: the HUD's
 // ST_GRAB_BAR component gives the blank, selected and mouse-over textures, its Scale and the alpha of its Color;
-// ST_HEALTH_BAR gives the bar texture whose width the bar under the icon takes.
+// ST_HEALTH_BAR supplies the squadron bar below it.
 export function grabBarArt(comps) {
   const grab = comps?.get('ST_GRAB_BAR');
   if (!grab) return null;
@@ -10,9 +49,7 @@ export function grabBarArt(comps) {
   const rgba = (grab.val('Color') || '')
       .trim()
       .split(/[\s,]+/)
-      .map(Number),
-    healthBar = comps.get('ST_HEALTH_BAR');
-  const health = healthBar && iconCanvasRect((healthBar.val('Bar_Texture_Name') || '').trim().split(/\s+/)[0] || '');
+      .map(Number);
   return {
     blank: iconCanvasRect(texture('Blank_Texture_Name')),
     selected: iconCanvasRect(texture('Selected_Texture_Name')),
@@ -22,8 +59,7 @@ export function grabBarArt(comps) {
     ),
     scale: grab.num('Scale', 1),
     alpha: rgba.length >= 4 && Number.isFinite(rgba[3]) ? rgba[3] / 255 : 1,
-    health,
-    healthScale: healthBar ? healthBar.num('Scale', 1) : 1
+    health: squadronHealthArt(comps.get('ST_HEALTH_BAR'))
   };
 }
 
@@ -33,7 +69,7 @@ export function grabIconSize(bar, hudScale) {
 }
 
 export function grabHealthWidth(bar, hudScale) {
-  return bar && bar.health ? Math.max(10, Math.round(bar.health.w * bar.healthScale * hudScale)) : 0;
+  return bar && bar.health ? Math.max(10, Math.round(bar.health.width * bar.health.scale * hudScale)) : 0;
 }
 
 export const ICON_MODE = { plain: 0, hovered: 1, selected: 2 };

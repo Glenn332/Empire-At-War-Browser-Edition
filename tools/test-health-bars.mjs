@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { parseXML } from '../public/js/xml.js';
+import { squadronHealthArt, drawSquadronHealth } from '../public/js/game/grabicon.js';
 import { openGame } from './megfs.mjs';
 import { spaceBarWidth, landBarWidth, showsHealthBar } from '../public/js/game/healthbars.js';
 
@@ -24,6 +26,36 @@ assert.equal(spaceBarWidth(260, 22, true), 22);
 assert.equal(spaceBarWidth(60, 0, true), 90);
 
 const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), []);
+const components = parseXML(Buffer.from(archive.read('DATA\\XML\\COMMANDBARCOMPONENTS.XML')).toString());
+const component = components.children.flatMap(root => root.children).find(child => child.attrs.Name?.toUpperCase() === 'ST_HEALTH_BAR');
+const art = squadronHealthArt(component, name => ({ x: name, y: 0, w: 34, h: 2 }));
+assert.deepEqual([art.offsetX, art.offsetY, art.scale, art.maximum], [0, -16, 0.8, 10]);
+
+// At 125% HUD scale the base game textures draw at their original size.
+function squadronLayers(fraction) {
+  const layers = [];
+  const context = {
+    drawImage(atlas, texture, sourceY, sourceWidth, sourceHeight, x, y, width, height) {
+      layers.push({ texture, x, y, width, height });
+    }
+  };
+  drawSquadronHealth(context, null, art, 100, 120, 1.25, fraction);
+  return layers;
+}
+const background = { texture: 'i_bar_control_wide.tga', x: 83, y: 119, width: 34, height: 2 };
+assert.deepEqual(squadronLayers(0), [background]);
+for (let level = 1; level <= 10; level++) {
+  for (const fraction of [(level - 0.99) / 10, level / 10]) {
+    const [base, overlay] = squadronLayers(fraction);
+    assert.deepEqual(base, background);
+    assert.equal(overlay.texture, `i_bar_health_small${level}.tga`);
+    assert.equal(overlay.x, base.x);
+    assert.equal(overlay.y, base.y);
+    assert.equal(overlay.width, base.width * (level / 10));
+    assert.equal(overlay.height, base.height);
+  }
+}
+
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('api/find?q=')) {

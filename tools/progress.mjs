@@ -479,7 +479,7 @@ const GROUPS = [
       [
         'Unit icons, clickable, and tactical health bars',
         D,
-        'Visible space squadron icons always show squadron health, even at full strength. Ordinary ships and land units show health on selection or mouse-over. GUI_Hide_Health_Bar suppresses selected health even under the cursor. A selected land team shows combined health in place of individual bars.'
+        'Visible space squadron icons always show squadron health, even at full strength. ST_HEALTH_BAR sets the offset, scale and textures. Health rounds up to the next bar level and Smooth_Bar shortens the overlay from the right. Ordinary ships and land units show health on selection or mouse-over. GUI_Hide_Health_Bar suppresses selected health even under the cursor. A selected land team shows combined health in place of individual bars.'
       ],
       ['Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text', D],
       ['Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, flat on the ground, in the faction selection color for the player side; enemies show none', D],
