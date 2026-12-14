@@ -45,7 +45,6 @@ const LABELS = {
 
 const TARGET = {
   BARRAGE: 'point',
-  CLUSTER_BOMB: 'point',
   FOW_REVEAL_PING: 'point',
   WEAKEN_ENEMY: 'point',
   BUZZ_DROIDS: 'point',
@@ -59,6 +58,7 @@ const TARGET = {
   SUPER_LASER: 'unit'
 };
 const SELF = new Set([
+  'CLUSTER_BOMB',
   'SWAP_WEAPONS',
   'HUNT',
   'BLAST',
@@ -489,13 +489,12 @@ function start(world, u, st, target) {
   if (kind === 'SWAP_WEAPONS') swapWeapon(u);
   switch (kind) {
     case 'CLUSTER_BOMB': {
-      const proj = db.type(def.spec ? def.spec.val('Bomb_Type') : '') || db.type('Proj_Cluster_Bomb');
-      const n = def.spec ? def.spec.num('Number_Of_Bombs', 12) : 12;
-      for (let i = 0; i < n && proj; i++) {
-        const a = simRandom() * TAU,
-          r = Math.sqrt(simRandom()) * 170;
-        world.launchPoint(proj, u, u.x, u.y, u.z + 10, target.x + Math.cos(a) * r, target.y + Math.sin(a) * r, 0, { delay: i * 0.08 });
-      }
+      const bomb = db.type(def.spec?.val('Bomb_Type') || 'Proj_Cluster_Bomb');
+      if (!bomb) break;
+      const count = Math.max(1, Math.trunc(def.spec?.num('Number_Of_Bombs', 1) ?? 1));
+      const seconds = def.spec?.num('Detonation_Time_In_Secs', 1) ?? 1;
+      world.releaseClusterBombs(u, bomb, count, seconds > 0 ? seconds : 1);
+      sound(world, u, def.spec?.val('SFXEvent_Activate'));
       break;
     }
     case 'FOW_REVEAL_PING': {
@@ -1000,7 +999,7 @@ export function aiUseAbilities(world, e, onlyAuto = false) {
     const def = st.def;
     if ((onlyAuto && !st.auto) || st.active || st.cooldown > 0 || !def.spec || def.blast) continue;
     if (def.target === 'unit' && (!hostile(lead, victim) || !validTarget(def, victim))) continue;
-    if (def.target !== 'none' && def.range && !inRange(lead, victim, def.range)) continue;
+    if ((def.target !== 'none' || def.kind === 'CLUSTER_BOMB') && def.range && !inRange(lead, victim, def.range)) continue;
     const chance = def.spec.val('Activation_Chance').trim() === '' ? 1 : def.spec.num('Activation_Chance', 1);
     if (!(chance > 0) || simRandom() > chance) continue;
     ready.push(st);

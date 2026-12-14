@@ -392,6 +392,7 @@ export class SpaceRecorder {
       g: p.g,
       b: p.b,
       missile: !!p.missile,
+      fuse: p.fuse,
       from: p.from ? p.from.id : 0
     });
   }

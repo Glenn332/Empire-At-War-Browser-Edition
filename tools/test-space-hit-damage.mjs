@@ -65,6 +65,9 @@ const map = await loadMap(
     .pop()
 );
 const used = [
+  'Krayt_Class_Destroyer',
+  'Underworld_Star_Base_3',
+  'MC30_Frigate',
   'Corellian_Corvette',
   'Star_Destroyer',
   'Calamari_Cruiser',
@@ -99,6 +102,72 @@ function battle(seed) {
 }
 
 const bolt = T('Proj_Ship_Turbolaser_Green');
+
+for (const [type, name, frames] of [
+  ['Krayt_Class_Destroyer', 'HP_KRAYT_MEGAWEAPON_DAMAGE', 30],
+  ['Underworld_Star_Base_3', 'HP_UNDERWORLD_L3_STATION_MAIN_CANNON', 15]
+]) {
+  const { w: world, empire, rebel } = battle(41);
+  const ship = world.spawn(T(type), empire, 0, 0);
+  const target = world.spawn(T('Corellian_Corvette'), rebel, 1600, 0);
+  target.z = ship.z;
+  const cannon = ship.hardpoints.find(part => part.def.name.toUpperCase() === name);
+  cannon.target = target;
+  const sounds = [];
+  world.audio = { playFrom: (unit, sound) => sounds.push(sound) };
+  assert(world.fireHardpoint(ship, cannon));
+  assert.equal(world.projectiles.length, 0);
+  const origin = world.pendingShots[0].projectile.x;
+  ship.x -= 100;
+  const step = () => {
+    world.time += DT;
+    world.updateProjectiles(DT);
+  };
+  for (let frame = 1; frame < frames; frame++) step();
+  assert.equal(world.projectiles.length, 0, 'the plasma shot stays out of the battle view during charge');
+  assert.deepEqual(sounds, []);
+  world.launch(bolt, ship, target, null, 0, 0, ship.z, bolt.str('Damage_Type'), new Map());
+  step();
+  const [immediate, delayed] = world.projectiles;
+  assert.equal(delayed.def, cannon.proj);
+  assert(delayed.id > immediate.id, 'the battle view receives delayed shots in appearance order');
+  assert.equal(delayed.flown, 0);
+  assert.equal(delayed.x, origin, 'the firing position is fixed when the charge starts');
+  assert.deepEqual(sounds, [cannon.fireSfx]);
+  step();
+  near(delayed.flown, cannon.proj.num('Max_Speed'), 'the shot moves one frame after appearing');
+  assert.equal(sounds.length, 1);
+}
+
+{
+  const { w: world, rebel } = battle(42);
+  const ship = world.spawn(T('MC30_Frigate'), rebel, 30, -40, 0.72);
+  const ability = ship.abilityState('CLUSTER_BOMB');
+  assert.equal(ability.def.target, 'none');
+  assert.equal(world.useAbility(ship, 'CLUSTER_BOMB'), null);
+  assert.equal(world.projectiles.length, 12);
+  for (const [index, bomb] of world.projectiles.entries()) {
+    const angle = index * Math.PI / 6;
+    near(bomb.x, ship.x, 'bomb starts at the owner');
+    near(bomb.y, ship.y, 'bomb starts at the owner');
+    near(bomb.vx / Math.hypot(bomb.vx, bomb.vy), Math.cos(angle), 'world heading X');
+    near(bomb.vy / Math.hypot(bomb.vx, bomb.vy), Math.sin(angle), 'world heading Y');
+    assert.equal(bomb.fuse, 1.5);
+  }
+  const blasts = [];
+  world.areaDamage = (x, y, radius, damage) => blasts.push({ x, y, radius, damage });
+  for (let frame = 0; frame < 30; frame++) world.updateProjectiles(DT);
+  assert.equal(world.projectiles.length, 12, 'bombs fly past the aiming ring');
+  for (let frame = 30; frame < 45; frame++) world.updateProjectiles(DT);
+  assert.equal(world.projectiles.length, 0);
+  assert.equal(blasts.length, 12);
+  assert(blasts.every(blast => blast.radius === 150 && blast.damage === 150));
+  world.releaseClusterBombs(ship, T('Proj_Cluster_Bomb'), 1, 0.1);
+  for (let frame = 0; frame < 2; frame++) world.updateProjectiles(DT);
+  assert.equal(blasts.length, 12);
+  world.updateProjectiles(DT);
+  assert.equal(blasts.length, 13, 'a short fuse detonates before flight distance runs out');
+}
 
 {
   const { w, empire, rebel } = battle(1);
@@ -351,6 +420,13 @@ const bolt = T('Proj_Ship_Turbolaser_Green');
     assert.equal(ship.weapon?.proj, homing, 'the ship also has its own missile launcher');
     ship.target = target;
     ship.weapon.cooldown = 0;
+    for (const restriction of ['holdFire', 'cloaked']) {
+      ship[restriction] = true;
+      world.updateTurret(ship, DT);
+      world.updateTurret(ship, DT);
+      assert.equal(world.projectiles.length, 0, restriction + ' blocks the hull weapon');
+      ship[restriction] = false;
+    }
     world.updateTurret(ship, DT);
     world.updateTurret(ship, DT);
     assert.equal(world.projectiles.length, 1);

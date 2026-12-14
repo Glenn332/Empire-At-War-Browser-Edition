@@ -812,6 +812,7 @@ class Game {
     w.unitGridN = Infinity;
     w.squads = [];
     w.projectiles = [];
+    w.pendingShots.length = 0;
     for (const t of w.teams) t.station = null;
     this.placeMap(...this.placeArgs, true);
     this.startAttract();

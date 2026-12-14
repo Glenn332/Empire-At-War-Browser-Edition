@@ -510,6 +510,19 @@ export function bankIntoTurn(unit, turn, turnRate, dt) {
 }
 const spaceSpeedFactor = () => db.constants.num('Object_Max_Speed_Multiplier_Space', 1);
 
+function nextMuzzle(unit, weapon) {
+  const { muzzles, fixed } = weapon;
+  const index = fixed >= 0 ? fixed : muzzles.length ? weapon.muzzleIndex++ % muzzles.length : -1;
+  return muzzles[index] || { x: unit.isFighter ? 8 : 0, y: 0, z: unit.isFighter ? 0 : unit.height * 0.5 };
+}
+
+function weaponShotOptions(weapon, muzzle) {
+  const category = categoryOf(weapon.proj);
+  if (category !== CAT.ROCKET && category !== CAT.MPTL_ROCKET) return { range: weapon.range, damage: weapon.damage };
+  // The flight around the hull can be longer than the targeting range.
+  return { rocketMuzzle: muzzle, range: weapon.proj.num('Projectile_Max_Flight_Distance', weapon.range), damage: weapon.damage };
+}
+
 function shotDamage(proj, override) {
   const d = override > 0 ? override : proj.num('Projectile_Damage', 5);
   if (d !== 0) return d;
@@ -682,6 +695,7 @@ class Hardpoint {
     this.projDamage = def.num('Projectile_Damage', 0);
     this.inaccuracy = new Map(def.tuples('Fire_Inaccuracy_Distance').map(([c, v]) => [c.toUpperCase(), parseFloat(v)]));
     this.fireSfx = def.str('Fire_SFXEvent');
+    this.appearanceDelay = Math.max(0, Math.trunc(def.num('Projectile_Appearance_Delay_Frames', 0))) / LOGIC_FPS;
     this.restrict = new Set(def.list('Fire_Category_Restrictions').map(c => c.toUpperCase()));
     this.cooldown = rand(0, this.rechargeMax);
     this.pulsesLeft = 0;
@@ -2346,6 +2360,7 @@ export class World {
     this.wingSeq = 0;
     this.forceSeq = 0;
     this.projectiles = [];
+    this.pendingShots = [];
     this.shots = null;
     this.shotStore();
     this.obstacles = [];
@@ -5425,38 +5440,20 @@ export class World {
       seen.add(k);
       out.push({ x: lead.x, y: lead.y, z: lead.z, a: lead.heading + facing, half, r });
     };
-    if (lead.isFighter) {
-      if (lead.weapon) add(0, 0.5, lead.weapon.range);
-      for (const hp of lead.hardpoints) if (hp.isWeapon && hp.alive) add(0, Math.max(hp.coneHalf, 0.4), hp.range);
-    } else {
-      for (const hp of lead.hardpoints) if (hp.isWeapon && hp.alive) add(hp.facing || 0, hp.coneHalf, hp.range);
-      if (lead.weapon) add(0, Math.PI, lead.weapon.range);
+    if (lead.weapon) add(0, lead.isFighter ? this.fireConeOf(lead).yaw : Math.PI, lead.weapon.range);
+    for (const hardpoint of lead.hardpoints) {
+      if (hardpoint.isWeapon && hardpoint.alive) add(hardpoint.facing || 0, hardpoint.coneHalf, hardpoint.range);
     }
     return out;
   }
 
-  directBears(e, t) {
-    if (e.isSquad) return e.fighters.some(f => !f.dead && this.directBears(f, t));
-    const lead = e;
-    if (!lead || lead.dead || !t) return false;
-    const dx = t.x - lead.x,
-      dy = t.y - lead.y,
-      d = Math.hypot(dx, dy),
-      off = Math.abs(wrapAngle(Math.atan2(dy, dx) - lead.heading)),
-      hr = t.hitRadius > 0 ? t.hitRadius : 0;
-    if (lead.isFighter) {
-      if (lead.weapon && (t.free || d <= lead.weapon.range + hr) && off <= 0.5) return true;
-      return lead.hardpoints.some(
-        hp =>
-          hp.isWeapon &&
-          hp.alive &&
-          (t.free || d <= hp.range + hr) &&
-          off <= Math.max(hp.coneHalf, 0.4) &&
-          !(t.type && this.restricted(hp, t))
-      );
+  directBears(unit, target) {
+    if (!unit || unit.dead || !target) return false;
+    if (unit.isSquad) return unit.fighters.some(fighter => this.directBears(fighter, target));
+    if (unit.weapon && (target.free || dist2(unit, target) <= (unit.weapon.range + (target.hitRadius || 0)) ** 2)) {
+      if (!unit.isFighter || this.canFire(unit, target)) return true;
     }
-    if (lead.weapon && (t.free || d <= lead.weapon.range + hr)) return true;
-    return lead.hardpoints.some(hp => hp.isWeapon && hp.alive && this.canBear(lead, hp, t));
+    return unit.hardpoints.some(hardpoint => hardpoint.isWeapon && hardpoint.alive && this.canBear(unit, hardpoint, target));
   }
 
   hazardous(f, e) {
@@ -5696,6 +5693,7 @@ export class World {
   }
 
   updateTurret(unit, elapsed) {
+    if (unit.holdFire || unit.cloaked) return;
     const weapon = unit.weapon;
     let target = unit.target && !unit.target.dead ? unit.target : null;
     const reach = enemy => (weapon.range + enemy.hitRadius) ** 2;
@@ -5732,16 +5730,11 @@ export class World {
   }
 
   fireUnitWeapon(unit, weapon, target) {
-    const { muzzles, fixed, proj: projectile } = weapon;
-    const index = fixed >= 0 ? fixed : muzzles.length ? weapon.muzzleIndex++ % muzzles.length : -1;
-    const muzzle = muzzles[index] || { x: 0, y: 0, z: unit.height * 0.5 };
-    const category = categoryOf(projectile);
-    const options = { range: weapon.range, damage: weapon.damage };
-    if (category === CAT.ROCKET || category === CAT.MPTL_ROCKET) {
+    const projectile = weapon.proj;
+    const muzzle = nextMuzzle(unit, weapon);
+    const options = weaponShotOptions(weapon, muzzle);
+    if (options.rocketMuzzle) {
       placeOnUnit(unit, muzzle.x, muzzle.y, muzzle.z, _firePoint);
-      options.rocketMuzzle = muzzle;
-      // The flight around the hull can be longer than the targeting range.
-      options.range = projectile.num('Projectile_Max_Flight_Distance', weapon.range);
     } else {
       const cosine = Math.cos(unit.aim), sine = Math.sin(unit.aim);
       _firePoint.x = unit.x + cosine * muzzle.x - sine * muzzle.y;
@@ -5765,10 +5758,10 @@ export class World {
     e.value = Math.min(e.cap, Math.max(0, e.value - w.energy));
   }
 
-  restricted(hp, t) {
-    if (!hp.restrict.size) return false;
-    if (hp.restrict.has(t.sizeClass)) return true;
-    for (const c of t.type.categories()) if (hp.restrict.has(c)) return true;
+  restricted(hardpoint, target) {
+    if (!hardpoint.restrict.size || target.free) return false;
+    if (hardpoint.restrict.has(target.sizeClass)) return true;
+    for (const category of target.type.categories()) if (hardpoint.restrict.has(category)) return true;
     return false;
   }
 
@@ -6018,28 +6011,16 @@ export class World {
     return out;
   }
 
-  fireHardpoint(u, hp, cone = false) {
-    const { x, y, z } = this.firePoint(u, hp, _firePoint);
-    const T = hp.target,
-      th = hp.targetHp || (cone && T.hpDriven ? this.hardpointInArc(T, u, hp) : null);
-    const ok = this.launch(
-      hp.proj,
-      u,
-      T,
-      th,
-      x,
-      y,
-      z,
-      hp.damageType,
-      hp.inaccuracy,
-      hp.forward
-        ? { range: hp.range, forward: u.heading + hp.facing, damage: hp.projDamage }
-        : cone
-          ? { range: hp.range, hp, damage: hp.projDamage }
-          : { range: hp.range, damage: hp.projDamage }
-    );
-    if (ok === false) return false;
-    if (this.audible(x, y, u.player)) this.audio.playFrom(u, weaponFireSound(u.type, hp), x, y);
+  fireHardpoint(unit, hardpoint, cone = false) {
+    const { x, y, z } = this.firePoint(unit, hardpoint, _firePoint);
+    const target = hardpoint.target;
+    const targetPart = hardpoint.targetHp || (cone && target.hpDriven ? this.hardpointInArc(target, unit, hardpoint) : null);
+    const options = { range: hardpoint.range, damage: hardpoint.projDamage };
+    if (hardpoint.forward) options.forward = unit.heading + hardpoint.facing;
+    else if (cone) options.hp = hardpoint;
+    if (hardpoint.appearanceDelay) options.delayedHardpoint = hardpoint;
+    if (!this.launch(hardpoint.proj, unit, target, targetPart, x, y, z, hardpoint.damageType, hardpoint.inaccuracy, options)) return false;
+    if (!hardpoint.appearanceDelay && this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y);
     return true;
   }
 
@@ -6120,8 +6101,8 @@ export class World {
     const homing = cat === CAT.MISSILE;
     const reach = ((opts && opts.range) || proj.num('Projectile_Max_Flight_Distance', 2000)) + (target.hitRadius || 0) + Math.abs(tp.z - z);
     const mult = shooter.bonus.damage * shooter.mods.damageDealt * (opts && opts.mult ? opts.mult : 1);
-    this.addShot({
-      id: ++shotIds,
+    const projectile = {
+      id: 0,
       def: proj,
       x,
       y,
@@ -6177,13 +6158,38 @@ export class World {
       age: 0,
       fxs: null,
       fxSeen: 0
-    });
-    const made = (proj._made ??= particleFile(proj.str('Projectile_Object_Creation_Particle')));
-    const shot = this.projectiles[this.projectiles.length - 1];
-    shot.hidden = this.shotHidden(shot);
-    if (made && this.fx.made && !this.viewFogged(x, y)) this.fx.made(made, x, y, z);
+    };
+    const hardpoint = opts?.delayedHardpoint;
+    if (hardpoint) this.pendingShots.push({ projectile, hardpoint, due: this.time + hardpoint.appearanceDelay });
+    else this.showProjectile(projectile);
     if (shooter.revealsFiring && !shooter.isSpecialWeapon) this.firedOn(shooter, target);
     return true;
+  }
+
+  showProjectile(projectile) {
+    // Shot numbers follow appearance order so the battle view receives every new shot.
+    projectile.id = ++shotIds;
+    const shot = this.addShot(projectile);
+    shot.hidden = this.shotHidden(shot);
+    const { def, x, y, z } = projectile;
+    const effect = (def._made ??= particleFile(def.str('Projectile_Object_Creation_Particle')));
+    if (effect && this.fx.made && !this.viewFogged(x, y)) this.fx.made(effect, x, y, z);
+  }
+
+  revealPendingShots() {
+    let remaining = 0;
+    for (const pending of this.pendingShots) {
+      if (pending.due > this.time + 1e-8) {
+        this.pendingShots[remaining++] = pending;
+        continue;
+      }
+      const { projectile, hardpoint } = pending;
+      const { x, y } = projectile;
+      const unit = hardpoint.unit;
+      this.showProjectile(projectile);
+      if (this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y);
+    }
+    this.pendingShots.length = remaining;
   }
 
   firedOn(u, target) {
@@ -6206,20 +6212,39 @@ export class World {
     list.push({ team, cx, cy, n, until });
   }
 
-  launchPoint(proj, shooter, x, y, z, tx, ty, tz, { delay = 0 } = {}) {
+  releaseClusterBombs(unit, bomb, count, seconds) {
+    const fuse = Math.max(1, Math.round(seconds * LOGIC_FPS)) / LOGIC_FPS;
+    const aimHeight = unit.z + unit.type.num('Ranged_Target_Z_Adjust', 6);
+    const box = unit.model?.box;
+    let top = unit.z;
+    if (box) {
+      const pitch = unit.pitch || 0, roll = unit.roll || 0;
+      const highest = (axis, weight) => weight * (weight > 0 ? box.max[axis] : box.min[axis]);
+      top += unit.scale * (highest('x', -Math.sin(roll) * Math.cos(pitch)) +
+        highest('y', -Math.sin(pitch)) + highest('z', Math.cos(roll) * Math.cos(pitch)));
+    }
+    // The points set the outward directions. The bombs start higher and fly on past the ring.
+    for (let i = 0; i < count; i++) {
+      const angle = TAU * i / count;
+      this.launchPoint(bomb, unit, unit.x, unit.y, aimHeight,
+        unit.x + 200 * Math.cos(angle), unit.y + 200 * Math.sin(angle), unit.z, { fuse, lift: top * 0.5 });
+    }
+  }
+
+  launchPoint(proj, shooter, x, y, z, tx, ty, tz, { fuse = 0, lift = 0 } = {}) {
     if (!proj) return;
-    const speed = Math.max(60, proj.num('Max_Speed', 12) * LOGIC_FPS);
+    const speed = Math.max(fuse ? 0 : 60, proj.num('Max_Speed', 12) * LOGIC_FPS);
     const dx = tx - x,
       dy = ty - y,
       dz = tz - z,
       len = Math.hypot(dx, dy, dz) || 1;
     const col = proj.vec('Projectile_Laser_Color', [255, 200, 120, 255]);
-    this.addShot({
-      id: ++shotIds,
+    this.showProjectile({
+      id: 0,
       def: proj,
       x,
       y,
-      z,
+      z: z + lift,
       vx: (dx / len) * speed,
       vy: (dy / len) * speed,
       vz: (dz / len) * speed,
@@ -6229,13 +6254,15 @@ export class World {
       ox: 0,
       oy: 0,
       oz: 0,
-      point: { x: tx, y: ty, z: tz },
-      wait: delay,
-      cat: -1,
+      point: fuse ? null : { x: tx, y: ty, z: tz },
+      fuse,
+      fall: 0,
+      cat: fuse ? CAT.CLUSTER_BOMB : -1,
       flown: 0,
-      reach: len + 50,
+      reach: fuse ? (proj.num('Projectile_Max_Flight_Distance', 0) || Infinity) + Math.abs(z + lift - tz) : len + 50,
       team: shooter.player.team,
-      damage: proj.num('Projectile_Damage', 20) * shooter.bonus.damage * shooter.mods.damageDealt,
+      from: shooter,
+      damage: (fuse ? shotDamage(proj, 0) : proj.num('Projectile_Damage', 20)) * shooter.bonus.damage * shooter.mods.damageDealt,
       mult: shooter.bonus.damage * shooter.mods.damageDealt,
       damageType: proj.str('Damage_Type'),
       owner: shooter.player,
@@ -6256,13 +6283,11 @@ export class World {
       r: col[0] / 255,
       g: col[1] / 255,
       b: col[2] / 255,
-      missile: true,
+      missile: !fuse,
       age: 0,
       fxs: null,
       fxSeen: 0
     });
-    const shot = this.projectiles[this.projectiles.length - 1];
-    shot.hidden = this.shotHidden(shot);
   }
 
   areaDamage(
@@ -6515,12 +6540,6 @@ export class World {
         continue;
       }
       const p = ps[i];
-      if (p.wait > 0) {
-        p.wait -= dt;
-        this.shotRows[n] = row;
-        ps[n++] = p;
-        continue;
-      }
       let keep = true;
       const step = p.speed * dt;
       p.age += dt;
@@ -6625,8 +6644,8 @@ export class World {
         p.y += p.vy * dt;
         p.z += p.vz * dt;
         if (p.cat === CAT.BOMB || p.cat === CAT.CLUSTER_BOMB) {
-          p.fall += p.def.num('Projectile_Bomb_Fall_Accel_Rate', 0) * LOGIC_FPS * LOGIC_FPS * dt;
           p.z -= p.fall * dt;
+          p.fall += p.def.num('Projectile_Bomb_Fall_Accel_Rate', 0) * LOGIC_FPS * LOGIC_FPS * dt;
         }
         p.flown += step;
       }
@@ -6647,6 +6666,8 @@ export class World {
     }
     ps.length = n;
     this.shotRowCount = n;
+    // A delayed shot first appears at the original muzzle position and moves on the next frame.
+    if (this.pendingShots?.length) this.revealPendingShots();
   }
 
   // The first unit a shot of this team hits on its step from (x0, y0, z0) to (x1, y1, z1): the unit's place in the
@@ -6759,6 +6780,13 @@ export class World {
       (p.x - p.sx) ** 2 + (p.y - p.sy) ** 2 + (p.z - p.sz) ** 2 >= (p.aim.x - p.sx) ** 2 + (p.aim.y - p.sy) ** 2 + (p.aim.z - p.sz) ** 2
     )
       keep = false;
+    if (keep && p.fuse && p.age + 1e-8 >= p.fuse) keep = false;
+    if (!keep && p.fuse && !p.hidden) {
+      const explosion = particleFile(p.def.list('Death_Explosions')[0]);
+      if (explosion) this.fx.explosion(p.x, p.y, p.z, p.blastRange, false, explosion);
+      const sound = p.def.str('Death_SFXEvent_Start_Die');
+      if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y);
+    }
     if (!keep && p.reach !== undefined && !p.hitDone) {
       if (p.end && !p.hidden) this.fx.hit(p.x, p.y, p.z, 8, p.end);
       if (p.blastRange > 0 && p.blastDamage > 0)
@@ -6776,7 +6804,6 @@ export class World {
   // A new shot, as launch and launchPoint describe it.
   addShot(made) {
     const plain =
-      !made.wait &&
       !made.point &&
       made.cat >= 0 &&
       !made.homing &&
@@ -7343,25 +7370,32 @@ export class World {
     s.alone = r.kind === 'idle' || !!o.wasAlone;
   }
 
-  inCone(u, x, y, z, yaw, pitch, r2) {
-    return this.inConeFrom(u, u.x, u.y, u.z, x, y, z, yaw, pitch, r2);
+  inCone(fighter, x, y, z, yaw, pitch, rangeSquared) {
+    // Maneuvers use the flight direction independently of the bank of the guns.
+    return this.inConeFrom(fighter, fighter.x, fighter.y, fighter.z, x, y, z, yaw, pitch, rangeSquared, 0);
   }
 
-  inConeFrom(u, ox, oy, oz, x, y, z, yaw, pitch, r2) {
-    const dx = x - ox,
-      dy = y - oy,
-      dz = z - oz;
-    if (dx * dx + dy * dy + dz * dz > r2) return false;
-    const c = Math.cos(u.heading),
-      s = Math.sin(u.heading),
-      p = u.pitch || 0,
-      cp = Math.cos(p),
-      sp = Math.sin(p);
-    const f = c * dx + s * dy,
-      l = c * dy - s * dx,
-      fx = f * cp + dz * sp,
-      fz = dz * cp - f * sp;
-    return Math.abs(Math.atan2(l, fx)) <= yaw && Math.abs(Math.atan2(fz, Math.hypot(fx, l))) <= pitch;
+  inConeFrom(fighter, originX, originY, originZ, x, y, z, yaw, pitch, rangeSquared, roll = fighter.roll) {
+    const dx = x - originX,
+      dy = y - originY,
+      dz = z - originZ;
+    if (dx * dx + dy * dy + dz * dz > rangeSquared) return false;
+    const cosine = Math.cos(fighter.heading),
+      sine = Math.sin(fighter.heading),
+      cosPitch = Math.cos(fighter.pitch || 0),
+      sinPitch = Math.sin(fighter.pitch || 0);
+    const along = cosine * dx + sine * dy;
+    const forward = along * cosPitch + dz * sinPitch;
+    let left = cosine * dy - sine * dx;
+    let up = dz * cosPitch - along * sinPitch;
+    if (roll) {
+      const cosRoll = Math.cos(roll),
+        sinRoll = Math.sin(roll);
+      const lateral = left * cosRoll - up * sinRoll;
+      up = left * sinRoll + up * cosRoll;
+      left = lateral;
+    }
+    return Math.abs(Math.atan2(left, forward)) <= yaw && Math.abs(Math.atan2(up, Math.hypot(forward, left))) <= pitch;
   }
 
   nearestOf(t, u) {
@@ -8140,38 +8174,35 @@ export class World {
     this.stepTimes.fire += performance.now() - fireFrom;
   }
 
-  fireFighterWeapons(u, dt) {
-    const st = u.fstate,
-      fireAt = st.fireAt;
-    st.fireAt = null;
-    const w = u.weapon;
-    if (u.cloaked) return;
-    if (!w) {
-      if (u.hasWeapons) this.updateFighterHardpoints(u, dt, fireAt && fireAt.isSquad ? this.nearestOf(fireAt, u) : fireAt, st);
-      return;
-    }
-    if (w.pulsesLeft > 0) {
-      w.pulseTimer -= dt;
-      if (w.pulseTimer > 0) return;
-      if (!fireAt || fireAt.dead || (fireAt.isSquad && !fireAt.fighters.length)) {
-        w.pulsesLeft = 0;
+  fireFighterWeapons(fighter, elapsed) {
+    const state = fighter.fstate;
+    const target = state.fireAt;
+    state.fireAt = null;
+    if (fighter.cloaked || fighter.holdFire) return;
+    // A fighter can carry a separate launcher or ion guns alongside its own weapon.
+    if (fighter.hardpoints.length) this.updateFighterHardpoints(fighter, elapsed, target);
+    const weapon = fighter.weapon;
+    if (!weapon) return;
+    if (weapon.pulsesLeft > 0) {
+      weapon.pulseTimer -= elapsed;
+      if (weapon.pulseTimer > 0) return;
+      if (!target || target.dead || (target.isSquad && !target.fighters.length)) {
+        weapon.pulsesLeft = 0;
         return;
       }
-      if (this.canShoot(u, w) && this.fireFighter(u, w, fireAt, false)) this.pulseDone(u, w);
+      if (this.canShoot(fighter, weapon) && this.fireFighter(fighter, weapon, target, false)) this.pulseDone(fighter, weapon);
       return;
     }
-    w.cooldown -= dt;
-    if (w.cooldown > 0 || !fireAt || st.mode === 'break') return;
-    const near = fireAt.isSquad ? this.nearestOf(fireAt, u) : fireAt;
-    if (!near) return;
-    const dx = near.x - u.x,
-      dy = near.y - u.y;
-    const reach = w.range + near.hitRadius;
-    if (!near.free && dx * dx + dy * dy > reach * reach) return;
-    if (!this.canShoot(u, w)) return;
-    w.pulsesLeft = w.pulses;
-    if (this.fireFighter(u, w, fireAt, true)) this.pulseDone(u, w);
-    else w.pulsesLeft = 0;
+    weapon.cooldown -= elapsed;
+    if (weapon.cooldown > 0 || !target || target.dead || state.mode === 'break') return;
+    const nearest = target.isSquad ? this.nearestOf(target, fighter) : target;
+    if (!nearest) return;
+    const reach = weapon.range + nearest.hitRadius;
+    if (!nearest.free && dist2(fighter, nearest) > reach * reach) return;
+    if (!this.canShoot(fighter, weapon)) return;
+    weapon.pulsesLeft = weapon.pulses;
+    if (this.fireFighter(fighter, weapon, target, true)) this.pulseDone(fighter, weapon);
+    else weapon.pulsesLeft = 0;
   }
 
   pulseDone(u, w) {
@@ -8187,97 +8218,61 @@ export class World {
     });
   }
 
-  canFire(u, o) {
-    const w = u.weapon;
-    if (o.cloaked && o.player !== u.player) return false;
-    if ((w.forward ??= u.type.bool('Fires_Forward'))) return true;
-    const speed = w.proj.num('Max_Speed', 20) * LOGIC_FPS;
+  canFire(fighter, target) {
+    const weapon = fighter.weapon;
+    if (target.cloaked && target.player !== fighter.player) return false;
+    if ((weapon.forward ??= fighter.type.bool('Fires_Forward'))) return true;
+    const speed = weapon.proj.num('Max_Speed', 20) * LOGIC_FPS;
     if (!(speed > 0)) return false;
-    const L = leadOf(_p3, u.x, u.y, u.z, o, o.x, o.y, o.z, speed),
-      cone = this.fireConeOf(u);
-    if (!L || (!L.x && !L.y && !L.z)) return false;
-    return this.inCone(u, L.x, L.y, L.z, cone.yaw, cone.pitch, Infinity);
+    const lead = leadOf(_p3, fighter.x, fighter.y, fighter.z, target, target.x, target.y, target.z || 0, speed);
+    if (!lead || (!lead.x && !lead.y && !lead.z)) return false;
+    const cone = this.fireConeOf(fighter);
+    return this.inConeFrom(fighter, fighter.x, fighter.y, fighter.z, lead.x, lead.y, lead.z, cone.yaw, cone.pitch, Infinity);
   }
 
-  updateFighterHardpoints(u, dt, target, st) {
-    if (u.holdFire) return;
-    for (const hp of u.hardpoints) {
-      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, (u.squad || u).abilities)) continue;
-      if (hp.pulsesLeft > 0) {
-        hp.pulseTimer -= dt;
-        if (hp.pulseTimer <= 0) {
-          if (hp.target && !hp.target.dead) this.fireHardpoint(u, hp);
-          hp.pulsesLeft--;
-          hp.pulseTimer = hp.pulseDelay * modeDelay(hp, (u.squad || u).abilities);
-          if (hp.pulsesLeft === 0)
-            hp.cooldown = (rand(hp.rechargeMin, hp.rechargeMax) * u.mods.weaponDelay * rechargeDelay(hp, (u.squad || u).abilities)) / u.bonus.fireRate;
-        }
-        continue;
+  updateFighterHardpoints(fighter, elapsed, target) {
+    const abilities = (fighter.squad || fighter).abilities;
+    for (const hardpoint of fighter.hardpoints) {
+      if (!hardpoint.isWeapon || !hardpoint.alive || !modeAllows(hardpoint.modes, abilities)) continue;
+      if (hardpoint.pulsesLeft > 0) {
+        hardpoint.pulseTimer -= elapsed;
+        if (hardpoint.pulseTimer > 0) continue;
+      } else {
+        hardpoint.cooldown -= elapsed;
+        if (hardpoint.cooldown > 0 || fighter.fstate.mode === 'break') continue;
       }
-      hp.cooldown -= dt;
-      if (hp.cooldown > 0 || !target || target.dead || st.mode === 'break' || this.restricted(hp, target)) continue;
-      const dx = target.x - u.x,
-        dy = target.y - u.y,
-        reach = hp.range + target.hitRadius;
-      if (!target.free && dx * dx + dy * dy > reach * reach) continue;
-      if (hp.minRange > 0 && dx * dx + dy * dy < hp.minRange * hp.minRange) continue;
-      if (Math.abs(wrapAngle(Math.atan2(dy, dx) - u.heading)) > Math.max(hp.coneHalf, 0.4)) continue;
-      hp.target = target;
-      hp.targetHp = null;
-      hp.pulsesLeft = hp.pulses;
-      hp.pulseTimer = 0;
+      if (target?.isSquad) target = this.nearestOf(target, fighter);
+      if (!target || target.dead || !this.canBear(fighter, hardpoint, target)) continue;
+      hardpoint.target = target;
+      hardpoint.targetHp = fighter.squad?.target === target && fighter.squad.aimHp?.alive ? fighter.squad.aimHp : null;
+      // Check the predicted impact point against the firing bone on every pulse.
+      if (!this.fireHardpoint(fighter, hardpoint, true)) continue;
+      if (!hardpoint.pulsesLeft) hardpoint.pulsesLeft = hardpoint.pulses;
+      if (--hardpoint.pulsesLeft > 0) hardpoint.pulseTimer = hardpoint.pulseDelay * modeDelay(hardpoint, abilities);
+      else {
+        const recharge = rand(hardpoint.rechargeMin, hardpoint.rechargeMax);
+        hardpoint.cooldown = (recharge * fighter.mods.weaponDelay * rechargeDelay(hardpoint, abilities)) / fighter.bonus.fireRate;
+      }
     }
   }
 
-  fireFighter(u, w, target, first) {
-    const m = (w.fixed >= 0 ? w.muzzles[w.fixed] : w.muzzles.length ? w.muzzles[w.muzzleIndex++ % w.muzzles.length] : null) || {
-      x: 8,
-      y: 0,
-      z: 0
-    };
-    const c = Math.cos(u.heading),
-      s = Math.sin(u.heading),
-      p = u.pitch || 0,
-      fx = m.x * Math.cos(p) - m.z * Math.sin(p),
-      fz = m.x * Math.sin(p) + m.z * Math.cos(p);
-    const x = u.x + c * fx - s * m.y,
-      y = u.y + s * fx + c * m.y,
-      z = u.z + fz;
+  fireFighter(fighter, weapon, target, first) {
+    const projectile = weapon.proj;
+    const muzzle = nextMuzzle(fighter, weapon);
+    const { x, y, z } = placeOnUnit(fighter, muzzle.x, muzzle.y, muzzle.z, _firePoint);
     if (target.isSquad) {
-      let best = null,
-        bd = Infinity;
-      for (const f of target.fighters) {
-        if (f.dead) continue;
-        const d = (f.x - x) ** 2 + (f.y - y) ** 2 + (f.z - z) ** 2;
-        if (d < bd) {
-          bd = d;
-          best = f;
-        }
-      }
-      if (!best) return false;
-      target = best;
+      target = this.nearestOf(target, _firePoint);
+      if (!target) return false;
     }
-    const sq = u.squad,
-      hp = sq && sq.aimHp && sq.target === target && sq.aimHp.alive ? sq.aimHp : null;
-    const ok = this.launch(
-      w.proj,
-      u,
-      target,
-      hp,
-      x,
-      y,
-      z,
-      w.damageType,
-      w.inaccuracy,
-      (w.forward ??= u.type.bool('Fires_Forward'))
-        ? { range: w.range, forward: u.heading, damage: w.damage }
-        : { range: w.range, cone: this.fireConeOf(u), damage: w.damage }
-    );
-    if (!ok) return false;
-    this.spendShot(u, w);
-    const sfx = fireSound(u.type, w.proj);
-    if (sfx && first && this.viewerSees(u)) this.audio.play(sfx, x, y);
+    const squadron = fighter.squad;
+    const hardpoint = squadron?.target === target && squadron.aimHp?.alive ? squadron.aimHp : null;
+    const options = weaponShotOptions(weapon, muzzle);
+    if ((weapon.forward ??= fighter.type.bool('Fires_Forward'))) options.forward = fighter.heading;
+    else options.cone = this.fireConeOf(fighter);
+    if (!this.launch(projectile, fighter, target, hardpoint, x, y, z, weapon.damageType, weapon.inaccuracy, options)) return false;
+    this.spendShot(fighter, weapon);
+    const sound = fireSound(fighter.type, projectile);
+    if (sound && first && this.viewerSees(fighter)) this.audio.play(sound, x, y);
     return true;
   }
-
 }

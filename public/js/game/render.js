@@ -14,7 +14,7 @@ import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
-import { ShotModels } from './shotmodels.js';
+import { ShotModels, shotEffectFrame } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
@@ -24,7 +24,6 @@ import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
-const SHOT_FX_SCALE = false;
 const NO_INSTANCING = typeof location !== 'undefined' && new URLSearchParams(location.search).get('instancing') === '0';
 const boneShown = (b, root) => {
   for (; b && b !== root; b = b.parent) if (!b.visible) return false;
@@ -1571,51 +1570,14 @@ export class Renderer {
     };
   }
 
-  startShotFx(p, look) {
-    const scale = p.def._shotModel.scale,
-      hs = [];
-    for (const px of look.proxies) {
-      const h = this.fxParticles.spawn(px.name, f => {
-        const inv = 1 / (Math.hypot(p.vx, p.vy, p.vz) || 1),
-          dx = p.vx * inv,
-          dy = p.vy * inv,
-          dz = p.vz * inv;
-        let ux = -dz * dx,
-          uy = -dz * dy,
-          uz = 1 - dz * dz;
-        const ul = Math.hypot(ux, uy, uz);
-        if (ul < 1e-4) {
-          ux = 1;
-          uy = 0;
-          uz = 0;
-        } else {
-          ux /= ul;
-          uy /= ul;
-          uz /= ul;
-        }
-        const ax = -(dy * uz - dz * uy),
-          ay = -(dz * ux - dx * uz),
-          az = -(dx * uy - dy * ux);
-        const lx = px.x * scale,
-          ly = px.y * scale,
-          lz = px.z * scale;
-        f.x = p.x + ax * lx - dx * ly + ux * lz;
-        f.y = p.y + ay * lx - dy * ly + uy * lz;
-        f.z = p.z + az * lx - dz * ly + uz * lz;
-        f.rot = Math.atan2(dy, dx) + Math.PI / 2;
-        f.roll = 0;
-        // the shot's effects tip up or down with its flight, as its model does
-        f.pitch = Math.asin(Math.max(-1, Math.min(1, dz)));
-        f.scale = SHOT_FX_SCALE ? scale : 1;
-        f.vx = p.vx;
-        f.vy = p.vy;
-        f.vz = p.vz;
-        return !p.hidden;
-      }, { basis: px.basis });
-      if (h) hs.push(h);
+  startShotFx(shot, look) {
+    const handles = [];
+    for (const proxy of look.proxies) {
+      const handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, shot, proxy, look), { basis: proxy.basis });
+      if (handle) handles.push(handle);
     }
-    if (hs.length) this.shotFx.push(p);
-    return hs.length ? hs : NO_FX;
+    if (handles.length) this.shotFx.push(shot);
+    return handles.length ? handles : NO_FX;
   }
 
   attachProxy(u, px) {
@@ -2108,12 +2070,13 @@ export class Renderer {
           }
         }
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
-        const inv = 1 / p.speed;
+        const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
         if (look) {
           // A first salvo can already be in flight while its model and exhaust particles load.
           if (p.fxs === null) p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
-          if (look.parts.length) this.shotModels.add(this.shotModels.partsAt(look, p.age || 0), p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          const parts = this.shotModels.partsAt(look, p);
+          if (parts.length) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
         } else if (p.missile) {

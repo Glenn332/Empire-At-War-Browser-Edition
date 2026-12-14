@@ -843,6 +843,7 @@ export class SpaceMirror {
           g: f.g,
           b: f.b,
           missile: f.missile,
+          fuse: f.fuse,
           from: f.from || 0,
           age: 0,
           hidden: false,

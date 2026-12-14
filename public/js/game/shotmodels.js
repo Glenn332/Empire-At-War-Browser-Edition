@@ -5,6 +5,88 @@ import { AnimState, animName, loadALA } from '../ala.js';
 import { loadParticles } from '../particles.js';
 import { basisOf } from '../particlesim.js';
 
+// The model faces along its local negative Y axis. Meshes and attached particles use the same flight axes.
+const flight = new THREE.Matrix4();
+function flightRotation(dx, dy, dz) {
+  if (!dx && !dy && !dz) return flight.identity();
+  let upX = -dz * dx,
+    upY = -dz * dy,
+    upZ = 1 - dz * dz;
+  const length = Math.hypot(upX, upY, upZ);
+  if (length < 1e-4) {
+    upX = 1;
+    upY = upZ = 0;
+  } else {
+    upX /= length;
+    upY /= length;
+    upZ /= length;
+  }
+  return flight.set(
+    dz * upY - dy * upZ, -dx, upX, 0,
+    dx * upZ - dz * upX, -dy, upY, 0,
+    dy * upX - dx * upY, -dz, upZ, 0,
+    0, 0, 0, 1
+  );
+}
+
+const sampleSize = 7; // position and unit quaternion
+const attachmentPosition = new THREE.Vector3();
+const nextPosition = new THREE.Vector3();
+const attachmentRotation = new THREE.Quaternion();
+const nextRotation = new THREE.Quaternion();
+const attachmentAngles = new THREE.Euler();
+
+// Keep a single set of samples per model, shared by every projectile. A particle file can appear on
+// several independently animated bones, so each attachment has its own track even when names repeat.
+function sampleAttachment(proxy, bone, frame) {
+  const offset = frame * sampleSize;
+  attachmentPosition.setFromMatrixPosition(bone.matrixWorld).toArray(proxy.track, offset);
+  flight.extractRotation(bone.matrixWorld);
+  attachmentRotation.setFromRotationMatrix(flight).normalize().toArray(proxy.track, offset + 3);
+}
+
+// A timed bomb plays its idle animation once over its fuse. Other shots loop at the file rate.
+function animationFrame(look, shot) {
+  const age = Math.max(0, shot.age || 0);
+  const count = look.frames.length;
+  if (shot.fuse > 0) return Math.min(count - 1, (age / shot.fuse) * count);
+  return (age * look.fps) % count;
+}
+
+export function shotEffectFrame(frame, shot, proxy, look) {
+  const inverseSpeed = 1 / (Math.hypot(shot.vx, shot.vy, shot.vz) || 1);
+  const rotation = flightRotation(shot.vx * inverseSpeed, shot.vy * inverseSpeed, shot.vz * inverseSpeed);
+  const track = proxy.track;
+  if (track) {
+    const time = animationFrame(look, shot);
+    const start = Math.floor(time) * sampleSize;
+    const end = (start + sampleSize) % track.length;
+    const fraction = time - Math.floor(time);
+    attachmentPosition.fromArray(track, start).lerp(nextPosition.fromArray(track, end), fraction);
+    attachmentRotation.fromArray(track, start + 3).slerp(nextRotation.fromArray(track, end + 3), fraction);
+    nextRotation.setFromRotationMatrix(rotation).multiply(attachmentRotation);
+    // The particle frame applies roll, negative pitch, then heading.
+    attachmentAngles.setFromQuaternion(nextRotation, 'ZXY');
+    frame.rot = attachmentAngles.z;
+    frame.pitch = -attachmentAngles.x;
+    frame.roll = attachmentAngles.y;
+  } else {
+    attachmentPosition.set(proxy.x, proxy.y, proxy.z);
+    frame.rot = Math.atan2(shot.vy, shot.vx) + Math.PI / 2;
+    frame.pitch = Math.asin(Math.max(-1, Math.min(1, shot.vz * inverseSpeed)));
+    frame.roll = 0;
+  }
+  attachmentPosition.multiplyScalar(shot.def._shotModel.scale).applyMatrix4(rotation);
+  frame.x = shot.x + attachmentPosition.x;
+  frame.y = shot.y + attachmentPosition.y;
+  frame.z = shot.z + attachmentPosition.z;
+  frame.scale = 1;
+  frame.vx = shot.vx;
+  frame.vy = shot.vy;
+  frame.vz = shot.vz;
+  return !shot.hidden;
+}
+
 export class ShotModels {
   constructor(scene) {
     this.scene = scene;
@@ -38,10 +120,10 @@ export class ShotModels {
       const inst = buildModel(data);
       inst.root.updateMatrixWorld(true);
       inst.syncSkins();
-      for (const px of inst.proxies) {
-        if (px.hidden) continue;
-        const e = px.bone.matrixWorld.elements;
-        proxies.push({ name: px.name, x: e[12], y: e[13], z: e[14], basis: basisOf(e) });
+      const attachments = inst.proxies.filter(proxy => !proxy.hidden);
+      for (const proxy of attachments) {
+        const elements = proxy.bone.matrixWorld.elements;
+        proxies.push({ name: proxy.name, x: elements[12], y: elements[13], z: elements[14], basis: basisOf(elements) });
       }
       // A shot model plays its idle animation while it flies, as in the original game: a laser bolt whose bones
       // stretch it out (a skinned bolt) is short only at the muzzle. Each frame of the loop is laid out once.
@@ -50,9 +132,15 @@ export class ShotModels {
         const state = new AnimState(inst, idle, { loop: true });
         frames = [];
         fps = idle.fps;
-        for (let frame = 0, count = Math.max(1, idle.frames - 1); frame < count; frame++) {
+        const count = idle.frames - 1;
+        for (const proxy of proxies) {
+          proxy.track = new Float32Array(count * sampleSize);
+          proxy.basis = null; // The frame already includes the animated bone rotation.
+        }
+        for (let frame = 0; frame < count; frame++) {
           state.time = frame / fps;
           state.pose();
+          for (let i = 0; i < proxies.length; i++) sampleAttachment(proxies[i], attachments[i].bone, frame);
           frames.push(this.layOut(inst));
         }
         parts = frames[0];
@@ -64,9 +152,9 @@ export class ShotModels {
   }
 
   // The parts of a shot model to draw at this age of the shot (its idle animation's frame).
-  partsAt(look, age) {
+  partsAt(look, shot) {
     if (!look.frames) return look.parts;
-    return look.frames[Math.floor(Math.max(0, age) * look.fps) % look.frames.length];
+    return look.frames[Math.floor(animationFrame(look, shot))];
   }
 
   // The model's visible meshes in its current pose, one instanced pool per material.
@@ -173,49 +261,16 @@ export class ShotModels {
   }
 
   add(parts, scale, x, y, z, dx, dy, dz) {
-    let ux = -dz * dx,
-      uy = -dz * dy,
-      uz = 1 - dz * dz;
-    const ul = Math.hypot(ux, uy, uz);
-    if (ul < 1e-4) {
-      ux = 1;
-      uy = 0;
-      uz = 0;
-    } else {
-      ux /= ul;
-      uy /= ul;
-      uz /= ul;
-    }
-    const a0 = -(dy * uz - dz * uy) * scale,
-      a1 = -(dz * ux - dx * uz) * scale,
-      a2 = -(dx * uy - dy * ux) * scale;
-    const b0 = -dx * scale,
-      b1 = -dy * scale,
-      b2 = -dz * scale;
-    const c0 = ux * scale,
-      c1 = uy * scale,
-      c2 = uz * scale;
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i];
-      if (p.n === p.cap) this.size(p, p.cap * 2);
-      const o = p.im.instanceMatrix.array,
-        k = p.n++ * 16;
-      o[k] = a0;
-      o[k + 1] = a1;
-      o[k + 2] = a2;
-      o[k + 3] = 0;
-      o[k + 4] = b0;
-      o[k + 5] = b1;
-      o[k + 6] = b2;
-      o[k + 7] = 0;
-      o[k + 8] = c0;
-      o[k + 9] = c1;
-      o[k + 10] = c2;
-      o[k + 11] = 0;
-      o[k + 12] = x;
-      o[k + 13] = y;
-      o[k + 14] = z;
-      o[k + 15] = 1;
+    const axes = flightRotation(dx, dy, dz).elements;
+    for (const part of parts) {
+      if (part.n === part.cap) this.size(part, part.cap * 2);
+      const matrices = part.im.instanceMatrix.array;
+      const offset = part.n++ * 16;
+      for (let i = 0; i < 12; i++) matrices[offset + i] = axes[i] * scale;
+      matrices[offset + 12] = x;
+      matrices[offset + 13] = y;
+      matrices[offset + 14] = z;
+      matrices[offset + 15] = 1;
     }
   }
 
