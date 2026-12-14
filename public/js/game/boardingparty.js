@@ -2,7 +2,23 @@ import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { fireSound } from './weaponswap.js';
 import { Walker, crewOf } from './hangar.js';
-import { boardingRecord, disabled, floorPlan, trace, sabotage, makeGuard, advanceGuard, shotContact, accessPoint } from './boarding.js';
+import { scatterShot } from './infantryaim.js';
+import {
+  boardingRecord,
+  disabled,
+  floorPlan,
+  trace,
+  consoleHealth,
+  detonators,
+  damageConsole,
+  launchDetonator,
+  advanceDetonator,
+  blast,
+  makeGuard,
+  advanceGuard,
+  shotContact,
+  accessPoint
+} from './boarding.js';
 import { accessDoor, buildRoom, disposeRoom, marker } from './boardingroom.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -22,6 +38,11 @@ export class BoardingParty {
     this.record = boardingRecord(ship);
     this.plan = floorPlan(this.record.targets.length);
     this.health = 100;
+    this.ammunition = detonators;
+    this.throwCooldown = 0;
+    this.charges = [];
+    this.projectiles = [];
+    this.arc = [];
     this.hit = this.hurt = this.messageTime = 0;
     this.guards = [];
     this.flashes = [];
@@ -54,11 +75,13 @@ export class BoardingParty {
     room.position.z = 14000;
     room.scale.setScalar(foot.P);
     this.deck.group.add(room);
-    room.add(buildRoom(this.plan));
+    this.lining = buildRoom(this.plan);
+    room.add(this.lining);
     const door = accessDoor();
     door.position.set(-1.75, 0, 0);
     room.add(door);
     for (const terminal of this.plan.terminals) {
+      terminal.initial = true;
       terminal.strip = marker(room, 0xff9534, 0.07, 1.37, 0.095);
       terminal.strip.position.set(terminal.x, terminal.y, 2);
       terminal.strip.rotation.z = terminal.yaw;
@@ -96,27 +119,22 @@ export class BoardingParty {
   }
 
   returnToDeck(foot) {
+    foot.preparing = false;
+    for (const dot of this.arc) dot.visible = false;
     this.inside = this.room.visible = false;
     for (const guard of this.guards) {
       guard.cooldown = 1.15;
       guard.warning = 0;
     }
-    this.action = null;
     this.deck.group.add(foot.walker.holder);
     foot.walker.holder.scale.setScalar(1);
     Object.assign(foot, this.returnPoint, { pitch: 0.08, near: -1 });
     foot.walker.set(foot.x, foot.y, 0, foot.yaw);
   }
 
-  nearby(foot) {
-    return this.plan.terminals.findIndex(terminal => distance(foot, terminal) < 1.65);
-  }
-
   prompt(foot) {
     if (!this.inside) return this.nearDoor(foot) ? 'Enter ship' : '';
     if (distance(foot, exit) < 1.4) return 'Return to hangar';
-    const target = this.record.targets[this.nearby(foot)];
-    if (this.hostile && target && !disabled(target) && !this.action) return 'Sabotage ' + target.name;
     return '';
   }
 
@@ -129,8 +147,7 @@ export class BoardingParty {
       const position = { x: foot.x, y: foot.y };
       this.returnToDeck(foot);
       this.network?.send('exit', position);
-    } else if (this.network && this.prompt(foot)) this.network.send('use');
-    else if (this.prompt(foot)) this.action = { index: this.nearby(foot), elapsed: 0 };
+    }
     return true;
   }
 
@@ -144,16 +161,17 @@ export class BoardingParty {
     const offset = this.offset
       .set(Math.sin(foot.yaw) * 0.34, -Math.cos(foot.yaw) * 0.34, 0.11)
       .addScaledVector(facing, -(1.95 - foot.aimK * 0.94));
-    let boom = trace(this.plan, eye, offset.x, offset.y, 1, 0.33);
+    let boom = foot.firstPerson ? 0 : trace(this.plan, eye, offset.x, offset.y, 1, 0.33);
     if (offset.z > 0) boom = Math.min(boom, 1.1 / offset.z);
     if (offset.z < 0) boom = Math.min(boom, -0.65 / offset.z);
     camera.position.copy(eye).addScaledVector(offset, boom).applyMatrix4(this.room.matrixWorld);
     camera.up.copy(this.deck.up);
     camera.lookAt(eye.addScaledVector(facing, 10).applyMatrix4(this.room.matrixWorld));
     const near = 0.07 * foot.P;
-    if (camera.near !== near || camera.fov !== 70) {
+    const fov = (foot.settings?.fov || 70) * (1 - 0.24 * foot.aimK);
+    if (camera.near !== near || camera.fov !== fov) {
       camera.near = near;
-      camera.fov = 70;
+      camera.fov = fov;
       camera.updateProjectionMatrix();
     }
   }
@@ -165,17 +183,119 @@ export class BoardingParty {
     this.flashes.push({ beam, life: 0.09 });
   }
 
+  damage(pilot, index, amount) {
+    if (index < 0 || !damageConsole(pilot.world, this.deck.ship, pilot.me, index, amount)) return false;
+    this.hit = 0.16;
+    const target = this.record.targets[index];
+    if (disabled(target)) {
+      this.message = target.name + ' disabled';
+      this.messageTime = 2;
+      pilot.tone('ann');
+    }
+    return true;
+  }
+
+  throwCharge(foot, pilot) {
+    if (!this.inside || !this.ammunition || this.throwCooldown > 0) return;
+    const aim = this.aim(foot, pilot.r.camera);
+    this.throwCooldown = 0.75;
+    this.ammunition--;
+    if (this.network) this.network.send('throw', { aim: aim.toArray() });
+    else this.charges.push(launchDetonator(foot, aim));
+  }
+
+  preview(foot, pilot, visible) {
+    if (visible && this.ammunition) {
+      const charge = launchDetonator(foot, this.aim(foot, pilot.r.camera));
+      for (let i = 0; i < 16; i++) {
+        advanceDetonator(this.plan, charge, 0.084);
+        const dot = (this.arc[i] ||= new THREE.Mesh(
+          new THREE.SphereGeometry(0.5, 8, 6),
+          new THREE.MeshBasicMaterial({ color: i === 15 ? 0xff9638 : 0x79deff, fog: false })
+        ));
+        if (!dot.parent) this.room.add(dot);
+        dot.scale.setScalar(i === 15 ? 0.15 : Math.min(0.056, 0.008 * (i + 1)));
+        dot.visible = true;
+        dot.position.copy(charge);
+      }
+    } else for (const dot of this.arc) dot.visible = false;
+  }
+
+  showCharges(points) {
+    while (this.projectiles.length > points.length) disposeRoom(this.projectiles.pop());
+    points.forEach((point, index) => {
+      const mesh = (this.projectiles[index] ||= new THREE.Mesh(
+        new THREE.SphereGeometry(0.075, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xff842a, fog: false })
+      ));
+      if (!mesh.parent) this.room.add(mesh);
+      mesh.position.fromArray(point);
+      mesh.material.color.setHex(Math.floor(performance.now() / 90) % 2 ? 0xff691f : 0xffdb72);
+    });
+  }
+
+  explode(point, pilot) {
+    const center = new THREE.Vector3(...point);
+    for (let i = 0; i < 14; i++) {
+      const angle = (Math.PI * i) / 7;
+      const end = new THREE.Vector3(Math.cos(angle), Math.sin(angle), Math.random() * 1.5 - 0.3)
+        .multiplyScalar(0.45 + Math.random() * 0.65)
+        .add(center);
+      this.flash(center, end, i % 2 ? 0xff6820 : 0xffdf83);
+    }
+    pilot.sound('Small_Explosion_Land');
+  }
+
+  stepCharges(foot, pilot, seconds) {
+    this.throwCooldown = Math.max(0, this.throwCooldown - seconds);
+    if (this.network || !this.charges.length) return;
+    this.charges = this.charges.filter(charge => {
+      if (!advanceDetonator(this.plan, charge, seconds)) return true;
+      this.explode([charge.x, charge.y, charge.z], pilot);
+      const actors = this.hostile ? [...this.guards] : [];
+      if (this.inside) actors.push(foot);
+      foot.health = this.health;
+      blast(
+        this.plan,
+        charge,
+        foot,
+        actors,
+        (index, amount) => {
+          if (this.damage(pilot, index, amount)) pilot.tone('hit');
+        },
+        victim => {
+          if (victim === foot) {
+            this.health = Math.max(0, this.health - 65);
+            this.hurt = 0.35;
+          } else {
+            this.removeGuard(victim);
+            this.hit = 0.16;
+            pilot.tone('hit');
+          }
+        }
+      );
+      return false;
+    });
+    this.showCharges(this.charges.map(charge => [charge.x, charge.y, charge.z]));
+  }
+
+  aim(foot, camera) {
+    this.camera(foot, camera);
+    return camera.getWorldDirection(this.direction).applyQuaternion(this.deck.inverse);
+  }
+
   fire(foot, pilot) {
     const camera = pilot.r.camera;
     pilot.sound(crewSound(crewOf(pilot.game.human.factionName)));
-    this.camera(foot, camera);
+    const aim = this.aim(foot, camera);
+    if (foot.spread) scatterShot(aim, aim, foot.spread).normalize();
     const origin = this.room.worldToLocal(this.position.copy(camera.position));
-    const aim = camera.getWorldDirection(this.direction).applyQuaternion(this.deck.inverse);
-    const { range, victim } = shotContact(this.plan, foot, origin, aim, this.guards);
+    const { range, victim, terminalIndex } = shotContact(this.plan, foot, origin, aim, this.guards);
     if (this.network) this.network.send('fire', { origin: origin.toArray(), aim: aim.toArray() });
     const muzzle = this.room.worldToLocal(foot.walker.muzzleWorld(new THREE.Vector3()));
     this.flash(muzzle, origin.addScaledVector(aim, range), 0x6adfff);
-    if (this.network || !victim) return false;
+    if (this.network) return false;
+    if (!victim) return this.damage(pilot, terminalIndex, 1);
     this.hit = 0.16;
     if (--victim.health === 0) this.removeGuard(victim);
     return true;
@@ -203,6 +323,8 @@ export class BoardingParty {
   }
 
   step(foot, pilot, seconds) {
+    this.stepCharges(foot, pilot, seconds);
+    this.preview(foot, pilot, foot.preparing);
     this.messageTime = Math.max(0, this.messageTime - seconds);
     this.hit = Math.max(0, this.hit - seconds);
     this.hurt = Math.max(0, this.hurt - seconds);
@@ -212,7 +334,23 @@ export class BoardingParty {
       return false;
     });
     for (const [index, terminal] of this.plan.terminals.entries()) {
-      terminal.strip.material.color.setHex(!this.hostile || disabled(this.record.targets[index]) ? 0x58ffc1 : 0xff9135);
+      const target = this.record.targets[index];
+      const offline = disabled(target) || target.health === 0;
+      terminal.strip.material.color.setHex(this.hostile ? 0xff9135 : 0x58ffc1);
+      terminal.strip.scale.y = offline ? 0 : (1.37 * target.health) / consoleHealth;
+      if (offline !== !!terminal.dark) {
+        const colors = this.lining.geometry.attributes.color;
+        if (offline) {
+          terminal.dark = colors.array.slice(terminal.start, terminal.end);
+          for (let i = terminal.start; i < terminal.end; i++) colors.array[i] *= 0.16;
+          if (!terminal.initial) this.explode([terminal.x, terminal.y, 1], pilot);
+        } else {
+          colors.array.set(terminal.dark, terminal.start);
+          terminal.dark = null;
+        }
+        colors.needsUpdate = true;
+      }
+      terminal.initial = false;
     }
     for (const guard of this.guards)
       if (guard.health) {
@@ -232,16 +370,6 @@ export class BoardingParty {
       pilot.hurtBy = this.deck.ship;
       pilot.world.kill(pilot.me, this.deck.ship);
       return;
-    }
-    if (!this.action) return;
-    const index = this.action.index;
-    if (this.nearby(foot) !== index) this.action = null;
-    else if ((this.action.elapsed += seconds) >= 2) {
-      this.action = null;
-      const target = this.record.targets[index];
-      this.message = sabotage(pilot.world, this.deck.ship, pilot.me, target) ? target.name + ' disabled' : 'System unavailable';
-      this.messageTime = 2;
-      pilot.tone(disabled(target) ? 'ann' : 'empty');
     }
   }
 

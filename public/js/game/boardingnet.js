@@ -9,7 +9,11 @@ import {
   floorPlan,
   makeGuard,
   moveInside,
-  sabotage,
+  damageConsole,
+  detonators,
+  launchDetonator,
+  advanceDetonator,
+  blast,
   shelterFighter,
   shotContact
 } from './boarding.js';
@@ -114,7 +118,7 @@ export class BoardingNet {
         team: ship.player.team,
         health: record.defeated.has(index) ? 0 : 3
       }));
-      room = { ship, record, plan, guards, people: new Set(), shots: [] };
+      room = { ship, record, plan, guards, people: new Set(), shots: [], charges: [], bursts: [] };
       this.rooms.set(ship, room);
     }
     const available = index =>
@@ -144,7 +148,8 @@ export class BoardingNet {
       health: 100,
       budget: 1,
       cooldown: 0,
-      action: null
+      ammunition: detonators,
+      throwCooldown: 0
     };
     if (!local) {
       member.heading = new THREE.Quaternion();
@@ -231,17 +236,33 @@ export class BoardingNet {
     } else if (member.inside) {
       if (command === 'exit') {
         if (Math.hypot(member.x + 1.64, member.y) >= 1.4) return this.reply(peer, { serial, inside: true, x: member.x, y: member.y });
-        Object.assign(member, member.returnPoint, { inside: false, action: null, budget: 1 });
-      } else if (command === 'use' && !member.action && member.team !== room.ship.player.team) {
-        const index = room.plan.terminals.findIndex(terminal => distance(member, terminal) < 1.65);
-        if (index >= 0 && !disabled(room.record.targets[index])) member.action = { index, elapsed: 0 };
+        Object.assign(member, member.returnPoint, { inside: false, budget: 1 });
+      } else if (command === 'throw' && member.ammunition > 0 && member.throwCooldown <= 0) {
+        const aim = vector(message.aim);
+        if (!aim || Math.abs(aim.length() - 1) > 0.01) return;
+        member.ammunition--;
+        member.throwCooldown = 0.75;
+        room.charges.push({ owner: member, charge: launchDetonator(member, aim) });
       } else if (command === 'fire' && member.cooldown <= 0) this.fire(member, message);
-      if (
-        member.action &&
-        (distance(member, room.plan.terminals[member.action.index]) >= 1.65 ||
-          distance(message, room.plan.terminals[member.action.index]) >= 1.65)
-      )
-        member.action = null;
+    }
+  }
+
+  damage(member, index, amount) {
+    const { room } = member;
+    if (!damageConsole(this.net.world, room.ship, member.fighter, index, amount)) return;
+    member.hit = true;
+    const target = room.record.targets[index];
+    if (disabled(target)) member.result = target.name + ' disabled';
+  }
+
+  strike(member, victim, explosion = false) {
+    member.hit ||= member !== victim;
+    if (victim.fighter) {
+      victim.health = Math.max(0, victim.health - (explosion ? 65 : 25));
+      if (!victim.health) victim.killer = member.fighter;
+    } else {
+      victim.health = explosion ? 0 : victim.health - 1;
+      if (!victim.health) member.room.record.defeated.add(victim.index);
     }
   }
 
@@ -261,14 +282,10 @@ export class BoardingNet {
       return;
     member.cooldown = this.controls.every - 0.03;
     const actors = [...room.guards, ...[...room.people].filter(person => person.inside)];
-    const { range, victim } = shotContact(room.plan, member, origin, aim, actors);
+    const { range, victim, terminalIndex } = shotContact(room.plan, member, origin, aim, actors);
     room.shots.push([member.peer, member.x, member.y, ...origin.addScaledVector(aim, range).toArray()]);
-    if (!victim) return;
-    member.hit = true;
-    if (victim.fighter) {
-      victim.health = Math.max(0, victim.health - 25);
-      if (!victim.health) victim.killer = member.fighter;
-    } else if (--victim.health === 0) room.record.defeated.add(victim.index);
+    if (victim) this.strike(member, victim);
+    else if (terminalIndex >= 0) this.damage(member, terminalIndex, 1);
   }
 
   tick(seconds, relay) {
@@ -280,11 +297,27 @@ export class BoardingNet {
         continue;
       }
       member.cooldown -= seconds;
+      member.throwCooldown -= seconds;
       member.budget = Math.min(2, member.budget + seconds * this.controls.run * 1.1);
       active.add(member.room);
     }
     for (const room of active) {
       const { ship, people, guards, plan, record, shots } = room;
+      if (room.charges.length)
+        room.charges = room.charges.filter(({ owner, charge }) => {
+          if (!people.has(owner)) return false;
+          if (!advanceDetonator(plan, charge, seconds)) return true;
+          room.bursts.push([charge.x, charge.y, charge.z]);
+          blast(
+            plan,
+            charge,
+            owner,
+            [...guards, ...[...people].filter(person => person.inside)],
+            (index, amount) => this.damage(owner, index, amount),
+            victim => this.strike(owner, victim, true)
+          );
+          return false;
+        });
       const intruders = [...people].filter(person => person.inside && person.team !== ship.player.team);
       for (const guard of guards)
         if (guard.health && intruders.length)
@@ -295,15 +328,10 @@ export class BoardingNet {
           this.net.world.kill(member.fighter, member.killer || ship);
           continue;
         }
-        if (member.action && (member.action.elapsed += seconds) >= 2) {
-          const target = record.targets[member.action.index];
-          member.action = null;
-          member.result = sabotage(this.net.world, ship, member.fighter, target) ? target.name + ' disabled' : 'System unavailable';
-        }
       }
       if (!relay) continue;
       for (const member of people) {
-        const { peer, serial, inside, health, action, result, hit } = member;
+        const { peer, serial, inside, health, ammunition, result, hit } = member;
         const rows = [];
         for (const other of people)
           if (other !== member && other.inside === inside)
@@ -312,7 +340,10 @@ export class BoardingNet {
           serial,
           rows,
           health,
-          action,
+          ammunition,
+          charges: inside ? room.charges.map(({ charge }) => [charge.x, charge.y, charge.z]) : [],
+          bursts: inside ? room.bursts.slice() : [],
+          integrity: record.targets.map(target => target.health),
           result,
           hit,
           interior: inside,
@@ -323,7 +354,7 @@ export class BoardingNet {
         member.result = null;
         member.hit = false;
       }
-      shots.length = 0;
+      shots.length = room.bursts.length = 0;
     }
   }
 
@@ -373,7 +404,11 @@ export class BoardingNet {
     this.crew.show(party.inside ? party.frame : deck, message.rows);
     if (message.health < party.health) party.hurt = 0.35;
     party.health = message.health;
-    party.action = message.action;
+    party.ammunition = message.ammunition;
+    if (party.inside) {
+      party.showCharges(message.charges);
+      for (const point of message.bursts) party.explode(point, pilot);
+    }
     if (message.hit) {
       party.hit = 0.16;
       pilot.tone('hit');
@@ -385,6 +420,7 @@ export class BoardingNet {
     }
     message.offline.forEach((value, index) => {
       const target = party.record.targets[index];
+      target.health = message.integrity[index];
       if (!target.members.length) target.disabled = value;
     });
     message.guards.forEach(([x, y, angle, moving, warning, health], index) => {

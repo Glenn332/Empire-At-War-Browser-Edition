@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SPREAD, RETICLE, CFG_KEY, loadCfg, updateSpread, scatterShot } from './infantryaim.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, airborne } from './land.js';
@@ -226,38 +227,6 @@ const REACH = 1600,
   VEHICLE_HIT = { hits: 4 },
   HEAD_FROM = 0.8,
   SIGHT_TTL = 0.4,
-  // Shot spread (radians) by stance, times `crouch` crouched and `zoom` aimed; firing adds `bloom` a second up to
-  // `max`, recovering `cool` a second. Tight, as in modern shooters: the first shots go where the reticle is, a long
-  // burst opens a little, and the view kick (KICK) is what sells the recoil.
-  SPREAD = { still: 0.004, walk: 0.01, run: 0.02, air: 0.032, crouch: 0.6, zoom: 0.5, bloom: 0.02, cool: 0.06, max: 0.008 },
-  // The reticle: its shapes, and colours with their CSS colour; drawn round the spread (at least `gap` px from the
-  // middle times the size setting, at most `gapMax`), arms `arm` px long, lines `line` px thick, the dot `dot` across.
-  RETICLE = {
-    shapes: [
-      ['cross', 'Cross'],
-      ['crossdot', 'Cross with dot'],
-      ['tcross', 'T'],
-      ['ring', 'Ring'],
-      ['ringdot', 'Ring with dot'],
-      ['brackets', 'Brackets'],
-      ['chevron', 'Chevron'],
-      ['dot', 'Dot']
-    ],
-    colors: [
-      ['white', 'White', '#ffffff'],
-      ['green', 'Green', '#5cff72'],
-      ['yellow', 'Yellow', '#ffe14a'],
-      ['cyan', 'Cyan', '#52e6ff'],
-      ['magenta', 'Magenta', '#ff5ce6'],
-      ['red', 'Red', '#ff4a3a']
-    ],
-    hero: '#7cc7ff',
-    gap: 3,
-    gapMax: 46,
-    arm: 6,
-    line: 2,
-    dot: 2.2
-  },
   // Mouse aim assist (a setting, off by default): the aim turns `slow` as fast while it is over or near a foe, and
   // aiming down the sights pulls `snap` of the way onto a seen foe within `cone` radians.
   MOUSE_ASSIST = { slow: 0.62, snap: 0.55, cone: 0.12, every: 30 },
@@ -289,15 +258,6 @@ function usePalette(safe) {
   r.setProperty('--sh-enemy-soft', PAL.enemySoft);
   r.setProperty('--sh-friend', PAL.friend);
   r.setProperty('--sh-enemy', PAL.enemy);
-}
-const CFG_KEY = 'swr-shooter-settings',
-  CFG_DEFAULT = { fov: 70, sens: 1, ads: 1, invert: false, view: 'third', crosshair: 'cross', crossColor: 'white', crossSize: 1, crossDot: true, mouseAssist: false, dmgNumbers: true, bob: true, rig: true, colorblind: false, assist: true, shuttle: true };
-function loadCfg() {
-  let got = {};
-  try {
-    got = JSON.parse(localStorage.getItem(CFG_KEY) || '{}') || {};
-  } catch {}
-  return { ...CFG_DEFAULT, ...got };
 }
 const TIPS = [
   'Hold a command post to spawn there and to heal and restock.',
@@ -1197,8 +1157,7 @@ export class Shooter {
         w.burst(u, L || this.spot, wpn, dt);
       } else if (P.fire && !this.canFire()) this.denied();
     }
-    this.bloom = Math.max(0, Math.min(S.max, this.bloom + (shooting ? S.bloom : -S.cool) * dt));
-    this.spread += (want + this.bloom - this.spread) * Math.min(1, dt * 8);
+    updateSpread(this, want, shooting, dt);
     const has = K => animReady(u.type, K),
       fp = this.third === false && !mel;
     let kind;
@@ -2937,16 +2896,10 @@ export class Shooter {
     this.combat(sq, u, st, w.time);
   }
 
-  jitter(u) {
-    const a = this.aim,
-      s = this.spot,
-      d = Math.hypot(a.x - u.x, a.y - u.y, a.z - u.z - this.eye),
-      r = d * Math.tan(this.spread) * Math.sqrt(Math.random()),
-      t = Math.random() * Math.PI * 2,
-      p = Math.acos(2 * Math.random() - 1);
-    s.x = a.x + r * Math.sin(p) * Math.cos(t);
-    s.y = a.y + r * Math.sin(p) * Math.sin(t);
-    s.z = a.z + r * Math.cos(p);
+  jitter(unit) {
+    const aim = this.aim;
+    const distance = Math.hypot(aim.x - unit.x, aim.y - unit.y, aim.z - unit.z - this.eye);
+    scatterShot(this.spot, aim, this.spread, distance);
   }
 
   heightOf(u) {

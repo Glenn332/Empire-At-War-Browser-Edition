@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { boardingRecord, disabled, floorPlan, canSee, moveInside, sabotage, trace } from '../public/js/game/boarding.js';
+import { blast, boardingRecord, disabled, floorPlan, canSee, moveInside, sabotage, trace } from '../public/js/game/boarding.js';
 import { BoardingParty } from '../public/js/game/boardingparty.js';
 import { accessDoor, buildRoom, disposeRoom } from '../public/js/game/boardingroom.js';
 
@@ -73,6 +73,23 @@ for (const count of [1, 2, 3]) {
 }
 disposeRoom(accessDoor());
 
+const corner = floorPlan(2);
+const junction = corner.terminals[1].x;
+const owner = { team: 1, health: 100, x: junction - 2.8, y: 1.9 };
+const enemy = { team: 2, health: 100, x: junction - 2.4, y: 1.9 };
+const ally = { ...enemy, team: 1 };
+const hidden = { ...enemy, x: junction - 1.9, y: 3 };
+const affected = [];
+blast(
+  corner,
+  owner,
+  owner,
+  [owner, enemy, ally, hidden],
+  () => assert.fail(),
+  actor => affected.push(actor)
+);
+assert.deepEqual(affected, [owner, enemy], 'walls and friendly crews are protected, the thrower is vulnerable');
+
 const deck = {
   ship: custom,
   group: new THREE.Group(),
@@ -113,16 +130,25 @@ for (let i = 0; i < 3; i++) assert.ok(party.fire(foot, pilot));
 assert.equal(guard.health, 0);
 assert.ok(boardingRecord(custom).defeated.has(0));
 foot.x = 16.3;
-assert.ok(party.prompt(foot));
-party.interact(foot);
-party.step(foot, pilot, 1);
-foot.x = 8;
-party.step(foot, pilot, 1);
-assert.equal(party.action, null, 'walking away cancels sabotage');
-assert.equal(custom.hardpoints[0].alive, true);
-foot.x = 16.3;
+assert.equal(party.prompt(foot), '');
 party.interact(foot);
 party.step(foot, pilot, 2);
+assert.equal(custom.hardpoints[0].alive, true, 'using a console no longer disables it');
+foot.x = 8;
+foot.firstPerson = true;
+foot.pitch = 0;
+party.throwCharge(foot, pilot);
+party.throwCharge(foot, pilot);
+assert.equal(party.ammunition, 1);
+for (let i = 0; i < 15; i++) party.step(foot, pilot, 0.1);
+assert.equal(party.record.targets[0].health, 3);
+assert.equal(guard.health, 0);
+foot.pitch = 0.6;
+assert.equal(party.fire(foot, pilot), false, 'a floor hit misses the console');
+foot.pitch = 0;
+for (let i = 0; i < 3; i++) assert.ok(party.fire(foot, pilot));
+party.step(foot, pilot, 0.1);
+assert.ok(party.plan.terminals[0].dark);
 assert.equal(custom.hardpoints[0].alive, false);
 foot.x = -1;
 assert.ok(party.interact(foot));

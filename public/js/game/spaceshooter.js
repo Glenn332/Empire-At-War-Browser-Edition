@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
-import { canSee, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
+import { canSee, consoleHealth, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
 import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
@@ -17,7 +17,8 @@ import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } f
 import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
-import { pressed } from './keybinds.js';
+import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
+import { pressed, keysOf, keyName, held } from './keybinds.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
@@ -860,6 +861,7 @@ export class SpaceShooter {
     }, true);
     on(window, 'blur', () => {
       this.keys.clear();
+      if (this.foot) this.foot.preparing = false;
       this.mouse.l = this.mouse.r = this.mouse.m = false;
     });
     on(document, 'pointerlockchange', () => this.updatePointerLock());
@@ -951,13 +953,18 @@ export class SpaceShooter {
     if (!first || e.repeat) return;
     // I shows the controls card, as in land Battlefront.
     if (pressed(e, 'SHOOTER_CONTROLS')) return this.toggleHelp();
-    if (this.state === 'foot') return this.footPress(e.code);
+    if (this.state === 'foot') {
+      if (pressed(e, 'DIRECT_VIEW')) return this.switchPilotView();
+      if (pressed(e, 'SHOOTER_GRENADE')) return this.prepareThrow();
+      return this.footPress(e.code);
+    }
     if (this.ov.keyPress(e.code)) return;
     this.press(e.code, e.shiftKey);
   }
 
   keyUp(e) {
     this.keys.delete(e.code);
+    if (this.foot?.preparing && !held(this.keys, 'SHOOTER_GRENADE') && !this.pad.held[BTN.LB]) this.releaseThrow();
     if (this.flying && !this.typing(e) && e.code !== 'Escape') e.stopImmediatePropagation();
   }
 
@@ -2340,7 +2347,27 @@ export class SpaceShooter {
       me = g.human,
       P = H.F * FOOT.tall;
     this.endFoot();
-    this.foot = { H, x: at ? at.x : H.door.x + P * 3, y: at ? at.y : 0, yaw: at ? at.yaw : 0, pitch: 0.18, P, face: 0, near: -1, moving: false, boom: 1, aiming: false, aimK: 0, cool: 0, walker: new Walker(H.group, crewOf(me.factionName), P, me.color) };
+    const settings = loadCfg();
+    this.foot = {
+      settings,
+      firstPerson: this.pilotFirstPerson ?? settings.view === 'first',
+      bloom: 0,
+      spread: SPREAD.still,
+      H,
+      x: at ? at.x : H.door.x + P * 3,
+      y: at ? at.y : 0,
+      yaw: at ? at.yaw : 0,
+      pitch: 0.18,
+      P,
+      face: 0,
+      near: -1,
+      moving: false,
+      boom: 1,
+      aiming: false,
+      aimK: 0,
+      cool: 0,
+      walker: new Walker(H.group, crewOf(me.factionName), P, me.color)
+    };
     this.dropRtsCams();
     this.state = 'foot';
     this.deploy.classList.add('hidden');
@@ -2349,6 +2376,7 @@ export class SpaceShooter {
     try {
       g.ui.select([]);
     } catch {}
+    this.foot.walker.show(!this.foot.firstPerson);
     if (H.ship) this.foot.boarding = new BoardingParty(this.foot, me);
     this.r.cameraOverride = dt => this.footCamera(dt);
     this.setNear(Math.max(0.3, P * 0.2));
@@ -2386,13 +2414,15 @@ export class SpaceShooter {
     const g = this.game,
       P = boarding?.inside ? 1 : F.P,
       paused = !!g.paused || !!(g.menus && g.menus.open);
-    F.yaw -= this.mouse.dx * 0.0032 * CFG.sens;
-    F.pitch = clamp(F.pitch + this.mouse.dy * 0.0028 * CFG.sens * (CFG.invert ? -1 : 1), -0.7, 1);
+    const zoom = !paused && (this.mouse.r || (this.pad.active && this.pad.held[BTN.LT]));
+    const sensitivity = F.settings.sens * (zoom ? 0.45 * F.settings.ads : 1);
+    F.yaw -= this.mouse.dx * 0.0032 * sensitivity;
+    F.pitch = clamp(F.pitch + this.mouse.dy * 0.0028 * sensitivity * (F.settings.invert ? -1 : 1), -0.7, 1);
     this.mouse.dx = this.mouse.dy = 0;
     const pad = this.pad;
     if (pad.active) {
-      F.yaw -= pad.rx * real * PADC.look * CFG.sens;
-      F.pitch = clamp(F.pitch + pad.ry * real * PADC.lift * CFG.sens, -0.7, 1);
+      F.yaw -= pad.rx * real * PADC.look * sensitivity;
+      F.pitch = clamp(F.pitch + pad.ry * real * PADC.lift * sensitivity, -0.7, 1);
     }
     let fw = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0),
       st = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
@@ -2434,25 +2464,29 @@ export class SpaceShooter {
         e = Math.atan2(Math.sin(want - F.face), Math.cos(want - F.face));
       F.face += e * Math.min(1, real * 10);
     }
-    const aiming = !paused && (this.mouse.r || this.mouse.l || (pad.active && (pad.held[BTN.LT] || pad.held[BTN.RT])));
+    const firing = !paused && !F.preparing && (this.mouse.l || (pad.active && pad.held[BTN.RT]));
+    const aiming = zoom || firing || F.preparing;
     F.aiming = aiming;
-    F.aimK += ((aiming ? 1 : 0) - F.aimK) * Math.min(1, real * 10);
-    if (aiming) F.face = F.yaw;
+    F.aimK += ((zoom ? 1 : 0) - F.aimK) * Math.min(1, real * 10);
+    if (!paused) updateSpread(F, (moving ? (run ? SPREAD.run : SPREAD.walk) : SPREAD.still) * (zoom ? SPREAD.zoom : 1), firing, real);
+    if (aiming || F.firstPerson) F.face = F.yaw;
     F.walker.set(F.x, F.y, 0, F.face);
     F.walker.play(moving ? 'MOVE' : aiming ? 'ATTACKIDLE' : 'IDLE');
     F.walker.step(real, moving ? (run ? 1.25 : 0.75) : 1);
     F.cool -= real;
-    if (!paused && (this.mouse.l || (pad.active && pad.held[BTN.RT])) && F.cool <= 0) {
+    if (firing && F.cool <= 0) {
       F.cool = FOOT.every;
       if (boarding?.inside) {
         if (boarding.fire(F, this)) this.tone('hit');
       } else this.footFire();
+      F.pitch = Math.max(-0.7, F.pitch - (zoom ? 0.004 : 0.009));
     }
     this.stepBolts(real);
     if (boarding?.inside) {
       if (!paused) boarding.step(F, this, Math.min(0.1, real));
       return;
     }
+    if (boarding && !paused) boarding.stepCharges(F, this, Math.min(0.1, real));
     let near = -1,
       bd = (H.F * FOOT.reach) ** 2;
     H.slots.forEach((sl, i) => {
@@ -2471,7 +2505,9 @@ export class SpaceShooter {
       H = F.H,
       cam = this.r.camera,
       w = this.world;
+    this.footCamera();
     _fv.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    scatterShot(_fv, _fv, F.spread).normalize();
     const o = cam.position,
       L = H.toLocal(o.x, o.y, o.z, _fa),
       d = H.ship ? _fv.clone().applyQuaternion(H.inverse).toArray() : [H.cos * _fv.x + H.sin * _fv.y, H.cos * _fv.y - H.sin * _fv.x, _fv.z],
@@ -2551,7 +2587,7 @@ export class SpaceShooter {
       hx = F.x,
       hy = F.y,
       hz = P * 0.92,
-      side = P * FOOT.side,
+      side = F.firstPerson ? 0 : P * FOOT.side,
       bk = P * (H.ship ? 3.8 : FOOT.back) * (1 - (1 - FOOT.aim) * (F.aimK || 0)),
       bx = -cy * cp * bk + sy * side,
       by = -sy * cp * bk - cy * side,
@@ -2568,7 +2604,7 @@ export class SpaceShooter {
     }
     t = clamp(t, 0.12, 1);
     F.boom = t < F.boom ? t : F.boom + (t - F.boom) * 0.15;
-    const k = clamp(F.boom, 0.12, 1),
+    const k = F.firstPerson ? 0 : clamp(F.boom, 0.12, 1),
       cx = hx + bx * k,
       cyy = hy + by * k,
       cz = hz + bz * k;
@@ -2577,12 +2613,38 @@ export class SpaceShooter {
     cam.position.set(a.x, a.y, a.z);
     cam.up.copy(H.ship ? H.up : Z);
     cam.lookAt(b.x, b.y, b.z);
-    if (cam.fov !== 70) {
-      cam.fov = 70;
+    const fov = F.settings.fov * (1 - 0.24 * F.aimK);
+    if (cam.fov !== fov) {
+      cam.fov = fov;
       cam.updateProjectionMatrix();
     }
   }
 
+  switchPilotView() {
+    const foot = this.foot;
+    if (!foot) return;
+    this.pilotFirstPerson = foot.firstPerson = !foot.firstPerson;
+    foot.walker.show(!foot.firstPerson);
+  }
+
+  prepareThrow() {
+    const foot = this.foot;
+    if (
+      foot?.boarding?.inside &&
+      foot.boarding.ammunition &&
+      foot.boarding.throwCooldown <= 0 &&
+      !this.game.paused &&
+      !this.game.menus?.open
+    )
+      foot.preparing = true;
+  }
+
+  releaseThrow() {
+    const foot = this.foot;
+    if (!foot?.preparing) return;
+    foot.preparing = false;
+    if (!this.game.paused && !this.game.menus?.open) foot.boarding.throwCharge(foot, this);
+  }
   footPress(code) {
     const F = this.foot;
     if (!F) return;
@@ -3153,6 +3215,9 @@ export class SpaceShooter {
         if (down(BTN.A)) this.launch();
       } else if (this.state === 'foot') {
         if (down(BTN.A)) this.useFoot();
+        if (down(BTN.Y)) this.switchPilotView();
+        if (down(BTN.LB)) this.prepareThrow();
+        if (up(BTN.LB)) this.releaseThrow();
         if (down(BTN.MENU)) this.leave();
         if (down(BTN.VIEW)) this.toggleHelp();
       } else if (this.state === 'fly') {
@@ -3292,7 +3357,14 @@ export class SpaceShooter {
   renderHelp() {
     const foot = this.state === 'foot',
       rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
-    this.card.innerHTML = `<h2>${foot ? 'On foot in the hangar' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    const controls = foot
+      ? [
+          ...rows,
+          [this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]), 'First / third person'],
+          [this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]), 'Inside ships, hold to aim a detonator and release to throw']
+        ]
+      : rows;
+    this.card.innerHTML = `<h2>${foot ? 'On foot' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
   landed(t, lost, shield, o) {
@@ -4930,10 +5002,10 @@ export class SpaceShooter {
     const F = this.foot;
     if (!F) return;
     g.save();
-    g.fillStyle = 'rgba(232,244,255,0.8)';
-    g.beginPath();
-    g.arc(W / 2, H / 2, 2, 0, Math.PI * 2);
-    g.fill();
+    g.save();
+    g.translate(W / 2, H / 2);
+    pilotReticle(g, F, H, this.r.camera.fov);
+    g.restore();
     const boarding = F.boarding;
     const prompt = boarding?.prompt(F);
     if (prompt) keyTip(g, this.pad.active ? 'A' : 'E', prompt, W / 2, H * 0.66, { size: 13 });
@@ -4992,10 +5064,10 @@ export class SpaceShooter {
       top = H - 156;
     g.fillStyle = 'rgba(5,13,22,.86)';
     g.fillRect(left - 12, top - 19, 240, 154);
-    label(g, boarding.hostile ? 'Sabotage' : 'Allied ship', left, top, { size: 13, color: COL.text });
+    label(g, boarding.hostile ? 'Destroy consoles' : 'Defend consoles', left, top, { size: 13, color: COL.text });
     record.targets.forEach((target, index) => {
-      const done = disabled(target);
-      label(g, index + 1 + '   ' + target.name + (done ? '  ·  Offline' : ''), left, top + 25 + index * 20, {
+      const done = disabled(target)||target.health===0;
+      label(g, index + 1 + '   ' + target.name + (done ? '  ·  Offline' : '  '+Math.ceil(100*target.health/consoleHealth)+'%'), left, top + 25 + index * 20, {
         size: 11,
         color: done ? COL.own : COL.text
       });
@@ -5029,10 +5101,16 @@ export class SpaceShooter {
     g.fillStyle = COL.text;
     g.fill();
     g.restore();
-    if (boarding.action) {
-      label(g, 'Sabotaging ' + record.targets[boarding.action.index].name, W / 2, H * 0.65, { align: 'center', color: COL.text });
-      meter(g, W / 2 - 90, H * 0.68, 180, 4, boarding.action.elapsed / 2, COL.own);
-    } else if (boarding.messageTime > 0 || (boarding.hostile && record.targets.every(disabled))) {
+    const grenadeKey = this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]);
+    const viewKey = this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]);
+    label(
+      g,
+      `${grenadeKey}  ${foot.preparing ? 'Release to throw' : 'Detonators'}  ×${boarding.ammunition}    ${viewKey}  View`,
+      W / 2,
+      H - 34,
+      { size: 11, align: 'center', color: COL.text }
+    );
+    if (boarding.messageTime > 0 || (boarding.hostile && record.targets.every(disabled))) {
       label(g, boarding.messageTime > 0 ? boarding.message : 'Systems offline · Return to the hangar', W / 2, H * 0.78, {
         align: 'center',
         color: COL.own

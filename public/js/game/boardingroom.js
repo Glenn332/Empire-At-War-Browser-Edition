@@ -160,7 +160,9 @@ export function buildRoom(plan) {
   }
   for (const terminal of plan.terminals) {
     panels.at(terminal.x, terminal.y, terminal.yaw);
+    terminal.start=panels.colors.length;
     consoleBank(panels);
+    terminal.end=panels.colors.length;
   }
   return panels.mesh();
 }
