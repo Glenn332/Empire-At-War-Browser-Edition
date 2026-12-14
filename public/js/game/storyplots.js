@@ -534,7 +534,13 @@ export class StoryPlots {
   signal(type, value) {
     if (this.game?.blockedEvents?.has(type)) return;
     const target = key(value);
+    const clicker = type === 'STORY_CLICK_GUI' && this.game?.setup?.singlePlayerCampaign
+      ? this.game.setup.players?.[this.game.uiPid]?.faction
+      : null;
     for (const e of this.eventTypes.get(type) || []) {
+      // Different player plots can assign the same button to different build lists.
+      const owner = e.plot?.owner;
+      if (clicker && owner && key(owner) !== key(clicker) && this.game.isHuman?.(owner)) continue;
       const wanted = type === 'STORY_AI_NOTIFICATION' ? e.params[1] || e.params[0] : e.params[0];
       if (type === 'STORY_VICTORY' && !wanted) continue;
       if (!wanted || wantedNames(wanted).has(target)) this.fire(e);

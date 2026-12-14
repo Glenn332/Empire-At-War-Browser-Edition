@@ -95,11 +95,56 @@ globalThis.fetch = async input => {
 const { loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
-const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
+const { GalacticStoryHost, campaignStoryPlots } = await import('../public/js/game/galacticstory.js');
 const { loadFengari } = await import('../public/js/lua.js');
 const data = await loadCampaignData();
 const fengari = await loadFengari();
 const k = x => String(x || '').toUpperCase();
+
+{
+  function variant(active, plots, pairs, set = 'Shared') {
+    const fields = { Starting_Active_Player: active, Campaign_Set: set, ...plots };
+    return { str: name => fields[name] || '', list: name => (name === 'Story_Name' ? pairs : []) };
+  }
+  const host = variant('Empire', { Empire_Story_Name: 'host.xml', Rebel_Story_Name: 'computer.xml' }, ['Ally', 'computer-ally.xml', 'Other', 'other.xml']);
+  const guest = variant('Rebel', { Rebel_Story_Name: 'guest.xml' }, []);
+  const ally = variant('Ally', {}, ['Ally', 'ally.xml']);
+  const unrelated = variant('Rebel', { Rebel_Story_Name: 'wrong.xml' }, [], 'Different');
+  const game = {
+    setup: { net: {}, singlePlayerCampaign: true },
+    galaxy: { campaign: host, humans: ['EMPIRE', 'REBEL', 'ALLY'] },
+    data: { campaigns: [unrelated, host, guest, ally] }
+  };
+  const files = () => campaignStoryPlots(game).map(plot => plot.file);
+  assert.deepEqual(files(), ['ally.xml', 'other.xml', 'guest.xml', 'host.xml']);
+  game.setup.singlePlayerCampaign = false;
+  assert.deepEqual(files(), ['computer-ally.xml', 'other.xml', 'computer.xml', 'host.xml']);
+  game.setup.singlePlayerCampaign = true;
+  game.setup.net = null;
+  assert.deepEqual(files(), ['computer-ally.xml', 'other.xml', 'computer.xml', 'host.xml']);
+}
+
+{
+  const game = {
+    setup: { net: {}, singlePlayerCampaign: true, players: [{ faction: 'Empire' }, { faction: 'Rebel' }] },
+    galaxy: {},
+    uiPid: 1,
+    isHuman: faction => ['Empire', 'Rebel'].includes(faction)
+  };
+  const host = new GalacticStoryHost(game, fengari, []);
+  for (const owner of ['Empire', 'Rebel', 'Underworld']) await host.readPlot('sidetest.xml', '', owner);
+  assert.equal(host.hasSide('REBEL'), true);
+  const owners = [];
+  host.fire = event => owners.push(event.plot.owner);
+  host.clickGUI('report_button');
+  assert.deepEqual(owners, ['Rebel', 'Underworld']);
+  owners.length = 0;
+  game.uiPid = 0;
+  host.clickGUI('report_button');
+  assert.deepEqual(owners, ['Empire', 'Underworld']);
+  game.setup.singlePlayerCampaign = false;
+  assert.equal(host.hasSide('REBEL'), false);
+}
 
 async function play(me, clicker, singlePlayerCampaign = false) {
   const galaxy = startingGalaxy(data, data.campaigns.get('SANDBOX_EQUAL_FOOTING_EMPIRE'));

@@ -133,6 +133,38 @@ const addTypes = (out, u, depth = 0) => {
 };
 const runsInGalaxy = src => /["']Galactic["']/.test(src) || !/Get_Game_Mode\s*\(\s*\)\s*~=\s*["'](Space|Land)["']/.test(src);
 
+// A campaign can assign plots with Story_Name pairs, faction-specific tags or both.
+// Human players in a shared conquest use the same assignments as their own starting variant.
+export function campaignStoryPlots(game) {
+  const { campaign, humans } = game.galaxy;
+  const entries = campaign.list('Story_Name').slice();
+  const named = new Map(['Rebel', 'Empire', 'Underworld'].map(faction => [faction, campaign.str(faction + '_Story_Name')]));
+  const campaignSet = key(campaign.str('Campaign_Set'));
+  if (game.setup?.net && game.setup.singlePlayerCampaign && game.data && campaignSet) {
+    const variants = [...game.data.campaigns.values()].filter(candidate => key(candidate.str('Campaign_Set')) === campaignSet);
+    for (const human of humans || []) {
+      const faction = key(human);
+      const variant = variants.find(candidate => key(candidate.str('Starting_Active_Player')) === faction);
+      if (!variant || variant === campaign) continue;
+      const specific = [...named.keys()].find(name => key(name) === faction);
+      const file = specific && variant.str(specific + '_Story_Name');
+      const pairs = variant.list('Story_Name');
+      const index = pairs.findIndex((name, i) => i % 2 === 0 && key(name) === faction);
+      if (!file && !(index >= 0 && pairs[index + 1])) continue;
+      if (specific) named.set(specific, file);
+      const existing = entries.findIndex((name, i) => i % 2 === 0 && key(name) === faction);
+      if (index >= 0 && pairs[index + 1]) {
+        if (existing >= 0) entries[existing + 1] = pairs[index + 1];
+        else entries.push(pairs[index], pairs[index + 1]);
+      } else if (existing >= 0) entries.splice(existing, 2);
+    }
+  }
+  const plots = [];
+  for (let i = 0; i + 1 < entries.length; i += 2) plots.push({ faction: entries[i], file: entries[i + 1] });
+  for (const [faction, file] of named) if (file) plots.push({ faction, file });
+  return plots;
+}
+
 export class GalacticStoryHost extends StoryPlots {
   static async create(game, { warm = true } = {}) {
     const restoring = !!game.setup?.restore;
@@ -275,26 +307,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (Number.isInteger(override) && override >= 0 && override < 6)
       for (const player of this.game.galaxy.players) player.tech = Math.max(0, Math.min(player.maxTech, override));
     const campaign = this.game.galaxy.campaign;
-    const entries = campaign.list('Story_Name').slice();
-    if (this.game.setup?.net && this.game.setup.singlePlayerCampaign && this.game.data) {
-      const set = key(campaign.str('Campaign_Set')),
-        variants = [...this.game.data.campaigns.values()].filter(c => key(c.str('Campaign_Set')) === set);
-      for (const faction of this.game.galaxy.humans || []) {
-        const own = variants.find(c => key(c.str('Starting_Active_Player')) === faction);
-        if (!own || own === campaign) continue;
-        const theirs = own.list('Story_Name'),
-          at = theirs.findIndex((v, i) => i % 2 === 0 && key(v) === faction);
-        if (at < 0 || !theirs[at + 1]) continue;
-        const here = entries.findIndex((v, i) => i % 2 === 0 && key(v) === faction);
-        if (here >= 0) entries[here + 1] = theirs[at + 1];
-        else entries.push(theirs[at], theirs[at + 1]);
-      }
-    }
-    for (let i = 0; i + 1 < entries.length; i += 2) await this.readPlot(entries[i + 1], '', entries[i]);
-    for (const faction of ['Rebel', 'Empire', 'Underworld']) {
-      const plot = campaign.str(faction + '_Story_Name');
-      if (plot) await this.readPlot(plot, '', faction);
-    }
+    for (const { file, faction } of campaignStoryPlots(this.game)) await this.readPlot(file, '', faction);
     if (this.index.has('GAMESCORING')) this.scoring = this.addScript('GameScoring', true);
     if (this.scoring) {
       this.scoring.initialCallbacks = [['Game_Mode_Starting_Event', ['Galactic', key(campaign.name)]]];
@@ -583,7 +596,10 @@ export class GalacticStoryHost extends StoryPlots {
   }
 
   hasSide(side) {
-    return this.instances.some(inst => inst.side === side && inst.state !== 'over');
+    if (this.instances.some(instance => instance.side === side && instance.state !== 'over')) return true;
+    // A faction can have its own interactive XML plot without a Lua script.
+    if (!this.game.setup?.singlePlayerCampaign) return false;
+    return [...this.plots.values()].some(plot => key(plot.owner) === side && plot.events.size > 0);
   }
 
   asSide(side, fn) {
@@ -999,6 +1015,18 @@ export class GalacticStoryHost extends StoryPlots {
     });
     vm.global('Remove_Planet_Highlight', id => tutorialFx(game).highlight('planet:' + String(id), false));
     vm.global('Game_Message', name => game.message?.(db.t(String(name))));
+    vm.global('Play_Bink_Movie', name =>
+      game.playScriptMovie?.(name) ?? {
+        __wrap: true,
+        __name: 'BinkMovieBlockStatus',
+        Is_Valid: () => true,
+        IsFinished: () => true,
+        Result: () => true
+      }
+    );
+    vm.global('Stop_Bink_Movie', () => {
+      game.storyMovie?.stop();
+    });
     vm.global('Play_Music', name => {
       playScriptMusic(game, name);
     });
