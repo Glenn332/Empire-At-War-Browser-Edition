@@ -5878,7 +5878,32 @@ export class LandWorld {
       this.spawn(pick.name, u.x + Math.cos(a) * d, u.y + Math.sin(a) * d, u.heading || 0, side);
     }
   }
-  die(u, how = '') {
+  deathExplosion(unit, choices, atEnd = false) {
+    if (!choices.length || !this.onFx) return;
+    const type = unit.deathClone || unit.type;
+    let x = unit.x;
+    let y = unit.y;
+    if (atEnd) {
+      const bounds = unit.inst.box;
+      const scale = type.num('Scale_Factor', 1);
+      const extent = (tag, axis) => {
+        const custom = type.num(tag, 0);
+        if (custom > 0) return custom * scale;
+        if (!bounds || bounds.isEmpty()) return 0;
+        return Math.max(Math.abs(bounds.max[axis]), Math.abs(bounds.min[axis])) * scale;
+      };
+      const forward = extent('Custom_Hard_XExtent', 'y');
+      const lateral = extent('Custom_Hard_YExtent', 'x');
+      const cosine = Math.cos(unit.heading);
+      const sine = Math.sin(unit.heading);
+      x += forward * cosine - lateral * sine;
+      y += forward * sine + lateral * cosine;
+    }
+    const effect = choices[Math.floor(Math.random() * choices.length)];
+    this.onFx(effect, x, y, unit.z + type.num('Ranged_Target_Z_Adjust', 6));
+  }
+
+  die(unit, how = '') {
     const kind =
       {
         CRUSHED: 'Damage_Crush',
@@ -5887,73 +5912,81 @@ export class LandWorld {
         FTK_DIE: 'Damage_Force_Telekinesis',
         CA_DIE: 'Damage_Cable_Attack'
       }[how] ||
-      u.lastDamage ||
+      unit.lastDamage ||
       'Damage_Normal';
-    const list = u.type.list('Death_Clone'),
-      of = k => {
-        const out = [];
-        for (let i = 0; i + 1 < list.length; i += 2)
-          if (list[i].toUpperCase() === k.toUpperCase() && db.type(list[i + 1])) out.push(db.type(list[i + 1]));
-        return out;
+    const pairs = unit.type.list('Death_Clone'),
+      matchingClones = damage => {
+        const matches = [];
+        for (let i = 0; i + 1 < pairs.length; i += 2)
+          if (pairs[i].toUpperCase() === damage.toUpperCase()) {
+            const candidate = db.type(pairs[i + 1]);
+            if (candidate) matches.push(candidate);
+          }
+        return matches;
       };
-    let clones = of(kind);
-    if (!clones.length && kind !== 'Damage_Normal' && !how) clones = of('Damage_Normal');
+    let clones = matchingClones(kind);
+    if (!clones.length && kind !== 'Damage_Normal') clones = matchingClones('Damage_Normal');
     const clone = clones.length ? any(clones) : null,
-      src = clone || u.type;
-    u.deathClone = clone;
-    if (u.side >= 0 && u.squad?.type && reversedModifiers(u.squad.type)) this.lostSources.add(u.side + '|' + u.squad.type.name);
-    this.spawnSurvivors(u);
-    if (clone && !u.structure && clone.bool('Death_Clone_Is_Obstacle')) this.blockWreck(u, clone);
-    let KIND = (clone && clone.str('Specific_Death_Anim_Type').toUpperCase()) || (how && u.foot ? how : 'DIE');
-    const index = clone && clone.str('Specific_Death_Anim_Index') !== '' ? clone.num('Specific_Death_Anim_Index', 0) : -1;
-    const P = 'Death_Persistence_Duration',
-      lie = inCategory(u.type, 'INFANTRY')
-        ? db.constants.num('Override_Death_Persistence_Duration', 30)
-        : src.has(P)
-          ? src.num(P, -1)
-          : u.structure
-            ? 0
-            : -1;
-    u.endFx = src.list('Death_Explosions_End');
-    u.endSfx = src.str('Death_SFXEvent_End_Die');
-    u.fadeTime = src.num('Death_Fade_Time', 0.25);
-    this.setAnim(u, 'die');
-    const after = d => (lie < 0 ? Infinity : d + lie);
-    const play = a => {
-      if (a) {
-        u.anim = new AnimState(u.inst, a, { loop: false });
-        u.animKind = '~die';
-        u.vanish = false;
-        u.lieFor = after(a.duration);
-      }
-    };
-    u.vanish = src.bool('Remove_Upon_Death') && !(u.anim && u.anim.anim);
-    u.lieFor = u.vanish ? 0 : after(u.anim && u.anim.anim ? u.anim.anim.duration : 0);
-    const file = clone ? clone.str('Land_Model_Name') : '';
-    if (file && file.toUpperCase() !== u.type.str('Land_Model_Name').toUpperCase() && !/^NI_|^EI_|^RI_|^UI_/i.test(file)) {
-      loadModel(file, { teamColor: this.teamColorFor(u.side, u.type) })
-        .then(inst => {
-          if (!inst || u.gone) return;
-          u.inst.root.visible = false;
-          u.holder.add(inst.root);
-          u.inst = inst;
-          u.skinOf = null;
-          Promise.resolve(loadALA(animName(file, 'DIE', Math.max(0, index))))
-            .then(play)
-            .catch(() => {});
-        })
-        .catch(() => {});
+      deathType = clone || unit.type;
+    unit.deathClone = clone;
+    if (unit.side >= 0 && unit.squad?.type && reversedModifiers(unit.squad.type)) this.lostSources.add(unit.side + '|' + unit.squad.type.name);
+    this.spawnSurvivors(unit);
+    if (clone && !unit.structure && clone.bool('Death_Clone_Is_Obstacle')) this.blockWreck(unit, clone);
+    if (!unit.spin) this.deathExplosion(unit, deathType.list('Death_Explosions'));
+    const sound = deathType.str('Death_SFXEvent_Start_Die') || deathType.str('SFXEvent_Die');
+    if (sound) this.onSound?.(sound, unit.x, unit.y);
+    // Some replacement types are just a burst or a short-lived model carrying emitters.
+    if (!unit.spin && clone && /\bPARTICLE\b/i.test(deathType.str('Behavior') + ' ' + deathType.str('LandBehavior'))) {
+      this.onFx?.(deathType.name, unit.x, unit.y, unit.z);
+      unit.inst.root.visible = false;
+      unit.anim = null;
+      unit.vanish = true;
+      unit.lieFor = 0;
       return;
     }
-    if (KIND === 'DIE' && index < 0) return;
-    const vs = variants(u.type, KIND);
-    if (vs) play(vs[Math.min(vs.length - 1, Math.max(0, index))] || vs[0]);
-    else
-      Promise.resolve(loadALA(animName(animOverride(u.type) || u.type.str('Land_Model_Name'), KIND, Math.max(0, index))))
-        .then(a => {
-          if (!u.gone) play(a);
-        })
-        .catch(() => {});
+    const persistence = inCategory(unit.type, 'INFANTRY')
+      ? db.constants.num('Override_Death_Persistence_Duration', 30)
+      : deathType.num('Death_Persistence_Duration', unit.structure ? 0 : -1);
+    unit.endFx = deathType.list('Death_Explosions_End');
+    unit.endSfx = deathType.str('Death_SFXEvent_End_Die');
+    unit.fadeTime = deathType.num('Death_Fade_Time', 0.25);
+    const file = deathType.str('Land_Model_Name');
+    const replace = !!file && file.toUpperCase() !== unit.type.str('Land_Model_Name').toUpperCase();
+    const kindName = deathType.str('Specific_Death_Anim_Type').toUpperCase() || 'DIE';
+    const index = deathType.num('Specific_Death_Anim_Index', -1);
+    const specified = index >= 0 && index !== 65535;
+    const clips = variants(deathType, kindName);
+    const selected = clips && clips[specified ? index : Math.floor(Math.random() * clips.length)];
+    const finish = (instance, clip) => {
+      if (unit.gone) return;
+      if (instance) {
+        unit.inst.root.visible = false;
+        unit.holder.add(instance.root);
+        unit.inst = instance;
+        unit.skinOf = null;
+      }
+      unit.animKind = '~die';
+      unit.anim = clip && !unit.ragdoll ? new AnimState(unit.inst, clip, { loop: false }) : null;
+      unit.vanish = deathType.bool('Remove_Upon_Death') && !unit.anim;
+      const elapsed = this.time - unit.died;
+      unit.lieFor = unit.vanish ? 0 : persistence < 0 ? Infinity : elapsed + (unit.anim ? clip.duration : 0) + persistence;
+      if (this.onDeathModel && !unit.vanish && !unit.spin && unit.inst.proxies?.length) {
+        unit.anim?.pose();
+        this.onDeathModel(unit, !!instance);
+      }
+    };
+    if (!replace && (clips || (!specified && kindName === 'DIE'))) {
+      finish(null, clips ? selected : unit.anims.die);
+      return;
+    }
+    // Hold the original in place until both parts of the replacement are ready.
+    unit.anim = null;
+    unit.lieFor = Infinity;
+    const model = replace ? loadModel(file, { teamColor: this.teamColorFor(unit.side, unit.type) }).catch(() => null) : null;
+    const animation = clips ? selected : loadALA(animName(animOverride(deathType) || file, kindName, specified ? index : 0));
+    return Promise.all([model, Promise.resolve(animation).catch(() => null)]).then(([instance, clip]) =>
+      finish(instance, replace && !instance ? unit.anims.die : clip)
+    );
   }
 
   collectBounty(u) {
@@ -6145,6 +6178,7 @@ export class LandWorld {
     )
       this.retaliate(u, from);
     if (u.health <= 0) {
+      if (shot) u.lastDamage = directHit?.w?.damageType || shot.str('Damage_Type');
       if (u.flies && u.type.bool('Spin_Away_On_Death') && simRandom() <= u.type.num('Spin_Away_On_Death_Chance', 0)) {
         u.spin = this.spinAway(u);
         u.wreck = u;
@@ -6863,7 +6897,6 @@ export class LandWorld {
     if (this.onStrike) this.onStrike(s, hit);
     const blocked = !!hit && !!this.shooter && !this.shotMeets(hit, s);
     if (hit && !blocked) {
-      if (!hit.spot) hit.lastDamage = s.w.damageType;
       if (!this.deflects(hit, s)) {
         const fixed = this.shooter ? this.shooter.fixedHit(s, hit) : null;
         if (fixed !== null) this.hurt(hit, fixed, s.from, 'fixed', s.w.proj, s);
@@ -9649,7 +9682,6 @@ export class LandWorld {
         continue;
       }
       const t = s.target;
-      if (!t.dead && !t.spot) t.lastDamage = s.w.damageType;
       const lands = !s.ground && !s.expired && !t.dead && Math.hypot(t.x - s.ax, t.y - s.ay) <= t.hitRadius && !this.deflects(t, s);
       s.armorShare = lands ? db.damageMod(s.w.damageType, t.armor) : 1;
       s.struck = lands ? t : null;
@@ -9686,7 +9718,7 @@ export class LandWorld {
           }
         }
         if (S && this.onFx) {
-          const ex = u.type.list('Death_Explosions');
+          const ex = (u.deathClone || u.type).list('Death_Explosions');
           if (ex.length) this.onFx(ex[Math.floor(Math.random() * ex.length)], u.x, u.y, u.z);
         }
         u.gone = true;
@@ -9724,7 +9756,7 @@ export class LandWorld {
             u.gone = true;
             this.scene.remove(u.holder);
             if (u.footprint && !u.structure) this.unstamp(u);
-            if (endFx.length && this.onFx) this.onFx(endFx[Math.floor(Math.random() * endFx.length)], u.x, u.y, u.z + 4);
+            this.deathExplosion(u, endFx, true);
             if (u.endSfx && this.onSound) this.onSound(u.endSfx, u.x, u.y);
           }
         }

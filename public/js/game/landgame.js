@@ -1181,14 +1181,10 @@ export class LandGame {
         const lost = this.losses.get(lk);
         lost.set(ty, (lost.get(ty) || 0) + 1);
       }
-      const ex = u.type.list('Death_Explosions');
-      if (!u.spin && ex.length) burst(particle(ex[Math.floor(Math.random() * ex.length)]), u.x, u.y, u.z + u.aimZ * 0.5);
-      for (const n of u.type.list('Death_Explosions')) scorch(decals, n, u.x, u.y);
-      this.audio.play(u.type.str('Death_SFXEvent_Start_Die') || u.type.str('SFXEvent_Die'), u.x, u.y);
-      const f = db.faction(this.factions[this.me]);
       if (u.structure && world.ally(u.side, this.me)) this.audio.play(u.type.str('SFXEvent_Unit_Lost'));
       if (!world.fog || world.ally(u.side, this.me) || u.seen !== false) this.ui.radar?.event('Default_Unit_Die', u.x, u.y);
     };
+    world.onDeathModel = (unit, replacement) => this.trackDeathModel(unit, replacement);
     world.onBounty = (u, n) => {
       if (this.floats.length < 64) this.floats.push({ x: u.x, y: u.y, z: u.z + (u.aimZ || 6) * 2, text: '+' + n, at: performance.now() });
     };
@@ -3621,6 +3617,7 @@ export class LandGame {
       if (p.grp.visible && p.anim) p.anim.step(this.paused ? 0 : real * (this.speed || 1));
       if (p.proxies?.length) this.stepPropProxies(p);
     }
+    if (this.deathModels?.length) this.stepDeathModels();
     if (this.unitProxyFx?.length) this.stepUnitProxyFx(this.paused ? 0 : real * (this.speed || 1));
     if (this.effectModels?.length) this.stepEffectModels(this.paused ? 0 : real * (this.speed || 1));
     this.linkedPresentation?.update(real, !!this.menus?.open);
@@ -4682,9 +4679,9 @@ export class LandGame {
     const w = this.world,
       until = w.time + t.num('Particle_Lifetime_Frames', 0) * LAND_TICK;
     const inst = await loadModel(file).catch(() => null);
-    const meshes = !!inst && inst.meshByName.size > 0;
-    kinds.set(key, meshes);
-    if (!meshes || this.disposed || w.time >= until) return;
+    const drawable = !!inst && (inst.meshByName.size > 0 || inst.proxies.length > 0);
+    kinds.set(key, drawable);
+    if (!drawable || this.disposed || w.time >= until) return;
     const grp = new THREE.Group();
     grp.add(inst.root);
     grp.position.set(x, y, z);
@@ -4692,24 +4689,58 @@ export class LandGame {
     grp.visible = !w.viewFogged(x, y);
     this.scene.add(grp);
     const idle = beh(t).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
-    (this.effectModels ||= []).push({ grp, anim: idle ? new AnimState(inst, idle, { loop: true }) : null, until });
+    const entry = this.propEntry(grp, inst, idle ? new AnimState(inst, idle, { loop: true }) : null);
+    (this.effectModels ||= []).push({ ...entry, until });
   }
   stepEffectModels(dt) {
     const w = this.world;
     this.effectModels = this.effectModels.filter(e => {
       if (w.time >= e.until || this.disposed) {
         this.scene.remove(e.grp);
+        for (const proxy of e.proxies) proxy.sys?.release();
         return false;
       }
       e.anim?.step(dt);
+      if (e.proxies.length) this.stepPropProxies(e);
       return true;
     });
   }
 
-  propEntry(grp, inst, anim) {
+  trackDeathModel(unit, replacement) {
+    if (!this.fx || this.disposed) return;
+    // On the living model only the attachments switched by the death clip belong to the collapse.
+    const switched = new Set(unit.anim?.bound.filter(binding => binding.t.vis).map(binding => binding.bone));
+    const belongs = proxy => {
+      if (replacement) return true;
+      for (let bone = proxy.bone; bone && bone !== unit.inst.root; bone = bone.parent)
+        if (switched.has(bone)) return true;
+      return false;
+    };
+    const entry = this.propEntry(unit.holder, unit.inst, null, belongs);
+    if (!entry.proxies.length) return;
+    (this.deathModels ||= []).push({ ...entry, unit });
+    this.stepPropProxies(entry);
+  }
+
+  stepDeathModels() {
+    let count = 0;
+    for (const entry of this.deathModels) {
+      if (entry.unit.gone || this.disposed) {
+        for (const proxy of entry.proxies) proxy.sys?.release();
+        continue;
+      }
+      this.stepPropProxies(entry);
+      if (entry.unit.anim || entry.proxies.some(proxy => proxy.pending || (proxy.sys && !proxy.sys.gone)))
+        this.deathModels[count++] = entry;
+    }
+    this.deathModels.length = count;
+  }
+
+  propEntry(grp, inst, anim, include = null) {
     const proxies = (inst.proxies || [])
       .filter(p => !/engine/i.test(p.name))
-      .map(p => ({ name: p.name, bone: p.bone, on: false, sys: null }));
+      .filter(proxy => !proxy.hidden && !/_ALT\d+$/i.test(proxy.name) && (!include || include(proxy)))
+      .map(proxy => ({ name: proxy.name, bone: proxy.bone, on: false, sys: null, pending: false }));
     for (const p of proxies) this.fx?.state(p.name);
     return { grp, inst, anim, proxies };
   }
@@ -4756,33 +4787,35 @@ export class LandGame {
     });
   }
 
-  stepPropProxies(e) {
-    for (const p of e.proxies) {
-      let on = e.grp.visible;
-      for (let b = p.bone; on && b && b !== e.inst.root; b = b.parent) if (!b.visible) on = false;
-      if (on && !p.on) {
-        const bone = p.bone,
-          at = new THREE.Vector3();
+  stepPropProxies(entry) {
+    for (const proxy of entry.proxies) {
+      let visible = entry.grp.visible;
+      for (let bone = proxy.bone; visible && bone && bone !== entry.inst.root; bone = bone.parent)
+        if (!bone.visible) visible = false;
+      if (!entry.grp.visible) proxy.pending = false;
+      if ((visible || proxy.pending) && !proxy.on) {
+        const bone = proxy.bone;
+        const position = new THREE.Vector3();
         bone.updateWorldMatrix(true, false);
-        p.sys = this.fx.spawn(
-          p.name,
-          f => {
-            bone.getWorldPosition(at);
-            f.x = at.x;
-            f.y = at.y;
-            f.z = at.z;
-            f.rot = 0;
-            f.scale = 1;
-            f.vx = f.vy = 0;
+        proxy.sys = this.fx.spawn(
+          proxy.name,
+          frame => {
+            bone.getWorldPosition(position);
+            frame.x = position.x;
+            frame.y = position.y;
+            frame.z = position.z;
           },
-          { scale: e.grp.scale.x, basis: basisOf(bone.matrixWorld.elements) }
+          { scale: entry.grp.scale.x, basis: basisOf(bone.matrixWorld.elements) }
         );
-        if (!p.sys && this.fx.state(p.name) === 'loading') continue;
-      } else if (!on && p.on && p.sys) {
-        p.sys.stop();
-        p.sys = null;
+        proxy.pending = !proxy.sys && this.fx.state(proxy.name) === 'loading';
+        if (proxy.pending) continue;
+        // A short flash may have ended while its file loaded. Give it one update before release.
+        proxy.on = true;
+      } else if (!visible && proxy.on) {
+        proxy.sys?.release();
+        proxy.sys = null;
+        proxy.on = false;
       }
-      p.on = on;
     }
   }
 

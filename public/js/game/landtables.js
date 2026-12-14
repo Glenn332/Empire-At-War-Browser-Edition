@@ -108,29 +108,31 @@ export async function loadLandTables() {
     });
   }
   t.decals = new Map();
-  const nums = s =>
-    String(s || '')
+  const decalNumbers = text =>
+    String(text || '')
       .split(/[\s,]+/)
       .filter(Boolean)
       .map(Number)
       .filter(Number.isFinite);
-  for (const d of top(td)?.children || []) {
-    const sc = nums(d.val('Scale')),
-      sl = nums(d.val('UV_Slot')),
-      slots = [];
-    for (let i = 0; i + 1 < sl.length; i += 2) slots.push([sl[i], sl[i + 1]]);
-    t.decals.set((d.attrs.Name || '').toUpperCase(), {
-      bump: /BUMP/i.test(d.val('Render_Mode')),
-      additive: /ADDITIVE/i.test(d.val('Render_Mode')),
-      strength: d.num('Intensity', 0.5),
-      w: sc[0] || 20,
-      h: sc[1] || sc[0] || 20,
+  for (const decal of top(td)?.children || []) {
+    const scale = decalNumbers(decal.val('Scale'));
+    const slots = [];
+    for (const entry of decal.children) {
+      if (entry.tag.toUpperCase() !== 'UV_SLOT') continue;
+      const coordinates = decalNumbers(entry.text);
+      for (let i = 0; i + 1 < coordinates.length; i += 2) slots.push([coordinates[i], coordinates[i + 1]]);
+    }
+    t.decals.set((decal.attrs.Name || '').toUpperCase(), {
+      mode: decal.val('Render_Mode').trim().toUpperCase(),
+      strength: decal.num('Intensity', 0.5),
+      w: scale[0] || 20,
+      h: scale[1] || scale[0] || 20,
       slots: slots.length ? slots : [[0, 0]],
-      span: d.num('Slot_Scale', 1),
-      seconds: d.num('Fadeout_Time', 20),
-      keeps: /^(yes|true)$/i.test(d.val('Permanent')),
-      spin: /^(yes|true)$/i.test(d.val('Random_Rotate')),
-      vary: d.num('Random_Size_Offset', 0)
+      span: decal.num('Slot_Scale', 1),
+      seconds: decal.num('Fadeout_Time', 20),
+      keeps: /^(yes|true)$/i.test(decal.val('Permanent')),
+      spin: /^(yes|true)$/i.test(decal.val('Random_Rotate')),
+      vary: decal.num('Random_Size_Offset', 0)
     });
   }
   t.difficulty = new Map();

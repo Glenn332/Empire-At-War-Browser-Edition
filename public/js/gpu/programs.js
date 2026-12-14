@@ -886,11 +886,7 @@ export function simple(spec) {
   };
 }
 
-const decals = simple({
-  name: 'decals',
-  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.sheet && !!m.uniforms.strip0,
-  params: [['sunDir', 'c3']],
-  textures: ['sheet', 'strip0', 'strip1', 'strip2', 'strip3', 'strip4'],
+const decalAttributes = {
   vertex: () => [
     ['position', 3, 0],
     ['uv', 2, 1]
@@ -899,8 +895,9 @@ const decals = simple({
     ['instanceMatrix', 16, 8],
     ['uvRect', 4, 2],
     ['look', 3, 3]
-  ],
-  code: () => `
+  ]
+};
+const decalVertex = `
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) uvRect: vec4f, @location(3) look: vec3f,
   @location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vLook: vec3f, @location(2) vT: vec3f, @location(3) vB: vec3f, @location(4) vN: vec3f, @location(5) vFlip: f32 }
@@ -912,7 +909,36 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   o.vT = normalize(m[0]); o.vB = normalize(m[1]); o.vN = normalize(cross(m[0], m[1]));
   o.pos = glDepth(P.proj * P.view * D.model * im * vec4f(i.position, 1.0));
   return o;
-}
+}`;
+
+const coloredDecals = simple({
+  ...decalAttributes,
+  name: 'coloredDecals',
+  match: material => material.isShaderMaterial && !!material.uniforms?.sheet && !!material.uniforms.ambient,
+  textures: ['sheet'],
+  code: () => decalVertex + `
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let texel = textureSample(sheetT, sheetS, v.vUv);
+  let intensity = floor(clamp(v.vLook.x, 0.0, 1.0) * 255.0) / 255.0;
+  if (v.vLook.z > 0.5) { return vec4f(texel.rgb * intensity, 0.0); }
+  var color = texel.rgb;
+  if (v.vLook.y > 0.5) {
+    let light = P.ambient + P.sunColor * max(0.0, dot(v.vN, P.sunDir))
+      + P.fillColor * max(0.0, dot(v.vN, P.fillDir)) + P.fillColor2 * max(0.0, dot(v.vN, P.fillDir2));
+    color = min(vec3f(1.0), color * 2.0 * clamp(light, vec3f(0.0), vec3f(1.0)));
+  }
+  let alpha = texel.a * intensity;
+  return vec4f(color * alpha, alpha);
+}`
+});
+
+const decals = simple({
+  ...decalAttributes,
+  name: 'decals',
+  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.sheet && !!m.uniforms.strip0,
+  params: [['sunDir', 'c3']],
+  textures: ['sheet', 'strip0', 'strip1', 'strip2', 'strip3', 'strip4'],
+  code: () => decalVertex + `
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let t0 = textureSample(sheetT, sheetS, v.vUv);
   let t1 = textureSample(strip0T, strip0S, v.vUv.yx); let t2 = textureSample(strip1T, strip1S, v.vUv.yx);
@@ -1415,6 +1441,7 @@ export const families = [
   basic,
   baySurface,
   decals,
+  coloredDecals,
   shield,
   skydome,
   pills,
