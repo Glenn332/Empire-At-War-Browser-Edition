@@ -86,6 +86,8 @@ const byBirth = list =>
         .map(e => e[2])
     : list;
 const WARM_PASSES = 600;
+// How long a production the scoring script heard keeps naming its builder in the messages it passes on.
+const ACTOR_MESSAGE_SECONDS = 5;
 const scriptNames = new WeakMap();
 const objectScriptName = type => {
   if (!type?.str) return undefined;
@@ -339,13 +341,15 @@ export class GalacticStoryHost extends StoryPlots {
     const sig = this.callSig(name, obj, args);
     if (sig === null) return f(...args);
     const entry = { sig, t: this.serviceTime, displays: [], out: undefined },
-      was = this.recording;
+      was = this.recording,
+      actorBefore = inst.actor;
     this.recording = entry;
     try {
       entry.out = f(...args);
     } finally {
       this.recording = was;
     }
+    if (inst.actor !== actorBefore) entry.actor = inst.actor ?? null;
     for (const copy of inst.copies) {
       if (copy.state === 'over') continue;
       const list = copy.ledger.get(sig);
@@ -361,6 +365,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (list?.length) {
       const entry = list.shift();
       if (!list.length) inst.ledger.delete(sig);
+      if (entry.actor !== undefined) inst.actor = entry.actor;
       if (entry.displays.length && key(inst.side) === key(this.game.me)) for (const show of entry.displays) show();
       for (const dialog of entry.dialogs || []) this.replayDialog(dialog, inst.side);
       return entry.out;
@@ -381,6 +386,41 @@ export class GalacticStoryHost extends StoryPlots {
     if (inst && !inst.side && inst.copies?.length && !this.sideContext)
       for (const copy of inst.copies) if (copy.state !== 'over') copy.randoms.push(r);
     return r;
+  }
+
+  // In multiplayer a player-agnostic script runs once for every human faction, each copy taking its own faction as
+  // Find_Player("local"). A script's answer to one player's production (a choice popup it spawns for "local", TR's
+  // fighter leader pick) belongs to the player who built it, whichever copy runs it: the scoring script passes the
+  // production on to the other scripts through GlobalValue (a message naming the planet and the object type), and a
+  // script that reads that message takes the builder as "local" until it clears the value again or its service ends.
+  // Every copy then asks for the same player and the call is made once, for the builder.
+  noteActor(owner, words) {
+    if (!this.game.setup?.net || !this.game.isHuman?.(owner) || !this.scoring) return;
+    const actors = (this.pendingActors ||= []);
+    actors.push({ side: key(owner), words: words.map(key).filter(Boolean), until: (this.serviceTime ?? 0) + ACTOR_MESSAGE_SECONDS });
+    if (actors.length > 64) actors.shift();
+  }
+  writeActor(name, value) {
+    const inst = this.current;
+    if (inst && !inst.scoring && inst.actorKey === name) {
+      inst.actor = null;
+      inst.actorKey = null;
+    }
+    if (!this.valueActors?.size && !this.pendingActors?.length) return;
+    this.valueActors?.delete(name);
+    if (!inst?.scoring || typeof value !== 'string' || !this.pendingActors?.length) return;
+    const now = this.serviceTime ?? 0;
+    this.pendingActors = this.pendingActors.filter(actor => actor.until >= now);
+    const text = key(value),
+      actor = this.pendingActors.findLast(entry => entry.words.length && entry.words.every(word => text.includes(word)));
+    if (actor) (this.valueActors ||= new Map()).set(name, actor.side);
+  }
+  readActor(name) {
+    const inst = this.current,
+      side = this.valueActors?.get(name);
+    if (!side || !inst || inst.scoring) return;
+    inst.actor = side;
+    inst.actorKey = name;
   }
 
   pruneLedger(inst) {
@@ -490,7 +530,9 @@ export class GalacticStoryHost extends StoryPlots {
       exit: false,
       initialized: false,
       starts: 0,
-      needs: []
+      needs: [],
+      actor: null,
+      actorKey: null
     };
     this.instances.push(inst);
     this.source(inst.key);
@@ -720,8 +762,12 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('GlobalValue', {
       __wrap: true,
       __name: 'GlobalValue',
-      Get: k => this.values.get(String(k)),
+      Get: k => {
+        this.readActor(String(k));
+        return this.values.get(String(k));
+      },
       Set: (k, v) => {
+        this.writeActor(String(k), v);
         if (v == null) this.values.delete(String(k));
         else this.values.set(String(k), v);
       }
@@ -737,7 +783,9 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('Find_Player', name =>
       this.player(
         key(name) === 'LOCAL'
-          ? this.current?.side || (game.storyLocal ? game.storyLocal(this.current?.plot?.owner) : game.me || game.galaxy.active)
+          ? this.current?.actor ||
+              this.current?.side ||
+              (game.storyLocal ? game.storyLocal(this.current?.plot?.owner) : game.me || game.galaxy.active)
           : name
       )
     );
@@ -2620,6 +2668,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (inst.state !== 'run') return;
     const vm = this.vm;
     this.current = inst;
+    inst.actor = inst.actorKey = null;
     try {
       // a failing call in a story script (a mod's broken event handler) is skipped and the script goes on
       if (inst.thread) inst.thread.isolate = true;
@@ -2664,6 +2713,7 @@ export class GalacticStoryHost extends StoryPlots {
     } finally {
       this.current = null;
       inst.running = null;
+      inst.actor = inst.actorKey = null;
     }
   }
 

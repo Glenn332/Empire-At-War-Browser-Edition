@@ -4445,11 +4445,13 @@ export class GalacticGame {
     return true;
   }
 
-  // A paused script still handles GUI events in lockstep (a mod may unpause itself for a click); other holds (a battle
-  // being fought, a campaign script's pause) stop it.
-  // Every machine runs the same ticks, so this stays in step; the pause trial above is single player only.
+  // A paused galaxy still services its scripts in lockstep, with their clock stopped, as a single-player pause does:
+  // a mod may unpause itself for a click, and a campaign script's pause (PAUSE_GALACTIC) is often held while the
+  // player answers the script (TR's choice popups wait for the scoring script to pass the pick on). Only a battle
+  // being fought stops them. Every machine runs the same ticks, so this stays in step; the pause trial above is single
+  // player only.
   updateStoryNet(dt, held) {
-    this.story?.update(held ? 0 : dt, false, this.paused || !held ? 1 / LOGIC_FPS : 0);
+    this.story?.update(held ? 0 : dt, false, this.busy ? 0 : 1 / LOGIC_FPS);
   }
 
   netStep(dt) {
@@ -4527,6 +4529,7 @@ export class GalacticGame {
           if (this.story)
             for (const done of completed) {
               const planet = this.galaxy.planets[done.planet];
+              this.story.noteActor?.(done.owner, [planet.type.name, done.type.name]);
               this.story.scoringCall(
                 'Galactic_Production_End_Event',
                 this.story.planet(planet),

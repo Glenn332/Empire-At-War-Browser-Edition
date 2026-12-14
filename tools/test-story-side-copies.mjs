@@ -42,7 +42,15 @@ function main()
     Show("TEXT_FOR_EMPIRE")
     Story_Event("EMPIRE_FLAG")
   end
-  while true do coroutine.yield() end
+  while true do
+    -- a message another script passes on (TR's crossplot): the answer goes to "local"
+    local message = GlobalValue.Get("PRODUCED")
+    if message and message ~= "" then
+      Find_Player("local").Give_Money(5)
+      GlobalValue.Set("PRODUCED", "")
+    end
+    coroutine.yield()
+  end
 end
 `;
 globalThis.fetch = async input => {
@@ -117,6 +125,41 @@ assert.deepEqual(pick(asEmpire.host), { EMPIRE: ['PICKED_FLAG|'], REBEL: ['PICKE
 asEmpire.host.aiFlags.clear();
 asEmpire.host.asSide('EMPIRE', () => asEmpire.host.signal('STORY_AI_NOTIFICATION', 'PICKED'));
 assert.deepEqual([...asEmpire.host.aiFlags.keys()], ['EMPIRE'], 'the second side firing reaches only the second side');
+
+// a production message the scoring script passes on names its builder: every copy answers that player, once
+{
+  const host = asEmpire.host,
+    galaxy = host.game.galaxy,
+    credits = () => Object.fromEntries(galaxy.players.map(p => [k(p.faction), p.credits]));
+  host.scoring ||= { scoring: true, state: 'run' };
+  const scoringScript = host.scoring;
+  const pass = (side, text) => {
+    host.noteActor(side, ['YAGA_MINOR', 'MAAREK_SET']);
+    host.current = scoringScript;
+    host.writeActor('PRODUCED', text);
+    host.values.set('PRODUCED', text);
+    host.current = null;
+    for (let i = 0; i < 10; i++) host.update(1 / 30);
+  };
+  let before = credits();
+  pass('Empire', 'return {args={[1]="YAGA_MINOR",[2]="MAAREK_SET"}}');
+  let after = credits();
+  assert.equal(after.EMPIRE - before.EMPIRE, 5, 'the builder gets the answer');
+  assert.equal(after.REBEL, before.REBEL, 'the host side copy does not answer for itself');
+  before = after;
+  pass('Rebel', 'return {args={[1]="YAGA_MINOR",[2]="MAAREK_SET"}}');
+  after = credits();
+  assert.deepEqual([after.REBEL - before.REBEL, after.EMPIRE - before.EMPIRE], [5, 0], 'the host builder gets the answer');
+  before = after;
+  host.current = scoringScript;
+  host.writeActor('PRODUCED', 'some other message');
+  host.values.set('PRODUCED', 'some other message');
+  host.current = null;
+  for (let i = 0; i < 10; i++) host.update(1 / 30);
+  after = credits();
+  assert.deepEqual([after.REBEL - before.REBEL, after.EMPIRE - before.EMPIRE], [5, 5], 'a message naming no production goes to every side');
+  if (scoringScript.env === undefined) host.scoring = null;
+}
 
 const asRebel = await play('Rebel', null);
 assert.deepEqual(asRebel.texts, ['TEXT_SHARED', 'TEXT_FOR_REBEL'], 'the host side sees only its own story');
