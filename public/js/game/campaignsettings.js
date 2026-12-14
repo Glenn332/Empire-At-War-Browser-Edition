@@ -78,6 +78,41 @@ export function setPopCaps(g, o) {
   for (const r of POP_ROWS) if (o[r.key] !== undefined) g[r.key] = popValue(r, o[r.key]);
 }
 
+// The space Battlefront Fighter size (Options, Tweaks) of this machine. The host sends theirs with a campaign or
+// battle setup so every player's craft are the size the host deals hits at.
+export function localCraftScale() {
+  try {
+    return clampCraftScale(JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size);
+  } catch {
+    return 1;
+  }
+}
+
+const clampCraftScale = value => Math.max(1, Math.min(4, +value || 1));
+
+// A multiplayer campaign's Battlefront switches live in its setup, which is saved with the campaign and sent to hot
+// joiners. The battle that is running keeps its own setup; the next battle copies these.
+export function battlefrontOf(setup) {
+  return { land: !!setup?.shooter, space: !!setup?.spaceShooter };
+}
+
+export function setBattlefront(setup, { land, space, craftScale }) {
+  if (!setup) return;
+  if (typeof land === 'boolean') {
+    if (land) setup.shooter = true;
+    else delete setup.shooter;
+  }
+  if (typeof space === 'boolean') {
+    if (space) {
+      setup.spaceShooter = true;
+      setup.craftScale = clampCraftScale(craftScale ?? setup.craftScale);
+    } else {
+      delete setup.spaceShooter;
+      delete setup.craftScale;
+    }
+  }
+}
+
 // Grows a slider dialog by two rows for the land and space pop cap sliders. Everything is measured from the dialog's
 // own controls, so a mod that rearranges the dialog keeps its layout: the rows copy a slider row of the dialog when it
 // has one with its label and value beside the slider, else they get plain rows across the dialog's width. They go

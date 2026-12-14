@@ -6,15 +6,6 @@ import { openDialog, loadDialogs } from './dialogs.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink, cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 
-// The host's space Battlefront Fighter size (Options, Tweaks), sent with the setup so every player's craft are the
-// size the host deals hits at.
-const hostCraftScale = () => {
-  try {
-    return Math.max(1, Math.min(4, +JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size || 1));
-  } catch {
-    return 1;
-  }
-};
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
@@ -27,7 +18,7 @@ import { listingContent, listLocalPref, setListLocalPref, describeListing, detai
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
 import { browserMath, helloRefusal } from './mathcheck.js';
-import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
+import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText, localCraftScale } from './campaignsettings.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);
@@ -2067,7 +2058,7 @@ async function openStaging(args) {
         singlePlayerCampaign: !!entry.variants,
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
-        ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
+        ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: localCraftScale() } : {}),
         ...(hotjoinOn() ? { hotjoin: true } : {}),
         ...(st.cheats ? { cheats: true } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
@@ -2128,7 +2119,7 @@ async function openStaging(args) {
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
       // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
-      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
+      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: localCraftScale() }) : {}),
       // the host keeps the game open: players take the open seats while the battle runs
       ...(hotjoinOn() ? { hotjoin: true } : {}),
       // the host lets every player use the console cheats

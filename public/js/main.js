@@ -3260,7 +3260,7 @@ async function boot() {
     box.checked = on;
     window.shooterMode = on;
     box.parentElement.title =
-      'Battlefront mode: land skirmish battles are played from one soldier in first or third person, the AI runs both armies, soldiers fight alone, vehicles need someone inside, no fog of war and long range shots. Takes effect from the next land battle. Not in multiplayer or the campaign.';
+      'Battlefront mode: land skirmish battles are played from one soldier in first or third person, the AI runs both armies, soldiers fight alone, vehicles need someone inside, no fog of war and long range shots. Takes effect from the next land battle. Not in story missions. In multiplayer the host decides: the lobby has its own switch, and in a multiplayer galactic conquest the host can change it between battles for every player.';
     box.onchange = () => {
       window.shooterMode = box.checked;
       try {
@@ -3277,7 +3277,7 @@ async function boot() {
     box.checked = on;
     window.spaceShooterMode = on;
     box.parentElement.title =
-      'Battlefront mode in space: skirmish space battles are played from one ship of your fleet while the AI runs both fleets. Fly a fighter or bomber yourself from a chase view, or captain a corvette, frigate or capital ship with fire at will, focus fire on a target and its subsystems, and route power between engines, weapons and shields. No fog of war. Takes effect from the next space battle. Not in multiplayer or the campaign.';
+      'Battlefront mode in space: skirmish space battles are played from one ship of your fleet while the AI runs both fleets. Fly a fighter or bomber yourself from a chase view, or captain a corvette, frigate or capital ship with fire at will, focus fire on a target and its subsystems, and route power between engines, weapons and shields. No fog of war. Takes effect from the next space battle. Not in story missions. In multiplayer the host decides: the lobby has its own switch, and in a multiplayer galactic conquest the host can change it between battles for every player.';
     box.onchange = () => {
       window.spaceShooterMode = box.checked;
       try {

@@ -25,7 +25,8 @@ const strategic = new Set([
   'choice',
   'result',
   'autosaved',
-  'popcaps'
+  'popcaps',
+  'battlefront'
 ]);
 
 const optionalNumber = value => value == null || Number.isFinite(value);
@@ -143,6 +144,7 @@ function strategicOrder(command) {
   if (command.c === 'move' || command.c === 'embark')
     return command.path == null || (Array.isArray(command.path) && command.path.every(Number.isSafeInteger));
   if (command.c === 'popcaps') return optionalIndex(command.land) && optionalIndex(command.space);
+  if (command.c === 'battlefront') return optionalFlag(command.land) && optionalFlag(command.space) && optionalNumber(command.craftScale);
   return true;
 }
 
@@ -154,6 +156,7 @@ export function acceptsOrder(lock, player, command, guest = false) {
     case 'autosaved':
     case 'desyncdump':
     case 'popcaps':
+    case 'battlefront':
       if (!host) return false;
       if (command.c === 'pause') return true;
       if (command.c === 'desyncdump') return Number.isSafeInteger(command.n);

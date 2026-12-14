@@ -69,6 +69,7 @@ for (const mode of ['space', 'land', 'galactic']) {
       assert.equal(order(lock, { c: 'pause' }), false);
       assert.equal(order(lock, { c: 'desyncdump', n: 1 }), false);
       assert.equal(order(lock, { c: 'popcaps', land: 3, space: 4 }), false);
+      assert.equal(order(lock, { c: 'battlefront', land: true }), false);
       assert.equal(order(lock, { c: 'speed', s: 2 }), mode === 'galactic');
       assert.equal(order(lock, { c: 'unknown' }), false);
       const game = lock.game;
@@ -127,6 +128,41 @@ for (const mode of ['space', 'land', 'galactic']) {
     lock.receive(0, turn);
     lock.receive(0, { ...turn, cmds: [] });
     assert.deepEqual(lock.turns.get(2), turn.cmds);
+  } finally {
+    lock.close();
+  }
+}
+{
+  // the campaign's Battlefront switches: only the host's order counts, and it only changes the campaign setup
+  const lock = match('galactic', false);
+  try {
+    const game = lock.game;
+    game.net = { lock };
+    game.galaxy = { players: [] };
+    const hostOrder = command => {
+      const before = lock.collected.length;
+      lock.command(command);
+      return lock.collected.length > before;
+    };
+    assert.ok(hostOrder({ c: 'battlefront', land: true, space: true, craftScale: 2 }));
+    assert.ok(hostOrder({ c: 'battlefront', land: false }));
+    assert.equal(hostOrder({ c: 'battlefront', land: 'yes' }), false);
+    assert.equal(hostOrder({ c: 'battlefront', space: true, craftScale: [2] }), false);
+    assert.equal(hostOrder({ c: 'battlefront', space: true, craftScale: '2' }), false);
+    game.actingPid = 1;
+    runCommand(game, 'Custom', { c: 'battlefront', land: true });
+    assert.equal(game.setup.shooter, undefined, 'a client order changes nothing');
+    game.actingPid = lock.hostPlayer;
+    runCommand(game, 'Custom', { c: 'battlefront', land: true, space: true, craftScale: 9 });
+    assert.equal(game.setup.shooter, true);
+    assert.equal(game.setup.spaceShooter, true);
+    assert.equal(game.setup.craftScale, 4, 'fighter size stays in its range');
+    runCommand(game, 'Custom', { c: 'battlefront', land: false });
+    assert.equal(game.setup.shooter, undefined);
+    assert.equal(game.setup.spaceShooter, true, 'a switch the order leaves out keeps its value');
+    runCommand(game, 'Custom', { c: 'battlefront', space: false });
+    assert.equal(game.setup.spaceShooter, undefined);
+    assert.equal(game.setup.craftScale, undefined);
   } finally {
     lock.close();
   }

@@ -3,7 +3,7 @@ import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { battlefrontResolver } from './battlefrontresolve.js';
-import { popCapSliders } from './campaignsettings.js';
+import { popCapSliders, battlefrontOf, localCraftScale } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
@@ -95,6 +95,13 @@ const SPACE_CHECKS = [
   { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
 ];
 const BATTLEFRONT_CHECKS = [{ id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }];
+// in a multiplayer campaign these two switches are the campaign's: the host sets them for every player
+const CAMPAIGN_BATTLEFRONT = { [BATTLEFRONT.input]: 'land', [SPACE_BATTLEFRONT.input]: 'space' };
+const CAMPAIGN_BATTLEFRONT_TIP = {
+  land: 'Battlefront mode for land battles in this multiplayer campaign, for every player. Takes effect from the next land battle.',
+  space: 'Battlefront mode for space battles in this multiplayer campaign, for every player, with your Fighter size. Takes effect from the next space battle.'
+};
+const CAMPAIGN_BATTLEFRONT_LOCKED = 'Only the host can change this in a multiplayer campaign.';
 const TWEAKS = [
   { id: 'IDC_TWEAK_CAPTURE_BARS', input: 'optCaptureBars', label: 'Show capture progress bars' },
   { id: 'IDC_TWEAK_ALL_UNIT_ICONS', input: 'optAllUnitIcons', label: 'Show unit icon on all units' },
@@ -861,6 +868,33 @@ export class Menus {
     });
   }
 
+  // The Tweaks Battlefront switches on a multiplayer campaign's galaxy map: they show the campaign's setting, and the host's
+  // changes go out as one order, so every player's next battle is set up the same way.
+  campaignBattlefront() {
+    const g = this.game;
+    if (!g.galactic || !g.galaxy || !g.net) return null;
+    const state = battlefrontOf(g.setup),
+      host = !!g.net.host;
+    let sent = { ...state },
+      timer = 0;
+    const send = () => {
+      clearTimeout(timer);
+      if (!host || (state.land === sent.land && state.space === sent.space)) return;
+      sent = { ...state };
+      g.order({ c: 'battlefront', land: state.land, space: state.space, ...(state.space ? { craftScale: localCraftScale() } : {}) });
+    };
+    return {
+      state,
+      host,
+      set(side, on) {
+        state[side] = on;
+        clearTimeout(timer);
+        timer = setTimeout(send, 300);
+      },
+      send
+    };
+  }
+
   async tweaks() {
     const W = 520,
       top = 50,
@@ -925,10 +959,13 @@ export class Menus {
     rule.style.cssText = `position:absolute;left:0;width:${(W - 64) * dlg.kx}px;height:0;border-top:1px solid rgba(140,170,200,0.35)`;
     inner.appendChild(rule);
     for (const r of rows) for (const c of r.ctls) if (dlg.ctl(c.id)) inner.appendChild(dlg.ctl(c.id));
+    const campaign = this.campaignBattlefront();
+    const campaignSide = input => (campaign && CAMPAIGN_BATTLEFRONT[input]) || null;
+    const switchedOn = input => (campaignSide(input) ? campaign.state[campaignSide(input)] : !!$(input)?.checked);
     const layout = () => {
       let y = 0;
       for (const r of rows) {
-        const shown = !r.sub || !!$(r.sub)?.checked;
+        const shown = !r.sub || switchedOn(r.sub);
         if (r.gap) {
           y += gap;
           rule.style.top = y - gap / 2 - 2 + 'px';
@@ -945,8 +982,24 @@ export class Menus {
     };
     for (const t of checks) {
       const input = $(t.input),
-        c = dlg.ctl(t.id);
+        c = dlg.ctl(t.id),
+        side = campaignSide(t.input);
       dlg.setText(t.id, t.label);
+      if (side) {
+        dlg.check(t.id, campaign.state[side], on => {
+          campaign.set(side, on);
+          layout();
+        });
+        if (c) {
+          c.title = campaign.host ? CAMPAIGN_BATTLEFRONT_TIP[side] : CAMPAIGN_BATTLEFRONT_LOCKED;
+          // greyed but still hoverable, so the reason shows
+          if (!campaign.host) {
+            c.onclick = c.onkeydown = null;
+            c.style.filter = 'grayscale(1) brightness(0.6)';
+          }
+        }
+        continue;
+      }
       if (input?.parentElement?.title && c) c.title = input.parentElement.title;
       dlg.check(t.id, !!input?.checked, on => {
         setInput(t.input, on);
@@ -984,7 +1037,10 @@ export class Menus {
         range / s.step + 1
       );
     }
-    dlg.on('IDC_OK_IN_GAME', () => this.pop());
+    dlg.on('IDC_OK_IN_GAME', () => {
+      campaign?.send();
+      this.pop();
+    });
   }
 
   async audio() {

@@ -15,7 +15,7 @@ import { sabotageStructure } from './galacticsabotage.js';
 import { completePurchase } from './blackmarket.js';
 import { locateRecord } from './galacticsell.js';
 import { isRaidForce } from './raid.js';
-import { setPopCaps } from './campaignsettings.js';
+import { setPopCaps, setBattlefront } from './campaignsettings.js';
 import { galacticCheat } from './cheats.js';
 import { raiseTech } from './galacticproduction.js';
 import { placeStartingForce } from './galaxy.js';
@@ -399,6 +399,12 @@ export function runCommand(game, faction, cmd) {
       // the GC Settings menu: in multiplayer only the host's change counts, so every peer fights with the same caps
       if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
       setPopCaps(g, { landPopCap: cmd.land, spacePopCap: cmd.space });
+      return { ok: true };
+    }
+    case 'battlefront': {
+      // the host's Battlefront switches (Options, Tweaks) for the campaign's next battles; the running one keeps its own
+      if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
+      setBattlefront(game.setup, cmd);
       return { ok: true };
     }
   }
