@@ -1,3 +1,4 @@
+import { landTickets, spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { skySettings } from './skysettings.js';
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
@@ -59,6 +60,8 @@ function setInput(id, value) {
     el.dispatchEvent(new Event('change'));
   }
 }
+
+const formatTickets = value => value.toLocaleString('en-US');
 
 const TWEAK_PAGES = [
   {
@@ -134,14 +137,30 @@ const TWEAK_PAGES = [
     ]
   },
   {
-    name: 'Land',
+    name: 'Tickets',
     section: 'Battlefront',
+    groups: [
+      {
+        title: 'Starting tickets per team',
+        settings: [
+          { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Land tickets', values: landTickets, show: formatTickets },
+          { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Space tickets', values: spaceTickets, show: formatTickets }
+        ]
+      }
+    ],
+    notes: [
+      'Applies to new Battlefront skirmishes.',
+      'Planetary uses both ticket pools.',
+      'Galactic Conquest uses your campaign forces.'
+    ]
+  },
+  {
+    name: 'Land',
     groups: [
       {
         title: 'Ground forces',
         settings: [
           { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: String },
-          { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: String },
           { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: value => `${(value / 10).toFixed(1)}x` },
           { id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }
         ]
@@ -173,7 +192,6 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: String },
           { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
           { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capital ships per side', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
-          { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Tickets', min: 100, max: 4000, step: 50, show: String },
           { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
         ]
       },
@@ -255,12 +273,14 @@ function bindTweak(dialog, setting) {
   const current = setting.input ? Number(input?.value ?? min) : particleCap();
   const display = value => dialog.setText(id + '_VALUE', show(value));
   display(current);
-  const steps = (max - min) / step;
+  const values = setting.values;
+  const steps = values ? values.length - 1 : (max - min) / step;
   dialog.slider(
     id,
-    (current - min) / (max - min),
+    values ? ticketPosition(values, current) / steps : (current - min) / (max - min),
     fraction => {
-      const value = min + Math.round(fraction * steps) * step;
+      const index = Math.round(fraction * steps);
+      const value = values ? values[index] : min + index * step;
       if (setting.input) {
         setInput(setting.input, value);
         display(value);
@@ -1023,14 +1043,14 @@ export class Menus {
   async tweaks() {
     const pages = TWEAK_PAGES.map(tweakPage);
     const extra = [{ kind: 'GROUPBOX', id: 'IDC_TWEAK_PANEL', x: 245, y: 45, w: 495, h: 348 }];
-    let y = 62;
+    let y = 54;
     for (const page of pages) {
       if (page.section) {
-        extra.push({ kind: 'CTEXT', id: page.button + '_TITLE', text: page.section, x: 26, y, w: 200, h: 22 });
+        extra.push({ kind: 'CTEXT', id: page.button + '_TITLE', text: page.section, x: 26, y: y + 7, w: 200, h: 22 });
         y += 31;
       }
       extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls);
-      y += 34;
+      y += 30;
     }
     const width = 765;
     const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {

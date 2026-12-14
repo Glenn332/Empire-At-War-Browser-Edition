@@ -1,3 +1,4 @@
+import { ticketLimit } from './battlefronttickets.js';
 import { db } from '../gamedata.js';
 import { isSquadronType, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
@@ -103,7 +104,7 @@ export const fleetCfg = () => ({
   cap: Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150)),
   ships: Math.round(clamp(globalThis.spaceShooterShips ?? 4, 0, 20)),
   capitals: Math.round(clamp(globalThis.spaceShooterCapitals ?? 2, 0, 10)),
-  tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 1200, 100, 4000))
+  tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 1200, 100, ticketLimit))
 });
 
 export class SpaceDirector {
