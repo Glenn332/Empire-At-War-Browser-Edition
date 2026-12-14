@@ -800,7 +800,7 @@ export class LandScripts {
   spawnNow(type, player, at, all = false) {
     const w = this.game.world;
     if (isLandProjectile(type)) {
-      w.placeProjectile(type, at.x, at.y, player === w.hostilePlayer ? w.wild : player.id);
+      w.placeProjectile(type, at, player === w.hostilePlayer ? w.wild : player.id);
       return all ? [] : null;
     }
     if ([...type.list('Behavior'), ...type.list('LandBehavior')].some(name => /^CAPTURE_POINT$/i.test(name))) {
@@ -891,6 +891,9 @@ export class LandScripts {
   }
 
   update(dt) {
+    const world = this.game.world;
+    const first = world.shots.length;
     this.host.update(dt);
+    if (world.shots.length > first) world.stepNewScriptShots(first);
   }
 }

@@ -244,7 +244,7 @@ export function setSide(world, q, side, dieAfter = 0) {
 
 export const blastFactor = (d, r, tiers) => (tiers > 0 ? Math.max(0, Math.min(1, 1 - Math.floor((d * tiers) / r) / (tiers + 1))) : 1);
 
-export function blast(world, P, x, y, side, on = null) {
+export function blast(world, P, x, y, side, on = null, { skipStun = false } = {}) {
   if (!P) return;
   const at = { x, y, z: world.groundZ(x, y) };
   fx(
@@ -268,7 +268,7 @@ export function blast(world, P, x, y, side, on = null) {
       setSide(world, q, side, m ? m.type.num('Converted_To_Enemy_Die_Time_Seconds', 60) : 60);
     }
   }
-  if (P.bool('Projectile_Stun_On_Detonation')) {
+  if (!skipStun && P.bool('Projectile_Stun_On_Detonation')) {
     const cats = names(P.str('Projectile_Stun_Victims_Category_Mask')),
       types = names(P.str('Projectile_Stun_Victims_Unit_Types'));
     for (const u of foes(P.num('Projectile_Stun_Radius', 100), u => fits(u, cats, types))) {
