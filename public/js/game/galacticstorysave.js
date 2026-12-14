@@ -366,6 +366,7 @@ function writeStory(host, objects) {
           battleCount: e.battleCount || 0,
           ...(e.sideFrom ? { sideFrom: e.sideFrom } : {}),
           ...(e.sideRewards ? { sideRewards: e.sideRewards } : {}),
+          ...(e.sideDialogs ? { sideDialogs: e.sideDialogs } : {}),
           remainingCounts: e.remainingCounts || null,
           timed: host.timedEvents.has(e)
         })

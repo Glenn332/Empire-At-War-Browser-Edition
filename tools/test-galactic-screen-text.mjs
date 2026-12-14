@@ -54,6 +54,15 @@ const comps = new Map([
   ['TUTORIAL_TEXT_BACK', component({ Size: '512 14', Offset: '7 2', Color: '255 255 255 0' })]
 ]);
 const display = new GalacticScreenText({ overlayScale: () => 1, audio: { play() {} } }, comps);
+display.game.setup = { net: {} };
+display.game.story = { values: new Map([['date', 'Year 2']]) };
+display.show({ id: 'Year 1 report', textId: 'Year 1 report', duration: -1, valueName: 'date', suffix: ' report', teletype: false });
+display.show({ id: 'details', text: 'Local details', duration: -1, teletype: false });
+display.refreshValues();
+assert.deepEqual(display.rows.map(row => row.text), ['Year 2 report', 'Local details']);
+display.show({ id: 'Year 1 report', remove: true });
+assert.deepEqual(display.rows.map(row => row.text), ['Local details']);
+display.show({ id: 'details', remove: true });
 display.show({ id: 'first', text: 'one', duration: -1, teletype: false });
 display.show({ id: 'second', text: 'two', duration: 2, teletype: false });
 assert.equal(display.rows[0].el.style.left, '5.5px');

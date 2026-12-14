@@ -59,7 +59,10 @@ const makeGame = (extra = {}) => {
   game.updateStoryNet(1 / 30, true);
   assert.deepEqual(game.calls.at(-1), [0, false, 0], 'a battle being fought stops the scripts');
   game.busy = false;
+  const refreshed = [];
+  game.screenText = { refreshValues: () => refreshed.push(game.calls.length) };
   game.updateStoryNet(1 / 30, false);
+  assert.deepEqual(refreshed, [4], 'persistent text follows the script update without waiting for a rendered frame');
   assert.deepEqual(game.calls.at(-1), [1 / 30, false, 1 / 30], 'an unpaused lockstep tick services the scripts');
   game.paused = true;
   game.scriptClickAt = performance.now();

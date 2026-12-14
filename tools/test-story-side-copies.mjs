@@ -5,7 +5,11 @@ import { openGame } from './megfs.mjs';
 const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), []);
 const LUA_PATH = 'Data\\Scripts\\Story\\SideTest.lua';
 const xml = `<Story_Mode>
+  <Event Name="ReadReport"><Event_Type>STORY_CLICK_GUI</Event_Type><Event_Param1>report_button</Event_Param1><Reward_Type>TRIGGER_AI</Reward_Type><Reward_Param1>READ_REPORT</Reward_Param1><Reward_Param2></Reward_Param2><Perpetual>true</Perpetual></Event>
+  <Event Name="Briefing"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>BRIEFING</Event_Param1><Story_Dialog>Report</Story_Dialog><Story_Tag>summary</Story_Tag><Story_Dialog_Popup>True</Story_Dialog_Popup><Perpetual>true</Perpetual></Event>
   <Event Name="Template_Text"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>SHOW_TEXT</Event_Param1><Perpetual>true</Perpetual><Reward_Type>SCREEN_TEXT</Reward_Type><Reward_Param1></Reward_Param1></Event>
+  <Event Name="Intro"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>WELCOME</Event_Param1></Event>
+  <Event Name="Welcome"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0.2</Event_Param1><Story_Dialog>Welcome_Side</Story_Dialog><Prereq>Intro</Prereq></Event>
   <Event Name="Flag"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>EMPIRE_FLAG</Event_Param1></Event>
   <Event Name="Later"><Event_Type>STORY_ELAPSED</Event_Type><Event_Param1>0.2</Event_Param1><Story_Dialog>Dialog_Side</Story_Dialog><Story_Dialog_Popup>False</Story_Dialog_Popup><Prereq>Flag</Prereq></Event>
   <Event Name="Clicked"><Event_Type>STORY_AI_NOTIFICATION</Event_Type><Event_Param1>CLICKED</Event_Param1><Perpetual>true</Perpetual></Event>
@@ -33,6 +37,21 @@ function main()
   Get_Story_Plot("sidetest.xml").Get_Event("Pick").Set_Reward_Parameter(1, me.Get_Faction_Name())
   Find_Player("Underworld").Give_Money(100)
   me.Give_Money(1000)
+  local briefing = Get_Story_Plot("sidetest.xml").Get_Event("Briefing")
+  Get_Story_Plot("sidetest.xml").Get_Event("ReadReport").Set_Reward_Parameter(1, me.Get_Faction_Name())
+  briefing.Clear_Dialog_Text()
+  briefing.Add_Dialog_Text(me.Get_Faction_Name())
+  if GlobalValue.Get("SHARED_CAMPAIGN") then
+    if Find_Player("Empire").Is_Human() then Story_Event("WELCOME") end
+    for _, faction in ipairs({"Rebel", "Empire", "Underworld"}) do
+      local player = Find_Player(faction)
+      if player == me then
+        player.Give_Money(-20)
+      else
+        player.Give_Money(-5)
+      end
+    end
+  end
   GlobalValue.Set("ROLL_" .. me.Get_Faction_Name(), GameRandom(1, 1000000))
   GlobalValue.Set("R_" .. me.Get_Faction_Name(), math.random())
   Show("TEXT_SHARED")
@@ -43,6 +62,14 @@ function main()
     Story_Event("EMPIRE_FLAG")
   end
   while true do
+    if Check_Story_Flag(me, "READ_REPORT", nil, true) then
+      coroutine.yield()
+      GlobalValue.Set("OUTGOING", "show report")
+    end
+    if GlobalValue.Get("INCOMING") == "show report" then
+      Story_Event("BRIEFING")
+      GlobalValue.Set("INCOMING", "")
+    end
     -- a message another script passes on (TR's crossplot): the answer goes to "local"
     local message = GlobalValue.Get("PRODUCED")
     if message and message ~= "" then
@@ -74,14 +101,14 @@ const data = await loadCampaignData();
 const fengari = await loadFengari();
 const k = x => String(x || '').toUpperCase();
 
-async function play(me, clicker) {
+async function play(me, clicker, singlePlayerCampaign = false) {
   const galaxy = startingGalaxy(data, data.campaigns.get('SANDBOX_EQUAL_FOOTING_EMPIRE'));
   galaxy.humans = ['REBEL', 'EMPIRE'];
   const texts = [];
   const game = {
     galaxy,
     me,
-    setup: { net: {} },
+    setup: { net: {}, singlePlayerCampaign },
     scriptUI: {},
     neutralizePopup: { open() {}, close() {} },
     isHuman: f => galaxy.humans.includes(k(f)),
@@ -92,6 +119,7 @@ async function play(me, clicker) {
   const host = new GalacticStoryHost(game, fengari, [LUA_PATH]);
   const plot = await host.readPlot('sidetest.xml', 'SideTest', 'Underworld');
   const before = Object.fromEntries(galaxy.players.map(p => [k(p.faction), p.credits]));
+  if (singlePlayerCampaign) host.values.set('SHARED_CAMPAIGN', true);
   host.startPlot(plot);
   await host.warm();
   for (let i = 0; i < 30; i++) host.update(1 / 30);
@@ -99,6 +127,31 @@ async function play(me, clicker) {
   if (clicker) host.asSide(clicker, () => host.signal('STORY_AI_NOTIFICATION', 'CLICKED'));
   const clicked = Object.fromEntries(galaxy.players.map(p => [k(p.faction), p.credits]));
   return { host, texts, before, after, clicked, errors: Object.fromEntries(host.errors) };
+}
+
+{
+  const { host, before, after, errors } = await play('Empire', null, true);
+  assert.deepEqual(errors, {});
+  assert.equal(host.storyGoals.find(goal => goal.name === 'Welcome_Side')?.audience, 'EMPIRE', 'a delayed welcome follows its human guard');
+  for (const faction of ['REBEL', 'EMPIRE']) assert.equal(after[faction] - before[faction], 980, 'each player pays one human bill');
+  assert.equal(after.UNDERWORLD - before.UNDERWORLD, 95, 'one shared computer bill');
+  host.game.uiPid = 1;
+  host.asSide('EMPIRE', () => host.clickGUI('report_button'));
+  host.game.uiPid = undefined;
+  for (let i = 0; i < 20; i++) host.update(1 / 30);
+  const outgoing = host.values.get('OUTGOING');
+  assert.equal(outgoing, 'show report');
+  host.current = { scoring: true };
+  host.writeActor('INCOMING', outgoing);
+  host.values.set('INCOMING', outgoing);
+  host.current = null;
+  for (let i = 0; i < 20; i++) host.update(1 / 30);
+  const reports = host.storyGoals.filter(goal => goal.tag === 'summary');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].audience, 'EMPIRE');
+  assert.equal(reports[0].entries[0].text, 'EMPIRE');
+  for (const side of ['REBEL', 'EMPIRE']) host.asSide(side, () => host.signal('STORY_AI_NOTIFICATION', 'BRIEFING'));
+  assert.equal(host.storyGoals.filter(goal => goal.tag === 'summary').length, 2, 'one tagged report per faction');
 }
 
 const asEmpire = await play('Empire', 'EMPIRE');
@@ -180,6 +233,8 @@ assert.equal(copyAgain.main, mainAgain);
 assert.deepEqual(mainAgain.copies, [copyAgain]);
 assert.equal(mainAgain.plot.instance, mainAgain, 'the plot keeps its main script');
 assert.deepEqual(pick(again), { EMPIRE: ['PICKED_FLAG|'], REBEL: ['PICKED_FLAG|'] }, 'the per-side values survive a save');
+again.asSide('EMPIRE', () => again.signal('STORY_AI_NOTIFICATION', 'BRIEFING'));
+assert.equal(again.storyGoals[0].entries[0].text, 'EMPIRE', 'restoring keeps the dialog text of each faction');
 const textsBefore = asEmpire.texts.length;
 again.asSide('EMPIRE', () => again.signal('STORY_AI_NOTIFICATION', 'CLICKED'));
 assert.equal(asEmpire.texts.at(-1), 'TEXT_CLICK_EMPIRE', 'the restored copy still answers its side');

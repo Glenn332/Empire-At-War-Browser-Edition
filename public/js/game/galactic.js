@@ -1092,7 +1092,19 @@ export class GalacticGame {
       else dialog.show(request);
     }
     for (const id of sent) if (!this.holds?.has(id)) sent.delete(id);
-    if (this.scriptPauses > 0 && (this.scriptPauseToldAt ?? -Infinity) <= now) {
+    const owner = this.held && this.story?.choices?.values().next().value?.owner;
+    const waiting = owner && owner !== String(this.me).toUpperCase() ? this.playerName(owner) : '';
+    if (waiting !== this.pauseReader) {
+      if (waiting || this.pauseReader) this.showScreenText({
+        id: 'campaign-choice-wait',
+        text: waiting ? `Campaign paused while ${waiting} makes a choice.` : '',
+        duration: -1,
+        teletype: false,
+        remove: !waiting
+      });
+      this.pauseReader = waiting;
+    }
+    if (this.scriptPauses > 0 && !owner && (this.scriptPauseToldAt ?? -Infinity) <= now) {
       this.scriptPauseToldAt = now + 15000;
       this.message('The campaign script has paused the galaxy.');
     } else if (!(this.scriptPauses > 0)) this.scriptPauseToldAt = -Infinity;
@@ -4452,6 +4464,8 @@ export class GalacticGame {
   // player only.
   updateStoryNet(dt, held) {
     this.story?.update(held ? 0 : dt, false, this.busy ? 0 : 1 / LOGIC_FPS);
+    // Background clients can run several network steps between rendered frames.
+    this.screenText?.refreshValues();
   }
 
   netStep(dt) {

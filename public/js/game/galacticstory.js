@@ -49,6 +49,8 @@ import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 
 const SIDE_LIVE = new Set([
   'Find_Player',
+  'Add_Dialog_Text',
+  'Clear_Dialog_Text',
   '_ScriptExit',
   'GetThreadID',
   'Set_Reward_Parameter',
@@ -333,49 +335,73 @@ export class GalacticStoryHost extends StoryPlots {
     this.vm.randomHook = this.randomSideHook ||= () => this.sideRandom();
   }
 
-  sideCall(name, obj, args, f) {
-    const inst = this.current;
-    if (!inst || SIDE_LIVE.has(name)) return f(...args);
-    if (inst.side) return this.copyCall(inst, name, obj, args, f);
-    if (!inst.copies?.length || this.sideContext) return f(...args);
-    const sig = this.callSig(name, obj, args);
-    if (sig === null) return f(...args);
-    const entry = { sig, t: this.serviceTime, displays: [], out: undefined },
-      was = this.recording,
-      actorBefore = inst.actor;
+  // Each copy runs the single-player story from one human faction's point of view.
+  // Keep the scoring script and campaigns written for multiplayer on the full player list.
+  campaignSide(instance) {
+    if (!this.game.setup?.singlePlayerCampaign || !instance) return null;
+    return instance.side || (instance.copies?.length ? key(this.game.storyLocal(instance.plot?.owner)) : null);
+  }
+
+  sideCall(name, receiver, parameters, invoke) {
+    const instance = this.current;
+    if (instance?.checkedHuman && name === 'Find_Player') instance.checkedHuman = null;
+    if (!instance || SIDE_LIVE.has(name)) return invoke(...parameters);
+    if (receiver?.__name === 'GetCurrentTime') return invoke(...parameters);
+    if (name === 'Is_Human' && this.campaignSide(instance)) {
+      // The world still needs the actual roster for production and computer control.
+      // A briefing following this check belongs to the player it tested.
+      const human = invoke(...parameters);
+      instance.checkedHuman = human ? key(receiver.__faction) : null;
+      return instance.reader ? instance.reader === instance.checkedHuman : human;
+    }
+    if (name === 'Give_Money' && parameters[0] < 0 && !instance.actor && !this.sideContext) {
+      // Upkeep scripts charge the local player, then loop over every other player as a computer.
+      // Each seated faction pays its own bill, even if the other copies calculate a different amount.
+      const side = this.campaignSide(instance);
+      if (side && this.game.isHuman(receiver.__faction)) return key(receiver.__faction) === side ? invoke(...parameters) : undefined;
+    }
+    if (instance.side) return this.copyCall(instance, name, receiver, parameters, invoke);
+    if (!instance.copies?.length || this.sideContext) return invoke(...parameters);
+    const signature = this.callSig(name, receiver, parameters);
+    if (signature === null) return invoke(...parameters);
+    const entry = { sig: signature, t: this.serviceTime, displays: [], out: undefined },
+      previous = this.recording,
+      actorBefore = instance.actor;
     this.recording = entry;
     try {
-      entry.out = f(...args);
+      entry.out = invoke(...parameters);
     } finally {
-      this.recording = was;
+      this.recording = previous;
     }
-    if (inst.actor !== actorBefore) entry.actor = inst.actor ?? null;
-    for (const copy of inst.copies) {
+    if (instance.actor !== actorBefore) entry.actor = instance.actor ?? null;
+    if (name === 'Get' && instance.reader && this.interfaceMessages?.has(String(parameters[0]))) entry.reader = instance.reader;
+    for (const copy of instance.copies) {
       if (copy.state === 'over') continue;
-      const list = copy.ledger.get(sig);
+      const list = copy.ledger.get(signature);
       if (list) list.push(entry);
-      else copy.ledger.set(sig, [entry]);
+      else copy.ledger.set(signature, [entry]);
     }
     return entry.out;
   }
 
-  copyCall(inst, name, obj, args, f) {
-    const sig = this.sideContext ? null : this.callSig(name, obj, args),
-      list = sig === null ? null : inst.ledger.get(sig);
+  copyCall(instance, name, receiver, parameters, invoke) {
+    const signature = this.sideContext ? null : this.callSig(name, receiver, parameters),
+      list = signature === null ? null : instance.ledger.get(signature);
     if (list?.length) {
       const entry = list.shift();
-      if (!list.length) inst.ledger.delete(sig);
-      if (entry.actor !== undefined) inst.actor = entry.actor;
-      if (entry.displays.length && key(inst.side) === key(this.game.me)) for (const show of entry.displays) show();
-      for (const dialog of entry.dialogs || []) this.replayDialog(dialog, inst.side);
+      if (!list.length) instance.ledger.delete(signature);
+      if (entry.actor !== undefined) instance.actor = entry.actor;
+      if (entry.reader) instance.reader = entry.reader;
+      if (entry.displays.length && key(instance.side) === key(this.game.me)) for (const show of entry.displays) show();
+      for (const { request, event } of entry.dialogs || []) this.replayDialog(request, instance.side, event);
       return entry.out;
     }
-    const was = this.sideContext;
-    this.sideContext = inst.side;
+    const previous = this.sideContext;
+    this.sideContext = instance.side;
     try {
-      return f(...args);
+      return invoke(...parameters);
     } finally {
-      this.sideContext = was;
+      this.sideContext = previous;
     }
   }
 
@@ -400,7 +426,27 @@ export class GalacticStoryHost extends StoryPlots {
     actors.push({ side: key(owner), words: words.map(key).filter(Boolean), until: (this.serviceTime ?? 0) + ACTOR_MESSAGE_SECONDS });
     if (actors.length > 64) actors.shift();
   }
+  // A button can set a story flag whose handler posts a message through GlobalValue.
+  // Remember the reader when scoring forwards that same message to the shared plot.
+  noteInterfaceMessage(instance, name, value) {
+    if (!instance || !this.game.setup?.singlePlayerCampaign || !this.game.setup.net) return;
+    this.interfaceMessages?.delete(name);
+    if (!value || typeof value !== 'string') return;
+    const now = this.serviceTime;
+    if (instance.scoring) {
+      const pending = this.interfaceReplies?.get(value);
+      if (pending && pending.until >= now) (this.interfaceMessages ||= new Map()).set(name, pending.side);
+    } else if (instance.clickUntil >= now) {
+      const side = this.campaignSide(instance);
+      if (!side) return;
+      const replies = (this.interfaceReplies ||= new Map());
+      for (const [message, pending] of replies) if (pending.until < now) replies.delete(message);
+      replies.set(value, { side, until: now + ACTOR_MESSAGE_SECONDS });
+    }
+  }
+
   writeActor(name, value) {
+    this.noteInterfaceMessage(this.current, name, value);
     const inst = this.current;
     if (inst && !inst.scoring && inst.actorKey === name) {
       inst.actor = null;
@@ -418,6 +464,7 @@ export class GalacticStoryHost extends StoryPlots {
   readActor(name) {
     const inst = this.current,
       side = this.valueActors?.get(name);
+    if (inst && this.interfaceMessages?.has(name)) inst.reader = this.interfaceMessages.get(name);
     if (!side || !inst || inst.scoring) return;
     inst.actor = side;
     inst.actorKey = name;
@@ -439,7 +486,10 @@ export class GalacticStoryHost extends StoryPlots {
       if (v === null) return null;
       s += '|' + v;
     }
-    if (name === 'Story_Event') s += '|' + this.listenerState(args[0]);
+    if (name === 'Story_Event') {
+      s += '|' + this.listenerState(args[0]);
+      if (this.current?.reader) s += '|' + this.campaignSide(this.current);
+    }
     return s;
   }
 
@@ -764,7 +814,10 @@ export class GalacticStoryHost extends StoryPlots {
       __name: 'GlobalValue',
       Get: k => {
         this.readActor(String(k));
-        return this.values.get(String(k));
+        const value = this.values.get(String(k));
+        if (typeof value === 'string' && value && this.campaignSide(this.current))
+          (this.current.textReads ||= new Map()).set(value, String(k));
+        return value;
       },
       Set: (k, v) => {
         this.writeActor(String(k), v);
@@ -864,6 +917,9 @@ export class GalacticStoryHost extends StoryPlots {
         id = key(name) + '|' + key(target?.__planet?.name || target?.__object?.type.name);
       const result = !!flags?.has(id);
       if (result && clear) flags.delete(id);
+      // A script can flush its outgoing messages over several updates when the cycle changes.
+      if (result && this.current && this.clickFlags?.delete(key(player.__faction) + '|' + id))
+        this.current.clickUntil = this.serviceTime + 1;
       return result;
     });
     vm.global('Create_Position', (x, y, z = 0) => this.position(x, y, z));
@@ -2305,7 +2361,10 @@ export class GalacticStoryHost extends StoryPlots {
         if (player && p[0] && (!p[2] || target)) {
           const id = key(player.faction),
             flags = this.aiFlags.get(id) || new Set();
-          flags.add(key(p[0]) + '|' + key(target?.name));
+          const flag = key(p[0]) + '|' + key(target?.name);
+          flags.add(flag);
+          if (game.setup?.singlePlayerCampaign && game.uiPid !== undefined && e.type === 'STORY_CLICK_GUI')
+            (this.clickFlags ||= new Set()).add(id + '|' + flag);
           this.aiFlags.set(id, flags);
         }
         break;
@@ -2349,6 +2408,16 @@ export class GalacticStoryHost extends StoryPlots {
           teletype: !p[4] || +p[4] !== 0,
           color: p[5] || ''
         };
+        // A persistent line can be built from a shared value followed by local details.
+        // The script may change the shared value just after drawing the line for this cycle.
+        if (text.duration === -1 && !text.remove && this.current?.textReads && text.textId === text.text) {
+          for (const [prefix, name] of this.current.textReads) {
+            if (!text.text.startsWith(prefix + ' ')) continue;
+            text.valueName = name;
+            text.suffix = text.text.slice(prefix.length);
+            break;
+          }
+        }
         this.present(() => this.game.showScreenText?.(text));
         break;
       }
@@ -2668,7 +2737,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (inst.state !== 'run') return;
     const vm = this.vm;
     this.current = inst;
-    inst.actor = inst.actorKey = null;
+    inst.actor = inst.actorKey = inst.reader = inst.checkedHuman = null;
     try {
       // a failing call in a story script (a mod's broken event handler) is skipped and the script goes on
       if (inst.thread) inst.thread.isolate = true;
@@ -2713,7 +2782,8 @@ export class GalacticStoryHost extends StoryPlots {
     } finally {
       this.current = null;
       inst.running = null;
-      inst.actor = inst.actorKey = null;
+      inst.actor = inst.actorKey = inst.reader = inst.checkedHuman = null;
+      inst.textReads?.clear();
     }
   }
 

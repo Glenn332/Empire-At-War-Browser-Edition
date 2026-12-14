@@ -130,7 +130,8 @@ export class GalacticScreenText {
         preserve.progress = Math.max(0, preserve.progress - row.text.length);
         if (row.progress) row.last = this.clock;
       }
-      this.rows.push(row);
+      if (preserve?.position !== undefined) this.rows.splice(preserve.position + index, 0, row);
+      else this.rows.push(row);
       this.paint(row);
     }
     this.layout();
@@ -151,6 +152,22 @@ export class GalacticScreenText {
         quadScale: this.textComponent?.num('Scale', 1) ?? 1
       });
     return true;
+  }
+
+  refreshValues() {
+    const values = this.game.story?.values;
+    if (!values) return;
+    for (const row of this.rows) {
+      const request = row.request;
+      if (row.index || !request?.valueName) continue;
+      const value = values.get(request.valueName);
+      if (typeof value !== 'string' || value + request.suffix === request.textId) continue;
+      // Keep the original id so a later remove from the script still finds its line.
+      this.show({ ...request, textId: value + request.suffix }, {
+        silent: true,
+        preserve: { duration: -1, progress: Infinity, position: this.rows.indexOf(row) }
+      });
+    }
   }
 
   update(dt) {
@@ -290,7 +307,7 @@ export class GalacticScreenText {
       if (row.index !== 0 || !row.request || (!row.indefinite && row.duration < 0.5)) continue;
       const r = row.request,
         request = { id: String(r.id) };
-      for (const k of [r.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind'])
+      for (const k of [r.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind', 'valueName', 'suffix'])
         if (r[k] !== undefined && typeof r[k] !== 'object') request[k] = r[k];
       out.push({ request, duration: row.indefinite ? -1 : +row.duration.toFixed(2) });
     }

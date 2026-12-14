@@ -301,7 +301,13 @@ export class StoryPlots {
       __missing: this.absent('StoryPlot')
     };
   }
+  dialogFor(event, side, writing = false) {
+    if (!side) return event;
+    if (writing) return ((event.sideDialogs ||= {})[side] ||= { dialog: event.dialog, entries: [] });
+    return event.sideDialogs?.[side] || event;
+  }
   eventWrapperOf(plot, e) {
+    const dialog = () => this.dialogFor(e, this.current?.side || this.sideContext, true);
     {
       return {
         __wrap: true,
@@ -325,15 +331,15 @@ export class StoryPlots {
         Set_Reward_Type: v => {
           e.reward = key(v);
         },
-        Set_Dialog: v => {
-          e.dialog = String(v);
+        Set_Dialog: value => {
+          dialog().dialog = String(value);
         },
-        Set_Story_Dialog: v => {
-          e.dialog = String(v);
+        Set_Story_Dialog: value => {
+          dialog().dialog = String(value);
         },
-        Add_Dialog_Text: (text, ...params) => e.entries.push({ text: String(text ?? ''), params }),
+        Add_Dialog_Text: (text, ...params) => dialog().entries.push({ text: String(text ?? ''), params }),
         Clear_Dialog_Text: () => {
-          e.entries.length = 0;
+          dialog().entries.length = 0;
         },
         __missing: this.absent('StoryEvent')
       };
@@ -374,6 +380,8 @@ export class StoryPlots {
     if (e.disabled || (!force && (e.completed || !(e.active ?? this.prerequisites(e))))) return false;
     if (e.singleOnly && (this.game?.setup?.net || this.game?.net)) return false;
     if (!force && e.plot?.active === false) return false;
+    // A reply to a player's button belongs to their copy. Leave the event ready until that copy runs.
+    if (e.dialog && e.popup && this.current?.reader && this.campaignSide?.(this.current) !== this.current.reader) return false;
     if (e.sideFrom) {
       const from = e.sideFrom,
         was = this.sideContext;
@@ -416,13 +424,14 @@ export class StoryPlots {
       this.firingPlot = firing;
       this.firingSubject = was;
     }
-    if (e.dialog) {
+    const dialog = this.dialogFor(e, this.sideContext);
+    if (dialog.dialog) {
       const request = {
         id: ++this.storyGoalId,
-        name: e.dialog,
+        name: dialog.dialog,
         chapter: e.chapter,
-        tag: e.tag || `${e.dialog}_${e.chapter}`,
-        entries: e.entries.slice(),
+        tag: e.tag || `${dialog.dialog}_${e.chapter}`,
+        entries: dialog.entries.slice(),
         popup: e.popup,
         eventName: e.name,
         completed: false,
@@ -431,12 +440,13 @@ export class StoryPlots {
         sfx: e.dialogSFX !== false
       };
       this.openDialog(request, this.sideContext || e.plot?.owner);
-      if (this.recording && !this.sideContext) (this.recording.dialogs ||= []).push(request);
+      if (this.recording && !this.sideContext) (this.recording.dialogs ||= []).push({ request, event: e });
     }
     for (const dependent of e.dependents || [])
       if (!dependent.active && !dependent.completed && this.prerequisites(dependent)) {
         dependent.active = true;
-        dependent.sideFrom = this.sideContext || null;
+        const briefing = dependent.dialog && e.type === 'STORY_AI_NOTIFICATION' && this.current?.checkedHuman;
+        dependent.sideFrom = this.sideContext || briefing || null;
         if (dependent.type === 'STORY_ELAPSED' && dependent.elapsedFrom === null) dependent.elapsedFrom = this.time;
         if (dependent.type === 'STORY_TRIGGER') {
           if (this.levelQueue) this.levelQueue.push(dependent);
@@ -450,8 +460,16 @@ export class StoryPlots {
     }
     return true;
   }
+  matchesGoal(goal, tag) {
+    if (goal.tag !== tag) return false;
+    return !goal.audience || !this.game.setup?.net || key(goal.audience) === key(this.game.storyLocal(this.sideContext || this.firingPlot?.owner));
+  }
   openDialog(request, owner) {
     if (this.game.storyAudience) request.audience = this.game.storyLocal?.(owner);
+    if (this.game.setup?.net && request.audience && request.tag && !request.removeAfterRead) {
+      const previous = this.storyGoals.findIndex(goal => goal.tag === request.tag && key(goal.audience) === key(request.audience));
+      if (previous >= 0) this.storyGoals.splice(previous, 1);
+    }
     this.storyGoals.unshift(request);
     this.storyGoalAt = this.time;
     const shown = !this.game.storyAudience || this.game.storyAudience(owner);
@@ -460,8 +478,16 @@ export class StoryPlots {
     else if (shown) this.game.notifyStoryGoal?.(request, request.sfx !== false);
     this.game.storyDialog?.refreshSummary();
   }
-  replayDialog(request, side) {
-    this.openDialog({ ...request, id: ++this.storyGoalId, entries: request.entries.slice(), completed: false, read: false }, side);
+  replayDialog(request, side, event) {
+    const dialog = event?.sideDialogs?.[side];
+    this.openDialog({
+      ...request,
+      id: ++this.storyGoalId,
+      name: dialog?.dialog || request.name,
+      entries: (dialog?.entries || request.entries).slice(),
+      completed: false,
+      read: false
+    }, side);
   }
   levelEvents(type, owner, level) {
     for (const e of this.eventTypes.get(type) || []) {
@@ -724,13 +750,13 @@ export class StoryPlots {
       }
       // the story goal list, on the galaxy and in a battle alike
       case 'REMOVE_STORY_GOAL': {
-        const index = this.storyGoals.findIndex(g => g.tag === p[0]);
+        const index = this.storyGoals.findIndex(goal => this.matchesGoal(goal, p[0]));
         if (index >= 0) this.storyGoals.splice(index, 1);
         this.game.storyDialog?.refreshSummary();
         break;
       }
       case 'STORY_GOAL_COMPLETED': {
-        const goal = this.storyGoals.find(g => g.tag === p[0]);
+        const goal = this.storyGoals.find(goal => this.matchesGoal(goal, p[0]));
         if (goal) goal.completed = true;
         this.game.storyDialog?.refreshSummary();
         break;

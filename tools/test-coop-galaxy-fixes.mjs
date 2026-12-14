@@ -146,6 +146,15 @@ const exchange = peers => {
   q[0].scriptPauses = 1;
   q[0].holds.clear();
   q[0].watchHolds(5000);
+  const notices = [];
+  q[0].showScreenText = request => notices.push(request);
+  q[0].setup.players[1].faction = 'Empire';
+  q[0].story.choices = new Map([[7, { owner: 'EMPIRE' }]]);
+  q[0].watchHolds(6500);
+  assert.match(notices[0].text, /Guest/);
+  q[0].scriptPauses = 0;
+  q[0].watchHolds(8000);
+  assert.equal(notices[1].remove, true);
   assert(q[0].messages.some(m => /campaign script has paused/.test(m)), 'a script pause is said out loud');
 }
 
