@@ -17,6 +17,8 @@ const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
     .toUpperCase();
+// a multiplayer battle, on the page (its lockstep session) or on the battle thread
+export const lockstepBattle = game => !!(game?.setup?.net || game?.lockstepBattle);
 const atoi = s => parseInt(String(s ?? '').trim(), 10) || 0;
 const present = s => s !== undefined && s !== null && String(s).trim().length > 0;
 export class TacticalStoryHost extends StoryPlots {
@@ -29,7 +31,7 @@ export class TacticalStoryHost extends StoryPlots {
     for (const request of game.setup.campaign?.storyPlots || []) await host.readPlot(request.name, '', request.owner);
     if (sandboxGate(game)) await host.readPlot(sandboxPlot(game), '', game.human?.factionName || game.factions?.[game.me]);
     if (game.setup.tacticalStoryPlot)
-      await host.readPlot(game.setup.tacticalStoryPlot, '', game.human?.factionName || game.factions?.[game.me]);
+      await host.readPlot(game.setup.tacticalStoryPlot, '', host.storySide());
     await installTacticalSpeech(game, host);
     installLinkedPresentation(game, scripts);
     const at = game.ui?.bar?.movieAt;
@@ -106,7 +108,7 @@ export class TacticalStoryHost extends StoryPlots {
       case '':
         break;
       case 'CREDITS': {
-        const owner = key(e.plot?.owner || this.factionOf({ side: game.me })),
+        const owner = key(e.plot?.owner || this.storySide()),
           amount = parseFloat(p[0]) || 0,
           w = game.world;
         if (w.credits && game.factions) {
@@ -160,7 +162,7 @@ export class TacticalStoryHost extends StoryPlots {
         break;
       }
       case 'SET_ADVISOR': {
-        const owner = e.plot?.owner || this.factionOf({ side: game.me });
+        const owner = e.plot?.owner || this.storySide();
         (game.advisorEnabled ||= {})[key(owner)] = (parseInt(p[0], 10) || 0) !== 0;
         break;
       }
@@ -272,7 +274,7 @@ export class TacticalStoryHost extends StoryPlots {
       case 'NEW_POWER_FOR_ALL':
       case 'REMOVE_POWER_FROM_ALL': {
         const type = db.type(p[0]),
-          owner = e.plot?.owner || this.factionOf({ side: game.me });
+          owner = e.plot?.owner || this.storySide();
         if (!type || !present(p[1])) break;
         if (setBattlePower(game.world, owner, type.name, p[1], e.reward === 'REMOVE_POWER_FROM_ALL')) game.world.refreshBonuses?.(type);
         break;
@@ -314,7 +316,7 @@ export class TacticalStoryHost extends StoryPlots {
         break;
       }
       case 'GIVE_BLACK_MARKET': {
-        const owner = e.plot?.owner || this.factionOf({ side: game.me }),
+        const owner = e.plot?.owner || this.storySide(),
           w = game.world;
         if (!present(p[0]) || !w) break;
         if (Array.isArray(w.market)) {
@@ -422,7 +424,7 @@ export class TacticalStoryHost extends StoryPlots {
   }
   // The local player plays at the level of its battle side, else the level the game was set up with.
   storyDifficulty() {
-    const human = key(this.game.human?.factionName || this.factionOf({ side: this.game.me })),
+    const human = key(this.storySide()),
       player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === human),
       level = key(player?.difficulty || this.game.setup?.difficulty || 'normal');
     return level === 'EASY' || level === 'HARD' ? level : 'NORMAL';
@@ -447,12 +449,13 @@ export class TacticalStoryHost extends StoryPlots {
     const game = this.game,
       w = this.scripts?.world || game.world;
     if (!w?.viewFogged) return;
-    const me = key(game.human?.factionName || this.factionOf({ side: game.me })),
+    const me = key(this.storySide()),
+      fogged = this.foggedFor(w, me),
       lead = u => (u?.isSquad ? u.fighters?.[0] : u) || u,
       typeName = u => key((u.scriptType || u.type || lead(u)?.type)?.name);
     for (const e of points) {
       if (e.plot?.owner && key(e.plot.owner) !== me) continue;
-      if (!w.viewFogged(parseFloat(e.params[0]) || 0, parseFloat(e.params[1]) || 0)) this.fire(e);
+      if (!fogged(parseFloat(e.params[0]) || 0, parseFloat(e.params[1]) || 0)) this.fire(e);
     }
     if (!objects.length) return;
     const all = [...(w.selectables?.() || []), ...(w.units || [])].filter(u => u && !u.dead);
@@ -462,8 +465,25 @@ export class TacticalStoryHost extends StoryPlots {
         .split(/[\s,]+/)
         .filter(Boolean)
         .map(key);
-      if (all.some(u => wanted.includes(typeName(u)) && !w.viewFogged(lead(u).x, lead(u).y))) this.fire(e);
+      if (all.some(u => wanted.includes(typeName(u)) && !fogged(lead(u).x, lead(u).y))) this.fire(e);
     }
+  }
+  // Whether a spot is in the fog for the story side. Alone that is what this machine shows; in multiplayer each machine
+  // shows its own side's fog, so the story side's sight is worked out from where its units stand, alike everywhere.
+  foggedFor(w, side) {
+    const game = this.game;
+    if (!lockstepBattle(game)) return (x, y) => w.viewFogged(x, y);
+    if (game.setup.fog === false) return () => false;
+    if (w.sightEyes) {
+      const index = (game.factions || []).findIndex(f => key(f) === side);
+      if (index < 0) return () => false;
+      const { eyes, all } = w.sightEyes(index);
+      return (x, y) => !all && !eyes.some(([ex, ey, r2]) => (x - ex) ** 2 + (y - ey) ** 2 <= r2);
+    }
+    const player = (w.players || []).find(p => key(p.factionName) === side);
+    if (!w.fog || !player || (player.bit && w.fogLifted & player.bit)) return () => false;
+    const eyes = (w.units || []).filter(o => !o.dead && o.player?.team === player.team && o.revealRange > 0);
+    return (x, y) => !eyes.some(o => (x - o.x) ** 2 + (y - o.y) ** 2 <= o.revealRange ** 2);
   }
   selected(list) {
     for (const s of list || []) if (s?.type?.name) this.signal('STORY_SELECT_UNIT', s.type.name);
@@ -532,7 +552,7 @@ export class TacticalStoryHost extends StoryPlots {
     if (!list.length) return;
     const game = this.game,
       w = this.scripts?.world || game.world,
-      me = key(game.human?.factionName || this.factionOf({ side: game.me })),
+      me = key(this.storySide()),
       lead = u => (u?.isSquad ? u.fighters?.[0] : u) || u,
       typeName = u => key((u.scriptType || u.type || lead(u)?.type)?.name),
       // a squadron answers to its team container's name too (Rogue_Squadron_Space_Story_Container)
@@ -565,8 +585,23 @@ export class TacticalStoryHost extends StoryPlots {
       if (near) this.fire(e);
     }
   }
+  // The side the battle's story is told for. Alone that is this machine's player; in multiplayer every machine has to
+  // agree, so it is the side whose campaign story asked for the battle (else the first side people play), whoever
+  // this machine plays or watches.
+  storySide() {
+    const game = this.game;
+    if (!lockstepBattle(game)) return game.human?.factionName || this.factionOf({ side: game.me });
+    const asked = game.setup.linkedTactical?.player,
+      people = (this.scripts?.world || game.world)?.players?.filter(p => p.human) || [];
+    return asked || people[0]?.factionName || game.setup.players?.find(p => p.human)?.faction || '';
+  }
+  // Whether the story hears this player's orders: alone the local player's, in multiplayer the story side's.
+  hearsOrdersOf(player) {
+    if (!lockstepBattle(this.game)) return player === this.game.human;
+    return !!player && key(player.factionName) === key(this.storySide());
+  }
   reinforceOwner(e) {
-    return e.plot?.owner || this.factionOf({ side: this.game.me });
+    return e.plot?.owner || this.storySide();
   }
   factionOf(u) {
     return u?.player?.factionName ?? this.game.factions?.[u?.side] ?? '';

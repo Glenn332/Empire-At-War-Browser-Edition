@@ -324,6 +324,8 @@ async function minds(w, m, map, events, thing, refs) {
     land: false,
     map,
     setup: m.setup,
+    // a multiplayer battle: every machine steps it alike, so scripts and story may not lean on this machine's player
+    lockstepBattle: !!m.net,
     human: w.viewer,
     ais: [],
     message: tell('message'),

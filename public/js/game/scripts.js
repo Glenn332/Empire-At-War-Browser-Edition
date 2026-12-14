@@ -1719,9 +1719,16 @@ export class ScriptHost {
         this.values.set(String(k), v);
       }
     });
+    // The local player. In multiplayer every machine has to mean the same side: the one whose campaign story asked for
+    // the battle, else the first side people play.
+    const localPlayer = () => {
+      if (!this.game.setup?.net && !this.game.lockstepBattle) return this.game.human;
+      const asked = String(this.game.setup?.linkedTactical?.player || '').toUpperCase();
+      return (asked && w.players.find(p => p.human && p.factionName.toUpperCase() === asked)) || w.players.find(p => p.human) || this.game.human;
+    };
     const findPlayer = (this.findPlayer = name => {
       const n = String(name || '').toUpperCase();
-      if (n === 'LOCAL') return this.player(this.game.setup?.net ? w.players.find(p => p.human) || this.game.human : this.game.human);
+      if (n === 'LOCAL') return this.player(localPlayer());
       if (n === 'NEUTRAL') return this.player(w.neutral);
       if (n === 'HOSTILE' && w.hostile) return this.player(w.hostile);
       return this.player(
@@ -1900,7 +1907,7 @@ export class ScriptHost {
     fromPool.__raw = true;
     vm.global('Spawn_From_Reinforcement_Pool', fromPool);
     vm.global('Do_End_Cinematic_Cleanup', () => {
-      const local = this.game.human || w.viewer;
+      const local = localPlayer() || w.viewer;
       for (const e of [...w.selectables()]) {
         const l = lead(e);
         if (gone(e) || !l || e.inEndCinematic || l.inEndCinematic || l.player === local || !(l.maxSpeed > 0 || l.speed > 0)) continue;

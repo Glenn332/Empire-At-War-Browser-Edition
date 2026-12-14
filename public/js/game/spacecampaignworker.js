@@ -231,7 +231,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
         if (!game.over && !game.tacticalVictory.winner) autoResolveBattle(game, player);
         return true;
       }
-      if (player === game.human) game.tacticalStory?.command?.(w, cmd);
+      if (game.tacticalStory?.hearsOrdersOf(player)) game.tacticalStory.command?.(w, cmd);
       return false;
     },
     input(c) {
