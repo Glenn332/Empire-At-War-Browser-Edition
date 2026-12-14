@@ -507,14 +507,19 @@ export class SkyWar {
     H.updateMatrixWorld(true);
   }
 
-  look(P) {
-    if (!P) return null;
-    let L = this.looks.get(P);
-    if (!L) {
-      L = { laser: LaserBatch.lookOf(P), long: P.num('Projectile_Length', 10), wide: P.num('Projectile_Width', 3) };
-      this.looks.set(P, L);
+  look(projectile) {
+    if (!projectile) return null;
+    let look = this.looks.get(projectile);
+    if (!look) {
+      const customRender = projectile.num('Projectile_Custom_Render', 0);
+      look = {
+        laser: LaserBatch.lookOf(projectile),
+        long: projectile.num('Projectile_Length', customRender ? 4 : 10),
+        wide: projectile.num('Projectile_Width', customRender ? 1 : 3)
+      };
+      this.looks.set(projectile, look);
     }
-    return L;
+    return look;
   }
 
   // Bolts are the space battles' own: the projectile's length and width, times how much its ship was rescaled.

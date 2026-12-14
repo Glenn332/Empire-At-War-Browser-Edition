@@ -71,12 +71,12 @@ const GROUPS = [
       [
         'Laser bolts and beams',
         D,
-        'custom drawn bolts from the texture atlas; a shot type that names a model instead (Projectile_Custom_Render 0, as many mod lasers do) is drawn as that model, instanced'
+        'Projectile_Custom_Render 1 and 2 use the beam and kite atlases. Defaults are slot 0,0, width 1 and length 4. Superlasers use the live muzzle, Line_Color, Beam_Texture_Name and Num_Anim_Frames. The beam appears at Fire_Frame of the selected attack animation and advances with battle ticks. Damage starts on the following tick.'
       ],
       [
         'Shots shown by their model: meshes, particle proxies, particle files',
         D,
-        'muzzle flashes, missile exhaust and smoke trails are the model particle systems, started with the shot and left to run out when it ends; particle size is not scaled by Scale_Factor (as in the original game)'
+        'Space and land shots use the meshes and particle systems in their model files, including animated trails. Scale_Factor changes attachment positions and keeps the original particle size. Ordinary shots use the idle rate and loop settings. Timed bombs start at the beginning. Space units prepare their projectile models with their own art. Check brightness and blending against the original game. Check missing P_BOMB_SPIN.ALO and W_GRENADE.TGA references when comparing the original game. Projectile and target impact effects distinguish shield absorption, armour reduction and normal hits. Fully absorbed shots do not cause an area blast. Land impacts use the ground surface effects above 60 percent particle detail and respect individual particle detail limits. The harmonic bomb stays in place during the countdown and plays its explosion and sound on detonation.'
       ],
       [
         'Particle emitters: the inherit-velocity flag and factor',
@@ -336,7 +336,7 @@ const GROUPS = [
       [
         'Tractor beam',
         D,
-        'range of a unit-targeted ability counts from the caster hull, so a Star Destroyer at its attack distance can use it'
+        'Range counts from the caster hull. The beam follows the moving attachment, with its configured texture, colour, lightning and four dots travelling toward the ship on a 50 tick cycle.'
       ],
       ['Ion cannon shot', D],
       ['Concentrate fire', D],

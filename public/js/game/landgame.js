@@ -7,7 +7,8 @@ import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlaye
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
-import { ARMOR_REDUCED_HIT, db, selectionBoxColors } from '../gamedata.js';
+import { landImpact } from './landimpact.js';
+import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { Sandbox, landSandboxWorld } from './sandbox.js';
 import { loadMap, startEnvironment } from '../ted.js';
@@ -1117,7 +1118,7 @@ export class LandGame {
       return t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : '';
     };
     const burst = (file, x, y, z) => {
-      if (file && fx.systems.length < 300 && fx.state(file) === 'ready') fx.burst(file, x, y, z);
+      if (file && fx.systems.length < 300 && fx.state(file) === 'ready') return fx.burst(file, x, y, z);
     };
     world.onAttachFx = (u, file, seconds) => {
       if (!file || fx.systems.length >= 300 || world.viewFogged(u.x, u.y) || fx.state(file) !== 'ready') return;
@@ -1162,25 +1163,11 @@ export class LandGame {
     world.onOverrun = side => {
       if (side === this.me) this.audio.play(db.faction(world.factions[side])?.str('SFXEvent_HUD_Tactical_Victory_Near'));
     };
-    world.onImpact = s => {
-      const p = s.w.proj;
-      if (s.target && !s.target.dead && s.target.side !== undefined ? s.target.seen === false : world.viewFogged(s.ax, s.ay)) return;
-      if (!this.shooter && extraFxOn()) this.blastAt(s);
-      const first = s.ground ? 'Projectile_Ground_Detonation_Particle' : 'Projectile_Object_Detonation_Particle',
-        second = s.ground ? 'Projectile_Object_Detonation_Particle' : 'Projectile_Ground_Detonation_Particle';
-      // a unit hit the armour takes most of shows and sounds the projectile's armour-reduced detonation when it has one
-      const reduced = !s.ground && !s.expired && (s.armorShare ?? 1) <= ARMOR_REDUCED_HIT;
-      const reducedFx = reduced ? particle(p.str('Projectile_Object_Armor_Reduced_Detonation_Particle')) : null;
-      if (s.expired) burst(particle(p.str('Projectile_Lifetime_Detonation_Particle')), s.ax, s.ay, s.z);
-      else burst(reducedFx || particle(p.str(first)) || particle(p.str(second)), s.ax, s.ay, s.z);
-      if (!s.expired)
-        scorch(decals, p.str('Projectile_Ground_Detonation_Particle') || p.str('Projectile_Object_Detonation_Particle'), s.ax, s.ay);
-      if (Math.random() < 0.3)
-        this.audio.play(
-          (reduced && p.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor')) || p.str('Projectile_SFXEvent_Detonate'),
-          s.ax,
-          s.ay
-        );
+    world.onImpact = shot => {
+      const target = shot.struck;
+      if (target && !target.dead && target.side !== undefined ? target.seen === false : world.viewFogged(shot.ax, shot.ay)) return;
+      if (!this.shooter && extraFxOn()) this.blastAt(shot);
+      landImpact(shot, gfx.particle, decals, this.audio, burst);
     };
     this.losses = new Map();
     this.floats = [];
@@ -3845,7 +3832,6 @@ export class LandGame {
       loose.length = 0;
       if (!this.noLoose) {
         for (const p of this.props || []) loose.push(p.grp);
-        for (const it of this.shotLooks.live.values()) if (it.holder) loose.push(it.holder);
       }
       B.collect(w.units, w.look, [this.wildlife ? this.wildlife.list : [], w.points, this.props || []], cam.position, loose);
       this.scene.matrixWorldAutoUpdate = false;
@@ -4097,7 +4083,8 @@ export class LandGame {
       undo = [];
     for (const u of w.units) {
       for (const W of [u.weapon, ...(u.weapons || []), ...(u.guns || [])]) if (W && W.proj) projs.add(W.proj);
-      for (const n of u.type.list('Death_Explosions')) effects.add(particle(n));
+      for (const tag of ['Death_Explosions', 'Damage_Hit_Particles', 'Shield_Hit_Particles'])
+        for (const name of u.type.list(tag)) effects.add(particle(name));
       if (u.inst)
         for (const [k, g] of u.inst.meshByName)
           if (/_FLASH/.test(k) && !g.visible) {
@@ -4112,30 +4099,27 @@ export class LandGame {
         'Projectile_Object_Creation_Particle',
         'Projectile_Ground_Detonation_Particle',
         'Projectile_Object_Detonation_Particle',
+        'Projectile_Object_Armor_Reduced_Detonation_Particle',
+        'Projectile_Absorbed_By_Shields_Particle',
         'Projectile_Lifetime_Detonation_Particle'
       ])
         if (P.str(k)) effects.add(particle(P.str(k)));
+      const surface = w.tables?.surface.get(P.str('Projectile_Ground_Detonation_SurfaceFX').toUpperCase());
+      if (surface) for (const entry of surface.values()) if (entry.particle) effects.add(particle(entry.particle));
       const look = L.lookOf(P);
-      if (look.kind === 'fx') effects.add(look.file);
-      else if (look.kind === 'model') models.add(look.file);
+      if (look.kind === 'model') models.add(look.ready);
     }
     effects.delete('');
     await Promise.all([...effects].map(n => Promise.resolve(loadParticles(n)).catch(() => null)));
     const bursts = [...effects].map(n => fx.burst(n, x, y, z)).filter(Boolean);
     fx.update(LAND_TICK);
-    const holders = (await Promise.all([...models].map(f => loadModel(f).catch(() => null)))).filter(Boolean).map(inst => {
-      const h = new THREE.Group();
-      h.add(inst.root);
-      h.position.set(x, y, z);
-      this.scene.add(h);
-      return h;
-    });
+    L.warmup = { models: await Promise.all(models), x, y, z };
     const D = this.decals;
     if (D) D.put(x, y, 8, 8, 0, { uv: [0, 0, 0.01, 0.01], strength: 0 }, { born: w.time, seconds: 1, keeps: false });
     this.warmDomes = true;
     return () => {
       for (const h of bursts) h.dead = true;
-      for (const h of holders) this.scene.remove(h);
+      L.warmup = null;
       for (const f of undo) f();
       if (D) {
         D.mesh.count = 0;

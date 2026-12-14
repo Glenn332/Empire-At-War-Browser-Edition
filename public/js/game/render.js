@@ -14,7 +14,7 @@ import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
-import { ShotModels, shotEffectFrame } from './shotmodels.js';
+import { ShotModels, shotEffectFrame, startShotIdle } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
@@ -490,9 +490,9 @@ const _beamFrom = new THREE.Vector3();
 // Beam_Texture_Name and Num_Anim_Frames of the unit's Super_Laser_Ability, read once per ability.
 function superLaserLook(unit) {
   const def = unit.abilityState?.('SUPER_LASER')?.def;
-  if (!def) return { texture: 'tractor_beam01.tga', frames: 1 };
+  if (!def) return null;
   return (def.beamLook ??= {
-    texture: def.spec?.val('Beam_Texture_Name').trim() || 'tractor_beam01.tga',
+    texture: def.spec?.val('Beam_Texture_Name').trim(),
     frames: def.spec?.num('Num_Anim_Frames', 1) || 1
   });
 }
@@ -1757,8 +1757,8 @@ export class Renderer {
     });
   }
 
-  hit(x, y, z, size, file = '') {
-    if (x === undefined) return;
+  hit(x, y, z, size, file = '', minimumDetail = -1) {
+    if (x === undefined || gfx.particle <= minimumDetail) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -1770,8 +1770,8 @@ export class Renderer {
     }
   }
 
-  shieldHit(x, y, z, target, file = '') {
-    if (x === undefined) return;
+  shieldHit(x, y, z, target, file = '', minimumDetail = -1) {
+    if (x === undefined || gfx.particle <= minimumDetail) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -2073,8 +2073,10 @@ export class Renderer {
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
         if (look) {
-          // A first salvo can already be in flight while its model and exhaust particles load.
-          if (p.fxs === null) p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
+          if (p.fxs === null) {
+            startShotIdle(p, p.def, look);
+            p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
+          }
           const parts = this.shotModels.partsAt(look, p);
           if (parts.length) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
@@ -2219,21 +2221,16 @@ export class Renderer {
         if (a.obj && !a.obj.visible) continue;
         const tz = (t.z ?? 0) + (t.type ? (t.type._rtz ??= t.type.num('Ranged_Target_Z_Adjust', 0)) : 0),
           bone = b.bone && a.model && a.model.bone ? a.model.bone(b.bone) : null,
-          l = bone && a.localOf ? boneLocal(a, b.bone, bone) : null,
-          from = l
-            ? _beamFrom.set(
-                a.x + Math.cos(a.heading || 0) * l.x - Math.sin(a.heading || 0) * l.y,
-                a.y + Math.sin(a.heading || 0) * l.x + Math.cos(a.heading || 0) * l.y,
-                (a.z ?? 0) + l.z
-              )
-            : _beamFrom.set(a.x, a.y, (a.z ?? 0) + (b.bone ? 0 : (a.height || 0) * 0.3));
+          from = bone
+            ? bone.getWorldPosition(_beamFrom)
+            : _beamFrom.set(a.x, a.y, (a.z ?? 0) + (b.bone || b.kind ? 0 : (a.height || 0) * 0.3));
         if (b.kind === 'tractor') {
-          pulls.push({ a, b: t, from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz) });
+          pulls.push({ a, b: t, age: b.age, from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz) });
           continue;
         }
         if (b.kind === 'superlaser') {
           const look = superLaserLook(a);
-          superLasers.push({ from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz), width: b.width, color: b.color, ...look });
+          if (look?.texture) superLasers.push({ from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz), width: b.width, color: b.color, age: b.age, ...look });
           continue;
         }
         bolts.add(
@@ -2253,7 +2250,7 @@ export class Renderer {
       }
     if (lit) lit.end();
     else clearBolts();
-    if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
+    if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
     bolts.end();

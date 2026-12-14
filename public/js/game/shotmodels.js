@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { buildModel } from '../model.js';
+import { loadModel } from '../model.js';
 import { loadALO } from '../alo.js';
 import { AnimState, animName, loadALA } from '../ala.js';
 import { loadParticles } from '../particles.js';
 import { basisOf } from '../particlesim.js';
+import { db, particleFile } from '../gamedata.js';
+import { loadTexture } from '../dds.js';
 
 // The model faces along its local negative Y axis. Meshes and attached particles use the same flight axes.
 const flight = new THREE.Matrix4();
@@ -45,15 +47,23 @@ function sampleAttachment(proxy, bone, frame) {
   attachmentRotation.setFromRotationMatrix(flight).normalize().toArray(proxy.track, offset + 3);
 }
 
-// A timed bomb plays its idle animation once over its fuse. Other shots loop at the file rate.
+// Ordinary shots start at a random idle frame. Timed bombs always start at the beginning.
+export function startShotIdle(shot, type, look) {
+  if (!look.frames || shot.fuse > 0) return;
+  shot.idleStart = Math.floor(Math.random() * look.frames.length);
+  shot.idleRate = type.num('Idle_Anim_00_Rate_Mod', 1);
+  shot.loopIdle = type.bool('Loop_Idle_Anim_00');
+}
+
 function animationFrame(look, shot) {
   const age = Math.max(0, shot.age || 0);
   const count = look.frames.length;
   if (shot.fuse > 0) return Math.min(count - 1, (age / shot.fuse) * count);
-  return (age * look.fps) % count;
+  const frame = Math.max(0, (shot.idleStart ?? 0) + age * look.fps * (shot.idleRate ?? 1));
+  return shot.loopIdle === false ? Math.min(count - 1, frame) : frame % count;
 }
 
-export function shotEffectFrame(frame, shot, proxy, look) {
+export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shotModel.scale) {
   const inverseSpeed = 1 / (Math.hypot(shot.vx, shot.vy, shot.vz) || 1);
   const rotation = flightRotation(shot.vx * inverseSpeed, shot.vy * inverseSpeed, shot.vz * inverseSpeed);
   const track = proxy.track;
@@ -72,11 +82,11 @@ export function shotEffectFrame(frame, shot, proxy, look) {
     frame.roll = attachmentAngles.y;
   } else {
     attachmentPosition.set(proxy.x, proxy.y, proxy.z);
-    frame.rot = Math.atan2(shot.vy, shot.vx) + Math.PI / 2;
+    frame.rot = shot.vx || shot.vy || shot.vz ? Math.atan2(shot.vy, shot.vx) + Math.PI / 2 : 0;
     frame.pitch = Math.asin(Math.max(-1, Math.min(1, shot.vz * inverseSpeed)));
     frame.roll = 0;
   }
-  attachmentPosition.multiplyScalar(shot.def._shotModel.scale).applyMatrix4(rotation);
+  attachmentPosition.multiplyScalar(scale).applyMatrix4(rotation);
   frame.x = shot.x + attachmentPosition.x;
   frame.y = shot.y + attachmentPosition.y;
   frame.z = shot.z + attachmentPosition.z;
@@ -91,7 +101,67 @@ export class ShotModels {
   constructor(scene) {
     this.scene = scene;
     this.byFile = new Map();
+    this.pending = new Map();
+    this.prepared = new WeakSet();
     this.pools = [];
+  }
+
+  // Prepare the same geometry and attachments used by the first visible frame of a salvo.
+  prepare(file) {
+    const key = file.toUpperCase();
+    if (this.pending.has(key)) return this.pending.get(key);
+    if (this.byFile.has(key)) return Promise.resolve(this.byFile.get(key));
+    this.byFile.set(key, null);
+    const ready = this.load(key)
+      .then(() => this.byFile.get(key))
+      .catch(error => {
+        console.warn('Projectile model', key, error);
+        return null;
+      })
+      .finally(() => this.pending.delete(key));
+    this.pending.set(key, ready);
+    return ready;
+  }
+
+  async prepareSpace(types) {
+    const files = new Set();
+    const effects = new Set();
+    const collect = type => {
+      if (!type || this.prepared.has(type) || type.tag?.toLowerCase() !== 'projectile') return;
+      this.prepared.add(type);
+      if (!type.num('Projectile_Custom_Render', 0)) {
+        const file = type.str('Space_Model_Name');
+        if (file) files.add(file.toUpperCase());
+      }
+      for (const tag of [
+        'Death_Explosions',
+        'Projectile_Object_Creation_Particle',
+        'Projectile_Object_Detonation_Particle',
+        'Projectile_Object_Armor_Reduced_Detonation_Particle',
+        'Projectile_Absorbed_By_Shields_Particle',
+        'Projectile_Lifetime_Detonation_Particle'
+      ]) {
+        for (const name of type.list(tag)) {
+          const effect = particleFile(name);
+          if (effect) effects.add(effect);
+        }
+      }
+    };
+    for (const type of types) {
+      if (this.prepared.has(type)) continue;
+      collect(type);
+      this.prepared.add(type);
+      for (const block of type.sub('Abilities')) {
+        for (const ability of block.children) collect(db.type(ability.val('Bomb_Type')));
+      }
+      for (const block of type.sub('Unit_Abilities_Data')) {
+        for (const ability of block.all('Unit_Ability')) {
+          collect(db.type(ability.val('Spawned_Object_Type')));
+          collect(db.type(ability.val('Projectile_Types_Override')));
+        }
+      }
+    }
+    await Promise.all([...Array.from(files, file => this.prepare(file)), ...Array.from(effects, prepareParticles)]);
   }
 
   lookOf(P) {
@@ -102,10 +172,7 @@ export class ShotModels {
     }
     if (!look) return null;
     const f = look.file;
-    if (!this.byFile.has(f)) {
-      this.byFile.set(f, null);
-      this.load(f);
-    }
+    if (!this.byFile.has(f)) this.prepare(f);
     return this.byFile.get(f);
   }
 
@@ -117,7 +184,7 @@ export class ShotModels {
     const proxies = [];
     if (data && data.isParticle) proxies.push({ name: file, x: 0, y: 0, z: 0, basis: null });
     else if (data) {
-      const inst = buildModel(data);
+      const inst = await loadModel(file);
       inst.root.updateMatrixWorld(true);
       inst.syncSkins();
       const attachments = inst.proxies.filter(proxy => !proxy.hidden);
@@ -130,6 +197,7 @@ export class ShotModels {
       const idle = await Promise.resolve(loadALA(animName(file, 'IDLE', 0))).catch(() => null);
       if (idle && idle.frames > 1) {
         const state = new AnimState(inst, idle, { loop: true });
+        const rigidParts = inst.skins.length ? null : new Map();
         frames = [];
         fps = idle.fps;
         const count = idle.frames - 1;
@@ -141,12 +209,12 @@ export class ShotModels {
           state.time = frame / fps;
           state.pose();
           for (let i = 0; i < proxies.length; i++) sampleAttachment(proxies[i], attachments[i].bone, frame);
-          frames.push(this.layOut(inst));
+          frames.push(this.layOut(inst, rigidParts));
         }
         parts = frames[0];
       } else parts = this.layOut(inst);
     }
-    const files = await Promise.all(proxies.map(px => Promise.resolve(loadParticles(px.name)).catch(() => null)));
+    const files = await Promise.all(proxies.map(proxy => prepareParticles(proxy.name)));
     const live = proxies.filter((px, i) => files[i]);
     this.byFile.set(file, parts.length || live.length ? { parts, frames, fps, proxies: live } : null);
   }
@@ -158,7 +226,7 @@ export class ShotModels {
   }
 
   // The model's visible meshes in its current pose, one instanced pool per material.
-  layOut(inst) {
+  layOut(inst, rigidParts = null) {
     const skinOf = new Map(inst.skins.map(skin => [skin.mesh, skin.mats]));
     const byMat = new Map();
     for (const group of inst.meshByName.values()) {
@@ -174,7 +242,16 @@ export class ShotModels {
       }
     }
     const parts = [];
-    for (const [mat, meshes] of byMat) parts.push(this.pool(mat, meshes, skinOf));
+    for (const [material, meshes] of byMat) {
+      // Some long animations only blink a light. Reuse identical rigid geometry across all those frames.
+      if (!rigidParts) {
+        parts.push(this.pool(material, meshes, skinOf));
+        continue;
+      }
+      const key = meshes.map(mesh => mesh.id + ':' + mesh.matrixWorld.elements.join(',')).join('|');
+      if (!rigidParts.has(key)) rigidParts.set(key, this.pool(material, meshes));
+      parts.push(rigidParts.get(key));
+    }
     return parts;
   }
 
@@ -285,6 +362,14 @@ export class ShotModels {
       im.instanceMatrix.needsUpdate = true;
     }
   }
+}
+
+async function prepareParticles(file) {
+  const effect = await Promise.resolve(loadParticles(file)).catch(() => null);
+  if (effect) {
+    for (const emitter of effect.emitters) loadTexture(emitter.texture, { repeat: false });
+  }
+  return effect;
 }
 
 // A vertex (point) or direction moved by its weighted bones (palette: 4x4 column-major matrices, one per bone).

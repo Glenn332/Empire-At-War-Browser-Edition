@@ -107,7 +107,7 @@ import { TacticalStoryHost } from './game/tacticalstory.js';
 import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/spacecampaignview.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
 import { disposeObjectivePanel } from './game/objectivepanel.js';
-import { isSuperweaponTarget, isTacticalSuperweapon, superweaponClipNames } from './game/tacticalsuperweapon.js';
+import { isSuperweaponTarget, isTacticalSuperweapon, loadSuperLaserAnimations, superweaponClipNames } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { TacticalPauseShell } from './game/pauseshell.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
@@ -399,7 +399,7 @@ class Game {
       (await findFiles('MODELS\\\\[^\\\\]*_(IDLE|DIE|DEPLOY|UNDEPLOY|BUILD)_00\\.ALA$')).map(n => n.split('\\').pop())
     );
     await this.loadClips(names);
-    await this.loadSuperweaponClips(tacticalWeapons);
+    await Promise.all([this.loadSuperweaponClips(tacticalWeapons), loadSuperLaserAnimations()]);
 
     this.renderer = await Renderer.create($('view'), spareRenderer);
     spareRenderer = null;
@@ -422,6 +422,7 @@ class Game {
     const warmFrom = performance.now();
     const query = new URLSearchParams(location.search),
       warm = !query.has('nowarm');
+    await this.renderer.shotModels.prepareSpace(seen);
     if (warm) await this.warmUp(names).catch(e => console.warn('warm-up', e));
     const cap = +query.get('preload');
     const budget = cap > 0 && !this.setup.net ? cap * 1048576 : this.setup.attract ? 256 * 1048576 : Infinity;
@@ -1041,6 +1042,7 @@ class Game {
             }
     const fresh = [...add].filter(n => n && !this.artNames.has(n));
     for (const n of fresh) this.artNames.add(n);
+    await this.renderer.shotModels.prepareSpace(this.artSeen);
     if (!fresh.length) return;
     const breath = () => new Promise(r => requestAnimationFrame(() => r()));
     if (gentle)

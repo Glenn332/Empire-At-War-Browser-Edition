@@ -4,6 +4,7 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
 import { useEdition } from '../edition.js';
 import { setTacticalRules } from './tacticalrules.js';
+import { loadSuperLaserAnimations } from './tacticalsuperweapon.js';
 import { loadMap } from '../ted.js';
 import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
@@ -156,7 +157,7 @@ async function setUp(m, events) {
       const a = animName(n, kind);
       if (clips.has(a)) wanted.push(a);
     }
-  await Promise.all(wanted.map(a => loadALA(a)));
+  await Promise.all([loadSuperLaserAnimations(), ...wanted.map(name => loadALA(name))]);
   await loadPrioritySets().catch(() => null);
   lap('models');
 

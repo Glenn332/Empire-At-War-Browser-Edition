@@ -8,12 +8,11 @@ const _camera = new THREE.Vector3(),
 
 // The superlaser line, as the original game draws it: a camera-facing strip Line_Width wide from the owner's bone to
 // the target, its Beam_Texture_Name repeating every Line_Width units along the beam and stepping one of
-// Num_Anim_Frames each drawn frame, tinted with Line_Color.
+// Num_Anim_Frames per battle tick, tinted with Line_Color.
 export class SuperLaserBeams {
   constructor(scene) {
     this.scene = scene;
     this.meshes = new Map();
-    this.frame = 0;
   }
 
   meshFor(texture) {
@@ -53,7 +52,6 @@ export class SuperLaserBeams {
 
   // beams: [{ from, to, width, color, texture, frames }]
   update(beams, camera) {
-    this.frame++;
     camera.getWorldPosition(_camera);
     for (const mesh of this.meshes.values()) mesh.count = 0;
     for (const beam of beams) {
@@ -75,11 +73,11 @@ export class SuperLaserBeams {
         slot * 12
       );
       const frames = Math.max(1, beam.frames),
-        offset = (this.frame % frames) / frames,
+        offset = ((1 + Math.round((beam.age || 0) * 30)) % frames) / frames,
         repeats = length / Math.max(1, width);
       geometry.attributes.uv.array.set([offset, 0, offset, 1, offset + repeats, 0, offset + repeats, 1], slot * 8);
-      const [r, g, b] = beam.color;
-      for (let v = 0; v < 4; v++) geometry.attributes.color.array.set([r, g, b, 1], slot * 16 + v * 4);
+      const [red, green, blue, alpha = 1] = beam.color;
+      for (let v = 0; v < 4; v++) geometry.attributes.color.array.set([red, green, blue, alpha], slot * 16 + v * 4);
     }
     for (const mesh of this.meshes.values()) {
       const geometry = mesh.geometry;

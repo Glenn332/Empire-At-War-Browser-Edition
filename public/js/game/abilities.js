@@ -579,6 +579,7 @@ function start(world, u, st, target) {
     }
     case 'SUPER_LASER':
       if (!u.squad) u.target = target;
+      if (!facesLaserTarget(def.spec)) startSuperLaserClip(u, def.spec, st.data);
       sound(world, u, def.sfxTarget);
       break;
     case 'DEPLOY_SQUAD':
@@ -599,6 +600,16 @@ function start(world, u, st, target) {
         secs = def.node.num('Bomb_Countdown_Seconds', bomb ? 1.5 : 0),
         { x, y, z } = u,
         go = () => world.detonate(proj, u.player, x, y, z, 1);
+      if (
+        bomb &&
+        secs > 0 &&
+        proj.behaviors().has('BOMB') &&
+        proj.str('Projectile_Category').toUpperCase() === 'STATIC_BOMB' &&
+        !proj.bool('Projectile_Instant_Heal_On_Detonation')
+      ) {
+        world.launchPoint(proj, u, x, y, z, x, y, z, { fuse: secs });
+        break;
+      }
       if (secs > 0) world.delayed(secs, x, y, z, go);
       else go();
       if (bomb) world.fx.flash(x, y, z, 30, 0xffcc66);
@@ -716,7 +727,7 @@ export function tickAbilities(world, u, dt) {
             speed: 1 - (def.spec ? def.spec.num('Target_Speed_Decrease_Percent', 0.75) : 0.75)
           });
         }
-        world.beam(u, tgt, [0.45, 0.6, 1], 10, 'HP_trac_bone', 'tractor');
+        world.beam(u, tgt, [0.45, 0.6, 1], 10, 'HP_trac_bone', 'tractor', d.t);
         break;
       case 'ENERGY_WEAPON':
         if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.2)) {
@@ -858,19 +869,20 @@ function superLaserStep(world, unit, abilityState, target, dt) {
   if (!data.phase) data.phase = 'delay';
   if (data.phase === 'delay') {
     if (data.t < (spec ? spec.num('Fire_Delay', 0) : 0)) return false;
-    data.phase = spec && /^(yes|true|1)$/i.test(spec.val('Face_Target').trim()) ? 'turn' : 'charge';
-    if (data.phase === 'charge') startSuperLaserClip(unit, spec, data);
+    data.phase = facesLaserTarget(spec) ? 'turn' : 'charge';
   }
   if (data.phase === 'turn') {
     if (!turnTowardTarget(unit, target, spec, dt)) return false;
     data.phase = 'charge';
     startSuperLaserClip(unit, spec, data);
+    return false;
   }
   if (data.phase === 'charge') {
-    data.clipTime += dt;
-    if (!superLaserFireFrameReached(unit, spec, data.clipTime)) return false;
+    if (!superLaserFireFrameReached(unit, spec, data.t - data.clipStart)) return false;
     data.phase = 'fire';
     data.fireLeft = def.node.num('Expiration_Seconds', 0);
+    data.fireStart = data.t;
+    showSuperLaser(world, unit, target, spec, 0);
     if (!world.audible || world.audible(unit.x, unit.y, unit.player))
       world.audio.playFrom(unit, def.node.val('SFXEvent_Special_Ability_Loop').trim(), unit.x, unit.y);
     return false;
@@ -887,12 +899,21 @@ function superLaserStep(world, unit, abilityState, target, dt) {
     z: target.z,
     quiet: simRandom() > dt * 12
   });
-  world.beam(unit, target, superLaserColor(spec), spec ? spec.num('Line_Width', 35) : 35, superLaserBone(spec), 'superlaser');
+  showSuperLaser(world, unit, target, spec, data.t - data.fireStart);
   return false;
 }
 
+function showSuperLaser(world, unit, target, spec, age) {
+  if (!spec?.val('Beam_Texture_Name').trim()) return;
+  world.beam(unit, target, superLaserColor(spec), spec.num('Line_Width', 35), superLaserBone(spec), 'superlaser', age);
+}
+
+function facesLaserTarget(spec) {
+  return spec && /^(yes|true|1)$/i.test(spec.val('Face_Target').trim());
+}
+
 function startSuperLaserClip(unit, spec, data) {
-  data.clipTime = 0;
+  data.clipStart = data.t;
   unit.playAnim?.('ATTACK', { index: spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0 });
 }
 
@@ -900,7 +921,7 @@ function startSuperLaserClip(unit, spec, data) {
 function superLaserFireFrameReached(unit, spec, clipTime) {
   const clip = getALA(animName(unit.type.str('Space_Model_Name'), 'ATTACK', spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0));
   if (!clip) return true;
-  return clipTime >= clip.duration || clipTime * clip.fps >= (spec ? spec.num('Fire_Frame', 0) : 0);
+  return clipTime >= clip.duration || clipTime * clip.fps + 1e-8 >= (spec ? spec.num('Fire_Frame', 0) : 0);
 }
 
 // Yaw only, at Turn_Rate degrees per logic frame (the unit's own Max_Rate_Of_Turn when Turn_Rate is not above 0).
@@ -927,7 +948,7 @@ function superLaserColor(spec) {
         .split(/[\s,]+/)
         .map(Number)
     : [];
-  return rgb.length >= 3 && rgb.every(Number.isFinite) ? [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255] : [0, 0.93, 0.47];
+  return rgb.length >= 3 && rgb.every(Number.isFinite) ? [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, (rgb[3] ?? 255) / 255] : [1, 1, 1, 1];
 }
 
 function superLaserBone(spec) {

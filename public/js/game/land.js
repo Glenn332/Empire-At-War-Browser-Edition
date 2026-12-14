@@ -5943,7 +5943,7 @@ export class LandWorld {
     }
   }
 
-  hurt(u, amount, from, how = '', shot = null) {
+  hurt(u, amount, from, how = '', shot = null, directHit = null) {
     if (u.dead || u.invulnUntil > this.time || u.limbo) return;
     if (this.cheatFlags && this.cheatFlags.isGodlike(u, u.side)) return;
     if (this.retreatState?.list.has(u)) {
@@ -5968,6 +5968,7 @@ export class LandWorld {
         if (fresh && pm.landFx) this.onAttachFx?.(x, pm.landFx, pm.dur);
       });
     const soak = Math.min(u.shield, amount);
+    if (directHit) directHit.shieldAbsorbed = soak > 0 && soak === amount;
     u.shield -= soak;
     u.health -= amount - soak;
     // Set_Cannot_Be_Killed: the unit still takes damage but keeps a sliver of health, as in space (Bespin's refineries,
@@ -6749,7 +6750,7 @@ export class LandWorld {
       if (!hit.spot) hit.lastDamage = s.w.damageType;
       if (!this.deflects(hit, s)) {
         const fixed = this.shooter ? this.shooter.fixedHit(s, hit) : null;
-        if (fixed !== null) this.hurt(hit, fixed, s.from, 'fixed', s.w.proj);
+        if (fixed !== null) this.hurt(hit, fixed, s.from, 'fixed', s.w.proj, s);
         else
           this.hurt(
             hit,
@@ -6759,11 +6760,12 @@ export class LandWorld {
               (this.shooter ? this.shooter.hitScale(s, hit) : 1),
             s.from,
             '',
-            s.w.proj
+            s.w.proj,
+            s
           );
       }
     } else if (!hit) this.misses = (this.misses || 0) + 1;
-    this.shotBlast(s, s.x, s.y, hit);
+    if (!s.shieldAbsorbed) this.shotBlast(s, s.x, s.y, hit);
     if (s.onLand) s.onLand(s);
     else if (this.onImpact) this.onImpact(s);
     s.done = true;
@@ -9535,9 +9537,10 @@ export class LandWorld {
       if (!t.dead && !t.spot) t.lastDamage = s.w.damageType;
       const lands = !s.ground && !s.expired && !t.dead && Math.hypot(t.x - s.ax, t.y - s.ay) <= t.hitRadius && !this.deflects(t, s);
       s.armorShare = lands ? db.damageMod(s.w.damageType, t.armor) : 1;
-      if (lands) this.hurt(t, this.shotDamage(s) * s.armorShare * this.absorbs(t, s), s.from, '', s.w.proj);
+      s.struck = lands ? t : null;
+      if (lands) this.hurt(t, this.shotDamage(s) * s.armorShare * this.absorbs(t, s), s.from, '', s.w.proj, s);
       else this.misses = (this.misses || 0) + 1;
-      this.shotBlast(s, s.ax, s.ay, lands ? t : null);
+      if (!s.shieldAbsorbed) this.shotBlast(s, s.ax, s.ay, s.struck);
       if (s.onLand) s.onLand(s);
       else if (this.onImpact) this.onImpact(s);
       s.done = true;

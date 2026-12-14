@@ -530,6 +530,29 @@ function shotDamage(proj, override) {
   return blast > 0 && proj.num('Projectile_Blast_Area_Range', 0) > 0 ? blast : 0;
 }
 
+function impactDetail(name) {
+  const type = db.type(name);
+  return type?.bool('Is_Decoration') ? type.num('No_Particle_Below_Detail_Level', 0) : -1;
+}
+
+function projectileEffects(projectile) {
+  if (projectile._fx) return projectile._fx;
+  const hit = projectile.str('Projectile_Object_Detonation_Particle');
+  const armored = projectile.str('Projectile_Object_Armor_Reduced_Detonation_Particle');
+  const shield = projectile.str('Projectile_Absorbed_By_Shields_Particle');
+  return (projectile._fx ??= {
+    hit: particleFile(hit),
+    armored: particleFile(armored),
+    shield: particleFile(shield),
+    hitDetail: impactDetail(hit),
+    armoredDetail: impactDetail(armored),
+    shieldDetail: impactDetail(shield),
+    endDetail: impactDetail(projectile.str('Projectile_Lifetime_Detonation_Particle')),
+    sound: projectile.str('Projectile_SFXEvent_Detonate'),
+    armoredSound: projectile.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor')
+  });
+}
+
 function destroyables(o) {
   let n = 0;
   for (const h of o.hardpoints) if (h.destroyable) n++;
@@ -3307,13 +3330,16 @@ export class World {
     this.recountPop();
   }
 
+  // A direct impact needs the armour multiplier for its particles and sound. A shield that takes
+  // the entire hit returns null. A hit stopped before reaching armour uses the ordinary effects.
   damage(target, amount, opts) {
     const hook = this.onUnitHit,
       from = opts && opts.from;
     if (!hook || !from || target.dead || inJump(target) || target.invulnerable || target.limbo) return this.applyDamage(target, amount, opts);
     const before = target.health + (target.shield || 0);
-    this.applyDamage(target, amount, opts);
+    const armor = this.applyDamage(target, amount, opts);
     hook(target, from, before - target.health - (target.shield || 0));
+    return armor;
   }
 
   applyDamage(
@@ -3414,8 +3440,8 @@ export class World {
         target.shieldAt.z = target.z;
       }
       if (!(k > 0) || d <= took) {
-        if (this.viewerSees(target)) this.fx.shieldHit(x, y, z, target, fx && fx.shield);
-        return;
+        if (!proj && this.viewerSees(target)) this.fx.shieldHit(x, y, z, target, fx && fx.shield);
+        return null; // A fully absorbed shot has a shield impact and no area blast.
       }
       amount = (d - took) / k;
     }
@@ -3431,7 +3457,8 @@ export class World {
       if (d <= drained) return;
       amount = (d - drained) / k;
     }
-    if (!hull) return;
+    const armorMod = db.damageMod(damageType, target.armor);
+    if (!hull) return armorMod;
     const before = target.healthFrac;
     if (target.player.human && !target.isStation && this.time - (target.lastAlarm ?? -99) > 30) {
       const alarm = target.type.str('SFXEvent_Unit_Under_Attack');
@@ -3440,22 +3467,18 @@ export class World {
         this.audio.playFor(target.player, alarm, target);
       }
     }
-    const armorMod = db.damageMod(damageType, target.armor);
-    let d = amount * armorMod;
-    // a hit the armour takes most of (three quarters of the damage or less gets through) shows the projectile's
-    // armour-reduced detonation instead, when it has one, as in the original game
-    const hitFx = fx && (armorMod <= ARMOR_REDUCED_HIT && fx.armored ? fx.armored : fx.hit);
-    if (this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), hitFx);
+    const d = amount * armorMod;
+    if (!proj && this.viewerSees(target)) this.fx.hit(x, y, z, Math.min(40, 6 + d * 0.5), fx && fx.hit);
     const part = hp && hp.unit === target ? hp.route : null;
     if (part && part.destroyable) {
-      if (!part.alive) return;
+      if (!part.alive) return armorMod;
       part.health -= d;
       if (part.health <= 0) {
         this.destroyHardpoint(target, part, attacker);
         if (target.hpDies && !target.hardpoints.some(h => h.destroyable && h.alive)) {
           target.health = 0;
           this.kill(target, attacker);
-          return;
+          return armorMod;
         }
       }
       this.damageProxies(target);
@@ -3468,6 +3491,7 @@ export class World {
         this.healthVoice(target, before, attacker);
       }
     }
+    return armorMod;
   }
 
   pullPools(u) {
@@ -6098,6 +6122,7 @@ export class World {
     }
     const len = Math.hypot(dx, dy, dz) || 1;
     const col = proj.vec('Projectile_Laser_Color', [255, 255, 255, 255]);
+    const customRender = (proj._cr ??= proj.num('Projectile_Custom_Render', 0));
     const homing = cat === CAT.MISSILE;
     const reach = ((opts && opts.range) || proj.num('Projectile_Max_Flight_Distance', 2000)) + (target.hitRadius || 0) + Math.abs(tp.z - z);
     const mult = shooter.bonus.damage * shooter.mods.damageDealt * (opts && opts.mult ? opts.mult : 1);
@@ -6142,13 +6167,9 @@ export class World {
       homing,
       turn: proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
       scan: proj.num('Projectile_Max_Scan_Range', 0),
-      width: proj.num('Projectile_Width', 3),
-      length: proj.num('Projectile_Length', 10),
-      fx: (proj._fx ||= {
-        hit: particleFile(proj.str('Projectile_Object_Detonation_Particle')),
-        armored: particleFile(proj.str('Projectile_Object_Armor_Reduced_Detonation_Particle')),
-        shield: particleFile(proj.str('Projectile_Absorbed_By_Shields_Particle'))
-      }),
+      width: proj.num('Projectile_Width', customRender ? 1 : 3),
+      length: proj.num('Projectile_Length', customRender ? 4 : 10),
+      fx: projectileEffects(proj),
       r: col[0] / 255,
       g: col[1] / 255,
       b: col[2] / 255,
@@ -6233,12 +6254,14 @@ export class World {
 
   launchPoint(proj, shooter, x, y, z, tx, ty, tz, { fuse = 0, lift = 0 } = {}) {
     if (!proj) return;
-    const speed = Math.max(fuse ? 0 : 60, proj.num('Max_Speed', 12) * LOGIC_FPS);
+    const stationary = fuse > 0 && categoryOf(proj) === CAT.STATIC_BOMB;
+    const speed = stationary ? 0 : Math.max(fuse ? 0 : 60, proj.num('Max_Speed', 12) * LOGIC_FPS);
     const dx = tx - x,
       dy = ty - y,
       dz = tz - z,
       len = Math.hypot(dx, dy, dz) || 1;
     const col = proj.vec('Projectile_Laser_Color', [255, 200, 120, 255]);
+    const customRender = (proj._cr ??= proj.num('Projectile_Custom_Render', 0));
     this.showProjectile({
       id: 0,
       def: proj,
@@ -6257,7 +6280,7 @@ export class World {
       point: fuse ? null : { x: tx, y: ty, z: tz },
       fuse,
       fall: 0,
-      cat: fuse ? CAT.CLUSTER_BOMB : -1,
+      cat: stationary ? CAT.STATIC_BOMB : fuse ? CAT.CLUSTER_BOMB : -1,
       flown: 0,
       reach: fuse ? (proj.num('Projectile_Max_Flight_Distance', 0) || Infinity) + Math.abs(z + lift - tz) : len + 50,
       team: shooter.player.team,
@@ -6270,16 +6293,12 @@ export class World {
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
       homing: false,
       turn: 0,
-      width: proj.num('Projectile_Width', 4),
-      length: proj.num('Projectile_Length', 10),
+      width: proj.num('Projectile_Width', customRender ? 1 : 4),
+      length: proj.num('Projectile_Length', customRender ? 4 : 10),
       blastRange: proj.num('Projectile_Blast_Area_Range', 0),
       blastDamage: proj.num('Projectile_Blast_Area_Damage', 0),
       ion: 0,
-      fx: (proj._fx ||= {
-        hit: particleFile(proj.str('Projectile_Object_Detonation_Particle')),
-        armored: particleFile(proj.str('Projectile_Object_Armor_Reduced_Detonation_Particle')),
-        shield: particleFile(proj.str('Projectile_Absorbed_By_Shields_Particle'))
-      }),
+      fx: projectileEffects(proj),
       r: col[0] / 255,
       g: col[1] / 255,
       b: col[2] / 255,
@@ -6436,8 +6455,18 @@ export class World {
     this.timers.push({ at: this.time + seconds, fn });
   }
 
-  beam(a, b, color, width, bone = null, kind = '') {
-    this.beams.push({ a, b, color, until: this.time + 0.06, width, bone, kind });
+  beam(a, b, color, width, bone = null, kind = '', age = 0) {
+    // A continuous beam has one strip even when consecutive ticks overlap.
+    if (kind) {
+      const current = this.beams.find(beam => beam.kind === kind && beam.a === a);
+      if (current) {
+        current.b = b;
+        current.age = age;
+        current.until = this.time + 0.06;
+        return;
+      }
+    }
+    this.beams.push({ a, b, color, until: this.time + 0.06, width, bone, kind, age });
   }
 
   useAbility(e, kind, on = true, target = null, approach = false) {
@@ -6649,7 +6678,7 @@ export class World {
         }
         p.flown += step;
       }
-      if (keep) {
+      if (keep && p.cat !== CAT.STATIC_BOMB) {
         const struck = this.shotStrike(p.team, x0, y0, z0, p.x, p.y, p.z, step);
         if (struck >= 0) {
           this.shotStruck(p, struck, x0, y0, z0);
@@ -6734,7 +6763,29 @@ export class World {
     return hit;
   }
 
-  // Deals the hit shotStrike found for this shot, flown from (x0, y0, z0) to where it is now.
+  // Only the direct impact chooses particles and sound. Splash damage can reach many additional parts.
+  projectileImpact(shot, target, armor, x, y, z) {
+    const absorbed = armor === null;
+    const reduced = !absorbed && armor <= ARMOR_REDUCED_HIT;
+    const effects = shot.fx;
+    if (this.viewerSees(target)) {
+      if (absorbed) {
+        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail);
+      } else {
+        const armored = reduced && effects.armored;
+        const file = armored || effects.hit;
+        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail);
+      }
+      const extra = absorbed
+        ? (target.type._shieldHits ??= target.type.list('Shield_Hit_Particles').map(particleFile))
+        : (target.type._damageHits ??= target.type.list('Damage_Hit_Particles').map(particleFile));
+      const particle = extra.length > 1 ? extra[Math.floor(Math.random() * extra.length)] : extra[0];
+      if (particle) this.fx.made?.(particle, x, y, z);
+    }
+    const sound = (reduced && effects.armoredSound) || effects.sound;
+    if (sound && this.audible(x, y, shot.owner)) this.audio.play(sound, x, y);
+  }
+
   shotStruck(p, struck, x0, y0, z0) {
     const hit = this._hitters[struck],
       ht = this.strikeAlong,
@@ -6743,7 +6794,7 @@ export class World {
       hy = y0 + (p.y - y0) * ht,
       hz = z0 + (p.z - z0) * ht;
     const hp = p.target === hit && p.targetHp ? p.targetHp : hitPart;
-    this.damage(hit, p.damage, {
+    const armor = this.damage(hit, p.damage, {
       damageType: p.damageType,
       hp,
       attacker: p.owner,
@@ -6753,11 +6804,11 @@ export class World {
       x: hx,
       y: hy,
       z: hz,
-      fx: p.fx,
       proj: p.def
     });
+    this.projectileImpact(p, hit, armor, hx, hy, hz);
     if (p.def.bool('Projectile_Ion_Stun_On_Detonation')) this.ionHit(p, hit, hx, hy);
-    if (p.blastRange > 0 && p.blastDamage > 0)
+    if (armor !== null && p.blastRange > 0 && p.blastDamage > 0)
       this.areaDamage(hx, hy, p.blastRange, p.blastDamage * p.mult, p.damageType, p.owner, {
         shields: p.shields,
         hull: p.hull,
@@ -6788,7 +6839,10 @@ export class World {
       if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y);
     }
     if (!keep && p.reach !== undefined && !p.hitDone) {
-      if (p.end && !p.hidden) this.fx.hit(p.x, p.y, p.z, 8, p.end);
+      if (p.end && !p.hidden) {
+        this.fx.hit(p.x, p.y, p.z, 8, p.end, p.fx.endDetail);
+        if (p.fx.sound && this.audible(p.x, p.y, p.owner)) this.audio.play(p.fx.sound, p.x, p.y);
+      }
       if (p.blastRange > 0 && p.blastDamage > 0)
         this.areaDamage(p.x, p.y, p.blastRange, p.blastDamage * p.mult, p.damageType, p.owner, {
           shields: p.shields,
@@ -6809,6 +6863,7 @@ export class World {
       !made.homing &&
       !made.path &&
       made.cat !== CAT.BOMB &&
+      made.cat !== CAT.STATIC_BOMB &&
       made.cat !== CAT.CLUSTER_BOMB &&
       !(made.cat === CAT.DEFAULT && made.def.bool('Explode_When_Reached_Target_Radius', false));
     const shot = new Shot(this.shotStore(), made, plain ? SHOT_PLAIN : SHOT_GENERAL),

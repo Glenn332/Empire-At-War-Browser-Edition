@@ -165,10 +165,10 @@ export class Decals {
     );
   }
 
-  surface(group, x, y, heading = 0) {
+  surface(group, x, y, heading = 0, kind = null) {
     const g = this.world.tables && this.world.tables.surface.get(String(group || '').toUpperCase());
     if (!g) return null;
-    const e = g.get(groundKind(this.world, x, y)) || g.get('default');
+    const e = g.get(kind ?? groundKind(this.world, x, y)) || g.get('default');
     if (e && e.decal) this.stamp(e.decal, x, y, heading);
     return e || null;
   }
