@@ -70,6 +70,8 @@ const wall = new THREE.Raycaster(
 );
 assert.ok(wall.intersectObject(bay.entrance, true).length, 'continuous floor between the openings');
 const deck = bay.entrance.children[0].geometry;
+assert.equal(deck.attributes.uv.count, deck.attributes.position.count);
+assert.ok(deck.attributes.uv.array.every(value => value >= 0 && value <= 1));
 deck.computeBoundingBox();
 assert.ok(deck.boundingBox.min.z < -3, 'room for the side pads and approach');
 assert.ok(bay.entrance.children[0].material.userData.bayPortal);

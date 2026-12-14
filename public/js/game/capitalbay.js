@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shipFinish, panelUV } from './shipfinish.js';
 import { db, spawnList } from '../gamedata.js';
 import { loadModel } from '../model.js';
 import { portalMaterial, containmentMaterial } from './bayportal.js';
@@ -327,22 +328,7 @@ function containmentGeometry(depth) {
 const decks = new Map();
 function deckMaterial(through) {
   if (decks.has(through)) return decks.get(through);
-  const size = 128;
-  const pixels = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      const seam = x < 2 || y < 2 || (x === 65 && y < 64) || (y === 64 && x > 64);
-      const vent = x > 72 && x < 119 && y > 10 && y < 28 && y % 4 < 2;
-      const value = seam || vent ? 118 : 226 + (((x * 331) ^ (y * 113)) % 29);
-      pixels.set([value, value, value, 255], (x + y * size) * 4);
-    }
-  const map = new THREE.DataTexture(pixels, size, size);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.generateMipmaps = true;
-  map.minFilter = THREE.LinearMipmapLinearFilter;
-  map.magFilter = THREE.LinearFilter;
-  map.needsUpdate = true;
-  const deck = portalMaterial(map, through);
+  const deck = portalMaterial(shipFinish(), through);
   decks.set(through, deck);
   return deck;
 }
@@ -351,15 +337,21 @@ function bayLining(seams, passage) {
   const vertices = [],
     colors = [],
     coordinates = [];
-  function panel(first, second, third, fourth, color, intensity = 1) {
+  function panel(first, second, third, fourth, color, intensity = 1, tile = 'plain') {
     const tint = new THREE.Color(color).multiplyScalar(intensity);
-    const width = Math.hypot(...second.map((value, index) => value - first[index])) * 6;
-    const height = Math.hypot(...fourth.map((value, index) => value - first[index])) * 6;
     for (const point of [first, second, third, first, third, fourth]) {
       vertices.push(...point);
       colors.push(tint.r, tint.g, tint.b);
     }
-    coordinates.push(0.1, 0.1, width + 0.1, 0.1, width + 0.1, height + 0.1, 0.1, 0.1, width + 0.1, height + 0.1, 0.1, height + 0.1);
+    for (const [u, v] of [
+      [0, 1],
+      [1, 1],
+      [1, 0],
+      [0, 1],
+      [1, 0],
+      [0, 0]
+    ])
+      panelUV(coordinates, tile, u, v);
   }
   function face(x, y, z, width, height, color, intensity) {
     panel(
@@ -371,10 +363,10 @@ function bayLining(seams, passage) {
       intensity
     );
   }
-  function deckStrip(x, y, front, rear, width, color, intensity) {
-    panel([x - width / 2, y, front], [x + width / 2, y, front], [x + width / 2, y, rear], [x - width / 2, y, rear], color, intensity);
+  function deckStrip(x, y, front, rear, width, color, intensity, tile) {
+    panel([x - width / 2, y, front], [x + width / 2, y, front], [x + width / 2, y, rear], [x - width / 2, y, rear], color, intensity, tile);
   }
-  function ring(front, outer, rear, inner, color) {
+  function ring(front, outer, rear, inner, color, tile) {
     for (let i = 0; i < outline.length; i++) {
       const first = outline[i],
         second = outline[(i + 1) % outline.length];
@@ -385,7 +377,8 @@ function bayLining(seams, passage) {
         at(second, inner, rear),
         at(first, inner, rear),
         color,
-        i === 0 ? 1.2 : i === 4 ? 0.54 : 0.8
+        i === 0 ? 1.2 : i === 4 ? 0.72 : 0.9,
+        tile
       );
     }
   }
@@ -406,23 +399,52 @@ function bayLining(seams, passage) {
     for (let i = -6; i <= 6; i++) face(i * 0.115, -0.428, at(0.022), 0.07, 0.014, 0xffb450, 1.8);
   }
   const length = passage || 3.6;
-  const end = passage ? -length + 0.105 : -length;
+  const liningLength = length - (passage ? 0.21 : 0.105);
   frame(0, -1);
   if (passage) frame(-length, 1);
-  ring(-0.105, 0.92, end, 0.92, 0x536378);
-  const intervals = Math.min(36, Math.round((length - 0.4) / 0.49));
-  for (let index = 0; index <= intervals; index++) {
-    const depth = -0.16 - (index * (length - 0.36)) / intervals;
-    ring(depth, 0.924, depth, 0.88, 0x667587);
-    ring(depth, 0.88, depth - 0.025, 0.88, 0x17202b);
-    ring(depth - 0.025, 0.88, depth - 0.025, 0.924, 0x394659);
+  // The wall detail stays outside the walkable deck. The chamfers and
+  // overhead service tracks stop short of the through-flight clearance.
+  function wall(x, bottom, top, front, rear, color, tile) {
+    if (x > 0) [front, rear] = [rear, front];
+    panel([x, bottom, front], [x, bottom, rear], [x, top, rear], [x, top, front], color, 1, tile);
+  }
+  const intervals = Math.max(2, Math.min(48, Math.round(liningLength / 0.62)));
+  const step = liningLength / intervals;
+  for (let index = 0; index < intervals; index++) {
+    const front = -0.105 - index * step;
+    const rear = front - step;
+    ring(front, 0.92, rear, 0.92, 0xbcc0c3, 'armour');
+    ring(front, 0.923, front, 0.875, 0x93989e, 'trim');
+    ring(front, 0.875, front - 0.028, 0.875, 0x484c52);
+    ring(front - 0.028, 0.875, front - 0.028, 0.923, 0x82858a, 'trim');
+    deckStrip(0, 0.394, front, rear, 0.76, 0xa0a5ac, 1, 'rib');
     for (const side of [-1, 1]) {
-      face(side * 0.83, 0.31, depth + 0.003, 0.085, 0.026, 0xffac46, 2);
-      face(side * 0.897, 0.04, depth + 0.003, 0.014, 0.36, 0xc0eaff, 2);
-    }
-    for (let i = -2; i <= 2; i++) {
-      deckStrip(i * 0.28, 0.398, depth, depth - 0.082, 0.21, 0xcbeaff, 2);
-      face(i * 0.28, 0.4, depth + 0.002, 0.21, 0.014, 0xcbeaff, 2);
+      const x = side * 0.914;
+      const service = index % 4 === 0;
+      wall(x, -0.3, 0.287, front - 0.028, rear, service ? 0xe2e1d8 : 0xb6b8bf, service ? 'hatch' : 'wall');
+      wall(side * 0.908, -0.39, -0.27, front - 0.028, rear, 0x9ca5ae, 'machinery');
+      wall(side * 0.909, 0.21, 0.311, front - 0.028, rear, 0x858a8d, 'trim');
+      wall(side * 0.906, 0.121, 0.199, front - 0.028, rear, 0x9f4333, 'armour');
+      if (index === 1 || index === intervals - 2) {
+        wall(side * 0.903, -0.015, 0.204, front - step * 0.32, rear + step * 0.32, 0xffffff, 'stencil');
+      } else if (!service) {
+        wall(side * 0.904, -0.016, 0.098, front - step * 0.28, rear + step * 0.28, 0x777e87, 'rack');
+      }
+      // Sloping equipment lockers and illuminated maintenance rails.
+      const offset = side * 0.78;
+      panel([x, 0.31, front - 0.028], [x, 0.31, rear], [offset, 0.396, rear], [offset, 0.396, front - 0.028], 0xc6c7cb, 1, 'machinery');
+      deckStrip(side * 0.601, 0.39, front, rear, 0.424, 0xb9c1cd, 1, 'armour');
+      deckStrip(side * 0.54, 0.386, front, rear, 0.149, 0x252730);
+      for (let i = 0; i < 4; i++) {
+        const z = front - step * (0.095 + i * 0.216);
+        deckStrip(side * 0.54, 0.38, z, z - step * 0.184, 0.086, 0xffefd6, 1.37);
+      }
+      deckStrip(side * 0.27, 0.388, front, rear, 0.048, 0x30333a);
+      deckStrip(side * 0.27, 0.381, front - 0.04, rear + 0.04, 0.018, 0xc3d3ec, 1.3);
+      for (const depth of [front + 0.002, front - 0.03]) {
+        face(side * 0.848, 0.294, depth, 0.07, 0.032, 0xfab158, 1.32);
+        for (let i = 0; i < 4; i++) face(side * 0.897, 0.186 - i * 0.099, depth, 0.014, 0.073, 0xe3edff, 1.4);
+      }
     }
   }
   if (!passage) {
@@ -443,21 +465,30 @@ function bayLining(seams, passage) {
     }
     face(0, 0.205, -3.56, 0.84, 0.018, 0xe3f6ff, 2);
   }
-  deckStrip(0, -0.396, -0.107, end, 1.58, 0x75849a);
-  deckStrip(0, -0.395, -0.108, end, 0.72, 0x4c5c71);
-  for (const side of [-1, 1]) {
-    deckStrip(side * 0.34, -0.393, -0.109, end, 0.012, 0xffbc53);
-    deckStrip(side * 0.38, -0.393, -0.109, end, 0.038, 0x202c3d);
-    for (let depth = -0.11; depth - 0.065 > end; depth -= 0.132) {
-      deckStrip(side * 0.38, -0.391, depth, depth - 0.065, 0.018, 0xd3faff, 2);
+  const panels = Math.ceil(liningLength / 0.4);
+  const panelLength = liningLength / panels;
+  for (let i = 0; i < panels; i++) {
+    const front = -0.105 - i * panelLength,
+      rear = front - panelLength;
+    for (const side of [-1, 1]) {
+      deckStrip(side * 0.605, -0.396, front, rear, 0.39, 0xc5c7c9, 1, 'armour');
+      deckStrip(side * 0.175, -0.395, front, rear, 0.35, 0xabb0b8, 1, 'floor');
+      deckStrip(side * 0.383, -0.395, front, rear, 0.065, 0xa5abb2, 1, 'grate');
+      deckStrip(side * 0.341, -0.393, front, rear, 0.013, 0xffbc53, 1, 'armour');
+      deckStrip(side * 0.319, -0.392, front - 0.052, front - 0.136, 0.007, 0xf9eed2, 1.15);
     }
-    const pads = passage ? parkingCenters(length).flatMap(center => [center + 0.64, center, center - 0.64]) : [-0.85, -1.83, -2.81];
-    for (const depth of pads) {
-      deckStrip(side * 0.606, -0.392, depth + 0.22, depth - 0.22, 0.36, 0x303b47);
-      for (const edge of [-1, 1]) deckStrip(side * 0.606, -0.39, depth + edge * 0.22, depth + edge * 0.22 - 0.02, 0.34, 0xffca70);
-    }
+    deckStrip(0, -0.392, front - 0.08, front - 0.249, 0.012, 0xf8e8c4, 1, 'armour');
   }
-  for (let depth = -0.15; depth - 0.14 > end; depth -= 0.3) deckStrip(0, -0.392, depth, depth - 0.14, 0.016, 0xe8ecf1);
+  const pads = passage ? parkingCenters(length).flatMap(center => [center + 0.64, center, center - 0.64]) : [-0.85, -1.83, -2.81];
+  for (const side of [-1, 1])
+    for (const depth of pads) {
+      deckStrip(side * 0.606, -0.392, depth + 0.22, depth - 0.22, 0.36, 0x828992, 1, 'armour');
+      for (const edge of [-1, 1]) {
+        const line = depth + edge * 0.21;
+        deckStrip(side * 0.606, -0.391, line + 0.016, line - 0.016, 0.35, 0xffd88a, 1.3, 'hazard');
+        deckStrip(side * 0.606 + edge * 0.17, -0.391, depth + 0.19, depth - 0.19, 0.008, 0xe5cc90);
+      }
+    }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('aColor', new THREE.Float32BufferAttribute(colors, 3));

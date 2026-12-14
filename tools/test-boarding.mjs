@@ -56,6 +56,9 @@ for (const count of [1, 2, 3]) {
   const room = buildRoom(plan);
   assert.ok(room.geometry.attributes.position.array.every(Number.isFinite));
   assert.equal(room.geometry.attributes.uv.count, room.geometry.attributes.position.count);
+  assert.ok(room.geometry.attributes.uv.array.every(value => value >= 0 && value <= 1));
+  assert.equal(room.geometry.attributes.color.count, room.geometry.attributes.position.count);
+  assert.ok(room.geometry.attributes.color.array.every(Number.isFinite));
   disposeRoom(room);
   const actor = { x: 0, y: 0 };
   moveInside(plan, actor, 0, 20);

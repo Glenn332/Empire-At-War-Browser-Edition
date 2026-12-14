@@ -295,6 +295,32 @@ struct VOut {
   });
 }
 
+const compartment = simple({
+  name: 'compartment',
+  match: material => !!material.userData?.compartment,
+  textures: ['map'],
+  vertex: () => [
+    ['position', 3, 0],
+    ['uv', 2, 1],
+    ['color', 3, 2]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) tint: vec3f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) tint: vec3f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0));
+  o.uv = i.uv;
+  o.tint = i.tint;
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  return vec4f(textureSample(mapT, mapS, v.uv).rgb * v.tint, 1.0);
+}`
+});
+
+compartment.textures = material => [material.map];
+
 const bayField = simple({
   name: 'bayField',
   match: material => !!material.userData?.bayField,
@@ -318,4 +344,4 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f }
 }`
 });
 
-families.push(bayField, bayProgram(true), bayProgram(false), sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
+families.push(compartment, bayField, bayProgram(true), bayProgram(false), sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
