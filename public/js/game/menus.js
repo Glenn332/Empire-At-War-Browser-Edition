@@ -16,6 +16,7 @@ import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
+import { rawMouseInput, setRawMouseInput } from './rawmouse.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
@@ -1104,6 +1105,7 @@ export class Menus {
     // the desktop app's VSync sits under Widescreen, as Capture the mouse sits under Windowed Mode
     const extra = [
       ...(win ? [checkBox('IDC_FULLSCREEN_MOUSE_CAPTURE', win.x, win.y + 22, win.w + 40, win.h)] : []),
+      ...(win ? [checkBox('IDC_RAW_MOUSE_INPUT', win.x, win.y + 44, win.w + 40, win.h)] : []),
       ...(vsync && wide ? [checkBox('IDC_APP_VSYNC', wide.x, wide.y + 22, wide.w, wide.h)] : [])
     ];
     const dlg = await this.push('IDD_VIDEO_OPTIONS_DIALOG', extra.length ? { extra } : undefined);
@@ -1111,7 +1113,11 @@ export class Menus {
     if (vsync && wide) this.appVsyncBox(dlg, vsync);
     const was = { ...gfx },
       wasCapture = fullscreenCapture(),
+      wasRawInput = rawMouseInput(),
       wasHardware = hardwareMouse();
+    dlg.setText('IDC_RAW_MOUSE_INPUT', 'Raw Mouse Input');
+    const rawInputBox = dlg.ctl('IDC_RAW_MOUSE_INPUT');
+    if (rawInputBox) rawInputBox.title = 'Use mouse movement without system acceleration in land and space Battlefront when supported. Takes effect the next time the game captures the mouse.';
     dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', 'Capture the mouse');
     const captureBox = dlg.ctl('IDC_FULLSCREEN_MOUSE_CAPTURE');
     if (captureBox) captureBox.title = FULLSCREEN_MOUSE_TIP;
@@ -1197,6 +1203,7 @@ export class Menus {
           apply();
         });
       dlg.check('IDC_FULLSCREEN_MOUSE_CAPTURE', fullscreenCapture(), setFullscreenCapture);
+      dlg.check('IDC_RAW_MOUSE_INPUT', rawMouseInput(), setRawMouseInput);
       dlg.check('IDC_HARDWARE_MOUSE', hardwareMouse(), setHardwareMouse);
       dlg.check('IDC_VSYNC_ENABLED', frameCap() > 0, on => {
         gfx.fpsCap = on ? 60 : 0;
@@ -1220,6 +1227,7 @@ export class Menus {
       Object.assign(gfx, was);
       apply();
       if (fullscreenCapture() !== wasCapture) setFullscreenCapture(wasCapture);
+      if (rawMouseInput() !== wasRawInput) setRawMouseInput(wasRawInput);
       if (hardwareMouse() !== wasHardware) setHardwareMouse(wasHardware);
       this.pop();
     });

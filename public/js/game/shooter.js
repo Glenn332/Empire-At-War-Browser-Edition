@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lockBattlefrontMouse } from './rawmouse.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker } from './land.js';
@@ -8401,8 +8402,7 @@ export class Shooter {
   }
 
   lock() {
-    const c = this.canvas();
-    if (document.pointerLockElement !== c) c.requestPointerLock?.()?.catch?.(() => {});
+    lockBattlefrontMouse(this.canvas());
   }
 
   input() {

@@ -1440,7 +1440,7 @@ const GROUPS = [
       [
         'Mouse kept in the game window (desktop app, our own)',
         D,
-        'the Capture the mouse option, off by default, keeps the cursor inside the game window in the desktop app, windowed or fullscreen, for players with several screens; Alt+Tab frees it. Browsers cannot confine the cursor in a window, so there it only applies in fullscreen'
+        'the Capture the mouse option, off by default, keeps the cursor inside the game window in the desktop app, windowed or fullscreen, for players with several screens; Alt+Tab frees it. Browsers cannot confine the cursor in a window, so there it only applies in fullscreen. Raw Mouse Input in Video Options lets land and space Battlefront request mouse movement without system acceleration on the next capture, off by default with regular capture on unsupported systems'
       ],
       [
         'Galactic interface and droid log',
