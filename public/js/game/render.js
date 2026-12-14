@@ -2110,8 +2110,9 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = 1 / p.speed;
         const look = this.shotModels.lookOf(p.def);
-        if (p.fxs === null) p.fxs = look && look.proxies.length ? this.startShotFx(p, look) : NO_FX;
         if (look) {
+          // A first salvo can already be in flight while its model and exhaust particles load.
+          if (p.fxs === null) p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
           if (look.parts.length) this.shotModels.add(this.shotModels.partsAt(look, p.age || 0), p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);

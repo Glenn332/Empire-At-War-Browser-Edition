@@ -20,6 +20,7 @@ const THREE = await import('../public/vendor/three/build/three.module.js');
 const { db, loadGameData, ObjType } = await import('../public/js/gamedata.js');
 await loadGameData();
 const S = await import('../public/js/game/sim.js');
+const { pathAt } = await import('../public/js/game/projflight.js');
 const { loadMap } = await import('../public/js/ted.js');
 const { preloadModels } = await import('../public/js/model.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
@@ -357,6 +358,36 @@ const bolt = T('Proj_Ship_Turbolaser_Green');
     gun.target = target;
     world.fireHardpoint(ship, gun);
     assert.equal(world.projectiles[1].def, gun.proj);
+
+    // Turn the ship away from the target. Each tube points out from the hull and slightly up.
+    const rocket = new ObjType('Projectile', 'Test_Broadside_Rocket');
+    rocket.parent = homing;
+    rocket.props.set('projectile_category', ['ROCKET']);
+    rocket.props.set('projectile_rocket_straight_distance', ['100']);
+    rocket.props.set('projectile_rocket_curve_distance', ['800']);
+    rocket.props.set('projectile_max_flight_distance', ['2000']);
+    rocket.props.set('explode_when_reached_target_radius', ['Yes']);
+    ship.heading = Math.PI / 2;
+    ship.weapon.proj = rocket;
+    ship.weapon.range = 300;
+    ship.weapon.fixed = -1;
+    ship.weapon.muzzleIndex = 0;
+    ship.weapon.muzzles = [-1, 1].map(side => ({ x: 10, y: side * 20, z: 5, ax: 0, ay: side * 4, az: 3 }));
+    for (const side of [-1, 1]) {
+      world.fireUnitWeapon(ship, ship.weapon, target);
+      const shot = world.projectiles.at(-1);
+      near(shot.x, -side * 20, 'tube rotates with the ship');
+      near(shot.y, 10, 'tube stays on the hull');
+      const turn = {};
+      pathAt(turn, shot.path, shot.path.seg[0]);
+      near(turn.x, shot.x - side * 80, 'outward leg follows the normalized tube axis');
+      near(turn.z, shot.z + 60, 'launch preserves tube elevation');
+      const end = {};
+      pathAt(end, shot.path, shot.path.total);
+      near(end.x, shot.aim.x, 'rocket curves back to its target');
+      near(end.y, shot.aim.y, 'rocket reaches its aim point');
+      assert(shot.reach >= shot.path.total, 'the targeting range does not cut the curve short');
+    }
   }
   const flight = (jam, atHound) => {
     const { w, empire, rebel, run } = battle(6);

@@ -450,7 +450,7 @@ const castsShadow = m => {
 // A point given in a unit's own frame (forward, left, up) placed in the world where the drawn model has it: leaned
 // by the unit's bank, tilted by its pitch, then turned to the heading (the unit's own heading unless one is given).
 // Hardpoints fire from here and are hit here, so a banking ship's guns stay on its hull.
-export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading) {
+export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading, origin = unit) {
   const roll = unit.roll || 0,
     pitch = unit.pitch || 0;
   if (roll) {
@@ -467,11 +467,11 @@ export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading
     up = forward * sinPitch + up * cosPitch;
     forward = tilted;
   }
-  const c = Math.cos(heading),
-    s = Math.sin(heading);
-  out.x = unit.x + c * forward - s * left;
-  out.y = unit.y + s * forward + c * left;
-  out.z = (unit.z || 0) + up;
+  const cosine = Math.cos(heading),
+    sine = Math.sin(heading);
+  out.x = origin.x + cosine * forward - sine * left;
+  out.y = origin.y + sine * forward + cosine * left;
+  out.z = (origin.z || 0) + up;
   return out;
 }
 
@@ -1512,8 +1512,8 @@ export class Unit {
   }
 
   localOf(bone) {
-    const e = this.modelMatrix(bone, _m1).elements;
-    return { x: -e[13] * this.scale, y: e[12] * this.scale, z: e[14] * this.scale, ax: -e[1], ay: e[0] };
+    const matrix = this.modelMatrix(bone, _m1).elements;
+    return { x: -matrix[13] * this.scale, y: matrix[12] * this.scale, z: matrix[14] * this.scale, ax: -matrix[1], ay: matrix[0], az: matrix[2] };
   }
 
   proxyBasis(proxy) {
@@ -5695,67 +5695,64 @@ export class World {
     }
   }
 
-  updateTurret(u, dt) {
-    const w = u.weapon;
-    let t = u.target && !u.target.dead ? u.target : null;
-    const reach = tt => (w.range + tt.hitRadius) ** 2;
-    if (t && dist2(u, t) > reach(t)) t = null;
-    if (!t && !u.noOpportunity) {
-      let bd = Infinity;
-      for (const o of u.enemies) {
-        if (o.dead) continue;
-        const d = dist2(u, o);
-        if (d < bd && d <= reach(o)) {
-          bd = d;
-          t = o;
+  updateTurret(unit, elapsed) {
+    const weapon = unit.weapon;
+    let target = unit.target && !unit.target.dead ? unit.target : null;
+    const reach = enemy => (weapon.range + enemy.hitRadius) ** 2;
+    if (target && dist2(unit, target) > reach(target)) target = null;
+    if (!target && !unit.noOpportunity) {
+      let nearest = Infinity;
+      for (const enemy of unit.enemies) {
+        if (enemy.dead) continue;
+        const distance = dist2(unit, enemy);
+        if (distance < nearest && distance <= reach(enemy)) {
+          nearest = distance;
+          target = enemy;
         }
       }
     }
-    if (t) u.aim = Math.atan2(t.y - u.y, t.x - u.x);
-    if (w.pulsesLeft > 0) {
-      w.pulseTimer -= dt;
-      if (w.pulseTimer <= 0) {
-        if (t) {
-          if (!this.canShoot(u, w)) return;
-          const m = (w.fixed >= 0 ? w.muzzles[w.fixed] : w.muzzles.length ? w.muzzles[w.muzzleIndex++ % w.muzzles.length] : null) || {
-            x: 0,
-            y: 0,
-            z: u.height * 0.5
-          };
-          const c = Math.cos(u.aim),
-            s = Math.sin(u.aim);
-          const x = u.x + c * m.x - s * m.y,
-            y = u.y + s * m.x + c * m.y,
-            z = u.z + m.z;
-          if (
-            this.launch(
-              w.proj,
-              u,
-              t,
-              null,
-              x,
-              y,
-              z,
-              w.damageType,
-              w.inaccuracy,
-              (w.forward ??= u.type.bool('Fires_Forward')) ? { range: w.range, forward: u.heading, damage: w.damage } : { range: w.range, damage: w.damage }
-            )
-          )
-            this.spendShot(u, w);
-          const sfx = fireSound(u.type, w.proj);
-          if (sfx && w.pulsesLeft === w.pulses && this.viewerSees(u)) this.audio.play(sfx, x, y);
-        }
-        w.pulsesLeft--;
-        w.pulseTimer = w.pulseDelay;
-        if (!w.pulsesLeft) w.cooldown = (w.recharge * u.mods.weaponDelay) / u.bonus.fireRate;
+    if (target) unit.aim = Math.atan2(target.y - unit.y, target.x - unit.x);
+    if (weapon.pulsesLeft > 0) {
+      weapon.pulseTimer -= elapsed;
+      if (weapon.pulseTimer > 0) return;
+      if (target) {
+        if (!this.canShoot(unit, weapon)) return;
+        this.fireUnitWeapon(unit, weapon, target);
       }
+      weapon.pulsesLeft--;
+      weapon.pulseTimer = weapon.pulseDelay;
+      if (!weapon.pulsesLeft) weapon.cooldown = (weapon.recharge * unit.mods.weaponDelay) / unit.bonus.fireRate;
       return;
     }
-    w.cooldown -= dt;
-    if (w.cooldown <= 0 && t && this.canShoot(u, w)) {
-      w.pulsesLeft = w.pulses;
-      w.pulseTimer = 0;
+    weapon.cooldown -= elapsed;
+    if (weapon.cooldown <= 0 && target && this.canShoot(unit, weapon)) {
+      weapon.pulsesLeft = weapon.pulses;
+      weapon.pulseTimer = 0;
     }
+  }
+
+  fireUnitWeapon(unit, weapon, target) {
+    const { muzzles, fixed, proj: projectile } = weapon;
+    const index = fixed >= 0 ? fixed : muzzles.length ? weapon.muzzleIndex++ % muzzles.length : -1;
+    const muzzle = muzzles[index] || { x: 0, y: 0, z: unit.height * 0.5 };
+    const category = categoryOf(projectile);
+    const options = { range: weapon.range, damage: weapon.damage };
+    if (category === CAT.ROCKET || category === CAT.MPTL_ROCKET) {
+      placeOnUnit(unit, muzzle.x, muzzle.y, muzzle.z, _firePoint);
+      options.rocketMuzzle = muzzle;
+      // The flight around the hull can be longer than the targeting range.
+      options.range = projectile.num('Projectile_Max_Flight_Distance', weapon.range);
+    } else {
+      const cosine = Math.cos(unit.aim), sine = Math.sin(unit.aim);
+      _firePoint.x = unit.x + cosine * muzzle.x - sine * muzzle.y;
+      _firePoint.y = unit.y + sine * muzzle.x + cosine * muzzle.y;
+      _firePoint.z = unit.z + muzzle.z;
+      if ((weapon.forward ??= unit.type.bool('Fires_Forward'))) options.forward = unit.heading;
+    }
+    const { x, y, z } = _firePoint;
+    if (this.launch(projectile, unit, target, null, x, y, z, weapon.damageType, weapon.inaccuracy, options)) this.spendShot(unit, weapon);
+    const sound = fireSound(unit.type, projectile);
+    if (sound && weapon.pulsesLeft === weapon.pulses && this.viewerSees(unit)) this.audio.play(sound, x, y);
   }
 
   canShoot(u, w) {
@@ -6105,7 +6102,14 @@ export class World {
       dy = Math.sin(shooter.heading || 0);
       dz = 0;
     }
-    if (opts && opts.forward !== undefined) {
+    if (opts?.rocketMuzzle) {
+      // The muzzle X axis sets the first leg. The spline still ends at the target.
+      const muzzle = opts.rocketMuzzle;
+      const direction = placeOnUnit(shooter, muzzle.ax ?? 1, muzzle.ay ?? 0, muzzle.az ?? 0, _p5, shooter.heading, _origin);
+      dx = direction.x;
+      dy = direction.y;
+      dz = direction.z;
+    } else if (opts && opts.forward !== undefined) {
       dx = Math.cos(opts.forward);
       dy = Math.sin(opts.forward);
       dz = 0;
