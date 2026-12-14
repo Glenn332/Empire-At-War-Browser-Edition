@@ -32,7 +32,7 @@ import { VictoryNotice } from './victorynotice.js';
 import { TacticalPauseShell } from './pauseshell.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
-import { landBarWidth } from './healthbars.js';
+import { landBarWidth, showsHealthBar } from './healthbars.js';
 import { grabBarArt, grabIconSize, GrabIconStamps, ICON_MODE } from './grabicon.js';
 // The bar over a squad of soldiers, its thickness, and how fast bars grow as the camera closes in: measured on the
 // original game's bars at two zoom levels (our own fit).
@@ -5434,7 +5434,7 @@ export class LandGame {
         thick = barThickness(grow),
         wd = Math.round(landBarWidth(u) * grow),
         f = Math.max(0, u.health / u.maxHealth);
-      healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
+      if (showsHealthBar(u, u.squad.selected, u === hovered)) healthBar(s[0], s[1], wd, thick, f, barColor(u, f));
       if (u.maxShield) {
         const shieldThick = Math.max(2, Math.round(2 * grow));
         const left = Math.round(s[0] - wd / 2),

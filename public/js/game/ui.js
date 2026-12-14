@@ -27,7 +27,7 @@ import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
-import { spaceBarWidth } from './healthbars.js';
+import { showsHealthBar } from './healthbars.js';
 import { grabBarArt, grabIconSize, grabHealthWidth, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
@@ -2011,10 +2011,8 @@ export class UI {
         const w = Math.round(overlayBarWidth(s, hasIcon, r, size, grabHealth)),
           x = Math.round(p.x - w / 2),
           y = Math.round(hasIcon ? p.y + size / 2 + 9 : p.y - r - 9);
-        // As in the original game, only the selection and the unit under the cursor show health and shield bars,
-        // full health or not; GUI_Hide_Health_Bar hides a selected unit's bars until the cursor is on it.
-        const showsBars = s === this.hover || (s.selected && !s.type.bool('GUI_Hide_Health_Bar'));
-        if (showsBars) {
+        const showHealth = showsHealthBar(s, s.selected, s === this.hover, hasIcon);
+        if (showHealth) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y - 1, w + 2, 5);
           const f = s.healthFrac;
@@ -2043,7 +2041,7 @@ export class UI {
             g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, fx, Math.round(y + 3 - fh), fw, fh);
           }
         }
-        if (showsBars && !s.isSquad && s.maxShield > 0) {
+        if (showHealth && !s.isSquad && s.maxShield > 0 && (s.selected || !s.type.bool('GUI_Hide_Health_Bar'))) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y - 6, w + 2, 4);
           g.fillStyle = '#4fb3ff';

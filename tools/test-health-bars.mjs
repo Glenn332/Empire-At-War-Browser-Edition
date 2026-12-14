@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
-import { spaceBarWidth, landBarWidth } from '../public/js/game/healthbars.js';
+import { spaceBarWidth, landBarWidth, showsHealthBar } from '../public/js/game/healthbars.js';
+
+const squadron = { isSquad: true };
+for (const selected of [false, true]) {
+  for (const hovered of [false, true]) {
+    assert.equal(showsHealthBar(squadron, selected, hovered, true), true, 'visible squadron icon carries health');
+    assert.equal(showsHealthBar(squadron, selected, hovered, false), false, 'no detached squadron bar');
+    assert.equal(showsHealthBar({}, selected, hovered, true), selected || hovered, 'hero icon alone adds no bar');
+    assert.equal(showsHealthBar({}, selected, hovered), selected || hovered, 'ordinary unit');
+  }
+}
 
 // Plain ships keep the size-driven bar they always had.
 for (const r of [0, 10, 40, 79, 80, 200, 260]) assert.equal(spaceBarWidth(r), Math.max(26, Math.min(120, r * 1.5)));
@@ -48,6 +58,10 @@ const unit = name => {
   assert.ok(type, name);
   return { type, maxHealth: type.num('Tactical_Health', 0) };
 };
+const wall = unit('Empire_Wall');
+assert.equal(showsHealthBar(wall, false, true), true);
+assert.equal(showsHealthBar(wall, true, true), false);
+assert.equal(showsHealthBar(wall, true, false), false);
 assert.equal(landBarWidth(unit('AT_AT_Walker')), 70);
 if (db.type('Veers_AT_AT_Walker')) assert.equal(landBarWidth(unit('Veers_AT_AT_Walker')), 70);
 assert.equal(landBarWidth(unit('AT_ST_Walker')), 44);

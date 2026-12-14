@@ -191,7 +191,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ Research sidebar
 - ✅ Reinforcement window with drag-to-deploy
 - ✅ Droid advisor panel
-- ✅ Unit icons, clickable
+- ✅ Unit icons, clickable, and tactical health bars — *Visible space squadron icons always show squadron health, even at full strength. Ordinary ships and land units show health on selection or mouse-over. GUI_Hide_Health_Bar suppresses selected health even under the cursor. A selected land team shows combined health in place of individual bars.*
 - ✅ Unit tooltip on mouse-over shows the unit under the mouse: each soldier of a mixed company has its own name, icon and text
 - ✅ Highlight marks under units (Highlight_Blob_Material_Name): role marks under soldiers and hero marks, always shown, flat on the ground, in the faction selection color for the player side; enemies show none
 - ✅ Heal range overlay (Heal_Range_Blob_Material) under a selected healer on land, as wide as twice its Heal_Range
