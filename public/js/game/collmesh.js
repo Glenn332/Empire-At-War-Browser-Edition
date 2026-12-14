@@ -33,9 +33,11 @@ function meshSet(model, store, keep) {
   if (!model) return null;
   if (store.has(model)) return store.get(model);
   const bones = restBones(model),
-    tri = [];
+    tri = [],
+    ranges = [];
   for (const mesh of model.meshes) {
     if (!keep(mesh)) continue;
+    const first = tri.length;
     const bm = bones[mesh.bone] || null;
     for (const sub of mesh.subs) {
       const g = sub.geometry;
@@ -68,8 +70,10 @@ function meshSet(model, store, keep) {
         if (t.every(Number.isFinite)) tri.push(t);
       }
     }
+    if (tri.length > first) ranges.push({ end: tri.length, bone: mesh.bone });
   }
   const out = tri.length ? build(tri) : null;
+  if (out) out.ranges = ranges;
   store.set(model, out);
   return out;
 }
@@ -150,6 +154,7 @@ export function collisionBoxOf(model) {
     const tri = [];
     for (const [a, b2, c, d] of faces) tri.push([...P[a], ...P[b2], ...P[c]], [...P[a], ...P[c], ...P[d]]);
     out = build(tri);
+    out.ranges = [{ end: tri.length, bone: mesh.bone }];
   }
   boxCache.set(model, out);
   return out;
@@ -221,10 +226,11 @@ function build(list) {
   };
 }
 
-export function meshHit(C, ox, oy, oz, dx, dy, dz) {
+export function meshHit(C, ox, oy, oz, dx, dy, dz, contact = null) {
   const { T, order, box, left, right, first, count } = C,
     stack = _stack;
   let best = 2,
+    bestTriangle = -1,
     sp = 0;
   stack[sp++] = 0;
   const ix = 1 / (dx || 1e-12),
@@ -271,7 +277,18 @@ export function meshHit(C, ox, oy, oz, dx, dy, dz) {
     for (let i = first[id], e = first[id] + count[id]; i < e; i++) {
       const o = order[i] * 9;
       const t = triangle(T, o, ox, oy, oz, dx, dy, dz);
-      if (t >= 0 && t < best) best = t;
+      if (t >= 0 && t < best) {
+        best = t;
+        bestTriangle = order[i];
+      }
+    }
+  }
+  if (contact && best <= 1 && C.ranges) {
+    for (const range of C.ranges) {
+      if (bestTriangle < range.end) {
+        contact.bone = range.bone;
+        break;
+      }
     }
   }
   return best <= 1 ? best : -1;

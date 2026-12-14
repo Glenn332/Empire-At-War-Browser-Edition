@@ -31,6 +31,7 @@ import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
 import { fireNum, startingWeapon, thrownReach, fixedMuzzle } from './weaponswap.js';
 import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from './landcollide.js';
+import { ScriptProjectile } from './landprojectiles.js';
 import { isSpawner } from './landgarrison.js';
 import { collisionOf, collisionBoxOf, meshHit, shapeOf } from './collmesh.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
@@ -838,32 +839,6 @@ export function isLandProjectile(type) {
 
 const acceptsLandFire = type => type.bool('Collidable_By_Projectile_Living') && type.bool('Is_Valid_Target', true);
 const hasSelection = type => /\bSELECTABLE\b/i.test(type.str('LandBehavior') + ' ' + type.str('Behavior'));
-
-// Script-created straight shots travel along +X. Split the segment at cell edges and the
-// terrain diagonal. Contact at the start of the step alone is not a ground hit.
-function crossesGround(terrain, start, end, y, z) {
-  const size = terrain.size, heights = terrain.heights;
-  const row = Math.floor(y / CELL);
-  if (row < 0 || row >= size - 1 || end <= start) return false;
-  const fraction = y / CELL - row;
-  for (let column = Math.max(0, Math.floor(start / CELL)); column < size - 1 && column * CELL < end; column++) {
-    const index = row * size + column;
-    const left = heights[index], right = heights[index + 1], top = heights[index + size + 1];
-    const diagonal = left + fraction * (top - left);
-    const first = left + fraction * (heights[index + size] - left);
-    const last = right + fraction * (top - right);
-    for (let i = 0; i < 2; i++) {
-      const low = i === 0 ? 0 : fraction, high = i === 0 ? fraction : 1;
-      const from = i === 0 ? first : diagonal, to = i === 0 ? diagonal : last;
-      if (from === to || high === low) continue;
-      const along = (z - from) / (to - from);
-      if (along < 0 || along > 1) continue;
-      const x = (column + low + along * (high - low)) * CELL;
-      if (x > start && x < end) return true;
-    }
-  }
-  return false;
-}
 
 function withinProjectileArea(unit, center, radius) {
   const x = center.x - unit.x, y = center.y - unit.y;
@@ -2688,6 +2663,7 @@ export class LandWorld {
   }
 
   shotHidden(s) {
+    if (s.scriptHidden) return true;
     const P = s.w.proj;
     if (this.viewSide === undefined || !P) return false;
     const b = (P._landFog ??= new Set([...P.list('Behavior'), ...P.list('LandBehavior')].map(x => x.toUpperCase())));
@@ -6005,24 +5981,17 @@ export class LandWorld {
     });
   }
 
-  placeProjectile(projectile, position, side) {
+  placeProjectile(projectile, position, side, player = this.sidePlayers?.[side]) {
     const { x, y, z = this.groundZ(x, y) } = position;
-    const category = categoryOf(projectile);
-    if (category !== CAT.DEFAULT && category !== CAT.LASER) {
-      this.scriptDetonation(projectile, side, { x, y, z });
-      return;
-    }
-    const speed = projectile.num('Max_Speed', 0) * LOGIC_FPS;
-    const shot = {
-      x, y, z, bz: z, vx: speed, vy: 0, vz: 0, speed, arc: 0,
-      cat: category, w: { proj: projectile }, from: { side }, target: null,
-      age: 0, flown: 0, total: 0, reach: 0, left: 0, scripted: true, pendingTime: 0
-    };
+    const shot = new ScriptProjectile(projectile, { x, y, z }, side, player, LOGIC_FPS);
     shot.hidden = this.shotHidden(shot);
     this.shots.push(shot);
+    return shot;
   }
 
-  prepareShotCollisions() {
+  prepareShotCollisions(first = 0) {
+    while (first < this.shots.length && this.shots[first].stationary) first++;
+    if (first === this.shots.length) return;
     let largest = 0;
     for (const unit of this.units) {
       if (unit.dead) continue;
@@ -6035,7 +6004,7 @@ export class LandWorld {
   // Newly created objects take their turn after the scripts already running this frame.
   stepNewScriptShots(first) {
     if (this.time <= 0 || first >= this.shots.length) return;
-    this.prepareShotCollisions();
+    this.prepareShotCollisions(first);
     let kept = first;
     for (let i = first; i < this.shots.length; i++) {
       const shot = this.shots[i];
@@ -6044,12 +6013,13 @@ export class LandWorld {
     this.shots.length = kept;
   }
 
-  scriptDetonation(projectile, side, center) {
+  scriptDetonation(projectile, side, center, shot = null) {
     const radius = projectile.num('Projectile_Blast_Area_Range', 0);
     const modifier = radius > 0 && projectileMod(projectile);
     const stunRadius = projectile.bool('Projectile_Stun_On_Detonation') ? projectile.num('Projectile_Stun_Radius', 0) : 0;
     const frames = projectile.num('Projectile_Stun_Duration_Frames', 0);
-    blast(this, projectile, center.x, center.y, side, null, { skipStun: true });
+    const contact = shot || center;
+    blast(this, projectile, contact.x, contact.y, side, null, { skipStun: true, shot });
     if (!modifier && !(stunRadius > 0 && frames)) return;
     const owner = { side };
     const categories = projectile.list('Projectile_Stun_Victims_Category_Mask').map(name => name.toUpperCase());
@@ -6610,14 +6580,26 @@ export class LandWorld {
 
   flyShot(s, dt) {
     const P = s.w.proj,
-      step = s.speed * dt,
       x0 = s.x,
       y0 = s.y,
       z0 = s.z;
+    let step = s.speed * dt;
     s.age += dt;
+    if (s.scripted) {
+      if (s.done || s.dud) {
+        s.done = true;
+        return false;
+      }
+      if (s.stationary) {
+        if (s.attachment) s.follow();
+        return true;
+      }
+      s.advance(this.time);
+      step = Math.hypot(s.x - x0, s.y - y0);
+    }
     if (s.dud && s.left <= 0) return this.shotEnds(s, null);
     const cat = s.cat;
-    if (cat === CAT.MISSILE) {
+    if (!s.scripted && cat === CAT.MISSILE) {
       let T = s.target;
       if (!T || T.dead || T.inside) {
         T = s.target = null;
@@ -6673,7 +6655,7 @@ export class LandWorld {
         s.ay = s.y;
         return this.shotEnds(s, null);
       }
-    } else if (cat !== CAT.STATIC_BOMB) {
+    } else if (!s.scripted && cat !== CAT.STATIC_BOMB) {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       if (cat === CAT.GRENADE) {
@@ -6697,6 +6679,8 @@ export class LandWorld {
     } else if (cat !== CAT.STATIC_BOMB) {
       let hit = null,
         ht = 2;
+      const contact = s.sticky ? { bone: -1 } : null;
+      let hitBone = -1;
       for (const o of this.foesNear(s.x, s.y, step + this.hitMax)) {
         // Nearly every unit the grid hands over is too far for this step. Nothing dead is ever struck, and for a
         // unit whose collision mesh is already known the reach test below can be asked first, before whose side
@@ -6715,8 +6699,9 @@ export class LandWorld {
         const oz = this.fixed && !o.structure ? o.z : o.holder.position.z;
         if (C && (Math.max(z0, s.z) < oz + o.collLo - r || Math.min(z0, s.z) > oz + o.collHi + r)) continue;
         const tall = !C && this.shooter && o.kind === 'INFANTRY' ? this.shooter.heightOf(o) : 0;
+        if (contact) contact.bone = -1;
         let tt = C
-          ? this.meshStrike(o, x0, y0, z0, s.x, s.y, s.z)
+          ? this.meshStrike(o, x0, y0, z0, s.x, s.y, s.z, contact)
           : tall
             ? sweep(x0, y0, z0, s.x, s.y, s.z, o.x, o.y, o.z + tall * 0.5, 0, r, r, tall * 0.5)
             : sweep(x0, y0, z0, s.x, s.y, s.z, o.x, o.y, o.z + o.aimZ * 0.6, 0, r, r, h);
@@ -6724,17 +6709,10 @@ export class LandWorld {
         if (tt >= 0 && tt < ht) {
           ht = tt;
           hit = o;
+          if (contact) hitBone = contact.bone;
         }
       }
-      if (s.scripted) {
-        // Impact effects use the position before moving. A miss advances first.
-        // Create_Generic_Object sets no weapon range or launch frame, so lifetime runs from battle start.
-        const impact = hit || crossesGround(this.terrain, x0, s.x, y0, z0);
-        if (!impact && this.time <= P.num('Projectile_Max_Lifetime', 0)) return true;
-        this.scriptDetonation(P, s.from.side, impact ? { x: x0, y: y0, z: z0 } : s);
-        s.done = true;
-        return false;
-      }
+      if (s.scripted) return s.finishStep(this, { x: x0, y: y0, z: z0 }, hit, ht, hitBone);
       const gz = heightAt(this.terrain, s.x, s.y);
       const ga = z0 - heightAt(this.terrain, x0, y0),
         T = s.target,
@@ -6816,7 +6794,7 @@ export class LandWorld {
     return C;
   }
 
-  meshStrike(o, x0, y0, z0, x1, y1, z1) {
+  meshStrike(o, x0, y0, z0, x1, y1, z1, contact = null) {
     if (!o.structure && o.collT !== this.time) {
       const h = o.holder,
         r = o.inst.root;
@@ -6834,7 +6812,7 @@ export class LandWorld {
     }
     const a = _ms0.set(x0, y0, z0).applyMatrix4(o.collInv),
       b = _ms1.set(x1, y1, z1).applyMatrix4(o.collInv);
-    return meshHit(o.coll, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z);
+    return meshHit(o.coll, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z, contact);
   }
 
   shotMeets(o, s) {

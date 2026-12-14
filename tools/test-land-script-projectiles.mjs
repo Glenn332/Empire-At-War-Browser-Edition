@@ -80,7 +80,7 @@ const projectile = register('Projectile', 'Test_Effect', {
 const count = world.units.length;
 scripts.host = {
   update() {
-    assert.equal(scripts.spawnNow(projectile, { id: 1 }, soldier), null);
+    assert.equal(scripts.spawnNow(projectile, { id: 1 }, soldier), world.shots[0]);
     assert.equal(world.shots.length, 1);
     assert.equal(soldier.stunUntil, undefined);
     assert.equal(world.projectileMods.live.length, 0);
@@ -146,4 +146,135 @@ function effectPosition(z) {
 assert.equal(effectPosition(10), 1);
 terrain.heights.fill(0);
 assert.equal(effectPosition(0), 16);
-console.log('Land sight helpers, script projectile flight, effects and old squad slots passed.');
+
+// Use actual Lua handles for shots that stay around until their script removes them.
+world.sidePlayers = world.factions.map((factionName, id) => ({ id, factionName, team: { id } }));
+const bridge = await LandScripts.create({ world, factions: world.factions, map, setup: {} });
+assert.ok(bridge);
+const host = bridge.host;
+const environment = host.vm.environment({ owner: host.player(world.sidePlayers[1]), point: host.pos(400, 400, 5000) });
+function runLua(source) {
+  assert.equal(host.vm.run(source, 'projectile-test', environment), null);
+}
+function shotType(category, properties = {}) {
+  return register('Projectile', 'Test_' + category + '_' + db.types.size, {
+    Projectile_Category: category,
+    Max_Speed: 4,
+    Projectile_Max_Lifetime: 1,
+    ...properties
+  });
+}
+for (const category of ['STATIC_BOMB', 'ROCKET', 'MPTL_ROCKET', 'LIGHT_SABER']) {
+  const type = shotType(category, { Projectile_Stun_Radius: 5000, Projectile_Damage: 1000 });
+  runLua(`
+    shot = Create_Generic_Object("${type.name}", point, owner)
+    assert(shot.Is_Valid())
+    assert(shot.Get_Owner() == owner)
+    assert(shot.Get_Type().Get_Name() == "${type.name.toUpperCase()}")
+  `);
+  assert.equal(world.shots.length, 1);
+  const placed = world.shots[0];
+  world.stepNewScriptShots(0);
+  world.update(1 / 30);
+  assert.deepEqual([placed.x, placed.y, placed.z], [400, 400, 5000]);
+  assert.equal(placed.done, false);
+  assert.equal(world.units.length, count);
+  host.vm.set(environment, 'destination', host.pos(420, 400, 4900));
+  runLua('shot.Teleport(destination); shot.Hide(true)');
+  assert.deepEqual([placed.x, placed.y, placed.z], [420, 400, 4900]);
+  assert.equal(placed.hidden, true);
+  runLua('shot.Hide(false); shot.Despawn(); assert(not shot.Is_Valid())');
+  world.update(1 / 30);
+  assert.equal(world.shots.length, 0);
+}
+
+const flat = { size: 10, heights: new Float32Array(100) };
+const range = Object.assign(Object.create(LandWorld.prototype), {
+  terrain: flat, units: [], shots: [], time: 0, fixed: true, team: [0, 1], hitMax: 10,
+  detonations: [],
+  scriptDetonation(type, side, center, impact) {
+    this.detonations.push({ center: [center.x, center.y, center.z], at: [impact.x, impact.y, impact.z] });
+  }
+});
+function launch(category, properties, z = 20) {
+  range.time = 0;
+  range.shots.length = 0;
+  range.detonations.length = 0;
+  return range.placeProjectile(shotType(category, properties), { x: 10, y: 10, z }, 1);
+}
+function tick(projectile, frame) {
+  range.time = frame / 30;
+  return range.flyShot(projectile, 1 / 30);
+}
+for (const category of ['DEFAULT', 'LASER']) {
+  const straight = launch(category);
+  assert.ok(tick(straight, 1));
+  assert.deepEqual([straight.x, straight.y, straight.z], [14, 10, 20]);
+  assert.equal(tick(straight, 31), false);
+  assert.equal(straight.dead, true);
+}
+for (const category of ['BOMB', 'CLUSTER_BOMB']) {
+  const bomb = launch(category, { Projectile_Bomb_Fall_Accel_Rate: 2 }, 4);
+  assert.ok(tick(bomb, 1));
+  assert.deepEqual([bomb.x, bomb.z], [14, 4]);
+  assert.ok(tick(bomb, 2));
+  assert.deepEqual([bomb.x, bomb.z], [18, 2]);
+  assert.equal(tick(bomb, 3), false);
+  assert.deepEqual(range.detonations, [{ center: [18, 10, 2], at: [20, 10, 0] }]);
+}
+
+const gravity = { Projectile_Grenade_Gravity: 2, Projectile_Grenade_Gravity_Lob_Mod: 0.5 };
+const grenade = launch('GRENADE', gravity);
+assert.ok(tick(grenade, 2));
+assert.deepEqual([grenade.x, grenade.z], [18, 18]);
+assert.ok(tick(grenade, 3));
+assert.deepEqual([grenade.x, grenade.z], [22, 15.5]);
+const adhesive = { ...gravity, Projectile_Grenade_Sticks_On_Collision: 'Yes' };
+const stuck = launch('GRENADE', adhesive, 1);
+assert.ok(tick(stuck, 1));
+assert.ok(tick(stuck, 2));
+assert.equal(stuck.z, 0);
+assert.ok(Math.abs(stuck.x - (14 + 4 / 3)) < 1e-8);
+assert.ok(tick(stuck, 90));
+assert.equal(range.detonations.length, 0);
+
+const target = {
+  x: 14, y: 20, z: 20, heading: 0, side: 0, hitRadius: 2, aimZ: 0,
+  type: register('GroundVehicle', 'Test_Impact', { Collidable_By_Projectile_Living: 'Yes' })
+};
+range.units.push(target);
+const missile = launch('MISSILE', { Projectile_Max_Scan_Range: 100, Max_Rate_Of_Turn: 90 });
+assert.ok(tick(missile, 1));
+assert.ok(tick(missile, 2));
+assert.deepEqual([missile.x, missile.y, missile.z], [18, 10, 20]);
+assert.equal(tick(missile, 31), false);
+assert.deepEqual(range.detonations[0].at, [22, 10, 20]);
+target.y = 10;
+const attached = launch('GRENADE', adhesive);
+assert.ok(tick(attached, 1));
+assert.equal(attached.struck, target);
+const before = attached.x;
+target.x += 8;
+assert.ok(tick(attached, 2));
+assert.equal(attached.x, before + 8);
+assert.equal(range.detonations.length, 0);
+// The contact follows the bone of the intersected mesh even when the unit stays in place.
+target.x = 14;
+target.heading = -Math.PI / 2;
+target.holder = new THREE.Group();
+target.holder.position.set(target.x, target.y, target.z);
+const joint = new THREE.Group();
+target.holder.add(joint);
+target.inst = {
+  root: target.holder,
+  bones: [joint],
+  model: { bones: [{ parent: -1 }], meshes: [{ name: 'COLLISIONBOX', bbox: [-2, -2, -2, 2, 2, 2], bone: 0 }] }
+};
+const jointShot = launch('GRENADE', adhesive);
+assert.ok(tick(jointShot, 1));
+assert.equal(jointShot.attachment.bone, joint);
+assert.equal(jointShot.x, 12);
+joint.position.x = 3;
+assert.ok(tick(jointShot, 2));
+assert.equal(jointShot.x, 15);
+console.log('All ten land projectile categories, Lua lifetime, collision and sticky contacts passed.');

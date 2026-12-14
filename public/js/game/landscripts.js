@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { ScriptProjectile } from './landprojectiles.js';
 import { ScriptHost } from './scripts.js';
 import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile } from './land.js';
 import { Mind, target } from './landbrain.js';
@@ -241,6 +242,10 @@ class LandView {
   }
   recountPop() {}
   removeUnit(q) {
+    if (q instanceof ScriptProjectile) {
+      q.done = q.hidden = true;
+      return;
+    }
     if (q.mapMarker) {
       q.dead = true;
       if (q.prop) {
@@ -642,6 +647,7 @@ export class LandScripts {
       },
       hide: (q, on) => {
         q.scriptHidden = on;
+        if (q instanceof ScriptProjectile) q.hidden = w.shotHidden(q);
         for (const u of q.members || []) {
           u.scriptHidden = on;
           if (u.holder) u.holder.visible = !on && !u.inside;
@@ -649,6 +655,7 @@ export class LandScripts {
       },
       face: (q, p) => {
         q.scriptHeading = Math.atan2(p.y - q.y, p.x - q.x);
+        if (q instanceof ScriptProjectile) q.heading = q.scriptHeading;
         if (q.box) q.box = undefined;
         for (const u of q.members || []) {
           u.heading = Math.atan2(p.y - u.y, p.x - u.x);
@@ -659,6 +666,11 @@ export class LandScripts {
         const hostile = !!p && p === w.hostilePlayer,
           side = hostile ? w.wild : w.sidePlayers.indexOf(p);
         if (side < 0) return;
+        if (q instanceof ScriptProjectile) {
+          q.from.side = side;
+          q.player = p;
+          return;
+        }
         if (q.isPoint) {
           const pt = q.point,
             was = pt.side;
@@ -694,7 +706,7 @@ export class LandScripts {
         for (const u of q.members || []) u.invulnUntil = on ? Infinity : 0;
       },
       teleport: (q, x, y, z) => {
-        if (q.mapMarker) {
+        if (q.mapMarker || q instanceof ScriptProjectile) {
           q.x = x;
           q.y = y;
           if (z !== undefined) q.z = z;
@@ -800,8 +812,8 @@ export class LandScripts {
   spawnNow(type, player, at, all = false) {
     const w = this.game.world;
     if (isLandProjectile(type)) {
-      w.placeProjectile(type, at, player === w.hostilePlayer ? w.wild : player.id);
-      return all ? [] : null;
+      const shot = w.placeProjectile(type, at, player === w.hostilePlayer ? w.wild : player.id, player);
+      return all ? [shot] : shot;
     }
     if ([...type.list('Behavior'), ...type.list('LandBehavior')].some(name => /^CAPTURE_POINT$/i.test(name))) {
       // a capture point made by a script (the field base pads EaW-X puts on every reinforcement point) is set up

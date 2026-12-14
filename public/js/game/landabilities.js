@@ -244,17 +244,15 @@ export function setSide(world, q, side, dieAfter = 0) {
 
 export const blastFactor = (d, r, tiers) => (tiers > 0 ? Math.max(0, Math.min(1, 1 - Math.floor((d * tiers) / r) / (tiers + 1))) : 1);
 
-export function blast(world, P, x, y, side, on = null, { skipStun = false } = {}) {
+export function blast(world, P, x, y, side, on = null, { skipStun = false, shot = null } = {}) {
   if (!P) return;
-  const at = { x, y, z: world.groundZ(x, y) };
-  fx(
-    world,
-    P.str('Projectile_Lifetime_Detonation_Particle') ||
+  const at = { x, y, z: shot?.z ?? world.groundZ(x, y) };
+  const particle = shot
+    ? P.str('Projectile_' + (shot.struck ? 'Object' : shot.ground ? 'Ground' : 'Lifetime') + '_Detonation_Particle')
+    : P.str('Projectile_Lifetime_Detonation_Particle') ||
       P.str('Projectile_Ground_Detonation_Particle') ||
-      P.str('Projectile_Object_Detonation_Particle'),
-    at,
-    4
-  );
+      P.str('Projectile_Object_Detonation_Particle');
+  fx(world, particle, at, shot ? 0 : 4);
   sound(world, P.str('Projectile_SFXEvent_Detonate'), at);
   const foes = (r, pred) => near(world, x, y, r, u => !world.ally(u.side, side) && pred(u));
   if (P.bool('Projectile_Convert_Enemy_On_Detonation')) {
