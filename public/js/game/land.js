@@ -3,7 +3,7 @@ import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from '
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
 import { hardpointModes, modeAllows } from './firemodes.js';
-import { ProjectileMods } from './projectilemods.js';
+import { ProjectileMods, projectileMod } from './projectilemods.js';
 import { survivorPicks } from './survivors.js';
 import { loadModel, buildModel } from '../model.js';
 import { loadALO } from '../alo.js';
@@ -21,7 +21,7 @@ import { POSE_MARGIN } from './landinstances.js';
 import { cachedPose, settlePose } from './posecache.js';
 
 import { equip, tickBase, shieldStops, ungarrison, hostOf, specialAttack, looks, canExit, addCapturable } from './landbase.js';
-import { landAbilities, useAbility, abilityBlocked, refreshMods, tickAbilities, blastFactor } from './landabilities.js';
+import { landAbilities, useAbility, abilityBlocked, refreshMods, tickAbilities, blast, blastFactor } from './landabilities.js';
 import { tickClashes } from './landclash.js';
 import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
@@ -831,6 +831,27 @@ export const landHeals = type =>
     sfx: a.val('SFXEvent_Target_Affected'),
     fx: a.val('Target_Particle_Effect')
   }));
+
+export function isLandProjectile(type) {
+  return /^Projectile$/i.test(type.tag) || /\bPROJECTILE\b/i.test(type.str('Behavior') + ' ' + type.str('LandBehavior'));
+}
+
+const acceptsLandFire = type => type.bool('Collidable_By_Projectile_Living') && type.bool('Is_Valid_Target', true);
+const hasSelection = type => /\bSELECTABLE\b/i.test(type.str('LandBehavior') + ' ' + type.str('Behavior'));
+
+// Our own guess: a nameless, non-interactive reveal helper supplies sight without showing its placeholder model.
+function revealOnly(type) {
+  return (
+    !type.str('Text_ID').trim() &&
+    type.num('Land_FOW_Reveal_Range') > 0 &&
+    /\bREVEAL\b/i.test(type.str('LandBehavior') + ' ' + type.str('Behavior')) &&
+    !type.bool('Is_Valid_Target', true) &&
+    !type.bool('Collidable_By_Projectile_Living') &&
+    !type.bool('Is_Visible_On_Radar', true) &&
+    !type.bool('Victory_Relevant', true) &&
+    !type.bool('Influences_Capture_Point', true)
+  );
+}
 
 export class LandSquad {
   constructor(world, type, side, extra = {}) {
@@ -3125,6 +3146,7 @@ export class LandWorld {
       dead: false,
       gone: false,
       target: null,
+      untargetable: !acceptsLandFire(type),
       structure: true,
       site,
       maxHealth: landHealth(type, 1000),
@@ -4439,7 +4461,8 @@ export class LandWorld {
 
   async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null) {
     const type = db.type(typeName);
-    if (!type) return null;
+    // Older saves can contain spent projectiles in squad slots. Keep the slot empty without replaying the effect.
+    if (!type || isLandProjectile(type)) return null;
     let kinds = type.has('Company_Units')
       ? type
           .list('Company_Units')
@@ -4456,7 +4479,7 @@ export class LandWorld {
       riders = kinds.map(k => (body(k) ? k : null));
       kinds = kinds.map(k => body(k) || k);
     }
-    const stand = k => !!k.str('Lua_Script') && !/\bSELECTABLE\b/i.test(k.str('LandBehavior') + ' ' + k.str('Behavior'));
+    const stand = k => !!k.str('Lua_Script') && !hasSelection(k);
     const lone = !saved && kinds.some(k => k !== kinds[0]) ? kinds.map(stand) : kinds.map(() => false);
     const pack = kinds.filter((k, n) => !lone[n]).length,
       alone = kinds.length - pack;
@@ -4534,7 +4557,7 @@ export class LandWorld {
           dead: false,
           gone: false,
           target: null,
-          untargetable: !t.bool('Is_Valid_Target', true) || undefined,
+          untargetable: !acceptsLandFire(t),
           repath: 0,
           maxHealth: landHealth(t, 50),
           health: landHealth(t, 50),
@@ -4829,6 +4852,19 @@ export class LandWorld {
       }
       const made = squads.filter(q => q.members.length);
       for (const squad of made) {
+        if (
+          squad.selectable === undefined &&
+          !hasSelection(type) &&
+          squad.members.every(member => member.untargetable && !hasSelection(member.type))
+        ) {
+          squad.selectable = false;
+          if (squad.scriptHidden === undefined && squad.members.every(member => revealOnly(member.type))) {
+            for (const member of squad.members) {
+              member.scriptHidden = true;
+              member.holder.visible = false;
+            }
+          }
+        }
         squad.full = Math.max(
           squad.full,
           squad.members.reduce((a, u) => a + u.maxHealth, 0)
@@ -5943,6 +5979,25 @@ export class LandWorld {
     }
   }
 
+  applyProjectileMod(unit, projectile) {
+    this.projectileMods?.apply(this.time, unit, projectile, (victim, modifier, fresh) => {
+      this.addCombatMod(victim, modifier.type, modifier.key, modifier, modifier.value);
+      if (fresh && modifier.landFx) this.onAttachFx?.(victim, modifier.landFx, modifier.dur);
+    });
+  }
+
+  // A script can place a projectile directly at a position without firing a weapon.
+  placeProjectile(projectile, x, y, side) {
+    blast(this, projectile, x, y, side);
+    const radius = projectile.num('Projectile_Blast_Area_Range', 0);
+    if (!(radius > 0) || !projectileMod(projectile)) return;
+    for (const unit of this.units) {
+      if (unit.dead || unit.inside || unit.limbo || unit.invulnUntil > this.time) continue;
+      if ((unit.x - x) ** 2 + (unit.y - y) ** 2 <= radius * radius && this.blastReaches(unit, side, projectile))
+        this.applyProjectileMod(unit, projectile);
+    }
+  }
+
   hurt(u, amount, from, how = '', shot = null, directHit = null) {
     if (u.dead || u.invulnUntil > this.time || u.limbo) return;
     if (this.cheatFlags && this.cheatFlags.isGodlike(u, u.side)) return;
@@ -5962,11 +6017,7 @@ export class LandWorld {
         (u.mod ? u.mod.taken : 1) *
         (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
     }
-    if (shot)
-      this.projectileMods?.apply(this.time, u, shot, (x, pm, fresh) => {
-        this.addCombatMod(x, pm.type, pm.key, pm, pm.value);
-        if (fresh && pm.landFx) this.onAttachFx?.(x, pm.landFx, pm.dur);
-      });
+    if (shot) this.applyProjectileMod(u, shot);
     const soak = Math.min(u.shield, amount);
     if (directHit) directHit.shieldAbsorbed = soak > 0 && soak === amount;
     u.shield -= soak;

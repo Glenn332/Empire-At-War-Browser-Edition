@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { ScriptHost } from './scripts.js';
-import { costOf, timeOf, isUpgrade, buildsFor } from './land.js';
+import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile } from './land.js';
 import { Mind, target } from './landbrain.js';
 import { FLAG } from './landgoals.js';
 import { bombingRun, orbitalBombard, garrison, ungarrison, canGarrison } from './landbase.js';
@@ -799,6 +799,10 @@ export class LandScripts {
   // With all, every squad the spawn makes (a company can be several), as Spawn_Unit returns them; otherwise the first.
   spawnNow(type, player, at, all = false) {
     const w = this.game.world;
+    if (isLandProjectile(type)) {
+      w.placeProjectile(type, at.x, at.y, player === w.hostilePlayer ? w.wild : player.id);
+      return all ? [] : null;
+    }
     if ([...type.list('Behavior'), ...type.list('LandBehavior')].some(name => /^CAPTURE_POINT$/i.test(name))) {
       // a capture point made by a script (the field base pads EaW-X puts on every reinforcement point) is set up
       // as the map would have placed it, so it can be captured and, if it is a pad, built on

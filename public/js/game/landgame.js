@@ -3241,7 +3241,7 @@ export class LandGame {
       bd = 1;
     const boxedBuilding = u => u.structure && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead) continue;
+      if (u.seen === false || u.inside || u.dead || (u.untargetable && u.squad.selectable === false)) continue;
       if (boxedBuilding(u)) continue;
       const score = this.standHit(u, sx, sy);
       if (score < bd) {
@@ -3252,6 +3252,7 @@ export class LandGame {
     let boxed = null,
       area = Infinity;
     for (const u of this.world.units) {
+      if (u.untargetable && u.squad.selectable === false) continue;
       if (u.seen === false || u.inside || u.dead || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
       const b = u.inst.box,
         m = u.holder.matrixWorld;

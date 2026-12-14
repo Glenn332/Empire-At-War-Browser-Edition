@@ -194,6 +194,7 @@ const GROUPS = [
       [
         'Projectiles: lasers, ion, missiles, torpedoes',
         D,
+        'On land, script-created projectiles no longer become squads or return as targets from older saves. Applying their detonation and combat modifiers at the supplied position immediately is our own guess. Hiding the model of an unnamed, non-interactive reveal object while keeping its sight is also our own guess. Check the visibility, timing and area against the original game. ' +
         'In space, ships and fighters with WEAPON fire their own Projectile_Types independently of armed hardpoints. Cloaking and hold fire stop both. Fighter hardpoints check horizontal and vertical firing limits against the predicted hit on each pulse. ' +
         'Hull and fighter rockets launch along the muzzle axis before curving to their aim point using Projectile_Rocket_Straight_Distance and the rocket curve settings. Projectile_Appearance_Delay_Frames delays the shot and its sound. Effects follow animated attachment bones, including the two spiralling plasma trails. Continuous smoke is placed along the flight at each particle emission time. ' +
         'Cluster bombs activate on the ship. Number_Of_Bombs fly out together in a ring, with the animation timed to Detonation_Time_In_Secs. Impact or the flight limit can end the flight earlier. ' +
