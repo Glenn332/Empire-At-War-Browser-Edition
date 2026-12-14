@@ -2,10 +2,29 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { db, ObjType } from '../public/js/gamedata.js';
 import { TractorBeams } from '../public/js/game/tractorbeam.js';
+import { beamOrigin } from '../public/js/game/render.js';
 
 // Inspect the draw buffers without a game install or a graphics context.
 globalThis.fetch = async () => new Response(null, { status: 404 });
 const scene = new THREE.Scene();
+const ship = new THREE.Group();
+ship.position.set(200, 15, 30);
+ship.rotation.z = Math.PI / 2;
+ship.scale.setScalar(1.5);
+const skeleton = new THREE.Group();
+const muzzle = new THREE.Object3D();
+muzzle.position.set(0, -60, 10);
+skeleton.add(muzzle);
+const origin = new THREE.Vector3();
+for (const flat of [true, false]) {
+  if (!flat) ship.add(skeleton);
+  const unit = { obj: ship, model: { flat } };
+  for (const height of [10, 25]) {
+    muzzle.position.z = height;
+    beamOrigin(unit, muzzle, origin);
+    assert(origin.distanceTo(new THREE.Vector3(290, 15, 30 + height * 1.5)) < 1e-6);
+  }
+}
 const camera = new THREE.PerspectiveCamera();
 camera.position.set(0, 0, 200);
 const first = { a: { id: 1 }, b: { id: 2 }, from: new THREE.Vector3(), to: new THREE.Vector3(100, 0, 0), age: 1 / 30 };

@@ -487,6 +487,12 @@ class RingBatch {
   }
 }
 const _beamFrom = new THREE.Vector3();
+export function beamOrigin(unit, bone, position) {
+  bone.getWorldPosition(position);
+  // Flattened ships keep the animated skeleton separate from the object that positions the meshes.
+  return unit.model.flat ? unit.obj.localToWorld(position) : position;
+}
+
 // Beam_Texture_Name and Num_Anim_Frames of the unit's Super_Laser_Ability, read once per ability.
 function superLaserLook(unit) {
   const def = unit.abilityState?.('SUPER_LASER')?.def;
@@ -2222,7 +2228,7 @@ export class Renderer {
         const tz = (t.z ?? 0) + (t.type ? (t.type._rtz ??= t.type.num('Ranged_Target_Z_Adjust', 0)) : 0),
           bone = b.bone && a.model && a.model.bone ? a.model.bone(b.bone) : null,
           from = bone
-            ? bone.getWorldPosition(_beamFrom)
+            ? beamOrigin(a, bone, _beamFrom)
             : _beamFrom.set(a.x, a.y, (a.z ?? 0) + (b.bone || b.kind ? 0 : (a.height || 0) * 0.3));
         if (b.kind === 'tractor') {
           pulls.push({ a, b: t, age: b.age, from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz) });
