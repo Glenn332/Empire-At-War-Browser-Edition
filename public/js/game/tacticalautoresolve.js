@@ -49,7 +49,8 @@ export function landRosters(world, factions, sides, waiting = []) {
 export function resolveTactical(rosters, campaign, { space = true, random = Math.random } = {}) {
   const contrast = unpackContrast(campaign.autoResolve?.contrast);
   const scale = Math.fround(db.constants.num('Auto_Resolve_Tactical_Multiplier', 1));
-  const result = resolveAutoBattle(rosters[0], rosters[1], contrast, { space, random, scale });
+  // A tactical battle loaded without a contrast table still has the raw combatant powers.
+  const result = resolveAutoBattle(rosters[0], rosters[1], contrast, { space, random, scale, aggregateOnly: !contrast.size });
   const doomed = [];
   rosters.forEach((roster, i) => {
     for (const u of roster) if (!result.sides[i].alive.has(u)) doomed.push(u.entity);

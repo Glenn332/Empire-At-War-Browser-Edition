@@ -63,6 +63,7 @@ export function galaxyHash(game, keep = null) {
   begin('time');
   mix(g.time);
   for (const x of simRandomState()) mixInt(x);
+  if (game.battles?.galacticRandom) mixInt(game.battles.galacticRandom.state);
   for (const pl of g.players) {
     begin(galaxyPart.player(pl));
     mixStr(pl.faction);

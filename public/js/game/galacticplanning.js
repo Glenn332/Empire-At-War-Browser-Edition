@@ -1,3 +1,4 @@
+import { loadTerrainEffectiveness } from './landtables.js';
 import { typesPresent } from './evaluatetypelist.js';
 import { simRandom } from './simrandom.js';
 import { db, isCategoryList } from '../gamedata.js';
@@ -522,6 +523,7 @@ export class GalacticPlanning {
       const call = this.vm.call(defaults.env, 'Base_Definitions');
       if (!call.ok) throw new Error(call.error || 'Missing Base_Definitions');
       this.autoContrast = await nativeAutoContrast(this.readContrast(defaults.env));
+      this.terrainEffectiveness = await loadTerrainEffectiveness();
     } finally {
       this.vm.free(defaults.env);
     }

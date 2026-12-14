@@ -1,3 +1,4 @@
+import { GalacticRandom } from './galacticrandom.js';
 import { simRandom } from './simrandom.js';
 import { pool as slicePool } from './galacticslicer.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -210,6 +211,7 @@ export class GalacticStoryHost extends StoryPlots {
   constructor(game, fengari, files) {
     super();
     this.game = game;
+    this.galacticRandom = new GalacticRandom(game.setup?.seed);
     this.index = new Map();
     this.prefetchModules = new Map();
     this.moduleAliases = new Map();
@@ -882,9 +884,9 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('GameRandom', {
       __wrap: true,
       __name: 'GameRandom',
-      __call: (a, b) => Math.floor(a + simRandom() * (b - a + 1)),
+      __call: (first, second) => this.galacticRandom.integer(first, second),
       Free_Random: (a, b) => Math.floor(a + simRandom() * (b - a + 1)),
-      Get_Float: (a = 0, b = 1) => a + simRandom() * (b - a)
+      Get_Float: (first, second) => this.galacticRandom.float(first, second)
     });
     vm.global('Find_Object_Type', name => this.type(db.type(String(name || ''))));
     vm.global('Find_Player', name =>
