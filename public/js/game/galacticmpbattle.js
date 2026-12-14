@@ -101,11 +101,20 @@ export function checkedResult(galaxy, b, r) {
   }
   // a story battle (LINK_TACTICAL) also hands back the story flags its plots set and the GlobalValue entries
   if (b.linkedSession) {
-    if (Array.isArray(r.storyFlags))
-      out.storyFlags = r.storyFlags
-        .filter(e => Array.isArray(e) && typeof e[0] === 'string' && ['number', 'string', 'boolean'].includes(typeof e[1]))
-        .map(e => [e[0].slice(0, 128), e[1]])
-        .slice(0, 1024);
+    if (Array.isArray(r.storyFlags)) {
+      // StoryFlags stores unsigned numeric keys and signed integer values.
+      // An absent or unusable snapshot must not clear the campaign counters.
+      const flags = [];
+      for (const entry of r.storyFlags) {
+        if (!Array.isArray(entry)) continue;
+        const [identifier, value] = entry;
+        if (!Number.isInteger(identifier) || identifier < 0 || identifier > 4_294_967_295) continue;
+        if (!Number.isInteger(value) || value < -2_147_483_648 || value > 2_147_483_647) continue;
+        flags.push([identifier, value]);
+        if (flags.length === 1024) break;
+      }
+      if (flags.length) out.storyFlags = flags;
+    }
     if (r.globalValues && typeof r.globalValues === 'object') out.globalValues = plainGlobalValues(Object.entries(r.globalValues));
     if (Array.isArray(r.markedDead)) out.markedDead = r.markedDead.filter(id => typeof id === 'string' && roster.has(id)).slice(0, 1024);
   }

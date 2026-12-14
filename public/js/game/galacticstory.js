@@ -342,6 +342,41 @@ export class GalacticStoryHost extends StoryPlots {
     return instance.side || (instance.copies?.length ? key(this.game.storyLocal(instance.plot?.owner)) : null);
   }
 
+  // Some persistent lines combine a shared caption and the next numeric value read by Lua.
+  // Remember only adjacent reads and keep the literal parts for each faction.
+  trackStoryValue(instance, name, value) {
+    if (!this.campaignSide(instance)) return;
+    const caption = instance.lastCaption;
+    instance.lastCaption = null;
+    if (typeof value === 'string' && value) {
+      const reading = { name };
+      (instance.valueReads ||= new Map()).set(value, reading);
+      instance.lastCaption = reading;
+    } else if (caption && Number.isSafeInteger(value)) {
+      caption.numberName = name;
+      caption.number = String(value);
+    }
+  }
+
+  bindScreenValues(text) {
+    const readings = this.current?.valueReads;
+    if (!readings || text.duration !== -1 || text.remove || text.textId !== text.text) return;
+    for (const [prefix, reading] of readings) {
+      if (!text.text.startsWith(prefix + ' ')) continue;
+      text.valueName = reading.name;
+      text.suffix = text.text.slice(prefix.length);
+      if (!reading.numberName) return;
+      // Do not bind a digit inside a larger number, or guess between multiple numbers.
+      const numbers = text.suffix.match(/-?[0-9]+(?:[.,][0-9]+)?/g);
+      if (numbers?.length !== 1 || numbers[0] !== reading.number) return;
+      const position = text.suffix.indexOf(reading.number);
+      text.numberName = reading.numberName;
+      text.separator = text.suffix.slice(0, position);
+      text.suffix = text.suffix.slice(position + reading.number.length);
+      return;
+    }
+  }
+
   sideCall(name, receiver, parameters, invoke) {
     const instance = this.current;
     if (instance?.checkedHuman && name === 'Find_Player') instance.checkedHuman = null;
@@ -392,6 +427,7 @@ export class GalacticStoryHost extends StoryPlots {
       if (!list.length) instance.ledger.delete(signature);
       if (entry.actor !== undefined) instance.actor = entry.actor;
       if (entry.reader) instance.reader = entry.reader;
+      if (name === 'Get' && receiver?.__name === 'GlobalValue') this.trackStoryValue(instance, String(parameters[0]), entry.out);
       if (entry.displays.length && key(instance.side) === key(this.game.me)) for (const show of entry.displays) show();
       for (const { request, event } of entry.dialogs || []) this.replayDialog(request, instance.side, event);
       return entry.out;
@@ -447,6 +483,9 @@ export class GalacticStoryHost extends StoryPlots {
 
   writeActor(name, value) {
     this.noteInterfaceMessage(this.current, name, value);
+    if (this.game.setup?.singlePlayerCampaign && this.current?.scoring && typeof value === 'string' && value)
+      (this.scoringMessages ||= new Set()).add(name);
+    else this.scoringMessages?.delete(name);
     const inst = this.current;
     if (inst && !inst.scoring && inst.actorKey === name) {
       inst.actor = null;
@@ -815,8 +854,7 @@ export class GalacticStoryHost extends StoryPlots {
       Get: k => {
         this.readActor(String(k));
         const value = this.values.get(String(k));
-        if (typeof value === 'string' && value && this.campaignSide(this.current))
-          (this.current.textReads ||= new Map()).set(value, String(k));
+        this.trackStoryValue(this.current, String(k), value);
         return value;
       },
       Set: (k, v) => {
@@ -983,9 +1021,8 @@ export class GalacticStoryHost extends StoryPlots {
       game.suspendAI = on !== false && on !== 0;
     });
     vm.global('Find_First_Object', name => {
-      const p = findPlanet(name),
-        n = key(name?.__type?.name || name);
-      return p ? this.planet(p) : this.object(this.objectIndex().byType.get(n)?.[0]);
+      const planet = findPlanet(name);
+      return planet ? this.planet(planet) : this.object(this.firstStoryObject(key(name?.__type?.name || name)));
     });
     vm.global('Find_All_Objects_Of_Type', (name, category) => {
       if (name?.__faction)
@@ -1398,6 +1435,22 @@ export class GalacticStoryHost extends StoryPlots {
       this.planets.set(p, wrapper);
     }
     return wrapper;
+  }
+
+  firstStoryObject(typeName) {
+    const matches = this.objectIndex().byType.get(typeName);
+    // Production reports can wait in a script queue while other factions finish the same item.
+    // Use the planet named in the active report, even when the buyer is computer controlled.
+    if (matches?.length > 1 && this.scoringMessages?.size && this.current?.valueReads) {
+      for (const [message, reading] of this.current.valueReads) {
+        if (!this.scoringMessages.has(reading.name) || this.values.get(reading.name) !== message) continue;
+        const names = key(message).split(/[^A-Z0-9_]+/);
+        if (!names.includes(typeName)) continue;
+        const local = matches.find(object => names.includes(key(object.planet?.type?.name)));
+        if (local) return local;
+      }
+    }
+    return matches?.[0];
   }
 
   objectIndex() {
@@ -2408,16 +2461,7 @@ export class GalacticStoryHost extends StoryPlots {
           teletype: !p[4] || +p[4] !== 0,
           color: p[5] || ''
         };
-        // A persistent line can be built from a shared value followed by local details.
-        // The script may change the shared value just after drawing the line for this cycle.
-        if (text.duration === -1 && !text.remove && this.current?.textReads && text.textId === text.text) {
-          for (const [prefix, name] of this.current.textReads) {
-            if (!text.text.startsWith(prefix + ' ')) continue;
-            text.valueName = name;
-            text.suffix = text.text.slice(prefix.length);
-            break;
-          }
-        }
+        this.bindScreenValues(text);
         this.present(() => this.game.showScreenText?.(text));
         break;
       }
@@ -2783,7 +2827,8 @@ export class GalacticStoryHost extends StoryPlots {
       this.current = null;
       inst.running = null;
       inst.actor = inst.actorKey = inst.reader = inst.checkedHuman = null;
-      inst.textReads?.clear();
+      inst.lastCaption = null;
+      inst.valueReads?.clear();
     }
   }
 

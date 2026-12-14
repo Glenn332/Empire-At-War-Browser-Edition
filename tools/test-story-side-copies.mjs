@@ -179,6 +179,25 @@ asEmpire.host.aiFlags.clear();
 asEmpire.host.asSide('EMPIRE', () => asEmpire.host.signal('STORY_AI_NOTIFICATION', 'PICKED'));
 assert.deepEqual([...asEmpire.host.aiFlags.keys()], ['EMPIRE'], 'the second side firing reaches only the second side');
 
+// Two reports can arrive in the opposite order from the planets in the galaxy.
+{
+  const host = Object.create(asEmpire.host);
+  const first = { planet: { type: { name: 'Kuat' } } };
+  const second = { planet: { type: { name: 'Kuat_Outer' } } };
+  host.objectIndex = () => ({ byType: new Map([['CONTRACT', [first, second]]]) });
+  host.game = { ...host.game, setup: { net: {}, singlePlayerCampaign: true } };
+  host.values = new Map();
+  host.current = { scoring: true };
+  const message = 'return {args={"KUAT_OUTER","CONTRACT"}}';
+  host.writeActor('REPORT', message);
+  host.values.set('REPORT', message);
+  host.current = { side: 'EMPIRE' };
+  host.trackStoryValue(host.current, 'REPORT', message);
+  assert.equal(host.firstStoryObject('CONTRACT'), second, 'the handler finds the item on the reported planet');
+  host.writeActor('REPORT', '');
+  assert.equal(host.firstStoryObject('CONTRACT'), first, 'ordinary lookups retain their order');
+}
+
 // a production message the scoring script passes on names its builder: every copy answers that player, once
 {
   const host = asEmpire.host,

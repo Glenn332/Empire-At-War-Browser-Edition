@@ -161,9 +161,13 @@ export class GalacticScreenText {
       const request = row.request;
       if (row.index || !request?.valueName) continue;
       const value = values.get(request.valueName);
-      if (typeof value !== 'string' || value + request.suffix === request.textId) continue;
+      if (typeof value !== 'string') continue;
+      const number = request.numberName && values.get(request.numberName);
+      if (request.numberName && !Number.isSafeInteger(number)) continue;
+      const textId = value + (request.numberName ? request.separator + number : '') + request.suffix;
+      if (textId === request.textId) continue;
       // Keep the original id so a later remove from the script still finds its line.
-      this.show({ ...request, textId: value + request.suffix }, {
+      this.show({ ...request, textId }, {
         silent: true,
         preserve: { duration: -1, progress: Infinity, position: this.rows.indexOf(row) }
       });
@@ -305,10 +309,12 @@ export class GalacticScreenText {
     const out = [];
     for (const row of this.rows) {
       if (row.index !== 0 || !row.request || (!row.indefinite && row.duration < 0.5)) continue;
-      const r = row.request,
-        request = { id: String(r.id) };
-      for (const k of [r.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind', 'valueName', 'suffix'])
-        if (r[k] !== undefined && typeof r[k] !== 'object') request[k] = r[k];
+      const source = row.request,
+        request = { id: String(source.id) };
+      const fields = [source.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind'];
+      if (source.valueName) fields.push('valueName', 'numberName', 'separator', 'suffix');
+      for (const field of fields)
+        if (source[field] !== undefined && typeof source[field] !== 'object') request[field] = source[field];
       out.push({ request, duration: row.indefinite ? -1 : +row.duration.toFixed(2) });
     }
     return out;
