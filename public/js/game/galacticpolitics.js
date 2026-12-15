@@ -210,6 +210,16 @@ export function onControllerChange(fn) {
 
 export const politicallyHeld = p => (p.politicalValue ?? 1) > 0;
 
+export function stationaryFleetsByPlanet(fleets) {
+  const byPlanet = new Map();
+  for (const fleet of fleets) {
+    if (fleet.leg || fleet.planet < 0 || !fleet.units.length) continue;
+    if (!byPlanet.has(fleet.planet)) byPlanet.set(fleet.planet, []);
+    byPlanet.get(fleet.planet).push(fleet);
+  }
+  return byPlanet;
+}
+
 export function stepPolitics(g, dt, captured = null) {
   if (!(dt > 0)) return;
   const top = maxControl(),
@@ -219,11 +229,7 @@ export function stepPolitics(g, dt, captured = null) {
   for (const p of g.planets) {
     if (p.background) continue;
     if (p.politicalChecked === undefined || p.politicalChecked < 0 || now - p.politicalChecked >= 0.25 || now < p.politicalChecked) {
-      if (!orbitOf) {
-        orbitOf = new Map();
-        for (const f of g.fleets)
-          if (!f.leg && f.planet >= 0 && f.units.length) (orbitOf.get(f.planet) || orbitOf.set(f.planet, []).get(f.planet)).push(f);
-      }
+      orbitOf ??= stationaryFleetsByPlanet(g.fleets);
       const orbit = orbitOf.get(p.index),
         claim = presenceController(g, p, orbit);
       if (claim.owner && key(claim.owner) !== key(p.owner) && p.politicalValue === undefined) p.owner = claim.owner;
