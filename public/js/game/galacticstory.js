@@ -8,7 +8,7 @@ import { changeController, surfaceReachable } from './galacticpolitics.js';
 import { planetFactionChange } from './galacticobliterate.js';
 import { StoryPlots } from './storyplots.js';
 import { StoryFlags } from './storyflags.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { fetchText, simulationFiles } from '../vfs.js';
 import { LuaVM, LuaRef, Multi, loadFengari, engineLacksMethod } from '../lua.js';
 import { GalacticNeutralizePopup } from './galacticpopup.js';
 import { NeutralizeShell } from './neutralizeshell.js';
@@ -170,9 +170,9 @@ export class GalacticStoryHost extends StoryPlots {
   static async create(game, { warm = true } = {}) {
     const restoring = !!game.setup?.restore;
     const files = [
-      ...(await findFiles('SCRIPTS\\\\.*\\.LUA$').catch(() => [])),
+      ...(await simulationFiles('SCRIPTS\\\\.*\\.LUA$')),
       // Lua files right in Data, which scripts reach with require("../../Name").
-      ...(await findFiles('(^|\\\\)DATA\\\\[^\\\\]+\\.LUA$').catch(() => []))
+      ...(await simulationFiles('[^\\\\]+\\.LUA$'))
     ];
     if (!files.length && !restoring) return null;
     const host = new GalacticStoryHost(game, await loadFengari(), files);

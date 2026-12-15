@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { fetchText, simulationFiles } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { simRandom } from './simrandom.js';
 
@@ -97,7 +97,7 @@ let PLAYERS = null;
 export async function aiSets(faction) {
   PLAYERS ||= (async () => {
     const out = new Map();
-    const files = await findFiles('XML\\\\AI\\\\PLAYERS\\\\[^\\\\]*\\.XML$').catch(() => []);
+    const files = await simulationFiles('XML\\\\AI\\\\PLAYERS\\\\[^\\\\]*\\.XML$');
     for (const f of files) {
       const s = ((await fetchText('Data/XML/AI/Players/' + f.split('\\').pop()).catch(() => null)) || '').replace(/<!--[\s\S]*?-->/g, '');
       const name = /<Name>\s*([^<]*?)\s*<\/Name>/.exec(s),
@@ -217,7 +217,7 @@ export async function aiFreeStore(faction, playerTypeName = null) {
 }
 
 const dirFiles = async dir =>
-  (await findFiles('XML\\\\AI\\\\' + dir + '\\\\[^\\\\]*\\.XML$').catch(() => [])).map(f =>
+  (await simulationFiles('XML\\\\AI\\\\' + dir + '\\\\[^\\\\]*\\.XML$')).map(f =>
     f
       .split('\\')
       .pop()
@@ -415,7 +415,7 @@ let HINTS = null;
 export function loadHintSets() {
   return (HINTS ||= (async () => {
     const sets = new Map(),
-      files = await findFiles('XML\\\\AI\\\\HINTSETS\\\\[^\\\\]*\\.XML$').catch(() => []);
+      files = await simulationFiles('XML\\\\AI\\\\HINTSETS\\\\[^\\\\]*\\.XML$');
     for (const path of files) {
       const text = await fetchText(path).catch(() => null);
       if (!text) continue;

@@ -2,7 +2,7 @@ import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
 import { tacticalCost } from './tacticalrules.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { fetchText, simulationFiles } from '../vfs.js';
 import { useAbility, recharge } from './abilities.js';
 import { orderMove, orderAttack, orderGuard, orderStop } from './orders.js';
 import { loadSpaceBrain, SpaceMind, target as mindTarget } from './spacebrain.js';
@@ -62,7 +62,7 @@ const hasProp = typeHasProperty;
 
 export class ScriptHost {
   static async create(game) {
-    const files = await findFiles('SCRIPTS\\\\.*\\.LUA$').catch(() => []);
+    const files = await simulationFiles('SCRIPTS\\\\.*\\.LUA$');
     if (!files.length) return null;
     const fengari = await loadFengari().catch(() => null);
     return fengari ? new ScriptHost(game, fengari, files) : null;

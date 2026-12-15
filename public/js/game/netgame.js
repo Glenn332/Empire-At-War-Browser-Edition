@@ -646,6 +646,10 @@ export class Lockstep {
       saveP = M ? M.snapshotNow(g).catch(e => ({ failed: String(e.message || e) })) : null;
       if (g.galactic) {
         rec.galaxy = galaxyDetail(g);
+        rec.aiOrder = {
+          goals: [...(g.ai?.shared?.defs?.keys() || [])],
+          plans: [...(g.ai?.plans?.defs?.values() || [])].map(plan => plan.path)
+        };
         rec.rng = { draws: simRandomDraws(), state: simRandomState() };
         const k = this.unitLog.find(k => k.n === bad);
         rec.record = k ? { ids: k.ids, hs: k.hs } : null;

@@ -215,6 +215,13 @@ export async function findFiles(regex) {
   return o ? o.find(regex, list) : list;
 }
 
+// AI goals and Lua plans run in discovery order. Only search the mounted Data tree:
+// a nested copy of a Scripts or XML folder must not change the simulation on one peer.
+export async function simulationFiles(pattern) {
+  const paths = await findFiles('^DATA\\\\' + pattern).catch(() => []);
+  return paths.sort();
+}
+
 export class ChunkReader {
   constructor(buffer, start = 0, end = buffer.byteLength) {
     this.buf = buffer;
