@@ -113,7 +113,7 @@ import {
 } from './galacticfog.js';
 import { noteInterfaceAction, noteInterfaceClick, playerLeaving, rememberSelection, restoreMode, restoreSelection } from './galacticviews.js';
 import { routeStyle, routeSettings, routeAxes } from './galacticroutes.js';
-import { placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
+import { placeGalacticEmitter, placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
 import { GalacticModelFade } from './galacticfade.js';
 import { strategicIndex, strategicMultiplier } from './galacticspeed.js';
 import { FleetLines } from './fleetlines.js';
@@ -869,20 +869,12 @@ export class GalacticGame {
       manager = new ParticleManager(scene, this.camera);
       managers.set(scene, manager);
     }
-    const at = new THREE.Vector3(),
-      size = new THREE.Vector3();
-    live.forEach((px, i) => {
+    const position = new THREE.Vector3();
+    live.forEach((proxy, i) => {
       if (!files[i]) return;
-      manager.spawn(files[i], f => {
-        px.bone.getWorldPosition(at);
-        inst.root.getWorldScale(size);
-        const e = inst.root.matrixWorld.elements;
-        f.x = at.x;
-        f.y = at.y;
-        f.z = at.z;
-        f.rot = Math.atan2(e[1], e[0]);
-        f.scale = size.x;
-        f.vx = f.vy = 0;
+      manager.spawn(files[i], frame => {
+        proxy.bone.getWorldPosition(position);
+        placeGalacticEmitter(frame, inst.root, position);
       });
     });
   }
@@ -906,19 +898,13 @@ export class GalacticGame {
     const end = (this.galaxy.time || 0) + type.num('Particle_Lifetime_Frames', 0) / LOGIC_FPS,
       at = new THREE.Vector3();
     let handle = null;
-    handle = manager.spawn(file, f => {
+    handle = manager.spawn(file, frame => {
       if ((this.galaxy.time || 0) >= end && handle?.emitting) handle.stop();
       const root = this.planetViews[p.index]?.inst?.root,
         b = bone && this.planetViews[p.index]?.inst?.boneByName.get(String(bone).toUpperCase());
       if (b) b.getWorldPosition(at);
       else at.set(...p.pos);
-      const e = root?.matrixWorld.elements;
-      f.x = at.x;
-      f.y = at.y;
-      f.z = at.z;
-      f.rot = e ? Math.atan2(e[1], e[0]) : 0;
-      f.scale = 1;
-      f.vx = f.vy = 0;
+      placeGalacticEmitter(frame, root, at);
     });
   }
 
