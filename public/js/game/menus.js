@@ -20,6 +20,7 @@ import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
+import { LOSS_GROUPS } from '../audio.js';
 import {
   ACTIONS,
   MAX_KEYS,
@@ -79,7 +80,8 @@ const TWEAK_SLIDERS = [
   { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
   { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: v => (v > 0 ? `${v}%` : 'Off') },
   { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Galactic autosave every', min: 0, max: 60, step: 1, show: v => (v > 0 ? `${v} min` : 'Off'), gc: true },
-  { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true }
+  { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Galactic autosaves kept', min: 1, max: 20, step: 1, show: v => String(v), gc: true },
+  { id: 'IDC_TWEAK_LOSS_SECONDS', input: 'optQuietLossSeconds', label: 'Seconds between them', min: 5, max: 60, step: 5, show: v => `${v} s`, loss: true }
 ];
 const TWEAK_EXTRA = [
   'IDC_TWEAK_PARTICLE_COUNT_LABEL',
@@ -95,6 +97,8 @@ const SPACE_CHECKS = [
   { id: 'IDC_TWEAK_SPACE_ASSIST', input: 'optSpaceAssist', label: 'Aim assist' },
   { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
 ];
+const LOSS_LIMIT = { id: 'IDC_TWEAK_LOSS_LIMIT', input: 'optQuietLoss', label: 'Limit repeated hardpoint-loss announcements' };
+const LOSS_CHECKS = LOSS_GROUPS.map(g => ({ id: 'IDC_TWEAK_LOSS_' + g.id.toUpperCase(), input: 'optQuietLoss_' + g.id, label: g.label }));
 const BATTLEFRONT_CHECKS = [{ id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }];
 // in a multiplayer campaign these two switches are the campaign's: the host sets them for every player
 const CAMPAIGN_BATTLEFRONT = { [BATTLEFRONT.input]: 'land', [SPACE_BATTLEFRONT.input]: 'space' };
@@ -906,7 +910,7 @@ export class Menus {
       panelH = VISIBLE * row + 8,
       back = top + panelH + 18,
       shift = (W - 321) / 2;
-    const checks = [...TWEAKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
+    const checks = [...TWEAKS, LOSS_LIMIT, ...LOSS_CHECKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
     const checkCtl = (t, x) => ({ kind: 'CONTROL', text: '', id: t.id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y: 0, w: W - 64 - x, h: 23 });
     const sliderCtl = (id, x) => [
       { kind: 'LTEXT', text: '', id: id + '_LABEL', x: 4 + x, y: 0, w: 250 - x, h: 20, style: '' },
@@ -916,13 +920,16 @@ export class Menus {
     const rows = [
       ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
       ...TWEAK_SLIDERS.filter(t => t.gc).map(t => ({ ctls: sliderCtl(t.id, 0) })),
+      { ctls: [checkCtl(LOSS_LIMIT, 0)] },
+      ...LOSS_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: LOSS_LIMIT.input })),
+      ...TWEAK_SLIDERS.filter(t => t.loss).map(t => ({ ctls: sliderCtl(t.id, indent), sub: LOSS_LIMIT.input })),
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
       { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
       ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
       ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
       ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
-      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
+      ...TWEAK_SLIDERS.filter(t => !t.space && !t.gc && !t.loss).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -1004,7 +1011,7 @@ export class Menus {
       if (input?.parentElement?.title && c) c.title = input.parentElement.title;
       dlg.check(t.id, !!input?.checked, on => {
         setInput(t.input, on);
-        if (t === BATTLEFRONT || t === SPACE_BATTLEFRONT) layout();
+        if (t === BATTLEFRONT || t === SPACE_BATTLEFRONT || t === LOSS_LIMIT) layout();
       });
     }
     layout();
