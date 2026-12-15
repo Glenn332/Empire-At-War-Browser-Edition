@@ -211,6 +211,28 @@ const P = (...types) => types.map(n => ['Parameter_Type', n]);
   assert.equal(mindOf(world).see('Variable_Self.BaseLevel', [], null), 2);
 }
 
+// A structure and the site it occupies have separate lifetimes and Lua targets.
+{
+  const { LandGoals } = await import('../public/js/game/landgoals.js');
+  const { LandScripts } = await import('../public/js/game/landscripts.js');
+  const world = makeWorld();
+  const game = { world, factions: world.factions };
+  game.scripts = new LandScripts(game);
+  const goals = new LandGoals(game);
+  const site = { base: true, pad: T('E_Ground_Barracks_Build_Pad'), side: 0 };
+  const barracks = structure(T('E_Ground_Barracks'), 0, site);
+  const squad = new LandSquad(world, barracks.type, 0, { structure: true });
+  squad.members.push(barracks);
+  barracks.squad = squad;
+  const building = goals.thingOf(target.unit(barracks));
+  const pad = goals.thingOf(target.site(site));
+  assert.equal(building === squad, true, 'the structure goal targets the barracks');
+  assert.equal(pad.isSite, true);
+  squad.members.length = 0;
+  assert.equal(building.dead, true);
+  assert.equal(pad.dead, false, 'the build pad survives the structure');
+}
+
 // ---- BaseLevel in a battle for a planet is the ground base that stands
 {
   const w = makeWorld(['Empire', 'Empire', 'Rebel']);

@@ -525,7 +525,8 @@ export class ScriptHost {
     const team = this.wrap(u.squad),
       own = this.unitWrap(u),
       w = Object.assign({}, team);
-    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Get_Health', 'Get_Bone_Position', 'Get_Owner'])
+    // Keep Get_Owner on the squad so individual proximity hits follow changes of side.
+    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Hull', 'Get_Health', 'Get_Bone_Position'])
       if (own[name]) w[name] = own[name];
     w.Get_Parent_Object = () => team;
     w.__soldier = u;
@@ -800,6 +801,11 @@ export class ScriptHost {
       const u = lead(e);
       return u && u.abilities ? u.abilities.find(s => s.def.kind === String(name || '').toUpperCase()) : null;
     };
+    const healthFraction = () => {
+      const unit = lead(e);
+      if (!unit) return 0;
+      return unit.healthFrac ?? (unit.maxHealth > 0 ? Math.max(0, Math.min(1, unit.health / unit.maxHealth)) : 0);
+    };
     const obj = {
       __wrap: true,
       __entity: e,
@@ -852,14 +858,10 @@ export class ScriptHost {
         }
         return self.pos(m[12], m[13], m[14]);
       },
-      Get_Hull: () => {
-        const u = lead(e);
-        return u ? u.healthFrac : 0;
-      },
-      Get_Health: () => {
-        const u = lead(e);
-        return u ? u.healthFrac : 0;
-      },
+      Get_Hull: healthFraction,
+      Get_Health: healthFraction,
+      // Some damage handlers use Hull() for the same fraction as Get_Hull().
+      Hull: healthFraction,
       Get_Shield: () => {
         const u = lead(e);
         return u && u.maxShield > 0 ? u.shield / u.maxShield : 0;
@@ -2171,9 +2173,10 @@ export class ScriptHost {
       if (l.length < 20000) l.push(String(text));
     });
     vm.global('Find_Nearest', (o, a, b, c) => {
-      const ent = this.of(o),
-        e = ent ? (gone(ent) ? null : ent) : this.at(o);
-      if (!e) throw new Error('Find_Nearest - parameter 1 is already dead; cannot extract a position from it.');
+      const entity = this.of(o);
+      // A force with no surviving members still has a search position at the origin.
+      const origin = entity ? (gone(entity) ? null : entity) : this.at(o) || (o?.__force && { x: 0, y: 0, z: 0 });
+      if (!origin) throw new Error('Find_Nearest - parameter 1 is already dead; cannot extract a position from it.');
       const name = typeof a === 'string' ? a.trim().toUpperCase() : '',
         names = name
           .split('|')
@@ -2190,7 +2193,7 @@ export class ScriptHost {
       };
       return this.wrap(
         nearest(
-          e,
+          origin,
           x =>
             (!name || kindOf(x)) &&
             !x.isPad &&

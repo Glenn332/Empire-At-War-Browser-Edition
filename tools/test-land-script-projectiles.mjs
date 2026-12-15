@@ -19,7 +19,7 @@ globalThis.fetch = async input => {
 const THREE = await import('../public/vendor/three/build/three.module.js');
 const { db, loadGameData, ObjType } = await import('../public/js/gamedata.js');
 await loadGameData();
-const { LandWorld } = await import('../public/js/game/land.js');
+const { LandWorld, LandSquad, landUnit } = await import('../public/js/game/land.js');
 const { loadMap } = await import('../public/js/ted.js');
 
 const map = await loadMap('_Land_Planet_Bestine_02.ted');
@@ -156,6 +156,43 @@ const environment = host.vm.environment({ owner: host.player(world.sidePlayers[1
 function runLua(source) {
   assert.equal(host.vm.run(source, 'projectile-test', environment), null);
 }
+// A proximity callback receives the individual soldier. Its owner follows the squad.
+{
+  const company = db.type('Rebel_Infantry_Squad');
+  const infantry = new LandSquad(world, company, 1);
+  const soldier = landUnit({ squad: infantry, type: db.type(company.list('Company_Units')[0]), side: 1, x: 600, y: 600 });
+  soldier.health = 40;
+  soldier.maxHealth = 100;
+  infantry.members.push(soldier);
+  world.squads.push(infantry);
+  bridge.view.refresh();
+  const hits = host.proximityHits({ of: squad, range: 100 });
+  assert(hits.includes(soldier));
+  host.vm.set(environment, 'soldier', host.wrap(soldier));
+  runLua('assert(soldier.Get_Owner() == owner and soldier.Get_Parent_Object().Get_Owner() == owner)');
+  runLua('local team = soldier.Get_Parent_Object() assert(team.Hull() < 0.5 and team.Hull() == team.Get_Hull())');
+  soldier.health = 80;
+  runLua('assert(soldier.Hull() == 0.8 and soldier.Get_Parent_Object().Hull() == 0.8)');
+  infantry.side = 0;
+  runLua('assert(soldier.Get_Owner().Is_Enemy(owner))');
+  world.squads.pop();
+  bridge.view.refresh();
+}
+// Hidden helpers cannot take orders. Script damage still sees shields and damage reductions.
+assert(!bridge.commanders[1].mine().includes(squad));
+assert(bridge.commanders[0].mine().includes(soldiers));
+host.vm.set(environment, 'helper', host.wrap(squad));
+source.health = 100;
+source.shield = 10;
+source.mod = { ...source.mod, taken: 0.5 };
+source.invulnUntil = Infinity;
+runLua('helper.Take_Damage(120)');
+assert.equal(source.health, 50);
+assert.equal(source.shield, 0);
+assert.equal(source.invulnUntil, Infinity);
+runLua('helper.Take_Damage(10000)');
+assert.equal(source.dead, true);
+
 function shotType(category, properties = {}) {
   return register('Projectile', 'Test_' + category + '_' + db.types.size, {
     Projectile_Category: category,
@@ -277,4 +314,8 @@ assert.equal(jointShot.x, 12);
 joint.position.x = 3;
 assert.ok(tick(jointShot, 2));
 assert.equal(jointShot.x, 15);
+// A company wrapper around a helper does not turn it into a combat team.
+const helperCompany = register('GroundCompany', 'Test_Helper_Company', { Company_Units: helper.name });
+const hiddenCompany = await world.spawn(helperCompany.name, 600, 600, 0, 1);
+assert(!bridge.commanders[1].mine().includes(hiddenCompany));
 console.log('All ten land projectile categories, Lua lifetime, collision and sticky contacts passed.');

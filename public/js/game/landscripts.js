@@ -499,7 +499,7 @@ class Commander {
     const zones = this.scripts.game.world.map?.zones;
     const out = goals
       .findable(this.side, bits)
-      .map(t => ({ t, thing: t.zone ? null : t.unit ? this.scripts.thing(t.unit) : goals.thingOf(t) }));
+      .map(target => ({ t: target, thing: target.zone ? null : goals.thingOf(target) }));
     if (bits & FLAG.TACTICAL_LOCATION && !(zones && zones.length)) for (const t of this.places) out.push({ t, thing: null });
     return out;
   }
@@ -744,20 +744,15 @@ export class LandScripts {
         q.post = null;
         if (q.box) q.box = undefined;
       },
-      damage: (q, n) => {
-        for (const u of (q.members || []).slice()) {
-          if (u.dead) continue;
-          if (n >= u.health + (u.shield || 0)) {
-            u.invulnUntil = 0;
-            if (u.inside && u.inside.away) u.inside = null;
-            w.hurt(u, u.health + (u.shield || 0) + 1, null);
-          } else {
-            // Script damage goes through Make_Invulnerable, as in the engine; the flag stays set.
-            const keep = u.invulnUntil;
-            u.invulnUntil = 0;
-            w.hurt(u, n, null);
-            if (!u.dead) u.invulnUntil = keep;
-          }
+      damage: (squad, amount) => {
+        for (const member of (squad.members || []).slice()) {
+          if (member.dead) continue;
+          if (member.inside?.away && amount >= member.health + (member.shield || 0)) member.inside = null;
+          // Take_Damage bypasses script invulnerability. Apply defenses to the full amount.
+          const invulnerableUntil = member.invulnUntil;
+          member.invulnUntil = 0;
+          w.hurt(member, amount, null);
+          if (!member.dead) member.invulnUntil = invulnerableUntil;
         }
       },
       animate: (q, kind, loop, index) => {

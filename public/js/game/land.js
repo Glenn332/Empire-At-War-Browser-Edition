@@ -840,6 +840,10 @@ export function isLandProjectile(type) {
 const acceptsLandFire = type => type.bool('Collidable_By_Projectile_Living') && type.bool('Is_Valid_Target', true);
 const hasSelection = type => /\bSELECTABLE\b/i.test(type.str('LandBehavior') + ' ' + type.str('Behavior'));
 
+function hasCombatBehavior(type) {
+  return /\b(TEAM|UNIT_AI|TARGETING|LOBBING_SUPERWEAPON)\b/i.test(type.str('LandBehavior') + ' ' + type.str('Behavior'));
+}
+
 function withinProjectileArea(unit, center, radius) {
   const x = center.x - unit.x, y = center.y - unit.y;
   if (x * x + y * y <= radius * radius) return true;
@@ -4858,8 +4862,22 @@ export class LandWorld {
           squad.selectable === undefined &&
           !hasSelection(type) &&
           squad.members.every(member => member.untargetable && !hasSelection(member.type))
-        )
+        ) {
           squad.selectable = false;
+          // Keep hidden noncombat helpers out of task forces and free orders.
+          if (
+            !type.str('Create_Team_Type').trim() &&
+            !hasCombatBehavior(type) &&
+            squad.members.every(
+              member =>
+                !member.weapon &&
+                !member.guns?.length &&
+                !member.type.bool('Is_Valid_Target', true) &&
+                !hasCombatBehavior(member.type)
+            )
+          )
+            squad.loose = true;
+        }
         squad.full = Math.max(
           squad.full,
           squad.members.reduce((a, u) => a + u.maxHealth, 0)

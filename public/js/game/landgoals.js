@@ -675,14 +675,14 @@ export class LandGoals extends GoalSystem {
     return out;
   }
 
-  thingOf(t) {
-    const sc = this.game.scripts;
-    if (!t) return null;
-    if (t.zone) return { x: t.x, y: t.y };
-    if (t.site) return sc.view.site(t.site);
-    if (t.point) return sc.thing(t.point);
-    if (t.unit) return sc.thing(t.unit);
-    return { x: t.x, y: t.y };
+  thingOf(target) {
+    if (!target) return null;
+    const scripts = this.game.scripts;
+    // A structure goal follows the building until it falls. A pad goal keeps the site.
+    if (target.unit) return scripts.thing(target.unit);
+    if (target.site) return scripts.view.site(target.site);
+    if (target.point) return scripts.thing(target.point);
+    return { x: target.x, y: target.y };
   }
 
   findable(side, bits) {
