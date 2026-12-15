@@ -1,7 +1,7 @@
 // Orbital Battlefront: the cloud deck between the space battle and the land battle, as banks of cloud the craft
 // flies down into (or climbs up out of), seen the same way on either side of the hand-over (see orbitentry.js).
-//  - the deck is `deck` times what the craft keeps clear round the eye (`inner`) thick, its banks spread `wide`
-//    times that round the eye (following the craft, so they stream past as it flies), denser low down with a flat
+//  - the deck uses a fixed world scale for fighters and cabin clearance for shuttle rides. Banks wrap at the
+//    edge of the field and fill a layer `deck` scale units thick, denser low down with a flat
 //    underside and billowing tops
 //  - where the eye is in it is its height in the deck: 0 its underside, 1 its top (above 1: looking down on it,
 //    below 0: under it, the banks overhead)
@@ -12,7 +12,7 @@
 //    past
 // One mesh of camera-facing cards, drawn far to near; each card's own opacity is a row of the texture (LEVELS rows
 // from faint to full), so either renderer draws it with a plain textured material.
-const CLOUD = { count: 240, heap: 6, spread: 2.6, lift: 0.12, roll: 0.22, deck: 8, wide: 30, size: [3, 7], near: 1.05, close: 2.2, lost: 0.9, deep: 4, seed: 7 };
+const CLOUD = { scale: 72, count: 240, heap: 6, spread: 2.6, lift: 0.12, roll: 0.22, deck: 8, wide: 30, size: [3, 7], near: 1.05, close: 2.2, lost: 0.9, deep: 4, seed: 7 };
 
 const LEVELS = 16,
   KINDS = 4,
@@ -154,6 +154,7 @@ export class CloudDeck {
     this.right = new T.Vector3();
     this.up = new T.Vector3();
     this.fwd = new T.Vector3();
+    this.normal = new T.Vector3();
   }
 
   // The surface uses a different origin, bearing and unit scale. Carry the
@@ -168,7 +169,7 @@ export class CloudDeck {
   // craft keeps clear round it, `amount` how much of the cloud there is (0 to 1), `tint` its colour (r, g, b),
   // `far` the camera's reach (banks past it are drawn nearer along the line of sight, as large to the eye), `reach`
   // the air's (banks past it are lost in the cloud: `lost` of them gone by `deep` times as far).
-  draw(scene, camera, at, inner, amount, tint, far = Infinity, reach = Infinity) {
+  draw(scene, camera, at, inner, amount, tint, far = Infinity, reach = Infinity, cloudHeight = null, unitScale = 1) {
     const mesh = this.mesh;
     if (!(amount > 0.004) || !(inner > 0)) {
       mesh.visible = false;
@@ -177,13 +178,16 @@ export class CloudDeck {
     if (mesh.parent !== scene) scene.add(mesh);
     mesh.visible = true;
     this.material.color.setRGB(tint[0], tint[1], tint[2]);
+    // During manual flight the camera can swing through the whole chase
+    // distance on a pull-up. Keep the banks at fixed world positions and sizes.
+    const scale = cloudHeight == null ? inner : CLOUD.scale * unitScale;
     const eye = camera.position,
       e = camera.matrixWorld.elements,
       R = this.right.set(e[0], e[1], e[2]).normalize(),
       U = this.up.set(e[4], e[5], e[6]).normalize(),
       F = this.fwd.set(-e[8], -e[9], -e[10]).normalize(),
-      wide = inner * CLOUD.wide,
-      deck = inner * CLOUD.deck,
+      wide = scale * CLOUD.wide,
+      deck = scale * CLOUD.deck,
       near = inner * CLOUD.near,
       close = inner * CLOUD.close,
       keep = far * 0.9,
@@ -193,11 +197,11 @@ export class CloudDeck {
     if (anchor) {
       anchor.eye ||= eye.clone();
       const dx = eye.x - anchor.eye.x, dy = eye.y - anchor.eye.y;
-      fieldX = anchor.x * inner + dx * anchor.cosine + dy * anchor.sine;
-      fieldY = anchor.y * inner + dy * anchor.cosine - dx * anchor.sine;
+      fieldX = anchor.x * scale + dx * anchor.cosine + dy * anchor.sine;
+      fieldY = anchor.y * scale + dy * anchor.cosine - dx * anchor.sine;
     }
-    this.x = fieldX / inner;
-    this.y = fieldY / inner;
+    this.x = fieldX / scale;
+    this.y = fieldY / scale;
     order.length = 0;
     for (const b of this.banks) {
       // (each bank's place across the field held still in the world, the field wrapping round the eye)
@@ -210,14 +214,14 @@ export class CloudDeck {
         x = previousX * anchor.cosine - y * anchor.sine;
         y = previousX * anchor.sine + y * anchor.cosine;
       }
-      const z = (b.h - at) * deck,
+      const z = cloudHeight == null ? (b.h - at) * deck : cloudHeight - eye.z + (b.h - 0.5) * deck,
         depth = x * F.x + y * F.y + z * F.z,
-        size = b.size * inner,
+        size = b.size * scale,
         // (thinning toward the field's rim and toward the deck's top, out of the way in front of the eye)
         rim = 1 - smooth(0.55, 1, Math.hypot(x, y) / wide),
         top = 1 - smooth(0.6, 1, b.h) * 0.6,
         by = smooth(near + size * 0.15, close + size * 0.25, depth),
-        lost = 1 - CLOUD.lost * smooth(reach, reach * CLOUD.deep, depth),
+        lost = Number.isFinite(reach) ? 1 - CLOUD.lost * smooth(reach, reach * CLOUD.deep, depth) : 1,
         seen = b.alpha * rim * top * by * lost * amount;
       if (seen < 0.5 / LEVELS || depth < near) continue;
       const pull = depth > keep ? keep / depth : 1;
@@ -237,8 +241,16 @@ export class CloudDeck {
       dv = 1 / LEVELS,
       pad = 0.5 / CELL;
     for (let i = 0; i < order.length; i++) {
-      const b = order[i],
-        h = (b.size * inner * b.pull) / 2,
+      const b = order[i];
+      if (cloudHeight != null) {
+        // Face the observer from the bank, independent of cockpit pitch and roll.
+        const normal = this.normal.set(-b.wx, -b.wy, -b.wz).normalize();
+        R.set(-normal.y, normal.x, 0);
+        if (R.lengthSq() < 1e-8) R.set(1, 0, 0);
+        else R.normalize();
+        U.crossVectors(normal, R);
+      }
+      const h = (b.size * scale * b.pull) / 2,
         c = Math.cos(b.roll) * h,
         s = Math.sin(b.roll) * h,
         // (its corners in the view's plane, the card turned its own way about the line of sight)

@@ -31,7 +31,7 @@ export const ENTRY = {
   planet: { from: 0.40, to: 0.055, altitude: 2400, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
   haze: 0.35,
   sky: 0.3,
-  cloud: 0.78,
+  cloud: 0.70,
   glow: { from: 0.25, at: 0.55, to: 0.85, most: 0.32, color: [1, 0.42, 0.14] },
   hold: 0.75,
   clear: 6.25,
@@ -48,7 +48,7 @@ export const ENTRY = {
       [0.72, 1],
       [1, 0.5]
     ],
-    show: [0.5, 0.62],
+    show: [0.38, 0.74],
     under: -0.8,
     go: 0.55,
     tint: [0.97, 0.97, 0.99],
@@ -207,11 +207,11 @@ export class OrbitEntry {
   }
 
   // Place the planet and clouds around the camera as the craft moves.
-  place(by, eye, craft) {
+  place(by, eye, craft, cloudHeight = null) {
     if (this.by !== by) return;
     this.placePlanet(eye, craft);
     this.placeGlow(eye);
-    this.placeDeck();
+    this.placeDeck(cloudHeight);
     this.cut();
   }
 
@@ -339,8 +339,7 @@ export class OrbitEntry {
     }
     if (G.parent !== r.scene) r.scene.add(G);
     G.visible = true;
-    // (flickering as the plasma does)
-    G.material.opacity = v * (0.85 + 0.15 * Math.sin(performance.now() / 45));
+    G.material.opacity = v;
     G.position.copy(eye);
     G.scale.setScalar(Math.max(1, this.inner));
     G.updateMatrixWorld(true);
@@ -348,7 +347,7 @@ export class OrbitEntry {
 
   // The cloud deck's banks round the space game's eye: its tops far below coming up to the craft, then streaming
   // past it until the hand-over.
-  placeDeck() {
+  placeDeck(cloudHeight) {
     const lib = this.link.lib,
       r = this.ss?.r,
       D = ENTRY.deck,
@@ -358,7 +357,7 @@ export class OrbitEntry {
     const frame = this.link.frameEl?.contentWindow;
     this.spaceDeck ||= new CloudDeck(lib.THREE, frame || globalThis, frame?.document || document);
     r.camera.updateMatrixWorld();
-    this.spaceDeck.draw(r.scene, r.camera, deckAt(this.k), this.inner, amount, this.deckTint(smooth(ENTRY.cloud, 1, this.k)), r.camera.far, this.reach ?? Infinity);
+    this.spaceDeck.draw(r.scene, r.camera, deckAt(this.k), this.inner, amount, this.deckTint(smooth(ENTRY.cloud, 1, this.k)), r.camera.far, this.reach ?? Infinity, cloudHeight);
   }
 
   // the banks' colour: white, a little of the planet's air in it; `inside` (0 to 1) how deep in the cloud the eye
@@ -608,7 +607,7 @@ export class OrbitEntry {
 
   crossing(bearing) {
     this.prepareSurface();
-    if (Number.isFinite(this.spaceDeck?.x)) this.landDeck.followDeck(this.spaceDeck, bearing);
+    this.landDeck.followDeck(Number.isFinite(this.spaceDeck?.x) ? this.spaceDeck : null, bearing);
     this.crossingReach = this.inner > 0 && this.reach ? this.reach / this.inner : null;
     const source = this.link.lib?.lighting;
     if (!source) return;
@@ -646,6 +645,8 @@ export class OrbitEntry {
     this.cloudInner = inner;
     this.up = 0;
     if (this.cloudAt !== null) return;
+    this.landDeck?.followDeck(null);
+    this.landCloudHeight = null;
     this.cloudAt = 0;
     this.cloudH = null;
     this.shooter.game.fogOver = (tint, range) => this.landAir(tint, range);
@@ -653,13 +654,15 @@ export class OrbitEntry {
 
   // A fighter crossing the cloud in either direction: `f` of the way into the cloud above (0: under it, clear; 1: in the
   // thick of it, where the space battle takes over), `inner` what it keeps clear round the eye (world units).
-  rise(f, inner) {
+  rise(f, inner, cloudHeight, unitScale = 1) {
     if (this.cloudAt !== null) return;
     f = Math.max(0, Math.min(1, f));
     if (!(f > 0)) {
       if (this.up > 0) this.clearLand();
       return;
     }
+    this.landCloudHeight ??= cloudHeight;
+    this.landUnitScale = unitScale;
     this.up = f;
     this.cloudInner = inner;
     this.shooter.game.fogOver = (tint, range) => this.landAir(tint, range);
@@ -673,13 +676,14 @@ export class OrbitEntry {
 
   // out of the cloud on the land battle's side: its own fog and sky back
   clearLand() {
+    this.landCloudHeight = null;
     this.cloudAt = null;
     this.cloudInner = null;
     this.up = 0;
     if (this.shooter.game.fogOver) this.shooter.game.fogOver = null;
     this.landSky(null, null, 0);
+    // A pilot can climb back into the same banks after clearing their underside.
     this.landDeck?.hide();
-    this.landDeck?.followDeck(null);
     this.crossingReach = null;
     this.flightLights = null;
   }
@@ -751,7 +755,7 @@ export class OrbitEntry {
     if (cam && inner > 0) {
       this.prepareSurface();
       cam.updateMatrixWorld();
-      this.landDeck.draw(this.shooter.game.scene, cam, at, inner, amount, this.deckTint(Math.max(1 - e, ENTRY.deck.below)), cam.far, end);
+      this.landDeck.draw(this.shooter.game.scene, cam, at, inner, amount, this.deckTint(Math.max(1 - e, ENTRY.deck.below)), cam.far, end, this.landCloudHeight, this.landUnitScale);
     }
   }
 

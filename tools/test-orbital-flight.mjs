@@ -4,6 +4,7 @@ import { Color, Group, Mesh, Vector2, PerspectiveCamera, PlaneGeometry, Quaterni
 import { approachProgress, diveStart, diveStep } from '../public/js/game/orbitdive.js';
 import { descentProgress, OrbitCraft } from '../public/js/game/orbitcraft.js';
 import { LandInstances } from '../public/js/game/landinstances.js';
+import { CloudDeck } from '../public/js/game/orbitclouds.js';
 import { OrbitEntry } from '../public/js/game/orbitentry.js';
 import { SpaceFlight } from '../public/js/game/orbitflight.js';
 import { TroopBay } from '../public/js/game/troopbay.js';
@@ -64,6 +65,43 @@ for (let i = 1; i < 50; i++) {
   assert.ok(orbit.distance < flightPose(1 - progress + 0.01).distance);
 }
 
+// A bank keeps its world position, size and orientation as the chase camera
+// pulls up, rolls and changes zoom. Compare the same four vertices in world space.
+{
+  const gradient = () => ({ addColorStop() {} });
+  const context = {
+    createLinearGradient: gradient, createRadialGradient: gradient,
+    fillRect() {}, clearRect() {}, drawImage() {}
+  };
+  const deck = new CloudDeck(THREE, globalThis, { createElement: () => ({ getContext: () => context }) });
+  const scene = new THREE.Scene();
+  const camera = new PerspectiveCamera();
+  const draw = clearance => {
+    camera.updateMatrixWorld();
+    deck.draw(scene, camera, 1, clearance, 1, [1, 1, 1], Infinity, Infinity, 0);
+    const positions = deck.mesh.geometry.attributes.position.array;
+    return new Map(deck.order.map((bank, index) => [bank, positions.slice(index * 12, index * 12 + 12)]));
+  };
+  camera.position.set(0, 0, 950);
+  const firstView = draw(50);
+  camera.rotation.set(0.35, 0, 0.6);
+  const rolled = draw(85);
+  camera.position.set(45, 70, 1100);
+  const climbed = draw(85);
+  let checked = 0;
+  for (const [bank, corners] of firstView) {
+    if (!rolled.has(bank) || !climbed.has(bank)) continue;
+    assert.deepEqual(rolled.get(bank), corners);
+    for (let axis = 0; axis < 3; axis++) {
+      const center = (points) => (points[axis] + points[axis + 6]) / 2;
+      assert.ok(Math.abs(center(corners) - center(climbed.get(bank))) < 0.001);
+    }
+    checked++;
+  }
+  assert.ok(checked > 10);
+  deck.dispose();
+}
+
 // A pilot can cool off, hold altitude inside the cloud, double back and clear it.
 {
   const pilot = {};
@@ -86,11 +124,17 @@ for (let i = 1; i < 50; i++) {
   const flight = new OrbitCraft(link);
   flight.cue = () => {};
   flight.watchSpace(0.05);
-  assert.ok(entry.heat > 0.3 && spaceShooter.cam.shake > 0);
-  assert.ok(particles.length > 0 && particles.every(values => values.every(Number.isFinite)));
+  assert.ok(entry.heat > 0 && entry.heat < 0.12 && spaceShooter.cam.shake > 0);
+  assert.equal(particles.length, 0);
+  assert.ok(flight.descentSpeedFactor < 0.8);
+  const diveSpeed = flight.descentSpeedFactor;
   spaceShooter.vel.z = 100;
   flight.watchSpace(0.05);
   assert.equal(entry.heat, 0);
+  assert.equal(flight.descentSpeedFactor, 1);
+  spaceShooter.vel.z = -180;
+  flight.watchSpace(0.05);
+  assert.equal(flight.descentSpeedFactor, diveSpeed);
   entry.stop(flight);
   function descend(altitude) {
     craft.z = altitude + 100;
@@ -99,6 +143,7 @@ for (let i = 1; i < 50; i++) {
   }
   assert.equal(descend(2600), 0);
   assert.equal(craft.handling.noBoost, true);
+  assert.ok(craft.handling.descentSpeedFactor < 0.7);
   const halfway = descend(1975);
   assert.ok(halfway > 0 && halfway < 1);
   shooter.world.time = 60;
@@ -107,6 +152,7 @@ for (let i = 1; i < 50; i++) {
   assert.ok(descend(2200) < halfway);
   assert.equal(descend(1300), 1);
   assert.equal(craft.handling.noBoost, false);
+  assert.equal(craft.handling.descentSpeedFactor, 1);
   assert.equal(shooter.game.fogOver, null);
   assert.equal(descend(1975), halfway);
   craft.dead = true;
@@ -175,7 +221,7 @@ assert.equal(descentProgress(0), 1);
     fillColor2: { value: new Color() }, ambient: { value: new Color() }, fillWrap: { value: 1 }
   });
   const entry = new OrbitEntry({ lib: { lighting: lights() } });
-  entry.landDeck = {};
+  entry.landDeck = { followDeck() {} };
   entry.crossing(Math.PI / 2);
   const scene = lights();
   scene.fillWrap.value = 0;

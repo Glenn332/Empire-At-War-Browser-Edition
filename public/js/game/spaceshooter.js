@@ -3349,6 +3349,7 @@ export class SpaceShooter {
       want = top * BOOST.mult;
       this.boost = Math.max(0, this.boost - BOOST.drain * dt);
     } else this.boost = Math.min(1, this.boost + BOOST.fill * dt * (0.5 + 0.5 * this.kE));
+    if (this.orbitLink && !this.drifting) want *= this.orbitLink.craft.descentSpeedFactor;
     const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
       up = acc * (this.boosting ? FTHRUST.boost : 1),
       gap = want - u.speed,

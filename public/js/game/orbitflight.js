@@ -88,6 +88,7 @@ export class SpaceFlight {
     // the ceiling it flies up to over the ground (where holding the nose up climbs out), and whether boosting is held off
     this.ceil = from.ceil || AIR.ceil;
     this.noBoost = false;
+    this.descentSpeedFactor = 1;
     // the Space Battlefront cockpit flown with it (see orbitcockpit.js), when there is one
     this.pit = null;
   }
@@ -186,6 +187,7 @@ export class SpaceFlight {
       want = top * BOOST.mult;
       this.meter = Math.max(0, this.meter - BOOST.drain * dt);
     } else this.meter = Math.min(1, this.meter + BOOST.fill * dt);
+    want *= this.descentSpeedFactor;
     if (this.entryTime < 1) {
       this.entryTime = Math.min(1, this.entryTime + dt / SPEED.entrySeconds);
       const progress = this.entryTime * this.entryTime * (3 - 2 * this.entryTime);

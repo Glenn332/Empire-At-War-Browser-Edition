@@ -1,4 +1,3 @@
-import { Vector3 } from 'three';
 import { preloadModels } from '../model.js';
 import { smooth } from './orbitentry.js';
 import { db, ObjType } from '../gamedata.js';
@@ -30,7 +29,7 @@ import { FIGHTER } from './spaceshooter.js';
 // the cloud), how far below that hint a craft coming down from space starts (`arrive`), and how long (s) another
 // player's page in multiplayer waits at most for its craft to come back into its copy of the space battle (`wait`)
 
-const DIVE = { edge: 260, nose: -0.3, hint: 1900, air: 2900, depth: 1250, clear: 1.3, retry: 2 };
+const DIVE = { edge: 260, nose: -0.3, hint: 1900, air: 2900, depth: 1250, drag: 0.34, clear: 1.3, retry: 2 };
 export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, ceil: 3000, arrive: 100, wait: 120 };
 
 // A single altitude scale for the two halves of the descent.
@@ -163,8 +162,7 @@ export class OrbitCraft {
     this.hold = 0;
     this.busy = false;
     this.cues = new Map();
-    this.plasmaBudget = 0;
-    this.plasmaOffset = new Vector3();
+    this.descentSpeedFactor = 1;
   }
 
   // the sky battle over the battlefield, while it copies the space battle
@@ -176,7 +174,7 @@ export class OrbitCraft {
   frame(dt) {
     if (this.busy) return;
     if (!this.link.ready || !this.battle) return this.cue(null);
-    if (this.link.inSpace) this.watchSpace(dt);
+    if (this.link.inSpace) this.watchSpace();
     else {
       this.link.entry.stop(this);
       this.watchLand(dt);
@@ -185,7 +183,8 @@ export class OrbitCraft {
 
   // ---- down ----
 
-  watchSpace(seconds) {
+  watchSpace() {
+    this.descentSpeedFactor = 1;
     const pilot = this.link.space.spaceShooter,
       craft = pilot.me,
       flying = pilot.state === 'fly' && craft && !craft.dead && craft.isFighter && !pilot.lift,
@@ -209,14 +208,14 @@ export class OrbitCraft {
     // into the planet's air on the way down (and out of it again climbing back up)
     const descent = clamp(-pilot.vel.z / Math.max(1, craft.maxSpeed), 0, 1);
     if (progress > 0 && entry.step(this, progress, Math.hypot(eye.x - craft.x, eye.y - craft.y, eye.z - (craft.z || 0)) * DIVE.clear)) {
-      // Only a descending pilot heats up. Levelling off or pulling away cools the hull.
-      const pressure = Math.sqrt(descent);
-      entry.heat *= pressure * 1.5;
-      entry.place(this, eye, craft);
-      if (descent > 0) {
-        pilot.cam.shake = Math.max(pilot.cam.shake, entry.heat * 0.65 + smooth(0.55, 1, progress) * pressure * 0.13);
-        if (entry.heat > 0.01 && !this.link.space.paused) this.plasma(pilot, craft, entry.heat, seconds);
-      }
+      // Air resistance builds with depth and dive angle. The normal throttle
+      // response applies the change, including recovery when pulling up.
+      const pressure = smooth(0, 0.65, descent);
+      this.descentSpeedFactor = 1 - DIVE.drag * smooth(0.08, 0.68, progress) * pressure;
+      entry.heat *= pressure * 0.35;
+      entry.place(this, eye, craft, DIVE.edge - limit);
+      const turbulence = entry.heat + smooth(0.42, 0.95, progress) * pressure * 0.1;
+      pilot.cam.shake = Math.max(pilot.cam.shake, turbulence);
     } else entry.stop(this);
     // (no boosting through the cloud: it is passed at the craft's own pace)
     pilot.noBoost = entry.clouded();
@@ -224,25 +223,6 @@ export class OrbitCraft {
     if (below < DIVE.edge && (craft.pitch || 0) < DIVE.nose && !(performance.now() < this.retryAt)) return this.dive(pilot, craft);
     if (below >= DIVE.hint || craft.pitch > 0.1) return this.cue(null);
     this.cue(descentLabel, descentProgress(below - DIVE.edge + DIVE.depth));
-  }
-
-  // Shed glowing air from the leading edges. The particles carry only part of the
-  // craft velocity, so the wake trails behind through turns without steering the pilot.
-  plasma(pilot, craft, heat, seconds) {
-    this.plasmaBudget += heat * 320 * seconds;
-    const size = FIGHTER.sizeOf(craft);
-    while (this.plasmaBudget >= 1) {
-      this.plasmaBudget--;
-      const angle = Math.random() * Math.PI * 2;
-      const radius = size * (0.45 + Math.random() * 0.4);
-      const offset = this.plasmaOffset.set(size * 0.25, Math.cos(angle) * radius, Math.sin(angle) * radius * 0.6).applyQuaternion(pilot.q);
-      const velocity = pilot.vel;
-      pilot.r.spawnParticle(
-        craft.x + offset.x, craft.y + offset.y, craft.z + offset.z,
-        velocity.x * 0.55 + offset.x, velocity.y * 0.55 + offset.y, velocity.z * 0.55 + offset.z,
-        size * 0.26, size * 0.5, 0.12 + Math.random() * 0.12, 1, 0.32 + Math.random() * 0.35, 0.08, heat
-      );
-    }
   }
 
   async dive(ss, u) {
@@ -423,13 +403,18 @@ export class OrbitCraft {
 
   // ---- up ----
 
-  fighterCloud(craft, density) {
+  fighterCloud(craft, density, cloudHeight = craft.z) {
     const shooter = this.link.shooter;
     this.link.entry.rise(density, () => {
       const eye = shooter.game.camera?.position;
       return eye && !craft.dead ? Math.hypot(eye.x - craft.x, eye.y - craft.y, eye.z - craft.z) * DIVE.clear : 0;
-    });
-    if (craft.handling) craft.handling.noBoost = density > 0;
+    }, cloudHeight, craft.handling?.unitScale);
+    const flight = craft.handling;
+    if (!flight) return;
+    const descent = clamp(-flight.vel.z / Math.max(1, craft.speed), 0, 1);
+    flight.noBoost = density > 0;
+    flight.descentSpeedFactor = 1 - DIVE.drag * density * smooth(0, 0.65, descent);
+    flight.shake = Math.max(flight.shake, density * Math.sqrt(descent) * 0.13);
   }
 
   watchLand(seconds) {
@@ -446,13 +431,10 @@ export class OrbitCraft {
     this.hold = high && up ? this.hold + seconds : 0;
     // The pilot can level off inside a bank, reverse course or dive straight
     // through. Use height above terrain so even a fast dive clears in time.
-    const distance = ceiling - CLIMB.hint - CLIMB.arrive - craft.z;
+    const cloudHeight = ceiling - CLIMB.hint - CLIMB.arrive;
+    const distance = cloudHeight - craft.z;
     const density = 1 - smooth(0, DIVE.depth, distance);
-    this.fighterCloud(craft, density);
-    if (density && craft.handling) {
-      const descent = clamp(-craft.handling.vel.z / Math.max(1, craft.speed), 0, 1);
-      craft.handling.shake = Math.max(craft.handling.shake, density * Math.sqrt(descent) * 0.13);
-    }
+    this.fighterCloud(craft, density, cloudHeight);
     if (this.hold >= CLIMB.hold) return this.climb(craft);
     if (this.hold > 0) this.cue('Climbing out to the space battle', this.hold / CLIMB.hold);
     else if (density && (up || craft.z > ceiling - CLIMB.hint)) this.cue('Pull up to climb back to the space battle');
