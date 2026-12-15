@@ -3872,12 +3872,17 @@ export class Shooter {
     const u = this.lens.uniforms,
       sc = lighting.sunColor.value,
       top = Math.max(1e-3, sc.r, sc.g, sc.b),
-      k = GRADE.sun,
+      orbitalLight = this.ownHandling()?.orbitalLight || 0,
+      surface = 1 - orbitalLight,
+      k = GRADE.sun * surface,
       real = this.realDt || 0.016;
     u.tint.value.setRGB(1 + (sc.r / top - 1) * k, 1 + (sc.g / top - 1) * k, 1 + (sc.b / top - 1) * k);
-    u.sat.value = GRADE.sat;
-    u.contrast.value = GRADE.contrast;
-    u.vignette.value = GRADE.vignette;
+    const spacePost = this.link?.space?.spaceShooter?.r?.post;
+    this.postFx.strength = GRADE.bloom * surface + (spacePost?.strength ?? 1) * orbitalLight;
+    this.postFx.mBright.uniforms.cutoff.value = GRADE.cutoff * surface + (spacePost?.mBright?.uniforms.cutoff.value ?? 0.9) * orbitalLight;
+    u.sat.value = 1 + (GRADE.sat - 1) * surface;
+    u.contrast.value = 1 + (GRADE.contrast - 1) * surface;
+    u.vignette.value = GRADE.vignette * surface;
     const focus = typeof globalThis.shooterFocus === 'number' ? globalThis.shooterFocus : globalThis.shooterFocus === false ? 0 : 1,
       aim = this.state === 'alive' && this.zoom && focus > 0 && !(this.role === 'scout' && !this.seatOf());
     this.focusK += ((aim ? focus : 0) - this.focusK) * Math.min(1, real * GRADE.focus);
@@ -3886,7 +3891,7 @@ export class Shooter {
     let mx = 0,
       my = 0;
     const blur = typeof globalThis.shooterBlur === 'number' ? globalThis.shooterBlur : globalThis.shooterBlur ? 1 : 0;
-    if (blur > 0 && this.state === 'alive') {
+    if (blur > 0 && this.state === 'alive' && orbitalLight < 1) {
       const cam = this.game.camera,
         fy = (cam.fov * Math.PI) / 180,
         fx = 2 * Math.atan(Math.tan(fy / 2) * cam.aspect);
@@ -7167,7 +7172,7 @@ export class Shooter {
     this.hud.style.display = 'block';
     this.ov?.possessed(u, landed);
     this.lock();
-    this.hints();
+    if (!this.link?.inSpace) this.hints();
   }
 
   // The foe under the crosshair, shown at the top of the screen with its name and health, as in the classic

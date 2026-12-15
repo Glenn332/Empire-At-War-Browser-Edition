@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { preloadModels } from '../model.js';
 import { smooth } from './orbitentry.js';
 import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
@@ -31,6 +32,39 @@ import { FIGHTER } from './spaceshooter.js';
 
 const DIVE = { edge: 260, nose: -0.3, hint: 1900, air: 2900, depth: 1250, clear: 1.3, retry: 2 };
 export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, ceil: 3000, arrive: 100, wait: 120 };
+
+// A single altitude scale for the two halves of the descent.
+const descentLabel = 'Atmospheric entry';
+export function descentProgress(remaining) {
+  return 1 - clamp(remaining / (DIVE.hint - DIVE.edge + DIVE.depth), 0, 1);
+}
+
+// Collect live controls as late as possible. Both model preparation and a
+// multiplayer acknowledgement can span several frames of steering.
+function flightState(pilot, craft) {
+  return {
+    q: pilot.q.toArray(),
+    velocity: pilot.vel.toArray(),
+    angular: { ...pilot.av },
+    camera: pilot.cam.ready ? pilot.cam.q.toArray() : null,
+    camDist: pilot.cam.dist || 1,
+    fov: pilot.cam.fov,
+    shake: pilot.cam.shake,
+    pull: pilot.pull,
+    throttle: pilot.throttle,
+    pitch: craft.pitch,
+    meter: pilot.boost,
+    stick: { ...pilot.stick },
+    systems: {
+      energy: pilot.energy,
+      energyWait: pilot.energyWait,
+      cm: pilot.cm,
+      power: pilot.pow.slice(),
+      ammo: pilot.ammo,
+      ammoTime: pilot.ammoT
+    }
+  };
+}
 
 const CUE_CSS = `
 .orbit-cue { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); z-index: 100000; pointer-events: none;
@@ -140,7 +174,8 @@ export class OrbitCraft {
   }
 
   frame(dt) {
-    if (this.busy || !this.link.ready || !this.battle) return this.cue(null);
+    if (this.busy) return;
+    if (!this.link.ready || !this.battle) return this.cue(null);
     if (this.link.inSpace) this.watchSpace(dt);
     else {
       this.link.entry.stop(this);
@@ -166,6 +201,11 @@ export class OrbitCraft {
       below = limit + (craft.z || 0),
       progress = clamp((DIVE.air - below) / (DIVE.air - DIVE.edge), 0, 1),
       eye = pilot.r.camera.position;
+    if (progress > .25 && this.prepared !== craft.type && craft.type) {
+      this.prepared = craft.type;
+      entry.prepareSurface();
+      preloadModels([craft.type.str('Space_Model_Name')]).catch(() => {});
+    }
     // into the planet's air on the way down (and out of it again climbing back up)
     const descent = clamp(-pilot.vel.z / Math.max(1, craft.maxSpeed), 0, 1);
     if (progress > 0 && entry.step(this, progress, Math.hypot(eye.x - craft.x, eye.y - craft.y, eye.z - (craft.z || 0)) * DIVE.clear)) {
@@ -183,8 +223,7 @@ export class OrbitCraft {
     // (after a dive the host turned down, a moment before asking again)
     if (below < DIVE.edge && (craft.pitch || 0) < DIVE.nose && !(performance.now() < this.retryAt)) return this.dive(pilot, craft);
     if (below >= DIVE.hint || craft.pitch > 0.1) return this.cue(null);
-    const stage = progress < 0.5 ? 'Atmospheric entry' : 'Cloud tops';
-    this.cue(stage + ' · Dive to the surface', (DIVE.hint - below) / (DIVE.hint - DIVE.edge));
+    this.cue(descentLabel, descentProgress(below - DIVE.edge + DIVE.depth));
   }
 
   // Shed glowing air from the leading edges. The particles carry only part of the
@@ -213,7 +252,7 @@ export class OrbitCraft {
       type = landTypeOf(db.type(u.type.name));
     if (!type) return;
     this.busy = true;
-    this.cue(null);
+    this.cue(descentLabel, descentProgress(DIVE.depth));
     const w = shooter.world,
       top = (w.n - 1) * 20,
       over = battle.drawnOver(u),
@@ -224,24 +263,15 @@ export class OrbitCraft {
       F = this.link.space.world.flight(u),
       fast = u.maxSpeed || 1,
       fly = {
-        q: [ss.q.x, ss.q.y, ss.q.z, ss.q.w],
+        ...flightState(ss, u),
         theta: battle.theta,
         turn: ss.director.pilotTurn(u),
         lift: F.lift,
         roll: F.roll,
         lo: u.minSpeed > 0 ? Math.min(u.minSpeed, fast * 0.6) / fast : 0.12,
-        throttle: ss.throttle,
-        pitch: u.pitch,
-        velocity: ss.vel.toArray(),
         scale: modelScale(),
-        angular: { ...ss.av },
-        camera: ss.cam.ready ? ss.cam.q.toArray() : null,
-        fov: ss.cam.fov,
-        pull: ss.pull,
-        meter: ss.boost,
         // the space camera's framing: the craft's size as it frames it, drawn larger on land, and its distance setting
         size: FIGHTER.sizeOf(u) * modelScale(),
-        camDist: ss.cam?.dist || 1,
         ceil: CLIMB.ceil
       };
     try {
@@ -258,9 +288,12 @@ export class OrbitCraft {
       ss.leave();
       this.link.space.world.removeUnit(u);
       // Start inside the same bank before exposing the surface camera.
+      this.link.entry.crossing(fly.theta);
       this.fighterCloud(v, 1);
       this.link.entry.stop(this);
       this.link.goSurface();
+      for (const key of fly.held) shooter.keys.add(key);
+      this.cue(descentLabel, descentProgress(DIVE.depth));
       shooter.panel.style.display = 'none';
     } finally {
       this.busy = false;
@@ -282,6 +315,7 @@ export class OrbitCraft {
     const ground = w.nearestOpen?.(at.x, at.y) || shooter.home(side) || at,
       made = foot ? await shooter.spawnClassRaw(foot, ground, heading, side) : null,
       pilot = made?.members?.[0] || (await shooter.rideBody(squad, side, null));
+    if (v.holder.userData.preparing) await v.holder.userData.preparing;
     if (!pilot || v.dead) {
       if (made) shooter.discard(made);
       shooter.discard(squad);
@@ -299,8 +333,11 @@ export class OrbitCraft {
     const shooter = this.link.shooter,
       w = shooter.world;
     if (fly) {
+      const pilot = this.link.space.spaceShooter;
+      if (pilot.state === 'fly' && pilot.me) Object.assign(fly, flightState(pilot, pilot.me));
+      fly.held = [...pilot.keys].filter(key => ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(key));
       v.handling = new SpaceFlight(fly);
-      this.link.cockpit.attach(v, v.handling);
+      this.link.cockpit.attach(v, v.handling, fly.systems);
     }
     shooter.drive(v.squad);
     v.z = heightAt(w.terrain, v.x, v.y) + (v.handling ? v.handling.ceil - CLIMB.hint - CLIMB.arrive : AIR.ceil);
@@ -310,6 +347,7 @@ export class OrbitCraft {
     controls.yaw = heading;
     controls.pitch = shooter.pitch = fly?.pitch ?? -0.4;
     controls.v = v.handling?.v ?? v.speed * AIR.cruise;
+    v.handling?.pose(v);
     return v;
   }
 
@@ -323,10 +361,14 @@ export class OrbitCraft {
     // (let go of the space craft as soon as the host says yes: its going from the space battle is no death)
     const got = await N.requestOrbit({ a: 'down', id, x: Math.round(at.x), y: Math.round(at.y), h: Math.round(heading * 1000) / 1000, hp: wear.health, sp: wear.shield }, () => {
       u.leftSpace = true;
-      if (ss.me === u) ss.leave();
+      if (ss.me === u) {
+        Object.assign(fly, flightState(ss, u));
+        ss.leave();
+      }
     });
     const pilot = got?.unit,
       v = got?.v;
+    if (v?.holder?.userData.preparing) await v.holder.userData.preparing;
     if (!pilot || !v || v.dead) return null;
     const classes = shooter.classes(),
       foot = classes.find(c => !c.hero && !c.heroSpawn && !c.vehicle);
@@ -414,7 +456,7 @@ export class OrbitCraft {
     if (this.hold >= CLIMB.hold) return this.climb(craft);
     if (this.hold > 0) this.cue('Climbing out to the space battle', this.hold / CLIMB.hold);
     else if (density && (up || craft.z > ceiling - CLIMB.hint)) this.cue('Pull up to climb back to the space battle');
-    else this.cue(density ? 'Cloud layer · Dive to the battlefield' : null, distance / DIVE.depth);
+    else this.cue(density ? descentLabel : null, descentProgress(DIVE.depth - distance));
   }
 
   climb(v) {

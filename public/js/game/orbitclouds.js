@@ -156,6 +156,14 @@ export class CloudDeck {
     this.fwd = new T.Vector3();
   }
 
+  // The surface uses a different origin, bearing and unit scale. Carry the
+  // seeded banks across in camera-clearance units, then track local travel.
+  followDeck(previous, bearing) {
+    this.anchor = previous ? {
+      x: previous.x, y: previous.y, cosine: Math.cos(bearing), sine: Math.sin(bearing), eye: null
+    } : null;
+  }
+
   // Shown in `scene` round `camera` (its position the eye): the eye `at` its height in the deck, `inner` what the
   // craft keeps clear round it, `amount` how much of the cloud there is (0 to 1), `tint` its colour (r, g, b),
   // `far` the camera's reach (banks past it are drawn nearer along the line of sight, as large to the eye), `reach`
@@ -180,13 +188,28 @@ export class CloudDeck {
       close = inner * CLOUD.close,
       keep = far * 0.9,
       order = this.order;
+    const anchor = this.anchor;
+    let fieldX = eye.x, fieldY = eye.y;
+    if (anchor) {
+      anchor.eye ||= eye.clone();
+      const dx = eye.x - anchor.eye.x, dy = eye.y - anchor.eye.y;
+      fieldX = anchor.x * inner + dx * anchor.cosine + dy * anchor.sine;
+      fieldY = anchor.y * inner + dy * anchor.cosine - dx * anchor.sine;
+    }
+    this.x = fieldX / inner;
+    this.y = fieldY / inner;
     order.length = 0;
     for (const b of this.banks) {
       // (each bank's place across the field held still in the world, the field wrapping round the eye)
-      let x = b.x * wide - (eye.x % (2 * wide)),
-        y = b.y * wide - (eye.y % (2 * wide));
+      let x = b.x * wide - (fieldX % (2 * wide)),
+        y = b.y * wide - (fieldY % (2 * wide));
       x -= Math.round(x / (2 * wide)) * 2 * wide;
       y -= Math.round(y / (2 * wide)) * 2 * wide;
+      if (anchor) {
+        const previousX = x;
+        x = previousX * anchor.cosine - y * anchor.sine;
+        y = previousX * anchor.sine + y * anchor.cosine;
+      }
       const z = (b.h - at) * deck,
         depth = x * F.x + y * F.y + z * F.z,
         size = b.size * inner,

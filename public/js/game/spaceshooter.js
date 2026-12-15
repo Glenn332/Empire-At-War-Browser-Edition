@@ -4838,7 +4838,7 @@ export class SpaceShooter {
     }
   }
 
-  drawMarkers(g, W, H) {
+  drawMarkers(g, W, H, opacity = 1) {
     const u = this.me,
       w = this.world,
       team = u.player.team,
@@ -4858,7 +4858,7 @@ export class SpaceShooter {
       if (_s.behind || _s.x < -20 || _s.y < -20 || _s.x > W + 20 || _s.y > H + 20) continue;
       const foe = o.player.team !== team;
       const a = clamp(1.2 - d / (fighter ? reach * 0.55 : reach), 0.35, 1);
-      g.globalAlpha = a;
+      g.globalAlpha = a * opacity;
       const r = fighter ? 4 : o.isMobile ? 6 : 7,
         col = this.colorOf(o.player);
       g.fillStyle = col;
@@ -5552,14 +5552,14 @@ export class SpaceShooter {
     g.globalAlpha = 1;
   }
 
-  drawFeed(g, W, H) {
+  drawFeed(g, W, H, opacity = 1) {
     const now = performance.now();
     if (!this.help && this.state !== 'dead') keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;
       if (t > 1) continue;
-      g.globalAlpha = t < 0.85 ? 1 : (1 - t) / 0.15;
+      g.globalAlpha = opacity * (t < 0.85 ? 1 : (1 - t) / 0.15);
       g.font = `600 12px ${FONT}`;
       g.letterSpacing = '0.5px';
       const tw = g.measureText(f.text).width;

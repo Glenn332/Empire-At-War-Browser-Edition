@@ -112,10 +112,12 @@ class Own extends Seen {
     return this.u.z || 0;
   }
   get speed() {
-    return this.pit.flight?.v || 0;
+    // Keep the gauge in space units after switching simulation scales.
+    const flight = this.pit.flight;
+    return flight ? flight.v / flight.unitScale : 0;
   }
   get maxSpeed() {
-    return Math.max(1, this.u.speed || 1);
+    return Math.max(1, this.u.speed || 1) / (this.pit.flight?.unitScale || 1);
   }
   get visualRadius() {
     return this.pit.flight?.size || super.visualRadius;
@@ -175,7 +177,7 @@ export class OrbitCockpit {
   // ---- taking the craft ----
 
   // The craft's flight gets this cockpit; it is fresh each time the player takes it (as a craft taken in space).
-  attach(v, flight) {
+  attach(v, flight, systems) {
     flight.pit = this;
     this.v = v;
     this.flight = flight;
@@ -197,8 +199,18 @@ export class OrbitCockpit {
     this.fire2 = false;
     this.sys = v.maxShield > 0 ? 3 : 2;
     this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
+    if (systems) {
+      this.energy = systems.energy;
+      this.energyWait = systems.energyWait;
+      this.cm = systems.cm;
+      if (systems.power.length === this.sys) this.pow = systems.power;
+    }
     this.applyPower();
     this.buildGuns();
+    if (systems && this.ammoMax) {
+      this.ammo = Math.min(this.ammoMax, systems.ammo);
+      this.ammoT = systems.ammoTime;
+    }
     const sh = this.shooter;
     this.was = { hit: sh.hitUntil || 0, kills: sh.kills, assists: sh.assists, points: sh.matchScore || 0, hurt: performance.now(), life: this.lifeOf(v) };
     return this;
@@ -344,6 +356,16 @@ export class OrbitCockpit {
   }
   get av() {
     return this.flight.av;
+  }
+
+  // The instruments stay in place. Bring in the surface contacts and feed
+  // as the eye adapts, without flashing the entire battle through the cloud.
+  drawMarkers(context, width, height) {
+    SpaceShooter.prototype.drawMarkers.call(this, context, width, height, 1 - this.flight.orbitalLight);
+  }
+
+  drawFeed(context, width, height) {
+    SpaceShooter.prototype.drawFeed.call(this, context, width, height, 1 - this.flight.orbitalLight);
   }
 
   tickets() {
@@ -609,6 +631,7 @@ export class OrbitCockpit {
     }
     if (this.canvas) this.canvas.style.display = on ? 'block' : 'none';
     const hud = this.shooter.hud;
+    if (this.shooter.ticketEl) this.shooter.ticketEl.style.visibility = on ? 'hidden' : '';
     if (hud && !this.link.inSpace) hud.style.visibility = on ? 'hidden' : '';
     if (!on) this.keys.clear();
   }

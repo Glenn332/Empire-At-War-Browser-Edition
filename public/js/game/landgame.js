@@ -1309,7 +1309,11 @@ export class LandGame {
             (this.uploading ||= []).push(holder);
           });
         (this.preparing ||= new Set()).add(job);
-        job.then(() => this.preparing.delete(job));
+        holder.userData.preparing = job;
+        job.then(() => {
+          this.preparing.delete(job);
+          holder.userData.preparing = null;
+        });
       };
     this.world.poseCache = !this.noBatch && !q.has('nocache');
     if (!q.has('noscripts')) {
@@ -3827,7 +3831,8 @@ export class LandGame {
         for (const p of this.props || []) loose.push(p.grp);
         for (const it of this.shotLooks.live.values()) if (it.holder) loose.push(it.holder);
       }
-      B.collect(w.units, w.look, [this.wildlife ? this.wildlife.list : [], w.points, this.props || []], cam.position, loose);
+      const cockpit = this.shooter?.ownHandling()?.pit?.v;
+      B.collect(w.units, w.look, [this.wildlife ? this.wildlife.list : [], w.points, this.props || []], cam.position, loose, cockpit);
       this.scene.matrixWorldAutoUpdate = false;
     }
     if (!skip) {
@@ -3839,7 +3844,16 @@ export class LandGame {
         const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
           off = fx ? fx.begin() : false;
         R.clear();
-        draw(cam);
+        const entry = this.shooter?.link?.entry;
+        const orbitalLight = entry?.flightLights && this.shooter.ownHandling()?.orbitalLight;
+        if (orbitalLight) {
+          entry.lightFlight(lighting, orbitalLight);
+          try {
+            draw(cam);
+          } finally {
+            entry.restoreLights(lighting);
+          }
+        } else draw(cam);
         if (off) fx.end(cam);
       }
       if (R === this.gpu) R.endFrame();

@@ -602,6 +602,44 @@ export class OrbitEntry {
 
   // ---- the land side ----
 
+  prepareSurface() {
+    this.landDeck ||= new CloudDeck(THREE, globalThis, document);
+  }
+
+  crossing(bearing) {
+    this.prepareSurface();
+    if (Number.isFinite(this.spaceDeck?.x)) this.landDeck.followDeck(this.spaceDeck, bearing);
+    this.crossingReach = this.inner > 0 && this.reach ? this.reach / this.inner : null;
+    const source = this.link.lib?.lighting;
+    if (!source) return;
+    const up = new THREE.Vector3(0, 0, 1);
+    this.flightLights = [];
+    for (const name of ['sunDir','fillDir','fillDir2','sunColor','sunSpecular','fillColor','fillColor2','ambient']) {
+      const value = source[name].value.clone();
+      if (value.isVector3) value.applyAxisAngle(up, bearing);
+      this.flightLights.push({name, value, saved:value.clone()});
+    }
+    this.wrap = source.fillWrap.value;
+  }
+
+  // Limit the override to the visible surface pass. Shadows, other views and
+  // the next frame still start from the map's own lighting.
+  lightFlight(lights, amount) {
+    for (const light of this.flightLights) {
+      const target = lights[light.name].value;
+      light.saved.copy(target);
+      target.lerp(light.value, amount);
+      if (target.isVector3) target.normalize();
+    }
+    this.savedWrap = lights.fillWrap.value;
+    lights.fillWrap.value += (this.wrap - this.savedWrap) * amount;
+  }
+
+  restoreLights(lights) {
+    for (const light of this.flightLights) lights[light.name].value.copy(light.saved);
+    lights.fillWrap.value = this.savedWrap;
+  }
+
   // From the hand-over, the land battle under the cloud: its fog laid over the map's own until the craft is out of
   // it. `inner`: what the craft keeps clear round the eye there (world units, asked each frame).
   cloud(inner) {
@@ -641,6 +679,9 @@ export class OrbitEntry {
     if (this.shooter.game.fogOver) this.shooter.game.fogOver = null;
     this.landSky(null, null, 0);
     this.landDeck?.hide();
+    this.landDeck?.followDeck(null);
+    this.crossingReach = null;
+    this.flightLights = null;
   }
 
   // how far out of the cloud the land battle's eye is (`e`: 0 in it, 1 clear of it), where it is in the deck
@@ -696,18 +737,19 @@ export class OrbitEntry {
       inner = Math.max(0, this.cloudInner?.() || 0),
       // Keep a broad band of haze between the cabin and the ground. Restore
       // the map's own near fog limit only after the distant terrain is visible.
-      close = Math.min(far, inner + ENTRY.thick),
+      initial = this.crossingReach && inner ? inner * this.crossingReach : inner + ENTRY.thick,
+      close = Math.min(far, initial + (inner + ENTRY.thick - initial) * smooth(0, 0.4, e)),
       end = close + (far - close) * e * (own ? 1 : e),
       restore = smooth(0.65, 1, e),
       start = Math.min(inner, close * 0.9) * (1 - restore) + (own ? range.x : far * 0.5) * restore;
     const to = own ? [tint.r, tint.g, tint.b] : ENTRY.white;
     mixInto(tint, ENTRY.white, to, e);
     range.set(Math.min(start, end - 0.001), end);
-    this.landSky(tint, 1 - e, inner + ENTRY.thick);
+    this.landSky(tint, 1 - e, close);
     // (the deck's banks: streaming past, then overhead as the craft comes out under them, thinning away)
     const cam = this.shooter.game.camera;
     if (cam && inner > 0) {
-      this.landDeck ||= new CloudDeck(THREE, globalThis, document);
+      this.prepareSurface();
       cam.updateMatrixWorld();
       this.landDeck.draw(this.shooter.game.scene, cam, at, inner, amount, this.deckTint(Math.max(1 - e, ENTRY.deck.below)), cam.far, end);
     }

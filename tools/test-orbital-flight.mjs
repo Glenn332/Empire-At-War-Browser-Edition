@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Color, Group, Mesh, Vector2, PerspectiveCamera, PlaneGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { approachProgress, diveStart, diveStep } from '../public/js/game/orbitdive.js';
-import { OrbitCraft } from '../public/js/game/orbitcraft.js';
+import { descentProgress, OrbitCraft } from '../public/js/game/orbitcraft.js';
+import { LandInstances } from '../public/js/game/landinstances.js';
 import { OrbitEntry } from '../public/js/game/orbitentry.js';
 import { SpaceFlight } from '../public/js/game/orbitflight.js';
 import { TroopBay } from '../public/js/game/troopbay.js';
@@ -160,12 +161,55 @@ for (const side of [-1, 1]) {
   assert.equal(root.position.y, eye.y);
 }
 
+// The progress display crosses the boundary without finishing or restarting.
+const halfway = descentProgress(1250);
+assert.ok(halfway > 0 && halfway < 1);
+assert.ok(descentProgress(1251) < halfway && halfway < descentProgress(1249));
+assert.equal(descentProgress(0), 1);
+
+// The sun rotates with the flight, while the surface keeps its own lights after drawing.
+{
+  const lights = () => ({
+    sunDir: { value: new Vector3(1,0,0) }, fillDir: { value: new Vector3(0,1,0) }, fillDir2: { value: new Vector3(0,0,1) },
+    sunColor: { value: new Color() }, sunSpecular: { value: new Color() }, fillColor: { value: new Color() },
+    fillColor2: { value: new Color() }, ambient: { value: new Color() }, fillWrap: { value: 1 }
+  });
+  const entry = new OrbitEntry({ lib: { lighting: lights() } });
+  entry.landDeck = {};
+  entry.crossing(Math.PI / 2);
+  const scene = lights();
+  scene.fillWrap.value = 0;
+  entry.lightFlight(scene, 1);
+  assert.ok(scene.sunDir.value.distanceTo(new Vector3(0,1,0)) < 1e-8);
+  assert.equal(scene.fillWrap.value, 1);
+  entry.restoreLights(scene);
+  assert.deepEqual(scene.sunDir.value, new Vector3(1,0,0));
+  assert.equal(scene.fillWrap.value, 0);
+}
+
+// Pending background uploads must never hide the local fighter on arrival.
+{
+  const scene = new Group();
+  const batches = new LandInstances(scene);
+  const fighter = { holder: new Group(), x: 100, y: 200 };
+  const background = { holder: new Group(), x: 100, y: 200 };
+  for (const unit of [fighter, background]) {
+    unit.holder.userData.ready = false;
+    scene.add(unit.holder);
+  }
+  batches.collect([background, fighter], { x: 0, y: 0, r: 1 }, [], null, [], fighter);
+  assert.equal(fighter.inView, true);
+  assert.equal(fighter.holder.visible, true);
+  assert.equal(background.holder.visible, false);
+  batches.restore();
+}
+
 // Sweep the passenger view over a plain, a foggy map and an abrupt ridge.
 for (const fogEnd of [0, 4800]) {
   const game = { camera: new PerspectiveCamera(70, 1, 0.3, 30000), scene: new Group() };
   const world = { time: 0, terrain: { size: 2, heights: new Float32Array(4) } };
   const entry = new OrbitEntry({ shooter: { game, world } });
-  entry.landDeck = { draw() {}, hide() {} };
+  entry.landDeck = { draw() {}, hide() {}, followDeck() {} };
   entry.cloud(() => 50);
   let previous = 0;
   let hazyFrames = 0;
@@ -225,7 +269,7 @@ for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
 for (const frequency of [30, 60, 120]) {
   const attitude = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(60, 80)).toArray();
   const flight = new SpaceFlight({
-    q: attitude, camera: attitude, theta: Math.PI / 2, throttle: 1, velocity: [80, 0, -60],
+    q: attitude, camera: attitude, stick: { x: 0.21, y: -0.5 }, theta: Math.PI / 2, throttle: 1, velocity: [80, 0, -60],
     scale: 2, angular: { p: 0, y: 0, r: 0 }, meter: 0.4, pull: 0, fov: 71, ceil: 3000
   });
   const craft = { x: 2000, y: 2000, z: 2600, speed: 120, path: [], squad: {}, holder: new Group() };
@@ -233,6 +277,10 @@ for (const frequency of [30, 60, 120]) {
   const shooter = { world, A: {} };
   assert.ok(flight.vel.distanceTo(new Vector3(0, 160, -120)) < 1e-8);
   assert.equal(flight.meter, 0.4);
+  assert.deepEqual(flight.stick, { x: 0.21, y: -0.5 });
+  assert.equal(flight.orbitalLight, 1);
+  flight.pose(craft);
+  assert.equal(craft.holder.position.z, craft.z);
   assert.ok(flight.camQ.angleTo(flight.q) < 1e-7);
   for (let i = 0; i < frequency * 4; i++) {
     world.time += 1 / frequency;
@@ -241,6 +289,7 @@ for (const frequency of [30, 60, 120]) {
     assert.ok(Math.abs(flight.vel.length() - before) < 55 / frequency);
     if (!i) assert.ok(Math.abs(flight.vel.length() - 200) < 0.02);
   }
+  assert.equal(flight.orbitalLight, 0);
   assert.ok(Math.abs(flight.vel.length() - craft.speed) < 0.05);
 }
 
