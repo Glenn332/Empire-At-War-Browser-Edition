@@ -5397,6 +5397,9 @@ export class LandWorld {
 
   // One gun per weapon hardpoint, each with its own cone, turret and target, shared by units and structures.
   hardpointGun(u, inst, name, h, P, mobile = false) {
+    const minimumRecharge = h.num('Fire_Min_Recharge_Seconds', 1),
+      maximumRecharge = h.num('Fire_Max_Recharge_Seconds', minimumRecharge),
+      maximumFrames = Math.floor(maximumRecharge * LOGIC_FPS);
     const muzzle = b => {
       const bone = inst.bone(b);
       return bone
@@ -5410,8 +5413,8 @@ export class LandWorld {
       speed: P.num('Max_Speed', 10) * LOGIC_FPS,
       pulses: Math.max(1, h.num('Fire_Pulse_Count', 1)),
       pulseDelay: h.num('Fire_Pulse_Delay_Seconds', 0.2),
-      recharge: (h.num('Fire_Min_Recharge_Seconds', 1) + h.num('Fire_Max_Recharge_Seconds', h.num('Fire_Min_Recharge_Seconds', 1))) / 2,
-      cooldown: simRandom() * 1.5,
+      recharge: (minimumRecharge + maximumRecharge) / 2,
+      cooldown: Math.floor(simRandom() * (maximumFrames + 1)) / LOGIC_FPS,
       left: 0,
       timer: 0,
       baseRange: h.num('Fire_Range_Distance', u.baseRange ?? u.range),
@@ -5538,6 +5541,14 @@ export class LandWorld {
     u.range = Math.max(...u.guns.map(g => g.range));
   }
 
+  // Fire_Category_Restrictions applies to the whole CategoryMask, independently of how the target moves.
+  gunExcludes(gun, target) {
+    if (!gun.spare.size || target.spot) return false;
+    const categories = target.type.categories();
+    for (const restriction of gun.spare) if (categories.has(restriction)) return true;
+    return false;
+  }
+
   barred(u, e) {
     const no = (u.type._barred ??= u.type
       .str('Attack_Category_Restrictions')
@@ -5625,7 +5636,7 @@ export class LandWorld {
     // whether u may take e at all: sight, categories, the gun's arc
     const allowed = e => {
       if (!this.targetEnemy(u, e) || e.x === undefined || (skip && skip.has(e))) return false;
-      if (gun && gun.spare.has(e.flies ? 'AIR' : e.kind)) return false;
+      if (gun && this.gunExcludes(gun, e)) return false;
       if (!e.spot && this.barred(u, e)) return false;
       if (this.shooter && !this.shooter.sees(u, e)) return false;
       if (gun && !gun.turret && gun.cone < Math.PI * 2) {
@@ -5662,6 +5673,15 @@ export class LandWorld {
       if (p < 0) {
         if (auto) continue;
         p = 1e18;
+      }
+      // A hardpoint takes the first opportunity at the best priority, regardless of health or distance.
+      if (auto && gun) {
+        if (p < bp && (!late || allowed(e))) {
+          if (p === 1) return e;
+          best = e;
+          bp = p;
+        }
+        continue;
       }
       // the members of a company share one health figure, and they come one after another
       const q = e.squad;
@@ -6946,8 +6966,10 @@ export class LandWorld {
             Math.hypot(g.target.x - u.x, g.target.y - u.y) <= g.range + this.edgeOf(g.target)
           ? g.target
           : null;
-      if (!D && this.time >= g.scanAt && (!t || (foe && t.squad !== foe))) {
-        g.scanAt = this.time + 0.3 + simRandom() * 0.2;
+      // Losing a target allows an immediate search. Empty scans are more than half a second apart.
+      const lostTarget = g.target && !t && g.scanAt !== Infinity;
+      if (!D && (lostTarget || this.time >= g.scanAt) && (!t || (foe && t.squad !== foe))) {
+        g.scanAt = this.time + (Math.floor(LOGIC_FPS / 2) + 1) / LOGIC_FPS;
         t = (foe && this.nearestFoe(u, foe.members, g.range, g)) || t || this.nearestFoe(u, this.units, g.range, g);
       }
       if (t && g.minRange > 0 && !t.spot && Math.hypot(t.x - u.x, t.y - u.y) < g.minRange) t = null;
@@ -6963,6 +6985,7 @@ export class LandWorld {
           Math.abs(rel) > g.cone / 2 &&
           head.target &&
           head.target !== t &&
+          !this.gunExcludes(g, head.target) &&
           !head.target.dead &&
           this.targetEnemy(u, head.target) &&
           Math.hypot(head.target.x - u.x, head.target.y - u.y) <= g.range + this.edgeOf(head.target)
