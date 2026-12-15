@@ -905,6 +905,7 @@ export class SpaceShooter {
       return;
     }
     if (this.state === 'deploy') {
+      if (e.target === this.orbitLink?.backEl) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -4071,7 +4072,10 @@ export class SpaceShooter {
     }
     if (this.state === 'dead') {
       this.pain = Math.max(0, this.pain - real * 0.6);
-      if (now - this.deathAt > this.respawnDelayMs) this.openDeploy();
+      if (now - this.deathAt > this.respawnDelayMs) {
+        this.openDeploy();
+        if (this.orbitLink?.inSpace) this.orbitLink.returnToMaps();
+      }
       return;
     }
     const u = this.me;

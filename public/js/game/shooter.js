@@ -466,9 +466,6 @@ const SHOOTER_CSS = `
 .sh-set-range b { width: calc(62px * var(--eaw-k, 1)); text-align: right; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; letter-spacing: .02em; text-transform: none; color: var(--sh-text); }
 .sh-set .sh-foot { padding-top: calc(16px * var(--eaw-k, 1)); }
 .sh-setbtn { margin: 0; }
-.sh-start { display: flex; align-items: center; gap: calc(8px * var(--eaw-k, 1)); padding: 10px 0 0; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); }
-.sh-start .sh-btn { min-width: 0; height: calc(28px * var(--eaw-k, 1)); padding: 0 calc(12px * var(--eaw-k, 1)); font-size: calc(10px * var(--eaw-k, 1)); }
-.sh-start .sh-btn.on { color: #05080b; background: var(--sh-text); border-color: var(--sh-text); }
 .sh-tip { padding: 10px 0 0; font: 500 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .04em; color: var(--sh-dim); }
 .sh-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(2,4,8,.35), rgba(2,4,8,.7)); }
 .sh-panel.sh-frame { width: min(calc(1180px * var(--eaw-k, 1)), 96vw); }
@@ -3678,6 +3675,11 @@ export class Shooter {
     }
     if (this.state !== 'alive') {
       M.f = M.s = 0;
+      if (this.link?.maps.choosing && this.panel.style.display !== 'none') {
+        if (down(14) || down(15)) this.link.maps.focusBattle(down(15));
+        if (down(0)) this.link.maps.confirmBattle();
+        return;
+      }
       if (down(0)) {
         if (this.introUntil > performance.now()) this.introUntil = 0;
         else this.deploy();
@@ -6462,15 +6464,9 @@ export class Shooter {
   async deploy() {
     const w = this.world,
       c = this.pick,
-      p = this.from,
-      // (up to the space battle needs no class of the surface: a side may have nothing left down here)
-      toSpace = this.startIn === 'space' && this.spaceOffered() && !(c && (c.hero || c.heroSpawn || c.vehicle));
-    if (this.link?.maps.claiming || w.planetary?.surface || (!c && !toSpace) || this.spawning || this.state === 'alive') return;
+      p = this.from;
+    if (this.link?.maps.choosing || this.link?.maps.claiming || w.planetary?.surface || !c || this.spawning || this.state === 'alive') return;
     if (w.time < this.readyAt) return;
-    if (toSpace) {
-      if (this.spaceStart()) this.link.goSpace();
-      return;
-    }
     const heroic = !!(c.hero || c.heroSpawn);
     if (heroic && !this.heroUnlocked()) return;
     if (c.reserve) return this.landReserveHero(c, p, true);
@@ -7764,12 +7760,6 @@ export class Shooter {
     return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
   }
 
-  // whether the player may go up to the space battle (the Orbital Battlefront tweak, single player, once the space
-  // battle is up)
-  spaceStart() {
-    return this.spaceOffered() && !!this.link?.ready;
-  }
-
   // whether the space battle is a start at all (offered from the first deploy screen on, waiting while it loads)
   // (in a galactic conquest only to a side with something up there: a defender whose orbit was lost has no station
   // to start from, see orbitgc.js)
@@ -8416,7 +8406,12 @@ export class Shooter {
           e.stopImmediatePropagation();
           return;
         }
-        if (e.code === 'Enter') this.deploy();
+        if (this.link?.maps.choosing) {
+          if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') this.link.maps.focusBattle(e.code === 'ArrowRight');
+          if (e.code === 'Enter' && !e.repeat) this.link.maps.confirmBattle();
+          if (e.code === 'Tab' || e.code === 'Space') return;
+          e.preventDefault();
+        } else if (e.code === 'Enter' && e.target !== this.link?.maps.back) this.deploy();
         else if (/^(Key[WASD]|Arrow)/.test(e.code)) return;
         e.stopImmediatePropagation();
         return;
@@ -9667,7 +9662,7 @@ export class Shooter {
       this.mapHover = this.mapPoint(e);
       const controls = this.link?.maps.deployLandControls;
       const marker = controls?.nearest(controls.point(e));
-      this.mapCv.style.cursor = this.mapHover || (marker && controls.canTake(marker.unit)) ? 'pointer' : 'default';
+      this.mapCv.style.cursor = this.link?.maps.choosing || this.mapHover || (marker && controls.canTake(marker.unit)) ? 'pointer' : 'default';
     });
   }
 
@@ -9896,6 +9891,7 @@ export class Shooter {
   openDeploy() {
     if (this.world.planetary?.surface) return;
     this.panel.style.display = 'flex';
+    this.link?.maps.resetDeployment();
     this.listKey = '';
     this.refreshDeploy(true);
   }
@@ -10015,60 +10011,10 @@ export class Shooter {
       this.planetaryDeploy ||= new PlanetaryDeploy(this);
       this.planetaryDeploy.update();
     }
-    // Orbital Battlefront: fight here on the surface, or go up to the space battle (the Space Battlefront's own
-    // deploy screen)
-    // (with nothing left to field down here, the space battle is the only start; an attacker that brought no troops
-    // starts up there)
-    const startChoice = (!pc || (!pc.hero && !pc.heroSpawn && !pc.vehicle)) && this.spaceOffered(),
-      landless = !pc || out;
-    if (startChoice && landless) {
-      this.startIn = 'space';
-      this.startForced = true;
-    } else if (this.startForced && !landless) {
-      // (something to field down here again: the player's own choice back, the surface unless they pick space)
-      this.startForced = false;
-      this.startIn = this.link?.gc?.spaceFirst(this.me) ? 'space' : 'surface';
-    }
-    const spaceChosen = startChoice && this.startIn === 'space';
-    if (startChoice && !this.startEl && this.tipEl) {
-      this.startIn ||= this.link.gc?.spaceFirst(this.me) ? 'space' : 'surface';
-      const row = document.createElement('div');
-      row.className = 'sh-start';
-      row.append('Fight');
-      for (const [key, text, tip] of [
-        ['surface', 'Surface battle', 'Deploy here, in the land battle (by drop ship when the battle lands its troops)'],
-        ['space', 'Space battle', 'Go up to the space battle over the planet, fought at the same time: its hangar, fighters and ships']
-      ]) {
-        const button = document.createElement('button');
-        button.className = 'sh-btn';
-        button.textContent = text;
-        button.title = tip;
-        button.dataset.start = key;
-        button.onclick = () => {
-          this.startIn = key;
-          this.refreshDeploy(true);
-        };
-        row.append(button);
-      }
-      this.tipEl.parentElement.insertBefore(row, this.tipEl);
-      this.startEl = row;
-    }
-    if (this.startEl) {
-      this.startEl.style.display = startChoice ? '' : 'none';
-      for (const button of this.startEl.querySelectorAll('button')) {
-        button.classList.toggle('on', button.dataset.start === (this.startIn || 'surface'));
-        button.disabled = button.dataset.start === 'surface' && landless;
-      }
-    }
+    this.link?.maps.updateDeployment(!!pc && !out);
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
     this.goAI.style.display = canSendAI ? '' : 'none';
     this.goAI.disabled = !canSendAI || locked || !this.from || this.spawning;
-    // (the space battle chosen while it is still loading: the deploy waits for it)
-    if (spaceChosen && !this.spaceStart()) {
-      this.wait.textContent = 'The space battle is loading';
-      this.go.disabled = true;
-      return;
-    }
     const boarding = this.waves.waiting(this.me, 'me') || (this.netClient && this.waves.clientWait > performance.now());
     if (boarding) {
       const left = this.netClient ? Math.max(0, Math.ceil((this.waves.clientWait - performance.now()) / 1000)) : this.waves.launchIn(this.me);
@@ -10076,7 +10022,7 @@ export class Shooter {
       this.go.disabled = true;
       return;
     }
-    const coverGuns = (!free && !spaceChosen && this.dropCover(this.from)?.guns) || 0;
+    const coverGuns = (!free && this.dropCover(this.from)?.guns) || 0;
     // a full-width line over the footer when the chosen drop zone is under enemy anti-air
     if (!this.coverEl && this.tipEl) {
       this.coverEl = document.createElement('div');
@@ -10091,7 +10037,7 @@ export class Shooter {
       ? 'Your hero is landing - you take command when they reach the ground'
       : w.planetary?.cutOff(this.me) && !free
       ? 'Orbit lost · No reinforcements. Use M to take over a surviving unit.'
-      : out && !spaceChosen
+      : out
       ? 'No tickets left'
       : locked
         ? `Hero unlocks at ${this.heroAt} points - you have ${this.matchScore}`
@@ -10101,12 +10047,12 @@ export class Shooter {
         ? `Ready in ${left} s`
         : this.pick && !this.tickets && !this.pick.hero && money < this.pick.cost
           ? 'Not enough credits'
-          : !this.from && !free && !spaceChosen
+          : !this.from && !free
             ? 'Hold a reinforcement point to spawn'
             : this.from?.squad && !free
               ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
               : 'Press Enter or Deploy';
-    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || (out && !spaceChosen) || locked || left > 0 || (!this.pick && !spaceChosen) || (!this.from && !free && !spaceChosen) || (!spaceChosen && !this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
+    this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free) || (!this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
 
   iconOf(t) {

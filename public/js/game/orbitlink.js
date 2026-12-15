@@ -45,14 +45,6 @@ const CSS = `
 .orbit-frame.watched { visibility: visible; pointer-events: none; }
 `;
 
-const BUTTON_CSS = `
-.orbit-back { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 100000; padding: 9px 22px;
-  font: 600 13px Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif; letter-spacing: 0.16em;
-  text-transform: uppercase; color: #eef3f8; background: rgba(6,10,16,0.72); border: 1px solid rgba(255,255,255,0.28);
-  cursor: pointer; }
-.orbit-back:hover { background: rgba(40,70,100,0.8); }
-`;
-
 // a game's sound off (its own volume kept to come back to) or back on
 export const quiet = (audio, off) => {
   if (!audio?.setMasterVolume) return;
@@ -258,21 +250,21 @@ export class OrbitLink {
     quiet(this.game.audio, !muted);
   }
 
-  // "Surface battle" on the space deploy screen
   backButton() {
-    const doc = this.frameEl.contentDocument;
-    if (!doc) return;
-    const style = doc.createElement('style');
-    style.textContent = BUTTON_CSS;
-    doc.head.appendChild(style);
-    const button = doc.createElement('button');
-    button.className = 'orbit-back';
-    button.textContent = 'Surface battle';
-    button.title = 'Back to the land battle on the planet below';
+    const deploy = this.space.spaceShooter.deploy;
+    const button = deploy.ownerDocument.createElement('button');
+    button.className = 'ss-btn';
+    button.textContent = 'Back';
     button.style.display = 'none';
-    button.onclick = () => this.goSurface();
-    doc.body.appendChild(button);
+    button.onclick = () => this.returnToMaps();
+    deploy.querySelector('.ss-head').prepend(button);
     this.backEl = button;
+  }
+
+  returnToMaps() {
+    if (!this.inSpace || this.gc?.surface || this.maps.claiming || this.space.spaceShooter.seatAsk) return;
+    this.goSurface();
+    this.shooter.openDeploy();
   }
 
   // Up to the space battle: its own deploy screen comes up (or wherever the player left it).
