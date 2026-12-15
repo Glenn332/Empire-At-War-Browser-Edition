@@ -45,7 +45,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ ALO particle systems
 - ✅ ALA animations (base game and FoC layouts)
 - ✅ TED maps: objects, bounds, lights, skydomes — *each skydome is turned as any object is: Rz(z) Rx(x) and the model quarter turn (minis 29 to 32). Every battle, space or land, skirmish, multiplayer or campaign, starts in a random one of the map environments, stepping past one named Cinematic (Load_Map); the index the map stores is not used for that. Lua Set_New_Environment switches to environment n. The weather scenario comes with the environment, so Endor rains in its two rain environments; multiplayer rolls from the shared game seed so every player gets the same one. A loaded battle keeps the environment it was saved in, as in the original game (no shipped map uses the stored index). Ours: the roll comes from the game seed, not the game random sequence; picking among environments of one weather type is not used, as in the original game*
-- ✅ DDS textures (DXT1/3/5, RGBA, mipmaps)
+- ✅ DDS textures (DXT1/3/5, RGBA, mipmaps) — *Space battle loading skips texture files already released after earlier scenes. Materials load their pictures again on demand.*
 - ✅ MTD/TGA icon atlas
 - ✅ SFX and music event tables
 - ✅ Command bar definition (CommandBarComponents.xml)

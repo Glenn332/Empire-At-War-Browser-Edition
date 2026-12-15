@@ -594,25 +594,28 @@ export function releaseKeptPictures() {
   }
 }
 
+// Space warm-up scans the session cache. Uploading a placeholder would read the file again
+// and keep its pictures until the next switch, even for art used only in earlier battles.
+// Compiling or drawing a material still restores the textures it actually uses.
 export async function texturesReady() {
   let n = -1;
   while (n !== textures.size) {
     n = textures.size;
     await Promise.all([...textures.values()].map(t => t.userData.ready));
   }
-  return [...textures.values()];
+  return [...textures.values()].filter(hasPictures);
 }
 
-export async function eachTextureReady(fn) {
+export async function eachTextureReady(upload) {
   const seen = new Set();
-  for (let fresh; (fresh = [...textures.values()].filter(t => !seen.has(t))).length; )
+  for (let fresh; (fresh = [...textures.values()].filter(texture => !seen.has(texture))).length; )
     await Promise.all(
-      fresh.map(t => {
-        seen.add(t);
-        return Promise.resolve(t.userData.ready).then(() => fn(t));
+      fresh.map(async texture => {
+        seen.add(texture);
+        await texture.userData.ready;
+        if (hasPictures(texture)) return upload(texture);
       })
     );
-  return [...textures.values()];
 }
 
 export function textureBytes() {
