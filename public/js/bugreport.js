@@ -347,6 +347,7 @@ function lockInfo(game, lock) {
       }
     })(),
     recentHashes: Object.fromEntries(lock.hashes || []),
+    slowGalaxySteps: game.net?.slowSteps?.slice(),
     hashLog: lock.log,
     orders: lock.orderLog,
     reportText: lock.reportText || null

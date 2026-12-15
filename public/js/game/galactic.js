@@ -4474,10 +4474,14 @@ export class GalacticGame {
 
   netStep(dt) {
     if (this.over) return;
+    const started = performance.now();
     const held = this.paused || this.busy || this.held;
     this.updateStoryNet(dt, held);
     storyMoviesDone(this.story);
+    const storyDone = performance.now();
+    this.storyStepMs = storyDone - started;
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
+    this.simulationStepMs = performance.now() - storyDone;
     if (this.pendingLinkedTactical) this.startNetLinked();
     this.pendingBattle?.tick?.();
     this.mpBattles?.tick();

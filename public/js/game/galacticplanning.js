@@ -731,6 +731,17 @@ export class GalacticPlanning {
           (mode === 'FRIENDLY_IGNORE_THREAT' || !this.blockaded(controller.player.faction, p))) ||
         (mode === 'ENEMY_UNDEFENDED' && !this.blockaded(controller.player.faction, p)));
   }
+  // A new fleet goes at the end of the fleet list. Keep the same unit order as a full scan,
+  // including when a company embarks or a ship splits off and its first move fails.
+  indexFleet(fleet, appended = false) {
+    const planet = this.game.galaxy.planets[fleet.planet] || null;
+    for (const record of fleet.units) {
+      if (record.dead) continue;
+      if (appended) this.locations.delete(record);
+      this.locations.set(record, { record, type: record.carries || record.type, owner: fleet.owner, planet, fleet });
+    }
+    this.locationsByOwner = null;
+  }
   refreshLocations() {
     if (this.locationTime === this.game.galaxy.time) return;
     this.locationTime = this.game.galaxy.time;
@@ -739,16 +750,7 @@ export class GalacticPlanning {
     for (const p of g.planets)
       for (const record of p.garrison)
         if (!record.dead) this.locations.set(record, { record, type: record.type, owner: record.owner, planet: p, fleet: null });
-    for (const fleet of g.fleets)
-      for (const record of fleet.units)
-        if (!record.dead)
-          this.locations.set(record, {
-            record,
-            type: record.carries || record.type,
-            owner: fleet.owner,
-            planet: g.planets[fleet.planet] || null,
-            fleet
-          });
+    for (const fleet of g.fleets) this.indexFleet(fleet);
     this.standing = new Map();
     for (const p of g.planets)
       for (const record of [...p.groundStructures, ...p.orbitalStructures])
@@ -1394,16 +1396,7 @@ export class GalacticPlanning {
     g.fleets = g.fleets.filter(f => f.units.length);
     const time = this.locationTime;
     this.ai.invalidate();
-    for (const fleet of fleets)
-      for (const record of fleet.units)
-        if (!record.dead)
-          this.locations.set(record, {
-            record,
-            type: record.carries || record.type,
-            owner: fleet.owner,
-            planet: g.planets[fleet.planet] || null,
-            fleet
-          });
+    for (const fleet of fleets) this.indexFleet(fleet);
     this.locationTime = time;
     this.locationsByOwner = null;
     return fleets;

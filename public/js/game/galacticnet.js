@@ -420,6 +420,7 @@ export class GalacticNet {
     this.owed = 0;
     this.last = 0;
     this.stalled = 0;
+    this.slowSteps = [];
   }
 
   get host() {
@@ -465,16 +466,34 @@ export class GalacticNet {
       ran = 0;
     while (this.owed >= GTICK) {
       held = this.loading();
+      const stepStart = performance.now();
       if (held || !L.step()) break;
       if (g.paused) {
         this.owed = 0;
         break;
       }
+      const ordersDone = performance.now();
       g.netStep(GTICK * g.speed);
       L.stepped();
+      const stepEnd = performance.now();
+      if (stepEnd - stepStart >= 40) {
+        this.slowSteps.push({
+          tick: L.tick,
+          second: Math.floor(stepStart / 1000),
+          totalMs: Math.round(stepEnd - stepStart),
+          ordersAndHashMs: Math.round(ordersDone - stepStart),
+          storyMs: Math.round(g.storyStepMs),
+          simulationMs: Math.round(g.simulationStepMs),
+          battleAndSyncMs: Math.round(stepEnd - ordersDone - g.storyStepMs - g.simulationStepMs),
+          fleets: g.galaxy.fleets.length,
+          objectScripts: g.story?.objectScripts?.size,
+          plans: g.ai?.plans?.live?.length
+        });
+        if (this.slowSteps.length > 60) this.slowSteps.shift();
+      }
       ran++;
       this.owed -= GTICK;
-      if (performance.now() - t0 > 60) break;
+      if (stepEnd - t0 > 60) break;
     }
     L.frame(this.owed / GTICK, 1, held, performance.now() - t0);
     // between ticks, so the host's snapshot is of a whole tick; the others only hear of it by the 'autosaved' command
