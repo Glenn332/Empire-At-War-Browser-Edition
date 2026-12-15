@@ -451,6 +451,16 @@ const inCats = (u, want) => !want || want.some(c => cats(u).includes(c) || (c ==
 const upperName = t => (t._upperName ??= t.name.toUpperCase());
 // a Parameter_Type list narrows a perception to the named object types; none given leaves it open
 const named = (u, types) => !types || !types.length || types.includes(upperName(u.type));
+// Without a type list, the pad count tells the AI whether to capture more territory.
+// Starting base slots also have a pad type, but are already assigned to the team.
+const fieldPad = site => site?.pad && (!site.base || site.plain);
+function matchesConstruction(construction, types) {
+  const type = construction.uc || construction.type;
+  if (!type) return false;
+  if (types.includes(upperName(type))) return true;
+  const result = db.type(type.str('Tactical_Buildable_Constructed'));
+  return result && types.includes(upperName(result));
+}
 const BASE_PART = 'DUMMY_LAND_BASE_LEVEL_COMPONENT';
 const basePart = t => (t._basePart ??= t.list('LandBehavior').some(b => b.toUpperCase() === BASE_PART));
 export const catParam = params => {
@@ -806,10 +816,17 @@ export class Mind extends Reason {
               }
           return n;
         }
-        case 'TACTICALBUILTSTRUCTURECOUNT':
-          // with a type list: every standing structure of those types. With none it is the built half of
-          // Build_Pad_Count ("the total count, occupied or not"): only what stands on a build pad, not the base
-          return own.filter(u => u.structure && (types.length ? types.includes(upperName(u.type)) : !!(u.site && u.site.pad))).length;
+        case 'TACTICALBUILTSTRUCTURECOUNT': {
+          let count = 0;
+          for (const unit of own)
+            if (unit.structure && (types.length ? named(unit, types) : fieldPad(unit.site))) count++;
+          for (const site of w.sites) {
+            const construction = site.building;
+            if (!construction || site.structure || construction.side < 0 || w.ally(construction.side, side) !== self) continue;
+            if (types.length ? matchesConstruction(construction, types) : fieldPad(site)) count++;
+          }
+          return count;
+        }
         case 'HASUNIT':
           return own.some(u => types.includes(u.type.name.toUpperCase())) ||
             types.some(n => this.owned.has(n)) ||
@@ -830,7 +847,11 @@ export class Mind extends Reason {
           return 1 + [...this.owned].filter(n => /LEVEL_\w+_TECH/.test(n)).length;
         case 'OPENBUILDPADCOUNT':
           return w.sites.filter(
-            s => !s.structure && !s.building && (!types.length || (s.pad && types.includes(upperName(s.pad)))) && w.siteOptions(s, side).length
+            site =>
+              !site.structure &&
+              !site.building &&
+              (types.length ? site.pad && types.includes(upperName(site.pad)) : fieldPad(site)) &&
+              w.siteOptions(site, side).length
           ).length;
         case 'CREDITSUNNORMALIZED':
           return w.credits[side];
@@ -884,15 +905,8 @@ export class Mind extends Reason {
           if (!s || !(s.structure || s.building)) return 0;
           if (!types.length) return 1;
           // with a type list: only when what stands (or is going up) on the pad is one of the types
-          const has = [];
-          if (s.structure && s.structure.type) has.push(upperName(s.structure.type));
-          const uc = s.building && s.building.uc;
-          if (uc) {
-            has.push(upperName(uc));
-            const made = uc.str && db.type(uc.str('Tactical_Buildable_Constructed'));
-            if (made) has.push(upperName(made));
-          }
-          return has.some(n => types.includes(n)) ? 1 : 0;
+          if (s.structure?.type && named(s.structure, types)) return 1;
+          return s.building && matchesConstruction(s.building, types) ? 1 : 0;
         }
         case 'ISCONTESTABLE':
           return t.point ? 1 : 0;
