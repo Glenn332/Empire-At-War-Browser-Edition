@@ -15,6 +15,41 @@ const typeOf = t => (typeof t === 'string' ? db.type(t) : t && typeof t.list ===
 // Lockstep ticks a PvP battle waits for every side's report before taking the tactical host's.
 export const REPORT_TIMEOUT = 1800;
 
+// Fleet positions and even the assigned unit ids can differ between galaxies after a desync.
+// Match each side's ships by type and occurrence in battle order, keeping cargo and orbitals distinct.
+function spaceRoster(campaign) {
+  const roster = new Map();
+  const name = type => (typeof type === 'string' ? type : type?.name);
+  function add(group, entries) {
+    const counts = new Map();
+    for (const entry of entries || []) {
+      const identity = JSON.stringify([group, name(entry.type), name(entry.company)]);
+      const occurrence = counts.get(identity) || 0;
+      counts.set(identity, occurrence + 1);
+      roster.set(identity + ':' + occurrence, entry.gid);
+    }
+  }
+  add('attacker', campaign.attacker.units);
+  add('defender', campaign.defender.units);
+  add('orbital', campaign.defender.orbital);
+  return roster;
+}
+
+function localSpaceResult(campaign, report) {
+  const remote = new Map(report.spaceRoster);
+  const survivors = new Set(report.alive);
+  const localIds = new Map();
+  const alive = [];
+  for (const [identity, local] of spaceRoster(campaign)) {
+    const source = remote.get(identity);
+    // A unit absent from the reporting side's battle has no reported death.
+    if (source === undefined || survivors.has(source)) alive.push(local);
+    if (source !== undefined) localIds.set(source, local);
+  }
+  const superweapons = (report.superweapons || []).map(weapon => ({ ...weapon, gid: localIds.get(weapon.gid) }));
+  return { ...report, alive, superweapons };
+}
+
 // The parts of a reported tactical result that the battle could have produced; null when it is not about this battle.
 export function checkedResult(galaxy, b, r) {
   const cb = b?.setup?.campaign,
@@ -26,6 +61,7 @@ export function checkedResult(galaxy, b, r) {
   if (r.sides !== undefined && (!Array.isArray(r.sides) || r.sides.length !== 2 || r.sides.some((f, i) => key(f) !== key(sides[i]))))
     return null;
   if (r.winner !== 'attacker' && r.winner !== 'defender') return null;
+  if (!land && !b.linkedSession && Array.isArray(r.spaceRoster)) r = localSpaceResult(cb, r);
   const roster = new Map();
   for (const [list, side] of [
     [cb.attacker?.units, 0],
@@ -338,10 +374,11 @@ export class MpBattles {
     const b = this.current;
     if (!b || b.sent) return;
     b.sent = true;
-    const { galaxy, ...r } = result || {};
+    const { galaxy, unitIds, ...report } = result || {};
+    if (b.mode === 'space' && !b.linkedSession) report.spaceRoster = [...spaceRoster(b.setup.campaign)];
     this.closeFrame(b);
     this.game.message('Waiting for the battle to be taken into the galaxy...');
-    this.game.order({ c: 'result', id: b.id, r });
+    this.game.order({ c: 'result', id: b.id, r: report });
   }
 
   hostPeer(b) {

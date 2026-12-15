@@ -5,7 +5,7 @@ import { openGame } from './megfs.mjs';
 // A galactic battle's result names units by where they stood when the battle began ('fleet:unit', 'g:i'). Fleets that
 // share an orbit merge when a single-player galaxy is rebuilt after the battle, and multiplayer players go on moving
 // fleets while others fight: the result must still reach the units that fought, and only those.
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), []);
+const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), process.env.SWR_TEST_MOD ? [process.env.SWR_TEST_MOD] : []);
 globalThis.fetch = async input => {
   const key = archive.resolve(decodeURIComponent(String(input).replace(/^asset\//, '').split('?')[0])),
     data = key && archive.read(key);
@@ -15,7 +15,7 @@ const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy, applyGalaxy, forceKind } = await import('../public/js/game/galaxy.js');
 const { GalacticGame } = await import('../public/js/game/galactic.js');
-const { checkedResult } = await import('../public/js/game/galacticmpbattle.js');
+const { checkedResult, MpBattles } = await import('../public/js/game/galacticmpbattle.js');
 const { GalacticBattles } = await import('../public/js/game/galacticbattles.js');
 const { rosterUnitIds } = await import('../public/js/game/battleunits.js');
 
@@ -111,6 +111,37 @@ const result = {
   const b = { p, mode: 'space', attacker: A, defender: B, setup: { campaign: cb } };
   const checked = checkedResult(start, b, { ...result, unitIds: [[destroyed, 999999]] });
   assert.deepEqual(checked.unitIds, rosterUnitIds(cb));
+}
+
+// The host has extra fleets elsewhere before combat. Its fleet positions and unit ids are
+// different, and one of its fleet positions even names the opposite side on this client.
+{
+  const galaxy = startingGalaxy(data, campaign);
+  const hero = ships.find(type => type.bool('Is_Named_Hero'));
+  assert(hero, 'found a named space hero');
+  galaxy.fleets = [fleet(A, [hero, ships[0], ships[0]]), fleet(B, [ships[1]])];
+  const client = stubGame(galaxy);
+  client.battle = { p, attacker: A, defender: B, mode: 'space' };
+  client.battles = new GalacticBattles(client);
+  client.battle.setup = client.battleSetup();
+  const host = structuredClone(client.battle);
+  const { attacker, defender } = host.setup.campaign;
+  for (const entry of [...attacker.units, ...defender.units]) entry.nid += 35;
+  attacker.units[0].type = db.type(attacker.units[0].type);
+  attacker.units.forEach((entry, index) => (entry.gid = '1:' + index));
+  defender.units[0].gid = '2:0';
+  let command;
+  const multiplayer = new MpBattles({ order: order => (command = order), message() {} });
+  multiplayer.current = host;
+  multiplayer.returned({ ...result, alive: ['1:0', '1:2', '2:0'], unitIds: rosterUnitIds(host.setup.campaign) });
+  const checked = checkedResult(galaxy, client.battle, JSON.parse(JSON.stringify(command.r)));
+  assert.deepEqual(checked.alive, ['0:0', '0:2', '1:0']);
+  const survivors = [galaxy.fleets[0].units[0], galaxy.fleets[0].units[2]];
+  client.applyResult(checked);
+  assert.deepEqual(galaxy.fleets[0].units, survivors);
+  assert.equal(galaxy.fleets[0].leg.a, p);
+  assert.notEqual(galaxy.fleets[0].leg.b, p);
+  assert.equal(galaxy.fleets[1].planet, p);
 }
 
 // A ship that was not in the battle (it came after the roster was made) is never lost with it.
