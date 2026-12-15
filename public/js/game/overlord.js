@@ -461,6 +461,7 @@ export class Overlord {
       at = seat || b || sh.fellAt || null,
       yaw = sh.yaw;
     this.startBlend('out', 'Tactical view', 'Command your squads');
+    sh.waves.releaseCamera();
     const left = b ? this.release() : null;
     sh.state = 'command';
     this.pull = 0;

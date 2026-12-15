@@ -174,7 +174,11 @@ export class ShooterNet {
     }
     else if (m.k === 'sh-deploy') this.deployFor(from, m);
     else if (m.k === 'sh-cmd') this.game.shooter?.ov?.remoteCommand(from, m.cmd);
-    else if (m.k === 'sh-free') this.game.shooter?.ov?.remoteFree(from);
+    else if (m.k === 'sh-free') {
+      const shooter = this.game.shooter;
+      if (m.shuttle) shooter?.waves.releasePassenger(m.shuttle, from);
+      shooter?.ov?.remoteFree(from);
+    }
     else if (m.k === 'sh-take') {
       const sh = this.game.shooter,
         got = sh?.ov?.remoteTake(from, +m.id || 0);
