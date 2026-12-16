@@ -29,8 +29,10 @@ import { FIGHTER } from './spaceshooter.js';
 // the cloud), how far below that hint a craft coming down from space starts (`arrive`), and how long (s) another
 // player's page in multiplayer waits at most for its craft to come back into its copy of the space battle (`wait`)
 
-const DIVE = { edge: 260, nose: -0.3, hint: 1900, air: 2900, depth: 1250, drag: 0.34, clear: 1.3, retry: 2 };
-export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: 500, pitch: 0.5, inside: 1.5, ceil: 3000, arrive: 100, wait: 120 };
+// Shorten the flight path on both sides of the cloud without changing throttle or drag.
+// The pilot covers 1584 units in space (984 after the prompt) and 750 over land.
+const DIVE = { edge: 1316, nose: -0.3, hint: 2300, air: 2900, depth: 750, drag: 0.34, clear: 1.3, retry: 2 };
+export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: DIVE.edge + 144, pitch: 0.5, inside: 1.5, ceil: 3000, arrive: 100, wait: 120 };
 
 // A single altitude scale for the two halves of the descent.
 const descentLabel = 'Atmospheric entry';

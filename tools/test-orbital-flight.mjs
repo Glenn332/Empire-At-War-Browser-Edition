@@ -106,7 +106,7 @@ for (let i = 1; i < 50; i++) {
 {
   const pilot = {};
   const craft = {
-    x: 10, y: 10, z: -1750, pitch: -0.8, maxSpeed: 200, speed: 200, isFighter: true,
+    x: 10, y: 10, z: -1170, pitch: -0.8, maxSpeed: 200, speed: 200, isFighter: true,
     pilot, fromSpace: {}, handling: { ceil: 3000, vel: new Vector3(0, 0, -180), shake: 0 }
   };
   const particles = [];
@@ -135,6 +135,21 @@ for (let i = 1; i < 50; i++) {
   spaceShooter.vel.z = -180;
   flight.watchSpace(0.05);
   assert.equal(flight.descentSpeedFactor, diveSpeed);
+  // Cross the shortened route at one unit per step, checking the actual handoff and HUD together.
+  let progress;
+  flight.cue = (label, fraction) => { progress = fraction; };
+  flight.dive = () => 'handoff';
+  craft.z = -900;
+  flight.watchSpace();
+  assert.equal(progress, undefined);
+  craft.z -= 1;
+  flight.watchSpace();
+  assert.equal(progress, descentProgress(1733));
+  craft.z = -1884;
+  flight.watchSpace();
+  assert.equal(progress, descentProgress(750));
+  craft.z -= 1;
+  assert.equal(flight.watchSpace(), 'handoff');
   entry.stop(flight);
   function descend(altitude) {
     craft.z = altitude + 100;
@@ -142,19 +157,20 @@ for (let i = 1; i < 50; i++) {
     return entry.landDepth().e;
   }
   assert.equal(descend(2600), 0);
+  assert.equal(progress, descentProgress(750));
   assert.equal(craft.handling.noBoost, true);
   assert.ok(craft.handling.descentSpeedFactor < 0.7);
-  const halfway = descend(1975);
+  const halfway = descend(2225);
   assert.ok(halfway > 0 && halfway < 1);
   shooter.world.time = 60;
   entry.frame();
-  assert.equal(descend(1975), halfway);
-  assert.ok(descend(2200) < halfway);
-  assert.equal(descend(1300), 1);
+  assert.equal(descend(2225), halfway);
+  assert.ok(descend(2360) < halfway);
+  assert.equal(descend(1850), 1);
   assert.equal(craft.handling.noBoost, false);
   assert.equal(craft.handling.descentSpeedFactor, 1);
   assert.equal(shooter.game.fogOver, null);
-  assert.equal(descend(1975), halfway);
+  assert.equal(descend(2225), halfway);
   craft.dead = true;
   flight.watchLand(0);
   assert.equal(entry.clouded(), false);
@@ -208,9 +224,12 @@ for (const side of [-1, 1]) {
 }
 
 // The progress display crosses the boundary without finishing or restarting.
-const halfway = descentProgress(1250);
+// At fixed vertical speed, the displayed descent takes 60% of the former 2890-unit trip.
+assert.equal(descentProgress(2890 * 0.6), 0);
+assert.ok(descentProgress(2890 * 0.6 - 1) > 0);
+const halfway = descentProgress(750);
 assert.ok(halfway > 0 && halfway < 1);
-assert.ok(descentProgress(1251) < halfway && halfway < descentProgress(1249));
+assert.ok(descentProgress(751) < halfway && halfway < descentProgress(749));
 assert.equal(descentProgress(0), 1);
 
 // The sun rotates with the flight, while the surface keeps its own lights after drawing.
