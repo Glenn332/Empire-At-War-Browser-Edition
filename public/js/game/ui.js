@@ -199,6 +199,7 @@ export class UI {
     this.groups = new ControlGroups();
     this.keys = new Set();
     this.mouse = { x: 0, y: 0, inside: false };
+    this.waitForPointerMove = false;
     this.drag = null;
     this.hover = null;
     this.armed = null;
@@ -418,6 +419,7 @@ export class UI {
 
   mouseMove(e) {
     if (this.game.controlsLocked) return;
+    if (e.movementX || e.movementY) this.waitForPointerMove = false;
     const m = this.mouse;
     if (this.r.chase?.on) {
       this.r.chase.look(e.movementX || 0, e.movementY || 0);
@@ -1566,6 +1568,7 @@ export class UI {
   // enemy they attack) no longer takes the hover for a frame and hands it back, which flipped the pointer between
   // the attack and the select or move pointer many times a second.
   updateHover(m) {
+    if (this.waitForPointerMove) return (this.hover = null);
     const prev = this.hover,
       can = m.inside && !this.drag?.box && !this.placing,
       resting = can && !!prev && m.x === this.hoverX && m.y === this.hoverY;
