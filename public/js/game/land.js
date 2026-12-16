@@ -96,13 +96,13 @@ export const animOverride = type => {
   return '';
 };
 
-async function animOf(type, kind) {
+async function animOf(type, kind, index = 0) {
   const file = type.str('Land_Model_Name'),
     over = animOverride(type);
   const base = file.replace(/\.alo$/i, '');
   for (const name of [over, file, 'MOV_' + base, 'MOV_E' + base.slice(1)]) {
     if (!name) continue;
-    const a = await Promise.resolve(loadALA(animName(name, kind))).catch(() => null);
+    const a = await Promise.resolve(loadALA(animName(name, kind, index))).catch(() => null);
     if (a) return a;
   }
   return null;
@@ -917,6 +917,7 @@ export class LandSquad {
     this.scriptPosition = undefined;
     this.scriptHidden = undefined;
     this.scriptHeading = undefined;
+    this.teamSpeed = undefined;
     this.scriptAnimation = undefined;
     this.scriptDespawned = undefined;
     this.formPending = undefined;
@@ -989,6 +990,13 @@ export class LandSquad {
   }
   get isMobile() {
     return !this.structure;
+  }
+  overrideTeamSpeed(speed) {
+    const formation = this.world.teamOf(this);
+    if (!formation) return false;
+    this.teamSpeed = speed > 0 ? speed * LOGIC_FPS * landSpeedFactor() : undefined;
+    formation.max = this.teamSpeed ?? formation.baseMax;
+    return true;
   }
   get isPad() {
     return false;
@@ -4837,7 +4845,7 @@ export class LandWorld {
         holder.position.set(u.x, u.y, u.scriptZ ?? heightAt(this.terrain, u.x, u.y) + (u.lift || 0) + (u.hoverZ || 0));
         holder.rotation.z = u.heading + FACING;
         holder.visible = !u.scriptHidden && !u.inside;
-        if (squad.scriptAnimation) this.playOnce(u, squad.scriptAnimation);
+        if (squad.scriptAnimation) this.playOnce(u, squad.scriptAnimation.kind, squad.scriptAnimation.loop, squad.scriptAnimation.index);
         squad.members.push(u);
         this.units.push(u);
         for (const n of this.owned[side] || []) {
@@ -5047,16 +5055,14 @@ export class LandWorld {
     }
   }
 
-  playOnce(u, kind, loop = false) {
+  async playOnce(unit, kind, loop = false, index = 0) {
     if (!kind) return;
-    animOf(u.type, kind.toUpperCase()).then(a => {
-      if (a && !u.dead) {
-        u.anim = new AnimState(u.inst, a, { loop });
-        u.animKind = '~script';
-        u.once = 'idle';
-        u.onceEnd = loop ? Infinity : this.time + a.duration;
-      }
-    });
+    const animation = await animOf(unit.type, kind.toUpperCase(), index);
+    if (!animation || unit.dead) return;
+    unit.anim = new AnimState(unit.inst, animation, { loop });
+    unit.animKind = '~script';
+    unit.once = 'idle';
+    unit.onceEnd = loop ? Infinity : this.time + animation.duration;
   }
 
   extraAnim(u, name) {
@@ -7776,6 +7782,7 @@ export class LandWorld {
     const num = (a, b) => T.num(a, 0) || T.num(b, 0),
       rate = v => (v > 0 ? v * LOGIC_FPS * LOGIC_FPS * landSpeedFactor() : Infinity),
       close = T.num('Close_Enough_Angle_For_Move_Start', 0) || db.constants.num('CloseEnoughAngleForMoveStart', 180);
+    const baseMax = T.num('Max_Speed', m[0].type.num('Max_Speed', 1)) * LOGIC_FPS * landSpeedFactor();
     const box = (q.box = {
       x: m.reduce((a, u) => a + u.x, 0) / m.length,
       y: m.reduce((a, u) => a + u.y, 0) / m.length,
@@ -7783,7 +7790,8 @@ export class LandWorld {
       speed: 0,
       path: [],
       face: null,
-      max: T.num('Max_Speed', m[0].type.num('Max_Speed', 1)) * LOGIC_FPS * landSpeedFactor(),
+      baseMax,
+      max: q.teamSpeed ?? baseMax,
       turn: T.num('Max_Rate_Of_Turn', 12) * LOGIC_FPS * DEG * landSpeedFactor(),
       accel: rate(num('Override_Acceleration', 'OverrideAcceleration')),
       decel: rate(num('Override_Deceleration', 'OverrideDeceleration')),

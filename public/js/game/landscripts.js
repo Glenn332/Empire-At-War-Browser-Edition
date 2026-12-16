@@ -760,8 +760,8 @@ export class LandScripts {
           this.game.playPropAnimation?.(q, kind, loop, index);
           return;
         }
-        q.scriptAnimation = kind;
-        for (const u of q.members || []) if (!u.dead && w.playOnce) w.playOnce(u, kind);
+        if (q.members) q.scriptAnimation = { kind, loop, index };
+        for (const member of q.members || [q]) if (!member.dead && member.inst) w.playOnce?.(member, kind, loop, index);
       },
       sell: q => {
         const u = q.members && q.members[0];

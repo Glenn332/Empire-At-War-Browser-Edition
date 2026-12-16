@@ -29,7 +29,7 @@ import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType } from './game/sim.js';
+import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
@@ -1244,10 +1244,7 @@ class Game {
           startHealth(u, o);
           if (u) {
             w.mapObjects.set(mapIndex, [u]);
-            if (!u.isSquad) {
-              u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);
-              u.syncObj();
-            }
+            placeMapShip(u, o);
             // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
             u.mapIndex = mapIndex;
           }
@@ -1291,13 +1288,11 @@ class Game {
       const ally = authored ? w.players.find(p => p.id >= 0 && p.factionName === authored && p.team.factionName !== authored) : null;
       const u = w.spawn(o.type, attractOwner || ally || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
       startHealth(u, o);
-      if (u) w.mapObjects.set(mapIndex, [u]);
-      if (u && !u.isSquad) {
-        u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);
-        tiltAsAuthored(u, o);
-        u.syncObj();
+      if (u) {
+        w.mapObjects.set(mapIndex, [u]);
+        placeMapShip(u, o, tiltAsAuthored);
         u.mapIndex = mapIndex;
-      } else if (u) u.mapIndex = mapIndex;
+      }
     }
     for (const p of teams) {
       if (!p.station) continue;
