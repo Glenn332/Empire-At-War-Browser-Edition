@@ -23,6 +23,7 @@ const dialog = {
   list(id, rows, pick) {
     const list = {
       rows,
+      reveal(key) { this.revealed = key; },
       select(key) {
         const row = rows.find(candidate => candidate.key === key);
         if (row) pick(row);
@@ -82,6 +83,8 @@ for (const type of ['planetary', 'planetaryRTS']) {
   combined.select('orbital:desert.ted');
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, 'orbit.ted');
+  assert.equal(list.revealed, 'land:desert.ted');
+  assert.equal(spaceList.revealed, 'space:orbit.ted');
   assert.equal(changes, 3);
   buttons.get('IDC_SELECT_CUSTOM_MAPS')();
   assert.equal(settings.spaceMap, undefined);

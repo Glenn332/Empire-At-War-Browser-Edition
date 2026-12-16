@@ -250,12 +250,20 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     const selected = rows.find(matches) || rows[0];
     const different = selected && !matches(selected);
     choose(selected);
+    const pickers = new Map();
+    const revealPair = row => {
+      if (!row?.spaceMap) return;
+      pickers.get('land')?.reveal('land:' + row.file);
+      pickers.get('space')?.reveal('space:' + row.spaceMap);
+    };
     let filling = true;
     for (const { id, variant } of lists) {
       const list = dialog.ctl(id);
       list.classList.toggle('battlefront-maps', battlefront);
       const picker = dialog.list(id, rows.filter(row => row.variant === variant), row => {
-        if (filling || matches(row)) return;
+        if (filling) return;
+        revealPair(row);
+        if (matches(row)) return;
         // Switching fronts keeps the other lists at their current scroll positions.
         for (const other of lists) {
           if (other.id !== id) dialog.ctl(other.id).querySelector('.sel')?.classList.remove('sel');
@@ -263,12 +271,14 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
         choose(row);
         changed();
       });
+      pickers.set(variant, picker);
       if (selected?.variant === variant) {
         picker.select(selected.key);
         list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
       }
     }
     filling = false;
+    revealPair(selected);
     if (!initial && different) changed();
   };
   dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);
@@ -416,6 +426,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   if (nameBox) {
     nameBox.maxLength = 48;
     nameBox.value = name;
+    nameBox.addEventListener('focus', () => nameBox.select());
   }
   if (passBox) configurePassword(passBox);
   // local (non-workshop) mods are listed only by count unless the host opts in to showing their names

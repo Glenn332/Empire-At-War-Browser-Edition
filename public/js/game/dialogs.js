@@ -764,17 +764,23 @@ async function nativeList(parent, id, c) {
           set(first);
         }
       });
+    const revealRow = index => set(index < first ? index : index >= first + count ? index - count + 1 : first);
     const selectKey = key => {
       const i = items.findIndex(row => row.key === key);
       if (i < 0) return;
       selected = i;
       d._listSelectedIndex = i;
       visible.clear();
-      set(i < first ? i : i >= first + count ? i - count + 1 : first);
+      revealRow(i);
       pick(items[i]);
     };
     d._selectListRow = selectKey;
+    d._revealListRow = revealRow;
     return {
+      reveal(key) {
+        const index = items.findIndex(row => row.key === key);
+        if (d._listItems === items && index >= 0) d._revealListRow(index);
+      },
       selected: () => (d._listItems === items && d._listSelectedIndex >= 0 ? items[d._listSelectedIndex] || null : null),
       select(key) {
         if (d._listItems === items) d._selectListRow(key);
@@ -1648,6 +1654,10 @@ export async function openDialog(
       });
       return {
         selected: () => cur,
+        reveal(key) {
+          const index = rows.findIndex(row => row.key === key);
+          els[index]?.scrollIntoView({ block: 'nearest' });
+        },
         select(key) {
           const i = rows.findIndex(x => x.key === key);
           if (i >= 0) els[i].click();
