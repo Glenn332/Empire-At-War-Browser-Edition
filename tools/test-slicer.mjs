@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
 const mod = process.argv.indexOf('--mod');
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
+const expansion = !process.argv.includes('--base');
+const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]], {
+  expansion
+});
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('api/find?q=')) {
@@ -148,5 +151,90 @@ const actor = { owner, record: { type: hero, owner }, dead: false };
   assert.equal(S.activateSlicer(game, { ...actor, planet: pl }, pl, ability), false, 'not on its own planet');
   const rolls = [0, 1, 2, 3, 4, 5, 6].map(t => S.respawnRoll({ tech: t }, ability, () => 0.5));
   assert(rolls[0] > 0 && rolls[5] === 0, 'out of range: the default time');
+}
+if (mod < 0) {
+  const { stepVisibility } = await import('../public/js/game/galacticfog.js');
+  const { overviewContents } = await import('../public/js/game/planetoverview.js');
+  const { canViewBaseLayout } = await import('../public/js/game/baselayoutdata.js');
+  const { companyTransport } = await import('../public/js/game/invasion.js');
+  const company = db.type('Droids_Team');
+  const scout = { owner, planet: 0, units: [{ type: companyTransport(company), carries: company }] };
+  const target = { ...planet, groundStructures: [], orbitalStructures: [], garrison: [{ type: plain, owner: enemy }] };
+  const galaxy = { ...g, planets: [target], fleets: [scout] };
+  stepVisibility(galaxy, owner);
+  const overview = overviewContents(galaxy, target);
+  assert(overview.known, 'The droids reveal the garrison count in both editions');
+  assert.equal(overview.ground[0], expansion ? target.garrison[0] : null);
+  assert.equal(canViewBaseLayout(galaxy, target, owner), expansion);
+  galaxy.fleets = [];
+  stepVisibility(galaxy, owner);
+  assert(!overviewContents(galaxy, target).known, 'The report expires when the team leaves');
+
+  const { parseALO } = await import('../public/js/alo.js');
+  const { parseXML } = await import('../public/js/xml.js');
+  const { uiMeshes, uiBoneTransforms } = await import('../public/js/game/hud.js');
+  const { SlicePanel } = await import('../public/js/game/slicepanel.js');
+  const components = parseXML(archive.read(archive.resolve('Data/XML/CommandBarComponents.xml')).toString('utf8'));
+  const comps = new Map(components.children.flatMap(group => group.children.map(control => [control.attrs.Name?.toUpperCase(), control])));
+  const modelName = comps.get('TARGET_TYPE_BACK').val('Model_Name').toUpperCase();
+  const model = parseALO(Uint8Array.from(archive.read(archive.resolve('Data/Art/Models/' + modelName))).buffer);
+  const transforms = uiBoneTransforms(model);
+  const origins = new Map(
+    model.bones.map((bone, index) => [bone.name.toUpperCase(), { x: transforms[index][3], y: transforms[index][7] }])
+  );
+  const shell = uiMeshes(model);
+  const element = () => ({
+    dataset: {},
+    style: { setProperty() {} },
+    appendChild() {},
+    insertBefore() {},
+    remove() {},
+    querySelector: () => null,
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+    getAttribute(name) {
+      return this[name];
+    },
+    getContext: () => ({ measureText: text => ({ width: text.length * 5 }) })
+  });
+  globalThis.innerHeight = 768;
+  globalThis.document = { body: element(), createElement: element };
+  class TestPanel extends SlicePanel {
+    resize() {
+      this.scale = 1;
+    }
+    paintShell(filter) {
+      this.background = [...this.shell.keys()].find(filter);
+    }
+    reflowText() {}
+    setText(label, value) {
+      label.textContent = value;
+    }
+  }
+  const { game } = world();
+  game.mouse = {};
+  game.keys = new Set();
+  let selected;
+  game.executeSliceChoice = (actor, planet, row) => {
+    selected = row;
+  };
+  const panel = new TestPanel(game, { comps, origins, shell, textures: new Map(), materials: new Map() });
+  assert.equal(panel.slots.length, expansion ? 12 : 16);
+  assert(panel.heading && panel.closeButton);
+  const choices = [...rows, { ...rows[0], cost: 1e6 }];
+  assert(panel.show({ actor, planet, rows: choices }));
+  assert.equal(panel.background, expansion ? 'FRAME_ALT1' : 'FRAME_ALT0');
+  assert(panel.lines.length && panel.lines.every(line => Number.isFinite(parseFloat(line.style.top))));
+  assert.equal(panel.slots.filter(slot => !slot.el.hidden).length, 3);
+  panel.slots[2].el.onclick();
+  assert(panel.open);
+  panel.slots[1].el.onclick();
+  assert.equal(selected, choices[1]);
+  assert(!panel.open);
+  assert(panel.show({ actor, planet, rows: pool.map(type => ({ type, cost: 1, chance: 1 })) }));
+  assert.equal(panel.slots.filter(slot => !slot.el.hidden).length, Math.min(pool.length, panel.slots.length));
+  panel.closeButton.onclick();
+  assert(!panel.open);
 }
 console.log('ok', hero.name, owner, 'against', enemy, pool.length, 'in the pool');

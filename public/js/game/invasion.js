@@ -117,6 +117,7 @@ export function canLand(g, fleet, p, { raid = false, story = false } = {}) {
     fleet.units.some(u => carriedCompany(u) && planetAllowsCompany(pl, carriedCompany(u))) &&
     (raid ||
       story ||
+      hidden(fleet) ||
       (!(pl.station && hostile(fleet.owner, pl.stationOwner || pl.owner)) &&
         !g.fleets.some(f => f !== fleet && f.planet === p && !f.leg && f.units.length && !hidden(f) && hostile(fleet.owner, f.owner))))
   );
