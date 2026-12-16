@@ -345,6 +345,21 @@ export class Overlord {
     this.whoosh(kind);
   }
 
+  // The surface collision grid includes buildings, props and wrecks. Keep the
+  // near plane clear at cell boundaries as well as over the middle of a roof.
+  cameraFloor(position, near) {
+    const grid = this.sh.rocks;
+    let floor = heightAt(this.sh.world.terrain, position.x, position.y);
+    if (grid) {
+      const column = Math.floor(position.x / grid.cell);
+      const row = Math.floor(position.y / grid.cell);
+      for (let y = Math.max(0, row - 1); y <= Math.min(grid.w - 1, row + 1); y++)
+        for (let x = Math.max(0, column - 1); x <= Math.min(grid.w - 1, column + 1); x++)
+          floor = Math.max(floor, grid.a[y * grid.w + x]);
+    }
+    return floor + Math.max(2, near * 2);
+  }
+
   applyBlend(cam) {
     const B = this.blend;
     if (!B) return;
@@ -364,6 +379,7 @@ export class Overlord {
       cam.near = near;
       cam.updateProjectionMatrix();
     }
+    if (this.sh.rocks) cam.position.z = Math.max(cam.position.z, this.cameraFloor(cam.position, near));
     this.veil.style.opacity = (s * 0.95).toFixed(3);
     this.scan.style.opacity = (s * 0.6).toFixed(3);
     this.card.style.opacity = (B.kind === 'out' ? Math.max(0, Math.sin(Math.PI * Math.min(1, k * 1.25))) : Math.max(0, Math.sin(Math.PI * Math.min(1, k * 1.4)))).toFixed(3);

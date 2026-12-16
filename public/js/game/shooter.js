@@ -9138,11 +9138,24 @@ export class Shooter {
     return I;
   }
 
+  // Retract the chase camera before a wall cuts across the view of the vehicle.
+  clearVehicleCamera(camera, vehicle, height) {
+    if (!this.rocks) return;
+    const position = camera.position;
+    const distance = Math.hypot(position.x - vehicle.x, position.y - vehicle.y);
+    const start = vehicle.z + height;
+    const hit = this.rockCut({}, vehicle.x, vehicle.y, start, position.x, position.y, position.z);
+    if (hit < 0) return;
+    const fraction = Math.max(0, hit - (this.rocks.cell + camera.near * 2) / Math.max(distance, 1));
+    position.x = vehicle.x + (position.x - vehicle.x) * fraction;
+    position.y = vehicle.y + (position.y - vehicle.y) * fraction;
+    position.z = start + (position.z - start) * fraction;
+  }
+
   frameCore(real, cam) {
     const g = this.game,
       w = this.world,
-      v = g.view,
-      b = this.body;
+      v = g.view;
     const P = this.P;
     this.realDt = real;
     this.gamepad(real);
@@ -9155,17 +9168,18 @@ export class Shooter {
       this.introAt = 1;
       if (this.watch(cam, real)) return;
     }
-    if (this.state !== 'alive' || !b) {
-      if (this.waves.inRoom()) {
-        const k = this.keys,
-          M = this.padMove,
-          f = Math.max(-1, Math.min(1, (held(k, 'SCROLL_UP') ? 1 : 0) - (held(k, 'SCROLL_DOWN') ? 1 : 0) + M.f)),
-          s = Math.max(-1, Math.min(1, (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0) + M.s));
-        if (this.waves.roomFrame(cam, real, { f, s })) {
-          this.lastCam = null;
-          return;
-        }
+    // A ramp exit can transfer control to a soldier during roomFrame.
+    // Read the body afterwards so that the exit frame uses its camera.
+    if (this.state !== 'alive' && this.waves.inRoom()) {
+      const forward = (held(this.keys, 'SCROLL_UP') ? 1 : 0) - (held(this.keys, 'SCROLL_DOWN') ? 1 : 0) + this.padMove.f;
+      const sideways = (held(this.keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(this.keys, 'SCROLL_LEFT') ? 1 : 0) + this.padMove.s;
+      if (this.waves.roomFrame(cam, real, { f: Math.max(-1, Math.min(1, forward)), s: Math.max(-1, Math.min(1, sideways)) })) {
+        this.lastCam = null;
+        return;
       }
+    }
+    const b = this.body;
+    if (this.state !== 'alive' || !b) {
       if (this.state === 'dead' && this.lastCam && w.time < this.deadAt + DEATH_CAM) {
         this.killCam(cam, real);
         return;
@@ -9337,6 +9351,9 @@ export class Shooter {
       cam.position.z += (Math.random() - 0.5) * m;
     }
     this.shake *= Math.exp(-real * 8);
+    if (!inner && seat && !seat.structure && !seat.flies && !this.post && !artyOn)
+      this.clearVehicleCamera(cam, seat, this.heightOfSeat(seat));
+    else if (!seat && this.big && !fp) this.clearVehicleCamera(cam, b, this.big.top);
     const floor = heightAt(w.terrain, cam.position.x, cam.position.y) + 2;
     if (cam.position.z < floor) cam.position.z = floor;
     const own = seat && this.ownHandling();
