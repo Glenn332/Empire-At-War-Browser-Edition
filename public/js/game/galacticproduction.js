@@ -607,6 +607,8 @@ export function stepProduction(g, seconds, ai = null, conflictAt = null) {
     const levels = { ground: groundLevel(p, p.owner), space: p.station && starbaseOwner === p.owner ? p.spaceLevel || 0 : 0 },
       seen = baseLevels.get(p);
     baseLevels.set(p, levels);
+    // Keep tracking base losses on idle planets without enumerating empty queues.
+    if (!p.production.space?.length && !p.production.ground?.length) continue;
     for (const [kind, list] of Object.entries(p.production)) {
       const changed = seen && levels[kind] < seen[kind];
       for (let i = list.length - 1; i >= 0; i--) {

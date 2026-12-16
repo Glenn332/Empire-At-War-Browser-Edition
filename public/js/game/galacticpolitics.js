@@ -66,40 +66,42 @@ export function politicalEffects(g, p) {
   return p.politicalEffects;
 }
 
-function heroesAt(g, p, orbit) {
-  const out = [];
-  for (const u of p.garrison) if (!u.dead) out.push({ owner: u.owner, type: u.carries || u.type });
-  for (const f of orbit || []) for (const u of f.units) if (!u.dead) out.push({ owner: f.owner, type: u.carries || u.type });
-  return out;
+// Company membership and automatic abilities come from the type. Only ownership and presence vary each tick.
+const politicalAbilities = new WeakMap();
+function automaticChanges(type) {
+  const cached = politicalAbilities.get(type);
+  if (cached) return cached;
+  const changes = [];
+  const members = type.list?.('Company_Units').map(name => db.type(name)).filter(Boolean) || [];
+  for (const member of [type, ...members]) {
+    for (const bonus of ability(member, 'Political_Control_Bonus_Ability'))
+      if (yes(bonus.val('Initially_Enabled', 'Yes')) && !groundActivated(bonus))
+        changes.push({ group: 3, value: bonus.num('Political_Change', 1) });
+    for (const sabotage of ability(member, 'Sabotage_Political_Control_Ability'))
+      if (yes(sabotage.val('Initially_Enabled', 'Yes')) && !groundActivated(sabotage))
+        changes.push({ group: 14, value: -Math.max(1, sabotage.num('Political_Change', 1)) });
+  }
+  politicalAbilities.set(type, changes);
+  return changes;
 }
 
-function automaticEffects(g, p, orbit) {
-  const out = [];
-  for (const { owner, type } of heroesAt(g, p, orbit)) {
-    const members = [
-      type,
-      ...(type.list ? type : { list: () => [] })
-        .list('Company_Units')
-        .map(n => db.type(n))
-        .filter(Boolean)
-    ];
-    for (const t of members) {
-      for (const a of ability(t, 'Political_Control_Bonus_Ability'))
-        if (yes(a.val('Initially_Enabled', 'Yes')) && !groundActivated(a) && key(owner) === key(p.owner))
-          out.push({ group: 3, value: a.num('Political_Change', 1), source: key(a.attrs?.Name || t.name) });
-      for (const a of ability(t, 'Sabotage_Political_Control_Ability'))
-        if (yes(a.val('Initially_Enabled', 'Yes')) && !groundActivated(a) && key(owner) !== key(p.owner))
-          out.push({ group: 14, value: -Math.max(1, a.num('Political_Change', 1)), source: key(a.attrs?.Name || t.name) });
+export function politicalGroups(galaxy, planet, orbit) {
+  const groups = new Map();
+  function include(effect) {
+    groups.set(effect.group, Math.max(groups.get(effect.group) ?? -Infinity, effect.value));
+  }
+  function collect(units, fleet) {
+    for (const unit of units) {
+      if (unit.dead) continue;
+      for (const change of automaticChanges(unit.carries || unit.type)) {
+        const friendly = key(fleet ? fleet.owner : unit.owner) === key(planet.owner);
+        if (friendly === (change.group === 3)) include(change);
+      }
     }
   }
-  return out;
-}
-
-export function politicalGroups(g, p, orbit) {
-  const groups = new Map();
-  for (const e of [...politicalEffects(g, p), ...automaticEffects(g, p, orbit)]) {
-    groups.set(e.group, Math.max(groups.get(e.group) ?? -Infinity, e.value));
-  }
+  for (const effect of politicalEffects(galaxy, planet)) include(effect);
+  collect(planet.garrison, null);
+  for (const fleet of orbit || []) collect(fleet.units, fleet);
   return groups;
 }
 
