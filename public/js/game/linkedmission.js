@@ -24,6 +24,7 @@ export async function launchLinkedMission(game, request) {
   game.audio?.hold?.();
   const frame = (session.frame = document.createElement('iframe'));
   frame.title = 'Tactical battle';
+  frame.className = 'linked-battle';
   frame.allow = 'autoplay';
   frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#000';
   session.coveredElements = Array.from(document.body.children || []).map(element => [element, element.inert]);

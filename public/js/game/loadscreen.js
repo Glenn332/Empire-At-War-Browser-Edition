@@ -313,6 +313,8 @@ export async function endLoadScreen({ direct = false, hold = () => {}, unlock = 
     unlock();
     hold(false);
   }
+  // Keep the loading art over the linked battle until its first full-size paint.
+  if (window.game?.setup?.linkedTactical) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (active === screen) active = null;
   dlg.close();
 }
