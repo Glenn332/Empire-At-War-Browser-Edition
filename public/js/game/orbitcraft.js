@@ -1,5 +1,5 @@
 import { preloadModels } from '../model.js';
-import { smooth } from './orbitentry.js';
+import { ENTRY, smooth } from './orbitentry.js';
 import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
@@ -29,9 +29,16 @@ import { FIGHTER } from './spaceshooter.js';
 // the cloud), how far below that hint a craft coming down from space starts (`arrive`), and how long (s) another
 // player's page in multiplayer waits at most for its craft to come back into its copy of the space battle (`wait`)
 
-// Shorten the flight path on both sides of the cloud without changing throttle or drag.
-// The pilot covers 1584 units in space (984 after the prompt) and 750 over land.
-const DIVE = { edge: 1316, nose: -0.3, hint: 2300, air: 2900, depth: 750, drag: 0.34, clear: 1.3, retry: 2 };
+// Spread the planet approach over 280 more units, easing back to the original
+// rate by the cloud tops. Using altitude keeps the view reversible on pull-up.
+const DIVE = { edge: 1036, nose: -0.3, hint: 2300, air: 2900, approachExtra: 280, depth: 750, drag: 0.34, clear: 1.3, retry: 2 };
+function entryProgress(below) {
+  const distance = DIVE.air - below;
+  const span = DIVE.air - DIVE.edge - DIVE.approachExtra;
+  const extra = DIVE.approachExtra * smooth(0, span * ENTRY.cloud + DIVE.approachExtra, distance);
+  return clamp((distance - extra) / span, 0, 1);
+}
+
 export const CLIMB = { near: 25, nose: 0.3, hold: 1.4, hint: 300, out: DIVE.edge + 144, pitch: 0.5, inside: 1.5, ceil: 3000, arrive: 100, wait: 120 };
 
 // A single altitude scale for the two halves of the descent.
@@ -200,7 +207,7 @@ export class OrbitCraft {
     }
     const limit = pilot.flightLimits.z,
       below = limit + (craft.z || 0),
-      progress = clamp((DIVE.air - below) / (DIVE.air - DIVE.edge), 0, 1),
+      progress = entryProgress(below),
       eye = pilot.r.camera.position;
     if (progress > .25 && this.prepared !== craft.type && craft.type) {
       this.prepared = craft.type;
