@@ -965,7 +965,6 @@ export async function openDialog(
       top: y / sy + 'px'
     });
   };
-  fit();
   // The screen changed shape under a stretched dialog: everything laid out across it is widened again by the change,
   // in layout rather than by a transform (which would paint it as a group and filter it again). The control records the
   // reflows read are widened in place; the text and frames are then laid out again by resize.
@@ -1000,6 +999,7 @@ export async function openDialog(
     walk(el);
   };
   const apiRef = {};
+  fit();
   const resize = async () => {
     fit();
     if (!nativeFonts) {
@@ -1386,6 +1386,8 @@ export async function openDialog(
     }
     box(pane, 'dlg-pane-end', 0, Math.max(0, ...[...pane.children].map(n => parseFloat(n.style.top) + parseFloat(n.style.height) || 0)) + 6, 1, 1);
   }
+  // The viewport can change while the frame and control art load.
+  fit();
   parent.appendChild(veil);
   const api = {
     el,
