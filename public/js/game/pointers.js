@@ -127,6 +127,7 @@ export class Pointers {
 
 export function tacticalPointer(f) {
   if (f.turning) return 'POINTER_MAP_ROTATING_MODE';
+  if (f.scrolling) return 'POINTER_MAP_SCROLLING_MODE';
   if (f.direct) return f.direct === 'in' ? 'POINTER_ATTACK' : 'POINTER_NORMAL';
   if (f.box) return 'POINTER_DRAG_SELECT_MODE';
   const a = f.armed;

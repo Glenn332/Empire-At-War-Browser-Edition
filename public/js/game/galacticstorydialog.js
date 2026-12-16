@@ -401,6 +401,13 @@ export class GalacticStoryDialog {
           !!g.completed === this.summaryTab &&
           (!g.audience || !this.game.setup?.net || String(g.audience).toUpperCase() === String(this.game.me).toUpperCase())
       );
+    // A timed cleanup may remove a temporary goal while a multiplayer reader is still reading it.
+    if (this.game.setup?.net && !this.summaryTab) {
+      for (const popup of this.popupRequests || []) {
+        if (popup.completed || records.some(record => record.id === popup.id || (popup.tag && record.tag === popup.tag))) continue;
+        records.unshift(popup);
+      }
+    }
     const chapters = await Promise.all(
       records.map(async record => {
         const commands = await chapterScript(record.name, record.chapter),

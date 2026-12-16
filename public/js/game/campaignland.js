@@ -3,6 +3,7 @@ import { markers } from './campaignbattle.js';
 import { takeUnitName } from './unitnames.js';
 import { tickGarrisons } from './landgarrison.js';
 import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
+import { rosterUnitIds } from './battleunits.js';
 
 const normalize = s => s.toUpperCase().replace(/[\s_]+/g, ' ');
 const relevant = t => t.bool('Victory_Relevant', true) || t.bool('Land_Victory_Relevant');
@@ -41,7 +42,7 @@ function staysInTransport(t) {
   return inner.length ? inner.every(stays) : stays(t);
 }
 
-function remember(book, gid, squad) {
+export function remember(book, gid, squad) {
   const squads = squad ? squad.mates || [squad] : [];
   book.companies.set(gid, squads);
   takeUnitName(squads, book.names?.get(gid));
@@ -85,11 +86,12 @@ export async function placeLandInvasion(w, map, cb) {
     };
   const defs = markers(map, 'Defending Forces Position'),
     defend = defs[0];
-  if (!defend) throw new Error('Campaign land map has no Defending Forces Position');
+  // A side places its forces only where the map has its marker: a story map without a defenders' position (the
+  // Empire's Kashyyyk) or without any start marker (Carida, where only the map's own units fight) leaves that side's
+  // forces out of the battle, unharmed.
   const entries = markers(map, 'Attacker Entry Position');
   const d3 = (p, q) => (p.x - q.x) ** 2 + (p.y - q.y) ** 2 + ((p.z || 0) - (q.z || 0)) ** 2;
-  let entry = [...entries].sort((p, q) => d3(p, defend) - d3(q, defend))[0];
-  if (!entry) throw new Error('Campaign land map has no Attacker Entry Position');
+  let entry = defend ? [...entries].sort((p, q) => d3(p, defend) - d3(q, defend))[0] : entries[0];
   const book = {
     companies: new Map(),
     structures: new Map(),
@@ -101,7 +103,7 @@ export async function placeLandInvasion(w, map, cb) {
     pending: 0,
     absent: [],
     planetType: db.type(cb.planetType),
-    anchors: { [a.side]: entry, [d.side]: defend },
+    anchors: { ...(entry ? { [a.side]: entry } : {}), ...(defend ? { [d.side]: defend } : {}) },
     contained: new Map(),
     names: recordNames([...(a.units || []), ...(d.units || []), ...(d.structures || [])])
   };
@@ -209,6 +211,10 @@ export async function placeLandInvasion(w, map, cb) {
   for (let i = 0; i < d.units.length; i++) {
     const r = d.units[i],
       t = db.type(r.type);
+    if (!defend) {
+      book.absent.push(r.gid);
+      continue;
+    }
     if (t && staysInTransport(t)) {
       stay(r, t, d.side);
       continue;
@@ -218,12 +224,16 @@ export async function placeLandInvasion(w, map, cb) {
   const preventer = w.units.find(
     u => !u.dead && u.side !== a.side && u.type.behaviors().has('DUMMY_GROUND_STRUCTURE') && u.type.num('Reinforcement_Prevention_Radius', 0) !== 0
   );
-  if (preventer) {
+  if (preventer && entries.length) {
     const at = { x: preventer.x, y: preventer.y, z: preventer.z || 0 };
     entry = [...entries].sort((p, q) => d3(q, at) - d3(p, at))[0];
     book.anchors[a.side] = entry;
   }
   const landing = a.units.filter(u => {
+    if (!entry) {
+      book.absent.push(u.gid);
+      return false;
+    }
     const t = db.type(u.type);
     if (!t || !staysInTransport(t)) return true;
     stay(u, t, a.side);
@@ -328,9 +338,22 @@ export function invasionStructureDeath(w, book, u) {
 
 export function invasionWinner(w, book, cb) {
   if (book.pending || w.garrisonBusy) return null;
+  // An object whose own script has not had its first step yet still counts: company spawners (a flag that is not
+  // victory relevant and spawns the real company from its script) would otherwise lose the battle on its first step.
+  const scriptStarting = entity => {
+    const host = w.scriptHost;
+    if (!host) return false;
+    if (entity.scripted) return host.scriptStarting(entity);
+    const type = entity.scriptType || entity.type;
+    return !!type?.str?.('Lua_Script') && !host.inert.has(type);
+  };
   const present = side =>
     w.squads.some(
-      q => q.side === side && !q.native && !q.craft && (q.forming || q.arriving || q.members.some(u => !u.dead && relevant(u.type)))
+      q =>
+        q.side === side &&
+        !q.native &&
+        !q.craft &&
+        (q.forming || q.arriving || scriptStarting(q) || q.members.some(u => !u.dead && (relevant(u.type) || scriptStarting(u))))
     ) || w.transports.some(t => t.side === side && t.stage === 'land' && !t.craft.dead);
   if (!present(cb.attacker.side)) return cb.defender.side;
   if (!present(cb.defender.side)) return cb.attacker.side;
@@ -460,6 +483,7 @@ export function landInvasionResult(w, book, cb, winnerSide) {
     participants: cb.attacker.units.map(u => u.gid),
     ...(cb.orbital ? { reserves: [...reserves] } : {}),
     ...(book.trained?.length ? { trained: survivingRecruits(book, cb.defender.side, untouched, w.shooter?.conquest?.pools) } : {}),
+    unitIds: rosterUnitIds(cb),
     tacticalStructures: [...new Set([...(book.records || []), ...(book.persistent?.values() || [])])]
       .filter(p => !p.unit || (!p.unit.dead && p.site?.structure === p.unit))
       .map(({ type, owner, position }) => ({ type, owner, position: position.slice() }))

@@ -886,11 +886,7 @@ export function simple(spec) {
   };
 }
 
-const decals = simple({
-  name: 'decals',
-  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.sheet && !!m.uniforms.strip0,
-  params: [['sunDir', 'c3']],
-  textures: ['sheet', 'strip0', 'strip1', 'strip2', 'strip3', 'strip4'],
+const decalAttributes = {
   vertex: () => [
     ['position', 3, 0],
     ['uv', 2, 1]
@@ -899,8 +895,9 @@ const decals = simple({
     ['instanceMatrix', 16, 8],
     ['uvRect', 4, 2],
     ['look', 3, 3]
-  ],
-  code: () => `
+  ]
+};
+const decalVertex = `
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) uvRect: vec4f, @location(3) look: vec3f,
   @location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vLook: vec3f, @location(2) vT: vec3f, @location(3) vB: vec3f, @location(4) vN: vec3f, @location(5) vFlip: f32 }
@@ -912,7 +909,36 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   o.vT = normalize(m[0]); o.vB = normalize(m[1]); o.vN = normalize(cross(m[0], m[1]));
   o.pos = glDepth(P.proj * P.view * D.model * im * vec4f(i.position, 1.0));
   return o;
-}
+}`;
+
+const coloredDecals = simple({
+  ...decalAttributes,
+  name: 'coloredDecals',
+  match: material => material.isShaderMaterial && !!material.uniforms?.sheet && !!material.uniforms.ambient,
+  textures: ['sheet'],
+  code: () => decalVertex + `
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let texel = textureSample(sheetT, sheetS, v.vUv);
+  let intensity = floor(clamp(v.vLook.x, 0.0, 1.0) * 255.0) / 255.0;
+  if (v.vLook.z > 0.5) { return vec4f(texel.rgb * intensity, 0.0); }
+  var color = texel.rgb;
+  if (v.vLook.y > 0.5) {
+    let light = P.ambient + P.sunColor * max(0.0, dot(v.vN, P.sunDir))
+      + P.fillColor * max(0.0, dot(v.vN, P.fillDir)) + P.fillColor2 * max(0.0, dot(v.vN, P.fillDir2));
+    color = min(vec3f(1.0), color * 2.0 * clamp(light, vec3f(0.0), vec3f(1.0)));
+  }
+  let alpha = texel.a * intensity;
+  return vec4f(color * alpha, alpha);
+}`
+});
+
+const decals = simple({
+  ...decalAttributes,
+  name: 'decals',
+  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.sheet && !!m.uniforms.strip0,
+  params: [['sunDir', 'c3']],
+  textures: ['sheet', 'strip0', 'strip1', 'strip2', 'strip3', 'strip4'],
+  code: () => decalVertex + `
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let t0 = textureSample(sheetT, sheetS, v.vUv);
   let t1 = textureSample(strip0T, strip0S, v.vUv.yx); let t2 = textureSample(strip1T, strip1S, v.vUv.yx);
@@ -1277,10 +1303,16 @@ const beamSpec = {
   let h = P.view * vec4f(i.center.xyz, 1.0); let f = normalize((P.view * vec4f(i.dir.xyz, 0.0)).xyz);
   let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
   let A = h.xyz + f * i.center.w * 0.5; let B = h.xyz - f * i.center.w * 0.5;
-  let sd = B.xy - A.xy; let sl = length(sd); let p = vec3f(select(vec2f(1.0, 0.0), vec2f(-sd.y, sd.x) / sl, sl > 1e-5), 0.0);
+  // the width runs across the bolt as seen on screen (the two ends projected), or a bolt flying toward or away from
+  // the eye is drawn as a slanted band
+  var sd = B.xy / max(-B.z, 1e-3) - A.xy / max(-A.z, 1e-3); var sl = length(sd);
+  if (sl < 1e-6) { sd = B.xy - A.xy; sl = length(sd); }
+  let p = vec3f(select(vec2f(1.0, 0.0), vec2f(-sd.y, sd.x) / sl, sl > 1e-6), 0.0);
+  // the rounded ends reach out along the bolt as seen on screen, so a climbing or diving bolt keeps full ends
+  let cap = select(f, vec3f(-sd / sl, 0.0), sl > 1e-6);
   let c = i32(i.position.x + 0.5);
-  var P3 = B - f * s; var uv = vec2f(0.0, 1.0);
-  if (c == 0) { P3 = A + f * s; uv = vec2f(1.0, 0.0); } else if (c == 1) { P3 = A + p * s; uv = vec2f(0.5, 0.0); } else if (c == 2) { P3 = A - p * s; uv = vec2f(1.0, 0.5); }
+  var P3 = B - cap * s; var uv = vec2f(0.0, 1.0);
+  if (c == 0) { P3 = A + cap * s; uv = vec2f(1.0, 0.0); } else if (c == 1) { P3 = A + p * s; uv = vec2f(0.5, 0.0); } else if (c == 2) { P3 = A - p * s; uv = vec2f(1.0, 0.5); }
   else if (c == 3) { P3 = B + p * s; uv = vec2f(0.0, 0.5); } else if (c == 4) { P3 = B - p * s; uv = vec2f(0.5, 1.0); }
   o.vUv = i.cell.xy + uv * i.cell.z;
   o.pos = glDepth(P.proj * vec4f(P3, 1.0));
@@ -1319,7 +1351,10 @@ const kiteSpec = {
   o.vTint = i.tint;
   let h = P.view * vec4f(i.center.xyz, 1.0); let f = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
   let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
-  let fl = length(f.xy); let back = select(vec2f(0.0, -1.0), -f.xy / fl, fl > 1e-5); let side = vec2f(-back.y, back.x);
+  let fl = length(f.xy);
+  // the bolt's direction on screen, with perspective (f.xy alone skews a bolt moving toward or away from the eye)
+  let sd = f.xy * -h.z + h.xy * f.z; let sl = length(sd);
+  let back = select(select(vec2f(0.0, -1.0), -f.xy / fl, fl > 1e-5), -sd / sl, sl > 1e-5); let side = vec2f(-back.y, back.x);
   let k = max(1.0, i.center.w * fl);
   let c = i32(i.position.x + 0.5);
   var off = -back * s; var uv = vec2f(1.0, 1.0);
@@ -1406,6 +1441,7 @@ export const families = [
   basic,
   baySurface,
   decals,
+  coloredDecals,
   shield,
   skydome,
   pills,

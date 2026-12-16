@@ -1,7 +1,8 @@
 import { db } from '../gamedata.js';
 import { loadHudAssets } from './hud.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconCanvasRect, iconUrl } from '../icons.js';
+import { iconCanvasRect, iconUrl, registerPicture } from '../icons.js';
+import { watchPictures } from './pixelsnap.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
@@ -32,6 +33,16 @@ export function objectivePanel(game) {
   return panel;
 }
 
+// The panel hangs a resize handler on the window, and through its objective list it reaches the story host, the
+// battle's scripts and world. A game that ends puts its panel away, or every battle that showed objectives stays
+// in memory.
+export function disposeObjectivePanel(game) {
+  const panel = panels.get(game);
+  if (!panel) return;
+  panels.delete(game);
+  panel.dispose();
+}
+
 export class ObjectivePanel {
   constructor(game) {
     this.game = game;
@@ -46,6 +57,8 @@ export class ObjectivePanel {
     this.root.setAttribute('aria-label', 'Objectives');
     this.root.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:8';
     document.body.appendChild(this.root);
+    // its pictures are drawn one to one at the device pixels they land on (pixelsnap.js)
+    watchPictures(this.root);
     this.onResize = () => this.paint();
     addEventListener('resize', this.onResize);
   }
@@ -76,7 +89,10 @@ export class ObjectivePanel {
             }
             return loadTextureCanvas(name)
               .then(c => {
-                if (c) this.images.set(name.toUpperCase(), { url: c.toDataURL(), w: c.width, h: c.height });
+                if (!c) return;
+                const url = c.toDataURL();
+                registerPicture(url, { canvas: c });
+                this.images.set(name.toUpperCase(), { url, w: c.width, h: c.height });
               })
               .catch(() => {});
           })
@@ -120,7 +136,7 @@ export class ObjectivePanel {
     if (!bitmap) loadComponentFont(face, raster).then(f => f && this.paint());
     if (bitmap) {
       if (!bitmap.has(str)) bitmap.ensure(str).then(() => this.paint());
-      paintNativeText(el, str, bitmap, { scaleX: (scale * pr) / cs, scaleY: (scale * pr) / cs, top: rgba(colour), outline: yes(c?.val('Text_Outline')) });
+      paintNativeText(el, str, bitmap, { scaleX: (scale * pr) / cs, scaleY: (scale * pr) / cs, top: rgba(colour), outline: yes(c?.val('Text_Outline')), quadScale: cs });
     } else if (yes(c?.val('Text_Outline'))) el.style.textShadow = '0 0 1px #000,0 0 1px #000';
     this.root.appendChild(el);
   }
@@ -184,11 +200,13 @@ export class ObjectivePanel {
     };
     if (battle.length) section('TEXT_TEST_BATTLE_INFO_HEADER', battle, true);
     section('TEXT_TEST_OBJECTIVE_HEADER', goals, false);
+    // zoom, not a transform: a transformed panel over the 3D view is painted as a group at its fraction of a device
+    // pixel and filtered again. Its own left and top are zoomed too.
     Object.assign(this.root.style, {
-      left: innerWidth / 2 + 'px',
-      top: innerHeight / 2 + 'px',
-      transform: `scale(${scale})`,
-      transformOrigin: '0 0'
+      left: innerWidth / 2 / scale + 'px',
+      top: innerHeight / 2 / scale + 'px',
+      transform: '',
+      zoom: scale
     });
     this.root.hidden = false;
   }
@@ -196,5 +214,6 @@ export class ObjectivePanel {
     this.disposed = true;
     removeEventListener('resize', this.onResize);
     this.root.remove();
+    this.list = null;
   }
 }

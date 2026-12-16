@@ -4,7 +4,7 @@ import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { resetCombatEvent } from './galacticbattleevents.js';
 import { ObjectiveList, objectiveReward } from './objectives.js';
-const TIMED = new Set(['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT']);
+const TIMED = new Set(['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']);
 const eventAlias = type => (type === 'STORY_CORRUPTION_INCREASED' ? 'STORY_CORRUPTION_CHANGED' : type);
 import { objectivePanel } from './objectivepanel.js';
 const key = s =>
@@ -23,15 +23,22 @@ const parameterText = v =>
         : v?.__faction
           ? v.__faction
           : String(v ?? '');
+// Event parameter lists are separated by commas or spaces, as the original reads them
+// (Underworld_ActII_M06_Start names its two heroes with a space between them).
 const split = s =>
   String(s || '')
-    .split(',')
+    .split(/[\s,]+/)
     .map(s => s.trim())
     .filter(Boolean);
 const prereqNames = s =>
   String(s || '')
     .split(/[\s,]+/)
     .filter(Boolean);
+const difficultyLevel = value => {
+  const name = key(String(value || '').trim()).replace(/^DIFFICULTY_/, '');
+  return name === 'EASY' || name === 'HARD' ? name : name === 'NORMAL' || name === 'MEDIUM' ? 'NORMAL' : null;
+};
+const difficultyNames = s => new Set(split(s).map(difficultyLevel).filter(Boolean));
 const nameSets = new Map();
 const FILTERS = [
   'FILTER_NONE',
@@ -69,9 +76,13 @@ export class StoryPlots {
     for (const root of parseXML(src).children) {
       for (const node of root.children) {
         if (/^Lua_Script$/i.test(node.tag)) scriptName = node.text.trim();
-        else if (/^Active_Plot$/i.test(node.tag)) {
-          const child = await this.readPlot(node.text.trim(), scriptName, owner);
+        else if (/^(Active|Suspended)_Plot$/i.test(node.tag)) {
+          // every plot of a list loads at the start with the script named before it; a suspended one (a later act)
+          // stays switched off until the story turns it on (STORY_ELEMENT, or a script's plot.Activate())
+          const known = this.plots.size,
+            child = await this.readPlot(node.text.trim(), scriptName, owner);
           child.parent = plot;
+          if (this.plots.size > known && /^Suspended/i.test(node.tag)) child.active = false;
           scriptName = '';
         } else if (/^Event$/i.test(node.tag) && node.attrs.Name) {
           const params = [],
@@ -134,7 +145,10 @@ export class StoryPlots {
     const list = this.delayed;
     if (!list?.length) return;
     this.delayed = [];
-    for (const r of list) if (r.type === 'STORY_MISSION_LOST') this.signalMissionLost(r.name);
+    for (const r of list) {
+      if (r.type === 'STORY_MISSION_LOST') this.signalMissionLost(r.name);
+      else if (r.type === 'STORY_GENERIC') this.generic?.(r.name);
+    }
   }
   signalMissionLost(name) {
     for (const e of [...(this.eventTypes.get('STORY_MISSION_LOST') || [])])
@@ -207,6 +221,16 @@ export class StoryPlots {
     resetCombatEvent(event);
     if (TIMED.has(event.type)) this.timedEvents.add(event);
   }
+  // A reset event listens again once its prerequisites are complete, so one whose prerequisites finished before the
+  // reset (outside the reset branch) is live straight away. A mission's retry branch depends on this.
+  resetEvents(events) {
+    for (const event of events) this.resetEvent(event);
+    for (const event of events)
+      if (!event.active && event.type !== 'STORY_TRIGGER' && this.prerequisites(event)) {
+        event.active = true;
+        if (event.type === 'STORY_ELAPSED') event.elapsedFrom = this.time;
+      }
+  }
 
   combatSnapshot() {
     return [...this.plots.values()].map(p => ({
@@ -223,6 +247,7 @@ export class StoryPlots {
         elapsedFrom: e.elapsedFrom,
         params: e.params.slice(),
         rewards: e.rewards.slice(),
+        ...(e.sideRewards ? { sideRewards: structuredClone(e.sideRewards) } : {}),
         reward: e.reward
       }))
     }));
@@ -238,6 +263,7 @@ export class StoryPlots {
             ...state,
             params: state.params.slice(),
             rewards: state.rewards.slice(),
+            ...(state.sideRewards ? { sideRewards: structuredClone(state.sideRewards) } : {}),
             remainingCounts: state.remainingCounts?.slice() || null
           });
       }
@@ -264,7 +290,7 @@ export class StoryPlots {
         return this.eventWrapperOf(plot, e);
       },
       Reset: () => {
-        for (const e of plot.events.values()) this.resetEvent(e);
+        this.resetEvents([...plot.events.values()]);
       },
       Activate: () => {
         plot.active = true;
@@ -275,7 +301,13 @@ export class StoryPlots {
       __missing: this.absent('StoryPlot')
     };
   }
+  dialogFor(event, side, writing = false) {
+    if (!side) return event;
+    if (writing) return ((event.sideDialogs ||= {})[side] ||= { dialog: event.dialog, entries: [] });
+    return event.sideDialogs?.[side] || event;
+  }
   eventWrapperOf(plot, e) {
+    const dialog = () => this.dialogFor(e, this.current?.side || this.sideContext, true);
     {
       return {
         __wrap: true,
@@ -283,7 +315,12 @@ export class StoryPlots {
         __eventRef: e,
         Is_Valid: () => true,
         Set_Reward_Parameter: (i, v) => {
-          e.rewards[+i] = parameterText(v);
+          // In a multiplayer galaxy each human faction runs its own copy of a shared story script, and the copies
+          // share the plot's events. A copy's value is kept for its faction (Thrawn's Revenge names its own faction
+          // on the planet-zoom and build-filter events), and is used when that faction's player fires the event.
+          const side = this.current?.side;
+          if (side) ((e.sideRewards ||= {})[side] ||= {})[+i] = parameterText(v);
+          else (e.sharedRewards || e.rewards)[+i] = parameterText(v);
         },
         Set_Event_Parameter: (i, v) => {
           // a planet handed over by its Lua object (AotR's Zhar and Zaarin stories set their planets this way)
@@ -294,28 +331,57 @@ export class StoryPlots {
         Set_Reward_Type: v => {
           e.reward = key(v);
         },
-        Set_Dialog: v => {
-          e.dialog = String(v);
+        Set_Dialog: value => {
+          dialog().dialog = String(value);
         },
-        Set_Story_Dialog: v => {
-          e.dialog = String(v);
+        Set_Story_Dialog: value => {
+          dialog().dialog = String(value);
         },
-        Add_Dialog_Text: (text, ...params) => e.entries.push({ text: String(text ?? ''), params }),
+        Add_Dialog_Text: (text, ...params) => dialog().entries.push({ text: String(text ?? ''), params }),
         Clear_Dialog_Text: () => {
-          e.entries.length = 0;
+          dialog().entries.length = 0;
         },
         __missing: this.absent('StoryEvent')
       };
     }
   }
 
+  // Fires events with their follow-up triggers taken level by level: everything waiting on the fired events takes
+  // effect before anything waiting on those. A campaign's mission shortcuts are written for this order: one trigger
+  // blocks an earlier mission's intro while its neighbour, a level down, would start it.
+  fireLevels(events, force = false) {
+    if (this.levelQueue) return events.map(e => this.fire(e, force)).some(Boolean);
+    let any = false;
+    this.levelQueue = [];
+    try {
+      for (const e of events) any = this.fire(e, force) || any;
+      while (this.levelQueue.length) {
+        const level = this.levelQueue;
+        this.levelQueue = [];
+        for (const e of level) this.fire(e);
+      }
+    } finally {
+      this.levelQueue = null;
+    }
+    return any;
+  }
   prerequisites(e) {
     return !e.prereqs.length || e.prereqs.some(names => names.every(n => e.plot.events.get(key(n))?.completed));
+  }
+  // An event's reward values as one faction's copy of a shared story script set them (see Set_Reward_Parameter).
+  rewardsFor(e, side) {
+    const own = side && e.sideRewards?.[side];
+    if (!own) return e.rewards;
+    const out = e.rewards.slice();
+    for (const [i, v] of Object.entries(own)) out[+i] = v;
+    return out;
   }
   fire(e, force = false, subject = null) {
     if (e.disabled || (!force && (e.completed || !(e.active ?? this.prerequisites(e))))) return false;
     if (e.singleOnly && (this.game?.setup?.net || this.game?.net)) return false;
     if (!force && e.plot?.active === false) return false;
+    // A reply to a player's button belongs to their copy. Leave the event ready until that copy runs.
+    if (e.dialog && e.popup && this.current?.reader && this.campaignSide?.(this.current) !== this.current.reader) return false;
     if (e.sideFrom) {
       const from = e.sideFrom,
         was = this.sideContext;
@@ -343,22 +409,29 @@ export class StoryPlots {
     if (e.type === 'STORY_ELAPSED') e.elapsedFrom = this.time;
     if (!e.perpetual) this.timedEvents.delete(e);
     const firing = this.firingPlot,
-      was = this.firingSubject;
+      was = this.firingSubject,
+      shared = e.rewards;
     this.firingPlot = e.plot;
     this.firingSubject = subject;
+    // the reward runs with the values the firing faction's script copy gave it
+    e.rewards = this.rewardsFor(e, this.sideContext);
+    if (e.rewards !== shared) e.sharedRewards ||= shared;
     try {
       this.reward(e);
     } finally {
+      e.rewards = shared;
+      if (e.sharedRewards === shared) delete e.sharedRewards;
       this.firingPlot = firing;
       this.firingSubject = was;
     }
-    if (e.dialog) {
+    const dialog = this.dialogFor(e, this.sideContext);
+    if (dialog.dialog) {
       const request = {
         id: ++this.storyGoalId,
-        name: e.dialog,
+        name: dialog.dialog,
         chapter: e.chapter,
-        tag: e.tag || `${e.dialog}_${e.chapter}`,
-        entries: e.entries.slice(),
+        tag: e.tag || `${dialog.dialog}_${e.chapter}`,
+        entries: dialog.entries.slice(),
         popup: e.popup,
         eventName: e.name,
         completed: false,
@@ -367,14 +440,18 @@ export class StoryPlots {
         sfx: e.dialogSFX !== false
       };
       this.openDialog(request, this.sideContext || e.plot?.owner);
-      if (this.recording && !this.sideContext) (this.recording.dialogs ||= []).push(request);
+      if (this.recording && !this.sideContext) (this.recording.dialogs ||= []).push({ request, event: e });
     }
     for (const dependent of e.dependents || [])
       if (!dependent.active && !dependent.completed && this.prerequisites(dependent)) {
         dependent.active = true;
-        dependent.sideFrom = this.sideContext || null;
+        const briefing = dependent.dialog && e.type === 'STORY_AI_NOTIFICATION' && this.current?.checkedHuman;
+        dependent.sideFrom = this.sideContext || briefing || null;
         if (dependent.type === 'STORY_ELAPSED' && dependent.elapsedFrom === null) dependent.elapsedFrom = this.time;
-        if (dependent.type === 'STORY_TRIGGER') this.fire(dependent);
+        if (dependent.type === 'STORY_TRIGGER') {
+          if (this.levelQueue) this.levelQueue.push(dependent);
+          else this.fire(dependent);
+        }
       }
     if (e.perpetual) {
       e.completed = false;
@@ -383,8 +460,16 @@ export class StoryPlots {
     }
     return true;
   }
+  matchesGoal(goal, tag) {
+    if (goal.tag !== tag) return false;
+    return !goal.audience || !this.game.setup?.net || key(goal.audience) === key(this.game.storyLocal(this.sideContext || this.firingPlot?.owner));
+  }
   openDialog(request, owner) {
     if (this.game.storyAudience) request.audience = this.game.storyLocal?.(owner);
+    if (this.game.setup?.net && request.audience && request.tag && !request.removeAfterRead) {
+      const previous = this.storyGoals.findIndex(goal => goal.tag === request.tag && key(goal.audience) === key(request.audience));
+      if (previous >= 0) this.storyGoals.splice(previous, 1);
+    }
     this.storyGoals.unshift(request);
     this.storyGoalAt = this.time;
     const shown = !this.game.storyAudience || this.game.storyAudience(owner);
@@ -393,8 +478,16 @@ export class StoryPlots {
     else if (shown) this.game.notifyStoryGoal?.(request, request.sfx !== false);
     this.game.storyDialog?.refreshSummary();
   }
-  replayDialog(request, side) {
-    this.openDialog({ ...request, id: ++this.storyGoalId, entries: request.entries.slice(), completed: false, read: false }, side);
+  replayDialog(request, side, event) {
+    const dialog = event?.sideDialogs?.[side];
+    this.openDialog({
+      ...request,
+      id: ++this.storyGoalId,
+      name: dialog?.dialog || request.name,
+      entries: (dialog?.entries || request.entries).slice(),
+      completed: false,
+      read: false
+    }, side);
   }
   levelEvents(type, owner, level) {
     for (const e of this.eventTypes.get(type) || []) {
@@ -441,7 +534,13 @@ export class StoryPlots {
   signal(type, value) {
     if (this.game?.blockedEvents?.has(type)) return;
     const target = key(value);
+    const clicker = type === 'STORY_CLICK_GUI' && this.game?.setup?.singlePlayerCampaign
+      ? this.game.setup.players?.[this.game.uiPid]?.faction
+      : null;
     for (const e of this.eventTypes.get(type) || []) {
+      // Different player plots can assign the same button to different build lists.
+      const owner = e.plot?.owner;
+      if (clicker && owner && key(owner) !== key(clicker) && this.game.isHuman?.(owner)) continue;
       const wanted = type === 'STORY_AI_NOTIFICATION' ? e.params[1] || e.params[0] : e.params[0];
       if (type === 'STORY_VICTORY' && !wanted) continue;
       if (!wanted || wantedNames(wanted).has(target)) this.fire(e);
@@ -606,7 +705,7 @@ export class StoryPlots {
         }
         this.resetDepth++;
         try {
-          for (const event of e.plot.events.values()) if (event.branch === p[0]) this.resetEvent(event);
+          this.resetEvents([...e.plot.events.values()].filter(event => event.branch === p[0]));
           const trigger = p[1] && e.plot.events.get(key(p[1]));
           if (trigger) this.fire(trigger, true);
         } finally {
@@ -615,10 +714,7 @@ export class StoryPlots {
         break;
       }
       case 'RESET_EVENT':
-        for (const name of [...(p[0] ? [p[0]] : []), ...(e.rewardList || [])]) {
-          const event = e.plot.events.get(key(name));
-          if (event) this.resetEvent(event);
-        }
+        this.resetEvents([...(p[0] ? [p[0]] : []), ...(e.rewardList || [])].map(name => e.plot.events.get(key(name))).filter(Boolean));
         break;
       case 'DISABLE_AUTORESOLVE':
         this.errors.set(e.name, 'DISABLE AUTORESOLVE in no longer working.  This should not be used.');
@@ -632,15 +728,41 @@ export class StoryPlots {
       case 'SET_FLAG':
         this.flags.set(p[0], p[1]);
         break;
+      // plays the named sound event once, as a button click sound plays
+      case 'SFX':
+        if (p[0]) this.game?.audio?.play(String(p[0]).trim());
+        break;
+      // fires the named event in every plot of this galaxy or battle
+      case 'TRIGGER_EVENT':
+        for (const plot of [...this.plots.values()]) {
+          const event = plot.events.get(key(String(p[0] ?? '').trim()));
+          if (event) {
+            this.triggeredEvents?.push(event);
+            this.fire(event, true);
+          }
+        }
+        break;
+      // switches on a plot the plot list loaded (suspended) at the start; a name the list does not hold does nothing
+      case 'STORY_ELEMENT': {
+        if (!p[0]) break;
+        const owner = e.plot?.owner || this.game?.me,
+          name = key(String(p[0]).trim() + '.xml'),
+          named = [...this.plots.values()].filter(plot => key(plot.name) === name),
+          plot = named.find(candidate => key(candidate.owner) === key(owner)) || named[0];
+        if (!plot) break;
+        plot.active = true;
+        this.startPlot?.(plot);
+        break;
+      }
       // the story goal list, on the galaxy and in a battle alike
       case 'REMOVE_STORY_GOAL': {
-        const index = this.storyGoals.findIndex(g => g.tag === p[0]);
+        const index = this.storyGoals.findIndex(goal => this.matchesGoal(goal, p[0]));
         if (index >= 0) this.storyGoals.splice(index, 1);
         this.game.storyDialog?.refreshSummary();
         break;
       }
       case 'STORY_GOAL_COMPLETED': {
-        const goal = this.storyGoals.find(g => g.tag === p[0]);
+        const goal = this.storyGoals.find(goal => this.matchesGoal(goal, p[0]));
         if (goal) goal.completed = true;
         this.game.storyDialog?.refreshSummary();
         break;
@@ -666,9 +788,19 @@ export class StoryPlots {
     return requests;
   }
 
+  // The level the local player plays at: EASY, NORMAL or HARD.
+  storyDifficulty() {
+    return difficultyLevel(this.game?.setup?.difficulty) || 'NORMAL';
+  }
+
   pollEvents(flagsOnly = false, phase = 'all') {
     const ordered = [...this.timedEvents].sort((a, b) => this.storyRank(a) - this.storyRank(b)),
-      kinds = phase === 'elapsed' ? ['STORY_ELAPSED'] : phase === 'late' ? ['STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT'] : ['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT'];
+      kinds =
+        phase === 'elapsed'
+          ? ['STORY_ELAPSED']
+          : phase === 'late'
+            ? ['STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']
+            : ['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL'];
     for (const kind of kinds) for (const e of ordered) if (e.type === kind) this.pollEvent(e, flagsOnly);
   }
   pollEvent(e, flagsOnly) {
@@ -685,6 +817,9 @@ export class StoryPlots {
         const objective = this.objectives.items.find(o => o.id === String(e.params[1] ?? '').trim());
         if (objective && objective.state === 0) this.fire(e);
         else e.disabled = true;
+      } else if (e.type === 'STORY_DIFFICULTY_LEVEL') {
+        // fires once it is active and the game is played at one of the named levels (Easy, Normal or Medium, Hard)
+        if (difficultyNames(e.params[0]).has(this.storyDifficulty())) this.fire(e);
       } else if (e.type === 'STORY_FLAG') {
         const target = (parseInt(e.params[1], 10) || 0) | 0,
           mode = String(e.params[2] || '').trim();

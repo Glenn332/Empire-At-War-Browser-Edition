@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { lockMouse } from '../rawmouse.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
-import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, airborne } from './land.js';
+import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker, airborne } from './land.js';
 import { AnimState } from '../ala.js';
 import { setParticleDepth } from '../particles.js';
 import { PostFX } from './post.js';
@@ -53,6 +54,29 @@ function seededRandom(seed) {
 const DUMMY_TYPES = new WeakMap();
 // A soldier on foot: infantry, or anything that walks as infantry (droids some mods give only a Droid category).
 const soldier = u => !!u && (u.kind === 'INFANTRY' || (!!u.foot && !u.structure && !u.flies));
+// A type that fights on foot: walks as infantry and is not a turret walker (a crewed AT-PT or AT-MP).
+const walksFoot = t => !!t && /infantry/i.test(t.str('MovementClass')) && !turretWalker(t);
+// A type the player drives from the seat: it moves, does not walk as infantry and is no building.
+const drivable = t => !!t && !!t.str('MovementClass') && !walksFoot(t) && !inCategory(t, 'STRUCTURE') && t.tag !== 'GroundStructure';
+// What a type fights with: a weapon of its own or a hardpoint that fires (many mod heroes carry their lightsaber or
+// blaster on a hardpoint and list no Projectile_Types). `carried`: a weapon a soldier on foot aims itself, so not a
+// turning turret (a walker hero with turret guns cannot be played on foot).
+const ARMED_TYPES = new WeakMap();
+const armed = (t, carried = false) => {
+  if (!t) return false;
+  let v = ARMED_TYPES.get(t);
+  if (v === undefined) {
+    v = { any: !!t.str('Projectile_Types'), carried: !!t.str('Projectile_Types') };
+    for (const name of t.list('HardPoints')) {
+      const hardpoint = db.hardpoint(name);
+      if (!hardpoint || !db.type(hardpoint.str('Fire_Projectile_Type'))) continue;
+      v.any = true;
+      if (!hardpoint.bool('Is_Turret')) v.carried = true;
+    }
+    ARMED_TYPES.set(t, v);
+  }
+  return carried ? v.carried : v.any;
+};
 const REACH = 1600,
   STRAY = 500,
   SENS = 0.0022,
@@ -127,6 +151,9 @@ const REACH = 1600,
   // The playback time never runs backwards: it runs between `slow` and `fast` of real time to follow a changing delay,
   // and only jumps when it is more than `jump` seconds off.
   REMOTE = { delay: 0.1, most: 0.25, margin: 0.03, forget: 0.5, keep: 10, fire: 0.04, reach: 45, drift: 0.05, ahead: 0.2, slow: 0.75, fast: 1.25, jump: 0.5 },
+  // how far another player's page may move its own soldier or vehicle between two reports, against that unit's
+  // speed: sprinting, dodging and a late report go well past it; further than this is cut short
+  REMOTE_MOVE = { least: 40, speed: 4, slack: 0.5, base: 30 },
   IDLE_GUN = { firing: false, target: null },
   LAG = { reach: 60 },
   PLAYER_TAG = { reach: 2400, foeReach: 700, font: 15, edge: 40, showDist: 120 },
@@ -571,6 +598,8 @@ export class Shooter {
     this.from = null;
     this.spawning = false;
     this.crewed = new Set();
+    // hero vehicles the player drives: crewed only while the player is in them, then the AI has them back
+    this.heroRides = new WeakSet();
     this.crewAt = 0;
     this.kills = 0;
     this.deaths = 0;
@@ -895,7 +924,7 @@ export class Shooter {
     const kinds = [];
     if (base.foot)
       for (const u of units || [])
-        if (u && !kinds.includes(u) && !this.isDummy(u) && /infantry/i.test(u.str('MovementClass')) && !inCategory(u, 'HERO') && !inCategory(u, 'VEHICLE') && !u.bool('Is_Named_Hero')) kinds.push(u);
+        if (u && !kinds.includes(u) && !this.isDummy(u) && walksFoot(u) && !inCategory(u, 'HERO') && !inCategory(u, 'VEHICLE') && !u.bool('Is_Named_Hero')) kinds.push(u);
     if (kinds.length < 2) return [[base.gid ? 'gid:' + base.gid : base.company.name, { ...base, unit: lead, units }]];
     return kinds.map(u => [(base.gid ? 'gid:' + base.gid : base.company.name) + '>' + u.name, { ...base, unit: u, units: [u] }]);
   }
@@ -1306,7 +1335,7 @@ export class Shooter {
   addCompanyPool(gid, type, side) {
     if (!type || isHeroCompany(type)) return false;
     const infantry = this.leafTypes(type).filter(unit =>
-      /infantry/i.test(unit.str('MovementClass')) && !inCategory(unit, 'HERO') && !inCategory(unit, 'STRUCTURE') &&
+      walksFoot(unit) && !inCategory(unit, 'HERO') && !inCategory(unit, 'STRUCTURE') &&
       unit.tag !== 'GroundStructure' && !unit.bool('Is_Named_Hero')
     );
     if (!infantry.length) return false;
@@ -1457,7 +1486,7 @@ export class Shooter {
       if (!t || !t.str || !t.has('Company_Units') || isHeroCompany(t)) continue;
       const aff = t.list('Affiliation').map(a => a.toUpperCase());
       if (!aff.includes(faction)) continue;
-      const k = this.leafTypes(t).find(x => /infantry/i.test(x.str('MovementClass')) && !inCategory(x, 'HERO') && !x.bool('Is_Named_Hero') && !this.isDummy(x));
+      const k = this.leafTypes(t).find(x => walksFoot(x) && !inCategory(x, 'HERO') && !x.bool('Is_Named_Hero') && !this.isDummy(x));
       if (!k) continue;
       const c = costOf(t, this.game.factions[side]) || 0;
       if (c < bc) {
@@ -4640,14 +4669,14 @@ export class Shooter {
     // into each soldier and the last few blasts are kept for a short while.
     w.onStrike = (s, hit) => {
       const f = s.from;
-      this.strike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
-      if (hit && !hit.structure) hit.struckBy = this.strike;
+      this.lastStrike = { t: w.time, bolt: { x: s.x, y: s.y, z: s.z, vx: s.vx || 0, vy: s.vy || 0, vz: s.vz || 0, from: f, heavy: !!f && !f.foot } };
+      if (hit && !hit.structure) hit.struckBy = this.lastStrike;
     };
     w.onBlast = (x, y, z, r, P, s, hit) => {
-      this.strike = { t: w.time, blast: { x, y, z, r } };
+      this.lastStrike = { t: w.time, blast: { x, y, z, r } };
       this.stirMusic(MUSIC.blast, x, y);
       const B = (this.blasts ||= []);
-      B.push(this.strike);
+      B.push(this.lastStrike);
       if (B.length > 16) B.shift();
       this.blastCrater(x, y, z, r, P, hit);
     };
@@ -5194,6 +5223,11 @@ export class Shooter {
           w.hurt(b, 1e9, null);
         } else this.eject(b, q, lost);
       } else if (q.crew) q.crew.in = null;
+      if (this.heroRides.has(q)) {
+        this.releaseHeroRide(q);
+        // out of the hero's vehicle the player is its crew soldier again, with no hero health drain
+        if (alive) this.role = this.footRole(b);
+      }
     }
     if (this.gunQ) {
       const q = this.gunQ,
@@ -5290,10 +5324,10 @@ export class Shooter {
           if (t && k && !out.has('gid:' + gid + '>' + uname)) out.set('gid:' + gid + '>' + uname, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
         }
       else if (!netCls) for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
-      for (const q of w.squads) {
+      // Field heroes are cards for the player to take, never something a bot respawns as (the bots' list asks for vehicles).
+      for (const q of vehicles ? [] : w.squads) {
         const m = q.members[0];
-        if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
-        if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
+        if (q.side !== side || q.members.length !== 1 || !this.fieldHero(q)) continue;
         out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
       }
       return this.studyCards([...out.values()], side);
@@ -5312,7 +5346,7 @@ export class Shooter {
           real = dummy ? this.realOf(dummy) : null,
           shape = real || k,
           // Anything that walks as infantry fights on foot, armored troopers (vehicle armor) included.
-          foot = /infantry/i.test(shape.str('MovementClass'));
+          foot = walksFoot(shape);
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
@@ -5325,14 +5359,13 @@ export class Shooter {
       for (const entry of spawnList(holder.type, sideTech(w, holder.side))) {
         const t = entry.type;
         if (out.has(t.name) || t.has('Company_Units') || t.has('Squadron_Units') || inCategory(t, 'HERO') || t.bool('Is_Named_Hero')) continue;
-        if (!/infantry/i.test(t.str('MovementClass')) || inCategory(t, 'VEHICLE') || inCategory(t, 'STRUCTURE')) continue;
+        if (!walksFoot(t) || inCategory(t, 'VEHICLE') || inCategory(t, 'STRUCTURE')) continue;
         out.set(t.name, { company: t, unit: t, units: [t], foot: true, cost: 0 });
       }
     }
     for (const q of vehicles ? [] : w.squads) {
       const m = q.members[0];
-      if (q.side !== side || q.members.length !== 1 || !m || m.dead || m.inside || m.pilot || m.flies || !/infantry/i.test(m.type.str('MovementClass'))) continue;
-      if (!(inCategory(m.type, 'HERO') || m.type.bool('Is_Named_Hero'))) continue;
+      if (q.side !== side || q.members.length !== 1 || !this.fieldHero(q)) continue;
       out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
     }
     // No soldier class from the side's own buildings (it lost the one that trains them, or the faction starts with
@@ -5357,6 +5390,13 @@ export class Shooter {
         out.set(m.type.name, { company: q.type, unit: m.type, units: [m.type], foot: true, cost: 0 });
       }
     return this.studyCards([...out.values()], side);
+  }
+
+  // A hero on the field the player can take: one on foot, or a hero vehicle (taken from the driver's seat).
+  fieldHero(q) {
+    const m = q.members[0];
+    if (!m || m.dead || m.inside || m.pilot || q === this.rideQ || !this.isHeroType(m.type) || !this.playableHero(m.type)) return false;
+    return walksFoot(m.type) ? !m.flies : !q.crew?.in;
   }
 
   // Platoons whose soldiers are not known yet are studied in the background; their card shows once they are.
@@ -5386,7 +5426,7 @@ export class Shooter {
         const k = db.type(t.list('Company_Units')[0]);
         if (!k || inCategory(k, 'HERO') || k.bool('Is_Named_Hero')) continue;
         const shape = (this.isDummy(k) && this.realOf(k)) || k;
-        if (!/infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'INFANTRY')) continue;
+        if (!walksFoot(shape) && !inCategory(shape, 'INFANTRY')) continue;
         if (!this.isDummy(k) && inCategory(shape, 'VEHICLE')) continue;
         list.push(t);
       }
@@ -5497,7 +5537,8 @@ export class Shooter {
     }
     const opts = this.options[s] || [],
       feet = opts.filter(c => c.foot && !c.hero && (!c.gid || c.spare > 0)),
-      cars = opts.filter(c => !c.foot),
+      // A hero card is no vehicle: a bot taking one would spawn a copy of the hero.
+      cars = opts.filter(c => !c.foot && !c.hero && !c.heroSpawn),
       pts = this.points(s);
     this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
@@ -6470,12 +6511,14 @@ export class Shooter {
     const heroic = !!(c.hero || c.heroSpawn);
     if (heroic && !this.heroUnlocked()) return;
     if (c.reserve) return this.landReserveHero(c, p, true);
+    if (c.aiOnly) return;
     if (this.netClient && c.vehicle) return this.netRide(c);
     if (this.netClient && heroic) return this.netDeploy(c, this.from || { x: c.hero?.members[0]?.x ?? 0, y: c.hero?.members[0]?.y ?? 0 }, true);
     this.role = this.roleOf(c, this.classes());
     if (c.hero) {
       const u = c.hero.members[0];
       if (!u || u.dead || u.inside) return;
+      if (!walksFoot(u.type)) return void this.rideHero(c.hero);
       this.heroUsed();
       this.possess(c.hero, u, true);
       return;
@@ -6484,8 +6527,9 @@ export class Shooter {
       const q = c.vehicle,
         v = q.members[0],
         foot = this.classes().find(x => !x.hero && !x.heroSpawn && !x.vehicle);
-      if (!v || v.dead || !this.world.ally(q.side, this.me) || (q.crew.in && (foot || !this.botCrew(q)))) return;
+      if (!v || v.dead || !this.world.ally(q.side, this.me)) return;
       if (this.tickets && this.tickets[this.me] <= 0) return;
+      if (!this.takeSeat(q, foot)) return;
       this.spawning = true;
       const u = await this.rideBody(q, this.me, foot);
       this.spawning = false;
@@ -6522,6 +6566,10 @@ export class Shooter {
       w.credits[this.me] += cost;
       return;
     }
+    if (heroic && !walksFoot(u.type)) {
+      if (!(await this.rideHero(q))) this.flash('Could not deploy');
+      return;
+    }
     if (heroic) this.heroUsed();
     this.possess(q, u, heroic);
   }
@@ -6547,6 +6595,7 @@ export class Shooter {
   }
 
   async spawnClassRaw(c, o, face, side) {
+    if (c.whole) return this.spawnKept(c.company.name, o.x, o.y, face, side);
     const w = this.world,
       unit = c.dummy && c.unit === c.dummy ? this.realOf(c.dummy) || c.unit : c.unit;
     if (unit !== c.dummy) return this.spawnKept(unit.name, o.x, o.y, face, side);
@@ -6581,7 +6630,7 @@ export class Shooter {
           this.waves.endRoom();
           if (this.state !== 'alive' && !this.game.over) this.openDeploy();
         }
-        this.flash('Could not deploy');
+        if (this.state !== 'command') this.flash('Could not deploy');
       }
       return;
     }
@@ -6636,8 +6685,14 @@ export class Shooter {
     return RESPAWN;
   }
 
+  // The side a person plays, or -1 for someone without a seat (a spectator, or a player still picking a slot)
+  seatSide(peer) {
+    return this.game.players.findIndex(p => (p.human && p.peer === peer) || p.peers?.includes(peer));
+  }
+
+  // The side a person's page shows: their own, or the host's for someone who only watches
   peerSide(peer) {
-    const i = this.game.players.findIndex(p => (p.human && p.peer === peer) || p.peers?.includes(peer));
+    const i = this.seatSide(peer);
     return i >= 0 ? i : this.me;
   }
 
@@ -6651,9 +6706,10 @@ export class Shooter {
       const v = this.game.shooterNet?.byId.get(vid),
         q = v && v.squad,
         foot = this.classes(side).find(k => !k.hero && !k.heroSpawn && !k.vehicle && k.company.name === name) || this.classes(side).find(k => !k.hero && !k.heroSpawn && !k.vehicle);
-      if (!v || v.dead || !q || !this.crewed.has(q) || !w.ally(q.side, side) || (q.crew.in && (foot || !this.botCrew(q)))) return null;
+      if (!v || v.dead || !q || !this.crewed.has(q) || this.heroRides.has(q) || !w.ally(q.side, side)) return null;
       if (!foot && !this.footless(side)) return null;
       if (this.tickets && this.tickets[side] <= 0) return null;
+      if (!this.takeSeat(q, foot)) return null;
       this.spawning = true;
       const u = await this.rideBody(q, side, foot);
       this.spawning = false;
@@ -6711,14 +6767,10 @@ export class Shooter {
     const N = this.game.shooterNet,
       out = {};
     if (!N) return out;
-    const take = new Map();
     for (const q of this.crewed) {
       const v = q.members[0];
-      if (!v || v.dead || q.side < 0 || v.health < v.maxHealth * VEH.bail) continue;
-      if (q.crew.in) {
-        if (!take.has(q.side)) take.set(q.side, this.footless(q.side));
-        if (!take.get(q.side) || !this.botCrew(q)) continue;
-      }
+      if (!v || v.dead || q.side < 0 || this.heroRides.has(q) || v.health < v.maxHealth * VEH.bail) continue;
+      if (q.crew.in && !this.botCrew(q)) continue;
       (out[q.side] ||= []).push(N.idOf(v));
     }
     return out;
@@ -6952,6 +7004,19 @@ export class Shooter {
     if (!n.every(Number.isFinite)) return;
     const R = u.remote,
       now = this.world.time;
+    {
+      const last = R.s.length ? R.s[R.s.length - 1] : u,
+        since = R.heardAt === undefined ? 0 : Math.max(0, now - R.heardAt),
+        most = REMOTE_MOVE.base + Math.max(REMOTE_MOVE.least, u.speed || 0) * REMOTE_MOVE.speed * (since + REMOTE_MOVE.slack),
+        dx = m.x - last.x,
+        dy = m.y - last.y,
+        d = Math.hypot(dx, dy);
+      R.heardAt = now;
+      if (d > most) {
+        m.x = last.x + (dx / d) * most;
+        m.y = last.y + (dy / d) * most;
+      }
+    }
     let at = now;
     // stamped with the sender's clock: even spacing whatever the network did, and late or reordered samples dropped
     if (Number.isFinite(m.t)) {
@@ -7601,11 +7666,12 @@ export class Shooter {
     for (const u of w.units) {
       if (u.dead || !u.structure || !w.ally(u.side, side)) continue;
       for (const t of buildsFor(u.type, faction, w.campaign)) {
-        if (out.has(t.name) || !isHeroCompany(t) || missingFor(w, side, t).length) continue;
-        const k = db.type(t.list('Company_Units')[0] || '');
-        if (!k || !/infantry/i.test(k.str('MovementClass')) || !k.str('Projectile_Types')) continue;
-        if (w.units.some(x => !x.dead && x.type === k && w.ally(x.side, side))) continue;
-        out.set(t.name, { company: t, unit: k, cost: 0, heroSpawn: true });
+        if (out.has(t.name) || !this.heroCompany(t) || missingFor(w, side, t).length) continue;
+        const lead = this.heroLead(t, side);
+        if (!lead) continue;
+        if (w.units.some(x => !x.dead && !x.gone && x.type === lead.unit && w.ally(x.side, side))) continue;
+        // a hero the player cannot play (unarmed, or armed only with a walker's turret) can still be sent in as AI
+        out.set(t.name, { company: t, unit: lead.unit, dummy: lead.dummy, whole: lead.whole, cost: 0, heroSpawn: true, aiOnly: !this.playableHero(lead.unit) });
       }
     }
     return [...out.values()];
@@ -7619,17 +7685,98 @@ export class Shooter {
       out = new Map();
     for (const company of waiting || []) {
       if (out.has(company.name) || !(isHeroCompany(company) || this.isHeroType(company))) continue;
-      const leaves = company.has('Company_Units') ? this.leafTypes(company) : [company],
-        unit = leaves.find(k => this.isHeroType(k)) || leaves[0];
-      if (!unit) continue;
-      const playable = /infantry/i.test(unit.str('MovementClass')) && !!unit.str('Projectile_Types');
-      out.set(company.name, { company, unit, cost: 0, heroSpawn: true, reserve: true, aiOnly: !playable });
+      const lead = this.heroLead(company, this.me);
+      if (!lead) continue;
+      out.set(company.name, { company, unit: lead.unit, cost: 0, heroSpawn: true, reserve: true, aiOnly: !this.playableHero(lead.unit) });
     }
     return [...out.values()];
   }
 
   isHeroType(t) {
-    return inCategory(t, 'HERO') || t.bool('Is_Named_Hero');
+    return inCategory(t, 'HERO') || inCategory(t, 'LANDHERO') || t.bool('Is_Named_Hero');
+  }
+
+  // A company that brings a hero: by its tag or category, or by a named hero among its units (a mod hero such as a
+  // general in his walker can be a plain company of a named-hero vehicle).
+  heroCompany(t) {
+    return isHeroCompany(t) || t.list('Company_Units').some(name => {
+      const unit = db.type(name);
+      return !!unit && this.isHeroType(unit);
+    });
+  }
+
+  // A hero the player can play: armed, and on foot or in a vehicle the player drives.
+  // A walker that moves as infantry but turns a turret (an AT-PT style hero) fires only from that turret.
+  playableHero(t) {
+    if (!walksFoot(t)) return drivable(t) && armed(t);
+    return armed(t, true) && !(t.str('Turret_Bone_Name').trim() && !inCategory(t, 'INFANTRY'));
+  }
+
+  // The hero a hero company brings: the hero among its units, or its first. A hero that fights in a body of its own on
+  // land (Unique_Ground_Unit, a general in his walker) gives that body, and the whole company is spawned so the hero
+  // rides in it. A company spawner (a script makes the company) gives the hero it was seen to make; until then it is
+  // studied in the background and gives none.
+  heroLead(company, side) {
+    const leaves = company.has('Company_Units') ? this.leafTypes(company) : [company],
+      first = leaves.find(k => this.isHeroType(k)) || leaves[0],
+      body = first && db.type(first.str('Unique_Ground_Unit').trim());
+    if (body) return { unit: body, dummy: null, whole: true };
+    if (!first || !this.isDummy(first)) return first ? { unit: first, dummy: null, whole: false } : null;
+    const made = this.realTypes(first);
+    if (!made) {
+      this.study(first, side);
+      return null;
+    }
+    return { unit: made.find(k => this.isHeroType(k)) || this.realOf(first), dummy: first, whole: false };
+  }
+
+  // Puts the player in the driver's seat of a hero vehicle: a crew soldier boards it and the player drives.
+  async rideHero(q) {
+    const v = q.members[0];
+    if (!v || v.dead || q.crew?.in) return false;
+    if (!q.crew) {
+      q.crew = { in: null, claim: null, at: 0, gunner: null, gunClaim: null, gunAt: 0, guns: !!(v.guns && v.guns.length) };
+      this.crewed.add(q);
+      this.heroRides.add(q);
+    }
+    const foot = this.classes().find(x => !x.hero && !x.heroSpawn && !x.vehicle);
+    this.spawning = true;
+    const u = await this.rideBody(q, this.me, foot);
+    this.spawning = false;
+    if (!u || v.dead || q.crew?.in) {
+      if (u) this.trimNow(u.squad);
+      this.releaseHeroRide(q);
+      return false;
+    }
+    this.heroUsed();
+    this.possess(u.squad, u, true);
+    this.drive(q);
+    q.noAI = true;
+    return true;
+  }
+
+  footRole(u) {
+    const cls = this.classes(),
+      c = cls.find(k => !k.vehicle && !k.hero && !k.heroSpawn && (k.unit === u.type || (k.units || []).includes(u.type)));
+    return c ? this.roleOf(c, cls) : 'trooper';
+  }
+
+  // The player left a hero vehicle: the side AI drives it again.
+  releaseHeroRide(q) {
+    if (!this.heroRides.has(q)) return;
+    this.heroRides.delete(q);
+    this.crewed.delete(q);
+    q.crew = undefined;
+    q.noAI = false;
+  }
+
+  // The driver's seat of a friendly vehicle for the player: free, or a bot's, which then steps out and fights on foot
+  // (with no soldier class to spawn, the player takes the bot itself).
+  takeSeat(q, foot) {
+    const bot = this.botCrew(q);
+    if (q.crew.in && !bot) return false;
+    if (bot && foot) this.eject(bot, q, false);
+    return true;
   }
 
   // The field cap limits respawned soldiers, which keep the field full; a hero brought to the battle still lands
@@ -7675,6 +7822,7 @@ export class Shooter {
       const u = q.members.find(m => m && !m.dead && !m.inside && m.type === landing.unit);
       if (!u) continue;
       this.heroLanding = null;
+      if (!walksFoot(u.type)) return void this.rideHero(q);
       this.role = 'hero';
       this.possess(q, u, true);
       return;
@@ -7712,11 +7860,10 @@ export class Shooter {
       }
       return out;
     }
-    const take = this.footless(this.me);
     for (const q of this.crewed) {
       const v = q.members[0];
       if (this.world.planetary?.cutOff(this.me) && !this.botCrew(q)) continue;
-      if (!v || v.dead || !this.world.ally(q.side, this.me) || (q.crew.in && !(take && this.botCrew(q))) || q === this.rideQ || v.health < v.maxHealth * VEH.bail) continue;
+      if (!v || v.dead || this.heroRides.has(q) || !this.world.ally(q.side, this.me) || (q.crew.in && !this.botCrew(q)) || q === this.rideQ || v.health < v.maxHealth * VEH.bail) continue;
       out.push({ company: q.type, unit: v.type, cost: 0, vehicle: q });
     }
     return out;
@@ -8339,8 +8486,7 @@ export class Shooter {
 
   lock() {
     if (this.link?.maps.open) return;
-    const c = this.canvas();
-    if (document.pointerLockElement !== c) c.requestPointerLock?.()?.catch?.(() => {});
+    lockMouse(this.canvas());
   }
 
   input() {
@@ -8510,7 +8656,7 @@ export class Shooter {
         e.preventDefault();
         return;
       }
-      if (this.state === 'alive') {
+      if (this.state === 'alive' || (this.ov?.on && this.waves.inRoom())) {
         e.stopImmediatePropagation();
         this.ov?.wheelAlive(e);
       } else if (this.state === 'command' && this.ov?.wheelCommand(e)) e.stopImmediatePropagation();
@@ -8604,9 +8750,17 @@ export class Shooter {
       this.link.frame();
       return;
     }
-    if (this.state === 'command' && this.ov?.on) this.ov.frame(real, cam);
-    else {
-      if (this.state === 'alive') this.ov?.tickAlive(real);
+    const commanding = this.state === 'command' && this.ov?.on;
+    // A battle won or lost from Overlord's tactical view ends there too: the soldier view's own end check never
+    // runs while the player commands squads, and the results screen is what hands the battle back.
+    if (commanding && this.game.over && !this.ended) {
+      this.ov.leaveCommand();
+      this.endStats();
+    }
+    if (commanding) {
+      if (!this.ended) this.ov.frame(real, cam);
+    } else {
+      if (this.state === 'alive' || this.waves.inRoom()) this.ov?.tickAlive(real);
       this.frameCore(real, cam);
     }
     this.ov?.after(cam);
@@ -8680,7 +8834,7 @@ export class Shooter {
   strikeFor(u) {
     const w = this.world,
       fresh = S => !!S && w.time - S.t <= RAG.recent;
-    let S = this.strike && this.strike.t === w.time ? this.strike : null;
+    let S = this.lastStrike && this.lastStrike.t === w.time ? this.lastStrike : null;
     if (!S && fresh(u.struckBy)) S = u.struckBy;
     if (!S)
       for (let i = (this.blasts || []).length - 1; i >= 0 && !S; i--) {

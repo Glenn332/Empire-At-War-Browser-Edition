@@ -55,6 +55,27 @@ const battle = (mode, attackerUnits) => ({
   }
 });
 
+// A linked battle returns the campaign counters and any new tactical flags.
+{
+  const { StoryFlags } = await import('../public/js/game/storyflags.js');
+  const mission = battle('space', []);
+  const flags = new StoryFlags();
+  flags.set('Cycle', 3);
+  flags.set('Mission_Result', -1);
+  const report = { winner: 'defender', storyFlags: JSON.parse(JSON.stringify(flags.snapshot())) };
+  assert.equal(checkedResult(galaxy, mission, report).storyFlags, undefined);
+  mission.linkedSession = {};
+  report.storyFlags.push([4_294_967_295, 0], [-1, 4], ['bad', 1], [1, 1.5], [2, 2_147_483_648], [4_294_967_296, 1]);
+  const result = checkedResult(galaxy, mission, report);
+  assert.deepEqual(result.storyFlags, [...flags.snapshot(), [4_294_967_295, 0]]);
+  const restored = new StoryFlags(result.storyFlags);
+  assert.equal(restored.increment('Cycle', 1), true);
+  assert.equal(restored.get('Cycle'), 4);
+  assert.equal(restored.get('Mission_Result'), -1);
+  report.storyFlags = [[null, 1]];
+  assert.equal(checkedResult(galaxy, mission, report).storyFlags, undefined);
+}
+
 // Fields that do not belong to the battle are dropped or clamped.
 {
   const b = battle('space', [{ gid: '0:0', type: ship.name }]);

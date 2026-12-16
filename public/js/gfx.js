@@ -88,6 +88,24 @@ export class FrameGate {
     this.next = this.next === undefined || now - this.next > interval ? now + interval : this.next + interval;
     return false;
   }
+  // After a skipped refresh: ask for the next frame only when this gate may draw again. A webview without a frame limit
+  // (the desktop app) would otherwise call back as fast as it can while nothing is drawn.
+  later(frame, now) {
+    this.cancel();
+    const cap = typeof this.cap === 'function' ? this.cap() : this.cap,
+      raf = window.requestAnimationFrame,
+      wait = this.next === undefined || !(cap > 0) ? 0 : this.next - 250 / cap - now;
+    if (wait < 2) return raf(frame);
+    this.timer = setTimeout(() => {
+      this.timer = 0;
+      raf(frame);
+    }, wait);
+  }
+  // a loop that starts again on its own (a mode coming back) drops the wait an earlier skip left
+  cancel() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = 0;
+  }
 }
 
 export const SUPERSAMPLE_STEPS = [1, 1.5, 2];

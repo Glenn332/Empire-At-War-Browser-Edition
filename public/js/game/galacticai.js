@@ -14,7 +14,7 @@ import { planetIncome, playerIncome, fiscalCycleSeconds, orbitFleets } from './g
 import { relation } from './galacticrelation.js';
 import { blackMarketItems } from './blackmarket.js';
 import { antiStealth } from './galacticdetect.js';
-import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
+import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { retainsResidualInfluence, surfaceReachable } from './galacticpolitics.js';
 
 const KEYS = new Map(),
@@ -29,6 +29,94 @@ const KEYS = new Map(),
   };
 const AI_FRAME_MS = 4,
   AI_STEP_WORK = 80;
+// The game keeps each perceived value for a while after it reads it: a read within that many seconds of galaxy time
+// gets the value seen then, for the same side, target and parameters. Each variable has its own time; variables not
+// listed are read live. So a mod's start-up that spawns trade stations one planet at a time keeps seeing none of them
+// (Variable_Target.StructureCount holds for 2 s, Variable_Self.StructureCount for 4 s).
+const PLAYER_HOLD = {
+    GROSSINCOMEUNNORMALIZED: 7,
+    NETINCOMEUNNORMALIZED: 7,
+    GROSSINCOMENBPTM: 7,
+    NETINCOMENBPTM: 7,
+    GROSSINCOMENBTF: 7,
+    NETINCOMENBTF: 7,
+    MAINTENANCE: 7,
+    MAINTENANCEUNNORMALIZED: 7,
+    MAXOWNEDPLANETSINCOMEUNNORMALIZED: 7,
+    AVERAGEBUILDQUEUEDEPTH: 9,
+    AVERAGEBUILDTIME: 9,
+    AVERAGESTARBASE: 9,
+    AVERAGEGROUNDBASE: 5,
+    MAXEDSTARBASES: 5,
+    MAXEDGROUNDBASES: 5,
+    SPACEDEFENDEDPLANETS: 5,
+    GROUNDDEFENDEDPLANETS: 5,
+    AVERAGEAGEOFGROUNDINTELLIGENCE: 6,
+    AVERAGEAGEOFSPACEINTELLIGENCE: 6,
+    HASSTARBASEOFLEVEL: 3,
+    HASGROUNDBASEOFLEVEL: 3,
+    HASSTRUCTURE: 3,
+    MAXSTARBASELEVEL: 4,
+    MAXGROUNDBASELEVEL: 4,
+    MAXSTARBASELEVELUNNORMALIZED: 4,
+    MAXGROUNDBASELEVELUNNORMALIZED: 4,
+    BUDGETFRACTIONTOBUILD: 5,
+    TIMESINCESPACEATTACKER: 6,
+    PLANETSCONTROLLED: 3,
+    WORSTISLANDFRACTIONOFLARGEST: 3,
+    STRUCTURECOUNT: 4,
+    NUMSTARBASEOFLEVEL: 3,
+    NUMGROUNDBASEOFLEVEL: 3,
+    NUMSTRUCTURE: 3,
+    HASTECHTOPRODUCE: 8,
+    ANYCURRENTTHREATS: 15
+  },
+  // Planet variables. Those marked `changes` are also read afresh once the planet itself changed (owner, structures,
+  // garrison, starbase), as the game's planet tells these listeners when it changes.
+  TARGET_HOLD = {
+    STRUCTURECOUNT: { time: 2 },
+    HASSTRUCTURE: { time: 13, changes: true },
+    OPENSTRUCTURESLOTS: { time: 15, changes: true },
+    DISTANCETONEARESTFRIENDLY: { time: 15 },
+    INCOME: { time: 15, changes: true },
+    INCOMENBPTM: { time: 15, changes: true },
+    INCOMENBTP: { time: 15, changes: true },
+    INCOMEUNNORMALIZED: { time: 15, changes: true },
+    INCOMENBTD: { time: 17, changes: true },
+    BASEINCOME: { time: 15 },
+    BASEINCOMENBTP: { time: 15 },
+    BASEINCOMENBTD: { time: 17 },
+    FRIENDLYINTERNALCONNECTIVITY: { time: 15 },
+    FRIENDLYEXTERNALCONNECTIVITY: { time: 15 },
+    ENEMYINTERNALCONNECTIVITY: { time: 15 },
+    ENEMYEXTERNALCONNECTIVITY: { time: 15 },
+    ACTIVETRADEROUTES: { time: 15, changes: true },
+    TRADEROUTES: { time: Infinity },
+    HASCREDITSIPHON: { time: 13, changes: true },
+    ISCONNECTEDTO: { time: 5 },
+    HASINDIGENOUSUNITS: { time: Infinity },
+    ISHUMANCONTROLLED: { time: Infinity },
+    ISCORRUPTED: { time: 3 },
+    ISCORRUPTIONTRANSITIONACTIVE: { time: 2 },
+    ISCONNECTEDTOCORRUPTION: { time: 4 },
+    BLACKMARKETABILITIESAVAILABLE: { time: 5 },
+    BLACKMARKETMINIMUMABILITYPRICE: { time: 6 }
+  },
+  HOLD_RE = /^VARIABLE_(SELF|HUMAN|ENEMY|TARGET)\.([A-Z]+)$/,
+  holds = new Map();
+const holdOf = name => {
+  let h = holds.get(name);
+  if (h === undefined) {
+    const m = HOLD_RE.exec(name);
+    h = !m ? null : m[1] === 'TARGET' ? TARGET_HOLD[m[2]] || null : PLAYER_HOLD[m[2]] ? { time: PLAYER_HOLD[m[2]] } : null;
+    holds.set(name, h);
+  }
+  return h;
+};
+const planetState = p =>
+  p
+    ? [p.owner, p.groundStructures.length, p.orbitalStructures.length, p.garrison.length, p.spaceLevel || 0, p.station?.name || ''].join('|')
+    : '';
 const KNOWN_HOST_RE =
     /^VARIABLE_TARGET\.(?:MAXSTRUCTURESLOTSUNNORMALIZED|TRADEROUTES|ACTIVETRADEROUTES|(?:FRIENDLYFORCE|ENEMYFORCE)\.HAS(?:SPACE|GROUND)FORCE)$/,
   NAME_RE = [
@@ -136,7 +224,7 @@ export function galacticControllerName(game, player) {
 }
 
 export function galacticTargetMatches(game, player, planet, bits) {
-  if (planet.background || planet.destroyed || planet.restricted || (game.galaxy.autoReveal === false && !planet.revealed && !game.galaxy.humans)) return false;
+  if (planet.background || planet.destroyed || planet.restricted || (game.galaxy.autoReveal === false && !planetRevealed(planet) && !game.galaxy.humans)) return false;
   // (in multiplayer the story's reveal state is the humans' map: AI opponents still see the whole galaxy)
   if (key(planet.owner) === key(player.faction)) return !!(bits & 1);
   const faction = db.faction(planet.owner);
@@ -242,7 +330,23 @@ export class GalacticMind extends Reason {
     }
     const id = descriptor.global ? -1 : (target?.key ?? target?.planet?.index ?? -1);
     if (cache.has(id)) return cache.get(id);
-    const value = this.read(descriptor.name, params, target);
+    const hold = holdOf(key(descriptor.name));
+    let value;
+    if (hold) {
+      const g = this.ai.game.galaxy,
+        now = g.time || 0,
+        planet = descriptor.global ? null : target?.planet,
+        state = hold.changes ? planetState(planet) : '';
+      let sides = this.ai.heldValues.get(descriptor);
+      if (!sides) this.ai.heldValues.set(descriptor, (sides = new Map()));
+      const slot = key(this.controller.player.faction) + ':' + id,
+        held = sides.get(slot);
+      if (held && now >= held.time && now - held.time <= hold.time && held.state === state) value = held.value;
+      else {
+        value = this.read(descriptor.name, params, target);
+        sides.set(slot, { time: now, value, state });
+      }
+    } else value = this.read(descriptor.name, params, target);
     cache.set(id, value);
     return value;
   }
@@ -613,24 +717,26 @@ export class GalacticMind extends Reason {
       }
       const worlds = structure[1] === 'TARGET' ? (p ? [p] : []) : g.planets.filter(p => key(p.owner) === key(side));
       const matches = t => typeSet.has(key(t.name));
-      let count = 0;
-      for (const world of worlds) {
-        for (const u of world.groundStructures) if (!u.dead && matches(u.type)) count++;
-        for (const u of world.orbitalStructures) if (!u.dead && matches(u.type)) count++;
-        if (binding.complete !== 1)
-          for (const q of Object.values(world.production || {})) for (const item of q) if (matches(item.type)) count++;
-      }
-      if (structure[2] === 'STRUCTURECOUNT') return count;
-      if (structure[1] === 'TARGET') return +(count >= 1);
-      const worldCount = worlds.filter(
-        world =>
-          [...world.groundStructures, ...world.orbitalStructures].some(u => !u.dead && matches(u.type)) ||
-          (binding.complete !== 1 &&
-            Object.values(world.production || {})
-              .flat()
-              .some(q => matches(q.type)))
-      ).length;
-      return +(worldCount >= Math.floor(+binding.count + 0.5));
+      return (() => {
+        let count = 0;
+        for (const world of worlds) {
+          for (const u of world.groundStructures) if (!u.dead && matches(u.type)) count++;
+          for (const u of world.orbitalStructures) if (!u.dead && matches(u.type)) count++;
+          if (binding.complete !== 1)
+            for (const q of Object.values(world.production || {})) for (const item of q) if (matches(item.type)) count++;
+        }
+        if (structure[2] === 'STRUCTURECOUNT') return count;
+        if (structure[1] === 'TARGET') return +(count >= 1);
+        const worldCount = worlds.filter(
+          world =>
+            [...world.groundStructures, ...world.orbitalStructures].some(u => !u.dead && matches(u.type)) ||
+            (binding.complete !== 1 &&
+              Object.values(world.production || {})
+                .flat()
+                .some(q => matches(q.type)))
+        ).length;
+        return +(worldCount >= Math.floor(+binding.count + 0.5));
+      })();
     }
     if (name === 'VARIABLE_SELF.HASUNIT' || name === 'VARIABLE_ENEMY.HASUNIT') {
       if (!types.length) throw new UnknownPerception(variable + ' requires Parameter_Type');
@@ -860,6 +966,7 @@ export class GalacticAI {
     this.forceView = null;
     this.forceAt = -Infinity;
     this.forceCache = new Map();
+    this.heldValues = new Map();
     this.evaluators = new Map();
     this.freeStores = new Map();
   }
@@ -881,7 +988,11 @@ export class GalacticAI {
       fs.dispose();
     }
     this.plans.restore(this.game.galaxy.aiSaved);
-    this.game.galaxy.aiSnapshot = () => this.plans.snapshot();
+    this.game.galaxy.aiSnapshot = () => {
+      // in multiplayer every machine finishes them together, when the save order is run (galacticnet.js)
+      if (!this.game.net) this.goals.finishSelections();
+      return this.plans.snapshot();
+    };
     for (const [id, c] of this.controllers) {
       if (this.freeStores.has(id) || !c.type?.galactic) continue;
       const fs = new GalacticFreeStore(this, c, c.type.galactic);
@@ -1319,6 +1430,12 @@ export class GalacticAI {
     const mind = this.perceiver(owner);
     if (!mind) return 0;
     return mind.fn(key(name), planet ? { key: planet.index, planet, type: planet.type } : null);
+  }
+  // A script changed the world (spawned, removed or handed over objects). Perceptions read after that in the same
+  // instant must see it: the mod start-up scripts spawn a starbase and then ask StarbaseLevel to pick its defenses.
+  dropMinds() {
+    for (const c of this.perceptionPlayers?.values() || []) c.mind = null;
+    for (const S of this.goals?.sides?.values() || []) S.mind = null;
   }
   perceiver(owner) {
     const id = key(owner);

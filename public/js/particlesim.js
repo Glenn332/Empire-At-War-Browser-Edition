@@ -215,6 +215,9 @@ class System {
     this.dead = false;
     this.visible = true;
     this.f = { x: 0, y: 0, z: 0, rot: 0, roll: 0, scale: 1, vx: 0, vy: 0, bright: 1, dx: 0, dy: 0, dz: 0, lr: 0, ll: 0, lt: 0, ...f };
+    this.previousX = this.f.x;
+    this.previousY = this.f.y;
+    this.previousZ = this.f.z;
     this.emitters = def.emitters
       .filter(e => !e.heat || sim.heatOn)
       .map(e => ({
@@ -297,7 +300,7 @@ class System {
     parts.length = n;
   }
 
-  spawn(s, age, at) {
+  spawn(s, age, at, frameRemaining = 0) {
     const e = s.e,
       f = this.f,
       sc = f.scale * this.scale;
@@ -476,9 +479,10 @@ class System {
         ry = _t[1];
         rz = _t[2];
       }
-      p.x = f.x + cr * lx - sr * ly;
-      p.y = f.y + sr * lx + cr * ly;
-      p.z = f.z + lz;
+      // Emit along the distance travelled during this frame so fast trails stay continuous.
+      p.x = f.x + (this.previousX - f.x) * frameRemaining + cr * lx - sr * ly;
+      p.y = f.y + (this.previousY - f.y) * frameRemaining + sr * lx + cr * ly;
+      p.z = f.z + (this.previousZ - f.z) * frameRemaining + lz;
       p.vx = cr * vx - sr * vy;
       p.vy = sr * vx + cr * vy;
       p.vz = vz;
@@ -505,7 +509,8 @@ class System {
         const n = (e.burst ? e.perBurst : 1) * (e.emitMode === 3 && this.points ? this.points.length : 1);
         const age = Math.min(s.time - s.next, e.lifetime * 0.9) - dt;
         const dens = this.density * (e.burst && n <= 2 ? 1 : this.sim.detail);
-        for (let i = 0; i < n; i++) if (dens >= 1 || Math.random() < dens) this.spawn(s, age);
+        const frameRemaining = !s.bursts || e.objectSpace || e.burst ? 0 : Math.max(0, Math.min(1, (s.time - s.next) / dt));
+        for (let i = 0; i < n; i++) if (dens >= 1 || Math.random() < dens) this.spawn(s, age, null, frameRemaining);
         s.bursts++;
         s.next += e.emitMode === 3 && !e.burst ? Math.max(e.interval, Math.min(0.25, e.lifetime)) : e.interval;
       }
@@ -571,11 +576,23 @@ class System {
       t.trailAcc -= emit;
       if (emit) {
         const cr = Math.cos(f.rot),
-          sr = Math.sin(f.rot);
+          sr = Math.sin(f.rot),
+          co = Math.cos(f.roll || 0),
+          so = Math.sin(f.roll || 0),
+          cq = Math.cos(f.pitch || 0),
+          sq = Math.sin(f.pitch || 0);
         for (const p of parts) {
-          const wx = p.world ? p.x : f.x + cr * p.x - sr * p.y,
-            wy = p.world ? p.y : f.y + sr * p.x + cr * p.y,
-            wz = p.world ? p.z : f.z + p.z;
+          let wx = p.x,
+            wy = p.y,
+            wz = p.z;
+          if (!p.world) {
+            const lx = p.x * co + p.z * so,
+              rz = p.z * co - p.x * so,
+              ly = p.y * cq + rz * sq;
+            wx = f.x + cr * lx - sr * ly;
+            wy = f.y + sr * lx + cr * ly;
+            wz = f.z + rz * cq - p.y * sq;
+          }
           for (let k = 0; k < emit; k++) this.spawn(t, 0, [wx, wy, wz]);
         }
       }
@@ -592,6 +609,9 @@ class System {
       const e = s.e;
       if (this.emitting && !e.slave && (!e.burst || e.nBursts === 0 || s.bursts < e.nBursts)) pending = true;
     }
+    this.previousX = this.f.x;
+    this.previousY = this.f.y;
+    this.previousZ = this.f.z;
     if (!live && !pending) this.dead = true;
   }
 
@@ -619,6 +639,12 @@ class System {
         fadeA = e.blend === 2 || e.blend === 5 || e.blend === 7,
         stretch = e.stretch ? e.stretchFactor : 0,
         sk = e.maxSpeed > 0 ? 1 / (e.maxSpeed * (wx ? 1 : sc)) : 1e6;
+      // a particle that inherits its emitter's motion moves with it, and is stretched by that motion too
+      // (a projectile's glow drawn out into a streak along its flight)
+      const inherit = stretch && e.inherit ? e.inheritFraction : 0,
+        ivx = inherit * (f.vx || 0),
+        ivy = inherit * (f.vy || 0),
+        ivz = inherit * (f.vz || 0);
       if (wx) weatherOrigin(e, f, _o);
       for (let pi = 0; pi < s.parts.length && pi < cap; pi++) {
         const p = s.parts[pi];
@@ -668,13 +694,23 @@ class System {
         );
         if (stretch && added) {
           let vx = p.vx + p.rx,
-            vy = p.vy + p.ry;
+            vy = p.vy + p.ry,
+            vz = p.vz + p.rz;
           if (!p.world) {
-            const t = vx;
-            vx = cr * t - sr * vy;
-            vy = sr * t + cr * vy;
+            // into the world the way the particle's place was: roll, pitch, then heading (a climbing shot's glow
+            // streaks along its climb, not flat along the ground)
+            const ax = vx * co + vz * so,
+              az = vz * co - vx * so,
+              ay = vy * cq + az * sq;
+            vz = az * cq - vy * sq;
+            vx = cr * ax - sr * ay;
+            vy = sr * ax + cr * ay;
+          } else {
+            vx += ivx;
+            vy += ivy;
+            vz += ivz;
           }
-          batch.stretchLast(vx * sk, vy * sk, (p.vz + p.rz) * sk, stretch);
+          batch.stretchLast(vx * sk, vy * sk, vz * sk, stretch);
         }
       }
     }

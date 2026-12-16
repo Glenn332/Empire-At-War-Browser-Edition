@@ -1,7 +1,10 @@
+import '../detmath.js';
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
+import { useEdition } from '../edition.js';
 import { setTacticalRules } from './tacticalrules.js';
+import { loadSuperLaserAnimations } from './tacticalsuperweapon.js';
 import { loadMap } from '../ted.js';
 import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
@@ -14,6 +17,7 @@ import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
+import { applyBattlePopulation } from './cheats.js';
 import { loadPrioritySets } from './priorities.js';
 import { SpaceRecorder } from './spacerecord.js';
 import { plain, keeper, hookBattle, stepRecord, guard, send, applyDirect } from './spacebattlehooks.js';
@@ -129,6 +133,7 @@ async function setUp(m, events) {
     ms[k] = Math.round(n - t);
     t = n;
   };
+  useEdition(m.edition);
   await loadGameData(() => {}, { language: m.language });
   lap('data');
   const map = m.map
@@ -152,7 +157,7 @@ async function setUp(m, events) {
       const a = animName(n, kind);
       if (clips.has(a)) wanted.push(a);
     }
-  await Promise.all(wanted.map(a => loadALA(a)));
+  await Promise.all([loadSuperLaserAnimations(), ...wanted.map(name => loadALA(name))]);
   await loadPrioritySets().catch(() => null);
   lap('models');
 
@@ -189,6 +194,7 @@ async function setUp(m, events) {
         popCap: p.popCap,
         color: new THREE.Color(p.color),
         difficulty: p.difficulty,
+        faction: p.faction,
         name: p.name
       })
     );
@@ -201,6 +207,7 @@ async function setUp(m, events) {
     if (p.upgrades) for (const u of p.upgrades) pl.upgrades.add(u);
   }
   w.viewer = w.players.find(p => p.human) || null;
+  applyBattlePopulation(w, m.setup?.popFree, faction => w.players.filter(p => p.factionName?.toUpperCase() === faction));
   w.specialWeaponSource = specialWeaponSource(map.objects);
   if (w.skirmish) placeSpecialWeapons(w, map.objects);
   for (const f of m.fields) w.fields.push(f);
@@ -318,6 +325,8 @@ async function minds(w, m, map, events, thing, refs) {
     land: false,
     map,
     setup: m.setup,
+    // a multiplayer battle: every machine steps it alike, so scripts and story may not lean on this machine's player
+    lockstepBattle: !!m.net,
     human: w.viewer,
     ais: [],
     message: tell('message'),

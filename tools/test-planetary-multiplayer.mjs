@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Shooter } from '../public/js/game/shooter.js';
 import { ShooterNet } from '../public/js/game/shooternet.js';
 import { SpaceNet } from '../public/js/game/spacenet.js';
 import { Overlord } from '../public/js/game/overlord.js';
@@ -101,7 +102,7 @@ const host = game.shooterNet = new ShooterNet(game, { role: 'host' });
 host.peers = new Set([1, 2, 3]);
 const land = game.shooter = {
   game, world, me: 0, remotes: new Map(), names: new Map(), teamOf: new Map(), bots: new Map(),
-  peerSide: () => 1
+  seatSide: Shooter.prototype.seatSide, peerSide: Shooter.prototype.peerSide
 };
 land.ov = new Overlord(land);
 const owner = { id: 1, team: {} };

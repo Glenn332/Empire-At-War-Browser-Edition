@@ -7,6 +7,9 @@ pub struct Settings {
     pub game: Option<String>,
     pub sources: Vec<String>,
     pub hidden: Vec<String>,
+    // drop the webview's own frame limit (the screen's refresh rate) and vsync, so the page's frame gates decide
+    // alone. Off by default: a graphics chip that cannot keep up then queues frames and stalls (built-in GPUs on
+    // heavy mods). The 0.1.40 key "vsync" is ignored, as that app wrote "vsync": false into every saved file.
     pub uncapped: bool,
     pub nightly: bool,
 }

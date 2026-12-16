@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { strategicStealth, VIS } from './galacticfog.js';
+import { fleetsTeleport } from './cheats.js';
 
 const key = s =>
   String(s || '')
@@ -37,6 +38,8 @@ export function humanReach(galaxy, fleet) {
   const route = humanRoute(galaxy, fleet),
     seen = new Set([fleet.planet]);
   if (!galaxy.planets[fleet.planet]) return seen;
+  // the teleport cheat reaches every planet
+  if (fleetsTeleport(galaxy, fleet.owner)) return new Set(galaxy.planets.map(p => p.index));
   const reach = new Set(),
     queue = [fleet.planet];
   for (let i = 0; i < queue.length; i++)

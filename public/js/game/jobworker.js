@@ -1,3 +1,4 @@
+import '../detmath.js';
 import { CTL, JOB, Grid, work, moveWork, sharedMoveScene, decideWork, sharedDecideScene } from './scanjobs.js';
 
 let sh = null,

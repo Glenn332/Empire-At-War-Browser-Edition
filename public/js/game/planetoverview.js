@@ -8,7 +8,6 @@ import { NativePanel, loadNativePanelAssets, typeIcon } from './nativepanel.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 export { overviewIcon } from './nativepanel.js';
 import { intelligence, unitVisible, VIS } from './galacticfog.js';
-import { canViewBaseLayout } from './baselayoutdata.js';
 import { canOpenPlanetInfo } from './planetinfodata.js';
 import { dropOverviewUnits, pathfinderCell, pathfinderAuto } from './fleetmanagement.js';
 import { orders } from './galacticnet.js';
@@ -64,7 +63,14 @@ export function overviewContents(g, p) {
     fleets,
     own,
     capacity: open ? Math.max(0, planetMaxGroundSlots(p)) : 0,
-    station: p?.station && v?.spaceLevel ? p.station : null
+    station: p?.station && v?.spaceLevel ? p.station : null,
+    // The space pads list the selectable orbital structures (shipyards, defense stations) first; dummy orbital
+    // structures (script markers, no icon) never show, and the star base takes a pad only when one is left.
+    orbital: v?.spaceLevel
+      ? p.orbitalStructures.filter(
+          u => !u.dead && u.type.behaviors().has('SELECTABLE') && u.type.str('Icon_Name') && unitVisible(g, u, viewer, p, { structure: true })
+        )
+      : []
   };
 }
 
@@ -286,16 +292,16 @@ export class PlanetOverview extends NativePanel {
 
   covers(cx, cy) {
     if (this.root.hidden) return false;
-    const x = (cx - parseFloat(this.root.style.left)) / this.scale,
-      y = -(cy - parseFloat(this.root.style.top)) / this.scale;
+    const x = (cx - this.at.x) / this.scale,
+      y = -(cy - this.at.y) / this.scale;
     for (const [n, mesh] of this.shell)
       if ((/^Q[123]_FRAME$/.test(n) || n.startsWith('LAND_ART_ALT')) && uiMeshDepthAt(mesh, x, y) > -Infinity) return true;
     return false;
   }
 
   hitControl(e, mesh) {
-    const x = (e.clientX - parseFloat(this.root.style.left)) / this.scale,
-      y = -(e.clientY - parseFloat(this.root.style.top)) / this.scale;
+    const x = (e.clientX - this.at.x) / this.scale,
+      y = -(e.clientY - this.at.y) / this.scale;
     return uiMeshDepthAt(mesh, x, y) > -Infinity;
   }
 
@@ -512,8 +518,10 @@ export class PlanetOverview extends NativePanel {
       slot.el.appendChild(slot.badgeEl);
     }
     slot.badgeEl.hidden = false;
-    slot.badgeEl.style.left = slot.img.offsetLeft + 'px';
-    slot.badgeEl.style.top = slot.img.offsetTop + 'px';
+    // where the icon's box sits before it is snapped (snapIcon keeps it)
+    const [left, top] = slot.img._baseOffset || [slot.img.offsetLeft, slot.img.offsetTop];
+    slot.badgeEl.style.left = left + 'px';
+    slot.badgeEl.style.top = top + 'px';
   }
 
   movePad(source, target) {
@@ -594,7 +602,7 @@ export class PlanetOverview extends NativePanel {
     if (this.baseLabel) this.baseLabel.hidden = !!p.destroyed;
     if (this.baseLabel2) {
       this.baseLabel2.hidden = !!p.destroyed;
-      this.setText(this.baseLabel2, p.destroyed || canViewBaseLayout(game.galaxy, p, game.me) ? '' : db.t('TEXT_UNKNOWN'));
+      this.setText(this.baseLabel2, p.destroyed || state.known ? '' : db.t('TEXT_UNKNOWN'));
     }
     const terrain = p.destroyed ? 8 : Math.max(0, p.type.num('Zoomed_Terrain_Index', 0));
     this.paint(terrain, state.known);
@@ -616,9 +624,11 @@ export class PlanetOverview extends NativePanel {
       this.put(s, built[i], { blank: state.open && i < count ? blankName : '', big: false });
       this.track(s, built[i]?.unit);
     });
+    const pads = state.orbital.map(unit => ({ unit }));
+    if (state.station) pads.push({ unit: { type: state.station, owner: p.stationOwner || p.owner } });
     this.spacePads.forEach((s, i) => {
       const blankName = this.comps.get(s.name)?.val('Blank_Texture_Name').trim().split(/\s+/)[0];
-      const record = i === 0 && state.station ? { unit: { type: state.station, owner: p.stationOwner || p.owner } } : null;
+      const record = pads[i] || null;
       this.put(s, record, { blank: blankName || '', big: false });
       this.track(s, null);
     });
@@ -636,9 +646,13 @@ export class PlanetOverview extends NativePanel {
           rect = name && iconCanvasRect(name);
         mark.img.hidden = !name || !rect;
         if (name && rect) {
-          mark.img.src = iconUrl(name);
+          if (mark.img._icon !== name) mark.img.src = iconUrl(name);
           mark.img.style.width = rect.w + 'px';
           mark.img.style.height = rect.h + 'px';
+          mark.img._icon = name;
+          mark.img._iconSrc = mark.img.getAttribute('src');
+          mark.img._iconBase = { w: rect.w, h: rect.h };
+          this.queueIconSnap();
           mark.img.title = db.t(mark.tips[pick]) || '';
         }
       }
@@ -667,22 +681,19 @@ export class PlanetOverview extends NativePanel {
   }
 
   paint(terrain, known) {
-    const key = [terrain, known, this.scale, devicePixelRatio].join('|');
+    const key = [terrain, known, this.scale, devicePixelRatio, this.root.style.left, this.root.style.top].join('|');
     if (key === this.paintKey) return;
     this.paintKey = key;
-    const b = this.bounds,
-      k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.max(1, Math.floor(Math.sqrt(12e6 / (b.w * b.h))))),
-      cv = this.plate;
-    cv.width = b.w * k;
-    cv.height = b.h * k;
-    const ctx = cv.getContext('2d');
+    const cv = this.plate,
+      map = this.artCanvas(cv),
+      ctx = cv.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     for (const [n, mesh] of this.shell) {
       if (!/^Q[123]_FRAME$/.test(n) && n !== 'LAND_ART_ALT' + terrain) continue;
       const img = this.textures.get(mesh.texture);
       if (!img) continue;
       ctx.globalAlpha = n.startsWith('LAND_ART') && !known ? 0.25 : 1;
-      drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+      drawMesh(ctx, img, mesh, map);
     }
   }
 }

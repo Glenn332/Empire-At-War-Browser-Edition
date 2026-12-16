@@ -418,7 +418,7 @@ export class SkyBattle {
     if (!map) throw new Error('no space map ' + info.map);
     await loadPrioritySets().catch(() => null);
     // turrets turn as the space view turns them
-    this.aimer = (await import('./render.js').catch(() => null))?.Renderer?.prototype.aimTurrets || null;
+    this.rendererPrototype = (await import('./render.js').catch(() => null))?.Renderer?.prototype || null;
     const plan = info.plan.map(P => ({
       S: sides.find(S => S.side === P.side) || { side: P.side },
       ships: P.ships.map(n => db.type(n)).filter(Boolean),
@@ -1370,8 +1370,10 @@ export class SkyBattle {
 
   // Turrets turn to their targets, as the space view turns them.
   aim(dt) {
-    if (!this.aimer) return;
-    for (const u of this.w.units) if (!u.dead && u.turrets && u.turrets.length) this.aimer.call(null, u, dt);
+    // the renderer's own turret aim, run on its prototype (it poses turrets through its own helpers)
+    const renderer = this.rendererPrototype;
+    if (!renderer) return;
+    for (const u of this.w.units) if (!u.dead && u.turrets && u.turrets.length) renderer.aimTurrets(u, dt);
   }
 
   // Falling craft and hull pieces (inside a step, so every screen drops them alike).
@@ -1410,7 +1412,7 @@ export class SkyBattle {
       if (u.dead || u.inside || u.flies || u.structure) continue;
       if (Math.abs(u.x - x) > r + (u.hitRadius || 0) || Math.abs(u.y - y) > r + (u.hitRadius || 0)) continue;
       if (Math.hypot(u.x - x, u.y - y) > r + (u.hitRadius || 0)) continue;
-      sh.strike = { t: w.time, blast: { x, y, z: g, r } };
+      sh.lastStrike = { t: w.time, blast: { x, y, z: g, r } };
       sh.airHurt(u, (u.health + (u.shield || 0)) * 10 + 1e6, side, name, null);
     }
   }

@@ -52,6 +52,7 @@ const toggle = (label, checked, onChange) => {
 };
 const factionLabel = name => db.t(db.faction(name)?.str('Text_ID')) || name;
 const playSound = (game, name) => game.audio?.play?.(name);
+const round = value => Math.round(value * 10) / 10;
 
 export class Sandbox {
   constructor(game, world) {
@@ -74,6 +75,10 @@ export class Sandbox {
     this.hookScripts();
     this.applyFog();
     this.placed = [];
+    // Map objects moved or taken away: a save keeps them, since the battle save knows map objects only as the map
+    // placed them.
+    this.movedMap = new Set();
+    this.mapGone = new Set();
     this.view = {
       panel: '',
       units: { group: 'all', faction: '', search: '', singles: false },
@@ -91,6 +96,121 @@ export class Sandbox {
     this.build();
     this.listen();
     this.sweep = setInterval(() => this.sweepTeams(), SWEEP_SECONDS * 1000);
+    const saved = game.setup.restore?.battle?.sandbox;
+    if (saved) this.restoreState(saved, game.loadedSave?.refs).catch(error => console.warn('sandbox restore', error));
+  }
+
+  // ---- saving -----------------------------------------------------------------------------------------------------
+
+  // The setup a save starts the battle with again: a sandbox setup, with each team in the colour it has now. You are
+  // the watching player in it; the team you played is taken over again from the sandbox state.
+  setupForSave(players) {
+    const sandbox = this.game.setup.sandbox;
+    return {
+      preBuilt: false,
+      spaceWorker: false,
+      sandbox: { teams: sandbox.teams, active: sandbox.active, observer: sandbox.observer },
+      players: players.map((player, index) => ({
+        ...player,
+        ...(this.observer >= 0 ? { human: index === this.observer } : {}),
+        ...(index < this.world.teamCount ? { color: this.world.teamInfo(index).color } : {}),
+        auto: false
+      }))
+    };
+  }
+
+  // What the battle save does not hold: the teams in play and their switches, the team you play, fog, what was placed
+  // from the panels (props and structures the battle save leaves out are placed again) and map objects moved or
+  // removed. refOf names a unit the battle save holds (space).
+  saveState(refOf) {
+    const world = this.world;
+    const placed = [];
+    for (const { entity, row } of this.placed) {
+      if ((row.group !== 'structure' && row.group !== 'prop') || !row.type || !world.objectAlive(entity)) continue;
+      const kept = { type: row.type.name, group: row.group, label: row.label };
+      const ref = world.mode === 'space' ? refOf?.(entity) : null;
+      if (ref) {
+        placed.push({ ...kept, ref });
+        continue;
+      }
+      const pose = world.objectPose(entity);
+      if (pose) placed.push({ ...kept, team: row.group === 'prop' ? -1 : world.teamOfEntity(entity), x: round(pose.x), y: round(pose.y), turn: +pose.turn.toFixed(4) });
+    }
+    const moved = [];
+    for (const ref of this.movedMap) {
+      const index = world.mapIndexOf(ref),
+        pose = world.objectAlive(ref) ? world.objectPose(ref) : null;
+      if (index >= 0 && pose) moved.push({ m: index, x: round(pose.x), y: round(pose.y), turn: +pose.turn.toFixed(4) });
+    }
+    return {
+      active: this.activeTeams(),
+      numbers: [...this.numbers],
+      calm: [...this.calm],
+      commanders: [...this.commanders],
+      shielded: [...this.shielded],
+      controlled: world.controlled(),
+      team: this.team,
+      fog: this.fogWanted,
+      placed,
+      moved,
+      gone: [...this.mapGone]
+    };
+  }
+
+  async restoreState(state, refs) {
+    const world = this.world,
+      teams = [...Array(world.teamCount).keys()];
+    const known = list => (Array.isArray(list) ? list.filter(index => teams.includes(index)) : []);
+    if (known(state.active).length) this.active = new Set(known(state.active));
+    this.numbers = new Map((Array.isArray(state.numbers) ? state.numbers : []).filter(([index]) => this.active.has(index)));
+    for (const index of this.active)
+      if (!this.numbers.has(index)) {
+        const taken = new Set(this.numbers.values());
+        let number = 1;
+        while (taken.has(number)) number++;
+        this.numbers.set(index, number);
+      }
+    const calm = known(state.calm);
+    for (const index of teams) this.setCalm(index, calm.includes(index));
+    this.shielded = new Set(known(state.shielded).filter(index => this.active.has(index)));
+    this.fogWanted = !!state.fog;
+    if (state.controlled !== this.observer && this.active.has(state.controlled)) this.takeOver(state.controlled);
+    else this.applyFog();
+    if (this.active.has(state.team)) this.team = state.team;
+    for (const index of known(state.commanders)) if (this.active.has(index)) this.setCommander(index, true);
+    for (const index of Array.isArray(state.gone) ? state.gone : []) {
+      const ref = world.mapObject(index);
+      if (ref) world.removeObject(ref);
+      this.mapGone.add(index);
+    }
+    for (const move of Array.isArray(state.moved) ? state.moved : []) {
+      const ref = world.mapObject(move.m);
+      if (!ref) continue;
+      await world.dragObject(ref, move.x, move.y, move.turn || 0, true);
+      this.movedMap.add(ref);
+    }
+    const placed = (Array.isArray(state.placed) ? state.placed : []).flatMap(kept => {
+      const type = db.type(kept.type);
+      return type ? [{ kept, row: { type, name: type.name, group: kept.group, label: kept.label || labelOf(type) } }] : [];
+    });
+    // what the battle save brought back is found at once; what it leaves out is placed again after
+    for (const { kept, row } of placed) {
+      const entity = kept.ref ? refs?.get(kept.ref) : null;
+      if (entity && world.objectAlive(entity)) this.placed.push({ entity, row });
+    }
+    for (const { kept, row } of placed) {
+      if (kept.ref) continue;
+      try {
+        const made = await world.spawn(row, kept.team ?? -1, kept.x, kept.y, kept.turn || 0);
+        for (const entity of made) this.placed.push({ entity, row });
+      } catch (error) {
+        console.warn('sandbox restore place', kept.type, error);
+      }
+    }
+    this.sweepTeams();
+    this.showTeam();
+    this.updatePlacingNote();
+    this.render();
   }
 
   // Whether the computer commander of the team holding this player (space) or side (land) is switched off.
@@ -652,6 +772,9 @@ export class Sandbox {
   }
 
   removeObject(ref) {
+    const index = this.world.mapIndexOf(ref);
+    if (index >= 0) this.mapGone.add(index);
+    this.movedMap.delete(ref);
     this.world.removeObject(ref);
     this.placed = this.placed.filter(entry => entry.entity !== ref);
     if (this.view.panel === 'objects') this.render();
@@ -659,7 +782,9 @@ export class Sandbox {
 
   async turnObject(ref, by) {
     const pose = this.world.objectPose(ref);
-    if (pose) await this.world.dragObject(ref, pose.x, pose.y, pose.turn + by, true);
+    if (!pose) return;
+    if (this.world.mapIndexOf(ref) >= 0) this.movedMap.add(ref);
+    await this.world.dragObject(ref, pose.x, pose.y, pose.turn + by, true);
   }
 
   startMove(ref) {
@@ -703,6 +828,7 @@ export class Sandbox {
     this.moving = null;
     this.placingNote.hidden = true;
     const at = move.at || move.from;
+    if (this.world.mapIndexOf(move.ref) >= 0) this.movedMap.add(move.ref);
     this.world.dragObject(move.ref, at.x, at.y, move.turn, true);
     if (this.view.panel === 'objects') this.render();
   }
@@ -1385,6 +1511,8 @@ export function spaceSandboxWorld(game) {
     },
     objectType: ref => ref.type || null,
     objectAlive: ref => !ref.dead,
+    mapIndexOf: ref => (!ref.isSquad && ref.mapIndex !== undefined ? ref.mapIndex : -1),
+    mapObject: index => world.units.find(unit => unit.mapIndex === index && !unit.dead) || null,
     objectPose(ref) {
       const lead = ref.isSquad ? ref.fighters.find(fighter => !fighter.dead) : ref;
       return lead ? { x: lead.x, y: lead.y, turn: lead.heading || 0 } : null;
@@ -1612,6 +1740,9 @@ export function landSandboxWorld(game) {
     },
     objectType: ref => ref.type || null,
     objectAlive: ref => (ref.grp ? !ref.removed : !!ref.members?.some(unit => !unit.dead)),
+    // map props are known by their place in the map (sandbox props have none)
+    mapIndexOf: ref => (ref.grp && ref.source?.mapIndex >= 0 ? ref.source.mapIndex : -1),
+    mapObject: index => (game.props || []).find(entry => entry.source?.mapIndex === index && !entry.removed) || null,
     objectPose(ref) {
       if (ref.grp) return { x: ref.x, y: ref.y, turn: ((ref.rot?.[2] ?? 0) * Math.PI) / 180 };
       const unit = ref.members?.[0];

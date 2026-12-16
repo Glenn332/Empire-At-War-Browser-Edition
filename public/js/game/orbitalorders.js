@@ -30,7 +30,7 @@ export function mapOrder(network, peer, message) {
   if (side < 0 || game.setup.spectators?.includes(peer)) return null;
   const fleet = link.space?.spaceNet;
   const shooter = space ? link.space.spaceShooter : land;
-  const owner = space ? fleet?.playerOf(peer, null) : side;
+  const owner = space ? fleet?.seatOf(peer) : side;
   if (space && (!owner || !fleet.peers.has(peer) || (link.gc && !link.gc.spaceOpen(side)))) return null;
   const resolve = id => {
     if (!Number.isSafeInteger(id)) return null;

@@ -302,7 +302,9 @@ export class PendingBattle {
       ui.visibility('attack_button_single', true);
     }
     this.sound(request);
-    await ui.ready();
+    // A command bar part that fails to load must not leave the map paused under the battle music with no prompt:
+    // the prompt shows with the parts that did load, or the battle is fought when the prompt itself is missing.
+    await ui.ready().catch(error => console.error('Galaxy panels failed to load before the battle prompt', error));
     if (generation !== this.generation || !this.request) return true;
     if (!ui.shells.get(this.name)) {
       if (!game.net) return this.fight(this.close());

@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { validMatchSetup, matchesSnapshot } from '../public/js/game/matchdata.js';
+import { packSave, unpackMatchSave, unpackSave, validate } from '../public/js/game/savegame.js';
+import { Lockstep } from '../public/js/game/netgame.js';
+
+const players = [
+  { human: true, peer: 0, team: 0, faction: 'Custom_Faction' },
+  { human: true, peer: 3, team: 1, faction: 'Other' }
+];
+const setup = { mode: 'space', mapFile: 'Custom Map.ted', players, teamFactions: players.map(player => player.faction), cheats: true };
+const entity = { type: 'Mod_Unit', p: -1, x: -124.25, y: 120 };
+const makeSave = (settings, data) => ({
+  format: 'sw-revival-save',
+  version: 2,
+  mode: settings.mode,
+  setup: { ...settings, cheats: false },
+  multiplayer: { type: settings.type || settings.mode, slots: players },
+  ...data
+});
+const space = makeSave(setup, {
+  battle: { kind: 'space', time: 1, entities: [entity], players, teams: [{}, {}] }
+});
+const landSetup = { ...setup, mode: 'land', type: 'control' };
+const land = makeSave(landSetup, {
+  battle: { kind: 'land', time: 1, squads: [{ type: 'Company', side: 0, members: [entity] }], sites: [{}] }
+});
+const campaign = { mode: 'galactic', type: 'campaign', campaign: 'Campaign_Name', players };
+const galaxy = makeSave(campaign, {
+  galaxy: { campaign: campaign.campaign, players, planets: [{}], fleets: [{ planet: -1, units: [] }] }
+});
+
+for (const [settings, save] of [
+  [setup, space],
+  [landSetup, land],
+  [campaign, galaxy]
+]) {
+  assert.ok(validMatchSetup(settings, settings.cheats));
+  assert.equal(validate(save), null);
+  assert.deepEqual(await unpackMatchSave(await packSave(save), settings), save);
+  assert.deepEqual(await unpackMatchSave({ json: JSON.stringify(save) }, settings), save);
+  assert.ok(!matchesSnapshot({ ...save, multiplayer: null }, settings));
+  assert.ok(!matchesSnapshot({ ...save, multiplayer: { ...save.multiplayer, slots: [] } }, settings));
+  assert.ok(!validMatchSetup({ ...settings, restore: {} }, settings.cheats));
+  assert.ok(!validMatchSetup({ ...settings, net: {} }, settings.cheats));
+  assert.ok(!validMatchSetup({ ...settings, cheats: !settings.cheats }, settings.cheats));
+}
+assert.ok(!validMatchSetup({ ...setup, cheats: 'false' }, false));
+assert.ok(!validMatchSetup(setup, true, null, 9));
+assert.ok(validMatchSetup({ ...setup, spectators: [9] }, true, null, 9));
+assert.ok(validMatchSetup({ ...setup, spaceShooter: true, players: [{ ...players[0], peers: [9] }, players[1]] }, true, null, 9));
+assert.ok(!matchesSnapshot({ ...galaxy, setup: { ...campaign, players: players.slice().reverse() } }, campaign));
+assert.ok(!validMatchSetup({ ...setup, players: [players[0], players[0]] }, true));
+assert.ok(!validMatchSetup({ ...setup, players: [{ ...players[0], team: 2 }] }, true));
+assert.ok(validMatchSetup({ ...setup, players: [players[0], { ...players[1], peers: [3, 5] }] }, true, setup));
+assert.ok(
+  !validMatchSetup(
+    {
+      ...setup,
+      players: [
+        { ...players[0], peer: 3 },
+        { ...players[1], peer: 0 }
+      ]
+    },
+    true,
+    setup
+  )
+);
+assert.ok(!validMatchSetup({ ...setup, mapFile: 'Other' }, true, setup));
+assert.ok(!validMatchSetup({ ...setup, spectators: [0] }, true));
+assert.ok(!matchesSnapshot({ ...land, battle: { ...land.battle, squads: [null] } }, landSetup));
+assert.ok(!matchesSnapshot({ ...space, battle: { ...space.battle, entities: [{ ...entity, x: null }] } }, setup));
+assert.ok(!matchesSnapshot({ ...galaxy, galaxy: { ...galaxy.galaxy, campaign: 'Other' } }, campaign));
+// A loaded campaign may get more seats, and its players may change to any side of the saved galaxy (co-op included).
+const reseated = [
+  { human: true, peer: 0, faction: 'Other' },
+  { human: true, peer: 3, faction: 'Other' },
+  { human: true, peer: 5, faction: 'custom_faction' }
+];
+assert.ok(matchesSnapshot(galaxy, { ...campaign, players: reseated }));
+assert.deepEqual(await unpackMatchSave(await packSave(galaxy), { ...campaign, players: reseated }), galaxy);
+assert.ok(!matchesSnapshot(galaxy, { ...campaign, players: [...reseated, { human: true, peer: 6, faction: 'Not_In_Save' }] }));
+assert.ok(!matchesSnapshot(galaxy, { ...campaign, players: [{ peer: 0, faction: 'Other' }] }));
+assert.ok(!matchesSnapshot({ ...space, setup: { ...setup, players: [...players, players[1]] } }, { ...setup, players: [...players, players[1]] }));
+const invalid = async save => assert.rejects(unpackMatchSave(await packSave(save), setup));
+await invalid({ ...space, version: 500 });
+await invalid({ ...space, format: 'different' });
+await invalid({ ...space, version: '2' });
+await invalid({ ...space, setup: { ...setup, mapFile: 'Other' } });
+await invalid(land);
+await invalid({ bad: 6, orders: [] });
+await assert.rejects(unpackSave({ json: '{}', gz: 'anything' }));
+
+// Only one restore or report decode may be in flight for the same sender.
+const session = { on: () => () => {}, send() {}, broadcast() {} };
+let restored = 0;
+const game = { setup, message() {} };
+const guest = new Lockstep(game, {
+  session,
+  me: 3,
+  relaunch() {
+    restored++;
+  }
+});
+try {
+  const update = { to: 1, setup, save: { json: JSON.stringify(space) } };
+  guest.resyncFrom(0, { ...update, to: 3 });
+  guest.resyncFrom(0, { ...update, setup: { ...setup, cheats: false } });
+  assert.equal(restored, 0);
+  guest.resyncFrom(0, update);
+  guest.resyncFrom(0, update);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restored, 1);
+} finally {
+  guest.close();
+}
+
+const host = new Lockstep(game, { session, me: 0 });
+try {
+  let reads = 0;
+  host.reportFor = { n: 9, peers: new Set([3]), got: new Map() };
+  host.saveMod = {
+    async unpackSave() {
+      reads++;
+      return { bad: 9, orders: [] };
+    }
+  };
+  await Promise.all([host.gotReport(3, {}), host.gotReport(3, {})]);
+  assert.equal(reads, 1);
+  assert.equal(host.reportFor.got.size, 1);
+} finally {
+  host.close();
+}
+console.log('match saves ok');

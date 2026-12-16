@@ -102,7 +102,7 @@ assert.deepEqual(
   cb.defender.orbital.map(o => o.gid),
   ['o:0', 'o:1']
 );
-const marker = { type: { name: 'Orbital_Special_Structure_Position' }, pos: [0, 0, 0], rot: [0, 0, 0] };
+const marker = { type: { name: 'Orbital_Special_Structure_Position', list: () => [] }, pos: [0, 0, 0], rot: [0, 0, 0] };
 const player = (f, human) => ({ human, faction: db.faction(f), reinforcements: [], aiPool: [] }),
   teams = [
     { players: [player(A, true)], spawnPoints: [] },

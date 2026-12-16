@@ -23,6 +23,11 @@ onmessage = async ({ data }) => {
     }
     postMessage({ id: data.id });
   } catch (e) {
+    // Release the exclusive file lock before the importer removes an unfinished archive.
+    try {
+      handle?.close();
+    } catch {}
+    handle = null;
     postMessage({
       id: data.id,
       error: (e && e.name === 'QuotaExceededError' ? 'QuotaExceededError: ' : '') + ((e && e.message) || String(e))

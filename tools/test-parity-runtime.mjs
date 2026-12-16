@@ -166,9 +166,7 @@ for (const u of [sd, cal, neb]) {
     f.x = fett.x + 40;
     f.y = fett.y + 40;
   }
-  ai.events.length = 0;
-  host.queueProximity(ai, ai.prox[0]);
-  const triggered = ai.events.map(ev => host.of(ev.params[1]));
+  const triggered = host.proximityHits(ai.prox[0]);
   for (const f of fighters) assert(triggered.includes(f), 'every fighter in range is reported');
   assert(fighters.length > 6, 'more than the old cap of six: ' + fighters.length);
   assert(!triggered.some(x => x && x.isSquad), 'space reports fighters, not their squadrons');
@@ -176,13 +174,13 @@ for (const u of [sd, cal, neb]) {
   const f0 = wrap(fighters[0]);
   assert(f0.Is_Category('Fighter'), 'a reported X-Wing is a fighter');
   assert.equal(f0.Get_Parent_Object(), wrap(sqs[0]), 'whose Get_Parent_Object is its squadron');
+  // The callbacks run when the script services its object (PumpEvents calls Object.Service_Wrapper).
   host.current = ai;
   try {
     assert.equal(vm.run('nearby_unit_count = 0 recent_enemy_units = {}', 'reset', ai.env), null);
-    for (const ev of ai.events) {
-      const r = vm.call(ai.env, 'Unit_Prox', ...ev.params);
-      assert(r.ok, 'Unit_Prox runs on a fighter: ' + r.error);
-    }
+    host.errors.delete(ai.name + ' (proximity)');
+    assert.equal(vm.run('Object.Service_Wrapper()', 'service', ai.env), null);
+    assert(!host.errors.has(ai.name + ' (proximity)'), 'Unit_Prox runs on a fighter: ' + host.errors.get(ai.name + ' (proximity)'));
   } finally {
     host.current = null;
   }

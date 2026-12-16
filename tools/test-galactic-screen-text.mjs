@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { GalacticStoryHost } from '../public/js/game/galacticstory.js';
 import { db } from '../public/js/gamedata.js';
 import { GalacticScreenText, wrapScreenText } from '../public/js/game/galacticscreentext.js';
 assert.deepEqual(
@@ -37,6 +38,7 @@ class Element {
     return { measureText: s => ({ width: s.length * 8, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2 }) };
   }
 }
+globalThis.innerWidth = 1024;
 globalThis.innerHeight = 768;
 globalThis.document = { body: new Element(), createElement: () => new Element() };
 const component = props => ({
@@ -53,11 +55,48 @@ const comps = new Map([
   ['TUTORIAL_TEXT_BACK', component({ Size: '512 14', Offset: '7 2', Color: '255 255 255 0' })]
 ]);
 const display = new GalacticScreenText({ overlayScale: () => 1, audio: { play() {} } }, comps);
+display.game.setup = { net: {} };
+display.game.story = { values: new Map([['date', 'Year 2']]) };
+display.show({ id: 'Year 1 report', textId: 'Year 1 report', duration: -1, valueName: 'date', suffix: ' report', teletype: false });
+display.show({ id: 'details', text: 'Local details', duration: -1, teletype: false });
+display.refreshValues();
+assert.deepEqual(display.rows.map(row => row.text), ['Year 2 report', 'Local details']);
+display.show({ id: 'Year 1 report', remove: true });
+assert.deepEqual(display.rows.map(row => row.text), ['Local details']);
+display.show({ id: 'details', remove: true });
+// The campaign calendar and the stage can advance on different network steps.
+const story = Object.create(GalacticStoryHost.prototype);
+story.game = display.game;
+story.game.setup.singlePlayerCampaign = true;
+story.current = { side: 'EMPIRE' };
+story.trackStoryValue(story.current, 'date', 'Year 2');
+story.trackStoryValue(story.current, 'stage', 2);
+const caption = 'Year 2 (Stage 2) - Normal';
+const line = { id: caption, text: caption, textId: caption, duration: -1, teletype: false };
+story.bindScreenValues(line);
+display.show(line);
+display.game.story.values.set('stage', 3);
+display.refreshValues();
+assert.equal(display.rows[0].text, 'Year 2 (Stage 3) - Normal');
+const saved = JSON.parse(JSON.stringify(display.snapshot()));
+display.removeAll();
+display.restore(saved);
+display.game.story.values.set('date', 'Year 3');
+display.game.story.values.set('stage', 4);
+display.refreshValues();
+assert.equal(display.rows[0].text, 'Year 3 (Stage 4) - Normal');
+display.show({ id: caption, remove: true });
+assert.equal(display.rows.length, 0);
+for (const label of ['Year 2 (Stage 22)', 'Year 2 (Stage 2) - 2 teams']) {
+  const ambiguous = { textId: label, text: label, duration: -1 };
+  story.bindScreenValues(ambiguous);
+  assert.equal(ambiguous.numberName, undefined);
+}
 display.show({ id: 'first', text: 'one', duration: -1, teletype: false });
 display.show({ id: 'second', text: 'two', duration: 2, teletype: false });
-assert.equal(display.rows[0].el.style.left, '5px');
-assert.equal(display.rows[0].el.style.top, '43px');
-assert.equal(display.rows[1].el.style.top, '54px');
+assert.equal(display.rows[0].el.style.left, '5.5px');
+assert.equal(display.rows[0].el.style.top, '43.5px');
+assert.equal(display.rows[1].el.style.top, '54.5px');
 assert(display.back.hidden);
 display.show({ id: 'first', text: 'replacement', duration: -1, teletype: false });
 assert.deepEqual(
@@ -69,12 +108,21 @@ assert.deepEqual(
   display.rows.map(r => r.id),
   ['first']
 );
-assert.equal(display.rows[0].el.style.top, '43px');
+assert.equal(display.rows[0].el.style.top, '43.5px');
 display.show({ id: 'first', remove: true });
 assert.equal(display.rows.length, 0);
 display.show({ id: 'First', text: 'uppercase', duration: -1, teletype: false });
 display.show({ id: 'first', remove: true });
 assert.equal(display.rows.length, 1);
+display.removeAll();
+// TR shows its "Era" header with the time "nil" (0): it must not take a row, even for one frame
+display.show({ id: 'Era', text: 'Era', duration: NaN, teletype: true });
+display.show({ id: 'date', text: 'date', duration: -1, teletype: false });
+assert.deepEqual(
+  display.rows.map(r => r.text),
+  ['date'],
+  'A timed text with no time left is not added'
+);
 display.removeAll();
 display.show({ id: 'typed', text: 'abcd\\nefgh', duration: -1, teletype: true });
 display.update(0.5);

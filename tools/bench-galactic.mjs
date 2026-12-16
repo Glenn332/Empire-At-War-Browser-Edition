@@ -34,6 +34,9 @@ if (!campaign) throw new Error('No campaign ' + name + ' (' + [...data.campaigns
 const galaxy = startingGalaxy(data, campaign);
 const game = {
   galaxy,
+  // Resolve all encounters without waiting for a player vote.
+  isHuman: () => false,
+  net: process.argv.includes('--lockstep') ? {} : null,
   me: galaxy.active,
   setup: { difficulty: 'hard' },
   paused: false,
@@ -153,6 +156,8 @@ const out = {
   campaign: name,
   fps,
   seconds,
+  recentBattles: game.battles.history.length,
+  hash: (await import('../public/js/game/galacticnet.js')).galaxyHash(game),
   fleets: galaxy.fleets.length,
   frames: frames.length,
   avg: +mean(sorted).toFixed(2),

@@ -17,9 +17,12 @@ globalThis.fetch = async input => {
   return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
 };
 const THREE = await import('../public/vendor/three/build/three.module.js');
-const { db, loadGameData } = await import('../public/js/gamedata.js');
+const { db, loadGameData, ObjType } = await import('../public/js/gamedata.js');
 await loadGameData();
 const S = await import('../public/js/game/sim.js');
+const { pathAt } = await import('../public/js/game/projflight.js');
+const { LaserBatch } = await import('../public/js/game/laser.js');
+const { SkyWar } = await import('../public/js/game/skywar.js');
 const { loadMap } = await import('../public/js/ted.js');
 const { preloadModels } = await import('../public/js/model.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
@@ -64,6 +67,9 @@ const map = await loadMap(
     .pop()
 );
 const used = [
+  'Krayt_Class_Destroyer',
+  'Underworld_Star_Base_3',
+  'MC30_Frigate',
   'Corellian_Corvette',
   'Star_Destroyer',
   'Calamari_Cruiser',
@@ -98,6 +104,106 @@ function battle(seed) {
 }
 
 const bolt = T('Proj_Ship_Turbolaser_Green');
+
+{
+  const { w: world, empire, rebel } = battle(70);
+  const shooter = world.spawn(T('Star_Destroyer'), empire, 0, 0);
+  const target = world.spawn(T('Corellian_Corvette'), rebel, 500, 0);
+  const beam = new ObjType('Projectile', 'Test_Beam');
+  beam.props.set('projectile_custom_render', ['1']);
+  beam.props.set('space_model_name', ['Bolt_G.alo']);
+  beam.props.set('projectile_laser_color', ['255, 0, 0, 255']);
+  assert.deepEqual(LaserBatch.lookOf(beam), { kite: false, u: 0, v: 0, size: 0.25, r: 1, g: 1, b: 1 });
+  const kite = new ObjType('Projectile', 'Test_Kite');
+  kite.props.set('projectile_custom_render', ['2']);
+  kite.props.set('projectile_texture_slot', ['3, 5']);
+  kite.props.set('projectile_laser_color', ['0, 255, 0, 255']);
+  const variant = new ObjType('Projectile', 'Test_Kite_Variant');
+  variant.parent = kite;
+  variant.props.set('projectile_width', ['2.5']);
+  variant.props.set('projectile_length', ['12']);
+  assert.deepEqual(LaserBatch.lookOf(variant), { kite: true, u: 3 / 8, v: 5 / 8, size: 0.125, r: 0, g: 1, b: 0 });
+  const sky = { looks: new Map() };
+  for (const [type, width, length] of [[beam, 1, 4], [kite, 1, 4], [variant, 2.5, 12]]) {
+    world.launch(type, shooter, target, null, 0, 0, 0, 'Damage_Default', new Map());
+    world.launchPoint(type, shooter, 0, 0, 0, target.x, target.y, target.z);
+    for (const shot of world.projectiles.slice(-2)) {
+      assert.equal(shot.def, type);
+      assert.equal(shot.width, width);
+      assert.equal(shot.length, length);
+    }
+    const look = SkyWar.prototype.look.call(sky, type);
+    assert.equal(look.wide, width);
+    assert.equal(look.long, length);
+  }
+  assert.equal(world.projectiles.length, 6);
+}
+
+for (const [type, name, frames] of [
+  ['Krayt_Class_Destroyer', 'HP_KRAYT_MEGAWEAPON_DAMAGE', 30],
+  ['Underworld_Star_Base_3', 'HP_UNDERWORLD_L3_STATION_MAIN_CANNON', 15]
+]) {
+  const { w: world, empire, rebel } = battle(41);
+  const ship = world.spawn(T(type), empire, 0, 0);
+  const target = world.spawn(T('Corellian_Corvette'), rebel, 1600, 0);
+  target.z = ship.z;
+  const cannon = ship.hardpoints.find(part => part.def.name.toUpperCase() === name);
+  cannon.target = target;
+  const sounds = [];
+  world.audio = { playFrom: (unit, sound) => sounds.push(sound) };
+  assert(world.fireHardpoint(ship, cannon));
+  assert.equal(world.projectiles.length, 0);
+  const origin = world.pendingShots[0].projectile.x;
+  ship.x -= 100;
+  const step = () => {
+    world.time += DT;
+    world.updateProjectiles(DT);
+  };
+  for (let frame = 1; frame < frames; frame++) step();
+  assert.equal(world.projectiles.length, 0, 'the plasma shot stays out of the battle view during charge');
+  assert.deepEqual(sounds, []);
+  world.launch(bolt, ship, target, null, 0, 0, ship.z, bolt.str('Damage_Type'), new Map());
+  step();
+  const [immediate, delayed] = world.projectiles;
+  assert.equal(delayed.def, cannon.proj);
+  assert(delayed.id > immediate.id, 'the battle view receives delayed shots in appearance order');
+  assert.equal(delayed.flown, 0);
+  assert.equal(delayed.x, origin, 'the firing position is fixed when the charge starts');
+  assert.deepEqual(sounds, [cannon.fireSfx]);
+  step();
+  near(delayed.flown, cannon.proj.num('Max_Speed'), 'the shot moves one frame after appearing');
+  assert.equal(sounds.length, 1);
+}
+
+{
+  const { w: world, rebel } = battle(42);
+  const ship = world.spawn(T('MC30_Frigate'), rebel, 30, -40, 0.72);
+  const ability = ship.abilityState('CLUSTER_BOMB');
+  assert.equal(ability.def.target, 'none');
+  assert.equal(world.useAbility(ship, 'CLUSTER_BOMB'), null);
+  assert.equal(world.projectiles.length, 12);
+  for (const [index, bomb] of world.projectiles.entries()) {
+    const angle = index * Math.PI / 6;
+    near(bomb.x, ship.x, 'bomb starts at the owner');
+    near(bomb.y, ship.y, 'bomb starts at the owner');
+    near(bomb.vx / Math.hypot(bomb.vx, bomb.vy), Math.cos(angle), 'world heading X');
+    near(bomb.vy / Math.hypot(bomb.vx, bomb.vy), Math.sin(angle), 'world heading Y');
+    assert.equal(bomb.fuse, 1.5);
+  }
+  const blasts = [];
+  world.areaDamage = (x, y, radius, damage) => blasts.push({ x, y, radius, damage });
+  for (let frame = 0; frame < 30; frame++) world.updateProjectiles(DT);
+  assert.equal(world.projectiles.length, 12, 'bombs fly past the aiming ring');
+  for (let frame = 30; frame < 45; frame++) world.updateProjectiles(DT);
+  assert.equal(world.projectiles.length, 0);
+  assert.equal(blasts.length, 12);
+  assert(blasts.every(blast => blast.radius === 150 && blast.damage === 150));
+  world.releaseClusterBombs(ship, T('Proj_Cluster_Bomb'), 1, 0.1);
+  for (let frame = 0; frame < 2; frame++) world.updateProjectiles(DT);
+  assert.equal(blasts.length, 12);
+  world.updateProjectiles(DT);
+  assert.equal(blasts.length, 13, 'a short fuse detonates before flight distance runs out');
+}
 
 {
   const { w, empire, rebel } = battle(1);
@@ -336,6 +442,65 @@ const bolt = T('Proj_Ship_Turbolaser_Green');
       /^Proj_Ship/i.test(t.name)
   );
   assert(homing, 'a homing ship missile');
+  {
+    const { w: world, empire, rebel } = battle(17);
+    const victory = T('Victory_Destroyer');
+    const mixed = new ObjType(victory.tag, 'Test_Mixed_Victory');
+    mixed.parent = victory;
+    mixed.props.set('spacebehavior', [victory.str('SpaceBehavior') + ', WEAPON']);
+    mixed.props.set('projectile_types', [homing.name]);
+    const ship = world.spawn(mixed, empire, 0, 0);
+    const target = world.spawn(T('Corellian_Corvette'), rebel, 300, 0);
+    const gun = ship.hardpoints.find(hardpoint => hardpoint.isWeapon && hardpoint.proj !== homing);
+    assert(gun, 'the ship still has its hardpoint guns');
+    assert.equal(ship.weapon?.proj, homing, 'the ship also has its own missile launcher');
+    ship.target = target;
+    ship.weapon.cooldown = 0;
+    for (const restriction of ['holdFire', 'cloaked']) {
+      ship[restriction] = true;
+      world.updateTurret(ship, DT);
+      world.updateTurret(ship, DT);
+      assert.equal(world.projectiles.length, 0, restriction + ' blocks the hull weapon');
+      ship[restriction] = false;
+    }
+    world.updateTurret(ship, DT);
+    world.updateTurret(ship, DT);
+    assert.equal(world.projectiles.length, 1);
+    assert.equal(world.projectiles[0].def, homing);
+    gun.target = target;
+    world.fireHardpoint(ship, gun);
+    assert.equal(world.projectiles[1].def, gun.proj);
+
+    // Turn the ship away from the target. Each tube points out from the hull and slightly up.
+    const rocket = new ObjType('Projectile', 'Test_Broadside_Rocket');
+    rocket.parent = homing;
+    rocket.props.set('projectile_category', ['ROCKET']);
+    rocket.props.set('projectile_rocket_straight_distance', ['100']);
+    rocket.props.set('projectile_rocket_curve_distance', ['800']);
+    rocket.props.set('projectile_max_flight_distance', ['2000']);
+    rocket.props.set('explode_when_reached_target_radius', ['Yes']);
+    ship.heading = Math.PI / 2;
+    ship.weapon.proj = rocket;
+    ship.weapon.range = 300;
+    ship.weapon.fixed = -1;
+    ship.weapon.muzzleIndex = 0;
+    ship.weapon.muzzles = [-1, 1].map(side => ({ x: 10, y: side * 20, z: 5, ax: 0, ay: side * 4, az: 3 }));
+    for (const side of [-1, 1]) {
+      world.fireUnitWeapon(ship, ship.weapon, target);
+      const shot = world.projectiles.at(-1);
+      near(shot.x, -side * 20, 'tube rotates with the ship');
+      near(shot.y, 10, 'tube stays on the hull');
+      const turn = {};
+      pathAt(turn, shot.path, shot.path.seg[0]);
+      near(turn.x, shot.x - side * 80, 'outward leg follows the normalized tube axis');
+      near(turn.z, shot.z + 60, 'launch preserves tube elevation');
+      const end = {};
+      pathAt(end, shot.path, shot.path.total);
+      near(end.x, shot.aim.x, 'rocket curves back to its target');
+      near(end.y, shot.aim.y, 'rocket reaches its aim point');
+      assert(shot.reach >= shot.path.total, 'the targeting range does not cut the curve short');
+    }
+  }
   const flight = (jam, atHound) => {
     const { w, empire, rebel, run } = battle(6);
     const hound = w.spawn(T('Houndstooth'), rebel, 0, 0);
@@ -375,6 +540,73 @@ const bolt = T('Proj_Ship_Turbolaser_Green');
   assert(reach < 700, 'a missile reaches a ship that is not jamming: ' + reach);
   const aside = flight(true, true).closest;
   assert(aside > 800, 'a jamming ship turns enemy missiles aside at its radius: ' + aside);
+}
+
+{
+  const { w: world, empire, rebel } = battle(71);
+  const bomber = world.spawn(T('Slave_I'), empire, 0, 0);
+  const explosions = [], sounds = [];
+  world.fx = { explosion: (...args) => explosions.push(args), flash: nothing };
+  world.audio = { play: sound => sounds.push(sound), playFrom: nothing, playFor: nothing, playAt: nothing };
+  assert.equal(world.useAbility(bomber, 'HARMONIC_BOMB', true), null);
+  const charge = world.projectiles[0];
+  assert.equal(charge.def, T('Proj_Harmonic_Bomb_Slave_I'));
+  assert.equal(charge.fuse, 1.5);
+  const origin = [charge.x, charge.y, charge.z];
+  const target = world.spawn(T('Star_Destroyer'), rebel, charge.x, charge.y);
+  target.z = charge.z;
+  const shield = target.shield;
+  for (let i = 0; i < 44; i++) world.updateProjectiles(DT);
+  assert.equal(world.projectiles[0], charge, 'an overlapping ship cannot trigger the charge early');
+  assert.deepEqual([charge.x, charge.y, charge.z], origin);
+  assert.equal(target.shield, shield);
+  world.updateProjectiles(DT);
+  assert.equal(world.projectiles.length, 0);
+  assert(target.shield < shield);
+  assert.deepEqual(explosions.map(event => event[5]), [S.particleFile('Harmonic_Bomb_Explosion_Slave_I')]);
+  assert.deepEqual(sounds, ['SFX_Sizemic_Detonation']);
+}
+
+{
+  const { w: world, empire, rebel } = battle(72);
+  const shooter = world.spawn(T('Star_Destroyer'), empire, 0, 0);
+  const victim = new ObjType('SpaceUnit', 'Test_Impact_Particles');
+  victim.parent = T('Corellian_Corvette');
+  victim.props.set('shield_hit_particles', ['Projectile_Shield_Absorb_Medium']);
+  victim.props.set('damage_hit_particles', ['Medium_Explosion_Space']);
+  const target = world.spawn(victim, rebel, 500, 0);
+  target.health = target.maxHealth = 10000;
+  const effects = [], sounds = [];
+  world.fx = {
+    hit: (...args) => effects.push(args[4]),
+    shieldHit: (...args) => effects.push(args[4]),
+    made: file => effects.push(file)
+  };
+  world.audio = { play: sound => sounds.push(sound), playFor: nothing };
+  world.onUnitHit = () => {};
+  world._hitters = [target];
+  world.strikeAlong = 1;
+  let blasts = 0;
+  world.areaDamage = () => blasts++;
+  function strike(projectile) {
+    effects.length = sounds.length = 0;
+    world.launch(projectile, shooter, target, null, 0, 0, 0, projectile.str('Damage_Type'), new Map());
+    const shot = world.projectiles.at(-1);
+    shot.blastRange = shot.blastDamage = 10;
+    world.shotStruck(shot, 0, 0, 0, 0);
+  }
+  strike(bolt);
+  assert.deepEqual(effects, ['Projectile_Shield_Absorb_Large', 'Projectile_Shield_Absorb_Medium'].map(S.particleFile));
+  assert.equal(blasts, 0, 'a completely absorbed hit cannot spread to other ships');
+  const slug = T('Proj_Hypervelocity_Gun');
+  strike(slug);
+  assert.deepEqual(effects, ['Small_Explosion_Space', 'Medium_Explosion_Space'].map(S.particleFile));
+  assert.deepEqual(sounds, ['SFX_Concussion_Missile_Detonation']);
+  assert.equal(blasts, 1);
+  target.armor = 'Armor_Station';
+  strike(slug);
+  assert.deepEqual(effects, ['Large_Dud', 'Medium_Explosion_Space'].map(S.particleFile));
+  assert.deepEqual(sounds, ['SFX_Small_Damage_Detonation']);
 }
 
 console.log('space hit damage: ok');

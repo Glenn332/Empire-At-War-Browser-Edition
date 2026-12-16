@@ -4,6 +4,18 @@ export function placeGalacticModel(root, planet) {
   root.scale.setScalar(planet.type.num('Scale_Factor', 1));
 }
 
+// Scale_Factor moves the attachment with its model. The emitter already
+// specifies its own spread, speed and particle size in world units.
+export function placeGalacticEmitter(frame, root, position) {
+  const matrix = root?.matrixWorld.elements;
+  frame.x = position.x;
+  frame.y = position.y;
+  frame.z = position.z;
+  frame.rot = matrix ? Math.atan2(matrix[1], matrix[0]) : 0;
+  frame.scale = 1;
+  frame.vx = frame.vy = 0;
+}
+
 export function renderGalacticScenes(renderer, camera, main, background, midground, midforeground) {
   const autoClear = renderer.autoClear,
     near = camera.near,

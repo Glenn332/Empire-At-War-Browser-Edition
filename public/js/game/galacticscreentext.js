@@ -1,9 +1,10 @@
 import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
-import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
+import { componentFont, loadComponentFont, paintNativeText, snapNativeTextNow } from '../nativefont.js';
 import { iconUrl } from '../icons.js';
 import { dialogFontPixels, dialogStaticText, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { languageRevision } from '../language.js';
+import { exactViewport } from './hud.js';
 const pair = s =>
   String(s || '')
     .trim()
@@ -67,22 +68,29 @@ export class GalacticScreenText {
     if (!id) return;
     const token = Symbol();
     this.requests.set(id, token);
-    const old = this.rows.filter(r => r.id === id);
-    for (const r of old) r.el.remove();
-    this.rows = this.rows.filter(r => r.id !== id);
-    if (request.remove) {
-      this.layout();
-      return;
-    }
-    const text = requestText(request);
-    const duration = request.duration === undefined ? 5 : Number.isFinite(+request.duration) ? +request.duration : 0;
-    const teletype = request.teletype !== false;
-    if (this.bitmap && !this.bitmap.has(text)) {
+    const text = request.remove ? '' : requestText(request);
+    // Text whose glyphs still have to be rasterised replaces the old rows once they are ready. Taking the old rows away
+    // first left a gap for a frame or more, and every line below jumped up and back when a script rewrote its lines.
+    if (!request.remove && this.bitmap && !this.bitmap.has(text)) {
       this.bitmap.ensure(text).then(() => {
         if (this.requests.get(id) === token) this.show(request, { silent, preserve });
       });
       return;
     }
+    for (const r of this.rows) if (r.id === id) r.el.remove();
+    this.rows = this.rows.filter(r => r.id !== id);
+    if (request.remove) {
+      this.layout();
+      return;
+    }
+    const duration = request.duration === undefined ? 5 : Number.isFinite(+request.duration) ? +request.duration : 0;
+    // A timed text with no time left is gone before it is drawn. TR shows its "Era" header with no time (the string
+    // "nil", read as 0): adding the row put it above the date line for one frame and every line below dropped a row.
+    if (duration !== -1 && (preserve?.duration ?? duration) <= 0) {
+      this.layout();
+      return;
+    }
+    const teletype = request.teletype !== false;
     const kind = String(request.kind || '').toUpperCase(),
       colorKey = { HINT: 'Hint_Text_Color', SYSTEM: 'System_Text_Color', TASK: 'Task_Text_Color' }[kind] || 'Speech_Text_Color';
     if (kind === 'HINT' && !silent) this.game.audio?.play('GUI_Text_Hint_SFX');
@@ -122,24 +130,47 @@ export class GalacticScreenText {
         preserve.progress = Math.max(0, preserve.progress - row.text.length);
         if (row.progress) row.last = this.clock;
       }
-      this.rows.push(row);
+      if (preserve?.position !== undefined) this.rows.splice(preserve.position + index, 0, row);
+      else this.rows.push(row);
       this.paint(row);
     }
     this.layout();
+    if (this.root.isConnected) snapNativeTextNow(this.root);
   }
 
   paint(row) {
     const text = row.teletype ? row.text.slice(0, Math.min(1023, Math.trunc(row.progress))) : row.text;
-    if (text !== row.shown) {
-      row.shown = text;
-      row.el.textContent = text;
-      if (this.bitmap)
-        paintNativeText(row.el, text, this.bitmap, {
-          scaleX: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
-          scaleY: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
-          top: row.el.style.color,
-          outline: yes(this.textComponent?.val('Text_Outline'))
-        });
+    if (text === row.shown) return false;
+    row.shown = text;
+    row.el.textContent = text;
+    if (this.bitmap)
+      paintNativeText(row.el, text, this.bitmap, {
+        scaleX: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
+        scaleY: this.pr / (this.textComponent?.num('Scale', 1) ?? 1),
+        top: row.el.style.color,
+        outline: yes(this.textComponent?.val('Text_Outline')),
+        quadScale: this.textComponent?.num('Scale', 1) ?? 1
+      });
+    return true;
+  }
+
+  refreshValues() {
+    const values = this.game.story?.values;
+    if (!values) return;
+    for (const row of this.rows) {
+      const request = row.request;
+      if (row.index || !request?.valueName) continue;
+      const value = values.get(request.valueName);
+      if (typeof value !== 'string') continue;
+      const number = request.numberName && values.get(request.numberName);
+      if (request.numberName && !Number.isSafeInteger(number)) continue;
+      const textId = value + (request.numberName ? request.separator + number : '') + request.suffix;
+      if (textId === request.textId) continue;
+      // Keep the original id so a later remove from the script still finds its line.
+      this.show({ ...request, textId }, {
+        silent: true,
+        preserve: { duration: -1, progress: Infinity, position: this.rows.indexOf(row) }
+      });
     }
   }
 
@@ -155,6 +186,7 @@ export class GalacticScreenText {
       return true;
     });
     const rate = db.constants.num('Text_Reveal_Rate', 120);
+    let revealed = null;
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
       if (!r.teletype || r.progress >= r.text.length) continue;
@@ -167,9 +199,11 @@ export class GalacticScreenText {
       r.progress = Math.min(r.text.length, r.progress + (this.clock - r.last) * rate);
       r.last = this.clock;
       if (Math.trunc(r.progress) > before) this.game.audio?.play(token(this.textComponent, 'Mouse_Over_SFX'));
-      this.paint(r);
+      if (this.paint(r)) (revealed ||= []).push(r.el);
     }
     if (changed) this.layout();
+    // a line growing letter by letter gets a new canvas each time: snap it before it is shown
+    if (revealed && this.root.isConnected) for (const el of revealed) snapNativeTextNow(el);
   }
 
   resize() {
@@ -228,10 +262,16 @@ export class GalacticScreenText {
     const size = pair(c?.val('Size')),
       step = size[1] || 14,
       fontScale = c?.num('Scale', 1) ?? 1;
-    const first = Math.floor(10 * scale) + 0.5,
-      pitch = Math.floor((10 + step) * scale) + 0.5 - first;
-    const x = Math.trunc(5 * scale) + (offset[0] || 0) * scale,
-      y = Math.trunc(first) - (offset[1] || 0) * scale;
+    // The engine rounds the rows in screen pixels from the real screen size, so the line pitch is worked out in
+    // device pixels: at 1369 px high the rows sit 20 px apart where rounding in CSS pixels gave 18.75. D3D9 then
+    // draws them half a pixel right and down.
+    const pr = this.pr,
+      { width: vw, height: vh } = exactViewport(),
+      device = Math.min(vw / 1024, vh / 768) * pr;
+    const first = Math.floor(10 * device) + 0.5,
+      pitch = (Math.floor((10 + step) * device) + 0.5 - first) / pr;
+    const x = (Math.trunc(5 * device) + (offset[0] || 0) * device + 0.5) / pr,
+      y = (Math.trunc(first) - (offset[1] || 0) * device + 0.5) / pr;
     const align = yes(c?.val('Right_Justified')) ? 'right' : yes(c?.val('Left_Justified')) ? 'left' : 'center';
     for (let i = 0; i < this.rows.length; i++) {
       const el = this.rows[i].el;
@@ -269,10 +309,12 @@ export class GalacticScreenText {
     const out = [];
     for (const row of this.rows) {
       if (row.index !== 0 || !row.request || (!row.indefinite && row.duration < 0.5)) continue;
-      const r = row.request,
-        request = { id: String(r.id) };
-      for (const k of [r.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind'])
-        if (r[k] !== undefined && typeof r[k] !== 'object') request[k] = r[k];
+      const source = row.request,
+        request = { id: String(source.id) };
+      const fields = [source.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind'];
+      if (source.valueName) fields.push('valueName', 'numberName', 'separator', 'suffix');
+      for (const field of fields)
+        if (source[field] !== undefined && typeof source[field] !== 'object') request[field] = source[field];
       out.push({ request, duration: row.indefinite ? -1 : +row.duration.toFixed(2) });
     }
     return out;

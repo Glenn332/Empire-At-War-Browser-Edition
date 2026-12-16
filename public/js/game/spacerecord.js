@@ -9,13 +9,14 @@ export const beamMessage = beam => [
   beam.color,
   beam.width,
   beam.bone,
-  beam.kind
+  beam.kind,
+  beam.age
 ];
 
-export function beamFromMessage(unitById, [from, to, color, width, bone, kind]) {
+export function beamFromMessage(unitById, [from, to, color, width, bone, kind, age = 0]) {
   const source = unitById.get(from),
     target = Array.isArray(to) ? { x: to[0], y: to[1], z: to[2] } : unitById.get(to);
-  return source && target ? { a: source, b: target, color, width, bone, kind, until: Infinity } : null;
+  return source && target ? { a: source, b: target, color, width, bone, kind, age, until: Infinity } : null;
 }
 
 // Deep equality for the plain values the props channel carries (numbers, strings, null and arrays
@@ -392,6 +393,7 @@ export class SpaceRecorder {
       g: p.g,
       b: p.b,
       missile: !!p.missile,
+      fuse: p.fuse,
       from: p.from ? p.from.id : 0
     });
   }

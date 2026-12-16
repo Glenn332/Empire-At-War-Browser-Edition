@@ -2,7 +2,17 @@ name = "sw-revival-lobby"
 main = "src/index.js"
 compatibility_date = "2026-09-01"
 
+[[ratelimits]]
+name = "REQUEST_LIMIT"
+namespace_id = "732471"
+simple = { limit = 120, period = 60 }
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 [vars]
+ROOM_LIMITS = "enforce"
 ALLOWED_ORIGINS = "https://nightly.playeaw.com,https://glenn332.github.io"
 
 [[durable_objects.bindings]]
@@ -30,7 +40,17 @@ name = "empire-at-war-browser-edition-lobby"
 routes = [{ pattern = "lobby.playeaw.com", custom_domain = true }]
 workers_dev = true
 
+[[env.production.ratelimits]]
+name = "REQUEST_LIMIT"
+namespace_id = "732472"
+simple = { limit = 120, period = 60 }
+
+[env.production.observability.logs]
+enabled = true
+invocation_logs = false
+
 [env.production.vars]
+ROOM_LIMITS = "observe"
 ALLOWED_ORIGINS = "https://playeaw.com,https://www.playeaw.com,https://empire-at-war-browser-edition.pages.dev,https://*.empire-at-war-browser-edition.pages.dev"
 
 [[env.production.durable_objects.bindings]]

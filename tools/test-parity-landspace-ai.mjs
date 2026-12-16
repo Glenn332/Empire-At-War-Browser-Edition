@@ -146,12 +146,23 @@ const P = (...types) => types.map(n => ['Parameter_Type', n]);
   const hq = structure(first('Empire_Command_Center', 'E_Ground_Barracks', 'Empire_Barracks'), 0, {
     base: true,
     side: 0,
-    pad: null,
+    pad: T('E_Ground_Barracks_Build_Pad'),
     options: []
   });
   w.units.push(hq);
   m = mindOf(w);
-  assert.equal(m.see('Variable_Self.TacticalBuiltStructureCount', [], null), 1, 'the base building is not a built pad');
+  const construction = w.sites[1].building;
+  const result = T(construction.uc.str('Tactical_Buildable_Constructed'));
+  const count = (...names) => m.see('Variable_Self.TacticalBuiltStructureCount', P(...names), null);
+  assert.equal(count(), 2, 'the turret and the processor being built count, the starting base does not');
+  assert.equal(count(construction.uc.name, result.name), 1, 'one construction matching both names counts once');
+  assert.equal(count(result.name), 1, 'the resource goal sees the processor before completion');
+  construction.side = 1;
+  assert.equal(count(result.name), 1, 'allied construction counts');
+  construction.side = 2;
+  assert.equal(count(result.name), 0, 'enemy construction is separate');
+  assert.equal(m.see('Variable_Enemy.TacticalBuiltStructureCount', P(result.name), null), 1);
+  construction.side = 0;
   assert.equal(m.see('Variable_Self.TacticalBuiltStructureCount', P(hq.type.name), null), 1, 'a type list still finds it');
   assert.equal(m.see('Variable_Self.TacticalBuiltStructureCount', P(aa.name), null), 1);
   assert.equal(m.see('Variable_Self.TacticalBuiltStructureCount', P(av.name), null), 0);
@@ -160,7 +171,66 @@ const P = (...types) => types.map(n => ['Parameter_Type', n]);
     m.see('Variable_Self.TacticalBuiltStructureCount', [], null) + m.see('Variable_Self.OpenBuildPadCount', [], null),
     'Build_Pad_Count is the pads, occupied or not'
   );
-  assert.equal(m.fn('BUILD_PAD_COUNT', null), 1, 'one turret pad built on, the mineral pad under construction');
+  const baseSlot = { base: true, side: 0, pad: hq.site.pad, options: [construction.uc] };
+  w.sites.push(baseSlot);
+  assert.equal(m.fn('BUILD_PAD_COUNT', null), 2, 'empty and occupied base slots do not inflate the field pad count');
+  assert.equal(m.see('Variable_Self.OpenBuildPadCount', P(baseSlot.pad.name), null), 1);
+  w.sites[1].building = null;
+  w.units.push(structure(result, 0, w.sites[1]));
+  m = mindOf(w);
+  assert.equal(count(result.name), 1, 'completion replaces the construction');
+  assert.equal(m.fn('BUILD_PAD_COUNT', null), 2);
+}
+
+// The skirmish tech plan needs a source of income even with enough money and troops.
+{
+  const world = makeWorld();
+  world.popOverride = 200;
+  world.squads = [];
+  world.credits[0] = 20000;
+  const commandCenter = T('Imperial_Command_Center');
+  const upgrade = buildsFor(commandCenter, 'Empire').find(type => type.bool('Tactical_Build_Increments_Tech_Level'));
+  assert(upgrade);
+  const headquarters = structure(commandCenter, 0, { base: true, pad: T('E_Ground_Barracks_Build_Pad') });
+  world.units.push(headquarters);
+  world.units.push(unit(T('Stormtrooper'), 0, { aiPower: 1000 }));
+  const desire = () => mindOf(world).desire('Tech_Upgrade_Emergency');
+  assert.equal(desire(), 0, 'credits alone do not bypass the refinery requirement');
+  const pad = T('Skirmish_Mineral_Processor_Pad');
+  const processor = buildsFor(pad, 'Empire')[0];
+  const site = { pad, point: { side: 0 }, building: { side: 0, uc: processor } };
+  world.sites.push(site);
+  assert(desire() > 0, 'construction enables the tech plan');
+  site.building = null;
+  assert.equal(desire(), 0, 'cancelled construction stops counting');
+  world.units.push(structure(T(processor.str('Tactical_Buildable_Constructed')), 0, site));
+  assert(desire() > 0, 'the completed processor keeps research available');
+  assert.equal(world.buy(headquarters, upgrade), null);
+  world.updateEconomy(world.queues[0].upgrades[0].left);
+  assert(world.owned[0].has(upgrade.name));
+  assert.equal(mindOf(world).see('Variable_Self.BaseLevel', [], null), 2);
+}
+
+// A structure and the site it occupies have separate lifetimes and Lua targets.
+{
+  const { LandGoals } = await import('../public/js/game/landgoals.js');
+  const { LandScripts } = await import('../public/js/game/landscripts.js');
+  const world = makeWorld();
+  const game = { world, factions: world.factions };
+  game.scripts = new LandScripts(game);
+  const goals = new LandGoals(game);
+  const site = { base: true, pad: T('E_Ground_Barracks_Build_Pad'), side: 0 };
+  const barracks = structure(T('E_Ground_Barracks'), 0, site);
+  const squad = new LandSquad(world, barracks.type, 0, { structure: true });
+  squad.members.push(barracks);
+  barracks.squad = squad;
+  const building = goals.thingOf(target.unit(barracks));
+  const pad = goals.thingOf(target.site(site));
+  assert.equal(building === squad, true, 'the structure goal targets the barracks');
+  assert.equal(pad.isSite, true);
+  squad.members.length = 0;
+  assert.equal(building.dead, true);
+  assert.equal(pad.dead, false, 'the build pad survives the structure');
 }
 
 // ---- BaseLevel in a battle for a planet is the ground base that stands

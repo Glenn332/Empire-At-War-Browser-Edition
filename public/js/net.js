@@ -1,12 +1,23 @@
+import { protectRoom } from './roompassword.js';
+import { RelayQueue } from './relayqueue.js';
 import { LOBBY } from './deploy.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const DIRECT_TIMEOUT = 8000;
 const PING_EVERY = 25000;
+const RENEW_AFTER = 12 * 60 * 60 * 1000;
 const PART = 20000,
   MAX_PARTS = 4000,
   MAX_OPEN_PARTS = 4,
   FAST_MAX = 15000;
+// what a host takes from one joiner: a joiner sends orders and now and then a desync report, never a whole game
+const PEER_MAX_PARTS = 1000,
+  PEER_OPEN_PARTS = 2;
+// what all of one sender's unfinished split messages may hold together (one largest message), and how long one may
+// sit without a new piece before it is dropped
+const PARTS_HELD = MAX_PARTS * PART,
+  PEER_PARTS_HELD = PEER_MAX_PARTS * PART,
+  PART_IDLE = 300000;
 // a gated host hears only 'hello' from a peer it has not admitted, and drops it if it isn't admitted in time
 const ADMIT_WAIT = 120000,
   PASSWORD_TRIES = 5;
@@ -14,7 +25,7 @@ const ADMIT_WAIT = 120000,
 const LOCAL = /^(localhost|127\.0\.0\.1)$/;
 let linkLobby;
 // a ?lobby= link picks the lobby server: on a local page that's development, anywhere else the player is
-// asked once, since that server sees their name and password and can feed them any game
+// asked once, since that server sees their name and can feed them any game
 export function lobbyFromLink() {
   if (linkLobby !== undefined) return linkLobby;
   linkLobby = null;
@@ -29,7 +40,7 @@ export function lobbyFromLink() {
   let ok = false;
   try {
     ok = confirm(
-      `This link uses another lobby server:\n\n${u.host}\n\nIt will see your player name and any game password you type. Use it?`
+      `This link uses another lobby server:\n\n${u.host}\n\nIt will see your player name and can control which game you join. Use it?`
     );
   } catch {}
   return (linkLobby = ok ? url : null);
@@ -52,8 +63,77 @@ export async function listGames() {
   return r.json();
 }
 
+// A player name from another player's page: at most 24 characters, without control, zero-width or text-direction
+// characters (they can make one name look like another's, or flip the text around it)
+const NAME_JUNK =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]/g;
+export const NAME_MAX = 24;
+export function cleanName(name, fallback = 'Player') {
+  return (
+    String(name ?? '')
+      .replace(NAME_JUNK, '')
+      .trim()
+      .slice(0, NAME_MAX)
+      .trim() || fallback
+  );
+}
+
+// The names in a game setup another page sent (the players' and the spectators'), cleaned the same way
+export function cleanSetupNames(setup) {
+  if (!setup || typeof setup !== 'object') return setup;
+  if (Array.isArray(setup.players))
+    for (const p of setup.players)
+      if (p && typeof p === 'object' && p.name !== undefined) p.name = cleanName(p.name, p.human ? 'Player' : '');
+  if (Array.isArray(setup.spectatorNames)) setup.spectatorNames = setup.spectatorNames.map(n => cleanName(n));
+  return setup;
+}
+
+// How often each sender may do something (a chat line, say): a burst, then a steady rate. Returns whether this one is
+// let through.
+export function rateGate(burst, perSecond) {
+  const left = new Map();
+  return key => {
+    const now = performance.now();
+    let b = left.get(key);
+    if (!b) left.set(key, (b = { n: burst, at: now }));
+    b.n = Math.min(burst, b.n + ((now - b.at) / 1000) * perSecond);
+    b.at = now;
+    if (left.size > 512) for (const [k, v] of left) if (v.n >= burst - 1 && k !== key) left.delete(k);
+    if (b.n < 1) return false;
+    b.n--;
+    return true;
+  };
+}
+// chat from other players: a few lines at once, then one every two seconds
+export const CHAT_BURST = 5,
+  CHAT_RATE = 0.5;
+
 export const newGameId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('');
+
+// The key that makes a game code this browser's: the lobby lets only the browser that first hosted a code host it again
+// (so an old invite link can't be taken over). Kept per code, newest 200.
+const OWNER_KEYS = 'swr.mpOwners';
+export function ownerKey(gameId, service = LOBBY) {
+  // A custom server never gets the owner key of a game on another service.
+  const keyName = service === LOBBY ? gameId : JSON.stringify([service, gameId]);
+  let keys = {};
+  try {
+    keys = JSON.parse(localStorage.getItem(OWNER_KEYS) || '{}') || {};
+  } catch {}
+  let key = keys[keyName];
+  if (typeof key !== 'string') {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
+    delete keys[keyName];
+    keys[keyName] = key;
+    const codes = Object.keys(keys);
+    for (const old of codes.slice(0, Math.max(0, codes.length - 200))) delete keys[old];
+    try {
+      localStorage.setItem(OWNER_KEYS, JSON.stringify(keys));
+    } catch {}
+  }
+  return key;
+}
 
 export function ticker(ms, fn) {
   let wk = null;
@@ -108,66 +188,100 @@ class Emitter {
   }
 }
 
+// One peer's link. Messages go through the lobby relay until a direct WebRTC link opens. Only the host offers a
+// direct link, and only to a peer it has let in (an ungated host lets everyone in at once): a peer that is still
+// knocking, or that gives the wrong password, never learns the host's address. A joiner only answers the host's
+// offer. If the direct link doesn't open in time, the two stay on the relay.
 class Link {
-  constructor(session, peer, initiator) {
+  constructor(session, peer, offer) {
     this.session = session;
     this.peer = peer;
-    this.mode = 'connecting';
-    this.queue = [];
-    this.pc = new RTCPeerConnection({ iceServers: STUN });
-    this.pc.onicecandidate = e => {
-      if (e.candidate) this.signal({ ice: e.candidate.toJSON() });
-    };
-    this.pc.onconnectionstatechange = () => {
-      const st = this.pc.connectionState;
-      if (st === 'failed' && this.mode === 'connecting') this.useRelay();
-      else if ((st === 'failed' || st === 'closed') && this.mode === 'direct') this.session.lost(this.peer);
-    };
-    if (initiator) {
-      this.attach(this.pc.createDataChannel('game', { ordered: true }));
-      this.attachFast(this.pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
-      this.pc
-        .createOffer()
-        .then(o => this.pc.setLocalDescription(o))
-        .then(() => this.signal({ sdp: this.pc.localDescription.toJSON() }))
-        .catch(() => this.useRelay());
-    } else {
-      this.pc.ondatachannel = e => (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel));
-    }
-    this.timer = setTimeout(() => {
-      if (this.mode === 'connecting') this.useRelay();
-    }, DIRECT_TIMEOUT);
+    this.mode = 'relay';
+    this.pc = null;
+    this.dc = null;
+    this.fast = null;
+    this.signals = Promise.resolve();
+    if (offer) this.offer();
   }
 
   signal(d) {
     this.session.out({ t: 'to', to: this.peer, d: { rtc: d } });
   }
 
-  async onSignal(d) {
-    try {
-      if (d.sdp) {
-        await this.pc.setRemoteDescription(d.sdp);
-        if (d.sdp.type === 'offer') {
-          await this.pc.setLocalDescription(await this.pc.createAnswer());
-          this.signal({ sdp: this.pc.localDescription.toJSON() });
-        }
-      } else if (d.ice) await this.pc.addIceCandidate(d.ice);
-    } catch (e) {
-      console.warn('[net] signal', e);
-    }
+  newPc() {
+    this.dropPc();
+    const pc = (this.pc = new RTCPeerConnection({ iceServers: STUN }));
+    pc.onicecandidate = e => {
+      if (e.candidate && this.pc === pc) this.signal({ ice: e.candidate.toJSON() });
+    };
+    pc.onconnectionstatechange = () => {
+      if (this.pc !== pc) return;
+      const st = pc.connectionState;
+      if (st !== 'failed' && st !== 'closed') return;
+      if (this.mode === 'direct') this.session.lost(this.peer);
+      else this.dropPc();
+    };
+    this.timer = setTimeout(() => {
+      if (this.pc === pc && this.mode !== 'direct') this.dropPc();
+    }, DIRECT_TIMEOUT);
+    return pc;
   }
 
-  attach(dc) {
+  dropPc() {
+    clearTimeout(this.timer);
+    const pc = this.pc;
+    this.pc = this.dc = this.fast = null;
+    try {
+      pc?.close();
+    } catch {}
+  }
+
+  // the host: offer this peer a direct link
+  offer() {
+    if (!this.session.host || this.mode !== 'relay' || this.pc) return;
+    const pc = this.newPc();
+    this.attach(pc.createDataChannel('game', { ordered: true }), pc);
+    this.attachFast(pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
+    pc.createOffer()
+      .then(o => pc.setLocalDescription(o))
+      .then(() => this.pc === pc && this.signal({ sdp: pc.localDescription.toJSON() }))
+      .catch(() => this.pc === pc && this.dropPc());
+  }
+
+  // signals are taken one at a time, in order: a candidate must not be added before the description it belongs to
+  onSignal(d) {
+    this.signals = this.signals.then(() => this.takeSignal(d)).catch(e => console.warn('[net] signal', e));
+  }
+
+  async takeSignal(d) {
+    if (this.mode === 'closed' || !d || typeof d !== 'object') return;
+    const sdp = d.sdp && typeof d.sdp === 'object' ? d.sdp : null;
+    if (sdp?.type === 'offer') {
+      if (this.session.host || this.mode === 'direct') return;
+      const pc = this.newPc();
+      pc.ondatachannel = e => (e.channel.label === 'fast' ? this.attachFast(e.channel) : this.attach(e.channel, pc));
+      await pc.setRemoteDescription(sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      if (this.pc === pc) this.signal({ sdp: pc.localDescription.toJSON() });
+    } else if (sdp?.type === 'answer') {
+      if (this.session.host && this.pc && this.pc.signalingState === 'have-local-offer') await this.pc.setRemoteDescription(sdp);
+    } else if (d.ice && this.pc) await this.pc.addIceCandidate(d.ice);
+  }
+
+  attach(dc, pc) {
     this.dc = dc;
     dc.onopen = () => {
-      if (this.mode !== 'relay') this.ready('direct');
+      if (this.pc !== pc || this.mode !== 'relay') return;
+      clearTimeout(this.timer);
+      this.mode = 'direct';
+      this.session.emit('link', this.peer, 'direct');
     };
     dc.onmessage = e => {
       const m = parse(e.data);
-      if (m !== undefined) this.session.receive(this.peer, m);
+      if (m !== undefined) this.session.receive(this.peer, m, e.data.length);
     };
     dc.onclose = () => {
-      if (this.mode === 'direct') this.session.lost(this.peer);
+      if (this.dc === dc && this.mode === 'direct') this.session.lost(this.peer);
     };
   }
 
@@ -175,7 +289,7 @@ class Link {
     this.fast = dc;
     dc.onmessage = e => {
       const m = parse(e.data);
-      if (m !== undefined) this.session.receive(this.peer, m);
+      if (m !== undefined) this.session.receive(this.peer, m, e.data.length);
     };
   }
 
@@ -185,72 +299,74 @@ class Link {
     else this.send(msg);
   }
 
-  useRelay() {
-    if (this.mode !== 'connecting') return;
-    this.session.out({ t: 'to', to: this.peer, d: { relay: true } });
-    this.ready('relay');
-  }
-
+  // the other side can't keep a direct link: both go on over the relay
   forceRelay() {
-    if (this.mode === 'connecting') return this.ready('relay');
-    if (this.mode !== 'direct') return;
+    const was = this.mode;
+    this.dropPc();
+    if (was !== 'direct') return;
     this.mode = 'relay';
-    try {
-      this.pc.close();
-    } catch {}
     this.session.emit('link', this.peer, 'relay');
   }
 
-  ready(mode) {
-    if (this.mode !== 'connecting') return;
-    clearTimeout(this.timer);
-    this.mode = mode;
-    if (mode === 'relay')
-      try {
-        this.pc.close();
-      } catch {}
-    for (const m of this.queue) this.send(m);
-    this.queue = [];
-    this.session.emit('link', this.peer, mode);
-  }
-
   send(msg) {
-    if (this.mode === 'connecting') {
-      this.queue.push(msg);
-      return;
-    }
-    const s = JSON.stringify(msg);
-    if (s.length <= PART) {
-      this.sendText(s);
-      return;
-    }
-    const id = ++this.session.parts,
-      n = Math.ceil(s.length / PART);
-    for (let i = 0; i < n; i++) this.sendText(JSON.stringify({ _part: id, i, n, s: s.slice(i * PART, (i + 1) * PART) }));
+    if (this.mode === 'closed') return;
+    this.sendEncoded(JSON.stringify(msg));
   }
 
-  sendText(s) {
-    if (this.mode === 'direct' && this.dc?.readyState === 'open') this.dc.send(s);
-    else this.session.out({ t: 'to', to: this.peer, d: { m: s } });
+  sendEncoded(text) {
+    if (text.length <= PART) return this.sendText(text);
+    const id = ++this.session.parts;
+    const count = Math.ceil(text.length / PART);
+    for (let i = 0; i < count; i++) this.sendText(JSON.stringify({ _part: id, i, n: count, s: text.slice(i * PART, (i + 1) * PART) }));
+  }
+
+  sendText(text) {
+    if (this.mode === 'closed') return;
+    if (this.mode === 'direct' && this.dc?.readyState === 'open' && !this.session.transfers.has(this.peer)) this.dc.send(text);
+    else this.session.transfers.send(this.peer, text);
   }
 
   close() {
-    clearTimeout(this.timer);
-    try {
-      this.dc?.close();
-      this.pc.close();
-    } catch {}
+    this.dropPc();
     this.mode = 'closed';
   }
   direct() {
-    return this.mode === 'direct' && this.dc?.readyState === 'open' && this.pc.connectionState === 'connected';
+    return this.mode === 'direct' && this.dc?.readyState === 'open' && this.pc?.connectionState === 'connected';
   }
 }
 
 export class NetSession extends Emitter {
+  #access = null;
+  #token = null;
+
+  async protect(gameId, password) {
+    if (password) this.#access = await protectRoom(gameId, password);
+  }
+
+  get locked() {
+    return !!this.#access;
+  }
+
+  passwordAccepted(peer, message) {
+    if (!this.#access || this.admitted.has(peer)) return true;
+    if ((this.tries.get(peer) || 0) >= PASSWORD_TRIES) return false;
+    if (this.#access.waiting(peer) && message.proof === undefined) {
+      this.#access.forget(peer);
+      this.askPassword(peer, true);
+      return false;
+    }
+    const result = this.#access.check(peer, message);
+    if (result.accepted) return true;
+    if (result.challenge) this.send(peer, { k: 'challenge', response: result.challenge });
+    else this.askPassword(peer, message.login !== undefined || message.proof !== undefined);
+    return false;
+  }
+
   constructor() {
     super();
     this.links = new Map();
+    this.transfers = new RelayQueue(this);
+    this.relayGroups = false;
     this.id = null;
     this.host = false;
     this.parts = 0;
@@ -263,7 +379,13 @@ export class NetSession extends Emitter {
   connect(gameId, { host, name, gated = false }) {
     this.host = !!host;
     this.gated = this.host && !!gated;
+    if (typeof gameId !== 'string' || !/^[A-Za-z0-9_-]{6,32}$/.test(gameId)) throw new Error('Invalid game code.');
     this.gameId = gameId;
+    this.service = lobbyUrl();
+    const endpoint = new URL(this.service);
+    if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && LOCAL.test(endpoint.hostname)))
+      throw new Error('Multiplayer requires a secure lobby connection.');
+    if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error('Invalid lobby address.');
     this.name = name || 'Player';
     this.outbox = [];
     this.onHide = () => this.close();
@@ -272,29 +394,47 @@ export class NetSession extends Emitter {
   }
 
   open(resolve = null, reject = null) {
-    const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
-    const url =
-      base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
-    const ws = (this.ws = new WebSocket(url));
-    ws.onmessage = e => {
-      const msg = JSON.parse(e.data);
-      if (msg.t === 'welcome') {
+    const base = this.service.replace(/^http/, 'ws') + '/session/' + this.gameId + '?name=' + encodeURIComponent(this.name);
+    const role = this.#token ? '&resume=' + this.id : this.host ? '&role=host' : '&role=join';
+    const socket = (this.ws = new WebSocket(base + role));
+    this.connected = false;
+    socket.onopen = () => {
+      if (this.ws !== socket || this.closing) return;
+      if (this.#token) socket.send(JSON.stringify({ t: 'credentials', token: this.#token }));
+      else if (this.host) socket.send(JSON.stringify({ t: 'credentials', owner: ownerKey(this.gameId, this.service), gated: this.gated }));
+    };
+    socket.onmessage = event => {
+      if (this.ws !== socket || this.closing) return;
+      const msg = parse(event.data);
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'welcome' && !this.connected) {
         const first = this.id === null;
+        this.connected = true;
         this.id = msg.id;
-        this.token = msg.token;
+        this.relayGroups = this.host && msg.relayGroups === true;
+        this.#token = msg.token;
         this.retries = 0;
         this.ping?.stop();
-        this.ping = ticker(PING_EVERY, () => ws.readyState === 1 && ws.send('{"t":"ping"}'));
-        for (const m of this.outbox.splice(0)) ws.send(JSON.stringify(m));
+        this.renewAt = Date.now() + RENEW_AFTER;
+        this.ping = ticker(PING_EVERY, () => {
+          if (socket.readyState !== 1) return;
+          socket.send(Date.now() >= this.renewAt ? '{"t":"renew"}' : '{"t":"ping"}');
+        });
+        for (const message of this.outbox.splice(0)) socket.send(JSON.stringify(message));
+        this.transfers.flush();
         if (first) {
-          if (!this.host) this.links.set(0, new Link(this, 0, true));
+          if (!this.host) this.links.set(0, new Link(this, 0, false));
           this.emit('open', this.id);
           resolve?.(this.id);
         } else this.emit('back');
-      } else this.control(msg);
+      } else if (this.connected && msg.t === 'renewed') {
+        this.#token = msg.token;
+        this.renewAt = Date.now() + RENEW_AFTER;
+      } else if (this.connected) this.control(msg);
     };
-    ws.onclose = e => {
-      if (this.ws !== ws) return;
+    socket.onclose = e => {
+      if (this.ws !== socket) return;
+      this.connected = false;
       this.ping?.stop();
       this.ping = null;
       if (this.id === null) {
@@ -302,7 +442,12 @@ export class NetSession extends Emitter {
         return;
       }
       if (this.closing) return;
-      if (e.code === 4004 || e.code === 4000 || e.code === 4003) {
+      if (e.code === 4012) {
+        this.close();
+        this.emit('closed', 'Multiplayer relay capacity exceeded');
+        return;
+      }
+      if (e.code === 4004 || e.code === 4000 || e.code === 4003 || e.code === 4005) {
         this.roomGone();
         return;
       }
@@ -312,11 +457,11 @@ export class NetSession extends Emitter {
         if (!this.closing) this.open();
       }, wait);
     };
-    ws.onerror = () => {};
+    socket.onerror = () => {};
   }
 
   out(m) {
-    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
+    if (this.connected && this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
     else if (this.outbox) this.outbox.push(m);
   }
 
@@ -327,12 +472,13 @@ export class NetSession extends Emitter {
       return;
     }
     this.closing = true;
+    this.transfers.clear();
     this.emit('closed', 'host left');
   }
 
   control(msg) {
     if (msg.t === 'join' && this.host) {
-      this.links.set(msg.id, new Link(this, msg.id, false));
+      this.links.set(msg.id, new Link(this, msg.id, !this.gated));
       if (this.gated)
         this.waits.set(
           msg.id,
@@ -347,39 +493,61 @@ export class NetSession extends Emitter {
       const link = this.links.get(msg.from),
         d = msg.d || {};
       if (!link) return;
-      if (d.rtc) link.onSignal(d.rtc);
-      else if (d.relay) link.forceRelay();
+      // a gated host talks about a direct link only with peers it let in: its address stays hidden from the rest
+      if (d.rtc) {
+        if (!this.gated || this.admitted.has(msg.from)) link.onSignal(d.rtc);
+      } else if (d.relay) link.forceRelay();
       else if (typeof d.m === 'string') {
         const m = parse(d.m);
-        if (m !== undefined) this.receive(msg.from, m);
+        if (m !== undefined) this.receive(msg.from, m, d.m.length);
       }
     }
   }
 
-  receive(from, msg) {
+  receive(from, msg, wireLength) {
     if (this.gated && !this.admitted.has(from) && (!msg || msg._part !== undefined || msg.k !== 'hello')) return;
     if (msg && msg._part !== undefined) {
       // a peer's split message: bound its size and how many are open at once, so a bad peer can't eat memory
       const n = msg.n,
         key = from + ':' + msg._part;
       const i = msg.i;
-      if (!Number.isInteger(n) || n < 2 || n > MAX_PARTS || !Number.isInteger(i) || i < 0 || i >= n) return;
+      const most = this.host ? PEER_MAX_PARTS : MAX_PARTS;
+      if (!Number.isInteger(n) || n < 2 || n > most || !Number.isInteger(i) || i < 0 || i >= n) return;
       if (typeof msg.s !== 'string' || msg.s.length > PART) return;
+      const now = Date.now(),
+        mine = k => k.startsWith(from + ':');
+      for (const [k, v] of this.pieces) if (mine(k) && now - v.at > PART_IDLE) this.pieces.delete(k);
       let got = this.pieces.get(key);
       if (!got) {
-        const open = [...this.pieces.keys()].filter(k => k.startsWith(from + ':'));
-        if (open.length >= MAX_OPEN_PARTS) this.pieces.delete(open[0]);
-        this.pieces.set(key, (got = { n, have: 0, s: new Array(n) }));
+        const open = [...this.pieces.keys()].filter(mine);
+        if (open.length >= (this.host ? PEER_OPEN_PARTS : MAX_OPEN_PARTS)) this.pieces.delete(open[0]);
+        this.pieces.set(key, (got = { n, have: 0, size: 0, at: now, s: new Array(n) }));
       }
       // each piece once, by its index: a repeated or out-of-range piece can't grow the buffer
       if (got.n !== n || got.s[i] !== undefined) return;
+      // all of this sender's unfinished messages together stay within one largest message: the oldest go first
+      const budget = this.host ? PEER_PARTS_HELD : PARTS_HELD;
+      let held = msg.s.length;
+      for (const [k, v] of this.pieces) if (mine(k)) held += v.size;
+      for (const k of [...this.pieces.keys()].filter(k => mine(k) && k !== key)) {
+        if (held <= budget) break;
+        held -= this.pieces.get(k).size;
+        this.pieces.delete(k);
+      }
+      if (held > budget) {
+        this.pieces.delete(key);
+        return;
+      }
       got.s[i] = msg.s;
+      got.size += msg.s.length;
+      got.at = now;
       if (++got.have < n) return;
       this.pieces.delete(key);
+      wireLength = got.size;
       msg = parse(got.s.join(''));
       if (msg === undefined) return;
     }
-    this.emit('message', from, msg);
+    this.emit('message', from, msg, wireLength);
   }
 
   lost(peer) {
@@ -387,8 +555,11 @@ export class NetSession extends Emitter {
     if (!link) return;
     link.close();
     this.links.delete(peer);
+    this.transfers.remove(peer);
+    for (const key of this.pieces.keys()) if (key.startsWith(peer + ':')) this.pieces.delete(key);
     this.admitted.delete(peer);
     this.tries.delete(peer);
+    this.#access?.forget(peer);
     clearTimeout(this.waits.get(peer));
     this.waits.delete(peer);
     if (this.host) this.emit('leave', peer);
@@ -404,22 +575,39 @@ export class NetSession extends Emitter {
   sendFast(peer, msg) {
     this.links.get(peer)?.sendFast(msg);
   }
-  broadcast(msg, except = null) {
-    for (const [p, l] of this.links) if (p !== except && (!this.gated || this.admitted.has(p))) l.send(msg);
+  broadcast(message, except = null) {
+    // Only group live relay links. A queued transfer must finish before the next order for that peer.
+    const group = this.relayGroups && this.connected && this.ws?.readyState === 1;
+    let text, recipients;
+    for (const [peer, link] of this.links) {
+      if (peer === except || (this.gated && !this.admitted.has(peer)) || link.mode === 'closed') continue;
+      if (!group) {
+        link.send(message);
+        continue;
+      }
+      text ??= JSON.stringify(message);
+      if (text.length <= PART && link.mode === 'relay' && !this.transfers.has(peer)) {
+        (recipients ||= []).push(peer);
+      } else link.sendEncoded(text);
+    }
+    if (recipients) this.out({ t: 'to', to: recipients.length === 1 ? recipients[0] : recipients, d: { m: text } });
   }
 
   // the host let this peer in (right game, right password, a seat): from now on it hears and is heard
   admit(peer) {
     if (!this.links.has(peer)) return;
+    if (this.gated) this.out({ t: 'admit', id: peer });
+    this.#access?.forget(peer);
     this.admitted.add(peer);
     clearTimeout(this.waits.get(peer));
     this.waits.delete(peer);
+    this.links.get(peer).offer();
   }
 
   askPassword(peer, wrong) {
-    const n = (this.tries.get(peer) || 0) + (wrong ? 1 : 0);
-    this.tries.set(peer, n);
-    if (n < PASSWORD_TRIES) return this.send(peer, { k: 'password', wrong });
+    const attempts = (this.tries.get(peer) || 0) + (wrong ? 1 : 0);
+    this.tries.set(peer, attempts);
+    if (attempts < PASSWORD_TRIES) return this.send(peer, { k: 'password', wrong });
     this.send(peer, { k: 'refuse', why: 'The password was wrong too many times.' });
     setTimeout(() => this.kick(peer), 300);
   }
@@ -430,7 +618,7 @@ export class NetSession extends Emitter {
   }
 
   setListing(meta) {
-    this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ t: 'meta', meta }));
+    if (this.connected && this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'meta', meta }));
   }
 
   kick(peer) {
@@ -446,6 +634,8 @@ export class NetSession extends Emitter {
   }
 
   close() {
+    this.#access = null;
+    this.#token = null;
     if (this.closing && !this.links.size) return;
     this.closing = true;
     this.ping?.stop();
@@ -453,6 +643,8 @@ export class NetSession extends Emitter {
     if (this.onHide) removeEventListener('pagehide', this.onHide);
     for (const l of this.links.values()) l.close();
     this.links.clear();
+    this.transfers.clear();
+    this.pieces.clear();
     for (const t of this.waits.values()) clearTimeout(t);
     this.waits.clear();
     try {

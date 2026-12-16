@@ -29,7 +29,7 @@ const countable = planet =>
 export function sabotagePrice(ability, planet, structure, tutorial = false) {
   if (tutorial) return structure.type.num('Tutorial_Sabotage_Cost_Credits', 0) || structure.type.num('Sabotage_Cost_Credits', 0);
   const base = structure.type.num('Sabotage_Cost_Credits', 0);
-  return base > 0 ? round(ability.num('Sabotage_Cost_Increase_Factor', 2) ** (planet.sabotageCount || 0) * base) : -1;
+  return base > 0 ? round(Math.pow(ability.num('Sabotage_Cost_Increase_Factor', 2), planet.sabotageCount || 0) * base) : -1;
 }
 
 export function sabotageOptions(ability, planet, owner) {

@@ -1,4 +1,5 @@
 import { inApp, topFrame } from './platform.js';
+import { lockMouse } from './rawmouse.js';
 const VIRTUAL = 1;
 const MOUSE_TYPES = [
   'pointermove',
@@ -232,10 +233,7 @@ if (typeof window !== 'undefined')
 
 function lock() {
   if (trap.locked || !fullscreenCapture() || !ownFullscreen() || document.pointerLockElement || inApp()) return;
-  try {
-    const p = document.documentElement.requestPointerLock();
-    if (p && p.catch) p.catch(() => {});
-  } catch {}
+  lockMouse(document.documentElement);
 }
 
 function locked(now) {

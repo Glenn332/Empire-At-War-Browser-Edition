@@ -1,8 +1,10 @@
+import { helloRefusal } from './mathcheck.js';
 import { db, factionColor } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { contentNow } from '../content.js';
 import { listingContent, listLocalPref } from './lobbycontent.js';
 import { loadMap, mapTitle, mapHeader, loadMapPreview } from '../ted.js';
+import { validMatchSetup } from './matchdata.js';
 import { PALETTE } from './slotrows.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, seedBar, dynamicTurn, shareDynamicMap } from './dynamicmap.js';
 import {
@@ -18,7 +20,11 @@ import {
   entryPoints
 } from './instantbattle.js';
 import { SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 import { paintCrest } from './spectator.js';
+
+// chat lines from each joiner, a few at once and then one every two seconds
+const chatGate = rateGate(CHAT_BURST, CHAT_RATE);
 
 const KEY = 'swr-instant-setup';
 const AI_KINDS = [
@@ -191,7 +197,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     host: mp.name,
     map: st.mapFile,
     mode: 'instant',
-    locked: !!mp.password,
+    locked: mp.session.locked,
     players: humans().length,
     slots: players.filter(p => p.kind === 'human' || p.kind === 'open').length,
     version: mp.version,
@@ -1018,7 +1024,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     used.forEach((team, k) => (byTeam[team] = teamFactions[k]));
     for (let t = 0; t < byTeam.length; t++) byTeam[t] ||= teamFactions[0];
     const stagingState = { type: 'space', name: mp.gameName, mapFile: st.mapFile, teamFactions: byTeam, credits: 0, popCap: 0, fog: st.fog, preBuilt: true, hotjoin: true };
-    return { seats, version: mp.version, data: mp.data, password: mp.password || '', st: stagingState, meta: mp.kind !== 'lan' ? listingMeta() : null };
+    return { seats, version: mp.version, data: mp.data, st: stagingState, meta: mp.kind !== 'lan' ? listingMeta() : null };
   }
 
   if (net && host) {
@@ -1027,17 +1033,15 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         const i = players.findIndex(p => p.kind === 'human' && p.peer === from),
           s = players[i];
         if (m.k === 'hello') {
-          if (m.version !== mp.version || m.data !== mp.data) {
-            net.send(from, { k: 'refuse', why: "Your game version or game data differs from the host's." });
+          const refusal = helloRefusal(m, mp.data, mp.version);
+          if (refusal) {
+            net.send(from, { k: 'refuse', why: refusal });
             setTimeout(() => net.kick(from), 300);
             return;
           }
-          if (mp.password && m.password !== mp.password) {
-            net.askPassword(from, m.password !== undefined);
-            return;
-          }
+          if (!net.passwordAccepted(from, m)) return;
           if (s) return;
-          const who = String(m.name || 'Player').slice(0, 24);
+          const who = cleanName(m.name);
           const slot = players.find(p => p.kind === 'open' && p.was === who) || players.find(p => p.kind === 'open');
           if (!slot) {
             net.send(from, { k: 'refuse', why: 'The game is full.' });
@@ -1070,7 +1074,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
           s.ready = !!m.on && (s.army.length > 0 || watching(s));
           publish();
           draw();
-        } else if (m.k === 'chat') {
+        } else if (m.k === 'chat' && chatGate(from)) {
           const text = String(m.text || '').slice(0, 200);
           if (text) {
             say(s.name, text);
@@ -1095,13 +1099,16 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   } else if (net) {
     offs.push(
       net.on('message', (from, m) => {
+        if (from !== 0) return;
         if (m.k === 'state' && m.ib) {
           Object.assign(st, m.ib.st);
-          players = m.ib.players;
+          players = Array.isArray(m.ib.players) ? m.ib.players : [];
+          for (const p of players) if (p && typeof p === 'object') for (const k of ['name', 'was']) if (p[k]) p[k] = cleanName(p[k], '');
           draw();
-        } else if (m.k === 'chat') say(m.name, m.text);
+        } else if (m.k === 'chat') say(cleanName(m.name, ''), m.text);
         else if (m.k === 'refuse') close(false, m.why);
         else if (m.k === 'start' && m.setup && players.find(mine)?.ready) {
+          if (!validMatchSetup(m.setup, false, null, net.id) || m.setup.type !== 'instant') return close(false, 'Invalid instant battle settings.');
           close(true);
           audio?.unlock?.();
           start(m.setup);

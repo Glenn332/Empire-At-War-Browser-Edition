@@ -1,3 +1,9 @@
+// Squadron health belongs to the icon. Other units use the selection bar or an individual mouse-over bar.
+export function showsHealthBar(unit, selected, hovered, hasIcon = false) {
+  if (unit.isSquad) return hasIcon;
+  return selected ? !unit.type?.bool('GUI_Hide_Health_Bar') : hovered;
+}
+
 // Width in pixels of the bar floating over a space unit. `radius` is the hull's
 // on-screen radius; `icon` is the bar width under a unit icon (0 when none is drawn).
 // Squadrons keep the icon-wide bar, ships with an icon never get a bar narrower than it.

@@ -142,7 +142,7 @@ function gather(W) {
     b.path = u.path;
     b.side = u.side;
     b.v = u.v || 0;
-    b.max = u.rooted || u.stunUntil > W.time ? 0 : (u.squad.formSpeed ? Math.min(u.speed, u.squad.formSpeed.v) : u.speed) * W.paceOf(u);
+    b.max = u.rooted || u.suspended || u.stunUntil > W.time ? 0 : (u.squad.formSpeed ? Math.min(u.speed, u.squad.formSpeed.v) : u.speed) * W.paceOf(u);
     b.min = b.max * Math.min(1, (u.minFrac ??= u.type.num('Min_Speed', 0) / (u.type.num('Max_Speed', 0) || 1)));
     b.moving = b.path.length > 0 && b.max > 0;
     b.need = u.need || 2;
@@ -1079,7 +1079,7 @@ export function terrainRound(W, u, to, hx, hy, team) {
 
 function busy(b) {
   const u = unitOf(b);
-  return !u || !!u.structure || !!u.rooted || !!u.inside || !!u.setup || !!(u.needsDeploy && u.deployed);
+  return !u || !!u.structure || !!u.rooted || !!u.suspended || !!u.inside || !!u.setup || !!(u.needsDeploy && u.deployed);
 }
 
 function standAside(W, mover, b, bodies) {
@@ -1345,7 +1345,7 @@ function targetOf(b) {
 function cannotMove(b) {
   const u = unitOf(b);
   if (b.q && (b.q.busy || b.q.pending)) return true;
-  return !u || !!u.rooted || !!u.setup || !!(u.needsDeploy && u.deployed) || !(b.max > 0);
+  return !u || !!u.rooted || !!u.suspended || !!u.setup || !!(u.needsDeploy && u.deployed) || !(b.max > 0);
 }
 
 function awayHeading(M, O) {

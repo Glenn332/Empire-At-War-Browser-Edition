@@ -29,7 +29,7 @@ const planet = (owner, over = {}) => ({
   owner,
   groundStructures: [],
   orbitalStructures: [],
-  garrison: [{ owner, type: { num: () => 0, bool: () => false, sub: () => [] } }],
+  garrison: [{ owner, type: { num: () => 0, bool: () => false, sub: () => [], list: () => [] } }],
   station: null,
   spaceLevel: 0,
   ...over

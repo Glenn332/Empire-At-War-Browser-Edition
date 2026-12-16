@@ -54,8 +54,10 @@ export class LaserBatch {
           vec2 sd = B.xy / max(-B.z, 1e-3) - A.xy / max(-A.z, 1e-3); float sl = length(sd);
           if (sl < 1e-6) { sd = B.xy - A.xy; sl = length(sd); }
           vec3 p = vec3(sl > 1e-6 ? vec2(-sd.y, sd.x) / sl : vec2(1.0, 0.0), 0.0);
+          // the rounded ends reach out along the bolt as seen on screen, so a climbing or diving bolt keeps full ends
+          vec3 cap = sl > 1e-6 ? vec3(-sd / sl, 0.0) : f;
           int c = int(position.x + 0.5);
-          vec3 P = c == 0 ? A + f * s : c == 1 ? A + p * s : c == 2 ? A - p * s : c == 3 ? B + p * s : c == 4 ? B - p * s : B - f * s;
+          vec3 P = c == 0 ? A + cap * s : c == 1 ? A + p * s : c == 2 ? A - p * s : c == 3 ? B + p * s : c == 4 ? B - p * s : B - cap * s;
           vec2 uv = c == 0 ? vec2(1.0, 0.0) : c == 1 ? vec2(0.5, 0.0) : c == 2 ? vec2(1.0, 0.5) : c == 3 ? vec2(0.0, 0.5) : c == 4 ? vec2(0.5, 1.0) : vec2(0.0, 1.0);
           vUv = cell.xy + uv * cell.z;
           gl_Position = projectionMatrix * vec4(P, 1.0); }`;
@@ -84,19 +86,29 @@ export class LaserBatch {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
   }
-  static lookOf(P) {
-    if (P._laser) return P._laser;
-    const file = P.str('Space_Model_Name') || P.str('Land_Model_Name'),
-      kite = P.num('Projectile_Custom_Render', 0) === 2;
-    const slot = P.has('Projectile_Texture_Slot')
-      ? P.list('Projectile_Texture_Slot').map(Number)
-      : P.has('Projectile_Laser_Color')
-        ? [2, 0]
-        : [/G\.ALO$/i.test(file) ? 3 : 0, 0];
-    const c = kite ? P.vec('Projectile_Laser_Color', [255, 255, 255, 255]).map(x => x / 255) : [1, 1, 1, 1];
-    const size = kite ? 0.125 : 0.25,
-      a = c[3] ?? 1;
-    return (P._laser = { kite, u: (slot[0] || 0) * size, v: (slot[1] || 0) * size, size, r: c[0] * a, g: c[1] * a, b: c[2] * a });
+  static lookOf(projectile) {
+    if (projectile._laser) return projectile._laser;
+    const mode = projectile.num('Projectile_Custom_Render', 0);
+    const kite = mode === 2;
+    const size = kite ? 0.125 : 0.25;
+    let [column = 0, row = 0] = projectile.list('Projectile_Texture_Slot').map(Number);
+    if (!mode && !projectile.has('Projectile_Texture_Slot')) {
+      // Only a stand-in for a missing model needs a guessed colour.
+      const file = projectile.str('Space_Model_Name') || projectile.str('Land_Model_Name');
+      column = projectile.has('Projectile_Laser_Color') ? 2 : /G\.ALO$/i.test(file) ? 3 : 0;
+    }
+    // Beam colours come from the atlas. Only kites take the projectile tint.
+    const [red, green, blue, alpha = 255] = kite ? projectile.vec('Projectile_Laser_Color', [255, 255, 255, 255]) : [255, 255, 255];
+    const intensity = alpha / (255 * 255);
+    return (projectile._laser = {
+      kite,
+      u: (column || 0) * size,
+      v: (row || 0) * size,
+      size,
+      r: red * intensity,
+      g: green * intensity,
+      b: blue * intensity
+    });
   }
   begin() {
     this.count = 0;

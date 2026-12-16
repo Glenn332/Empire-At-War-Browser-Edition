@@ -57,6 +57,7 @@ export async function returnLinkedMission(game, result) {
   try {
     finishLinkedTactical(game, session, result);
     game.linkedMission = null;
+    game.battleEndClosed?.();
     game.mergeFleets();
     for (const fleet of game.galaxy.fleets) if (!game.fleetViews.has(fleet)) await game.fleetView(fleet);
     await game.ai?.reconcile?.();

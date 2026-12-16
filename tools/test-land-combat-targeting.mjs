@@ -143,6 +143,42 @@ world.fireGuns(tank, 1 / 30);
 assert.equal(tank.guns[0].target, farMan, 'and otherwise fires on what it can reach');
 tank.squad.foe = null;
 
+// Movement and category are independent. A gunship can use a ground locomotor.
+world = newWorld();
+const emplacement = make(barracks, 0, 0, 0, { structure: true });
+const flakGun = gun();
+flakGun.spare.add('VEHICLE');
+emplacement.guns = [flakGun];
+emplacement.prioSet = { ...open, rank: new Map([['AIRGUNSHIP', 2], ['AIRSPEEDER', 1]]), memo: null };
+const aircraftType = (name, ...categories) => ({
+  name,
+  str: () => '',
+  categories: () => new Set(categories)
+});
+const gunship = make(aircraftType('Gunship', 'AIRGUNSHIP', 'ANTIVEHICLE'), 1, 100, 0, { kind: 'VEHICLE', flies: false });
+const damagedGunship = make(gunship.type, 1, 25, 0, { health: 10, flies: true });
+const speeder = make(aircraftType('Speeder', 'AIRSPEEDER'), 1, 280, 0, { flies: true });
+make(aircraftType('Transport', 'AIRSPEEDER', 'VEHICLE'), 1, 5, 0, { flies: true });
+tick();
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, speeder, 'Priority beats damage and distance for opportunity fire');
+speeder.dead = true;
+tick();
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, gunship, 'Immediately take the first eligible gunship despite its movement class');
+gunship.dead = true;
+damagedGunship.dead = true;
+tick();
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, null, 'A restricted secondary category rules out even a flying transport');
+gunship.dead = false;
+world.time += 0.5;
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, null, 'An empty scan waits through the half-second mark');
+world.time += 1 / 30 + 1e-6;
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, gunship, 'Scan again on the next frame');
+
 // 4. A turret head on a unit with no main weapon: standing, it takes a target behind it and turns its hull to it.
 world = newWorld();
 const scout = make(walker, 0, 0, 0);

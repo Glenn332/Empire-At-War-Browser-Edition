@@ -67,6 +67,7 @@ export async function capturePlanet(game, p, custom = null) {
   try {
     lighting.sunDir.value.set(-Math.SQRT1_2 / 2, -Math.sqrt(3 / 8), Math.SQRT1_2);
     lighting.sunColor.value.setRGB(0.5, 0.5, 0.5);
+    lighting.mapLights.value = null;
     lighting.sunSpecular.value.setRGB(1, 1, 1);
     lighting.fillColor.value.setRGB(0, 0, 0);
     lighting.fillColor2.value.setRGB(0, 0, 0);

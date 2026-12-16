@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { placeGalacticModel, renderGalacticScenes } from '../public/js/game/galacticscenes.js';
+import { placeGalacticEmitter, placeGalacticModel, renderGalacticScenes } from '../public/js/game/galacticscenes.js';
 const root = new THREE.Group();
 placeGalacticModel(root, {
   pos: [20, -180, -10],
@@ -15,6 +15,11 @@ placeGalacticModel(root, {
 root.updateMatrixWorld(true);
 const forward = new THREE.Vector3(1, 0, 0).applyMatrix4(root.matrixWorld);
 assert.ok(forward.distanceTo(new THREE.Vector3(20, -175.4, -10)) < 1e-10);
+const emitter = {};
+placeGalacticEmitter(emitter, root, forward);
+assert.deepEqual([emitter.x, emitter.y, emitter.z], forward.toArray());
+assert.ok(Math.abs(emitter.rot - Math.PI / 2) < 1e-10);
+assert.equal(emitter.scale, 1, 'The scaled attachment keeps the star field at its authored size');
 assert.equal(root.rotation.x, 0);
 assert.equal(root.rotation.y, 0);
 const main = { name: 'main', children: [{}] },

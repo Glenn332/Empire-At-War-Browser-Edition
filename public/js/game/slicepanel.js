@@ -17,18 +17,24 @@ export class SlicePanel extends NativePanel {
     this.blocker.className = 'market-blocker';
     this.blocker.hidden = true;
     document.body.insertBefore(this.blocker, this.root);
-    this.heading = this.text('h_title', '');
+    // The original campaign uses an icon grid. The expansion adds names and prices beside each icon.
+    this.grid = this.shell.has('S_0000');
+    this.heading = this.text(this.grid ? 'S_TITLE' : 'H_TITLE', '');
     this.lines = [];
-    this.slots = this.controls(/^H_\d{4}$/);
-    this.names = this.slots.map((_, i) => this.text('h_name_' + String(i).padStart(2, '0'), ''));
-    this.names2 = this.slots.map((_, i) => this.extraLine('h_name_' + String(i).padStart(2, '0')));
-    this.prices = this.slots.map((_, i) => this.text('h_price_' + String(i).padStart(2, '0'), ''));
+    this.slots = this.controls(this.grid ? /^S_\d{4}$/ : /^H_\d{4}$/);
+    this.columns = this.slots.filter(slot => slot.name.slice(2, 4) === '00').length || 1;
+    this.lastFrame = Math.ceil(this.slots.length / this.columns) - 1;
+    this.closeControl = this.grid ? 'S_CLOSE' : 'H_CLOSE';
+    const labeledSlots = this.grid ? [] : this.slots;
+    this.names = labeledSlots.map((_, i) => this.text('h_name_' + String(i).padStart(2, '0'), ''));
+    this.names2 = labeledSlots.map((_, i) => this.extraLine('h_name_' + String(i).padStart(2, '0')));
+    this.prices = labeledSlots.map((_, i) => this.text('h_price_' + String(i).padStart(2, '0'), ''));
     this.closeButton = this.button(
-      'h_close',
+      this.closeControl,
       () => db.t('TEXT_BUTTON_CANCEL'),
       () => this.close()
     );
-    const over = this.comps.get('H_0000')?.val('Mouse_Over_Texture_Name').trim().split(/\s+/)[0] || '',
+    const over = this.comps.get(this.slots[0]?.name)?.val('Mouse_Over_Texture_Name').trim().split(/\s+/)[0] || '',
       r = iconCanvasRect(over);
     this.slots.forEach((slot, i) => {
       slot.el.style.setProperty('--over', css(iconUrl(over)));
@@ -42,7 +48,8 @@ export class SlicePanel extends NativePanel {
       slot.el.onmouseenter = () => {
         if (slot.row) {
           this.game.galacticLog?.encyclopedia?.showType(slot.row.type, false);
-          if (slot.el.getAttribute('aria-disabled') !== 'true') this.game.audio.play(this.comps.get('H_0000')?.val('Mouse_Over_SFX') || '');
+          if (slot.el.getAttribute('aria-disabled') !== 'true')
+            this.game.audio.play(this.comps.get(slot.name)?.val('Mouse_Over_SFX') || '');
         }
       };
       slot.el.onmouseleave = () => this.game.galacticLog?.encyclopedia?.hide();
@@ -63,6 +70,7 @@ export class SlicePanel extends NativePanel {
   show({ actor, planet, rows, respawn, only }) {
     if (
       this.open ||
+      !this.slots.length ||
       !rows.length ||
       this.game.battle ||
       this.game.baseLayout?.open ||
@@ -71,7 +79,7 @@ export class SlicePanel extends NativePanel {
     )
       return false;
     this.open = true;
-    this.state = { actor, planet, rows: rows.slice(0, 12), respawn, only };
+    this.state = { actor, planet, rows: rows.slice(0, this.slots.length), respawn, only };
     this.root.hidden = this.blocker.hidden = false;
     this.game.mouse.in = false;
     this.game.keys.clear();
@@ -101,30 +109,35 @@ export class SlicePanel extends NativePanel {
 
   fill() {
     const { rows } = this.state,
-      frame = Math.max(0, Math.min(5, Math.trunc((rows.length - 1) / 2)));
+      frame = Math.floor((rows.length - 1) / this.columns);
     this.frame = frame;
     this.paint();
-    const shift = (5 - frame) * 43;
+    const shift = (this.lastFrame - frame) * 43;
     for (const el of this.lines) {
       this.textLabels.delete(el);
       el.remove();
     }
     this.lines = [];
-    const o = this.origins.get('TEXT_HERO'),
-      size = this.comps.get('TEXT_HERO')?.val('Size').trim().split(/\s+/).map(Number) || [57, 10];
-    encyclopediaLines(db.t('TEXT_SLICE_DIALOG_DESCRIPTION'), size[0]).forEach((line, k) => {
-      const el = this.text('text_hero', line);
-      if (!el) return;
-      el.style.top = -o.y - shift + k * size[1] + 'px';
-      this.lines.push(el);
+    const description = this.grid ? 'TEXT_STEAL' : 'TEXT_HERO',
+      origin = this.origins.get(description),
+      size = this.comps
+        .get(description)
+        ?.val('Size')
+        .trim()
+        .split(/\s+/)
+        .map(value => parseInt(value, 10)) || [57, 10];
+    encyclopediaLines(db.t('TEXT_SLICE_DIALOG_DESCRIPTION'), size[0]).forEach((line, index) => {
+      const label = this.text(description, line);
+      if (!label) return;
+      label.style.top = -origin.y - shift + index * size[1] + 'px';
+      this.lines.push(label);
     });
-    const m = this.shell.get('H_CLOSE'),
-      b = this.closeButton,
-      label = this.root.querySelector('.ht[data-control="H_CLOSE"]'),
-      c = this.origins.get('H_CLOSE'),
-      off = this.comps.get('H_CLOSE')?.val('Text_Offset').trim().split(/\s+/).map(Number) || [0, 0];
-    if (m && b) b.style.top = -m.rect.y - m.rect.h - shift + 'px';
-    if (label && c) label.style.top = -c.y - (off[1] || 0) - shift + 'px';
+    const closeMesh = this.shell.get(this.closeControl),
+      closeLabel = this.root.querySelector(`.ht[data-control="${this.closeControl}"]`),
+      closeOrigin = this.origins.get(this.closeControl),
+      offset = this.comps.get(this.closeControl)?.val('Text_Offset').trim().split(/\s+/).map(Number) || [0, 0];
+    if (closeMesh && this.closeButton) this.closeButton.style.top = -closeMesh.rect.y - closeMesh.rect.h - shift + 'px';
+    if (closeLabel && closeOrigin) closeLabel.style.top = -closeOrigin.y - (offset[1] || 0) - shift + 'px';
     this.setText(this.heading, db.t('TEXT_SLICE_DIALOG_TITLE'));
   }
 
@@ -133,7 +146,7 @@ export class SlicePanel extends NativePanel {
     const { actor, rows } = this.state,
       game = this.game,
       player = game.galaxy.players.find(p => String(p.faction).toUpperCase() === String(actor.owner).toUpperCase());
-    const credits = Math.trunc((player?.credits ?? 0) + 0.5);
+    const credits = player?.credits ?? 0;
     const tint = (el, color) => {
       const label = this.textLabels.get(el);
       if (label) {
@@ -156,17 +169,16 @@ export class SlicePanel extends NativePanel {
       slot.img.src = iconUrl(icon);
       slot.img.style.width = (r?.w || 43) + 'px';
       slot.img.style.height = (r?.h || 43) + 'px';
-      const name = db.t(row.type.str('Text_ID')) || row.type.name,
-        [first, second] = componentLines(this.comps.get('H_NAME_' + String(i).padStart(2, '0')), name, this.scale);
-      const price = Math.trunc(row.cost + 0.5),
-        usable = credits >= price,
-        color = usable ? [255, 255, 255, 255] : [128, 128, 128, 255];
-      this.setText(this.names[i], first || '');
-      this.setText(this.names2[i], second || '');
-      this.setText(this.prices[i], `$ ${price}`);
-      tint(this.names[i], color);
-      tint(this.names2[i], color);
-      tint(this.prices[i], color);
+      const usable = row.chance > 0 && credits >= row.cost;
+      if (!this.grid) {
+        const name = db.t(row.type.str('Text_ID')) || row.type.name,
+          [first, second] = componentLines(this.comps.get('H_NAME_' + String(i).padStart(2, '0')), name, this.scale),
+          color = usable ? [255, 255, 255, 255] : [128, 128, 128, 255];
+        this.setText(this.names[i], first || '');
+        this.setText(this.names2[i], second || '');
+        this.setText(this.prices[i], '$ ' + Math.trunc(row.cost + 0.5));
+        for (const label of [this.names[i], this.names2[i], this.prices[i]]) tint(label, color);
+      }
       slot.img.style.filter = usable ? '' : 'brightness(0.5)';
       slot.el.setAttribute('aria-disabled', usable ? 'false' : 'true');
     });
@@ -177,6 +189,6 @@ export class SlicePanel extends NativePanel {
     if (this.images) this.paint();
   }
   paint() {
-    this.paintShell(name => name === `FRAME_ALT${this.frame ?? 5}`);
+    this.paintShell(name => name === `FRAME_ALT${this.frame ?? this.lastFrame}`);
   }
 }

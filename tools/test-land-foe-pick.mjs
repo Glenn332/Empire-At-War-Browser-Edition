@@ -40,7 +40,7 @@ function pickPlain(u, among, reach, gun, skip, auto = false) {
       e.dead ||
       e === u ||
       e.cloaked ||
-      e.retreating ||
+      e.retreatFlight ||
       e.inside ||
       (auto && e.noOpportunity) ||
       e.side < 0 ||
@@ -50,7 +50,7 @@ function pickPlain(u, among, reach, gun, skip, auto = false) {
       (skip && skip.has(e))
     )
       continue;
-    if (gun && gun.spare.has(e.flies ? 'AIR' : e.kind)) continue;
+    if (gun && !e.spot && [...e.type.categories()].some(category => gun.spare.has(category))) continue;
     if (!e.spot && this.barred(u, e)) continue;
     const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2,
       far = reach + this.edgeOf(e);
@@ -65,6 +65,14 @@ function pickPlain(u, among, reach, gun, skip, auto = false) {
     if (p < 0) {
       if (auto) continue;
       p = 1e18;
+    }
+    if (auto && gun) {
+      if (p < bp) {
+        best = e;
+        bp = p;
+      }
+      if (bp === 1) break;
+      continue;
     }
     const l = this.healthShare(e) <= low;
     let take = !best;
@@ -142,6 +150,7 @@ function field() {
         dead: rnd() < 0.05,
         cloaked: rnd() < 0.04,
         retreating: rnd() < 0.03,
+        retreatFlight: rnd() < 0.03,
         inside: rnd() < 0.03,
         noOpportunity: rnd() < 0.05,
         untargetable: rnd() < 0.04,

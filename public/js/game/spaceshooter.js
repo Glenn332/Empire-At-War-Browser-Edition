@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
 import { addStatus, refreshMods } from './abilities.js';
@@ -1073,10 +1074,7 @@ export class SpaceShooter {
       this.updatePointerLock();
       return;
     }
-    try {
-      const p = this.r.dom.requestPointerLock?.();
-      if (p && p.catch) p.catch(() => {});
-    } catch {}
+    lockMouse(this.r.dom);
   }
 
   press(code, shift) {

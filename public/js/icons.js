@@ -89,6 +89,13 @@ export async function loadIcons() {
   atlas.getContext('2d').putImageData(img, 0, 0);
 }
 
+// Which atlas piece a URL from iconUrl / iconAdditiveUrl shows, so art set through a CSS variable can be redrawn from
+// the atlas at the device pixels it lands on.
+const sources = new Map();
+export function iconSource(url) {
+  return (url && sources.get(url)) || null;
+}
+
 export function iconUrl(name) {
   if (!name || !atlas) return '';
   const key = name.trim().toUpperCase();
@@ -106,6 +113,7 @@ export function iconUrl(name) {
     });
   }
   urls.set(key, url);
+  if (url) sources.set(url, { name: key });
   return url;
 }
 
@@ -139,6 +147,7 @@ export function iconAdditiveUrl(name, tint = null) {
     });
   }
   urls.set(cacheKey, url);
+  if (url) sources.set(url, { name: key, additive: true, tint: t });
   return url;
 }
 
@@ -163,15 +172,38 @@ export function iconOpaque(name) {
 // { canvas, x, y } to draw unscaled at whole pixels, or null when the atlas pixels aren't there.
 export function atlasLayer(name, x, y, w, h, tint = null) {
   const r = name ? rects.get(name.trim().toUpperCase()) : null;
-  if (!r || !pixels || !(w > 0) || !(h > 0)) return null;
+  if (!r || !pixels) return null;
+  return sampleLayer(pixels, r, x, y, w, h, tint);
+}
+
+// The same for any picture the page holds (a texture outside the atlas), registered with registerPicture.
+const pictureData = new WeakMap();
+export function pictureLayer(canvas, x, y, w, h, tint = null) {
+  if (!canvas?.width || !canvas?.height) return null;
+  let data = pictureData.get(canvas);
+  if (!data) {
+    data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+    pictureData.set(canvas, data);
+  }
+  return sampleLayer(data, { x: 0, y: 0, w: canvas.width, h: canvas.height }, x, y, w, h, tint);
+}
+
+// Pictures that are not atlas pieces but can be redrawn the same way: a loose texture (canvas) or a button joined
+// from left, middle and right pieces ({ joined: [{ look, x, w }], w, h } in the button's own units).
+export function registerPicture(url, source) {
+  if (url && source) sources.set(url, source);
+}
+
+function sampleLayer(image, r, x, y, w, h, tint) {
+  if (!(w > 0) || !(h > 0)) return null;
   const x0 = Math.floor(x),
     y0 = Math.floor(y),
     cw = Math.ceil(x + w) - x0,
     ch = Math.ceil(y + h) - y0;
   if (cw <= 0 || ch <= 0 || cw * ch > 4e6) return null;
-  const src = pixels.data,
-    W = pixels.width,
-    H = pixels.height,
+  const src = image.data,
+    W = image.width,
+    H = image.height,
     sx = r.w / w,
     sy = r.h / h,
     kx = Math.max(1, Math.ceil(sx - 1e-6)),
@@ -219,6 +251,28 @@ export function atlasLayer(name, x, y, w, h, tint = null) {
   canvas.height = ch;
   canvas.getContext('2d').putImageData(out, 0, 0);
   return { canvas, x: x0, y: y0 };
+}
+
+// Tints what a canvas holds the way the engine tints a texture: each pixel's colour times the tint (0-255 per channel),
+// its alpha kept. A multiply blend with a filled rectangle takes the fill colour where the art is partly transparent,
+// which turns black outlines and soft edges the tint's colour.
+export function tintCanvas(ctx, width, height, rgb) {
+  const pixels = ctx.getImageData(0, 0, width, height),
+    d = pixels.data,
+    k = rgb.map(v => Math.max(0, v) / 255);
+  for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] *= k[c];
+  ctx.putImageData(pixels, 0, 0);
+}
+
+// A CSS colour as [r, g, b] (0-255), read back through a canvas context so any colour syntax works.
+export function cssRgb(ctx, color) {
+  const before = ctx.fillStyle;
+  ctx.fillStyle = '#000';
+  ctx.fillStyle = color;
+  const v = String(ctx.fillStyle);
+  ctx.fillStyle = before;
+  if (v[0] === '#') return [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
+  return (v.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
 }
 
 export function iconCanvasRect(name) {

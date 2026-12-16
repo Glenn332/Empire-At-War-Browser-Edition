@@ -14,9 +14,24 @@ export const TERRAIN = {
   IMPASSABLE: 256
 };
 
+export async function loadTerrainEffectiveness() {
+  const xml = await fetchText('Data/XML/AITerrainEffectiveness.xml').catch(() => null);
+  const terrain = new Map();
+  for (const group of (xml && parseXML(xml).children.find(node => node.children.length)?.children) || []) {
+    const row = new Map();
+    for (const movement of group.children) {
+      const value = parseFloat(movement.text);
+      if (Number.isFinite(value)) row.set(movement.tag.toUpperCase(), Math.max(0, value));
+    }
+    terrain.set(group.tag.toUpperCase(), row);
+  }
+  return terrain;
+}
+
 export async function loadLandTables() {
   if (tables) return tables;
-  const [sf, wm, ws, da, td, mc, wa, le, dt, am, rm, te] = await Promise.all(
+  const terrain = loadTerrainEffectiveness();
+  const [sf, wm, ws, da, td, mc, wa, le, dt, am, rm] = await Promise.all(
     [
       'SurfaceFX.xml',
       'WeatherModifiers.xml',
@@ -28,8 +43,7 @@ export async function loadLandTables() {
       'LightningEffectTypes.xml',
       'DynamicTrackFX.xml',
       'AnimationSFXMaps.txt',
-      'RadarMap.xml',
-      'AITerrainEffectiveness.xml'
+      'RadarMap.xml'
     ].map(f => fetchText('Data/XML/' + f).catch(() => null))
   );
   const top = src => (src ? parseXML(src).children.filter(c => c.children.length)[0] : null);
@@ -94,29 +108,31 @@ export async function loadLandTables() {
     });
   }
   t.decals = new Map();
-  const nums = s =>
-    String(s || '')
+  const decalNumbers = text =>
+    String(text || '')
       .split(/[\s,]+/)
       .filter(Boolean)
       .map(Number)
       .filter(Number.isFinite);
-  for (const d of top(td)?.children || []) {
-    const sc = nums(d.val('Scale')),
-      sl = nums(d.val('UV_Slot')),
-      slots = [];
-    for (let i = 0; i + 1 < sl.length; i += 2) slots.push([sl[i], sl[i + 1]]);
-    t.decals.set((d.attrs.Name || '').toUpperCase(), {
-      bump: /BUMP/i.test(d.val('Render_Mode')),
-      additive: /ADDITIVE/i.test(d.val('Render_Mode')),
-      strength: d.num('Intensity', 0.5),
-      w: sc[0] || 20,
-      h: sc[1] || sc[0] || 20,
+  for (const decal of top(td)?.children || []) {
+    const scale = decalNumbers(decal.val('Scale'));
+    const slots = [];
+    for (const entry of decal.children) {
+      if (entry.tag.toUpperCase() !== 'UV_SLOT') continue;
+      const coordinates = decalNumbers(entry.text);
+      for (let i = 0; i + 1 < coordinates.length; i += 2) slots.push([coordinates[i], coordinates[i + 1]]);
+    }
+    t.decals.set((decal.attrs.Name || '').toUpperCase(), {
+      mode: decal.val('Render_Mode').trim().toUpperCase(),
+      strength: decal.num('Intensity', 0.5),
+      w: scale[0] || 20,
+      h: scale[1] || scale[0] || 20,
       slots: slots.length ? slots : [[0, 0]],
-      span: d.num('Slot_Scale', 1),
-      seconds: d.num('Fadeout_Time', 20),
-      keeps: /^(yes|true)$/i.test(d.val('Permanent')),
-      spin: /^(yes|true)$/i.test(d.val('Random_Rotate')),
-      vary: d.num('Random_Size_Offset', 0)
+      span: decal.num('Slot_Scale', 1),
+      seconds: decal.num('Fadeout_Time', 20),
+      keeps: /^(yes|true)$/i.test(decal.val('Permanent')),
+      spin: /^(yes|true)$/i.test(decal.val('Random_Rotate')),
+      vary: decal.num('Random_Size_Offset', 0)
     });
   }
   t.difficulty = new Map();
@@ -130,7 +146,6 @@ export async function loadLandTables() {
       sleep: d.num('Land_AI_Goal_Cycle_Sleep_Duration', 0)
     });
   }
-  tables = t;
   t.weatherAudio = { loops: [], now: [] };
   for (const k of (wa ? parseXML(wa).children.find(x => x.children.length)?.children : null) || []) {
     const f = (k.text || '').split(',').map(x => x.trim());
@@ -213,14 +228,7 @@ export async function loadLandTables() {
     for (const w of (c.text || '').split('|')) mask |= TERRAIN[w.trim().toUpperCase()] || 0;
     if (mask) t.moves.set(c.tag.toUpperCase(), mask);
   }
-  t.terrainEff = new Map();
-  for (const g of (te ? parseXML(te).children.find(x => x.children.length)?.children : null) || []) {
-    const m = new Map();
-    for (const c of g.children) {
-      const v = parseFloat(c.text);
-      if (Number.isFinite(v)) m.set(c.tag.toUpperCase(), Math.max(0, v));
-    }
-    t.terrainEff.set(g.tag.toUpperCase(), m);
-  }
+  t.terrainEff = await terrain;
+  tables = t;
   return t;
 }

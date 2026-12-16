@@ -1,4 +1,4 @@
-import { channel } from './galacticmpbattle.js';
+import { channel, discardFrame } from './galacticmpbattle.js';
 import { ownCopy } from './plainobject.js';
 
 // What a galaxy hands the next one besides its setup: the lockstep epoch, who has left, the game speed and the hot
@@ -49,7 +49,7 @@ export function startGalaxyFrame(setup) {
     }
     oldLink?.close();
     setTimeout(() => {
-      old?.remove();
+      discardFrame(old);
       open(s, carry);
     }, 0);
   };

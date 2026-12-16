@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { LuaPersist } from '../luapersist.js';
+import { LuaPersist, joinedGame } from '../luapersist.js';
 import { readForce } from './aiplans.js';
 
 export const SCRIPTS_SAVE_VERSION = 1;
@@ -39,6 +39,7 @@ export function installBattlePersistence(host) {
   let persist;
   try {
     persist = new LuaPersist(host.vm);
+    persist.checkCode = () => joinedGame(host.game?.setup);
   } catch (error) {
     console.warn('battle scripts cannot be saved:', error);
     return;

@@ -52,6 +52,8 @@ export class SuperLaserSwitch {
   refresh() {
     const unit = superLaserUser(this.game.world, this.ui.player),
       shown = !!unit && !!this.button.style.width;
+    // the recharge bar's pictures are drawn one to one once it shows (pixelsnap.js)
+    if (shown && this.charge.hidden) this.bar.queuePictureSnap(this.charge);
     this.button.hidden = this.charge.hidden = !shown;
     if (!shown) {
       if (this.ui.armedUsers && this.ui.armed === 'ability:' + KIND) this.ui.arm(null);
