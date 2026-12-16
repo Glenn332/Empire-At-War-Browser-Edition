@@ -4154,7 +4154,7 @@ export class GalacticGame {
     this.storyMovie?.update(elapsed, !!this.menus?.open);
     if (this.over) return;
     this.screenText?.update(elapsed);
-    this.audio?.speech?.update();
+    this.audio?.speech?.update(this.story ? elapsed : 0);
     this.movies?.update(elapsed);
     this.updateStoryButton();
     if (this.net && !this.battle) this.watchHolds(now);
