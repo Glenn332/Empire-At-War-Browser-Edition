@@ -6286,6 +6286,41 @@ export class Shooter {
     return -1;
   }
 
+  // A level pad on sloping terrain can expose its underside at eye level.
+  // Extend only the lower rim of this instance, leaving the walking surface
+  // and every other instance of the model at their original heights.
+  groundPad(mesh, terrain, base) {
+    const geometry = mesh.geometry;
+    const bounds = geometry.boundingBox;
+    const matrix = mesh.matrixWorld.elements;
+    if (mesh.isSkinnedMesh || matrix[10] <= 0 || Math.abs(matrix[2]) + Math.abs(matrix[6]) > 0.001) return;
+    const thickness = (bounds.max.z - bounds.min.z) * matrix[10];
+    if (thickness <= 0 || thickness > PAD_TOPS.maxUp) return;
+
+    const bottom = bounds.min.z * matrix[10] + matrix[14];
+    if (bottom > base + 0.01) return;
+    let ground = bottom;
+    const sample = new THREE.Vector3();
+    const columns = Math.ceil((bounds.max.x - bounds.min.x) * Math.hypot(matrix[0], matrix[1]) / PAD_TOPS.cell);
+    const rows = Math.ceil((bounds.max.y - bounds.min.y) * Math.hypot(matrix[4], matrix[5]) / PAD_TOPS.cell);
+    if (!columns || !rows) return;
+    for (let i = 0; i <= columns; i++)
+      for (let j = 0; j <= rows; j++) {
+        const x = THREE.MathUtils.lerp(bounds.min.x, bounds.max.x, i / columns);
+        const y = THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, j / rows);
+        sample.set(x, y, bounds.min.z).applyMatrix4(mesh.matrixWorld);
+        ground = Math.min(ground, heightAt(terrain, sample.x, sample.y));
+      }
+    if (ground >= bottom - 0.01) return;
+    const extended = geometry.clone();
+    const positions = extended.attributes.position;
+    for (let i = 0; i < positions.count; i++)
+      if (positions.getZ(i) <= bounds.min.z + 0.001) positions.setZ(i, (ground - matrix[14]) / matrix[10]);
+    extended.computeBoundingBox();
+    extended.computeBoundingSphere();
+    mesh.geometry = extended;
+  }
+
   padLayer() {
     const w = this.world,
       T = w.terrain,
@@ -6305,6 +6340,7 @@ export class Shooter {
       h.updateMatrixWorld(true);
       inv.copy(h.matrixWorld).invert();
       box.makeEmpty();
+      const surfaces = [];
       const world = new THREE.Box3(),
         shown = o => {
           for (let a = o; a && a !== h.parent; a = a.parent) if (a.visible === false) return false;
@@ -6317,11 +6353,13 @@ export class Shooter {
         box.union(part);
         part.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
         world.union(part);
+        surfaces.push(o);
       });
       if (box.isEmpty()) continue;
       const top = world.max.z - 0.5,
         inset = PAD_TOPS.inset / Math.max(1e-3, h.scale.x);
       if (top - heightAt(T, (world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2) > PAD_TOPS.maxUp) continue;
+      for (const surface of surfaces) this.groundPad(surface, T, world.min.z);
       for (let j = Math.max(0, Math.floor(world.min.y / C)); j <= Math.min(W - 1, Math.ceil(world.max.y / C)); j++)
         for (let i = Math.max(0, Math.floor(world.min.x / C)); i <= Math.min(W - 1, Math.ceil(world.max.x / C)); i++) {
           p.set((i + 0.5) * C, (j + 0.5) * C, top).applyMatrix4(inv);

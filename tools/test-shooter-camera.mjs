@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { BoxGeometry, Mesh } from 'three';
+globalThis.window ??= new EventTarget();
+globalThis.localStorage ??= { getItem: () => null };
+const { Shooter } = await import('../public/js/game/shooter.js');
+
+const terrain = { size: 9, heights: new Float32Array(81).fill(10) };
+const shooter = Object.assign(Object.create(Shooter.prototype), { world: { terrain } });
+const geometry = new BoxGeometry(40, 40, 4);
+geometry.computeBoundingBox();
+const pad = new Mesh(geometry);
+pad.position.set(60, 60, 12);
+pad.updateMatrixWorld();
+shooter.groundPad(pad, terrain, 10);
+assert.equal(pad.geometry, geometry);
+terrain.heights[2 * terrain.size + 2] = 3;
+shooter.groundPad(pad, terrain, 10);
+assert.equal(pad.geometry.boundingBox.min.z, -9);
+assert.equal(pad.geometry.boundingBox.max.z, 2);
+assert.equal(geometry.boundingBox.min.z, -2);
