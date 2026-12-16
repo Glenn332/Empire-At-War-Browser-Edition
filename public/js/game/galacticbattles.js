@@ -1,5 +1,6 @@
 import { retreatDestination } from './fleetretreat.js';
 import { db } from '../gamedata.js';
+import { GalacticRandom } from './galacticrandom.js';
 import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
 import { enteredOrbit } from './galaxy.js';
@@ -27,6 +28,7 @@ export class GalacticBattles {
     this.dirty = new Set(game.galaxy.planets.map(p => p.index));
     this.attackers = new Map();
     this.history = [];
+    this.galacticRandom = game.story?.galacticRandom ?? new GalacticRandom(game.setup?.seed);
   }
   // who arrived where, and the battle waiting for the player's answer: without them a load
   // picks the long-standing defender as the attacker
@@ -34,6 +36,7 @@ export class GalacticBattles {
     const game = this.game,
       g = game.galaxy,
       out = { attackers: [...this.attackers].filter(([, l]) => l.length).map(([p, l]) => [p, l.slice()]) };
+    out.galacticRandomState = this.galacticRandom.state;
     const pb = game.pendingBattle,
       r = !game.net && !game.battle && (pb?.request || pb?.deferred || game.launchingBattle);
     if (r) {
@@ -56,6 +59,7 @@ export class GalacticBattles {
     return out;
   }
   restore(s) {
+    if (s?.galacticRandomState !== undefined) this.galacticRandom.state = s.galacticRandomState >>> 0;
     for (const [p, owners] of s?.attackers || []) this.attackers.set(+p, owners.slice());
     const r = s?.request;
     if (!r || !this.game.galaxy.planets[r.p]) return;
@@ -106,6 +110,9 @@ export class GalacticBattles {
       sides = [this.roster(p, attacker, space, records), this.roster(p, defender, space)],
       result = resolveAutoBattle(...sides, this.game.ai.plans.autoContrast, {
         space,
+        humanBattle: this.game.isHuman(attacker) || this.game.isHuman(defender),
+        terrain: this.game.ai.plans.terrainEffectiveness?.get(key(planet.type.str('Terrain').trim())),
+        galacticRandom: this.galacticRandom,
         bombardment: space ? null : landBomber(this.game.galaxy, p, attacker)
       });
     planet[space ? 'lastSpaceConflict' : 'lastGroundConflict'] = this.game.galaxy.time;

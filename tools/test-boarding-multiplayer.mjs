@@ -42,7 +42,9 @@ const pilot = {
   seats: { free() {} }
 };
 SpaceShooter.prototype.hook.call(pilot);
-const network = new SpaceNet({ spaceShooter: pilot, world, setup: {} }, { role: 'host' });
+world.players = [{ team: 1 }, { team: 2 }];
+const setup = { players: [{ human: true, peer: 1, peers: [2, 4, 5, 10] }, { human: true, peer: 3 }] };
+const network = new SpaceNet({ spaceShooter: pilot, world, setup }, { role: 'host' });
 network.session = {
   send(peer, message) {
     messages.set(peer, structuredClone(message));
@@ -76,6 +78,8 @@ function enter(peer) {
   send(peer, 'enter');
   assert.ok(member.inside);
 }
+send(11, 'join', { ship: 1, index: 0 });
+assert.equal(messages.has(11), false, 'spectators cannot issue boarding commands');
 send(10, 'join', { ship: 1, index: 0 });
 assert.equal(messages.get(10).rejected, true);
 const first = join(1, 1),

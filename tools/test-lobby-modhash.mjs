@@ -64,6 +64,7 @@ const ctxFor = () => {
     storage: new Storage(),
     sockets,
     setWebSocketAutoResponse() {},
+    blockConcurrencyWhile: task => task(),
     acceptWebSocket(ws) {
       sockets.push(ws);
     },
@@ -76,7 +77,8 @@ const hostIn = async (id, ip) => {
   const reg = new Registry(ctxFor());
   const env = { REGISTRY: { idFromName: () => 0, get: () => ({ fetch: (u, init) => reg.fetch(new Request(u, init)) }) } };
   const room = new Lobby(ctxFor(), env);
-  await room.fetch(new Request(`https://lobby/lobby/${id}?role=host&lobby=${id}&name=H`, { headers: { 'CF-Connecting-IP': ip } }));
+  await room.fetch(new Request(`https://lobby/session/${id}?role=host&lobby=${id}&name=H`, { headers: { 'CF-Connecting-IP': ip } }));
+  await room.webSocketMessage(room.ctx.sockets[0], JSON.stringify({ t: 'credentials', owner: 'f'.repeat(48) }));
   const list = async () => (await reg.fetch(new Request('https://registry/list'))).json();
   const meta = meta => room.webSocketMessage(room.ctx.sockets[0], JSON.stringify({ t: 'meta', meta }));
   return { list, meta };

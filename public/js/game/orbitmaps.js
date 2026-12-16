@@ -1,19 +1,23 @@
 import { OrbitMapControls } from './orbitmapcontrols.js';
 import { loadMapPreview } from '../ted.js';
 
-// Orbital Battlefront: both battles' maps wherever the player chooses where to fight. The land deploy screen and
-// both battles' big map (M) show the space battle's map beside the battlefield's; the space deploy screen shows
-// the battlefield's beside its own. Each map is drawn by its own game's map drawing; a click on the other battle's
-// map picks it (on the land deploy screen: the start in space; on the space deploy screen: back to the surface).
+// Planetary deployment and the in-game overview share the live map painters.
 
 // how often the maps are drawn (ms)
 const EVERY = 100;
 
 const LAND_CSS = `
-.sh-deploy.orbit-two .sh-mapbox { width: min(calc(380px * var(--eaw-k, 1)), 30vw); }
+.sh-deploy:not(.orbit-choose) .orbit-space, .orbit-choose .sh-side { display: none; }
+.orbit-choose .sh-frame { width: fit-content; }
+.orbit-choose .sh-mapbox { width: min(41vw, 61vh, calc(475px * var(--eaw-k, 1))); }
+.orbit-choose .sh-mapbox:has(:enabled) { cursor: pointer; }
+.orbit-choose .sh-mapbox:has(:disabled) { opacity: .6; }
+.orbit-choose .sh-mapbox:has(:disabled) canvas { cursor: wait; }
+.orbit-choose .sh-mapbox:has(:enabled):is(:hover,:focus-within) .sh-mapwrap { box-shadow: 0 0 0 2px var(--sh-text); }
+.orbit-choose .sh-mapbox:has(:enabled):is(:hover,:focus-within) button { color: var(--sh-text); }
+.orbit-choose button.orbit-maplabel { display: block; border: 0; background: none; padding: 0; cursor: inherit; }
+.sh-deploy:not(.orbit-choose) button.orbit-maplabel { display: none; }
 .orbit-maplabel { margin: 0 0 8px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
-.orbit-chosen .orbit-maplabel { color: #eef3f8; }
-.orbit-chosen .sh-mapwrap { box-shadow: 0 0 0 2px #eef3f8; }
 .sh-bigmap.orbit-two { z-index: 65; pointer-events: auto; user-select: none; }
 .sh-bigmap.orbit-two .sh-panel { max-height: 98vh; overflow-y: auto; }
 .orbit-map-status { height: 2.6em; margin-top: 8px; font: 600 calc(13px * var(--eaw-k, 1))/1.3 var(--sh-ui); color: var(--sh-text); overflow-wrap: anywhere; }
@@ -24,12 +28,6 @@ const LAND_CSS = `
 .orbit-maps > div { display: flex; flex-direction: column; }
 .orbit-maps .sh-tickets { flex: 1; align-items: center; position: static; transform: none; justify-content: center; flex-wrap: wrap; min-height: calc(22px * var(--eaw-k, 1) + 10px); }
 .orbit-maps .sh-tickets span { gap: 8px; padding-inline: 10px; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
-`;
-
-const SPACE_CSS = `
-.ss-deploy.orbit-two .ss-mapbox { width: min(340px, 28vw); }
-.orbit-maplabel { margin: 0 0 8px; font: 600 11px Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: rgba(225,234,244,.62); }
-.ss-mapbox.orbit-land canvas { cursor: pointer; }
 `;
 
 const label = (doc, text) => {
@@ -110,18 +108,8 @@ export class OrbitMaps {
     this.at = now + EVERY;
     const L = this.link,
       sh = this.shooter;
-    if (!L.inSpace && sh.panel && sh.panel.style.display !== 'none') {
-      this.landDeploy();
+    if (this.choosing && !L.inSpace && sh.panel?.style.display === 'flex')
       this.drawSpace(this.deployCv, this.deploySpaceControls);
-      const open = !!sh.spaceOffered?.(),
-        space = open && sh.startIn === 'space';
-      this.deployBox.classList.toggle('orbit-chosen', space);
-      this.landBox?.classList.toggle('orbit-chosen', !space);
-      // (a side with nothing left up there, in a galactic conquest, cannot start in space: see orbitgc.js)
-      this.deployHint.textContent = !open
-        ? 'Nothing of yours is left in the space battle'
-        : 'Click for space · Double-click a unit to take control';
-    }
     if (sh.bigMap && sh.bigMap.style.display !== 'none') {
       this.bigMap();
       this.updateTickets();
@@ -130,58 +118,90 @@ export class OrbitMaps {
       this.drawSpace(this.bigCv, this.spaceControls);
       this.spaceControls.paint();
     }
-    if (L.inSpace && L.ready && L.space.spaceShooter.state === 'deploy') {
-      this.spaceDeploy();
-      if (this.surfaceHint && L.gc?.surface) {
-        this.surfaceHint.textContent = L.gc.label('Surface battle', L.gc.surface);
-        this.landCv.title = this.surfaceHint.textContent;
-      }
-      if (this.landCv) sh.drawMap(this.landCv, this.returnControls);
+  }
+
+  resetDeployment() {
+    clearTimeout(this.pendingPick);
+    this.surfaceSelected = false;
+  }
+
+  updateDeployment(surfaceAvailable) {
+    const shooter = this.shooter;
+    const combined = shooter.spaceOffered();
+    if (!combined && !this.deployCv) return;
+    if (!this.deployCv) this.buildDeployment();
+    if (!surfaceAvailable) this.surfaceSelected = false;
+    this.choosing = combined && !this.surfaceSelected;
+    shooter.panel.classList.toggle('orbit-choose', this.choosing);
+    this.back.style.display = combined && !this.choosing ? '' : 'none';
+    this.surfaceButton.disabled = !surfaceAvailable || !this.choosing;
+    this.spaceButton.disabled = !this.link.ready || shooter.world.time < shooter.readyAt;
+    this.surfaceHint.textContent = !this.choosing ? 'Click a spawn point · Double-click a unit to take control'
+      : surfaceAvailable ? 'Select surface · Double-click a unit to take control' : 'No surface units available';
+    this.spaceHint.textContent = !this.link.ready ? 'Loading space battle'
+      : this.spaceButton.disabled ? 'Waiting to respawn' : 'Select space · Double-click a unit to take control';
+    if (this.choosing) shooter.sub.textContent = 'Choose a battle';
+  }
+
+  buildDeployment() {
+    const shooter = this.shooter;
+    this.back = document.createElement('button');
+    this.back.className = 'sh-btn';
+    this.back.textContent = 'Back';
+    this.back.onclick = () => shooter.openDeploy();
+    shooter.panel.querySelector('.sh-head').prepend(this.back);
+    const surface = shooter.panel.querySelector('.sh-mapbox');
+    const space = document.createElement('div');
+    space.className = 'sh-mapbox orbit-space';
+    space.innerHTML = '<div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint"></div>';
+    surface.after(space);
+    this.surfaceHint = surface.querySelector('.sh-maphint');
+    this.spaceHint = space.querySelector('.sh-maphint');
+    this.deployCv = space.querySelector('canvas');
+    this.deployLandControls = new OrbitMapControls(this, shooter.mapCv, false, true);
+    this.deploySpaceControls = new OrbitMapControls(this, this.deployCv, true, true);
+    this.surfaceButton = this.battleButton(surface, this.deployLandControls, 'Surface battle');
+    this.spaceButton = this.battleButton(space, this.deploySpaceControls, 'Space battle');
+  }
+
+  battleButton(box, controls, title) {
+    const button = document.createElement('button');
+    button.className = 'orbit-maplabel';
+    button.textContent = title;
+    box.prepend(button);
+    box.addEventListener('click', event => {
+      clearTimeout(this.pendingPick);
+      if (!this.choosing || button.disabled || event.detail > 1) return;
+      // Preserve the second click on a moving friendly marker before changing screens.
+      if (event.target === controls.canvas && controls.firstPick && controls.canTake(controls.firstPick))
+        this.pendingPick = setTimeout(() => this.chooseBattle(controls.space), 350);
+      else this.chooseBattle(controls.space);
+    });
+    return button;
+  }
+
+  focusBattle(space) {
+    (space ? this.spaceButton : this.surfaceButton).focus();
+  }
+
+  confirmBattle() {
+    this.chooseBattle(document.activeElement === this.spaceButton || this.surfaceButton.disabled);
+  }
+
+  chooseBattle(space) {
+    const shooter = this.shooter;
+    if (!this.choosing || this.claiming || this.link.inSpace || shooter.panel.style.display === 'none') return;
+    if (space) {
+      if (!shooter.spaceOffered() || !this.link.ready || shooter.world.time < shooter.readyAt) return;
+      if (!this.link.goSpace()) return;
+      this.choosing = false;
+      // Retire the surface death camera so it cannot reopen deployment behind space.
+      shooter.state = 'deploy';
+      this.link.space.spaceShooter.endIntro();
+    } else if (!this.surfaceButton.disabled) {
+      this.surfaceSelected = true;
+      shooter.refreshDeploy(true);
     }
-  }
-
-  // ---- the land side ----
-
-  landDeploy() {
-    if (this.deployCv) return;
-    const sh = this.shooter,
-      body = sh.panel.querySelector('.sh-body'),
-      own = body?.querySelector('.sh-mapbox');
-    if (!own) return;
-    sh.panel.classList.add('orbit-two');
-    own.prepend(label(document, 'Surface battle'));
-    this.landBox = own;
-    // (a click on the battlefield's map is a start on the surface)
-    sh.mapCv.addEventListener('mousedown', () => this.pick('surface'));
-    const box = document.createElement('div');
-    box.className = 'sh-mapbox orbit-space';
-    box.append(label(document, 'Space battle'));
-    const wrap = document.createElement('div');
-    wrap.className = 'sh-mapwrap';
-    const cv = document.createElement('canvas');
-    cv.className = 'sh-map';
-    cv.width = cv.height = 460;
-    cv.title = 'Fight in the space battle: its hangar, fighters, ships and drop ship rides';
-    cv.addEventListener('mousedown', () => this.pick('space'));
-    wrap.append(cv);
-    const hint = document.createElement('div');
-    hint.className = 'sh-maphint';
-    hint.textContent = 'Click to fight in space: hangar, fighters and ships';
-    box.append(wrap, hint);
-    own.after(box);
-    this.deployHint = hint;
-    this.deployBox = box;
-    this.deployCv = cv;
-    this.deployLandControls = new OrbitMapControls(this, sh.mapCv, false, true);
-    this.deploySpaceControls = new OrbitMapControls(this, cv, true, true);
-    own.querySelector('.sh-maphint').textContent = 'Click a spawn point · Double-click a unit to take control';
-  }
-
-  pick(where) {
-    const sh = this.shooter;
-    if (sh.startIn === where || !sh.spaceOffered?.()) return;
-    sh.startIn = where;
-    sh.refreshDeploy(true);
   }
 
   bigMap() {
@@ -213,7 +233,7 @@ export class OrbitMaps {
   }
 
   updateTickets() {
-    const campaign = this.link.gc;
+    const campaign = this.link.fronts;
     if (campaign) {
       this.surfaceTickets.previousElementSibling.textContent = campaign.label('Surface battle', campaign.surface);
       this.spaceTickets.previousElementSibling.textContent = campaign.label('Space battle', campaign.space);
@@ -248,46 +268,12 @@ export class OrbitMaps {
     draw(L.space.spaceShooter, cv, controls);
   }
 
-  // ---- the space side ----
-
-  spaceDeploy() {
-    if (this.landCv) return;
-    const ss = this.link.space.spaceShooter,
-      doc = this.link.frameEl.contentDocument,
-      own = ss.deploy?.querySelector('.ss-mapbox');
-    if (!own || !doc) return;
-    const style = doc.createElement('style');
-    style.textContent = SPACE_CSS;
-    doc.head.appendChild(style);
-    ss.deploy.classList.add('orbit-two');
-    own.prepend(label(doc, 'Space battle'));
-    const box = doc.createElement('div');
-    box.className = 'ss-mapbox orbit-land';
-    box.append(label(doc, 'Surface battle'));
-    const cv = doc.createElement('canvas');
-    cv.className = 'ss-map';
-    cv.width = cv.height = 440;
-    cv.title = 'Back down to the land battle';
-    this.returnControls = new OrbitMapControls(this, cv, false, true);
-    cv.addEventListener('mousedown', event => {
-      event.stopPropagation();
-      if (event.button !== 0 || this.link.gc?.surface) return;
-      const controls = this.returnControls;
-      const marker = controls?.nearest(controls.point(event));
-      if (marker && controls.canTake(marker.unit)) return;
-      if (event.detail < 2) this.link.goSurface();
-    });
-    const hint = doc.createElement('div');
-    hint.className = 'ss-hint';
-    hint.textContent = 'Click terrain for surface deployment · Double-click a unit to take control';
-    this.surfaceHint = hint;
-    box.append(cv, hint);
-    own.after(box);
-    this.landCv = cv;
-  }
-
   dispose() {
-    this.deployBox?.remove();
+    clearTimeout(this.pendingPick);
+    this.deployCv?.closest('.sh-mapbox').remove();
+    this.surfaceButton?.remove();
+    this.back?.remove();
+    this.shooter.panel?.classList.remove('orbit-choose');
     this.disposed = true;
     if (this.link.ready) this.link.space.spaceShooter.toggleOrbitMap = null;
   }

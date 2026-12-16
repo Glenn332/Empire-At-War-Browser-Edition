@@ -17,27 +17,49 @@ attribute vec4 aColor;
 varying vec2 vUv;
 varying vec4 vColor;
 void main() { vUv = uv; vColor = aColor; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const FRAG = `
+// The lane texture is sampled the way the engine's 16x anisotropic filter picks its mip: on a long thin lane that keeps
+// the sharp top mip across the line, where plain trilinear filtering would blur it over several pixels.
+const LANE_SAMPLE = `
 uniform sampler2D map;
 varying vec2 vUv;
 varying vec4 vColor;
-void main() { gl_FragColor = texture2D(map, vUv) * vColor; }`;
-const ADD_FRAG = `
+vec4 laneTexel() {
+  vec2 size = vec2(textureSize(map, 0));
+  vec2 dx = dFdx(vUv * size), dy = dFdy(vUv * size);
+  float a = length(dx), b = length(dy);
+  return textureLod(map, vUv, max(0.0, log2(max(min(a, b), max(a, b) / 16.0))));
+}`;
+const FRAG =
+  LANE_SAMPLE +
+  `
+void main() { gl_FragColor = laneTexel() * vColor; }`;
+const ADD_FRAG =
+  LANE_SAMPLE +
+  `
+void main() { gl_FragColor = vec4(laneTexel().rgb * vColor.rgb, 1.0); }`;
+const SPARK_FRAG = `
 uniform sampler2D map;
 varying vec2 vUv;
 varying vec4 vColor;
 void main() { gl_FragColor = vec4(texture2D(map, vUv).rgb * vColor.rgb, 1.0); }`;
-const SPARKS = ROUTE_SPARK_SEEDS.length;
-const look = blending =>
+// The engine draws every connection twice, once from each end, quad and sparks alike (seen in base game, Forces of
+// Corruption and mod captures). The colour is set to the result of those two draws: additive light doubles, an alpha
+// blend covers 1 - (1 - a)^2.
+const twoPasses = (blending, r, g, b, a) =>
   blending === THREE.AdditiveBlending
-    ? {
-        fragmentShader: ADD_FRAG,
-        blending: THREE.CustomBlending,
-        blendEquation: THREE.AddEquation,
-        blendSrc: THREE.OneFactor,
-        blendDst: THREE.OneFactor
-      }
-    : { fragmentShader: FRAG, blending };
+    ? [r * 2, g * 2, b * 2, a]
+    : blending === THREE.NormalBlending
+      ? [r, g, b, a * (2 - a)]
+      : [r, g, b, a];
+const SPARKS = ROUTE_SPARK_SEEDS.length;
+const ADDITIVE = {
+  blending: THREE.CustomBlending,
+  blendEquation: THREE.AddEquation,
+  blendSrc: THREE.OneFactor,
+  blendDst: THREE.OneFactor
+};
+const look = blending =>
+  blending === THREE.AdditiveBlending ? { fragmentShader: ADD_FRAG, ...ADDITIVE } : { fragmentShader: FRAG, blending };
 
 export class RouteBatches {
   constructor(scene, texture, blendOf) {
@@ -117,7 +139,7 @@ export class RouteBatches {
     mesh.frustumCulled = false;
     mesh.renderOrder = 3;
     this.scene.add(mesh);
-    const group = { mesh, width, color, geo, dirty: false };
+    const group = { mesh, width, color, geo, blending, dirty: false };
     this.groups.push(group);
     for (const rt of routes) rt.quad.group = group;
   }
@@ -146,7 +168,8 @@ export class RouteBatches {
       geo,
       new THREE.ShaderMaterial({
         vertexShader: SPARK_VERT,
-        ...look(THREE.AdditiveBlending),
+        fragmentShader: SPARK_FRAG,
+        ...ADDITIVE,
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -174,7 +197,7 @@ export class RouteBatches {
     rt.qa = a;
     for (let v = 0; v < 4; v++) {
       w[i + v] = width;
-      c.set([r, g, b, a], (i + v) * 4);
+      c.set(twoPasses(q.group.blending, r, g, b, a), (i + v) * 4);
     }
     q.group.dirty = true;
   }
@@ -188,7 +211,8 @@ export class RouteBatches {
     rt.sg = g;
     rt.sb = b;
     rt.sa = a;
-    for (let v = 0; v < SPARKS * 4; v++) c.set([r, g, b, a], (first + v) * 4);
+    const passes = twoPasses(THREE.AdditiveBlending, r, g, b, a);
+    for (let v = 0; v < SPARKS * 4; v++) c.set(passes, (first + v) * 4);
     s.group.dirty = true;
   }
 

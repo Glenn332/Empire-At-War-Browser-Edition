@@ -16,7 +16,7 @@ globalThis.fetch = async input => {
     bytes = key && archive.read(key);
   return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
 };
-globalThis.window ??= globalThis;
+globalThis.window ??= new EventTarget();
 globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();

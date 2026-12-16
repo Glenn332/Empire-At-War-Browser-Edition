@@ -1,13 +1,15 @@
 import { db } from '../gamedata.js';
 import { loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
-import { drawMesh, uiMeshClipPath, uiBoneTransforms } from './hud.js';
-import { iconUrl, iconCanvasRect, iconAdditiveUrl } from '../icons.js';
+import { drawMesh, uiMeshClipPath, uiBoneTransforms, exactViewport } from './hud.js';
+import { iconUrl, iconCanvasRect, iconAdditiveUrl, registerPicture } from '../icons.js';
+import { snapPictures } from './pixelsnap.js';
 import { fontFamily } from '../fonts.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText } from './componenttext.js';
 import { loadALA, animName, frameKeys } from '../ala.js';
 
 const yes = s => /^(true|yes|1)$/i.test(s || '');
+const no = s => /^(false|no|0)$/i.test(String(s || '').trim());
 const token = (c, p) => c?.val(p).trim().split(/\s+/)[0] || '';
 const pair = s =>
   String(s || '')
@@ -16,7 +18,8 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
-const VIEW_KEYS = /^B_FILTERS\d$/;
+// The galaxy map's four display filters and the command bar's space and planet tabs; a mod's further B_FILTERS buttons are plain story buttons
+const VIEW_KEYS = /^(B_FILTERS[0-3]|B_SPACE_TAB|B_PLANET_TAB)$/;
 function boneButton(matrix, bone, component) {
   const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
     scale = component.num('Scale', 1),
@@ -84,7 +87,7 @@ export class ScriptUI {
     for (const [name, mesh] of data.shell) {
       const c = this.comps.get(name),
         type = c?.val('Type');
-      if (!existing.has(name) && /^(TextButton|Button)$/i.test(type || '') && !/^B_(CREATE_|FILTERS\d+$|SCROLL_|DIAL$)/.test(name))
+      if (!existing.has(name) && /^(TextButton|Button)$/i.test(type || '') && !/^B_(CREATE_|FILTERS[0-3]$|SCROLL_|DIAL$)/.test(name))
         this.buildControl(this.main, name, mesh);
     }
   }
@@ -206,15 +209,36 @@ export class ScriptUI {
             mixBlendMode: /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal'
           });
           if (!animateScan(art, mesh, img, material?.params.UVScrollRate, { x: r.x, y: r.y + r.h })) {
-            const cv = document.createElement('canvas'),
-              k = Math.min(3, Math.ceil(this.game.overlayScale() * devicePixelRatio));
-            cv.width = Math.ceil(r.w * k);
-            cv.height = Math.ceil(r.h * k);
+            // one canvas pixel to one device pixel: the canvas is as big as the device pixels the zoomed box is
+            // painted on (both edges rounded), with the mesh drawn at its exact place in them, so the page shows it
+            // one to one; drawn again when the window or zoom moves it
+            const cv = document.createElement('canvas');
             cv.style.cssText = 'width:100%;height:100%;display:block';
-            drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [(x - r.x) * k, (r.y + r.h - y) * k]);
+            const paint = () => {
+              const pr = devicePixelRatio || 1,
+                box = art.getBoundingClientRect();
+              // not shown yet: drawn when its shell opens
+              if (!box.width || !box.height || art.style.translate) return;
+              const X0 = Math.round(box.left * pr),
+                Y0 = Math.round(box.top * pr),
+                cw = Math.round(box.right * pr) - X0,
+                ch = Math.round(box.bottom * pr) - Y0,
+                kx = (box.width * pr) / r.w,
+                ky = (box.height * pr) / r.h,
+                ox = box.left * pr - X0,
+                oy = box.top * pr - Y0,
+                key = [cw, ch, kx.toFixed(4), ky.toFixed(4), ox.toFixed(3), oy.toFixed(3)].join('|');
+              if (cw <= 0 || ch <= 0 || cv._key === key) return;
+              cv._key = key;
+              cv.width = cw;
+              cv.height = ch;
+              drawMesh(cv.getContext('2d'), img, mesh, (x, y) => [ox + (x - r.x) * kx, oy + (r.y + r.h - y) * ky]);
+            };
+            paint();
+            (shell.paints ||= []).push(paint);
             art.appendChild(cv);
           }
-          if (shell.dialog) art.style.pointerEvents = 'auto';
+          if (shell.dialog) (shell.dialogArt ||= []).push(art);
           root.appendChild(art);
         }
         const component = this.comps.get(key);
@@ -246,7 +270,9 @@ export class ScriptUI {
   buildControl(shell, name, mesh) {
     const c = this.comps.get(name),
       s = this.state(name),
-      b = document.createElement('button');
+      b = document.createElement('button'),
+      // a part the data marks Collideable False is a label or picture: it shows, but clicks go through it
+      clickable = !mesh.noCollision && !no(c?.val('Collideable'));
     b.type = 'button';
     b.className = 'script-button';
     b.dataset.control = name;
@@ -266,7 +292,7 @@ export class ScriptUI {
     const hit = document.createElement('span');
     hit.className = 'script-button-hit';
     hit.setAttribute('aria-hidden', 'true');
-    Object.assign(hit.style, { position: 'absolute', inset: '0', pointerEvents: mesh.noCollision ? 'none' : 'auto', clipPath: uiMeshClipPath(mesh) });
+    Object.assign(hit.style, { position: 'absolute', inset: '0', pointerEvents: clickable ? 'auto' : 'none', clipPath: uiMeshClipPath(mesh) });
     const art = document.createElement('span'),
       text = document.createElement('span');
     art.className = 'script-button-art';
@@ -288,7 +314,7 @@ export class ScriptUI {
     if (yes(c.val('Text_Outline'))) text.style.filter = `url(#${this.outline(c.num('Scale', 1))})`;
     b.append(hit, art, text);
     shell.root.appendChild(b);
-    const rec = { name, c, shell, mesh, b, art, text, hover: false };
+    const rec = { name, c, shell, mesh, clickable, b, art, text, hover: false };
     this.controls.set(name, rec);
     b.onpointermove = e => this.hoverAt(e.clientX, e.clientY);
     b.onpointerleave = () => this.setHover(null);
@@ -380,8 +406,8 @@ export class ScriptUI {
       }
     this.apply(key);
     const native = forced && this.nativeControls.get(key);
-    // A script pressing a view-only button (the galaxy map's display filters) for a player's click presses it on that
-    // player's screen only; the other players keep their own filters.
+    // A script pressing a view-only button (the galaxy map's display filters, the command bar's space and planet tabs)
+    // for a player's click presses it on that player's screen only; the other players keep their own filters and tab.
     const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
     const pressNative = () => {
@@ -421,19 +447,31 @@ export class ScriptUI {
   }
 
   pick(clientX, clientY) {
-    const scale = this.game.overlayScale(),
-      modal = this.modal;
+    const scale = this.guiScale(),
+      modal = this.modal,
+      frames = new Map();
+    // A shell on the command bar sits in the bar's root, which the HUD places and zooms itself (hud.js placeHudRoot):
+    // its buttons stand at left/bottom offsets from that root's bottom-left corner, in the root's zoomed units.
+    const frameOf = root => {
+      let f = frames.get(root);
+      if (!f) {
+        const box = root.getBoundingClientRect();
+        frames.set(root, (f = { left: box.left, bottom: box.bottom, zoom: root.currentCSSZoom || scale }));
+      }
+      return f;
+    };
     let best = null,
       depth = -Infinity;
     for (const rec of this.controls.values()) {
       const { shell, mesh, name } = rec,
         s = this.state(name);
-      if (!s.visible || !s.enabled || mesh.noCollision || shell.root.hidden || (modal && !shell.dialog)) continue;
+      if (!s.visible || !s.enabled || !rec.clickable || shell.root.hidden || (modal && !shell.dialog)) continue;
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const x = (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];
-      const y = (shell.centered ? (parseFloat(shell.root.style.top) - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
+      const f = shell.centered ? null : frameOf(shell.root);
+      const x = (f ? (clientX - f.left) / f.zoom : (clientX - shell.screenX) / scale) - moved[0];
+      const y = (f ? (f.bottom - clientY) / f.zoom : (shell.screenY - clientY) / scale) - moved[1];
       for (let i = 0; i < mesh.indices.length; i += 3) {
         const a = mesh.verts[mesh.indices[i]],
           b = mesh.verts[mesh.indices[i + 1]],
@@ -482,7 +520,7 @@ export class ScriptUI {
     const morph = document.createElementNS(ns, 'feMorphology');
     morph.setAttribute('in', 'SourceAlpha');
     morph.setAttribute('operator', 'dilate');
-    morph.setAttribute('radius', scale / this.game.overlayScale());
+    morph.setAttribute('radius', scale / this.guiScale());
     morph.setAttribute('result', 'edge');
     const flood = document.createElementNS(ns, 'feFlood');
     flood.setAttribute('flood-color', 'black');
@@ -512,7 +550,11 @@ export class ScriptUI {
     if (shell) {
       const opening = shell.root.hidden && s.visible;
       shell.root.hidden = !s.visible;
-      if (opening) snapNativeText(shell.root);
+      if (opening) {
+        snapNativeText(shell.root);
+        this.repaint(shell);
+      }
+      this.refreshDialogBlock(shell);
     }
     if (!rec) {
       for (const el of this.game.ui.root.querySelectorAll('[data-control]'))
@@ -528,6 +570,7 @@ export class ScriptUI {
     const opening = b.hidden && s.visible;
     b.hidden = !s.visible;
     b.disabled = !s.enabled;
+    this.refreshDialogBlock(rec.shell);
     b.setAttribute('aria-pressed', String(s.selected));
     this.paintText(rec, s.text);
     b.setAttribute('aria-label', s.text || b.title || name);
@@ -563,34 +606,80 @@ export class ScriptUI {
           ? yes(c.val('Draw_Additive'))
           : kind === 'overlay' && s.enabled && !swap && (!s.selected || !yes(c.val('Selected_Alpha')));
       const tinted = !additive && tint.slice(0, 3).some(v => v !== 1) ? this.game.tinted(image, tint.slice(0, 3)) : null;
-      const picture = additive ? iconAdditiveUrl(image, tint) : tinted ? tinted.toDataURL() : url;
+      const picture = additive ? iconAdditiveUrl(image, tint) : tinted ? this.tintedUrl(tinted) : url;
       const i = document.createElement('span');
       i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(picture)} center / 100% 100% no-repeat`;
       i.style.opacity = String(tint[3] ?? 1);
       if (additive) i.style.mixBlendMode = 'plus-lighter';
       art.appendChild(i);
     }
+    this.queueSnap(b);
+  }
+
+  // a tinted copy of an atlas piece, known to pixelsnap so it is redrawn at device pixels like the rest
+  tintedUrl(canvas) {
+    if (!canvas._url) {
+      canvas._url = canvas.toDataURL();
+      registerPicture(canvas._url, { canvas });
+    }
+    return canvas._url;
+  }
+  // The buttons' pictures redrawn at the device pixels they land on, once the frame's changes are in.
+  queueSnap(el) {
+    (this.snapQueue ||= new Set()).add(el);
+    this.snapFrame ||= requestAnimationFrame(() => {
+      this.snapFrame = 0;
+      const els = [...this.snapQueue];
+      this.snapQueue.clear();
+      for (const e of els) if (e.isConnected && !e.hidden) snapPictures(e);
+    });
+  }
+  // a shell's art and buttons drawn again at the device pixels they cover now
+  repaint(shell) {
+    if (shell.root.hidden) return;
+    if (shell.paints) for (const paint of shell.paints) paint();
+    for (const rec of this.controls.values()) if (rec.shell === shell) this.queueSnap(rec.b);
   }
 
   paintText(rec, value) {
-    setComponentText(rec.text, rec.c, value, { scale: this.game.overlayScale() });
+    setComponentText(rec.text, rec.c, value, { scale: this.guiScale() });
   }
   sizeText(rec) {
     this.paintText(rec, this.state(rec.name).text);
   }
+  guiScale() {
+    const { width, height } = exactViewport();
+    return Math.min(width / 1024, height / 768);
+  }
+
   resize() {
-    const scale = this.game.overlayScale();
+    // The engine sizes the GUI from the real screen (innerWidth/innerHeight are rounded to whole CSS pixels) and puts
+    // a centred scene's origin half a GUI unit right and up of the centre, then D3D9 draws everything half a device
+    // pixel right and down; together that lands every label on the same pixels as the original.
+    const { width, height } = exactViewport(),
+      scale = this.guiScale(),
+      half = 0.5 / Math.min(Math.max(devicePixelRatio || 1, 1), 2);
     const offset = this.offset || [0, 0];
     for (const shell of this.shells.values())
       if (shell) {
         const o = shell.manual || offset;
+        shell.screenX = width / 2 + (0.5 + (shell.offsetX ? Math.floor(o[0]) : 0)) * scale + half;
+        shell.screenY = height / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + half;
+        // zoomed, not transformed: the shell is laid out at the screen's size, so its art and text land on whole
+        // device pixels instead of being drawn small and stretched as one picture (a zoomed box's left and top are
+        // zoomed too)
         Object.assign(shell.root.style, {
-          left: innerWidth / 2 + (0.5 + (shell.offsetX ? Math.floor(o[0]) : 0)) * scale + 'px',
-          top: innerHeight / 2 - (0.5 + (shell.offsetY ? Math.floor(o[1]) : 0)) * scale + 'px',
-          transform: `scale(${scale})`
+          left: shell.screenX / scale + 'px',
+          top: shell.screenY / scale + 'px',
+          zoom: String(scale),
+          transform: ''
         });
+        this.repaint(shell);
       }
-    for (const rec of this.controls.values()) this.sizeText(rec);
+    for (const rec of this.controls.values()) {
+      this.sizeText(rec);
+      if (!rec.shell.root.hidden) this.queueSnap(rec.b);
+    }
     for (const [s, f] of this.outlines) f.morph.setAttribute('radius', s / scale);
   }
   place(name, offset) {
@@ -650,6 +739,8 @@ export class ScriptUI {
         el.style.translate = x || y ? `${x}px ${-y}px` : '';
       }
       if ((loop && !shell.stopped) || f < a.frames - 1) requestAnimationFrame(step);
+      // at rest: drawn again on the device pixels it ended on
+      else this.repaint(shell);
     };
     step();
   }
@@ -736,8 +827,26 @@ export class ScriptUI {
     this.play(key, a.frames);
   }
 
+  // A dialog shell holds the screen (the map and the other shells) only while it offers the player something to press:
+  // a shown, enabled part that takes clicks. A dialog shell of pictures and labels alone, such as a mod's news band
+  // kept on screen, leaves the map in play, and its art lets clicks through.
+  refreshDialogBlock(shell) {
+    if (!shell?.dialog) return;
+    const blocking = !shell.root.hidden && this.hasPressablePart(shell);
+    if (shell.blocking === blocking) return;
+    shell.blocking = blocking;
+    for (const art of shell.dialogArt || []) art.style.pointerEvents = blocking ? 'auto' : 'none';
+  }
+  hasPressablePart(shell) {
+    for (const rec of this.controls.values()) {
+      if (rec.shell !== shell || !rec.clickable) continue;
+      const state = this.states.get(rec.name);
+      if (state?.visible && state.enabled) return true;
+    }
+    return false;
+  }
   get modal() {
-    return [...this.shells.values()].some(s => s?.dialog && !s.root.hidden);
+    return [...this.shells.values()].some(shell => shell?.blocking);
   }
   dispose() {
     // a looping animation asks for frames until its run changes: end it, or it keeps the old game alive and drawing

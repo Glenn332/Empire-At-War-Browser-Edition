@@ -277,7 +277,7 @@ function savePlansPlaced(plans, live, rowIndex) {
   const entryOf = e => ({
     prod: !!e.production,
     ...(e.magic ? { magic: true } : {}),
-    type: e.type.name,
+    type: e.type ? e.type.name : null,
     rec: e.record ? rec(e.record) : null,
     force: e.force,
     fac: e.factory

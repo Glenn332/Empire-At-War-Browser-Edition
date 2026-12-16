@@ -267,6 +267,14 @@ export function compareGalaxyReports(mine, theirs, who) {
         (onlyB.length ? `; only on ${who}: ${onlyB.slice(0, 8).join(', ')}` : '')
     );
   } else L.push('parts at the check: no record (the check turn was too long ago)');
+  // Show the first different definition even when fleet changes fill the report.
+  for (const kind of ['goals', 'plans']) {
+    const host = mine.aiOrder?.[kind], peer = theirs.aiOrder?.[kind];
+    if (!Array.isArray(host) || !Array.isArray(peer)) continue;
+    const difference = sameList(host, peer, () => 0);
+    if (difference)
+      L.push(`AI ${kind} first differ at entry ${difference.i + 1} (${host.length} / ${peer.length} total) ${show(difference.x)} / ${show(difference.y)}`);
+  }
   const g1 = mine.galaxy || {},
     g2 = theirs.galaxy || {};
   const out = [];

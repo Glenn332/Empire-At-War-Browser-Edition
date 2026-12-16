@@ -1270,9 +1270,11 @@ export class SpectatorView {
         const ic = el('span', 'sp-chip', row);
         const url = iconUrl(iconNameFor(r.type) || '');
         if (url) ic.style.backgroundImage = `url(${url})`;
-        el('span', 'nm', row, nameOf(r.type) + (r.n > 1 ? ` ×${r.n}` : ''));
+        el('span', 'nm', row).textContent = nameOf(r.type) + (r.n > 1 ? ` ×${r.n}` : '');
         if (r.by) {
-          const by = el('span', 'by', row, 'by ' + r.by);
+          // a player's name: always text, never markup
+          const by = el('span', 'by', row);
+          by.textContent = 'by ' + r.by;
           if (r.byColor) by.style.color = r.byColor;
         }
       }

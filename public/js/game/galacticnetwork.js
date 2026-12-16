@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { planetRevealed } from './planetstats.js';
 const INF = 0xffffffff,
   key = x => String(x || '').toUpperCase(),
   edgeCache = new WeakMap();
@@ -85,7 +86,7 @@ export class GalacticNetwork {
     const n = g.planets.length,
       { dist } = edges(g),
       view = this.ai.forces();
-    const usable = p => !p.background && !p.destroyed && !p.restricted && (g.autoReveal !== false || p.revealed || !!g.humans),
+    const usable = p => !p.background && !p.destroyed && !p.restricted && (g.autoReveal !== false || planetRevealed(p) || !!g.humans),
       power = g.planets.map(
         p =>
           view.total(id, false, true, null, p) +

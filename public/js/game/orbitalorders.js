@@ -25,12 +25,13 @@ export function mapOrder(network, peer, message) {
   const link = land?.link;
   const space = message.space;
   if (!link || link.gone || game.over || !game.setup.orbitalNet || !network.peers.has(peer) || typeof space !== 'boolean') return null;
-  if (space ? !link.ready || link.gc?.space || link.space.orbitalWin : link.gc?.surface) return null;
+  const fronts = link.gc || link.skirmish;
+  if (space ? !link.ready || fronts?.space || link.space.orbitalWin : fronts?.surface) return null;
   const side = game.players.findIndex(player => (player.human && player.peer === peer) || player.peers?.includes(peer));
   if (side < 0 || game.setup.spectators?.includes(peer)) return null;
   const fleet = link.space?.spaceNet;
   const shooter = space ? link.space.spaceShooter : land;
-  const owner = space ? fleet?.playerOf(peer, null) : side;
+  const owner = space ? fleet?.seatOf(peer) : side;
   if (space && (!owner || !fleet.peers.has(peer) || (link.gc && !link.gc.spaceOpen(side)))) return null;
   const resolve = id => {
     if (!Number.isSafeInteger(id)) return null;

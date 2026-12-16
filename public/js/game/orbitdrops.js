@@ -356,7 +356,7 @@ export class OrbitDrops {
     return entry;
   }
 
-  resolveOrbit(campaign) {
+  resolveOrbit(fronts) {
     for (const drop of this.drops.splice(0)) {
       const unit = drop.unit;
       if (unit?.dead) {
@@ -364,7 +364,7 @@ export class OrbitDrops {
         continue;
       }
       const entry = this.leaveOrbit(drop);
-      if (campaign.surface || (drop.stage !== 'dive' && campaign.cutOff(drop.F.side))) {
+      if (fronts.surface || (drop.stage !== 'dive' && fronts.cutOff?.(drop.F.side))) {
         if (drop.F.o.inOrbit) drop.F.o.recalled = true;
         drop.lost();
       } else drop.land(entry);

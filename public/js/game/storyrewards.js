@@ -3,7 +3,7 @@ import { db } from '../gamedata.js';
 import { changeController } from './galacticpolitics.js';
 import { changeGalacticOwner } from './galacticowner.js';
 import { obliterate } from './galacticobliterate.js';
-import { visibilityLevel } from './galacticfog.js';
+import { visibilityLevel, setPlanetsDiscovered } from './galacticfog.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { advisorHints } from './advisorhints.js';
 import { tutorialReward } from './tutorialrewards.js';
@@ -26,7 +26,12 @@ export function galacticStoryReward(host, e) {
     owner = e.plot?.owner || game.me;
   const player = name => g.players.find(q => key(q.faction) === key(name));
   const planetsOfType = name => g.planets.filter(q => key(q.type.name) === key(name) || key(q.name) === key(name));
-  const objectsOfType = name => host.objects().filter(o => !o.dead && key(o.type.name) === key(name));
+  // A hero inside a company is found by its own type as well, as the scripts' Find_First_Object finds it: the Zann
+  // campaign's Act III start removes Bossk (in Bossk_Team) and the old Tyber_Zann_Passenger (in his No_Peacebringer team).
+  const objectsOfType = name =>
+    host.objectIndex
+      ? (host.objectIndex().byType.get(key(name)) || []).filter(o => !o.dead)
+      : host.objects().filter(o => !o.dead && key(o.type.name) === key(name));
   switch (e.reward) {
     case 'CREDITS': {
       const q = player(owner);
@@ -39,27 +44,9 @@ export function galacticStoryReward(host, e) {
         return true;
       }
       const on = atoi(p[1]) !== 0,
-        state = g.visibility;
-      for (const q of planetsOfType(p[0])) {
-        q.storyRevealed = on;
-        const v = state?.planets?.[q.index];
-        if (v) v.discovered = on;
-      }
-      return true;
-    }
-    case 'TRIGGER_EVENT': {
-      for (const plot of [...host.plots.values()]) {
-        const ev = plot.events.get(key(p[0]));
-        if (ev) host.fire(ev, true);
-      }
-      return true;
-    }
-    case 'STORY_ELEMENT': {
-      if (!present(p[0])) return true;
-      host
-        .readPlot(p[0] + '.xml', '', owner)
-        .then(plot => host.startPlot?.(plot))
-        .catch(error => host.errors.set(e.name, error.message));
+        planets = planetsOfType(p[0]);
+      for (const q of planets) q.storyRevealed = on;
+      setPlanetsDiscovered(g, owner, planets, on);
       return true;
     }
     case 'REMOVE_UNIT': {
@@ -129,6 +116,28 @@ export function galacticStoryReward(host, e) {
       return true;
     case 'DISABLE_DIRECT_INVASION':
       game.directInvasion = false;
+      return true;
+    // Reinforcements on or off for every player, or for the faction in Reward_Param2; a battle the player fights later
+    // starts with it. Reward_Param1 0 turns them on and any other number off, as the battle reward does; left out it
+    // does nothing.
+    case 'DISABLE_REINFORCEMENTS': {
+      if (!present(p[0])) return true;
+      const on = atoi(p[0]) === 0,
+        players = present(p[1]) ? [player(p[1])] : g.players;
+      if (!players[0]) {
+        host.unsupported?.('DISABLE_REINFORCEMENTS:' + p[1]);
+        return true;
+      }
+      for (const q of players) {
+        if (on) delete q.reinforcementsDisabled;
+        else q.reinforcementsDisabled = true;
+      }
+      return true;
+    }
+    // The story fog switch: the next space battles are fought with the fog off (0 or left out) or on.
+    case 'ENABLE_FOW':
+      if (present(p[0]) && atoi(p[0]) !== 0) delete g.storyFogOff;
+      else g.storyFogOff = true;
       return true;
     case 'SET_ADVISOR': {
       const q = player(owner);
@@ -220,7 +229,7 @@ export function galacticStoryReward(host, e) {
           key(f.owner) === key(owner) &&
           f.units.some(u => u.carries && (!present(p[1]) || key((u.carries || u.type).name) === key(p[1])))
       );
-      if (fleet) game.invadeFrom?.(fleet, q.index) ?? game.land?.(fleet, q.index);
+      if (fleet) game.invadeFrom?.(fleet, q.index) ?? game.land?.(fleet, q.index, { story: true });
       return true;
     }
     case 'POSITION_CAMERA':

@@ -326,6 +326,29 @@ host.reward({ reward: 'COMMANDBAR_MOVIE', rewards: ['TestMovie', '1'] });
 assert.deepEqual(movies.at(-1), { name: 'TestMovie', loop: true });
 host.reward({ reward: 'STOP_COMMANDBAR_MOVIE', rewards: [] });
 assert.deepEqual(movies.at(-1), { stop: true });
+host.vm.exec(`
+  Lock_Controls(1)
+  local movie = Play_Bink_Movie("TestIntro")
+  assert(movie.IsFinished())
+  Stop_Bink_Movie()
+  Lock_Controls(0)
+`, 'campaign intro without playback');
+assert.equal(game.controlsLocked, false);
+let playingMovie = '';
+game.playScriptMovie = name => {
+  playingMovie = name;
+  return { __wrap: true, IsFinished: () => !playingMovie };
+};
+game.storyMovie = { stop: () => { playingMovie = ''; } };
+host.vm.exec(`
+  local movie = Play_Bink_Movie("TestIntro")
+  assert(not movie.IsFinished())
+  Stop_Bink_Movie()
+  assert(movie.IsFinished())
+`, 'campaign movie playback');
+assert.equal(playingMovie, '');
+delete game.playScriptMovie;
+delete game.storyMovie;
 host.reward({ reward: 'SPEECH', rewards: ['TAR_EVENT_CONQUER_00'] });
 assert.equal(speechCalls.at(-1), 'TAR_EVENT_CONQUER_00');
 host.reward({

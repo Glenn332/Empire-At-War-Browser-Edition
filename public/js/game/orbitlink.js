@@ -18,6 +18,7 @@ import { OrbitCockpit } from './orbitcockpit.js';
 import { OrbitMaps } from './orbitmaps.js';
 import { OrbitDogfight } from './orbitdogfight.js';
 import { OrbitGC } from './orbitgc.js';
+import { OrbitSkirmish } from './orbitskirmish.js';
 import { CompanyFlights } from './orbitdrops.js';
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
@@ -43,14 +44,6 @@ const CSS = `
 .orbit-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 60; visibility: hidden; }
 .orbit-frame.shown { visibility: visible; }
 .orbit-frame.watched { visibility: visible; pointer-events: none; }
-`;
-
-const BUTTON_CSS = `
-.orbit-back { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 100000; padding: 9px 22px;
-  font: 600 13px Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif; letter-spacing: 0.16em;
-  text-transform: uppercase; color: #eef3f8; background: rgba(6,10,16,0.72); border: 1px solid rgba(255,255,255,0.28);
-  cursor: pointer; }
-.orbit-back:hover { background: rgba(40,70,100,0.8); }
 `;
 
 // a game's sound off (its own volume kept to come back to) or back on
@@ -94,6 +87,7 @@ export class OrbitLink {
     this.dogfight = new OrbitDogfight(this);
     // (a galactic conquest battle: the two decided together, see orbitgc.js)
     this.gc = shooter.game.setup.campaign?.orbital ? new OrbitGC(this) : null;
+    this.skirmish = this.gc ? null : new OrbitSkirmish(this);
     if (this.gc && this.host) this.companies = new CompanyFlights(this);
     this.watching = false;
     this.colors = new Map();
@@ -115,6 +109,10 @@ export class OrbitLink {
       });
     }
     this.open();
+  }
+
+  get fronts() {
+    return this.gc || this.skirmish;
   }
 
   // whether this page runs what passes between the two battles (alone, or the multiplayer host)
@@ -223,7 +221,8 @@ export class OrbitLink {
     if (!this.lib) this.reachModules();
     clearTimeout(this.timer);
     this.loaded?.();
-    if (this.gc?.surface && !this.gc.space) this.goSpace();
+    if (this.skirmish?.space) space.orbitalWin = this.skirmish.space;
+    if (this.fronts?.surface && !this.fronts.space) this.goSpace();
   }
 
   // The space game's own data, orders, troop bay, models and lights, for what the land battle puts into its battle (drop ships and
@@ -258,28 +257,29 @@ export class OrbitLink {
     quiet(this.game.audio, !muted);
   }
 
-  // "Surface battle" on the space deploy screen
   backButton() {
-    const doc = this.frameEl.contentDocument;
-    if (!doc) return;
-    const style = doc.createElement('style');
-    style.textContent = BUTTON_CSS;
-    doc.head.appendChild(style);
-    const button = doc.createElement('button');
-    button.className = 'orbit-back';
-    button.textContent = 'Surface battle';
-    button.title = 'Back to the land battle on the planet below';
+    const deploy = this.space.spaceShooter.deploy;
+    const button = deploy.ownerDocument.createElement('button');
+    button.className = 'ss-btn';
+    button.textContent = 'Back';
     button.style.display = 'none';
-    button.onclick = () => this.goSurface();
-    doc.body.appendChild(button);
+    button.onclick = () => this.returnToMaps();
+    deploy.querySelector('.ss-head').prepend(button);
     this.backEl = button;
+  }
+
+  returnToMaps() {
+    if (!this.inSpace || this.fronts?.surface || this.maps.claiming || this.space.spaceShooter.seatAsk) return;
+    this.goSurface();
+    this.shooter.openDeploy();
   }
 
   // Up to the space battle: its own deploy screen comes up (or wherever the player left it).
   goSpace(keepPointer = false) {
-    if (!this.ready || this.inSpace || this.gc?.space) return false;
+    if (!this.ready || this.inSpace || this.fronts?.space) return false;
     const shooter = this.shooter;
-    if (this.gc?.surface) {
+    if (this.fronts?.surface) {
+      this.space.spaceShooter.endIntro();
       shooter.waves.endRoom();
       this.ride.end();
     }
@@ -320,7 +320,7 @@ export class OrbitLink {
 
   // Back down to the land battle's deploy screen.
   goSurface() {
-    if (!this.inSpace || (this.gc?.surface && !this.gc.ended)) return;
+    if (!this.inSpace || (this.fronts?.surface && !this.fronts.ended)) return;
     const win = this.frameEl.contentWindow;
     const space = this.space.spaceShooter;
     if (this.shooter.state !== 'alive') space.unlockPointer();
@@ -354,14 +354,14 @@ export class OrbitLink {
     this.syncPause();
     // (a fighter flown between the battles: every player's own, the host making the change in both battles for
     // the others, see orbitcraft.js; the squadrons sent down: the host's battles)
-    if (!this.gc?.surface && !this.gc?.space) {
+    if (!this.fronts?.surface && !this.fronts?.space) {
       this.craft.frame(dt);
       if (this.host) this.air.frame();
     }
     this.ride.frame(dt);
     this.entry.frame();
     this.cockpit.frame(dt);
-    const atDeploy = this.inSpace && !this.gc?.surface && this.space.spaceShooter.state === 'deploy';
+    const atDeploy = this.inSpace && !this.fronts?.surface && this.space.spaceShooter.state === 'deploy';
     this.backEl.style.display = atDeploy ? '' : 'none';
   }
 

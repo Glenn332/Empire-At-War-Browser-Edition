@@ -2,7 +2,7 @@ import { db } from '../gamedata.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell } from './nativepanel.js';
 import { GalacticEncyclopedia } from './galacticencyclopedia.js';
-import { requirements } from './galacticcorruption.js';
+import { requirements, corrupted } from './galacticcorruption.js';
 import { dialogFontPixels } from './dialogtext.js';
 import { loadComponentFont } from '../nativefont.js';
 import { capturePlanet, CORRUPTION_PICTURE } from './planetinfo.js';
@@ -276,8 +276,13 @@ export class CorruptionPanel extends NativePanel {
   refresh() {
     if (!this.open) return;
     const { actor, planet, choices, info } = this.state,
-      game = this.game,
-      player = game.galaxy.players.find(p => key(p.faction) === key(info ? game.me : actor.owner));
+      game = this.game;
+    // the planet was corrupted meanwhile (by a co-op partner, or a mission now under way): nothing is left to choose
+    if (!info && (corrupted(planet) || planet.corruptionKind || planet.destroyed || actor?.dead)) {
+      this.close();
+      return;
+    }
+    const player = game.galaxy.players.find(p => key(p.faction) === key(info ? game.me : actor.owner));
     if (!player) return;
     const tint = (el, color) => {
       const label = this.textLabels.get(el);

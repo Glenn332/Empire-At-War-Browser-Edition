@@ -1,3 +1,4 @@
+import '../detmath.js';
 import { PathCore, loadPathWasm, searchBudget } from './pathcore.js';
 
 let core = null;

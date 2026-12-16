@@ -461,6 +461,7 @@ export class Overlord {
       at = seat || b || sh.fellAt || null,
       yaw = sh.yaw;
     this.startBlend('out', 'Tactical view', 'Command your squads');
+    sh.waves.releaseCamera();
     const left = b ? this.release() : null;
     sh.state = 'command';
     this.pull = 0;
@@ -652,7 +653,7 @@ export class Overlord {
 
   paint() {
     if (!this.on) return;
-    if (this.sh.state === 'command') this.draw(this.sh.game.camera);
+    if (this.sh.state === 'command' && !this.sh.ended) this.draw(this.sh.game.camera);
     else if (this.drawn) this.clearCanvas();
   }
 

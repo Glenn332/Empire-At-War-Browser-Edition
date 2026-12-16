@@ -97,5 +97,9 @@ const { paintFog } = await import('../public/js/game/terrain.js'),
 paintFog(terrain, null, false);
 assert(terrain.fog.image.data.every(value => value === 255));
 assert(terrain.fogSeen.every(value => value === 0));
+paintFog(terrain, [], true, 6, 6);
+assert(terrain.fog.image.data.every(value => value === 0), 'Temporary reveal leaves unexplored ground dark');
 paintFog(terrain, null);
-assert(terrain.fogSeen.every(value => value === 1));
+assert(terrain.fogSeen.every(value => value === 255));
+paintFog(terrain, [], true, 6, 6);
+assert(terrain.fog.image.data.every(value => value === 150), 'Explored ground stays dimly visible when fog returns');

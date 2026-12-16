@@ -15,7 +15,7 @@ import { sabotageStructure } from './galacticsabotage.js';
 import { completePurchase } from './blackmarket.js';
 import { locateRecord } from './galacticsell.js';
 import { isRaidForce } from './raid.js';
-import { setPopCaps } from './campaignsettings.js';
+import { setPopCaps, setBattlefront } from './campaignsettings.js';
 import { galacticCheat } from './cheats.js';
 import { raiseTech } from './galacticproduction.js';
 import { placeStartingForce } from './galaxy.js';
@@ -63,6 +63,7 @@ export function galaxyHash(game, keep = null) {
   begin('time');
   mix(g.time);
   for (const x of simRandomState()) mixInt(x);
+  if (game.battles?.galacticRandom) mixInt(game.battles.galacticRandom.state);
   for (const pl of g.players) {
     begin(galaxyPart.player(pl));
     mixStr(pl.faction);
@@ -240,7 +241,10 @@ export function runCommand(game, faction, cmd) {
       const hero = cmd.ability ? fromRecordRef(g, cmd.ability) : null;
       if (game.moveFleet(f, cmd.to, Number.isInteger(cmd.slot) ? cmd.slot : null, Array.isArray(cmd.path) ? cmd.path : null)) {
         if (cmd.raid) f.raid = cmd.to;
-        if (hero && f.units.includes(hero)) hero.pendingAbility = cmd.to;
+        if (hero && f.units.includes(hero)) {
+          hero.pendingAbility = cmd.to;
+          hero.pendingAbilityBy = game.actingPid;
+        }
       }
       return {};
     }
@@ -345,6 +349,8 @@ export function runCommand(game, faction, cmd) {
       return done ? { ok: true } : {};
     }
     case 'save': {
+      // every machine runs the order at the same step, so each finishes the galactic AI's half-made choices here
+      game.ai?.goals?.finishSelections();
       const mine = game.actingPid === game.localPid,
         name = String(cmd.name || '').slice(0, 64);
       // another player's saves are written here at most every 30 seconds: each one serializes the whole galaxy
@@ -394,12 +400,24 @@ export function runCommand(game, faction, cmd) {
       if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
       const { land, space, orbital, rts } = cmd.modes || {};
       g.battleModes = { land: !!land, space: !!space, orbital: !!orbital, rts: !orbital && !!rts };
+      setBattlefront(game.setup, {
+        land: !g.battleModes.rts && !!(land || orbital),
+        space: !g.battleModes.rts && !!(space || orbital),
+        craftScale: cmd.craftScale
+      });
       return { ok: true };
     }
     case 'popcaps': {
       // the GC Settings menu: in multiplayer only the host's change counts, so every peer fights with the same caps
       if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
       setPopCaps(g, { landPopCap: cmd.land, spacePopCap: cmd.space });
+      return { ok: true };
+    }
+    case 'battlefront': {
+      // the host's Battlefront switches (Options, Tweaks) for the campaign's next battles; the running one keeps its own
+      if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
+      setBattlefront(game.setup, cmd);
+      g.battleModes = { ...g.battleModes, land: !!game.setup.shooter, space: !!game.setup.spaceShooter };
       return { ok: true };
     }
   }
@@ -414,6 +432,7 @@ export class GalacticNet {
     this.owed = 0;
     this.last = 0;
     this.stalled = 0;
+    this.slowSteps = [];
   }
 
   get host() {
@@ -459,16 +478,34 @@ export class GalacticNet {
       ran = 0;
     while (this.owed >= GTICK) {
       held = this.loading();
+      const stepStart = performance.now();
       if (held || !L.step()) break;
       if (g.paused) {
         this.owed = 0;
         break;
       }
+      const ordersDone = performance.now();
       g.netStep(GTICK * g.speed);
       L.stepped();
+      const stepEnd = performance.now();
+      if (stepEnd - stepStart >= 40) {
+        this.slowSteps.push({
+          tick: L.tick,
+          second: Math.floor(stepStart / 1000),
+          totalMs: Math.round(stepEnd - stepStart),
+          ordersAndHashMs: Math.round(ordersDone - stepStart),
+          storyMs: Math.round(g.storyStepMs),
+          simulationMs: Math.round(g.simulationStepMs),
+          battleAndSyncMs: Math.round(stepEnd - ordersDone - g.storyStepMs - g.simulationStepMs),
+          fleets: g.galaxy.fleets.length,
+          objectScripts: g.story?.objectScripts?.size,
+          plans: g.ai?.plans?.live?.length
+        });
+        if (this.slowSteps.length > 60) this.slowSteps.shift();
+      }
       ran++;
       this.owed -= GTICK;
-      if (performance.now() - t0 > 60) break;
+      if (stepEnd - t0 > 60) break;
     }
     L.frame(this.owed / GTICK, 1, held, performance.now() - t0);
     // between ticks, so the host's snapshot is of a whole tick; the others only hear of it by the 'autosaved' command

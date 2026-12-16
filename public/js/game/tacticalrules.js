@@ -26,4 +26,29 @@ export function padCost(type, faction) {
   return Math.trunc(cost);
 }
 
+// Whether an ability with this Activation_Style runs on its own in a tactical battle of the given kind ('space' or
+// 'land'). Skirmish_Automatic runs only under skirmish rules: in skirmish and multiplayer battles, or in a campaign
+// battle once a story has switched skirmish rules on. Styles that wait for a trigger (Ground_Activated, User_Input,
+// Take_Damage...) never run on their own. An ability without the tag uses the default of its kind.
+export function runsAutomatically(activationStyle, battleKind, defaultStyle) {
+  const style = (String(activationStyle || '').trim() || defaultStyle).toUpperCase();
+  switch (style) {
+    case 'GLOBAL_AUTOMATIC':
+    case 'GALACTIC_AUTOMATIC':
+    case 'COMBAT_AUTOMATIC':
+      return true;
+    case 'SPACE_AUTOMATIC':
+      return battleKind === 'space';
+    case 'GROUND_AUTOMATIC':
+      return battleKind === 'land';
+    case 'SKIRMISH_AUTOMATIC':
+      return !campaignRules();
+    default:
+      return false;
+  }
+}
+
+// A Force_Healing_Ability without Activation_Style is a ground ability.
+export const HEAL_DEFAULT_STYLE = 'Ground_Automatic';
+
 export const buildListTag = () => (campaignRules() ? 'Tactical_Buildable_Objects_Campaign' : 'Tactical_Buildable_Objects_Multiplayer');

@@ -80,7 +80,17 @@ assert.equal(R.RAID_SLOT().code, 0);
     players: []
   };
   const raiders = fleet([carried(tank)], 'Rebel', 1);
-  g.fleets.push(raiders);
+  const scouts = fleet([carried(droids)], 'Rebel', 1);
+  const defenders = fleet([{ type: db.type('Star_Destroyer') }], 'Empire', 1);
+  assert(defenders.units[0].type);
+  g.fleets.push(raiders, scouts, defenders);
+  assert(I.canLand(g, scouts, 1), 'The droids can invade from orbit past a station and defending fleet without a raid');
+  scouts.units.push(carried(tank));
+  assert(!I.canLand(g, scouts, 1), 'A visible escort exposes the force');
+  scouts.units.pop();
+  g.planets[1].invasionEnabled = false;
+  assert(!I.canLand(g, scouts, 1), 'Stealth respects closed surfaces');
+  delete g.planets[1].invasionEnabled;
   assert(!I.canLand(g, raiders, 1), 'an ordinary landing waits for the orbit to be cleared');
   assert(I.canLand(g, raiders, 1, { raid: true }), 'a raid lands past it');
 }

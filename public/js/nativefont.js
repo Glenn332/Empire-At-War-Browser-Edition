@@ -27,20 +27,24 @@ export function nativeFont(face, height, stretch = 1, bold = false, charset) {
 // The engine snaps its 2D text quads to whole pixels counted from the centre of the screen, so on a screen with an odd
 // number of pixels across (or down) every quad sits half a pixel off the pixel grid on that axis, and its linear
 // filter shows each screen pixel as the average of two texels (straight colour and alpha averaged). Text that lands
-// one texel to one device pixel gets that average baked in; text shown at another scale keeps its own pixels.
+// one texel to one device pixel gets that average baked in; text drawn at a component Scale is sampled again with its
+// sample points half a pixel over; text shown at another scale keeps its own pixels.
 function halfPixelText(canvas, cols, rows) {
   const source = canvas._glyphPixels,
     mode = `${+cols}${+rows}`;
   if (!source || (canvas.dataset.halfPixel || '00') === mode) return;
   const { width, height } = canvas,
-    row = width * 4;
+    row = width * 4,
+    quad = canvas._quadSource;
   let pixels = new Uint8ClampedArray(source);
-  if (cols) {
+  // a resampled quad moves its sample points by the half pixel instead
+  if (quad) pixels = quadResample(quad.pixels, quad.width, quad.height, quad.scale, cols ? 0.5 : 0, rows ? 0.5 : 0).pixels;
+  else if (cols) {
     const from = pixels;
     pixels = new Uint8ClampedArray(from.length);
     for (let i = 0; i < from.length; i++) pixels[i] = ((i % row >= 4 ? from[i - 4] : 0) + from[i]) / 2;
   }
-  if (rows) {
+  if (rows && !quad) {
     const from = pixels;
     pixels = new Uint8ClampedArray(from.length);
     for (let i = 0; i < from.length; i++) pixels[i] = ((i >= row ? from[i - row] : 0) + from[i]) / 2;
@@ -52,28 +56,128 @@ function halfPixelText(canvas, cols, rows) {
 
 const dirty = new Set();
 let snapFrame = 0;
+// Text painted while its dialog is hidden or not yet on the page has no box to snap yet; snap it the first time it
+// gets one. The observer keeps what it watches alive, so text that stays off the page is let go after a while.
+const waiting = new Map();
+const shown =
+  typeof ResizeObserver === 'function'
+    ? new ResizeObserver(entries => {
+        for (const { target, contentRect } of entries)
+          if (contentRect.width && contentRect.height) {
+            shown.unobserve(target);
+            waiting.delete(target);
+            queueSnap(target.parentElement || target);
+          }
+      })
+    : null;
+function waitForBox(canvas) {
+  if (!shown || waiting.has(canvas)) return;
+  waiting.set(canvas, performance.now());
+  shown.observe(canvas);
+}
+function dropDetached() {
+  const now = performance.now();
+  for (const [canvas, since] of waiting)
+    if (!canvas.isConnected && now - since > 10000) {
+      shown.unobserve(canvas);
+      waiting.delete(canvas);
+    }
+}
+// An element's own translation in page pixels (its transform's offset plus its translate property, times its zoom),
+// [0, 0] when it has neither, or null for anything but a translation and a scale from its corner.
+function ownShift(e) {
+  const cs = getComputedStyle(e),
+    z = e.currentCSSZoom || 1;
+  let x = 0,
+    y = 0;
+  if (cs.transform !== 'none') {
+    const m = new DOMMatrix(cs.transform);
+    if (Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6) return null;
+    if ((Math.abs(m.a - 1) > 1e-6 || Math.abs(m.d - 1) > 1e-6) && !/^0(px)? 0(px)?/.test(cs.transformOrigin)) return null;
+    x += m.e;
+    y += m.f;
+  }
+  if (cs.translate !== 'none') {
+    const t = cs.translate.split(' ').map(parseFloat);
+    x += t[0] || 0;
+    y += t[1] || 0;
+  }
+  return [x * z, y * z];
+}
+
+// Where the browser paints an element's corner, in page pixels, leaving out the element's own translate property.
+// Each box with a transform is painted from its layout place rounded to whole device pixels within the space of the
+// transformed box around it, and its transform is added to that exactly, so the bounding rect (unrounded) can be up to
+// half a device pixel off on each level. Measured with one-pixel checkers in a zoomed command bar. Returns null where a
+// box on the way is scaled or turned (the rounding happens in its own space there).
+export function paintedCorner(el, pr = devicePixelRatio || 1) {
+  if (typeof DOMMatrix === 'undefined') return null;
+  const chain = [];
+  for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+    const cs = getComputedStyle(e);
+    if (cs.transform === 'none' && cs.translate === 'none' && e !== el) continue;
+    const shift = ownShift(e);
+    if (!shift) return null;
+    if (e !== el && cs.transform !== 'none') {
+      const m = new DOMMatrix(cs.transform);
+      if (Math.abs(m.a - 1) > 1e-6 || Math.abs(m.d - 1) > 1e-6) return null;
+    }
+    chain.unshift([e, shift]);
+  }
+  let x = 0,
+    y = 0,
+    spaceX = 0,
+    spaceY = 0;
+  for (const [e, [tx, ty]] of chain) {
+    const r = e.getBoundingClientRect(),
+      lx = r.left - tx,
+      ly = r.top - ty;
+    x += Math.round((lx - spaceX) * pr + 1e-4) / pr + tx;
+    y += Math.round((ly - spaceY) * pr + 1e-4) / pr + ty;
+    spaceX = r.left;
+    spaceY = r.top;
+  }
+  const z = el.currentCSSZoom || 1,
+    t = getComputedStyle(el).translate,
+    [ox = 0, oy = 0] = t === 'none' ? [] : t.split(' ').map(parseFloat);
+  return [x - ox * z, y - oy * z];
+}
+
 function queueSnap(el) {
   dirty.add(el);
   if (snapFrame) return;
-  snapFrame = requestAnimationFrame(() => {
+  snapFrame = requestAnimationFrame(runSnap);
+}
+// Snaps at once instead of on the next frame, for text that has just been laid out: a frame of new rows not yet on
+// whole pixels showed as a jump.
+export function snapNativeTextNow(el) {
+  dirty.add(el);
+  if (snapFrame) cancelAnimationFrame(snapFrame);
+  runSnap();
+}
+function runSnap() {
     snapFrame = 0;
     const items = new Map();
     for (const root of dirty)
-      if (root.isConnected)
-        for (const canvas of root.querySelectorAll('canvas[data-native-glyphs]'))
-          if (!items.has(canvas)) {
-            const rect = canvas.getBoundingClientRect(),
-              style = getComputedStyle(canvas),
-              w = parseFloat(style.width),
-              h = parseFloat(style.height);
-            if (!rect.width || !rect.height) continue;
-            const cx = canvas.width / +canvas.dataset.sx / w,
-              cy = canvas.height / +canvas.dataset.sy / h;
-            const sx = rect.width / w / (+canvas.dataset.correctX || 1),
-              sy = rect.height / h / (+canvas.dataset.correctY || 1);
-            items.set(canvas, { canvas, rect, sx, sy, cx, cy });
+      for (const canvas of root.querySelectorAll('canvas[data-native-glyphs]'))
+        if (!items.has(canvas)) {
+          const rect = canvas.getBoundingClientRect(),
+            style = getComputedStyle(canvas),
+            w = parseFloat(style.width),
+            h = parseFloat(style.height);
+          // not on the page or not shown yet (its dialog is detached or hidden): snap it once it has a box
+          if (!root.isConnected || !rect.width || !rect.height) {
+            waitForBox(canvas);
+            continue;
           }
+          const cx = canvas.width / +canvas.dataset.sx / w,
+            cy = canvas.height / +canvas.dataset.sy / h;
+          const sx = rect.width / w / (+canvas.dataset.correctX || 1),
+            sy = rect.height / h / (+canvas.dataset.correctY || 1);
+          items.set(canvas, { canvas, rect, sx, sy, cx, cy });
+        }
     dirty.clear();
+    if (waiting.size) dropDetached();
     // snap to whole device pixels, so text drawn at the screen's pixel ratio maps 1:1. Component text (data-gui-snap)
     // follows the engine: each edge goes to a whole pixel counted from the screen centre, down across and up the
     // screen, with the half pixel of an odd axis left to the blend above. Other text goes down on both axes.
@@ -81,8 +185,9 @@ function queueSnap(el) {
       screenW = Math.round((globalThis.visualViewport?.width || innerWidth) * pr),
       screenH = Math.round((globalThis.visualViewport?.height || innerHeight) * pr);
     for (const { canvas, rect, sx, sy, cx, cy } of items.values()) {
-      const x = rect.x - (+canvas.dataset.snapX || 0) * sx,
-        y = rect.y - (+canvas.dataset.snapY || 0) * sy;
+      const corner = paintedCorner(canvas),
+        x = corner ? corner[0] : rect.x - (+canvas.dataset.snapX || 0) * sx,
+        y = corner ? corner[1] : rect.y - (+canvas.dataset.snapY || 0) * sy;
       const gui = !!canvas.closest('[data-gui-snap]'),
         left = gui ? screenW / 2 + Math.floor(x * pr - screenW / 2 + 1e-3) - (screenW % 2) / 2 : Math.floor(x * pr + 1e-3),
         top = gui ? screenH / 2 + 1 - Math.floor(screenH / 2 + 1 - y * pr + 1e-3) - (screenH % 2) / 2 : Math.floor(y * pr + 1e-3);
@@ -101,7 +206,6 @@ function queueSnap(el) {
       const oneToOne = Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05;
       halfPixelText(canvas, oneToOne && screenW % 2 === 1, oneToOne && screenH % 2 === 1);
     }
-  });
 }
 export const snapNativeText = queueSnap;
 // a new window size moves the screen centre the snap counts from, and can change which axes are odd
@@ -255,7 +359,9 @@ export async function loadNativeFont(face, height, stretch = 1, bold = false, ch
           return pending.get(n);
         };
         const metrics = await page(0);
-        if (!metrics) return null;
+        // a face the game data names but nobody has (a mod's font that isn't installed) falls back to Arial, as Windows
+        // substitutes it, so the text still goes through the game's glyph path instead of the page's own text
+        if (!metrics) return !own && !/^arial$/i.test(face) ? loadNativeFont('Arial', height, stretch, bold, charset) : null;
         const font = {
           height: metrics.height,
           ascent: metrics.ascent,
@@ -377,7 +483,33 @@ export function nativeTextPixels(mask, { outline = false, emboss = false, top = 
   return { width, height, pixels, shine };
 }
 
-export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, padding = 0, ...options } = {}) {
+// The engine draws a component's text texture as a quad of the texture's size times the component's Scale, so a Scale
+// other than 1 resamples the full-size text with the texture's bilinear filter: each screen pixel blends the four
+// texels nearest its centre (straight colour and alpha), with no averaging over the texels in between. Doing that
+// here and showing the result one canvas pixel to one device pixel keeps the hard strokes the original shows; left to
+// the page, a shrunk canvas comes out thinner and softer.
+function quadResample(pixels, width, height, scale, shiftX = 0, shiftY = 0) {
+  const w = Math.max(1, Math.ceil(width * scale)),
+    h = Math.max(1, Math.ceil(height * scale)),
+    out = new Uint8ClampedArray(w * h * 4),
+    at = (x, y, c) => (x < 0 || y < 0 || x >= width || y >= height ? 0 : pixels[(y * width + x) * 4 + c]);
+  for (let j = 0; j < h; j++) {
+    const v = (j + 0.5 - shiftY) / scale - 0.5,
+      y0 = Math.floor(v),
+      fy = v - y0;
+    for (let i = 0; i < w; i++) {
+      const u = (i + 0.5 - shiftX) / scale - 0.5,
+        x0 = Math.floor(u),
+        fx = u - x0;
+      for (let c = 0; c < 4; c++)
+        out[(j * w + i) * 4 + c] =
+          (at(x0, y0, c) * (1 - fx) + at(x0 + 1, y0, c) * fx) * (1 - fy) + (at(x0, y0 + 1, c) * (1 - fx) + at(x0 + 1, y0 + 1, c) * fx) * fy;
+    }
+  }
+  return { width: w, height: h, pixels: out };
+}
+
+export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, padding = 0, quadScale = 1, ...options } = {}) {
   const version = (el._nativeTextVersion || 0) + 1;
   el._nativeTextVersion = version;
   el.setAttribute('aria-label', text);
@@ -387,17 +519,24 @@ export function paintNativeText(el, text, font, { scaleX = 1, scaleY = scaleX, p
   const render = () => {
     if (el._nativeTextVersion !== version) return;
     const bitmap = nativeTextPixels(nativeTextMask(font, String(text), padding), options);
-    const make = data => {
+    const resample = quadScale > 0 && Math.abs(quadScale - 1) > 1e-6;
+    const make = source => {
+      const { width, height, pixels: data } = resample
+          ? quadResample(source, bitmap.width, bitmap.height, quadScale)
+          : { width: bitmap.width, height: bitmap.height, pixels: source },
+        sx = resample ? scaleX * quadScale : scaleX,
+        sy = resample ? scaleY * quadScale : scaleY;
       const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
+      canvas.width = width;
+      canvas.height = height;
       canvas.setAttribute('aria-hidden', 'true');
       canvas.dataset.nativeGlyphs = '';
-      canvas.dataset.sx = scaleX;
-      canvas.dataset.sy = scaleY;
+      canvas.dataset.sx = sx;
+      canvas.dataset.sy = sy;
       canvas._glyphPixels = data;
-      canvas.getContext('2d').putImageData(new ImageData(data, bitmap.width, bitmap.height), 0, 0);
-      canvas.style.cssText = `display:block;width:${bitmap.width / scaleX}px;height:${bitmap.height / scaleY}px;max-width:none;flex:none;pointer-events:none`;
+      if (resample) canvas._quadSource = { pixels: source, width: bitmap.width, height: bitmap.height, scale: quadScale };
+      canvas.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0);
+      canvas.style.cssText = `display:block;width:${width / sx}px;height:${height / sy}px;max-width:none;flex:none;pointer-events:none`;
       return canvas;
     };
     const base = make(bitmap.pixels);

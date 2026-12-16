@@ -31,7 +31,7 @@ function makePeer(me) {
     time: 0, credits: [], units: [], squads: [], shots: [],
     update(seconds) { this.time += seconds; }
   };
-  game.stepEnd = game.stepCommanders = () => {};
+  game.loadWait = game.stepEnd = game.stepCommanders = () => {};
   game.begun = true;
   game.lock = new Lockstep(game, setup.net);
   const link = (game.orbitalRTS = new OrbitalRTS(game));

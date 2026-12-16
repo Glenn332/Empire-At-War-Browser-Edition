@@ -5,19 +5,20 @@ import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { battlefrontResolver } from './battlefrontresolve.js';
-import { popCapSliders, battleChecks, battleRows } from './campaignsettings.js';
+import { popCapSliders, battleChecks, battleRows, localCraftScale } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
 import { snapshot, snapshotNow, listSaves, putSave, getSave, deleteSave, downloadSave, importSaveFile } from './savegame.js';
 import { SCRIPTS_LOST_WARNING } from './tacticalsave.js';
-import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex } from './galacticspeed.js';
+import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, TACTICAL_DEFAULT, strategicIndexOf, strategicMultiplier, saveStrategicIndex, tacticalIndex, saveTacticalIndex } from './galacticspeed.js';
 import { inApp } from '../platform.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
+import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
@@ -237,6 +238,8 @@ const FULLSCREEN_MOUSE_TIP =
   'Keeps the mouse inside the game so it cannot slip onto another monitor: in fullscreen, and in the desktop app in a window too. Esc or Alt+Tab frees it.';
 const FRAME_CAP_TIP =
   'Draws the galaxy map and battles at most 60 times a second instead of at the screen refresh rate, which cuts graphics card load on fast monitors and laptops. The battle behind the main menu draws at most 30 times a second either way.';
+const APP_VSYNC_TIP =
+  'Draws at most once per screen refresh, in step with the screen. Off, battles draw as fast as the graphics card allows, which can stutter badly on built-in graphics. Takes effect when the app restarts.';
 const EDGE_PAN_TIP = 'Moving the mouse against the edge of the screen pans the camera, in space and land battles and on the galaxy map.';
 
 // Where the added keyboard rows go on a keyboard options page: the two columns of the page's own key boxes, the
@@ -471,17 +474,18 @@ export class Menus {
     this.choose(`This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`, () => startReplay(replay));
   }
 
-  async choose(text, yes) {
+  // yesLabel/noLabel: the two buttons' text; yesWithoutDialog: whether yes still happens when the dialog is missing
+  async choose(text, yes, { yesLabel = null, noLabel = null, yesWithoutDialog = true } = {}) {
     const dlg = await this.push('IDD_DIALOG_BOX');
     if (!dlg) {
-      yes();
+      if (yesWithoutDialog) yes();
       return;
     }
     dlg.setText('IDC_CAPTION', text);
     for (const id of ['IDC_DIALOG_CLOSE_BUTTON', 'IDC_USER_TEXT_STRING_1', 'IDC_USER_TEXT_STRING_2', 'IDC_USER_TEXT_STRING_3', 'IDC_DIALOG_BOX_BUTTON_CENTER'])
       dlg.show(id, false);
-    dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', T('TEXT_BUTTON_YES', 'Yes'));
-    dlg.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', T('TEXT_BUTTON_NO', 'No'));
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', yesLabel || T('TEXT_BUTTON_YES', 'Yes'));
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', noLabel || T('TEXT_BUTTON_NO', 'No'));
     dlg.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => {
       this.pop();
       yes();
@@ -858,7 +862,7 @@ export class Menus {
         });
     });
     const c = dlg.def.controls.find(x => x.id === 'IDC_SAVE_GAME_LIST');
-    const down = this.extra(dlg, 'IDC_SAVE_CANCEL_BUTTON', 'Download', c.x + c.w - 150, 38, 150, async () => {
+    const down = this.extra(dlg, 'IDC_SAVE_CANCEL_BUTTON', 'Download', c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
       const cur = list.selected();
       const s = cur && (await getSave(cur.key));
       if (s) downloadSave(s);
@@ -907,7 +911,7 @@ export class Menus {
         });
     });
     const c = dlg.def.controls.find(x => x.id === 'IDC_SAVE_GAME_LIST');
-    const down = this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Download', c.x + c.w - 150, 38, 150, async () => {
+    const down = this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Download', c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
       const cur = list.selected();
       const s = cur && (await getSave(cur.key));
       if (s) downloadSave(s);
@@ -934,7 +938,7 @@ export class Menus {
         this.game.message(e.message, 'bad');
       }
     };
-    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310, 38, 150, () => file.click());
+    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310 * dlg.kx, 38, 150 * dlg.kx, () => file.click());
     await refresh();
   }
 
@@ -1013,7 +1017,7 @@ export class Menus {
     const mayChange = !g.net || !!g.net.host;
     const st = { landPopCap: galaxy.landPopCap || 0, spacePopCap: galaxy.spacePopCap || 0 };
     st.battleModes = galaxy.battleModes;
-    battleChecks(dlg, st, modes => g.order({ c: 'battleModes', modes }), mayChange);
+    battleChecks(dlg, st, modes => g.order({ c: 'battleModes', modes, craftScale: localCraftScale() }), mayChange);
     let sent = { ...st },
       timer = 0;
     // one order per settled value, not one per step of a drag
@@ -1149,15 +1153,26 @@ export class Menus {
   }
 
   async video() {
-    const win = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG')?.controls.find(c => c.id === 'IDC_WINDOWED_MODE');
-    const dlg = await this.push(
-      'IDD_VIDEO_OPTIONS_DIALOG',
-      win ? { extra: [checkBox('IDC_FULLSCREEN_MOUSE_CAPTURE', win.x, win.y + 22, win.w + 40, win.h)] } : undefined
-    );
+    const controls = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG')?.controls,
+      win = controls?.find(c => c.id === 'IDC_WINDOWED_MODE'),
+      wide = controls?.find(c => c.id === 'IDC_WIDESCREEN'),
+      vsync = inApp() ? await appVsync() : null;
+    // the desktop app's VSync sits under Widescreen, as Capture the mouse sits under Windowed Mode
+    const extra = [
+      ...(win ? [checkBox('IDC_FULLSCREEN_MOUSE_CAPTURE', win.x, win.y + 22, win.w + 40, win.h)] : []),
+      ...(win ? [checkBox('IDC_RAW_MOUSE_INPUT', win.x, win.y + 44, win.w + 40, win.h)] : []),
+      ...(vsync && wide ? [checkBox('IDC_APP_VSYNC', wide.x, wide.y + 22, wide.w, wide.h)] : [])
+    ];
+    const dlg = await this.push('IDD_VIDEO_OPTIONS_DIALOG', extra.length ? { extra } : undefined);
     if (!dlg) return;
+    if (vsync && wide) this.appVsyncBox(dlg, vsync);
     const was = { ...gfx },
       wasCapture = fullscreenCapture(),
+      wasRawInput = rawMouseInput(),
       wasHardware = hardwareMouse();
+    dlg.setText('IDC_RAW_MOUSE_INPUT', 'Raw Mouse Input');
+    const rawInputBox = dlg.ctl('IDC_RAW_MOUSE_INPUT');
+    if (rawInputBox) rawInputBox.title = 'Use mouse movement without system acceleration in all modes, including direct control, where supported. Applies on the next mouse capture.';
     dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', 'Capture the mouse');
     const captureBox = dlg.ctl('IDC_FULLSCREEN_MOUSE_CAPTURE');
     if (captureBox) captureBox.title = FULLSCREEN_MOUSE_TIP;
@@ -1243,6 +1258,7 @@ export class Menus {
           apply();
         });
       dlg.check('IDC_FULLSCREEN_MOUSE_CAPTURE', fullscreenCapture(), setFullscreenCapture);
+      dlg.check('IDC_RAW_MOUSE_INPUT', rawMouseInput(), setRawMouseInput);
       dlg.check('IDC_HARDWARE_MOUSE', hardwareMouse(), setHardwareMouse);
       dlg.check('IDC_VSYNC_ENABLED', frameCap() > 0, on => {
         gfx.fpsCap = on ? 60 : 0;
@@ -1266,8 +1282,29 @@ export class Menus {
       Object.assign(gfx, was);
       apply();
       if (fullscreenCapture() !== wasCapture) setFullscreenCapture(wasCapture);
+      if (rawMouseInput() !== wasRawInput) setRawMouseInput(wasRawInput);
       if (hardwareMouse() !== wasHardware) setHardwareMouse(wasHardware);
       this.pop();
+    });
+  }
+
+  // The desktop app's VSync box: saved at once, used from the next start of the app, which it offers to do now.
+  appVsyncBox(dlg, vsync) {
+    const label = saved => (saved === vsync.running ? 'VSync' : 'VSync (after a restart)');
+    dlg.setText('IDC_APP_VSYNC', label(vsync.vsync));
+    const box = dlg.ctl('IDC_APP_VSYNC');
+    if (box) box.title = APP_VSYNC_TIP;
+    dlg.check('IDC_APP_VSYNC', vsync.vsync, async on => {
+      const saved = await setAppVsync(on);
+      if (!saved) return;
+      vsync.vsync = saved.vsync;
+      dlg.setText('IDC_APP_VSYNC', label(saved.vsync));
+      if (saved.vsync === saved.running) return;
+      this.choose(
+        'VSync changes when the app restarts. Restart now? A battle or galaxy in progress ends without being saved.',
+        restartApp,
+        { yesLabel: 'Restart now', noLabel: 'Later', yesWithoutDialog: false }
+      );
     });
   }
 
@@ -1448,7 +1485,7 @@ export class Menus {
       } catch {}
     };
     const strategic = !!g.galactic,
-      was = { speed: g.speed, auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
+      was = { speed: g.speed, tactical: tacticalIndex(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
     const setDelayed = on => {
       delayed = on;
       g.delayTooltips = on;
@@ -1476,6 +1513,18 @@ export class Menus {
           STRATEGIC_FRAMES.length,
           !g.speedLocked?.()
         );
+      // battles: the engine's five steps, saved for the next battle too
+      else
+        dlg.slider(
+          'IDC_GAME_SPEED_SLIDER',
+          strategicIndexOf(g.speed) / (STRATEGIC_FRAMES.length - 1),
+          v => {
+            const i = Math.round(v * (STRATEGIC_FRAMES.length - 1));
+            saveTacticalIndex(i);
+            g.setSpeed?.(strategicMultiplier(i));
+          },
+          STRATEGIC_FRAMES.length
+        );
       dlg.check('IDC_ABILITIES_DEFAULT_TO_AUTOFIRE', $('optAutofire').checked, on => setInput('optAutofire', on));
       dlg.check('IDC_SIMPLIFIED_FACTION_COLORS', simplified, setSimplified);
       dlg.check('IDC_DELAY_TOOLTIPS', delayed, setDelayed);
@@ -1487,9 +1536,7 @@ export class Menus {
     };
     show();
     for (const id of [
-      // battles have no speed slider (ours): they start at normal speed and fast forward doubles it
-      'IDC_GAME_SPEED_SLIDER',
-      ...(strategic ? [] : ['IDC_STRATEGIC_GAME_SPEED_SLIDER']),
+      ...(strategic ? ['IDC_GAME_SPEED_SLIDER'] : ['IDC_STRATEGIC_GAME_SPEED_SLIDER']),
       'IDC_ALTERNATE_MOUSE_CONTROLS',
       'IDC_ABSOLUTE_SCROLLING',
       ...(g.galactic ? [] : ['IDC_AUTORESOLVE']),
@@ -1514,6 +1561,9 @@ export class Menus {
       if (strategic) {
         g.setSpeed?.(was.speed);
         saveStrategicIndex(strategicIndexOf(was.speed));
+      } else {
+        saveTacticalIndex(was.tactical);
+        if (g.speed !== was.speed) g.setSpeed?.(was.speed);
       }
       setInput('optAutofire', was.auto);
       setSimplified(was.simplified);
@@ -1529,6 +1579,9 @@ export class Menus {
       if (strategic) {
         g.setSpeed(strategicMultiplier(STRATEGIC_DEFAULT));
         saveStrategicIndex(STRATEGIC_DEFAULT);
+      } else {
+        saveTacticalIndex(TACTICAL_DEFAULT);
+        g.setSpeed?.(strategicMultiplier(TACTICAL_DEFAULT));
       }
       setInput('optAutofire', true);
       difficulty = 'medium';
@@ -1543,4 +1596,21 @@ export class Menus {
       show();
     });
   }
+}
+
+// The desktop app's VSync setting: { vsync: saved in settings.json, running: what this run of the app started with }
+async function appVsync() {
+  return fetch('api/vsync')
+    .then(response => (response.ok ? response.json() : null))
+    .catch(() => null);
+}
+
+async function setAppVsync(on) {
+  return fetch('api/vsync?set=' + (on ? 'on' : 'off'), { method: 'POST', headers: { 'x-swr': '1' } })
+    .then(response => (response.ok ? response.json() : null))
+    .catch(() => null);
+}
+
+function restartApp() {
+  fetch('api/restart', { method: 'POST', headers: { 'x-swr': '1' } }).catch(() => {});
 }

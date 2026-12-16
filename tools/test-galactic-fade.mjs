@@ -26,6 +26,8 @@ function fixture(excluded = false) {
     bones: [bone],
     poseVersion: 0,
     model: {
+      // bone 0 sits 30 units along x in the bind pose (rows of a 3x4 matrix)
+      bones: [{ parent: -1, matrix: [1, 0, 0, 30, 0, 1, 0, 0, 0, 0, 1, 0] }],
       meshes: [
         { bone: 0, bbox: [-3, -4, -12, 3, 4, 12], hidden: true },
         { bone: -1, bbox: [-1, -1, -1, 1, 1, 1] }
@@ -62,17 +64,19 @@ close(source.uniforms.opacity.value, 0.8);
 assert.notEqual(a.mesh.material, b.mesh.material);
 assert.equal(a.mesh.material.uniforms.time, source.uniforms.time);
 assert.equal(a.mesh.material.side, THREE.FrontSide);
-assert.deepEqual(a.fade.box.min.toArray(), [-1, -4, -12]);
-assert.deepEqual(a.fade.box.max.toArray(), [33, 4, 12]);
+// the fade is sized by the bind-pose box (hidden meshes included): x from -1 to 33, so half extents 17, 4, 12
+assert.deepEqual(a.fade.half.toArray(), [17, 4, 12]);
+// an animated bone does not change it, as in the engine
 a.inst.bones[0].position.x = 60;
 a.inst.poseVersion++;
 a.inst.root.updateMatrixWorld(true);
 renderer.info.render.frame++;
 a.mesh.onBeforeRender(renderer, null, camera);
-assert.equal(a.fade.box.max.x, 63);
+assert.deepEqual(a.fade.half.toArray(), [17, 4, 12]);
+// the fade starts at the engine's galactic near plane, not at a temporary camera clip
 camera.near = 1;
 a.mesh.onBeforeRender(renderer, null, camera);
-assert(a.fade.value > 0.1, 'Temporary camera clip changes must invalidate the fade');
+close(a.fade.value, 0.1);
 camera.position.set(1000, 0, 0);
 camera.updateMatrixWorld(true);
 renderer.info.render.frame++;

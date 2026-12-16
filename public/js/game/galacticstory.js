@@ -1,3 +1,4 @@
+import { GalacticRandom } from './galacticrandom.js';
 import { simRandom } from './simrandom.js';
 import { pool as slicePool } from './galacticslicer.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -7,7 +8,7 @@ import { changeController, surfaceReachable } from './galacticpolitics.js';
 import { planetFactionChange } from './galacticobliterate.js';
 import { StoryPlots } from './storyplots.js';
 import { StoryFlags } from './storyflags.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { fetchText, simulationFiles } from '../vfs.js';
 import { LuaVM, LuaRef, Multi, loadFengari, engineLacksMethod } from '../lua.js';
 import { GalacticNeutralizePopup } from './galacticpopup.js';
 import { NeutralizeShell } from './neutralizeshell.js';
@@ -18,8 +19,18 @@ import { planetAllowsCompany } from './invasion.js';
 import { planetIncome, playerIncome, adjustCredits } from './galacticeconomy.js';
 import { groundLevel, raiseTech, engineRoll } from './galacticproduction.js';
 import { advisorHints } from './galacticlogdata.js';
-import { strategicStealth } from './galacticfog.js';
-import { battleStory, battleClassSummary, destroyStory, destroyBaseStory, conquerStory, scoringCall } from './galacticbattleevents.js';
+import { strategicStealth, setPlanetsDiscovered } from './galacticfog.js';
+import { markerSpawned, markerDespawned } from './galacticviews.js';
+import {
+  battleStory,
+  battleClassSummary,
+  destroyStory,
+  destroyBaseStory,
+  conquerStory,
+  politicalControlStory,
+  captureHeroStory,
+  scoringCall
+} from './galacticbattleevents.js';
 import { strategicPower } from './galacticforces.js';
 import { groundActivated } from './planetdestruction.js';
 import { orderMove, pullIn, findPath } from './fleets.js';
@@ -33,12 +44,14 @@ import { playScriptMusic, startStrategicMusic } from './galacticmusic.js';
 import { galacticStoryReward } from './storyrewards.js';
 import { aidebug as D, who, group, nameOf } from '../aidebug.js';
 import { flashSpawned, tutorialFx } from './tutorialrewards.js';
-import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
+import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 
 const SIDE_LIVE = new Set([
   'Find_Player',
+  'Add_Dialog_Text',
+  'Clear_Dialog_Text',
   '_ScriptExit',
   'GetThreadID',
   'Set_Reward_Parameter',
@@ -52,12 +65,32 @@ const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
     .toUpperCase();
-const moduleKey = s =>
-  key(s)
-    .replace(/\.LUA$/i, '')
-    .replace(/\./g, '/');
+// A name with ../ parts is a path from the script folders, as the engine's require reads it: TR's Custom GC requires
+// "../../CustomFactionName", which is Data\CustomFactionName.lua.
+const moduleKey = s => {
+  const k = key(s).replace(/\\/g, '/').replace(/\.LUA$/i, '');
+  if (!/(^|\/)\.\.\//.test(k)) return k.replace(/\./g, '/');
+  const out = ['DATA', 'SCRIPTS', 'LIBRARY'];
+  for (const part of k.split('/'))
+    if (part === '..') out.pop();
+    else if (part && part !== '.') out.push(part);
+  return out[0] === 'DATA' && out[1] === 'SCRIPTS' ? out.slice(2).join('/') : out.join('/');
+};
 const yes = s => /^(true|yes|1)$/i.test(String(s));
+// Objects newest first, as the engine walks its object list from the back: script spawns latest first, then the
+// campaign starting forces from the last one in the file to the first. Objects with no birth stamp keep their
+// relative order ahead of them.
+const SPAWN_BIRTH = 1e6;
+const byBirth = list =>
+  list.some(o => (o.record || o).born !== undefined)
+    ? list
+        .map((o, i) => [(o.record || o).born ?? Infinity, i, o])
+        .sort((a, b) => b[0] - a[0] || a[1] - b[1])
+        .map(e => e[2])
+    : list;
 const WARM_PASSES = 600;
+// How long a production the scoring script heard keeps naming its builder in the messages it passes on.
+const ACTOR_MESSAGE_SECONDS = 5;
 const scriptNames = new WeakMap();
 const objectScriptName = type => {
   if (!type?.str) return undefined;
@@ -78,9 +111,11 @@ const memberNames = holder => {
   }
   return names;
 };
+// Event parameter lists are separated by commas or spaces, as the original reads them
+// (Underworld_ActII_M06_Start names its two heroes with a space between them).
 const split = s =>
   String(s || '')
-    .split(',')
+    .split(/[\s,]+/)
     .map(s => s.trim())
     .filter(Boolean);
 
@@ -99,10 +134,46 @@ const addTypes = (out, u, depth = 0) => {
 };
 const runsInGalaxy = src => /["']Galactic["']/.test(src) || !/Get_Game_Mode\s*\(\s*\)\s*~=\s*["'](Space|Land)["']/.test(src);
 
+// A campaign can assign plots with Story_Name pairs, faction-specific tags or both.
+// Human players in a shared conquest use the same assignments as their own starting variant.
+export function campaignStoryPlots(game) {
+  const { campaign, humans } = game.galaxy;
+  const entries = campaign.list('Story_Name').slice();
+  const named = new Map(['Rebel', 'Empire', 'Underworld'].map(faction => [faction, campaign.str(faction + '_Story_Name')]));
+  const campaignSet = key(campaign.str('Campaign_Set'));
+  if (game.setup?.net && game.setup.singlePlayerCampaign && game.data && campaignSet) {
+    const variants = [...game.data.campaigns.values()].filter(candidate => key(candidate.str('Campaign_Set')) === campaignSet);
+    for (const human of humans || []) {
+      const faction = key(human);
+      const variant = variants.find(candidate => key(candidate.str('Starting_Active_Player')) === faction);
+      if (!variant || variant === campaign) continue;
+      const specific = [...named.keys()].find(name => key(name) === faction);
+      const file = specific && variant.str(specific + '_Story_Name');
+      const pairs = variant.list('Story_Name');
+      const index = pairs.findIndex((name, i) => i % 2 === 0 && key(name) === faction);
+      if (!file && !(index >= 0 && pairs[index + 1])) continue;
+      if (specific) named.set(specific, file);
+      const existing = entries.findIndex((name, i) => i % 2 === 0 && key(name) === faction);
+      if (index >= 0 && pairs[index + 1]) {
+        if (existing >= 0) entries[existing + 1] = pairs[index + 1];
+        else entries.push(pairs[index], pairs[index + 1]);
+      } else if (existing >= 0) entries.splice(existing, 2);
+    }
+  }
+  const plots = [];
+  for (let i = 0; i + 1 < entries.length; i += 2) plots.push({ faction: entries[i], file: entries[i + 1] });
+  for (const [faction, file] of named) if (file) plots.push({ faction, file });
+  return plots;
+}
+
 export class GalacticStoryHost extends StoryPlots {
   static async create(game, { warm = true } = {}) {
     const restoring = !!game.setup?.restore;
-    const files = await findFiles('SCRIPTS\\\\.*\\.LUA$').catch(() => []);
+    const files = [
+      ...(await simulationFiles('SCRIPTS\\\\.*\\.LUA$')),
+      // Lua files right in Data, which scripts reach with require("../../Name").
+      ...(await simulationFiles('[^\\\\]+\\.LUA$'))
+    ];
     if (!files.length && !restoring) return null;
     const host = new GalacticStoryHost(game, await loadFengari(), files);
     game.story = host;
@@ -140,6 +211,7 @@ export class GalacticStoryHost extends StoryPlots {
   constructor(game, fengari, files) {
     super();
     this.game = game;
+    this.galacticRandom = new GalacticRandom(game.setup?.seed);
     this.index = new Map();
     this.prefetchModules = new Map();
     this.moduleAliases = new Map();
@@ -237,26 +309,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (Number.isInteger(override) && override >= 0 && override < 6)
       for (const player of this.game.galaxy.players) player.tech = Math.max(0, Math.min(player.maxTech, override));
     const campaign = this.game.galaxy.campaign;
-    const entries = campaign.list('Story_Name').slice();
-    if (this.game.setup?.net && this.game.setup.singlePlayerCampaign && this.game.data) {
-      const set = key(campaign.str('Campaign_Set')),
-        variants = [...this.game.data.campaigns.values()].filter(c => key(c.str('Campaign_Set')) === set);
-      for (const faction of this.game.galaxy.humans || []) {
-        const own = variants.find(c => key(c.str('Starting_Active_Player')) === faction);
-        if (!own || own === campaign) continue;
-        const theirs = own.list('Story_Name'),
-          at = theirs.findIndex((v, i) => i % 2 === 0 && key(v) === faction);
-        if (at < 0 || !theirs[at + 1]) continue;
-        const here = entries.findIndex((v, i) => i % 2 === 0 && key(v) === faction);
-        if (here >= 0) entries[here + 1] = theirs[at + 1];
-        else entries.push(theirs[at], theirs[at + 1]);
-      }
-    }
-    for (let i = 0; i + 1 < entries.length; i += 2) await this.readPlot(entries[i + 1], '', entries[i]);
-    for (const faction of ['Rebel', 'Empire', 'Underworld']) {
-      const plot = campaign.str(faction + '_Story_Name');
-      if (plot) await this.readPlot(plot, '', faction);
-    }
+    for (const { file, faction } of campaignStoryPlots(this.game)) await this.readPlot(file, '', faction);
     if (this.index.has('GAMESCORING')) this.scoring = this.addScript('GameScoring', true);
     if (this.scoring) {
       this.scoring.initialCallbacks = [['Game_Mode_Starting_Event', ['Galactic', key(campaign.name)]]];
@@ -297,46 +350,109 @@ export class GalacticStoryHost extends StoryPlots {
     this.vm.randomHook = this.randomSideHook ||= () => this.sideRandom();
   }
 
-  sideCall(name, obj, args, f) {
-    const inst = this.current;
-    if (!inst || SIDE_LIVE.has(name)) return f(...args);
-    if (inst.side) return this.copyCall(inst, name, obj, args, f);
-    if (!inst.copies?.length || this.sideContext) return f(...args);
-    const sig = this.callSig(name, obj, args);
-    if (sig === null) return f(...args);
-    const entry = { sig, t: this.serviceTime, displays: [], out: undefined },
-      was = this.recording;
+  // Each copy runs the single-player story from one human faction's point of view.
+  // Keep the scoring script and campaigns written for multiplayer on the full player list.
+  campaignSide(instance) {
+    if (!this.game.setup?.singlePlayerCampaign || !instance) return null;
+    return instance.side || (instance.copies?.length ? key(this.game.storyLocal(instance.plot?.owner)) : null);
+  }
+
+  // Some persistent lines combine a shared caption and the next numeric value read by Lua.
+  // Remember only adjacent reads and keep the literal parts for each faction.
+  trackStoryValue(instance, name, value) {
+    if (!this.campaignSide(instance)) return;
+    const caption = instance.lastCaption;
+    instance.lastCaption = null;
+    if (typeof value === 'string' && value) {
+      const reading = { name };
+      (instance.valueReads ||= new Map()).set(value, reading);
+      instance.lastCaption = reading;
+    } else if (caption && Number.isSafeInteger(value)) {
+      caption.numberName = name;
+      caption.number = String(value);
+    }
+  }
+
+  bindScreenValues(text) {
+    const readings = this.current?.valueReads;
+    if (!readings || text.duration !== -1 || text.remove || text.textId !== text.text) return;
+    for (const [prefix, reading] of readings) {
+      if (!text.text.startsWith(prefix + ' ')) continue;
+      text.valueName = reading.name;
+      text.suffix = text.text.slice(prefix.length);
+      if (!reading.numberName) return;
+      // Do not bind a digit inside a larger number, or guess between multiple numbers.
+      const numbers = text.suffix.match(/-?[0-9]+(?:[.,][0-9]+)?/g);
+      if (numbers?.length !== 1 || numbers[0] !== reading.number) return;
+      const position = text.suffix.indexOf(reading.number);
+      text.numberName = reading.numberName;
+      text.separator = text.suffix.slice(0, position);
+      text.suffix = text.suffix.slice(position + reading.number.length);
+      return;
+    }
+  }
+
+  sideCall(name, receiver, parameters, invoke) {
+    const instance = this.current;
+    if (instance?.checkedHuman && name === 'Find_Player') instance.checkedHuman = null;
+    if (!instance || SIDE_LIVE.has(name)) return invoke(...parameters);
+    if (receiver?.__name === 'GetCurrentTime') return invoke(...parameters);
+    if (name === 'Is_Human' && this.campaignSide(instance)) {
+      // The world still needs the actual roster for production and computer control.
+      // A briefing following this check belongs to the player it tested.
+      const human = invoke(...parameters);
+      instance.checkedHuman = human ? key(receiver.__faction) : null;
+      return instance.reader ? instance.reader === instance.checkedHuman : human;
+    }
+    if (name === 'Give_Money' && parameters[0] < 0 && !instance.actor && !this.sideContext) {
+      // Upkeep scripts charge the local player, then loop over every other player as a computer.
+      // Each seated faction pays its own bill, even if the other copies calculate a different amount.
+      const side = this.campaignSide(instance);
+      if (side && this.game.isHuman(receiver.__faction)) return key(receiver.__faction) === side ? invoke(...parameters) : undefined;
+    }
+    if (instance.side) return this.copyCall(instance, name, receiver, parameters, invoke);
+    if (!instance.copies?.length || this.sideContext) return invoke(...parameters);
+    const signature = this.callSig(name, receiver, parameters);
+    if (signature === null) return invoke(...parameters);
+    const entry = { sig: signature, t: this.serviceTime, displays: [], out: undefined },
+      previous = this.recording,
+      actorBefore = instance.actor;
     this.recording = entry;
     try {
-      entry.out = f(...args);
+      entry.out = invoke(...parameters);
     } finally {
-      this.recording = was;
+      this.recording = previous;
     }
-    for (const copy of inst.copies) {
+    if (instance.actor !== actorBefore) entry.actor = instance.actor ?? null;
+    if (name === 'Get' && instance.reader && this.interfaceMessages?.has(String(parameters[0]))) entry.reader = instance.reader;
+    for (const copy of instance.copies) {
       if (copy.state === 'over') continue;
-      const list = copy.ledger.get(sig);
+      const list = copy.ledger.get(signature);
       if (list) list.push(entry);
-      else copy.ledger.set(sig, [entry]);
+      else copy.ledger.set(signature, [entry]);
     }
     return entry.out;
   }
 
-  copyCall(inst, name, obj, args, f) {
-    const sig = this.sideContext ? null : this.callSig(name, obj, args),
-      list = sig === null ? null : inst.ledger.get(sig);
+  copyCall(instance, name, receiver, parameters, invoke) {
+    const signature = this.sideContext ? null : this.callSig(name, receiver, parameters),
+      list = signature === null ? null : instance.ledger.get(signature);
     if (list?.length) {
       const entry = list.shift();
-      if (!list.length) inst.ledger.delete(sig);
-      if (entry.displays.length && key(inst.side) === key(this.game.me)) for (const show of entry.displays) show();
-      for (const dialog of entry.dialogs || []) this.replayDialog(dialog, inst.side);
+      if (!list.length) instance.ledger.delete(signature);
+      if (entry.actor !== undefined) instance.actor = entry.actor;
+      if (entry.reader) instance.reader = entry.reader;
+      if (name === 'Get' && receiver?.__name === 'GlobalValue') this.trackStoryValue(instance, String(parameters[0]), entry.out);
+      if (entry.displays.length && key(instance.side) === key(this.game.me)) for (const show of entry.displays) show();
+      for (const { request, event } of entry.dialogs || []) this.replayDialog(request, instance.side, event);
       return entry.out;
     }
-    const was = this.sideContext;
-    this.sideContext = inst.side;
+    const previous = this.sideContext;
+    this.sideContext = instance.side;
     try {
-      return f(...args);
+      return invoke(...parameters);
     } finally {
-      this.sideContext = was;
+      this.sideContext = previous;
     }
   }
 
@@ -347,6 +463,65 @@ export class GalacticStoryHost extends StoryPlots {
     if (inst && !inst.side && inst.copies?.length && !this.sideContext)
       for (const copy of inst.copies) if (copy.state !== 'over') copy.randoms.push(r);
     return r;
+  }
+
+  // In multiplayer a player-agnostic script runs once for every human faction, each copy taking its own faction as
+  // Find_Player("local"). A script's answer to one player's production (a choice popup it spawns for "local", TR's
+  // fighter leader pick) belongs to the player who built it, whichever copy runs it: the scoring script passes the
+  // production on to the other scripts through GlobalValue (a message naming the planet and the object type), and a
+  // script that reads that message takes the builder as "local" until it clears the value again or its service ends.
+  // Every copy then asks for the same player and the call is made once, for the builder.
+  noteActor(owner, words) {
+    if (!this.game.setup?.net || !this.game.isHuman?.(owner) || !this.scoring) return;
+    const actors = (this.pendingActors ||= []);
+    actors.push({ side: key(owner), words: words.map(key).filter(Boolean), until: (this.serviceTime ?? 0) + ACTOR_MESSAGE_SECONDS });
+    if (actors.length > 64) actors.shift();
+  }
+  // A button can set a story flag whose handler posts a message through GlobalValue.
+  // Remember the reader when scoring forwards that same message to the shared plot.
+  noteInterfaceMessage(instance, name, value) {
+    if (!instance || !this.game.setup?.singlePlayerCampaign || !this.game.setup.net) return;
+    this.interfaceMessages?.delete(name);
+    if (!value || typeof value !== 'string') return;
+    const now = this.serviceTime;
+    if (instance.scoring) {
+      const pending = this.interfaceReplies?.get(value);
+      if (pending && pending.until >= now) (this.interfaceMessages ||= new Map()).set(name, pending.side);
+    } else if (instance.clickUntil >= now) {
+      const side = this.campaignSide(instance);
+      if (!side) return;
+      const replies = (this.interfaceReplies ||= new Map());
+      for (const [message, pending] of replies) if (pending.until < now) replies.delete(message);
+      replies.set(value, { side, until: now + ACTOR_MESSAGE_SECONDS });
+    }
+  }
+
+  writeActor(name, value) {
+    this.noteInterfaceMessage(this.current, name, value);
+    if (this.game.setup?.singlePlayerCampaign && this.current?.scoring && typeof value === 'string' && value)
+      (this.scoringMessages ||= new Set()).add(name);
+    else this.scoringMessages?.delete(name);
+    const inst = this.current;
+    if (inst && !inst.scoring && inst.actorKey === name) {
+      inst.actor = null;
+      inst.actorKey = null;
+    }
+    if (!this.valueActors?.size && !this.pendingActors?.length) return;
+    this.valueActors?.delete(name);
+    if (!inst?.scoring || typeof value !== 'string' || !this.pendingActors?.length) return;
+    const now = this.serviceTime ?? 0;
+    this.pendingActors = this.pendingActors.filter(actor => actor.until >= now);
+    const text = key(value),
+      actor = this.pendingActors.findLast(entry => entry.words.length && entry.words.every(word => text.includes(word)));
+    if (actor) (this.valueActors ||= new Map()).set(name, actor.side);
+  }
+  readActor(name) {
+    const inst = this.current,
+      side = this.valueActors?.get(name);
+    if (inst && this.interfaceMessages?.has(name)) inst.reader = this.interfaceMessages.get(name);
+    if (!side || !inst || inst.scoring) return;
+    inst.actor = side;
+    inst.actorKey = name;
   }
 
   pruneLedger(inst) {
@@ -365,7 +540,10 @@ export class GalacticStoryHost extends StoryPlots {
       if (v === null) return null;
       s += '|' + v;
     }
-    if (name === 'Story_Event') s += '|' + this.listenerState(args[0]);
+    if (name === 'Story_Event') {
+      s += '|' + this.listenerState(args[0]);
+      if (this.current?.reader) s += '|' + this.campaignSide(this.current);
+    }
     return s;
   }
 
@@ -395,12 +573,35 @@ export class GalacticStoryHost extends StoryPlots {
     const want = key(name),
       out = [];
     for (const e of this.eventTypes.get('STORY_AI_NOTIFICATION') || [])
-      if (e.params.some(x => key(x) === want)) out.push(JSON.stringify([e.reward, e.rewards]));
+      if (e.params.some(x => key(x) === want)) out.push(JSON.stringify([e.reward, this.rewardsFor(e, this.current?.side)]));
     return out.join(';');
   }
 
+  // The story flags (TRIGGER_AI) waiting for a faction's scripts to read with Check_Story_Flag.
+  aiFlagIds(faction) {
+    return [...(this.aiFlags.get(key(faction)) || [])];
+  }
+
+  // The story flag naming the mode a faction script is in now, found from the flags `ids` that choose its other modes
+  // (see LuaVM.modeValue); null when the scripts keep no such mode.
+  scriptModeFlag(ids) {
+    if (!ids.length || !this.vm?.modeValue) return null;
+    const value = this.vm.modeValue(ids.map(id => String(id).split('|')[0]));
+    return value ? key(value) + '|' + String(ids[0]).split('|').slice(1).join('|') : null;
+  }
+
+  raiseAiFlags(faction, ids) {
+    const id = key(faction),
+      flags = this.aiFlags.get(id) || new Set();
+    for (const flag of ids) flags.add(flag);
+    this.aiFlags.set(id, flags);
+  }
+
   hasSide(side) {
-    return this.instances.some(inst => inst.side === side && inst.state !== 'over');
+    if (this.instances.some(instance => instance.side === side && instance.state !== 'over')) return true;
+    // A faction can have its own interactive XML plot without a Lua script.
+    if (!this.game.setup?.singlePlayerCampaign) return false;
+    return [...this.plots.values()].some(plot => key(plot.owner) === side && plot.events.size > 0);
   }
 
   asSide(side, fn) {
@@ -436,7 +637,9 @@ export class GalacticStoryHost extends StoryPlots {
       exit: false,
       initialized: false,
       starts: 0,
-      needs: []
+      needs: [],
+      actor: null,
+      actorKey: null
     };
     this.instances.push(inst);
     this.source(inst.key);
@@ -562,6 +765,15 @@ export class GalacticStoryHost extends StoryPlots {
       game = this.game,
       self = this;
     for (const n of ['_ScriptMessage', '_OuputDebug', '_MessagePopup']) vm.global(n, () => {});
+    // The engine appends each line to the named file (starting it afresh on the first write of a session); we keep
+    // the lines per file name, as battle scripts do.
+    this.messages = new Map();
+    vm.global('_CustomScriptMessage', (file, text) => {
+      const k = String(file || '');
+      let l = this.messages.get(k);
+      if (!l) this.messages.set(k, (l = []));
+      if (l.length < 20000) l.push(String(text));
+    });
     vm.global('DumpCallStack', () => '');
     vm.global('GetThreadID', () => this.current?.running?.id || 0);
     vm.global('_ScriptExit', () => {
@@ -657,8 +869,14 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('GlobalValue', {
       __wrap: true,
       __name: 'GlobalValue',
-      Get: k => this.values.get(String(k)),
+      Get: k => {
+        this.readActor(String(k));
+        const value = this.values.get(String(k));
+        this.trackStoryValue(this.current, String(k), value);
+        return value;
+      },
       Set: (k, v) => {
+        this.writeActor(String(k), v);
         if (v == null) this.values.delete(String(k));
         else this.values.set(String(k), v);
       }
@@ -666,15 +884,17 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('GameRandom', {
       __wrap: true,
       __name: 'GameRandom',
-      __call: (a, b) => Math.floor(a + simRandom() * (b - a + 1)),
+      __call: (first, second) => this.galacticRandom.integer(first, second),
       Free_Random: (a, b) => Math.floor(a + simRandom() * (b - a + 1)),
-      Get_Float: (a = 0, b = 1) => a + simRandom() * (b - a)
+      Get_Float: (first, second) => this.galacticRandom.float(first, second)
     });
     vm.global('Find_Object_Type', name => this.type(db.type(String(name || ''))));
     vm.global('Find_Player', name =>
       this.player(
         key(name) === 'LOCAL'
-          ? this.current?.side || (game.storyLocal ? game.storyLocal(this.current?.plot?.owner) : game.me || game.galaxy.active)
+          ? this.current?.actor ||
+              this.current?.side ||
+              (game.storyLocal ? game.storyLocal(this.current?.plot?.owner) : game.me || game.galaxy.active)
           : name
       )
     );
@@ -753,6 +973,9 @@ export class GalacticStoryHost extends StoryPlots {
         id = key(name) + '|' + key(target?.__planet?.name || target?.__object?.type.name);
       const result = !!flags?.has(id);
       if (result && clear) flags.delete(id);
+      // A script can flush its outgoing messages over several updates when the cycle changes.
+      if (result && this.current && this.clickFlags?.delete(key(player.__faction) + '|' + id))
+        this.current.clickUntil = this.serviceTime + 1;
       return result;
     });
     vm.global('Create_Position', (x, y, z = 0) => this.position(x, y, z));
@@ -794,6 +1017,18 @@ export class GalacticStoryHost extends StoryPlots {
     });
     vm.global('Remove_Planet_Highlight', id => tutorialFx(game).highlight('planet:' + String(id), false));
     vm.global('Game_Message', name => game.message?.(db.t(String(name))));
+    vm.global('Play_Bink_Movie', name =>
+      game.playScriptMovie?.(name) ?? {
+        __wrap: true,
+        __name: 'BinkMovieBlockStatus',
+        Is_Valid: () => true,
+        IsFinished: () => true,
+        Result: () => true
+      }
+    );
+    vm.global('Stop_Bink_Movie', () => {
+      game.storyMovie?.stop();
+    });
     vm.global('Play_Music', name => {
       playScriptMusic(game, name);
     });
@@ -816,20 +1051,19 @@ export class GalacticStoryHost extends StoryPlots {
       game.suspendAI = on !== false && on !== 0;
     });
     vm.global('Find_First_Object', name => {
-      const p = findPlanet(name),
-        n = key(name?.__type?.name || name);
-      return p ? this.planet(p) : this.object(this.objectIndex().byType.get(n)?.[0]);
+      const planet = findPlanet(name);
+      return planet ? this.planet(planet) : this.object(this.firstStoryObject(key(name?.__type?.name || name)));
     });
     vm.global('Find_All_Objects_Of_Type', (name, category) => {
       if (name?.__faction)
-        return (this.objectIndex().byOwner.get(key(name.__faction)) || [])
+        return byBirth(this.objectIndex().byOwner.get(key(name.__faction)) || [])
           .filter(o => !category || o.type.categories().has(key(category)))
           .map(o => this.object(o));
       const n = key(name?.__type?.name || name);
       return game.galaxy.planets
         .filter(p => key(p.name) === n)
         .map(p => this.planet(p))
-        .concat((this.objectIndex().byType.get(n) || []).map(o => this.object(o)));
+        .concat(byBirth(this.objectIndex().byType.get(n) || []).map(o => this.object(o)));
     });
     vm.global('Spawn_Unit', (type, where, owner) => {
       const object = this.spawn(type, where, owner);
@@ -1074,8 +1308,7 @@ export class GalacticStoryHost extends StoryPlots {
     if (name === 'VARIABLE_TARGET.MAXSTARBASELEVELUNNORMALIZED') return p ? planetMaxStarbase(p, 0) : 0;
     if (name === 'VARIABLE_TARGET.OPENSTRUCTURESLOTSUNNORMALIZED')
       return p ? Math.max(0, planetMaxGroundSlots(p, 0) - p.groundStructures.length) : 0;
-    if (name === 'VARIABLE_TARGET.HASSTRUCTURE' || name === 'VARIABLE_SELF.HASSTRUCTURE')
-      return this.objects().some(o => at(o) && matching(o)) ? 1 : 0;
+    if (name === 'VARIABLE_TARGET.HASSTRUCTURE') return this.objects().some(o => at(o) && matching(o)) ? 1 : 0;
     if (name === 'VARIABLE_TARGET.ACTIVETRADEROUTES') {
       if (!p) return 0;
       const routes = g.routes.filter(r => r.a === p.index || r.b === p.index),
@@ -1132,6 +1365,24 @@ export class GalacticStoryHost extends StoryPlots {
     if (name === 'VARIABLE_TARGET.ISOWNEDBYSELF') return key(target.planet?.owner) === key(owner?.__faction) ? 1 : 0;
     const flag = /^VARIABLE_STORYFLAG\[([^\]]+)\]$/i.exec(variable);
     if (flag) return +this.flags.get(flag[1]) || 0;
+    // Variable_Self asks about everything the player owns, not just the target planet; the AI's own
+    // perception handles it (completion, planet counts), with a plain count across the player's worlds as fallback.
+    const selfStructure = /^VARIABLE_SELF\.(STRUCTURECOUNT|HASSTRUCTURE)$/.exec(name);
+    if (selfStructure) {
+      const mind = !this.askingMind && owner?.__faction && this.game.ai?.perceiver?.(owner.__faction);
+      if (mind) {
+        this.askingMind = true;
+        try {
+          const value = mind.read(variable, params, target);
+          if (Number.isFinite(+value)) return +value;
+        } catch {
+        } finally {
+          this.askingMind = false;
+        }
+      }
+      const count = this.objects().filter(o => key(o.owner) === key(owner?.__faction) && matching(o)).length;
+      return selfStructure[1] === 'STRUCTURECOUNT' ? count : +(count > 0);
+    }
     if (/\.STRUCTURECOUNT$/.test(name)) {
       return this.objects().filter(
         o =>
@@ -1198,7 +1449,7 @@ export class GalacticStoryHost extends StoryPlots {
         Is_Planet_Destroyed: () => !!p.destroyed,
         Is_Corrupted: () => (p.currentCorruption ?? -1) !== -1,
         Get_Is_Planet_AI_Usable: () =>
-          !p.background && !p.destroyed && !p.restricted && (this.game.galaxy.autoReveal !== false || !!p.revealed),
+          !p.background && !p.destroyed && !p.restricted && (this.game.galaxy.autoReveal !== false || planetRevealed(p)),
         Change_Owner: owner => {
           if (owner?.__faction) {
             const old = planetFactionChange(this.game, p, owner.__faction);
@@ -1214,6 +1465,22 @@ export class GalacticStoryHost extends StoryPlots {
       this.planets.set(p, wrapper);
     }
     return wrapper;
+  }
+
+  firstStoryObject(typeName) {
+    const matches = this.objectIndex().byType.get(typeName);
+    // Production reports can wait in a script queue while other factions finish the same item.
+    // Use the planet named in the active report, even when the buyer is computer controlled.
+    if (matches?.length > 1 && this.scoringMessages?.size && this.current?.valueReads) {
+      for (const [message, reading] of this.current.valueReads) {
+        if (!this.scoringMessages.has(reading.name) || this.values.get(reading.name) !== message) continue;
+        const names = key(message).split(/[^A-Z0-9_]+/);
+        if (!names.includes(typeName)) continue;
+        const local = matches.find(object => names.includes(key(object.planet?.type?.name)));
+        if (local) return local;
+      }
+    }
+    return matches?.[0];
   }
 
   objectIndex() {
@@ -1316,10 +1583,15 @@ export class GalacticStoryHost extends StoryPlots {
     if (!t || !planet || !owner?.__faction) return undefined;
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
     const fleets = this.game.galaxy.fleets,
       firstNewFleet = fleets.length;
     const record = placeStartingForce(planet, owner.__faction, t, fleets);
-    if (record) this.game.victory?.heroSpawned(t, owner.__faction);
+    if (record) {
+      markerSpawned(this.game, record, owner.__faction, planet);
+      record.born ??= SPAWN_BIRTH + (this.births = (this.births || 0) + 1);
+      this.game.victory?.heroSpawned(t, owner.__faction);
+    }
     if (D.on)
       this.dbg(
         'spawn',
@@ -1399,6 +1671,7 @@ export class GalacticStoryHost extends StoryPlots {
     }
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
     return made > 0;
   }
   createGeneric(type, where, owner) {
@@ -1546,6 +1819,7 @@ export class GalacticStoryHost extends StoryPlots {
   despawn(object) {
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
     object.dead = true;
     const record = object.record || object;
     record.dead = true;
@@ -1557,7 +1831,9 @@ export class GalacticStoryHost extends StoryPlots {
     for (const p of g.planets)
       for (const list of ['groundStructures', 'orbitalStructures', 'garrison']) {
         const index = p[list]?.indexOf(record);
-        if (index >= 0) p[list].splice(index, 1);
+        if (index < 0) continue;
+        if (list !== 'garrison') markerDespawned(this.game, record, p);
+        p[list].splice(index, 1);
       }
     for (let i = g.fleets.length - 1; i >= 0; i--) {
       const fleet = g.fleets[i],
@@ -1588,18 +1864,18 @@ export class GalacticStoryHost extends StoryPlots {
       __name: 'Fleet',
       __force: true,
       __objects: objects,
-      Is_Valid: () => objects.some(o => !o.dead),
-      Get_Unit_Table: () => objects.filter(o => !o.dead).map(o => this.object(o)),
+      Is_Valid: () => objects.some(o => !(o.dead || o.record?.dead)),
+      Get_Unit_Table: () => objects.filter(o => !(o.dead || o.record?.dead)).map(o => this.object(o)),
       Get_Type: () => {
-        const live = objects.filter(o => !o.dead),
+        const live = objects.filter(o => !(o.dead || o.record?.dead)),
           squad = live.length === 1 && forceKind(live[0].type) === 'squadron';
         return this.type(squad ? live[0].type : db.type('Galactic_Fleet') || live[0]?.type);
       },
-      Contains_Hero: () => objects.some(o => !o.dead && this.containedHeroes(o).length),
-      Get_Contained_Heroes: () => objects.filter(o => !o.dead).flatMap(o => this.containedHeroes(o).map(h => this.object(h))),
-      Contains_Object_Type: type => objects.some(o => !o.dead && this.containsType(o.type, type)),
+      Contains_Hero: () => objects.some(o => !(o.dead || o.record?.dead) && this.containedHeroes(o).length),
+      Get_Contained_Heroes: () => objects.filter(o => !(o.dead || o.record?.dead)).flatMap(o => this.containedHeroes(o).map(h => this.object(h))),
+      Contains_Object_Type: type => objects.some(o => !(o.dead || o.record?.dead) && this.containsType(o.type, type)),
       Destroy_Contained_Objects: fraction => {
-        const live = objects.filter(o => !o.dead),
+        const live = objects.filter(o => !(o.dead || o.record?.dead)),
           keep = Math.round((1 - Math.max(0, Math.min(1, +fraction || 0))) * live.length);
         for (let n = live.length; n > keep; n--) this.despawn(live.splice(Math.floor(simRandom() * live.length), 1)[0]);
       },
@@ -1652,13 +1928,25 @@ export class GalacticStoryHost extends StoryPlots {
         fleet.owner,
         'fleet of ' + group([...records]) + (from !== to.index ? ' from ' + nameOf(g.planets[from]) : '') + ' to ' + nameOf(to)
       );
-    const born = g.time || 0,
+    return this.moveBlock(
+      objects.filter(o => !o.dead),
+      to.index,
+      g.time || 0,
+      fleet
+    );
+  }
+  // The block a fleet's Move_To hands BlockOnCommand. It is saved with the thread that waits on it, so a game saved
+  // while a scripted fleet is under way (Thrawn's attacks on Saleucami and Ryloth) waits on the same move after a load.
+  moveBlock(objects, to, born, fleet = null) {
+    const g = this.game.galaxy,
+      records = new Set(objects.map(o => o.record || o)),
       holders = () => g.fleets.filter(f => f.units.some(u => records.has(u) && !u.dead));
-    const arrived = () => holders().some(f => !f.leg && f.planet === to.index),
-      gone = () => !holders().some(f => f.leg || f.planet === to.index || f === fleet);
+    const arrived = () => holders().some(f => !f.leg && f.planet === to),
+      gone = () => !holders().some(f => f.leg || f.planet === to || f === fleet);
     return {
       __wrap: true,
       __name: 'Block',
+      __moveBlock: { objects, to, born },
       Is_Valid: () => true,
       IsFinished: () => (g.time || 0) > born && (arrived() || gone()),
       Result: () => arrived()
@@ -1702,6 +1990,34 @@ export class GalacticStoryHost extends StoryPlots {
     const heroes = this.fleetHeroes(live);
     if (heroes.length && waiting('STORY_MOVE').some(e => heroes.some(h => this.heroMatches(e, h, planet)))) return true;
     return live.some(u => u.carries) && waiting('STORY_LAND_ON').some(e => this.arrivalMatches(e, planet, object));
+  }
+  // Before an invasion lands, the original game asks the story whether a waiting STORY_LAND_ON or STORY_DEPLOY whose
+  // reward is LINK_TACTICAL names this planet. STORY_LAND_ON is checked for each troop that is not a named hero. For
+  // STORY_DEPLOY, the troop's type or a hero in its company must also be the named hero (Urai Fen at Saleucami,
+  // Tyber Zann at Hypori). When one matches, there is no land battle: the landing is told to the story, whose
+  // LINK_TACTICAL starts the story battle with the troops still in orbit. When none matches but such an event waits
+  // for the planet itself (its hero not along), the invasion is turned back and the story hears STORY_INVASION_BOUNCED.
+  invasionLinked(planet, records) {
+    const at = key(planet.type?.name),
+      links = type => (this.eventTypes.get(type) || []).filter(e => e.reward === 'LINK_TACTICAL' && this.waiting(e)),
+      landOn = links('STORY_LAND_ON').filter(e => split(e.params[0]).some(n => key(n) === at)),
+      deploy = links('STORY_DEPLOY').filter(e => split(e.params[1]).some(n => key(n) === at));
+    if (!landOn.length && !deploy.length) return null;
+    const heroes = rec => this.fleetHeroes([rec]),
+      takes = rec =>
+        (landOn.length > 0 && !(rec.carries || rec.type).bool('Is_Named_Hero')) ||
+        heroes(rec).some(h => deploy.some(e => this.heroMatches(e, h, planet)));
+    if (!records.some(takes)) {
+      this.signalArrival('STORY_INVASION_BOUNCED', planet);
+      return 'bounced';
+    }
+    for (const rec of records) {
+      const types = new Set();
+      addTypes(types, rec);
+      this.signalArrival('STORY_LAND_ON', planet, { owner: rec.owner, types, count: 1, raid: false });
+      for (const h of heroes(rec)) this.signalHero('STORY_DEPLOY', h, planet);
+    }
+    return 'linked';
   }
   invasionBounced(planet) {
     const names = new Set([key(planet.type?.name), key(planet.name)]);
@@ -1903,6 +2219,7 @@ export class GalacticStoryHost extends StoryPlots {
     else {
       const target = row.object.record || row.object;
       this.despawn(row.object);
+      captureHeroStory(this, [row.type, row.object.type], object.owner);
       scheduleHeroRespawn(this.game, target, planet, row.object.owner, object.owner, row.targetTime ?? 0, true);
     }
     owner.credits -= row.cost;
@@ -1975,6 +2292,7 @@ export class GalacticStoryHost extends StoryPlots {
     else after();
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
   }
   deaths(fn) {
     if (this.deathRound) return fn();
@@ -2005,14 +2323,19 @@ export class GalacticStoryHost extends StoryPlots {
     for (const record of planet.orbitalStructures)
       if (key(record.owner) !== key(owner)) this.combatDeath(record, planet, record.owner, owner);
   }
+  storyDifficulty() {
+    return level(this.game.setup?.difficulty).toUpperCase();
+  }
   planetCaptured(planet, oldOwner) {
     if (oldOwner === planet.owner) return;
     ownerCorruption(planet, oldOwner, planet.owner, this.game.galaxy);
     conquerStory(this, planet);
+    politicalControlStory(this, planet);
     this.scoringCall('Galactic_Planet_Faction_Change', this.planet(planet), this.player(planet.owner), this.player(oldOwner));
     this.game.victory?.ownershipChanged();
     this.objectCache = null;
     this.reasonCache.clear();
+    this.game.ai?.dropMinds?.();
   }
   reward(e) {
     if (this.commonReward(e)) return;
@@ -2049,7 +2372,7 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       case 'REVEAL_ALL_PLANETS':
         for (const planet of game.galaxy.planets) planet.revealed = true;
-        for (const v of game.galaxy.visibility?.planets || []) v.discovered = true;
+        setPlanetsDiscovered(game.galaxy, e.plot?.owner || game.me, game.galaxy.planets);
         break;
       case 'SET_PLANET_RESTRICTED': {
         const planet = game.galaxy.planets.find(planet => key(planet.name) === key(p[0]));
@@ -2121,7 +2444,10 @@ export class GalacticStoryHost extends StoryPlots {
         if (player && p[0] && (!p[2] || target)) {
           const id = key(player.faction),
             flags = this.aiFlags.get(id) || new Set();
-          flags.add(key(p[0]) + '|' + key(target?.name));
+          const flag = key(p[0]) + '|' + key(target?.name);
+          flags.add(flag);
+          if (game.setup?.singlePlayerCampaign && game.uiPid !== undefined && e.type === 'STORY_CLICK_GUI')
+            (this.clickFlags ||= new Set()).add(id + '|' + flag);
           this.aiFlags.set(id, flags);
         }
         break;
@@ -2165,6 +2491,7 @@ export class GalacticStoryHost extends StoryPlots {
           teletype: !p[4] || +p[4] !== 0,
           color: p[5] || ''
         };
+        this.bindScreenValues(text);
         this.present(() => this.game.showScreenText?.(text));
         break;
       }
@@ -2218,13 +2545,17 @@ export class GalacticStoryHost extends StoryPlots {
               const n = key(type.name),
                 keep = list => {
                   player[list] = (player[list] || []).filter(x => key(x) !== n);
+                },
+                add = list => {
+                  if (!(player[list] ||= []).some(x => key(x) === n)) player[list].push(n);
                 };
+              // a mod's build filters fire these on every click, so a type is listed once
               if (unlock) {
                 keep('lockedTypes');
-                (player.unlockedTypes ||= []).push(n);
+                add('unlockedTypes');
               } else {
                 keep('unlockedTypes');
-                (player.lockedTypes ||= []).push(n);
+                add('lockedTypes');
               }
             }
         if (player && key(player.faction) === 'REBEL' && player.tech < player.maxTech) {
@@ -2480,15 +2811,27 @@ export class GalacticStoryHost extends StoryPlots {
     if (inst.state !== 'run') return;
     const vm = this.vm;
     this.current = inst;
+    inst.actor = inst.actorKey = inst.reader = inst.checkedHuman = null;
     try {
+      // a failing call in a story script (a mod's broken event handler) is skipped and the script goes on
+      if (inst.thread) inst.thread.isolate = true;
       const r = inst.thread ? vm.resume(inst.thread) : { done: false };
+      this.reportSkipped(inst, r.skipped);
       if (r.error) throw new Error(r.error);
       for (const thread of inst.threads.slice()) {
         inst.running = thread;
+        thread.isolate = true;
         const result = vm.resume(thread, thread.arg);
         inst.running = null;
-        if (result.error) throw new Error(result.error);
-        if (result.done || result.value === false) {
+        this.reportSkipped(inst, result.skipped);
+        if (result.error?.includes('@@need')) throw new Error(result.error);
+        // An error in a thread the script made with Create_Thread ends that thread only, as in a battle: the
+        // script and its other threads go on (Thrawn_Attacks_Saleucami failing must not stop Story_Mode_Service).
+        if (result.error) {
+          this.errors.set(inst.name + ' (thread)', result.error);
+          console.error('Story script ' + inst.name + ' thread stopped: ' + result.error);
+        }
+        if (result.error || result.done || result.value === false) {
           vm.free(thread.ref);
           inst.threads.splice(inst.threads.indexOf(thread), 1);
         }
@@ -2508,9 +2851,30 @@ export class GalacticStoryHost extends StoryPlots {
         );
       } else this.errors.set(inst.name, error.message);
       inst.state = 'over';
+      // a story script that stops here stays stopped for the rest of the campaign, so a bug report must show why
+      console.error('Story script ' + inst.name + ' stopped: ' + error.message);
     } finally {
       this.current = null;
       inst.running = null;
+      inst.actor = inst.actorKey = inst.reader = inst.checkedHuman = null;
+      inst.lastCaption = null;
+      inst.valueReads?.clear();
+    }
+  }
+
+  // Each failed call once per script, so a handler that fails on every service doesn't flood the log.
+  reportSkipped(inst, skipped) {
+    if (!skipped) return;
+    const seen = (this.skippedSeen ||= new WeakMap()).get(inst) || new Set();
+    this.skippedSeen.set(inst, seen);
+    for (const s of skipped) {
+      const key = s.call + ' ' + s.error;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      this.errors.set(inst.name + ' (skipped ' + s.call + ')', s.text);
+      console.error(
+        'Story script ' + inst.name + ': the call into ' + s.call + ' from ' + s.from + ' failed and was skipped, the script goes on: ' + s.text
+      );
     }
   }
 

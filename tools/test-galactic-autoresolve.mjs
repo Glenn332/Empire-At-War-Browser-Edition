@@ -15,6 +15,7 @@ globalThis.fetch = async input => {
 };
 const { db, ObjType, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
+const { GalacticRandom } = await import('../public/js/game/galacticrandom.js');
 const { autoCombatant, resolveAutoBattle, subtractForces, contrastWeight, nativeAutoContrast, specialCombatant, landBomber, orbitBombingRun } = await import(
   '../public/js/game/galacticautoresolve.js'
 );
@@ -57,6 +58,53 @@ r = resolveAutoBattle(
 );
 assert.equal(r.winner, 0);
 assert.equal(r.sides[0].alive.size, 7, 'Native residual70, interpolation72.5, allowance1/3 keeps seven power10 bodies');
+// No draw for a lone candidate. With five candidates the first draw (6) is rejected.
+const sequence = new GalacticRandom(1);
+assert.equal(sequence.index(1), 0);
+assert.equal(sequence.state, 1);
+assert.equal(sequence.index(5), 1);
+assert.equal(sequence.state, 2478810683);
+assert.equal(sequence.index(4), 3);
+
+const partial = new Map([['FIGHTER', { types: new Map(), kinds: new Map([['FIGHTER', 0.25]]) }]]);
+const neutralOwner = [...db.factions.values()].find(faction => !faction.bool('Is_Playable')).name;
+const patrol = autoCombatant(type('Patrol', 15, 'Fighter'), neutralOwner);
+const humanBattle = { humanBattle: true, constants: normal };
+assert.equal(resolveAutoBattle([unit(a)], [patrol], partial, humanBattle).winner, 1);
+assert.equal(resolveAutoBattle([patrol], [unit(a)], partial, humanBattle).winner, 0);
+assert.equal(resolveAutoBattle([unit(a)], [patrol], partial, { constants: normal }).winner, 0);
+assert.equal(resolveAutoBattle([unit(a)], [unit(b)], partial, humanBattle).winner, 0, 'Positive tie goes to the second fleet');
+assert.equal(resolveAutoBattle([unit(a)], [{ ...unit(b), station: true }], partial, humanBattle).winner, 1);
+
+const unmatched = type('Unmatched', 30, 'Vehicle');
+const mixed = { ...unit(a), parts: [t, unmatched], spawns: [{ type: unmatched, count: 2 }] };
+r = resolveAutoBattle([mixed], [unit(b)], one, humanBattle);
+assert.equal(r.initial[0][0].power, 10, 'Only matched categories count toward the total');
+assert.equal(r.remaining[1][0].power, -20, 'Unmatched spawns still attack once');
+const powerless = type('Powerless', 0, 'Fighter');
+const emptySpawn = { type: powerless, count: 1 };
+const target = [{ category: null, power: 100 }, { category: 'FIGHTER', power: 100 }];
+const residualPower = combatant => subtractForces([combatant], target, one)[0].power;
+assert.equal(residualPower({ ...unit(a), spawns: [emptySpawn, { type: patrol.type, count: 3 }] }), 85);
+assert.equal(residualPower({ ...unit(a), spawns: [emptySpawn] }), 90);
+assert.equal(residualPower({ ...unit(a), groundBase: true, parts: [powerless, patrol.type, t] }), 85);
+
+const walker = type('FIXTURE_WALKER', 10, 'Fighter', { MovementClass: 'Walker' });
+db.types.set(walker.name, walker);
+const walkers = autoCombatant(type('Walkers', 0, '', { Company_Units: walker.name }), a, { space: false });
+const terrain = new Map([['WALKER', 0.5]]);
+const ground = { ...humanBattle, terrain, space: false };
+assert.equal(resolveAutoBattle([walkers], [unit(b)], one, ground).remaining[1][0].power, 5);
+assert.equal(resolveAutoBattle([walkers], [unit(b)], one, { ...ground, space: true }).remaining[1][0].power, 0);
+assert.equal(resolveAutoBattle([walkers], [unit(b)], one, { ...ground, terrain: null }).remaining[1][0].power, 0);
+db.types.delete(walker.name);
+
+// The second unit has slightly more than the four points required to survive.
+const precise = { num: (name, fallback) => name === 'AutoResolveAttritionAllowanceFactor' ? 0.4 : fallback };
+const nearEight = autoCombatant(type('NearEight', 8 - 2 ** -21, 'Fighter'), b);
+r = resolveAutoBattle([unit(a), unit(a)], [nearEight], one, { constants: precise });
+assert.equal(r.sides[0].alive.size, 2, 'The survival pool retains fractions below a single precision step');
+
 const anti = type('Counter', 10, 'Fighter,AntiFighter,AntiBomber');
 assert.equal(
   contrastWeight(anti, {
@@ -85,12 +133,28 @@ assert.equal(residual[0].power, -5, 'Damage20 plus unspent original power5 debit
 const transport = owner => autoCombatant(t, owner, { transport: true });
 r = resolveAutoBattle([transport(a), transport(a)], [transport(b)], one, { constants: normal });
 assert.equal(r.winner, 0);
+assert.equal(r.retreat, true);
 assert.equal(r.sides[1].alive.size, 1, 'Zero-power transport-only battle skips normal attrition and retreats');
 const strong = autoCombatant(type('Strong', 100, 'Fighter'), a),
   cargo = Array.from({ length: 4 }, () => transport(b));
 r = resolveAutoBattle([strong], [unit(b), ...cargo], one, { constants: normal, random: () => 0 });
-assert.equal(cargo.filter(u => r.sides[1].alive.has(u)).length, 3, 'Four losing transports keep round(4*2/3) bodies');
+assert.equal(r.retreat, true, 'Ordinary losing transports retreat');
+assert.equal(cargo.filter(unit => r.sides[1].alive.has(unit)).length, 3, 'Four losing transports keep round(4*2/3) bodies');
+const rescuedHero = { ...transport(b), hero: true };
+const drawSizes = [];
+r = resolveAutoBattle([strong], [unit(b), rescuedHero, ...cargo], one, {
+  constants: normal,
+  galacticRandom: {
+    index(count) {
+      drawSizes.push(count);
+      return 0;
+    }
+  }
+});
+assert.deepEqual(drawSizes, [5, 4, 3, 2], 'Only rescued heroes leave the transport draw list early');
+assert(r.sides[1].alive.has(rescuedHero));
 r = resolveAutoBattle([strong], [unit(b), transport(b)], one, { constants: normal, random: () => 0 });
+assert.equal(r.retreat, false);
 assert.equal(r.sides[1].alive.size, 0, 'A lone losing transport is always lost');
 const superUnit = autoCombatant(type('Super', 10, 'Super'), b);
 r = resolveAutoBattle([strong], [superUnit], one, { constants: normal, random: () => 0 });
@@ -172,7 +236,7 @@ r = resolveAutoBattle(
   one,
   { constants: overrun, random: () => 0 }
 );
-assert(r.retreat);
+assert.equal(r.retreat, false, 'An overrun leaves no retreat when the losing force is wiped out');
 assert.equal(r.sides[0].alive.size, 20, 'Overrun uses retreat attrition instead of ordinary winner attrition');
 const hero = autoCombatant(type('Hero', 10, 'Fighter', { Is_Named_Hero: 'Yes' }), b);
 r = resolveAutoBattle(
@@ -206,6 +270,17 @@ const game = {
 game.story = await GalacticStoryHost.create(game);
 await GalacticAI.create(game);
 game.battles = new GalacticBattles(game);
+assert.equal(game.battles.galacticRandom, game.story.galacticRandom);
+const expectedSequence = new GalacticRandom(game.battles.galacticRandom.state);
+game.story.vm.exec('GameRandom(1,7); GameRandom.Get_Float(0,1)', 'battle-random-stream');
+expectedSequence.index(7);
+expectedSequence.float();
+assert.equal(game.battles.galacticRandom.state, expectedSequence.state);
+const savedBattle = JSON.parse(JSON.stringify(game.battles.snapshot()));
+const restoredBattle = new GalacticBattles({ ...game, story: null });
+restoredBattle.restore(savedBattle);
+assert.equal(restoredBattle.galacticRandom.state, savedBattle.galacticRandomState);
+assert.equal(restoredBattle.galacticRandom.index(9), game.battles.galacticRandom.index(9));
 game.story.vm.exec(
   `local t={10,20,30}; assert(table.remove(t,9)==nil); assert(#t==2 and t[2]==20); assert(table.remove(t,1)==10 and t[1]==20); assert(select('#',table.remove({}))==0)`,
   'native-table-remove'
@@ -216,6 +291,19 @@ game.story.vm.exec(
 );
 const contrast = game.ai.plans.autoContrast;
 assert(contrast.size >= 11);
+if (mod < 0) {
+  const destroyer = autoCombatant(db.type('Generic_Star_Destroyer'), 'Empire', { tech: 1 });
+  const pirates = Array.from({ length: 6 }, () => autoCombatant(db.type('IPV1_System_Patrol_Craft'), 'Pirates', { tech: 1 }));
+  const engagement = new GalacticBattles({
+    galaxy: { planets: [{ index: 0, type: galaxy.planets[0].type }], players: [] },
+    ai: { plans: { autoContrast: contrast } },
+    isHuman: faction => faction === 'Empire'
+  });
+  engagement.roster = (planetIndex, owner) => owner === 'Empire' ? [destroyer] : pirates;
+  const { result: outcome } = engagement.resolve(0, 'Empire', 'Pirates', true);
+  assert.equal(outcome.winner, 1, 'Player controlled Empire loses to the stronger pirate force');
+  assert.equal(resolveAutoBattle([destroyer], pirates, contrast, { constants: normal }).winner, 0);
+}
 assert.deepEqual(
   [...(await nativeAutoContrast(contrast).then(m => m.keys()))],
   [...contrast.keys()],
@@ -237,6 +325,7 @@ q.owner = a;
 const ship = [...db.types.values()].find(
   t =>
     forceKind(t) === 'starship' &&
+    [...strategicCategories(t)].some(category => contrast.has(category)) &&
     t.num('AI_Combat_Power') > 0 &&
     t.num('Hyperspace_Speed') > 0 &&
     !t.bool('Is_Named_Hero') &&
@@ -325,6 +414,7 @@ assert(loser.dead || galaxy.fleets.some(f => f.owner === b && f.leg), 'Losing su
 const company = [...db.types.values()].find(
   t =>
     forceKind(t) === 'company' &&
+    [...strategicCategories(t)].some(category => contrast.has(category)) &&
     db.type(t.list('Company_Transport_Unit')[0]) &&
     autoCombatant(t, a, { space: false }).power > 0 &&
     !t.bool('Is_Named_Hero')

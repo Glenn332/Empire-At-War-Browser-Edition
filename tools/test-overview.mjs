@@ -169,8 +169,8 @@ for (const [width, height] of [
   [800, 900]
 ]) {
   const scale = Math.min(width / 1024, height / 768),
-    root = { style: { left: width / 2 + 0.5 * scale + 'px', top: height / 2 - 0.5 * scale + 'px' } };
-  const host = { root, scale };
+    at = { x: width / 2 + 0.5 * scale, y: height / 2 - 0.5 * scale };
+  const host = { at, scale };
   for (const [name, mesh] of shell)
     if (/^(PAD_\d+|Q[123]_\d{4})$/.test(name)) {
       const triangle = Array.from(mesh.indices.slice(0, 3), index => mesh.verts[index]);
@@ -179,7 +179,7 @@ for (const [width, height] of [
       assert(
         PlanetOverview.prototype.hitControl.call(
           host,
-          { clientX: parseFloat(root.style.left) + x * scale, clientY: parseFloat(root.style.top) - y * scale },
+          { clientX: at.x + x * scale, clientY: at.y - y * scale },
           mesh
         ),
         name
@@ -188,8 +188,8 @@ for (const [width, height] of [
         !PlanetOverview.prototype.hitControl.call(
           host,
           {
-            clientX: parseFloat(root.style.left) + (mesh.rect.x + mesh.rect.w + 10) * scale,
-            clientY: parseFloat(root.style.top) - y * scale
+            clientX: at.x + (mesh.rect.x + mesh.rect.w + 10) * scale,
+            clientY: at.y - y * scale
           },
           mesh
         )

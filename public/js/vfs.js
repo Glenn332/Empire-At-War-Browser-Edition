@@ -18,6 +18,24 @@ const keyOf = path => String(path).replace(/[\\/]+/g, '\\').toUpperCase();
 
 const cache = new Map();
 
+// Files the page hands out itself, ahead of the mods and the game: a bonus mission's own plots and scripts. A worker
+// reads them through the page (see spacemirror's answerFile).
+const provided = new Map();
+const uncache = k => {
+  for (const c of [...cache.keys()]) if (keyOf(c.split('|')[0]) === k) cache.delete(c);
+};
+export function provideFile(path, text) {
+  const k = keyOf(path);
+  provided.set(k, new TextEncoder().encode(text).buffer);
+  uncache(k);
+}
+export function clearProvided() {
+  for (const k of provided.keys()) uncache(k);
+  provided.clear();
+}
+export const providedFile = k => provided.get(k);
+export const hasProvided = () => provided.size > 0;
+
 const there = r => r.ok && r.status !== 204;
 
 const base = () => globalThis.SWR_BASE || '';
@@ -97,7 +115,10 @@ export function fetchBinary(path, { language, keep = true } = {}) {
   let p = cache.get(key);
   if (!p) {
     const own = () => fetchOff(url(path, language));
-    p = overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
+    const mine = provided.get(keyOf(path));
+    p = mine
+      ? Promise.resolve(mine)
+      : overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
     cache.set(key, p);
     open.add(path);
     p.finally(() => open.delete(path)).catch(() => {});
@@ -192,6 +213,13 @@ export async function findFiles(regex) {
   if (o && o.whole) return o.find(regex, []);
   const list = await fetch(base() + 'api/find?q=' + encodeURIComponent(regex) + (GAME ? '&' + GAME : '')).then(r => r.json());
   return o ? o.find(regex, list) : list;
+}
+
+// AI goals and Lua plans run in discovery order. Only search the mounted Data tree:
+// a nested copy of a Scripts or XML folder must not change the simulation on one peer.
+export async function simulationFiles(pattern) {
+  const paths = await findFiles('^DATA\\\\' + pattern).catch(() => []);
+  return paths.sort();
 }
 
 export class ChunkReader {

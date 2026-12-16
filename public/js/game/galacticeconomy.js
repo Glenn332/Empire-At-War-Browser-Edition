@@ -8,7 +8,9 @@ const bonuses = new WeakMap();
 function incomeBonuses(type) {
   let list = bonuses.get(type);
   if (!list) {
-    list = type.sub('Abilities').flatMap(a => a.all('Planet_Income_Bonus_Ability'));
+    // A company's members carry their own abilities (a hero team's hero gives its income bonus).
+    const members = [type, ...[...type.list('Company_Units'), ...type.list('Squadron_Units')].map(n => db.type(n)).filter(Boolean)];
+    list = members.flatMap(t => t.sub('Abilities').flatMap(a => a.all('Planet_Income_Bonus_Ability')));
     bonuses.set(type, list);
   }
   return list;
@@ -16,6 +18,13 @@ function incomeBonuses(type) {
 
 export function fiscalCycleSeconds() {
   return Math.max(1, Math.round(db.constants.num('Fiscal_Cycle_Time_In_Secs', 45) * 30)) / 30;
+}
+
+// The last lit of the ten cycle pips: the bar fills once over each income cycle.
+export function cyclePipLevel(g) {
+  const f = g.fiscal;
+  if (!f) return -1;
+  return Math.max(0, Math.min(9, Math.trunc((((g.time || 0) - f.previous) / fiscalCycleSeconds()) * 10)));
 }
 
 function politicalFactor(control) {
@@ -82,7 +91,8 @@ export function planetIncome(g, p, owner = p.owner, orbit = null, terms = null) 
   for (const u of p.groundStructures) bonus(u.type, u.owner);
   for (const u of p.orbitalStructures) bonus(u.type, u.owner);
   for (const u of p.garrison) bonus(u.type, u.owner);
-  if (p.station) bonus(p.station, p.stationOwner || p.owner);
+  // No term for the starbase: in galactic mode a starbase is the planet's base level, not an object with abilities,
+  // so an income bonus ability on a starbase type adds nothing there.
   for (const f of orbit ? orbit.get(p.index) || [] : g.fleets)
     if (f.planet === p.index && !f.leg && f.owner === owner) for (const u of f.units) bonus(u.carries || u.type, f.owner);
   return Math.fround(total);

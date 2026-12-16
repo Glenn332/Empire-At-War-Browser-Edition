@@ -1,12 +1,14 @@
 import { db } from '../gamedata.js';
 import { recordRef, fleetRef } from './galacticnet.js';
-import { cycleNumber } from './galacticeconomy.js';
+import { cycleNumber, cyclePipLevel } from './galacticeconomy.js';
+import { cyclePipArt, addPipFlash, paintCyclePips } from './galactichud.js';
 import { loadTextureCanvas } from '../dds.js';
 import { loadMapLayoutHeader } from '../ted.js';
-import { iconCanvasRect, iconUrl } from '../icons.js';
+import { atlasLayer, iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh } from './hud.js';
-import { displayIncome, intelligence, stepVisibility, VIS } from './galacticfog.js';
+import { crc32 } from './enginehash.js';
+import { intelligence, stepVisibility, VIS } from './galacticfog.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 import {
   assignBaseLayout,
@@ -83,8 +85,19 @@ export class BaseLayout extends NativePanel {
         this.animatedScans.add(name);
     }
     this.palette = this.controls(/^LAND_FLEET_\d+$/);
-    this.buildings = this.controls(/^BUILD_PAD\d+$/);
+    // The engine fills build_pad00-32 with structures, 33-39 with reinforcement points and 40-79 with capturable bunkers
+    // and then skirmish build pads.
+    const pads = this.controls(/^BUILD_PAD\d+$/),
+      padNumber = slot => Number(slot.name.match(/\d+$/)[0]);
+    this.buildings = pads.filter(s => padNumber(s) < 33);
+    this.reinforcePads = pads.filter(s => padNumber(s) >= 33 && padNumber(s) < 40);
+    this.bunkerPads = pads.filter(s => padNumber(s) >= 40);
+    for (const slot of [...this.reinforcePads, ...this.bunkerPads]) slot.el.classList.add('layout-map-pad');
     this.units = this.controls(/^UNIT_PAD\d+$/);
+    // The engine keeps these buttons keyed by the CRC-32 of their name and draws them in that order, so a pad later in
+    // it covers an earlier one where two overlap.
+    for (const slot of [...pads, ...this.units].sort((a, b) => crc32(a.name.toLowerCase()) - crc32(b.name.toLowerCase())))
+      this.root.appendChild(slot.el);
     this.shields = [];
     this.labels = {};
     for (const [name, id] of [
@@ -94,8 +107,10 @@ export class BaseLayout extends NativePanel {
       ['building_cap_text', 'TEXT_BUILDING_CAP']
     ])
       this.text(name, () => db.t(id));
-    for (const name of ['unit_cap_number', 'building_cap_number', 'Planet_name_text', 'Planetary_Income_number', 'Day_Counter_text'])
+    // The engine never writes Planetary_Income_number (it only colours it), so the planet box shows no income.
+    for (const name of ['unit_cap_number', 'building_cap_number', 'Planet_name_text', 'Day_Counter_text'])
       this.labels[name] = this.text(name, '');
+    this.buildPips();
     this.button(
       'back_button',
       () => db.t('TEXT_BACK_BUTTON'),
@@ -170,6 +185,35 @@ export class BaseLayout extends NativePanel {
     return true;
   }
 
+  // The command bar's ten cycle pips, laid out from this screen's day_clock bone as the engine does while it is open.
+  buildPips() {
+    const pip = this.comps.get('BALANCE_PIP'),
+      bone = this.origins.get('DAY_CLOCK');
+    this.pips = [];
+    if (!pip || !bone) return;
+    const { gap, at, textures, flash } = cyclePipArt(pip),
+      x = Math.floor(bone.x) + 0.5,
+      y = Math.floor(bone.y) + 0.5;
+    this.pipTextures = textures;
+    const r = iconCanvasRect(textures[0]);
+    if (!r) return;
+    for (let i = 0; i < 10; i++) {
+      const el = document.createElement('div');
+      el.className = 'hicon layout-pip';
+      el.dataset.lit = '0';
+      Object.assign(el.style, {
+        left: x + i * gap[0] + at[0] - r.w / 2 + 'px',
+        top: -(y + i * (gap[1] || 0) + (at[1] || 0)) - r.h / 2 + 'px',
+        width: r.w + 'px',
+        height: r.h + 'px',
+        backgroundImage: `url("${iconUrl(textures[0])}")`
+      });
+      addPipFlash(el, flash);
+      this.root.appendChild(el);
+      this.pips.push(el);
+    }
+  }
+
   close() {
     if (!this.open) return;
     this.open = false;
@@ -204,9 +248,14 @@ export class BaseLayout extends NativePanel {
     };
     putText('unit_cap_number', p.garrison.length + '/' + this.game.overview.ground.length);
     putText('building_cap_number', p.groundStructures.length + '/' + planetMaxGroundSlots(p));
-    putText('Planet_name_text', title(p.type));
-    putText('Planetary_Income_number', String(Math.round(displayIncome(g, p))));
+    // the planet name is upper-cased and drawn in the owner's colour, like the command bar's planet readout
+    const name = this.labels.Planet_name_text;
+    const nameLabel = name && this.textLabels.get(name);
+    if (nameLabel) nameLabel.tint = [...this.game.planetLabelColors(p).ink.map(c => Math.round(c * 255)), 255];
+    putText('Planet_name_text', title(p.type).toUpperCase());
     putText('Day_Counter_text', db.t('TEXT_CYCLES') + ': ' + cycleNumber(g));
+    const level = cyclePipLevel(g);
+    if (this.pips.length && level >= 0) paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused);
     for (const tag of ['Encyclopedia_Weather_Icon', 'Planet_Ability_Icon']) {
       const { img, name } = this[tag],
         origin = this.origins.get(name.toUpperCase()),
@@ -240,7 +289,8 @@ export class BaseLayout extends NativePanel {
       controls.forEach((slot, i) => {
         const data = slots[i];
         slot.target = data ? { kind, slot: data } : null;
-        if (!data) {
+        // a slot for a specific structure type is not shown while that structure is missing
+        if (!data || (data.specific && !data.record)) {
           slot.el.hidden = true;
           return;
         }
@@ -255,8 +305,61 @@ export class BaseLayout extends NativePanel {
       });
     fill(this.buildings, this.layout.buildings, 'building', own || !!(v?.mask & VIS.SPECIAL));
     fill(this.units, this.layout.units, 'unit', own || !!v?.groundContents);
+    const { reinforcements, bunkers, buildPads } = this.layout.groups;
+    this.fillMapPads(this.reinforcePads, reinforcements.map(marker => ({ marker, icon: 0 })), 'Icon_Texture_Name');
+    this.fillMapPads(
+      this.bunkerPads,
+      [...bunkers.map(marker => ({ marker, icon: 0 })), ...buildPads.map(marker => ({ marker, icon: 1 }))],
+      'Icon_Alternate_Texture_Name'
+    );
     this.positionMarkers();
     this.drawShields();
+  }
+
+  fillMapPads(controls, slots, field) {
+    controls.forEach((slot, i) => {
+      const data = slots[i],
+        icon = data && this.comps.get(slot.name)?.val(field).trim().split(/\s+/)[data.icon],
+        r = icon && iconCanvasRect(icon);
+      slot.target = data && r ? { kind: 'map', slot: data } : null;
+      slot.el.hidden = !slot.target;
+      if (!slot.target || slot.icon === icon) return;
+      slot.icon = icon;
+      slot.drawn = '';
+      slot.img.src = iconUrl(icon);
+      slot.img.style.width = r.w + 'px';
+      slot.img.style.height = r.h + 'px';
+    });
+  }
+
+  // A map pad icon is drawn like the engine draws atlas art: sampled at the device pixels it covers with straight
+  // alpha, so the colour under the transparent texels shows at its edges (the build pad diamond's magenta rim).
+  drawMapPad(slot) {
+    const r = iconCanvasRect(slot.icon),
+      box = slot.el.getBoundingClientRect(),
+      k = devicePixelRatio,
+      w = r.w * this.scale * k,
+      h = r.h * this.scale * k,
+      x = (box.left + box.width / 2) * k - w / 2,
+      y = (box.top + box.height / 2) * k - h / 2,
+      key = [slot.icon, x, y, w, h].join('|');
+    if (slot.drawn === key) return;
+    slot.drawn = key;
+    slot.layer?.remove();
+    const layer = atlasLayer(slot.icon, x, y, w, h);
+    slot.img.hidden = !!layer;
+    if (!layer) return;
+    const c = layer.canvas,
+      unit = 1 / (k * this.scale);
+    Object.assign(c.style, {
+      position: 'absolute',
+      left: (layer.x / k - box.left) / this.scale + 'px',
+      top: (layer.y / k - box.top) / this.scale + 'px',
+      width: c.width * unit + 'px',
+      height: c.height * unit + 'px'
+    });
+    slot.layer = c;
+    slot.el.appendChild(c);
   }
 
   positionMarkers() {
@@ -266,11 +369,12 @@ export class BaseLayout extends NativePanel {
       scale = c?.num('Scale', 1) ?? 1;
     const width = this.preview?.width || 512,
       height = this.preview?.height || 512;
-    for (const slot of [...this.buildings, ...this.units])
+    for (const slot of [...this.buildings, ...this.units, ...this.reinforcePads, ...this.bunkerPads])
       if (slot.target?.slot) {
         const p = layoutMarkerPoint(slot.target.slot.marker, origin, width, height, scale);
         this.place(slot.el, { x: p.x - slot.mesh.rect.w / 2, y: p.y - slot.mesh.rect.h / 2, w: slot.mesh.rect.w, h: slot.mesh.rect.h });
       }
+    if (this.open) for (const slot of [...this.reinforcePads, ...this.bunkerPads]) if (slot.target) this.drawMapPad(slot);
   }
 
   drawShields() {
@@ -280,7 +384,7 @@ export class BaseLayout extends NativePanel {
     const scale = this.comps.get('MAP_WINDOW')?.num('Scale', 1) ?? 1,
       origin = this.origins.get('MAP_WINDOW');
     for (const slot of this.layout.buildings) {
-      const radius = slot.type?.num('Base_Shield_Radius', 0) || 0;
+      const radius = (slot.shield && slot.type?.num('Base_Shield_Radius', 0)) || 0;
       if (!radius || !iconUrl('shield_range.tga')) continue;
       const img = document.createElement('img'),
         p = layoutMarkerPoint(slot.marker, origin, this.preview.width, this.preview.height, scale);
@@ -296,8 +400,6 @@ export class BaseLayout extends NativePanel {
 
   paint() {
     if (!this.overlayCanvas) return;
-    const b = this.bounds,
-      k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.sqrt(12e6 / (b.w * b.h)));
     for (const [cv, data, images, additive] of [
       [this.plate, this, this.shellImages, false],
       [this.overlayCanvas, this.overlay, this.overlayImages, false],
@@ -317,12 +419,11 @@ export class BaseLayout extends NativePanel {
         cv.width = cv.height = 1;
         continue;
       }
-      cv.width = b.w * k;
-      cv.height = b.h * k;
-      const ctx = cv.getContext('2d');
+      const map = this.artCanvas(cv),
+        ctx = cv.getContext('2d');
       for (const [n, mesh] of meshes) {
         const img = images.get(n);
-        if (img) drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+        if (img) drawMesh(ctx, img, mesh, map);
       }
     }
     const origin = this.origins.get('MAP_WINDOW'),

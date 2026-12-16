@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+// The fade starts at the engine's galactic camera near plane; ours sits closer for planet close-ups, so the fade keeps
+// the engine's own value.
+const ENGINE_GALACTIC_NEAR = 10;
+
 export function galacticDistanceFade(distance, radius, near, excluded = false) {
   if (excluded) return 1;
   const d = distance - near;
@@ -7,22 +11,31 @@ export function galacticDistanceFade(distance, radius, near, excluded = false) {
   return 0.1 + 0.9 * t * t * (3 - 2 * t);
 }
 
+function bindPoseBox(model) {
+  const box = new THREE.Box3(),
+    part = new THREE.Box3(),
+    bind = [];
+  (model.bones || []).forEach((b, i) => {
+    const m = b.matrix,
+      local = new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
+    bind[i] = b.parent >= 0 && bind[b.parent] ? new THREE.Matrix4().multiplyMatrices(bind[b.parent], local) : local;
+  });
+  for (const mesh of model.meshes) {
+    if (!mesh.bbox) continue;
+    part.set(new THREE.Vector3(...mesh.bbox.slice(0, 3)), new THREE.Vector3(...mesh.bbox.slice(3, 6)));
+    if (bind[mesh.bone]) part.applyMatrix4(bind[mesh.bone]);
+    box.union(part);
+  }
+  return box;
+}
+
 export class GalacticModelFade {
   constructor(inst, type, singleSided = false) {
     this.inst = inst;
     this.excluded = type.bool('Exclude_From_Distance_Fade');
-    this.entries = inst.model.meshes
-      .filter(m => m.bbox)
-      .map(m => ({
-        bone: inst.bones[m.bone] || inst.root,
-        box: new THREE.Box3(new THREE.Vector3(...m.bbox.slice(0, 3)), new THREE.Vector3(...m.bbox.slice(3, 6)))
-      }));
-    this.box = new THREE.Box3();
-    this.half = new THREE.Vector3();
-    this.inverse = new THREE.Matrix4();
-    this.boneMatrix = new THREE.Matrix4();
-    this.part = new THREE.Box3();
-    this.pose = -1;
+    // The engine sizes the fade by the model's bounding box in its bind pose, not the animated one: an idle animation
+    // that swings a part out (the galaxy backdrop's star sphere) does not change where the model starts to fade.
+    this.half = bindPoseBox(inst.model).getSize(new THREE.Vector3()).multiplyScalar(0.5);
     this.frame = -1;
     this.camera = null;
     this.near = -1;
@@ -96,27 +109,14 @@ export class GalacticModelFade {
       this.value = 1;
       return;
     }
-    const inst = this.inst,
-      matrix = inst.root.matrixWorld,
-      e = matrix.elements;
-    if (this.pose !== inst.poseVersion) {
-      this.pose = inst.poseVersion;
-      this.box.makeEmpty();
-      this.inverse.copy(matrix).invert();
-      for (const entry of this.entries) {
-        this.boneMatrix.multiplyMatrices(this.inverse, entry.bone.matrixWorld);
-        this.part.copy(entry.box).applyMatrix4(this.boneMatrix);
-        this.box.union(this.part);
-      }
-      this.box.getSize(this.half).multiplyScalar(0.5);
-    }
-    const h = this.half;
+    const e = this.inst.root.matrixWorld.elements,
+      h = this.half;
     const radius = Math.hypot(
       Math.abs(e[0] * h.x) + Math.abs(e[4] * h.y) + Math.abs(e[8] * h.z),
       Math.abs(e[1] * h.x) + Math.abs(e[5] * h.y) + Math.abs(e[9] * h.z),
       Math.abs(e[2] * h.x) + Math.abs(e[6] * h.y) + Math.abs(e[10] * h.z)
     );
     const c = camera.matrixWorld.elements;
-    this.value = galacticDistanceFade(Math.hypot(e[12] - c[12], e[13] - c[13], e[14] - c[14]), radius, camera.near);
+    this.value = galacticDistanceFade(Math.hypot(e[12] - c[12], e[13] - c[13], e[14] - c[14]), radius, ENGINE_GALACTIC_NEAR);
   }
 }

@@ -4,6 +4,7 @@ import { canSee, consoleHealth, disabled, moveInside, sheltered, shelterFighter 
 import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
+import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
 import { addStatus, refreshMods } from './abilities.js';
@@ -915,6 +916,7 @@ export class SpaceShooter {
       return;
     }
     if (this.state === 'deploy') {
+      if (e.target === this.orbitLink?.backEl) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1087,10 +1089,7 @@ export class SpaceShooter {
       this.updatePointerLock();
       return;
     }
-    try {
-      const p = this.r.dom.requestPointerLock?.();
-      if (p && p.catch) p.catch(() => {});
-    } catch {}
+    lockMouse(this.r.dom);
   }
 
   press(code, shift) {
@@ -3560,6 +3559,7 @@ export class SpaceShooter {
       want = top * BOOST.mult;
       this.boost = Math.max(0, this.boost - BOOST.drain * dt);
     } else this.boost = Math.min(1, this.boost + BOOST.fill * dt * (0.5 + 0.5 * this.kE));
+    if (this.orbitLink && !this.drifting) want *= this.orbitLink.craft.descentSpeedFactor;
     const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
       up = acc * (this.boosting ? FTHRUST.boost : 1),
       gap = want - u.speed,
@@ -4289,7 +4289,10 @@ export class SpaceShooter {
     }
     if (this.state === 'dead') {
       this.pain = Math.max(0, this.pain - real * 0.6);
-      if (now - this.deathAt > this.respawnDelayMs) this.openDeploy();
+      if (now - this.deathAt > this.respawnDelayMs) {
+        this.openDeploy();
+        if (this.orbitLink?.inSpace) this.orbitLink.returnToMaps();
+      }
       return;
     }
     const u = this.me;
@@ -5171,7 +5174,7 @@ export class SpaceShooter {
     }
   }
 
-  drawMarkers(g, W, H) {
+  drawMarkers(g, W, H, opacity = 1) {
     const u = this.me,
       w = this.world,
       team = u.player.team,
@@ -5191,7 +5194,7 @@ export class SpaceShooter {
       if (_s.behind || _s.x < -20 || _s.y < -20 || _s.x > W + 20 || _s.y > H + 20) continue;
       const foe = o.player.team !== team;
       const a = clamp(1.2 - d / (fighter ? reach * 0.55 : reach), 0.35, 1);
-      g.globalAlpha = a;
+      g.globalAlpha = a * opacity;
       const r = fighter ? 4 : o.isMobile ? 6 : 7,
         col = this.colorOf(o.player);
       g.fillStyle = col;
@@ -5885,14 +5888,14 @@ export class SpaceShooter {
     g.globalAlpha = 1;
   }
 
-  drawFeed(g, W, H) {
+  drawFeed(g, W, H, opacity = 1) {
     const now = performance.now();
     if (!this.help && this.state !== 'dead') keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;
       if (t > 1) continue;
-      g.globalAlpha = t < 0.85 ? 1 : (1 - t) / 0.15;
+      g.globalAlpha = opacity * (t < 0.85 ? 1 : (1 - t) / 0.15);
       g.font = `600 12px ${FONT}`;
       g.letterSpacing = '0.5px';
       const tw = g.measureText(f.text).width;

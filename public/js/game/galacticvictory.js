@@ -200,7 +200,11 @@ export class GalacticVictory {
       if (key(weapon.owner) !== key(winner) && killer) {
         const [fi, ui] = weapon.gid.split(':').map(Number),
           record = g.fleets[fi]?.units[ui];
-        if (record) record.dead = true;
+        if (record) {
+          // the story hears of it (STORY_DESTROY Death_Star ends the Rebel campaign) before the record is gone
+          this.game.story?.combatDeath(record, g.planets[r.planet], weapon.owner, winner, false);
+          record.dead = true;
+        }
         alive.delete(weapon.gid);
         r.superweaponDestroyed = true;
         this.declareCondition(3, winner, 5);

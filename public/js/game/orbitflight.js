@@ -66,9 +66,10 @@ export class SpaceFlight {
     this.vel = new THREE.Vector3().fromArray(from.velocity).multiplyScalar(from.scale).applyAxisAngle(Z, from.theta || 0);
     this.v = this.vel.length();
     this.entrySpeed = this.v;
+    this.unitScale = from.scale || 1;
     this.entryTime = 0;
     this.av = from.angular;
-    this.stick = { x: 0, y: 0 };
+    this.stick = from.stick || { x: 0, y: 0 };
     this.ctl = { pitch: 0, yaw: 0, roll: 0, boost: false };
     this.meter = from.meter;
     this.boosting = false;
@@ -81,14 +82,19 @@ export class SpaceFlight {
     this.camDist = from.camDist || 1;
     this.fov = from.fov;
     this.near = 1;
-    this.shake = 0;
+    this.shake = from.shake || 0;
     this.focusK = 0;
     this.power = 1;
     // the ceiling it flies up to over the ground (where holding the nose up climbs out), and whether boosting is held off
     this.ceil = from.ceil || AIR.ceil;
     this.noBoost = false;
+    this.descentSpeedFactor = 1;
     // the Space Battlefront cockpit flown with it (see orbitcockpit.js), when there is one
     this.pit = null;
+  }
+
+  get orbitalLight() {
+    return 1 - this.entryTime * this.entryTime * (3 - 2 * this.entryTime);
   }
 
   // ---- the player's hands (each frame, real seconds) ----
@@ -181,6 +187,7 @@ export class SpaceFlight {
       want = top * BOOST.mult;
       this.meter = Math.max(0, this.meter - BOOST.drain * dt);
     } else this.meter = Math.min(1, this.meter + BOOST.fill * dt);
+    want *= this.descentSpeedFactor;
     if (this.entryTime < 1) {
       this.entryTime = Math.min(1, this.entryTime + dt / SPEED.entrySeconds);
       const progress = this.entryTime * this.entryTime * (3 - 2 * this.entryTime);
@@ -239,6 +246,11 @@ export class SpaceFlight {
     }
     w.setAnim(u, 'move');
     w.show(u, dt);
+    this.pose(u);
+  }
+
+  // Also pose immediately on arrival, before the next simulation tick.
+  pose(u) {
     u.holder.position.set(u.x, u.y, u.z);
     u.holder.quaternion.copy(this.q).multiply(MODEL);
   }

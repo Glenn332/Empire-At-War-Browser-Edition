@@ -18,6 +18,28 @@ await loadGameData();
 const { loadCampaignData } = await import('../public/js/game/galaxy.js');
 const { startingGalaxy, snapshotGalaxy, applyGalaxy } = await import('../public/js/game/galaxy.js');
 const { GalacticGame } = await import('../public/js/game/galactic.js');
+
+// A ship loss shifts the company to slot zero before the surface result is applied.
+for (const persistent of [true, false]) {
+  const company = { nid: 42 };
+  const fleet = { planet: 1, units: [{ nid: 41 }, company] };
+  let surfaceResult;
+  const campaign = {
+    galaxy: { fleets: [fleet] }, battles: { retreat() {} },
+    applyResult(result) {
+      if (result.mode === 'space') fleet.units.shift();
+      else surfaceResult = result;
+    }
+  };
+  GalacticGame.prototype.applyOrbitalResult.call(campaign, {
+    mode: 'orbital',
+    space: { mode: 'space', planet: 1, winner: 'attacker', sides: ['Empire', 'Rebel'] },
+    land: { mode: 'land', planet: 1, participants: ['0:1'], alive: ['0:1'], reserves: ['0:1'],
+      unitIds: persistent ? [['0:1', 42]] : [] }
+  });
+  for (const field of ['participants', 'alive', 'reserves'])
+    assert.deepEqual(surfaceResult[field], [persistent ? '0:1' : '0:0']);
+}
 const { GalacticBattles } = await import('../public/js/game/galacticbattles.js');
 const { applyGroundAutoResolve } = await import('../public/js/game/campaignsettings.js');
 const { OrbitalRTS, orbitalSpaceSetup } = await import('../public/js/game/orbitalrts.js');

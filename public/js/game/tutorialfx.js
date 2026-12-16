@@ -144,7 +144,7 @@ export class TutorialFx {
       file = fx?.str('Space_Model_Name') || fx?.str('Land_Model_Name') || 'W_HILIGHT_FX.ALO';
     const inst = await loadModel(file).catch(() => null);
     if (!inst) return;
-    const a = await loadALA(animName(file, 'IDLE')).catch(() => null);
+    const a = await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null);
     const holder = parent || scene;
     if (!holder) return;
     if (position) inst.root.position.set(position.x, position.y, position.z + z);

@@ -1,0 +1,35 @@
+<?xml version="1.0" ?>
+<!-- Bonus missions for the mission list of a story campaign.
+
+     A bonus mission builds on parts the game's data carries but never reaches. It is only offered when every file it
+     builds on (Requires) is in the loaded game data, starts the campaign at one of its own missions (Start_Event), and
+     brings its own files:
+       File        a whole file of its own, read in place of the game's
+       Add_Events  story events added to the end of one of the game's plot files
+       Text        text of its own, by key -->
+<Bonus_Missions>
+
+	<!-- The Empire campaign's Act IV has a second ending that was switched off: once four of the last five Rebel
+	     planets have fallen, the fifth becomes the Alliance's last stand, with a space battle of its own that cannot
+	     be auto-resolved. The galaxy script that picks the planet is complete but nothing starts it any more, and the
+	     battle's script only has a stand-in reinforcement. -->
+	<Mission Name="Empire_Last_Stand">
+		<Campaign>Full_Story_Campaign_Empire</Campaign>
+		<Requires>Data/XML/Story_Campaign_Empire_Act_IV.xml</Requires>
+		<Requires>Data/XML/Story_Plots_Empire_ActIV_M12_SPACE.xml</Requires>
+		<Start_Event>Mission_13</Start_Event>
+		<Title>TEXT_BONUS_EMPIRE_LAST_STAND</Title>
+
+		<Add_Events Plot="Data/XML/Story_Campaign_Empire_Act_IV.xml" Source="empire_final/act_iv_events.xml" />
+		<File Path="Data/Scripts/Story/Story_Campaign_Empire_Act_IV.lua" Source="empire_final/act_iv.lua" />
+		<File Path="Data/XML/Story_Empire_ActIV_M12_SPACE.xml" Source="empire_final/space_events.xml" />
+		<File Path="Data/Scripts/Story/Story_Empire_ActIV_M12_SPACE.lua" Source="empire_final/space.lua" />
+
+		<Text Key="TEXT_BONUS_EMPIRE_LAST_STAND">The Last Stand of the Alliance</Text>
+		<Text Key="TEXT_BONUS_EMPIRE_LAST_STAND_PLANET">The Rebel leadership has fled to its last stronghold. Mon Mothma and what remains of the Alliance fleet will make their stand there.</Text>
+		<Text Key="TEXT_BONUS_EMPIRE_LAST_STAND_BATTLE">The Alliance has nowhere left to run. Destroy the Rebel fleet.</Text>
+		<Text Key="TEXT_BONUS_EMPIRE_LAST_STAND_WAVE">Rebel capital ships are coming out of hyperspace.</Text>
+		<Text Key="TEXT_BONUS_EMPIRE_LAST_STAND_FINAL_WAVE">The last ships of the Alliance have joined the battle.</Text>
+	</Mission>
+
+</Bonus_Missions>

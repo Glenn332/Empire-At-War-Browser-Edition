@@ -60,9 +60,7 @@ export function spaceRetreat(game, cb) {
       w.retreatState = state;
       for (const e of state.list)
         for (const u of e.fighters || [e]) {
-          if (u.retreatTarget === undefined) u.retreatTarget = u.targetableUnit;
           u.holdFire = true;
-          u.targetableUnit = false;
           u.setOrder?.({ kind: 'idle' });
         }
     },
@@ -70,8 +68,6 @@ export function spaceRetreat(game, cb) {
       for (const e of state.list)
         for (const u of e.fighters || [e]) {
           u.holdFire = undefined;
-          u.targetableUnit = u.retreatTarget ?? u.targetableUnit;
-          u.retreatTarget = undefined;
         }
       w.retreatState = null;
     },
@@ -79,7 +75,10 @@ export function spaceRetreat(game, cb) {
       const d = w.retreatDir || { x: -1, y: 0 };
       for (const e of list)
         for (const u of e.fighters || [e]) {
+          // Retreating units stay targets and take damage through the countdown, as in the original game; only the
+          // flight out takes them off the enemy's target list.
           u.retreatFlight = true;
+          u.targetableUnit = false;
           u.heading = Math.atan2(d.y, d.x);
         }
     },
@@ -239,6 +238,11 @@ export function campaignCheck(game) {
       continue;
     }
     if (fielded && !fielded.has(s.team)) continue;
+    // The last flight can fall between replacement waves.
+    if (w.conquestFleet) {
+      w.conquestFleet.fill(team, game.campaignBook.anchors[s.team]);
+      if (!sideBeaten(w, team)) continue;
+    }
     const other = w.teams[s === cb.attacker ? cb.defender.team : cb.attacker.team];
     game.tacticalVictory.request(other, 11, 210);
     return;
@@ -257,7 +261,7 @@ export function campaignVictoryStep(game) {
 // The battle's outcome as it stands, `team` the winner, `type` how it won.
 export function campaignOutcome(game, team, type) {
   return {
-    ...battleResult(game.world, game.campaignBook, game.setup.campaign, team.id),
+    ...battleResult(game.world, game.campaignBook, game.setup.campaign, team.id, { fieldLost: type === 16 }),
     ...game.tacticalCampaign?.result(game.campaignBook),
     sides: game.setup.teamFactions.slice(),
     victoryType: type,

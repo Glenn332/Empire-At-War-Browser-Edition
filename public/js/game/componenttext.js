@@ -128,7 +128,8 @@ export function setComponentText(
         top: color,
         outline,
         emboss,
-        screenHeight: rasterHeight
+        screenHeight: rasterHeight,
+        quadScale: textScale
       });
       position((Math.max(2, Math.ceil(font.measure(value) / 2) * 2) + (outline ? 2 : emboss ? 1 : 0)) / pr);
       return;

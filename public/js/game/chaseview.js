@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lockMouse } from '../rawmouse.js';
 import { keysOf, keyName } from './keybinds.js';
 
 const BLEND = 0.9;
@@ -60,10 +61,7 @@ export class ChaseView {
     }
     this.setPivot(x, y, z);
     this.on = true;
-    try {
-      const p = this.dom.requestPointerLock?.();
-      if (p && p.catch) p.catch(() => {});
-    } catch {}
+    lockMouse(this.dom);
     this.showReticle(true);
   }
 

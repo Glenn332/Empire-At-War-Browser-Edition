@@ -42,6 +42,22 @@ const a = g.active,
         .list('Enemies')
         .some(n => n.toUpperCase() === p.faction.toUpperCase()) && db.faction(p.faction).bool('Is_Playable')
   ).faction;
+// A false conquest during setup can eliminate a player still choosing starting worlds.
+const surface = g.planets.find(planet => planet.garrison.length);
+const company = surface.garrison[0].type;
+const shipyard =
+  g.planets.find(planet => planet.orbitalStructures.length)?.orbitalStructures[0].type ??
+  g.planets.find(planet => planet.spaceLevel > 0).station;
+const mixedStart = new ObjType('Campaign', 'MixedStart');
+mixedStart.props.set('locations', [surface.name]);
+const orbitalForce = [g.active, surface.name, shipyard.name].join(', ');
+const rival = b;
+const groundForce = [rival, surface.name, company.name].join(', ');
+for (const forces of [[orbitalForce, groundForce], [groundForce, orbitalForce]]) {
+  mixedStart.props.set('starting_forces', forces);
+  const [planet] = startingGalaxy(data, mixedStart).planets;
+  assert.equal(planet.owner, rival, 'A landed company controls the planet regardless of orbital placement order');
+}
 const fixture = (props = {}) => {
   const campaign = new ObjType('Campaign', 'Fixture');
   for (const [k, v] of Object.entries(props)) campaign.props.set(k.toLowerCase(), [String(v)]);

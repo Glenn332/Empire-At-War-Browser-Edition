@@ -4,7 +4,7 @@ import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
-import { pageOverlay } from '../vfs.js';
+import { pageOverlay, providedFile, hasProvided } from '../vfs.js';
 
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
@@ -103,17 +103,26 @@ export class SpaceMirror {
         wk.onerror = e => console.error('route thread', e.message);
         wk.postMessage({ kind: 'port', port: m.port }, [m.port]);
         this.jobWorkers.push(wk);
-      } else if (m.ok === false) console.error('space worker:', m.error);
+      } else if (m.ok === false) {
+        console.error('space worker:', m.error);
+        if (!this.ready) this.onFail(new Error('the battle thread could not set up the battle'));
+      }
     };
-    this.worker.onerror = e => console.error('space worker', e.message);
+    this.worker.onerror = e => {
+      console.error('space worker', e.message);
+      // a battle thread that dies before it is ready (out of memory, a script that failed to load) would leave the
+      // loading screen waiting for it for ever
+      if (!this.ready) this.onFail(new Error('the battle thread stopped while setting up the battle' + (e.message ? ': ' + e.message : '')));
+    };
     this.worker.postMessage({
       ...start,
       k: 'run',
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs')
     });
-    this.whenReady = new Promise(res => {
+    this.whenReady = new Promise((res, rej) => {
       this.onReady = res;
+      this.onFail = rej;
     });
     game.execute = (pid, cmd) => {
       this.pending.push([pid, this.ours(cmd)]);
@@ -133,8 +142,13 @@ export class SpaceMirror {
     let result;
     try {
       const o = await pageOverlay();
-      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : null;
+      // files the page provides itself (a bonus mission's) go first; without a mod folder the thread reads the rest itself
+      const mine = m.op === 'read' || m.op === 'readGame' ? providedFile(m.args[0]) : undefined;
+      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : hasProvided() ? { names: [], whole: false } : null;
+      else if (mine) result = mine;
       else if (o) result = await o[m.op](...m.args);
+      else if (m.op === 'rank') result = -1;
+      else if (m.op === 'find') result = m.args[1] || [];
     } catch (e) {
       console.warn('space worker file', m.op, m.args && m.args[0], e);
     }
@@ -563,7 +577,7 @@ export class SpaceMirror {
       const ty = db.type(s.type),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
-      const en = w.spawn(ty, owner, s.x, s.y, s.heading);
+      const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
       if (!en) continue;
       this.match(s.wid, en);
       if (en.isSquad && s.fighters)
@@ -830,6 +844,7 @@ export class SpaceMirror {
           g: f.g,
           b: f.b,
           missile: f.missile,
+          fuse: f.fuse,
           from: f.from || 0,
           age: 0,
           hidden: false,

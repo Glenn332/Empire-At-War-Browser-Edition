@@ -117,13 +117,22 @@ export class GalacticRadar {
         image = tintShell(data.scan).get('RADAR_GALACTIC');
       this.scan.style.mixBlendMode = /additive/i.test(material?.shader || '') ? 'plus-lighter' : 'normal';
       if (!m.hidden && !animateScan(this.scan, m, image, material?.params.UVScrollRate, b) && image) {
-        const cv = document.createElement('canvas'),
-          k = Math.max(1, Math.min(3, Math.ceil(game.ui.scale * devicePixelRatio)));
-        cv.width = r.w * k;
-        cv.height = r.h * k;
+        // drawn at the device pixels its box covers (the mesh is fitted to the box), so the page does not resample it;
+        // again whenever the HUD's scale changes
+        const cv = document.createElement('canvas');
         cv.style.cssText = 'width:100%;height:100%;display:block';
-        drawMesh(cv.getContext('2d'), image, m, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
         this.scan.appendChild(cv);
+        this.scanDraw = () => {
+          const box = this.scan.getBoundingClientRect(),
+            pr = devicePixelRatio || 1,
+            cw = Math.round(box.right * pr) - Math.round(box.left * pr),
+            ch = Math.round(box.bottom * pr) - Math.round(box.top * pr);
+          if (!(cw > 0 && ch > 0)) return false;
+          cv.width = cw;
+          cv.height = ch;
+          drawMesh(cv.getContext('2d'), image, m, (x, y) => [((x - b.x) * cw) / r.w, ((b.y - y) * ch) / r.h]);
+          return true;
+        };
       }
       game.ui.root.appendChild(this.scan);
     }
@@ -360,16 +369,19 @@ export class GalacticRadar {
       points.push(this.origin.x + p.x, this.origin.y - p.y);
     }
     const r = this.mesh.rect,
-      k = Math.max(1, Math.min(3, Math.ceil(this.host.scale * devicePixelRatio)));
+      k = Math.max(0.25, this.host.scale * (devicePixelRatio || 1));
     const key = k + '|' + points.map(n => n.toFixed(1)).join(',');
     if (key === this.outlineKey) return true;
     this.outlineKey = key;
     const cv = this.outline,
       g = cv.getContext('2d');
-    if (cv.width !== r.w * k || cv.height !== r.h * k) {
-      cv.width = r.w * k;
-      cv.height = r.h * k;
+    if (cv.width !== Math.round(r.w * k) || cv.height !== Math.round(r.h * k)) {
+      cv.width = Math.round(r.w * k);
+      cv.height = Math.round(r.h * k);
     }
+    // a whole number of device pixels wide and high, so the page does not resample the lines
+    cv.style.width = cv.width / k + 'px';
+    cv.style.height = cv.height / k + 'px';
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, r.w, r.h);
     g.strokeStyle = 'rgba(255,255,255,0.8)';
@@ -382,6 +394,9 @@ export class GalacticRadar {
   }
 
   drawFrame(dt = 0) {
+    // the scan picture again whenever the HUD's device scale changes
+    const scanScale = (this.host.scale || 1) * (devicePixelRatio || 1);
+    if (this.scanDraw && this.scanScale !== scanScale && this.scanDraw()) this.scanScale = scanScale;
     for (const [planet, state] of this.flashStates) {
       state.color = advanceRadarFlash(state, dt);
       if (!state.timer && !state.persistent) this.flashStates.delete(planet);
@@ -416,14 +431,15 @@ export class GalacticRadar {
       this.frameTop = top;
       this.canvas.style.top = top + 'px';
     }
-    const k = Math.max(1, Math.min(3, Math.ceil(this.host.scale * devicePixelRatio)));
+    // one canvas pixel to one device pixel, so the page does not resample the frame
+    const k = Math.max(0.25, this.host.scale * (devicePixelRatio || 1));
     if (this.frameScale === k && !this.frameDirty) return;
     this.frameScale = k;
     this.frameDirty = false;
-    this.canvas.width = b.w * k;
-    this.canvas.height = b.h * k;
-    this.canvas.style.width = b.w + 'px';
-    this.canvas.style.height = b.h + 'px';
+    this.canvas.width = Math.ceil(b.w * k);
+    this.canvas.height = Math.ceil(b.h * k);
+    this.canvas.style.width = this.canvas.width / k + 'px';
+    this.canvas.style.height = this.canvas.height / k + 'px';
     for (const skin of this.instance?.skins || []) {
       const mesh = this.posed.get(skin.mesh.parent.name.toUpperCase());
       if (!mesh) continue;

@@ -79,7 +79,8 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
   function indexLoose(root, dir = 'Data', entries = new Map()) {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = dir + '/' + e.name;
-      if (e.isDirectory()) indexLoose(root, rel, entries);
+      // a linked folder (junction or symlink) reads like a real one, as it does for the game
+      if (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(root, rel)).isDirectory())) indexLoose(root, rel, entries);
       else if (!/\.meg$/i.test(e.name)) {
         const file = path.join(root, rel),
           size = fs.statSync(file).size,
@@ -105,6 +106,8 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
     mount(indexLoose(root));
   }
 
+  // A loose file in any mod's Data folder wins over every archive, as in the original game: a submod's archives do
+  // not hide the loose XML of the mod it is stacked on. Among loose files (and among archives) the later mod wins.
   for (const root of mods) {
     const list = findCaseInsensitive(root, 'Data/megafiles.xml');
     if (list)
@@ -112,8 +115,8 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
         const f = findCaseInsensitive(root, m[1].replace(/\\/g, '/'));
         if (f && !fds.has(f)) mount(readMegIndex(f));
       }
-    mount(indexLoose(root, path.basename(findCaseInsensitive(root, 'Data') || 'Data')));
   }
+  for (const root of mods) mount(indexLoose(root, path.basename(findCaseInsensitive(root, 'Data') || 'Data')));
 
   for (const root of expansion ? [...EXPANSION_DIRS, 'GameData'] : ['GameData']) {
     const exe = GAME_EXES.map(name => findCaseInsensitive(gameDir, root + '/' + name)).find(Boolean);

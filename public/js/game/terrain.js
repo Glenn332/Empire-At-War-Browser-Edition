@@ -281,6 +281,13 @@ export function fogTexture(t) {
   t.fogSeen = new Uint8Array(m * m);
   return tex;
 }
+// How many fog cells the edge of a sight circle takes to fade from clear to fogged. Our own guess, matched by eye
+// to the original game's soft fog edges.
+const FOG_FEATHER = 1.5;
+
+// Paints the land fog texture: ground a side sees now is clear, ground it saw before is dimmed (fading back over
+// `regrow` seconds) and ground it never saw is dark. Each circle's edge is feathered across FOG_FEATHER cells, so
+// the fog follows a moving unit smoothly instead of stepping a whole cell at a time.
 export function paintFog(t, eyes, remember = true, dt = 0, regrow = 6) {
   const tex = fogTexture(t),
     d = tex.image.data,
@@ -291,25 +298,43 @@ export function paintFog(t, eyes, remember = true, dt = 0, regrow = 6) {
   if (!eyes) {
     d.fill(255);
     light.fill(1);
-    if (remember) seen.fill(1);
+    if (remember) seen.fill(255);
     tex.needsUpdate = true;
     return;
   }
   const fall = regrow > 0 ? dt / regrow : 1;
-  for (let i = 0; i < light.length; i++) if (light[i] > 0) light[i] = Math.max(0, light[i] - fall);
+  if (fall > 0) for (let i = 0; i < light.length; i++) if (light[i] > 0) light[i] = Math.max(0, light[i] - fall);
+  const halfFeather = FOG_FEATHER / 2,
+    // soldiers of one squad stand within a cell of each other: eyes on the same half cell with the same range
+    // paint the same circle, so each is painted once
+    painted = (t.fogPainted ||= new Set());
+  painted.clear();
   for (const [x, y, r] of eyes) {
     const cx = x / cell,
       cy = y / cell,
       cr = r / cell,
-      r2 = cr * cr;
-    for (let j = Math.max(0, Math.floor(cy - cr)); j <= Math.min(m - 1, Math.ceil(cy + cr)); j++)
-      for (let i = Math.max(0, Math.floor(cx - cr)); i <= Math.min(m - 1, Math.ceil(cx + cr)); i++)
-        if ((i - cx) ** 2 + (j - cy) ** 2 <= r2) {
-          light[j * m + i] = 1;
-          seen[j * m + i] = 1;
-        }
+      key = (Math.round(cx * 2) * 4096 + Math.round(cy * 2)) * 4096 + Math.round(cr * 8);
+    if (painted.has(key)) continue;
+    painted.add(key);
+    const outer = cr + halfFeather,
+      outer2 = outer * outer,
+      inner = cr - halfFeather,
+      inner2 = inner > 0 ? inner * inner : -1;
+    for (let j = Math.max(0, Math.floor(cy - outer)); j <= Math.min(m - 1, Math.ceil(cy + outer)); j++) {
+      const dy2 = (j - cy) ** 2,
+        row = j * m;
+      for (let i = Math.max(0, Math.floor(cx - outer)); i <= Math.min(m - 1, Math.ceil(cx + outer)); i++) {
+        const dd = (i - cx) ** 2 + dy2;
+        if (dd >= outer2) continue;
+        const k = row + i,
+          cover = dd <= inner2 ? 1 : (outer - Math.sqrt(dd)) / FOG_FEATHER;
+        if (cover > light[k]) light[k] = cover;
+        const seenLevel = Math.round(cover * 255);
+        if (seenLevel > seen[k]) seen[k] = seenLevel;
+      }
+    }
   }
-  for (let i = 0; i < d.length; i++) d[i] = seen[i] ? 150 + Math.round(105 * light[i]) : 0;
+  for (let i = 0; i < d.length; i++) d[i] = Math.round((150 * seen[i]) / 255 + 105 * light[i]);
   tex.needsUpdate = true;
 }
 

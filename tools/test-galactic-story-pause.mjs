@@ -46,16 +46,23 @@ const makeGame = (extra = {}) => {
   assert.deepEqual(game.calls.at(-1), [1 / 30, false, 1 / 60], 'an unpaused game runs scripts at the strategic speed');
 }
 
-// Lockstep: the script service stays on the logic tick; a pause keeps servicing it (the same on every machine), other
-// holds do not, and the pause trial never runs.
+// Lockstep: the script service stays on the logic tick; a pause or a campaign script's pause keeps servicing it (the
+// same on every machine), a battle being fought does not, and the pause trial never runs.
 {
   const game = makeGame({ paused: true, net: {} });
   game.updateStoryNet(1 / 30, true);
   assert.deepEqual(game.calls.at(-1), [0, false, 1 / 30], 'a lockstep pause still services script clicks');
   game.paused = false;
   game.updateStoryNet(1 / 30, true);
-  assert.deepEqual(game.calls.at(-1), [0, false, 0], 'another hold stops the scripts');
+  assert.deepEqual(game.calls.at(-1), [0, false, 1 / 30], 'a campaign script pause still services the scripts');
+  game.busy = true;
+  game.updateStoryNet(1 / 30, true);
+  assert.deepEqual(game.calls.at(-1), [0, false, 0], 'a battle being fought stops the scripts');
+  game.busy = false;
+  const refreshed = [];
+  game.screenText = { refreshValues: () => refreshed.push(game.calls.length) };
   game.updateStoryNet(1 / 30, false);
+  assert.deepEqual(refreshed, [4], 'persistent text follows the script update without waiting for a rendered frame');
   assert.deepEqual(game.calls.at(-1), [1 / 30, false, 1 / 30], 'an unpaused lockstep tick services the scripts');
   game.paused = true;
   game.scriptClickAt = performance.now();

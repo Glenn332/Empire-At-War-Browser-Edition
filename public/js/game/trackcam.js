@@ -1,4 +1,5 @@
 import trap from '../pointertrap.js';
+import { lockMouse } from '../rawmouse.js';
 
 export const TRACK_LOOK = 0.004;
 
@@ -72,9 +73,7 @@ export class TrackCam {
 
   relock() {
     if (!this.on || this.locked || document.pointerLockElement) return;
-    try {
-      this.dom.requestPointerLock?.()?.catch?.(() => {});
-    } catch {}
+    lockMouse(this.dom);
   }
 
   stop() {

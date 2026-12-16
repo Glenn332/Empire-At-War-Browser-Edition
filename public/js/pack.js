@@ -1,3 +1,4 @@
+import { TarIndex, storedPaths, importCheckpoint } from './archive.js';
 import { inApp } from './platform.js';
 import { reloadPage } from './leaveguard.js';
 
@@ -38,7 +39,7 @@ export async function packInfo() {
   try {
     const root = await navigator.storage.getDirectory();
     const idx = JSON.parse(await (await (await root.getFileHandle('index.json')).getFile()).text());
-    const tar = await (await root.getFileHandle('game.tar')).getFile();
+    const tar = await (await root.getFileHandle(archiveName(idx))).getFile();
     if (idx.tarSize !== tar.size) return null;
     return { files: Object.keys(idx.files).length, tarSize: tar.size, imported: idx.imported, eaw: !!idx.eaw };
   } catch {
@@ -46,10 +47,32 @@ export async function packInfo() {
   }
 }
 
-export async function removePack() {
-  const root = await navigator.storage.getDirectory();
-  for (const name of ['index.json', 'game.tar']) await root.removeEntry(name).catch(() => {});
-  await tellWorker();
+function archiveName(index) {
+  const name = index.archive ?? 'game.tar';
+  if (!/^game(?:-[0-9a-f-]{36})?\.tar$/.test(name)) throw new Error('Invalid stored archive name.');
+  return name;
+}
+
+async function currentArchive(root) {
+  try {
+    const file = await (await root.getFileHandle('index.json')).getFile();
+    return archiveName(JSON.parse(await file.text()));
+  } catch (error) {
+    if (error.name === 'NotFoundError' || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+export function removePack() {
+  return withPackLock(async () => {
+    const root = await navigator.storage.getDirectory();
+    const name = await currentArchive(root);
+    await root.removeEntry('index.json').catch(error => {
+      if (error.name !== 'NotFoundError') throw error;
+    });
+    if (name) await root.removeEntry(name).catch(() => {});
+    await tellWorker();
+  });
 }
 
 function tellWorker() {
@@ -64,25 +87,6 @@ function tellWorker() {
     sw.postMessage('reload-pack');
     setTimeout(done, 2000);
   });
-}
-
-function octal(bytes, start, len) {
-  let s = '';
-  for (let i = start; i < start + len; i++) {
-    const c = bytes[i];
-    if (c === 0 || c === 32) {
-      if (s) break;
-      continue;
-    }
-    s += String.fromCharCode(c);
-  }
-  return s ? parseInt(s, 8) : 0;
-}
-
-function cstr(bytes, start, len) {
-  let s = '';
-  for (let i = start; i < start + len && bytes[i]; i++) s += String.fromCharCode(bytes[i]);
-  return s;
 }
 
 export function fileStream(file, piece = 8 << 20) {
@@ -171,172 +175,156 @@ async function openSink(dir, name, handle) {
     };
   } catch (e) {
     if (w) w.terminate();
-    console.warn('OPFS writer worker unavailable, writing from the page:', e.message);
+    if (typeof Worker !== 'undefined') console.warn('OPFS writer worker unavailable, writing from the page:', e.message);
   }
   if (!handle.createWritable) throw new Error('This browser cannot write to the Origin Private File System');
   const out = await handle.createWritable();
   return { write: bytes => out.write(bytes), close: () => out.close(), abort: () => out.abort() };
 }
 
-export async function storeTar(source, total, dir, name, onProgress = () => {}, what = 'the folder') {
+export async function storeTar(source, total, dir, name, onProgress = () => {}, what = 'the folder', signal) {
   if (!dir) throw new Error('This browser has no Origin Private File System');
-  if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress gzip streams');
+  signal?.throwIfAborted();
   if (navigator.storage.persist) await navigator.storage.persist().catch(() => {});
-  const handle = await dir.getFileHandle(name, { create: true });
-  const out = await openSink(dir, name, handle);
-
-  let read = 0;
-  const counter = new TransformStream({
-    transform(chunk, ctl) {
-      read += chunk.byteLength;
-      ctl.enqueue(chunk);
-    }
-  });
-  const src = source.getReader(),
-    first = await src.read();
-  const lead = first.value || new Uint8Array(0);
-  const raw = new ReadableStream({
-    start(ctl) {
-      if (lead.byteLength) ctl.enqueue(lead);
-      if (first.done) ctl.close();
-    },
-    async pull(ctl) {
-      const { done, value } = await src.read();
-      if (done) ctl.close();
-      else ctl.enqueue(value);
-    },
-    cancel(r) {
-      return src.cancel(r);
-    }
-  });
-  const gz = lead[0] === 0x1f && lead[1] === 0x8b;
-  if (lead[0] === 0x50 && lead[1] === 0x4b) {
-    await src.cancel().catch(() => {});
-    await out.abort().catch(() => {});
-    await dir.removeEntry(name).catch(() => {});
-    throw new Error(`This is a .zip file. Make a .tar of ${what} instead.`);
-  }
-  const reader = (gz ? raw.pipeThrough(counter).pipeThrough(new DecompressionStream('gzip')) : raw.pipeThrough(counter)).getReader();
-  const paths = new Map();
-  const header = new Uint8Array(512);
-  let fill = 0,
-    skip = 0,
-    pos = 0,
-    count = 0,
-    lastReport = 0,
-    last = '';
-  let body = null,
-    bodyAt = 0,
-    bodyType = 0,
-    longName = null;
-  const fail = async e => {
-    await dir.removeEntry(name).catch(() => {});
-    throw e;
-  };
+  const sourceReader = source.getReader();
+  let reader = sourceReader;
+  const cancel = () => reader.cancel(signal?.reason).catch(() => {});
+  signal?.addEventListener('abort', cancel, { once: true });
+  let output, handle;
   try {
+    signal?.throwIfAborted();
+    const prefix = [];
+    let read = 0;
+    while (read < 2) {
+      const { done, value } = await sourceReader.read();
+      signal?.throwIfAborted();
+      if (done) throw new Error('The archive is empty or incomplete.');
+      if (value.length) prefix.push(value);
+      read += value.length;
+    }
+    const first = prefix[0][0];
+    const second = prefix[0][1] ?? prefix[1][0];
+    if (first === 80 && second === 75) throw new Error('This is a .zip file. Make a .tar of ' + what + ' instead.');
+    const compressed = first === 31 && second === 139;
+    if (compressed && typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress gzip streams.');
+    let pending;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        if (!pending?.length) pending = prefix.shift();
+        if (!pending) {
+          const { done, value } = await sourceReader.read();
+          if (done) return controller.close();
+          read += value.length;
+          pending = value;
+        }
+        // Feed gzip in small pieces so backpressure also applies to highly compressed data.
+        if (compressed && pending.length > 32768) {
+          controller.enqueue(pending.subarray(0, 32768));
+          pending = pending.subarray(32768);
+        } else {
+          controller.enqueue(pending);
+          pending = null;
+        }
+      },
+      cancel: reason => sourceReader.cancel(reason)
+    });
+    reader = (compressed ? stream.pipeThrough(new DecompressionStream('gzip')) : stream).getReader();
+    // An estimate may be stale. Warn on low space and let the actual write decide.
+    const estimate = await navigator.storage.estimate?.().catch(() => null);
+    const available = estimate?.quota ? Math.max(0, estimate.quota - (estimate.usage || 0)) : Infinity;
+    signal?.throwIfAborted();
+    handle = await dir.getFileHandle(name, { create: true });
+    output = await openSink(dir, name, handle);
+    const index = new TarIndex();
+    const checkpoint = importCheckpoint(signal);
+    let lastReport = 0;
     for (;;) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
-      let i = 0;
-      const len = value.byteLength;
-      while (i < len) {
-        if (body) {
-          const n = Math.min(body.length - bodyAt, len - i);
-          body.set(value.subarray(i, i + n), bodyAt);
-          bodyAt += n;
-          i += n;
-          pos += n;
-          skip -= n;
-          if (bodyAt === body.length) {
-            if (bodyType === 76) longName = cstr(body, 0, body.length);
-            else for (const m of new TextDecoder().decode(body).matchAll(/^\d+ path=(.*)$/gm)) longName = m[1];
-            body = null;
-          }
-          continue;
-        }
-        if (skip > 0) {
-          const n = Math.min(skip, len - i);
-          skip -= n;
-          i += n;
-          pos += n;
-          continue;
-        }
-        const n = Math.min(512 - fill, len - i);
-        header.set(value.subarray(i, i + n), fill);
-        fill += n;
-        i += n;
-        pos += n;
-        if (fill < 512) break;
-        fill = 0;
-        if (!header[0]) continue;
-        const size = octal(header, 124, 12),
-          type = header[156];
-        skip = Math.ceil(size / 512) * 512;
-        if (type === 0 || type === 48) {
-          const prefix = cstr(header, 345, 155),
-            name = cstr(header, 0, 100);
-          const path = (longName ?? (prefix ? prefix + '/' : '') + name).replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-          paths.set(path.toLowerCase(), [pos, size, path]);
-          count++;
-          last = path;
-        } else if ((type === 120 || type === 76) && size && size < 65536) {
-          body = new Uint8Array(size);
-          bodyAt = 0;
-          bodyType = type;
-        }
-        if (type !== 120 && type !== 76 && type !== 103) longName = null;
+      for (let offset = 0; offset < value.length; offset += 1024 * 1024) {
+        index.append(value.subarray(offset, offset + 1024 * 1024));
+        const pause = checkpoint();
+        if (pause) await pause;
       }
-      await out.write(value);
+      await output.write(value);
       const now = performance.now();
       if (now - lastReport > 100) {
         lastReport = now;
-        onProgress(total ? read / total : 0, count, last);
+        onProgress(total ? read / total : 0, index.paths.size, index.last, (compressed ? index.position : total) > available);
       }
     }
-    await out.close();
-  } catch (e) {
-    await out.abort().catch(() => {});
-    return fail(e);
+    const paths = index.finish();
+    signal?.throwIfAborted();
+    await output.close();
+    output = null;
+    const stored = await handle.getFile();
+    signal?.throwIfAborted();
+    if (stored.size !== index.position) throw new Error('The archive was not completely written. Check available storage.');
+    return { handle, paths, count: paths.size, pos: index.position };
+  } catch (error) {
+    await cancel();
+    if (output) await output.abort().catch(() => {});
+    if (handle) await dir.removeEntry(name).catch(() => {});
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
-  if (!count) return fail(new Error('No files found in it - is this a tar archive?'));
-  const stored = (await handle.getFile()).size;
-  if (stored !== pos)
-    return fail(
-      new Error(
-        `Only ${(stored / 1048576).toFixed(0)} of ${(pos / 1048576).toFixed(0)} MB could be stored in the browser - is the disk full?`
-      )
-    );
-  return { handle, paths, count, pos };
 }
 
-export async function importPack(source, total, onProgress = () => {}, onStage = () => {}) {
-  const root = navigator.storage?.getDirectory ? await navigator.storage.getDirectory() : null;
-  if (root) await root.removeEntry('index.json').catch(() => {});
-  const { handle, paths, pos } = await storeTar(source, total, root, 'game.tar', onProgress, 'the game folder');
-  const fail = async e => {
-    await root.removeEntry('game.tar').catch(() => {});
-    throw e;
-  };
-  const base = gameBase(paths);
-  if (base === null)
-    return fail(new Error("This archive does not hold the game's folder (GameData and corruption, or GameData and EAWX)."));
-  onStage("Reading the game's archives");
-  let index, eaw;
+function withPackLock(action, signal) {
+  return navigator.locks ? navigator.locks.request('swr-game-archive', { signal }, action) : action();
+}
+
+async function writeIndex(root, data, signal) {
+  const handle = await root.getFileHandle('index.json', { create: true });
+  const writer = await handle.createWritable();
   try {
-    ({ files: index, eaw } = await indexInstall(await handle.getFile(), paths, base, onStage));
-  } catch (e) {
-    return fail(e);
+    await writer.write(JSON.stringify(data));
+    signal?.throwIfAborted();
+    await writer.close();
+  } catch (error) {
+    await writer.abort().catch(() => {});
+    throw error;
   }
-  const n = Object.keys(index).length;
-  const idx = await (await root.getFileHandle('index.json', { create: true })).createWritable();
-  await idx.write(JSON.stringify({ tarSize: pos, imported: new Date().toISOString(), kind: 'install', files: index, eaw }));
-  await idx.close();
-  await tellWorker();
-  onProgress(1, n);
-  return { files: n, tarSize: pos };
 }
 
-export function tarTree(tar, paths, base) {
+export function importPack(source, total, onProgress = () => {}, onStage = () => {}, signal) {
+  return withPackLock(async () => {
+    const root = await navigator.storage.getDirectory();
+    const previous = await currentArchive(root);
+    // A closed tab can leave a staged copy behind. Only sweep under the cross-tab lock.
+    if (navigator.locks && root.keys) {
+      for await (const entry of root.keys()) {
+        if (entry !== previous && /^game-[0-9a-f-]{36}\.tar$/.test(entry)) await root.removeEntry(entry).catch(() => {});
+      }
+    }
+    const name = 'game-' + crypto.randomUUID() + '.tar';
+    const { handle, paths, pos } = await storeTar(source, total, root, name, onProgress, 'the game folder', signal);
+    let count;
+    try {
+      const base = await gameBase(paths, signal);
+      if (base === null) throw new Error('This archive does not hold a game folder with GameData and corruption or EAWX.');
+      onStage("Reading the game's archives");
+      const { files, eaw } = await indexInstall(await handle.getFile(), paths, base, onStage, { signal });
+      count = Object.keys(files).length;
+      signal?.throwIfAborted();
+      // Closing this single writable commits the new archive name and both indexes together.
+      await writeIndex(root, { archive: name, tarSize: pos, imported: new Date().toISOString(), kind: 'install', files, eaw }, signal);
+    } catch (error) {
+      await root.removeEntry(name).catch(() => {});
+      throw error;
+    }
+    await tellWorker().catch(() => {});
+    if (previous) await root.removeEntry(previous).catch(() => {});
+    onProgress(1, count);
+    return { files: count, tarSize: pos };
+  }, signal);
+}
+
+export async function tarTree(tar, paths, base, signal) {
+  const checkpoint = importCheckpoint(signal);
   const dir = name => ({
     kind: 'directory',
     name,
@@ -347,6 +335,8 @@ export function tarTree(tar, paths, base) {
   });
   const top = dir('');
   for (const [low, [off, size, path]] of paths) {
+    const pause = checkpoint();
+    if (pause) await pause;
     if (!low.startsWith(base)) continue;
     const parts = path.slice(base.length).split('/').filter(Boolean),
       name = parts.pop();
@@ -361,67 +351,55 @@ export function tarTree(tar, paths, base) {
   return top;
 }
 
-async function indexInstall(tar, paths, base, progress, { expansion = true } = {}) {
-  const top = tarTree(tar, paths, base);
+async function indexInstall(tar, paths, base, progress, { expansion = true, signal } = {}) {
+  const top = await tarTree(tar, paths, base, signal);
   const { scanGame } = await import('./mods.js');
   const at = rel => paths.get((base + rel).toLowerCase());
   return {
-    files: expansion ? indexOf(await scanGame(top, progress), at) : null,
-    eaw: indexOf(await scanGame(top, progress, 0, { expansion: false }), at)
+    files: expansion ? await indexOf(await scanGame(top, progress, 0, { signal }), at, signal) : null,
+    eaw: await indexOf(await scanGame(top, progress, 0, { expansion: false, signal }), at, signal)
   };
 }
 
-export async function ensureOriginal(onStage = () => {}) {
+export function ensureOriginal(onStage = () => {}) {
+  return withPackLock(() => indexOriginal(onStage));
+}
+
+async function indexOriginal(onStage) {
   const root = await navigator.storage.getDirectory();
   const data = JSON.parse(await (await (await root.getFileHandle('index.json')).getFile()).text());
   if (data.eaw) return true;
   if (data.kind !== 'install') return false;
   onStage('Reading the archive for the original game');
-  const tar = await (await root.getFileHandle('game.tar')).getFile(),
-    paths = new Map();
-  let longName = null;
-  for (let pos = 0; pos + 512 <= tar.size; ) {
-    const h = new Uint8Array(await tar.slice(pos, pos + 512).arrayBuffer());
-    pos += 512;
-    if (!h[0]) continue;
-    const size = octal(h, 124, 12),
-      type = h[156];
-    if (type === 0 || type === 48) {
-      const prefix = cstr(h, 345, 155),
-        name = cstr(h, 0, 100);
-      const path = (longName ?? (prefix ? prefix + '/' : '') + name).replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-      paths.set(path.toLowerCase(), [pos, size, path]);
-    } else if ((type === 120 || type === 76) && size && size < 65536) {
-      const body = new Uint8Array(await tar.slice(pos, pos + size).arrayBuffer());
-      if (type === 76) longName = cstr(body, 0, body.length);
-      else for (const m of new TextDecoder().decode(body).matchAll(/^\d+ path=(.*)$/gm)) longName = m[1];
-    }
-    if (type !== 120 && type !== 76 && type !== 103) longName = null;
-    pos += Math.ceil(size / 512) * 512;
-  }
-  const base = gameBase(paths);
+  const tar = await (await root.getFileHandle(archiveName(data))).getFile();
+  const paths = await storedPaths(tar);
+  const base = await gameBase(paths);
   if (base === null) return false;
   onStage("Reading the original game's archives");
   data.eaw = (await indexInstall(tar, paths, base, onStage, { expansion: false })).eaw;
-  const idx = await (await root.getFileHandle('index.json', { create: true })).createWritable();
-  await idx.write(JSON.stringify(data));
-  await idx.close();
+  await writeIndex(root, data);
   await tellWorker();
   return true;
 }
 
-function gameBase(paths) {
+async function gameBase(paths, signal) {
+  const checkpoint = importCheckpoint(signal);
   let base = null;
-  for (const p of paths.keys()) {
-    const m = /^(.*?)(?:gamedata|corruption|eawx)\/data\/megafiles\.xml$/.exec(p);
+  for (const path of paths.keys()) {
+    const pause = checkpoint();
+    if (pause) await pause;
+    const m = /^(.*?)(?:gamedata|corruption|eawx)\/data\/megafiles\.xml$/.exec(path);
     if (m && (base === null || m[1].length < base.length)) base = m[1];
   }
   return base;
 }
 
-function indexOf(found, at) {
+async function indexOf(found, at, signal) {
+  const checkpoint = importCheckpoint(signal);
   const index = {};
   for (const [key, e] of Object.entries(found.files)) {
+    const pause = checkpoint();
+    if (pause) await pause;
     if (typeof e === 'string') {
       const f = at(e);
       if (f) index[key] = [f[0], f[1]];

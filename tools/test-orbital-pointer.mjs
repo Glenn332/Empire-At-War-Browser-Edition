@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { OrbitMaps } from '../public/js/game/orbitmaps.js';
 import { OrbitLink } from '../public/js/game/orbitlink.js';
 import { Shooter } from '../public/js/game/shooter.js';
 import { SpaceShooter } from '../public/js/game/spaceshooter.js';
@@ -64,4 +65,34 @@ assert.equal(requests, 1);
 space.leave();
 assert.equal(document.pointerLockElement, null);
 assert.equal(space.locks, false);
+// The deployment selector is shared across the two views. A resolved orbit skips it.
+const maps = link.maps = Object.assign(Object.create(OrbitMaps.prototype), {
+  link, deployCv: {}, surfaceButton: {}, spaceButton: {}, surfaceHint: {}, spaceHint: {},
+  back: { style: {} }, close() {}
+});
+land.panel.classList = element.classList;
+land.sub = {};
+land.world = { time: 12 };
+land.readyAt = 13;
+land.spaceOffered = () => !link.failed;
+land.refreshDeploy = () => maps.updateDeployment(true);
+link.returnToMaps();
+assert.equal(maps.choosing, true);
+maps.chooseBattle(true);
+assert.equal(link.inSpace, false);
+maps.chooseBattle(false);
+assert.equal(maps.choosing, false);
+assert.equal(maps.back.style.display, '');
+land.openDeploy();
+land.world.time = 14;
+land.state = 'dead';
+maps.chooseBattle(true);
+assert.equal(link.inSpace, true);
+assert.equal(land.state, 'deploy');
+link.returnToMaps();
+assert.equal(maps.choosing, true);
+link.failed = true;
+land.refreshDeploy();
+assert.equal(maps.choosing, false);
+assert.equal(maps.back.style.display, 'none');
 console.log('Planetary fighter keeps a single mouse capture through descent and climb, then releases on deployment');

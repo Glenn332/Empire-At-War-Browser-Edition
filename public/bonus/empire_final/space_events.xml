@@ -1,0 +1,41 @@
+<?xml version="1.0" ?>
+<Story>
+
+	<Event Name="Empire_A04M12_Begin">
+		<Event_Type>STORY_ELAPSED</Event_Type>
+		<Event_Param1>0</Event_Param1>
+	</Event>
+
+	<Event Name="Empire_M12_Autoresolve_Off">
+		<Event_Type>STORY_TRIGGER</Event_Type>
+		<Reward_Type>HIDE_AUTORESOLVE</Reward_Type>
+		<Prereq>Empire_A04M12_Begin</Prereq>
+	</Event>
+
+	<Event Name="Empire_M12_Battle_Text">
+		<Event_Type>STORY_ELAPSED</Event_Type>
+		<Event_Param1>4</Event_Param1>
+		<Reward_Type>SCREEN_TEXT</Reward_Type>
+		<Reward_Param1>TEXT_BONUS_EMPIRE_LAST_STAND_BATTLE</Reward_Param1>
+		<Reward_Param2>10</Reward_Param2>
+	</Event>
+
+	<!-- Told by the battle's script as each wave arrives. -->
+	<Event Name="Empire_M12_Wave_Text">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_REBEL_WAVE</Event_Param2>
+		<Reward_Type>SCREEN_TEXT</Reward_Type>
+		<Reward_Param1>TEXT_BONUS_EMPIRE_LAST_STAND_WAVE</Reward_Param1>
+		<Reward_Param2>8</Reward_Param2>
+		<Perpetual>True</Perpetual>
+	</Event>
+
+	<Event Name="Empire_M12_Final_Wave_Text">
+		<Event_Type>STORY_AI_NOTIFICATION</Event_Type>
+		<Event_Param2>M12_REBEL_FINAL_WAVE</Event_Param2>
+		<Reward_Type>SCREEN_TEXT</Reward_Type>
+		<Reward_Param1>TEXT_BONUS_EMPIRE_LAST_STAND_FINAL_WAVE</Reward_Param1>
+		<Reward_Param2>8</Reward_Param2>
+	</Event>
+
+</Story>

@@ -1,12 +1,78 @@
 import { db } from '../gamedata.js';
 import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconAdditiveUrl, iconCanvasRect, iconUrl } from '../icons.js';
+import { atlasLayer, iconAdditiveUrl, iconCanvasRect, iconSource, iconUrl } from '../icons.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText, componentTextAlign } from './componenttext.js';
-import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh } from './hud.js';
+import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh, exactViewport } from './hud.js';
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 const css = url => (url ? `url("${url}")` : 'none');
+
+// Slots and buttons whose atlas art is drawn by layers (see syncArtLayers).
+const ART_HOSTS = '.overview-slot, .native-button';
+const ART_ROLES = {
+  slot: [
+    ['blank', '--blank', true],
+    ['over', '--over', false]
+  ],
+  button: [
+    ['art', '--art', true],
+    ['over', '--over', false]
+  ]
+};
+
+// The pad, hover frame and button art a slot or button gets through its CSS variables, as images in it (art-blank,
+// art-over, art-art) rather than a pseudo-element's background, so they can be measured and drawn one to one like the
+// slot icons. A URL not from the atlas is shown as it is.
+function syncArtLayers(host) {
+  const layers = (host._artLayers ||= {}),
+    roles = ART_ROLES[host.classList.contains('native-button') ? 'button' : 'slot'];
+  for (const [role, variable, under] of roles) {
+    const url = /^url\("?(.*?)"?\)$/.exec(host.style.getPropertyValue(variable).trim())?.[1] || '';
+    let img = layers[role];
+    if (!img) {
+      if (!url) continue;
+      img = layers[role] = document.createElement('img');
+      img.alt = '';
+      img.className = 'art-' + role;
+      img.setAttribute('aria-hidden', 'true');
+      if (under) host.prepend(img);
+      else host.appendChild(img);
+    }
+    img.hidden = !url;
+    if (img._artUrl === url) continue;
+    img._artUrl = url;
+    const look = iconSource(url);
+    if (url) img.src = url;
+    else img.removeAttribute('src');
+    img._icon = look?.name || '';
+    img._iconLook = look;
+    img._iconSrc = url;
+    img._snapSrc = '';
+    img._iconBase = 'css';
+    Object.assign(img.style, { transform: '', left: '', top: '', width: '', height: '' });
+  }
+  host.classList.add('art-layers');
+}
+
+// An additive frame as iconAdditiveUrl shows it: the brightest channel becomes the alpha.
+function additiveCanvas(canvas) {
+  const ctx = canvas.getContext('2d'),
+    pixels = ctx.getImageData(0, 0, canvas.width, canvas.height),
+    d = pixels.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = Math.max(d[i], d[i + 1], d[i + 2]);
+    if (a <= 0) {
+      d[i] = d[i + 1] = d[i + 2] = d[i + 3] = 0;
+      continue;
+    }
+    d[i] = (d[i] * 255) / a;
+    d[i + 1] = (d[i + 1] * 255) / a;
+    d[i + 2] = (d[i + 2] * 255) / a;
+    d[i + 3] = a;
+  }
+  ctx.putImageData(pixels, 0, 0);
+}
 
 export function tintShell(data) {
   const result = new Map();
@@ -63,7 +129,11 @@ export function animateScan(parent, mesh, image, rate, bounds) {
     if (Math.abs(du) < 1e-6 || Math.abs(dv) < 1e-6) return false;
     quads.push({ a, x, y, w, h, sx: Math.abs(w / du), sy: Math.abs(h / dv), flipX: Math.sign(du), flipY: Math.sign(dv) });
   }
-  const variants = new Map();
+  // Each quad is a canvas over its clip box, filled every frame with the texture repeated at the scrolled offset, at
+  // the device pixels the box covers: the engine samples the scrolled texture once per screen pixel, where a CSS
+  // animation of a scaled background would be painted at its own size and filtered again.
+  const variants = new Map(),
+    layers = [];
   for (const q of quads) {
     const { a, x, y, w, h, sx, sy, flipX, flipY } = q,
       key = flipX + ',' + flipY;
@@ -75,27 +145,50 @@ export function animateScan(parent, mesh, image, rate, bounds) {
       ctx.translate(flipX < 0 ? image.width : 0, flipY < 0 ? image.height : 0);
       ctx.scale(flipX, flipY);
       ctx.drawImage(image, 0, 0);
-      variants.set(key, canvas.toDataURL());
+      variants.set(key, canvas);
     }
-    const clip = document.createElement('div'),
-      horizontal = document.createElement('div'),
-      vertical = document.createElement('div');
-    clip.style.cssText = `position:absolute;overflow:hidden;left:${x - bounds.x}px;top:${bounds.y - y}px;width:${w}px;height:${h}px`;
-    horizontal.style.cssText = `position:absolute;left:${-sx}px;top:${-sy}px;width:${w + sx * 2}px;height:${h + sy * 2}px`;
-    vertical.style.cssText = `width:100%;height:100%;background-image:url("${variants.get(key)}");background-repeat:repeat;background-size:${sx}px ${sy}px;background-position:${-a.u * flipX * sx}px ${-a.v * flipY * sy}px`;
-    const scroll = (el, amount, axis, period) => {
-      if (amount)
-        el.animate([{ transform: 'translate' + axis + '(0px)' }, { transform: `translate${axis}(${-Math.sign(amount) * period}px)` }], {
-          duration: 1000 / Math.abs(amount),
-          iterations: Infinity
-        });
-    };
-    scroll(horizontal, rate[0] * flipX, 'X', sx);
-    scroll(vertical, rate[1] * flipY, 'Y', sy);
-    horizontal.appendChild(vertical);
-    clip.appendChild(horizontal);
-    parent.appendChild(clip);
+    const cv = document.createElement('canvas');
+    cv.style.cssText = `position:absolute;left:${x - bounds.x}px;top:${bounds.y - y}px;width:${w}px;height:${h}px`;
+    parent.appendChild(cv);
+    layers.push({ cv, q, texture: variants.get(key), pattern: null });
   }
+  const frac = v => v - Math.floor(v);
+  let waited = 0;
+  const draw = now => {
+    // waits for the panel to be put on the page, and stops once it is taken off
+    if (!parent.isConnected) {
+      if (!layers.started && ++waited < 600) requestAnimationFrame(draw);
+      return;
+    }
+    layers.started = true;
+    const unit = (parent.currentCSSZoom || 1) * (globalThis.devicePixelRatio || 1),
+      t = now / 1000;
+    for (const L of layers) {
+      const { cv, q, texture } = L,
+        { a, w, h, sx, sy, flipX, flipY } = q,
+        cw = Math.max(1, Math.round(w * unit)),
+        ch = Math.max(1, Math.round(h * unit));
+      if (cv.width !== cw || cv.height !== ch) {
+        cv.width = cw;
+        cv.height = ch;
+        L.pattern = null;
+      }
+      const g = cv.getContext('2d');
+      L.pattern ||= g.createPattern(texture, 'repeat');
+      // the pattern's origin in the box, in dialog units: the quad's own texture offset plus the scroll so far
+      const ox = sx * (-a.u * flipX - frac((rate[0] || 0) * flipX * t)),
+        oy = sy * (-a.v * flipY - frac((rate[1] || 0) * flipY * t)),
+        kx = cw / w,
+        ky = ch / h;
+      L.pattern.setTransform(new DOMMatrix([(sx * kx) / texture.width, 0, 0, (sy * ky) / texture.height, ox * kx, oy * ky]));
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, cw, ch);
+      g.fillStyle = L.pattern;
+      g.fillRect(0, 0, cw, ch);
+    }
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
   return true;
 }
 
@@ -149,6 +242,7 @@ export class NativePanel {
     this.game = game;
     Object.assign(this, data);
     this.paintKey = '';
+    this.at = { x: 0, y: 0 };
     this.textLabels = new Map();
     this.buttonLabels = new Map();
     this.prefix = db.faction(game.me)?.str('Alternate_Icon_Prefix') || '';
@@ -157,6 +251,13 @@ export class NativePanel {
     this.root.hidden = true;
     this.root.setAttribute('aria-label', label);
     document.body.appendChild(this.root);
+    // Slot pads, hover frames and button art come in as CSS variables (--blank, --over, --art), set here and by the
+    // panels; a change to one, or a slot shown, draws them again at their device pixels.
+    if (typeof MutationObserver !== 'undefined')
+      new MutationObserver(records => {
+        if (records.some(r => (r.target === this.root ? r.attributeName === 'hidden' : r.target.matches?.(ART_HOSTS))))
+          this.queueIconSnap();
+      }).observe(this.root, { subtree: true, attributes: true, attributeFilter: ['style', 'hidden'] });
     this.plate = document.createElement('canvas');
     this.plate.className = 'overview-art';
     this.root.appendChild(this.plate);
@@ -169,12 +270,95 @@ export class NativePanel {
   }
 
   resize() {
-    this.scale = this.game.overlayScale();
-    this.root.style.transform = `scale(${this.scale})`;
-    this.root.style.left = innerWidth / 2 + 0.5 * this.scale + 'px';
-    this.root.style.top = innerHeight / 2 - 0.5 * this.scale + 'px';
+    // Same placement as the engine's centred dialogs: sized from the real screen, origin half a GUI unit right and up
+    // of the centre, then D3D9's half device pixel right and down.
+    const { width, height } = exactViewport(),
+      half = 0.5 / Math.min(Math.max(devicePixelRatio || 1, 1), 2);
+    this.scale = Math.min(width / 1024, height / 768);
+    // the panel's origin on the page, in page pixels
+    this.at = { x: width / 2 + 0.5 * this.scale + half, y: height / 2 - 0.5 * this.scale + half };
+    // Zoom, not a transform: a panel scaled by a transform is painted as a group at its fraction of a device pixel and
+    // filtered again, which blurred its art, icons and text (see placeHudRoot). The panel's own left/top are zoomed too.
+    Object.assign(this.root.style, {
+      transform: '',
+      zoom: this.scale,
+      left: this.at.x / this.scale + 'px',
+      top: this.at.y / this.scale + 'px'
+    });
     this.paintKey = '';
     this.reflowText();
+    this.queueIconSnap();
+  }
+
+  // Slot icons are drawn the way the engine draws atlas art (atlasLayer): sampled once at the device pixels their quad
+  // covers, then shown one to one in a box laid out on those whole pixels. Stretched by the page from the atlas size
+  // they went through a second filter.
+  queueIconSnap() {
+    if (this._iconSnapFrame) return;
+    this._iconSnapFrame = requestAnimationFrame(() => {
+      this._iconSnapFrame = 0;
+      if (this.root.hidden || !this.root.isConnected) return;
+      for (const host of this.root.querySelectorAll(ART_HOSTS)) syncArtLayers(host);
+      for (const img of this.root.querySelectorAll('img')) if (img._icon) this.snapIcon(img);
+    });
+  }
+
+  snapIcon(img) {
+    const name = img._icon,
+      base = img._iconBase,
+      src = img.getAttribute('src');
+    if (!name || !base) return;
+    const fromCss = base === 'css';
+    // a panel that set another picture itself owns this image now
+    if (src !== img._iconSrc && src !== img._snapSrc) {
+      img._icon = '';
+      return;
+    }
+    // back to the box the CSS gives it (centred by a translate), which is the engine's quad
+    Object.assign(img.style, {
+      transform: '',
+      left: '',
+      top: '',
+      width: fromCss ? '' : base.w + 'px',
+      height: fromCss ? '' : base.h + 'px'
+    });
+    const parent = img.offsetParent;
+    if (!parent || img.hidden) return;
+    img._baseOffset = [img.offsetLeft, img.offsetTop];
+    const k = devicePixelRatio || 1,
+      unit = this.scale * k,
+      q = img.getBoundingClientRect(),
+      x = q.left * k,
+      y = q.top * k,
+      w = q.width * k,
+      h = q.height * k,
+      look = img._iconLook,
+      key = [name, look?.additive ? '+' + look.tint : '', w.toFixed(3), h.toFixed(3), (x % 1).toFixed(3), (y % 1).toFixed(3)].join('|'),
+      cache = (NativePanel.iconUrls ||= new Map());
+    let url = cache.get(key);
+    if (url === undefined) {
+      const layer = atlasLayer(name, x % 1, y % 1, w, h, look?.tint ? [...look.tint, 1] : null);
+      if (layer && look?.additive) additiveCanvas(layer.canvas);
+      url = layer ? layer.canvas.toDataURL() : '';
+      if (cache.size > 800) cache.clear();
+      cache.set(key, url);
+    }
+    if (!url) return;
+    const p = parent.getBoundingClientRect(),
+      cs = getComputedStyle(img),
+      x0 = Math.floor(x),
+      y0 = Math.floor(y),
+      cw = Math.ceil(x + w) - x0,
+      ch = Math.ceil(y + h) - y0;
+    if (src !== url) img.src = url;
+    img._snapSrc = url;
+    Object.assign(img.style, {
+      transform: 'none',
+      left: (x0 - (p.left * k + parent.clientLeft * unit)) / unit - parseFloat(cs.marginLeft) + 'px',
+      top: (y0 - (p.top * k + parent.clientTop * unit)) / unit - parseFloat(cs.marginTop) + 'px',
+      width: cw / unit + 'px',
+      height: ch / unit + 'px'
+    });
   }
 
   reflowText() {
@@ -200,16 +384,43 @@ export class NativePanel {
     });
   }
 
-  paintShell(only = null) {
+  // The engine draws panel art straight to the screen, so each screen pixel samples the art once. Size an art canvas
+  // over the panel bounds one canvas pixel to one device pixel, painted at the bounds' own sub-pixel offset, and move
+  // it onto whole device pixels: art painted at another size and resampled by the page comes out soft. Returns the map
+  // from GUI coordinates to canvas pixels.
+  artCanvas(cv) {
     const b = this.bounds,
-      k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.sqrt(12e6 / (b.w * b.h)));
-    const cv = this.plate;
-    cv.width = b.w * k;
-    cv.height = b.h * k;
-    const ctx = cv.getContext('2d');
+      ratio = devicePixelRatio || 1,
+      unit = this.scale * ratio,
+      k = Math.max(0.25, Math.min(unit, Math.sqrt(12e6 / (b.w * b.h)))),
+      at = v => {
+        v = Math.round(v * 1e4) / 1e4;
+        return v - Math.floor(v);
+      },
+      root = this.root.getBoundingClientRect(),
+      fx = at(root.left * ratio + b.x * unit),
+      fy = at(root.top * ratio - b.y * unit),
+      ox = (fx * k) / unit,
+      oy = (fy * k) / unit;
+    cv.width = Math.ceil(b.w * k + ox);
+    cv.height = Math.ceil(b.h * k + oy);
+    cv.style.width = cv.width / k + 'px';
+    cv.style.height = cv.height / k + 'px';
+    // moved onto whole device pixels in layout, which the zoomed panel lands exactly (a transform would be painted
+    // from the box's place rounded first)
+    cv.style.transform = '';
+    cv.style.left = b.x - fx / unit + 'px';
+    cv.style.top = -b.y - fy / unit + 'px';
+    return (x, y) => [(x - b.x) * k + ox, (b.y - y) * k + oy];
+  }
+
+  paintShell(only = null) {
+    const cv = this.plate,
+      map = this.artCanvas(cv),
+      ctx = cv.getContext('2d');
     for (const [name, mesh] of this.shell) {
       const img = this.images?.get(name);
-      if (!mesh.hidden && mesh.texture && img && (!only || only(name))) drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+      if (!mesh.hidden && mesh.texture && img && (!only || only(name))) drawMesh(ctx, img, mesh, map);
     }
   }
 
@@ -340,7 +551,11 @@ export class NativePanel {
         slot.img.style.width = (r?.w || 50) * scale + 'px';
         slot.img.style.height = (r?.h || 50) * scale + 'px';
       }
+      slot.img._icon = r ? icon : '';
+      slot.img._iconSrc = slot.img.getAttribute('src');
+      slot.img._iconBase = { w: (r?.w || 50) * scale, h: (r?.h || 50) * scale };
     }
+    this.queueIconSnap();
     slot.img.style.marginLeft = (slot.offset[0] || 0) + (big && !packed && r?.w >= 52 ? 22 : 0) + 'px';
     slot.img.style.marginTop = -(slot.offset[1] || 0) + (big && !packed && r?.h >= 52 ? 22 : 0) + 'px';
     const wide = big && !packed && r?.w >= 52,

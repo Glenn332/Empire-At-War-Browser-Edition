@@ -434,13 +434,16 @@ function sphMatrices(lights, ambient, out) {
 }
 
 // The scene's lights as the game's effects take them. Our model lighting holds the colours doubled (what our own
-// shaders expect; `mapColourScale` 0.5 brings them back), the planets' the map's values (scale 1).
+// shaders expect; `mapColourScale` 0.5 brings them back), the planets' the map's values (scale 1). Land draws with
+// colours of its own look, so it hands the map's values over apart (`mapLights`).
 function refreshFrame(lighting) {
   const frameState = frameOf(lighting);
   const values = [lighting.sunDir, lighting.sunColor, lighting.sunSpecular, lighting.fillDir, lighting.fillColor, lighting.fillDir2, lighting.fillColor2, lighting.ambient];
   let signature = 0;
   for (const v of values) signature = signature * 31 + (v.value.x ?? v.value.r) * 7 + (v.value.y ?? v.value.g) * 13 + (v.value.z ?? v.value.b) * 17;
   signature += lighting.fogRange.value.x * 3 + lighting.fogRange.value.y * 5 + lighting.fowSide.value + (lighting.mapColourScale ?? 0.5);
+  const map = lighting.mapLights?.value;
+  if (map) for (const light of map.lights) signature = signature * 31 + light.color[0] * 7 + light.color[1] * 13 + light.color[2] * 17 + light.direction[0] * 19 + light.direction[2] * 23;
   if (signature === frameState.signature) return false;
   frameState.signature = signature;
   const direction = v => {
@@ -455,6 +458,11 @@ function refreshFrame(lighting) {
     { direction: direction(lighting.fillDir2.value), color: half(lighting.fillColor2.value), specular: [0, 0, 0] }
   ];
   frameState.ambient = half(lighting.ambient.value);
+  if (map) {
+    // the map's lights as they are (land keeps its own look in the colours above)
+    frameState.lights = map.lights.map(light => ({ direction: direction({ x: light.direction[0], y: light.direction[1], z: light.direction[2] }), color: [...light.color], specular: [...light.specular] }));
+    frameState.ambient = [...map.ambient];
+  }
   sphMatrices(frameState.lights, frameState.ambient, frameState.sphAll);
   sphMatrices(frameState.lights.slice(1), frameState.ambient, frameState.sphFill);
   frameState.fog = lighting.fogRange.value.y > 0 ? [lighting.fogRange.value.x, lighting.fogRange.value.y] : null;
@@ -727,7 +735,15 @@ function constantProgramCode(program, wgsl, language, inputRegister, prefix = 's
       default: return out + at;
     }
   };
-  const target = (o, component) => (o.table === 'temp' ? temp : out) + (o.offset + component);
+  // Outputs can be sparse. Computing opacity in a high register must leave the
+  // material colours and lighting in the preceding registers intact.
+  const writtenRegisters = new Set();
+  const target = (destination, component) => {
+    const offset = destination.offset + component;
+    if (destination.table === 'temp') return temp + offset;
+    writtenRegisters.add(offset >> 2);
+    return out + offset;
+  };
   for (const instruction of program.code) {
     const { inputs, scalar: firstScalar, components, name, output } = instruction;
     if (output.relative) throw new Error('a constant program with relative addressing in the shader');
@@ -745,7 +761,7 @@ function constantProgramCode(program, wgsl, language, inputRegister, prefix = 's
     }
   }
   const outputs = new Map();
-  for (let register = 0; register * 4 < program.outputComponents; register++) {
+  for (const register of writtenRegisters) {
     const name = prefix + 'q' + register;
     const parts = [0, 1, 2, 3].map(c => (register * 4 + c < program.outputComponents ? out + (register * 4 + c) : '0.0'));
     lines.push(wgsl ? `let ${name} = vec4f(${parts.join(', ')});` : `vec4 ${name} = vec4(${parts.join(', ')});`);

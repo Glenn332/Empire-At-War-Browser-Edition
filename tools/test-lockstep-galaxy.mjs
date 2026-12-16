@@ -123,6 +123,8 @@ async function galaxyRun() {
   }
   game.battles = new GalacticBattles(game);
   game.pendingBattle = new PendingBattle(game);
+  // Let votes time out normally without opening a browser dialog in the headless simulation.
+  game.pendingBattle.openVote = async () => {};
   game.net = new GalacticNet(game, setup.net);
   await game.net.lock.ready();
   const L = game.net.lock;

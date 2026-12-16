@@ -1,10 +1,25 @@
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
-import { animName } from '../ala.js';
+import { animName, loadALA } from '../ala.js';
 const key = x => String(x || '').toUpperCase(),
   f = Math.fround;
 export const isTacticalSuperweapon = t => !!t?.behaviors().has('TACTICAL_SUPER_WEAPON');
 export const isSuperweaponTarget = t => !!t?.behaviors().has('DUMMY_TACTICAL_SUPER_WEAPON_TARGET');
+
+// A ship can have a superlaser without the planet attack. Both battle and view need its clip for Fire_Frame.
+export async function loadSuperLaserAnimations() {
+  const clips = new Set();
+  for (const type of db.types.values()) {
+    for (const block of type.sub('Abilities')) {
+      for (const ability of block.children) {
+        if (ability.tag.toUpperCase() !== 'SUPER_LASER_ABILITY') continue;
+        const model = type.str('Space_Model_Name');
+        if (model) clips.add(animName(model, 'ATTACK', ability.num('Attack_Anim_Sub_Index', 0)));
+      }
+    }
+  }
+  await Promise.all(Array.from(clips, name => Promise.resolve(loadALA(name)).catch(() => null)));
+}
 // The ATTACK clips a superweapon plays: the planet shot, and the superlaser's Attack_Anim_Sub_Index clip.
 export function superweaponClipNames(type) {
   const model = type.str('Space_Model_Name'),

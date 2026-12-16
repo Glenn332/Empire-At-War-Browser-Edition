@@ -4,6 +4,7 @@ import { bribeRun, payBribes, hudQuote, passByBribe, canBribe } from './galactic
 import { humanRoute } from './humanroute.js';
 import { conflictAt } from './galacticrelation.js';
 import { aiRoute, hopBlocked } from './airoute.js';
+import { fleetsTeleport } from './cheats.js';
 
 export const LOGIC_FPS = 30;
 
@@ -182,7 +183,7 @@ export function pullIn(galaxy, p, arriving) {
 }
 
 export function bribeQuote(galaxy, fleet, to, me, canEnter = null) {
-  if (fleet.planet < 0 || fleet.planet === to) return 0;
+  if (fleet.planet < 0 || fleet.planet === to || fleetsTeleport(galaxy, fleet.owner)) return 0;
   const path = findPath(galaxy, fleet.planet, to, canEnter, humanRoute(galaxy, fleet));
   return path && path.length ? hudQuote(galaxy, fleet, path, me) : 0;
 }
@@ -200,8 +201,11 @@ function barred(galaxy, fleet, to) {
   const planet = galaxy.planets[to];
   if (!planet?.restricted) return false;
   const owner = galaxy.players.find(p => p.faction === fleet.owner);
-  // multiplayer humans carry an AI type name ("Human"), so ask who is human instead of reading owner.ai
-  return !!owner && (galaxy.humans ? isHumanFaction(galaxy, fleet.owner) : !owner.ai) && !galaxy.storyEntry?.(fleet, planet);
+  // Humans can carry an AI type name: "Human" in multiplayer, the campaign's human type (such as "ScriptableHuman") in a
+  // story campaign. So ask who is human instead of reading owner.ai alone.
+  if (!owner) return false;
+  const human = galaxy.humans ? isHumanFaction(galaxy, fleet.owner) : !owner.ai || /human/i.test(owner.ai);
+  return human && !galaxy.storyEntry?.(fleet, planet);
 }
 
 function validPath(galaxy, from, to, path) {
@@ -215,6 +219,7 @@ function validPath(galaxy, from, to, path) {
 }
 
 export function humanPath(galaxy, fleet, to, from = fleet.planet) {
+  if (from >= 0 && from !== to && fleetsTeleport(galaxy, fleet.owner)) return [to];
   return from >= 0 ? findPath(galaxy, from, to, null, humanRoute(galaxy, fleet)) : null;
 }
 
@@ -227,12 +232,16 @@ export function orderMove(galaxy, fleet, to, canEnter = null, slot = null, optio
     return false;
   }
   const ai = options.status !== undefined && !options.human;
-  const path = validPath(galaxy, from, to, options.path)
+  // the teleport cheat: a player's order goes straight there, past the hyperlanes and any blockade on the way
+  const teleport = order && fleetsTeleport(galaxy, fleet.owner);
+  const path = teleport
+    ? [to]
+    : validPath(galaxy, from, to, options.path)
     ? options.path.slice()
     : findPath(galaxy, from, to, canEnter, options.human ? humanRoute(galaxy, fleet) : ai ? aiRoute(galaxy, fleet, options.status) : null);
   if (!path || !path.length || baseSpeed(fleet) <= 0) return false;
   if (ai && hopBlocked(galaxy, fleet, path[0], to, options.status)) return false;
-  if (!options.free) {
+  if (!options.free && !teleport) {
     const run = options.human ? bribeRun(galaxy, fleet, path, true) : { nodes: [], total: 0 };
     if (run.total > 0 && !payBribes(galaxy, fleet, run)) {
       options.denied && options.denied(run);
@@ -249,6 +258,11 @@ export function orderMove(galaxy, fleet, to, canEnter = null, slot = null, optio
   else fleet.destinationSlot = slot;
   piracyTariff(galaxy, fleet, from);
   startLeg(galaxy, fleet, from, path[0]);
+  // a leg whose speed is its own length takes a single frame
+  if (teleport) {
+    const L = fleet.leg;
+    L.speed = Math.max(1e-6, Math.hypot(L.to[0] - L.from[0], L.to[1] - L.from[1], L.to[2] - L.from[2]));
+  }
   fleet.planet = -1;
   galaxy.onDepart?.(fleet);
   return true;

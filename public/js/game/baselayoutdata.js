@@ -17,11 +17,18 @@ export function layoutMarkerGroups(markers) {
   const outside = pool('OUT BASE SPECIAL STRUCTURE POSITION'),
     units = pool('DEFENDING FORCES POSITION'),
     ordinary = new Set([...inside, ...outside, ...units]);
+  // The map also marks reinforcement points, capturable bunkers and skirmish build pads, unless the marker is tied to a
+  // specific object type (then it is a structure slot).
+  const plain = markers.filter(m => !ordinary.has(m) && !m.type.list('Marker_For_Specific_Object_Type').length),
+    named = name => plain.filter(m => normalized(m.type.name) === name);
   return {
     inside,
     outside,
     specific: markers.filter(m => !ordinary.has(m) && m.type.list('Marker_For_Specific_Object_Type').length),
-    units
+    units,
+    reinforcements: plain.filter(m => normalized(m.type.name).startsWith('REINFORCEMENT POINT')),
+    bunkers: named('GARRISON BUNKER CAPTURABLE'),
+    buildPads: named('SKIRMISH BUILD PAD')
   };
 }
 
@@ -34,7 +41,8 @@ export function assignBaseLayout(p, markers, persist = false) {
     marker,
     record: null,
     type: null,
-    fixed: groups.specific.includes(marker)
+    fixed: groups.specific.includes(marker),
+    specific: groups.specific.includes(marker)
   }));
   const units = groups.units.map(marker => ({ marker, record: null }));
   const structures = p.groundStructures.filter(u => u.owner === p.owner),
@@ -55,6 +63,8 @@ export function assignBaseLayout(p, markers, persist = false) {
     if (other) {
       for (const slot of buildings) if (!slot.record && compatible(slot.marker, other)) put(slot, u, u.type, true);
       assigned.add(u);
+      // the engine shows a structure's additional type only when the structure places no other type itself
+      continue;
     }
     for (const n of u.type.list('Tactical_Additional_Structure_Type')) {
       const type = db.type(n);
@@ -67,6 +77,8 @@ export function assignBaseLayout(p, markers, persist = false) {
     if (slot) {
       put(slot, u, u.type, true);
       slot.alpha = 192 / 255;
+      // only a structure standing on its own marker shows its shield range
+      slot.shield = true;
       assigned.add(u);
     }
   }

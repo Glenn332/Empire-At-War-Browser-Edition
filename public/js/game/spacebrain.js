@@ -216,15 +216,19 @@ export class SpaceMind extends Reason {
         case 'FORCENBTD':
           return this.norm(this.sum(own, c, [], att), this.sum(own, null, [], 0));
         case 'REINFORCEMENTSUNNORMALIZED':
-          return self
-            ? p.reinforcements.reduce(
+          // Variable_Enemy: every enemy player's waiting units, counted in full as the engine does
+          return (self ? [p] : w.players.filter(x => x.id >= 0 && x !== p && x.team !== p.team && x.reinforcements)).reduce(
+            (all, q) =>
+              all +
+              q.reinforcements.reduce(
                 (n, ty) =>
                   n +
                   (ty.num('AI_Combat_Power', 0) ||
                     ty.list('Squadron_Units').reduce((m, x) => m + (db.type(x) ? db.type(x).num('AI_Combat_Power', 20) : 0), 0)),
                 0
-              )
-            : 0;
+              ),
+            0
+          );
         case 'BASELEVEL':
           return self ? this.level : this.theirLevel;
         case 'TECHLEVEL': {

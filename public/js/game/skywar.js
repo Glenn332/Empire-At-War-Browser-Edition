@@ -62,6 +62,39 @@ export const SKY = {
   capital: { back: 1400, apart: 1.6, fogRing: 0.45, stagger: 0.32, speed: 7, bob: 25, height: [1500, 2100], fogHeight: [0.4, 0.48], shot: [0.5, 1.3], guns: [2, 4], bolt: 1700, flash: 4 }
 };
 
+// Ships in the sky per type (Tweaks, Battlefront mode, "Sky ships per type"): how many fighter squadrons, frigates
+// and capital ships each side flies over a land battle. `standard` is the sky as it always was (three squadrons, as
+// many frigates as the duels have room for, one capital ship); the sky's own dogfighters before the space battle is
+// up scale with it (SKY.perSide at standard). Warships stay within the duels' room, so above standard only the
+// fighters grow. 0 is an empty sky: no fighters, no warships and no strafing runs.
+export const SKY_SHIPS = { standard: 3, min: 0, max: 8 };
+
+const clampSkyShips = value => {
+  const count = Math.round(+value);
+  return Number.isFinite(count) ? Math.max(SKY_SHIPS.min, Math.min(SKY_SHIPS.max, count)) : SKY_SHIPS.standard;
+};
+
+// A count tuned for the standard sky, for this many ships per type.
+export const skyScaled = (count, perType) => Math.round((count * perType) / SKY_SHIPS.standard);
+
+// GALACTIC CONQUEST: a land Battlefront battle in a galactic conquest has no ambient ships in its sky at all,
+// whatever the Tweaks setting. Ships over a conquest battle are to come from the space battle over the planet,
+// not be made up for the eye. (setup.campaign is set on every galactic battle, on every player's screen.)
+export const noSkyShipsInConquest = game => !!game.setup?.campaign;
+
+// How many sky ships of each type every side flies over this battle (see SKY_SHIPS). In multiplayer every screen
+// takes the host's value (setup.skyShips, which the host fills in when its battle starts and sends with the
+// setup): the strafing runs hurt and the sky battle's wrecks land on the battlefield, so the sky must be the same
+// for everyone. Alone it is read live from the Tweaks setting.
+export function skyShipsPerType(game) {
+  if (noSkyShipsInConquest(game)) return 0;
+  const setup = game.setup || {};
+  if (setup.skyShips !== undefined) return clampSkyShips(setup.skyShips);
+  // a host from before the setting flies the standard sky
+  if (setup.shooterNet?.role === 'client') return SKY_SHIPS.standard;
+  return clampSkyShips(globalThis.shooterSkyShips ?? SKY_SHIPS.standard);
+}
+
 const _v = new THREE.Vector3(),
   _w = new THREE.Vector3(),
   _x = new THREE.Vector3(),
@@ -440,14 +473,19 @@ export class SkyWar {
     H.updateMatrixWorld(true);
   }
 
-  look(P) {
-    if (!P) return null;
-    let L = this.looks.get(P);
-    if (!L) {
-      L = { laser: LaserBatch.lookOf(P), long: P.num('Projectile_Length', 10), wide: P.num('Projectile_Width', 3) };
-      this.looks.set(P, L);
+  look(projectile) {
+    if (!projectile) return null;
+    let look = this.looks.get(projectile);
+    if (!look) {
+      const customRender = projectile.num('Projectile_Custom_Render', 0);
+      look = {
+        laser: LaserBatch.lookOf(projectile),
+        long: projectile.num('Projectile_Length', customRender ? 4 : 10),
+        wide: projectile.num('Projectile_Width', customRender ? 1 : 3)
+      };
+      this.looks.set(projectile, look);
     }
-    return L;
+    return look;
   }
 
   // Bolts are the space battles' own: the projectile's length and width, times how much its ship was rescaled.
@@ -1031,7 +1069,7 @@ export class SkyWar {
     for (const u of w.units.slice()) {
       if (u.dead || u.inside || u.flies || u.structure || u.side < 0 || w.ally(u.side, r.side)) continue;
       if (Math.abs(u.x - x) > SKY.strafe.kill || Math.abs(u.y - y) > SKY.strafe.kill || Math.hypot(u.x - x, u.y - y) > SKY.strafe.kill) continue;
-      sh.strike = { t: w.time, blast: { x, y, z, r: 16 } };
+      sh.lastStrike = { t: w.time, blast: { x, y, z, r: 16 } };
       sh.airHurt(u, u.maxHealth * (u.foot ? SKY.strafe.foot : SKY.strafe.car), r.side, name, P);
     }
   }

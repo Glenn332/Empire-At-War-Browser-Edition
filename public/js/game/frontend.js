@@ -5,6 +5,7 @@ import { openMainCampaignMenu, suggestTutorial, tutorialSuggested, markTutorialS
 import { TacticalMovies } from './tacticalmovies.js';
 import { tutorialFinished } from './tutorialprofile.js';
 import { loadDialogs } from './dialogs.js';
+import { registerPicture } from '../icons.js';
 
 const PANEL = { cls: 'front', stretch: true };
 
@@ -123,11 +124,12 @@ export class FrontEnd {
     const modes = this.extraModes();
     const def = modes.length ? (await loadDialogs())?.dialogs.get('IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG') : null,
       slots = def ? extraSlots(def, modes.length) : null;
+    // the added buttons are drawn with Back's pictures, so a reflow when the screen changes shape keeps them alike
     const dlg = await this.screen(
       'IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG',
       ['IDC_HINT_LIST', 'IDC_DEBUG_LOAD_SKIRMISH_MAP_BUTTON'],
       slots
-        ? { extra: modes.map((mode, i) => ({ kind: 'PUSHBUTTON', text: '', id: mode.id, fontOf: 'IDC_SKIRMISH_GAMES_BUTTON', ...slots[i], style: '' })) }
+        ? { extra: modes.map((mode, i) => ({ kind: 'PUSHBUTTON', text: '', id: mode.id, fontOf: 'IDC_SKIRMISH_GAMES_BUTTON', skin: 'IDC_BACK_BUTTON_MAIN', ...slots[i], style: '' })) }
         : {}
     );
     if (!dlg) return;
@@ -160,32 +162,12 @@ export class FrontEnd {
       first = dlg.ctl(modes[0].id),
       bg = dlg.el.querySelector('.dlg-bg');
     if (!back || !first || !bg) return;
-    const bx = parseFloat(back.style.left),
-      by = parseFloat(back.style.top),
-      bw = parseFloat(back.style.width),
-      bh = parseFloat(back.style.height),
-      pad = 8;
-    const padAt = top => {
-      const copy = document.createElement('div');
-      copy.className = 'dlg-bg';
-      Object.assign(copy.style, {
-        position: 'absolute',
-        left: bx - pad + 'px',
-        top: top - pad + 'px',
-        width: bw + 2 * pad + 'px',
-        height: bh + 2 * pad + 'px',
-        backgroundImage: bg.style.backgroundImage,
-        backgroundSize: bg.style.width + ' ' + bg.style.height,
-        backgroundPosition: `${pad - bx}px ${pad - by}px`,
-        backgroundRepeat: 'no-repeat'
-      });
-      bg.after(copy);
-    };
+    const by = parseFloat(back.style.top);
     // the rows below Back's own pad get copies of it; Back itself goes to the last row
     const rowStep = parseFloat(first.style.top) - by;
     const rows = modes.map((_, i) => by + i * rowStep);
     const backTop = by + modes.length * rowStep;
-    for (const top of [...rows.slice(1), backTop]) padAt(top);
+    copyBackPad(bg, back, [...rows.slice(1), backTop]).catch(e => console.warn('single player pads', e));
     modes.forEach((mode, i) => {
       const own = dlg.ctl(mode.id);
       if (!own) return;
@@ -330,4 +312,116 @@ function extraSlots(def, count) {
   if (column) return null;
   const step = back.y - skirmish.y;
   return Array.from({ length: count }, (_, i) => ({ x: back.x, y: back.y + (i + 1) * step, w: back.w, h: back.h }));
+}
+
+// Copies of Back's pad from the panel art at the given rows. Each copy holds only the pad itself, found as the pixels
+// around the button's middle that differ from the art already at the row it goes to, so the panel's own frame and
+// shading below stay as painted (a plain rectangle of Back's row covered the bevel and the frame where the panel
+// narrows). The copies are sized by percentages, so a dialog widened or laid out again keeps them on the art.
+async function copyBackPad(bg, back, tops) {
+  const bx = parseFloat(back.style.left),
+    by = parseFloat(back.style.top),
+    bw = parseFloat(back.style.width),
+    bh = parseFloat(back.style.height),
+    gx = parseFloat(bg.style.left) || 0,
+    gy = parseFloat(bg.style.top) || 0,
+    gw = parseFloat(bg.style.width),
+    gh = parseFloat(bg.style.height),
+    pad = 8,
+    parent = bg.parentElement;
+  const url = /url\(\s*"?(.*?)"?\s*\)/.exec(bg._bgSource || bg.style.backgroundImage)?.[1];
+  if (!url || !(gw > 0) || !(gh > 0) || typeof document === 'undefined') return;
+  const art = new Image();
+  art.src = url;
+  await art.decode();
+  const sx = art.naturalWidth / gw,
+    sy = art.naturalHeight / gh,
+    w = Math.max(1, Math.round((bw + 2 * pad) * sx)),
+    h = Math.max(1, Math.round((bh + 2 * pad) * sy));
+  const crop = top => {
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(art, (bx - pad - gx) * sx, (top - pad - gy) * sy, w, h, 0, 0, w, h);
+    return { cv, g, px: g.getImageData(0, 0, w, h) };
+  };
+  const source = crop(by);
+  // the flood stays near the button's own box, so a bevel reaching into the margin is never taken for the pad
+  const near = Math.round((pad / 2) * sx),
+    x0 = Math.max(0, Math.round(pad * sx) - near),
+    x1 = Math.min(w, Math.round((pad + bw) * sx) + near),
+    y0 = Math.max(0, Math.round(pad * sy) - near),
+    y1 = Math.min(h, Math.round((pad + bh) * sy) + near);
+  for (const top of tops) {
+    if (!back.isConnected) return;
+    const target = crop(top).px.data,
+      s = source.px.data,
+      diff = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const k = i * 4;
+      diff[i] = Math.max(Math.abs(s[k] - target[k]), Math.abs(s[k + 1] - target[k + 1]), Math.abs(s[k + 2] - target[k + 2]), Math.abs(s[k + 3] - target[k + 3]));
+    }
+    // the pad: what differs from the row below, reached from the button's middle
+    const inPad = new Uint8Array(w * h),
+      stack = [Math.round(h / 2) * w + Math.round(w / 2)];
+    while (stack.length) {
+      const i = stack.pop(),
+        x = i % w,
+        y = (i - x) / w;
+      if (x < x0 || x >= x1 || y < y0 || y >= y1 || inPad[i] || diff[i] < 8) continue;
+      inPad[i] = 1;
+      stack.push(i - 1, i + 1, i - w, i + w);
+    }
+    // one pixel of soft edge around it, so the rim blends into the panel
+    const out = source.g.createImageData(w, h),
+      o = out.data;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        let a = inPad[i] ? 1 : 0;
+        if (!a)
+          for (let dy = -1; dy <= 1 && a < 0.5; dy++)
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx,
+                ny = y + dy;
+              if (nx >= 0 && ny >= 0 && nx < w && ny < h && inPad[ny * w + nx]) {
+                a = 0.5;
+                break;
+              }
+            }
+        if (!a) continue;
+        const k = i * 4;
+        o[k] = s[k];
+        o[k + 1] = s[k + 1];
+        o[k + 2] = s[k + 2];
+        o[k + 3] = s[k + 3] * a;
+      }
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    cv.getContext('2d').putImageData(out, 0, 0);
+    const picture = cv.toDataURL();
+    registerPicture(picture, { canvas: cv });
+    const copy = document.createElement('div');
+    copy.className = 'dlg-bg dlg-pad-copy';
+    // the copies keep to the columns the dialog has now (it may have been widened while the art loaded)
+    const kx = parseFloat(back.style.width) / bw || 1;
+    Object.assign(copy.style, {
+      position: 'absolute',
+      left: (bx - pad) * kx + 'px',
+      top: top - pad + 'px',
+      width: (bw + 2 * pad) * kx + 'px',
+      height: bh + 2 * pad + 'px',
+      backgroundImage: `url("${picture}")`,
+      backgroundSize: '100% 100%',
+      backgroundRepeat: 'no-repeat',
+      pointerEvents: 'none'
+    });
+    // just over the panel art, under the buttons (the art itself may have been laid out again meanwhile)
+    if (!parent?.isConnected) return;
+    const now = [...parent.querySelectorAll(':scope > .dlg-bg')].at(-1);
+    if (now) now.after(copy);
+    else parent.prepend(copy);
+  }
 }

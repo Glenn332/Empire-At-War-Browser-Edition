@@ -5,7 +5,7 @@
 // where it is and what it fires; the host puts the craft there, launches its shots and deals all the damage.
 import { BoardingNet } from './boardingnet.js';
 import { db } from '../gamedata.js';
-import { NetSession } from '../net.js';
+import { NetSession, cleanName } from '../net.js';
 import { Unit, Squad } from './sim.js';
 import { SpaceRecorder, UNIT, SHOT as SHOT_ROW } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
@@ -14,7 +14,7 @@ import { SpaceShooter, VOLLEY, FOOT } from './spaceshooter.js';
 import { refusalText } from './battlefrontresolve.js';
 import { refreshMods } from './abilities.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
-import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './hotjoin.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -51,7 +51,7 @@ class HangarCrew {
         W.ty = y;
         W.tf = face;
         W.anim = anim | 0;
-        W.name = String(name || '').slice(0, 24);
+        W.name = cleanName(name, '');
       }
     for (const [key, W] of this.walkers)
       if (!seen.has(key)) {
@@ -175,6 +175,54 @@ const spot = (x, y, z) => ({
   type: { name: '', categories: () => null, num: (k, d) => d }
 });
 
+// What someone without a seat may still send: asking for the battle, and letting go of a craft.
+const WATCHER_MESSAGES = new Set(['ss-ready', 'ss-free']);
+
+// How far from the craft the host lets another player's shot start: the craft's size, the way it moved while the
+// shot was on its way, and a margin.
+const SHOT_REACH = { size: 2, speed: 0.5, base: 60 };
+// How much faster than its weapons recharge a craft's shots may come in: the player's fire is quicker than the
+// battle's own (the shooter's rapid fire), buffs speed it up, and network bursts bunch shots together.
+const SHOT_SLACK = { rate: 5 * 3, burst: 2, most: 120 };
+
+// What a craft can fire, by projectile name: the projectile, the strongest damage and longest range any of its
+// weapons gives it, the damage types they use and how many shots a second they make between them.
+// Worked out for each shot: abilities can swap a craft's weapons.
+function launchRules(u) {
+  const rules = new Map();
+  const add = (proj, damage, range, damageType, cycle, pulses) => {
+    if (!proj || !proj.name) return;
+    const r = rules.get(proj.name) || { proj, damage: undefined, range: 0, damageType, types: new Set(), rate: 0 };
+    if (Number.isFinite(damage)) r.damage = Math.max(r.damage ?? 0, damage);
+    r.range = Math.max(r.range, Number.isFinite(range) && range > 0 ? range : proj.num('Projectile_Max_Flight_Distance', 800));
+    r.types.add(damageType);
+    r.rate += Math.max(1, pulses || 1) / Math.max(0.12, Number.isFinite(cycle) ? cycle : 1);
+    rules.set(proj.name, r);
+  };
+  for (const w of u.weapons || []) if (w) add(w.proj, w.damage, w.range, w.damageType, w.recharge, w.pulses);
+  for (const hp of u.hardpoints || [])
+    if (hp && hp.isWeapon) add(hp.proj, hp.projDamage, hp.range, hp.damageType, Math.min(hp.rechargeMin ?? 1, hp.rechargeMax ?? 1), hp.pulses);
+  return rules;
+}
+
+// A token bucket per projectile and one for all of a player's shots, in battle seconds.
+function spendShot(R, name, gun, now) {
+  const buckets = (R.shots ||= new Map()),
+    take = (key, rate, burst) => {
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { left: burst, at: now }));
+      b.left = Math.min(burst, b.left + Math.max(0, now - b.at) * rate);
+      b.at = now;
+      return b.left >= 1;
+    };
+  const rate = gun.rate * SHOT_SLACK.rate,
+    burst = Math.max(4, rate * SHOT_SLACK.burst);
+  if (!take(name, rate, burst) || !take('', SHOT_SLACK.most, SHOT_SLACK.most)) return false;
+  buckets.get(name).left--;
+  buckets.get('').left--;
+  return true;
+}
+
 // Calls on the battle's effects and sounds are made as usual and also kept for the other pages.
 function tee(real, to, events) {
   if (!real) return real;
@@ -193,6 +241,9 @@ function tee(real, to, events) {
 // How the host carries on a craft another player flies between the poses that player's page sends: along the
 // velocity of the last poses for at most `lead` seconds, easing towards that at `follow` per second.
 const POSE = { lead: 0.25, follow: 10, blend: 0.5, gap: 0.5 };
+// How far a pose may move the craft from the last one, against its top speed (boost, a late pose and a margin go well
+// past it), and how far outside the battle area it may go: further is cut short
+const POSE_REACH = { least: 60, speed: 4, slack: 0.5, base: 80, edge: 2000 };
 
 // The host's stand-in for a craft another player flies: it puts the craft where that player's page says it is and
 // aims the ship's batteries the way the player chose.
@@ -237,6 +288,7 @@ class RemotePilot {
   hear(p, at) {
     const now = performance.now();
     if (Number.isFinite(at) && this.pose && at <= this.poseAt) return;
+    p = this.fence(p, now);
     const gap = Number.isFinite(at) && this.pose ? (at - this.poseAt) / 1000 : 0;
     if (gap > 0 && gap < POSE.gap) {
       const q = this.pose,
@@ -247,6 +299,28 @@ class RemotePilot {
     this.pose = p;
     this.poseAt = Number.isFinite(at) ? at : 0;
     this.heardAt = now;
+  }
+
+  // the player's page says where its craft is, but can't move it faster than it flies or far out of the battle
+  fence(p, now) {
+    const u = this.me,
+      w = this.world,
+      top = Math.max(POSE_REACH.least, u.maxSpeed || 0),
+      last = this.pose || [u.x, u.y, u.z || 0],
+      since = this.heardAt ? Math.max(0, (now - this.heardAt) / 1000) : 0,
+      most = POSE_REACH.base + top * POSE_REACH.speed * (since + POSE_REACH.slack),
+      d = [p[0] - last[0], p[1] - last[1], p[2] - last[2]],
+      len = Math.hypot(d[0], d[1], d[2]),
+      k = len > most ? most / len : 1,
+      out = p.slice(0, 7);
+    for (let i = 0; i < 3; i++) out[i] = last[i] + d[i] * k;
+    if (w.min && w.max) {
+      const e = POSE_REACH.edge;
+      out[0] = Math.max(w.min.x - e, Math.min(w.max.x + e, out[0]));
+      out[1] = Math.max(w.min.y - e, Math.min(w.max.y + e, out[1]));
+    }
+    out[6] = Math.max(-top * POSE_REACH.speed, Math.min(top * POSE_REACH.speed, out[6]));
+    return out;
   }
 
   place(u, dt) {
@@ -372,10 +446,14 @@ export class SpaceNet {
   async start() {
     const S = (this.session = this.cfg.session || new NetSession());
     if (this.role === 'host') {
-      if (!this.cfg.session) await S.connect(this.cfg.room, { host: true, name: this.cfg.name || 'Host' });
+      if (!this.cfg.session)
+        await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
+          const p = this.game.setup.players?.[this.world.players.indexOf(this.game.human)];
+          if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
+        });
       this.hookHost();
       S.on('message', (from, m) => this.hostMessage(from, m));
-      S.on('join', (p, name) => this.names.set(p, String(name || 'Player ' + p).slice(0, 24)));
+      S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
       S.on('leave', p => this.drop(p));
       if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
@@ -399,7 +477,14 @@ export class SpaceNet {
 
   setupFor() {
     const { shooterNet, net, benchmark, restore, ...rest } = this.game.setup;
-    return JSON.parse(JSON.stringify({ ...rest, benchmark: 0, spaceShooter: true, craftScale: this.world.craftScale || 1 }));
+    const out = JSON.parse(JSON.stringify({ ...rest, benchmark: 0, spaceShooter: true, craftScale: this.world.craftScale || 1 }));
+    // The other pages use the colours this battle's players really have. Left as automatic colours, a joining page
+    // picks its own (faction colours first) and can paint a friendly side in the enemy's colour.
+    (out.players || []).forEach((cfg, i) => {
+      const c = this.world.players[i]?.color;
+      if (c && c.getHexString) Object.assign(cfg, { color: '#' + c.getHexString(), auto: false });
+    });
+    return out;
   }
 
   // ---- host ----
@@ -489,7 +574,8 @@ export class SpaceNet {
       x: en.x,
       y: en.y,
       heading: en.heading || 0,
-      fighters: en.isSquad ? en.fighters.map(f => f.id) : null
+      fighters: en.isSquad ? en.fighters.map(f => f.id) : null,
+      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : undefined
     };
   }
 
@@ -508,11 +594,17 @@ export class SpaceNet {
     return { map, list };
   }
 
-  playerOf(peer, fallback = this.game.human) {
+  // The player a person has a seat as, or null: someone in the game without one (a spectator, or a player still
+  // picking a slot to hot-join) only watches.
+  seatOf(peer) {
     const g = this.game,
-      w = this.world,
       i = (g.setup.players || []).findIndex(c => (c.human && c.peer === peer) || (c.peers && c.peers.includes(peer)));
-    return (i >= 0 && w.players[i]) || fallback;
+    return (i >= 0 && this.world.players[i]) || null;
+  }
+
+  // The side a person's page shows: their own, or the host's for someone who only watches.
+  playerOf(peer) {
+    return this.seatOf(peer) || this.game.human;
   }
 
   // A player some person plays (the host or a joiner). The director gives a side's craft to one of them, so
@@ -529,6 +621,7 @@ export class SpaceNet {
     const w = this.world,
       S = this.session;
     if (m.k === 'sh-hello') S.send(from, { k: 'sh-setup', setup: this.setupFor() });
+    else if (!WATCHER_MESSAGES.has(m.k) && !this.seatOf(from)) return;
     else if (m.k === 'ss-ready') {
       if (this.peers.has(from)) return;
       this.peers.add(from);
@@ -566,7 +659,7 @@ export class SpaceNet {
       G.aim = m.t ? this.find(m.t) : Array.isArray(m.s) && m.s.length === 3 && m.s.every(Number.isFinite) ? spot(m.s[0], m.s[1], m.s[2]) : null;
     } else if (m.k === 'ss-foot') {
       if (m.off) this.feet.delete(from);
-      else this.feet.set(from, [from, +m.x, +m.y, +m.f, m.a | 0, this.playerOf(from).id, this.peerName(from)]);
+      else if ([m.x, m.y, m.f].every(Number.isFinite)) this.feet.set(from, [from, m.x, m.y, m.f, m.a | 0, this.playerOf(from).id, this.peerName(from)]);
     }
   }
 
@@ -645,7 +738,7 @@ export class SpaceNet {
 
   peerName(peer) {
     const cfg = (this.game.setup.players || []).find(c => (c.human && c.peer === peer) || (c.peers && c.peers.includes(peer)));
-    return String(this.names.get(peer) || (cfg && cfg.peer === peer && cfg.name) || 'Player ' + peer).slice(0, 24);
+    return cleanName(this.names.get(peer) || (cfg && cfg.peer === peer && cfg.name), 'Player ' + peer);
   }
 
   // Who flies which craft (the host's own and every other player's), once a second: every page puts their names on
@@ -762,20 +855,31 @@ export class SpaceNet {
     this.free(peer);
   }
 
+  // A shot another player fired. The host only takes what that craft could fire itself: one of its own weapons'
+  // projectiles, with that weapon's damage, range and damage type, from about where the craft is, and no faster than
+  // its weapons recharge. Anything else is dropped, so a changed page can't fire other units' weapons or flood the host.
   remoteLaunch(peer, m) {
     const R = this.remote.get(peer),
       w = this.world,
       u = R && R.me;
-    if (!u || u.dead || u.id !== m.u || this.boarding.members.has(peer)) return;
-    const proj = db.type(m.p);
-    if (!proj) return;
+    if (!u || u.dead || u.id !== m.u || this.boarding.members.has(peer) || typeof m.p !== 'string') return;
+    const gun = launchRules(u).get(m.p);
+    if (!gun || !spendShot(R, m.p, gun, w.time)) return;
     let tgt = null;
     if (m.t) tgt = this.find(m.t);
-    else if (m.s) tgt = spot(m.s[0], m.s[1], m.s[2]);
+    else if (Array.isArray(m.s) && m.s.length === 3 && m.s.every(Number.isFinite)) tgt = spot(m.s[0], m.s[1], m.s[2]);
     if (!tgt) return;
-    const th = m.h && tgt.hardpoints ? tgt.hardpoints[m.h - 1] || null : null,
-      P = m.at || [u.x, u.y, u.z || 0];
-    w.launch(proj, u, tgt, th, P[0], P[1], P[2], m.d, 0, m.o || {});
+    const th = Number.isInteger(m.h) && m.h > 0 && tgt.hardpoints ? tgt.hardpoints[m.h - 1] || null : null;
+    let P = [u.x, u.y, u.z || 0];
+    if (Array.isArray(m.at) && m.at.length === 3 && m.at.every(Number.isFinite)) {
+      const reach = SHOT_REACH.size * (u.hitRadius || 0) + SHOT_REACH.speed * (u.maxSpeed || 0) + SHOT_REACH.base;
+      if (Math.hypot(m.at[0] - P[0], m.at[1] - P[1], m.at[2] - P[2]) <= reach) P = m.at;
+    }
+    const o = m.o && typeof m.o === 'object' ? m.o : {},
+      opts = { range: Math.min(gun.range * 1.2, Number.isFinite(o.range) && o.range > 0 ? o.range : gun.range) };
+    if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);
+    if (Number.isFinite(o.mult) && o.mult > 0) opts.mult = Math.min(1, o.mult);
+    w.launch(gun.proj, u, tgt, th, P[0], P[1], P[2], gun.types.has(m.d) ? m.d : gun.damageType, 0, opts);
   }
 
   // Unit rows: every id in order, but only the rows that changed since they were last sent (stations, props and
@@ -999,8 +1103,8 @@ export class SpaceNet {
     else if (m.k === 'ss-feet' && Array.isArray(m.r)) this.crew.show(this.H, m.r.filter(r => Array.isArray(r)));
     else if (m.k === 'ss-who' && Array.isArray(m.w)) {
       this.boarding.showParked(m.parked || []);
-      this.pilotIds = new Map(m.w.filter(r => Array.isArray(r)).map(([id, name]) => [+id, String(name).slice(0, 24)]));
-      if (Array.isArray(m.g)) this.seatRows = new Map(m.g.filter(r => Array.isArray(r)).map(([id, key, name]) => [+id + ':' + key, String(name).slice(0, 24)]));
+      this.pilotIds = new Map(m.w.filter(r => Array.isArray(r)).map(([id, name]) => [+id, cleanName(name, '')]));
+      if (Array.isArray(m.g)) this.seatRows = new Map(m.g.filter(r => Array.isArray(r)).map(([id, key, name]) => [+id + ':' + key, cleanName(name, '')]));
     } else if (m.k === 'ss-gunok' && this.seatWait && this.seatWait.id === m.id && this.seatWait.key === m.key) {
       const W = this.seatWait;
       this.seatWait = null;
@@ -1150,7 +1254,7 @@ export class SpaceNet {
       ty = db.type(s.type),
       owner = w.players.find(p => p.id === s.player);
     if (!ty || !owner || mir.byW.has(s.wid)) return;
-    const en = w.spawn(ty, owner, s.x, s.y, s.heading);
+    const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
     if (!en) return;
     mir.match(s.wid, en);
     if (en.isSquad && s.fighters) {

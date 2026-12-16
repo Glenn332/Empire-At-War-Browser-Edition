@@ -43,7 +43,10 @@ export const lighting = {
   fowSide: { value: 0 },
   // the land map's cloud shadow texture and where it lies: (drift x, drift y, tile size), tile 0 for none
   cloudMap: { value: null },
-  cloudAt: { value: new THREE.Vector3(0, 0, 0) }
+  cloudAt: { value: new THREE.Vector3(0, 0, 0) },
+  // the map's own lights as the original game hands them to its effects, when the colours above are our own look
+  // rather than the map's (land): { lights: [{ direction, color, specular }] (sun, fill, fill), ambient }, or null
+  mapLights: { value: null }
 };
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
