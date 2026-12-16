@@ -1200,7 +1200,8 @@ export class ScriptHost {
           const k = 'maxSpeed' in u ? 'maxSpeed' : 'speed',
             b = k === 'maxSpeed' ? 'baseMaxSpeed' : 'baseSpeed';
           u[b] ??= u[k];
-          u[k] = +v > 0 ? +v * 30 * (self.land ? db.constants.num('Object_Max_Speed_Multiplier_Land', 1) : 1) : u[b];
+          const multiplier = db.constants.num(self.land ? 'Object_Max_Speed_Multiplier_Land' : 'Object_Max_Speed_Multiplier_Space', 1);
+          u[k] = +v > 0 ? +v * 30 * multiplier : u[b];
         }
       },
       Teleport: o => {
