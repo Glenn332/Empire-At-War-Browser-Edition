@@ -344,6 +344,7 @@ export class ShuttleWaves {
   // The drops through a full space battle overhead (see orbitdrops.js), on the page that runs the battle (alone, or
   // a multiplayer Orbital Battlefront's host), else null.
   hostDrops() {
+    if (this.sh.link?.skirmish?.space) return null;
     const N = this.sh.game.shooterNet;
     return (!N || N.role === 'host') && !this.sh.netClient ? this.sh.sky?.space?.drops || null : null;
   }

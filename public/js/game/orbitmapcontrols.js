@@ -92,7 +92,7 @@ export class OrbitMapControls {
   }
 
   canTake(unit) {
-    if (this.space ? this.link.gc?.space : this.link.gc?.surface) return false;
+    if (this.space ? this.link.fronts?.space : this.link.fronts?.surface) return false;
     const land = this.link.shooter,
       space = this.link.space?.spaceShooter;
     if (this.maps.claiming || !this.available(unit) || this.link.craft.busy || land.waves?.riding() || land.spawning || land.ov.blend || space?.ov.blend)
@@ -158,7 +158,7 @@ export class OrbitMapControls {
   }
 
   down(event) {
-    if (this.space ? this.link.gc?.space : this.link.gc?.surface) return;
+    if (this.space ? this.link.fronts?.space : this.link.fronts?.surface) return;
     event.preventDefault();
     if (!this.bounds) return;
     this.pointer = this.point(event);

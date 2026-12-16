@@ -3556,6 +3556,11 @@ export class LandGame {
 
   stepEnd(dt) {
     const w = this.world;
+    const link = this.shooter?.link;
+    if (link?.skirmish && !link.failed && w.winner !== undefined) {
+      if (link.host) link.skirmish.decide('surface', w.winner);
+      return;
+    }
     if (w.planetary?.surface && !this.invasionVictory) {
       w.planetary.close();
       return;
@@ -3592,6 +3597,7 @@ export class LandGame {
         this.end(true);
       }
     } else if (!this.over && !this.sandbox && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
+      if (link?.skirmish && !link.failed && w.winner === undefined) return;
       if (this.orbitalRTS && !this.orbitalRTS.failed) this.orbitalRTS.decided(false, w.winner === this.myTeam);
       else if (this.lock && w.winner === undefined) this.knockedOut();
       else this.end(w.winner === this.myTeam);
@@ -3665,14 +3671,15 @@ export class LandGame {
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
-    if (w.planetary?.surface && !this.lock && this.netRole !== 'client') {
+    const surfaceDone = () => w.planetary?.surface || (this.shooter?.link?.skirmish?.surface && !this.shooter.link.failed);
+    if (surfaceDone() && !this.lock && this.netRole !== 'client') {
       if (dt > 0) this.stepEnd(dt);
     } else if (this.lock) this.lockFrame(real);
     else if (this.netRole === 'client') {
       if (dt > 0) this.shooterNet?.clientStep(dt);
     } else if (dt > 0 && w.interp) {
       this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
-      while (this.acc >= LAND_TICK && !this.over && !w.planetary?.surface) {
+      while (this.acc >= LAND_TICK && !this.over && !surfaceDone()) {
         w.update(LAND_TICK);
         this.cinematicTransports?.update();
         if (this.scripts) this.scripts.update(LAND_TICK);

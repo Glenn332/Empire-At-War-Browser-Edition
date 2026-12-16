@@ -233,7 +233,7 @@ export class OrbitMaps {
   }
 
   updateTickets() {
-    const campaign = this.link.gc;
+    const campaign = this.link.fronts;
     if (campaign) {
       this.surfaceTickets.previousElementSibling.textContent = campaign.label('Surface battle', campaign.surface);
       this.spaceTickets.previousElementSibling.textContent = campaign.label('Space battle', campaign.space);

@@ -1578,7 +1578,7 @@ class Game {
       if (e.player === me && !e.isSquad && e.visualRadius > 60) this.message(`${e.name} lost`, 'bad');
     } else if (kind === 'baseAttacked' && me && d.unit.player.team === me.team) this.message('Our space station is under attack!', 'bad');
     else if (kind === 'gameover') this.gameOver(d.winner, !!d.ready);
-    else if (kind === 'teamDefeated' && me && d.team === me.team && !this.over && !this.observer) {
+    else if (kind === 'teamDefeated' && !this.spaceShooter?.orbitLink?.skirmish && me && d.team === me.team && !this.over && !this.observer) {
       if (this.setup.net) this.knockedOut();
       else this.gameOver(d.winner);
     }
@@ -1893,6 +1893,11 @@ class Game {
   }
 
   gameOver(winner, ready = false) {
+    const skirmish = this.spaceShooter?.orbitLink?.skirmish;
+    if (skirmish) {
+      skirmish.spaceDecided(winner);
+      return;
+    }
     if (this.setup.orbitalRTS && this.setup.orbitalSpace) {
       window.parent.game.orbitalRTS.decided(true, winner === this.human.team);
       return;

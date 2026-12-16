@@ -7396,9 +7396,10 @@ export class Shooter {
     const dx = tx - at.x,
       dy = ty - at.y,
       dl = Math.hypot(dx, dy) || 1;
-    const ex = at.x - (dx / dl) * 22,
-      ey = at.y - (dy / dl) * 22,
-      ez = Math.max(heightAt(w.terrain, ex, ey) + 6, at.z + 16);
+    const clearance = this.lastCam.clearance || 22;
+    const ex = at.x - (dx / dl) * clearance,
+      ey = at.y - (dy / dl) * clearance,
+      ez = Math.max(heightAt(w.terrain, ex, ey) + 6, at.z + Math.max(16, clearance * 0.7));
     cam.position.set(D.from.x + (ex - D.from.x) * ease, D.from.y + (ey - D.from.y) * ease, D.from.z + (ez - D.from.z) * ease);
     cam.up.set(0, 0, 1);
     cam.lookAt(tx, ty, tz);
@@ -7911,7 +7912,7 @@ export class Shooter {
   // (in a galactic conquest only to a side with something up there: a defender whose orbit was lost has no station
   // to start from, see orbitgc.js)
   spaceOffered() {
-    return orbitalPlayable(this.game) && !!this.link && !this.link.failed && (!this.link.gc || this.link.gc.spaceOpen(this.me));
+    return orbitalPlayable(this.game) && !!this.link && !this.link.failed && !this.link.skirmish?.space && (!this.link.gc || this.link.gc.spaceOpen(this.me));
   }
 
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
@@ -8745,7 +8746,7 @@ export class Shooter {
   }
 
   frame(real, cam) {
-    if (this.link?.gc?.surface) {
+    if (this.link?.fronts?.surface && !this.link.failed) {
       if (this.game.over && !this.ended) this.endStats();
       this.link.frame();
       return;
@@ -8763,6 +8764,8 @@ export class Shooter {
       if (this.state === 'alive' || this.waves.inRoom()) this.ov?.tickAlive(real);
       this.frameCore(real, cam);
     }
+    // Impacts and flashes outlive the pilot. Keep aging them through the kill camera and deployment.
+    this.feelFx(real, cam);
     this.ov?.after(cam);
     this.stepBotRigs(real, cam);
     this.hookBodies();
@@ -9352,7 +9355,8 @@ export class Shooter {
     v.dist = 1300;
     (this.lastCam ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() }).p.copy(cam.position);
     this.lastCam.q.copy(cam.quaternion);
-    this.feelFx(real, cam);
+    // The seat may be gone by the next frame. Pull clear of the explosion and smoke on aircraft deaths.
+    this.lastCam.clearance = seat?.flies ? Math.max(45, (seat.hitRadius || 0) * 3) : 22;
     this.drawHud();
     this.drawTags(cam);
   }

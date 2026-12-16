@@ -867,6 +867,9 @@ export class ShooterNet {
       w.loser = ev[2] < 0 ? undefined : ev[2];
       // (an Orbital Battlefront's player wins as their side's part went, see orbitgc.js)
       g.end(g.orbitalWon?.() ?? w.winner === g.myTeam);
+    } else if (ev[0] === 'front') {
+      if ((ev[1] === 'surface' || ev[1] === 'space') && Number.isInteger(ev[2]))
+        this.game.shooter?.link?.skirmish?.decide(ev[1], ev[2]);
     } else if (ev[0] === 'orb') {
       if (typeof ev[1] === 'string') this.game.orbitalTold?.(ev[1]);
     } else if (ev[0] === 'gone') {
