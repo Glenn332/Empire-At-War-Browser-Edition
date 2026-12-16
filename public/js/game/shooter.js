@@ -1290,8 +1290,9 @@ export class Shooter {
         seen.set(k, e);
         out.push(e);
       }
-      const n = String(g.factions[s] || 'Side ' + s);
-      if (!e.names.includes(n)) e.names.push(n);
+      const faction = db.faction(g.factions[s]);
+      const displayName = (faction && db.t(faction.str('Text_ID'))) || g.factions[s] || 'Side ' + s;
+      if (!e.names.includes(displayName)) e.names.push(displayName);
       if (s === this.me) e.mine = true;
     }
     for (const e of out) e.label = e.names.join(' / ');
