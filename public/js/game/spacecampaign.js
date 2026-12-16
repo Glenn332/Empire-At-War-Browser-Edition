@@ -235,8 +235,8 @@ export function campaignCheck(game) {
     }
     if (fielded && !fielded.has(s.team)) continue;
     // The last flight can fall between replacement waves.
-    if (w.conquestFighters) {
-      w.conquestFighters.fill(team, game.campaignBook.anchors[s.team]);
+    if (w.conquestFleet) {
+      w.conquestFleet.fill(team, game.campaignBook.anchors[s.team]);
       if (!sideBeaten(w, team)) continue;
     }
     const other = w.teams[s === cb.attacker ? cb.defender.team : cb.attacker.team];

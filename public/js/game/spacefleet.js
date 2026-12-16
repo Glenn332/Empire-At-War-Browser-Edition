@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { isSquadronType, createdTeam, reinforcePop, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
+import { isSquadronType, createdTeam, reinforcePop, spacePop, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
@@ -115,26 +115,66 @@ function activeFighters(world, team) {
 
 // Whole squadrons wait in the fleet pool. When only part fits, keep the remaining
 // members with that squadron so they still belong to one campaign record.
-export class ConquestFighters {
+export class ConquestFleet {
   constructor(world) {
     this.world = world;
     this.pending = [];
     this.launches = [];
     this.arrivals = new Map();
-    this.sizes = new Map();
+    this.classifications = new Map();
   }
 
   room(team) {
     return fleetCfg().cap - activeFighters(this.world, team);
   }
 
-  size(type) {
-    if (!this.sizes.has(type)) this.sizes.set(type, fightersIn(createdTeam(type) || type));
-    return this.sizes.get(type);
+  classify(type) {
+    if (this.classifications.has(type)) return this.classifications.get(type);
+    const fighters = fightersIn(createdTeam(type) || type);
+    const behaviors = type.behaviors();
+    let group = null;
+    if (fighters) group = 'fighter';
+    else if (behaviors.has('STARSHIP_LOCOMOTOR') || behaviors.has('SIMPLE_SPACE_LOCOMOTOR')) {
+      const category = sizeClass(type);
+      group = POOLS.find(pool => pool.classes.has(category))?.key;
+    }
+    const classification = {
+      group,
+      count: fighters || (group ? 1 : 0),
+      population: Math.max(reinforcePop(type), spacePop(type))
+    };
+    this.classifications.set(type, classification);
+    return classification;
+  }
+
+  slots(team) {
+    const settings = fleetCfg();
+    const slots = { fighter: settings.cap };
+    for (const pool of POOLS) slots[pool.key] = pool.cap(settings);
+    for (const unit of this.world.units) {
+      if (unit.dead || !unit.isMobile || unit.player.team !== team || unit.player.id < 0) continue;
+      const group = unit.isFighter ? 'fighter' : this.classify(unit.type).group;
+      if (group) slots[group]--;
+    }
+    return slots;
+  }
+
+  // Reserve slots only for records that also fit the population budget.
+  placement(team) {
+    const slots = this.slots(team);
+    return type => {
+      const { group, count } = this.classify(type);
+      if (!group) return true;
+      if (slots[group] <= 0) return false;
+      slots[group] -= count;
+      return true;
+    };
   }
 
   blocked(player, type) {
-    return this.size(type) > 0 && this.room(player.team) <= 0;
+    const { group } = this.classify(type);
+    if (!group || this.slots(player.team)[group] > 0) return null;
+    return group === 'fighter' ? 'Fighter quota reached' : 'Ship quota reached';
   }
 
   deferLaunch(carrier, group, count) {
@@ -145,13 +185,19 @@ export class ConquestFighters {
     const world = this.world;
     this.pending = this.pending.filter(squad => squad.reserveMembers && !squad.carrier?.dead && !squad.retreated);
     this.launches = this.launches.filter(entry => entry.count && !entry.carrier.dead);
-    const room = this.room(team);
-    if (!anchor || room <= 0 || team.defeated || world.retreatState?.player.team === team) return;
-    if (this.resumeFlights(team, anchor, room)) return;
-    if (this.launchWaitingGroup(team)) return;
+    if (!anchor || team.defeated || world.retreatState?.player.team === team) return;
+    if (this.pending.length) {
+      const room = this.room(team);
+      if (room > 0) this.resumeFlights(team, anchor, room);
+    }
+    const slots = this.slots(team);
+    if (Object.values(slots).every(count => count <= 0) || this.launchWaitingGroup(team, slots)) return;
     for (const player of team.players) {
       const population = world.popRoom(player);
-      const entry = player.aiPool?.find(record => this.size(record.type) && population >= reinforcePop(record.type));
+      const entry = player.aiPool?.find(record => {
+        const cost = this.classify(record.type);
+        return slots[cost.group] > 0 && population >= cost.population;
+      });
       if (!entry) continue;
       if (!this.arrivals.has(player)) this.arrivals.set(player, { r: 0 });
       world.reinforceStep(player, [entry], anchor, this.arrivals.get(player));
@@ -165,28 +211,29 @@ export class ConquestFighters {
       const { player, carrier, type } = squad;
       if (player.team !== team || (!carrier && world.reinforcementsOff?.has(player.factionName.toUpperCase()))) continue;
       const origin = carrier || anchor;
+      const memberPopulation = spacePop(type) / squad.members.length;
       while (squad.reserveMembers && room > 0) {
+        if (!carrier && world.popRoom(player) + 1e-8 < memberPopulation) break;
         const firstMember = squad.members.length - squad.reserveMembers;
         const flight = world.spawn(type, player, origin.x, origin.y, carrier ? carrier.heading : world.startFacing(player), {
           firstMember, flightSize: 1, hyperspace: !carrier
         });
-        if (!flight) return true;
+        if (!flight) return;
         flight.carrier = carrier;
         (squad.split ||= []).push(flight);
         squad.reserveMembers--;
         room--;
       }
       if (carrier) world.recountPop();
-      if (!room) return true;
+      if (!room) return;
     }
-    return false;
   }
 
-  launchWaitingGroup(team) {
+  launchWaitingGroup(team, slots) {
     const world = this.world;
     for (const entry of this.launches) {
       const { carrier, group } = entry;
-      if (carrier.player.team !== team || group.remaining === 0) continue;
+      if (carrier.player.team !== team || group.remaining === 0 || slots[this.classify(group.type).group] <= 0) continue;
       const flight = world.spawn(group.type, carrier.player, carrier.x, carrier.y, carrier.heading);
       if (!flight) return false;
       flight.carrier = carrier;
@@ -514,9 +561,9 @@ export class SpaceDirector {
       this.levelUp();
       this.refreshCrafts();
     }
-    if (this.conquest && w.conquestFighters && w.time - this.fillAt >= FILL.every) {
+    if (this.conquest && w.conquestFleet && w.time - this.fillAt >= FILL.every) {
       this.fillAt = w.time;
-      for (const side of this.sides.values()) w.conquestFighters.fill(side.team, this.game.campaignBook.anchors[side.team.id]);
+      for (const side of this.sides.values()) w.conquestFleet.fill(side.team, this.game.campaignBook.anchors[side.team.id]);
     }
     if (!this.conquest) this.waves(real);
     if (!this.conquest && w.time - this.fillAt >= FILL.every) {
@@ -621,9 +668,9 @@ export class SpaceDirector {
     }
     for (const side of this.sides.values()) {
       let remaining = n.get(side.team) || 0;
-      const quota = this.w.conquestFighters;
+      const quota = this.w.conquestFleet;
       if (quota) {
-        for (const player of side.players) for (const type of player.reinforcements) remaining += quota.size(type);
+        for (const player of side.players) for (const type of player.reinforcements) remaining += quota.classify(type).count;
         for (const squad of quota.pending) if (squad.player.team === side.team && !squad.carrier?.dead) remaining += squad.reserveMembers;
       }
       side.tickets = remaining;

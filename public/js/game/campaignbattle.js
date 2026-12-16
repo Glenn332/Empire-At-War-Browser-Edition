@@ -97,7 +97,7 @@ export function flagshipRecord(field) {
   return best;
 }
 
-export function splitForCap(units, cap, linked = null) {
+export function splitForCap(units, cap, linked = null, admit = null) {
   if (linked) {
     const ordinary = units.filter(u => !isTacticalSuperweapon(u.type));
     const first =
@@ -105,19 +105,33 @@ export function splitForCap(units, cap, linked = null) {
       (linked.pathfinder && ordinary.find(u => u.pathfinder));
     if (first)
       return { field: units.filter(u => u === first || isTacticalSuperweapon(u.type)), waiting: ordinary.filter(u => u !== first) };
-  } else if (units.some(u => u.pathfinder && !isTacticalSuperweapon(u.type)))
-    return {
-      field: units.filter(u => u.pathfinder || isTacticalSuperweapon(u.type)),
-      waiting: units.filter(u => !u.pathfinder && !isTacticalSuperweapon(u.type))
-    };
+  } else if (units.some(unit => unit.pathfinder && !isTacticalSuperweapon(unit.type))) {
+    let population = cap > 0 ? cap : Infinity;
+    const field = [], waiting = [];
+    let hasLeader = false;
+    for (const unit of units) {
+      if (isTacticalSuperweapon(unit.type)) field.push(unit);
+      else if (unit.pathfinder && (!admit || (spacePop(unit.type) <= population && admit(unit.type)))) {
+        field.push(unit);
+        population -= spacePop(unit.type);
+        hasLeader = true;
+      } else waiting.push(unit);
+    }
+    if (hasLeader) return { field, waiting };
+  }
   const field = [],
     rest = [];
   let left = cap > 0 ? cap : Infinity;
-  for (const u of units) (spacePop(u.type) < 1 || (linked && isTacticalSuperweapon(u.type)) ? field : rest).push(u);
-  const take = u => {
-    field.push(u);
-    rest.splice(rest.indexOf(u), 1);
-    left -= spacePop(u.type);
+  for (const unit of units) {
+    const free = (admit ? spacePop(unit.type) <= 0 : spacePop(unit.type) < 1) || (linked && isTacticalSuperweapon(unit.type));
+    if (free && (!admit || admit(unit.type))) field.push(unit);
+    else rest.push(unit);
+  }
+  const take = unit => {
+    if (admit && !admit(unit.type)) return;
+    field.push(unit);
+    rest.splice(rest.indexOf(unit), 1);
+    left -= spacePop(unit.type);
   };
   for (const t of [...new Set(rest.map(u => u.type))]) {
     const u = rest.find(x => x.type === t);
@@ -522,21 +536,9 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     const { field, waiting } = splitForCap(
       roster,
       p.faction ? p.faction.num('Space_Tactical_Unit_Cap', 0) : 0,
-      s === cb.attacker ? cb.linked : null
+      s === cb.attacker ? cb.linked : null,
+      w.conquestFleet?.placement(team)
     );
-    if (w.conquestFighters) {
-      let room = w.conquestFighters.room(team);
-      let placedCount = 0;
-      for (const record of field) {
-        const count = w.conquestFighters.size(record.type);
-        if (count && room <= 0) waiting.push(record);
-        else {
-          field[placedCount++] = record;
-          room -= count;
-        }
-      }
-      field.length = placedCount;
-    }
     const lead = flagshipRecord(field),
       aboard = lead ? field.filter(u => u.companyType && ridesFlagship(u.companyType)) : [];
     const companies = [],
@@ -591,7 +593,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     for (const u of waiting) {
       p.reinforcements.push(u.type);
       if (u.companyType) w.carryOnArrival?.(p, u.type, u.companyType);
-      if (!p.human || w.conquestFighters) (p.aiPool ||= []).push({ type: u.type, owner: null });
+      if (!p.human || w.conquestFleet) (p.aiPool ||= []).push({ type: u.type, owner: null });
       book.waiting.push({ ...u, team: s.team });
     }
   };
