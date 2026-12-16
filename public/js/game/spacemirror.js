@@ -576,7 +576,7 @@ export class SpaceMirror {
       const ty = db.type(s.type),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
-      const en = w.spawn(ty, owner, s.x, s.y, s.heading);
+      const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
       if (!en) continue;
       this.match(s.wid, en);
       if (en.isSquad && s.fighters)

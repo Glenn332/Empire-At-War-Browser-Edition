@@ -62,6 +62,7 @@ import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './ga
 import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress, showLoadWait } from './game/loadscreen.js';
 import { LandGame } from './game/landgame.js';
+import { ConquestFighters } from './game/spacefleet.js';
 import { SpaceShooter, spaceShooterWanted, spaceCfg, saveSpaceCfg } from './game/spaceshooter.js';
 import { SpaceNet } from './game/spacenet.js';
 import { GalacticGame } from './game/galactic.js';
@@ -568,7 +569,10 @@ class Game {
       await loadBlackMarket();
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
+      if (spaceShooter) world.conquestFighters = new ConquestFighters(world);
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
+      // After placement a joining page takes its flights directly from the host.
+      if (this.netClient) world.conquestFighters = null;
       giveEntryMarkersToAttacker(world, cbk);
       world.overrunSides = [teams[cbk.attacker.team], teams[cbk.defender.team]];
       this.retreat = this.spaceRetreat(cbk);
@@ -3331,7 +3335,7 @@ async function boot() {
     box.onchange = save;
   }
   for (const [id, key, flag, def, min, max, scale, old, tip] of [
-    ['optSpaceCap', 'swr-space-cap', 'spaceShooterCap', 50, 10, 150, 1, {}, 'With Battlefront mode in space on: how many fighters and bombers each side keeps in the battle. Lost craft are replaced from the station, a carrier or by hyperspace while the side has tickets left.'],
+    ['optSpaceCap', 'swr-space-cap', 'spaceShooterCap', 50, 10, 150, 1, {}, 'With Battlefront mode in space on: how many fighters and bombers each side keeps in the battle. In Galactic Conquest the AI calls in spare fighters from your fleet as slots open. In skirmish replacements use tickets.'],
     ['optSpaceShips', 'swr-space-ships', 'spaceShooterShips', 4, 0, 20, 1, {}, 'With Battlefront mode in space on: how many corvettes and frigates each side keeps in the battle; both sides always have the same number. Missing ones arrive by hyperspace, picked from what the side can build at its station, while it has tickets left. All the way left is off.'],
     ['optSpaceCapitals', 'swr-space-capitals', 'spaceShooterCapitals', 2, 0, 10, 1, {}, 'With Battlefront mode in space on: how many capital ships (Star Destroyers, Mon Calamari cruisers and the like) each side keeps in the battle; both sides always have the same number. They come from what the stations of the side can build, at any station level. All the way left is off.'],
     ['optSpaceTickets', 'swr-space-tickets', 'spaceShooterTickets', 1200, 100, 4000, 1, {}, 'With Battlefront mode in space on: each side starts with this many tickets. Every fighter or bomber sent in to replace a lost one costs one, a corvette 3, a frigate 6, a capital ship 12 and a super capital 25. A side out of tickets with no fighters or warships left loses; destroying a station still wins as usual.'],

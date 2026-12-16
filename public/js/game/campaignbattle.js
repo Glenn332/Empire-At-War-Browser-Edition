@@ -524,6 +524,19 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       p.faction ? p.faction.num('Space_Tactical_Unit_Cap', 0) : 0,
       s === cb.attacker ? cb.linked : null
     );
+    if (w.conquestFighters) {
+      let room = w.conquestFighters.room(team);
+      let placedCount = 0;
+      for (const record of field) {
+        const count = w.conquestFighters.size(record.type);
+        if (count && room <= 0) waiting.push(record);
+        else {
+          field[placedCount++] = record;
+          room -= count;
+        }
+      }
+      field.length = placedCount;
+    }
     const lead = flagshipRecord(field),
       aboard = lead ? field.filter(u => u.companyType && ridesFlagship(u.companyType)) : [];
     const companies = [],
@@ -578,7 +591,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     for (const u of waiting) {
       p.reinforcements.push(u.type);
       if (u.companyType) w.carryOnArrival?.(p, u.type, u.companyType);
-      if (!p.human) (p.aiPool ||= []).push({ type: u.type, owner: null });
+      if (!p.human || w.conquestFighters) (p.aiPool ||= []).push({ type: u.type, owner: null });
       book.waiting.push({ ...u, team: s.team });
     }
   };
@@ -631,14 +644,18 @@ function wholeTeamLost(e) {
   return (
     !!e.members &&
     !!e.fighters &&
-    e.members.some((name, i) => db.type(name)?.bool('Respawn_Whole_Team_When_Killed') && !e.fighters.some(f => f.member === i))
+    e.members.some((name, i) =>
+      db.type(name)?.bool('Respawn_Whole_Team_When_Killed') &&
+      i < e.members.length - (e.reserveMembers || 0) &&
+      !splitFighters(e).some(fighter => !fighter.dead && fighter.member === i)
+    )
   );
 }
 
 // Space Battlefront mode flies a squadron's fighters as single-fighter flights (sim splitSquad: the squadron keeps
 // one fighter, the others go to the squads in `split`); the squadron lives while any of them does.
 const splitFighters = e => (e.split ? e.fighters.concat(...e.split.map(q => q.fighters)) : e.fighters);
-const splitAlive = e => !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
+const splitAlive = e => e.reserveMembers > 0 || !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
 
 // fieldLost: a victory handed out by a story script. The loser's ships still on the field are lost with the battle
 // (the original game leaves none of them in orbit or at a neighbouring planet); ships that had retreated or were
@@ -658,7 +675,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     const k = (attackers.has(gid) ? 'a:' : 'd:') + e.type.name;
     if (!squadrons.has(k)) squadrons.set(k, { nominal: e.members.length, count: 0, gids: [] });
     const group = squadrons.get(k);
-    group.count += e.retreated ? e.members.length : splitFighters(e).filter(f => !f.dead).length;
+    group.count += e.retreated ? e.members.length : splitFighters(e).filter(f => !f.dead).length + (e.reserveMembers || 0);
     group.gids.push(gid);
   }
   const refill = db.constants.num('Squadron_Refill_Threshold', 0.5);
@@ -686,7 +703,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
       const e = book.called && book.called.get(team) && book.called.get(team).find(x => x.type === u.type && !called.has(x));
       if (e) {
         called.set(e, true);
-        if ((!e.dead || e.retreated) && !w.parentModeDeaths?.has(e) && !gone(e, t)) alive.push(u.gid);
+        if ((splitAlive(e) || e.retreated) && !w.parentModeDeaths?.has(e) && !gone(e, t)) alive.push(u.gid);
       }
     }
   }

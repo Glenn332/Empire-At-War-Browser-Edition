@@ -2151,7 +2151,7 @@ export function teamLeaderType(type) {
   teamLeaders.set(type, leader);
   return leader;
 }
-function createdTeam(type) {
+export function createdTeam(type) {
   if (isSquadronType(type) || !type.bool('Create_Team')) return null;
   const team = db.type(type.str('Create_Team_Type').trim());
   return team && isSquadronType(team) && teamLeaderType(team) === type ? team : null;
@@ -2166,7 +2166,7 @@ function squadronTeam(type) {
 }
 
 export class Squad {
-  constructor(world, type, player, x, y, heading, empty = false) {
+  constructor(world, type, player, x, y, heading, empty = false, firstMember = 0, memberLimit = Infinity) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
@@ -2289,7 +2289,9 @@ export class Squad {
       return u;
     };
     this.members = members;
-    members.forEach((name, i) => this.launch(name, i, x, y, heading));
+    const end = Math.min(members.length, firstMember + memberLimit);
+    this.reserveMembers = members.length - end;
+    for (let index = firstMember; index < end; index++) this.launch(members[index], index, x, y, heading);
     for (const f of this.fighters) {
       const ab = f.type
         .sub('Unit_Abilities_Data')
@@ -2305,7 +2307,11 @@ export class Squad {
         break;
       }
     }
-    this.size = members.length || 1;
+    this.size = end - firstMember || 1;
+    if (memberLimit !== Infinity) {
+      this.pop *= this.size / Math.max(1, members.length);
+      this.replenish = undefined;
+    }
     const f0 = this.fighters[0];
     if (f0) {
       const defs = f0.abilities.map(s => s.def);
@@ -2441,7 +2447,7 @@ export class World {
         q = new Squad(this, s.type, s.player, f.x, f.y, f.heading, true);
       q.fighters.push(f);
       f.squad = q;
-      f.member = 0;
+      if (!this.conquestFighters) f.member = 0;
       f.slot = { x: 0, y: 0, z: f.slot ? f.slot.z : 0 };
       q.stacked = s.stacked;
       q.size = 1;
@@ -2455,14 +2461,14 @@ export class World {
     }
     const f0 = s.fighters[0];
     if (f0) {
-      f0.member = 0;
+      if (!this.conquestFighters) f0.member = 0;
       f0.slot = { x: 0, y: 0, z: f0.slot ? f0.slot.z : 0 };
       s.speed = f0.maxSpeed;
     }
     s.size = 1;
     s.pop = pop;
     s.replenish = undefined;
-    s.split = out;
+    s.split = s.split ? s.split.concat(out) : out;
     for (const q of out) if (s.order && s.order.kind !== 'idle') q.setOrder({ ...s.order });
     this.recountPop();
     return out;
@@ -2479,7 +2485,12 @@ export class World {
     let e;
     type = createdTeam(type) || type;
     if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
-      e = new Squad(this, type, player, x, y, heading);
+      const quota = this.conquestFighters;
+      const limit = Math.min(opts.flightSize ?? Infinity, quota?.room(player.team) ?? Infinity);
+      if (limit <= 0) return null;
+      e = new Squad(this, type, player, x, y, heading, false, opts.firstMember, limit);
+      if (opts.flightSize != null) e.reserveMembers = 0;
+      else if (e.reserveMembers) quota.pending.push(e);
       this.squads.push(e);
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
     } else {
@@ -3065,7 +3076,7 @@ export class World {
       pool.pop();
       return null;
     }
-    if (this.popRoom(p) < reinforcePop(type)) return null;
+    if (this.popRoom(p) < reinforcePop(type) || this.conquestFighters?.blocked(p, type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
     for (let i = 0; i < 10; i++) {
@@ -3221,6 +3232,7 @@ export class World {
     const i = player.reinforcements.indexOf(type);
     if (i < 0) return 'Not available';
     if (this.popRoom(player) < reinforcePop(type)) return 'Population cap reached';
+    if (this.conquestFighters?.blocked(player, type)) return 'Fighter quota reached';
     const why = this.cantReinforce(player, x, y, footprintOf(type), type, Number.isFinite(heading) ? heading : this.startFacing(player));
     if (why) return why;
     player.reinforcements.splice(i, 1);
@@ -4338,7 +4350,7 @@ export class World {
         n = live.length,
         was = n >= g.want;
       let k = 0;
-      for (let j = 0; j < n; j++) if (!live[j].dead || (live[j].split && live[j].split.some(q => !q.dead))) live[k++] = live[j];
+      for (let j = 0; j < n; j++) if (!live[j].dead || live[j].reserveMembers || (live[j].split && live[j].split.some(q => !q.dead))) live[k++] = live[j];
       if (k < n) {
         live.length = k;
         if (full && was) u.spawnTimer = u.spawnDelay;
@@ -4361,6 +4373,10 @@ export class World {
     for (let i = 0; i < gs.length; i++) {
       const g = gs[(first + i) % gs.length];
       if (g.live.length >= g.want || g.remaining === 0) continue;
+      if (this.conquestFighters?.blocked(u.player, g.type)) {
+        u.spawnTimer = u.spawnDelay;
+        continue;
+      }
       if (g.remaining > 0) g.remaining--;
       g.spawned = (g.spawned || 0) + 1;
       let k = baysUp > 1 ? Math.floor(simRandom() * baysUp) : 0,
@@ -4432,6 +4448,10 @@ export class World {
       if (bays && (isSquadronType(g.type) || g.type.behaviors().has('FIGHTER_LOCOMOTOR'))) continue;
       for (let i = 0; i < g.want; i++) {
         if (g.remaining === 0) break;
+        if (this.conquestFighters?.blocked(u.player, g.type)) {
+          this.conquestFighters.deferLaunch(u, g, g.want - i);
+          break;
+        }
         const spot = this.freeSpot(g.type, targetX, targetY, searchStart) || { x: targetX, y: targetY };
         const spawned = this.spawn(g.type, u.player, spot.x, spot.y, heading);
         if (!spawned) continue;

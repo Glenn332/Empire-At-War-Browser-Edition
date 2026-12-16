@@ -570,7 +570,8 @@ export class SpaceNet {
       x: en.x,
       y: en.y,
       heading: en.heading || 0,
-      fighters: en.isSquad ? en.fighters.map(f => f.id) : null
+      fighters: en.isSquad ? en.fighters.map(f => f.id) : null,
+      flight: en.isSquad && this.world.conquestFighters ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : undefined
     };
   }
 
@@ -1240,7 +1241,7 @@ export class SpaceNet {
       ty = db.type(s.type),
       owner = w.players.find(p => p.id === s.player);
     if (!ty || !owner || mir.byW.has(s.wid)) return;
-    const en = w.spawn(ty, owner, s.x, s.y, s.heading);
+    const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
     if (!en) return;
     mir.match(s.wid, en);
     if (en.isSquad && s.fighters) {

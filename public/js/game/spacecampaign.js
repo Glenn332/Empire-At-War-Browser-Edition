@@ -234,6 +234,11 @@ export function campaignCheck(game) {
       continue;
     }
     if (fielded && !fielded.has(s.team)) continue;
+    // The last flight can fall between replacement waves.
+    if (w.conquestFighters) {
+      w.conquestFighters.fill(team, game.campaignBook.anchors[s.team]);
+      if (!sideBeaten(w, team)) continue;
+    }
     const other = w.teams[s === cb.attacker ? cb.defender.team : cb.attacker.team];
     game.tacticalVictory.request(other, 11, 210);
     return;
