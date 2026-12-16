@@ -106,7 +106,7 @@ for (let i = 1; i < 50; i++) {
 {
   const pilot = {};
   const craft = {
-    x: 10, y: 10, z: -1320, pitch: -0.8, maxSpeed: 200, speed: 200, isFighter: true,
+    x: 10, y: 10, z: -1980, pitch: -0.8, maxSpeed: 200, speed: 200, isFighter: true,
     pilot, fromSpace: {}, handling: { ceil: 3000, vel: new Vector3(0, 0, -180), shake: 0 }
   };
   const particles = [];
@@ -138,8 +138,15 @@ for (let i = 1; i < 50; i++) {
   // The planet approaches more gradually, then the last 400 units through cloud keep their pace.
   craft.z = -1000;
   flight.watchSpace();
-  assert.ok(entry.k > 0.34 && entry.k < 0.36);
-  craft.z = -1764;
+  assert.ok(entry.k > 0.17 && entry.k < 0.18);
+  const approachView = entry.k;
+  craft.z = -1500;
+  flight.watchSpace();
+  assert.ok(entry.k > approachView && entry.k < 0.32);
+  craft.z = -1000;
+  flight.watchSpace();
+  assert.equal(entry.k, approachView);
+  craft.z = -2540;
   flight.watchSpace();
   assert.ok(Math.abs(entry.k - (1 - 400 / 1584)) < 1e-6);
   // Check the actual handoff and HUD together.
@@ -151,8 +158,8 @@ for (let i = 1; i < 50; i++) {
   assert.equal(progress, undefined);
   craft.z -= 1;
   flight.watchSpace();
-  assert.equal(progress, descentProgress(2013));
-  craft.z = -2164;
+  assert.equal(progress, descentProgress(2789));
+  craft.z = -2940;
   flight.watchSpace();
   assert.equal(progress, descentProgress(750));
   craft.z -= 1;
@@ -231,8 +238,8 @@ for (const side of [-1, 1]) {
 }
 
 // The progress display crosses the boundary without finishing or restarting.
-assert.equal(descentProgress(2014), 0);
-assert.ok(descentProgress(2013) > 0);
+assert.equal(descentProgress(2790), 0);
+assert.ok(descentProgress(2789) > 0);
 const halfway = descentProgress(750);
 assert.ok(halfway > 0 && halfway < 1);
 assert.ok(descentProgress(751) < halfway && halfway < descentProgress(749));
