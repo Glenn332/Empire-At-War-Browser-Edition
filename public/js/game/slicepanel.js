@@ -79,6 +79,7 @@ export class SlicePanel extends NativePanel {
     )
       return false;
     this.open = true;
+    this.game.story?.generic?.('slice_dialog');
     this.state = { actor, planet, rows: rows.slice(0, this.slots.length), respawn, only };
     this.root.hidden = this.blocker.hidden = false;
     this.game.mouse.in = false;
@@ -102,8 +103,8 @@ export class SlicePanel extends NativePanel {
     const { actor, planet, respawn, only } = this.state,
       game = this.game;
     this.close();
-    game.executeSliceChoice?.(actor, planet, row, only, respawn);
     game.story?.generic?.('slice');
+    game.executeSliceChoice?.(actor, planet, row, only, respawn);
     game.ui?.refresh();
   }
 

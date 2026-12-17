@@ -2097,12 +2097,7 @@ export class GalacticGame {
           if (special.raid) {
             if (f.planet === special.p) this.land(f, special.p, { raid: true });
             else if (this.moveFleet(f, special.p)) f.raid = special.p;
-          } else if (f.planet === special.p) {
-            if (activateSlot(this, special.record, this.galaxy.planets[special.p], f.owner)) {
-              this.galacticBattleChanged();
-              this.ui?.refresh();
-            }
-          } else if (this.moveFleet(f, special.p)) special.record.pendingAbility = special.p;
+          } else this.dropHeroOnSlot(f, special);
         } else if (!overRadar && surface) {
           if (f.planet === surface.p) this.land(f, surface.p);
           else if (this.moveFleet(f, surface.p) && this.surfaceRaid(f, surface.p)) f.raid = surface.p;
@@ -2327,7 +2322,7 @@ export class GalacticGame {
       const by = u.pendingAbilityBy;
       delete u.pendingAbility;
       delete u.pendingAbilityBy;
-      if (this.busy || this.over || !this.isHuman(fleet.owner) || blocks(this.galaxy, p, fleet.owner)) continue;
+      if (this.busy || this.over || !this.isHuman(fleet.owner) || blocks(this.galaxy, p, fleet.owner, fleet)) continue;
       // the player who sent the hero gets its panel
       this.panelPid = by;
       let fired;
@@ -3175,6 +3170,15 @@ export class GalacticGame {
   }
   cancelBuild(p, item) {
     return cancelProduction(this.galaxy, p, this.me, item);
+  }
+  dropHeroOnSlot(fleet, { record, slot, p: destination }) {
+    this.story?.generic(slot.code === 1 ? 'slice_slot' : 'ability_slot');
+    if (fleet.planet !== destination) {
+      if (this.moveFleet(fleet, destination)) record.pendingAbility = destination;
+    } else if (this.activateHeroSlot(record, this.galaxy.planets[destination], fleet.owner)) {
+      this.galacticBattleChanged();
+      this.ui?.refresh();
+    }
   }
   activateHeroSlot(rec, p, owner) {
     return activateSlot(this, rec, p, owner);
