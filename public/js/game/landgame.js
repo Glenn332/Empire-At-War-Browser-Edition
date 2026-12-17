@@ -85,7 +85,7 @@ import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
 import { fitShadowToView } from './shadowfit.js';
-import { tickGarrisons, adoptGarrisons } from './landgarrison.js';
+import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade, GRADE } from './extrafx.js';
 import { categoryOf, CAT } from './projflight.js';
@@ -970,6 +970,8 @@ export class LandGame {
       ]);
       world.fixed = true;
     }
+    const savedBattle = setup.restore?.battle;
+    const savedStructures = savedBattle?.mapStructures && new Map(savedBattle.mapStructures.map(record => [record.index, record]));
     P('Placing the map', 0.4);
     let done = 0;
     await Promise.all(
@@ -1037,15 +1039,25 @@ export class LandGame {
               structure: null,
               building: null
             };
-            const u = await world.finishSite(site, o.type, side);
+            const saved = savedStructures?.get(mapIndex);
+            if (savedStructures && !saved) return;
+            const u = await world.finishSite(site, o.type, saved?.side ?? side);
             if (u) {
               startHealth([u], o);
+              applyMapGarrison(u, o);
+              if (saved) {
+                u.health = Math.min(u.maxHealth, saved.hp);
+                u.shield = Math.min(u.maxShield, saved.sh);
+                applyScriptFlags(u, saved.flags);
+              }
               // scripts hold a map structure by its squad, like any other land object (hull, damage, owner)
               const q = u.squad || u;
               world.mapObjects.set(mapIndex, [q]);
               u.mapIndex = q.mapIndex = mapIndex;
             }
           } else if (authoredMapOwner(setup, o) && missionMapActor(setup, o)) {
+            // The save already includes every surviving mobile squad, even those placed by the map.
+            if (savedBattle?.squads) return;
             const owner = this.factions.indexOf(authoredMapOwner(setup, o)),
               q = await world.spawn(o.type.name, o.pos[0], o.pos[1], o.rot[2] * DEG, owner < 0 ? world.wild : owner);
             if (q) {
@@ -1054,7 +1066,10 @@ export class LandGame {
               // no free-store service or plan ever moves it: only scripts and its own targeting do (Kessel's Dark Troopers)
               if (!o.type.has('Company_Units') && !beh(o.type).has('TEAM')) for (const m of q.mates || [q]) m.loose = true;
               world.mapObjects.set(mapIndex, q.mates || [q]);
-              for (const member of q.mates || [q]) member.mapIndex = mapIndex;
+              for (const squad of q.mates || [q]) {
+                squad.mapIndex = mapIndex;
+                for (const member of squad.members) applyMapGarrison(member, o);
+              }
             }
           } else if (!team && beh(o.type).has('TACTICAL_BUILD_OBJECTS') && !beh(o.type).has('CAPTURE_POINT')) {
             // a plain build pad: drawn as its map model, a working pad for the scripts (world.addPlainPad)
@@ -1700,7 +1715,14 @@ export class LandGame {
               : null,
           building: st.building ? { uc: st.building.uc.name, side: st.building.side, left: r1(st.building.left) } : null
         })),
+        mapStructures: w.units
+          .filter(unit => unit.structure && unit.mapIndex !== undefined && !unit.dead && !unit.house)
+          .map(unit => ({
+            index: unit.mapIndex, side: unit.side, hp: r1(unit.health), sh: r1(unit.shield || 0),
+            flags: scriptFlags(unit, w.time)
+          })),
         squads: live.map(q => ({
+          ...(q.mapIndex !== undefined ? { mapIndex: q.mapIndex, loose: q.loose } : {}),
           type: q.type.name,
           side: q.side,
           co: q.company,
@@ -1734,7 +1756,8 @@ export class LandGame {
         garrisons: [...w.garrisons].map(([u, g]) => {
           const site = w.sites.findIndex(st => st.structure === u);
           return {
-            ...(site >= 0 ? { site } : { squad: live.indexOf(u.squad) }),
+            ...(site >= 0 ? { site } : u.structure && u.mapIndex !== undefined ? { mapIndex: u.mapIndex } : { squad: live.indexOf(u.squad) }),
+            remaining: g.entries.map(entry => entry.remaining),
             wait: r1(Math.max(0, g.timer - w.time)),
             out: g.entries.map(e => e.out.map(group => group.map(q => live.indexOf(q)).filter(i => i >= 0)).filter(group => group.length))
           };
@@ -2096,6 +2119,14 @@ export class LandGame {
           : null;
       })
     );
+    for (const [index, squad] of squads.entries()) {
+      const record = b.squads[index];
+      if (!squad || record.mapIndex === undefined) continue;
+      squad.mapIndex = record.mapIndex;
+      squad.loose = record.loose;
+      if (!w.mapObjects.has(record.mapIndex)) w.mapObjects.set(record.mapIndex, []);
+      w.mapObjects.get(record.mapIndex).push(squad);
+    }
     const landing = await Promise.all((b.landing || []).map(l => w.spawn(l.type, l.x, l.y, 0, l.side)));
     for (const t of b.unloading || []) {
       const units = t.held.map(([i, j]) => squads[i]?.members?.[j]).filter(Boolean);
@@ -2115,12 +2146,15 @@ export class LandGame {
     }
     adoptGarrisons(w);
     for (const saved of b.garrisons || []) {
-      const spawner = saved.site >= 0 ? w.sites[saved.site]?.structure : squads[saved.squad]?.members?.[0],
+      const source = saved.mapIndex !== undefined ? w.mapObjects.get(saved.mapIndex)?.[0] : squads[saved.squad];
+      const spawner = saved.site >= 0 ? w.sites[saved.site]?.structure : source?.members?.[0],
         g = spawner && w.garrisons.get(spawner);
       if (!g) continue;
       g.timer = w.time + (saved.wait || 0);
       (saved.out || []).forEach((groups, k) => {
-        if (g.entries[k]) g.entries[k].out = groups.map(group => group.map(i => squads[i]).filter(Boolean)).filter(group => group.length);
+        if (!g.entries[k]) return;
+        if (Number.isFinite(saved.remaining?.[k])) g.entries[k].remaining = saved.remaining[k];
+        g.entries[k].out = groups.map(group => group.map(i => squads[i]).filter(Boolean)).filter(group => group.length);
       });
     }
     this.say(`Loaded: ${this.setup.restore.name}`);

@@ -501,6 +501,7 @@ function parseObject(r, c) {
         else if (k.type === 3) o.health = r.f32(k.start);
         else if (k.type === 4) o.pos = r.vec(k.start, 3);
         else if (k.type === 5) o.rot = r.vec(k.start, 3);
+        else if (k.type === 41 && k.size) o.garrisonSpawn = r.dv.getUint8(k.start) !== 0;
       }
       o.type = db.typesByCrc.get(o.crc) || null;
       return o.type ? o : null;

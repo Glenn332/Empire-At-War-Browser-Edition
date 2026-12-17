@@ -722,6 +722,7 @@ class LandUnit {
     this.anchor = undefined;
     this.cloaked = undefined;
     this.noGarrison = undefined;
+    this.mapIndex = undefined;
     this.clash = undefined;
     this.confuseUntil = undefined;
     this.crushR = undefined;

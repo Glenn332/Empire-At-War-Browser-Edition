@@ -9,6 +9,12 @@ export const isSpawner = t => {
   if (v === undefined) spawners.set(t, (v = /\bSPAWN_SQUADRON\b/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'))));
   return v;
 };
+// Only objects placed by the map have this setting. A later Set_Garrison_Spawn
+// call can still enable or disable replacements during the mission.
+export function applyMapGarrison(unit, placement) {
+  if (placement.garrisonSpawn !== undefined && isSpawner(unit.type)) unit.noGarrison = !placement.garrisonSpawn;
+}
+
 const alive = group => group.some(q => q.forming || q.arriving || q.members.some(u => !u.dead));
 
 export function sideTech(w, side) {

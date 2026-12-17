@@ -21,6 +21,29 @@ const { ScriptHost } = await import('../public/js/game/scripts.js');
 const { LuaVM, loadFengari } = await import('../public/js/lua.js');
 await loadGameData();
 const map = await loadMap('EM02_An_Organized_Resistance.TED');
+const { applyMapGarrison, tickGarrisons } = await import('../public/js/game/landgarrison.js');
+const { scriptFlags, applyScriptFlags } = await import('../public/js/game/tacticalsave.js');
+for (const name of ['R_Ground_Barracks', 'R_Ground_Light_Vehicle_Factory']) {
+  const placement = map.objects.find(object => object.type.name === name);
+  assert.equal(placement.garrisonSpawn, false);
+  const building = { type: placement.type, side: 0, x: 0, y: 0, heading: 0 };
+  applyMapGarrison(building, placement);
+  let spawned = 0;
+  const battle = {
+    units: [building], factions: ['Rebel'], owned: [[]], time: 0, campaign: true,
+    garrisons: new Map(), garrisonBusy: 0, nearestOpen: (x, y) => ({ x, y }),
+    spawn: async () => { spawned++; return null; }
+  };
+  await tickGarrisons(battle, true);
+  battle.time = 120;
+  await tickGarrisons(battle);
+  assert.equal(spawned, 0, name);
+  // A mission can deliberately enable a placement and save that override.
+  applyScriptFlags(building, scriptFlags({ noGarrison: false }));
+  battle.time++;
+  await tickGarrisons(battle);
+  assert.ok(spawned > 0, name);
+}
 const players = ['Empire', 'Rebel', 'Neutral'].map((factionName, id) => ({
   factionName,
   id,
