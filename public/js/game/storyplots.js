@@ -2,7 +2,7 @@ import { parseXML } from '../xml.js';
 import { EngineHash, crc32 } from './enginehash.js';
 import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
-import { resetCombatEvent } from './galacticbattleevents.js';
+import { counted, resetCombatEvent } from './galacticbattleevents.js';
 import { ObjectiveList, objectiveReward } from './objectives.js';
 const TIMED = new Set(['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']);
 const eventAlias = type => (type === 'STORY_CORRUPTION_INCREASED' ? 'STORY_CORRUPTION_CHANGED' : type);
@@ -210,7 +210,7 @@ export class StoryPlots {
           const parts = split(e.params[i]);
           if (!parts.some(n => key(n) === want)) continue;
           e.params[i] = parts.map(n => (key(n) === want ? to : n)).join(',');
-          if ((e.type === 'STORY_DESTROY' && i === 2) || (e.type === 'STORY_CONQUER' && i === 1)) e.remainingCounts = null;
+          if ((['STORY_DESTROY', 'STORY_TACTICAL_DESTROY'].includes(e.type) && i === 2) || (e.type === 'STORY_CONQUER' && i === 1)) e.remainingCounts = null;
         }
       }
   }
@@ -325,7 +325,7 @@ export class StoryPlots {
         Set_Event_Parameter: (i, v) => {
           // a planet handed over by its Lua object (AotR's Zhar and Zaarin stories set their planets this way)
           e.params[+i] = parameterText(v);
-          if ((e.type === 'STORY_DESTROY' && +i === 2) || (['STORY_DEFEAT_HERO', 'STORY_CONQUER'].includes(e.type) && +i === 1))
+          if ((['STORY_DESTROY', 'STORY_TACTICAL_DESTROY'].includes(e.type) && +i === 2) || (['STORY_DEFEAT_HERO', 'STORY_CONQUER'].includes(e.type) && +i === 1))
             e.remainingCounts = null;
         },
         Set_Reward_Type: v => {
@@ -543,7 +543,11 @@ export class StoryPlots {
       if (clicker && owner && key(owner) !== key(clicker) && this.game.isHuman?.(owner)) continue;
       const wanted = type === 'STORY_AI_NOTIFICATION' ? e.params[1] || e.params[0] : e.params[0];
       if (type === 'STORY_VICTORY' && !wanted) continue;
-      if (!wanted || wantedNames(wanted).has(target)) this.fire(e);
+      if (type === 'STORY_TACTICAL_DESTROY') {
+        if (!this.waiting(e)) continue;
+        const index = split(wanted).findIndex(name => key(name) === target);
+        if (index >= 0) counted(this, e, index, 2);
+      } else if (!wanted || wantedNames(wanted).has(target)) this.fire(e);
     }
   }
   plotOwner(e) {

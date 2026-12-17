@@ -117,4 +117,26 @@ assert.deepEqual(run(['', 'Story_Trigger_Zone_00, Other_Zone', '180'], [unit(me,
   h.selected([xwing, frigate]);
   assert.deepEqual(fired, ['sel'], 'selecting the type');
 }
+{
+  const host = Object.create(TacticalStoryHost.prototype);
+  const event = {
+    type: 'STORY_TACTICAL_DESTROY', params: ['Rebel_Pilot, Shuttle', '', '5 2'], active: false,
+    perpetual: true, plot: {}, prereqs: [], rewards: []
+  };
+  host.eventTypes = new Map([[event.type, [event]]]);
+  let triggers = 0;
+  host.reward = () => triggers++;
+  const destroy = name => host.signal(event.type, name);
+  destroy('Rebel_Pilot');
+  event.active = true;
+  destroy('Shuttle');
+  for (let i = 0; i < 4; i++) destroy('REBEL_PILOT');
+  assert.equal(triggers, 0, 'Fresia still has a surviving pilot');
+  destroy('Rebel_Pilot');
+  assert.equal(triggers, 1, 'the fifth pilot triggers defeat');
+  destroy('Shuttle');
+  assert.equal(triggers, 1, 'a repeating event resets all its counts');
+  destroy('Shuttle');
+  assert.equal(triggers, 2, 'each listed type has its own threshold');
+}
 console.log('ok');

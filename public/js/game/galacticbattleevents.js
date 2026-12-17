@@ -93,9 +93,9 @@ export function destroyBaseStory(host, planet) {
     if (factionFilter(host, e, e.params[2] || 'FILTER_ENEMY_ONLY', planet.owner)) host.fire(e);
   }
 }
-function counted(host, e, index, param) {
+export function counted(host, e, index, param) {
   e.remainingCounts ||= [];
-  if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(list(e.params[param])[index] || 1);
+  if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(String(e.params[param] || '').trim().split(/[\s,]+/)[index] || 1);
   if (--e.remainingCounts[index] <= 0) host.fire(e);
 }
 export function constructStory(host, type, owner, planet = null) {
