@@ -65,13 +65,42 @@ function exitPoint(w, u) {
 async function letOut(w, u, entry, spot = exitPoint(w, u)) {
   const at = w.nearestOpen(spot.x + Math.cos(spot.angle) * spot.distance, spot.y + Math.sin(spot.angle) * spot.distance);
   if (!at) return null;
-  if (entry.remaining > 0) entry.remaining--;
-  const q = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null, { x: spot.x, y: spot.y });
-  if (!q?.members.length) return null;
-  const group = q.mates || [q];
-  entry.out.push(group);
-  for (const squad of group) w.uncountedCompanies.add(squad.company);
-  return group;
+  const shooter = w.shooter?.conquest ? w.shooter : null;
+  const vehicles = entry.partial?.vehicles || shooter?.vehicleMembers(entry.type);
+  const from = { x: spot.x, y: spot.y };
+  if (!vehicles?.length) {
+    if (entry.remaining > 0) entry.remaining--;
+    const squad = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null, from);
+    if (!squad?.members.length) return null;
+    const group = squad.mates || [squad];
+    entry.out.push(group);
+    for (const member of group) w.uncountedCompanies.add(member.company);
+    return group;
+  }
+  const count = Math.min(vehicles.length, shooter.vehicleRoom(u.side));
+  if (!count) return null;
+  const release = shooter.reserveVehicles(u.side, count);
+  try {
+    const squad = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null,
+      from, vehicles.slice(0, count));
+    if (!squad?.members.length) return null;
+    const group = entry.partial?.group || [];
+    for (const member of squad.mates || [squad]) {
+      group.push(member);
+      w.uncountedCompanies.add(member.company);
+    }
+    if (count < vehicles.length) {
+      // Finish this group before consuming the next garrison company.
+      entry.partial = { vehicles: vehicles.slice(count), group };
+    } else {
+      entry.partial = null;
+      entry.out.push(group);
+      if (entry.remaining > 0) entry.remaining--;
+    }
+    return group;
+  } finally {
+    release();
+  }
 }
 
 export async function tickGarrisons(w, initial = false) {

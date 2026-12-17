@@ -1100,6 +1100,11 @@ const landReveals = t => {
 
 const landingModel = (craft, variant) =>
   craft.str('Land_Model_Name') || (variant && variant !== craft ? variant.str('Land_Model_Name') : '');
+
+function companyMembers(type) {
+  return type.has('Company_Units') ? type.list('Company_Units').map(name => db.type(name)).filter(Boolean) : [type];
+}
+
 export const isHeroCompany = t =>
   /hero/i.test(t.tag) ||
   t.list('Company_Units').some(n => {
@@ -4277,21 +4282,16 @@ export class LandWorld {
         await cargo(null);
         return null;
       }
-      const q = this.spawn(typeName, x, y, heading, side);
+      const q = this.spawn(typeName, x, y, heading, side, null, null, opts?.vehicleMembers);
       Promise.resolve(q).then(unpend, unpend);
       return q;
     }
     const holder = new THREE.Group();
     holder.add(inst.root);
-    const kinds = type.has('Company_Units')
-      ? type
-          .list('Company_Units')
-          .map(n => db.type(n))
-          .filter(Boolean)
-      : [type];
+    const kinds = opts?.vehicleMembers || companyMembers(type);
     // Reserve in call order before launching into orbit, so the flight, animation
     // and company all use the same destination even when flights arrive out of order.
-    if (this.orbitalLaunch && !landed && !cargo) {
+    if ((this.orbitalLaunch || opts?.vehicleMembers) && !landed && !cargo) {
       const spot = this.companyLandingSpot(side, x, y, kinds);
       x = spot.x;
       y = spot.y;
@@ -4319,6 +4319,7 @@ export class LandWorld {
       interval: opts?.interval ?? this.deployInterval(side),
       airborne: cargo ? false : airborne,
       cargo,
+      vehicleMembers: opts?.vehicleMembers,
       ramp: opts?.ramp ?? 0,
       onLeave: opts?.onLeave || null,
       onLost: opts?.onLost || null,
@@ -4501,7 +4502,7 @@ export class LandWorld {
         t.stage = 'unload';
         t.wait = t.interval || 2;
         t.out = false;
-        const out = this.spawn(t.typeName, t.x, t.y, t.heading, t.side, null, { x: t.x, y: t.y });
+        const out = this.spawn(t.typeName, t.x, t.y, t.heading, t.side, null, { x: t.x, y: t.y }, t.vehicleMembers);
         out.then(
           q => {
             this.squads = this.squads.filter(s => s !== t.pending);
@@ -4543,16 +4544,11 @@ export class LandWorld {
     this.transports.length = k;
   }
 
-  async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null) {
+  async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null, vehicleMembers = null) {
     const type = db.type(typeName);
     // Older saves can contain spent projectiles in squad slots. Keep the slot empty without replaying the effect.
     if (!type || isLandProjectile(type)) return null;
-    let kinds = type.has('Company_Units')
-      ? type
-          .list('Company_Units')
-          .map(n => db.type(n))
-          .filter(Boolean)
-      : [type];
+    let kinds = vehicleMembers || companyMembers(type);
     let riders;
     if (saved) {
       const kept = saved.filter(m => db.type(m.type));

@@ -132,7 +132,7 @@ const REACH = 1600,
   LOW_TICKETS = 0.2,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
   INCOME_PER_MIN = 2000,
-  BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12, maxVehicles: 6 },
+  BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12 },
   // Both sides field specialists (any foot class well above the side's basic trooper in cost) at the same
   // rate, and vehicles by tier at the same odds: light, medium and heavy by cost per unit.
   SPECIALIST = { share: 0.2, basic: 1.6 },
@@ -969,7 +969,7 @@ export class Shooter {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
       let n = 0;
       for (const u of w.units) if (!u.dead && !u.gone && u.side === q.side && !u.foot && !u.structure && u.speed > 0 && (u.kind === 'VEHICLE' || u.kind === 'AIR') && !u.squad?.native) n++;
-      if (n <= BOT_RESPAWN.maxVehicles) return false;
+      if (n <= this.vehicleCap()) return false;
     }
     this.discard(q);
     return true;
@@ -1443,6 +1443,10 @@ export class Shooter {
       const k = this.ticketTeam(s);
       if (!teams.has(k)) continue;
       let n = cars.get(s) || 0;
+      if (!w.planetary?.cutOff(s)) {
+        n += this.incomingVehicles(s);
+        for (const record of this.game.invasionBook?.waiting || []) if (record.side === s && record.vehicles) n += record.vehicles.length;
+      }
       for (const pool of C.pools.values()) if (pool.side === s) n += w.planetary?.cutOff(s) ? pool.alive : pool.lives;
       sum.set(k, (sum.get(k) || 0) + n);
     }
@@ -1569,6 +1573,7 @@ export class Shooter {
     if (!C?.ready || winner === null || winner === undefined) return false;
     const loser = winner === cb.attacker.side ? cb.defender.side : cb.attacker.side;
     if (this.world.planetary?.cutOff(loser)) return false;
+    if (this.game.invasionBook?.vehicles?.nextDrop(loser)) return true;
     for (const P of C.pools.values()) if (P.side === loser && P.lives > P.alive && this.points(loser).length) return true;
     return false;
   }
@@ -4873,6 +4878,7 @@ export class Shooter {
       if (this.conquest) {
         if (!this.conquest.ready) this.conquestSetup();
         else {
+          this.game.invasionBook?.vehicles?.fill();
           this.conquestMap();
           this.conquestTally();
           this.crewVehicles();
@@ -5548,7 +5554,7 @@ export class Shooter {
     // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
     let rides = this.carsComing[s] || 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
-    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
+    if (cars.length && rides < this.vehicleCap() && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
     else if (!feet.some(c => c.gid)) pick = this.footOf(feet);
     else {
       const wt = feet.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
@@ -6516,6 +6522,43 @@ export class Shooter {
       this.clutter();
     }
     return true;
+  }
+
+  vehicleCap() {
+    const limit = Math.round(+globalThis.shooterVehicles);
+    return limit >= 31 ? Infinity : limit > 0 ? limit : 6;
+  }
+
+  vehicleMembers(type) {
+    if (!type || this.heroCompany(type) || this.isHeroType(type)) return [];
+    const members = type.has('Company_Units') ? this.leafTypes(type) : [type];
+    return members.filter(member => !walksFoot(member) && !this.isHeroType(member) && !this.isDummy(member) &&
+      !inCategory(member, 'INFANTRY') && !inCategory(member, 'STRUCTURE') && member.tag !== 'GroundStructure');
+  }
+
+  incomingVehicles(side) {
+    let count = 0;
+    for (const transport of this.world.transports) {
+      if (transport.side === side && transport.vehicleMembers && !transport.craft.dead && !transport.out)
+        count += transport.vehicleMembers.length;
+    }
+    return count;
+  }
+
+  // Company drops and building garrisons can load models at the same time.
+  reserveVehicles(side, count) {
+    const loading = (this.loadingVehicles ||= []);
+    loading[side] = (loading[side] || 0) + count;
+    return () => { loading[side] -= count; };
+  }
+
+  vehicleRoom(side) {
+    let room = this.vehicleCap() - this.incomingVehicles(side) - (this.loadingVehicles?.[side] || 0);
+    for (const squad of this.crewed) {
+      const vehicle = squad.members[0];
+      if (squad.side === side && vehicle && !vehicle.dead && !vehicle.gone && !this.heroRides.has(squad)) room--;
+    }
+    return Math.max(0, room);
   }
 
   fieldCap() {

@@ -4749,6 +4749,12 @@ export class LandGame {
         e.dead = true;
       } else if (e.waiting) {
         e.dead = true;
+        if (e.vehicle) {
+          const members = e.waiting.vehicles;
+          const index = members.indexOf(e.vehicle);
+          if (index >= 0) members.splice(index, 1);
+          if (members.length) return;
+        }
         const at = book.waiting.indexOf(e.waiting),
           ready = w.ready[e.waiting.side],
           t = ready ? ready.indexOf(e.waiting.type) : -1;

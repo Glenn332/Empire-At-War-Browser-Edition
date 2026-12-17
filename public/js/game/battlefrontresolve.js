@@ -95,9 +95,12 @@ export function landConquestRosters(shooter, sides, waiting = []) {
     }
     for (const entry of waiting) {
       if (entry.side !== side || !entry.type || C?.pools.has(entry.gid)) continue;
-      const combatant = autoCombatant(entry.type, factions[side], { space: false });
-      combatant.entity = { waiting: entry, dead: false };
-      roster.push(combatant);
+      // A partial vehicle company has already put some members on the field.
+      for (const type of entry.vehicles || [entry.type]) {
+        const combatant = autoCombatant(type, factions[side], { space: false });
+        combatant.entity = { waiting: entry, vehicle: entry.vehicles && type, dead: false };
+        roster.push(combatant);
+      }
     }
     return roster;
   });

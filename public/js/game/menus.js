@@ -162,6 +162,7 @@ const TWEAK_PAGES = [
         title: 'Ground forces',
         settings: [
           { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: String },
+          { id: 'IDC_TWEAK_SHOOTER_VEHICLES', input: 'optShooterVehicles', label: 'Vehicles per side', min: 1, max: 31, step: 1, extraWidth: 36, show: value => value === 31 ? 'Unlimited' : String(value) },
           { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: value => `${(value / 10).toFixed(1)}x` },
           { id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }
         ]
@@ -305,10 +306,11 @@ function tweakPage(page, index) {
       settings.push(setting);
       const { id } = setting;
       if (setting.show) {
+        const extra = setting.extraWidth || 0;
         controls.push(
           { kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 220, h: 22 },
-          { kind: 'CONTROL', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 490, y: y + 2, w: 158, h: 20 },
-          { kind: 'RTEXT', id: id + '_VALUE', x: 654, y: y + 4, w: 66, h: 22 }
+          { kind: 'CONTROL', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 490, y: y + 2, w: 158 - extra, h: 20 },
+          { kind: 'RTEXT', id: id + '_VALUE', x: 654 - extra, y: y + 4, w: 66 + extra, h: 22 }
         );
       } else controls.push(checkBox(id, 265, y, 455, 23));
       y += 31;
