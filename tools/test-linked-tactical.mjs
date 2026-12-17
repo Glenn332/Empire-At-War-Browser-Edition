@@ -314,6 +314,10 @@ if (leaderCompany) {
 }
 
 const fx = new LinkedPresentation({ faded: true, letterbox: false }, 0.085);
+assert.equal(fx.alpha, 1);
+const resumed = new LinkedPresentation({ faded: true, letterbox: true }, 0.085, true);
+assert.equal(resumed.alpha, 0);
+assert.equal(resumed.bar, 0);
 fx.fadeTo(true, 2);
 fx.update(0.5);
 assert.equal(fx.alpha, 0.75);

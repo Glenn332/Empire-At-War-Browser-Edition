@@ -241,19 +241,27 @@ function spaceSnapshot(game, name) {
     if (u.dead) o.dead = true;
     else {
       if (u.player.id >= 0) o.p = u.player.id;
+      if (u.isMobile) {
+        Object.assign(o, body(u));
+        o.order = order(u.order);
+        if (u.queue?.length) o.way = u.queue.map(order);
+      } else {
+        if (u.health < u.maxHealth - 0.5 || u.hardpoints.some(h => h.health < h.maxHealth - 0.5)) {
+          o.hu = r1(u.health);
+          if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
+        }
+        if (u.energy && u.energy.value < u.energy.cap) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
+        const flags = scriptFlags(u);
+        if (flags) o.fl = flags;
+      }
+      if (u.noOpportunity) o.nof = 1;
+      if (u.limbo) o.limbo = 1;
       if (u.padOwner) o.owner = u.padOwner.id;
       if (u.capture && (u.capture.progress > 0 || u.capture.by))
         o.cap = { progress: r1(u.capture.progress), by: u.capture.by ? u.capture.by.id : -1 };
-      if (u.health < u.maxHealth - 0.5 || u.hardpoints.some(h => h.health < h.maxHealth - 0.5)) {
-        o.hu = r1(u.health);
-        if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
-      }
-      if (u.energy && u.energy.value < u.energy.cap) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
       const q = queues(u);
       if (q.length) o.q = q;
       if (u.everSeenBy) o.seen = u.everSeenBy;
-      const fl = scriptFlags(u);
-      if (fl) o.fl = fl;
     }
     if (Object.keys(o).length) map[u.mapIndex] = o;
   }
@@ -373,9 +381,16 @@ function spaceSnapshot(game, name) {
   };
 }
 
+function* mapMarkers(world) {
+  for (const [index, objects] of world.mapObjects || [])
+    for (const object of objects)
+      if (object?.mapMarker && !object.dead) yield ['m' + index, object];
+}
+
 export function saveRefs(w) {
   const ents = [];
   const refs = new Map();
+  for (const [reference, marker] of mapMarkers(w)) refs.set(marker, reference);
   for (const u of w.units) {
     if (u.dead || u.squad) continue;
     if (u.mapIndex !== undefined) refs.set(u, 'm' + u.mapIndex);
@@ -514,6 +529,7 @@ export function restore(game, save) {
       u.capture.progress = o.cap.progress;
       u.capture.by = P(o.cap.by);
     }
+    if (o.x !== undefined) place(u, o);
     damage(u, o);
     if (o.seen) u.everSeenBy = o.seen;
     if (o.limbo) u.limbo = true;
@@ -605,6 +621,7 @@ export function restore(game, save) {
   w.units = w.units.filter(u => !u.dead);
   w.unitGridN = Infinity;
 
+  for (const [reference, marker] of mapMarkers(w)) refs.set(reference, marker);
   const get = r => (r ? refs.get(r) || null : null);
   const order = o => {
     if (!o) return { kind: 'idle' };
@@ -639,7 +656,10 @@ export function restore(game, save) {
   };
   for (const [idx, o] of Object.entries(snap.map || {})) {
     const u = byMap.get(+idx);
-    if (u && !u.dead) queues(u, o.q);
+    if (!u || u.dead) continue;
+    queues(u, o.q);
+    if (o.order) u.setOrder(order(o.order));
+    if (o.way) u.queue = o.way.map(order);
   }
   snap.entities.forEach((o, i) => {
     const e = made[i];

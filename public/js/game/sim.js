@@ -30,6 +30,7 @@ import {
   inRange
 } from './abilities.js';
 import { simRandom } from './simrandom.js';
+import { deathBlast, projectileDamageDelay } from './deathprojectiles.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { tacticalCost, padCost, buildListTag, runsAutomatically, HEAL_DEFAULT_STYLE } from './tacticalrules.js';
 import { collisionOf, extentBoxOf, meshHit } from './collmesh.js';
@@ -3757,12 +3758,8 @@ export class World {
     this.removeUnit(u);
     if (u.mapIndex !== undefined && !u.squad) this.mapGone.add(u.mapIndex);
     this.respawnLater(u);
-    const projectiles = (u.type._deathProjectiles ??= u.type.list('Death_Projectiles'));
-    if (projectiles.length) {
-      const projectile = db.type(projectiles[Math.floor(simRandom() * projectiles.length)]);
-      if (projectile && projectile.num('Projectile_Blast_Area_Range', 0) > 0)
-        this.detonate(projectile, u.player, u.x, u.y, rangedTargetHeight(u));
-    }
+    const projectile = deathBlast(u.type);
+    if (projectile) this.detonate(projectile, u.player, u.x, u.y, rangedTargetHeight(u));
     for (const pick of survivorPicks(u.type)) {
       const a = simRandom() * Math.PI * 2,
         d = (u.hitRadius > 0 ? u.hitRadius : 20) + 20;
@@ -6430,8 +6427,8 @@ export class World {
   }
 
   blastHit(o, amount, hp, delay, damageType, owner, from, shields, hull, proj) {
-    const damageDelay = proj ? (proj._damageDelay ??= proj.num('Projectile_Damage_Delay_Secs', 0)) : 0;
-    if (damageDelay > 0) delay = damageDelay * (0.25 + 0.75 * simRandom());
+    const damageDelay = projectileDamageDelay(proj);
+    if (damageDelay > 0) delay = damageDelay;
     if (delay > 0) {
       const options = damageDelay > 0
         ? { damageType, hp, attacker: owner, from, shields, hull, proj }

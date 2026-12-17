@@ -26,6 +26,7 @@ import { tickClashes } from './landclash.js';
 import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { simRandom } from './simrandom.js';
+import { deathBlast } from './deathprojectiles.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
@@ -6326,6 +6327,8 @@ export class LandWorld {
       this.collectBounty(u);
       if (this.onDeath) this.onDeath(u);
       u.dead = true;
+      const projectile = deathBlast(u.type);
+      if (projectile) blast(this, projectile, u.x, u.y, u.side);
       u.path = [];
       u.target = null;
       u.died = this.time;

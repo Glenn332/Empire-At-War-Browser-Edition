@@ -978,8 +978,11 @@ export class LandGame {
           team = /^TEAM_(\d\d)_(.+)$/i.exec(name),
           side = team ? captain(+team[1]) : -1;
         try {
-          if (beh(o.type).has('MARKER') || o.type.bool('Is_Marker'))
-            world.mapObjects.set(mapIndex, [new TacticalMarker(o, () => world.sidePlayers[side >= 0 ? side : world.wild])]);
+          if (beh(o.type).has('MARKER') || o.type.bool('Is_Marker')) {
+            const marker = new TacticalMarker(o, () => world.sidePlayers[side >= 0 ? side : world.wild]);
+            marker.mapIndex = mapIndex;
+            world.mapObjects.set(mapIndex, [marker]);
+          }
           if (beh(o.type).has('CAPTURE_POINT')) {
             const { pt } = await world.addCapturePoint(o);
             pt.hostile = hostileOwner(o.type, o);

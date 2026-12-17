@@ -318,4 +318,24 @@ assert.equal(jointShot.x, 15);
 const helperCompany = register('GroundCompany', 'Test_Helper_Company', { Company_Units: helper.name });
 const hiddenCompany = await world.spawn(helperCompany.name, 600, 600, 0, 1);
 assert(!bridge.commanders[1].mine().includes(hiddenCompany));
+{
+  const { tickAbilities } = await import('../public/js/game/landabilities.js');
+  const yard = new LandWorld(map, new THREE.Scene());
+  yard.fixed = true;
+  yard.factions = ['Empire', 'Underworld'];
+  yard.time = 1;
+  const barrels = [];
+  for (const [x, side] of [[600, 0], [660, 0], [720, 0], [610, 1]]) {
+    const squad = await yard.spawn('Exploding_Container', x, 600, 0, side);
+    barrels.push(squad.members[0]);
+  }
+  yard.hurt(barrels[0], 10000);
+  assert.ok(barrels[0].dead && !barrels[1].dead, 'the first barrel explodes before its neighbour');
+  for (let i = 0; i < 32; i++) {
+    yard.time += 1 / 30;
+    tickAbilities(yard, 1 / 30);
+  }
+  assert.ok(barrels[1].dead && barrels[2].dead, 'the blast propagates beyond the original radius');
+  assert.equal(barrels[3].health, barrels[3].maxHealth, 'the immune faction is spared');
+}
 console.log('All ten land projectile categories, Lua lifetime, collision and sticky contacts passed.');

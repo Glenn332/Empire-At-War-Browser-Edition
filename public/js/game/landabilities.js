@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { hardpointModes } from './firemodes.js';
 import { simRandom } from './simrandom.js';
+import { projectileDamageDelay } from './deathprojectiles.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
@@ -305,8 +306,20 @@ export function blast(world, P, x, y, side, on = null, { skipStun = false, shot 
     const tiers = P.bool('Projectile_Blast_Area_Dropoff') ? Math.max(1, P.num('Projectile_Blast_Area_Dropoff_Tiers', 3)) : 0;
     const inner = P.str('Internal_Damage_Type').trim();
     for (const u of near(world, x, y, r, u => world.blastReaches(u, side, P))) {
-      if (inner) u.lastDamage = inner;
-      world.hurt(u, dmg * blastFactor(Math.hypot(u.x - x, u.y - y), r, tiers) * db.damageMod(P.str('Damage_Type'), u.armor));
+      const amount = dmg * blastFactor(Math.hypot(u.x - x, u.y - y), r, tiers) * db.damageMod(P.str('Damage_Type'), u.armor);
+      const delay = projectileDamageDelay(P);
+      if (delay > 0) {
+        const due = world.time + delay;
+        effect(world, () => {
+          if (u.dead) return true;
+          if (world.time < due) return false;
+          world.hurt(u, amount, null, '', P);
+          return true;
+        });
+      } else {
+        if (inner) u.lastDamage = inner;
+        world.hurt(u, amount);
+      }
     }
   }
   if (P.num('Land_FOW_Reveal_Range', 0) > 0 && !dmg)

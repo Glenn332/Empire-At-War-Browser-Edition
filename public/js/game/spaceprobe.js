@@ -13,7 +13,7 @@ export function battleSnapshot(game, save = null, refs = null) {
   const pids = [],
     hyper = [];
   for (const [r, e] of refs) {
-    if (!e || e.dead) continue;
+    if (!e || e.dead || e.mapMarker) continue;
     pids.push([r, e.id]);
     if (e.isSquad ? e.hyper > 0 : e.hyper) hyper.push(r);
     if (e.isSquad) e.fighters.forEach((f, i) => pids.push([r + '.' + i, f.id]));
