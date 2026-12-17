@@ -3389,7 +3389,7 @@ async function boot() {
       input, key, flag, initial, 0, max, 1, {},
       label + ' per side in the next Battlefront land skirmish. The host sets the limits. Capital ships take the first available map edges, followed by frigates and corvettes.'
     ]),
-    ['optShooterCap', 'swr-shooter-cap', 'shooterCap', 50, 10, 200, 1, {}, 'With Battlefront mode on: the most soldiers each side has on the field at once. Fallen soldiers respawn until a side is back at this number. Vehicles and units from buildings are not counted.'],
+    ['optShooterCap', 'swr-shooter-cap', 'shooterCap', 50, 10, 200, 1, {}, 'Maximum active soldiers per side in land and Planetary Battlefront. Galactic Conquest uses available infantry reserves. Vehicles and their seated crews use no soldier slots in Galactic Conquest.'],
     ['optShooterTickets', 'swr-shooter-tickets', 'shooterTickets', 150, 50, ticketLimit, 1, { 0: 150, 1: 150 }, 'With Battlefront mode on: each side starts with this many reinforcement tickets. Every soldier lost costs one, every vehicle two, and a side holding more than half the points drains the others by one every 5 s. A side out of tickets loses.'],
     ['optShooterConquest', 'swr-shooter-conquest', 'shooterConquest', 20, 10, 50, 10, {}, 'With Battlefront mode on, in conquest land battles: each infantry company a side sends is worth its soldier count times this many tickets. Vehicles are worth one each and do not respawn.'],
     ['optShooterFocus', 'swr-shooter-focus', 'shooterFocus', 100, 0, 100, 100, { 0: 0, 1: 100 }, 'With Battlefront mode on: how much the edges of the view soften while you aim down the sights. All the way left is off.'],

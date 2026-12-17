@@ -963,7 +963,7 @@ export class Shooter {
     // are trimmed like any others.
     if (this.isDummy(m.type)) return false;
     if (m.foot) {
-      const queued = this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
+      const queued = this.conquest || this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
       if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + queued <= this.fieldCap(q.side)) return false;
     } else {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
@@ -1367,13 +1367,11 @@ export class Shooter {
     }
     // A company supplies either Battlefront respawns or a whole RTS drop.
     // Keep its campaign record until a soldier actually deploys.
-    if (cb.orbital) {
-      for (const record of book.waiting) {
-        if (!C.pools.has(record.gid)) continue;
-        const ready = this.world.ready[record.side];
-        const index = ready.indexOf(record.type);
-        if (index >= 0) ready.splice(index, 1);
-      }
+    for (const record of book.waiting) {
+      if (!C.pools.has(record.gid)) continue;
+      const ready = this.world.ready[record.side];
+      const index = ready.indexOf(record.type);
+      if (index >= 0) ready.splice(index, 1);
     }
     C.ready = true;
     C.start = new Map();
@@ -5456,7 +5454,10 @@ export class Shooter {
       }
       let coming = 0;
       for (const t of w.transports) if (t.side === s && t.stage === 'land' && !t.cargo) coming += this.sizeOf(db.type(t.typeName));
-      const want = this.fieldCap() - this.popUsed(s) - coming - q.length - (this.spawningN[s] || 0);
+      const available = Math.max(0, this.fieldCap() - this.popUsed(s) - coming - (this.spawningN[s] || 0));
+      // A player may have deployed or the slider may have changed during the delay.
+      if (this.conquest && q.length > available) q.length = available;
+      const want = available - q.length;
       const delay = this.benchN ? 0 : this.botRespawnDelay(s);
       for (let i = 0; i < want; i++) q.push(now + delay);
       let n = 0;
@@ -5565,19 +5566,14 @@ export class Shooter {
       need = t.str('MovementClass').match(/infantry/i) ? 1 : 3,
       o = this.spawnNear(p, need);
     if (!o) return false;
-    this.spawningN[s] = (this.spawningN[s] || 0) + 1;
+    const release = this.reserveSpawn(s, pick.gid);
     const car = !pick.foot;
     if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
-    const pool = pick.gid ? this.conquest?.pools.get(pick.gid) : null;
-    if (pool) {
-      pool.pending++;
-      pick.spare--;
-    }
+    if (pick.gid) pick.spare--;
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
-        this.spawningN[s] = Math.max(0, (this.spawningN[s] || 1) - 1);
+        release();
         if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
-        if (pool) pool.pending = Math.max(0, pool.pending - 1);
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };
     if (this.waves.on()) {
@@ -6527,18 +6523,43 @@ export class Shooter {
     return this.benchN || (c >= 10 ? Math.round(c) : FIELD_CAP);
   }
 
-  sizeOf(t) {
-    if (!t) return 1;
-    let n = this.sizes.get(t);
-    if (n === undefined) this.sizes.set(t, (n = t.has('Company_Units') ? Math.max(1, t.list('Company_Units').length) : 1));
-    return n;
+  sizeOf(type) {
+    if (!type) return 1;
+    if (this.sizes.has(type)) return this.sizes.get(type);
+    const company = type.has('Company_Units');
+    let size = company ? Math.max(1, type.list('Company_Units').length) : 1;
+    if (this.conquest) {
+      const members = company ? this.leafTypes(type) : [type];
+      size = members.filter(member => walksFoot(member) && !this.isHeroType(member)).length;
+    }
+    this.sizes.set(type, size);
+    return size;
   }
 
   popUsed(side) {
-    const w = this.world;
-    let n = 0;
-    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0 && !this.isDummy(u.type)) n++;
-    return n;
+    let count = 0;
+    for (const unit of this.world.units) {
+      if (unit.dead || unit.gone || unit.side !== side || !unit.foot || unit.structure || unit.squad?.native || !(unit.speed > 0) || this.isDummy(unit.type)) continue;
+      if (this.conquest) {
+        if ((unit.inside && !unit.boarding) || this.isHeroType(unit.type)) continue;
+      } else if (unit.pilot) continue;
+      count++;
+    }
+    return count;
+  }
+
+  soldierFull(side) {
+    return this.conquest && this.popUsed(side) + (this.spawningN[side] || 0) >= this.fieldCap();
+  }
+
+  reserveSpawn(side, gid) {
+    const pool = this.conquest?.pools.get(gid);
+    this.spawningN[side] = (this.spawningN[side] || 0) + 1;
+    if (pool) pool.pending++;
+    return () => {
+      this.spawningN[side]--;
+      if (pool) pool.pending--;
+    };
   }
 
   async deploy() {
@@ -6583,6 +6604,7 @@ export class Shooter {
     if (!p || w.credits[this.me] < cost) return;
     if (w.planetary?.cutOff(this.me)) return;
     if (this.netClient) return this.netDeploy(c, p);
+    if (c.gid && this.soldierFull(this.me)) return this.flash('Soldier limit reached. Take over a friendly unit.');
     if (this.waves.on() && !heroic) {
       if (this.waves.waiting(this.me, 'me')) return;
       this.probe(c, this.me);
@@ -6628,9 +6650,16 @@ export class Shooter {
   }
 
   async spawnClass(c, o, face, side) {
-    const q = await this.spawnClassRaw(c, o, face, side);
-    if (q && c.gid) this.claimFor(q, c.gid);
-    return q;
+    if (!c.gid) return this.spawnClassRaw(c, o, face, side);
+    if (this.soldierFull(side)) return null;
+    const release = this.reserveSpawn(side, c.gid);
+    try {
+      const squad = await this.spawnClassRaw(c, o, face, side);
+      if (squad) this.claimFor(squad, c.gid);
+      return squad;
+    } finally {
+      release();
+    }
   }
 
   async spawnClassRaw(c, o, face, side) {
@@ -6769,6 +6798,7 @@ export class Shooter {
       c = mine.find(k => k.unit?.name === unit) || mine[Math.floor(simRandom() * mine.length)];
     if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (this.tickets && this.tickets[side] <= 0) return null;
+    if (c.gid && this.soldierFull(side)) return null;
     const hero = !!(c.hero || c.heroSpawn);
     let q = null;
     if (c.hero) {
@@ -7819,9 +7849,9 @@ export class Shooter {
     return true;
   }
 
-  // The field cap limits respawned soldiers, which keep the field full; a hero brought to the battle still lands
+  // Campaign vehicles and heroes can land even with a full infantry roster.
   passesFieldCap(t) {
-    return !!t && (isHeroCompany(t) || this.isHeroType(t));
+    return !!t && (isHeroCompany(t) || this.isHeroType(t) || (this.conquest && this.sizeOf(t) === 0));
   }
 
   heroSpawnPoint(p) {

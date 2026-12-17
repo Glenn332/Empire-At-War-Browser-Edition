@@ -954,7 +954,7 @@ const GROUPS = [
       [
         'Land Battlefront infantry, squads and vehicles',
         P,
-        'Our own extension. Soldiers share recent sightings, avoid danger, use cover with nearby openings, regroup and continue towards objectives during contact. Crews use vehicle size, movement class, gun range, available repairs and passenger capacity. Each side assigns reserves and shared objectives using tickets, recent losses, sightings and reinforcements. Temporary groups pair nearby ground vehicles with up to two squads and split when reassigned. Player commands take priority. Stalled squad leaders try a sidestep, escorts pause retries on blocked approaches and loaded carriers try a detour before dropping riders at a clear exit. Check longer multiplayer battles and formation spacing on more mod maps.'
+        'Our own extension. In land and Planetary Galactic Conquest battles the Soldiers per side setting limits infantry on the field. Vehicles and seated crews take no soldier slots. Soldiers share recent sightings, avoid danger, use cover with nearby openings, regroup and continue towards objectives during contact. Crews use vehicle size, movement class, gun range, available repairs and passenger capacity. Each side assigns reserves and shared objectives using tickets, recent losses, sightings and reinforcements. Temporary groups pair nearby ground vehicles with up to two squads and split when reassigned. Player commands take priority. Stalled squad leaders try a sidestep, escorts pause retries on blocked approaches and loaded carriers try a detour before dropping riders at a clear exit. Check longer multiplayer battles and formation spacing on more mod maps.'
       ],
       [
         'Battlefront mode in space battles',

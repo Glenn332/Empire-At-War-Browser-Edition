@@ -73,7 +73,10 @@ export class ShuttleWaves {
   add(e) {
     if (this.sh.world.planetary?.cutOff(e.side)) return this.lose(e);
     this.clock();
-    if (!e.car && e.who !== 'bot') return this.board(e);
+    if (!e.car && e.who !== 'bot') {
+      if (e.cls?.gid) e.releaseSlot = this.sh.reserveSpawn(e.side, e.cls.gid);
+      return this.board(e);
+    }
     if (!e.car) {
       const F = this.openFlight(e.side, null);
       if (F) {
@@ -510,12 +513,22 @@ export class ShuttleWaves {
     else this.lose(e);
   }
 
+  releaseSlot(passenger) {
+    passenger.releaseSlot?.();
+    passenger.releaseSlot = null;
+  }
+
   async make(side, e, o, h) {
+    this.releaseSlot(e);
     const sh = this.sh,
       w = sh.world;
     let q = null;
     try {
       if (e.who === 'bot') {
+        if (sh.conquest && !e.car && sh.popUsed(side) >= sh.fieldCap()) {
+          this.settle(e, null);
+          return null;
+        }
         const real = sh.isDummy(e.unit) ? sh.realTypes(e.unit) : null,
           t = real ? real[Math.floor(Math.random() * real.length)] : e.unit;
         q = sh.single(await sh.spawnKept(t.name, o.x, o.y, h, side));
@@ -553,6 +566,7 @@ export class ShuttleWaves {
   }
 
   lose(e) {
+    this.releaseSlot(e);
     if (e.released) {
       if (e.refund) this.sh.world.credits[e.side] += e.refund;
       e.refund = 0;

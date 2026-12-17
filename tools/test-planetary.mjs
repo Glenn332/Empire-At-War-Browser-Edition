@@ -182,7 +182,7 @@ assert(factory);
 assert(factoryWorld.productionOptions(factory, 1).length > factoryWorld.productionOptions(factory, 0).length);
 
 // Use the Battlefront controller with real company and factory data, without rendering.
-function battlefrontFixture() {
+function battlefrontFixture(orbital = true) {
   const world = Object.assign(Object.create(LandWorld.prototype), {
     team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1,
     units: [], transports: [], squads: [], ready: [[], []], beaten: new Set(), time: 100,
@@ -191,7 +191,7 @@ function battlefrontFixture() {
     combatFactor: () => 1, isHumanSide: () => true
   });
   const book = { companies: new Map(), waiting: [], trained: [], pending: 0 };
-  const battle = { orbital: {}, attacker: { side: 0, units: [] }, defender: { side: 1, units: [] } };
+  const battle = { orbital: orbital ? {} : null, attacker: { side: 0, units: [] }, defender: { side: 1, units: [] } };
   const game = { world, me: 0, teams: [0, 1], factions: sides, setup: { campaign: battle }, invasionBook: book, end(won) { this.won = won; } };
   const shooter = Object.assign(Object.create(Shooter.prototype), {
     game, world, me: 0, crewed: new Set(), tickets: [0, 0], spawningN: [0, 0],
@@ -213,11 +213,51 @@ function battlefrontFixture() {
   shooter.conquestSetup();
   assert.equal(world.ready[0].length, 0, 'infantry cannot also arrive as a second company');
   assert.equal(book.waiting.length, 2);
+  if (!orbital) return { shooter, world, game, infantry };
   const link = { game, shooter, inSpace: false, ready: true, goSpace() { this.inSpace = true; }, goSurface() { this.inSpace = false; } };
   link.gc = new OrbitGC(link);
   link.companies = new CompanyFlights(link);
   shooter.link = link;
   return { shooter, world, game, link, infantry };
+}
+
+for (const orbital of [false, true]) {
+  const { shooter, world } = battlefrontFixture(orbital);
+  const vehicle = types.find(type => type.has('Company_Units') && shooter.leafTypes(type).some(member =>
+    member.tag === 'GroundVehicle') && shooter.sizeOf(type) === 0);
+  assert(vehicle);
+  globalThis.shooterCap = 10;
+  world.points = [];
+  world.reinforcementPointAt = () => true;
+  world.nearestOpen = () => ({ x: 0, y: 0 });
+  world.reinforcementBlocked = () => false;
+  shooter.respawns = [[], []];
+  for (const side of [0, 1]) {
+    const pool = [...shooter.conquest.pools.values()].find(record => record.side === side);
+    const soldier = { side, speed: 5, foot: true, type: pool.units[0] };
+    for (let i = 0; i < 8; i++) world.units.push({ ...soldier });
+    world.units.push({ ...soldier, pilot: {} }, { ...soldier, inside: {} });
+    assert.equal(world.popUsed(side), 9);
+    const passenger = { side, who: 'peer', cls: { gid: pool.gid }, resolve() {} };
+    shooter.waves.board = entry => entry;
+    shooter.waves.add(passenger);
+    assert(shooter.soldierFull(side));
+    assert.equal(pool.pending, 1);
+    shooter.waves.lose(passenger);
+    assert.equal(pool.pending, 0);
+    assert(!shooter.soldierFull(side));
+    world.units.push({ ...soldier });
+    shooter.respawns[side].push(world.time);
+    assert.equal(world.cantReinforce(side, vehicle.name, 0, 0), null);
+    assert.equal(await shooter.spawnClass({ gid: pool.gid }, {}, 0, side), null);
+  }
+  shooter.respawnBots();
+  assert.deepEqual(shooter.respawns, [[], []]);
+  globalThis.shooterCap = 15;
+  world.transports.push({ side: 0, stage: 'land', typeName: vehicle.name });
+  shooter.respawnBots();
+  assert.deepEqual(shooter.respawns.map(queue => queue.length), [5, 5]);
+  delete globalThis.shooterCap;
 }
 
 {

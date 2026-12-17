@@ -3402,7 +3402,7 @@ export class LandWorld {
         return 'Already bought';
       return null;
     }
-    if (this.popPlanned(side) + this.popOf(type, side) > this.popCap(side))
+    if (this.popPlanned(side) + this.popOf(type, side) > this.popCap(side) && !(this.shooter?.conquest && this.shooter.passesFieldCap(type)))
       return this.shooter ? 'Too many units on the field' : 'Population limit reached - hold more reinforcement points';
     return null;
   }
