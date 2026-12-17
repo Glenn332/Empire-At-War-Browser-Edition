@@ -1568,7 +1568,7 @@ export class LandWorld {
     );
   }
   blastReaches(o, side, proj) {
-    if (!o.type.bool('Collidable_By_Projectile_Living', false)) return false;
+    if (o.inside || !o.type.bool('Collidable_By_Projectile_Living', false)) return false;
     const immune = (proj._blastImmune ??= proj.str('Projectile_Blast_Area_Immune_Faction').trim().toUpperCase());
     if (immune) return (this.factions[o.side] || '').toUpperCase() !== immune;
     return side >= 0 && o.side >= 0 && !this.ally(side, o.side) && (o.side !== this.wild || !!o.squad?.native);

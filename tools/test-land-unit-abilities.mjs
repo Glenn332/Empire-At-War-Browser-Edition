@@ -198,6 +198,8 @@ const settle = async (world, secs) => {
   world.onReselect = (from, to) => swaps.push([from, to]);
   const q = chewie.squad,
     hp = chewie.health;
+  // Just beyond center range but within range of the hull.
+  chewie.x = walker.x - q.abilityState('CAPTURE_VEHICLE').def.range - walker.hitRadius / 2;
   assert.equal(useAbility(world, q, 'CAPTURE_VEHICLE', { unit: walker }), null);
   assert(walker.dead && walker.gone && !walker.squad.members.length, 'The captured vehicle is replaced, not killed');
   assert.equal(world.deaths.length, 0);
@@ -208,6 +210,9 @@ const settle = async (world, secs) => {
   assert(Math.abs(clone.health / clone.maxHealth - 0.6) < 1e-9, 'The clone keeps the health share');
   assert.equal(chewie.inside, clone);
   assert.equal(clone.thief, chewie);
+  const projectile = { str: () => '' };
+  assert(world.blastReaches(clone, 1, projectile), 'Explosions can damage the captured walker');
+  assert(!world.blastReaches(chewie, 1, projectile), 'Explosions skip the passenger');
   assert(q.abilityState('CAPTURE_VEHICLE').cooldown > 1e6, 'Capture recharge waits for the thief to leave');
   assert(clone.squad.abilityState('EJECT_VEHICLE_THIEF'));
   clone.x = 80;
@@ -221,6 +226,8 @@ const settle = async (world, secs) => {
   );
   await settle(world, 0.1);
   assert.equal(chewie.inside, null);
+  assert(world.blastReaches(chewie, 1, projectile), 'The passenger is exposed again after leaving');
+
   assert.deepEqual([chewie.heading, chewie.health], [-0.4, hp], 'The thief steps out unharmed, facing as the vehicle did');
   const out = Math.hypot(chewie.x - 80, chewie.y - 40);
   assert(out >= (clone.hitRadius || 10) && out < (clone.hitRadius || 10) + 60, 'The thief is set down on open ground beside the wreck');
