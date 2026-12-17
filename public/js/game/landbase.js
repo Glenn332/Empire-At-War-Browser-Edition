@@ -660,7 +660,7 @@ export function equip(u) {
           links: new Map()
         }
       : null;
-  u.needsPower = /POWERED/i.test(t.str('Behavior') + ' ' + t.str('LandBehavior'));
+  u.needsPower = t.bool('Requires_Base_Power');
   u.power = abilityOf(t, 'Base_Power_Ability').length > 0;
   u.noReinforce = t.num('Reinforcement_Prevention_Radius', 0);
   u.noBomb = t.num('Bombing_Run_Prevention_Radius', 0);
@@ -1684,6 +1684,13 @@ export function tickCapturables(world) {
   }
 }
 
+export function updateBasePower(world) {
+  for (const structure of world.units) {
+    if (!structure.structure || !structure.needsPower || structure.dead) continue;
+    structure.unpowered = !world.units.some(source => source.power && !source.dead && world.ally(source.side, structure.side));
+  }
+}
+
 export function tickBase(world, dt) {
   if (world.bombing.length) tickBombing(world, dt);
   if (world.orbitals) tickBombard(world);
@@ -1703,11 +1710,7 @@ export function tickBase(world, dt) {
   tickPresence(world);
   tickAmbient(world, step);
   tickQuakes(world, step);
-  for (const u of world.units) {
-    if (!u.structure || !u.needsPower || u.dead) continue;
-    const wants = world.sites.some(s => s.base && s.pad && world.ally(s.side, u.side) && /POWER_GENERATOR/i.test(s.pad.name));
-    u.unpowered = wants && !world.units.some(x => x.power && !x.dead && world.ally(x.side, u.side));
-  }
+  updateBasePower(world);
   for (const u of world.units) {
     const D = u.drain;
     if (!D || u.dead || u.side < 0 || u.unpowered) continue;
