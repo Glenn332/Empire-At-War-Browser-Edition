@@ -2290,7 +2290,6 @@ export class Squad {
     };
     this.members = members;
     const end = Math.min(members.length, firstMember + memberLimit);
-    this.reserveMembers = members.length - end;
     for (let index = firstMember; index < end; index++) this.launch(members[index], index, x, y, heading);
     for (const f of this.fighters) {
       const ab = f.type
@@ -2485,12 +2484,8 @@ export class World {
     let e;
     type = createdTeam(type) || type;
     if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
-      const quota = this.conquestFleet;
-      const limit = Math.min(opts.flightSize ?? Infinity, quota?.room(player.team) ?? Infinity);
-      if (limit <= 0) return null;
-      e = new Squad(this, type, player, x, y, heading, false, opts.firstMember, limit);
-      if (opts.flightSize != null) e.reserveMembers = 0;
-      else if (e.reserveMembers) quota.pending.push(e);
+      if (opts.flightSize != null && opts.flightSize <= 0) return null;
+      e = new Squad(this, type, player, x, y, heading, false, opts.firstMember, opts.flightSize);
       this.squads.push(e);
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
     } else {
@@ -3064,6 +3059,11 @@ export class World {
     return e;
   }
 
+  reinforcementFits(player, type) {
+    const room = this.popRoom(player);
+    return this.conquestFleet ? this.conquestFleet.fits(type, room) : room >= reinforcePop(type);
+  }
+
   reinforceStep(p, pool, at, st) {
     if (this.reinforcementsOff?.has(String(p.factionName || '').toUpperCase())) return null;
     const entry = pool[pool.length - 1],
@@ -3076,8 +3076,7 @@ export class World {
       pool.pop();
       return null;
     }
-    const population = this.conquestFleet?.classify(type).population ?? reinforcePop(type);
-    if (this.popRoom(p) < population || this.conquestFleet?.blocked(p, type)) return null;
+    if (!this.reinforcementFits(p, type)) return null;
     if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
     for (let i = 0; i < 10; i++) {
@@ -3232,10 +3231,7 @@ export class World {
   deployReinforcement(player, type, x, y, heading) {
     const i = player.reinforcements.indexOf(type);
     if (i < 0) return 'Not available';
-    const population = this.conquestFleet?.classify(type).population ?? reinforcePop(type);
-    if (this.popRoom(player) < population) return 'Population cap reached';
-    const blocked = this.conquestFleet?.blocked(player, type);
-    if (blocked) return blocked;
+    if (!this.reinforcementFits(player, type)) return 'Population cap reached';
     const why = this.cantReinforce(player, x, y, footprintOf(type), type, Number.isFinite(heading) ? heading : this.startFacing(player));
     if (why) return why;
     player.reinforcements.splice(i, 1);
@@ -4355,7 +4351,7 @@ export class World {
         n = live.length,
         was = n >= g.want;
       let k = 0;
-      for (let j = 0; j < n; j++) if (!live[j].dead || live[j].reserveMembers || (live[j].split && live[j].split.some(q => !q.dead))) live[k++] = live[j];
+      for (let j = 0; j < n; j++) if (!live[j].dead || (live[j].split && live[j].split.some(q => !q.dead))) live[k++] = live[j];
       if (k < n) {
         live.length = k;
         if (full && was) u.spawnTimer = u.spawnDelay;
@@ -4378,10 +4374,6 @@ export class World {
     for (let i = 0; i < gs.length; i++) {
       const g = gs[(first + i) % gs.length];
       if (g.live.length >= g.want || g.remaining === 0) continue;
-      if (this.conquestFleet?.blocked(u.player, g.type)) {
-        u.spawnTimer = u.spawnDelay;
-        continue;
-      }
       if (g.remaining > 0) g.remaining--;
       g.spawned = (g.spawned || 0) + 1;
       let k = baysUp > 1 ? Math.floor(simRandom() * baysUp) : 0,
@@ -4453,10 +4445,6 @@ export class World {
       if (bays && (isSquadronType(g.type) || g.type.behaviors().has('FIGHTER_LOCOMOTOR'))) continue;
       for (let i = 0; i < g.want; i++) {
         if (g.remaining === 0) break;
-        if (this.conquestFleet?.blocked(u.player, g.type)) {
-          this.conquestFleet.deferLaunch(u, g, g.want - i);
-          break;
-        }
         const spot = this.freeSpot(g.type, targetX, targetY, searchStart) || { x: targetX, y: targetY };
         const spawned = this.spawn(g.type, u.player, spot.x, spot.y, heading);
         if (!spawned) continue;

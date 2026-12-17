@@ -188,7 +188,7 @@ const TWEAK_PAGES = [
     name: 'Space',
     groups: [
       {
-        title: 'Fleets',
+        title: 'Fleet sliders · skirmish only',
         settings: [
           { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: String },
           { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
