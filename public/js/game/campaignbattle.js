@@ -97,7 +97,7 @@ export function flagshipRecord(field) {
   return best;
 }
 
-export function splitForCap(units, cap, linked = null, strictPopulation = false) {
+export function splitForCap(units, cap, linked = null, admit = null) {
   if (linked) {
     const ordinary = units.filter(u => !isTacticalSuperweapon(u.type));
     const first =
@@ -111,7 +111,7 @@ export function splitForCap(units, cap, linked = null, strictPopulation = false)
     let hasLeader = false;
     for (const unit of units) {
       if (isTacticalSuperweapon(unit.type)) field.push(unit);
-      else if (unit.pathfinder && (!strictPopulation || spacePop(unit.type) <= population)) {
+      else if (unit.pathfinder && (!admit || (spacePop(unit.type) <= population && admit(unit.type)))) {
         field.push(unit);
         population -= spacePop(unit.type);
         hasLeader = true;
@@ -123,11 +123,12 @@ export function splitForCap(units, cap, linked = null, strictPopulation = false)
     rest = [];
   let left = cap > 0 ? cap : Infinity;
   for (const unit of units) {
-    const free = (strictPopulation ? spacePop(unit.type) <= 0 : spacePop(unit.type) < 1) || (linked && isTacticalSuperweapon(unit.type));
-    if (free) field.push(unit);
+    const free = (admit ? spacePop(unit.type) <= 0 : spacePop(unit.type) < 1) || (linked && isTacticalSuperweapon(unit.type));
+    if (free && (!admit || admit(unit.type))) field.push(unit);
     else rest.push(unit);
   }
   const take = unit => {
+    if (admit && !admit(unit.type)) return;
     field.push(unit);
     rest.splice(rest.indexOf(unit), 1);
     left -= spacePop(unit.type);
@@ -534,7 +535,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     });
     const factionCap = p.faction?.num('Space_Tactical_Unit_Cap', 0) ?? 0;
     const populationCap = w.conquestFleet && p.popCapFixed > 0 ? p.popCapFixed : factionCap;
-    const { field, waiting } = splitForCap(roster, populationCap, s === cb.attacker ? cb.linked : null, !!w.conquestFleet);
+    const { field, waiting } = splitForCap(roster, populationCap, s === cb.attacker ? cb.linked : null, w.conquestFleet?.placement(team));
     const lead = flagshipRecord(field),
       aboard = lead ? field.filter(u => u.companyType && ridesFlagship(u.companyType)) : [];
     const companies = [],
@@ -644,6 +645,7 @@ function wholeTeamLost(e) {
     !!e.fighters &&
     e.members.some((name, i) =>
       db.type(name)?.bool('Respawn_Whole_Team_When_Killed') &&
+      i < e.members.length - (e.reserveMembers || 0) &&
       !splitFighters(e).some(fighter => !fighter.dead && fighter.member === i)
     )
   );
@@ -652,7 +654,7 @@ function wholeTeamLost(e) {
 // Space Battlefront mode flies a squadron's fighters as single-fighter flights (sim splitSquad: the squadron keeps
 // one fighter, the others go to the squads in `split`); the squadron lives while any of them does.
 const splitFighters = e => (e.split ? e.fighters.concat(...e.split.map(q => q.fighters)) : e.fighters);
-const splitAlive = e => !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
+const splitAlive = e => e.reserveMembers > 0 || !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
 
 // fieldLost: a victory handed out by a story script. The loser's ships still on the field are lost with the battle
 // (the original game leaves none of them in orbit or at a neighbouring planet); ships that had retreated or were
@@ -672,7 +674,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     const k = (attackers.has(gid) ? 'a:' : 'd:') + e.type.name;
     if (!squadrons.has(k)) squadrons.set(k, { nominal: e.members.length, count: 0, gids: [] });
     const group = squadrons.get(k);
-    group.count += e.retreated ? e.members.length : splitFighters(e).filter(f => !f.dead).length;
+    group.count += e.retreated ? e.members.length : splitFighters(e).filter(f => !f.dead).length + (e.reserveMembers || 0);
     group.gids.push(gid);
   }
   const refill = db.constants.num('Squadron_Refill_Threshold', 0.5);

@@ -188,11 +188,11 @@ const TWEAK_PAGES = [
     name: 'Space',
     groups: [
       {
-        title: 'Fleet sliders · skirmish only',
+        title: 'Fleets',
         settings: [
           { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: String },
-          { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
-          { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capital ships per side', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates (skirmish)', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capitals (skirmish)', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
           { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
         ]
       },

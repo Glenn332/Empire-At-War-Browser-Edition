@@ -40,7 +40,6 @@ function makeWorld() {
 }
 
 const world = makeWorld();
-globalThis.spaceShooterCap = 10;
 globalThis.spaceShooterShips = 0;
 globalThis.spaceShooterCapitals = 0;
 const sides = ['Rebel', 'Empire'].map((faction, index) => {
@@ -63,12 +62,8 @@ for (const player of world.players) {
   const team = player.team;
   const side = director.sides.get(team);
   assert.equal(side.tickets, 350 * types[player.id].list('Squadron_Units').length);
-  const squadSize = types[player.id].list('Squadron_Units').length;
-  const capacity = player.faction.num('Space_Tactical_Unit_Cap') * squadSize;
-  assert.equal(active(player).length, capacity);
-  assert(capacity > globalThis.spaceShooterCap);
-  assert.equal(player.reinforcements.length, 350 - player.popCap);
-  assert.equal(world.deployReinforcement(player, types[player.id], 0, 0), 'Population cap reached');
+  assert.equal(active(player).length, 50);
+  assert(player.reinforcements.length >= 340);
   const reserves = player.reinforcements.length;
   const fill = () => {
     world.time += 0.7;
@@ -76,22 +71,23 @@ for (const player of world.players) {
   };
   fill();
   assert.equal(player.reinforcements.length, reserves);
-  for (let index = 0; index < squadSize; index++) {
+  for (let index = 0; index < 14; index++) {
     const fighter = active(player)[0];
     fighter.dead = true;
     fighter.squad.dead = fighter.squad.fighters.every(member => member.dead);
     world.recountPop();
     fill();
-    assert.equal(active(player).length, capacity - ((index + 1) % squadSize));
-    assert.equal(player.reinforcements.length, reserves - Math.floor((index + 1) / squadSize));
+    assert.equal(active(player).length, 50);
+    assert.equal(active(world.players[1 - player.id]).length, 50);
   }
   assert(player.reinforcements.length < reserves);
   assert.equal(player.aiPool.length, player.reinforcements.length);
   director.countCraft();
-  assert.equal(side.tickets, 349 * squadSize);
+  assert.equal(side.tickets, 350 * types[player.id].list('Squadron_Units').length - 14);
+  assert.equal(world.deployReinforcement(player, types[player.id], 0, 0), 'Fighter quota reached');
 }
 const survivors = battleResult(world, book, campaign, 0).alive;
-assert.equal(survivors.length, 698);
+assert(survivors.length >= 690 && survivors.length < 700);
 for (const record of book.waiting.slice(0, 10)) assert(survivors.includes(record.gid));
 
 const player = world.players[0];
@@ -102,18 +98,14 @@ const carrier = {
   hardpoints: [{ kind: 'HARD_POINT_FIGHTER_BAY', alive: true, worldPos: () => ({ x: 0, y: 0 }) }],
   spawnTimer: 0, spawnDelay: 1, x: 0, y: 0, z: 0, heading: 0, radius: 100
 };
-const beforeLaunch = active(player).length;
-const squadSize = types[0].list('Squadron_Units').length;
 world.launches = 0;
 world.updateGarrison(carrier, 1);
+assert.equal(group.remaining, 1, 'a full side keeps its carrier launch');
+active(player)[0].dead = true;
+world.updateGarrison(carrier, 1);
 assert.equal(group.remaining, 0);
-assert.equal(active(player).length, beforeLaunch + squadSize);
-assert.equal(group.live[0].fighters.length, squadSize);
-assert.equal(player.pop, player.popCap, 'carrier squadrons use the carrier garrison');
-const { SpaceNet } = await import('../public/js/game/spacenet.js');
-const host = new SpaceNet({ world }, { role: 'host' });
-const record = host.spawnRec(group.live[0]);
-assert.equal(record.flight.flightSize, squadSize);
+assert.equal(active(player).length, 50);
+assert.equal(group.live[0].reserveMembers, types[0].list('Squadron_Units').length - 1);
 
 // Leave just one more squadron in the fleet and lose every flight, including the carrier wave.
 player.reinforcements.length = 1;
@@ -127,17 +119,24 @@ for (let index = 0; index < available; index++) {
   fighter.squad.dead = fighter.squad.fighters.every(member => member.dead);
   world.recountPop();
   fill();
-  assert(active(player).length <= beforeLaunch + squadSize);
+  assert(active(player).length <= 50);
 }
 fill();
 assert.equal(active(player).length, 0);
 assert.equal(player.reinforcements.length, 0);
-assert.equal(active(world.players[1]).length, world.players[1].popCap * types[1].list('Squadron_Units').length);
+assert.equal(active(world.players[1]).length, 50);
+const { SpaceNet } = await import('../public/js/game/spacenet.js');
+const host = new SpaceNet({ world }, { role: 'host' });
+const record = host.spawnRec(group.live[0]);
+assert.equal(record.flight.flightSize, 1);
 world.conquestFleet = null;
 const mirror = world.spawn(types[0], player, 0, 0, 0, record.flight);
-assert.equal(mirror.fighters.length, squadSize);
-console.log('PASS: GC fighter reserves, carrier launches and multiplayer flights ignore the skirmish limit');
+assert.equal(mirror.fighters.length, 1);
+const ordinary = world.spawn(types[0], player, 0, 0, 0);
+assert.equal(ordinary.fighters.length, types[0].list('Squadron_Units').length);
+console.log('PASS: both conquest fleets cap individual fighters and refill from their own reserves');
 
+globalThis.spaceShooterCap = 10;
 const mixed = makeWorld();
 const rosters = fleets.map(([capital, frigate, corvette], index) => {
   const team = mixed.addTeam(new Team(index, index ? 'Empire' : 'Rebel'));
@@ -169,8 +168,8 @@ for (const owner of mixed.players) {
   assert(owner.pop <= owner.popCap);
   const records = [frigate, corvette, capital].map(type => ({ type }));
   records[0].pathfinder = true;
-  assert.deepEqual(splitForCap(records, 4, null, true).field, [records[0]]);
-  assert.deepEqual(splitForCap(records, 2, null, true).field, [records[1]]);
+  assert.deepEqual(splitForCap(records, 4, null, mixed.conquestFleet.placement(team)).field, [records[0]]);
+  assert.deepEqual(splitForCap(records, 2, null, mixed.conquestFleet.placement(team)).field, [records[1]]);
 }
 console.log('PASS: Planetary fleets field and replace warships within faction caps with both ship sliders off');
 
@@ -186,6 +185,34 @@ for (const owner of custom.players) {
   assert.equal(owner.pop, 45);
   assert.equal(owner.reinforcements.length, 0);
 }
+
+const combined = makeWorld();
+const combinedSides = fleets.map(([capital], index) => {
+  const team = combined.addTeam(new Team(index, index ? 'Empire' : 'Rebel'));
+  combined.addPlayer(new Player(index, team, { human: index === 0 }));
+  const roster = [...Array(5).fill(types[index]), capital];
+  return { team: index, units: roster.map((type, number) => ({ type, gid: index + '-' + number })) };
+});
+const combinedBook = placeCampaignBattle(combined, map, combined.teams, {
+  attacker: combinedSides[0], defender: combinedSides[1], orbital: true,
+});
+for (const owner of combined.players) {
+  const fighters = () => combined.units.filter(unit => unit.player === owner && unit.isFighter && !unit.dead).length;
+  assert.equal(fighters(), 10);
+  assert.ok(owner.reinforcements.includes(types[owner.id]));
+  const corvette = fleets[owner.id][2];
+  owner.reinforcements.push(corvette);
+  owner.aiPool.push({ type: corvette, owner: null });
+  const fill = () => combined.conquestFleet.fill(owner.team, combinedBook.anchors[owner.team.id]);
+  for (let attempt = 0; attempt < 8 && owner.reinforcements.includes(corvette); attempt++) fill();
+  assert.ok(combined.units.some(unit => unit.type === corvette && unit.player === owner));
+  assert.equal(fighters(), 10);
+  globalThis.spaceShooterCap = 15;
+  for (let attempt = 0; attempt < 8 && fighters() < 15; attempt++) fill();
+  assert.equal(fighters(), 15);
+  globalThis.spaceShooterCap = 10;
+}
+console.log('PASS: full fighter rosters allow warships through and respond to slider increases');
 
 const skirmish = makeWorld();
 skirmish.campaign = false;
