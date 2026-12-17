@@ -4258,7 +4258,8 @@ export class GalacticGame {
   updateStory(real) {
     if (!this.paused && (this.scriptPauseBypass || this.scriptClickAt)) this.endScriptPauseBypass();
     const recentClick = this.paused && !!this.scriptClickAt && performance.now() - this.scriptClickAt < 500,
-      storyTime = !this.paused && !this.storyMovie?.pausesMode ? real * this.rate : 0;
+      // The galaxy stops during the battle zoom. Keep servicing scripts so arrival events can register before tactical play.
+      storyTime = !this.paused && !this.battle && !this.storyMovie?.pausesMode ? real * this.rate : 0;
     this.story?.update(storyTime, recentClick, real);
     const trial = this.paused && this.scriptPauseBypass;
     if (trial) this.runScriptPauseBypass();
