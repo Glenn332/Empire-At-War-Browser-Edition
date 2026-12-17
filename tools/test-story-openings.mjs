@@ -5,6 +5,10 @@ import * as THREE from '../public/vendor/three/build/three.module.js';
 
 const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), [], { expansion: false });
 globalThis.fetch = async input => {
+  if (String(input).startsWith('api/find?q=')) {
+    const pattern = new RegExp(decodeURIComponent(String(input).slice(11)), 'i');
+    return Response.json([...archive.index.keys()].filter(name => pattern.test(name)));
+  }
   const key = archive.resolve(decodeURIComponent(String(input).replace(/^asset\//, '').split('?')[0]));
   return key ? new Response(new Uint8Array(archive.read(key))) : new Response(null, { status: 404 });
 };
@@ -149,3 +153,17 @@ function battle(map) {
   assert.equal(team.box.max, speed);
 }
 console.log('Story opening movement, heights and hyperspace passed');
+{
+  const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
+  const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
+  const { startAtMission } = await import('../public/js/game/storymissions.js');
+  const data = await loadCampaignData();
+  const galaxy = startingGalaxy(data, data.campaigns.get('FULL_STORY_CAMPAIGN_REBEL'));
+  const game = { galaxy, me: galaxy.active, setup: { difficulty: 'medium' }, scriptUI: { visibility() {}, enable() {}, text() {}, icon() {} } };
+  game.story = await GalacticStoryHost.create(game);
+  assert(await startAtMission(game, 'Mission_7'));
+  const heroes = game.story.objectIndex().byType;
+  assert.equal(heroes.get('DROIDS_TEAM')?.length, 1);
+  assert.equal(heroes.get('MON_MOTHMA_TEAM')?.length, 1);
+  assert(!heroes.has('HAN_SOLO_TEAM'));
+}

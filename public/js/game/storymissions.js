@@ -272,6 +272,34 @@ function handOver(story, triggered) {
   for (const e of fire) story.reward(e);
 }
 
+// A shortcut can restore just one of the heroes awarded together after the opening battle.
+// Keep the other members of that reward group available for later objectives, such as the Falcon rendezvous.
+function restoreOpeningHeroes(story, shortcuts, firstMission) {
+  const isGrant = event => !event.disabled && event.type === 'STORY_TRIGGER' && event.reward === 'SPAWN_HERO';
+  for (const shortcut of shortcuts) {
+    const opening = shortcut.plot.events.get(key(firstMission));
+    if (!opening) continue;
+    const restored = new Set(
+      [...shortcut.plot.events.values()].filter(event => event.completed && isGrant(event)).map(event => key(event.rewards[0]))
+    );
+    for (const activation of opening.dependents) {
+      if (activation.reward !== 'STORY_ELEMENT' || activation.completed) continue;
+      for (const plot of story.plots.values()) {
+        if (key(plot.name) !== key(activation.rewards[0] + '.xml') || key(plot.owner) !== key(shortcut.plot.owner)) continue;
+        for (const objective of plot.events.values()) {
+          if (objective.type !== 'STORY_FLAG' || objective.disabled) continue;
+          const grants = objective.dependents.filter(event => isGrant(event) && event.prereqs.length === 1 && event.prereqs[0].length === 1);
+          if (!grants.some(event => restored.has(key(event.rewards[0])))) continue;
+          for (const grant of grants) {
+            const hero = key(grant.rewards[0]);
+            if (!restored.has(hero) && !story.objectIndex().byType.has(hero)) story.reward(grant);
+          }
+        }
+      }
+    }
+  }
+}
+
 // Start the running campaign at one of its missions. Returns false when the campaign has no such way in.
 export async function startAtMission(game, event) {
   const story = game.story,
@@ -303,6 +331,7 @@ export async function startAtMission(game, event) {
   const direct = hits.flatMap(hit => (hit.dependents || []).filter(event => event.completed));
   if (!triggered.length) triggered.push(...direct);
   if (at > 0) handOver(story, [...new Set([...direct, ...triggered])]);
+  if (at > 0 && missions[0].event) restoreOpeningHeroes(story, hits, missions[0].event);
   if (at > 0) skipPassed(story, triggered);
   if (at > 0) openChapter(story, missions[at]);
   // An act's way in also runs what the acts before left open, down to their task lines. Those tasks belong to
