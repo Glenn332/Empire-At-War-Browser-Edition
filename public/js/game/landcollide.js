@@ -1714,7 +1714,9 @@ export function tickCollisions(W) {
             dy = b.y - a.y,
             d = Math.hypot(dx, dy),
             R = 1.3 * (radius(a) + radius(b));
-          if (d >= R || ca * dx + sa * dy < 0) continue;
+          // A script can teleport several units to the same marker. At zero separation
+          // there is no side to avoid, and a sideways push rotates with the unit.
+          if (d === 0 || d >= R || ca * dx + sa * dy < 0) continue;
           const side = -sa * dx + ca * dy > 0 ? -1 : 1,
             px = -sa * side,
             py = ca * side;

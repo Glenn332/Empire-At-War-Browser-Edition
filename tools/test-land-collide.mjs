@@ -335,3 +335,10 @@ for (const clash of [false, true]) {
 }
 
 console.log('ok land collisions');
+{
+  const world = makeWorld();
+  const pilots = Array.from({ length: 5 }, () => unitOf(world, 'Rebel_Pilot', 0, 1000, 1000));
+  for (const [index, pilot] of pilots.entries()) pilot.path = [{ x: 1400, y: 980 + index * 10 }];
+  tickCollisions(world);
+  for (const pilot of pilots) assert.ok(!pilot.ccPush, 'pilots sharing an entry marker can turn toward their destinations');
+}
