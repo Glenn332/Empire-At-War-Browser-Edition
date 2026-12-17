@@ -1,6 +1,6 @@
-import { retreatDestination } from './fleetretreat.js';
+import { retreatGround } from './fleetretreat.js';
 import { db, autoColors } from '../gamedata.js';
-import { snapshotGalaxy, enteredOrbit } from './galaxy.js';
+import { snapshotGalaxy } from './galaxy.js';
 import { carriedCompany, companySpaceForm } from './invasion.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { destroyPlanet } from './planetdestruction.js';
@@ -8,7 +8,6 @@ import { StoryFlags } from './storyflags.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { missionResult } from './galacticcorruption.js';
 import { defeatHeroStory } from './galacticbattleevents.js';
-import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
@@ -278,27 +277,6 @@ function refundType(game, type, owner) {
   const amount = type.num('Build_Cost_Credits', 0),
     adjust = game.ai?.controllers?.get(key(owner))?.adjustment?.credit ?? 1;
   if (amount > 0) adjustCredits(game.galaxy, owner, amount * adjust);
-}
-function retreatGround(game, p, owner, forced = false) {
-  const units = [];
-  for (const u of p.garrison)
-    if (!u.dead && u.owner === owner) {
-      const t = db.type(u.type.list('Company_Transport_Unit')[0]);
-      if (t) {
-        u.carries = u.type;
-        u.type = t;
-        units.push(u);
-      }
-    }
-  if (!units.length) return false;
-  p.garrison = p.garrison.filter(u => !units.includes(u));
-  const g = game.galaxy,
-    fleet = { owner, planet: p.index, units, path: [], dest: -1, leg: null, pos: null };
-  g.fleets.push(fleet);
-  enteredOrbit(p, owner, units);
-  const dest = retreatDestination(g, p, owner, true, forced);
-  if (dest !== p) orderMove(g, fleet, dest.index, null, 0, { free: true });
-  return true;
 }
 export function finishLinkedTactical(game, session, result) {
   const g = game.galaxy,
