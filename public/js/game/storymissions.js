@@ -300,6 +300,30 @@ function restoreOpeningHeroes(story, shortcuts, firstMission) {
   }
 }
 
+// A mission shortcut can open an act in place of its counter check. The next act still
+// expects the counter to have advanced normally. Also repair saves from that shortcut.
+export function restoreMissionCounters(story) {
+  if (!story) return;
+  for (const plot of story.plots.values()) {
+    for (const shortcut of plot.events.values()) {
+      if (!shortcut.completed || shortcut.type !== 'STORY_TRIGGER' || shortcut.prereqs.length || !SHORTCUT.test(key(shortcut.name))) continue;
+      for (const opening of shortcut.dependents) {
+        if (opening.type !== 'STORY_ELAPSED' || Number(opening.params[0]) !== 0 || opening.reward || opening.disabled) continue;
+        for (const names of opening.prereqs) {
+          if (names.length !== 1) continue;
+          const check = plot.events.get(key(names[0]));
+          if (check?.type !== 'STORY_FLAG' || check.reward || check.params[2] !== 'EQUAL_TO') continue;
+          const [name, value] = check.params;
+          const advances = [...plot.events.values()].filter(event => event.reward === 'INCREMENT_FLAG' && key(event.rewards[0]) === key(name));
+          if (advances.length !== 1 || Number(advances[0].rewards[1]) !== 1) continue;
+          const expected = Number(value) + (advances[0].completed ? 1 : 0);
+          if ((story.flags.get(name) ?? 0) < expected) story.flags.set(name, expected);
+        }
+      }
+    }
+  }
+}
+
 // Start the running campaign at one of its missions. Returns false when the campaign has no such way in.
 export async function startAtMission(game, event) {
   const story = game.story,
@@ -343,6 +367,7 @@ export async function startAtMission(game, event) {
   // The campaign's opening may already have queued its first linked mission while the story was set up. A later
   // mission replaces that opening, so the queued battle is dropped.
   if (at > 0 && opening && game.pendingLinkedTactical === opening) game.pendingLinkedTactical = null;
+  restoreMissionCounters(story);
   g.storyMission = event;
   return true;
 }

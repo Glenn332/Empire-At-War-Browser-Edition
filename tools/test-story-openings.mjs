@@ -173,7 +173,7 @@ console.log('Story opening movement, heights and hyperspace passed');
 {
   const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
   const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
-  const { startAtMission } = await import('../public/js/game/storymissions.js');
+  const { restoreMissionCounters, startAtMission } = await import('../public/js/game/storymissions.js');
   const data = await loadCampaignData();
   const galaxy = startingGalaxy(data, data.campaigns.get('FULL_STORY_CAMPAIGN_REBEL'));
   const game = { galaxy, me: galaxy.active, setup: { difficulty: 'medium' }, scriptUI: { visibility() {}, enable() {}, text() {}, icon() {} } };
@@ -183,4 +183,11 @@ console.log('Story opening movement, heights and hyperspace passed');
   assert.equal(heroes.get('DROIDS_TEAM')?.length, 1);
   assert.equal(heroes.get('MON_MOTHMA_TEAM')?.length, 1);
   assert(!heroes.has('HAN_SOLO_TEAM'));
+  assert.equal(game.story.flags.get('Rebel_Act_Counter'), 3);
+  game.story.flags.set('Rebel_A03M10_Win', 1);
+  for (let i = 0; i < 30; i++) game.story.update(1 / 30);
+  assert.equal(game.story.flags.get('Rebel_Act_Counter'), 4);
+  game.story.flags.set('Rebel_Act_Counter', 2);
+  restoreMissionCounters(game.story);
+  assert.equal(game.story.flags.get('Rebel_Act_Counter'), 4);
 }
