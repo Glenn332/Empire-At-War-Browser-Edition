@@ -849,6 +849,7 @@ export class Unit {
     this.speed = 0;
     this.roll = 0;
     this.dead = false;
+    this.retreated = false;
     this.selected = false;
     const beh = type.behaviors();
     this.revealsFiring = beh.has('REVEAL');
@@ -2207,6 +2208,7 @@ export class Squad {
     this.target = null;
     this.selected = false;
     this.dead = false;
+    this.retreated = false;
     this.carrier = null;
     this.scanTimer = simRandom();
     this.pop = spacePop(type);

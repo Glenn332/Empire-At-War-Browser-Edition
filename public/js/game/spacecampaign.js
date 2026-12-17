@@ -114,15 +114,7 @@ export function spaceRetreat(game, cb) {
     flightEnd: () => {
       w.retreatState = null;
     },
-    remove: (e, lost) => {
-      if (e.isSquad || e.fighters) {
-        e.dead = true;
-        if (!lost) e.retreated = true;
-        return;
-      }
-      if (!lost) e.retreated = true;
-      w.removeUnit(e);
-    },
+    remove: (entity, lost) => finishRetreatFlight(w, entity, lost),
     // A finished retreat clears a story's hold on victory (ENABLE_VICTORY 0) before the other side wins, as the original
     // does: AotR's Endor (Empire) holds victory all battle and ends with the Empire retreating.
     end: enemy => {
@@ -135,6 +127,14 @@ export function spaceRetreat(game, cb) {
     },
     show: (...a) => game.retreatLine?.(...a)
   }));
+}
+
+// Both scripted jumps and player retreats remove the ship from combat. Only a
+// loss should remove its campaign record when the battle ends.
+function finishRetreatFlight(world, entity, lost) {
+  if (!lost) entity.retreated = true;
+  if (entity.isSquad || entity.fighters) entity.dead = true;
+  else world.removeUnit(entity);
 }
 
 export function startCinematicRetreat(game, id, seconds) {
@@ -177,8 +177,7 @@ export function stepCinematicJumps(game, dt) {
     j.left -= dt * 30;
     if (j.left <= 0) {
       j.done = true;
-      if (e.isSquad || e.fighters) e.dead = true;
-      else w.removeUnit(e);
+      finishRetreatFlight(w, e, false);
     }
   }
   game.cinematicJumps = jumps.filter(j => !j.done);
