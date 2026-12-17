@@ -8,7 +8,7 @@ import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink, cleanN
 
 import { LOBBY, SITE } from '../deploy.js';
 import { channel } from './galacticmpbattle.js';
-import { advancedOptions, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { advancedOptions, battlefrontLayout, battlefrontLists, fillMapLists, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
@@ -214,25 +214,6 @@ export const GAME_TYPES = [
     about: 'Command land and space forces in one RTS match. Switch fronts independently while both battles continue.'
   }
 ];
-const battlefrontLists = [
-  { id: 'IDC_PLANETARY_PAIR_LIST', variant: 'orbital' },
-  { id: 'IDC_STAGING_MAP_LIST', variant: 'land' },
-  { id: 'IDC_PLANETARY_SPACE_LIST', variant: 'space' }
-];
-
-function battlefrontLayout(dialog) {
-  const list = dialog?.controls.find(control => control.id === 'IDC_STAGING_MAP_LIST');
-  if (!list) return {};
-  const height = Math.floor((list.h - 8) / 3);
-  const controls = battlefrontLists.map(({ id }, index) => ({
-    ...list, id, y: list.y + index * (height + 4), h: height
-  }));
-  return {
-    adjust: control => control.id === list.id ? { ...control, y: control.y + height + 4, h: height } : control,
-    extra: controls.filter(control => control.id !== list.id)
-  };
-}
-
 // Keep the existing lobby type identifiers so saved lobby preferences and listings still work.
 export function planetaryMapPicker(dialog, settings, official, custom, changed) {
   const battlefront = settings.type === 'planetary';
@@ -250,35 +231,11 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     const selected = rows.find(matches) || rows[0];
     const different = selected && !matches(selected);
     choose(selected);
-    const pickers = new Map();
-    const revealPair = row => {
-      if (!row?.spaceMap) return;
-      pickers.get('land')?.reveal('land:' + row.file);
-      pickers.get('space')?.reveal('space:' + row.spaceMap);
-    };
-    let filling = true;
-    for (const { id, variant } of lists) {
-      const list = dialog.ctl(id);
-      list.classList.toggle('battlefront-maps', battlefront);
-      const picker = dialog.list(id, rows.filter(row => row.variant === variant), row => {
-        if (filling) return;
-        revealPair(row);
-        if (matches(row)) return;
-        // Switching fronts keeps the other lists at their current scroll positions.
-        for (const other of lists) {
-          if (other.id !== id) dialog.ctl(other.id).querySelector('.sel')?.classList.remove('sel');
-        }
-        choose(row);
-        changed();
-      });
-      pickers.set(variant, picker);
-      if (selected?.variant === variant) {
-        picker.select(selected.key);
-        list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
-      }
-    }
-    filling = false;
-    revealPair(selected);
+    fillMapLists(dialog, lists, rows, selected?.key, row => {
+      if (matches(row)) return;
+      choose(row);
+      changed();
+    });
     if (!initial && different) changed();
   };
   dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);

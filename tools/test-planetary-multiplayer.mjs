@@ -7,7 +7,7 @@ import { SpaceOverlord } from '../public/js/game/spaceoverlord.js';
 import { OrbitMapControls } from '../public/js/game/orbitmapcontrols.js';
 import { channel } from '../public/js/game/galacticmpbattle.js';
 import { GAME_TYPES, planetaryMapPicker } from '../public/js/game/multiplayer.js';
-import { planetaryPairs, skirmishMapRows } from '../public/js/game/lobby.js';
+import { battlefrontLayout, fillMapLists, planetaryPairs, skirmishLists, skirmishMapRows } from '../public/js/game/lobby.js';
 import { db } from '../public/js/gamedata.js';
 import { skirmishMaps } from '../public/js/ted.js';
 
@@ -55,6 +55,25 @@ assert.deepEqual([...pairs], [['desert.ted', 'orbit.ted']]);
 assert.equal(planetaryPairs(custom, official).size, 0);
 const solo = skirmishMapRows('orbitalRTS', official, pairs);
 assert.deepEqual(solo.map(row => [row.file, row.spaceMap]), [['desert.ted', 'orbit.ted']]);
+// Solo can change game type without reopening the dialog. Keep the original map list intact.
+{
+  const original = { id: 'IDC_STAGING_MAP_LIST', y: 150, h: 209 };
+  const layout = battlefrontLayout({ controls: [original] }, skirmishLists);
+  assert.deepEqual(layout.extra.map(control => [control.y, control.h]), [[150, 67], [221, 67], [292, 67]]);
+  assert.ok(layout.extra.every(control => control.id !== original.id));
+  const rows = skirmishMapRows('battlefront', official, pairs);
+  const picks = [];
+  fillMapLists(dialog, skirmishLists, rows, 'orbital:desert.ted', row => picks.push(row.key));
+  assert.deepEqual(picks, []);
+  assert.equal(lists.get('IDC_PLANETARY_LAND_LIST').revealed, 'land:desert.ted');
+  assert.equal(lists.get('IDC_PLANETARY_SPACE_LIST').revealed, 'space:orbit.ted');
+  for (const { id, variant } of skirmishLists) {
+    const list = lists.get(id);
+    assert.ok(list.rows.every(row => row.variant === variant));
+    list.select(list.rows[0].key);
+  }
+  assert.equal(picks.length, 3);
+}
 for (const type of ['planetary', 'planetaryRTS']) {
   lists.clear();
   const settings = { type };
