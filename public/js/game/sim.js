@@ -546,6 +546,11 @@ function shotDamage(proj, override) {
   return blast > 0 && proj.num('Projectile_Blast_Area_Range', 0) > 0 ? blast : 0;
 }
 
+// Some models have their entire collision mesh above the placement point.
+function rangedTargetHeight(target) {
+  return target.z + (target.rangedTargetZ || 0);
+}
+
 function impactDetail(name) {
   const type = db.type(name);
   return type?.bool('Is_Decoration') ? type.num('No_Particle_Below_Detail_Level', 0) : -1;
@@ -861,6 +866,7 @@ export class Unit {
     this.asteroidDamage = beh.has('ASTEROID_FIELD_DAMAGE') && ASTEROID_LAYERS.has(this.layer);
     this.underConstruction = beh.has('TACTICAL_UNDER_CONSTRUCTION');
     this.selectable = beh.has('SELECTABLE') || this.isPad || type.has('Tactical_Buildable_Objects_Multiplayer');
+    this.rangedTargetZ = type.num('Ranged_Target_Z_Adjust', 0);
     this.targetableUnit = !this.isPad && type.bool('Collidable_By_Projectile_Living', !this.isPad) && type.bool('Is_Valid_Target', true);
     this.sizeClass = sizeClass(type);
     this.scale = type.num('Scale_Factor', 1) * craftScaleFor(world, type);
@@ -3751,6 +3757,12 @@ export class World {
     this.removeUnit(u);
     if (u.mapIndex !== undefined && !u.squad) this.mapGone.add(u.mapIndex);
     this.respawnLater(u);
+    const projectiles = (u.type._deathProjectiles ??= u.type.list('Death_Projectiles'));
+    if (projectiles.length) {
+      const projectile = db.type(projectiles[Math.floor(simRandom() * projectiles.length)]);
+      if (projectile && projectile.num('Projectile_Blast_Area_Range', 0) > 0)
+        this.detonate(projectile, u.player, u.x, u.y, rangedTargetHeight(u));
+    }
     for (const pick of survivorPicks(u.type)) {
       const a = simRandom() * Math.PI * 2,
         d = (u.hitRadius > 0 ? u.hitRadius : 20) + 20;
@@ -6110,7 +6122,7 @@ export class World {
     if (!(speed > 0)) return;
     if (!targetHp && target.hpDriven) targetHp = this.pickHardpoint(target, x, y, shooter);
     const cat = categoryOf(proj),
-      tp = targetHp ? targetHp.worldPos(_p2) : { x: target.x, y: target.y, z: target.z };
+      tp = targetHp ? targetHp.worldPos(_p2) : { x: target.x, y: target.y, z: rangedTargetHeight(target) };
     let lead = leadOf(_p3, x, y, z, target, tp.x, tp.y, tp.z, speed);
     if (
       lead &&
@@ -6418,10 +6430,14 @@ export class World {
   }
 
   blastHit(o, amount, hp, delay, damageType, owner, from, shields, hull, proj) {
+    const damageDelay = proj ? (proj._damageDelay ??= proj.num('Projectile_Damage_Delay_Secs', 0)) : 0;
+    if (damageDelay > 0) delay = damageDelay * (0.25 + 0.75 * simRandom());
     if (delay > 0) {
-      const kind = proj.str('Internal_Damage_Type').trim() || 'Damage_Normal';
+      const options = damageDelay > 0
+        ? { damageType, hp, attacker: owner, from, shields, hull, proj }
+        : { damageType: proj.str('Internal_Damage_Type').trim() || 'Damage_Normal' };
       this.delayed(delay, o.x, o.y, o.z, () => {
-        if (!o.dead) this.damage(o, amount, { damageType: kind, x: o.x, y: o.y, z: o.z });
+        if (!o.dead) this.damage(o, amount, { ...options, x: o.x, y: o.y, z: o.z });
       });
       return;
     }
@@ -6681,7 +6697,7 @@ export class World {
             const tp =
               p.targetHp && p.targetHp.alive && p.targetHp.unit === tt
                 ? p.targetHp.worldPos(_p)
-                : ((_p.x = tt.x), (_p.y = tt.y), (_p.z = tt.z), _p);
+                : ((_p.x = tt.x), (_p.y = tt.y), (_p.z = rangedTargetHeight(tt)), _p);
             let gx = tp.x,
               gy = tp.y,
               gz = tp.z;
@@ -8330,7 +8346,7 @@ export class World {
     if ((weapon.forward ??= fighter.type.bool('Fires_Forward'))) return true;
     const speed = weapon.proj.num('Max_Speed', 20) * LOGIC_FPS;
     if (!(speed > 0)) return false;
-    const lead = leadOf(_p3, fighter.x, fighter.y, fighter.z, target, target.x, target.y, target.z || 0, speed);
+    const lead = leadOf(_p3, fighter.x, fighter.y, fighter.z, target, target.x, target.y, rangedTargetHeight(target) || 0, speed);
     if (!lead || (!lead.x && !lead.y && !lead.z)) return false;
     const cone = this.fireConeOf(fighter);
     return this.inConeFrom(fighter, fighter.x, fighter.y, fighter.z, lead.x, lead.y, lead.z, cone.yaw, cone.pitch, Infinity);
