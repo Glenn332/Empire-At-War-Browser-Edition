@@ -14,13 +14,13 @@ const FLAGS = [
   ['invulnerable', 'inv'],
   ['holdFire', 'hf'],
   ['suspended', 'sus'],
-  ['scriptHidden', 'hid'],
-  ['scriptNoAI', 'nai']
+  ['scriptHidden', 'hid']
 ];
 
 export function scriptFlags(u, time = 0, keepHidden = true) {
   const o = {};
   for (const [k, s] of FLAGS) if (u[k] && (keepHidden || s !== 'hid')) o[s] = 1;
+  if (u.scriptNoAI !== undefined) o.nai = Number(u.scriptNoAI);
   if (u.noGarrison !== undefined) o.noGarrison = u.noGarrison;
   if (u.scriptSelectable === false) o.sel = 0;
   // JSON writes Infinity as null
@@ -32,7 +32,7 @@ export function applyScriptFlags(u, o) {
   if (!u || !o) return;
   for (const [k, s] of FLAGS) if (o[s]) u[k] = true;
   if (o.noGarrison !== undefined) u.noGarrison = o.noGarrison;
-  if (o.nai) u.noAI = true;
+  if (o.nai !== undefined) u.noAI = u.scriptNoAI = !!o.nai;
   if (o.sel === 0) u.selectable = u.scriptSelectable = false;
   if (o.invU !== undefined) u.invulnUntil = o.invU === 'inf' ? Infinity : +o.invU || 0;
 }

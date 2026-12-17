@@ -5,7 +5,7 @@ import { loadGameData, db } from '../gamedata.js';
 import { useEdition } from '../edition.js';
 import { setTacticalRules } from './tacticalrules.js';
 import { loadSuperLaserAnimations } from './tacticalsuperweapon.js';
-import { loadMap } from '../ted.js';
+import { applyMapAI, loadMap } from '../ted.js';
 import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
 import { unitDetail } from './desyncreport.js';
@@ -225,6 +225,7 @@ async function setUp(m, events) {
     u.roll = x.roll;
     u.pitch = x.pitch;
     u.mapIndex = x.mapIndex;
+    applyMapAI(u, map.objects[x.mapIndex]);
     u.syncObj?.();
     w.mapObjects.set(x.mapIndex, [u]);
   }

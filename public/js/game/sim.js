@@ -9,6 +9,7 @@ import { ProjectileMods } from './projectilemods.js';
 import { survivorPicks } from './survivors.js';
 import { unitTeamColor } from './teamcolor.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { applyMapAI } from '../ted.js';
 import { ARMOR_REDUCED_HIT, db, spawnList, SPAWN_TIERS, particleFile } from '../gamedata.js';
 import { Pathfinder, layerMask, ASTEROID_LAYERS } from './pathfind.js';
 import { prioritySet, priorityOf, setOf } from './priorities.js';
@@ -350,6 +351,7 @@ export const isSquadronType = t => t.has('Squadron_Units');
 // A TED already includes the space layer in its world coordinates. A standalone fighter
 // uses a squad wrapper for orders but has no formation height to add to its map position.
 export function placeMapShip(entity, placement, tilt = null) {
+  applyMapAI(entity, placement);
   const height = placement.pos[2];
   if (entity.isSquad) {
     if (isSquadronType(entity.type)) return;

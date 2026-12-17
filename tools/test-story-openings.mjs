@@ -14,7 +14,7 @@ globalThis.fetch = async input => {
 };
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
-const { loadMap } = await import('../public/js/ted.js');
+const { applyMapAI, loadMap } = await import('../public/js/ted.js');
 const { preloadModels } = await import('../public/js/model.js');
 const { World, Team, Player, placeMapShip, modelsForType } = await import('../public/js/game/sim.js');
 const { orderMove } = await import('../public/js/game/orders.js');
@@ -29,6 +29,23 @@ function scriptHost(world, land = false) {
     cmd: land ? LandScripts.prototype.cmd.call({ game: { world } }) : {},
     plans: { block: until => ({ until }) }
   });
+}
+
+{
+  const carida = await loadMap('RM09_Lost_and_Found.ted');
+  const guards = carida.objects.filter(placement => placement.hint === 'guards');
+  assert(guards.length && guards.every(placement => placement.allowAI === false));
+  const guard = {};
+  applyMapAI(guard, guards[0]);
+  assert.equal(guard.noAI, true);
+  const { scriptFlags, applyScriptFlags } = await import('../public/js/game/tacticalsave.js');
+  const restored = {};
+  applyScriptFlags(restored, scriptFlags(guard));
+  assert.equal(restored.noAI, true);
+  guard.noAI = guard.scriptNoAI = false;
+  applyScriptFlags(restored, scriptFlags(guard));
+  applyMapAI(restored, guards[0]);
+  assert.equal(restored.noAI, false, 'A saved script override takes precedence over the map');
 }
 
 const corellia = await loadMap('RM07A_RESCUE_FALCON.TED');

@@ -11,7 +11,7 @@ import { landImpact } from './landimpact.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { Sandbox, landSandboxWorld } from './sandbox.js';
-import { loadMap, startEnvironment } from '../ted.js';
+import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
@@ -1057,6 +1057,7 @@ export class LandGame {
               }
               // scripts hold a map structure by its squad, like any other land object (hull, damage, owner)
               const q = u.squad || u;
+              applyMapAI(q, o);
               world.mapObjects.set(mapIndex, [q]);
               u.mapIndex = q.mapIndex = mapIndex;
             }
@@ -1072,6 +1073,7 @@ export class LandGame {
               if (!o.type.has('Company_Units') && !beh(o.type).has('TEAM')) for (const m of q.mates || [q]) m.loose = true;
               world.mapObjects.set(mapIndex, q.mates || [q]);
               for (const squad of q.mates || [q]) {
+                applyMapAI(squad, o);
                 squad.mapIndex = mapIndex;
                 for (const member of squad.members) applyMapGarrison(member, o);
               }
@@ -1099,6 +1101,7 @@ export class LandGame {
             if (placed) {
               startHealth([placed], o);
               const q = placed.squad || placed;
+              applyMapAI(q, o);
               world.mapObjects.set(mapIndex, [q]);
               placed.mapIndex = q.mapIndex = mapIndex;
             } else await this.addProp(o, side, mapIndex);
@@ -2129,6 +2132,7 @@ export class LandGame {
       if (!squad || record.mapIndex === undefined) continue;
       squad.mapIndex = record.mapIndex;
       squad.loose = record.loose;
+      applyMapAI(squad, this.map.objects[record.mapIndex]);
       if (!w.mapObjects.has(record.mapIndex)) w.mapObjects.set(record.mapIndex, []);
       w.mapObjects.get(record.mapIndex).push(squad);
     }

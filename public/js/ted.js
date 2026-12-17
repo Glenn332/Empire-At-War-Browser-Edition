@@ -2,6 +2,11 @@ import { ChunkReader, fetchBinary, fetchHead, findFiles } from './vfs.js';
 import { db } from './gamedata.js';
 import { loadTextureCanvas, decodeTGA } from './dds.js';
 
+// The map can reserve squads for patrols and other scripted orders. Prevent_AI_Usage can change this later.
+export function applyMapAI(unit, placement) {
+  if (placement?.allowAI === false && unit.scriptNoAI === undefined) unit.noAI = unit.scriptNoAI = true;
+}
+
 export function parseMapMarkerHeader(buffer) {
   const r = new ChunkReader(buffer),
     markers = [];
@@ -501,6 +506,7 @@ function parseObject(r, c) {
         else if (k.type === 3) o.health = r.f32(k.start);
         else if (k.type === 4) o.pos = r.vec(k.start, 3);
         else if (k.type === 5) o.rot = r.vec(k.start, 3);
+        else if (k.type === 40 && k.size) o.allowAI = r.dv.getUint8(k.start) !== 0;
         else if (k.type === 41 && k.size) o.garrisonSpawn = r.dv.getUint8(k.start) !== 0;
       }
       o.type = db.typesByCrc.get(o.crc) || null;
