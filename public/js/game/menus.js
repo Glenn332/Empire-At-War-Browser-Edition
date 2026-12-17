@@ -200,7 +200,7 @@ export class Menus {
     if (!this.pauseHeld) return;
     this.pauseHeld = false;
     if (this.game.pauseGalactic) this.game.pauseGalactic(false);
-    else this.game.paused = this.wasPaused;
+    else if (!this.game.lock) this.game.paused = this.wasPaused;
     this.game.setUIPause?.('menu', false);
   }
 

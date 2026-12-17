@@ -278,7 +278,11 @@ export class MpBattles {
           name: game.playerName?.(game.me) || 'Host',
           spectator: b.spectator
         };
-      else if (b.local) b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators };
+      else if (b.local) {
+        // A co-op side has a combined display name. Keep the individual host name for pause notices.
+        const hostName = game.setup.players.find(player => player.human && player.peer === 0)?.name;
+        b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
+      }
     }
     this.current = b;
   }

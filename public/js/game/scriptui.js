@@ -79,6 +79,7 @@ export class ScriptUI {
       el.addEventListener('click', () => {
         if (!this.forcedNativeDepth && !el.disabled && !el.classList.contains('dis')) {
           if (game.paused && String(name).toUpperCase() !== 'B_PLAY_PAUSE') game.scriptClickAt = performance.now();
+          if (game.net && name === 'B_PLAY_PAUSE') return;
           if (game.net) game.order({ c: 'ui', name, native: true });
           else game.story?.clickGUI(name);
         }
@@ -344,6 +345,12 @@ export class ScriptUI {
     // another player is checked against that alone and runs the same everywhere
     if (!c || (!forced && ((!net && !s.visible) || !s.enabled))) return false;
     if (!forced && !net && this.game.paused && key !== 'B_PLAY_PAUSE') this.game.scriptClickAt = performance.now();
+    // Only local player input can request a shared pause. A script or a relayed click cannot press it for the host.
+    if (this.game.net && key === 'B_PLAY_PAUSE') return false;
+    if (this.game.net && key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) {
+      if (!forced && !net) this.game.setUserPaused(false);
+      return true;
+    }
     const own = !forced && !net && this.handlers?.get(key);
     if (own) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
