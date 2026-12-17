@@ -35,3 +35,19 @@ assert.equal(R.padCost(both, 'Scaled'), camp);
 db.faction = real;
 R.setTacticalRules({ campaign: false });
 console.log('ok', both.name, mp, camp);
+const { LandWorld } = await import('../public/js/game/land.js');
+const { World } = await import('../public/js/game/sim.js');
+for (const linked of [true, false]) {
+  const tacticalRules = R.setTacticalRules({ campaign: true, linked });
+  const stronger = { bit: 1 }, weaker = { bit: 2 };
+  const units = [{ side: 0, player: { team: stronger }, type: { num: () => 100 } }];
+  const land = { tacticalRules, units, time: 600, team: [0, 1], revealUntil: [0, 0] };
+  LandWorld.prototype.checkOverrun.call(land);
+  assert.equal(land.revealUntil[0], linked ? 0 : Infinity, 'linked ground missions keep the fog');
+  const space = {
+    tacticalRules, units, campaign: true, fog: true, overrunFrame: 18000,
+    overrunSides: [stronger, weaker], fogLifted: 0, updateVisibility() {}, onEvent() {}
+  };
+  World.prototype.checkOverrun.call(space);
+  assert.equal(space.fogLifted, linked ? 0 : 1, 'linked space missions keep the fog');
+}

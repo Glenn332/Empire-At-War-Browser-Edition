@@ -547,7 +547,12 @@ class Game {
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.sandbox;
     world.campaign = !!this.setup.campaign;
-    world.tacticalRules = setTacticalRules({ campaign: !!this.setup.campaign, skirmish: !!this.setup.campaign?.skirmishRules, corrupted: (this.setup.campaign?.corruption ?? -1) !== -1 });
+    world.tacticalRules = setTacticalRules({
+      campaign: !!this.setup.campaign,
+      linked: !!(this.setup.linkedTactical || this.setup.campaign?.linked),
+      skirmish: !!this.setup.campaign?.skirmishRules,
+      corrupted: (this.setup.campaign?.corruption ?? -1) !== -1
+    });
     await installTacticalBattle(this);
     if (this.mirrorCampaign) {
       // The battle thread runs the superweapons; a press of the page's button goes to it as a command.

@@ -4025,6 +4025,7 @@ export class World {
   }
 
   checkOverrun() {
+    if (this.tacticalRules?.linked) return;
     const sides = this.overrunSides,
       C = db.constants,
       multiple = parseFloat(C.str('Tactical_Overrun_Multiple')) || 0;

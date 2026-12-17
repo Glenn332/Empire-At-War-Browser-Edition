@@ -865,7 +865,12 @@ export class LandGame {
     world.campaign = !!setup.campaign;
     world.campaignSides = setup.campaign?.attacker && setup.campaign?.defender ? { attacker: setup.campaign.attacker.side, defender: setup.campaign.defender.side } : null;
     world.landControl = setup.type === 'control';
-    world.tacticalRules = setTacticalRules({ campaign: !!setup.campaign, skirmish: !!setup.campaign?.skirmishRules, corrupted: (setup.campaign?.corruption ?? -1) !== -1 });
+    world.tacticalRules = setTacticalRules({
+      campaign: !!setup.campaign,
+      linked: !!(setup.linkedTactical || setup.campaign?.linked),
+      skirmish: !!setup.campaign?.skirmishRules,
+      corrupted: (setup.campaign?.corruption ?? -1) !== -1
+    });
     world.playerSides = this.players.length;
     world.clearShots = !setup.net;
     world.fowOn = setup.fog !== false;

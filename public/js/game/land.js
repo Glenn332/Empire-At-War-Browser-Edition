@@ -9677,6 +9677,7 @@ export class LandWorld {
   }
 
   checkOverrun() {
+    if (this.tacticalRules?.linked) return;
     const C = db.constants,
       multiple = parseFloat(C.str('Tactical_Overrun_Multiple')) || 0,
       teams = [...new Set(this.team)];
