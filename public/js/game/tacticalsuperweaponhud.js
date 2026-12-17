@@ -111,7 +111,7 @@ export class TacticalSuperweaponHUD {
     button.classList.toggle('dis', !r || r.state !== 4 || !manager.eligible() || this.clicked);
     const tips = c?.all('Tooltip_Text').flatMap(n => n.text.trim().split(/\s+/)) || [];
     button.title = db.t(tips[this.clicked ? 2 : r?.state === 4 ? 1 : 0] || '');
-    const max = unit ? Math.fround(unit.type.num('Max_Speed', 0) * (unit.bonus?.speed ?? 1) * (unit.mods?.speed ?? 1)) : 0;
+    const max = r?.speedLimit || 0;
     const show =
       visible && !this.clicked && !!r?.target && !r.target.dead && (r.state === 4 || (r.state === 3 && r.speed === max && max > 0));
     this.timer.hidden = !show || !this.timerPoint;

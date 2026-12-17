@@ -40,9 +40,11 @@ const there = r => r.ok && r.status !== 204;
 
 const base = () => globalThis.SWR_BASE || '';
 
-const GAME = expansion() ? '' : 'game=eaw';
+// The battle worker receives its edition after imports, before its first asset request.
+const pageEdition = typeof window !== 'undefined' ? expansion() : null;
+const gameQuery = (prefix = '') => (pageEdition ?? expansion()) ? '' : prefix + 'game=eaw';
 function url(path, language) {
-  const q = [language === undefined ? '' : 'language=' + language, GAME].filter(Boolean).join('&');
+  const q = [language === undefined ? '' : 'language=' + language, gameQuery()].filter(Boolean).join('&');
   return base() + 'asset/' + String(path).replace(/[\\/]+/g, '/').split('/').map(encodeURIComponent).join('/') + (q ? '?' + q : '');
 }
 
@@ -202,7 +204,7 @@ export async function modInfo(path) {
   const o = await overlay,
     mine = o ? await o.infoFor(keyOf(path)) : undefined;
   if (mine !== undefined) return mine;
-  const r = await fetch(base() + 'api/modinfo?key=' + encodeURIComponent(keyOf(path)) + (GAME ? '&' + GAME : '')).catch(() => null);
+  const r = await fetch(base() + 'api/modinfo?key=' + encodeURIComponent(keyOf(path)) + gameQuery('&')).catch(() => null);
   return r && there(r) ? r.json().catch(() => null) : null;
 }
 export const modRank = path => overlay.then(o => (o ? o.rank(keyOf(path)) : -1));
@@ -211,7 +213,7 @@ export const fromInstall = () => overlay.then(o => !!(o && o.whole));
 export async function findFiles(regex) {
   const o = await overlay;
   if (o && o.whole) return o.find(regex, []);
-  const list = await fetch(base() + 'api/find?q=' + encodeURIComponent(regex) + (GAME ? '&' + GAME : '')).then(r => r.json());
+  const list = await fetch(base() + 'api/find?q=' + encodeURIComponent(regex) + gameQuery('&')).then(r => r.json());
   return o ? o.find(regex, list) : list;
 }
 

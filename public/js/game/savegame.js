@@ -215,6 +215,7 @@ function spaceSnapshot(game, name) {
       f: s.fighters.map(body)
     };
     if (s.mapIndex !== undefined) o.m = s.mapIndex;
+    if (s.flightHeight !== undefined) o.flightHeight = s.flightHeight;
     if (s.alone) o.alone = 1;
     const fl = scriptFlags(s);
     if (fl) o.fl = fl;
@@ -546,6 +547,7 @@ export function restore(game, save) {
     if (e.isSquad && o.m !== undefined) {
       // a squadron the map placed keeps its place, so the mission's Find_Hint still finds it
       e.mapIndex = o.m;
+      e.flightHeight = o.flightHeight;
       w.mapObjects?.set(o.m, [e]);
     }
     if (e.isSquad) {

@@ -345,6 +345,22 @@ export const buildCost = (t, faction = null) =>
     : t.num('Build_Cost_Credits', 0);
 export const buildTime = t => t.num('Tactical_Build_Time_Seconds', t.num('Build_Time_Seconds', 10));
 export const isSquadronType = t => t.has('Squadron_Units');
+
+// A TED already includes the space layer in its world coordinates. A standalone fighter
+// uses a squad wrapper for orders but has no formation height to add to its map position.
+export function placeMapShip(entity, placement, tilt = null) {
+  const height = placement.pos[2];
+  if (entity.isSquad) {
+    if (isSquadronType(entity.type)) return;
+    entity.flightHeight = height;
+  }
+  const ship = entity.isSquad ? entity.fighters[0] : entity;
+  if (!ship) return;
+  ship.z = height;
+  tilt?.(ship, placement);
+  ship.syncObj();
+}
+
 export const isCompanyType = t => t.has('Company_Units');
 export function companySpaceUnits(type) {
   const out = [];
@@ -2171,6 +2187,8 @@ export class Squad {
     this.id = nextId++;
     this.type = type;
     this.unitName = unitNameFor(type);
+    this.mapIndex = undefined;
+    this.flightHeight = undefined;
     this.teamOf = teamLeaderType(type);
     this.teamType = squadronTeam(type);
     this.player = player;
@@ -2735,9 +2753,12 @@ export class World {
     }
   }
 
-  startHyperspace(e) {
+  startHyperspace(e, delayFrames = null) {
+    const cinematic = delayFrames !== null;
+    const startFrame = cinematic ? 25 - Math.max(0, Math.round(delayFrames)) : 0;
     for (const u of e.isSquad ? e.fighters : [e]) {
-      u.hyper = { f: 0, tx: u.x, ty: u.y, h: u.heading, shown: false };
+      u.hyper = { f: startFrame, tx: u.x, ty: u.y, h: u.heading, shown: false, resumes: cinematic };
+      if (cinematic) u.scriptHidden = false;
       u.x -= Math.cos(u.heading) * HYPER.far;
       u.y -= Math.sin(u.heading) * HYPER.far;
       u.syncObj();
@@ -2745,7 +2766,7 @@ export class World {
       u.obj.updateMatrix();
     }
     if (e.isSquad) {
-      e.hyper = HYPER.frames / LOGIC_FPS;
+      e.hyper = (HYPER.frames - startFrame) / LOGIC_FPS;
       e.alone = true;
     }
     this.elevateVulnerability(e);
@@ -4032,8 +4053,10 @@ export class World {
 
   updateHyper(u, dt) {
     const h = u.hyper;
-    if (this.holdHyperspace) return;
+    // A mission can bring one ship in while the arriving fleet waits for Resume_Hyperspace_In.
+    if (this.holdHyperspace && !h.resumes) return;
     h.f += dt * LOGIC_FPS;
+    if (h.f < 0) return;
     if (h.f >= HYPER.frames) {
       u.x = h.tx;
       u.y = h.ty;
@@ -8213,7 +8236,9 @@ export class World {
     // weave and make passes instead of hanging still.
     if (low > 0 && want < low) want = low;
     st.mode = tgt ? 'attack' : 'form';
-    const gzDefault = gz !== gz ? u.type.num('Layer_Z_Adjust', 0) + 35 + (u.squad && u.squad.stacked && u.slot ? u.slot.z : (u.id * 37) % 50) : gz;
+    const gzDefault = Number.isNaN(gz)
+      ? u.squad?.flightHeight ?? (u.type.num('Layer_Z_Adjust', 0) + 35 + (u.squad?.stacked && u.slot ? u.slot.z : (u.id * 37) % 50))
+      : gz;
     let wantIfHit = NaN;
     if (low > 0) {
       const o = s && s.order;

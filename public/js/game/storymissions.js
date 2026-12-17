@@ -227,6 +227,18 @@ function openChapter(story, mission) {
   // An earlier mission's chapter still on its way does not open, and what it opened already leaves the list. The
   // act's opening that leads up to it keeps running: it also sets the tech level and reveals the act's planets.
   for (const e of early) if (!e.completed) e.disabled = true;
+  // Some shortcuts open the chapter directly, bypassing the previous briefing.
+  // Reveal the planets normally unlocked alongside it so their orders become active.
+  for (const chapter of mine) {
+    if (!chapter.completed || chapter.prereqs.length !== 1 || chapter.prereqs[0].length !== 1) continue;
+    const previous = chapter.plot.events.get(key(chapter.prereqs[0][0]));
+    if (!previous || previous.completed) continue;
+    const reveals = previous.dependents.filter(event =>
+      !event.completed && event.type === 'STORY_TRIGGER' && event.reward === 'REVEAL_PLANET' &&
+      event.prereqs.some(group => group.length === 1 && key(group[0]) === key(previous.name))
+    );
+    if (reveals.length) story.fireLevels(reveals, true);
+  }
   const names = new Set(early.map(e => e.name));
   for (let i = story.storyGoals.length - 1; i >= 0; i--) if (names.has(story.storyGoals[i].eventName)) story.storyGoals.splice(i, 1);
   if (mine.length && !mine.some(e => e.completed) && !coming.size) story.fireLevels([mine[0]], true);
@@ -285,11 +297,12 @@ export async function startAtMission(game, event) {
   const opening = game.pendingLinkedTactical;
   story.triggeredEvents = [];
   story.fireLevels(hits, true);
-  let triggered = story.triggeredEvents;
+  const triggered = story.triggeredEvents;
   story.triggeredEvents = null;
   // an act's way in triggers nothing by name: what it started are the events waiting on it
-  if (!triggered.length) triggered = hits.flatMap(h => (h.dependents || []).filter(d => d.completed));
-  if (at > 0) handOver(story, triggered);
+  const direct = hits.flatMap(hit => (hit.dependents || []).filter(event => event.completed));
+  if (!triggered.length) triggered.push(...direct);
+  if (at > 0) handOver(story, [...new Set([...direct, ...triggered])]);
   if (at > 0) skipPassed(story, triggered);
   if (at > 0) openChapter(story, missions[at]);
   // An act's way in also runs what the acts before left open, down to their task lines. Those tasks belong to

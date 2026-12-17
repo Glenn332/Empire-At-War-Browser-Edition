@@ -176,6 +176,7 @@ export class Lockstep {
     this.myChat = this.chatId(this.me);
     this.resumed = -1;
     this.pausedAt = -1;
+    this.pausePending = false;
     this.onMessage = this.session.on('message', (from, message, wireLength) => this.receive(from, message, wireLength));
     this.offLeave = this.session.on('leave', peer => this.dropped(peer));
     this.offClosed = this.session.on('closed', why => {
@@ -546,7 +547,11 @@ export class Lockstep {
     if (this.game.paused) {
       this.bc({ k: 'resume', n: this.pausedAt });
       this.lift(this.pausedAt);
-    } else this.command({ c: 'pause' });
+    } else if (!this.pausePending) {
+      // Repeated presses before the scheduled turn must not pause the game again just after resume.
+      this.pausePending = true;
+      this.command({ c: 'pause' });
+    }
   }
   setSpeed(s) {
     if (!this.host && !this.game.anyoneSetsSpeed) {
@@ -557,7 +562,17 @@ export class Lockstep {
   }
   lift(n) {
     this.resumed = Math.max(this.resumed, n);
-    if (this.pausedAt <= this.resumed) this.game.paused = false;
+    if (this.game.userPaused && this.pausedAt <= this.resumed) this.applyPause(false);
+  }
+
+  applyPause(paused) {
+    this.pausePending = false;
+    this.game.paused = this.game.userPaused = paused;
+    this.game.networkPauseChanged?.(paused);
+    if (paused && !this.host) {
+      const name = this.net.hostName || this.watcherNames.get(0) || this.game.setup.players[this.hostPlayer]?.name;
+      this.game.message(name ? `The host (${name}) has paused the game.` : 'The host has paused the game.');
+    }
   }
 
   say(text, team) {
@@ -924,7 +939,7 @@ export class Lockstep {
         if (cmd.c === 'pause') {
           if (pid === this.hostPlayer && n > this.resumed) {
             this.pausedAt = n;
-            this.game.paused = this.game.userPaused = true;
+            this.applyPause(true);
           }
           continue;
         }

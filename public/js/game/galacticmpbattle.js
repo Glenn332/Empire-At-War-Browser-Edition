@@ -308,7 +308,11 @@ export class MpBattles {
         // (its space battle on a channel of its own, handed to the space game as it starts in its frame, see
         // orbitlink.js: the space setup itself is copied over to it)
         if (space) b.setup.orbitalNet = shooterNet(b.tag + 's');
-      } else if (b.local) b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators };
+      } else if (b.local) {
+        // A co-op side has a combined display name. Keep the individual host name for pause notices.
+        const hostName = game.setup.players.find(player => player.human && player.peer === 0)?.name;
+        b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
+      }
     }
     this.current = b;
   }

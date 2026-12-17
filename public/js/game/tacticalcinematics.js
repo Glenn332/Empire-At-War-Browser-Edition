@@ -5,7 +5,7 @@ const RATE = 30;
 import { SPACE_LAYER, promoteToCinematicLayer } from './cinematiclayer.js';
 export { SPACE_LAYER };
 const finite = n => typeof n === 'number' && Number.isFinite(n);
-const lead = e => e?.members?.[0] || e?.fighters?.[0] || e;
+const lead = entity => entity?.fighters?.[0] || entity?.members?.[0] || entity;
 const copy = p => ({ x: p.x, y: p.y, z: p.z || 0 });
 export function cinematicOffset(a, b, c, polar) {
   if (!polar) return { x: a, y: b, z: c };
@@ -113,7 +113,7 @@ export class TacticalCinematics {
       seconds = transition ? (finite(args[1]) ? args[1] : 0) : 0;
     const [a, b, c] = args.slice(i, i + 3).map(n => (finite(n) ? n : 0)),
       offset = cinematicOffset(a, b, c, finite(args[i + 3]) && args[i + 3] > 0);
-    const entity = this.scripts.of(args[i + 4]),
+    const entity = args[i + 4]?.__soldier || this.scripts.of(args[i + 4]),
       key = {
         position: { x: p.x + offset.x, y: p.y + offset.y, z: (p.z || 0) + offset.z },
         offset,

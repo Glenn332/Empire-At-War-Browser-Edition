@@ -4,6 +4,8 @@ import { cheatsAllowed } from '../public/js/game/cheats.js';
 import { execute } from '../public/js/game/commands.js';
 import { executeLand } from '../public/js/game/landcommands.js';
 import { runCommand } from '../public/js/game/galacticnet.js';
+import { GalacticGame } from '../public/js/game/galactic.js';
+import { Menus } from '../public/js/game/menus.js';
 
 const session = { on: () => () => {}, send() {}, broadcast() {} };
 function match(mode, cheats, me = 0) {
@@ -167,6 +169,80 @@ for (const mode of ['space', 'land', 'galactic']) {
     assert.equal(game.setup.craftScale, undefined);
   } finally {
     lock.close();
+  }
+}
+for (const mode of ['galactic', 'space', 'land']) {
+  const host = match(mode, false);
+  const guest = match(mode, false, 4);
+  const notices = [];
+  const shells = [];
+  try {
+    host.session = { ...session, broadcast: packet => guest.receive(0, packet) };
+    for (const lock of [host, guest]) {
+      const game = lock.game;
+      game.setup.players[0].name = 'Morgan';
+      game.hashState = () => 0;
+      game.message = text => notices.push(text);
+      game.userPaused = game.paused = false;
+      if (game.galactic) {
+        game.net = { lock };
+        game.setUserPaused = GalacticGame.prototype.setUserPaused;
+        game.networkPauseChanged = GalacticGame.prototype.networkPauseChanged;
+        game.setUIPause = () => {};
+        game.showPauseShell = open => shells.push(open);
+      } else game.lock = lock;
+    }
+    let pressPause = () => host.togglePause();
+    if (host.game.galactic) {
+      const game = host.game;
+      game.keys = new Set();
+      game.planetInfo = {};
+      game.life = new AbortController();
+      game.renderer = { domElement: new EventTarget() };
+      game.listen = (type, handler) => {
+        if (type === 'keydown') pressPause = () => handler({ code: 'KeyP', preventDefault() {} });
+      };
+      globalThis.innerWidth = 1024;
+      globalThis.innerHeight = 768;
+      try {
+        GalacticGame.prototype.bindInput.call(game);
+      } finally {
+        delete globalThis.innerWidth;
+        delete globalThis.innerHeight;
+      }
+    }
+    pressPause();
+    pressPause();
+    assert.equal(host.collected.length, 1);
+    for (let tick = 0; tick < 12 && !host.game.paused; tick++) {
+      assert.ok(host.step());
+      assert.ok(guest.step());
+      assert.equal(host.game.paused, guest.game.paused);
+      if (!host.game.paused) {
+        host.stepped();
+        guest.stepped();
+      }
+    }
+    assert.ok(guest.game.userPaused);
+    assert.deepEqual(notices, ['The host (Morgan) has paused the game.']);
+    if (guest.game.galactic) guest.game.setUserPaused(false);
+    else {
+      Menus.prototype.releasePause.call({ game: guest.game, pauseHeld: true, wasPaused: false });
+      guest.togglePause();
+    }
+    assert.ok(guest.game.paused);
+    assert.ok(host.game.paused);
+    if (host.game.galactic) host.game.setUserPaused(false);
+    else pressPause();
+    for (const lock of [host, guest]) {
+      assert.equal(lock.game.paused, false);
+      assert.equal(lock.game.userPaused, false);
+      assert.ok(lock.step());
+    }
+    if (host.game.galactic) assert.deepEqual(shells, [true, true, false, false]);
+  } finally {
+    host.close();
+    guest.close();
   }
 }
 console.log('match orders ok');

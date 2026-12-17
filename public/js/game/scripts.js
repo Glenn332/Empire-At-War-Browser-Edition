@@ -526,7 +526,7 @@ export class ScriptHost {
       own = this.unitWrap(u),
       w = Object.assign({}, team);
     // Keep Get_Owner on the squad so individual proximity hits follow changes of side.
-    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Hull', 'Get_Health', 'Get_Bone_Position'])
+    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Hull', 'Get_Health', 'Get_Bone_Position', 'Play_Animation'])
       if (own[name]) w[name] = own[name];
     w.Get_Parent_Object = () => team;
     w.__soldier = u;
@@ -570,8 +570,10 @@ export class ScriptHost {
   }
   at(v) {
     if (v && v.__force) return this.plans.at(v);
-    const e = this.of(v);
-    return e ? { x: e.x, y: e.y, z: e.z || 0 } : v && v.__pos ? v : null;
+    const e = v?.__soldier || this.of(v);
+    if (!e) return v && v.__pos ? v : null;
+    const center = this.land && e.box?.path && !e.ext ? e.box : e;
+    return { x: center.x, y: center.y, z: e.z ?? e.fighters?.[0]?.z ?? 0 };
   }
   pos(x, y, z = 0, name = 'Position') {
     return {
@@ -815,7 +817,10 @@ export class ScriptHost {
       Get_Owner: () => self.player(self.owner(e)),
       Get_Type: () => self.type(e.scriptType || e.type),
       Get_Game_Scoring_Type: () => self.type(e.type),
-      Get_Position: () => self.pos(e.x, e.y, e.z || 0),
+      Get_Position: () => {
+        const position = self.at(obj);
+        return self.pos(position.x, position.y, position.z);
+      },
       Get_Bone_Position: name => {
         const u = e.members?.[0] || lead(e) || e,
           inst = u && (u.inst || u.model),
@@ -1196,11 +1201,13 @@ export class ScriptHost {
         return e.forming && e.expected > n ? e.expected : n;
       },
       Override_Max_Speed: v => {
+        if (self.land && e.overrideTeamSpeed?.(+v)) return;
         for (const u of self.land && e.members?.length ? e.members : members()) {
           const k = 'maxSpeed' in u ? 'maxSpeed' : 'speed',
             b = k === 'maxSpeed' ? 'baseMaxSpeed' : 'baseSpeed';
           u[b] ??= u[k];
-          u[k] = +v > 0 ? +v * 30 * (self.land ? db.constants.num('Object_Max_Speed_Multiplier_Land', 1) : 1) : u[b];
+          const multiplier = db.constants.num(self.land ? 'Object_Max_Speed_Multiplier_Land' : 'Object_Max_Speed_Multiplier_Space', 1);
+          u[k] = +v > 0 ? +v * 30 * multiplier : u[b];
         }
       },
       Teleport: o => {
@@ -1263,17 +1270,7 @@ export class ScriptHost {
           } catch {}
       },
       Cinematic_Hyperspace_In: frames => {
-        w.startHyperspace(e);
-        // The engine's hyperspace-in suspends the ship's locomotor for the jump and resumes it on arrival, so a
-        // ship a script froze with Suspend_Locomotor(true) before the jump can move again afterwards (Kuat's intro
-        // brings the Sundered Heart in this way and only unfreezes it on its skip path).
-        for (const u of members()) {
-          u.scriptHidden = false;
-          if (u.hyper) {
-            u.hyper.f = Math.max(0, 25 - (+frames || 0));
-            u.hyper.resumes = true;
-          }
-        }
+        if (!self.land && Number.isFinite(frames)) w.startHyperspace(e, frames);
       },
       Cancel_Hyperspace: () => {
         for (const u of members())

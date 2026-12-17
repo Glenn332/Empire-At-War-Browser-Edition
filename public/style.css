@@ -1898,6 +1898,10 @@ details.saves[open] summary {
   flex: none;
 }
 
+/* Keep the suspended galaxy covered even while the battle canvas is resizing. */
+body:has(> .linked-battle) > :not(.linked-battle) {
+  visibility: hidden;
+}
 .dlg-veil {
   position: fixed;
   inset: 0;

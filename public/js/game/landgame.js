@@ -18,6 +18,7 @@ import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
+import { texturesReady } from '../dds.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation, landPop } from './land.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
@@ -4102,6 +4103,8 @@ export class LandGame {
 
   async warmFrames() {
     if (this.preparing) await this.waitForWarmup(Promise.all([...this.preparing]), 'model preparation');
+    // Finish the initial material loads before drawing and uploading the first view.
+    await this.waitForWarmup(texturesReady(), 'battle textures');
     this.sendTextures(Infinity);
     const v = this.view,
       keep = { x: v.x, y: v.y, dist: v.dist },

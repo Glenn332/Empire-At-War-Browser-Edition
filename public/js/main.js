@@ -11,6 +11,7 @@ import { discordSetting, setDiscord, initDiscord } from './discordpresence.js';
 import { inApp } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
 import { setTacticalRules, setSkirmishRules } from './game/tacticalrules.js';
+import { provideBonus } from './game/bonusmissions.js';
 import { linkedParent, authoredMapOwner, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
 import { StoryFlags } from './game/storyflags.js';
 import { missionAudio } from './game/tacticalmission.js';
@@ -30,7 +31,7 @@ import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType } from './game/sim.js';
+import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
@@ -1247,10 +1248,7 @@ class Game {
           startHealth(u, o);
           if (u) {
             w.mapObjects.set(mapIndex, [u]);
-            if (!u.isSquad) {
-              u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);
-              u.syncObj();
-            }
+            placeMapShip(u, o);
             // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
             u.mapIndex = mapIndex;
           }
@@ -1294,13 +1292,11 @@ class Game {
       const ally = authored ? w.players.find(p => p.id >= 0 && p.factionName === authored && p.team.factionName !== authored) : null;
       const u = w.spawn(o.type, attractOwner || ally || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
       startHealth(u, o);
-      if (u) w.mapObjects.set(mapIndex, [u]);
-      if (u && !u.isSquad) {
-        u.z = o.pos[2] + o.type.num('Layer_Z_Adjust', 0);
-        tiltAsAuthored(u, o);
-        u.syncObj();
+      if (u) {
+        w.mapObjects.set(mapIndex, [u]);
+        placeMapShip(u, o, tiltAsAuthored);
         u.mapIndex = mapIndex;
-      } else if (u) u.mapIndex = mapIndex;
+      }
     }
     for (const p of teams) {
       if (!p.station) continue;
@@ -1765,12 +1761,12 @@ class Game {
   superweaponState(list, eligible, disableDepth) {
     const manager = this.world.tacticalSuperweapons;
     if (!manager) return;
-    for (const [unit, state, target, speed, previousDistance] of list) {
+    for (const [unit, state, target, speed, previousDistance, speedLimit] of list) {
       if (!unit) continue;
       if (!manager.record(unit)) manager.add(unit);
       const r = manager.record(unit);
       if (!r) continue;
-      Object.assign(r, { state, speed, previousDistance, initialized: true, target: target >= 0 ? manager.targets[target] || null : null });
+      Object.assign(r, { state, speed, previousDistance, speedLimit, initialized: true, target: target >= 0 ? manager.targets[target] || null : null });
     }
     manager.eligible = () => eligible;
     manager.disableDepth = disableDepth;
@@ -2662,7 +2658,13 @@ async function boot() {
         : setup.mode === 'galactic'
           ? new GalacticGame(setup, { audio, progress })
           : new Game({ benchmark: 0, ...setup });
-    return game.start().catch(e => {
+    // Entering a tactical battle can load a fresh page. Restore the mission files
+    // before either the map or the battle worker requests the story plots.
+    const start = async () => {
+      if (setup.campaign?.galaxy?.storyBonus) await provideBonus(setup.campaign.galaxy.storyBonus);
+      return game.start();
+    };
+    return start().catch(e => {
       // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
       if (game.ended) return;
       console.error(e);

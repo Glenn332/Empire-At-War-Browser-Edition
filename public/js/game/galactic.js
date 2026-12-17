@@ -968,9 +968,17 @@ export class GalacticGame {
     pauseGalactic(this, on);
   }
   setUserPaused(on) {
-    if (this.net) return;
+    if (this.net) {
+      if (on !== this.userPaused) this.net.lock.togglePause();
+      return;
+    }
     this.setFastForward(false);
     userPauseGalactic(this, on);
+  }
+  networkPauseChanged(paused) {
+    this.setUIPause('player', paused);
+    this.showPauseShell(paused);
+    this.ui?.refresh?.();
   }
   // A UI script that has to let its own threads run may force the pause button while the galaxy is paused (Age of
   // Legends' build filters do: it presses pause, lets its filter thread sleep a moment, then presses pause again). A
@@ -1874,9 +1882,10 @@ export class GalacticGame {
         e.preventDefault();
         this.cycleOwnPlanet(step);
       }
-      if (pressed(e, 'PAUSE') && !this.net && !e.repeat) {
+      if (pressed(e, 'PAUSE') && !e.repeat) {
         e.preventDefault();
         this.setUserPaused(!this.userPaused);
+        if (this.net) return;
         this.ui?.refresh?.();
         // story scripts hear the key as a press of the pause button, as long as that button would take a press (Age of
         // Legends tracks its own pause state from these clicks); the key itself works and stays silent as before
@@ -2920,7 +2929,7 @@ export class GalacticGame {
     return pid === this.localPid || (!!side(pid) && side(pid) === side(this.localPid));
   }
 
-  // Only a campaign script's pause stops the shared galaxy. A story popup is a window over one player's own screen,
+  // A campaign script can also hold the galaxy while shared turns continue. A story popup is a window over one player's own screen,
   // as the pause menu, encyclopedia and event log are in multiplayer: the galaxy runs on while it is read, so
   // a player who has closed theirs can play while another still reads.
   get held() {
@@ -4263,7 +4272,7 @@ export class GalacticGame {
     this.storyMovie?.update(elapsed, !!this.menus?.open);
     if (this.over) return;
     this.screenText?.update(elapsed);
-    this.audio?.speech?.update();
+    this.audio?.speech?.update(this.story ? elapsed : 0);
     this.movies?.update(elapsed);
     this.updateStoryButton();
     if (this.net && !this.battle) this.watchHolds(now);

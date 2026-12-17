@@ -60,44 +60,52 @@ export const CLASS_GROUPS = [
   { key: 'capital', label: 'Capital Ships', of: c => c >= 5 }
 ];
 
+// A captured pad can offer a construction site that becomes a shipyard. Stations can also sell
+// yards directly. Visit each producer once, including upgrades shared by several build paths.
+function* skirmishPurchases(faction) {
+  const builders = new Set();
+  const station = skirmishStation(faction);
+  if (station) builders.add(station);
+  for (const type of db.types.values())
+    if (type.behaviors().has('CAPTURE_POINT') && type.has('Tactical_Buildable_Objects_Multiplayer')) builders.add(type);
+
+  for (const builder of builders) {
+    const nextLevel = db.type(builder.str('Next_Level_Base'));
+    if (nextLevel) builders.add(nextLevel);
+    for (const purchase of buildListFor(builder, faction)) {
+      const completed = db.type(purchase.str('Tactical_Buildable_Constructed'));
+      if (completed) builders.add(completed);
+      if (purchase.has('Tactical_Buildable_Objects_Multiplayer') || purchase.has('Next_Level_Base')) builders.add(purchase);
+      if (!completed) yield purchase;
+    }
+  }
+}
+
 const rosters = new Map();
 export function instantRoster(faction, allHeroes = true) {
   const key = String(faction).toUpperCase() + (allHeroes ? '+' : '');
   if (rosters.has(key)) return rosters.get(key);
-  const builders = [],
-    seen = new Set(),
-    out = [],
+  const out = [],
     got = new Set();
-  for (let st = skirmishStation(faction), guard = 0; st && guard < 8; st = db.type(st.str('Next_Level_Base')), guard++)
-    if (!seen.has(st)) {
-      seen.add(st);
-      builders.push(st);
-    }
-  for (const t of db.types.values())
-    if (!seen.has(t) && t.behaviors().has('CAPTURE_POINT') && t.list('Tactical_Buildable_Objects_Multiplayer').length) {
-      seen.add(t);
-      builders.push(t);
-    }
-  for (const st of builders)
-    for (const t of buildListFor(st, faction)) {
-      if (got.has(t) || isUpgradeType(t)) continue;
-      const ships = shipsFor(t);
-      if (!ships.length) continue;
-      if (t.tag.toLowerCase() === 'starbase' || t.behaviors().has('TACTICAL_BUILD_OBJECTS')) continue;
-      const cost = buildCost(t);
-      if (!(cost > 0)) continue;
-      got.add(t);
-      out.push({
-        type: t,
-        name: t.name,
-        label: db.t(t.str('Text_ID')) || t.name.replace(/_/g, ' '),
-        cost,
-        pop: ships.reduce((n, s) => n + spacePop(s), 0),
-        cls: Math.max(...ships.map(shipClass)),
-        hero: isHeroType(t) || ships.some(isHeroType),
-        icon: t.str('Icon_Name') || ships[0].str('Icon_Name')
-      });
-    }
+  for (const type of skirmishPurchases(faction)) {
+    if (got.has(type) || isUpgradeType(type)) continue;
+    const ships = shipsFor(type);
+    if (!ships.length) continue;
+    if (type.tag.toLowerCase() === 'starbase' || type.behaviors().has('TACTICAL_BUILD_OBJECTS')) continue;
+    const cost = buildCost(type);
+    if (!(cost > 0)) continue;
+    got.add(type);
+    out.push({
+      type,
+      name: type.name,
+      label: db.t(type.str('Text_ID')) || type.name.replace(/_/g, ' '),
+      cost,
+      pop: ships.reduce((total, ship) => total + spacePop(ship), 0),
+      cls: Math.max(...ships.map(shipClass)),
+      hero: isHeroType(type) || ships.some(isHeroType),
+      icon: type.str('Icon_Name') || ships[0].str('Icon_Name')
+    });
+  }
   if (allHeroes) {
     const F = String(faction).toUpperCase(),
       look = list => list.map(s => (s.str('Space_Model_Name') || s.name).toUpperCase()).join('+'),

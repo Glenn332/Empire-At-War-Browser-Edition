@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { slotFaction, MAX_SLOTS } from '../public/js/game/slotrows.js';
 import { validMatchSetup, matchesSnapshot } from '../public/js/game/matchdata.js';
 import { packSave, unpackMatchSave, unpackSave, validate } from '../public/js/game/savegame.js';
 import { Lockstep } from '../public/js/game/netgame.js';
@@ -25,6 +26,14 @@ const land = makeSave(landSetup, {
   battle: { kind: 'land', time: 1, squads: [{ type: 'Company', side: 0, members: [entity] }], sites: [{}] }
 });
 const campaign = { mode: 'galactic', type: 'campaign', campaign: 'Campaign_Name', players };
+const sides = players.map(player => player.faction);
+const fullCampaign = Array.from({ length: 100 }, (_, peer) => ({ human: true, peer, faction: slotFaction(sides, peer) }));
+assert.equal(MAX_SLOTS, 100);
+assert.equal(fullCampaign[8].faction, sides[0]);
+assert.equal(fullCampaign[99].faction, sides[1]);
+assert.ok(validMatchSetup({ ...campaign, players: fullCampaign }, false, null, 99));
+assert.ok(!validMatchSetup({ ...campaign, players: [...fullCampaign, { ...fullCampaign[0], peer: 100 }] }, false));
+
 const galaxy = makeSave(campaign, {
   galaxy: { campaign: campaign.campaign, players, planets: [{}], fleets: [{ planet: -1, units: [] }] }
 });
