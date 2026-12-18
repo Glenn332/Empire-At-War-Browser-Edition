@@ -539,6 +539,7 @@ export class LandScripts {
       cmd: s.cmd(),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
+      reinforceAt: (type, player, at, obeyZones) => s.reinforceAt(type, player, at, obeyZones),
       spawnFromPool: (t, p, at) => s.spawnFromPool(t, p, at),
       grantUpgrade: (t, p) => game.world.grant(p.id, t),
       targetThing: t => (t.unit && t.unit.squad ? t.unit.squad : t.site ? s.view.site(t.site) : t.point ? s.view.point(t.point) : null)
@@ -853,6 +854,42 @@ export class LandScripts {
     const made = this.spawnNow(type, player, at, true) || [];
     if (record && made.length) remember(book, record.gid, made[0]);
     return made;
+  }
+
+  // ReinforceList grants a new company. The script waits for the shuttle to unload
+  // and receives each squad once, including all vehicle squads in the company.
+  reinforceAt(type, player, at, obeyZones) {
+    const world = this.game.world;
+    const valid = (x, y) => world.isOpen(x, y) && (!obeyZones || !world.cantReinforce(player.id, type.name, x, y));
+    let spot = valid(at.x, at.y) ? at : null;
+    for (let radius = 50; !spot && radius < 1000; radius += 50) {
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8;
+        const x = at.x + radius * Math.cos(angle), y = at.y + radius * Math.sin(angle);
+        if (valid(x, y)) {
+          spot = { x, y };
+          break;
+        }
+      }
+    }
+    if (!spot) return null;
+    let arrived = null, transport = null;
+    const unload = squad => {
+      arrived = squad ? squad.mates || [squad] : [];
+    };
+    world.reinforce(player.id, type.name, spot.x, spot.y, 0, null, { scripted: true }).then(
+      result => {
+        if (result?.typeName) {
+          transport = result;
+          transport.onOut = unload;
+        } else unload(result);
+      },
+      () => unload(null)
+    );
+    return this.host.plans.block(
+      () => arrived !== null || transport?.craft.dead || !!transport?.out,
+      () => (arrived || []).filter(squad => !squad.dead).map(squad => this.host.wrap(squad))
+    );
   }
 
   perceive(p, name, e) {

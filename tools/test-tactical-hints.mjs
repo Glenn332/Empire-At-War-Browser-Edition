@@ -109,8 +109,8 @@ const scripts = Object.assign(Object.create(ScriptHost.prototype), {
     ready: true,
     update() {},
     letGo() {},
-    block(done) {
-      return { __wrap: true, Is_Finished: done };
+    block(done, result) {
+      return { __wrap: true, Is_Finished: done, Result: result };
     }
   },
   cmd: { teleport() {}, move() {}, guard() {}, stop() {} },
@@ -139,6 +139,48 @@ const lua = source => {
   assert(result.ok, result.error);
   return result.value;
 };
+// Thyferra grants a company at a marker while regular reinforcement orders are disabled.
+{
+  const { LandScripts } = await import('../public/js/game/landscripts.js');
+  const landing = { typeName: 'Imperial_Anti_Infantry_Brigade', craft: {}, stage: 'land' };
+  const marker = map.objects.find(object => object.hint.toLowerCase() === 'reinforce-spot01');
+  const adapter = Object.assign(Object.create(LandScripts.prototype), { game, host: scripts });
+  world.isOpen = () => true;
+  game.reinforceAt = adapter.reinforceAt.bind(adapter);
+  world.reinforce = async (side, name, x, y, heading, landed, options) => {
+    assert.equal(side, 0);
+    assert.equal(name.toUpperCase(), landing.typeName.toUpperCase());
+    assert.deepEqual([x, y], marker.pos.slice(0, 2));
+    assert.equal(options.scripted, true);
+    return landing;
+  };
+  lua('arrival = Reinforce_Unit(Find_Object_Type("IMPERIAL_ANTI_INFANTRY_BRIGADE"), Find_Hint("GENERIC_MARKER_LAND", "reinforce-spot01"), Find_Player("Empire"), true, false)');
+  await Promise.resolve();
+  assert.equal(lua('return arrival.Is_Finished()'), false);
+  const company = db.type(landing.typeName);
+  const lead = makeSquad(company, { x: 0, y: 0 });
+  lead.mates = [lead, makeSquad(company, { x: 0, y: 0 })];
+  landing.onOut(lead);
+  assert.equal(lua('return arrival.Is_Finished()'), true);
+  assert.equal(lua('return table.getn(arrival.Result())'), 2);
+  world.units.splice(-2);
+  world.cantReinforce = () => 'Outside controlled landing zones';
+  assert.equal(adapter.reinforceAt(company, players[0], { x: 0, y: 0 }, true), null);
+  world.isOpen = (x, y) => x === 50 && y === 0;
+  let destination;
+  world.reinforce = async (side, name, x, y) => {
+    destination = [x, y];
+    return lead;
+  };
+  const nearby = adapter.reinforceAt(company, players[0], { x: 0, y: 0 }, false);
+  await Promise.resolve();
+  assert.deepEqual(destination, [50, 0]);
+  assert.equal(nearby.Result().length, 2);
+  delete world.cantReinforce;
+  delete world.isOpen;
+  delete world.reinforce;
+  delete game.reinforceAt;
+}
 const authoredFog = map.environment.fog.on;
 lua('Enable_Fog(false)');
 assert.equal(game.environmentFogEnabled, false);

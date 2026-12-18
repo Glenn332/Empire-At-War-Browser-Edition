@@ -364,7 +364,7 @@ export async function placeLandInvasion(w, map, cb) {
         book.pending--;
       }
     }
-    if (landed || opts?.cargo) return reinforce(side, name, x, y, heading, landed, opts);
+    if (landed || opts?.cargo || opts?.scripted) return reinforce(side, name, x, y, heading, landed, opts);
     if (w.planetary?.cutOff(side)) return null;
     const record = book.waiting.find(r => !r.vehicles && r.side === side && r.type.name.toUpperCase() === name.toUpperCase());
     if (record) book.waiting.splice(book.waiting.indexOf(record), 1);

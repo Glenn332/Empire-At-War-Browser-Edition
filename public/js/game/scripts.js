@@ -1861,6 +1861,10 @@ export class ScriptHost {
         vm.push(undefined, L);
         return 1;
       }
+      if (this.game.reinforceAt) {
+        vm.push(this.game.reinforceAt(t, p, at, vm.get(5, L) !== false), L);
+        return 1;
+      }
       // The engine hands back a blocking status, not the unit: IsFinished() turns true once the unit has come in
       // (out of hyperspace, or formed up on land) and Result() is the table of what arrived. PGSpawnUnits'
       // ReinforceList and BlockOnCommand wait on it, and only then run the mission's callback.
