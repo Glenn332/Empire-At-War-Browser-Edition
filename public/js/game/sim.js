@@ -1030,6 +1030,11 @@ export class Unit {
     this.inNebula = undefined;
     this.inIon = undefined;
     this.haze = undefined;
+    this.fogA = undefined;
+    this.fogV = 0;
+    this.fogFrame = 0;
+    this.fogViewer = undefined;
+    this.fogFading = false;
     this.asteroidFx = undefined;
     this.instList = undefined;
     this.instWarm = undefined;

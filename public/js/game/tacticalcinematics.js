@@ -1,5 +1,5 @@
 import { cameraEase } from './tacticalsuperweaponcamera.js';
-import { TACTICAL_CAMERA_DEFAULTS } from './tacticalcameradata.js';
+import { applyCinematicLens } from './tacticalcameradata.js';
 
 const RATE = 30;
 import { SPACE_LAYER, promoteToCinematicLayer } from './cinematiclayer.js';
@@ -13,35 +13,37 @@ export function cinematicOffset(a, b, c, polar) {
     yaw = (c * Math.PI) / 180;
   return { x: a * Math.cos(pitch) * Math.sin(yaw), y: -a * Math.cos(pitch) * Math.cos(yaw), z: a * Math.sin(pitch) };
 }
-export function cinematicKeyPosition(key) {
-  const e = lead(key.entity),
-    o = key.offset;
+// Keep the last transform independently for the eye and the aim point. A later
+// key can use a different offset even after its subject has disappeared.
+export function cinematicKeyPosition(key, transform = (key.transform ||= {})) {
   if (!key.entity) return key.position;
-  if (e && !e.dead) {
-    const object = e.obj || e.holder || e.grp;
-    object?.updateMatrixWorld?.(true);
+  const entity = lead(key.entity);
+  if (entity && !entity.dead) {
+    const object = entity.obj || entity.holder || entity.grp;
+    object?.updateWorldMatrix?.(true, false);
     let matrix = object?.matrixWorld?.elements;
     if (key.muzzle) {
-      const bones = e.inst?.bones || e.model?.bones || [];
-      const bone = bones.find(b => b.name?.toUpperCase() === 'MUZZLEA_00') || bones.find(b => b.name?.toUpperCase() === 'MUZZLEA_01');
+      const bones = entity.inst?.bones || entity.model?.bones || [];
+      const bone = bones.find(bone => bone.name?.toUpperCase() === 'MUZZLEA_00') ||
+        bones.find(bone => bone.name?.toUpperCase() === 'MUZZLEA_01');
       bone?.updateWorldMatrix?.(true, false);
       matrix = bone?.matrixWorld?.elements || matrix;
-      key.last = { x: (matrix?.[12] ?? e.x) + o.x, y: (matrix?.[13] ?? e.y) + o.y, z: (matrix?.[14] ?? e.z ?? 0) + o.z };
-    } else if (key.rotate && matrix) {
-      key.last = {
-        x: matrix[0] * o.x + matrix[4] * o.y + matrix[8] * o.z + matrix[12],
-        y: matrix[1] * o.x + matrix[5] * o.y + matrix[9] * o.z + matrix[13],
-        z: matrix[2] * o.x + matrix[6] * o.y + matrix[10] * o.z + matrix[14] + (e.type?.num('Ranged_Target_Z_Adjust', 0) || 0)
-      };
-    } else {
-      key.last = {
-        x: (matrix?.[12] ?? e.x) + o.x,
-        y: (matrix?.[13] ?? e.y) + o.y,
-        z: (matrix?.[14] ?? e.z ?? 0) + o.z + (e.type?.num('Ranged_Target_Z_Adjust', 0) || 0)
-      };
     }
+    transform.x = matrix?.[12] ?? entity.x;
+    transform.y = matrix?.[13] ?? entity.y;
+    transform.z = (matrix?.[14] ?? entity.z ?? 0) + (key.muzzle ? 0 : entity.type?.num('Ranged_Target_Z_Adjust', 0) || 0);
+    transform.rotate = key.rotate && !key.muzzle && !!matrix;
+    if (transform.rotate) (transform.basis ||= new Float64Array(16)).set(matrix);
   }
-  return key.last || key.position;
+  if (transform.x === undefined) return key.position;
+  const { x, y, z } = key.offset;
+  if (!transform.rotate) return { x: transform.x + x, y: transform.y + y, z: transform.z + z };
+  const basis = transform.basis;
+  return {
+    x: transform.x + basis[0] * x + basis[4] * y + basis[8] * z,
+    y: transform.y + basis[1] * x + basis[5] * y + basis[9] * z,
+    z: transform.z + basis[2] * x + basis[6] * y + basis[10] * z
+  };
 }
 
 export class TacticalCinematics {
@@ -68,6 +70,7 @@ export class TacticalCinematics {
     this.tick = 0;
     this.elapsed = 0;
     this.on = true;
+    this.transforms = { position: {}, target: {} };
     this.returning = false;
     const rig = g.landBattle ? g.view : g.renderer.rig;
     const look = { x: rig?.x ?? 0, y: rig?.y ?? 0, z: 0 };
@@ -124,8 +127,7 @@ export class TacticalCinematics {
         offset,
         entity,
         rotate: finite(args[i + 5]) && args[i + 5] > 0,
-        muzzle: !!entity && finite(args[i + 6]) && args[i + 6] > 0,
-        last: null
+        muzzle: !!entity && finite(args[i + 6]) && args[i + 6] > 0
       };
     const duration = Math.trunc(RATE * seconds);
     const from = this.evaluate(channel);
@@ -138,7 +140,7 @@ export class TacticalCinematics {
   }
   evaluate(channel) {
     const k = this[channel],
-      read = v => (v?.position ? cinematicKeyPosition(v) : v);
+      read = v => (v?.position ? cinematicKeyPosition(v, this.transforms[channel]) : v);
     if (!k) return { x: 0, y: 0, z: 0 };
     const a = read(k.from);
     if (!k.to) return a;
@@ -172,12 +174,7 @@ export class TacticalCinematics {
     c.up.set(0, 0, 1);
     c.lookAt(t.x, t.y, t.z);
     c.updateMatrixWorld();
-    const lens = this.game.tacticalCameraData || TACTICAL_CAMERA_DEFAULTS;
-    if (c.near !== lens.near || c.far !== lens.far) {
-      c.near = lens.near;
-      c.far = lens.far;
-      c.updateProjectionMatrix();
-    }
+    applyCinematicLens(c, this.game.tacticalCameraData || undefined, this.game.renderer?.rig?.fovH || this.game.cam?.horizontalFov || 55);
   }
   promote(value) {
     const e = this.scripts.of(value);

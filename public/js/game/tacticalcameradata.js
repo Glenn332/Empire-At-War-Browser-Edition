@@ -2,6 +2,16 @@ import { parseXML } from '../xml.js';
 import { fetchText } from '../vfs.js';
 
 export const TACTICAL_CAMERA_DEFAULTS = Object.freeze({ near: 70, far: 7000, fadeBegin: 7000, fadeEnd: 7000 });
+
+// Cinematic angles are horizontal. The tactical zoom correction does not apply to shots.
+export function applyCinematicLens(camera, lens = TACTICAL_CAMERA_DEFAULTS, horizontal = 55) {
+  const vertical = 360 / Math.PI * Math.atan(Math.tan(horizontal * Math.PI / 360) / camera.aspect);
+  if (camera.near === lens.near && camera.far === lens.far && camera.fov === vertical) return;
+  camera.near = lens.near;
+  camera.far = lens.far;
+  camera.fov = vertical;
+  camera.updateProjectionMatrix();
+}
 const fields = { Near_Clip: 'near', Far_Clip: 'far', Object_Fade_Begin: 'fadeBegin', Object_Fade_End: 'fadeEnd' };
 
 export function parseTacticalCameraData(source) {

@@ -71,6 +71,7 @@ import {
 } from './landbase.js';
 import { loadLandTables } from './landtables.js';
 import { loadClashes } from './landclash.js';
+import { fogOpacity } from './fogfade.js';
 import { LandCinematic } from './landcine.js';
 import { Wildlife, isAmbient } from './landlife.js';
 import { Bolts } from './landbolts.js';
@@ -146,6 +147,7 @@ async function landCamera() {
   return {
     steps,
     start: Math.min(steps[steps.length - 1][0], Math.max(steps[0][0], num('Distance_Default', 460))),
+    horizontalFov: num('Fov_Default', 55),
     maxDistance: num('Distance_Max', 460)
   };
 }
@@ -3827,7 +3829,7 @@ export class LandGame {
         this.ui.drawRadar();
       }
     }
-    this.fogFade(real);
+    this.fogFade();
     if (w.interp) {
       w.lerpIn((this.acc || 0) / LAND_TICK);
       w.poseQueued(dt);
@@ -5536,32 +5538,19 @@ export class LandGame {
     for (; k < this.zones.length; k++) this.zones[k].visible = false;
   }
 
-  fogFade(dt) {
-    const w = this.world,
-      on = this.setup.fog !== false && !this.reveal && !this.tacticalCinematics?.on,
-      k = 8,
-      x = k * Math.min(dt, 0.1),
-      e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
-    for (const u of w.units) {
+  fogFade() {
+    const world = this.world;
+    const scripted = this.tacticalCinematics?.on;
+    const fogged = this.setup.fog !== false && !this.reveal && !scripted;
+    const frame = Math.floor(world.time * 30 + 1e-6);
+    for (const u of world.units) {
       if (u.dead || u.inside || u.scriptHidden || !u.holder) continue;
-      const want = !on || u.seen !== false ? 1 : 0;
-      if (u.fogA === undefined) {
-        u.fogA = want;
-        u.fogV = 0;
-      }
-      if (u.fogA !== want) {
-        const t = (u.fogV + k * (u.fogA - want)) * dt;
-        u.fogA = want + (u.fogA - want + t) * e;
-        u.fogV = (u.fogV - k * t) * e;
-        if (Math.abs(u.fogA - want) < 1e-4) {
-          u.fogA = want;
-          u.fogV = 0;
-        }
-      }
-      u.holder.visible = u.fogA > 0.025 && !u.netHidden;
+      const concealed = scripted && u.cloaked && !world.ally(u.side, this.me);
+      const visible = !concealed && (!fogged || u.seen !== false);
+      u.holder.visible = fogOpacity(u, visible, frame, this.me) >= 0.025 && !u.netHidden;
       if (u.cloakFade || (u.fogA >= 1 && !u.fogFading)) continue;
       u.fogFading = u.fogA < 1;
-      w.skin(u).fade = u.fogFading ? 1 - u.fogA : -1;
+      world.skin(u).fade = u.fogFading ? 1 - u.fogA : -1;
     }
   }
 

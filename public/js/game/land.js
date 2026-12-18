@@ -742,6 +742,11 @@ class LandUnit {
     this.quake = undefined;
     this.sight = undefined;
     this.seen = undefined;
+    this.fogA = undefined;
+    this.fogV = 0;
+    this.fogFrame = 0;
+    this.fogViewer = undefined;
+    this.fogFading = false;
     this.vis = undefined;
     this.spin = undefined;
     this.thief = undefined;
@@ -6093,6 +6098,8 @@ export class LandWorld {
       unit.animKind = '~die';
       unit.anim = clip && !unit.ragdoll ? new AnimState(unit.inst, clip, { loop: false }) : null;
       unit.vanish = deathType.bool('Remove_Upon_Death') && !unit.anim;
+      if (this.gloryCamera && !unit.vanish && unit.seen !== false && !unit.scriptHidden && deathType.str('Glory_Cinematics'))
+        this.gloryCamera.begin(deathType, unit.holder);
       const elapsed = this.time - unit.died;
       unit.lieFor = unit.vanish ? 0 : persistence < 0 ? Infinity : elapsed + (unit.anim ? clip.duration : 0) + persistence;
       if (this.onDeathModel && !unit.vanish && !unit.spin && unit.inst.proxies?.length) {
