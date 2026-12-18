@@ -204,7 +204,10 @@ function runSnap() {
       const shownW = sx * cx * parseFloat(canvas.style.width) * pr,
         shownH = sy * cy * parseFloat(canvas.style.height) * pr;
       const oneToOne = Math.abs(shownW - canvas.width) < 0.05 && Math.abs(shownH - canvas.height) < 0.05;
-      halfPixelText(canvas, oneToOne && screenW % 2 === 1, oneToOne && screenH % 2 === 1);
+      // Dialog labels already sit on whole pixels. Blending them again on odd screens
+      // makes thin strokes disappear against the panel, especially on gold check boxes.
+      const blend = oneToOne && (screenW % 2 === 1 || screenH % 2 === 1) && !canvas.closest('.dlg');
+      halfPixelText(canvas, blend && screenW % 2 === 1, blend && screenH % 2 === 1);
     }
 }
 export const snapNativeText = queueSnap;
