@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { GalacticStoryHost } from '../public/js/game/galacticstory.js';
 
 const xml = `<Story_Mode>
+  <Suspended_Plot />
   <Event Name="Click"><Event_Type>STORY_CLICK_GUI</Event_Type><Event_Param1>filter</Event_Param1><Perpetual>true</Perpetual></Event>
   <Event Name="Tab"><Event_Type>STORY_TRIGGER</Event_Type><Prereq>Click</Prereq><Perpetual>true</Perpetual><Reward_Type>FORCE_CLICK_GUI</Reward_Type><Reward_Param1>tab</Reward_Param1></Event>
   <Event Name="Chained"><Event_Type>STORY_TRIGGER</Event_Type><Prereq>Tab</Prereq><Perpetual>true</Perpetual><Reward_Type>FORCE_CLICK_GUI</Reward_Type><Reward_Param1>chained</Reward_Param1></Event>
@@ -38,6 +39,7 @@ const clicks = [],
     errors: new Map()
   });
 const plot = await host.readPlot('fixture.xml');
+assert.equal(host.plots.size, 1, 'An empty suspended plot must not request another story file');
 const count = name => clicks.filter(value => value === name).length;
 host.clickGUI('filter');
 for (let i = 0; i < 30; i++) host.update(1 / 30);

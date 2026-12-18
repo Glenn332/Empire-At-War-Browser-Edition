@@ -184,6 +184,14 @@ onLanded(null);
   const hero = [...db.types.values()].find(t => t.bool('Is_Named_Hero') && !t.list('Company_Units').length);
   const waitingEv = (name, type, ...params) => ({ ...ev(name, type, ...params), plot: { owner: me }, prereqs: [] });
   const allowed = (events, f) => host(events).entryAllowed(f, planet);
+  const covert = { type: db.type('Underworld_Saboteur_Team') || company, stealth: true };
+  const visitor = fleet(me, [covert]);
+  assert.equal(allowed([], visitor), true, 'A stealth agent can corrupt a restricted planet');
+  assert.equal(allowed([], fleet(me, [covert, { type: ship, stealth: false }])), false);
+  assert.equal(allowed([], fleet(me, [covert, { type: hero, stealth: true }])), false);
+  const tutorial = host([]);
+  tutorial.game.galaxy.players = [{ faction: me, tutorial: true }];
+  assert.equal(tutorial.entryAllowed(visitor, planet), false, 'Tutorial players still need a matching event');
   assert.equal(allowed([], fleet(me, [{ type: ship }])), false, 'nothing waits for it');
   assert.equal(allowed([waitingEv('in', 'STORY_ENTER', P)], fleet(me, [{ type: ship }])), true, 'a waiting STORY_ENTER lets it in');
   assert.equal(

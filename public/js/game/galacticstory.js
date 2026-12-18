@@ -2003,6 +2003,14 @@ export class GalacticStoryHost extends StoryPlots {
     const { live, object } = this.fleetArrival(fleet, planet),
       waiting = type => (this.eventTypes.get(type) || []).filter(e => this.waiting(e));
     if (waiting('STORY_ENTER').some(e => this.arrivalMatches(e, planet, object))) return true;
+    // Stealth agents can reach a restricted world for corruption before it opens to ordinary fleets.
+    const player = this.game.galaxy.players?.find(player => key(player.faction) === key(fleet.owner));
+    if (
+      !player?.tutorial &&
+      live.length &&
+      live.every(unit => strategicStealth(unit, fleet.owner)) &&
+      ![...object.types].some(name => db.type(name)?.bool('Is_Named_Hero'))
+    ) return true;
     const heroes = this.fleetHeroes(live);
     if (heroes.length && waiting('STORY_MOVE').some(e => heroes.some(h => this.heroMatches(e, h, planet)))) return true;
     return live.some(u => u.carries) && waiting('STORY_LAND_ON').some(e => this.arrivalMatches(e, planet, object));

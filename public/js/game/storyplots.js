@@ -77,6 +77,10 @@ export class StoryPlots {
       for (const node of root.children) {
         if (/^Lua_Script$/i.test(node.tag)) scriptName = node.text.trim();
         else if (/^(Active|Suspended)_Plot$/i.test(node.tag)) {
+          if (!node.text.trim()) {
+            scriptName = '';
+            continue;
+          }
           // every plot of a list loads at the start with the script named before it; a suspended one (a later act)
           // stays switched off until the story turns it on (STORY_ELEMENT, or a script's plot.Activate())
           const known = this.plots.size,
