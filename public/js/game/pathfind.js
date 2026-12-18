@@ -29,6 +29,10 @@ const BATCH_DELAY = 20;
 const BATCH_MAX = 8;
 const RETRY = 2;
 const LATE_MS = 3000;
+// A ship can still have a flight ahead while turning on the spot.
+function hasCourse(unit) {
+  return unit.speed >= 2 || (unit.flightStop != null && unit.going && unit.route && unit.route.pts?.length !== 0);
+}
 // The battle thread has the page start its route threads (SWR_SPAWN_ROUTE). A worker started inside a worker does not
 // start in the desktop app's WebView2, and it fails only later, with an error event rather than an exception, so the
 // battle would plan every route inside its own step.
@@ -67,7 +71,8 @@ export class Pathfinder extends PathCore {
         slowK: n('WaitOperatorSpeedCoefficient', 0.2),
         cutK: n('SpacePathFailureDistanceCutoffCoefficient', 0.25),
         offMap: n('OffMapCostPenalty', 20),
-        horizon: (n('SpaceObjectTrackingInterval', 90) / 30) * n('SpaceObjectTrackingTreeCount', 45),
+        trackingInterval: Math.max(1, n('SpaceObjectTrackingInterval', 90)) / 30,
+        horizon: Math.max(1, n('SpaceObjectTrackingInterval', 90)) / 30 * Math.max(1, n('SpaceObjectTrackingTreeCount', 45)),
         alignK: n('SpecialAlignedOperatorBonus', 0.6),
         matchFace: (n('MatchFacingDeltaSpace', 10) * Math.PI) / 180,
         pen180: n('FinalFacing180Penalty', 1.5)
@@ -329,7 +334,7 @@ export class Pathfinder extends PathCore {
     for (const l of cells.values()) l.length = 0;
     let v = 0;
     for (const o of this.world.solid) {
-      if (o.dead || o.hyper || !(o.isStructure || o.speed < 2)) continue;
+      if (o.dead || o.hyper || (!o.isStructure && hasCourse(o))) continue;
       if (o.isStructure) v = (v * 31 + o.id + 1) | 0;
       const ext = this.ext(o),
         off = o.isStructure ? (o.pathOff ??= this.offsetOf(o)) : null,
@@ -384,13 +389,15 @@ export class Pathfinder extends PathCore {
     tracks.length = 0;
     this.trackBy.clear();
     for (const o of w.solid) {
-      if (o.isStructure || o.dead || o.hyper || o.speed < 2) continue;
+      if (o.isStructure || o.dead || o.hyper || !hasCourse(o)) continue;
       const ts = [now],
         xs = [o.x],
         ys = [o.y],
         r = o.route,
         v = Math.max(o.speed, (o.maxSpeed || 40) * 0.5);
-      if (r && r.pts)
+      if (w.predictShip && !o.direct && !o.pilot && o.accel > 0) {
+        w.predictShip(o, this.K.trackingInterval, H, ts, xs, ys);
+      } else if (r && r.pts)
         for (let i = r.i; i < r.pts.length; i++) {
           const p = r.pts[i],
             t = Math.max(
@@ -455,7 +462,9 @@ export class Pathfinder extends PathCore {
       u.slotCheck = t + 1 + (u.id % 7) * 0.05;
       u.slotX = goal.x;
       u.slotY = goal.y;
-      const end = this.slot(u, goal.x, goal.y);
+      // Recheck stopped ships here. New plans already consider moving ships
+      // when choosing the destination, so keep that choice between plans.
+      const end = this.slot(u, goal.x, goal.y, false);
       if (end) end.via = false;
       u.slotAt = end;
     }
@@ -511,6 +520,10 @@ export class Pathfinder extends PathCore {
         }
       }
     }
+    return this.follow(u, r, t);
+  }
+
+  follow(u, r, t) {
     if (!r.pts) return null;
     if (!r.pts.length) return this.stopAhead(u, r);
     const near = Math.max(60, Math.min(u.radius * 0.7, 250));
@@ -530,6 +543,13 @@ export class Pathfinder extends PathCore {
     }
     if (r.i >= last) {
       const end = r.pts[last];
+      if (end.adjusted && !end.partial) {
+        r.wp.x = end.x;
+        r.wp.y = end.y;
+        r.wp.speed = undefined;
+        r.wp.via = false;
+        return r.wp;
+      }
       if (!end.partial) return null;
       if ((u.x - end.x) ** 2 + (u.y - end.y) ** 2 > near * near) {
         r.wp.x = end.x;

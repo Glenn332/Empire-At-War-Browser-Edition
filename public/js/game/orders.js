@@ -2,7 +2,7 @@ import { db } from '../gamedata.js';
 
 // The two occupation constants, read again only when another game's constants are loaded.
 const _occupationOf = { constants: null, radius: 1.2, turning: 0.2 };
-const occupation = e => {
+const occupation = unit => {
   const c = db.constants,
     k = _occupationOf;
   if (k.constants !== c) {
@@ -10,8 +10,10 @@ const occupation = e => {
     k.radius = c.num('OccupationRadiusCoefficientSpace', 1.2);
     k.turning = c.num('WaitOperatorSpeedCoefficient', 0.2);
   }
-  const turning = e.isSquad || !(e.turnRate > 0) ? 0 : e.maxSpeed / e.turnRate;
-  return Math.max(e.halfLen || 0, (e.radius || 40) * k.radius + turning * k.turning);
+  const turning = unit.isSquad || !(unit.turnRate > 0) ? 0 : unit.maxSpeed / unit.turnRate;
+  const footprint = !unit.isSquad && unit.world?.paths?.ext?.(unit);
+  if (footprint?.radius > 0) return footprint.radius * k.radius + turning * k.turning;
+  return Math.max(unit.halfLen || 0, (unit.radius || 40) * k.radius + turning * k.turning);
 };
 
 export function formationSlots(entities, x, y) {

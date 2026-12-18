@@ -1089,6 +1089,7 @@ export class Unit {
     this.guardOf = undefined;
     this.going = false;
     this.cruise = 0;
+    this.flightStop = null;
     this.homeOf = undefined;
     this.home = undefined;
     this.huntTimer = undefined;
@@ -5359,8 +5360,97 @@ export class World {
       u.maxSpeed * u.bonus.speed * u.mods.speed * engine * (ord.pace ?? 1) * this.pursuit(u),
       ord.kind === 'guard' && u.guardFollow ? Math.max(2 * (u.guardFollow.speed || 0), 20) : Infinity
     );
-    const turnRate = u.turnRate;
     u.cruise = maxSpeed;
+    u.flightStop = goal ? stopAt : null;
+    this.flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance, false);
+  }
+
+  // Replay only the part of the flight we have not seen yet. Checkpoints
+  // between tracking boundaries let the next update verify the live ship
+  // is still following that exact course before reusing the prediction.
+  predictShip(unit, interval, horizon, times, positionsX, positionsY) {
+    const route = unit.route;
+    const active = !!route && unit.flightStop != null && route.pts?.length !== 0;
+    const frames = Math.round(interval * 30);
+    const limit = Math.round(horizon * 30);
+    const predictions = this.flightPredictions ||= new WeakMap();
+    let flight = predictions.get(unit);
+    if (!flight || flight.capacity !== limit + 1) {
+      flight = {
+        capacity: limit + 1, start: 0, frames: 0, time: -Infinity,
+        x: new Float64Array(limit + 1), y: new Float64Array(limit + 1),
+        heading: new Float64Array(limit + 1), speed: new Float64Array(limit + 1),
+        turnVel: new Float64Array(limit + 1), index: new Int32Array(limit + 1)
+      };
+      predictions.set(unit, flight);
+    }
+    // A snapshot can be taken on either side of this ship's movement step.
+    let elapsed = Math.round((this.time - flight.time) * 30);
+    let checkpoint = (flight.start + elapsed) % flight.capacity;
+    if (elapsed > 0 && elapsed <= flight.frames && (flight.x[checkpoint] !== unit.x || flight.y[checkpoint] !== unit.y)) {
+      for (const offset of [-1, 1]) {
+        const index = (checkpoint + offset + flight.capacity) % flight.capacity;
+        if (flight.x[index] === unit.x && flight.y[index] === unit.y) {
+          checkpoint = index;
+          elapsed += offset;
+          break;
+        }
+      }
+    }
+    if (elapsed > 0 && elapsed <= flight.frames && flight.route === route && flight.active === active &&
+        flight.stop === unit.flightStop && flight.copy.cruise === unit.cruise &&
+        flight.copy.turnRate === unit.turnRate && flight.copy.accel === unit.accel &&
+        flight.x[checkpoint] === unit.x && flight.y[checkpoint] === unit.y &&
+        flight.speed[checkpoint] === unit.speed && flight.heading[checkpoint] === unit.heading &&
+        flight.turnVel[checkpoint] === (unit.turnVel || 0) && flight.index[checkpoint] === (route?.i || 0)) {
+      flight.start = checkpoint;
+      flight.frames -= elapsed;
+    } else {
+      flight.start = flight.frames = 0;
+      flight.route = route;
+      flight.active = active;
+      flight.stop = unit.flightStop;
+      flight.copy = this.flightCopy(unit, active);
+    }
+    flight.time = this.time;
+    const copy = flight.copy;
+    const destination = active ? { x: route.gx, y: route.gy } : null;
+    while (flight.frames < limit && (copy.going || copy.speed > 0.01)) {
+      this.flyShip(copy, 1 / 30, copy.going ? destination : null, unit.flightStop, null, false, 0, true);
+      const index = (flight.start + ++flight.frames) % flight.capacity;
+      flight.x[index] = copy.x;
+      flight.y[index] = copy.y;
+      flight.speed[index] = copy.speed;
+      flight.heading[index] = copy.heading;
+      flight.turnVel[index] = copy.turnVel || 0;
+      flight.index[index] = copy.route?.i || 0;
+    }
+    for (let frame = frames; frame < flight.frames; frame += frames) {
+      const index = (flight.start + frame) % flight.capacity;
+      times.push(this.time + frame / 30);
+      positionsX.push(flight.x[index]);
+      positionsY.push(flight.y[index]);
+    }
+    times.push(this.time + flight.frames / 30);
+    positionsX.push(copy.x);
+    positionsY.push(copy.y);
+  }
+
+  flightCopy(unit, active) {
+    const route = unit.route;
+    return {
+      x: unit.x, y: unit.y, heading: unit.heading, turnVel: unit.turnVel,
+      speed: unit.speed, cruise: unit.cruise, maxSpeed: unit.maxSpeed, accel: unit.accel,
+      turnRate: unit.turnRate, radius: unit.radius, halfLen: unit.halfLen, layer: unit.layer, order: unit.order,
+      route: active ? { ...route, wp: { ...route.wp } } : null,
+      going: active, tip: undefined
+    };
+  }
+
+  flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance, predicting) {
+    const ord = u.order;
+    const maxSpeed = u.cruise;
+    const turnRate = u.turnRate;
     let wantSpeed = 0,
       turn = 0,
       left = 0,
@@ -5370,7 +5460,9 @@ export class World {
     if (goal) {
       const moving = ord.kind === 'move' || ord.kind === 'attackmove',
         face = moving && goal === ord && ord.face !== undefined ? ord.face : undefined;
-      const wp = this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
+      const wp = predicting
+        ? this.paths.follow(u, u.route, this.time)
+        : this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
       if (wp && wp.x >= this.min.x && wp.x <= this.max.x && wp.y >= this.min.y && wp.y <= this.max.y) {
         goal = wp;
         via = !!wp.via;
@@ -5382,7 +5474,7 @@ export class World {
           const c = Math.cos(face),
             s = Math.sin(face);
           if ((L.x - u.x) * c + (L.y - u.y) * s <= stopAt) {
-            this.arrived(u);
+            if (!predicting) this.arrived(u);
             goal = null;
           } else {
             goal = u.faceTo ||= { x: 0, y: 0 };
@@ -5400,7 +5492,7 @@ export class World {
       const d = Math.hypot(dx, dy);
       if (!via && d <= stopAt) {
         done = true;
-        if (ord.kind === 'move' || ord.kind === 'attackmove') this.arrived(u);
+        if (!predicting && (ord.kind === 'move' || ord.kind === 'attackmove')) this.arrived(u);
       } else {
         const diff = wrapAngle(Math.atan2(dy, dx) - u.heading);
         turn = clamp(diff, -turnRate * dt, turnRate * dt);
@@ -5435,14 +5527,14 @@ export class World {
     u.heading = wrapAngle(u.heading + turn);
     const a = u.accel * dt;
     u.speed += clamp(wantSpeed - u.speed, -a * 1.5, a);
-    bankIntoTurn(u, turn, turnRate, dt);
+    if (!predicting) bankIntoTurn(u, turn, turnRate, dt);
     if (u.speed > 0.01) {
       u.x += Math.cos(u.heading) * u.speed * dt;
       u.y += Math.sin(u.heading) * u.speed * dt;
     }
     u.x = clamp(u.x, this.min.x, this.max.x);
     u.y = clamp(u.y, this.min.y, this.max.y);
-    u.syncObj();
+    if (!predicting) u.syncObj();
   }
 
   turnSlowdown(u) {

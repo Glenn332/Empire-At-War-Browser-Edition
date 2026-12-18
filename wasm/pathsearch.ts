@@ -133,7 +133,7 @@ let nStill: i32 = 0,
   gw: i32 = 0,
   gh: i32 = 0,
   B: i32 = 0;
-let TS: f64 = 0,
+let frameSeconds: f64 = 0,
   TB: f64 = 0,
   TCELL: f64 = 0,
   wminx: f64 = 0,
@@ -189,10 +189,11 @@ function touch(
 }
 
 function stillBits(i: i32, qdx: f64, qdy: f64, ax: f64, ay: f64, bx: f64, by: f64): i32 {
-  const field = f(SF, i) != 0;
+  const obstacle = f(SF, i);
+  const field = obstacle == 1;
   const ex = f(SX, i),
     ey = f(SY, i),
-    R = (field ? qr : sqr) + f(SR, i);
+    R = (obstacle == 2 ? sqr : qr) + f(SR, i);
   const px = ax - ex,
     py = ay - ey,
     vx = bx - ax,
@@ -207,7 +208,7 @@ function stillBits(i: i32, qdx: f64, qdy: f64, ax: f64, ay: f64, bx: f64, by: f6
   if (field) hit = touch(qdx, qdy, ax, ay, bx, by, f(SAX, i), f(SSD, i), 1, 0, ex, ey, ex, ey);
   else {
     const keep = qsd;
-    qsd = sqsd;
+    if (obstacle == 2) qsd = sqsd;
     hit = touch(qdx, qdy, ax, ay, bx, by, f(SAX, i), f(SSD, i), f(SDX, i), f(SDY, i), ex, ey, ex, ey);
     qsd = keep;
   }
@@ -280,26 +281,35 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
       bits |= stillBits(i, qdx, qdy, ax, ay, bx, by);
       if (bits & STILL) break;
     }
-  const run = ++irun;
+  if (!nT) return bits;
+  const interval = TB;
   let b0 = <i32>Math.floor(t0 / TB);
   if (b0 < 0) b0 = 0;
   let b1 = <i32>Math.floor(t1 / TB);
   if (b1 > B - 1) b1 = B - 1;
-  let c0 = <i32>Math.floor((minx - wminx) / TCELL) + 1;
-  if (c0 < 0) c0 = 0;
-  let c1 = <i32>Math.floor((maxx - wminx) / TCELL) + 1;
-  if (c1 > gw - 1) c1 = gw - 1;
-  let r0 = <i32>Math.floor((miny - wminy) / TCELL) + 1;
-  if (r0 < 0) r0 = 0;
-  let r1 = <i32>Math.floor((maxy - wminy) / TCELL) + 1;
-  if (r1 > gh - 1) r1 = gh - 1;
-  const j0f = Math.min(<f64>(S - 1), t0 / TS),
-    j1f = Math.min(<f64>(S - 1), t1 / TS);
-  const ja = <i32>Math.floor(j0f),
-    fa = j0f - <f64>ja,
-    jb = <i32>Math.floor(j1f),
-    fb = j1f - <f64>jb;
-  for (let b = b0; b <= b1; b++)
+  // Split a long step at tracking boundaries. The same ship can move in
+  // one interval and be parked in the next, so deduplicate per interval.
+  const duration = t1 - t0;
+  for (let b = b0; b <= b1; b++) {
+    const start = b * interval;
+    const first = b === b0 ? t0 : start + frameSeconds;
+    if (first > t1) break;
+    const last = Math.min(t1, start + interval);
+    const from = duration > 0 ? (first - t0) / duration : 0;
+    const to = duration > 0 ? (last - t0) / duration : 1;
+    const startX = ax + (bx - ax) * from, startY = ay + (by - ay) * from;
+    const endX = ax + (bx - ax) * to, endY = ay + (by - ay) * to;
+    let c0 = <i32>Math.floor((Math.min(startX, endX) - qr - wminx) / TCELL) + 1;
+    if (c0 < 0) c0 = 0;
+    let c1 = <i32>Math.floor((Math.max(startX, endX) + qr - wminx) / TCELL) + 1;
+    if (c1 > gw - 1) c1 = gw - 1;
+    let r0 = <i32>Math.floor((Math.min(startY, endY) - qr - wminy) / TCELL) + 1;
+    if (r0 < 0) r0 = 0;
+    let r1 = <i32>Math.floor((Math.max(startY, endY) + qr - wminy) / TCELL) + 1;
+    if (r1 > gh - 1) r1 = gh - 1;
+    const enter = Math.max(0, (t0 - start) / interval), leave = Math.min(1, (t1 - start) / interval);
+    const run = ++irun;
+    let hit: i32 = 0;
     for (let cy = r0; cy <= r1; cy++)
       for (let cx = c0; cx <= c1; cx++) {
         const c = (b * gh + cy) * gw + cx;
@@ -307,33 +317,28 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           const k = ii(TLIST, i);
           if (ii(TSTAMP, k) == run) continue;
           is(TSTAMP, k, run);
-          const oa = k * S + ja,
-            ob = k * S + jb,
-            na = ja < S - 1 ? oa + 1 : oa,
-            nb = jb < S - 1 ? ob + 1 : ob;
-          const xa = <f64>g32(TX, oa),
-            ya = <f64>g32(TY, oa),
-            xb = <f64>g32(TX, ob),
-            yb = <f64>g32(TY, ob);
-          const ex0 = xa + (<f64>g32(TX, na) - xa) * fa,
-            ey0 = ya + (<f64>g32(TY, na) - ya) * fa;
-          const ex1 = xb + (<f64>g32(TX, nb) - xb) * fb,
-            ey1 = yb + (<f64>g32(TY, nb) - yb) * fb;
-          const px = ax - ex0,
-            py = ay - ey0,
-            vx = bx - ex1 - px,
-            vy = by - ey1 - py,
-            vv = vx * vx + vy * vy;
-          let t = vv > 1e-9 ? -(px * vx + py * vy) / vv : 0.0;
-          t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const R = qr + f(TR, k),
-            cxx = px + vx * t,
-            cyy = py + vy * t;
-          if (cxx * cxx + cyy * cyy > R * R) continue;
-          if (touch(qdx, qdy, ax, ay, bx, by, f(TAX, k), f(TSD, k), <f64>g32(TDX, ob), <f64>g32(TDY, ob), ex0, ey0, ex1, ey1))
-            return bits | MOVING;
+          const previous = k * S + b, current = previous + 1;
+          const x = <f64>g32(TX, previous), y = <f64>g32(TY, previous);
+          const dx = <f64>g32(TX, current) - x, dy = <f64>g32(TY, current) - y;
+          const stationary = dx === 0 && dy === 0;
+          if (hit != 0 && !stationary) continue;
+          const ex0 = x + dx * enter, ey0 = y + dy * enter;
+          const ex1 = x + dx * leave, ey1 = y + dy * leave;
+          const px = startX - ex0, py = startY - ey0;
+          const vx = endX - ex1 - px, vy = endY - ey1 - py;
+          const squared = vx * vx + vy * vy;
+          const fraction = squared > 1e-9 ? Math.max(0, Math.min(1, -(px * vx + py * vy) / squared)) : 0;
+          const reach = qr + f(TR, k);
+          const closestX = px + vx * fraction, closestY = py + vy * fraction;
+          if (closestX * closestX + closestY * closestY > reach * reach) continue;
+          if (touch(qdx, qdy, startX, startY, endX, endY, f(TAX, k), f(TSD, k), <f64>g32(TDX, current), <f64>g32(TDY, current), ex0, ey0, ex1, ey1)) {
+            if (stationary) return bits | STILL;
+            hit = MOVING;
+          }
         }
       }
+    if (hit) return bits | hit;
+  }
   return bits;
 }
 
@@ -568,7 +573,7 @@ export function search(): i32 {
   gw = <i32>f(P, 11);
   gh = <i32>f(P, 12);
   B = <i32>f(P, 13);
-  TS = f(P, 14);
+  frameSeconds = f(P, 14);
   TB = f(P, 15);
   TCELL = f(P, 16);
   wminx = f(P, 17);
@@ -759,7 +764,7 @@ export function sweepOnly(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64):
   gw = <i32>f(P, 11);
   gh = <i32>f(P, 12);
   B = <i32>f(P, 13);
-  TS = f(P, 14);
+  frameSeconds = f(P, 14);
   TB = f(P, 15);
   TCELL = f(P, 16);
   wminx = f(P, 17);
