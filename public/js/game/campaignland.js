@@ -21,19 +21,22 @@ export function pathfinder(units, authoredHero = '') {
             .some(n => n.toUpperCase() === named)))
   );
   if (selected) return selected;
-  const hero = u => {
-    const t = db.type(u.type);
-    return t && (/hero/i.test(t.tag) || t.bool('Is_Named_Hero') || t.list('Company_Units').some(n => /hero/i.test(db.type(n)?.tag || '')));
-  };
-  for (const heroes of [false, true]) {
-    const list = units.filter(u => hero(u) === heroes);
-    for (const name of db.constants.list('Preferred_Pathfinder_Types')) {
-      const u = list.find(u => u.type.toUpperCase() === name.toUpperCase());
-      if (u) return u;
-    }
-    if (list.length) return list[0];
+  const isHero = type => type && (type.bool('Is_Named_Hero') || type.bool('Is_Generic_Hero'));
+  const regulars = [];
+  const heroes = [];
+  for (const unit of units) {
+    const type = db.type(unit.type);
+    const hero = isHero(type) || type?.list('Company_Units').some(name => isHero(db.type(name)));
+    (hero ? heroes : regulars).push(unit);
   }
-  return units[0];
+  const preferred = db.constants.list('Preferred_Pathfinder_Types');
+  for (const group of [regulars, heroes]) {
+    for (const name of preferred) {
+      const match = group.find(unit => unit.type.toUpperCase() === name.toUpperCase());
+      if (match) return match;
+    }
+  }
+  return regulars[0] || heroes[0];
 }
 
 function staysInTransport(t) {

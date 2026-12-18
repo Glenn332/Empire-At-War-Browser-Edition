@@ -860,7 +860,7 @@ export function bombingRun(world, side, x, y) {
           mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
         }));
         squad.members.push(u);
-        world.units.push(u);
+        world.registerUnit(u);
       })
       .catch(() => {});
   }

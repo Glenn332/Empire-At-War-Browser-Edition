@@ -390,20 +390,63 @@ assert(!bridge.commanders[1].mine().includes(hiddenCompany));
   assert.ok(barrels[1].dead && barrels[2].dead, 'the blast propagates beyond the original radius');
   assert.equal(barrels[3].health, barrels[3].maxHealth, 'the immune faction is spared');
 }
-// An attack can be queued before the target gets its first sight update.
+// Dathomir reveals the quarters before the governor appears. Destroying
+// the building leaves the reveal at its original position.
 {
-  const previousFog = world.fowOn;
-  world.fowOn = true;
-  world.sightAt = world.time + 0.25;
-  const target = await world.spawn('Imperial_Stormtrooper_Squad', 740, 700, 0, 1);
-  const previousReveal = world.revealUntil[0];
-  world.revealUntil[0] = world.time + 1;
-  assert.equal(world.sightOf(0, target.members[0]), false);
-  bridge.cmd().attack([soldiers], target);
-  world.teamSight();
-  assert.equal(world.sightOf(0, target.members[0]), true);
-  world.revealUntil[0] = previousReveal;
-  world.fowOn = previousFog;
-  soldiers.foe = null;
+  const dathomir = await loadMap('UM06_Dark_Ally.ted');
+  const battle = new LandWorld(dathomir, new THREE.Scene(), { factions: ['Underworld', 'Empire'] });
+  battle.fixed = true;
+  battle.time = 1;
+  battle.fowOn = true;
+  battle.sidePlayers = battle.factions.map((factionName, id) => ({ id, factionName, team: { id } }));
+  const mission = await LandScripts.create({ world: battle, factions: battle.factions, map: dathomir, setup: {} });
+  const marker = hint => dathomir.objects.find(object => object.hint === hint).pos;
+  const [houseX, houseY] = marker('governorquarters');
+  const [spawnX, spawnY] = marker('finale-governor-spawn');
+  const [silriX, silriY] = marker('finale-silrispot');
+  const house = await battle.spawn('UM06_Governors_Quarters', houseX, houseY, 0, 1);
+  const script = mission.host;
+  const scene = script.vm.environment({ owner: script.player(battle.sidePlayers[0]), house: script.wrap(house) });
+  assert.equal(script.vm.run('area = FogOfWar.Reveal(owner, house, 500, 500)', 'quarters', scene), null);
+  battle.hurt(house.members[0], 1000000);
+  assert.ok(!house.members.length || house.members[0].dead);
+  battle.teamSight();
+  const governor = await battle.spawn('Generic_Field_Commander_Empire', spawnX, spawnY, 0, 1);
+  const hidden = await battle.spawn('Generic_Field_Commander_Empire', spawnX - 1200, spawnY, 0, 1);
+  assert.equal(battle.sightOf(0, governor.members[0]), true, 'visible before any attack order');
+  assert.equal(battle.sightOf(0, hidden.members[0]), false, 'outside the reveal');
+  const silri = await battle.spawn('Silri_Team', silriX, silriY, 0, 0);
+  const [exitX, exitY] = marker('finale-governor-goto');
+  const officer = governor.members[0];
+  script.vm.set(scene, 'governor', script.wrap(governor));
+  script.vm.set(scene, 'silri', script.wrap(silri));
+  script.vm.set(scene, 'exit', script.pos(exitX, exitY, 0));
+  assert.equal(script.vm.run(`
+    governor.Prevent_All_Fire(true)
+    governor.Make_Invulnerable(true)
+    governor.Prevent_Opportunity_Fire(true)
+    silri.Attack_Target(governor)
+    governor.Move_To(exit)
+  `, 'governor', scene), null);
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(silri.foe === governor, 'Silri keeps her target');
+  for (let i = 0; i < 300 && Math.hypot(officer.x - exitX, officer.y - exitY) > 20; i++) battle.update(1 / 30);
+  assert.ok(Math.hypot(officer.x - exitX, officer.y - exitY) <= 20 && !officer.dead);
+  assert.equal(script.vm.run('governor.Make_Invulnerable(false)', 'governor', scene), null);
+  for (let i = 0; i < 900 && !officer.dead; i++) battle.update(1 / 30);
+  assert.ok(officer.dead, 'Silri finishes the encounter without a second order');
+  mission.cmd().attack([silri], hidden);
+  const destination = hidden.x;
+  hidden.members[0].x -= 300;
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(silri.foe === hidden && !silri.members[0].target, 'pursuit without firing through fog');
+  assert.equal(silri.pursuit.x, destination);
+  silri.members[0].x = destination + 40;
+  silri.members[0].y = hidden.y;
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(silri.foe === hidden);
+  silri.members[0].x -= 1;
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(!silri.foe, 'give up within 40 of the last known position');
 }
 console.log('All ten land projectile categories, Lua lifetime, collision and sticky contacts passed.');

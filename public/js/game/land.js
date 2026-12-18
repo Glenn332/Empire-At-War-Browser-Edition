@@ -742,6 +742,7 @@ class LandUnit {
     this.quake = undefined;
     this.sight = undefined;
     this.seen = undefined;
+    this.vis = undefined;
     this.spin = undefined;
     this.thief = undefined;
     this.usesForce = undefined;
@@ -879,6 +880,7 @@ export class LandSquad {
     this.ownScript = undefined;
     this.box = undefined;
     this.foe = undefined;
+    this.pursuit = null;
     this.company = undefined;
     this.forming = undefined;
     this.expected = undefined;
@@ -1204,6 +1206,7 @@ export class LandWorld {
     this.pings = [];
     this.revealUntil = factions.map(() => 0);
     this.reveals = [];
+    this.sightDirty = false;
     this.onShot = null;
     this.onAttachFx = null;
     this.time = 0;
@@ -1578,10 +1581,17 @@ export class LandWorld {
     if (!(a.confuseUntil > this.time)) return this.enemy(a, b);
     return this.ally(a.side, b.side) && (a.side !== this.wild || !!a.squad?.native) && (b.side !== this.wild || !!b.squad?.native);
   }
+  registerUnit(unit) {
+    this.units.push(unit);
+    // Batch a whole company, but make new observers and targets count on the first sight query.
+    this.sightDirty = true;
+  }
+
   sightOf(side, e) {
     const T = this.team[side];
     if (T === undefined || e.side < 0 || this.team[e.side] === T) return true;
     if (!(e.type._fogs ??= /\b(HIDE_WHEN_FOGGED|TEAM)\b/i.test(e.type.str('LandBehavior') + ' ' + e.type.str('Behavior')))) return true;
+    if (this.sightDirty) this.teamSight();
     const v = e.vis && e.vis.get(T);
     if (!v) return false;
     if (e.structure || this.time - v.at <= 0.3) return true;
@@ -1593,7 +1603,8 @@ export class LandWorld {
   }
 
   teamSight() {
-    if (!this.fowOn || this.time < (this.sightAt || 0)) return;
+    if (!this.fowOn || (!this.sightDirty && this.time < (this.sightAt || 0))) return;
+    this.sightDirty = false;
     this.sightAt = this.time + 0.25;
     const C = (this.fowCell ||= db.constants.num('DesiredLandFOWCellSize', 15)),
       done = new Set();
@@ -1619,7 +1630,7 @@ export class LandWorld {
         if (p.side >= 0 && this.team[p.side] === T)
           eyes.push([p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)) ** 2, p.z + 30]);
       for (const p of this.pings) if (this.team[p.side] === T) eyes.push([p.x, p.y, p.r ** 2, 1e6]);
-      for (const r of this.reveals) if (r.until > this.time && r.team.id === T) eyes.push([r.x, r.y, r.r * r.r, 1e6]);
+      for (const r of this.reveals) if (this.revealLive(r) && r.team.id === T) eyes.push([r.x, r.y, r.r * r.r, 1e6]);
       const g = (this.eyeGrid = gridEyes(this.eyeGrid, eyes));
       for (const u of this.units) {
         if (u.dead || this.team[u.side] === T || u.cloaked) continue;
@@ -3193,7 +3204,7 @@ export class LandWorld {
       if (!u.weapon.muzzles) this.muzzlesOf(u, type, inst);
     }
     squad.members.push(u);
-    this.units.push(u);
+    this.registerUnit(u);
     this.squads.push(squad);
     if (
       /TACTICAL_SELL/i.test(type.str('Behavior') + ' ' + type.str('LandBehavior')) &&
@@ -3968,6 +3979,7 @@ export class LandWorld {
   stop(squad) {
     squad.moveTry = null;
     squad.foe = null;
+    squad.pursuit = null;
     squad.leash = null;
     squad.pending = null;
     squad.busy = false;
@@ -4332,7 +4344,7 @@ export class LandWorld {
     cs.members.push(cu);
     if (!landed && !cargo) this.orbitalLaunch?.(t);
     if (!t.inOrbit) {
-      this.units.push(cu);
+      this.registerUnit(cu);
       this.squads.push(cs);
     }
     this.transports.push(t);
@@ -4871,7 +4883,7 @@ export class LandWorld {
         holder.visible = !u.scriptHidden && !u.inside;
         if (squad.scriptAnimation) this.playOnce(u, squad.scriptAnimation.kind, squad.scriptAnimation.loop, squad.scriptAnimation.index);
         squad.members.push(u);
-        this.units.push(u);
+        this.registerUnit(u);
         for (const n of this.owned[side] || []) {
           const up = db.type(n);
           if (up) this.applyUpgrade(u, up);
@@ -5294,6 +5306,8 @@ export class LandWorld {
     if (enemy?.members?.[0]?.steady && lead && !this.reachesHigh(lead)) return;
     squad.moveTry = null;
     squad.foe = enemy;
+    const individual = squad.members.length === 1 && lead.speed > 0 && !squad.structure && !squad.march && !squad.leash && !squad.post;
+    squad.pursuit = individual && this.fowOn ? { x: enemy.x, y: enemy.y, searching: false } : null;
     squad.advance = 0;
     squad.spot = null;
     squad.formSpeed = null;
@@ -5305,7 +5319,31 @@ export class LandWorld {
       box.path.length = 0;
       box.speed = 0;
     }
-    this.advance(squad);
+    if (!squad.pursuit || !this.searchHiddenTarget(squad)) this.advance(squad);
+  }
+
+  // An individual mover follows the last known destination without tracking movement in fog.
+  searchHiddenTarget(squad) {
+    const pursuit = squad.pursuit;
+    const enemy = squad.foe;
+    if (!this.fowOn || !enemy.members.length) return false;
+    if (enemy.members.some(member => !member.dead && this.sightOf(squad.side, member))) {
+      pursuit.x = enemy.x;
+      pursuit.y = enemy.y;
+      if (pursuit.searching) {
+        pursuit.searching = false;
+        squad.advance = 0;
+        squad.members[0].path = [];
+      }
+      return false;
+    }
+    if (Math.hypot(squad.x - pursuit.x, squad.y - pursuit.y) < 40) this.stop(squad);
+    else if (!pursuit.searching || (!squad.members[0].path.length && this.time >= squad.advance)) {
+      pursuit.searching = true;
+      squad.advance = this.time + 1.5;
+      this.order(squad, pursuit.x, pursuit.y);
+    }
+    return true;
   }
 
   retaliate(u, from) {
@@ -7155,6 +7193,11 @@ export class LandWorld {
       return false;
     }
     const w = u.weapon;
+    if (u.squad.foe && u.squad.pursuit && this.searchHiddenTarget(u.squad)) {
+      u.target = null;
+      if (w) w.cooldown -= dt;
+      return false;
+    }
     if (w && u.needsDeploy && !u.deployed) {
       const sq = u.squad,
         e = sq.foe && sq.foe.members[0];
@@ -7167,13 +7210,13 @@ export class LandWorld {
     }
     if (!w && u.guns && u.squad.foe && !u.squad.direct) {
       const q = u.squad;
-      if (!q.foe.members.length || (this.fowOn && !q.foe.members.some(m => !m.dead && this.sightOf(q.side, m)))) q.foe = null;
+      if (!q.foe.members.length || (this.fowOn && !q.pursuit && !q.foe.members.some(m => !m.dead && this.sightOf(q.side, m)))) q.foe = null;
       else if (this.time >= (q.advance || 0)) this.advance(q);
     }
     if (!w || (u.cloaked && !u.squad.foe)) return false;
     w.cooldown -= dt;
     const sq = u.squad;
-    if (sq.foe && this.fowOn && !sq.foe.members.some(m => !m.dead && this.sightOf(sq.side, m))) sq.foe = null;
+    if (sq.foe && this.fowOn && !sq.pursuit && !sq.foe.members.some(m => !m.dead && this.sightOf(sq.side, m))) sq.foe = null;
     const foe = sq.foe && sq.foe.members.length ? sq.foe : (sq.foe = null);
     const team = sq.box && !sq.ext ? sq.box : null,
       reach = u.range + (team ? team.slack : 0);
@@ -9611,6 +9654,7 @@ export class LandWorld {
     for (const p of plan) {
       const q = p.g.q;
       q.foe = foe;
+      q.pursuit = null;
       q.advance = this.time + 1.5;
       for (const u of q.members) u.target = null;
       this.order(q, p.x, p.y, Math.atan2(T.y - p.y, T.x - p.x));
