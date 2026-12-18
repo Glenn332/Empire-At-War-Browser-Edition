@@ -3,6 +3,7 @@ import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } fr
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { FighterDecisions } from './fighterdecisions.js';
+import { startFlight, playFlight, predictFlight } from './spaceflight.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
 import { hardpointModes, hardpointDelays, modeAllows, modeDelay, rechargeDelay } from './firemodes.js';
 import { ProjectileMods } from './projectilemods.js';
@@ -884,7 +885,12 @@ export class Unit {
     this.turnRate = type.num('Max_Rate_Of_Turn', 1) * LOGIC_FPS * DEG * M;
     this.bankAngle = type.num('Bank_Turn_Angle', 0) * DEG;
     this.rollRate = type.num('Max_Rate_Of_Roll', 0) * LOGIC_FPS * DEG * M;
-    this.accel = type.num('OverrideAcceleration', 0) * LOGIC_FPS * LOGIC_FPS * M || Math.max(10, this.maxSpeed * 0.6);
+    const fullSpeedChange = this.maxSpeed * LOGIC_FPS;
+    this.baseAcceleration = type.num('OverrideAcceleration', 0) * LOGIC_FPS * LOGIC_FPS * M ||
+      (this.isFighter ? Math.max(10, this.maxSpeed * 0.6) : fullSpeedChange);
+    this.baseDeceleration = type.num('OverrideDeceleration', 0) * LOGIC_FPS * LOGIC_FPS * M || fullSpeedChange;
+    this.accel = this.baseAcceleration;
+    this.deceleration = this.baseDeceleration;
     this.maxShield = type.num('Shield_Points', 0);
     this.shield = this.maxShield;
     this.shieldRate = type.num('Shield_Refresh_Rate', 0) / db.constants.num('ShieldRechargeIntervalInSecs', 3);
@@ -1088,6 +1094,7 @@ export class Unit {
     this.guardAt = undefined;
     this.guardOf = undefined;
     this.going = false;
+    this.coasted = false;
     this.cruise = 0;
     this.flightStop = null;
     this.homeOf = undefined;
@@ -5355,186 +5362,75 @@ export class World {
       }
     }
 
-    const engine = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
+    const propulsion = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
+    const speedScale = u.bonus.speed * u.mods.speed * propulsion;
     const maxSpeed = Math.min(
-      u.maxSpeed * u.bonus.speed * u.mods.speed * engine * (ord.pace ?? 1) * this.pursuit(u),
+      u.maxSpeed * speedScale * (ord.pace ?? 1) * this.pursuit(u),
       ord.kind === 'guard' && u.guardFollow ? Math.max(2 * (u.guardFollow.speed || 0), 20) : Infinity
     );
+    u.accel = u.baseAcceleration * speedScale;
+    u.deceleration = u.baseDeceleration * speedScale;
     u.cruise = maxSpeed;
     u.flightStop = goal ? stopAt : null;
-    this.flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance, false);
-    if (u.going && goal && u.route && this.flightPredictions &&
-        (ord.kind === 'move' || ord.kind === 'attackmove') && u.route.order === ord &&
-        (Math.round(this.time * 30) + u.id) % 10 === 0 && !this.paths.asked?.has(u.id)) this.prepareFlight(u);
+    this.flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance);
   }
 
-  // Spread changed courses across the ten frames between tracking snapshots.
-  // Only prepare fixed destinations. Chases and pending replacements often
-  // change before use. A snapshot still verifies live position and motion.
-  prepareFlight(unit) {
-    if (!(unit.accel > 0) || unit.route.pts?.length === 0) return;
-    if (this.predictionStep !== this.time) {
-      this.predictionStep = this.time;
-      this.preparedFlights = 0;
-    }
-    if (this.preparedFlights >= 6) return;
-    const flight = this.flightPredictions.get(unit);
-    if (!flight || flight.time === this.time) return;
-    this.predictShip(unit, this.paths.K.trackingInterval, this.paths.K.horizon);
-    if (flight.time === this.time) this.preparedFlights++;
+  predictShip(unit, interval, horizon, times, positionsX, positionsY, directions) {
+    predictFlight(unit, this.time, interval, horizon, times, positionsX, positionsY, directions);
   }
 
-  // Replay only the part of the flight we have not seen yet. Checkpoints
-  // between tracking boundaries let the next update verify the live ship
-  // is still following that exact course before reusing the prediction.
-  predictShip(unit, interval, horizon, times, positionsX, positionsY) {
-    const route = unit.route;
-    const active = !!route && unit.flightStop != null && route.pts?.length !== 0;
-    const frames = Math.round(interval * 30);
-    const limit = Math.round(horizon * 30);
-    const predictions = this.flightPredictions ||= new WeakMap();
-    let flight = predictions.get(unit);
-    if (!flight || flight.capacity !== limit + 1) {
-      flight = {
-        capacity: limit + 1, start: 0, frames: 0, time: -Infinity,
-        x: new Float64Array(limit + 1), y: new Float64Array(limit + 1),
-        heading: new Float64Array(limit + 1), speed: new Float64Array(limit + 1),
-        turnVel: new Float64Array(limit + 1), index: new Int32Array(limit + 1)
-      };
-      predictions.set(unit, flight);
+  advanceRoute(unit, route, moving, dt) {
+    if (!route.flight) this.paths.changedLayers |= unit.layer;
+    const flight = route.flight || startFlight(unit, route, this.time, this.paths.K);
+    const heading = unit.heading;
+    unit.going = playFlight(flight, this.time, unit);
+    unit.tip = undefined;
+    unit.turnVel = 0;
+    bankIntoTurn(unit, wrapAngle(unit.heading - heading), unit.turnRate, dt);
+    unit.x = clamp(unit.x, this.min.x, this.max.x);
+    unit.y = clamp(unit.y, this.min.y, this.max.y);
+    unit.syncObj();
+    if (route.pts) {
+      const elapsed = this.time - flight.start / 30;
+      while (route.i + 1 < route.pts.length && route.pts[route.i].t - route.plannedAt <= elapsed) route.i++;
     }
-    // A snapshot can be taken on either side of this ship's movement step.
-    let elapsed = Math.round((this.time - flight.time) * 30);
-    let checkpoint = (flight.start + elapsed) % flight.capacity;
-    if (elapsed >= 0 && elapsed <= flight.frames && (flight.x[checkpoint] !== unit.x || flight.y[checkpoint] !== unit.y)) {
-      for (const offset of [-1, 1]) {
-        const index = (checkpoint + offset + flight.capacity) % flight.capacity;
-        if (flight.x[index] === unit.x && flight.y[index] === unit.y) {
-          checkpoint = index;
-          elapsed += offset;
-          break;
-        }
+    if (!unit.going) {
+      this.paths.changedLayers |= unit.layer;
+      unit.coasted = true;
+      if (route.pts?.at(-1)?.partial) this.paths.finishPartial(route);
+      else {
+        unit.route = null;
+        if (moving) this.arrived(unit);
       }
     }
-    if (elapsed >= 0 && elapsed <= flight.frames && flight.route === route && flight.active === active &&
-        flight.stop === unit.flightStop && flight.copy.cruise === unit.cruise &&
-        flight.copy.turnRate === unit.turnRate && flight.copy.accel === unit.accel &&
-        flight.copy.maxSpeed === unit.maxSpeed && flight.copy.radius === unit.radius &&
-        flight.x[checkpoint] === unit.x && flight.y[checkpoint] === unit.y &&
-        flight.speed[checkpoint] === unit.speed && flight.heading[checkpoint] === unit.heading &&
-        flight.turnVel[checkpoint] === (unit.turnVel || 0) && flight.index[checkpoint] === (route?.i || 0)) {
-      if (!times) return;
-      flight.start = checkpoint;
-      flight.frames -= elapsed;
-    } else {
-      flight.start = flight.frames = 0;
-      flight.route = route;
-      flight.active = active;
-      flight.stop = unit.flightStop;
-      flight.copy = this.flightCopy(unit, active);
-      flight.x[0] = unit.x;
-      flight.y[0] = unit.y;
-      flight.speed[0] = unit.speed;
-      flight.heading[0] = unit.heading;
-      flight.turnVel[0] = unit.turnVel || 0;
-      flight.index[0] = route?.i || 0;
-    }
-    flight.time = this.time;
-    const copy = flight.copy;
-    const destination = active ? { x: route.gx, y: route.gy } : null;
-    while (flight.frames < limit && (copy.going || copy.speed > 0.01)) {
-      this.flyShip(copy, 1 / 30, copy.going ? destination : null, unit.flightStop, null, false, 0, true);
-      const index = (flight.start + ++flight.frames) % flight.capacity;
-      flight.x[index] = copy.x;
-      flight.y[index] = copy.y;
-      flight.speed[index] = copy.speed;
-      flight.heading[index] = copy.heading;
-      flight.turnVel[index] = copy.turnVel || 0;
-      flight.index[index] = copy.route?.i || 0;
-    }
-    if (!times) return;
-    for (let frame = frames; frame < flight.frames; frame += frames) {
-      const index = (flight.start + frame) % flight.capacity;
-      times.push(this.time + frame / 30);
-      positionsX.push(flight.x[index]);
-      positionsY.push(flight.y[index]);
-    }
-    times.push(this.time + flight.frames / 30);
-    positionsX.push(copy.x);
-    positionsY.push(copy.y);
   }
 
-  flightCopy(unit, active) {
-    const route = unit.route;
-    return {
-      x: unit.x, y: unit.y, heading: unit.heading, turnVel: unit.turnVel,
-      speed: unit.speed, cruise: unit.cruise, maxSpeed: unit.maxSpeed, accel: unit.accel,
-      turnRate: unit.turnRate, radius: unit.radius, halfLen: unit.halfLen, layer: unit.layer, order: unit.order,
-      route: active ? { ...route, wp: { ...route.wp } } : null,
-      going: active, tip: undefined
-    };
-  }
-
-  flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance, predicting) {
+  flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance) {
     const ord = u.order;
     const maxSpeed = u.cruise;
     const turnRate = u.turnRate;
-    let wantSpeed = 0,
-      turn = 0,
-      left = 0,
-      done = false;
-    let via = false,
-      legSpeed = Infinity;
-    if (goal) {
-      const moving = ord.kind === 'move' || ord.kind === 'attackmove',
-        face = moving && goal === ord && ord.face !== undefined ? ord.face : undefined;
-      const wp = predicting
-        ? this.paths.follow(u, u.route, this.time)
-        : this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
-      if (wp && wp.x >= this.min.x && wp.x <= this.max.x && wp.y >= this.min.y && wp.y <= this.max.y) {
-        goal = wp;
-        via = !!wp.via;
-        if (wp.speed !== undefined && wp.speed < u.maxSpeed * 0.99) legSpeed = (maxSpeed * wp.speed) / Math.max(1, u.maxSpeed);
-      } else if (!wp && face !== undefined) {
-        const r = u.route,
-          L = r && r.face === face && r.pts && r.pts.length && r.i >= r.pts.length - 1 ? r.pts[r.pts.length - 1] : null;
-        if (L) {
-          const c = Math.cos(face),
-            s = Math.sin(face);
-          if ((L.x - u.x) * c + (L.y - u.y) * s <= stopAt) {
-            if (!predicting) this.arrived(u);
-            goal = null;
-          } else {
-            goal = u.faceTo ||= { x: 0, y: 0 };
-            goal.x = u.x + c * 1000;
-            goal.y = u.y + s * 1000;
-            via = true;
-            legSpeed = (maxSpeed * L.speed) / Math.max(1, u.maxSpeed);
-          }
-        }
-      }
+    let wantSpeed = 0, turn = 0, left = 0;
+    if (u.coasted || maxSpeed <= 0) {
+      u.speed = 0;
+      u.coasted = false;
     }
-    if (goal) {
-      const dx = goal.x - u.x,
-        dy = goal.y - u.y;
-      // Only a final approach uses distance. Either axis alone can rule out
-      // arrival and braking, but keep the exact distance at the boundary.
-      const brake = via ? 0 : (u.speed * u.speed) / (2 * u.accel) + stopAt;
-      const turnDistance = via ? 0 : (2.5 * Math.max(u.speed, maxSpeed * 0.3)) / turnRate;
-      const approach = Math.max(stopAt, brake || 0, turnDistance || 0);
-      const distance = !via && Math.abs(dx) <= approach && Math.abs(dy) <= approach ? Math.hypot(dx, dy) : Infinity;
-      if (!via && distance <= stopAt) {
-        done = true;
-        if (!predicting && (ord.kind === 'move' || ord.kind === 'attackmove')) this.arrived(u);
-      } else {
-        const diff = wrapAngle(Math.atan2(dy, dx) - u.heading);
-        turn = clamp(diff, -turnRate * dt, turnRate * dt);
-        left = diff;
-        wantSpeed = Math.min(legSpeed, maxSpeed * (Math.abs(diff) > 1.0 ? 0.3 : Math.cos(diff)));
-        if (Math.abs(diff) > 0.6 && distance < turnDistance) wantSpeed = 0;
-        if (distance < brake) wantSpeed = Math.min(wantSpeed, maxSpeed * clamp((distance - stopAt) / Math.max(1, brake - stopAt), 0.08, 1));
-      }
-    } else if (faceOnly && u.sizeClass !== 'STRUCTURE') {
+    if (u.route?.flight && !u.route.paused && (!goal || maxSpeed <= 0 || u.route.order !== ord))
+      this.paths.changedLayers |= u.layer;
+    if (goal && maxSpeed > 0) {
+      const moving = ord.kind === 'move' || ord.kind === 'attackmove';
+      const face = moving && goal === ord ? ord.face : undefined;
+      if (moving || dist2(u, goal) > stopAt * stopAt) {
+        const route = this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
+        if (route && route.pts?.length !== 0) return this.advanceRoute(u, route, moving, dt);
+      } else u.route = null;
+    } else {
+      // Attack-move holds its course during combat. Recheck the remaining
+      // legs when the fight ends, without playing through the paused time.
+      if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) u.route.paused = true;
+      else u.route = null;
+      this.paths.asked?.delete(u.id);
+    }
+    if (!goal && faceOnly && u.sizeClass !== 'STRUCTURE') {
       if (u.tip === undefined) {
         const want = this.attackFacing(u, faceOnly);
         if (Math.abs(wrapAngle(want - u.heading)) > FACE_SLACK) u.tip = want;
@@ -5550,22 +5446,22 @@ export class World {
       if (Math.abs(d) <= r && !this.turnWeight) u.tip = undefined;
     }
     if (hold) wantSpeed = Math.min(u.speed, maxSpeed);
-    u.going = (!!goal && !done) || (hold && u.speed > 1);
+    u.going = !!goal || (hold && u.speed > 1);
     if (this.turnWeight) {
       turn = this.turnWeight(u, turn, left, turnRate, dt);
       if (u.tip !== undefined && Math.abs(wrapAngle(u.tip - u.heading - turn)) < 1e-3 && Math.abs(u.turnVel) * dt < 1e-3) u.tip = undefined;
     }
     u.heading = wrapAngle(u.heading + turn);
     const a = u.accel * dt;
-    u.speed += clamp(wantSpeed - u.speed, -a * 1.5, a);
-    if (!predicting) bankIntoTurn(u, turn, turnRate, dt);
+    u.speed += clamp(wantSpeed - u.speed, -u.deceleration * dt, a);
+    bankIntoTurn(u, turn, turnRate, dt);
     if (u.speed > 0.01) {
       u.x += Math.cos(u.heading) * u.speed * dt;
       u.y += Math.sin(u.heading) * u.speed * dt;
     }
     u.x = clamp(u.x, this.min.x, this.max.x);
     u.y = clamp(u.y, this.min.y, this.max.y);
-    if (!predicting) u.syncObj();
+    u.syncObj();
   }
 
   turnSlowdown(u) {

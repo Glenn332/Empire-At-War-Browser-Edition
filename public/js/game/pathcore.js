@@ -96,24 +96,10 @@ export function speedTime(s0, vt, dist, acc, dec) {
   return Math.sqrt(2 * A * dist) / A;
 }
 
-const ARC_STEP = Math.PI / 6;
-export function routeOf(NX, NY, NS, NT, NH, NOP, NP, end, now, F) {
+export function routeOf(NX, NY, NS, NT, NH, NOP, NP, end, now, F, turnStep) {
   const out = [];
   for (let n = end; n > 0; n = NP[n]) {
     out.push({ x: NX[n], y: NY[n], speed: NS[n], t: now + NT[n], h: NH[n], turn: NOP[n] === 8 || NOP[n] === 9 });
-    if ((NOP[n] === 15 || NOP[n] === 16) && F) {
-      out[out.length - 1].close = Math.max(15, F.rs * 0.5);
-      const p = NP[n],
-        s0 = NS[p],
-        dx = NX[n] - NX[p],
-        dy = NY[n] - NY[p],
-        d = len(dx, dy),
-        reach = (s0 * s0 - NS[n] * NS[n]) / (2 * F.dec);
-      if (s0 > NS[n] && d > reach && s0 > 0) {
-        const f = (d - reach) / d;
-        out.push({ x: NX[p] + dx * f, y: NY[p] + dy * f, speed: s0, t: now + NT[p] + (d - reach) / s0, h: NH[n], turn: false, close: 15 });
-      }
-    }
     if (NOP[n] === 17 && F) {
       const q = NP[n],
         left = NOP[q] === 15,
@@ -124,9 +110,9 @@ export function routeOf(NX, NY, NS, NT, NH, NOP, NP, end, now, F) {
         a0 = Math.atan2(NY[q] - cy, NX[q] - cx),
         T = arrivalTangent(NX[q], NY[q], NH[q], F.gx, F.gy, F.face, F.rs, left, [0, 0, 0]),
         sweep = T[2] * (left ? 1 : -1),
-        k = Math.floor(Math.abs(sweep) / ARC_STEP);
+        k = Math.ceil(Math.abs(sweep) / turnStep) - 2;
       for (let i = k; i >= 1; i--) {
-        const f = (i * ARC_STEP) / Math.abs(sweep);
+        const f = (i * turnStep) / Math.abs(sweep);
         if (f >= 1) continue;
         const a = a0 + sweep * f;
         out.push({
@@ -141,6 +127,7 @@ export function routeOf(NX, NY, NS, NT, NH, NOP, NP, end, now, F) {
       }
     }
   }
+  if (out.length) out[out.length - 1].turnStep = turnStep;
   return out.reverse();
 }
 
@@ -354,6 +341,13 @@ export class PathCore {
         const fraction = Math.max(0, Math.min(1, (time - ts[leg]) / Math.max(1e-6, ts[leg + 1] - ts[leg])));
         X[i] = xs[leg] + (xs[leg + 1] - xs[leg]) * fraction;
         Y[i] = ys[leg] + (ys[leg + 1] - ys[leg]) * fraction;
+      }
+      if (i && tr.directions) {
+        const offset = (i - 1) * 2;
+        const past = time > ts[last] + 1e-8;
+        DX[i] = past ? tr.hx : tr.directions[offset];
+        DY[i] = past ? tr.hy : tr.directions[offset + 1];
+        continue;
       }
       const dx = i ? X[i] - X[i - 1] : 0, dy = i ? Y[i] - Y[i - 1] : 0;
       const distance = Math.sqrt(dx * dx + dy * dy);
@@ -854,7 +848,7 @@ export class PathCore {
       savedSpeed = u.speed,
       savedBudget = this.expBudget,
       budget = Math.min(searchBudget(this.K), savedBudget),
-      v = Math.max(1, u.maxSpeed || 40),
+      v = Math.max(1, u.cruise || u.maxSpeed || 40),
       now = this.world.time,
       route = [];
     let states = 0,
@@ -946,7 +940,7 @@ export class PathCore {
     }
     this.fieldsAvoidedOn(u, gx, gy);
     const q = this.ext(u),
-      v = Math.max(1, u.maxSpeed || 40),
+      v = Math.max(1, u.cruise || u.maxSpeed || 40),
       d = len(gx - u.x, gy - u.y);
     this.candFor = u;
     this.cand = this.courseObstacles(u);
@@ -966,9 +960,19 @@ export class PathCore {
       );
     if (this.wasm) this.wasmScene(q);
     try {
-      const faced = Number.isFinite(face) && d >= 40;
-      if (!faced && !this.sweep(u, q, u.x, u.y, gx, gy, 0, d / v))
-        return free ? [{ x: gx, y: gy, t: this.world.time + d / v, speed: v, adjusted: true }] : null;
+      const faced = Number.isFinite(face);
+      const expansion = d < 2 * this.K.xy ? Math.max(50, d / 2) : this.K.xy;
+      const cell = Math.max(v * FRAME, expansion) / 1.5;
+      const yawScale = (this.K.rots + 1) / TAU;
+      const yawCell = angle => {
+        const value = wrap(angle) * yawScale;
+        return Math.trunc(value < 0 ? value - 1 : value);
+      };
+      if (gx >= u.x && gx - u.x < cell && gy >= u.y && gy - u.y < cell &&
+          (!faced || Math.abs(wrap((yawCell(face) - yawCell(u.heading)) / yawScale)) < this.K.matchFace)) {
+        return free ? [{ x: gx, y: gy, t: this.world.time + d / v, speed: this.K.idleSpeed || 0,
+          h: face ?? Math.atan2(gy - u.y, gx - u.x), adjusted: true }] : null;
+      }
       const K = this.K,
         inField = this.avoidedFields.some(
           f => (u.x - f.x) ** 2 + (u.y - f.y) ** 2 < f.r * f.r || (gx - f.x) ** 2 + (gy - f.y) ** 2 < f.r * f.r
@@ -1199,7 +1203,7 @@ export class PathCore {
       v = o.v,
       om = Math.max(0.05, u.turnRate || 0.5),
       acc = Math.max(1, u.accel || 20),
-      dec = acc * 1.5;
+      dec = u.deceleration || acc * 1.5;
     const N = Math.max(4, Math.round(K.rots / o.rotMult)),
       th = TAU / N;
     const dist0 = len(gx - u.x, gy - u.y);
@@ -1327,7 +1331,7 @@ export class PathCore {
           NP,
           found,
           this.world.time,
-          o.face !== undefined ? { gx, gy, face: o.face, rs: slow / om, dec } : null
+          o.face !== undefined ? { gx, gy, face: o.face, rs: slow / om } : null, th
         );
   }
 
@@ -1362,7 +1366,7 @@ export class PathCore {
       v = o.v,
       om = Math.max(0.05, u.turnRate || 0.5),
       acc = Math.max(1, u.accel || 20),
-      dec = acc * 1.5;
+      dec = u.deceleration || acc * 1.5;
     const N = Math.max(4, Math.round(K.rots / o.rotMult)),
       th = TAU / N;
     const dist0 = len(gx - u.x, gy - u.y);
@@ -1639,7 +1643,7 @@ export class PathCore {
     dbg.pushed = pushed;
     dbg.N = N;
     dbg.D = step;
-    return found < 0 ? null : routeOf(NX, NY, NS, NT, NH, NOP, NP, found, this.world.time, faced ? { gx, gy, face, rs, dec } : null);
+    return found < 0 ? null : routeOf(NX, NY, NS, NT, NH, NOP, NP, found, this.world.time, faced ? { gx, gy, face, rs } : null, th);
   }
 
   faceJump(add, n, op, nx, ny, nh, ns, slow, acc, dec, alignK, gx, gy, face, rs, TT) {

@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { flightPosition } from './spaceflight.js';
 
 // The two occupation constants, read again only when another game's constants are loaded.
 const _occupationOf = { constants: null, radius: 1.2, turning: 0.2 };
@@ -536,6 +537,7 @@ const trackOf = p => (!p.isFighter && p.world && p.world.paths && p.world.paths.
 function along(k, t) {
   const { ts, xs, ys } = k;
   if (t <= ts[0]) return { x: xs[0], y: ys[0] };
+  if (k.flight) return flightPosition(k.flight, t);
   for (let i = 1; i < ts.length; i++)
     if (t <= ts[i]) {
       const f = (t - ts[i - 1]) / Math.max(1e-6, ts[i] - ts[i - 1]);

@@ -393,7 +393,10 @@ const settle = u => {
     shielded: false
   });
   const js = new PathCore(world, w.paths.K, w.paths.ringStep);
-  assert.equal(js.find(ship(), 3000, 0), null, 'a clear move with no facing flies straight');
+  const straight = js.find(ship(), 3000, 0);
+  assert(straight.length && straight.every(point => point.y === 0 && point.t > 0));
+  assert.equal(straight.at(-1).x, 3000);
+  assert.equal(js.find(ship(), 10, 0), null, 'a move in the same cell uses two keys');
   const face = Math.PI / 2;
   const pts = js.find(ship(), 3000, 0, face);
   assert(pts && pts.length >= 3, 'a move with a facing is planned');

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { db } from '../public/js/gamedata.js';
 import { PathCore, STILL, MOVING } from '../public/js/game/pathcore.js';
 import { Pathfinder } from '../public/js/game/pathfind.js';
+import { startFlight, playFlight, flightPosition } from '../public/js/game/spaceflight.js';
 import { World } from '../public/js/game/sim.js';
 
 db.constants = { num: (name, fallback) => fallback };
@@ -113,68 +114,122 @@ world.time = 0;
 
 unit.route = {
   gx: 0, gy: 0, ver: planner.version, order: unit.order,
-  pts: [{ x: -90, y: 0, adjusted: true }], i: 0, check: 10, again: 10, wp: { via: true }
+  pts: [{ x: -90, y: 0, adjusted: true, speed: 60, h: 0, t: 410 / 60 }], i: 0, check: 10, again: 10
 };
-const waypoint = planner.next(unit, { x: 0, y: 0 });
-assert.equal(waypoint.x, -90);
-assert.equal(waypoint.via, false);
 unit.flightStop = 12;
-const predict = () => {
-  const positions = [];
-  world.predictShip(unit, 3, 30, [], positions, []);
-  return positions;
+const route = planner.next(unit, { x: 0, y: 0 });
+const flight = startFlight(unit, route, world.time, planner.K);
+assert.equal(flight.keys.at(-1).x, -90);
+assert.equal(flight.keys.at(-1).speed, 0);
+assert.equal(flight.keys[1].x, -150, 'brake over the final 60 units');
+assert.equal(flight.finish, 235);
+const predict = (interval = 3, horizon = 30) => {
+  const times = [], x = [], y = [];
+  world.predictShip(unit, interval, horizon, times, x, y);
+  return { times, x, y };
 };
-const course = predict();
-assert(course.at(-1) < -90 && course.at(-1) > -120);
-assert.equal(unit.x, -500);
-const flying = world.flightCopy(unit, true);
-for (let frame = 0; frame < 10; frame++) {
-  world.flyShip(flying, 1 / 30, { x: 0, y: 0 }, 12, null, false, 0, true);
+function verifyFrames(course) {
+  const prediction = predict(1 / 30);
+  const flying = { ...unit };
+  assert.equal(prediction.x.length, course.finish + 1);
+  for (let frame = 0; frame <= course.finish; frame++) {
+    const active = playFlight(course, world.time + frame / 30, flying);
+    assert.equal(active, frame < course.finish);
+    assert.equal(flying.x, prediction.x[frame]);
+    assert.equal(flying.y, prediction.y[frame]);
+  }
+  playFlight(course, world.time + (course.finish + 1) / 30, flying);
+  assert.equal(flying.speed, 0);
 }
-world.time = 10 / 30;
-unit.x = flying.x;
-unit.speed = flying.speed;
-const continued = predict();
-world.flightPredictions.delete(unit);
-assert.deepEqual(predict(), continued, 'reused checkpoints match a fresh replay');
-unit.x = -500;
-unit.speed = 60;
-unit.order = { kind: 'idle' };
+const course = predict(1 / 30);
+assert.equal(course.x[0], unit.x);
+assert.equal(course.x[30], -440);
+assert(Math.abs(course.x.at(-1) + 90 - 1 / 60) < 1e-8, 'one frame of coast');
+assert.equal(unit.x, -500);
+verifyFrames(flight);
 unit.flightStop = null;
 const braking = predict();
-assert(braking.at(-1) < -430 && braking.at(-1) > -450, 'brake instead of following a cancelled order');
-unit.order = { kind: 'move' };
-unit.route = { ...unit.route, order: unit.order, pts: null, gx: 800, gy: 0 };
+assert(braking.x.at(-1) < -430 && braking.x.at(-1) > -450, 'brake instead of following a cancelled order');
+
 unit.speed = 0;
 unit.heading = Math.PI / 2;
 unit.going = true;
 unit.flightStop = 12;
+world.time = 1;
 world.solid = [unit];
 planner.sync();
 assert.equal(planner.still.length, 0, 'a ship turning to depart has a future course');
+planner.asked.set(unit.id, { rid: 7, u: unit, gx: 800, gy: 0, order: unit.order, at: 0, ver: planner.version });
+planner.answer({ id: unit.id, rid: 7, pts: [
+  { x: -510, y: 0, turn: true, t: 0.5, h: 0, speed: 0 },
+  { x: 300, y: 0, t: 12.5, h: 0, speed: 80 },
+  { x: 800, y: 0, t: 18.75, h: 0, speed: 80 }
+] });
+const turning = startFlight(unit, unit.route, world.time, planner.K);
+assert.equal(turning.keys[1].x, unit.x, 'a late reply turns at the live position');
+assert.equal(turning.keys[1].t, 0.5, 'keep the whole turn');
+assert.equal(turning.keys[2].x, -340, 'reach full speed after accelerating for four seconds');
 assert(planner.tracking()[0].xs.at(-1) > 700);
-assert.equal(unit.heading, Math.PI / 2, 'replay leaves the live heading alone');
+assert.equal(unit.heading, Math.PI / 2, 'prediction leaves the live heading alone');
+verifyFrames(turning);
 
-// A changed course can be prepared between snapshots. Reuse it even if the
-// snapshot is taken before the next movement step, and reject it after a turn.
-const forecast = () => {
-  const times = [], x = [], y = [];
-  world.predictShip(unit, planner.K.trackingInterval, planner.K.horizon, times, x, y);
-  return { times, x, y };
+unit.route = { pts: [{ x: -400, y: 100, t: 3, speed: 0, h: Math.PI / 2 }] };
+unit.heading = 0;
+unit.speed = 30;
+const curved = startFlight(unit, unit.route, world.time, planner.K);
+const midway = { ...unit };
+playFlight(curved, 2, midway);
+assert.equal(midway.x, -442.5);
+assert.equal(midway.y, 50);
+assert.equal(midway.heading, Math.atan2(75, 67.5));
+const directions = [];
+world.predictShip(unit, 1, 1, [], [], [], directions);
+const before = flightPosition(curved, world.time + 29 / 30);
+const after = flightPosition(curved, world.time + 1);
+const length = Math.hypot(after.x - before.x, after.y - before.y);
+assert(Math.abs(directions[0] - (after.x - before.x) / length) < 1e-10);
+assert(Math.abs(directions[1] - (after.y - before.y) / length) < 1e-10);
+planner.changedLayers |= unit.layer;
+const track = planner.trackOf(unit);
+assert.equal(track.flight, curved, 'a route replacement updates tracking on the same frame');
+planner.changedLayers |= 2;
+assert.equal(planner.trackOf(unit), track, 'an unrelated layer keeps its intervals');
+verifyFrames(curved);
+assert.equal(predict(1 / 30, 0.5).times.length, 15);
+unit.route = { pts: [{ x: 1000, y: 100, t: 500, speed: 0, h: 0 }] };
+startFlight(unit, unit.route, world.time, planner.K);
+assert.equal(predict(1 / 30, 500).times.length, 9001);
+world.time += 300;
+assert.equal(predict(1 / 30, 500).times.length, 1, 'a snapshot does not restart the limit');
+const interrupted = { kind: 'attackmove', x: 800, y: 0 };
+unit.order = interrupted;
+unit.route = {
+  gx: 800, gy: 0, order: interrupted, paused: true, ver: planner.version, i: 1,
+  pts: [{ x: -600, y: 0, t: 1, speed: 80, h: 0 }, { x: 800, y: 0, t: 18.5, speed: 80, h: 0 }],
+  check: world.time + 1, again: world.time + 1
 };
-world.time += 1 / 30;
-unit.route = { ...unit.route, gx: 1100, gy: 200 };
-world.prepareFlight(unit);
-const prepared = world.flightPredictions.get(unit).copy;
-world.time += 1 / 30;
-const warm = forecast();
-assert.equal(world.flightPredictions.get(unit).copy, prepared);
-world.flightPredictions.delete(unit);
-assert.deepEqual(forecast(), warm);
-world.time += 1 / 30;
-unit.heading = -Math.PI / 2;
-const changed = forecast();
-assert.notDeepEqual(changed.y, warm.y);
-world.flightPredictions.delete(unit);
-assert.deepEqual(forecast(), changed);
+unit.deceleration = 30;
+const resumed = planner.next(unit, interrupted);
+assert.equal(resumed.pts.length, 1);
+assert(resumed.pts[0].t > world.time);
+const resumedFlight = startFlight(unit, resumed, world.time, planner.K);
+const resumedPose = { ...unit };
+playFlight(resumedFlight, world.time, resumedPose);
+assert.equal(resumedPose.x, unit.x, 'an interrupted move resumes without jumping');
+planner.asked.set(unit.id, { rid: 8, u: unit, order: interrupted });
+unit.order = { kind: 'idle' };
+planner.answer({ id: unit.id, rid: 8, pts: [] });
+assert.equal(unit.route, resumed, 'ignore replies to superseded orders');
+unit.order = { kind: 'attack' };
+planner.fixed = true;
+planner.batch = [];
+planner.ask(unit, { x: 900, y: 0 });
+const request = planner.batch[0];
+for (let frame = 1; frame <= 20; frame++) {
+  world.time += 1 / 30;
+  planner.ask(unit, { x: 900 + frame, y: 0 });
+}
+assert.equal(planner.batch.length, 1, 'a moving target cannot starve the first route request');
+planner.answer({ id: unit.id, rid: request.rid, pts: [{ x: 900, y: 0, speed: 80, h: 0, t: world.time + 18 }] });
+assert.equal(unit.route.gx, 900);
 console.log('Space avoidance passed');

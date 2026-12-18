@@ -95,7 +95,7 @@ function batch(m) {
       pts = null;
     }
     left -= core.statesUsed;
-    answers.push({ rid: f.rid, id: f.ship.id, pts });
+    answers.push({ rid: f.rid, id: f.ship.id, pts, time: core.world.time });
   }
   core.expBudget = Infinity;
   send({ kind: 'batch', bid: m.bid, answers });
