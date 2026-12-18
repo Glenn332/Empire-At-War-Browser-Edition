@@ -99,7 +99,8 @@ if (!flag('--child')) {
   process.exit(0);
 }
 
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? [mod] : []);
+const battlefrontStart = flag('--battlefront-start');
+const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? [mod] : [], { expansion: !battlefrontStart });
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('file:')) {
@@ -199,8 +200,20 @@ const setup = {
   headless: { ui: nothing, cine: nothing, cam: { start: 1200 } }
 };
 const audio = new Proxy({}, { get: (t, k) => (k === 'then' ? undefined : k === 'audioXml' || k === 'useAudioMode' ? () => Promise.resolve(null) : nothing) });
+if (battlefrontStart) {
+  setup.players.length = 2;
+  setup.players[1].human = false;
+  setup.net = null;
+  setup.shooter = true;
+  setup.direct = true;
+}
 const g = new LandGame(setup, { audio, progress() {} });
 await g.start();
+if (battlefrontStart) {
+  const { checkBattlefrontStart } = await import('./test-land-battlefront-start.mjs');
+  await checkBattlefrontStart(g);
+  process.exit(0);
+}
 const w = g.world,
   L = g.lock;
 const centre = side => {

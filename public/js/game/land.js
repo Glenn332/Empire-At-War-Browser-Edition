@@ -2902,20 +2902,22 @@ export class LandWorld {
     return site;
   }
 
-  addBaseSite(o, side, built = false) {
-    const faction = this.factions[side];
-    let options = [];
-    for (const name of o.type.list('Marker_For_Specific_Object_Type')) {
-      const pad = db.type(name);
-      options = pad ? buildsFor(pad, faction) : [];
-      if (options.length) break;
+  addBaseSite(o, side, built = false, directOptions = null) {
+    let pad = o.type;
+    let options = directOptions;
+    if (!options) {
+      for (const name of o.type.list('Marker_For_Specific_Object_Type')) {
+        pad = db.type(name);
+        options = pad && buildsFor(pad, this.factions[side]);
+        if (options?.length) break;
+      }
     }
-    if (!options.length) return null;
+    if (!options?.length) return null;
     const site = {
       base: true,
       side,
       point: null,
-      pad: db.type(o.type.list('Marker_For_Specific_Object_Type').find(n => db.type(n) && buildsFor(db.type(n), faction).length) || ''),
+      pad,
       x: o.pos[0],
       y: o.pos[1],
       z: o.pos[2],

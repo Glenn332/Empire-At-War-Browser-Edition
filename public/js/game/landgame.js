@@ -228,6 +228,34 @@ const neutralFactionColor = () =>
 const FOG_PAINT_RATE = 30;
 const healthColor = fraction => (fraction > 0.5 ? '#35e04a' : fraction > 0.25 ? '#e0c435' : '#e04535');
 
+const playerSpawnMarker = /^PLAYER_\d+_SPAWN_POINT_MARKER$/i;
+
+// Empire at War numbers player markers separately for each map faction.
+// Match the owner to its commander even when the lobby lists the factions in reverse order.
+function landStartOwners(objects, teams, factions, setup) {
+  const owners = new Map();
+  if (setup.campaign || setup.linkedTactical || setup.sandbox) return owners;
+  const markers = objects.filter(object => playerSpawnMarker.test(object.type.name));
+  if (!markers.length || objects.some(object => /^TEAM_\d+_SPAWN_POINT_MARKER$/i.test(object.type.name))) return owners;
+  const mapFactions = [...db.factions.values()];
+  const remaining = new Set(teams.map(team => teams.indexOf(team)));
+  const markerOwners = [...new Set(markers.map(marker => marker.owner))].filter(owner => mapFactions[owner]);
+  for (const owner of markerOwners) {
+    const side = [...remaining].find(side => factions[side].toUpperCase() === mapFactions[owner].name.toUpperCase());
+    if (side === undefined) continue;
+    owners.set(owner, side);
+    remaining.delete(side);
+  }
+  // For a mirror match, give the other team the unused starting area.
+  for (const owner of markerOwners) {
+    if (owners.has(owner) || !remaining.size) continue;
+    const side = remaining.values().next().value;
+    owners.set(owner, side);
+    remaining.delete(side);
+  }
+  return owners;
+}
+
 function hostileOwner(t, o) {
   const affil = t.list('Affiliation').map(f => f.trim().toUpperCase());
   if (affil.length) return affil.includes('HOSTILE') && !affil.some(f => f !== 'HOSTILE' && f !== 'NEUTRAL');
@@ -964,6 +992,7 @@ export class LandGame {
       }
     });
     const captain = team => this.teams.indexOf(team);
+    const startOwners = landStartOwners(map.objects, this.teams, this.factions, setup);
     const preBuilt = setup.preBuilt !== false;
     this.wildlife = new Wildlife(world, scene, setup.fog !== false);
     this.lightning = new Bolts(scene);
@@ -991,7 +1020,9 @@ export class LandGame {
       map.objects.map(async (o, mapIndex) => {
         const name = o.type.name,
           team = /^TEAM_(\d\d)_(.+)$/i.exec(name),
-          side = team ? captain(+team[1]) : -1;
+          side = team ? captain(+team[1]) : -1,
+          startSide = startOwners.get(o.owner) ?? -1,
+          padOptions = startSide >= 0 && beh(o.type).has('TACTICAL_BUILD_OBJECTS') ? buildsFor(o.type, this.factions[startSide]) : null;
         try {
           if (beh(o.type).has('MARKER') || o.type.bool('Is_Marker')) {
             const marker = new TacticalMarker(o, () => world.sidePlayers[side >= 0 ? side : world.wild]);
@@ -999,7 +1030,7 @@ export class LandGame {
             world.mapObjects.set(mapIndex, [marker]);
           }
           if (beh(o.type).has('CAPTURE_POINT')) {
-            const { pt } = await world.addCapturePoint(o);
+            const { pt } = await world.addCapturePoint(o, beh(o.type).has('REINFORCEMENT_POINT') ? startSide : -1);
             pt.hostile = hostileOwner(o.type, o);
             world.mapObjects.set(mapIndex, [{ point: pt }]);
           } else if (setup.sandbox && team) {
@@ -1008,6 +1039,9 @@ export class LandGame {
             if (side >= 0) await world.addPoint(o, side, db.type(team[2]));
           } else if (team && o.type.has('Marker_For_Specific_Object_Type')) {
             if (side >= 0 && !/SPACE_STATION/i.test(team[2])) await world.addBaseSite(o, side, preBuilt && !/BUILDPADS/i.test(team[2]));
+          } else if (padOptions?.length) {
+            // Fixed base buildings have one choice. Leave multi-purpose defence pads empty.
+            await world.addBaseSite(o, startSide, preBuilt && padOptions.length === 1, padOptions);
           } else if (isAmbient(o.type)) {
             await this.wildlife.add(o.type, o.pos[0], o.pos[1], o.rot[2] * DEG, o.scale || 1);
           } else if (
@@ -1125,7 +1159,9 @@ export class LandGame {
     const save = setup.restore && setup.restore.battle;
     const marks = team =>
       map.objects
-        .filter(o => new RegExp('^TEAM_0' + team + '_SPAWN_POINT_MARKER$', 'i').test(o.type.name))
+        .filter(object => startOwners.size
+          ? startOwners.get(object.owner) === captain(team) && playerSpawnMarker.test(object.type.name)
+          : new RegExp('^TEAM_0' + team + '_SPAWN_POINT_MARKER$', 'i').test(object.type.name))
         .map(o => world.nearestOpen(o.pos[0], o.pos[1]))
         .filter(Boolean);
     const homeOf = side => world.points.find(p => p.reinforce && p.side >= 0 && world.ally(p.side, side));
