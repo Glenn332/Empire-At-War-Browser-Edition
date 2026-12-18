@@ -34,7 +34,7 @@ import { fireNum, startingWeapon, thrownReach, fixedMuzzle } from './weaponswap.
 import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from './landcollide.js';
 import { ScriptProjectile } from './landprojectiles.js';
 import { isSpawner } from './landgarrison.js';
-import { collisionOf, collisionBoxOf, meshHit, shapeOf } from './collmesh.js';
+import { collisionOf, collisionBoxOf, meshHit } from './collmesh.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
 import { unitNameFor } from './unitnames.js';
 import {
@@ -58,7 +58,6 @@ export const landSpeedFactor = () => db.constants.num('Object_Max_Speed_Multipli
 const SLICE_MS = 1.5;
 const LANDING_CLEARANCE = 100,
   TRANSPORT_RADIUS = 30;
-const SHAPE = { head: 18, waist: 8, foot: 1, step: 10 };
 const FOE_CELL = 128,
   FOE_PAD = 24,
   CLUTTER_CELL = 128,
@@ -1268,9 +1267,8 @@ export class LandWorld {
     };
     const T = this.terrain;
     for (let i = 0; i < n * n; i++) {
-      const L = T.layers[T.layerIndex[i]],
-        ground = L && L.texture;
-      const k = ground ? (p ? p[i] : TERRAIN.CLEAR) : TERRAIN.IMPASSABLE;
+      // A TED can mark raised walkways as clear even where the terrain layer has no texture.
+      const k = p ? p[i] : T.layers[T.layerIndex[i]]?.texture ? TERRAIN.CLEAR : TERRAIN.IMPASSABLE;
       this.kind[i] = k & ~TERRAIN.CLEAR ? k & ~TERRAIN.CLEAR : k;
       this.open[i] = 1;
       this.wet[i] = k & TERRAIN.WATER || (T.water && T.water.on && T.heights[i] < T.water.level) ? 1 : 0;
@@ -2058,9 +2056,9 @@ export class LandWorld {
       bits = passBits(t.str('OverridePassability')) || TERRAIN.OBSTACLE,
       fineModel = src === t ? model : boxModel,
       tune = src.bool('Fine_Tune_Occupied_Passability', true),
-      fine = tune ? collisionOf(fineModel) : null,
-      shape = tune && !fine ? shapeOf(fineModel) : null;
-    if (shape) return this.blockShape(o, shape, scale, half, bits, own);
+      fine = tune ? collisionOf(fineModel) : null;
+    // A fine-tuned obstacle occupies only cells hit by a collision mesh.
+    if (tune && fineModel && !fine) return 0;
     const a = ((o.rot[2] || 0) * Math.PI) / 180 + FACING,
       c = Math.cos(a),
       sn = Math.sin(a),
@@ -2091,57 +2089,6 @@ export class LandWorld {
         if (seen.has(k)) continue;
         if (this.wet[k] && water + 5 > T.heights[k] + half) continue;
         if (fine && meshHit(fine, lx / scale, ly / scale, top, 0, 0, -depth) < 0) continue;
-        seen.add(k);
-        added.push(k);
-      }
-    if (!added.length) return 0;
-    for (const k of added) own.push(k);
-    this.occupy(own, added, bits);
-    this.groundChanged(added);
-    return added.length;
-  }
-  blockShape(o, shape, scale, half, bits, own) {
-    const n = this.n,
-      T = this.terrain,
-      water = T.water && T.water.on ? T.water.level : -Infinity,
-      obj = placeRotation(new THREE.Object3D(), o.rot || [0, 0, 0]);
-    obj.position.set(o.pos[0], o.pos[1], o.pos[2] || 0);
-    obj.scale.setScalar(scale);
-    obj.updateMatrix();
-    const inv = obj.matrix.clone().invert(),
-      b = shape.box,
-      v = new THREE.Vector3(),
-      e = new THREE.Vector3();
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity;
-    for (let i = 0; i < 8; i++) {
-      v.set(b[i & 1 ? 3 : 0], b[i & 2 ? 4 : 1], b[i & 4 ? 5 : 2]).applyMatrix4(obj.matrix);
-      x0 = Math.min(x0, v.x);
-      y0 = Math.min(y0, v.y);
-      x1 = Math.max(x1, v.x);
-      y1 = Math.max(y1, v.y);
-    }
-    const hit = (ax, ay, az, bx, by, bz) => {
-      v.set(ax, ay, az).applyMatrix4(inv);
-      e.set(bx, by, bz).applyMatrix4(inv).sub(v);
-      return meshHit(shape, v.x, v.y, v.z, e.x, e.y, e.z) >= 0;
-    };
-    const seen = new Set(own),
-      added = [],
-      h = SHAPE.step / 2;
-    for (let x = x0; x <= x1 + h; x += SHAPE.step)
-      for (let y = y0; y <= y1 + h; y += SHAPE.step) {
-        const ix = Math.trunc((x + CELL / 2) / CELL),
-          iy = Math.trunc((y + CELL / 2) / CELL);
-        if (ix < 0 || iy < 0 || ix >= n || iy >= n) continue;
-        const k = iy * n + ix;
-        if (seen.has(k)) continue;
-        if (this.wet[k] && water + 5 > T.heights[k] + half) continue;
-        const g = heightAt(T, x, y),
-          z = g + SHAPE.waist;
-        if (!hit(x, y, g + SHAPE.head, x, y, g + SHAPE.foot) && !hit(x - h, y, z, x + h, y, z) && !hit(x, y - h, z, x, y + h, z)) continue;
         seen.add(k);
         added.push(k);
       }

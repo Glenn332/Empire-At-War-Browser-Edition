@@ -1,7 +1,7 @@
 import { db } from '../gamedata.js';
 import { ScriptProjectile } from './landprojectiles.js';
 import { ScriptHost } from './scripts.js';
-import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile } from './land.js';
+import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile, landHealth } from './land.js';
 import { Mind, target } from './landbrain.js';
 import { FLAG } from './landgoals.js';
 import { bombingRun, orbitalBombard, garrison, ungarrison, canGarrison } from './landbase.js';
@@ -248,7 +248,8 @@ class LandView {
     }
     if (q.mapMarker) {
       q.dead = true;
-      if (q.prop) {
+      if (q.prop && this.game.removeProp && q.members[0]) this.game.removeProp(q.members[0]);
+      else if (q.prop) {
         this.w.scene.remove(q.prop.grp);
         this.w.vacate(q.prop.cells);
         q.prop.cells = [];
@@ -746,6 +747,13 @@ export class LandScripts {
         if (q.box) q.box = undefined;
       },
       damage: (squad, amount) => {
+        // A prop has a display entry instead of combat units. Its proximity script must stop on lethal damage.
+        if (squad.mapMarker && squad.prop) {
+          if (squad.dead || amount <= 0) return;
+          squad.health = (squad.health ?? landHealth(squad.type, 100)) - amount;
+          if (squad.health <= 0) this.view.removeUnit(squad);
+          return;
+        }
         for (const member of (squad.members || []).slice()) {
           if (member.dead) continue;
           if (member.inside?.away && amount >= member.health + (member.shield || 0)) member.inside = null;

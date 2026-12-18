@@ -1554,7 +1554,7 @@ export class LandGame {
         entry.source = { o, file, mapIndex };
         (this.props ||= []).push(entry);
         this.world.bonusSource(o.type, side);
-        if (o.hint) this.propMarker(entry);
+        if (o.hint || o.type.str('Lua_Script')) this.propMarker(entry);
         if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
           const cells = [],
             c = this.world.blockObstacle(o, await loadALO(file).catch(() => null), cells);

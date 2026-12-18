@@ -156,6 +156,30 @@ const environment = host.vm.environment({ owner: host.player(world.sidePlayers[1
 function runLua(source) {
   assert.equal(host.vm.run(source, 'projectile-test', environment), null);
 }
+// The first crate destroys itself after releasing a droid.
+{
+  const { TacticalMarker } = await import('../public/js/game/tacticalobjects.js');
+  const hypori = await loadMap('UM04_Visions_Of_The_Past.ted');
+  const crate = hypori.objects.find(object => object.hint === 'firstdroid');
+  const marker = new TacticalMarker(crate, () => world.sidePlayers[1]);
+  const group = new THREE.Group();
+  world.scene.add(group);
+  marker.members = [{ grp: group, type: crate.type }];
+  marker.prop = { grp: group };
+  host.vm.set(environment, 'crate', host.wrap(marker));
+  runLua('crate.Take_Damage(1) assert(crate.Is_Valid()) crate.Take_Damage(10000) assert(not crate.Is_Valid())');
+  assert.equal(group.parent, null);
+
+  const factory = new LandWorld(hypori, new THREE.Scene());
+  const { loadALO } = await import('../public/js/alo.js');
+  const walls = hypori.objects.filter(object => object.type.name === 'Prop_Urban_Wall_A');
+  assert(walls.length);
+  const model = await loadALO(walls[0].type.str('Land_Model_Name'));
+  assert(model);
+  for (const wall of walls) assert.equal(factory.blockObstacle(wall, model), 0);
+  const entrance = hypori.objects.find(object => object.hint === 'droidworksloc');
+  assert(factory.route(3600, 1420, ...entrance.pos.slice(0, 2), 1)?.length, 'the raised walkway leads to the Droid Works');
+}
 // A solo hero with a personal script must match the object the mission found at startup.
 {
   const company = db.type('Urai_Fen_Team');

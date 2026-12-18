@@ -907,7 +907,7 @@ const GROUPS = [
       [
         'Land: map props without a collision mesh',
         D,
-        'a wall or obstacle prop whose model has no collision mesh closes only the ground its visible model stands on at walking height, tested in the world with the full placed tilt, height and scale of the prop, so a wall sunk into the ground or laid on its side closes the line it makes and not its whole box. Props with a collision mesh are fine-tuned against it as before. Before this such props closed their whole box turned only by heading, which cut Bespin into 33 pieces so that a command centre reached 1 of 6 posts; all 24 maps now reach every post from both sides. Ours: the walking height band (18 high, tested at the feet, the middle and across the cell) is our choice, the original rule for props without a collision mesh is not known'
+        'when Fine_Tune_Occupied_Passability is on, only collision meshes block movement. The TED passability grid also applies on untextured layers. Together these keep raised walkways open, including the route to the Droid Works on Hypori. Props with Lua_Script run even without hints and Take_Damage removes destroyed props, so a droid crate opens once.'
       ],
       [
         'Extra effects tweak for space and land battles',

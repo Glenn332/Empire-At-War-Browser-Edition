@@ -23,12 +23,6 @@ export function collisionOf(model) {
   return meshSet(model, cache, mesh => mesh.collision && !/shield/i.test(mesh.name));
 }
 
-const shapeCache = new WeakMap();
-
-export function shapeOf(model) {
-  return meshSet(model, shapeCache, mesh => !mesh.collision && !mesh.hidden && !/SHADOW|LIGHT|_ALT[1-9]|SHIELD|STEALTH/i.test(mesh.name || ''));
-}
-
 function meshSet(model, store, keep) {
   if (!model) return null;
   if (store.has(model)) return store.get(model);
