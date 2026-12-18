@@ -217,6 +217,8 @@ function resolveObject(host, d) {
         e = plot?.events.get(key(d.e));
       return e && host.eventWrapperOf(plot, e);
     }
+    case 'pt':
+      return host.planningTarget(g.planets[d.i]);
     case 'pl':
       return host.planet(g.planets[d.i]);
     case 'ty':

@@ -229,6 +229,7 @@ export class GalacticStoryHost extends StoryPlots {
     this.types = new WeakMap();
     this.players = new Map();
     this.planets = new WeakMap();
+    this.planningTargets = new WeakMap();
     this.errors = new Map();
     this.missing = new Map();
     this.reasonCache = new Map();
@@ -1405,6 +1406,21 @@ export class GalacticStoryHost extends StoryPlots {
     }
     this.unsupported('Perception.' + variable);
     return 0;
+  }
+  // A story can restore a FindTarget result before the first plan is loaded.
+  planningTarget(planet) {
+    if (!planet) return undefined;
+    let wrapper = this.planningTargets.get(planet);
+    if (!wrapper) {
+      wrapper = {
+        ...this.planet(planet),
+        __name: 'AITarget ' + planet.name,
+        __aitarget: true,
+        Get_Game_Object: () => this.planet(planet)
+      };
+      this.planningTargets.set(planet, wrapper);
+    }
+    return wrapper;
   }
   planet(p) {
     if (!p) return undefined;

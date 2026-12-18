@@ -287,9 +287,20 @@ const gain = side => asRebel.after[side] - asRebel.before[side];
 console.log('gains', gain('REBEL'), gain('EMPIRE'), gain('UNDERWORLD'));
 assert.equal(gain('UNDERWORLD'), 100, 'shared effects happen once');
 const { saveStory, restoreStory } = await import('../public/js/game/galacticstorysave.js');
+const { GalacticPlanning } = await import('../public/js/game/galacticplanning.js');
+const { installPlanPersistence } = await import('../public/js/game/galacticplansave.js');
+const plans = Object.assign(Object.create(GalacticPlanning.prototype), {
+  host: asEmpire.host, game: asEmpire.host.game
+});
+installPlanPersistence(plans);
+const destination = plans.game.galaxy.planets[0];
+asEmpire.host.values.set('pursuit', plans.target(destination));
 const saved = JSON.parse(JSON.stringify(saveStory(asEmpire.host)));
 const again = new GalacticStoryHost(asEmpire.host.game, fengari, [LUA_PATH]);
 await restoreStory(again, saved);
+const pursuit = again.values.get('pursuit');
+assert.equal(pursuit?.Get_Game_Object?.(), again.planet(destination), 'A mission target restores before planning starts');
+assert.equal(pursuit, GalacticPlanning.prototype.target.call({ host: again }, destination));
 await again.fetchSources();
 const [mainAgain, copyAgain] = again.instances;
 assert.equal(copyAgain.side, 'EMPIRE', 'the copy keeps its side through a save');
