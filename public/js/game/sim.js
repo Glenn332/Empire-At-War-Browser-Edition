@@ -5363,13 +5363,14 @@ export class World {
     u.cruise = maxSpeed;
     u.flightStop = goal ? stopAt : null;
     this.flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance, false);
-    if (u.going && u.flightStop != null && u.route && this.flightPredictions &&
-        (Math.round(this.time * 30) + u.id) % 10 === 0) this.prepareFlight(u);
+    if (u.going && goal && u.route && this.flightPredictions &&
+        (ord.kind === 'move' || ord.kind === 'attackmove') && u.route.order === ord &&
+        (Math.round(this.time * 30) + u.id) % 10 === 0 && !this.paths.asked?.has(u.id)) this.prepareFlight(u);
   }
 
   // Spread changed courses across the ten frames between tracking snapshots.
-  // This only warms the cache. A snapshot still checks every ship against its
-  // live position and motion before using a prediction.
+  // Only prepare fixed destinations. Chases and pending replacements often
+  // change before use. A snapshot still verifies live position and motion.
   prepareFlight(unit) {
     if (!(unit.accel > 0) || unit.route.pts?.length === 0) return;
     if (this.predictionStep !== this.time) {
@@ -5516,19 +5517,22 @@ export class World {
     if (goal) {
       const dx = goal.x - u.x,
         dy = goal.y - u.y;
-      const d = Math.hypot(dx, dy);
-      if (!via && d <= stopAt) {
+      // Only a final approach uses distance. Either axis alone can rule out
+      // arrival and braking, but keep the exact distance at the boundary.
+      const brake = via ? 0 : (u.speed * u.speed) / (2 * u.accel) + stopAt;
+      const turnDistance = via ? 0 : (2.5 * Math.max(u.speed, maxSpeed * 0.3)) / turnRate;
+      const approach = Math.max(stopAt, brake || 0, turnDistance || 0);
+      const distance = !via && Math.abs(dx) <= approach && Math.abs(dy) <= approach ? Math.hypot(dx, dy) : Infinity;
+      if (!via && distance <= stopAt) {
         done = true;
         if (!predicting && (ord.kind === 'move' || ord.kind === 'attackmove')) this.arrived(u);
       } else {
         const diff = wrapAngle(Math.atan2(dy, dx) - u.heading);
         turn = clamp(diff, -turnRate * dt, turnRate * dt);
         left = diff;
-        const align = Math.max(0, Math.cos(diff));
-        wantSpeed = Math.min(legSpeed, maxSpeed * (Math.abs(diff) > 1.0 ? 0.3 : align));
-        if (!via && Math.abs(diff) > 0.6 && d < (2.5 * Math.max(u.speed, maxSpeed * 0.3)) / turnRate) wantSpeed = 0;
-        const brake = (u.speed * u.speed) / (2 * u.accel) + stopAt;
-        if (!via && d < brake) wantSpeed = Math.min(wantSpeed, maxSpeed * clamp((d - stopAt) / Math.max(1, brake - stopAt), 0.08, 1));
+        wantSpeed = Math.min(legSpeed, maxSpeed * (Math.abs(diff) > 1.0 ? 0.3 : Math.cos(diff)));
+        if (Math.abs(diff) > 0.6 && distance < turnDistance) wantSpeed = 0;
+        if (distance < brake) wantSpeed = Math.min(wantSpeed, maxSpeed * clamp((distance - stopAt) / Math.max(1, brake - stopAt), 0.08, 1));
       }
     } else if (faceOnly && u.sizeClass !== 'STRUCTURE') {
       if (u.tip === undefined) {
