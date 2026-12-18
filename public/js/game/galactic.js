@@ -1862,6 +1862,7 @@ export class GalacticGame {
         e.preventDefault();
         return;
       }
+      if (this.locationUI?.handleFindShortcut(e)) return;
       this.keys.add(e.code);
       if (pressed(e, 'DROID_ADVISOR')) {
         e.preventDefault();
