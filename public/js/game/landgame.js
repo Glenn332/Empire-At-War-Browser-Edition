@@ -71,6 +71,7 @@ import {
 } from './landbase.js';
 import { loadLandTables } from './landtables.js';
 import { loadClashes } from './landclash.js';
+import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
 import { LandCinematic } from './landcine.js';
 import { Wildlife, isAmbient } from './landlife.js';
@@ -3829,7 +3830,6 @@ export class LandGame {
         this.ui.drawRadar();
       }
     }
-    this.fogFade();
     if (w.interp) {
       w.lerpIn((this.acc || 0) / LAND_TICK);
       w.poseQueued(dt);
@@ -3861,6 +3861,7 @@ export class LandGame {
     this.tacticalCinematics?.update(dt);
     stepCutsceneSkip(this);
     this.tacticalCinematics?.paint();
+    this.fogFade();
     this.drawMarks();
     planetClock.value += dt;
     if (dt > 0 && (this.trailTimer = (this.trailTimer || 0) - real) <= 0) {
@@ -5542,15 +5543,20 @@ export class LandGame {
     const world = this.world;
     const scripted = this.tacticalCinematics?.on;
     const fogged = this.setup.fog !== false && !this.reveal && !scripted;
+    const lens = (scripted || this.cine?.on) && this.tacticalCameraData;
+    if (lens) this.camera.updateMatrixWorld();
     const frame = Math.floor(world.time * 30 + 1e-6);
     for (const u of world.units) {
       if (u.dead || u.inside || u.scriptHidden || !u.holder) continue;
       const concealed = scripted && u.cloaked && !world.ally(u.side, this.me);
       const visible = !concealed && (!fogged || u.seen !== false);
-      u.holder.visible = fogOpacity(u, visible, frame, this.me) >= 0.025 && !u.netHidden;
-      if (u.cloakFade || (u.fogA >= 1 && !u.fogFading)) continue;
-      u.fogFading = u.fogA < 1;
-      world.skin(u).fade = u.fogFading ? 1 - u.fogA : -1;
+      const fogAlpha = fogOpacity(u, visible, frame, this.me);
+      const opacity = lens && fogAlpha >= 0.025
+        ? fogAlpha * cinematicOpacity(u, this.camera, lens) : fogAlpha;
+      u.holder.visible = fogAlpha >= 0.025 && opacity > 0 && !u.netHidden;
+      if (u.cloakFade || (opacity >= 1 && !u.fogFading)) continue;
+      u.fogFading = opacity < 1;
+      world.skin(u).fade = u.fogFading ? 1 - opacity : -1;
     }
   }
 

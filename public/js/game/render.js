@@ -12,6 +12,7 @@ import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
@@ -864,7 +865,7 @@ export class Renderer {
     });
   }
 
-  updateHaze(u, dt) {
+  updateHaze(u, dt, modelOpacity = 1) {
     let h = u.haze;
     if (!h) {
       const c = db.constants.list('Nebula_Effect_Color').map(Number);
@@ -876,7 +877,7 @@ export class Renderer {
         inside: false
       };
     }
-    if ((u.inNebula && !h.inside) || (u.fogA < 1 && !u.fogFading)) {
+    if ((u.inNebula && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
       u.obj.traverse(o => {
         const m = o.material;
         if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
@@ -899,7 +900,7 @@ export class Renderer {
         };
       });
     }
-    u.fogFading = u.fogA < 1;
+    u.fogFading = modelOpacity < 1;
     h.inside = !!u.inNebula;
     const target = u.inNebula ? 1 : 0,
       omega = 2 / 0.5,
@@ -920,7 +921,7 @@ export class Renderer {
       this.unfade(u);
       return;
     }
-    const opacity = (1 + (to[3] - 1) * v) * (u.fogA ?? 1);
+    const opacity = (1 + (to[3] - 1) * v) * modelOpacity;
     h.color.set(1 + (to[0] - 1) * v, 1 + (to[1] - 1) * v, 1 + (to[2] - 1) * v, opacity - 2);
     if (opacity < 0.999) this.fade(u);
     else this.unfade(u);
@@ -2148,8 +2149,10 @@ export class Renderer {
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
         const visible = spaceModelVisible(u, viewer, this.scriptedCamera);
         // Riding, script hiding and construction hide the model independently of fog.
-        const opacity = u.scriptHidden || u.ridden ? 0 : fogOpacity(u, visible, frame, viewer);
-        let seen = opacity >= 0.025;
+        const fogAlpha = u.scriptHidden || u.ridden ? 0 : fogOpacity(u, visible, frame, viewer);
+        const opacity = this.cinematicLens && fogAlpha >= 0.025
+          ? fogAlpha * cinematicOpacity(u, cam, this.cinematicLens) : fogAlpha;
+        let seen = fogAlpha >= 0.025 && opacity > 0;
         // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
         // asteroid stays in view as the viewer last saw it.
         if (seen && u.isPad && u.padChild) {
@@ -2159,7 +2162,7 @@ export class Renderer {
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
-        if (u.inNebula || u.haze || opacity < 1) this.updateHaze(u, dt);
+        if (u.inNebula || u.haze || opacity < 1) this.updateHaze(u, dt, opacity);
         if (u.modeProxies)
           for (const px of u.modeProxies)
             if (!px.on && u.modeOn(px.mode)) {

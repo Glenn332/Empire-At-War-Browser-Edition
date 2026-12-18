@@ -45,6 +45,7 @@ export class Cinematic {
     this.shot = null;
     this.lastTime = g.world.time;
     R.gloryCamera = this.glory;
+    R.cinematicLens = cinematicLens(g);
   }
 
   stop() {
@@ -55,6 +56,7 @@ export class Cinematic {
     const R = this.game.renderer;
     this.glory.stop();
     R.gloryCamera = null;
+    R.cinematicLens = null;
     document.body.classList.remove('cinematic');
     // Another mode (space Battlefront) may have taken the camera since; leave its override alone.
     if (R.cameraOverride === this.override) R.cameraOverride = null;

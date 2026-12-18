@@ -85,6 +85,7 @@ export class TacticalCinematics {
     if (g.landBattle) g.hudTimer = 0;
     if (!g.landBattle) {
       g.renderer.scriptedCamera = true;
+      g.renderer.cinematicLens = g.tacticalCameraData;
       g.renderer.cameraOverride = () => this.paint();
     }
     if (music) g.resumeModeMusic?.();
@@ -109,6 +110,7 @@ export class TacticalCinematics {
     this.camera.updateProjectionMatrix();
     if (!this.game.landBattle) {
       this.game.renderer.scriptedCamera = false;
+      this.game.renderer.cinematicLens = null;
       this.game.renderer.cameraOverride = this.savedOverride;
     } else this.game.hudTimer = 0;
     if (typeof document !== 'undefined') document.body.classList.remove('cinematic');
