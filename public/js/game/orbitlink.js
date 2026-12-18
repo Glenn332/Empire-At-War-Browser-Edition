@@ -255,6 +255,7 @@ export class OrbitLink {
   muteSpace(muted) {
     quiet(this.space?.audio, muted);
     quiet(this.game.audio, !muted);
+    if (!muted) this.space?.audio?.unlock?.();
   }
 
   backButton() {

@@ -326,4 +326,23 @@ if (station) {
   near(Math.abs(u.heading), Math.PI, 1e-9, 'facing back');
 }
 
+{
+  const { SpaceShooter } = await import('../public/js/game/spaceshooter.js');
+  const { w: world, empire } = battle(2);
+  const fighter = world.spawn(T('TIE_Fighter_Squadron'), empire, 0, 0).fighters[0];
+  fighter.z = 2400;
+  const shots = [];
+  world.audio = { playPilotShot(name, muzzle) { shots.push({ name, height: muzzle.z }); } };
+  world.launch = () => true;
+  const pilot = Object.assign(Object.create(SpaceShooter.prototype), {
+    world, me: fighter, ctl: { fire: true }, energy: 1, stats: { shots: 0 }, cam: { shake: 0 },
+    q: new THREE.Quaternion(), r: {}
+  });
+  pilot.buildGuns();
+  pilot.fighterGuns(fighter, DT);
+  assert.ok(shots.length, 'a piloted fighter plays its laser sound');
+  assert.equal(shots[0].name, fighter.type.str('SFXEvent_Fire'));
+  assert.ok(Math.abs(shots[0].height - fighter.z) < 100, 'the sound starts at flight altitude');
+}
+
 console.log('space fighters: ok');

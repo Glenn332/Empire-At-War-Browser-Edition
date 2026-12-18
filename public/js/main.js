@@ -2587,7 +2587,7 @@ class Game {
       audio.listener.cx = c.x;
       audio.listener.cy = c.y;
       audio.listener.cz = c.z;
-      audio.listenFrom(this.renderer.camera);
+      audio.listenFrom(this.renderer.camera, this.spaceShooter?.flying ? this.spaceShooter.me : null);
     }
     if ((this.loopTimer = (this.loopTimer || 0) - real) <= 0) {
       this.loopTimer = 0.2;
