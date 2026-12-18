@@ -398,8 +398,6 @@ export class GalacticGame {
       : -1;
     if (this.setup.restore && this.setup.restore.view && (!this.setup.net || this.setup.restoreSlot === mySlot))
       Object.assign(this.view, this.setup.restore.view, { zoom: 0, dir: 0, planet: -1 });
-    // Older saves could place the overview closer than the planet transition.
-    this.view.pull = Math.max(this.cam.pull, this.view.pull);
     this.view.pullTo = this.view.pull;
     this.bounds = this.planetBounds();
 
@@ -2149,14 +2147,13 @@ export class GalacticGame {
         }
         return;
       }
-      // Step the map in first; only once it is at its closest does the wheel go into the planet under the cursor or the selected one.
-      if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
-      else if (step()) {
-        if (this.hover >= 0) this.select(this.hover);
-        if (this.selected >= 0) {
-          stepped();
-          this.zoomIn(this.selected);
-        }
+      // Use the wheel position even when the pointer moved since the last frame.
+      const planet = this.pick(e.clientX, e.clientY);
+      if (planet < 0) {
+        if (this.zoomMap(-1)) this.anchorZoom(e.clientX, e.clientY);
+      } else if (step()) {
+        stepped();
+        this.zoomIn(planet);
       }
     } else if (zoomed) {
       if (step()) {
@@ -3970,9 +3967,7 @@ export class GalacticGame {
 
   advanceCameraZoom(real) {
     const view = this.view;
-    // A fast swipe can request planet entry while the map is still catching up to the wheel.
-    const approachingOverview = view.dir > 0 && view.zoom === 0 && view.pullTo === this.cam.pull && view.pull > view.pullTo;
-    if (view.dir && !approachingOverview) {
+    if (view.dir) {
       view.zoom = Math.max(0, Math.min(1, view.zoom + (view.dir * real) / this.cam.zoomTime));
       if (view.zoom === 0 || view.zoom === 1) {
         if (view.zoom === 0) view.planet = -1;
@@ -3980,9 +3975,7 @@ export class GalacticGame {
       }
     }
     if (view.pullTo !== undefined && view.pull !== view.pullTo) {
-      // Finish the remaining distance without waiting for the easing tail before entering a planet.
-      if (approachingOverview) view.pull = Math.max(view.pullTo, view.pull - this.cam.pull * real * 10);
-      else view.pull += (view.pullTo - view.pull) * Math.min(1, real * 10);
+      view.pull += (view.pullTo - view.pull) * Math.min(1, real * 10);
       if (Math.abs(view.pullTo - view.pull) < 0.5) view.pull = view.pullTo;
     }
   }
@@ -3990,7 +3983,7 @@ export class GalacticGame {
   zoomMap(steps) {
     const overview = this.cam.pull;
     const distance = (this.view.pullTo ?? overview) * Math.pow(galacticZoomStep(), steps);
-    const target = Math.min(overview * 2.5, Math.max(overview, distance));
+    const target = Math.min(overview * 2.5, Math.max(overview * 0.4, distance));
     if (target === this.view.pullTo) return false;
     this.view.pullTo = target;
     return true;

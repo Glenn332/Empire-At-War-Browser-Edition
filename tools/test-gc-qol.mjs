@@ -26,37 +26,35 @@ const data = await loadCampaignData();
 const campaign = [...data.campaigns.values()].find(c => /^MULTIPLAYER_SANDBOX/i.test(c.name));
 assert(campaign, 'a campaign to test against');
 
-// The extra map range extends only outwards from the configured overview.
+// Only the planet under the wheel triggers planet entry, at any map distance.
 for (const overview of [700, 925]) {
   const game = Object.assign(Object.create(GalacticGame.prototype), {
     cam: { pull: overview, zoomTime: 0.65 },
     view: { pull: overview, pullTo: overview, dir: 0, zoom: 0 },
-    hover: 3,
-    selected: -1,
+    hover: 1,
+    selected: 2,
+    pick: (x, y) => (x === 100 && y === 200 ? 3 : -1),
     inputBlocked: () => false,
     anchorZoom() {},
     select(index) {
       this.selected = index;
     }
   });
-  const wheel = deltaY => game.mapWheel({ deltaY, preventDefault() {} });
-  for (let i = 0; i < 30; i++) wheel(1);
+  const wheel = (deltaY, clientX = 0) => game.mapWheel({ deltaY, clientX, clientY: 200, preventDefault() {} });
+  for (let i = 0; i < 60; i++) wheel(-1);
+  game.advanceCameraZoom(0.1);
+  assert.equal(game.view.pull, overview * 0.4);
+  assert.equal(game.view.dir, 0);
+  assert.equal(game.selected, 2);
+  for (let i = 0; i < 60; i++) wheel(1);
   game.advanceCameraZoom(0.1);
   assert.equal(game.view.pull, overview * 2.5);
-  for (let i = 0; i < 30 && game.view.pullTo > overview; i++) wheel(-1);
-  assert.equal(game.view.pullTo, overview);
-  assert.equal(game.view.dir, 0);
-  wheel(-1);
+  wheel(-1, 100);
   assert.equal(game.view.planet, 3);
-  assert.equal(game.view.dir, 1);
-  // All inward notches arrived between frames. Finish the map movement before planet entry.
-  for (let i = 0; i < 60 && game.view.pull > overview; i++) {
-    game.advanceCameraZoom(1 / 60);
-    assert.equal(game.view.zoom, 0);
-  }
-  assert.equal(game.view.pull, overview);
+  assert.equal(game.selected, 3);
   game.advanceCameraZoom(1 / 60);
   assert.ok(game.view.zoom > 0);
+  assert.equal(game.view.pullTo, overview * 2.5);
 }
 
 // ---- planet search ----
