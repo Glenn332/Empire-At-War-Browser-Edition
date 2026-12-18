@@ -75,12 +75,13 @@ export function linkedTacticalSetup(game, request) {
   const add = (gid, record, owner, kind) => {
     participants.set(gid, { record, owner, kind });
     const company = carriedCompany(record),
-      form = space && company && companySpaceForm(company);
+      form = space && company && companySpaceForm(company),
+      missionHero = space && company && key(company.name) === key(request.hero);
     return {
       gid,
       type: (form || (space ? record.type : company || record.type)).name,
       // a hero who rides the ship (Tyber Zann in his shuttle) comes along as its passenger, as in a galactic battle
-      ...(form || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
+      ...(form || missionHero || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
       markerId: record.markerId ?? -1,
       pathfinder: !!record.pathfinder
     };

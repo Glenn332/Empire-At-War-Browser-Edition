@@ -107,6 +107,18 @@ g.fleets = [
   { owner: me, planet: p.index, units: [human, reserve], leg: null, path: [] },
   { owner: enemy, planet: p.index, units: [ai], leg: null, path: [] }
 ];
+{
+  const company = db.type('Boba_Fett_Team');
+  const transport = db.type(company?.list('Company_Transport_Unit')[0] || '');
+  if (transport) {
+    g.fleets[0].units.push({ type: transport, carries: company });
+    const mission = linkedTacticalSetup(game, { ...request, sandbox: true, hero: company.name });
+    const roster = mission.setup.campaign.attacker.units;
+    assert.equal(roster.length, 3, 'A hero in a company transport must not be added twice');
+    assert.equal(roster[2].company, company.name, 'Deploy the requested hero ahead of the escorts');
+    g.fleets[0].units.pop();
+  }
+}
 let session = linkedTacticalSetup(game, request);
 assert.equal(session.participants.size, 0);
 assert.equal(session.setup.mapFile, params[3]);
