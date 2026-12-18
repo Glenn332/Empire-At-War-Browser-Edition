@@ -606,6 +606,23 @@ export class TacticalStoryHost extends StoryPlots {
   factionOf(u) {
     return u?.player?.factionName ?? this.game.factions?.[u?.side] ?? '';
   }
+  // The faction must still have a selectable combat object that counts toward
+  // victory. A surviving build-pad turret or civilian need not be hunted down.
+  countsForElimination(unit) {
+    if (unit.arriving || unit.forming) return true;
+    const type = unit.type;
+    if (!type) return false;
+    const cache = (this.eliminationTypes ||= new WeakMap());
+    if (!cache.has(type)) {
+      const land = this.scripts?.land ?? !!this.game.world.sidePlayers;
+      const relevant = type.bool('Victory_Relevant') || type.bool(land ? 'Land_Victory_Relevant' : 'Space_Victory_Relevant');
+      const selectable = land
+        ? [...type.list('Behavior'), ...type.list('LandBehavior')].some(behavior => key(behavior) === 'SELECTABLE')
+        : type.behaviors().has('SELECTABLE');
+      cache.set(type, relevant && selectable);
+    }
+    return cache.get(type);
+  }
   pollDestroyed() {
     const list = this.eventTypes.get('STORY_CHECK_DESTROYED');
     if (!list?.length) return;
@@ -620,9 +637,10 @@ export class TacticalStoryHost extends StoryPlots {
       if (mode === 'DESTROY_ALL_INDIGENOUS_SPAWNERS') {
         const t = key(e.params[2]);
         done = !!t && !all.some(u => key(u.type?.name) === t);
-      } else if (mode === 'DESTROY_ALL') done = !!faction && !all.some(mine);
-      else if (mode === 'DESTROY_ALL_UNITS') done = !!faction && !all.some(u => mine(u) && !u.structure);
-      else if (mode === 'DESTROY_ALL_STRUCTURES') done = !!faction && !all.some(u => mine(u) && u.structure);
+      } else if (mode === 'DESTROY_ALL' || mode === 'DESTROY_ALL_UNITS') {
+        const includeStructures = mode === 'DESTROY_ALL';
+        done = !!faction && !all.some(unit => mine(unit) && (includeStructures || !unit.structure) && this.countsForElimination(unit));
+      } else if (mode === 'DESTROY_ALL_STRUCTURES') done = !!faction && !all.some(u => mine(u) && u.structure);
       if (done) this.fire(e);
     }
   }
