@@ -614,6 +614,9 @@ export class LandScripts {
         for (const q of all) if (own(q)) march(w, q, t.x, t.y, true);
         if (!l.length) return;
         if (t.members && t.members.length) {
+          // A newly spawned target may still be missing from the last sight pass. Check
+          // visibility before the next combat step decides whether to abandon pursuit.
+          if (w.fowOn && t.members.some(member => !member.vis)) w.sightAt = 0;
           for (const q of l) q.march = q.post = null;
           if (l.length > 1) w.attackGroup(l, t);
           else for (const q of l) w.attack(q, t);

@@ -390,4 +390,20 @@ assert(!bridge.commanders[1].mine().includes(hiddenCompany));
   assert.ok(barrels[1].dead && barrels[2].dead, 'the blast propagates beyond the original radius');
   assert.equal(barrels[3].health, barrels[3].maxHealth, 'the immune faction is spared');
 }
+// An attack can be queued before the target gets its first sight update.
+{
+  const previousFog = world.fowOn;
+  world.fowOn = true;
+  world.sightAt = world.time + 0.25;
+  const target = await world.spawn('Imperial_Stormtrooper_Squad', 740, 700, 0, 1);
+  const previousReveal = world.revealUntil[0];
+  world.revealUntil[0] = world.time + 1;
+  assert.equal(world.sightOf(0, target.members[0]), false);
+  bridge.cmd().attack([soldiers], target);
+  world.teamSight();
+  assert.equal(world.sightOf(0, target.members[0]), true);
+  world.revealUntil[0] = previousReveal;
+  world.fowOn = previousFog;
+  soldiers.foe = null;
+}
 console.log('All ten land projectile categories, Lua lifetime, collision and sticky contacts passed.');
