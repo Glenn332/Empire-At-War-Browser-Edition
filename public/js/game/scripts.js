@@ -1729,9 +1729,9 @@ export class ScriptHost {
       const n = String(name || '').toUpperCase();
       if (n === 'LOCAL') return this.player(localPlayer());
       if (n === 'NEUTRAL') return this.player(w.neutral);
-      if (n === 'HOSTILE' && w.hostile) return this.player(w.hostile);
       return this.player(
-        w.players.find(p => p.factionName.toUpperCase() === n) ||
+        w.players.find(player => player.factionName.toUpperCase() === n) ||
+          (n === 'HOSTILE' && w.hostile) ||
           this.campaignPlayer(n) ||
           this.game.scriptPlayer?.(n) ||
           (n === 'HOSTILE' ? w.neutral : null)

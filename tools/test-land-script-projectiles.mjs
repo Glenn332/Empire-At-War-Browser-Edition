@@ -156,6 +156,19 @@ const environment = host.vm.environment({ owner: host.player(world.sidePlayers[1
 function runLua(source) {
   assert.equal(host.vm.run(source, 'projectile-test', environment), null);
 }
+// Dathomir assigns its Rancors to a map side named Hostile.
+{
+  const fallback = { id: -2, factionName: 'Hostile' };
+  const previous = world.hostilePlayer;
+  world.hostilePlayer = fallback;
+  assert.equal(host.findPlayer('Hostile').__player, fallback);
+  const owner = world.sidePlayers[1];
+  const faction = owner.factionName;
+  owner.factionName = 'Hostile';
+  runLua('assert(Find_Player("Hostile") == owner, "use the side that owns the Rancors")');
+  owner.factionName = faction;
+  world.hostilePlayer = previous;
+}
 // The first crate destroys itself after releasing a droid.
 {
   const { TacticalMarker } = await import('../public/js/game/tacticalobjects.js');
