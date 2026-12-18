@@ -6,14 +6,14 @@ import { unitHash } from './desyncreport.js';
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
 export const ASTEROID_LAYERS = new Set([2, 4, 8]);
 export const ALL_LAYERS = 15;
-export function layerMask(type) {
+export function layerMask(type, tag = 'Space_Layer', fallback = ALL_LAYERS) {
   let m = 0;
   for (const tok of type
-    .str('Space_Layer')
+    .str(tag)
     .toUpperCase()
     .split(/[|,\s]+/))
     m |= LAYER_BITS[tok] || 0;
-  return m || ALL_LAYERS;
+  return m || fallback;
 }
 
 const TAU = Math.PI * 2;
@@ -337,7 +337,7 @@ export class Pathfinder extends PathCore {
       if (o.dead || o.hyper || (!o.isStructure && hasCourse(o))) continue;
       if (o.isStructure) v = (v * 31 + o.id + 1) | 0;
       const ext = this.ext(o),
-        off = o.isStructure ? (o.pathOff ??= this.offsetOf(o)) : null,
+        off = o.isStructure ? (o.pathOff ??= this.offsetOf(o)) : ext.offset,
         h = o.heading || 0,
         e = {
           o,
@@ -346,7 +346,7 @@ export class Pathfinder extends PathCore {
           dx: Math.cos(o.heading || 0),
           dy: Math.sin(o.heading || 0),
           ext,
-          layer: o.layer,
+          layer: ext.stationaryLayer || o.layer,
           structure: !!o.isStructure
         };
       still.push(e);
@@ -369,14 +369,20 @@ export class Pathfinder extends PathCore {
     }
   }
 
+  ext(unit) {
+    if (unit.pathExt) return unit.pathExt;
+    const footprint = super.ext(unit);
+    if (!unit.isStructure && unit.type.str) footprint.stationaryLayer = layerMask(unit.type, 'Stationary_Space_Layer', 0);
+    return footprint;
+  }
+
   offsetOf(o) {
     const v = o.type
       .str('Space_Obstacle_Offset')
       .split(/[\s,]+/)
       .map(Number)
       .filter(Number.isFinite);
-    const s = o.scale || o.type.num('Scale_Factor', 1) || 1;
-    return v.length >= 2 && (v[0] || v[1]) ? [v[0] * s, v[1] * s] : null;
+    return v.length >= 2 && (v[0] || v[1]) ? [v[0], v[1]] : null;
   }
 
   tracking() {
@@ -430,6 +436,7 @@ export class Pathfinder extends PathCore {
         miny = Math.min(miny, ys[i]);
         maxy = Math.max(maxy, ys[i]);
       }
+      const padding = ext.r + (ext.offsetRadius || 0);
       const k = {
         o,
         ext,
@@ -437,10 +444,10 @@ export class Pathfinder extends PathCore {
         ts,
         xs,
         ys,
-        minx: minx - ext.r,
-        maxx: maxx + ext.r,
-        miny: miny - ext.r,
-        maxy: maxy + ext.r,
+        minx: minx - padding,
+        maxx: maxx + padding,
+        miny: miny - padding,
+        maxy: maxy + padding,
         hx: Math.cos(o.heading),
         hy: Math.sin(o.heading)
       };

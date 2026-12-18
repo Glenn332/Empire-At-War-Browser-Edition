@@ -18,7 +18,7 @@ const reachToward = (e, dx, dy, ux, uy) => {
   return c2 * e.ax + (1 - c2) * e.sd;
 };
 
-function touch(q, qdx, qdy, ax, ay, bx, by, e, edx, edy, ex0, ey0, ex1, ey1) {
+function touch(q, qdx, qdy, ax, ay, bx, by, e, edx, edy, ex0, ey0, ex1, ey1, enter = 0, leave = 1) {
   const px = ax - ex0,
     py = ay - ey0,
     qx = bx - ex1,
@@ -27,19 +27,22 @@ function touch(q, qdx, qdy, ax, ay, bx, by, e, edx, edy, ex0, ey0, ex1, ey1) {
     d1 = len(qx, qy) || 1;
   const R0 = reachToward(e, edx, edy, px / d0, py / d0) + reachToward(q, qdx, qdy, px / d0, py / d0);
   const R1 = reachToward(e, edx, edy, qx / d1, qy / d1) + reachToward(q, qdx, qdy, qx / d1, qy / d1);
-  const c = px * px + py * py - R0 * R0;
-  if (c <= 0) return true;
-  const vx = qx - px,
-    vy = qy - py,
-    dR = R1 - R0;
-  const a = vx * vx + vy * vy - dR * dR,
-    b = 2 * (px * vx + py * vy - R0 * dR);
-  if (a + b + c <= 0) return true;
-  if (a > 0) {
-    const t = -b / (2 * a);
-    if (t > 0 && t < 1 && c - (b * b) / (4 * a) <= 0) return true;
-  }
-  return false;
+  // The full interval determines directional reach. Only the relative
+  // motion is clipped to the time spent on this part of the route.
+  const startX = px - (ex1 - ex0) * enter, startY = py - (ey1 - ey0) * enter;
+  const velocityX = bx - ax - (ex1 - ex0) * (leave - enter);
+  const velocityY = by - ay - (ey1 - ey0) * (leave - enter);
+  const change = R1 - R0;
+  const c = startX * startX + startY * startY - R0 * R0;
+  if (c < 0) return true;
+  const a = velocityX * velocityX + velocityY * velocityY - change * change;
+  const b = 2 * (startX * velocityX + startY * velocityY - R0 * change);
+  const end = a + b + c;
+  if (a === 0) return c <= 0 || end <= 0;
+  if (end < 0) return true;
+  if (a < 0) return false;
+  // A single tangency has no interval inside the footprint.
+  return b * b > 4 * a * c && (c === 0 || end === 0 || (b < 0 && -b < 2 * a));
 }
 
 export function arrivalTangent(px, py, h, gx, gy, face, rs, left, out) {
@@ -229,22 +232,36 @@ export class PathCore {
     const footprint = t.num('Custom_Soft_Footprint_Radius', 0);
     const obstacle = t.num('Space_Obstacle_Radius', 0);
     const softRadius = footprint > 0 ? footprint * s : obstacle > 0 ? obstacle * s : E ? Math.max(E[0], E[1]) * s : o.radius;
-    return (o.pathExt = { ax: long, sd: wide, r: Math.max(long, wide), radius: Math.hypot(long, wide), softRadius });
+    const forward = t.num('Custom_Hard_XExtent_Offset', 0) * s;
+    const lateral = t.num('Custom_Hard_YExtent_Offset', 0) * s;
+    const offset = forward || lateral ? [forward, lateral] : null;
+    return (o.pathExt = {
+      ax: long, sd: wide, r: Math.max(long, wide), radius: Math.hypot(long, wide), softRadius,
+      offset, offsetRadius: offset ? Math.hypot(forward, lateral) : 0, stationaryLayer: 0
+    });
   }
 
   sees(u, o) {
-    return o !== u && (o.isStructure || (o.layer & u.layer) === u.layer);
+    const layer = o.pathExt?.stationaryLayer || o.layer;
+    return o !== u && (o.isStructure || (layer & u.layer) === u.layer);
   }
 
   tracking() {
     return this.tracks;
   }
 
+  trackingAge(track) {
+    return Math.max(0, this.world.time - track.ts[0]) % this.trackingInterval;
+  }
+
   index(cand, H) {
+    // Keep interval boundaries fixed between tracking updates. Every track in
+    // a snapshot starts on the same frame, including on the route workers.
+    this.intervalAge = cand.length ? this.trackingAge(cand[0]) : 0;
     const w = this.world,
-      now = w.time,
+      now = w.time - this.intervalAge,
       n = cand.length,
-      S = Math.max(1, Math.ceil(H / this.trackingInterval)) + 1;
+      S = Math.max(1, Math.ceil(Math.min(this.K.horizon, H + this.intervalAge) / this.trackingInterval)) + 1;
     const X = (this.ix = this.ix && this.ix.length >= n * S ? this.ix : new Float32Array(Math.max(n * S, 1024)));
     const Y = (this.iy = this.iy && this.iy.length >= n * S ? this.iy : new Float32Array(Math.max(n * S, 1024)));
     const DX = (this.idx = this.idx && this.idx.length >= n * S ? this.idx : new Float32Array(Math.max(n * S, 1024)));
@@ -252,10 +269,10 @@ export class PathCore {
     for (let k = 0; k < n; k++) {
       const c = this.samples(cand[k], now, S),
         o = k * S;
-      X.set(c.X.subarray(0, S), o);
-      Y.set(c.Y.subarray(0, S), o);
-      DX.set(c.DX.subarray(0, S), o);
-      DY.set(c.DY.subarray(0, S), o);
+      X.set(c.S === S ? c.X : c.X.subarray(0, S), o);
+      Y.set(c.S === S ? c.Y : c.Y.subarray(0, S), o);
+      DX.set(c.S === S ? c.DX : c.DX.subarray(0, S), o);
+      DY.set(c.S === S ? c.DY : c.DY.subarray(0, S), o);
     }
     const gw = Math.max(1, Math.ceil((w.max.x - w.min.x) / TCELL) + 2),
       gh = Math.max(1, Math.ceil((w.max.y - w.min.y) / TCELL) + 2),
@@ -268,7 +285,7 @@ export class PathCore {
       const start = k * S + b;
       const x0 = Math.min(X[start], X[start + 1]), x1 = Math.max(X[start], X[start + 1]);
       const y0 = Math.min(Y[start], Y[start + 1]), y1 = Math.max(Y[start], Y[start + 1]);
-      const r = cand[k].ext.r;
+      const r = cand[k].ext.r + (cand[k].ext.offsetRadius || 0);
       const c0 = Math.max(0, Math.floor((x0 - r - w.min.x) / TCELL) + 1),
         c1 = Math.min(gw - 1, Math.floor((x1 + r - w.min.x) / TCELL) + 1);
       const r0 = Math.max(0, Math.floor((y0 - r - w.min.y) / TCELL) + 1),
@@ -279,25 +296,31 @@ export class PathCore {
       spans[at + 2] = r0;
       spans[at + 3] = r1;
     };
-    const cellsOf = (k, b, fn) => {
-      const at = (k * B + b) * 4,
-        c0 = spans[at],
-        c1 = spans[at + 1],
-        r0 = spans[at + 2],
-        r1 = spans[at + 3];
-      for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) fn((b * gh + cy) * gw + cx);
-    };
+    // Count and fill the same cell spans without allocating two callbacks
+    // per ship and interval for every route search.
     for (let k = 0; k < n; k++) for (let b = 0; b < B; b++) spanOf(k, b);
-    for (let k = 0; k < n; k++) for (let b = 0; b < B; b++) cellsOf(k, b, c => head[c + 1]++);
+    const visitSpans = (cursor, entries) => {
+      let at = 0;
+      for (let k = 0; k < n; k++) {
+        for (let b = 0; b < B; b++, at += 4) {
+          const left = spans[at], right = spans[at + 1], bottom = spans[at + 3];
+          for (let row = spans[at + 2]; row <= bottom; row++) {
+            const base = (b * gh + row) * gw;
+            if (entries) {
+              for (let column = left; column <= right; column++) entries[cursor[base + column]++] = k;
+            } else {
+              for (let column = left; column <= right; column++) cursor[base + column + 1]++;
+            }
+          }
+        }
+      }
+    };
+    visitSpans(head, null);
     for (let c = 0; c < cells; c++) head[c + 1] += head[c];
     const list = (this.ilist = this.ilist && this.ilist.length >= head[cells] ? this.ilist : new Int32Array(Math.max(head[cells], 1024)));
     const fill = (this.ifill = this.ifill && this.ifill.length >= cells ? this.ifill : new Int32Array(cells));
     fill.set(head.subarray(0, cells));
-    for (let k = 0; k < n; k++)
-      for (let b = 0; b < B; b++)
-        cellsOf(k, b, c => {
-          list[fill[c]++] = k;
-        });
+    visitSpans(fill, list);
     this.iS = S;
     this.igw = gw;
     this.igh = gh;
@@ -310,58 +333,36 @@ export class PathCore {
     const cache = (this.sampleCache ||= new WeakMap()),
       had = cache.get(tr);
     if (had && had.now === now && had.S >= S) return had;
-    const n = Math.max(S, Math.ceil(this.K.horizon / this.trackingInterval) + 1),
-      c = { now, S: n, X: new Float32Array(n), Y: new Float32Array(n), DX: new Float32Array(n), DY: new Float32Array(n) },
-      p = {};
-    for (let j = 0; j < n; j++) {
-      this.at(tr, now + j * this.trackingInterval, p);
-      c.X[j] = p.x;
-      c.Y[j] = p.y;
-      const dx = j ? c.X[j] - c.X[j - 1] : 0, dy = j ? c.Y[j] - c.Y[j - 1] : 0;
-      const distance = Math.sqrt(dx * dx + dy * dy);
-      c.DX[j] = distance ? dx / distance : p.dx;
-      c.DY[j] = distance ? dy / distance : p.dy;
-    }
-    cache.set(tr, c);
-    return c;
-  }
-
-  at(tr, T, out) {
-    const ts = tr.ts;
-    let i = 0;
-    if (ts.length > 2) while (i < ts.length - 1 && ts[i + 1] < T) i++;
-    else if (ts.length === 2 && ts[1] < T) i = 1;
-    if (i >= ts.length - 1) {
-      out.x = tr.xs[ts.length - 1];
-      out.y = tr.ys[ts.length - 1];
-      out.dx = tr.hx;
-      out.dy = tr.hy;
-      if (ts.length > 1) {
-        const k = ts.length - 1,
-          dx = tr.xs[k] - tr.xs[k - 1],
-          dy = tr.ys[k] - tr.ys[k - 1],
-          d = len(dx, dy);
-        if (d > 1) {
-          out.dx = dx / d;
-          out.dy = dy / d;
-        }
+    const count = Math.max(S, Math.ceil(this.K.horizon / this.trackingInterval) + 1);
+    const samples = had && had.S === count ? had : {
+      now, S: count, X: new Float32Array(count), Y: new Float32Array(count),
+      DX: new Float32Array(count), DY: new Float32Array(count)
+    };
+    samples.now = now;
+    const { X, Y, DX, DY } = samples;
+    const { ts, xs, ys } = tr;
+    const last = ts.length - 1;
+    // The sample times increase, so each leg only needs to be visited once.
+    let leg = 0;
+    for (let i = 0; i < count; i++) {
+      const time = now + i * this.trackingInterval;
+      while (leg < last && ts[leg + 1] < time) leg++;
+      if (leg === last) {
+        X[i] = xs[last];
+        Y[i] = ys[last];
+      } else {
+        const fraction = Math.max(0, Math.min(1, (time - ts[leg]) / Math.max(1e-6, ts[leg + 1] - ts[leg])));
+        X[i] = xs[leg] + (xs[leg + 1] - xs[leg]) * fraction;
+        Y[i] = ys[leg] + (ys[leg + 1] - ys[leg]) * fraction;
       }
-      return out;
+      const dx = i ? X[i] - X[i - 1] : 0, dy = i ? Y[i] - Y[i - 1] : 0;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      // Past the predicted route the ship stays put with its current facing.
+      DX[i] = distance ? dx / distance : leg === last ? tr.hx : 0;
+      DY[i] = distance ? dy / distance : leg === last ? tr.hy : 0;
     }
-    const f = Math.max(0, Math.min(1, (T - ts[i]) / Math.max(1e-6, ts[i + 1] - ts[i])));
-    const dx = tr.xs[i + 1] - tr.xs[i],
-      dy = tr.ys[i + 1] - tr.ys[i],
-      d = len(dx, dy);
-    out.x = tr.xs[i] + dx * f;
-    out.y = tr.ys[i] + dy * f;
-    if (d > 1) {
-      out.dx = dx / d;
-      out.dy = dy / d;
-    } else {
-      out.dx = tr.hx;
-      out.dy = tr.hy;
-    }
-    return out;
+    cache.set(tr, samples);
+    return samples;
   }
 
   stillQ(q) {
@@ -478,9 +479,11 @@ export class PathCore {
       head = this.ihead,
       list = this.ilist,
       stamp = this.istamp;
-    if (!candidates.length) return 0;
+    t0 += this.intervalAge;
+    t1 += this.intervalAge;
+    if (!candidates.length || t0 < 0 || t1 < t0) return 0;
     const interval = this.trackingInterval;
-    const b0 = Math.max(0, Math.floor(t0 / interval)),
+    const b0 = Math.min(this.iB - 1, Math.floor(t0 / interval)),
       b1 = Math.min(this.iB - 1, Math.floor(t1 / interval));
     // Split a long step at tracking boundaries. The same ship can move in
     // one interval and be parked in the next, so deduplicate per interval.
@@ -498,7 +501,7 @@ export class PathCore {
         c1 = Math.min(gw - 1, Math.floor((Math.max(startX, endX) + q.r - w.min.x) / TCELL) + 1);
       const r0 = Math.max(0, Math.floor((Math.min(startY, endY) - q.r - w.min.y) / TCELL) + 1),
         r1 = Math.min(gh - 1, Math.floor((Math.max(startY, endY) + q.r - w.min.y) / TCELL) + 1);
-      const enter = Math.max(0, (t0 - start) / interval), leave = Math.min(1, (t1 - start) / interval);
+      const enter = Math.min(1, Math.max(0, (t0 - start) / interval)), leave = Math.min(1, (t1 - start) / interval);
       const run = ++this.irun;
       let hit = 0;
       for (let cy = r0; cy <= r1; cy++)
@@ -512,9 +515,13 @@ export class PathCore {
             const x = X[previous], y = Y[previous];
             const dx = X[current] - x, dy = Y[current] - y;
             const stationary = dx === 0 && dy === 0;
-            if (hit && !stationary) continue;
-            const ex0 = x + dx * enter, ey0 = y + dy * enter;
-            const ex1 = x + dx * leave, ey1 = y + dy * leave;
+            const kind = stationary ? STILL : MOVING;
+            if (hit & kind) continue;
+            const offset = candidates[k].ext.offset;
+            const centerX = offset ? x + offset[0] * DX[current] - offset[1] * DY[current] : x;
+            const centerY = offset ? y + offset[0] * DY[current] + offset[1] * DX[current] : y;
+            const ex0 = centerX + dx * enter, ey0 = centerY + dy * enter;
+            const ex1 = centerX + dx * leave, ey1 = centerY + dy * leave;
             const px = startX - ex0, py = startY - ey0;
             const vx = endX - ex1 - px, vy = endY - ey1 - py;
             const squared = vx * vx + vy * vy;
@@ -522,9 +529,10 @@ export class PathCore {
             const reach = q.r + candidates[k].ext.r;
             const closestX = px + vx * fraction, closestY = py + vy * fraction;
             if (closestX * closestX + closestY * closestY > reach * reach) continue;
-            if (touch(q, qdx, qdy, startX, startY, endX, endY, candidates[k].ext, DX[current], DY[current], ex0, ey0, ex1, ey1)) {
-              if (stationary) return STILL;
-              hit = MOVING;
+            if (touch(q, qdx, qdy, startX, startY, endX, endY, candidates[k].ext, DX[current], DY[current],
+                centerX, centerY, centerX + dx, centerY + dy, enter, leave)) {
+              hit |= kind;
+              if (hit === (STILL | MOVING)) return hit;
             }
           }
         }
@@ -568,14 +576,19 @@ export class PathCore {
       if (track.o === unit || (track.layer & unit.layer) !== unit.layer) continue;
       if (x + footprint.r < track.minx || x - footprint.r > track.maxx ||
           y + footprint.r < track.miny || y - footprint.r > track.maxy) continue;
-      const samples = this.samples(track, this.world.time, 2);
+      const age = this.trackingAge(track);
+      const samples = this.samples(track, this.world.time - age, 2);
       const reach = footprint.r + track.ext.r;
       for (let i = 1; i < samples.S; i++) {
-        const startX = samples.X[i - 1], startY = samples.Y[i - 1];
-        const endX = samples.X[i], endY = samples.Y[i];
+        const offset = track.ext.offset;
+        const shiftX = offset ? offset[0] * samples.DX[i] - offset[1] * samples.DY[i] : 0;
+        const shiftY = offset ? offset[0] * samples.DY[i] + offset[1] * samples.DX[i] : 0;
+        const startX = samples.X[i - 1] + shiftX, startY = samples.Y[i - 1] + shiftY;
+        const endX = samples.X[i] + shiftX, endY = samples.Y[i] + shiftY;
         if (x + reach < Math.min(startX, endX) || x - reach > Math.max(startX, endX) ||
             y + reach < Math.min(startY, endY) || y - reach > Math.max(startY, endY)) continue;
-        if (touch(footprint, 1, 0, x, y, x, y, track.ext, samples.DX[i], samples.DY[i], startX, startY, endX, endY)) return true;
+        const enter = i === 1 ? age / this.trackingInterval : 0;
+        if (touch(footprint, 1, 0, x, y, x, y, track.ext, samples.DX[i], samples.DY[i], startX, startY, endX, endY, enter)) return true;
       }
     }
     return false;
@@ -937,7 +950,7 @@ export class PathCore {
       d = len(gx - u.x, gy - u.y);
     this.candFor = u;
     this.cand = this.courseObstacles(u);
-    this.index(this.cand, Math.min(this.K.horizon, Math.max(30, (4 * d) / v)));
+    this.index(this.cand, this.K.horizon);
     const inside = e => {
       // The search can leave a crowded start. Keep ships in the sweep so
       // later steps cannot cross them just because the route started nearby.
@@ -1030,6 +1043,9 @@ export class PathCore {
     };
     const L = {};
     L.table = take(40, 4);
+    const offsets = cand.some(track => track.ext.offset);
+    L.forward = offsets ? take(nT, 8) : 0;
+    L.lateral = offsets ? take(nT, 8) : 0;
     L.P = take(80, 8);
     for (const k of ['SX', 'SY', 'SDX', 'SDY', 'SAX', 'SSD', 'SR', 'SF']) L[k] = take(ns, 8);
     for (const k of ['TX', 'TY', 'TDX', 'TDY']) L[k] = take(nT * S, 4);
@@ -1109,7 +1125,9 @@ export class PathCore {
       'SHEAD',
       'SLIST',
       'SSTAMP',
-      'SCAND'
+      'SCAND',
+      'forward',
+      'lateral'
     ];
     I(L.table, 40).set(order.map(k => L[k]));
     ex.setup(L.table, hs - 1, cap);
@@ -1148,6 +1166,14 @@ export class PathCore {
       TAX[k] = cand[k].ext.ax;
       TSD[k] = cand[k].ext.sd;
       TR[k] = cand[k].ext.r;
+    }
+    if (offsets) {
+      const forward = F(L.forward, nT), lateral = F(L.lateral, nT);
+      for (let k = 0; k < nT; k++) {
+        const offset = cand[k].ext.offset;
+        forward[k] = offset ? offset[0] : 0;
+        lateral[k] = offset ? offset[1] : 0;
+      }
     }
     I(L.HGEN, hs).fill(0);
     if (sgw) {
@@ -1276,6 +1302,7 @@ export class PathCore {
       K.matchFace ?? (10 * Math.PI) / 180,
       K.pen180 ?? 1.5
     ]);
+    P[69] = this.intervalAge;
     P.set(this.wl.still, 70);
     const found = ex.search();
     const R = new Float64Array(mem.buffer, L.P, 80);

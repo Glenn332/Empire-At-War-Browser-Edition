@@ -18,6 +18,7 @@ let SX: usize = 0,
   SSD: usize = 0,
   SR: usize = 0,
   SF: usize = 0;
+let forwardOffset: usize = 0, lateralOffset: usize = 0;
 let TX: usize = 0,
   TY: usize = 0,
   TDX: usize = 0,
@@ -113,6 +114,8 @@ export function setup(table: usize, hmask: i32, cap: i32): void {
   SLIST = <usize>ii(table, 35);
   SSTAMP = <usize>ii(table, 36);
   SCAND = <usize>ii(table, 37);
+  forwardOffset = <usize>ii(table, 38);
+  lateralOffset = <usize>ii(table, 39);
   HMASK = hmask;
   CAP = cap;
 }
@@ -161,7 +164,9 @@ function touch(
   ex0: f64,
   ey0: f64,
   ex1: f64,
-  ey1: f64
+  ey1: f64,
+  enter: f64 = 0,
+  leave: f64 = 1
 ): bool {
   const px = ax - ex0,
     py = ay - ey0,
@@ -173,19 +178,22 @@ function touch(
   if (d1 == 0) d1 = 1;
   const R0 = reach(eax, esd, edx, edy, px / d0, py / d0) + reach(qax, qsd, qdx, qdy, px / d0, py / d0);
   const R1 = reach(eax, esd, edx, edy, qx / d1, qy / d1) + reach(qax, qsd, qdx, qdy, qx / d1, qy / d1);
-  const c = px * px + py * py - R0 * R0;
-  if (c <= 0) return true;
-  const vx = qx - px,
-    vy = qy - py,
-    dR = R1 - R0;
-  const a = vx * vx + vy * vy - dR * dR,
-    b = 2 * (px * vx + py * vy - R0 * dR);
-  if (a + b + c <= 0) return true;
-  if (a > 0) {
-    const t = -b / (2 * a);
-    if (t > 0 && t < 1 && c - (b * b) / (4 * a) <= 0) return true;
-  }
-  return false;
+  // The full interval determines directional reach. Only the relative
+  // motion is clipped to the time spent on this part of the route.
+  const startX = px - (ex1 - ex0) * enter, startY = py - (ey1 - ey0) * enter;
+  const velocityX = bx - ax - (ex1 - ex0) * (leave - enter);
+  const velocityY = by - ay - (ey1 - ey0) * (leave - enter);
+  const change = R1 - R0;
+  const c = startX * startX + startY * startY - R0 * R0;
+  if (c < 0) return true;
+  const a = velocityX * velocityX + velocityY * velocityY - change * change;
+  const b = 2 * (startX * velocityX + startY * velocityY - R0 * change);
+  const end = a + b + c;
+  if (a === 0) return c <= 0 || end <= 0;
+  if (end < 0) return true;
+  if (a < 0) return false;
+  // A single tangency has no interval inside the footprint.
+  return b * b > 4 * a * c && (c === 0 || end === 0 || (b < 0 && -b < 2 * a));
 }
 
 function stillBits(i: i32, qdx: f64, qdy: f64, ax: f64, ay: f64, bx: f64, by: f64): i32 {
@@ -282,9 +290,13 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
       if (bits & STILL) break;
     }
   if (!nT) return bits;
+  const intervalAge = f(P, 69);
+  t0 += intervalAge;
+  t1 += intervalAge;
+  if (t0 < 0 || t1 < t0) return bits;
   const interval = TB;
   let b0 = <i32>Math.floor(t0 / TB);
-  if (b0 < 0) b0 = 0;
+  if (b0 >= B) b0 = B - 1;
   let b1 = <i32>Math.floor(t1 / TB);
   if (b1 > B - 1) b1 = B - 1;
   // Split a long step at tracking boundaries. The same ship can move in
@@ -307,7 +319,7 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
     if (r0 < 0) r0 = 0;
     let r1 = <i32>Math.floor((Math.max(startY, endY) + qr - wminy) / TCELL) + 1;
     if (r1 > gh - 1) r1 = gh - 1;
-    const enter = Math.max(0, (t0 - start) / interval), leave = Math.min(1, (t1 - start) / interval);
+    const enter = Math.min(1, Math.max(0, (t0 - start) / interval)), leave = Math.min(1, (t1 - start) / interval);
     const run = ++irun;
     let hit: i32 = 0;
     for (let cy = r0; cy <= r1; cy++)
@@ -318,10 +330,17 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           if (ii(TSTAMP, k) == run) continue;
           is(TSTAMP, k, run);
           const previous = k * S + b, current = previous + 1;
-          const x = <f64>g32(TX, previous), y = <f64>g32(TY, previous);
+          let x = <f64>g32(TX, previous), y = <f64>g32(TY, previous);
           const dx = <f64>g32(TX, current) - x, dy = <f64>g32(TY, current) - y;
           const stationary = dx === 0 && dy === 0;
-          if (hit != 0 && !stationary) continue;
+          const kind = stationary ? STILL : MOVING;
+          if (hit & kind) continue;
+          if (forwardOffset) {
+            const forward = f(forwardOffset, k), lateral = f(lateralOffset, k);
+            const facingX = <f64>g32(TDX, current), facingY = <f64>g32(TDY, current);
+            x = x + forward * facingX - lateral * facingY;
+            y = y + forward * facingY + lateral * facingX;
+          }
           const ex0 = x + dx * enter, ey0 = y + dy * enter;
           const ex1 = x + dx * leave, ey1 = y + dy * leave;
           const px = startX - ex0, py = startY - ey0;
@@ -331,9 +350,9 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           const reach = qr + f(TR, k);
           const closestX = px + vx * fraction, closestY = py + vy * fraction;
           if (closestX * closestX + closestY * closestY > reach * reach) continue;
-          if (touch(qdx, qdy, startX, startY, endX, endY, f(TAX, k), f(TSD, k), <f64>g32(TDX, current), <f64>g32(TDY, current), ex0, ey0, ex1, ey1)) {
-            if (stationary) return bits | STILL;
-            hit = MOVING;
+          if (touch(qdx, qdy, startX, startY, endX, endY, f(TAX, k), f(TSD, k), <f64>g32(TDX, current), <f64>g32(TDY, current), x, y, x + dx, y + dy, enter, leave)) {
+            hit |= kind;
+            if (hit === (STILL | MOVING)) return bits | hit;
           }
         }
       }

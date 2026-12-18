@@ -43,12 +43,73 @@ for (const [segment, expected] of [
   [[0, -150, 0, -150, 0, 3], MOVING],
   [[-100, 0, 100, 0, 3, 6], STILL],
   [[-400, 0, 100, 0, 0, 5], STILL],
+  [[0, 0, 0, 0, 140, 141], STILL],
+  [[-100, 40, 100, 40, 3, 6], 0],
+  [[-100, 39, 100, 39, 3, 6], STILL],
   [[-100, 200, 100, 200, 0, 6], 0]
 ]) {
   assert.equal(plain.sweep(unit, unit.pathExt, ...segment), expected);
   assert.equal(compiled.wasm.ex.sweepOnly(...segment), expected);
   assert.equal(compiled.sweep(unit, unit.pathExt, ...segment), expected);
 }
+
+const crossing = {
+  ...tracked, ext: { ax: 60, sd: 5, r: 60 }, xs: [-100, 100], ys: [0, 0],
+  minx: -160, maxx: 160, miny: -60, maxy: 60, hx: 1, hy: 0
+};
+const parked = { ...tracked, o: { id: 3, layer: 4 }, ys: [30, 30], maxy: 50 };
+const offsetType = {
+  num(name, fallback) {
+    return { Scale_Factor: 2, Custom_Hard_XExtent: 10, Custom_Hard_YExtent: 10,
+      Custom_Hard_XExtent_Offset: 15, Custom_Hard_YExtent_Offset: -80 }[name] ?? fallback;
+  },
+  str(name) {
+    return name === 'Stationary_Space_Layer' ? 'FRIGATE' : 'CAPITAL';
+  }
+};
+const displaced = { ...unit, id: 4, type: offsetType, pathExt: null, x: 0, y: 0, speed: 0, heading: Math.PI / 2 };
+const footprint = planner.ext(displaced);
+assert.deepEqual(footprint.offset, [30, -160]);
+world.solid = [displaced];
+planner.sync();
+assert.equal(planner.still[0].layer, 2);
+assert(Math.abs(planner.still[0].x - 160) < 1e-6);
+assert(Math.abs(planner.still[0].y - 30) < 1e-6);
+assert.equal(planner.slot(unit, 160, 30), null, 'the stationary layer replaces the moving layer');
+assert(planner.slot({ ...unit, layer: 2 }, 160, 30));
+world.solid = [];
+planner.sync();
+planner.tracksAt = -1;
+for (const [tracks, expected] of [
+  [[crossing], MOVING],
+  [[parked, crossing], STILL | MOVING],
+  [[crossing, parked], STILL | MOVING]
+]) {
+  const segment = [0, 30, 0, 30, 1.49, 1.51];
+  compiled.tracks = tracks;
+  assert.equal(compiled.sweep(unit, unit.pathExt, ...segment), expected);
+  // Populate the compiled search with the same tracks before querying it.
+  compiled.find(unit, 1000, 0, 0);
+  assert.equal(compiled.wasm.ex.sweepOnly(...segment), expected);
+}
+compiled.tracks = [{ ...tracked, ext: footprint, minx: -200, maxx: 200, miny: -500, maxy: 200 }];
+compiled.find(unit, 1000, 0, 0);
+for (const [x, expected] of [[160, MOVING], [0, 0]]) {
+  const segment = [x, -120, x, -120, 1, 2];
+  assert.equal(compiled.sweep(unit, unit.pathExt, ...segment), expected);
+  assert.equal(compiled.wasm.ex.sweepOnly(...segment), expected);
+  assert.equal(!!compiled.slot(unit, x, -120), !!expected);
+}
+
+// The first interval still ends three seconds after the snapshot, even
+// when a route starts a quarter of a second later.
+world.time = 0.25;
+compiled.tracks = [tracked];
+compiled.find(unit, 1000, 0, 0);
+const afterArrival = [0, 0, 0, 0, 2.8, 2.9];
+assert.equal(compiled.sweep(unit, unit.pathExt, ...afterArrival), STILL);
+assert.equal(compiled.wasm.ex.sweepOnly(...afterArrival), STILL);
+world.time = 0;
 
 unit.route = {
   gx: 0, gy: 0, ver: planner.version, order: unit.order,
