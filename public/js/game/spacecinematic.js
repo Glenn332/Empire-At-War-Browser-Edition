@@ -133,7 +133,7 @@ export function pickCinematicSubject(game, previous, first) {
 }
 
 function pathShot({ unit, duration, lag = 0.9, camera, look }) {
-  return { unit, duration, lag, camera, look };
+  return { unit, duration: Math.trunc(duration * FPS + 1e-8) / FPS, lag, camera, look };
 }
 
 function orbitShot(unit, extents) {
@@ -142,7 +142,7 @@ function orbitShot(unit, extents) {
     direction = sign(),
     start = Math.random() < 0.5 ? 0 : Math.PI,
     period = 600 / FPS,
-    duration = (90 + 180 * f) / FPS;
+    duration = (90 + Math.trunc(180 * f)) / FPS;
   return pathShot({
     unit,
     duration,

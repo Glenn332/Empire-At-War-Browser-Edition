@@ -273,9 +273,14 @@ export class CameraRig {
     this.y = Math.min(b.maxY, Math.max(b.minY, this.y));
     this.dist = Math.min(this.maxDist, Math.max(this.minDist, this.dist));
   }
-  apply(dt) {
+  tacticalReturn(camera) {
+    if (this.spec) this.dist = this.spec.distMax;
+    this.apply(0, camera);
+    return { x: this.x, y: this.y, z: this.z };
+  }
+  apply(dt, camera = this.camera) {
     const pitch = this.viewPitch(),
-      c = this.camera,
+      c = camera,
       cp = Math.cos(pitch),
       sp = Math.sin(pitch);
     if (this.spec) {
@@ -287,7 +292,7 @@ export class CameraRig {
     }
     let sx = 0,
       sy = 0;
-    if (this.shake > 0.01) {
+    if (camera === this.camera && this.shake > 0.01) {
       sx = (Math.random() - 0.5) * this.shake;
       sy = (Math.random() - 0.5) * this.shake;
       this.shake *= Math.exp(-dt * 5);
@@ -706,6 +711,14 @@ async function startGPU() {
 
 const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true });
 
+// A scripted shot can show a ship through fog without granting sight to any player.
+export function spaceModelVisible(unit, viewer, scriptedCamera) {
+  if (unit.scriptHidden || unit.ridden) return false;
+  if (!viewer) return true;
+  if (scriptedCamera) return !unit.cloaked || unit.player.team === viewer.team;
+  return !!(unit.seenBy & viewer.bit);
+}
+
 export class Renderer {
   static async create(container, spare = null) {
     if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
@@ -729,6 +742,7 @@ export class Renderer {
     this.scene = new THREE.Scene();
     this.bgScene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
+    this.scriptedCamera = false;
     this.rig = new CameraRig(this.camera);
     this.sprites = new SpriteBatch(6000, glowTex());
     this.bolts = new BoltBatch(4000, boltTex());
@@ -2123,17 +2137,18 @@ export class Renderer {
         for (const h of p.fxs) h.release();
       }
       fx.length = fn;
-      const viewer = world.viewer ? world.viewer.bit : 0;
+      const viewer = world.viewer;
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
-        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden && !u.ridden;
+        let seen = spaceModelVisible(u, viewer, this.scriptedCamera);
         // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
         // asteroid stays in view as the viewer last saw it.
         if (seen && u.isPad && u.padChild) {
           const c = u.padChild;
-          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && c.player.team !== world.viewer.team && !(c.seenBy & viewer));
+          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) ||
+            (!!viewer && c.player.team !== viewer.team && !spaceModelVisible(c, viewer, this.scriptedCamera));
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;

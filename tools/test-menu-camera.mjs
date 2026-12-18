@@ -1,7 +1,4 @@
-// The main menu battle and cinematic mode shot camera draws through the clip planes of the Unlocked TacticalCamera
-// (TacticalCameras.xml), as the scripted cinematic camera does, not a fixed far plane of 10000. With the large ships
-// of Thrawn's Revenge a frigate push-in starts up to ten ship lengths behind its subject and pans to a target ahead
-// of it: past 10000 the frustum test of the instanced ship draw dropped whole ships out of the picture mid-pan.
+// The extended clip range keeps large ships in view through long camera pans.
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +30,7 @@ const type = name => ({
   _cinematicExtents: [220, 900, 160],
   categories: () => new Set(['FRIGATE']),
   num: (_k, d) => d,
-  str: () => '',
+  str: key => key === 'Space_Model_Name' ? name : '',
   bool: (_k, d) => d
 });
 const target = { id: 2, x: 6000, y: 0, z: 0, heading: Math.PI, type: type('TARGET'), hardpoints: [], visualRadius: 120, isMobile: true };
@@ -128,9 +125,30 @@ for (const lens of [vanillaLens, trLens].filter(Boolean)) {
   );
 }
 
-// no lens loaded: the engine's own Unlocked defaults
+// Without a camera file the default lens applies.
 assert.equal(cinematicLens({}), TACTICAL_CAMERA_DEFAULTS);
 assert.equal(cinematicLens({ tacticalCameraData: trLens || vanillaLens }), trLens || vanillaLens);
+
+{
+  const { game } = battle(vanillaLens);
+  game.world.time = 10;
+  const cinematic = game.cine = new Cinematic(game);
+  cinematic.start();
+  const shot = cinematic.shot = cinematic.nextShot();
+  assert.ok(Math.abs(shot.duration * 30 - Math.round(shot.duration * 30)) < 1e-8);
+  cinematic.frame(2);
+  assert.equal(shot.t, 0, 'extra renders do not advance a paused battle');
+  game.world.time += shot.duration - 1 / 30;
+  cinematic.frame(0);
+  assert.ok(cinematic.shot === shot);
+  game.world.time += 1 / 30;
+  cinematic.frame(0);
+  assert.ok(cinematic.shot !== shot, 'cut on the deadline frame');
+  cinematic.shot.unit.scriptHidden = true;
+  assert.equal(cinematic.visible(cinematic.shot.unit), false);
+  cinematic.shot.unit.scriptHidden = false;
+  cinematic.stop();
+}
 
 // the space battle (menu backdrop included) loads the lens before the shot camera can start
 {

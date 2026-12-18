@@ -80,7 +80,10 @@ export class TacticalCinematics {
     c.updateProjectionMatrix();
     if (typeof document !== 'undefined') document.body.classList.add('cinematic');
     if (g.landBattle) g.hudTimer = 0;
-    if (!g.landBattle) g.renderer.cameraOverride = () => this.paint();
+    if (!g.landBattle) {
+      g.renderer.scriptedCamera = true;
+      g.renderer.cameraOverride = () => this.paint();
+    }
     if (music) g.resumeModeMusic?.();
   }
   endMode() {
@@ -101,8 +104,10 @@ export class TacticalCinematics {
     this.camera.copy(this.saved, false);
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    if (!this.game.landBattle) this.game.renderer.cameraOverride = this.savedOverride;
-    else this.game.hudTimer = 0;
+    if (!this.game.landBattle) {
+      this.game.renderer.scriptedCamera = false;
+      this.game.renderer.cameraOverride = this.savedOverride;
+    } else this.game.hudTimer = 0;
     if (typeof document !== 'undefined') document.body.classList.remove('cinematic');
   }
   key(channel, args, transition = false) {
@@ -137,12 +142,16 @@ export class TacticalCinematics {
     if (!k) return { x: 0, y: 0, z: 0 };
     const a = read(k.from);
     if (!k.to) return a;
+    const ease = this.returning ? 0.25 : 0.5;
     const b = read(k.to),
-      t = cameraEase((this.tick - k.start) / (k.end - k.start), 0.5, 0.5);
+      t = cameraEase((this.tick - k.start) / (k.end - k.start), ease, ease);
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
   }
   transitionToTactical(seconds) {
     if (!this.on || !finite(seconds)) return;
+    // Point_Camera_At can move the tactical view while the shot is playing.
+    const view = this.game.landBattle ? this.game : this.game.renderer.rig;
+    if (view?.tacticalReturn) this.savedTarget = view.tacticalReturn(this.saved);
     const duration = Math.max(1, Math.trunc(RATE * seconds));
     this.position = { from: copy(this.evaluate('position')), to: copy(this.saved.position), start: this.tick, end: this.tick + duration };
     this.target = { from: copy(this.evaluate('target')), to: this.savedTarget, start: this.tick, end: this.tick + duration };

@@ -68,6 +68,26 @@ camera.aspect = 2;
 cine.stop();
 assert.equal(camera.aspect, 2);
 assert.equal(camera.far, 40000);
+{
+  const { LandGame } = await import('../public/js/game/landgame.js');
+  const land = Object.assign(Object.create(LandGame.prototype), {
+    landBattle: true,
+    camera,
+    terrain: { size: 3, heights: new Float32Array(9).fill(15) },
+    view: { x: 0, y: 0, dist: 200, pitch: 0, yaw: -Math.PI / 2 },
+    cam: { maxDistance: 460 },
+    viewTilt: () => Math.PI / 4
+  });
+  const shot = new TacticalCinematics(land, scripts);
+  shot.start(false);
+  land.view.x = 50;
+  shot.transitionToTactical(1);
+  shot.update(1);
+  shot.paint();
+  near(camera.position.distanceTo(new THREE.Vector3(50, 0, 15)), 460);
+  shot.stop();
+  near(land.view.dist, 460);
+}
 const spaceCamera = new THREE.PerspectiveCamera(55, 1, 4, 9000),
   override = () => {};
 const space = {
@@ -83,6 +103,27 @@ assert.equal(spaceCamera.far, 90000);
 spaceCine.stop();
 assert.equal(spaceCamera.far, 9000);
 assert.equal(space.renderer.cameraOverride, override);
+{
+  const { CameraRig } = await import('../public/js/game/render.js');
+  const rig = space.renderer.rig = new CameraRig(spaceCamera);
+  rig.spec = { distMax: 1900, pitchZoomBegin: -1 };
+  rig.fovH = 55;
+  rig.apply(0);
+  spaceCine.start(false);
+  spaceCine.key('target', [{ x: 0, y: 0 }, 0, 0, 0, 0, null, 0, 0]);
+  rig.x = 900;
+  rig.y = -150;
+  spaceCine.transitionToTactical(2);
+  spaceCine.update(0.5);
+  near(spaceCine.evaluate('target').x, 150);
+  spaceCine.update(1.5);
+  spaceCine.paint();
+  const destination = spaceCamera.position.clone();
+  near(destination.distanceTo(new THREE.Vector3(900, -150, 0)), 1900);
+  spaceCine.stop();
+  rig.apply(0);
+  near(spaceCamera.position.distanceTo(destination), 0);
+}
 const bytes = archive.read(archive.resolve('Data/Art/Maps/EM02_An_Organized_Resistance.TED'));
 const map = parseTED(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 assert.equal(map.environments[0].name, 'Afternoon_Sunset');

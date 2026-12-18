@@ -103,7 +103,8 @@ async function landCamera() {
       [1000, 65],
       [1600, 80]
     ],
-    start: 460
+    start: 460,
+    maxDistance: 460
   };
   const xml = await fetchText('Data/XML/TacticalCameras.xml').catch(() => null);
   const m = xml && /<TacticalCamera\s+Name="Land_Mode">([^]*?)<\/TacticalCamera>/i.exec(xml.replace(/<!--[^]*?-->/g, ''));
@@ -142,7 +143,11 @@ async function landCamera() {
     if (d > steps[steps.length - 1][0] && p > 0) steps.push([d, Math.min(89, p)]);
   }
   if (steps.length < 2 || !(steps[steps.length - 1][0] > steps[0][0])) return own;
-  return { steps, start: Math.min(steps[steps.length - 1][0], Math.max(steps[0][0], num('Distance_Default', 460))) };
+  return {
+    steps,
+    start: Math.min(steps[steps.length - 1][0], Math.max(steps[0][0], num('Distance_Default', 460))),
+    maxDistance: num('Distance_Max', 460)
+  };
 }
 import { ParticleManager, loadParticles } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -2377,6 +2382,24 @@ export class LandGame {
     return Math.max(base, (Math.sin(v.pitch) * v.dist) / Math.tan(top) - Math.cos(v.pitch) * v.dist + 1000);
   }
 
+  tacticalReturn(camera) {
+    const view = this.view;
+    view.dist = this.cam.maxDistance;
+    view.pitch = this.viewTilt(view.dist);
+    const z = heightAt(this.terrain, view.x, view.y);
+    this.placeTacticalCamera(camera, z);
+    return { x: view.x, y: view.y, z };
+  }
+
+  placeTacticalCamera(camera, z) {
+    const view = this.view;
+    const horizontal = Math.cos(view.pitch) * view.dist;
+    const x = view.x + Math.cos(view.yaw) * horizontal;
+    const y = view.y + Math.sin(view.yaw) * horizontal;
+    camera.position.set(x, y, Math.max(z + Math.sin(view.pitch) * view.dist, heightAt(this.terrain, x, y) + 8));
+    camera.lookAt(view.x, view.y, z);
+  }
+
   endTrack() {
     if (!this.direct) this.following = null;
     if (!this.track?.on) return;
@@ -3786,7 +3809,8 @@ export class LandGame {
         w.viewSide = undefined;
         for (const u of w.units) {
           u.seen = true;
-          u.holder.visible = !u.inside && !u.scriptHidden && !u.netHidden;
+          const concealed = this.tacticalCinematics?.on && u.cloaked && !w.ally(u.side, this.me);
+          u.holder.visible = !concealed && !u.inside && !u.scriptHidden && !u.netHidden;
         }
         for (const prop of this.props || []) prop.grp.visible = !prop.scriptHidden;
         paintFog(this.terrain, null, false);
@@ -3825,14 +3849,10 @@ export class LandGame {
         this.track?.on && this.following
           ? Math.max(heightAt(this.terrain, v.x, v.y), this.track.focus(this.following).z)
           : heightAt(this.terrain, v.x, v.y),
-      cp = Math.cos(v.pitch),
       cam = this.camera;
     if (this.cine && this.cine.on) this.cine.frame(real);
     else {
-      const cx = v.x + Math.cos(v.yaw) * cp * v.dist,
-        cy = v.y + Math.sin(v.yaw) * cp * v.dist;
-      cam.position.set(cx, cy, Math.max(z + Math.sin(v.pitch) * v.dist, heightAt(this.terrain, cx, cy) + 8));
-      cam.lookAt(v.x, v.y, z);
+      this.placeTacticalCamera(cam, z);
       if (this.chase && this.chase.active) this.chase.frame(cam, v.x, v.y, z, (x, y) => heightAt(this.terrain, x, y) + 3);
       if (this.shooter) this.shooter.frame(real, cam);
     }

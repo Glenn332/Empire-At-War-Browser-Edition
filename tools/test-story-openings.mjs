@@ -106,12 +106,27 @@ function battle(map) {
   world.holdHyperspace = true;
   world.startHyperspace(fleet);
   const actor = scripts.wrap(arrival);
+  const { TacticalCinematics } = await import('../public/js/game/tacticalcinematics.js');
+  const { loadTacticalCameraData } = await import('../public/js/game/tacticalcameradata.js');
+  const { spaceModelVisible } = await import('../public/js/game/render.js');
+  const camera = new THREE.PerspectiveCamera(42, 16 / 9, 1, 60000);
+  const renderer = { camera };
+  const cinematic = new TacticalCinematics({ renderer, tacticalCameraData: await loadTacticalCameraData() }, scripts);
+  const corvetteActor = scripts.wrap(target);
+  const shown = unit => spaceModelVisible(unit, world.viewer, renderer.scriptedCamera);
+  cinematic.start(false);
+  cinematic.key('position', [actor, 300, 5, 100, 1, 0, 0, 0]);
+  cinematic.key('target', [actor, 0, 0, 0, 0, 0, 0, 0]);
   actor.Suspend_Locomotor(true);
   actor.Cinematic_Hyperspace_In(60);
   for (let frame = 1; frame <= 185; frame++) {
     world.update(1 / 30);
+    cinematic.update(1 / 30);
+    renderer.cameraOverride();
     assert.ok(Number.isFinite(arrival.x));
     if (frame === 90) {
+      cinematic.key('position', [actor, 10, 500, -15, 320, 1, actor, 0, 0], true);
+      cinematic.key('target', [actor, 10, 700, 0, 135, 1, actor, 0, 0], true);
       for (const [entity, hint] of [[arrival, 'acclamatormove'], [target, 'corvettemove']]) {
         const [x, y] = geonosis.objects.find(object => object.hint === hint).pos;
         orderMove([entity], x, y, false, false, true);
@@ -126,7 +141,33 @@ function battle(map) {
   assert.equal(arrival.hyper, null);
   assert.equal(arrival.suspended, false);
   assert.equal(arrival.x, acclamator.pos[0]);
-  for (let frame = 185; frame < 450; frame++) world.update(1 / 30);
+  // Cut to the corvette while it is still outside Imperial sight. Speech timing varies.
+  for (let frame = 186; frame <= 420; frame++) {
+    world.update(1 / 30);
+    cinematic.update(1 / 30);
+    if (frame === 360) {
+      cinematic.key('position', [corvetteActor, 200, -10, 250, 1, 0, 0, 0]);
+      cinematic.key('target', [corvetteActor, 0, 0, 0, 0, corvetteActor, 0, 0]);
+    }
+    renderer.cameraOverride();
+    if (frame === 360 || frame === 420) {
+      const center = new THREE.Vector3(target.x, target.y, target.z).project(camera);
+      assert.ok(Math.hypot(center.x, center.y) < 0.01 && Math.abs(center.z) < 1);
+      assert.equal(target.seenBy & world.viewer.bit, 0);
+      assert.ok(shown(target), 'the camera tracks a visible model without granting sight');
+    }
+    if (frame === 420) {
+      target.cloaked = true;
+      assert.ok(!shown(target));
+      target.cloaked = false;
+      target.scriptHidden = true;
+      assert.ok(!shown(target));
+      target.scriptHidden = false;
+      cinematic.stop();
+      assert.ok(!shown(target), 'gameplay fog resumes immediately');
+    }
+  }
+  for (let frame = 421; frame <= 450; frame++) world.update(1 / 30);
   assert.ok(target.seenBy & arrival.player.bit, 'the corvette enters sight during the opening');
   assert.equal(fleet.hyper.f, 0);
 }

@@ -3,9 +3,8 @@ import { db } from '../gamedata.js';
 import { pickCinematicSubject, cinematicShot } from './spacecinematic.js';
 import { TACTICAL_CAMERA_DEFAULTS } from './tacticalcameradata.js';
 
-// The shot camera is a free camera: while a shot runs it draws through the clip planes of the Unlocked
-// TacticalCamera (TacticalCameras.xml), as the scripted cinematic camera does. A fixed far plane of 10000
-// culled whole ships out of mod shots framed from their large extents (Thrawn's Revenge sets 1 to 6000000).
+// Keep the Unlocked clip range for distant ships and scenery. A fixed far plane of 10000
+// cuts large ships out of long pans in mods.
 export function cinematicLens(game) {
   return game?.tacticalCameraData || TACTICAL_CAMERA_DEFAULTS;
 }
@@ -41,6 +40,7 @@ export class Cinematic {
     g.ui.select([], false);
     g.ui.arm(null);
     this.shot = null;
+    this.lastTime = g.world.time;
   }
 
   stop() {
@@ -68,7 +68,7 @@ export class Cinematic {
   visible(u, evenDead = false) {
     const w = this.game.world,
       me = this.game.human;
-    return u && (evenDead || !u.dead) && !u.hyper && (!w.fog || (u.seenBy & me.bit) !== 0);
+    return u && (evenDead || !u.dead) && !u.hyper && !u.scriptHidden && !u.ridden && (!w.fog || (u.seenBy & me.bit) !== 0);
   }
 
   nextShot() {
@@ -87,9 +87,14 @@ export class Cinematic {
       return;
     }
     const cam = this.game.renderer.camera;
+    const time = this.game.world.time;
+    if (Number.isFinite(time)) {
+      dt = Math.max(0, time - (this.lastTime ?? time));
+      this.lastTime = time;
+    }
     let shot = this.shot;
     if (shot) shot.t += dt;
-    if (!shot || shot.t > shot.duration || shot.unit.dead || !this.visible(shot.unit)) shot = this.shot = this.nextShot();
+    if (!shot || shot.t + 1e-8 >= shot.duration || !this.visible(shot.unit)) shot = this.shot = this.nextShot();
     if (!shot) {
       const station = this.game.human.station,
         x = station && !station.dead ? station.x : 0,
