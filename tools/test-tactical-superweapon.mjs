@@ -199,6 +199,31 @@ assert(!sideBeaten({ units: [{ type: fixture({ Space_Victory_Relevant: 'Yes' }),
 a.team.players = [{ reinforcements: [fixture({ Space_Victory_Relevant: 'Yes' })] }];
 assert(sideBeaten({ units: [], squads: [] }, a.team), 'ships still waiting as reinforcements do not keep a side in the battle');
 a.team.players = [{ reinforcements: [] }];
+// Losing the original defender does not eliminate a third hostile fleet.
+{
+  const { campaignCheck } = await import('../public/js/game/spacecampaign.js');
+  const teams = ['Underworld', 'Empire', 'Rebel'].map((factionName, id) => ({ id, factionName }));
+  const players = teams.map(team => ({ id: team.id, team, factionName: team.factionName }));
+  const ship = fixture({ Victory_Relevant: 'Yes' });
+  const units = players.map(player => ({ player, type: ship }));
+  const game = {
+    setup: { campaign: { linked: true, attacker: { team: 0 }, defender: { team: 1 } } },
+    campaignBook: {},
+    world: { units, squads: [], players, teams, fleetLosses: new Set() },
+    tacticalVictory: new TacticalVictory()
+  };
+  campaignCheck(game);
+  units[1].dead = true;
+  game.world.fleetLosses.add(teams[1]);
+  campaignCheck(game);
+  assert.ok(!game.tacticalVictory.winner, 'the Rebel fleet is still hostile');
+  players[0].team = teams[2];
+  campaignCheck(game);
+  assert.ok(!game.tacticalVictory.winner, 'changing sides does not count as a loss');
+  game.world.fleetLosses.add(teams[1]);
+  campaignCheck(game);
+  assert.equal(game.tacticalVictory.winner.team, teams[0], 'allies do not block victory');
+}
 const v = new TacticalVictory();
 let checks = 0;
 v.update(1, () => checks++);

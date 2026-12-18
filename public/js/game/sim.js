@@ -618,6 +618,8 @@ export function captureOwner(u) {
 
 const blastTier = (d, r, tiers) => Math.max(0, Math.min(1, 1 - Math.floor(d * (tiers / r)) / (tiers + 1)));
 
+export const spaceVictoryRelevant = type => type.bool('Victory_Relevant', false) || type.bool('Space_Victory_Relevant', false);
+
 export class Team {
   constructor(id, factionName) {
     this.id = id;
@@ -2814,9 +2816,14 @@ export class World {
     return false;
   }
 
-  removeUnit(u) {
-    u.dead = true;
-    this.scene.remove(u.obj);
+  removeUnit(unit) {
+    if (this.fleetLosses && this.players.length > 2 && !unit.dead && unit.player.id >= 0) {
+      const squad = unit.squad;
+      if ((!squad || squad.fighters.length === 1) && spaceVictoryRelevant(squad?.type || unit.type))
+        this.fleetLosses.add(unit.player.team);
+    }
+    unit.dead = true;
+    this.scene.remove(unit.obj);
   }
 
   // A script took a side's main station away (Despawn, not a kill): another live starbase of the same owner

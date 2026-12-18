@@ -6,7 +6,7 @@
 import { db } from '../gamedata.js';
 import { RetreatCoordinator, hasRetreatPrevention } from './retreat.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
-import { sideBeaten, battleResult } from './campaignbattle.js';
+import { sideBeaten, battleResult, spaceVictoryRelevant } from './campaignbattle.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
 
@@ -214,6 +214,27 @@ export function autoResolveBattle(game, player) {
   return true;
 }
 
+// A story can bring in a third fleet, make a truce and then break it. Only
+// the original sides can win. Check their current enemies when a ship leaves
+// play, so boarding the last enemy ship does not itself end the mission.
+function checkFleetLosses(game, campaign) {
+  const world = game.world;
+  const losses = world.fleetLosses;
+  if (!losses.size) return;
+  for (const side of [campaign.attacker, campaign.defender]) {
+    const principal = world.teams[side.team];
+    const player = world.players.find(candidate => candidate.factionName === principal.factionName);
+    const allies = player?.team || principal;
+    if (losses.size === 1 && losses.has(allies)) continue;
+    const hostile = unit =>
+      !unit.dead && unit.player.id >= 0 && unit.player.team !== allies && spaceVictoryRelevant(unit.type);
+    if (world.units.some(hostile) || world.squads.some(hostile)) continue;
+    game.tacticalVictory.request(principal, 11, 210);
+    break;
+  }
+  losses.clear();
+}
+
 export function campaignCheck(game) {
   const w = game.world,
     cb = game.setup.campaign;
@@ -227,6 +248,7 @@ export function campaignCheck(game) {
     game.tacticalVictory.request(w.teams[cb.attacker.team], 15, 210);
     return;
   }
+  if (cb.linked && w.players?.length > 2 && w.fleetLosses) return checkFleetLosses(game, cb);
   // A story battle's script brings sides in itself (Thrawn's Revenge's Katana Fleet spawns the whole enemy fleet as the
   // battle opens), so there a side is only beaten once it has had a ship on the field.
   const fielded = cb.linked ? (game.campaignBook.fielded ||= new Set()) : null;

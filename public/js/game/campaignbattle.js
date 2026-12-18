@@ -3,7 +3,7 @@ import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { db } from '../gamedata.js';
 import { tacticalTransportType } from './invasion.js';
 import { getModelData, buildModel } from '../model.js';
-import { HYPER, LOGIC_FPS, spaceHullHealth } from './sim.js';
+import { HYPER, LOGIC_FPS, spaceHullHealth, spaceVictoryRelevant } from './sim.js';
 import { MOD } from './combatmods.js';
 import { simRandom } from './simrandom.js';
 import { takeUnitName } from './unitnames.js';
@@ -637,7 +637,7 @@ export function sideBeaten(w, team) {
   for (const s of w.squads) if (!s.dead && s.player.id >= 0 && onSide(s.player, team) && spaceVictoryRelevant(s.type)) return false;
   return true;
 }
-export const spaceVictoryRelevant = t => t.bool('Victory_Relevant', false) || t.bool('Space_Victory_Relevant', false);
+export { spaceVictoryRelevant };
 
 function wholeTeamLost(e) {
   return (
