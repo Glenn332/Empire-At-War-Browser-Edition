@@ -26,6 +26,39 @@ const data = await loadCampaignData();
 const campaign = [...data.campaigns.values()].find(c => /^MULTIPLAYER_SANDBOX/i.test(c.name));
 assert(campaign, 'a campaign to test against');
 
+// The extra map range extends only outwards from the configured overview.
+for (const overview of [700, 925]) {
+  const game = Object.assign(Object.create(GalacticGame.prototype), {
+    cam: { pull: overview, zoomTime: 0.65 },
+    view: { pull: overview, pullTo: overview, dir: 0, zoom: 0 },
+    hover: 3,
+    selected: -1,
+    inputBlocked: () => false,
+    anchorZoom() {},
+    select(index) {
+      this.selected = index;
+    }
+  });
+  const wheel = deltaY => game.mapWheel({ deltaY, preventDefault() {} });
+  for (let i = 0; i < 30; i++) wheel(1);
+  game.advanceCameraZoom(0.1);
+  assert.equal(game.view.pull, overview * 2.5);
+  for (let i = 0; i < 30 && game.view.pullTo > overview; i++) wheel(-1);
+  assert.equal(game.view.pullTo, overview);
+  assert.equal(game.view.dir, 0);
+  wheel(-1);
+  assert.equal(game.view.planet, 3);
+  assert.equal(game.view.dir, 1);
+  // All inward notches arrived between frames. Finish the map movement before planet entry.
+  for (let i = 0; i < 60 && game.view.pull > overview; i++) {
+    game.advanceCameraZoom(1 / 60);
+    assert.equal(game.view.zoom, 0);
+  }
+  assert.equal(game.view.pull, overview);
+  game.advanceCameraZoom(1 / 60);
+  assert.ok(game.view.zoom > 0);
+}
+
 // ---- planet search ----
 const names = ['Coruscant', 'Corellia', 'Kuat', 'Mon Calamari', 'Corulag', 'Éndor', 'Hidden'];
 const searchGame = () => ({
