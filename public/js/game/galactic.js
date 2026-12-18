@@ -4356,21 +4356,16 @@ export class GalacticGame {
     }
     if (this.pendingLinkedTactical && !this.battle?.linked && !this.setup.net) {
       const request = this.pendingLinkedTactical;
+      this.pendingBattle?.replaceConflict(request);
       if (request.pending) {
         if (!this.pendingBattle) {
           this.startBattle(request.planet, request.attacker, request.defender, request.mode);
           this.battle.linked = request;
-        } else if (!request.presented) {
-          const shown = this.pendingBattle.request;
-          // the arrival that fired the story event usually raised the ordinary battle prompt there first: the story
-          // battle takes that prompt over, so Begin opens the story map instead of an ordinary battle
-          const sameConflict = shown && !shown.linked && shown.p === request.planet && shown.mode === request.mode;
-          if (!this.pendingBattle.busy || sameConflict) {
-            request.presented = true;
-            this.pendingBattle
-              .show({ p: request.planet, attacker: request.attacker, defender: request.defender, mode: request.mode, options: {}, linked: request })
-              .catch(error => console.error(error));
-          }
+        } else if (!request.presented && !this.pendingBattle.busy) {
+          request.presented = true;
+          this.pendingBattle
+            .show({ p: request.planet, attacker: request.attacker, defender: request.defender, mode: request.mode, options: {}, linked: request })
+            .catch(error => console.error(error));
         }
       } else {
         launchLinkedMission(this, request).catch(error => {

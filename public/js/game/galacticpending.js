@@ -49,6 +49,13 @@ export class PendingBattle {
     return !!(this.request || this.resolution || this.deferred);
   }
 
+  // The same arrival can trigger a story mission and an ordinary battle.
+  replaceConflict(mission) {
+    const matches = battle => battle && !battle.linked && battle.p === mission.planet && battle.mode === mission.mode;
+    if (matches(this.deferred)) this.deferred = null;
+    if (matches(this.request)) this.close();
+  }
+
   disable(planet, on) {
     if (on) this.disabled.add(planet);
     else this.disabled.delete(planet);

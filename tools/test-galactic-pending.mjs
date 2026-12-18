@@ -94,6 +94,22 @@ const game = {
 const pending = new PendingBattle(game),
   request = { p: 0, attacker: 'Rebel', defender: 'Empire', mode: 'space', options: {} };
 assert.equal(pending.single(request), false, 'Auto-Resolve is offered by default');
+{
+  const mission = { planet: request.p, mode: request.mode, pending: false };
+  game.pauseGalactic(true);
+  pending.request = request;
+  pending.replaceConflict({ ...mission, mode: 'land' });
+  assert.equal(pending.request, request);
+  pending.replaceConflict(mission);
+  assert(!pending.busy, 'an immediate story mission replaces the ordinary prompt');
+  pending.deferred = request;
+  pending.replaceConflict(mission);
+  assert(!pending.busy, 'the ordinary battle must not return after dialogue');
+  pending.request = { ...request, linked: mission };
+  pending.replaceConflict(mission);
+  assert.equal(pending.request.linked, mission);
+  pending.request = null;
+}
 const campaign = (flags, lists = {}) => ({ bool: (k, d = false) => (k in flags ? flags[k] : d), list: k => lists[k] || [] });
 game.galaxy.planets[0].type.name = 'Fondor';
 game.galaxy.campaign = campaign({ Is_Autoresolve_Allowed: false });
