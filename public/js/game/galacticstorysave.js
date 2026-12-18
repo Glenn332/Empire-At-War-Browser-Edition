@@ -119,7 +119,9 @@ function describeObject(host, o) {
     if (object.finalBlowOwner) flags.fb = object.finalBlowOwner;
     return {
       k: 'ob',
-      ...(where || { dead: 1, t: object.type.name, ow: object.owner }),
+      ...(where || { dead: 1 }),
+      // A planet can lose its entire surface while the campaign scripts are suspended.
+      ...(!where || isSurfaceLocation(where) ? { t: object.type.name, ow: object.owner } : {}),
       ...(Object.keys(flags).length ? { fl: flags } : {})
     };
   }
@@ -156,6 +158,11 @@ function locateObject(host, record) {
     return j >= 0 ? { m: at, j } : null;
   }
   return locate(host, record);
+}
+
+function isSurfaceLocation(location) {
+  const list = (location.m || location).l;
+  return list === 'r' || list === 'g';
 }
 
 function objectAt(host, d) {
@@ -247,7 +254,8 @@ function resolveObject(host, d) {
     }
     case 'ob': {
       let found = objectAt(host, d);
-      if (found === undefined) found = { record: { type: db.type(d.t), owner: d.ow, planet: null, pos: [0, 0, 0], dead: true } };
+      if (found === undefined || (!found && d.t && isSurfaceLocation(d) && host.game.galaxy.planets[(d.m || d).p]?.destroyed))
+        found = { record: { type: db.type(d.t), owner: d.ow, planet: null, pos: [0, 0, 0], dead: true } };
       if (!found) return undefined;
       const { record, planet, owner } = found;
       const wrapper = host.object(record, planet, owner),

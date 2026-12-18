@@ -295,9 +295,23 @@ const plans = Object.assign(Object.create(GalacticPlanning.prototype), {
 installPlanPersistence(plans);
 const destination = plans.game.galaxy.planets[0];
 asEmpire.host.values.set('pursuit', plans.target(destination));
-const saved = JSON.parse(JSON.stringify(saveStory(asEmpire.host)));
+// The tactical result can remove the entire surface before the campaign scripts resume.
+const campaignHost = asEmpire.host;
+const surface = plans.game.galaxy.planets.find(planet =>
+  planet.garrison.some(company => campaignHost.membersOf(company).length)
+);
+const company = surface.garrison.find(record => campaignHost.membersOf(record).length);
+const soldier = campaignHost.membersOf(company)[0];
+campaignHost.values.set('defender', campaignHost.object(soldier, surface));
+const saved = JSON.parse(JSON.stringify(saveStory(campaignHost)));
+surface.garrison = [];
+surface.destroyed = true;
 const again = new GalacticStoryHost(asEmpire.host.game, fengari, [LUA_PATH]);
 await restoreStory(again, saved);
+const defender = again.values.get('defender');
+assert.equal(defender?.Is_Valid(), false, 'A destroyed garrison member remains an invalid object');
+assert.equal(defender.__object.type, soldier.type);
+assert.equal(defender.__object.owner, company.owner);
 const pursuit = again.values.get('pursuit');
 assert.equal(pursuit?.Get_Game_Object?.(), again.planet(destination), 'A mission target restores before planning starts');
 assert.equal(pursuit, GalacticPlanning.prototype.target.call({ host: again }, destination));
