@@ -151,6 +151,24 @@ export class TacticalCinematics {
       t = cameraEase((this.tick - k.start) / (k.end - k.start), ease, ease);
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
   }
+  zoom(seconds, factor) {
+    if (!this.on || !finite(seconds) || !finite(factor)) return;
+    // Cinematic_Zoom fixes the current aim and scales the eye distance from it.
+    const eye = copy(this.evaluate('position'));
+    const aim = copy(this.evaluate('target'));
+    const end = this.tick + Math.trunc(seconds * RATE);
+    const destination = {
+      x: aim.x + (eye.x - aim.x) * factor,
+      y: aim.y + (eye.y - aim.y) * factor,
+      z: aim.z + (eye.z - aim.z) * factor
+    };
+    this.returning = false;
+    this.target = { from: aim, to: null, start: this.tick, end: this.tick };
+    this.position = end > this.tick
+      ? { from: eye, to: destination, start: this.tick, end }
+      : { from: destination, to: null, start: this.tick, end: this.tick };
+    this.paint();
+  }
   transitionToTactical(seconds) {
     if (!this.on || !finite(seconds)) return;
     // Point_Camera_At can move the tactical view while the shot is playing.
@@ -206,6 +224,7 @@ export function installTacticalCinematics(game, scripts) {
   vm.global('Set_Cinematic_Target_Key', (...args) => camera.key('target', args));
   vm.global('Transition_Cinematic_Camera_Key', (...args) => camera.key('position', args, true));
   vm.global('Transition_Cinematic_Target_Key', (...args) => camera.key('target', args, true));
+  vm.global('Cinematic_Zoom', (seconds, factor) => camera.zoom(seconds, factor));
   vm.global('Transition_To_Tactical_Camera', seconds => {
     if (seconds !== undefined) camera.transitionToTactical(finite(seconds) ? seconds : 1);
   });

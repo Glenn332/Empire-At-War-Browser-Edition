@@ -1731,6 +1731,7 @@ class Game {
     }
     else if (op === 'stop') c.stop();
     else if (op === 'key') c.key(args[0], args[2] || [], args[1]);
+    else if (op === 'zoom') c.zoom(args[0], args[1]);
     else if (op === 'tactical' && args[0] !== undefined) c.transitionToTactical(Number.isFinite(args[0]) ? args[0] : 1);
   }
   linkedPresentationCall(name, args) {

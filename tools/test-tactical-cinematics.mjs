@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { cinematicOffset, cinematicKeyPosition, TacticalCinematics } from '../public/js/game/tacticalcinematics.js';
+import { cinematicOffset, cinematicKeyPosition, TacticalCinematics, installTacticalCinematics } from '../public/js/game/tacticalcinematics.js';
+import { LuaVM, loadFengari } from '../public/js/lua.js';
 import { openGame } from './megfs.mjs';
 import { parseTacticalCameraData } from '../public/js/game/tacticalcameradata.js';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,8 @@ const game = {
     tacticalCameraData: { near: 1, far: 60000, fadeBegin: 10000, fadeEnd: 11000 }
   },
   scripts = { at: o => o, of: o => o?.__entity || null };
-const cine = new TacticalCinematics(game, scripts);
+const vm = new LuaVM(await loadFengari(), {});
+const cine = installTacticalCinematics(game, { ...scripts, vm });
 cine.start(false);
 assert.equal(camera.near, 1);
 assert.equal(camera.far, 10000, 'Native initial projection lease');
@@ -51,6 +53,22 @@ cine.update(1.5);
 near(cine.evaluate('position').x, 100);
 cine.paint();
 near(camera.position.x, 100);
+cine.key('target', [{ x: 20, y: 0, z: 0 }, 0, 0, 0, 0, null, 0, 0]);
+const originalAngle = camera.fov;
+assert.equal(vm.run('Cinematic_Zoom(15, 0.75)', 'Rebel space zoom', vm.environment({})), null);
+cine.update(3.75);
+// The quarter point falls between frames 112 and 113 of the 450-frame zoom.
+near(cine.evaluate('position').x, 100 - 20 * 2 * (112 / 450) ** 2);
+cine.update(11.25);
+cine.paint();
+near(camera.position.x, 80);
+near(camera.position.z, 75);
+near(camera.fov, originalAngle);
+assert.equal(vm.run('Cinematic_Zoom(16, 1.4)', 'Rebel land zoom', vm.environment({})), null);
+cine.update(16);
+near(cine.evaluate('position').x, 104);
+near(cine.evaluate('position').z, 105);
+near(cine.evaluate('target').x, 20);
 assert.equal(camera.near, 1);
 assert.equal(camera.far, 60000);
 cine.stop();

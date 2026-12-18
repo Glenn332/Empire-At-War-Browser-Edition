@@ -103,6 +103,7 @@ function presentation(game, events) {
     vm.global('Set_Cinematic_Target_Key', key('target', false));
     vm.global('Transition_Cinematic_Camera_Key', key('position', true));
     vm.global('Transition_Cinematic_Target_Key', key('target', true));
+    vm.global('Cinematic_Zoom', (seconds, factor) => cinematic('zoom', seconds, factor));
     vm.global('Transition_To_Tactical_Camera', seconds => cinematic('tactical', seconds));
     vm.global('Promote_To_Space_Cinematic_Layer', v => {
       const e = scripts.of(v);
