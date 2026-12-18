@@ -154,4 +154,27 @@ planner.sync();
 assert.equal(planner.still.length, 0, 'a ship turning to depart has a future course');
 assert(planner.tracking()[0].xs.at(-1) > 700);
 assert.equal(unit.heading, Math.PI / 2, 'replay leaves the live heading alone');
+
+// A changed course can be prepared between snapshots. Reuse it even if the
+// snapshot is taken before the next movement step, and reject it after a turn.
+const forecast = () => {
+  const times = [], x = [], y = [];
+  world.predictShip(unit, planner.K.trackingInterval, planner.K.horizon, times, x, y);
+  return { times, x, y };
+};
+world.time += 1 / 30;
+unit.route = { ...unit.route, gx: 1100, gy: 200 };
+world.prepareFlight(unit);
+const prepared = world.flightPredictions.get(unit).copy;
+world.time += 1 / 30;
+const warm = forecast();
+assert.equal(world.flightPredictions.get(unit).copy, prepared);
+world.flightPredictions.delete(unit);
+assert.deepEqual(forecast(), warm);
+world.time += 1 / 30;
+unit.heading = -Math.PI / 2;
+const changed = forecast();
+assert.notDeepEqual(changed.y, warm.y);
+world.flightPredictions.delete(unit);
+assert.deepEqual(forecast(), changed);
 console.log('Space avoidance passed');

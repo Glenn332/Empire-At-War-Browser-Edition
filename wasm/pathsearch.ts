@@ -241,7 +241,7 @@ function readStillGrid(): void {
   sminy = f(P, 74);
 }
 
-function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
+function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64, costOnly: bool = false): i32 {
   let bits: i32 = 0;
   let qdx = bx - ax,
     qdy = by - ay;
@@ -272,6 +272,13 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           const i = ii(SLIST, j);
           if (ii(SSTAMP, i) == run) continue;
           is(SSTAMP, i, run);
+          // Search costs only distinguish a blocked step from a penalized
+          // step. A hard blocker settles the result in any visitation order.
+          if (costOnly) {
+            bits |= stillBits(i, qdx, qdy, ax, ay, bx, by);
+            if (bits & hardMask) return bits;
+            continue;
+          }
           let at = n++;
           while (at > 0 && ii(SCAND, at - 1) > i) {
             is(SCAND, at, ii(SCAND, at - 1));
@@ -289,7 +296,7 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
       bits |= stillBits(i, qdx, qdy, ax, ay, bx, by);
       if (bits & STILL) break;
     }
-  if (!nT) return bits;
+  if (!nT || (costOnly && (bits & hardMask) != 0)) return bits;
   const intervalAge = f(P, 69);
   t0 += intervalAge;
   t1 += intervalAge;
@@ -351,6 +358,7 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           const closestX = px + vx * fraction, closestY = py + vy * fraction;
           if (closestX * closestX + closestY * closestY > reach * reach) continue;
           if (touch(qdx, qdy, startX, startY, endX, endY, f(TAX, k), f(TSD, k), <f64>g32(TDX, current), <f64>g32(TDY, current), x, y, x + dx, y + dy, enter, leave)) {
+            if (costOnly && stationary) return bits | STILL;
             hit |= kind;
             if (hit === (STILL | MOVING)) return bits | hit;
           }
@@ -513,7 +521,9 @@ function heapPop(): i32 {
   return top;
 }
 @inline function slotOf(key: i32): i32 {
-  let i = <i32>((<u32>key * 0x9e3779b1) & (<u32>HMASK));
+  // The high bits hold the X coordinate. Mix them in before masking.
+  const mixed = key * <i32>0x9e3779b1;
+  let i = (mixed ^ (mixed >>> 16)) & HMASK;
   while (ii(HGEN, i) == gen && ii(HKEY, i) != key) i = (i + 1) & HMASK;
   return i;
 }
@@ -529,8 +539,20 @@ function add(n: i32, op: i32, x: f64, y: f64, h: f64, dt: f64, s: f64, mult: f64
     if (mapped && (jump || from > nearOff)) return;
     cost *= offMap;
   }
+  // A collision can only raise a nonnegative cost when the multiplier
+  // is at least one. Discard already dominated states before sweeping.
+  let key: i32 = -1, slot: i32 = -1;
+  const parentCost = f(NG, n);
+  if (op == 0 || op == 2 || op == 3 || op == 4) {
+    const headingBin = <i32>Math.floor(((((h % TAU) + TAU) % TAU) / TAU) * <f64>N);
+    key = ((<i32>Math.floor((x - ux) / cell) + 2048) * 4096 + (<i32>Math.floor((y - uy) / cell) + 2048)) * 64 + headingBin;
+    slot = slotOf(key);
+    if (op != 4 && ii(HGEN, slot) == gen) {
+      if (ii(HSHUT, slot) || (shipCost >= 1 && cost >= 0 && f(HVAL, slot) <= parentCost + cost)) return;
+    }
+  }
   const t0 = f(NT, n),
-    bits = sweep(sx, sy, x, y, t0, t0 + dt);
+    bits = sweep(sx, sy, x, y, t0, t0 + dt, true);
   if (bits & hardMask) {
     if (jump || from > near) {
       if (op == 4) op4hard++;
@@ -539,21 +561,16 @@ function add(n: i32, op: i32, x: f64, y: f64, h: f64, dt: f64, s: f64, mult: f64
   }
   if (op == 4) op4++;
   if (bits) cost *= shipCost;
-  const gg = f(NG, n) + cost;
-  let key: i32 = -1;
-  if (op == 0 || op == 2 || op == 3 || op == 4) {
-    const hb = <i32>Math.floor(((((h % TAU) + TAU) % TAU) / TAU) * <f64>N);
-    key = ((<i32>Math.floor((x - ux) / cell) + 2048) * 4096 + (<i32>Math.floor((y - uy) / cell) + 2048)) * 64 + hb;
-    const sl = slotOf(key);
-    if (ii(HGEN, sl) == gen) {
-      if (ii(HSHUT, sl) || f(HVAL, sl) <= gg) return;
-      fs(HVAL, sl, gg);
+  const gg = parentCost + cost;
+  if (slot >= 0) {
+    if (ii(HGEN, slot) == gen) {
+      if (ii(HSHUT, slot) || f(HVAL, slot) <= gg) return;
     } else {
-      is(HGEN, sl, gen);
-      is(HKEY, sl, key);
-      fs(HVAL, sl, gg);
-      is(HSHUT, sl, 0);
+      is(HGEN, slot, gen);
+      is(HKEY, slot, key);
+      is(HSHUT, slot, 0);
     }
+    fs(HVAL, slot, gg);
   }
   if (count >= CAP) return;
   pushed++;

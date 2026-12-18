@@ -1420,7 +1420,8 @@ export class PathCore {
       HSHUT = this.HSHUT,
       gen = ++this.hgen;
     const slotOf = key => {
-      let i = (Math.imul(key, 0x9e3779b1) >>> 0) & HMASK;
+      const mixed = Math.imul(key, 0x9e3779b1);
+      let i = (mixed ^ (mixed >>> 16)) & HMASK;
       while (HGEN[i] === gen && HKEY[i] !== key) i = (i + 1) & HMASK;
       return i;
     };
@@ -1498,6 +1499,16 @@ export class PathCore {
         if (mapped && (jump || from > nearOff)) return;
         cost *= offMap;
       }
+      // Preserve goal diagnostics and compare again after any obstacle penalty.
+      let key = -1, slot = -1;
+      if (op === 0 || op === 2 || op === 3 || op === 4) {
+        const headingBin = Math.floor(((((h % TAU) + TAU) % TAU) / TAU) * N);
+        key = ((Math.floor((x - ux) / cell) + 2048) * 4096 + (Math.floor((y - uy) / cell) + 2048)) * 64 + headingBin;
+        slot = slotOf(key);
+        if (op !== 4 && HGEN[slot] === gen) {
+          if (HSHUT[slot] || (shipCost >= 1 && cost >= 0 && HVAL[slot] <= NG[n] + cost)) return;
+        }
+      }
       const t0 = NT[n],
         bits = this.sweep(u, q, NX[n], NY[n], x, y, t0, t0 + dt);
       if (bits & hardMask && (jump || from > near)) {
@@ -1507,20 +1518,15 @@ export class PathCore {
       if (op === 4) dbg.op4++;
       if (bits) cost *= shipCost;
       const g = NG[n] + cost;
-      let key = -1;
-      if (op === 0 || op === 2 || op === 3 || op === 4) {
-        const hb = Math.floor(((((h % TAU) + TAU) % TAU) / TAU) * N);
-        key = ((Math.floor((x - ux) / cell) + 2048) * 4096 + (Math.floor((y - uy) / cell) + 2048)) * 64 + hb;
-        const sl = slotOf(key);
-        if (HGEN[sl] === gen) {
-          if (HSHUT[sl] || HVAL[sl] <= g) return;
-          HVAL[sl] = g;
+      if (slot >= 0) {
+        if (HGEN[slot] === gen) {
+          if (HSHUT[slot] || HVAL[slot] <= g) return;
         } else {
-          HGEN[sl] = gen;
-          HKEY[sl] = key;
-          HVAL[sl] = g;
-          HSHUT[sl] = 0;
+          HGEN[slot] = gen;
+          HKEY[slot] = key;
+          HSHUT[slot] = 0;
         }
+        HVAL[slot] = g;
       }
       if (count >= this.cap) return;
       pushed++;

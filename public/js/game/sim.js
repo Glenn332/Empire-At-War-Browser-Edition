@@ -5363,6 +5363,24 @@ export class World {
     u.cruise = maxSpeed;
     u.flightStop = goal ? stopAt : null;
     this.flyShip(u, dt, goal, stopAt, faceOnly, hold, chaseDistance, false);
+    if (u.going && u.flightStop != null && u.route && this.flightPredictions &&
+        (Math.round(this.time * 30) + u.id) % 10 === 0) this.prepareFlight(u);
+  }
+
+  // Spread changed courses across the ten frames between tracking snapshots.
+  // This only warms the cache. A snapshot still checks every ship against its
+  // live position and motion before using a prediction.
+  prepareFlight(unit) {
+    if (!(unit.accel > 0) || unit.route.pts?.length === 0) return;
+    if (this.predictionStep !== this.time) {
+      this.predictionStep = this.time;
+      this.preparedFlights = 0;
+    }
+    if (this.preparedFlights >= 6) return;
+    const flight = this.flightPredictions.get(unit);
+    if (!flight || flight.time === this.time) return;
+    this.predictShip(unit, this.paths.K.trackingInterval, this.paths.K.horizon);
+    if (flight.time === this.time) this.preparedFlights++;
   }
 
   // Replay only the part of the flight we have not seen yet. Checkpoints
@@ -5387,7 +5405,7 @@ export class World {
     // A snapshot can be taken on either side of this ship's movement step.
     let elapsed = Math.round((this.time - flight.time) * 30);
     let checkpoint = (flight.start + elapsed) % flight.capacity;
-    if (elapsed > 0 && elapsed <= flight.frames && (flight.x[checkpoint] !== unit.x || flight.y[checkpoint] !== unit.y)) {
+    if (elapsed >= 0 && elapsed <= flight.frames && (flight.x[checkpoint] !== unit.x || flight.y[checkpoint] !== unit.y)) {
       for (const offset of [-1, 1]) {
         const index = (checkpoint + offset + flight.capacity) % flight.capacity;
         if (flight.x[index] === unit.x && flight.y[index] === unit.y) {
@@ -5397,12 +5415,14 @@ export class World {
         }
       }
     }
-    if (elapsed > 0 && elapsed <= flight.frames && flight.route === route && flight.active === active &&
+    if (elapsed >= 0 && elapsed <= flight.frames && flight.route === route && flight.active === active &&
         flight.stop === unit.flightStop && flight.copy.cruise === unit.cruise &&
         flight.copy.turnRate === unit.turnRate && flight.copy.accel === unit.accel &&
+        flight.copy.maxSpeed === unit.maxSpeed && flight.copy.radius === unit.radius &&
         flight.x[checkpoint] === unit.x && flight.y[checkpoint] === unit.y &&
         flight.speed[checkpoint] === unit.speed && flight.heading[checkpoint] === unit.heading &&
         flight.turnVel[checkpoint] === (unit.turnVel || 0) && flight.index[checkpoint] === (route?.i || 0)) {
+      if (!times) return;
       flight.start = checkpoint;
       flight.frames -= elapsed;
     } else {
@@ -5411,6 +5431,12 @@ export class World {
       flight.active = active;
       flight.stop = unit.flightStop;
       flight.copy = this.flightCopy(unit, active);
+      flight.x[0] = unit.x;
+      flight.y[0] = unit.y;
+      flight.speed[0] = unit.speed;
+      flight.heading[0] = unit.heading;
+      flight.turnVel[0] = unit.turnVel || 0;
+      flight.index[0] = route?.i || 0;
     }
     flight.time = this.time;
     const copy = flight.copy;
@@ -5425,6 +5451,7 @@ export class World {
       flight.turnVel[index] = copy.turnVel || 0;
       flight.index[index] = copy.route?.i || 0;
     }
+    if (!times) return;
     for (let frame = frames; frame < flight.frames; frame += frames) {
       const index = (flight.start + frame) % flight.capacity;
       times.push(this.time + frame / 30);
