@@ -1934,8 +1934,7 @@ export class ScriptHost {
       }
       return best;
     };
-    // Same answer as the walk over world.selectables() above (squadrons first, then single units in
-    // world order, the first of equal distances kept), with the units found through the unit grid.
+    // Squadrons win ties. Scripts can also find UNIT_AI mission objects without SELECTABLE.
     const nearestInSpace = (from, pred) => {
       let best = null,
         bestDistance = 1e18;
@@ -1947,7 +1946,12 @@ export class ScriptHost {
           best = squad;
         }
       }
-      const unit = w.nearestUnit(from, u => !u.squad && u.selectable && !(u.isPad && u.padChild) && pred(u));
+      const unit = w.nearestUnit(from, candidate =>
+        !candidate.squad &&
+        !candidate.isPad &&
+        (candidate.selectable || (candidate.type.behaviors().has('UNIT_AI') && candidate.type.categories().size > 0)) &&
+        pred(candidate)
+      );
       return unit && dist(unit, from) < bestDistance ? unit : best;
     };
     const worth = u => {
