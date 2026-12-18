@@ -54,12 +54,25 @@ const make = (type, side, x, y = 0, more = {}) => {
   return unit;
 };
 const tick = () => (world.time += 1e-3);
+const { executeLand } = await import('../public/js/game/landcommands.js');
 
 const trooper = db.type('Stormtrooper'),
   walker = db.type('AT_ST_Walker'),
   barracks = db.type('R_Ground_Barracks');
 assert(trooper && walker && barracks);
 assert(barracks.categories().has('STRUCTURE'));
+
+{
+  const attacker = make(walker, 0, 0).squad;
+  attacker.id = 1;
+  const incoming = new LandSquad(world, trooper, 1, { arriving: true });
+  incoming.id = 2;
+  incoming.members = [0];
+  world.squads.push(incoming);
+  executeLand({ world }, 0, { c: 'move', u: [attacker.id], t: incoming.id });
+  assert.ok(!attacker.foe, 'An incoming company has no target until it lands');
+  world = newWorld();
+}
 
 // 1. Range to a structure runs to its edge, as an ordered attack already measured it and as the space battle does.
 const open = {
