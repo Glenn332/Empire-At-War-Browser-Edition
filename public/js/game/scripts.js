@@ -2702,7 +2702,11 @@ export class ScriptHost {
     const take = o => {
       if (o === centre || gone(o) || (prox.who && o.player !== prox.who)) return;
       if (this.land && o.members?.length && !o.mapMarker && o.members.some(u => this.isSoldier(u))) {
-        for (const u of o.members) if (!u.dead && u !== centre && inBox(u)) hits.push(u);
+        for (const member of o.members) {
+          if (member.dead || member === centre || !inBox(member)) continue;
+          // A solo unit running its own script is already represented by the team in Find_First_Object.
+          hits.push(o.members.length === 1 && o.scriptType === member.type ? o : member);
+        }
         return;
       }
       if (inBox(o)) hits.push(o);

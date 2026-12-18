@@ -156,6 +156,20 @@ const environment = host.vm.environment({ owner: host.player(world.sidePlayers[1
 function runLua(source) {
   assert.equal(host.vm.run(source, 'projectile-test', environment), null);
 }
+// A solo hero with a personal script must match the object the mission found at startup.
+{
+  const company = db.type('Urai_Fen_Team');
+  const team = new LandSquad(world, company, 1);
+  const hero = landUnit({ squad: team, type: db.type('Urai_Fen'), side: 1, x: 600, y: 600 });
+  team.members.push(hero);
+  world.squads.push(team);
+  bridge.view.refresh();
+  const hit = host.proximityHits({ of: squad, range: 100 }).find(target => target === hero || target === team);
+  assert(hit);
+  host.vm.set(environment, 'trigger', host.wrap(hit));
+  runLua('assert(Find_First_Object("Urai_Fen") == trigger, "the arrival must be recognized as the hero")');
+  world.squads.pop();
+}
 // A proximity callback receives the individual soldier. Its owner follows the squad.
 {
   const company = db.type('Rebel_Infantry_Squad');
@@ -169,6 +183,7 @@ function runLua(source) {
   const hits = host.proximityHits({ of: squad, range: 100 });
   assert(hits.includes(soldier));
   host.vm.set(environment, 'soldier', host.wrap(soldier));
+  runLua('assert(Find_First_Object(soldier.Get_Type().Get_Name()) == soldier, "proximity and named lookups agree")');
   runLua('assert(soldier.Get_Owner() == owner and soldier.Get_Parent_Object().Get_Owner() == owner)');
   runLua('local team = soldier.Get_Parent_Object() assert(team.Hull() < 0.5 and team.Hull() == team.Get_Hull())');
   soldier.health = 80;

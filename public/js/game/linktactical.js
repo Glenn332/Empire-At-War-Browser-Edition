@@ -83,6 +83,7 @@ export function linkedTacticalSetup(game, request) {
       // a hero who rides the ship (Tyber Zann in his shuttle) comes along as its passenger, as in a galactic battle
       ...(form || missionHero || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
       markerId: record.markerId ?? -1,
+      ...(request.invasionIds?.includes(gid) ? { lead: true } : {}),
       pathfinder: !!record.pathfinder
     };
   };

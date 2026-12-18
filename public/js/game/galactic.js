@@ -3819,7 +3819,12 @@ export class GalacticGame {
           return this.galaxy.fleets[fi].units[ui];
         }),
         linked = this.story?.invasionLinked?.(pl, records);
-      if (linked) return linked === 'linked';
+      if (linked) {
+        const mission = this.pendingLinkedTactical;
+        if (linked === 'linked' && mission?.mode === 'land' && mission.planet === p)
+          mission.invasionIds = troops.map(troop => troop.gid);
+        return linked === 'linked';
+      }
     }
     if (pl.owner !== fleet.owner && this.story?.invasionBounced?.(pl)) return false;
     if (pl.owner !== fleet.owner) {

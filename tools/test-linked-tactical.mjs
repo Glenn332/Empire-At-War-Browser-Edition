@@ -116,7 +116,12 @@ g.fleets = [
     const roster = mission.setup.campaign.attacker.units;
     assert.equal(roster.length, 3, 'A hero in a company transport must not be added twice');
     assert.equal(roster[2].company, company.name, 'Deploy the requested hero ahead of the escorts');
-    g.fleets[0].units.pop();
+    g.fleets[0].units.push({ type: transport, carries: company });
+    const landing = linkedTacticalSetup(game, { ...request, mode: 'land', sandbox: true, hero: '', invasionIds: ['0:3'] });
+    const companies = landing.setup.campaign.attacker.units;
+    assert.deepEqual(companies.filter(unit => unit.lead).map(unit => unit.gid), ['0:3'], 'only the dropped company leads the landing');
+    assert(companies.some(unit => unit.gid === '0:2' && !unit.lead), 'the other transport remains available');
+    g.fleets[0].units.splice(2);
   }
 }
 let session = linkedTacticalSetup(game, request);
