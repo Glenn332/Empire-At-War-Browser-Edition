@@ -139,6 +139,37 @@ const lua = source => {
   assert(result.ok, result.error);
   return result.value;
 };
+// A scripted company can expose a forming squad before its flag model loads.
+{
+  const { invasionWinner } = await import('../public/js/game/campaignland.js');
+  const flag = { str: name => name === 'Lua_Script' ? 'DeployTroops' : '', bool: () => false };
+  const company = { str: () => '' };
+  const squad = new LandSquad(world, company, 0, { forming: true });
+  const defender = { side: 1, scripted: true, members: [{ type: { bool: () => true } }] };
+  const battle = { attacker: { side: 0 }, defender: { side: 1, structures: [] } };
+  const host = Object.assign(Object.create(ScriptHost.prototype), {
+    land: true, world: { units: [squad], scriptMarkers: () => [] }, instances: [], sids: 0, inert: new Set()
+  });
+  const surface = { squads: [squad, defender], transports: [], scriptHost: host };
+  const winner = () => invasionWinner(surface, {}, battle);
+  host.attach();
+  assert.ok(!squad.scripted);
+  squad.members.push({ type: flag });
+  squad.forming = false;
+  assert.equal(winner(), null);
+  host.attach();
+  host.attach();
+  assert.equal(host.instances.length, 1);
+  assert.equal(squad.ownScript.name, 'DeployTroops');
+  assert.equal(winner(), null);
+  Object.assign(squad.ownScript, { state: 'run', services: 1 });
+  surface.spawnsPending = 1;
+  assert.equal(winner(), null);
+  surface.spawnsPending = 0;
+  assert.equal(winner(), 1, 'a flag alone cannot keep an invasion alive');
+  squad.ownScript = undefined;
+  assert.equal(winner(), 1, 'an already processed flag from an older save cannot hold victory');
+}
 // Thyferra grants a company at a marker while regular reinforcement orders are disabled.
 {
   const { LandScripts } = await import('../public/js/game/landscripts.js');

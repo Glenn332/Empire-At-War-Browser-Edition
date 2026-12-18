@@ -877,6 +877,7 @@ export class LandSquad {
     this.fighters = [];
     this.structure = undefined;
     this.scripted = undefined;
+    this.ownScript = undefined;
     this.box = undefined;
     this.foe = undefined;
     this.company = undefined;

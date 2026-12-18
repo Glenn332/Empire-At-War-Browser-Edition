@@ -2471,7 +2471,8 @@ export class ScriptHost {
   attach() {
     const w = this.world;
     for (const e of [...w.units, ...(w.squads || []), ...scriptMarkers(w)]) {
-      if (e.scripted || e.dead) continue;
+      // A land company can appear in Spawn_Unit before its members determine each squad's Lua_Script.
+      if (e.scripted || e.dead || (this.land && e.forming)) continue;
       e.scripted = true;
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');

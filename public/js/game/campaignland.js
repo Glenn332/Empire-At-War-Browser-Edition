@@ -415,7 +415,8 @@ export function invasionStructureDeath(w, book, u) {
 }
 
 export function invasionWinner(w, book, cb) {
-  if (book.pending || w.garrisonBusy) return null;
+  // Spawn_Unit can still be loading the troops after their flag has run its first step.
+  if (book.pending || w.garrisonBusy || w.spawnsPending) return null;
   // An object whose own script has not had its first step yet still counts: company spawners (a flag that is not
   // victory relevant and spawns the real company from its script) would otherwise lose the battle on its first step.
   const scriptStarting = entity => {
@@ -425,14 +426,15 @@ export function invasionWinner(w, book, cb) {
     const type = entity.scriptType || entity.type;
     return !!type?.str?.('Lua_Script') && !host.inert.has(type);
   };
+  // Land scripts attach to squads. A member can supply the script type but never gets its own instance.
   const present = side =>
     w.squads.some(
-      q =>
-        q.side === side &&
-        !q.native &&
-        !q.craft &&
-        (q.forming || q.arriving || scriptStarting(q) || q.members.some(u => !u.dead && (relevant(u.type) || scriptStarting(u))))
-    ) || w.transports.some(t => t.side === side && t.stage === 'land' && !t.craft.dead);
+      squad =>
+        squad.side === side &&
+        !squad.native &&
+        !squad.craft &&
+        (squad.forming || squad.arriving || scriptStarting(squad) || squad.members.some(unit => !unit.dead && relevant(unit.type)))
+    ) || w.transports.some(transport => transport.side === side && transport.stage === 'land' && !transport.craft.dead);
   if (!present(cb.attacker.side)) return cb.defender.side;
   if (!present(cb.defender.side)) return cb.attacker.side;
   if (

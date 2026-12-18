@@ -583,6 +583,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
         if (!e) continue;
         inst = { e, name: si.name, key: si.key, next: 0, prox: [], events: [], values: new Map(), exit: false };
         e.scripted = true;
+        if (host.land) e.ownScript = inst;
       }
       if (!inst) continue;
       fresh.delete(inst);
