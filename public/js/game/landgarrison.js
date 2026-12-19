@@ -1,3 +1,4 @@
+import { eraTech } from './battleera.js';
 import { db, spawnList } from '../gamedata.js';
 import { planetAllowsCompany } from './invasion.js';
 import { simRandom } from './simrandom.js';
@@ -17,13 +18,13 @@ export function applyMapGarrison(unit, placement) {
 
 const alive = group => group.some(q => q.forming || q.arriving || q.members.some(u => !u.dead));
 
-export function sideTech(w, side) {
-  let n = w.campaignTech?.[side] ?? 1;
-  for (const name of w.owned[side] || []) {
-    const t = db.type(name);
-    if (t && t.bool('Tactical_Build_Increments_Tech_Level')) n++;
+export function sideTech(world, side) {
+  if (world.battleEra != null) return eraTech(world.battleEra);
+  let level = world.campaignTech?.[side] ?? 1;
+  for (const name of world.owned[side] || []) {
+    if (db.type(name)?.bool('Tactical_Build_Increments_Tech_Level')) level++;
   }
-  return n;
+  return level;
 }
 
 function attach(w, u, load) {

@@ -1,5 +1,6 @@
 // The sandbox setup screen: pick a space or land battlefield, then start an empty battle. Teams are added, removed and
 // taken over inside the battle (game/sandbox.js runs the battle tools).
+import { battleEra, eraSelector } from './battleera.js';
 import { mapTitle, mapHeader, loadMapPreview } from '../ted.js';
 import { PALETTE } from './slotrows.js';
 
@@ -47,13 +48,14 @@ function slotFactions(factions) {
 // The setup handed to the battle: one computer player per team slot, its commander idle until switched on, and one
 // more player after them that is you watching: it owns nothing and plays no team until you take one over in the
 // battle. The battle runs on the page so the tools can reach every unit.
-export function sandboxSetup({ mode, mapFile, factions, fog = false }) {
+export function sandboxSetup({ mode, mapFile, factions, fog = false, battleEra: era = null }) {
   const slots = slotFactions(factions);
   const teamFactions = [...slots, slots[0]];
   const colors = [PALETTE[1], PALETTE[0], ...PALETTE.slice(2)];
   return {
     mode,
     mapFile,
+    battleEra: battleEra(era),
     credits: 10000,
     popCap: 0,
     fog,
@@ -78,6 +80,7 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const state = {
     mode: saved.mode === 'land' && landMaps.length ? 'land' : spaceMaps.length ? 'space' : 'land',
     maps: { space: saved.maps?.space, land: saved.maps?.land },
+    battleEra: battleEra(saved.battleEra),
     fog: false,
     search: ''
   };
@@ -130,6 +133,9 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
     state.fog = fogBox.checked;
   };
   fog.append(fogBox, element('span', '', 'Fog of war'));
+  const era = eraSelector('sb-select', state.battleEra, value => {
+    state.battleEra = value;
+  });
   const about = element('div', 'sb-about');
   for (const line of [
     'The battle starts empty, with two teams and no bases.',
@@ -137,7 +143,7 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
     'A team can field units of every faction. Its faction only sets what its computer commander builds.'
   ])
     about.appendChild(element('p', '', line));
-  detailColumn.append(preview, element('h2', 'sb-h2', 'Options'), fog, about);
+  detailColumn.append(preview, element('h2', 'sb-h2', 'Options'), fog, era, about);
   body.append(mapColumn, detailColumn);
 
   const foot = element('div', 'sb-foot');
@@ -151,13 +157,13 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
     if (!mapFile) return;
     remember();
     close();
-    start(sandboxSetup({ mode: state.mode, mapFile, factions, fog: state.fog }));
+    start(sandboxSetup({ mode: state.mode, mapFile, factions, fog: state.fog, battleEra: state.battleEra }));
   });
   foot.append(back, element('div', 'sb-note'), go);
   panel.append(head, body, foot);
 
   function remember() {
-    save({ mode: state.mode, maps: state.maps });
+    save({ mode: state.mode, maps: state.maps, battleEra: state.battleEra });
   }
   function close() {
     removeEventListener('keydown', onKey, true);

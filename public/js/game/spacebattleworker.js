@@ -166,6 +166,7 @@ async function setUp(m, events) {
     seedSim(seed);
   }
   const w = new World({
+    battleEra: m.setup?.battleEra,
     scene: new THREE.Scene(),
     fx: events ? keeper('fx', events) : nothing,
     audio: events ? keeper('audio', events) : nothing,

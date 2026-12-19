@@ -1,3 +1,4 @@
+import { applyEraGlobals } from './battleera.js';
 import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -65,7 +66,10 @@ export class ScriptHost {
     const files = await simulationFiles('SCRIPTS\\\\.*\\.LUA$');
     if (!files.length) return null;
     const fengari = await loadFengari().catch(() => null);
-    return fengari ? new ScriptHost(game, fengari, files) : null;
+    if (!fengari) return null;
+    const host = new ScriptHost(game, fengari, files);
+    await applyEraGlobals(host.values, game.setup?.battleEra, files);
+    return host;
   }
 
   constructor(game, fengari, files) {

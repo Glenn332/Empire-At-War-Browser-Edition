@@ -1,3 +1,4 @@
+import { battleEra } from './battleera.js';
 import { tacticalIntro } from './tacticalintro.js';
 import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -898,6 +899,7 @@ export class LandGame {
       credits: setup.credits,
       popCap: setup.popCap
     }));
+    world.battleEra = battleEra(setup.battleEra);
     world.campaign = !!setup.campaign;
     world.campaignSides = setup.campaign?.attacker && setup.campaign?.defender ? { attacker: setup.campaign.attacker.side, defender: setup.campaign.defender.side } : null;
     world.landControl = setup.type === 'control';
@@ -1698,6 +1700,7 @@ export class LandGame {
         credits: s.credits,
         popCap: s.popCap,
         fog: s.fog,
+        battleEra: s.battleEra,
         ...(s.spectate ? { spectate: true } : {}),
         teamFactions: s.teamFactions.slice(),
         players,

@@ -1,3 +1,4 @@
+import { battleEra, spaceLoadout } from './battleera.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -11,7 +12,7 @@ import { survivorPicks } from './survivors.js';
 import { unitTeamColor } from './teamcolor.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { applyMapAI } from '../ted.js';
-import { ARMOR_REDUCED_HIT, db, spawnList, SPAWN_TIERS, particleFile } from '../gamedata.js';
+import { ARMOR_REDUCED_HIT, db, SPAWN_TIERS, particleFile } from '../gamedata.js';
 import { Pathfinder, layerMask, ASTEROID_LAYERS } from './pathfind.js';
 import { prioritySet, priorityOf, setOf } from './priorities.js';
 import { BountyBook, bountyValue } from './bounty.js';
@@ -1257,8 +1258,8 @@ export class Unit {
     if (this.heals) this.heal = this.heals[0];
     if (this.player && this.player.id >= 0) {
       this.buildList = buildListFor(t, this.player.factionName);
-      for (const e of spawnList(t, this.player.techLevel))
-        this.garrison.push({ type: e.type, want: e.start, remaining: e.remaining, live: [] });
+      for (const entry of spaceLoadout(this.type, this.player, this.world.battleEra))
+        this.garrison.push({ type: entry.type, want: entry.start, remaining: entry.remaining, live: [] });
       this.spawnDelay = t.num('Spawned_Squadron_Delay_Seconds', 5);
       this.spawnTimer = (this.id % 16) / 16;
     }
@@ -2417,11 +2418,12 @@ export class Squad {
 }
 
 export class World {
-  constructor({ scene, fx, audio, map }) {
+  constructor({ scene, fx, audio, map, battleEra: era }) {
     this.scene = scene;
     this.fx = fx;
     this.audio = audio;
     this.map = map;
+    this.battleEra = battleEra(era);
     this.time = 0;
     // console cheats: whether this battle takes them, and who has which one on
     this.cheats = false;

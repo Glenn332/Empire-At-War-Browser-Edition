@@ -286,6 +286,7 @@ function spaceSnapshot(game, name) {
       credits: setup.credits,
       popCap: setup.popCap,
       fog: setup.fog,
+      battleEra: setup.battleEra,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
       players,

@@ -1,3 +1,4 @@
+import { battleEra, eraSelector } from './battleera.js';
 import { helloRefusal } from './mathcheck.js';
 import { db, factionColor } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
@@ -70,6 +71,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const saved = load() || {};
   const st = {
     mapFile: maps.includes(saved.mapFile) || isDynamic(saved.mapFile) ? saved.mapFile : maps.find(m => /KUAT/i.test(m)) || maps[0],
+    battleEra: battleEra(saved.battleEra),
     fog: typeof saved.fog === 'boolean' ? saved.fog : false,
     budget: Number.isFinite(saved.budget) ? clampBudget(saved.budget) : INSTANT_BUDGET,
     turn: Number.isFinite(saved.turn) ? saved.turn : Math.random() * Math.PI * 2
@@ -185,6 +187,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     store({
       mapFile: st.mapFile,
       fog: st.fog,
+      battleEra: st.battleEra,
       budget: st.budget,
       turn: st.turn,
       players: players.map(({ kind, team, faction, budget, army, color }) => ({ kind, team, faction, budget, army, color }))
@@ -402,6 +405,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const previewMarks = el('div', 'ib-preview-marks');
   preview.append(previewImg, previewMarks);
   const mapName = el('div', 'ib-mapname');
+  const era = eraSelector('ib-select', st.battleEra, value => {
+    st.battleEra = value;
+    changed(null, true);
+  });
+  era.disabled = !host;
   const mapOpts = el('div', 'ib-tools ib-mapopts');
   const fogBtn = button('', () => {
     st.fog = !st.fog;
@@ -442,8 +450,9 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   });
   dynOpts.append(...sizeBtns);
   const mapList = el('div', 'ib-list ib-maplist');
-  mapCol.append(mapHead, preview, mapName, mapOpts, dynOpts, seeds.el, mapList);
+  mapCol.append(mapHead, preview, mapName, mapOpts, era, dynOpts, seeds.el, mapList);
   const drawOpts = () => {
+    era.value = st.battleEra ?? '';
     fogBtn.textContent = st.fog ? 'Fog of War: On' : 'Fog of War: Off';
     fogBtn.classList.toggle('on', st.fog);
     hotBtn.textContent = st.hotjoin ? 'Hot Join: On' : 'Hot Join: Off';
@@ -972,6 +981,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       credits: 0,
       popCap: 0,
       fog: st.fog,
+      battleEra: st.battleEra,
       teamFactions,
       players: fleets.map(({ p, color }) =>
         p.kind === 'you'
