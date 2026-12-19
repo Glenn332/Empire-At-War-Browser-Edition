@@ -550,6 +550,10 @@ export class TacticalStoryHost extends StoryPlots {
     for (const s of list || []) if (s?.type?.name) this.signal('STORY_SELECT_UNIT', s.type.name);
   }
   command(world, cmd) {
+    if (cmd?.c === 'tutorialInput') {
+      if (cmd.name === 'click' || cmd.name === 'drag_select') this.generic(cmd.name);
+      return;
+    }
     const all = [...(world?.units || []), ...(world?.squads || [])],
       find = id => (id ? all.find(u => u.id === id && !u.dead) : null),
       units = (Array.isArray(cmd?.u) ? cmd.u : []).map(find).filter(Boolean);

@@ -958,6 +958,11 @@ export class Lockstep {
         }
         let r;
         try {
+          if (!this.game.execute && cmd.c === 'tutorialInput') {
+            const story = this.game.tacticalStory;
+            if (story?.hearsOrdersOf(player)) story.command(this.game.world, cmd);
+            continue;
+          }
           r = this.game.execute ? this.game.execute(pid, cmd) : execute(this.game.world, player, cmd);
         } catch (e) {
           console.error('[lockstep] command', cmd, e);

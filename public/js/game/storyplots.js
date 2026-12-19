@@ -110,6 +110,8 @@ export class StoryPlots {
             completed: false,
             disabled: false,
             elapsedFrom: null,
+            inactiveDelay: Math.fround(node.num('Inactive_Delay', 0)),
+            inactiveFrom: null,
             dialog: node.val('Story_Dialog'),
             chapter: node.num('Story_Chapter', 0),
             variable: node.val('Story_Var'),
@@ -128,6 +130,7 @@ export class StoryPlots {
           list.push(event);
           this.eventTypes.set(event.type, list);
           if (TIMED.has(event.type)) this.timedEvents.add(event);
+          if (event.inactiveDelay > 0) (this.inactivityEvents ||= new Set()).add(event);
         }
       }
     }
@@ -242,6 +245,7 @@ export class StoryPlots {
         active: e.active,
         disabled: e.disabled,
         elapsedFrom: e.elapsedFrom,
+        ...(e.inactiveDelay > 0 ? { inactiveFrom: e.inactiveFrom } : {}),
         params: e.params.slice(),
         rewards: e.rewards.slice(),
         ...(e.sideRewards ? { sideRewards: structuredClone(e.sideRewards) } : {}),
@@ -373,10 +377,15 @@ export class StoryPlots {
     for (const [i, v] of Object.entries(own)) out[+i] = v;
     return out;
   }
-  fire(e, force = false, subject = null) {
+  fire(e, force = false, subject = null, inactivityExpired = false) {
     if (e.disabled || (!force && (e.completed || !(e.active ?? this.prerequisites(e))))) return false;
     if (e.singleOnly && (this.game?.setup?.net || this.game?.net)) return false;
     if (!force && e.plot?.active === false) return false;
+    if (e.inactiveDelay > 0 && !inactivityExpired) {
+      // Activity restarts the quiet period at the next story update.
+      e.inactiveFrom = null;
+      return false;
+    }
     // A reply to a player's button belongs to their copy. Leave the event ready until that copy runs.
     if (e.dialog && e.popup && this.current?.reader && this.campaignSide?.(this.current) !== this.current.reader) return false;
     if (e.sideFrom) {
@@ -386,7 +395,7 @@ export class StoryPlots {
       if (!was) {
         this.sideContext = from;
         try {
-          return this.fire(e, force, subject);
+          return this.fire(e, force, subject, inactivityExpired);
         } finally {
           this.sideContext = was;
         }
@@ -644,6 +653,7 @@ export class StoryPlots {
       if (i >= 0) list.splice(i, 1);
     }
     this.timedEvents.delete(e);
+    this.inactivityEvents?.delete(e);
   }
   addEvent(plot, { name, type, params = [], rewards = [], reward = '', prereqs = [] }) {
     const event = {
@@ -796,6 +806,16 @@ export class StoryPlots {
     return difficultyLevel(this.game?.setup?.difficulty) || 'NORMAL';
   }
 
+  pollInactivity() {
+    if (!this.inactivityEvents?.size) return;
+    const now = Math.fround(this.time);
+    const multiplayer = this.game?.setup?.net || this.game?.net;
+    for (const event of [...this.inactivityEvents].sort((first, second) => this.storyRank(first) - this.storyRank(second))) {
+      if (!event.active || event.disabled || event.completed || event.plot.active === false || (multiplayer && event.singleOnly)) continue;
+      if (event.inactiveFrom == null) event.inactiveFrom = now;
+      else if (Math.fround(now - event.inactiveFrom) >= event.inactiveDelay) this.fire(event, false, null, true);
+    }
+  }
   pollEvents(flagsOnly = false, phase = 'all') {
     const ordered = [...this.timedEvents].sort((a, b) => this.storyRank(a) - this.storyRank(b)),
       kinds =
@@ -804,7 +824,10 @@ export class StoryPlots {
           : phase === 'late'
             ? ['STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']
             : ['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL'];
-    for (const kind of kinds) for (const e of ordered) if (e.type === kind) this.pollEvent(e, flagsOnly);
+    for (const kind of kinds) {
+      for (const event of ordered) if (event.type === kind) this.pollEvent(event, flagsOnly);
+      if (kind === 'STORY_ELAPSED' && !flagsOnly) this.pollInactivity();
+    }
   }
   pollEvent(e, flagsOnly) {
     {

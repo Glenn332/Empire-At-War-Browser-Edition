@@ -18,6 +18,7 @@ const strategic = new Set([
   'save',
   'sell',
   'battle',
+  'tutorialInput',
   'select',
   'zoom',
   'ui',
@@ -100,6 +101,10 @@ function tacticalOrder(command, land) {
     return true;
   }
   switch (command.c) {
+    case 'endSetup':
+      return !!land;
+    case 'tutorialInput':
+      return command.name === 'click' || command.name === 'drag_select';
     case 'formmove':
       return validSelection(command.p, true);
     case 'build':
@@ -140,6 +145,7 @@ function strategicOrder(command) {
       (command.name == null || typeof command.name === 'string') &&
       (command.slot == null || typeof command.slot === 'string' || Number.isSafeInteger(command.slot))
     );
+  if (command.c === 'tutorialInput') return ['click', 'fleet_tooltip', 'land_tooltip'].includes(command.name);
   if (command.c === 'ui') return text(command.name);
   if (command.c === 'build') return text(command.type) && Number.isSafeInteger(command.p);
   if (command.c === 'move' || command.c === 'embark')

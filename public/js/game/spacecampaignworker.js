@@ -233,7 +233,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
         return true;
       }
       if (game.tacticalStory?.hearsOrdersOf(player)) game.tacticalStory.command?.(w, cmd);
-      return false;
+      return cmd.c === 'tutorialInput';
     },
     input(c) {
       const story = game.tacticalStory;

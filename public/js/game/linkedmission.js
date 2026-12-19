@@ -17,6 +17,7 @@ export async function launchLinkedMission(game, request) {
   session.setup.campaign.storyPlots = game.story?.startTactical(game.galaxy.planets[request.planet], request.mode === 'space') || [];
   session.setup.campaign.galaxy = snapshotGalaxy(game.galaxy);
   game.battle = null;
+  game.tutorialFx?.leaveMode();
   game.modeSuspended = true;
   game.keys.clear();
   game.mouse.in = false;

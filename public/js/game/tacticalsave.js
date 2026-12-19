@@ -516,6 +516,7 @@ function saveStory(story, s) {
           active: e.active,
           disabled: e.disabled,
           elapsedFrom: e.elapsedFrom,
+          ...(e.inactiveDelay > 0 ? { inactiveFrom: e.inactiveFrom } : {}),
           params: e.params,
           rewards: e.rewards,
           reward: e.reward,

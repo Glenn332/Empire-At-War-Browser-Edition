@@ -376,6 +376,9 @@ export function runCommand(game, faction, cmd) {
     case 'battle':
       game.pendingBattle?.answer?.(faction, cmd.id, cmd.choice);
       return {};
+    case 'tutorialInput':
+      if (['click', 'fleet_tooltip', 'land_tooltip'].includes(cmd.name)) game.asStorySide(game.actingPid, () => game.story?.generic(cmd.name));
+      return {};
     case 'select':
       game.storySelect?.(game.actingPid, cmd.p | 0);
       return {};

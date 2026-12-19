@@ -1,3 +1,4 @@
+import { tacticalTutorialInput } from './tutorialrewards.js';
 import { stepSpeed } from './galacticspeed.js';
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
@@ -340,6 +341,7 @@ export class UI {
       this.track.relock();
       return;
     }
+    if (e.button === 0 || e.button === 2) tacticalTutorialInput(this.game, 'click');
     const m = this.mouse;
     m.x = e.clientX;
     m.y = e.clientY;
@@ -520,6 +522,7 @@ export class UI {
         const p = this.screenOf(s);
         if (!p.behind && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hits.push(s);
       }
+      if (hits.length || (d.shift && this.selection.length)) tacticalTutorialInput(this.game, 'drag_select');
       this.select(hits, d.shift);
     } else {
       const hit = this.pick(d.x0, d.y0);

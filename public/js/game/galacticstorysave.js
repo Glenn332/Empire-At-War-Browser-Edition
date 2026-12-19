@@ -368,6 +368,7 @@ function writeStory(host, objects) {
           active: e.active,
           disabled: e.disabled,
           elapsedFrom: e.elapsedFrom,
+          ...(e.inactiveDelay > 0 ? { inactiveFrom: e.inactiveFrom } : {}),
           params: e.params,
           rewards: e.rewards,
           reward: e.reward,
@@ -409,6 +410,7 @@ export async function restoreStory(host, data) {
   host.plotHash.buckets = data.plotBuckets || 8;
   host.eventTypes.clear();
   host.timedEvents.clear();
+  host.inactivityEvents?.clear();
   host.storyScripts.clear();
   for (const sp of data.plots) {
     if (sp.generated) restoreGeneratedPlot(host, sp);

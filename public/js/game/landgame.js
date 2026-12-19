@@ -50,7 +50,7 @@ import { openRetryDialog } from './retrydialog.js';
 import { openRetreatDialog, resolveTactical, landRosters } from './tacticalautoresolve.js';
 import { landConquestRosters, loseLandPool } from './battlefrontresolve.js';
 import { tacticalSpeed } from './galacticspeed.js';
-import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention } from './retreat.js';
+import { RetreatCoordinator, createCountdownLabel, showRetreatLine, hasRetreatPrevention } from './retreat.js';
 import { aiAbilities } from './landabilities.js';
 import { commandArmy } from './landai.js';
 import { LandGoals } from './landgoals.js';
@@ -160,13 +160,14 @@ import { MirrorRenderer, mirrorSupported } from '../mirror.js';
 import { loadBlackMarket } from './blackmarket.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 import { stageStart } from './transit.js';
-import { stepDualFlash, tutorialFx } from './tutorialrewards.js';
+import { stepDualFlash, tutorialFx, tacticalTutorialInput } from './tutorialrewards.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
 import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
+import { startLandSetup, stepLandSetup, setupPrompt } from './landsetup.js';
 import { executeLand } from './landcommands.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './netgame.js';
 import { unitHash } from './desyncreport.js';
@@ -421,6 +422,7 @@ export class LandGame {
     this.modeSuspended = true;
     this.over = true;
     this.life.abort();
+    this.setupLabel?.remove();
     this.missTicker?.stop();
     this.lock?.close();
     this.cine?.stop?.();
@@ -874,7 +876,8 @@ export class LandGame {
           break;
         }
         planetary?.stepSpace(LAND_TICK);
-        if (!planetary?.landFinished) {
+        if (this.setupPhase) stepLandSetup(this, LAND_TICK);
+        else if (!planetary?.landFinished) {
           w.update(LAND_TICK);
           this.cinematicTransports?.update();
           if (this.scripts) this.scripts.update(LAND_TICK);
@@ -1541,6 +1544,7 @@ export class LandGame {
     }
     await this.audio.useAudioMode?.('Land');
     this.audio.heightAt = (x, y) => heightAt(this.terrain, x, y);
+    startLandSetup(this, save);
     await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts });
     if (this.savedScripts) {
       try {
@@ -1754,6 +1758,7 @@ export class LandGame {
       },
       battle: {
         kind: 'land',
+        ...(this.setupPhase ? { setupPhase: { ...this.setupPhase, ready: [...this.setupPhase.ready] } } : {}),
         environment: this.savedEnvironment ? this.savedEnvironment.index : this.map.activeEnvironment,
         time: r1(w.time),
         speed: this.speed,
@@ -2411,6 +2416,17 @@ export class LandGame {
     setTimeout(() => wrap.remove(), life);
   }
 
+  updateSetupPrompt() {
+    if (!this.setupPhase) {
+      this.setupLabel?.remove();
+      this.setupLabel = null;
+      return;
+    }
+    this.setupLabel ||= createCountdownLabel(0.005, 0.01);
+    const text = setupPrompt(this.setupPhase);
+    if (this.setupLabel.textContent !== text) this.setupLabel.textContent = text;
+  }
+
   tacticalCredits() {
     const w = this.world,
       out = {};
@@ -2913,6 +2929,11 @@ export class LandGame {
         return;
       }
       if (this.controlsLocked) return;
+      if (e.code === 'End' && this.setupPhase && !this.menus.open) {
+        e.preventDefault();
+        if (!e.repeat && this.setupPhase.remaining === null) this.command({ c: 'endSetup' });
+        return;
+      }
       if (e.code === 'F2' && !this.setup.attract) {
         e.preventDefault();
         this.toggleBenchmark();
@@ -3238,6 +3259,7 @@ export class LandGame {
         this.down = null;
         return;
       }
+      if (e.button === 0 || e.button === 2) tacticalTutorialInput(this, 'click');
       // The camera turn / tilt drag (Ctrl + middle by default) only takes over once the mouse moves.
       const orbit = ui.placing ? 0 : mouseBind(e, 'CAMERA_ORBIT');
       this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
@@ -3300,6 +3322,7 @@ export class LandGame {
             sy = ((1 - p.y) / 2) * innerHeight;
           if (p.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) hit.add(u.squad);
         }
+        if (hit.size || (e.shiftKey && ui.selection.length)) tacticalTutorialInput(this, 'drag_select');
         ui.select([...hit], e.shiftKey);
         if (hit.size) this.audio.playVoice([...hit][0].members[0], [...hit][0].members[0].type.str('SFXEvent_Select'));
         return;
@@ -3828,6 +3851,8 @@ export class LandGame {
     } else if (this.lock) this.lockFrame(real);
     else if (this.netRole === 'client') {
       if (dt > 0) this.shooterNet?.clientStep(dt);
+    } else if (this.setupPhase) {
+      if (dt > 0) stepLandSetup(this, dt);
     } else if (dt > 0 && w.interp) {
       this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
       while (this.acc >= LAND_TICK && !this.over && !surfaceDone()) {
@@ -3859,6 +3884,7 @@ export class LandGame {
     if (!this.lock) this.scripts?.host.updateStory(dt);
     this.tacticalMovies?.update(real, !!this.paused || !!this.menus?.open);
     this.movies?.update(real);
+    if (this.setupPhase || this.setupLabel) this.updateSetupPrompt();
     this.tacticalStory?.update();
     tacticalIntro(this);
     stepTacticalSpeech(this, real);

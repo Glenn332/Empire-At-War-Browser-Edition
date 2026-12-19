@@ -390,6 +390,7 @@ export class MpBattles {
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#000';
     this.covered = Array.from(document.body.children || []).map(el => [el, el.inert]);
     for (const [el] of this.covered) el.inert = true;
+    game.tutorialFx?.leaveMode();
     game.modeSuspended = true;
     const url = new URL('../../play.html', import.meta.url);
     url.searchParams.set('mp-battle', String(b.id));

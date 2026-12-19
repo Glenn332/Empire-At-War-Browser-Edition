@@ -47,9 +47,9 @@ export class TutorialFx {
     el.appendChild(f);
   }
 
-  async pointAt({ el = null, at = null, planet = null, tag = '' }) {
+  async pointAt({ el = null, at = null, planet = null, tag = '', persistent = false }) {
     if (this.arrows.length >= POOL) return null;
-    const entry = { el, at, planet, tag: key(tag), inst: null, anim: null };
+    const entry = { el, at, planet, tag, persistent, inst: null, anim: null };
     this.arrows.push(entry);
     const inst = await loadModel(ARROW).catch(() => null);
     if (!inst || this.disposed || !this.arrows.includes(entry)) return null;
@@ -62,10 +62,16 @@ export class TutorialFx {
     return entry;
   }
   hideArrow(tag = '') {
-    const i = this.arrows.findIndex(a => a.tag === key(tag));
+    const i = this.arrows.findIndex(arrow => arrow.tag === tag);
     if (i < 0) return;
     const [a] = this.arrows.splice(i, 1);
     if (a.inst) this.overlay?.scene.remove(a.inst.root);
+  }
+  leaveMode() {
+    this.arrows = this.arrows.filter(arrow => {
+      if (!arrow.persistent && arrow.inst) this.overlay?.scene.remove(arrow.inst.root);
+      return arrow.persistent;
+    });
   }
   clearArrows() {
     for (const a of this.arrows) if (a.inst) this.overlay?.scene.remove(a.inst.root);

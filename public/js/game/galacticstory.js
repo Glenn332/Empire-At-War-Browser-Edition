@@ -194,6 +194,7 @@ export class GalacticStoryHost extends StoryPlots {
           host.plotHash = null;
           host.eventTypes.clear();
           host.timedEvents.clear();
+          host.inactivityEvents?.clear();
           host.storyScripts.clear();
           host.scoring = undefined;
         }

@@ -121,7 +121,7 @@ import { stepPolitics, onControllerChange, politicalGroups, surfaceReachable } f
 import { stepDetection } from './galacticdetect.js';
 import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
-import { stepDualFlash } from './tutorialrewards.js';
+import { stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastScrollFactor } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
@@ -1281,6 +1281,7 @@ export class GalacticGame {
         textures = c?.val('Blank_Texture_Name').trim().split(/\s+/).filter(Boolean) || [];
       return {
         textures,
+        flash: c?.val('Flash_Texture_Name').trim().split(/\s+/)[0],
         over: c?.val('Mouse_Over_Texture_Name').trim().split(/\s+/).filter(Boolean)[0] || '',
         offset: pair(c, 'Offset', [3, 5]),
         size: pair(c, 'Size', [0.75, 0]),
@@ -1362,6 +1363,7 @@ export class GalacticGame {
     const icon = n => {
       const c = comps?.get(n);
       return {
+        flash: c?.val('Flash_Texture_Name').trim().split(/\s+/)[0],
         textures: [
           ...(c?.val('Icon_Texture_Name').trim().split(/\s+/).filter(Boolean) || []),
           ...(c
@@ -1386,6 +1388,8 @@ export class GalacticGame {
       hunter: icon('G_BOUNTY_HUNTER'),
       corruption: icon('G_CORRUPTION_ICON')
     };
+    // The two old level bars stay hidden in this layout. Their cursor still uses the first bar.
+    this.baseBarOffset = pair(comps?.get('G_SPACE_LEVEL'), 'Default_Offset', null);
     this.pipStyles = ['G_SPACE_LEVEL_PIPS', 'G_GROUND_LEVEL_PIPS'].map(n => {
       const c = comps?.get(n);
       return {
@@ -1802,6 +1806,12 @@ export class GalacticGame {
     return this.pickStack(this.lastSpots, sx, sy)?.f || null;
   }
 
+  tutorialInput(name) {
+    if (!this.net) return this.story?.generic(name);
+    if (this.story?.eventTypes?.get('STORY_GENERIC')?.some(event => !event.singleOnly))
+      this.order({ c: 'tutorialInput', name });
+  }
+
   bindInput() {
     const el = this.renderer.domElement;
     // the canvas outlives the galaxy (three keeps the renderer that drew shared textures): its handlers go with the galaxy
@@ -1946,6 +1956,7 @@ export class GalacticGame {
     elListen('mousedown', e => e.button === 1 && e.preventDefault());
     elListen('pointerdown', e => {
       if (this.battle || this.controlsLocked || this.scriptUI?.modal) return;
+      if (e.button === 0 || e.button === 2) this.tutorialInput('click');
       // The camera turn / tilt drag (Ctrl + middle by default) only takes over once the mouse moves,
       // so a click on its button still does what that button does.
       const orbit = mouseBind(e, 'CAMERA_ORBIT');
@@ -2421,7 +2432,10 @@ export class GalacticGame {
       tips.hover({
         id: stack.f ? 'fleet:' + stack.p + ':' + stack.displaySlot + ':' + stack.f.owner : 'army:' + stack.p,
         key: 'fleet:' + fleet.key,
-        show: () => encyclopedia.showFleet(fleet)
+        show: () => {
+          encyclopedia.showFleet(fleet);
+          this.tutorialInput(stack.f ? 'fleet_tooltip' : 'land_tooltip');
+        }
       });
     else {
       const planet =
@@ -4301,6 +4315,7 @@ export class GalacticGame {
     this.updateStoryButton();
     if (this.net && !this.battle) this.watchHolds(now);
     if (this.tutorialFx || this.dualFlash) {
+      stepPlanetControlFlashes(this, real);
       stepDualFlash(this, real);
       this.tutorialFx?.update(real);
     }
@@ -4903,11 +4918,11 @@ export class GalacticGame {
         if (owners.has(up(db.constants.str(k)))) out.push({ name: s.hero.textures[2 + i], scale: s.hero.scale });
       });
     if (up(p.owner) === me && (p.production?.space?.some(q => up(q.owner) === me) || p.production?.ground?.some(q => up(q.owner) === me)))
-      out.push({ name: s.build.textures[0], scale: s.build.scale });
+      out.push({ name: s.build.textures[0], scale: s.build.scale, kind: 'PRODUCTION', flash: s.build.flash });
     const siphon = p.creditSiphonOwner;
     if (siphon && siphon !== -1) {
       const style = up(siphon) === me ? s.smuggler : s.smuggled;
-      if (style?.textures[0]) out.push({ name: style.textures[0], scale: style.scale });
+      if (style?.textures[0]) out.push({ name: style.textures[0], scale: style.scale, kind: style === s.smuggler ? 'SMUGGLER' : 'SMUGGLED', flash: style.flash });
     }
     if (s.hunter?.textures[0] && up(p.owner) !== me) {
       const orbit = here.filter(f => f.units.length);
@@ -4931,6 +4946,11 @@ export class GalacticGame {
       const cx = x + (img.width * z) / 2;
       x += img.width * z;
       ctx.drawImage(img, cx - (img.width * z) / 2, y - (img.height * z) / 2, img.width * z, img.height * z);
+      if (item.kind && this.planetControlFlashes) {
+        this.statusLocations.push({ planet: p.index, kind: item.kind, x: cx / ratio, y: y / ratio });
+        const elapsed = this.planetControlFlashes.get(p.index)?.get(item.kind);
+        if (elapsed !== undefined) this.flashIcon(ctx, elapsed, img, item.flash, cx, y, z);
+      }
       if (item.corruption !== undefined)
         (this.nextIcons ||= []).push({
           p: p.index,
@@ -5094,6 +5114,24 @@ export class GalacticGame {
     return false;
   }
 
+  flashIcon(context, elapsed, image, texture, x, y, scale) {
+    drawPlanetFlash(context, elapsed, () => {
+      const overlay = (texture && this.tinted(texture, [1, 1, 1])) || image;
+      const width = overlay.width * scale;
+      const height = overlay.height * scale;
+      context.drawImage(overlay, x - width / 2, y - height / 2, width, height);
+    });
+  }
+
+  flashLabel(context, elapsed, text, face, style, x, y, ratio) {
+    drawPlanetFlash(context, elapsed, () => {
+      if (!this.drawNameGlyphs(context, text, face, style, [1, 1, 1], x, y, ratio)) {
+        context.fillStyle = '#fff';
+        context.fillText(text, x, y);
+      }
+    });
+  }
+
   drawNames(zoom) {
     const cv = this.names,
       x = cv.getContext('2d'),
@@ -5105,6 +5143,7 @@ export class GalacticGame {
     this.lastSpots = [];
     this.lastSurfaceSpots = [];
     this.nameHits = [];
+    if (this.planetControlFlashes) this.statusLocations = [];
     if (!alpha) return;
     const scale = this.overlayScale(),
       ui = scale * r;
@@ -5152,6 +5191,9 @@ export class GalacticGame {
         }
         x.fillText(pv.name.toUpperCase(), px, py);
       }
+      const flashes = this.planetControlFlashes?.get(i);
+      if (flashes?.has('PLANET_NAME'))
+        this.flashLabel(x, flashes.get('PLANET_NAME'), pv.name.toUpperCase(), s.fonts[level] || s.font, s, px, py, r);
       x.textAlign = 'left';
       {
         const h = s.pt * 1.6 * ui * s.scale,
@@ -5171,13 +5213,14 @@ export class GalacticGame {
           }
           x.fillText(text, vx, vy);
         }
+        if (flashes?.has('PLANET_VALUE')) this.flashLabel(x, flashes.get('PLANET_VALUE'), text, s.font, s, vx, vy, r);
       }
       if (v?.discovered && this.filters & 2) this.drawPips(x, p, v, col, point, scale, r);
       if (v?.discovered) this.drawCorruption(x, p, point, scale, r, v);
       if (v?.discovered && this.filters & 4) this.drawPlanetStatus(x, p, point, scale, r);
     });
     this.orbitIndex = null;
-    const put = (units, owner, comp, sx, sy, empty = false, fleet = null, flashKey = fleet) => {
+    const put = (units, owner, comp, sx, sy, empty = false, fleet = null, flashKey = fleet, elapsed = undefined) => {
       const badge =
         comp === this.fleetComp && units.length
           ? units.every(u => strategicStealth(u, owner))
@@ -5192,12 +5235,14 @@ export class GalacticGame {
         before = x.globalAlpha;
       x.globalAlpha = before * fade;
       x.drawImage(img, Math.round(sx * r - img.width / 2), Math.round(sy * r - img.height / 2));
+      if (elapsed !== undefined) this.flashIcon(x, elapsed, img, comp.flash, sx * r, sy * r, comp.flash ? ui * comp.scale : 1);
       x.globalAlpha = before;
     };
     this.lastSpots = this.stackSpots(scale);
     for (const s of this.lastSpots)
       if (!s.f || s.f !== this.dragFleet)
-        put(s.units || s.f?.units || [], s.f?.owner || this.me, this.fleetComp, s.x, s.y, !s.f, s.f, s.f && 'slot:' + s.p + ':' + (s.f.slot ?? 0));
+        put(s.units || s.f?.units || [], s.f?.owner || this.me, this.fleetComp, s.x, s.y, !s.f, s.f, s.f && 'slot:' + s.p + ':' + (s.f.slot ?? 0),
+          this.planetControlFlashes?.get(s.p)?.get(s.displaySlot));
     this.corruptionIcons = this.nextIcons || [];
     this.nextIcons = [];
     this.featureIcons = this.nextFeatureIcons || [];
@@ -5207,7 +5252,7 @@ export class GalacticGame {
     for (const s of this.lastSurfaceSpots)
       if (this.dragGround !== s.p) {
         x.globalAlpha = alpha * (s.empty ? 0.5 : 1);
-        put(s.units, s.empty ? this.me : this.galaxy.planets[s.p].owner, this.groundComp, s.x, s.y, s.empty, null, 'army:' + s.p);
+        put(s.units, s.empty ? this.me : this.galaxy.planets[s.p].owner, this.groundComp, s.x, s.y, s.empty, null, 'army:' + s.p, this.planetControlFlashes?.get(s.p)?.get('TROOPS'));
       }
     x.globalAlpha = alpha;
     if (this.dragGround !== undefined) {
@@ -5226,6 +5271,8 @@ export class GalacticGame {
         frame = this.tinted(hover && c.over ? c.over : c.textures[0], [1, 1, 1]),
         z = ui * c.scale;
       if (frame) x.drawImage(frame, s.x * r - (frame.width * z) / 2, s.y * r - (frame.height * z) / 2, frame.width * z, frame.height * z);
+      const elapsed = this.planetControlFlashes?.get(s.p)?.get('ABILITY_SLOT');
+      if (frame && elapsed !== undefined) this.flashIcon(x, elapsed, frame, c.flash, s.x * r, s.y * r, z);
       x.font = `${6 * 1.6 * ui}px ${fontFamily('EmpireAtWar-Medium')}`;
       x.textBaseline = 'middle';
       x.textAlign = 'right';

@@ -49,6 +49,14 @@ function firstObjectOfType(game, name, planetOf) {
   return planet ? game.planetViews?.[planet.index] || null : null;
 }
 
+export function tacticalTutorialInput(game, name) {
+  const story = game.tacticalStory;
+  if (!story) return;
+  if (!game.lock) return story.generic?.(name);
+  if (story.eventTypes ? story.eventTypes.get('STORY_GENERIC')?.some(event => !event.singleOnly) : game.setup.campaign)
+    game.command({ c: 'tutorialInput', name });
+}
+
 export const tutorialFx = game => (game.tutorialFx ||= new TutorialFx(game));
 
 export function tutorialReward(host, e) {
@@ -59,45 +67,37 @@ export function tutorialReward(host, e) {
   const g = game.galaxy,
     planetOf = name => g?.planets.find(q => key(q.type.name) === key(name) || key(q.name) === key(name));
   switch (e.reward) {
-    case 'FLASH_GUI': {
-      const dual = game.dualFlash;
-      if (dual) {
-        if (dual.queue.length < 2) dual.queue.push({ name: p[0], tag: p[1] || '' });
-        return true;
-      }
-      fx().flashComponent(p[0], { tag: p[1] || '' });
+    case 'FLASH_GUI':
+      if (p[0] && !queueFlash(game, p[0])) fx().flashComponent(p[0], { tag: p[1] || '' });
       return true;
-    }
     case 'DUAL_FLASH':
-      game.dualFlash = { time: parseFloat(p[0]) || 0, rate: parseFloat(p[1]) || 1, queue: [], turn: 0, next: 0 };
+      if (present(p[0]) && present(p[1])) {
+        const rate = Math.fround(parseFloat(p[1]) || 0);
+        game.dualFlash = { time: Math.fround(parseFloat(p[0]) || 0), rate, queue: [], turn: 0, next: rate };
+      }
       return true;
     case 'HIDE_TUTORIAL_CURSOR':
       fx().hideArrow(p[0] || '');
       game.dualFlash = null;
       return true;
     case 'FLASH_PLANET_GUI': {
-      const planet = planetOf(p[0]),
-        kind = FLASH_KINDS[STORY_PARAM[key(p[1])] ?? atoi(p[1])] || key(p[1]);
-      if (!planet || !game.overlayPoint) return true;
-      const slot = atoi(p[2] || '-1');
-      if (kind === 'FLEET' && (slot < 0 || slot > 2)) return true;
-      const at = planetPoint(game, planet, kind, slot);
-      if (!at) return true;
-      if (at && kind !== 'PLANET') fx().flashElement(floating(game, at), '', {});
-      if (present(p[4]) || kind === 'PLANET')
-        fx().pointAt(kind === 'PLANET' ? { planet, tag: p[3] || '' } : { at: () => at(), tag: p[3] || '' });
+      if (!p[0] || !p[1]) return true;
+      const kind = FLASH_KINDS[STORY_PARAM[key(p[1])]];
+      const slot = present(p[2]) ? atoi(p[2]) : -1;
+      if (!queueFlash(game, p[0], kind, slot)) flashPlanet(game, planetOf(p[0]), kind, slot, p[3], present(p[4]));
       return true;
     }
     case 'FLASH_FLEET_WITH_UNIT': {
-      const t = key(p[0]),
-        fleet = g?.fleets.find(f => !f.leg && f.units.some(u => key((u.carries || u.type).name) === t || key(u.type.name) === t));
-      if (!fleet) return true;
-      const at = () => {
-        const s = (game.lastSpots || []).find(s => s.f === fleet);
-        return s ? [s.x, s.y] : null;
-      };
-      fx().flashElement(floating(game, at), '', {});
-      fx().pointAt({ at, tag: p[1] || '' });
+      const wanted = key(p[0]);
+      const matches = unit => !unit.dead && [unit.type, unit.carries].some(type => type && key(type.name) === wanted);
+      const fleet = g?.fleets.find(candidate => !candidate.leg && candidate.units.some(matches));
+      if (fleet) {
+        const spot = game.lastSpots?.find(candidate => candidate.f === fleet || candidate.fleets?.includes(fleet));
+        flashPlanet(game, g.planets[fleet.planet], 'FLEET', spot?.displaySlot ?? fleet.slot ?? 0, p[1]);
+      } else {
+        const planet = g?.planets.find(candidate => candidate.garrison?.some(matches));
+        if (planet) flashPlanet(game, planet, 'TROOPS', -1, p[1]);
+      }
       return true;
     }
     case 'FLASH_PRODUCTION_CHOICE': {
@@ -279,65 +279,94 @@ export function tutorialReward(host, e) {
   }
 }
 
+function queueFlash(game, name, kind, slot) {
+  const dual = game.dualFlash;
+  if (!dual) return false;
+  if (dual.queue.length < 2) {
+    dual.queue.push({ name, kind, slot });
+    if (dual.queue.length === 2) showDualFlash(game, dual.queue[0]);
+  }
+  return true;
+}
+
+function showDualFlash(game, { name, kind, slot }) {
+  if (!kind) return tutorialFx(game).flashComponent(name);
+  const planet = game.galaxy?.planets.find(candidate => key(candidate.type.name) === key(name));
+  flashPlanet(game, planet, kind, slot);
+}
+
 export function stepDualFlash(game, dt) {
-  const d = game.dualFlash;
-  if (!d || d.queue.length < 2) return;
-  d.time -= dt;
-  d.next -= dt;
-  if (d.time <= 0) {
+  const dual = game.dualFlash;
+  if (!dual || dual.queue.length < 2 || !dt) return;
+  dual.time = Math.fround(dual.time - Math.fround(dt));
+  if (dual.time <= 0) {
     game.dualFlash = null;
     return;
   }
-  if (d.next <= 0) {
-    const q = d.queue[d.turn++ % 2];
-    tutorialFx(game).flashComponent(q.name, { tag: q.tag });
-    d.next = d.rate;
+  dual.next = Math.fround(dual.next - Math.fround(dt));
+  if (dual.next <= 0) {
+    dual.turn = 1 - dual.turn;
+    dual.next = Math.fround(dual.next + dual.rate);
+    showDualFlash(game, dual.queue[dual.turn]);
   }
 }
 
-function planetPoint(game, planet, kind, slot) {
-  const scale = () => game.overlayScale?.() || 1,
-    base = () => game.overlayPoint?.(planet.pos);
-  switch (kind) {
-    case 'FLEET':
-      return () => {
-        const list = (game.lastSpots || []).filter(s => s.p === planet.index);
-        const s = list[slot >= 0 ? slot : 0] || list[0];
-        return s ? [s.x, s.y] : null;
-      };
-    case 'TROOPS':
-      return () => {
-        const s = (game.lastSurfaceSpots || []).find(s => s.p === planet.index);
-        return s ? [s.x, s.y] : null;
-      };
-    case 'ABILITY_SLOT':
-      return () => {
-        const s = (game.lastSpecialSpots || []).find(s => s.p === planet.index);
-        return s ? [s.x, s.y] : null;
-      };
-    case 'PLANET_NAME':
-      return () => {
-        const b = base(),
-          o = game.nameStyle?.offset || [0, 0];
-        return b ? [b.x + o[0] * scale(), b.y - o[1] * scale()] : null;
-      };
-    case 'PLANET_VALUE':
-    case 'WEATHER':
-      return () => {
-        const b = base(),
-          o = game.valueStyle?.offset || [0, 0];
-        return b ? [b.x + o[0] * scale(), b.y - o[1] * scale()] : null;
-      };
-    case 'AFFILIATION':
-    case 'CREDITS':
-    case 'COINS':
-      return null;
-    default:
-      return () => {
-        const b = base();
-        return b ? [b.x, b.y] : null;
-      };
+// The galaxy draws its controls on one canvas. Bind the flash and cursor to the same control as it moves.
+function flashPlanet(game, planet, kind, slot, tag = '', persistent = false) {
+  if (!planet || !game.overlayPoint || !kind || ['AFFILIATION', 'CREDITS', 'COINS'].includes(kind)) return;
+  if (kind === 'FLEET' && (slot < 0 || slot > 2)) return;
+  const cursor = persistent ? { tag, persistent } : { tag };
+  if (kind === 'PLANET') return tutorialFx(game).pointAt({ planet, ...cursor });
+  const targets = (game.planetControlFlashes ||= new Map());
+  if (!targets.has(planet.index)) targets.set(planet.index, new Map());
+  const controls = targets.get(planet.index);
+  const target = kind === 'FLEET' ? slot : kind === 'WEATHER' ? 'PLANET_VALUE' : kind;
+  controls.set(target, 0);
+  if (kind === 'BASE_BARS') controls.set('GROUND_BAR', 0);
+  game.namesIn = 0;
+  tutorialFx(game).pointAt({ at: planetPoint(game, planet, kind, slot), ...cursor });
+}
+
+export function stepPlanetControlFlashes(game, seconds) {
+  if (!game.planetControlFlashes?.size) return;
+  for (const [planet, controls] of game.planetControlFlashes) {
+    for (const [target, elapsed] of controls) {
+      const time = elapsed + seconds;
+      if (time >= 1.5) controls.delete(target);
+      else controls.set(target, time);
+    }
+    if (!controls.size) game.planetControlFlashes.delete(planet);
   }
+  game.namesIn = 0;
+}
+
+export function drawPlanetFlash(context, elapsed, draw) {
+  if (elapsed === undefined) return;
+  context.save();
+  context.globalCompositeOperation = 'lighter';
+  context.globalAlpha *= Math.floor(255 * (1 - (elapsed % 0.5) * 2)) / 255;
+  draw();
+  context.restore();
+}
+
+function planetPoint(game, planet, kind, slot) {
+  const locate = spots => {
+    const spot = spots?.find(candidate => candidate.p === planet.index && (kind !== 'FLEET' || candidate.displaySlot === slot));
+    return spot ? [spot.x, spot.y] : null;
+  };
+  return () => {
+    if (kind === 'FLEET') return locate(game.lastSpots);
+    if (kind === 'TROOPS') return locate(game.lastSurfaceSpots);
+    if (kind === 'ABILITY_SLOT') return locate(game.lastSpecialSpots);
+    if (['PRODUCTION', 'SMUGGLER', 'SMUGGLED'].includes(kind)) {
+      const icon = game.statusLocations?.find(item => item.planet === planet.index && item.kind === kind);
+      return icon ? [icon.x, icon.y] : null;
+    }
+    const offset = kind === 'BASE_BARS' ? game.baseBarOffset : kind === 'PLANET_NAME' ? game.nameStyle?.offset : game.valueStyle?.offset;
+    if (!offset) return null;
+    const point = game.overlayPoint(planet.pos, offset[0], offset[1]);
+    return point ? [point.x, point.y] : null;
+  };
 }
 
 export function flashSpawned(game, planet, fleet) {
