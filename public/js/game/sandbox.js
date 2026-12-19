@@ -11,6 +11,8 @@ import { iconUrl } from '../icons.js';
 import { SkirmishAI } from './ai.js';
 import { orderStop } from './orders.js';
 import { PALETTE } from './slotrows.js';
+import { CarrierPreview } from './carrierpreview.js';
+import { isCompanyType, companySpaceUnits } from './sim.js';
 import { sandboxCatalogue, catalogueFactions, labelOf, SANDBOX_UNIT_GROUPS, SANDBOX_OBJECT_GROUPS } from './sandboxroster.js';
 import { SandboxStats, MAIN_FIELDS, fieldsOf, linksOf, looksNumeric, findObject } from './sandboxstats.js';
 
@@ -58,6 +60,7 @@ const round = value => Math.round(value * 10) / 10;
 export class Sandbox {
   constructor(game, world) {
     this.game = game;
+    this.preview = new CarrierPreview();
     this.world = world;
     // The player that is you watching, owning nothing, while you play no team.
     this.observer = game.setup.sandbox.observer ?? -1;
@@ -221,6 +224,7 @@ export class Sandbox {
   }
 
   dispose() {
+    this.preview.dispose();
     clearInterval(this.sweep);
     this.disarm();
     for (const [target, type, handler, capture] of this.handlers) target.removeEventListener(type, handler, capture);
@@ -335,6 +339,7 @@ export class Sandbox {
   }
 
   render() {
+    this.preview.hide();
     const panel = this.view.panel;
     this.pane.textContent = '';
     if (!panel) return;
@@ -452,6 +457,7 @@ export class Sandbox {
 
     const list = element('div', 'sb-list sb-scroll');
     const fill = () => {
+      this.preview.hide();
       list.textContent = '';
       const words = filters.search.toLowerCase();
       const shown = rows.filter(
@@ -477,6 +483,7 @@ export class Sandbox {
     if (kind === 'units')
       this.pane.appendChild(eraSelector('sb-select', this.view.unitEra, value => {
         this.view.unitEra = value;
+        this.preview.refresh?.();
         this.updatePlacingNote();
       }, 'sandbox'));
     this.pane.append(searchRow, groupChips, list);
@@ -521,6 +528,15 @@ export class Sandbox {
     text.append(element('b', '', row.label), element('small', '', factions ? `${row.name} · ${factions}` : row.name));
     item.append(icon, text);
     item.title = row.name;
+    if (this.world.mode === 'space' && this.view.panel === 'units') {
+      this.preview.bind(item, () => ({
+        label: row.label,
+        ships: isCompanyType(row.type) ? companySpaceUnits(row.type) : [row.type],
+        player: this.game.world.players.find(player => player.id === this.team) ?? this.game.world.neutral,
+        era: this.view.unitEra ?? this.game.world.battleEra,
+        enabled: this.game.world.carrierFighters
+      }));
+    }
     item.onclick = () => {
       if (this.armed?.row === row) this.disarm();
       else this.arm(row);

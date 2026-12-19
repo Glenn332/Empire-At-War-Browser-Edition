@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fighterCounts } from '../public/js/game/carrierpreview.js';
 import { db, ObjType } from '../public/js/gamedata.js';
 import { provideFile } from '../public/js/vfs.js';
 import { applyEraGlobals, battleEra, spaceLoadout, unitGlobal } from '../public/js/game/battleera.js';
@@ -75,7 +76,19 @@ assert.equal(unitGlobal(new Map(), governments, 2, 'COUNCIL_HOST'), 'BLUE');
 assert.equal(unitGlobal(new Map(), governments, null, 'COUNCIL_HOST'), undefined);
 assert.equal(isFighterFlight(carrier), false);
 assert.equal(isFighterFlight(unitType('Interceptor', { SpaceBehavior: 'FIGHTER_LOCOMOTOR' })), true);
-assert.equal(isFighterFlight(unitType('Wing', { Squadron_Units: 'Interceptor, Interceptor' })), true);
+const wing = unitType('Wing', { Squadron_Units: 'Interceptor, Interceptor' });
+assert.equal(isFighterFlight(wing), true);
+const hangar = unitType('Hangar', {
+  Starting_Spawned_Units_Tech_0: 'Wing, 1',
+  Starting_Spawned_Units_Tech_2: 'Wing, 2',
+  Reserve_Spawned_Units_Tech_2: 'Wing, 3',
+  Reserve_Spawned_Units_Tech_5: 'Wing, -1'
+});
+assert.deepEqual(fighterCounts([...early, ...spaceLoadout(hangar, player, null)]),
+  [{ name: 'Wing', size: 2, count: 1, reserve: 0 }]);
+const later = spaceLoadout(hangar, player, 3);
+assert.deepEqual(fighterCounts([...later, ...later]), [{ name: 'Wing', size: 2, count: 4, reserve: 6 }]);
+assert.equal(fighterCounts(spaceLoadout(hangar, player, 7))[0].reserve, Infinity);
 assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'] }).fog, false);
 assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'] }).carrierFighters, true);
 

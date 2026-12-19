@@ -4,7 +4,7 @@ import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
-import { pageOverlay, providedFile, hasProvided } from '../vfs.js';
+import { answerWorkerFile } from '../vfs.js';
 
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
@@ -90,7 +90,7 @@ export class SpaceMirror {
         s?.res(m);
       } else if (m.k === 'replayed') game.replayFinished?.(m);
       else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
-      else if (m.k === 'vfs') this.answerFile(m);
+      else if (m.k === 'vfs') answerWorkerFile(this.worker, m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
           const wk = new Worker(new URL('./jobworker.js', import.meta.url), { type: 'module' });
@@ -136,25 +136,6 @@ export class SpaceMirror {
       p.human = false;
       return true;
     };
-  }
-
-  async answerFile(m) {
-    let result;
-    try {
-      const o = await pageOverlay();
-      // files the page provides itself (a bonus mission's) go first; without a mod folder the thread reads the rest itself
-      const mine = m.op === 'read' || m.op === 'readGame' ? providedFile(m.args[0]) : undefined;
-      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : hasProvided() ? { names: [], whole: false } : null;
-      else if (mine) result = mine;
-      else if (o) result = await o[m.op](...m.args);
-      else if (m.op === 'rank') result = -1;
-      else if (m.op === 'find') result = m.args[1] || [];
-    } catch (e) {
-      console.warn('space worker file', m.op, m.args && m.args[0], e);
-    }
-    if (result instanceof ArrayBuffer) result = result.slice(0);
-    else if (ArrayBuffer.isView(result)) result = result.slice().buffer;
-    this.worker.postMessage({ k: 'vfsr', id: m.id, result }, result instanceof ArrayBuffer ? [result] : []);
   }
 
   save(name = '') {

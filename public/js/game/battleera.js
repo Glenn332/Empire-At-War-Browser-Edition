@@ -27,11 +27,15 @@ export function eraTech(era) {
   return Math.min(era, SPAWN_TIERS - 1);
 }
 
-export function spaceLoadout(type, player, era) {
-  if (era == null) return spawnList(type, player.techLevel);
+export function scriptedLoadout(type, era) {
   // A scripted carrier can list skirmish squadrons in XML but leave SPAWN_SQUADRON
   // out of its behaviours. Running both launch systems would double its complement.
-  if (era > 0 && !type.behaviors().has('SPAWN_SQUADRON') && type.str('Lua_Script')) return [];
+  return era > 0 && !type.behaviors().has('SPAWN_SQUADRON') && !!type.str('Lua_Script');
+}
+
+export function spaceLoadout(type, player, era) {
+  if (era == null) return spawnList(type, player.techLevel);
+  if (scriptedLoadout(type, era)) return [];
   return spawnList(type, eraTech(era));
 }
 

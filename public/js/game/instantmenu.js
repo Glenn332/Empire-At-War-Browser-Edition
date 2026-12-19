@@ -1,3 +1,4 @@
+import { CarrierPreview } from './carrierpreview.js';
 import { battleEra, eraSelector } from './battleera.js';
 import { helloRefusal } from './mathcheck.js';
 import { db, factionColor } from '../gamedata.js';
@@ -14,6 +15,7 @@ import {
   INSTANT_BUDGET_MIN,
   INSTANT_BUDGET_MAX,
   CLASS_GROUPS,
+  shipsOf,
   instantRoster,
   armyCost,
   fleetPick,
@@ -80,6 +82,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     budget: Number.isFinite(saved.budget) ? clampBudget(saved.budget) : INSTANT_BUDGET,
     turn: Number.isFinite(saved.turn) ? saved.turn : Math.random() * Math.PI * 2
   };
+  const carrierPreview = new CarrierPreview();
   const view = { filter: 'all', sel: 0, unitEra: null };
   const fresh = (kind, team, faction, extra = {}) => ({
     kind,
@@ -401,6 +404,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const catalog = el('div', 'ib-list ib-catalog');
   const nextEra = eraSelector('ib-select', view.unitEra, value => {
     view.unitEra = value;
+    carrierPreview.refresh?.();
   }, 'instant');
   armyCol.append(armyHead, meter, nextEra, chips, catalog);
 
@@ -689,6 +693,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
 
   let armyKey = null;
   const drawArmy = () => {
+    carrierPreview.hide();
     view.sel = Math.max(0, Math.min(view.sel, players.length - 1));
     const p = players[view.sel],
       i = view.sel,
@@ -795,6 +800,13 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
             ? 'Heroes are unique'
             : 'Not enough budget left'
           : 'Click to add · right-click to remove · hold Shift for 5 at a time';
+      carrierPreview.bind(row, () => ({
+        label: r.label,
+        ships: shipsOf(r.type),
+        player: { factionName: p.faction, techLevel: 1 },
+        era: view.unitEra ?? st.battleEra,
+        enabled: st.carrierFighters
+      }));
       row.onclick = e => {
         if (!plus.disabled) {
           sound('GUI_Button_Press_2_SFX');
@@ -946,6 +958,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     }
   };
   function close(started, why = null) {
+    carrierPreview.dispose();
     if (ended) return;
     ended = true;
     removeEventListener('keydown', onKey, true);

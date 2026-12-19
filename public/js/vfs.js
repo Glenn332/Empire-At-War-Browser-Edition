@@ -274,3 +274,22 @@ export class ChunkReader {
     return o;
   }
 }
+
+export async function answerWorkerFile(worker, request) {
+  let result;
+  try {
+    const overlay = await pageOverlay();
+    // files the page provides itself (a bonus mission's) go first; without a mod folder the thread reads the rest itself
+    const mine = request.op === 'read' || request.op === 'readGame' ? providedFile(request.args[0]) : undefined;
+    if (request.op === 'meta') result = overlay ? { names: overlay.names, whole: !!overlay.whole } : hasProvided() ? { names: [], whole: false } : null;
+    else if (mine) result = mine;
+    else if (overlay) result = await overlay[request.op](...request.args);
+    else if (request.op === 'rank') result = -1;
+    else if (request.op === 'find') result = request.args[1] || [];
+  } catch (error) {
+    console.warn('worker file', request.op, request.args && request.args[0], error);
+  }
+  if (result instanceof ArrayBuffer) result = result.slice(0);
+  else if (ArrayBuffer.isView(result)) result = result.slice().buffer;
+  worker.postMessage({ k: 'vfsr', id: request.id, result }, result instanceof ArrayBuffer ? [result] : []);
+}
