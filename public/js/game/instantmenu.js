@@ -75,7 +75,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const st = {
     mapFile: maps.includes(saved.mapFile) || isDynamic(saved.mapFile) ? saved.mapFile : maps.find(m => /KUAT/i.test(m)) || maps[0],
     battleEra: battleEra(saved.battleEra),
-    carrierFighters: saved.carrierFighters !== false,
+    carrierFighters: true,
     fog: typeof saved.fog === 'boolean' ? saved.fog : false,
     budget: Number.isFinite(saved.budget) ? clampBudget(saved.budget) : INSTANT_BUDGET,
     turn: Number.isFinite(saved.turn) ? saved.turn : Math.random() * Math.PI * 2
@@ -191,7 +191,6 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       mapFile: st.mapFile,
       fog: st.fog,
       battleEra: st.battleEra,
-      carrierFighters: st.carrierFighters,
       budget: st.budget,
       turn: st.turn,
       players: players.map(({ kind, team, faction, budget, army, color }) => ({ kind, team, faction, budget, army, color }))

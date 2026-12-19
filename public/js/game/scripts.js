@@ -1,4 +1,5 @@
 import { applyEraGlobals, unitGlobal } from './battleera.js';
+import { isFighterFlight } from './sim.js';
 import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -1914,6 +1915,28 @@ export class ScriptHost {
     };
     fromPool.__raw = true;
     vm.global('Spawn_From_Reinforcement_Pool', fromPool);
+    if (!this.land && this.game.setup?.sandbox) {
+      // Wait inside the launching script so a paused flight keeps its reserve and
+      // the caller still receives a real squadron when launches resume.
+      vm.global('__flightPaused', name => {
+        if (w.carrierFighters || !this.current?.e) return false;
+        const type = typeOf(name);
+        return !!type && isFighterFlight(type);
+      });
+      vm.exec(
+        `local function gateLaunch(spawn)
+          return function(unitType, ...)
+            while __flightPaused(unitType) and coroutine.isyieldable() do coroutine.yield() end
+            return spawn(unitType, ...)
+          end
+        end
+        Spawn_Unit = gateLaunch(Spawn_Unit)
+        Create_Generic_Object = gateLaunch(Create_Generic_Object)
+        Reinforce_Unit = gateLaunch(Reinforce_Unit)
+        Spawn_From_Reinforcement_Pool = gateLaunch(Spawn_From_Reinforcement_Pool)`,
+        'sandbox launches'
+      );
+    }
     vm.global('Do_End_Cinematic_Cleanup', () => {
       const local = localPlayer() || w.viewer;
       for (const e of [...w.selectables()]) {

@@ -191,6 +191,7 @@ function spaceSnapshot(game, name) {
     if (u.garrison.length) {
       o.gar = u.garrison.map(g => ({ spawned: g.spawned || 0, remaining: g.remaining }));
       o.gt = r1(u.spawnTimer || 0);
+      if (u.fighterStartsPending) o.fighterStartsPending = true;
     }
     if (u.income) o.inc = r1(u.income.timer);
     if (u.swarm) o.sw = u.swarm;
@@ -288,7 +289,7 @@ function spaceSnapshot(game, name) {
       popCap: setup.popCap,
       fog: setup.fog,
       battleEra: setup.battleEra,
-      carrierFighters: setup.carrierFighters,
+      carrierFighters: game.sandbox ? w.carrierFighters : setup.carrierFighters,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
       players,
@@ -593,6 +594,7 @@ export function restore(game, save) {
       if (o.first) p.team.firstStation = e;
       if (o.con) e.construction = { left: o.con.left, total: o.con.total, result: db.type(o.con.result) || null };
       if (o.gar) e.startingPlaced = true;
+      if (o.fighterStartsPending) e.fighterStartsPending = true;
       if (o.gar)
         o.gar.forEach((g, k) => {
           const x = e.garrison[k];

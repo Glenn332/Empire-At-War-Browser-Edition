@@ -3,7 +3,7 @@ import { db, ObjType } from '../public/js/gamedata.js';
 import { provideFile } from '../public/js/vfs.js';
 import { applyEraGlobals, battleEra, spaceLoadout, unitGlobal } from '../public/js/game/battleera.js';
 import { armyCost, canAdd, fleetPick, pickEra, pickName } from '../public/js/game/instantbattle.js';
-import { isFighterFlight } from '../public/js/game/sim.js';
+import { isFighterFlight, World } from '../public/js/game/sim.js';
 import { sideTech } from '../public/js/game/landgarrison.js';
 import { sandboxSetup } from '../public/js/game/sandboxmenu.js';
 
@@ -76,5 +76,32 @@ assert.equal(unitGlobal(new Map(), governments, null, 'COUNCIL_HOST'), undefined
 assert.equal(isFighterFlight(carrier), false);
 assert.equal(isFighterFlight(unitType('Interceptor', { SpaceBehavior: 'FIGHTER_LOCOMOTOR' })), true);
 assert.equal(isFighterFlight(unitType('Wing', { Squadron_Units: 'Interceptor, Interceptor' })), true);
-assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'], carrierFighters: false }).carrierFighters, false);
+assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'] }).fog, false);
 assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'] }).carrierFighters, true);
+
+// A mixed loadout with no launch bay places its escort immediately. Switching
+// fighters back on must not place that escort twice or spend the reserve early.
+const battle = Object.create(World.prototype);
+battle.carrierFighters = false;
+battle.freeSpot = () => null;
+battle.recountPop = () => {};
+const flights = [];
+battle.spawn = type => {
+  const flight = { type };
+  flights.push(flight);
+  return flight;
+};
+const ship = {
+  type: carrier, x: 0, y: 0, heading: 0, player, hardpoints: [], abilities: [],
+  garrison: [scout, db.type('Wing')].map(type => ({ type, want: 1, remaining: 2, live: [] }))
+};
+battle.updateGarrison(ship, 1);
+assert.deepEqual(flights.map(flight => flight.type.name), ['Scout']);
+assert.equal(ship.garrison[1].remaining, 2);
+battle.carrierFighters = true;
+battle.updateGarrison(ship, 1);
+assert.deepEqual(flights.map(flight => flight.type.name), ['Scout', 'Wing']);
+assert.equal(ship.garrison[1].remaining, 1);
+battle.carrierFighters = false;
+battle.updateGarrison(ship, 1);
+assert.equal(ship.garrison[1].live.length, 1);

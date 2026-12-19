@@ -944,6 +944,7 @@ export class Unit {
     this.garrison = [];
     this.spawnTimer = 0;
     this.startingPlaced = false;
+    this.fighterStartsPending = false;
     this.hyper = null;
     this.engineGlows = [];
     this.bonus = { damage: 1, defense: 1, speed: 1, health: 1, shield: 1, hm: 1, fireRate: 1, sight: 1 };
@@ -1264,7 +1265,6 @@ export class Unit {
     if (this.player && this.player.id >= 0) {
       this.buildList = buildListFor(t, this.player.factionName);
       for (const entry of spaceLoadout(this.type, this.player, this.unitEra ?? this.world.battleEra)) {
-        if (!this.world.carrierFighters && isFighterFlight(entry.type)) continue;
         this.garrison.push({ type: entry.type, want: entry.start, remaining: entry.remaining, live: [] });
       }
       this.spawnDelay = t.num('Spawned_Squadron_Delay_Seconds', 5);
@@ -4416,6 +4416,9 @@ export class World {
     if (!u.startingPlaced) {
       u.startingPlaced = true;
       if (!u.noGarrison) this.placeStartingSpawns(u);
+    } else if (u.fighterStartsPending && this.carrierFighters && !u.noGarrison) {
+      u.fighterStartsPending = false;
+      this.placeStartingSpawns(u, true);
     }
     const gs = u.garrison;
     let full = true;
@@ -4432,7 +4435,7 @@ export class World {
       }
       full = full && was && k === n;
     }
-    if (u.noGarrison) return;
+    if (u.noGarrison || (!this.carrierFighters && gs.every(group => isFighterFlight(group.type)))) return;
     let baysUp = 0;
     for (const h of u.hardpoints) if (h.kind === 'HARD_POINT_FIGHTER_BAY' && h.alive) baysUp++;
     if (!baysUp) return;
@@ -4448,6 +4451,7 @@ export class World {
     for (let i = 0; i < gs.length; i++) {
       const g = gs[(first + i) % gs.length];
       if (g.live.length >= g.want || g.remaining === 0) continue;
+      if (!this.carrierFighters && isFighterFlight(g.type)) continue;
       if (this.conquestFleet?.blocked(u.player, g.type)) {
         u.spawnTimer = u.spawnDelay;
         continue;
@@ -4493,7 +4497,7 @@ export class World {
     }
   }
 
-  placeStartingSpawns(u) {
+  placeStartingSpawns(u, fightersOnly = false) {
     if (!u.garrison.some(g => g.want > 0)) return;
     const bones = u.type.list('Spawned_Squadron_Location_Bones'),
       flyouts = u.type.list('Spawned_Squadron_Location_Flyout_Distances').map(parseFloat),
@@ -4521,6 +4525,11 @@ export class World {
     const bays = u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY' && h.alive);
     for (const g of u.garrison) {
       if (bays && (isSquadronType(g.type) || g.type.behaviors().has('FIGHTER_LOCOMOTOR'))) continue;
+      if (fightersOnly && !isFighterFlight(g.type)) continue;
+      if (!this.carrierFighters && isFighterFlight(g.type)) {
+        u.fighterStartsPending = true;
+        continue;
+      }
       for (let i = 0; i < g.want; i++) {
         if (g.remaining === 0) break;
         if (this.conquestFleet?.blocked(u.player, g.type)) {

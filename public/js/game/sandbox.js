@@ -1364,6 +1364,12 @@ export class Sandbox {
         this.applyFog();
       })
     );
+    if (this.world.mode === 'space')
+      switches.appendChild(
+        toggle('Carriers launch fighters and bombers', game.world.carrierFighters, enabled => {
+          game.world.carrierFighters = enabled;
+        })
+      );
     const field = element('div', 'sb-chips');
     field.append(
       button('', 'Heal everything', () => this.heal(this.world.everything().filter(entity => this.world.teamOfEntity(entity) >= 0))),

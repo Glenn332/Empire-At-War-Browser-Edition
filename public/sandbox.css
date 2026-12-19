@@ -258,7 +258,7 @@
   flex-direction: column;
 }
 #sandboxSetup .sb-preview-large .sb-preview-box {
-  width: min(100%, 220px);
+  width: min(100%, 300px);
   height: auto;
   aspect-ratio: 1;
 }
