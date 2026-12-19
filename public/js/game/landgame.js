@@ -167,7 +167,10 @@ import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
 import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
-import { startLandSetup, stepLandSetup, setupPrompt } from './landsetup.js';
+import {
+  startLandSetup, stepLandSetup, setupPrompt, setupVisible, paintSetupFog,
+  beginSetupDrag, cancelSetupDrag, previewSetupDrag, finishSetupDrag
+} from './landsetup.js';
 import { executeLand } from './landcommands.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './netgame.js';
 import { unitHash } from './desyncreport.js';
@@ -2919,6 +2922,7 @@ export class LandGame {
       ui = this.ui,
       w = this.world;
     const addEventListener = (ev, fn, opts) => this.listen(ev, this.setup.attract && ev !== 'resize' ? () => {} : fn, opts);
+    addEventListener('blur', () => cancelSetupDrag(this));
     addEventListener('keydown', e => {
       const storyEscape = () => !!this.scripts?.host.storyEscape();
       if (
@@ -3259,7 +3263,14 @@ export class LandGame {
         this.down = null;
         return;
       }
-      if (e.button === 0 || e.button === 2) tacticalTutorialInput(this, 'click');
+      if (e.button === 0 || e.button === 2) {
+        tacticalTutorialInput(this, 'click');
+        if (this.setupPhase) {
+          this.down = null;
+          beginSetupDrag(this, e);
+          return;
+        }
+      }
       // The camera turn / tilt drag (Ctrl + middle by default) only takes over once the mouse moves.
       const orbit = ui.placing ? 0 : mouseBind(e, 'CAMERA_ORBIT');
       this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
@@ -3285,6 +3296,10 @@ export class LandGame {
       this.down = [e.clientX, e.clientY, e.button];
     });
     addEventListener('mouseup', e => {
+      if (this.setupDrag) {
+        finishSetupDrag(this, e);
+        return;
+      }
       if (e.button === 1) this.midPan = false;
       if (this.controlsLocked) {
         this.down = null;
@@ -3904,12 +3919,16 @@ export class LandGame {
     this.linkedPresentation?.paint();
     this.pauseShell?.update();
     const fogged = this.setup.fog !== false && !this.reveal && !this.tacticalCinematics?.on;
-    if (fogged) this.paintLiveFog(real);
+    if (fogged && this.setupPhase) paintSetupFog(this);
+    else if (fogged) this.paintLiveFog(real);
     if ((this.hudTimer -= real) <= 0) {
       this.hudTimer = 0.25;
       this.ui.refresh();
       if (fogged) {
-        w.updateSight(this.me);
+        if (this.setupPhase) {
+          for (const unit of w.units)
+            unit.seen = w.ally(unit.side, this.me) || (!unit.cloaked && setupVisible(this, this.me, unit.x, unit.y));
+        } else w.updateSight(this.me);
         for (const u of w.units) u.holder.visible = u.seen && !u.inside && !u.scriptHidden && !u.netHidden;
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;
       } else {
@@ -3966,6 +3985,7 @@ export class LandGame {
     stepCutsceneSkip(this);
     this.tacticalCinematics?.paint();
     this.fogFade();
+    if (this.setupDrag) previewSetupDrag(this);
     this.drawMarks();
     planetClock.value += dt;
     if (dt > 0 && (this.trailTimer = (this.trailTimer || 0) - real) <= 0) {

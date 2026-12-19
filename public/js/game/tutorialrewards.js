@@ -321,51 +321,58 @@ function flashPlanet(game, planet, kind, slot, tag = '', persistent = false) {
   if (!targets.has(planet.index)) targets.set(planet.index, new Map());
   const controls = targets.get(planet.index);
   const target = kind === 'FLEET' ? slot : kind === 'WEATHER' ? 'PLANET_VALUE' : kind;
-  controls.set(target, 0);
-  if (kind === 'BASE_BARS') controls.set('GROUND_BAR', 0);
+  const pulse = () => ({ remaining: 0.5, count: 3, brightness: 255 });
+  controls.set(target, pulse());
+  if (kind === 'BASE_BARS') controls.set('GROUND_BAR', pulse());
   game.namesIn = 0;
   tutorialFx(game).pointAt({ at: planetPoint(game, planet, kind, slot), ...cursor });
 }
 
 export function stepPlanetControlFlashes(game, seconds) {
   if (!game.planetControlFlashes?.size) return;
+  const delta = Math.fround(seconds);
   for (const [planet, controls] of game.planetControlFlashes) {
-    for (const [target, elapsed] of controls) {
-      const time = elapsed + seconds;
-      if (time >= 1.5) controls.delete(target);
-      else controls.set(target, time);
+    for (const [target, pulse] of controls) {
+      // The planet update list includes the victim icon but skips the smuggler icon.
+      if (target === 'SMUGGLER') continue;
+      game.namesIn = 0;
+      pulse.remaining = Math.fround(pulse.remaining - delta);
+      if (pulse.remaining <= 0) {
+        if (--pulse.count === 0) {
+          controls.delete(target);
+          continue;
+        }
+        pulse.remaining = Math.fround(pulse.remaining + 0.5);
+      }
+      if (pulse.remaining > 0) pulse.brightness = Math.trunc(Math.fround(pulse.remaining * 255) * 2);
     }
     if (!controls.size) game.planetControlFlashes.delete(planet);
   }
-  game.namesIn = 0;
 }
 
-export function drawPlanetFlash(context, elapsed, draw) {
-  if (elapsed === undefined) return;
+export function drawPlanetFlash(context, pulse, draw) {
+  if (!pulse?.remaining) return;
   context.save();
   context.globalCompositeOperation = 'lighter';
-  context.globalAlpha *= Math.floor(255 * (1 - (elapsed % 0.5) * 2)) / 255;
+  context.globalAlpha *= pulse.brightness / 255;
   draw();
   context.restore();
 }
 
 function planetPoint(game, planet, kind, slot) {
-  const locate = spots => {
-    const spot = spots?.find(candidate => candidate.p === planet.index && (kind !== 'FLEET' || candidate.displaySlot === slot));
-    return spot ? [spot.x, spot.y] : null;
-  };
   return () => {
-    if (kind === 'FLEET') return locate(game.lastSpots);
-    if (kind === 'TROOPS') return locate(game.lastSurfaceSpots);
-    if (kind === 'ABILITY_SLOT') return locate(game.lastSpecialSpots);
-    if (['PRODUCTION', 'SMUGGLER', 'SMUGGLED'].includes(kind)) {
-      const icon = game.statusLocations?.find(item => item.planet === planet.index && item.kind === kind);
-      return icon ? [icon.x, icon.y] : null;
-    }
-    const offset = kind === 'BASE_BARS' ? game.baseBarOffset : kind === 'PLANET_NAME' ? game.nameStyle?.offset : game.valueStyle?.offset;
-    if (!offset) return null;
-    const point = game.overlayPoint(planet.pos, offset[0], offset[1]);
-    return point ? [point.x, point.y] : null;
+    // The old level bars never receive a screen position. The visible pips are separate.
+    if (kind === 'BASE_BARS') return [0, 0];
+    const stored = game.planetControlPositions?.get(planet.index);
+    if (['PRODUCTION', 'SMUGGLER', 'SMUGGLED', 'ABILITY_SLOT'].includes(kind)) return stored?.[kind] || [0, 0];
+    if (kind === 'PLANET_VALUE' || kind === 'WEATHER') return stored?.PLANET_VALUE || [0, 0];
+    let point;
+    if (kind === 'FLEET') {
+      point = game.lastSpots?.find(candidate => candidate.p === planet.index && candidate.displaySlot === slot);
+      point ||= game.fleetPoint(planet, slot);
+    } else if (kind === 'TROOPS') point = game.overlayPoint(planet.pos, 0, game.groundComp.offset[1]);
+    else point = game.overlayPoint(planet.pos, game.nameStyle.offset[0], 0);
+    return point ? [Math.trunc(point.x), Math.trunc(point.y)] : null;
   };
 }
 

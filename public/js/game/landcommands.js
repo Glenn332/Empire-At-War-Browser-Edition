@@ -1,4 +1,4 @@
-import { readyForLandBattle } from './landsetup.js';
+import { readyForLandBattle, moveSetupGroup } from './landsetup.js';
 import { db } from '../gamedata.js';
 import { bombingRun, garrison, ungarrison, orbitalBombard, canExit } from './landbase.js';
 import { PICKS_UNIT, SILENT } from './landabilities.js';
@@ -10,6 +10,10 @@ export function executeLand(game, side, cmd) {
   const w = game.world;
   if (cmd.c === 'tutorialInput') {
     if (game.tacticalStory?.hearsOrdersOf(w.sidePlayers[side])) game.tacticalStory.command(w, cmd);
+    return {};
+  }
+  if (cmd.c === 'setupMove') {
+    moveSetupGroup(game, side, cmd);
     return {};
   }
   if (cmd.c === 'endSetup') {

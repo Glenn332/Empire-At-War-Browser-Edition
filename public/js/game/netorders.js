@@ -101,6 +101,8 @@ function tacticalOrder(command, land) {
     return true;
   }
   switch (command.c) {
+    case 'setupMove':
+      return !!land && Number.isSafeInteger(command.q) && [command.x, command.y, command.h].every(Number.isFinite);
     case 'endSetup':
       return !!land;
     case 'tutorialInput':

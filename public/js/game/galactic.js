@@ -1282,6 +1282,7 @@ export class GalacticGame {
       return {
         textures,
         flash: c?.val('Flash_Texture_Name').trim().split(/\s+/)[0],
+        icon: c?.val('Icon_Texture_Name').trim().split(/\s+/)[0],
         over: c?.val('Mouse_Over_Texture_Name').trim().split(/\s+/).filter(Boolean)[0] || '',
         offset: pair(c, 'Offset', [3, 5]),
         size: pair(c, 'Size', [0.75, 0]),
@@ -1291,7 +1292,13 @@ export class GalacticGame {
     const fleet = comps?.get('G_PLANET_FLEET'),
       name = comps?.get('G_PLANET_NAME'),
       ring = comps?.get('G_PLANET_RING');
+    const labelFlash = control => ({
+      textOnly: control?.val('Type').trim().toUpperCase() === 'TEXT',
+      flash: control?.val('Flash_Texture_Name').trim().split(/\s+/)[0],
+      icon: control?.val('Icon_Texture_Name').trim().split(/\s+/)[0]
+    });
     this.nameStyle = {
+      ...labelFlash(name),
       font: name?.val('Font_Name') || 'EmpireAtWar-Bold',
       fonts:
         name
@@ -1331,6 +1338,7 @@ export class GalacticGame {
     };
     const value = comps?.get('G_PLANET_VALUE');
     this.valueStyle = {
+      ...labelFlash(value),
       font: value?.val('Font_Name') || 'EmpireAtWar-Medium',
       pt: value?.num('Font_Point_Size', 6) ?? 6,
       offset: pair(value, 'Offset', [30, -11]),
@@ -1388,8 +1396,8 @@ export class GalacticGame {
       hunter: icon('G_BOUNTY_HUNTER'),
       corruption: icon('G_CORRUPTION_ICON')
     };
-    // The two old level bars stay hidden in this layout. Their cursor still uses the first bar.
-    this.baseBarOffset = pair(comps?.get('G_SPACE_LEVEL'), 'Default_Offset', null);
+
+    this.planetControlPositions = new Map();
     this.pipStyles = ['G_SPACE_LEVEL_PIPS', 'G_GROUND_LEVEL_PIPS'].map(n => {
       const c = comps?.get(n);
       return {
@@ -1551,6 +1559,7 @@ export class GalacticGame {
     };
     put(bg, name, col, halfW - bg.width / 2, halfH - bg.height / 2, bg.width, bg.height);
     if (portrait) put(portrait, icon, null, halfW - w / 2, halfH - h / 2 + dy, w, h);
+    cv.foreground = { portrait, shift: dy * zoom, scale: own * zoom };
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
     if (badge) {
       const bw = badge.width * own,
@@ -1725,19 +1734,16 @@ export class GalacticGame {
     return cv;
   }
 
+  fleetPoint(planet, slot, scale = this.overlayScale()) {
+    const side = (innerWidth / innerHeight >= 1.75 && this.fleetComp.wide) || this.fleetComp.side;
+    return this.overlayPoint(planet.pos, slot === 0 ? -side[0] : slot === 2 ? side[0] : 0, slot === 1 ? this.fleetComp.offset[1] : side[1], scale);
+  }
+
   stackSpots(ui = this.overlayScale()) {
-    const out = [],
-      g = this.galaxy,
-      side = (innerWidth / innerHeight >= 1.75 && this.fleetComp.wide) || this.fleetComp.side;
+    const out = [], g = this.galaxy;
     const { spots: placed } = orbitPanes(g, this.me);
     for (const spot of placed) {
-      const slot = spot.displaySlot;
-      const point = this.overlayPoint(
-        g.planets[spot.p].pos,
-        slot === 0 ? -side[0] : slot === 2 ? side[0] : 0,
-        slot === 1 ? this.fleetComp.offset[1] : side[1],
-        ui
-      );
+      const point = this.fleetPoint(g.planets[spot.p], spot.displaySlot, ui);
       if (point) out.push({ ...spot, ...point });
     }
     const occupiedByPlanet = new Map();
@@ -1755,12 +1761,7 @@ export class GalacticGame {
         const occupied = occupiedByPlanet.get(p.index) || new Set();
         for (let slot = 0; slot < 3; slot++)
           if (!occupied.has(slot)) {
-            const point = this.overlayPoint(
-              p.pos,
-              slot === 0 ? -side[0] : slot === 2 ? side[0] : 0,
-              slot === 1 ? this.fleetComp.offset[1] : side[1],
-              ui
-            );
+            const point = this.fleetPoint(p, slot, ui);
             if (point) out.push({ f: null, p: p.index, slot, displaySlot: slot, ...point });
           }
       }
@@ -4946,10 +4947,10 @@ export class GalacticGame {
       const cx = x + (img.width * z) / 2;
       x += img.width * z;
       ctx.drawImage(img, cx - (img.width * z) / 2, y - (img.height * z) / 2, img.width * z, img.height * z);
-      if (item.kind && this.planetControlFlashes) {
-        this.statusLocations.push({ planet: p.index, kind: item.kind, x: cx / ratio, y: y / ratio });
-        const elapsed = this.planetControlFlashes.get(p.index)?.get(item.kind);
-        if (elapsed !== undefined) this.flashIcon(ctx, elapsed, img, item.flash, cx, y, z);
+      if (item.kind) {
+        this.rememberControl(p.index, item.kind, cx / ratio, y / ratio);
+        const pulse = this.planetControlFlashes?.get(p.index)?.get(item.kind);
+        if (pulse) this.flashIcon(ctx, pulse, img, item.flash, cx, y, z, scale * ratio);
       }
       if (item.corruption !== undefined)
         (this.nextIcons ||= []).push({
@@ -5114,22 +5115,35 @@ export class GalacticGame {
     return false;
   }
 
-  flashIcon(context, elapsed, image, texture, x, y, scale) {
-    drawPlanetFlash(context, elapsed, () => {
-      const overlay = (texture && this.tinted(texture, [1, 1, 1])) || image;
+  rememberControl(index, kind, x, y) {
+    const positions = (this.planetControlPositions ||= new Map());
+    if (!positions.has(index)) positions.set(index, {});
+    const point = (positions.get(index)[kind] ||= [0, 0]);
+    point[0] = Math.trunc(x);
+    point[1] = Math.trunc(y);
+  }
+
+  flashIcon(context, pulse, image, texture, x, y, scale, textureScale) {
+    const overlay = texture ? this.tinted(texture, [1, 1, 1]) : image;
+    if (!overlay) return;
+    if (texture) scale = textureScale;
+    drawPlanetFlash(context, pulse, () => {
       const width = overlay.width * scale;
       const height = overlay.height * scale;
       context.drawImage(overlay, x - width / 2, y - height / 2, width, height);
     });
   }
 
-  flashLabel(context, elapsed, text, face, style, x, y, ratio) {
-    drawPlanetFlash(context, elapsed, () => {
-      if (!this.drawNameGlyphs(context, text, face, style, [1, 1, 1], x, y, ratio)) {
-        context.fillStyle = '#fff';
-        context.fillText(text, x, y);
-      }
-    });
+  flashPlanetLabel(context, pulse, text, face, style, ink, x, y, ratio, scale) {
+    // A TextButton flashes the icon only. A Text control repeats its normal glyphs additively.
+    if (!style.textOnly) {
+      this.flashIcon(context, pulse, style.icon && this.tinted(style.icon, [1, 1, 1]), style.flash, x, y, scale * style.scale, scale);
+    } else if (pulse.remaining) {
+      context.save();
+      context.globalCompositeOperation = 'lighter';
+      if (!this.drawNameGlyphs(context, text, face, style, ink, x, y, ratio)) context.fillText(text, x, y);
+      context.restore();
+    }
   }
 
   drawNames(zoom) {
@@ -5143,7 +5157,6 @@ export class GalacticGame {
     this.lastSpots = [];
     this.lastSurfaceSpots = [];
     this.nameHits = [];
-    if (this.planetControlFlashes) this.statusLocations = [];
     if (!alpha) return;
     const scale = this.overlayScale(),
       ui = scale * r;
@@ -5193,7 +5206,7 @@ export class GalacticGame {
       }
       const flashes = this.planetControlFlashes?.get(i);
       if (flashes?.has('PLANET_NAME'))
-        this.flashLabel(x, flashes.get('PLANET_NAME'), pv.name.toUpperCase(), s.fonts[level] || s.font, s, px, py, r);
+        this.flashPlanetLabel(x, flashes.get('PLANET_NAME'), pv.name.toUpperCase(), s.fonts[level] || s.font, s, ink, px, py, r, ui);
       x.textAlign = 'left';
       {
         const h = s.pt * 1.6 * ui * s.scale,
@@ -5213,14 +5226,16 @@ export class GalacticGame {
           }
           x.fillText(text, vx, vy);
         }
-        if (flashes?.has('PLANET_VALUE')) this.flashLabel(x, flashes.get('PLANET_VALUE'), text, s.font, s, vx, vy, r);
+        if (flashes?.has('PLANET_VALUE'))
+          this.flashPlanetLabel(x, flashes.get('PLANET_VALUE'), text, s.font, s, ink, vx, vy, r, ui);
+        this.rememberControl(i, 'PLANET_VALUE', vx / r, vy / r);
       }
       if (v?.discovered && this.filters & 2) this.drawPips(x, p, v, col, point, scale, r);
       if (v?.discovered) this.drawCorruption(x, p, point, scale, r, v);
       if (v?.discovered && this.filters & 4) this.drawPlanetStatus(x, p, point, scale, r);
     });
     this.orbitIndex = null;
-    const put = (units, owner, comp, sx, sy, empty = false, fleet = null, flashKey = fleet, elapsed = undefined) => {
+    const put = (units, owner, comp, sx, sy, empty = false, fleet = null, flashKey = fleet, pulse = undefined) => {
       const badge =
         comp === this.fleetComp && units.length
           ? units.every(u => strategicStealth(u, owner))
@@ -5235,7 +5250,10 @@ export class GalacticGame {
         before = x.globalAlpha;
       x.globalAlpha = before * fade;
       x.drawImage(img, Math.round(sx * r - img.width / 2), Math.round(sy * r - img.height / 2));
-      if (elapsed !== undefined) this.flashIcon(x, elapsed, img, comp.flash, sx * r, sy * r, comp.flash ? ui * comp.scale : 1);
+      if (pulse) {
+        const { portrait, shift, scale } = img.foreground;
+        this.flashIcon(x, pulse, portrait, comp.flash, sx * r, sy * r + shift, scale, ui);
+      }
       x.globalAlpha = before;
     };
     this.lastSpots = this.stackSpots(scale);
@@ -5271,8 +5289,10 @@ export class GalacticGame {
         frame = this.tinted(hover && c.over ? c.over : c.textures[0], [1, 1, 1]),
         z = ui * c.scale;
       if (frame) x.drawImage(frame, s.x * r - (frame.width * z) / 2, s.y * r - (frame.height * z) / 2, frame.width * z, frame.height * z);
-      const elapsed = this.planetControlFlashes?.get(s.p)?.get('ABILITY_SLOT');
-      if (frame && elapsed !== undefined) this.flashIcon(x, elapsed, frame, c.flash, s.x * r, s.y * r, z);
+      this.rememberControl(s.p, 'ABILITY_SLOT', s.x, s.y);
+      const pulse = this.planetControlFlashes?.get(s.p)?.get('ABILITY_SLOT');
+      if (pulse && (c.icon || c.flash))
+        this.flashIcon(x, pulse, c.icon && this.tinted(c.icon, [1, 1, 1]), c.flash, s.x * r, s.y * r, z, ui);
       x.font = `${6 * 1.6 * ui}px ${fontFamily('EmpireAtWar-Medium')}`;
       x.textBaseline = 'middle';
       x.textAlign = 'right';

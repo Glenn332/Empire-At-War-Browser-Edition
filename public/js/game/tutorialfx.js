@@ -125,8 +125,10 @@ export class TutorialFx {
         const r = a.el.getBoundingClientRect();
         if (r.width || r.height) p = [r.left + r.width / 2, r.top + r.height / 2];
       } else if (a.at) p = a.at();
-      else if (a.planet)
-        p = this.game.overlayPoint?.(a.planet.pos) && [this.game.overlayPoint(a.planet.pos).x, this.game.overlayPoint(a.planet.pos).y];
+      else if (a.planet) {
+        const point = this.game.overlayPoint?.(a.planet.pos);
+        if (point) p = [Math.trunc(point.x), Math.trunc(point.y)];
+      }
       a.inst.root.visible = !!p;
       if (!p) continue;
       const [x, y] = this.gui(p[0], p[1]);

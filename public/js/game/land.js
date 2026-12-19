@@ -3502,6 +3502,24 @@ export class LandWorld {
     return out.set(u.x + (r.x * c - r.y * sn) * s, u.y + (r.x * sn + r.y * c) * s, u.z + r.z * s);
   }
 
+  alignToGround(holder, position, length, width, yaw) {
+    const { x, y, z, heading } = position;
+    const cosine = Math.cos(heading), sine = Math.sin(heading);
+    const forward = length / 2, lateral = width / 2;
+    const terrain = this.terrain;
+    const rise = forward > 0
+      ? heightAt(terrain, x + cosine * forward, y + sine * forward) - heightAt(terrain, x - cosine * forward, y - sine * forward)
+      : 0;
+    const bank = lateral > 0
+      ? heightAt(terrain, x - sine * lateral, y + cosine * lateral) - heightAt(terrain, x + sine * lateral, y - cosine * lateral)
+      : 0;
+    const slope = forward > 0 ? rise / length : 0;
+    const crossSlope = lateral > 0 ? bank / width : 0;
+    _up.set(-(slope * cosine - crossSlope * sine), -(slope * sine + crossSlope * cosine), 1).normalize();
+    holder.quaternion.copy(_tilt.setFromUnitVectors(_Z, _up)).multiply(_turn.setFromAxisAngle(_Z, yaw + Math.PI / 2));
+    holder.position.z = z + Math.abs(rise) / 5;
+  }
+
   show(u, dt) {
     const l = this.look;
     const L = u.speed > 0 && !u.structure ? (u.loco ??= this.locoOf(u)) : null,
@@ -3515,20 +3533,8 @@ export class LandWorld {
       u.lagDt = (u.lagDt || 0) + dt;
       return;
     }
-    if (L && (L.len > 0 || L.wid > 0) && !u.foot && !u.flies && !u.flight && u.scriptZ === undefined) {
-      const c = Math.cos(u.heading),
-        sn = Math.sin(u.heading),
-        a = L.len / 2,
-        b = L.wid / 2,
-        t = this.terrain;
-      const fz = a > 0 ? heightAt(t, u.x + c * a, u.y + sn * a) - heightAt(t, u.x - c * a, u.y - sn * a) : 0;
-      const sz = b > 0 ? heightAt(t, u.x - sn * b, u.y + c * b) - heightAt(t, u.x + sn * b, u.y - c * b) : 0;
-      const gx = a > 0 ? fz / (2 * a) : 0,
-        gy = b > 0 ? sz / (2 * b) : 0;
-      _up.set(-(gx * c - gy * sn), -(gx * sn + gy * c), 1).normalize();
-      u.holder.quaternion.copy(_tilt.setFromUnitVectors(_Z, _up)).multiply(_turn.setFromAxisAngle(_Z, yaw + Math.PI / 2));
-      u.holder.position.z = u.z + Math.abs(fz) / 5;
-    }
+    if (L && (L.len > 0 || L.wid > 0) && !u.foot && !u.flies && !u.flight && u.scriptZ === undefined)
+      this.alignToGround(u.holder, u, L.len, L.wid, yaw);
     if (this.interp) {
       if (!u.inPose) {
         u.inPose = true;
@@ -7886,7 +7892,7 @@ export class LandWorld {
     );
   }
 
-  teamOf(q) {
+  teamOf(q, keepPositions = false) {
     if (q.box !== undefined) return q.box;
     const m = q.members;
     if (!m.length || q.forming) return null;
@@ -7926,6 +7932,10 @@ export class LandWorld {
       hs: 0
     });
     this.layout(q, box, box.heading);
+    if (keepPositions) {
+      this.teamExtent(q);
+      return box;
+    }
     const c = Math.cos(box.heading),
       s = Math.sin(box.heading);
     for (const u of m)

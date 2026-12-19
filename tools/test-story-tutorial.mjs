@@ -71,7 +71,7 @@ assert.deepEqual(fired, ['Quiet', 'Follow']);
 
 const signals = [];
 const tacticalStory = { generic: name => signals.push(name) };
-const land = { world: {}, players: [{ human: true }, { human: true }, { human: false }], tacticalStory };
+const land = { world: { units: [], points: [], terrain: { size: 31 } }, players: [{ human: true }, { human: true }, { human: false }], tacticalStory };
 startLandSetup(land);
 assert.equal(land.setupPhase, undefined);
 startLandSetup(land, { setupPhase: { ready: [], remaining: null } });
@@ -166,21 +166,41 @@ assert.deepEqual(arrows[0].at(), [41, 35]);
 assert.equal(arrows[0].tag, 'Target');
 flash('FLASH_BASE_BARS', '', '', '0');
 assert.equal(arrows.at(-1).persistent, true);
+assert.deepEqual(arrows.at(-1).at(), [0, 0]);
 assert.deepEqual([...galaxy.planetControlFlashes.get(0).keys()], [2, 'BASE_BARS', 'GROUND_BAR']);
 flash('FLASH_WEATHER');
 assert.ok(galaxy.planetControlFlashes.get(0).has('PLANET_VALUE'));
-for (const kind of ['PRODUCTION', 'SMUGGLER', 'SMUGGLED']) {
+for (const kind of ['PRODUCTION', 'SMUGGLER', 'SMUGGLED', 'ABILITY_SLOT']) {
   flash('FLASH_' + kind);
-  galaxy.statusLocations = [{ planet: 0, kind, x: 5, y: 6 }];
+  assert.deepEqual(arrows.at(-1).at(), [0, 0]);
+  galaxy.rememberControl(0, kind, 5.85, 6.99);
   assert.deepEqual(arrows.at(-1).at(), [5, 6]);
 }
 const context = { save() {}, restore() {}, globalAlpha: 1 };
-drawPlanetFlash(context, 0.75, () => {
+assert.deepEqual(arrows[2].at(), [0, 0]);
+galaxy.rememberControl(0, 'PLANET_VALUE', 37.9, 51.8);
+assert.deepEqual(arrows[2].at(), [37, 51]);
+stepPlanetControlFlashes(galaxy, 0.75);
+const controls = galaxy.planetControlFlashes.get(0);
+assert.deepEqual(controls.get(2), { remaining: 0.25, count: 2, brightness: 127 });
+drawPlanetFlash(context, controls.get(2), () => {
   assert.equal(context.globalCompositeOperation, 'lighter');
   assert.equal(context.globalAlpha, 127 / 255);
 });
-stepPlanetControlFlashes(galaxy, 1.5);
-assert.equal(galaxy.planetControlFlashes.size, 0);
+const layers = [];
+const portrait = { width: 20, height: 24 };
+const explicit = { width: 6, height: 8 };
+const canvas = { ...context, globalAlpha: 1, drawImage: (...args) => layers.push(args) };
+galaxy.tinted = () => explicit;
+galaxy.flashIcon(canvas, controls.get(2), portrait, '', 50, 60, 0.75, 2);
+galaxy.flashIcon(canvas, controls.get(2), portrait, 'custom.tga', 50, 60, 0.75, 2);
+galaxy.flashPlanetLabel(canvas, controls.get('PLANET_VALUE'), '150', '', { textOnly: false }, [], 0, 0, 1, 1);
+assert.deepEqual(layers, [[portrait, 42.5, 51, 15, 18], [explicit, 44, 52, 12, 16]]);
+stepPlanetControlFlashes(galaxy, 0.25);
+assert.equal(controls.get(2).brightness, 255);
+stepPlanetControlFlashes(galaxy, 0.5);
+assert.deepEqual([...controls.keys()], ['SMUGGLER']);
+assert.equal(controls.get('SMUGGLER').remaining, 0.5);
 arrows.length = 0;
 run('DUAL_FLASH', '2', '0.5');
 run('FLASH_GUI', 'First');
@@ -204,4 +224,103 @@ effects.hideArrow('Exact');
 assert.equal(effects.arrows[0].tag, 'exact');
 effects.leaveMode();
 assert.equal(effects.arrows.length, 1);
+
+// Exercise the actual map, company grouping, terrain and model bounds with setup switched on.
+const THREE = await import('../public/vendor/three/build/three.module.js');
+const { LandWorld } = await import('../public/js/game/land.js');
+const { loadMap } = await import('../public/js/ted.js');
+const { setupVisible, previewSetupDrag, beginSetupDrag, finishSetupDrag, paintSetupFog } = await import('../public/js/game/landsetup.js');
+const map = await loadMap('_Land_Planet_Bestine_02.ted');
+const world = new LandWorld(map, new THREE.Scene(), { factions: ['Empire', 'Rebel'] });
+world.fixed = true;
+const squad = await world.spawn('Imperial_Stormtrooper_Squad', 2730, 990, 0, 0);
+const deployment = {
+  world, map, terrain: world.terrain, players: [{ human: true }, { human: true }], me: 0,
+  ui: { mouse: { x: 630, y: 600 } }, menus: {}, unitAt: () => squad.members[1],
+  groundAt: (x, y) => ({ x, y }), command: order => executeLand(deployment, 0, order)
+};
+const original = db.constants.bool;
+db.constants.bool = function(name, fallback) {
+  return name === 'SetupPhaseEnabled' || original.call(this, name, fallback);
+};
+try {
+  startLandSetup(deployment);
+} finally {
+  db.constants.bool = original;
+}
+paintSetupFog(deployment);
+const first = squad.members[0];
+const origin = { x: first.x, y: first.y };
+const deploy = { c: 'setupMove', q: squad.id, x: first.x + 30, y: first.y, h: 0 };
+assert.ok(acceptsOrder(lock, 0, deploy));
+assert.ok(!acceptsOrder(lock, 0, { ...deploy, h: NaN }));
+assert.ok(!acceptsOrder({ ...lock, game: {} }, 0, deploy));
+executeLand(deployment, 1, deploy);
+assert.equal(first.x, origin.x);
+assert.ok(setupVisible(deployment, 0, deploy.x, deploy.y));
+assert.ok(!setupVisible(deployment, 0, 0, 0));
+const startDrag = button => beginSetupDrag(deployment, { button, clientX: 600, clientY: 600 });
+const release = button => finishSetupDrag(deployment, { button, clientX: deployment.ui.mouse.x, clientY: deployment.ui.mouse.y });
+startDrag(0);
+assert.equal(deployment.setupDrag.group.members.length, 18);
+assert.equal(world.squads.length, 2);
+previewSetupDrag(deployment);
+assert.equal(deployment.setupDrag.valid, true);
+assert.equal(first.x, origin.x);
+assert.equal(first.holder.position.x, deploy.x);
+release(0);
+assert.equal(first.x, deploy.x);
+assert.equal(first.y, origin.y);
+const second = squad.members[1];
+const third = squad.members[2];
+assert.ok(second.x < first.x && second.y > first.y && third.x < first.x && third.y < first.y);
+startDrag(2);
+deployment.ui.mouse = { x: 600, y: 630 };
+previewSetupDrag(deployment);
+release(2);
+assert.equal(first.heading, Math.PI / 2);
+assert.equal(first.x, deploy.x);
+assert.equal(first.y, origin.y);
+assert.ok(second.x < first.x && second.y < first.y && third.x > first.x && third.y < first.y);
+const afterTurn = world.units.map(unit => [unit.x, unit.y, unit.heading]);
+const savedArea = structuredClone(deployment.setupPhase.area);
+startDrag(0);
+deployment.ui.mouse = { x: 1200, y: 600 };
+previewSetupDrag(deployment);
+assert.equal(deployment.setupDrag.valid, false);
+assert.equal(world.skin(first).tint.x, 200 / 255);
+release(0);
+assert.equal(first.holder.position.x, first.x);
+assert.equal(world.skin(first).tint.w, 0);
+assert.deepEqual(world.units.map(unit => [unit.x, unit.y, unit.heading]), afterTurn);
+assert.deepEqual(deployment.setupPhase.area, savedArea);
+const restoredDeployment = { ...deployment, setupVisibility: null };
+startLandSetup(restoredDeployment, { setupPhase: { area: savedArea, ready: [1], remaining: 3 } });
+assert.equal(setupVisible(restoredDeployment, 0, first.x, first.y), true);
+assert.equal(restoredDeployment.setupPhase.ready.has(1), true);
+const contested = {
+  world: { campaignSides: { attacker: 0, defender: 1 } },
+  setupPhase: { area: { ...savedArea, circles: [
+    { side: 0, x: first.x, y: first.y, radius: 300 },
+    { side: 1, x: first.x, y: first.y, radius: 40, prevention: 90 }
+  ] } }
+};
+assert.equal(setupVisible(contested, 0, first.x, first.y), false);
+assert.equal(setupVisible(contested, 1, first.x, first.y), true);
+assert.equal(setupVisible(contested, 0, first.x + 65, first.y), false);
+assert.equal(setupVisible(contested, 0, first.x + 130, first.y), true);
+const blocker = await world.spawn('General_Veers_Team', first.x, first.y, 0, 1);
+blocker.members[0].x = first.x;
+blocker.members[0].y = first.y;
+startDrag(0);
+deployment.ui.mouse = { x: 601, y: 600 };
+previewSetupDrag(deployment);
+assert.equal(deployment.setupDrag.valid, false);
+release(0);
+assert.equal(first.x, deploy.x);
+executeLand(deployment, 0, { c: 'endSetup' });
+stepLandSetup(deployment, 5);
+executeLand(deployment, 0, { ...deploy, x: first.x - 50 });
+world.tickTeams(0.04);
+assert.deepEqual(world.units.slice(0, afterTurn.length).map(unit => [unit.x, unit.y, unit.heading]), afterTurn);
 console.log('Tutorial signals, setup, planet flashes and inactivity passed');
