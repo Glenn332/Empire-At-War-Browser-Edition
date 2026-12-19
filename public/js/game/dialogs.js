@@ -1121,6 +1121,12 @@ export async function openDialog(
             lastColor = color;
             if (!f.bitmap) {
               styleText(d, f);
+              // A gradient only paints inside the control rectangle, which can be shorter than the title.
+              // Explicit text colours replace it and let the full line draw beyond that rectangle.
+              if (color) {
+                d.style.backgroundImage = 'none';
+                d.style.color = color;
+              }
               d.textContent = dialogStaticText(value);
               const ctx = document.createElement('canvas').getContext('2d');
               ctx.font = `${f.bold ? 'bold ' : ''}${f.px * f.metricScale}px ${f.family || 'Arial'}`;
