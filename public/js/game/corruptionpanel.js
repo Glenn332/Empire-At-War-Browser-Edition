@@ -5,6 +5,7 @@ import { GalacticEncyclopedia } from './galacticencyclopedia.js';
 import { requirements, corrupted } from './galacticcorruption.js';
 import { dialogFontPixels } from './dialogtext.js';
 import { loadComponentFont } from '../nativefont.js';
+import { fontFamily } from '../fonts.js';
 import { capturePlanet, CORRUPTION_PICTURE } from './planetinfo.js';
 
 const css = url => (url ? `url("${url}")` : 'none');
@@ -16,12 +17,28 @@ const LETTERS = ['a', 'b', 'c'];
 
 export const loadCorruptionAssets = () => loadNativePanelAssets('corruption_shell', 'i_corrupt_choice.alo');
 
-function wrap(text, width, font) {
+let measureContext = null;
+function textMeasurer(font, pixels) {
+  if (font) return text => font.measure(text);
+  if (typeof document !== 'undefined') {
+    measureContext ||= document.createElement('canvas').getContext?.('2d') || null;
+    if (measureContext) {
+      const spec = `700 ${pixels}px ${fontFamily('Arial')}`;
+      return text => {
+        measureContext.font = spec;
+        return measureContext.measureText(text).width;
+      };
+    }
+  }
+  return text => text.length * pixels * 0.5;
+}
+
+function wrap(text, width, measure) {
   const out = [];
   let line = '';
   for (const word of String(text).split(/\s+/)) {
     const next = line ? line + ' ' + word : word;
-    if (line && font.measure(next) > width) {
+    if (line && measure(next) > width) {
       out.push(line);
       line = word;
     } else line = next;
@@ -121,7 +138,7 @@ export class CorruptionPanel extends NativePanel {
     if (this.open || this.game.battle || this.game.baseLayout?.open || this.game.marketPanel?.open) return false;
     this.wrapFont = await loadComponentFont('Arial', dialogFontPixels(768, 7));
     this.wrapFont8 = await loadComponentFont('Arial', dialogFontPixels(768, 8));
-    if (!this.wrapFont || this.open) return false;
+    if (this.open) return false;
     this.open = true;
     this.state = { actor, planet, choices, info };
     this.root.hidden = this.blocker.hidden = false;
@@ -171,14 +188,13 @@ export class CorruptionPanel extends NativePanel {
       benefits = list('Corruption_Choice_Benefit'),
       marks = list('Corruption_Mission_Requirement_Icon_Name');
     this.setText(this.title, db.t(info ? 'TEXT_PLANETARY_CORRUPTION_INFO' : 'TEXT_CORRUPTION_TITLE'));
-    const need =
-      info && this.wrapFont8
-        ? wrap(
-            db.t('TEXT_CORRUPTION_REQUIRED'),
-            this.comps.get('CORRUPT_PLANET_DEFILER_00')?.val('Size').trim().split(/\s+/).map(Number)[1] || 252,
-            this.wrapFont8
-          )
-        : [];
+    const need = info
+      ? wrap(
+          db.t('TEXT_CORRUPTION_REQUIRED'),
+          this.comps.get('CORRUPT_PLANET_DEFILER_00')?.val('Size').trim().split(/\s+/).map(Number)[1] || 252,
+          textMeasurer(this.wrapFont8, dialogFontPixels(768, 8))
+        )
+      : [];
     this.defiler.forEach((el, k) => {
       if (!el) return;
       const label = this.textLabels.get(el);
@@ -218,7 +234,7 @@ export class CorruptionPanel extends NativePanel {
       this.setText(column.title, db.t(names[choice.type]));
       this.setText(column.cost, `$ ${Math.round(choice.cost)}`);
       const size = this.comps.get(`CORRUPT_TEXT00${LETTERS[i].toUpperCase()}`)?.val('Size').trim().split(/\s+/).map(Number) || [1, 445];
-      const lines = wrap(db.t(benefits[choice.type]), size[1] || 445, this.wrapFont);
+      const lines = wrap(db.t(benefits[choice.type]), size[1] || 445, textMeasurer(this.wrapFont, dialogFontPixels(768, 7)));
       column.text.forEach((el, k) => this.setText(el, lines[k] || ''));
       this.setText(column.header, db.t('TEXT_CORRUPTION_REQUIREMENT'));
       let row = 0;
