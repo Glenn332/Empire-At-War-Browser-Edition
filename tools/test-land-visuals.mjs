@@ -57,6 +57,23 @@ if (!mod) {
   assert.ok(instance.alts[0].every(part => !part.visible));
 }
 
+const { LandGame } = await import('../public/js/game/landgame.js');
+const scout = new ObjType('GroundInfantry', 'MountedScout');
+scout.props.set('highlight_blob_material_name', ['Role_Mark']);
+scout.props.set('select_box_scale', ['10']);
+scout.props.set('scale_factor', ['1.5']);
+const rider = landUnit({ type: scout, side: 0, heading: 1, x: 5, y: 8 });
+const highlights = [];
+const view = { world: { units: [rider], ally: (side, player) => side === player }, me: 0, terrain: { size: 2, heights: [2, 2, 2, 2] } };
+const rings = { addHighlight: (...values) => highlights.push(values) };
+LandGame.prototype.drawHighlights.call(view, rings);
+rider.shadow = [80, 30];
+rider.heading = 2;
+LandGame.prototype.drawHighlights.call(view, rings);
+rider.side = 1;
+LandGame.prototype.drawHighlights.call(view, rings);
+assert.deepEqual(highlights, Array(2).fill(['ROLE_MARK', 5, 8, 2, 15, 0]));
+
 const template = new ObjType('GroundBuildable', 'Template');
 template.props.set('land_terrain_model_mapping', ['Desert, Sand.alo, Arctic, Ice.alo, Desert, Other.alo']);
 const variant = new ObjType('GroundBuildable', 'Variant');

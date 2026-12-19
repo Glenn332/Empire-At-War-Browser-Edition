@@ -7932,6 +7932,7 @@ export class LandWorld {
       close = T.num('Close_Enough_Angle_For_Move_Start', 0) || db.constants.num('CloseEnoughAngleForMoveStart', 180);
     const baseMax = T.num('Max_Speed', m[0].type.num('Max_Speed', 1)) * LOGIC_FPS * landSpeedFactor();
     const box = (q.box = {
+      teamType: T,
       x: m.reduce((a, u) => a + u.x, 0) / m.length,
       y: m.reduce((a, u) => a + u.y, 0) / m.length,
       heading: m[0].heading,

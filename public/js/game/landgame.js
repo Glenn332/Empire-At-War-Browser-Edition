@@ -1854,13 +1854,17 @@ export class LandGame {
           ...(fl => (fl ? { fl } : {}))(scriptFlags(q))
         })),
         // which squads each garrison spawner already has out, so a load neither forgets them nor spawns them again
-        garrisons: [...w.garrisons].map(([u, g]) => {
-          const site = w.sites.findIndex(st => st.structure === u);
+        garrisons: [...w.garrisons].map(([unit, garrison]) => {
+          const site = w.sites.findIndex(candidate => candidate.structure === unit);
           return {
-            ...(site >= 0 ? { site } : u.structure && u.mapIndex !== undefined ? { mapIndex: u.mapIndex } : { squad: live.indexOf(u.squad) }),
-            remaining: g.entries.map(entry => entry.remaining),
-            wait: r1(Math.max(0, g.timer - w.time)),
-            out: g.entries.map(e => e.out.map(group => group.map(q => live.indexOf(q)).filter(i => i >= 0)).filter(group => group.length))
+            ...(site >= 0
+              ? { site }
+              : unit.structure && unit.mapIndex !== undefined
+                ? { mapIndex: unit.mapIndex }
+                : { squad: live.indexOf(unit.squad), member: unit.squad?.members.indexOf(unit) }),
+            remaining: garrison.entries.map(entry => entry.remaining),
+            wait: r1(Math.max(0, garrison.timer - w.time)),
+            out: garrison.entries.map(entry => entry.out.map(group => group.map(squad => live.indexOf(squad)).filter(index => index >= 0)).filter(group => group.length))
           };
         }),
         unloading: w.transports
@@ -2247,16 +2251,24 @@ export class LandGame {
       if (every > 0) e.every = every;
     }
     adoptGarrisons(w);
+    const restoredSpawners = new Set();
     for (const saved of b.garrisons || []) {
       const source = saved.mapIndex !== undefined ? w.mapObjects.get(saved.mapIndex)?.[0] : squads[saved.squad];
-      const spawner = saved.site >= 0 ? w.sites[saved.site]?.structure : source?.members?.[0],
-        g = spawner && w.garrisons.get(spawner);
-      if (!g) continue;
-      g.timer = w.time + (saved.wait || 0);
-      (saved.out || []).forEach((groups, k) => {
-        if (!g.entries[k]) return;
-        if (Number.isFinite(saved.remaining?.[k])) g.entries[k].remaining = saved.remaining[k];
-        g.entries[k].out = groups.map(group => group.map(i => squads[i]).filter(Boolean)).filter(group => group.length);
+      let spawner = saved.site >= 0 ? w.sites[saved.site]?.structure : source?.members?.[saved.member ?? 0];
+      if (source && saved.squad >= 0 && saved.member === undefined) {
+        // Older saves list spawners in squad order, including members with no reinforcements.
+        spawner = source.members.find(member =>
+          !restoredSpawners.has(member) && w.garrisons.get(member)?.entries.length === saved.out?.length
+        );
+      }
+      const garrison = spawner && w.garrisons.get(spawner);
+      if (!garrison) continue;
+      restoredSpawners.add(spawner);
+      garrison.timer = w.time + (saved.wait || 0);
+      (saved.out || []).forEach((groups, index) => {
+        if (!garrison.entries[index]) return;
+        if (Number.isFinite(saved.remaining?.[index])) garrison.entries[index].remaining = saved.remaining[index];
+        garrison.entries[index].out = groups.map(group => group.map(squadIndex => squads[squadIndex]).filter(Boolean)).filter(group => group.length);
       });
     }
     this.say(`Loaded: ${this.setup.restore.name}`);
@@ -5344,17 +5356,15 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
-  // Every unit of the player's side of a type with a Highlight_Blob_Material_Name carries that mark on the ground under
-  // it, selected or not, turned with the unit, as large as its shadow blob and as flat on the ground; enemies show none,
-  // as in the original game.
+  // The role mark stays aligned to the ground and uses the individual selection size even in a team.
   drawHighlights(rings) {
-    const w = this.world,
-      me = this.me;
-    for (const u of w.units) {
-      if (u.dead || u.inside || u.seen === false || u.side < 0 || !w.ally(u.side, me) || (u.holder && !u.holder.visible)) continue;
-      const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
-      if (!name || !u.shadow) continue;
-      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y), Math.max(u.shadow[0], u.shadow[1]), u.heading || 0);
+    for (const unit of this.world.units) {
+      if (unit.dead || unit.inside || unit.seen === false || unit.side < 0 || !this.world.ally(unit.side, this.me) || unit.holder?.visible === false) continue;
+      const type = unit.type;
+      const name = (type._highlight ??= type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
+      if (!name) continue;
+      const size = (type._highlightSize ??= type.num('Select_Box_Scale', 0) * type.num('Scale_Factor', 1));
+      if (size > 0) rings.addHighlight(name, unit.x, unit.y, heightAt(this.terrain, unit.x, unit.y), size, 0);
     }
   }
 
