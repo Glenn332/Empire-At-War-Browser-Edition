@@ -18,7 +18,7 @@ import { missionAudio } from './game/tacticalmission.js';
 import { mpBattleParent } from './game/galacticmpbattle.js';
 import { startGalaxyFrame, galaxyFrameSetup } from './game/mpgalaxyframe.js';
 import { restoreFullscreen } from './pointertrap.js';
-import { warnSlowGpu } from './gpucheck.js';
+import { showGraphicsFailure, warnSlowGpu } from './gpucheck.js';
 import './touch.js';
 import * as THREE from 'three';
 import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switchLanguage } from './gamedata.js';
@@ -3778,8 +3778,10 @@ async function startMenuBattle(mapFile) {
 
 async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, load, start }) {
   // The menu dialogs work without a running battle, even when graphics initialization fails.
+  let graphicsFailure = false;
   let game = mapFile && await startMenuBattle(mapFile).catch(error => {
     console.warn('main menu battle', error);
+    graphicsFailure = /Error creating WebGL context/i.test(error?.message);
     resetPage();
     return null;
   });
@@ -3806,6 +3808,7 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
   }));
   if (!(await front.open())) return false;
   hideSplash();
+  if (graphicsFailure) showGraphicsFailure();
   if (playingDemo) {
     const cycle = db.constants.num('Demo_Attract_Map_Cycle_Delay_Seconds', 1200);
     let from = 0;

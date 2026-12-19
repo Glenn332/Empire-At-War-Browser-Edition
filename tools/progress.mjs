@@ -652,7 +652,7 @@ const GROUPS = [
       [
         'Windows app with updates',
         D,
-        'a Tauri build released through GitHub Releases by a workflow on each v tag (signed installer and latest.json updater feed); the browser asks before leaving a running battle or campaign'
+        'a Tauri build released through GitHub Releases by a workflow on each v tag (signed installer and latest.json updater feed); the browser asks before leaving a running battle or campaign. A short graphics interruption gets a second device request. If WebGL cannot start the menu battle, Retry graphics reloads the menu with the session fallback cleared. Bug reports retain the device loss reason'
       ],
       [
         'Android app',

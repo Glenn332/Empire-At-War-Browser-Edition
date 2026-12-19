@@ -1,3 +1,4 @@
+import { gpuFallbackReason } from './gpu/env.js';
 import { BUILD } from './build.js';
 import { inApp } from './platform.js';
 import { fullscreen } from './pointertrap.js';
@@ -127,7 +128,10 @@ function webglInfo() {
 
 async function webgpuAdapter(powerPreference) {
   try {
-    const adapter = await withTimeout(navigator.gpu.requestAdapter({ powerPreference }), 3000);
+    const timeout = Symbol();
+    const adapter = await withTimeout(navigator.gpu.requestAdapter({ powerPreference }).catch(error => ({ error: String(error) })), 3000, timeout);
+    if (adapter === timeout) return { error: 'Adapter request timed out' };
+    if (adapter?.error) return adapter;
     if (!adapter) return null;
     const info = adapter.info || {};
     return {
@@ -143,7 +147,7 @@ async function webgpuAdapter(powerPreference) {
   }
 }
 
-const adapterName = adapter => (adapter ? [adapter.vendor, adapter.architecture, adapter.description].filter(Boolean).join(' ') || 'unnamed' : 'none');
+const adapterName = adapter => adapter?.error || (adapter ? [adapter.vendor, adapter.architecture, adapter.description].filter(Boolean).join(' ') || 'unnamed' : 'none');
 
 async function webgpuInfo() {
   if (!navigator.gpu) return { available: false };
@@ -152,7 +156,7 @@ async function webgpuInfo() {
     available: true,
     highPerformance,
     lowPower,
-    twoGpus: !!(highPerformance && lowPower && adapterName(highPerformance) !== adapterName(lowPower))
+    twoGpus: !!(highPerformance && lowPower && !highPerformance.error && !lowPower.error && adapterName(highPerformance) !== adapterName(lowPower))
   };
 }
 
@@ -194,6 +198,7 @@ async function systemInfo() {
     },
     webgl: webglInfo(),
     webgpu: await webgpuInfo(),
+    webgpuFallback: gpuFallbackReason(),
     battery: await batteryInfo(),
     uptimeSeconds: Math.round(performance.now() / 1000)
   };
@@ -537,6 +542,7 @@ function summaryText({ created, game, system, app, content, multiplayer, picture
     `Browser: ${system.userAgent}`,
     `GPU: ${system.webgl.renderer || 'unknown'}`,
     `WebGPU: ${gpuLine(system.webgpu)}`,
+    ...(system.webgpuFallback ? [`WebGPU disabled after device loss: ${system.webgpuFallback}`] : []),
     `Power: ${powerLine(system.battery, app?.power)}`,
     `Window: ${system.window.width}x${system.window.height} at ${system.window.devicePixelRatio}x, screen ${system.screen.width}x${system.screen.height}`,
     `Game and mods: ${content.description || 'not recorded'}`,

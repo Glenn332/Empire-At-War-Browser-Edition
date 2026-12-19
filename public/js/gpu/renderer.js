@@ -274,6 +274,7 @@ export class GPURenderer {
     this.curViewport = null;
     this.target = null;
     this.losses = 0;
+    this.disposed = false;
     this.lost = false;
     this.init(device);
   }
@@ -332,19 +333,36 @@ export class GPURenderer {
       console.warn('webgpu error:', text);
     });
     device.lost.then(info => {
-      if (this.device !== device || info.reason === 'destroyed') return;
+      if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
       this.lost = true;
-      this.restore();
+      this.restore(info.message || info.reason);
     });
   }
 
-  async restore() {
-    if (++this.losses > LOSSES) return dropGPU();
-    const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
-    if (!device) return dropGPU();
-    for (const k of LAZY) delete this[k];
-    this.init(device);
+  async restore(reason) {
+    if (++this.losses > LOSSES) return dropGPU(`Repeated device loss: ${reason}`);
+    // A graphics reset can leave both APIs temporarily unavailable. Allow one more
+    // request after a quick failure, without doubling the wait for a hung adapter.
+    const started = performance.now();
+    const reopen = () => GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
+    let device = await reopen();
+    if (!device && !this.disposed && performance.now() - started < 1000) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (!this.disposed) device = await reopen();
+    }
+    if (this.disposed) {
+      device?.destroy();
+      return;
+    }
+    if (!device) return dropGPU(`Could not reopen device: ${reason}`);
+    for (const property of LAZY) delete this[property];
+    try {
+      this.init(device);
+    } catch (error) {
+      device.destroy();
+      return dropGPU(`Could not restore graphics: ${error.message}`);
+    }
     this.lost = false;
     console.warn('webgpu: graphics device started again');
   }
@@ -498,6 +516,7 @@ export class GPURenderer {
     return this.settle();
   }
   dispose() {
+    this.disposed = true;
     this.device.destroy();
     // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
     // the battle's meshes, in memory

@@ -1,3 +1,4 @@
+import { retryMenuGraphics } from './gpu/env.js';
 import { inApp } from './platform.js';
 
 // Tells the player when the game is drawn by a software renderer or a power-saving graphics chip.
@@ -55,7 +56,7 @@ function shortName(name) {
 // gl: the WebGL renderer string, webgpu: the high-performance WebGPU adapter (or null).
 export function classify(gl, webgpu) {
   const name = gl || webgpu?.name || '';
-  const software = !!webgpu?.fallback || SOFTWARE.test(gl) || (!webgpu && !gl);
+  const software = !!webgpu?.fallback || SOFTWARE.test(gl);
   const integrated = !software && !DISCRETE.test(name) && INTEGRATED.some(re => re.test(name));
   return { name, software, integrated };
 }
@@ -99,6 +100,27 @@ function noticeText(gpu) {
 
 export function showNotice(gpu) {
   const key = `${gpu.software ? 'sw' : 'igpu'}:${gpu.name}`;
+  graphicsNotice(gpu.software ? 'Graphics acceleration is off' : 'Slow graphics chip in use', noticeText(gpu), "Don't show again", () => {
+    try {
+      localStorage.setItem(HIDE_KEY, key);
+    } catch {}
+  });
+}
+
+export function showGraphicsFailure() {
+  document.getElementById('gpuNotice')?.remove();
+  graphicsNotice(
+    '3D graphics unavailable',
+    [
+      'The menu is still available. Campaigns and battles need a working graphics device.',
+      'Wait two minutes, then retry. This reloads the menu. If graphics stay unavailable, restart the ' + (inApp() ? 'app.' : 'browser.')
+    ],
+    'Retry graphics',
+    retryMenuGraphics
+  );
+}
+
+function graphicsNotice(heading, lines, actionLabel, action) {
   const box = document.createElement('div');
   box.id = 'gpuNotice';
   box.setAttribute('role', 'alert');
@@ -107,10 +129,10 @@ export function showNotice(gpu) {
     'background:rgba(12,16,22,.95);color:#e6e6e6;border:1px solid #e0453a;border-radius:4px;padding:14px 16px;' +
     'font:14px/1.45 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.6)';
   const title = document.createElement('div');
-  title.textContent = gpu.software ? 'Graphics acceleration is off' : 'Slow graphics chip in use';
+  title.textContent = heading;
   title.style.cssText = 'font-weight:600;color:#ff7a6e;margin-bottom:6px';
   box.appendChild(title);
-  for (const line of noticeText(gpu)) {
+  for (const line of lines) {
     const p = document.createElement('div');
     p.textContent = line;
     p.style.marginBottom = '4px';
@@ -118,22 +140,19 @@ export function showNotice(gpu) {
   }
   const row = document.createElement('div');
   row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:10px';
-  const button = (text, hide) => {
+  const button = (text, onClick) => {
     const b = document.createElement('button');
     b.textContent = text;
     b.style.cssText =
       'background:#22303c;color:#e6e6e6;border:1px solid #4a5a68;border-radius:3px;padding:5px 12px;cursor:pointer;font:inherit';
     b.onclick = () => {
-      if (hide)
-        try {
-          localStorage.setItem(HIDE_KEY, key);
-        } catch {}
       box.remove();
+      onClick?.();
     };
     row.appendChild(b);
   };
-  button("Don't show again", true);
-  button('OK', false);
+  button(actionLabel, action);
+  button('OK');
   box.appendChild(row);
   document.body.appendChild(box);
 }
@@ -141,7 +160,7 @@ export function showNotice(gpu) {
 export async function warnSlowGpu() {
   try {
     const gpu = await probeGpu();
-    if (!gpu.software && !gpu.integrated) return;
+    if (document.getElementById('gpuNotice') || (!gpu.software && !gpu.integrated)) return;
     const key = `${gpu.software ? 'sw' : 'igpu'}:${gpu.name}`;
     if (localStorage.getItem(HIDE_KEY) === key) return;
     showNotice(gpu);
