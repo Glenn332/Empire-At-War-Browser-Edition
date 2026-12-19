@@ -76,7 +76,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const saved = load() || {};
   const st = {
     mapFile: maps.includes(saved.mapFile) || isDynamic(saved.mapFile) ? saved.mapFile : maps.find(m => /KUAT/i.test(m)) || maps[0],
-    battleEra: battleEra(saved.battleEra),
+    battleEra: battleEra(saved.battleEra) || null,
     carrierFighters: true,
     fog: typeof saved.fog === 'boolean' ? saved.fog : false,
     budget: Number.isFinite(saved.budget) ? clampBudget(saved.budget) : INSTANT_BUDGET,
@@ -104,7 +104,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       const name = pickName(pick);
       if (!names.has(name) || seen.has(name)) return [];
       if (roster.find(entry => entry.name === name)?.hero) seen.add(name);
-      return [fleetPick(name, pickEra(pick))];
+      return [fleetPick(name, pickEra(pick) || null)];
     });
     while (armyCost(roster, p.army) > p.budget) p.army.pop();
   };

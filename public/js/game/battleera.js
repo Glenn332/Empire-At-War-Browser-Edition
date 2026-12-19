@@ -16,9 +16,9 @@ export function eraSelector(className, value, change, placement = null) {
     ? 'Choose an era for the next units you add. Existing units keep their selections.'
     : 'Default loadout for all teams. Available loadouts depend on the mod and faction.';
   select.add(new Option(placement === 'instant' ? 'Add ships: Battle default' : label + ': Default', ''));
-  for (let era = 0; era <= LAST_ERA; era++)
-    select.add(new Option(label + (placement === 'instant' ? ': Era ' : ': ') + era + (era === 0 ? ' (XML only)' : ''), String(era)));
-  select.value = battleEra(value) ?? '';
+  for (let era = 1; era <= LAST_ERA; era++)
+    select.add(new Option(label + (placement === 'instant' ? ': Era ' : ': ') + era, String(era)));
+  select.value = battleEra(value) || '';
   select.onchange = () => change(select.value === '' ? null : Number(select.value));
   return select;
 }
