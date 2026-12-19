@@ -174,6 +174,10 @@ assert(
   calls.some(c => c[0] === 'visible' && c[1] === 'PENDING_BATTLE_SHELL' && c[2]),
   'the choice shell is shown'
 );
+for (const graph of ['graph_left', 'graph_right']) {
+  const visibility = calls.findLast(([action, name]) => action === 'visible' && name === graph);
+  assert.equal(visibility?.[2], false, graph + ' must not draw a second empty frame over the unit');
+}
 assert(calls.some(c => c[0] === 'visible' && c[1] === 'STORY_PENDING_BATTLE_SHELL' && !c[2]));
 assert.equal(pending.begin(request), false, 'One pending conflict at a time');
 pending.click('choice_button_left');

@@ -300,6 +300,9 @@ export class PendingBattle {
     game.planetFlash?.(request.p, true);
     for (const n of SHELLS) ui.visibility(n, n === this.name);
     if (this.name === SHELLS[0]) {
+      // The stack canvases include the frame. The default buttons would add an empty hexagon over each portrait.
+      ui.visibility('graph_left', false);
+      ui.visibility('graph_right', false);
       ui.text('choice_button_left', 'TEXT_BUTTON_BEGIN');
       ui.text('choice_button_right', 'TEXT_BUTTON_RESOLVE_BATTLE');
       ui.visibility('choice_button_left', true);
@@ -415,6 +418,7 @@ export class PendingBattle {
       ]) {
         const slot = element(id, 'canvas');
         if (!slot) continue;
+        slot.el.style.zIndex = String(slot.comp?.num('Base_Layer', 0) ?? 0);
         const { units, count } = this.side(request, owner),
           space = request.mode !== 'land';
         const station = space && key(owner) === key(request.defender) && planet.station ? [{ type: planet.station }] : [];
