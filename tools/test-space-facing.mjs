@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { openGame } from './megfs.mjs';
+import { startFlight, playFlight } from '../public/js/game/spaceflight.js';
 let gameDir = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
 for (let up = new URL('../../../', import.meta.url); !existsSync(gameDir) && up.pathname.split('/').length > 3; up = new URL('../', up))
   gameDir = fileURLToPath(new URL('Star Wars Empire at War', up));
@@ -409,6 +410,24 @@ const settle = u => {
   const inst = (await WebAssembly.instantiate(bytes, { env })).instance;
   const wa = new PathCore(world, w.paths.K, w.paths.ringStep);
   wa.wasm = { ex: inst.exports, mem: inst.exports.memory };
+  // A slow capital ship must not snap onto its last leg, even when a
+  // slower retry starts at full speed or a short detour turns it around.
+  for (const [bearing, distance, speed] of [[45, 800, 0], [180, 800, 0], [10, 150, 63], [90, 20, 0]]) {
+    const capital = { ...ship(), speed, maxSpeed: 63, turnRate: 4.5 * DEG, accel: 45, deceleration: 90 };
+    const gx = Math.cos(bearing * DEG) * distance, gy = Math.sin(bearing * DEG) * distance;
+    const points = js.find(capital, gx, gy);
+    assert.deepEqual(wa.find(capital, gx, gy), points);
+    assert(points?.length);
+    const flight = startFlight(capital, { gx, gy, pts: points }, 0, w.paths.K);
+    assert(flight.finish > 0 && flight.finish < 15000);
+    for (let frame = 0; frame <= flight.finish; frame++) {
+      const previous = capital.heading;
+      playFlight(flight, frame * DT, capital);
+      assert(Math.abs(wrap(capital.heading - previous)) < 2 * capital.turnRate * DT,
+        `abrupt turn at frame ${frame} on the ${bearing} degree course`);
+    }
+    assert(Math.hypot(capital.x - gx, capital.y - gy) < 3);
+  }
   for (const [gx, gy, f] of [
     [3000, 0, face],
     [3000, 0, undefined],

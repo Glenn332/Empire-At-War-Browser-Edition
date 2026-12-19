@@ -897,6 +897,11 @@ export class PathCore {
           speed = end.speed;
         } else {
           const direction = Math.atan2(to.y - y, to.x - x);
+          const angle = Math.abs(wrap(direction - heading));
+          if (angle > 0 && u.turnRate > 0) {
+            elapsed += angle / u.turnRate;
+            route.push({ x, y, speed: 0, t: now + elapsed, h: direction, turn: true });
+          }
           elapsed += len(to.x - x, to.y - y) / v;
           route.push({ x: to.x, y: to.y, speed: v, t: now + elapsed, h: direction, turn: false });
           x = to.x;
@@ -970,8 +975,16 @@ export class PathCore {
       };
       if (gx >= u.x && gx - u.x < cell && gy >= u.y && gy - u.y < cell &&
           (!faced || Math.abs(wrap((yawCell(face) - yawCell(u.heading)) / yawScale)) < this.K.matchFace)) {
-        return free ? [{ x: gx, y: gy, t: this.world.time + d / v, speed: this.K.idleSpeed || 0,
-          h: face ?? Math.atan2(gy - u.y, gx - u.x), adjusted: true }] : null;
+        // A short sideways move can have two stopped endpoints. Give the
+        // ship time to face the displacement before the first moving frame.
+        const direction = d ? Math.atan2(gy - u.y, gx - u.x) : u.heading;
+        const angle = Math.abs(wrap(direction - u.heading));
+        const delay = angle > u.turnRate * FRAME && u.turnRate > 0 ? angle / u.turnRate : 0;
+        if (!delay && !free) return null;
+        const arrival = { x: gx, y: gy, t: this.world.time + delay + d / v, speed: this.K.idleSpeed || 0,
+          h: face ?? direction, adjusted: !!free };
+        if (!delay) return [arrival];
+        return [{ x: u.x, y: u.y, t: this.world.time + delay, h: direction, speed: 0, turn: true }, arrival];
       }
       const K = this.K,
         inField = this.avoidedFields.some(
@@ -1227,7 +1240,7 @@ export class PathCore {
       gx <= w.max.x &&
       gy >= w.min.y &&
       gy <= w.max.y;
-    const startS = u.speed >= v * 0.95 ? v : Math.min(u.speed, v),
+    const startS = u.speed,
       nearOff = near + (v - startS) ** 2 / (2 * dec) + 100;
     const turns = [],
       run = Math.max(q.r, (v * v) / (2 * dec));
@@ -1462,7 +1475,7 @@ export class PathCore {
       return top;
     };
     const dbg = (this.dbg = { pops: 0, op4: 0, op4hard: 0, best: Infinity, farthestTravelled: 0, N: 0, D: 0 });
-    const startS = u.speed >= v * 0.95 ? v : Math.min(u.speed, v),
+    const startS = u.speed,
       nearOff = near + (v - startS) ** 2 / (2 * dec) + 100;
     NX[0] = ux;
     NY[0] = uy;
@@ -1579,8 +1592,8 @@ export class PathCore {
           HSHUT[sl] = 1;
         }
       }
-      const full = Math.abs(ns - v) < 1e-3,
-        isSlow = Math.abs(ns - slow) < 1e-3,
+      const full = Math.abs(ns - v) < acc / 30,
+        isSlow = Math.abs(ns - slow) < acc / 30,
         ch = Math.cos(nh),
         sh = Math.sin(nh);
       if (nop === 6) {
@@ -1601,7 +1614,7 @@ export class PathCore {
         }
         continue;
       }
-      if (nop === 1) add(n, 4, gx, gy, Math.atan2(gy - ny, gx - nx), dGoal / v, v, 0.98);
+      if (nop === 1) add(n, 4, gx, gy, nh, dGoal / v, v, 0.98);
       if (full) {
         const L = Math.min(dGoal, step);
         if (L > 1) add(n, 0, nx + ch * L, ny + sh * L, nh, L / v, v, 1);
@@ -1619,11 +1632,23 @@ export class PathCore {
             this.faceJump(add, n, 15 + side, nx, ny, nh, ns, slow, acc, dec, alignK, gx, gy, face, rs, TT);
           }
         else if (Math.abs(phi) <= th && nop !== 1) {
-          const a = Math.abs(phi),
-            sg = Math.sign(phi) || 1,
-            fw = r * Math.sin(a),
-            sd = r * (1 - Math.cos(a)) * sg;
-          add(n, 1, nx + ch * fw - sh * sd, ny + sh * fw + ch * sd, nh + phi, a / om, v, 0.99);
+          // Leave the turning circle on the tangent to the goal. A point inside
+          // the circle cannot be reached with this turn and a straight leg.
+          const side = phi < 0 ? -1 : 1;
+          const offsetX = gx - (nx - sh * r * side);
+          const offsetY = gy - (ny + ch * r * side);
+          const square = offsetX * offsetX + offsetY * offsetY - r * r;
+          if (square > 0) {
+            const straight = Math.sqrt(square);
+            const forwardX = offsetX * straight - side * r * offsetY;
+            const forwardY = offsetY * straight + side * r * offsetX;
+            const scale = straight / (square + r * r);
+            const heading = phi === 0 ? nh : Math.atan2(forwardY, forwardX);
+            const angle = Math.abs(wrap(heading - nh));
+            const x = phi === 0 ? nx : gx - scale * forwardX;
+            const y = phi === 0 ? ny : gy - scale * forwardY;
+            add(n, 1, x, y, heading, angle / om, v, 0.99);
+          }
         }
         const tm = 1 + 0.5 / Math.max(1, dGoal / 400);
         add(n, 2, nx + ch * arcF - sh * arcS, ny + sh * arcF + ch * arcS, nh + th, arcT, v, tm);
@@ -1631,8 +1656,9 @@ export class PathCore {
         const dd = (v * v - slow * slow) / (2 * dec);
         add(n, 6, nx + ch * dd, ny + sh * dd, nh, (v - slow) / dec, slow, 1);
       } else {
-        const dd = Math.max(0, (v * v - ns * ns) / (2 * acc));
-        add(n, 5, nx + ch * dd, ny + sh * dd, nh, Math.max(FRAME, (v - ns) / acc), v, 1);
+        const rate = ns > v ? dec : acc;
+        const distance = Math.abs(v * v - ns * ns) / (2 * rate);
+        add(n, 5, nx + ch * distance, ny + sh * distance, nh, Math.abs(v - ns) / rate, v, 1);
       }
       if (n === 0)
         for (let i = 0; i < turns.length; i++) {

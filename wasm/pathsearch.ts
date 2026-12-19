@@ -712,8 +712,8 @@ export function search(): i32 {
         is(HSHUT, sl, 1);
       }
     }
-    const full = Math.abs(ns - v) < 1e-3,
-      isSlow = Math.abs(ns - slow) < 1e-3,
+    const full = Math.abs(ns - v) < acc / 30,
+      isSlow = Math.abs(ns - slow) < acc / 30,
       ch = jcos(nh),
       sh = jsin(nh);
     if (nop == 6) {
@@ -734,7 +734,7 @@ export function search(): i32 {
       }
       continue;
     }
-    if (nop == 1) add(n, 4, gx, gy, jatan2(gy - ny, gx - nx), dGoal / v, v, 0.98);
+    if (nop == 1) add(n, 4, gx, gy, nh, dGoal / v, v, 0.98);
     if (full) {
       const L = Math.min(dGoal, step);
       if (L > 1) add(n, 0, nx + ch * L, ny + sh * L, nh, L / v, v, 1);
@@ -754,11 +754,23 @@ export function search(): i32 {
           faceJump(n, 15 + side, nx, ny, nh, ns);
         }
       } else if (Math.abs(phi) <= th && nop != 1) {
-        const a = Math.abs(phi),
-          sg: f64 = phi > 0 ? 1 : phi < 0 ? -1 : 1,
-          fw = rr * jsin(a),
-          sd = rr * (1 - jcos(a)) * sg;
-        add(n, 1, nx + ch * fw - sh * sd, ny + sh * fw + ch * sd, nh + phi, a / om, v, 0.99);
+        // Leave the turning circle on the tangent to the goal. A point inside
+        // the circle cannot be reached with this turn and a straight leg.
+        const side: f64 = phi < 0 ? -1 : 1;
+        const offsetX = gx - (nx - sh * rr * side);
+        const offsetY = gy - (ny + ch * rr * side);
+        const square = offsetX * offsetX + offsetY * offsetY - rr * rr;
+        if (square > 0) {
+          const straight = Math.sqrt(square);
+          const forwardX = offsetX * straight - side * rr * offsetY;
+          const forwardY = offsetY * straight + side * rr * offsetX;
+          const scale = straight / (square + rr * rr);
+          const heading = phi === 0 ? nh : jatan2(forwardY, forwardX);
+          const angle = Math.abs(wrap(heading - nh));
+          const x = phi === 0 ? nx : gx - scale * forwardX;
+          const y = phi === 0 ? ny : gy - scale * forwardY;
+          add(n, 1, x, y, heading, angle / om, v, 0.99);
+        }
       }
       const tm = 1 + 0.5 / Math.max(1, dGoal / 400);
       add(n, 2, nx + ch * arcF - sh * arcS, ny + sh * arcF + ch * arcS, nh + th, arcT, v, tm);
@@ -766,8 +778,9 @@ export function search(): i32 {
       const dd = (v * v - slow * slow) / (2 * dec);
       add(n, 6, nx + ch * dd, ny + sh * dd, nh, (v - slow) / dec, slow, 1);
     } else {
-      const dd = Math.max(0, (v * v - ns * ns) / (2 * acc));
-      add(n, 5, nx + ch * dd, ny + sh * dd, nh, Math.max(FRAME, (v - ns) / acc), v, 1);
+      const rate = ns > v ? dec : acc;
+      const distance = Math.abs(v * v - ns * ns) / (2 * rate);
+      add(n, 5, nx + ch * distance, ny + sh * distance, nh, Math.abs(v - ns) / rate, v, 1);
     }
     if (n == 0) {
       if (nTurns > 0) add(n, 8, nx, ny, turn0, Math.abs(wrap(turn0 - nh)) / om, 0, 1);
