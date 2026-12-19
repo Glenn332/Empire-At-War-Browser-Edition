@@ -1420,15 +1420,45 @@ body:not(.original-hud) .heroframe {
   white-space: nowrap;
   overflow: hidden;
 }
+#encyc:has(> .unit-card) {
+  width: max-content;
+}
+#encyc .unit-card .etop {
+  min-height: var(--bar-height);
+  height: auto;
+  padding-left: var(--name-x);
+}
+#encyc .unit-card .etop b {
+  white-space: pre;
+  line-height: var(--bar-height);
+}
+#encyc .unit-card .ebody {
+  padding: 0 var(--inset) 2px;
+  max-height: calc(var(--encyc-max, 9999px) - var(--bar-height));
+}
+#encyc .unit-card .eclass {
+  background: center no-repeat;
+  padding-left: calc(var(--name-x) - var(--inset));
+}
+#encyc .unit-card .eclass > span:first-child {
+  position: relative;
+  white-space: pre;
+}
+#encyc .unit-card .eabil {
+  flex-direction: row-reverse;
+  gap: 0;
+  margin-left: auto;
+}
+#encyc .unit-card .etext {
+  white-space: pre;
+}
 #encyc .epop {
   position: absolute;
-  left: 11px;
+  transform: translateX(-50%);
   top: 0;
-  line-height: 20px;
+  line-height: var(--bar-height);
   z-index: 2;
   color: #ffd738;
-  font-weight: 700;
-  text-shadow: 0 0 2px #000;
 }
 #encyc .epop.adds {
   color: #00ff00;

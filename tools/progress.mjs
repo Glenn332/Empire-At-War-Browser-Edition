@@ -1525,7 +1525,7 @@ const GROUPS = [
       [
         'Encyclopedia cards on the command bar',
         D,
-        'galacticencyclopedia.js follows: the type rows, abilities and weather of the hovered object, wrapped by character count as the original game wraps them; read from data, so mods follow the same path (checked live on the base game). Action points: none known'
+        'Tactical and galactic unit cards share the population, portrait, name and class offsets. Tactical cards use the panel width, line height, fonts and icon sizes from the game data. Galactic cards show the type rows, abilities and weather of the hovered object, wrapped by character count as the original game wraps them; read from data, so mods follow the same path (checked live on the base game). Action points: none known'
       ],
       [
         'Fleet management drag and drop',
