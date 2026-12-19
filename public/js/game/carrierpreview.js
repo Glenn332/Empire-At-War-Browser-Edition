@@ -1,3 +1,4 @@
+import { iconUrl } from '../icons.js';
 import { db } from '../gamedata.js';
 import { edition } from '../edition.js';
 import { activeLanguage } from '../language.js';
@@ -6,14 +7,19 @@ import { scriptedLoadout, spaceLoadout } from './battleera.js';
 import { createdTeam, isFighterFlight } from './sim.js';
 import { labelOf } from './sandboxroster.js';
 
-export function fighterCounts(groups) {
+export function fighterCounts(groups, resolveIcon = iconUrl) {
   const flights = new Map();
   for (const { type, start, remaining } of groups) {
     if (!type || !isFighterFlight(type) || start <= 0) continue;
     const flight = createdTeam(type) || type;
     if (!flights.has(flight)) {
-      const size = flight.list('Squadron_Units').filter(name => db.type(name)).length || 1;
-      flights.set(flight, { name: labelOf(flight), size, count: 0, reserve: 0 });
+      const members = flight.list('Squadron_Units').map(name => db.type(name)).filter(Boolean);
+      let icon = resolveIcon(flight.str('Icon_Name'));
+      for (const member of members) {
+        if (icon) break;
+        icon = resolveIcon(member.str('Icon_Name'));
+      }
+      flights.set(flight, { name: labelOf(flight), icon, size: members.length || 1, count: 0, reserve: 0 });
     }
     const row = flights.get(flight);
     row.count += start;
@@ -110,10 +116,11 @@ export class CarrierPreview {
       tip.remove();
       item.title = hint;
     });
-    const line = (tag, text) => {
+    const line = (tag, text, parent = tip) => {
       const node = document.createElement(tag);
       node.textContent = text;
-      tip.appendChild(node);
+      parent.appendChild(node);
+      return node;
     };
     const position = () => {
       const bounds = item.getBoundingClientRect();
@@ -141,10 +148,16 @@ export class CarrierPreview {
     line('small', heading);
     if (!enabled) line('strong', 'Launches off · 0 craft launch automatically');
     for (const row of rows) {
-      line('div', row.name);
+      const entry = line('div', row.name);
+      if (row.icon) {
+        const image = document.createElement('img');
+        image.alt = '';
+        image.src = row.icon;
+        entry.prepend(image);
+      }
       const count = row.count + (row.count === 1 ? ' flight' : ' flights');
       const reserve = row.reserve ? ' · ' + (row.reserve === Infinity ? 'Unlimited' : row.reserve) + (row.reserve === 1 ? ' reserve flight' : ' reserve flights') : '';
-      line('small', count + ' · ' + row.count * row.size + ' craft' + reserve);
+      line('small', count + ' · ' + row.count * row.size + ' craft' + reserve, entry);
     }
     if (unavailable) line('small', 'Scripted loadout unavailable');
     else if (scripts.length) line('footer', 'Estimated opening wave · Scripts may vary');

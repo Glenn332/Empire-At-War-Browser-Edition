@@ -880,7 +880,7 @@
   z-index: 10000;
   pointer-events: none;
   box-sizing: border-box;
-  width: min(420px, 96vw);
+  width: min(450px, 96vw);
   padding: 12px 15px;
   background: rgba(5, 9, 14, 0.97);
   border: 1px solid #c3ab02;
@@ -891,7 +891,18 @@
 }
 .carrier-preview b { display: block; color: #f0d64a; }
 .carrier-preview strong { display: block; color: #ffaa70; }
-.carrier-preview div { margin-top: 8px; }
+.carrier-preview div {
+  display: flow-root;
+  margin-top: 9px;
+}
+.carrier-preview img {
+  float: left;
+  width: 40px;
+  height: 40px;
+  margin-right: 10px;
+  background: #000;
+  border: 1px solid rgba(195, 171, 2, 0.35);
+}
 .carrier-preview small { display: block; color: #d3c996; font-size: 14px; }
 .carrier-preview footer {
   border-top: 1px solid #c3ab0266;
