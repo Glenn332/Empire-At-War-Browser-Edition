@@ -52,14 +52,19 @@ function iconFor(type) {
   return iconUrl(name);
 }
 
-const heroTypes = new WeakMap();
-const heroType = t => {
-  if (!t) return false;
-  let v = heroTypes.get(t);
-  if (v === undefined) heroTypes.set(t, (v = t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero') || t.bool('Show_Hero_Head')));
-  return v;
-};
-const unitIcon = s => !s.isPad && (!!s.isSquad || heroType(s.type) || !!globalThis.showAllUnitIcons);
+const heroIcons = new WeakMap();
+function hasHeroIcon(type) {
+  if (!type) return false;
+  let visible = heroIcons.get(type);
+  if (visible === undefined) {
+    visible = type.bool('Is_Named_Hero') || type.bool('Show_Hero_Head');
+    heroIcons.set(type, visible);
+  }
+  return visible;
+}
+// A standalone fighter uses a squad for flight orders, but has no squadron icon.
+export const unitIcon = entity =>
+  !entity.isPad && ((entity.isSquad && isSquadronType(entity.type)) || hasHeroIcon(entity.type) || !!globalThis.showAllUnitIcons);
 const ARMED_ORDERS = new Set(['guard', 'attack', 'move', 'attackmove']);
 
 function iconNameFor(type) {
@@ -1238,7 +1243,7 @@ export class UI {
 
   screenOf(s, out = {}) {
     const a = this.iconAt(s);
-    if (!s.isSquad) return this.r.project(a.x, a.y, s.z, out);
+    if (!s.isSquad || a.isFighter) return this.r.project(a.x, a.y, a.z, out);
     this.r.project(a.x, a.y, a.z, out);
     out.y -= ICON_LIFT * this.r.height;
     return out;
@@ -1328,6 +1333,7 @@ export class UI {
 
   iconAt(s) {
     if (!s.isSquad) return s;
+    if (!unitIcon(s) && s.fighters.length) return s.fighters[0];
     const m = (this.icons ||= new WeakMap()),
       f = this.overlayFrame,
       parked = !s.direct && s.mode === 'idle' && s.about && s.about.cell;

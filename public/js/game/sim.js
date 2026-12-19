@@ -4263,7 +4263,12 @@ export class World {
       if (u.speed > 1 && (!u.squad || u.squad.fighters?.[0] === u) && this.audible(u.x, u.y, u.player)) this.audio.playAt(u.player, u.flyBy, u.x, u.y, u);
     }
     if (u.player.id < 0) {
-      if (u.isMobile) u.syncObj();
+      // Neutral traffic can follow orders without scanning for enemies or firing.
+      if (!u.isMobile) return;
+      const order = (u.squad || u).order;
+      if (u.suspended || u.diving || order.kind === 'idle') u.syncObj();
+      else if (u.isFighter) this.fighterDecisions.add(u);
+      else this.updateShip(u, dt);
       return;
     }
 
@@ -7658,7 +7663,7 @@ export class World {
         tgt = this.squadPick(s, lead, tgt, wing.escort);
       }
       if (!tgt && (!s.fireTarget || s.fireTarget.dead)) s.fireTarget = atkTarget;
-    } else if (s.scanTimer <= 0 && lead && !this.calmTeams?.has(s.player.team)) {
+    } else if (s.scanTimer <= 0 && lead && s.player.id >= 0 && !this.calmTeams?.has(s.player.team)) {
       s.scanTimer = 1 + simRandom() * 0.5;
       if (ord.kind === 'idle' && s.homeOf !== ord) {
         s.homeOf = ord;
@@ -8345,7 +8350,7 @@ export class World {
     const moved = this.fighterMoves.run(dt);
     const fireFrom = performance.now();
     if (this.keepOut) for (const u of moved) if (!u.dead && !u.suspended) this.keepOut(u, dt);
-    for (const u of moved) if (!u.dead && !u.suspended) this.fireFighterWeapons(u, dt);
+    for (const u of moved) if (!u.dead && !u.suspended && u.player.id >= 0) this.fireFighterWeapons(u, dt);
     this.stepTimes.move += fireFrom - moveFrom;
     this.stepTimes.fire += performance.now() - fireFrom;
   }

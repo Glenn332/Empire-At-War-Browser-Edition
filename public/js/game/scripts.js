@@ -2507,6 +2507,8 @@ export class ScriptHost {
       // A land company can appear in Spawn_Unit before its members determine each squad's Lua_Script.
       if (e.scripted || e.dead || (this.land && e.forming)) continue;
       e.scripted = true;
+      // The flight of a standalone fighter already runs its script and owns its movement orders.
+      if (!this.land && e.isFighter && e.squad?.type === e.type) continue;
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');
       if (!name || this.inert.has(type)) continue;
