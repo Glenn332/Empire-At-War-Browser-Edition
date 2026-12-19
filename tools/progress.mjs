@@ -975,9 +975,14 @@ const GROUPS = [
         'land battles pick the faction music by the planet Terrain key (Desert, Temperate, Arctic and so on), as the Music_Event_List tuples are keyed by climate. Ambient music plays until combat involves our side, then battle music, and ambient returns after Music_Land_Battle_To_Ambient_Peace_Seconds from Audio.xml. Before this the lookup used a LAND key that no faction has, so land battles were silent. Ours: the switch rule copies the space one (combat where our side shoots or is shot at)'
       ],
       [
+        'Land: terrain models',
+        D,
+        'Land_Terrain_Model_Mapping selects the first model for the terrain in the map header. Variants keep inherited terrain choices even with their own Land_Model_Name. Capturable bunkers use the matching pillbox on desert and arctic maps in Awakening of the Rebellion and Awakening of the Clone Wars'
+      ],
+      [
         'Land: destroyed structures',
         D,
-        'structures die by the same death routine as units, as in the original game one death behaviour applies to every object: a turret with Remove_Upon_Death goes on the death frame under its explosion, a death clone or DIE animation is used where the type has one, and Death_Persistence_Duration and Death_Fade_Time set how long the model stays and how it fades. Before this a destroyed building or turret stayed standing. Ours: a structure without Death_Persistence_Duration fades out at once under its explosion; the original default for that tag is not known'
+        'structures die by the same death routine as units, as in the original game one death behaviour applies to every object: a turret with Remove_Upon_Death goes on the death frame under its explosion, a death clone or DIE animation is used where the type has one, and Death_Persistence_Duration and Death_Fade_Time set how long the model stays and how it fades. Lethal hits select the zero health stage of Land_Damage_Alternates. Our own guess when Death_Persistence_Duration is absent: keep the final rubble of a building away from rebuildable pads and bases if it has a zero health model and no replacement or removal, otherwise fade the structure at once'
       ],
       [
         'Infantry animation sets',
@@ -1153,7 +1158,7 @@ const GROUPS = [
       [
         'Land: hardpoint models and turrets',
         D,
-        'as in the original game: a land hardpoint with a Model_To_Attach puts that model on its Attachment_Bone, for vehicles and for structures alike, and a model drawn with a skinned shader (the Thrawns Revenge repulsor tank turrets) is drawn with its own bone pose, so its turrets show; the turret bone of the attached model turns with its gun, and a turret fires from the fire bones of its own model. A structure with no weapon of its own fights with its hardpoints, each one a gun that aims and fires on its own (the four turrets of a Thrawns Revenge AV bunker each pick their target), instead of only the first hardpoint firing while the whole structure turned'
+        'as in the original game: a land hardpoint with a Model_To_Attach puts that model on its Attachment_Bone, for vehicles and for structures alike, and a model drawn with a skinned shader (the Thrawns Revenge repulsor tank turrets) is drawn with its own bone pose, so its turrets show; the attached turret and barrel bones keep moving after the first frame on the Gargantuan battle platform and the AT-TE, and a turret fires from the fire bones of its own model. A structure with no weapon of its own fights with its hardpoints, each one a gun that aims and fires on its own (the four turrets of a Thrawns Revenge AV bunker each pick their target), instead of only the first hardpoint firing while the whole structure turned'
       ],
       [
         'Land: targeting priority sets (what a unit shoots at first)',

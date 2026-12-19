@@ -497,6 +497,9 @@ export class LandInstances {
         inst.lazy = true;
         inst.dirty = true;
         const bones = new Set(inst.bones);
+        // Hardpoint models have their own skeletons under the attachment bones.
+        if (inst.attachedModels)
+          for (const model of inst.attachedModels) for (const bone of model.bones) bones.add(bone);
         inst.root.traverse(o => {
           if (o !== inst.root && !bones.has(o)) {
             o.updateMatrix();

@@ -101,8 +101,26 @@ export const animOverride = type => {
   return '';
 };
 
-async function animOf(type, kind, index = 0) {
-  const file = type.str('Land_Model_Name'),
+// A variant can override the default model while retaining its parent terrain choices.
+const terrainModels = new WeakMap();
+export function landModelName(type, map) {
+  const fallback = type.str('Land_Model_Name');
+  if (!fallback || !map?.terrainType || !type.raw?.('Land_Terrain_Model_Mapping')) return fallback;
+  let models = terrainModels.get(type);
+  if (!models) {
+    models = new Map();
+    const mapping = type.list('Land_Terrain_Model_Mapping');
+    for (let i = 0; i + 1 < mapping.length; i += 2) {
+      const terrain = mapping[i].toUpperCase();
+      if (!models.has(terrain)) models.set(terrain, mapping[i + 1]);
+    }
+    terrainModels.set(type, models);
+  }
+  return models.get(map.terrainType.toUpperCase()) ?? fallback;
+}
+
+async function animOf(type, kind, index = 0, map) {
+  const file = landModelName(type, map),
     over = animOverride(type);
   const base = file.replace(/\.alo$/i, '');
   for (const name of [over, file, 'MOV_' + base, 'MOV_E' + base.slice(1)]) {
@@ -116,8 +134,8 @@ async function animOf(type, kind, index = 0) {
 // Every animation clip of a type's model, by kind, loaded before a unit of it is made: setAnim draws its random
 // variant and start time only when a clip of the kind is there, so in a multiplayer battle the clips must not be
 // left to arrive whenever each machine's loads happen to finish.
-async function readyClips(type) {
-  const s = animSet(type);
+async function readyClips(type, map) {
+  const s = animSet(type, map);
   if (!s.ready && s.listed) await s.listed.catch(() => {});
   await Promise.all(
     [...s.kinds].map(async ([kind, names]) => {
@@ -131,13 +149,13 @@ async function readyClips(type) {
 // What a company member needs from files before it can be made: its model and its four base animations, and in a
 // multiplayer battle (all) also every clip of its model and the models its hardpoints attach, whose bones give
 // the hardpoints their muzzles and turrets.
-async function memberAssets(t, all) {
-  const file = t.str('Land_Model_Name'),
+async function memberAssets(t, all, map) {
+  const file = landModelName(t, map),
     data = file ? await loadALO(file).catch(() => null) : null;
   if (!data) return { data: null, anims: [] };
-  const jobs = [Promise.all(['IDLE', 'MOVE', 'ATTACK', 'DIE'].map(k => animOf(t, k)))];
+  const jobs = [Promise.all(['IDLE', 'MOVE', 'ATTACK', 'DIE'].map(k => animOf(t, k, 0, map)))];
   if (all) {
-    jobs.push(readyClips(t).catch(() => {}));
+    jobs.push(readyClips(t, map).catch(() => {}));
     for (const name of t.list('HardPoints')) {
       const h = db.hardpoint(name),
         f = h && h.str('Model_To_Attach');
@@ -178,8 +196,8 @@ function gridEyes(g, eyes) {
   return g;
 }
 let LISTING = null;
-function animSet(type) {
-  const base = (animOverride(type) || type.str('Land_Model_Name')).replace(/\.alo$/i, '').toUpperCase();
+function animSet(type, map) {
+  const base = (animOverride(type) || landModelName(type, map)).replace(/\.alo$/i, '').toUpperCase();
   let s = SETS.get(base);
   if (!s && LISTING) {
     s = { kinds: animKinds(base, LISTING), clips: new Map(), ready: true };
@@ -196,14 +214,14 @@ function animSet(type) {
           list.map(f => f.split(/[\\/]/).pop().toUpperCase())
         );
         s.ready = true;
-        for (const k of s.want || []) variants(type, k);
+        for (const k of s.want || []) variants(type, k, map);
       })
       .catch(() => {});
   }
   return s;
 }
-function variants(type, kind) {
-  const s = animSet(type);
+function variants(type, kind, map) {
+  const s = animSet(type, map);
   if (!s.ready) {
     (s.want ||= new Set()).add(kind);
     return null;
@@ -301,7 +319,7 @@ export function battleTypes(roots, factions, mapRoots = []) {
   return { types, withModel };
 }
 
-export async function preloadLand(roots, factions, onProgress = () => {}, mapRoots = []) {
+export async function preloadLand(roots, factions, onProgress = () => {}, mapRoots = [], map) {
   const { types, withModel } = battleTypes(roots, factions, mapRoots);
   const all = (await findFiles('MODELS\\\\[^\\\\]*\\.ALA$').catch(() => [])).map(f => f.split('\\').pop().toUpperCase());
   if (all.length) {
@@ -311,7 +329,7 @@ export async function preloadLand(roots, factions, onProgress = () => {}, mapRoo
   const bases = new Set(),
     clips = new Set();
   for (const t of withModel) {
-    const file = t.str('Land_Model_Name'),
+    const file = landModelName(t, map),
       over = animOverride(t),
       base = file.replace(/\.alo$/i, '').toUpperCase();
     for (const b of [over && over.replace(/\.alo$/i, '').toUpperCase(), base, 'MOV_' + base, 'MOV_E' + base.slice(1)]) if (b) bases.add(b);
@@ -327,7 +345,7 @@ export async function preloadLand(roots, factions, onProgress = () => {}, mapRoo
     for (const n of own) clips.add(n);
   }
   const jobs = [
-    ...withModel.map(t => () => loadALO(t.str('Land_Model_Name')).catch(() => null)),
+    ...withModel.map(t => () => loadALO(landModelName(t, map)).catch(() => null)),
     ...[...clips].map(n => () => Promise.resolve(loadALA(n)).catch(() => null))
   ];
   let done = 0;
@@ -1917,8 +1935,8 @@ export class LandWorld {
       const fp = (u.footprint = []),
         proxy = obstacleProxy(t),
         at = { type: t, pos: [u.x, u.y, u.z], rot: [0, 0, u.heading / DEG], scale: 1 };
-      if (proxy && proxy.str('Land_Model_Name') && (!hasObstacleSize(proxy) || proxy.bool('Fine_Tune_Occupied_Passability', true))) {
-        loadALO(proxy.str('Land_Model_Name'))
+      if (proxy && landModelName(proxy, this.map) && (!hasObstacleSize(proxy) || proxy.bool('Fine_Tune_Occupied_Passability', true))) {
+        loadALO(landModelName(proxy, this.map))
           .catch(() => null)
           .then(box => {
             if (u.dead || u.gone || u.footprint !== fp) return;
@@ -2121,7 +2139,7 @@ export class LandWorld {
       before = this.groundVer,
       cells = [];
     if (/LAND_OBSTACLE/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'))) {
-      const model = await loadALO(t.str('Land_Model_Name')).catch(() => null);
+      const model = await loadALO(landModelName(t, this.map)).catch(() => null);
       if (u.gone) return;
       this.blockObstacle({ type: t, pos: [u.x, u.y, u.z], rot: [0, 0, u.heading / DEG], scale: 1 }, model, cells);
     } else {
@@ -2413,7 +2431,7 @@ export class LandWorld {
       inst: null
     };
     this.points.push(pt);
-    const inst = await loadModel(t.str('Land_Model_Name'), { teamColor: NEUTRAL }).catch(() => null);
+    const inst = await loadModel(landModelName(t, this.map), { teamColor: NEUTRAL }).catch(() => null);
     if (!inst) return pt;
     pt.paint = [];
     inst.root.traverse(o => {
@@ -2490,7 +2508,7 @@ export class LandWorld {
       const sub = row ? parseInt(row[1], 10) : NaN,
         want = (pt.wantAnim = (pt.wantAnim || 0) + 1);
       if (Number.isFinite(sub)) {
-        const files = [animOverride(pt.type), pt.type.str('Land_Model_Name')].filter(Boolean);
+        const files = [animOverride(pt.type), landModelName(pt.type, this.map)].filter(Boolean);
         (async () => {
           let a = null;
           for (const f of files) {
@@ -2930,7 +2948,7 @@ export class LandWorld {
       building: null
     };
     this.sites.push(site);
-    const file = site.pad ? site.pad.str('Land_Model_Name') : '';
+    const file = site.pad ? landModelName(site.pad, this.map) : '';
     if (file)
       loadModel(file, {
         teamColor: this.teamColorFor(side, site.pad),
@@ -3093,7 +3111,7 @@ export class LandWorld {
 
   async finishSite(site, uc, side = site.side) {
     const type = db.type(uc.str('Tactical_Buildable_Constructed')) || uc;
-    const file = type.str('Land_Model_Name'),
+    const file = landModelName(type, this.map),
       inst = file && (await loadModel(file, { teamColor: this.teamColorFor(side, type), alts: true }).catch(() => null));
     if (!inst) {
       site.building = null;
@@ -3236,8 +3254,8 @@ export class LandWorld {
         auto: false
       });
     }
-    const idleA = await animOf(type, 'IDLE'),
-      buildA = idleA ? null : await animOf(type, 'BUILD');
+    const idleA = await animOf(type, 'IDLE', 0, this.map),
+      buildA = idleA ? null : await animOf(type, 'BUILD', 0, this.map);
     if (idleA)
       u.anim = new AnimState(inst, idleA, { loop: true, time: simRandom() * idleA.duration, speed: type.num('Idle_Anim_00_Rate_Mod', 1) });
     else if (buildA) {
@@ -4576,7 +4594,7 @@ export class LandWorld {
     // and the lockstep does not run the next tick while one is still loading (spawnsPending).
     const turn = this.spawnTurn();
     try {
-      const assets = await Promise.all(kinds.map(t => memberAssets(t, this.fixed)));
+      const assets = await Promise.all(kinds.map(t => memberAssets(t, this.fixed, this.map)));
       await turn.ready;
       const place = (t, n) => {
         const { gi, i, inGroup } = slots[n],
@@ -4830,11 +4848,11 @@ export class LandWorld {
         {
           u.preTurns = t.bool('Has_Pre_Turn_Anim');
           for (const K of ['TURNL', 'TURNR', ...(u.preTurns ? ['TURNL_HALF', 'TURNR_HALF', 'TURNL_QUARTER', 'TURNR_QUARTER'] : [])])
-            variants(t, K);
+            variants(t, K, this.map);
         }
         if (t.bool('Walk_Transition')) {
           u.walkTrans = true;
-          for (const K of ['MOVESTART', ...WALK_ENDS]) variants(t, K);
+          for (const K of ['MOVESTART', ...WALK_ENDS]) variants(t, K, this.map);
         }
         if (landAbilities(t).length)
           for (const K of [
@@ -4848,10 +4866,10 @@ export class LandWorld {
             'BLOCK_BLASTER',
             'REDIRECT_BLASTER'
           ])
-            variants(t, K);
+            variants(t, K, this.map);
         for (const d of landAbilities(t))
           if (d.kind === 'DEPLOY_TROOPERS') {
-            for (const K of ['ROPE_DROP', 'TROOPDROP', 'ROPE_LIFT']) variants(t, K);
+            for (const K of ['ROPE_DROP', 'TROOPDROP', 'ROPE_LIFT']) variants(t, K, this.map);
             const S = db.type(d.node.val('Spawned_Object_Type')),
               kinds = S
                 ? S.has('Company_Units')
@@ -4860,7 +4878,7 @@ export class LandWorld {
                       .filter(Boolean)
                   : [S]
                 : [];
-            for (const k of new Set(kinds)) for (const K of ['ROPESLIDE', 'ROPELAND']) variants(k, K);
+            for (const k of new Set(kinds)) for (const K of ['ROPESLIDE', 'ROPELAND']) variants(k, K, this.map);
           }
         for (const def of landAbilities(t)) {
           u.abilityKinds.add(def.kind);
@@ -5108,7 +5126,7 @@ export class LandWorld {
 
   async playOnce(unit, kind, loop = false, index = 0) {
     if (!kind) return;
-    const animation = await animOf(unit.type, kind.toUpperCase(), index);
+    const animation = await animOf(unit.type, kind.toUpperCase(), index, this.map);
     if (!animation || unit.dead) return;
     unit.anim = new AnimState(unit.inst, animation, { loop });
     unit.animKind = '~script';
@@ -5120,7 +5138,7 @@ export class LandWorld {
     const have = u.anims[name];
     if (have !== undefined) return have || null;
     u.anims[name] = false;
-    animOf(u.type, name)
+    animOf(u.type, name, 0, this.map)
       .then(a => {
         u.anims[name] = a || false;
         if (a && u.animKind === name) {
@@ -5133,7 +5151,7 @@ export class LandWorld {
   }
 
   cast(u, KIND, seconds = 0, loop = false, rate = 1, index = 0) {
-    const vs = u.dead ? null : variants(u.type, KIND),
+    const vs = u.dead ? null : variants(u.type, KIND, this.map),
       a = vs && vs[index % vs.length];
     if (!a) return false;
     u.anim = new AnimState(u.inst, a, { loop, speed: rate });
@@ -5237,7 +5255,7 @@ export class LandWorld {
   }
 
   oneShot(u, KIND, during, pick = any) {
-    const vs = u.dead ? null : variants(u.type, KIND),
+    const vs = u.dead ? null : variants(u.type, KIND, this.map),
       a = vs && pick(vs);
     if (!a) return false;
     u.anim = new AnimState(u.inst, a, { loop: false, speed: this.animRate(u, KIND) });
@@ -5261,7 +5279,7 @@ export class LandWorld {
     }
     const turn = kind === 'turnL' || kind === 'turnR';
     if (u.setup && !u.dead && (kind === 'idle' || kind === 'attack')) {
-      const vs = variants(u.type, 'DEPLOY');
+      const vs = variants(u.type, 'DEPLOY', this.map);
       if (vs) {
         if (u.animKind !== 'DEPLOYED') {
           u.animKind = 'DEPLOYED';
@@ -5272,7 +5290,7 @@ export class LandWorld {
     }
     if (u.foot && !u.dead) {
       const low = (u.squad.spread || 1) > 1,
-        has = K => variants(u.type, K);
+        has = K => variants(u.type, K, this.map);
       if (turn) {
         const K = (low ? 'CROUCH' : '') + (kind === 'turnL' ? 'TURNL' : 'TURNR');
         kind = has(K) ? K : 'move';
@@ -5286,11 +5304,11 @@ export class LandWorld {
       else if (kind === 'idle' && u.presenceUntil > this.time && has(u.presenceAnim)) kind = u.presenceAnim;
     } else if (turn) {
       const K = kind === 'turnL' ? 'TURNL' : 'TURNR';
-      kind = variants(u.type, K) ? K : 'move';
+      kind = variants(u.type, K, this.map) ? K : 'move';
     }
     if (!u.anims.idle && !u.structure && !u.askedIdle) {
       u.askedIdle = true;
-      animOf(u.type, 'IDLE').then(a => {
+      animOf(u.type, 'IDLE', 0, this.map).then(a => {
         if (a) {
           u.anims.idle = a;
           u.animKind = '';
@@ -5301,7 +5319,7 @@ export class LandWorld {
     u.animKind = kind;
     const once = kind === 'die' || /DIE|CRUSHED|DEATH/.test(kind),
       K = kind.toUpperCase();
-    const vs = (u.foot || /^TURN[LR]/.test(K)) && !u.structure ? variants(u.type, K) : null;
+    const vs = (u.foot || /^TURN[LR]/.test(K)) && !u.structure ? variants(u.type, K, this.map) : null;
     const a =
       (vs && (K === 'IDLE' ? vs[0] : /MOVE/.test(K) ? vs[(u.gait ??= Math.floor(simRandom() * 6)) % vs.length] : any(vs))) ||
       u.anims[kind] ||
@@ -6084,18 +6102,27 @@ export class LandWorld {
       unit.lieFor = 0;
       return;
     }
+    // Keep a building with a distinct zero-health model as rubble unless its site can be rebuilt.
+    const rubble =
+      unit.structure &&
+      !clone &&
+      !unit.site?.pad &&
+      !unit.site?.base &&
+      !deathType.bool('Remove_Upon_Death') &&
+      unit.wearShown > 0 &&
+      unit.wearAt?.some((threshold, index) => threshold === 0 && unit.wearTo[index] === unit.wearShown);
     const persistence = inCategory(unit.type, 'INFANTRY')
       ? db.constants.num('Override_Death_Persistence_Duration', 30)
-      : deathType.num('Death_Persistence_Duration', unit.structure ? 0 : -1);
+      : deathType.num('Death_Persistence_Duration', unit.structure && !rubble ? 0 : -1);
     unit.endFx = deathType.list('Death_Explosions_End');
     unit.endSfx = deathType.str('Death_SFXEvent_End_Die');
     unit.fadeTime = deathType.num('Death_Fade_Time', 0.25);
-    const file = deathType.str('Land_Model_Name');
-    const replace = !!file && file.toUpperCase() !== unit.type.str('Land_Model_Name').toUpperCase();
+    const file = landModelName(deathType, this.map);
+    const replace = !!file && file.toUpperCase() !== landModelName(unit.type, this.map).toUpperCase();
     const kindName = deathType.str('Specific_Death_Anim_Type').toUpperCase() || 'DIE';
     const index = deathType.num('Specific_Death_Anim_Index', -1);
     const specified = index >= 0 && index !== 65535;
-    const clips = variants(deathType, kindName);
+    const clips = variants(deathType, kindName, this.map);
     const selected = clips && clips[specified ? index : Math.floor(Math.random() * clips.length)];
     const finish = (instance, clip) => {
       if (unit.gone) return;
@@ -6263,10 +6290,10 @@ export class LandWorld {
         m.set(from, { v: amount, at: this.time });
       }
     }
-    if (u.structure && u.inst && u.inst.alts && u.health > 0) {
+    if (u.structure && u.inst && u.inst.alts) {
       const at = (u.wearAt ||= u.type.list('Land_Damage_Thresholds').map(Number)),
         to = (u.wearTo ||= u.type.list('Land_Damage_Alternates').map(Number)),
-        f = u.health / u.maxHealth;
+        f = Math.max(0, u.health) / u.maxHealth;
       let stage = 0;
       while (stage + 1 < at.length && f <= at[stage + 1]) stage++;
       const show = to[stage] ?? 0;
@@ -7323,7 +7350,7 @@ export class LandWorld {
       const step = u.turn * dt;
       u.heading += Math.abs(da) <= step ? da : Math.sign(da) * step;
       const cone = (u.cone ??= (u.type.num('Turret_Rotate_Extent_Degrees', 360) || 360) * DEG);
-      const stance = animSet(u.type);
+      const stance = animSet(u.type, this.map);
       aimed =
         Math.abs(da - (Math.abs(da) <= step ? da : Math.sign(da) * step)) <= cone &&
         !(stance.ready && stance.kinds.has('ATTACKIDLE') && (u.animKind === 'idle' || u.animKind === 'move'));
@@ -7712,7 +7739,7 @@ export class LandWorld {
   }
 
   walkEnd(u) {
-    const ends = WALK_ENDS.map(K => variants(u.type, K)).filter(Boolean);
+    const ends = WALK_ENDS.map(K => variants(u.type, K, this.map)).filter(Boolean);
     if (!ends.length) return;
     const a = u.anim,
       starting = u.once === 'move';
@@ -7809,14 +7836,14 @@ export class LandWorld {
       anim = L + '_HALF';
       rate = full * 0.5;
     }
-    if (!variants(u.type, anim)) anim = variants(u.type, L) ? L : 'move';
+    if (!variants(u.type, anim, this.map)) anim = variants(u.type, L, this.map) ? L : 'move';
     return { anim, rate: Math.max(rate, full * 0.05) };
   }
 
   walkRate(u, kind, v) {
     const t = u.type,
       B = t.num('Scale_Factor', 1) * t.num('Movement_Animation_Speed', 0),
-      s = variants(t, kind),
+      s = variants(t, kind, this.map),
       n = s && s[0].frames - (kind === 'MOVESTART' ? 0 : 1);
     if (!(B > 0) || !(n > 0) || !(v > 0)) return 0;
     return (B / n) * (v / B) * (v / B) * LOGIC_FPS * LOGIC_FPS;

@@ -254,11 +254,14 @@ function parseEnvironment(r, c) {
 // the passability flag the land game reads as impassable (TERRAIN.IMPASSABLE)
 const OUTSIDE_MAP = 256;
 
+const mapTerrains = ['Temperate', 'Arctic', 'Desert', 'Forest', 'Swamp', 'Volcanic', 'Urban', 'Space'];
+
 export function parseTED(buffer) {
   const r = new ChunkReader(buffer);
   const map = {
     textId: '',
     planet: '',
+    terrainType: mapTerrains[0],
     objects: [],
     environment: null,
     terrain: null,
@@ -271,7 +274,8 @@ export function parseTED(buffer) {
     for (const c of r.chunks(start, end)) {
       if (depth === 0 && c.type === 0 && !c.container) {
         for (const k of r.minis(c)) {
-          if (k.type === 8) map.textId = utf16(r, k.start, k.size);
+          if (k.type === 6 && k.size === 4) map.terrainType = mapTerrains[r.dv.getUint32(k.start, true)] ?? mapTerrains[0];
+          else if (k.type === 8) map.textId = utf16(r, k.start, k.size);
           else if (k.type === 9) map.planet = utf16(r, k.start, k.size);
         }
       } else if (c.type === 0x103 && !c.container) {

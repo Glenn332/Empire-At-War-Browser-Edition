@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { isUpgrade, landUnit, landHealth } from './land.js';
+import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { categoryOf } from './projflight.js';
@@ -814,7 +814,7 @@ export function bombingRun(world, side, x, y) {
     world.scene.add(holder);
     const craft = { off, holder, unit: null };
     run.craft.push(craft);
-    loadModel(type.str('Land_Model_Name'), { teamColor: world.colors[side] || null })
+    loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null })
       .then(inst => {
         holder.add(inst.root);
         const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });

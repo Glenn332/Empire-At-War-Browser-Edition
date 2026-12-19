@@ -165,7 +165,7 @@ import { lightningState, stepLightning } from './weatherlightning.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
 import { startUnitNames } from './unitnames.js';
-import { resetLandIds, preloadLand } from './land.js';
+import { resetLandIds, preloadLand, landModelName } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import {
   startLandSetup, stepLandSetup, setupPrompt, setupVisible, paintSetupFog,
@@ -1079,7 +1079,7 @@ export class LandGame {
         }
       this.preloaded = await preloadLand(roots, this.factions, (d, n) => P(`Loading units (${d}/${n})`, 0.3 + (0.1 * d) / Math.max(1, n)), [
         ...new Set(map.objects.map(o => o.type))
-      ]);
+      ], map);
       world.fixed = true;
     }
     const savedBattle = setup.restore?.battle;
@@ -1616,7 +1616,7 @@ export class LandGame {
   // Map objects and props the sandbox places both come here; mapIndex is -1 for a sandbox prop. Returns the entry.
   async addProp(o, side = -1, mapIndex = -1) {
     let entry = null;
-    const file = o.type.str('Land_Model_Name');
+    const file = landModelName(o.type, this.map);
     if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
       const inst = await loadModel(file).catch(() => null);
       if (inst) {
@@ -1708,7 +1708,7 @@ export class LandGame {
     entry.cells = [];
     const type = entry.type;
     if (type && (beh(type).has('LAND_OBSTACLE') || beh(type).has('WALL')))
-      this.world.blockObstacle({ type, pos: [x, y, z], rot: entry.rot, scale: entry.scale || 1 }, await loadALO(type.str('Land_Model_Name')).catch(() => null), entry.cells);
+      this.world.blockObstacle({ type, pos: [x, y, z], rot: entry.rot, scale: entry.scale || 1 }, await loadALO(landModelName(type, this.map)).catch(() => null), entry.cells);
   }
 
   removeProp(entry) {
@@ -2296,7 +2296,7 @@ export class LandGame {
       this.environmentSkies.set(env, entry);
       entry.loading = (async () => {
         for (const type of (env && env.landSkies) || []) {
-          const file = type.str('Land_Model_Name'),
+          const file = landModelName(type, this.map),
             inst = await loadModel(file).catch(() => null);
           if (!inst) continue;
           inst.root.scale.setScalar(type.num('Scale_Factor', 1));
@@ -2743,7 +2743,7 @@ export class LandGame {
           ch = Math.cos(h),
           sh = Math.sin(h);
         for (const u of m) {
-          const file = u.type.str('Land_Model_Name');
+          const file = landModelName(u.type, this.map);
           if (!file) continue;
           const holder = new THREE.Group();
           holder.visible = false;
