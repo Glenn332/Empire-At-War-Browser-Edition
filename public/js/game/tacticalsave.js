@@ -499,6 +499,8 @@ function saveStory(story, s) {
   return {
     time: story.time,
     storyGoalId: story.storyGoalId,
+    controls: [...(story.pendingControl || [])],
+    galaxyRewards: story.galaxyRewards?.slice(),
     goals: s.js(story.storyGoals),
     flags: story.flags?.snapshot?.() ?? null,
     disableDepth: story.disableDepth || 0,
@@ -536,6 +538,10 @@ export function restoreBattleScripts(game, data, ref, thing) {
   const P = host.persistence,
     w = game.world;
   if (!P) throw new Error('the battle scripts have no persistence');
+  if (host.story && data.story) {
+    for (const [faction, profile] of data.story.controls || []) host.story.switchControl(faction, profile);
+    host.story.galaxyRewards = data.story.galaxyRewards?.slice();
+  }
   B.reveals = [];
   P.names = B;
   try {
@@ -562,7 +568,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
       else if (si.kind === 'fs') {
         const player = B.players[si.player];
         if (!player) continue;
-        inst = host.instances.find(i => i.fs && i.player === player) || {
+        inst = host.instances.find(instance => instance.fs && instance.player === player && instance.state !== 'over') || {
           global: true,
           fs: true,
           player,

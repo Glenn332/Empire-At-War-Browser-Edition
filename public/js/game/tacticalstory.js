@@ -4,6 +4,7 @@ import { linkedParent } from './linktactical.js';
 import { StoryPlots } from './storyplots.js';
 import { StoryFlags } from './storyflags.js';
 import { TacticalCampaign } from './tacticalcampaign.js';
+import { aiPlayerTypes, difficultyAdjustment } from './landbrain.js';
 import { db } from '../gamedata.js';
 import { setRetreatDisabled } from './retreat.js';
 import { loadTacticalCameraData } from './tacticalcameradata.js';
@@ -32,6 +33,8 @@ export class TacticalStoryHost extends StoryPlots {
     if (sandboxGate(game)) await host.readPlot(sandboxPlot(game), '', game.human?.factionName || game.factions?.[game.me]);
     if (game.setup.tacticalStoryPlot)
       await host.readPlot(game.setup.tacticalStoryPlot, '', host.storySide());
+    if (host.galaxy || host.plots.size) await host.loadControlTypes();
+    if (host.galaxy) await host.applyCampaignControl();
     await installTacticalSpeech(game, host);
     installLinkedPresentation(game, scripts);
     const at = game.ui?.bar?.movieAt;
@@ -353,7 +356,10 @@ export class TacticalStoryHost extends StoryPlots {
         this.galaxyReward(e);
         break;
       case 'SWITCH_CONTROL':
-        if (!this.switchControl(p[0], p[1])) this.unsupported('Reward.SWITCH_CONTROL');
+        if (p[0] && p[1]) {
+          this.switchControl(p[0], p[1]);
+          if (this.galaxy?.players?.some(player => key(player.faction) === key(p[0]))) this.galaxyReward(e);
+        }
         break;
       default:
         // On the battle thread the page's share goes to the page (forwardStoryReward).
@@ -361,35 +367,90 @@ export class TacticalStoryHost extends StoryPlots {
           this.unsupported('Reward.' + e.reward);
     }
   }
-  // Hands a computer-run space player to the named AI player type (its goal sets and templates), as the galactic
-  // reward does. Players run by a person, and land battles, are not switched here.
+  async loadControlTypes() {
+    this.controlTypes = new Map((await aiPlayerTypes()).map(profile => [profile.name, profile]));
+  }
+  async applyCampaignControl() {
+    const game = this.game;
+    const land = this.scripts?.land || game.landBattle;
+    if (land ? !game.switchLandControl : !game.addComputerPlayer) return;
+    const players = land ? game.players : game.world.players;
+    for (const [index, player] of players.entries()) {
+      if (player.human) continue;
+      const faction = land ? game.factions[index] : player.factionName;
+      const campaignPlayer = this.galaxy.players.find(candidate => key(candidate.faction) === key(faction));
+      if (campaignPlayer?.ai) this.switchControl(faction, campaignPlayer.ai);
+    }
+    await Promise.all(land ? game.ai.map(controller => controller?.ready) : game.ais.map(controller => controller.brainReady));
+  }
+  // The controller is independent of the player slot. Human removes the controller without transferring ownership.
   switchControl(faction, playerTypeName) {
-    if (this.scripts?.land) {
-      const side = (this.game.factions || []).findIndex(name => key(name) === key(faction));
-      if (side < 0) return true; // no side of that faction in this land battle: nothing to hand over
-      return !!playerTypeName && !!this.game.switchLandControl?.(side, playerTypeName);
+    if (!faction || !playerTypeName) return;
+    const game = this.game;
+    const land = this.scripts?.land || game.landBattle;
+    const side = land ? game.factions.findIndex(name => key(name) === key(faction)) : -1;
+    const player = land ? game.world.sidePlayers[side] : game.world.players.find(candidate => key(candidate.factionName) === key(faction));
+    const campaignPlayer = this.galaxy?.players?.find(candidate => key(candidate.faction) === key(faction));
+    if (!player && !campaignPlayer) return;
+    const controller = land ? game.ai[side] : game.ais?.find(candidate => candidate.player === player);
+    const current = land ? controller?.playerType : player?.aiPlayerType;
+    const active = land ? controller && !controller.disabled && (!game.players[side].human || controller.playerType) : controller;
+    const previous = current || db.faction(faction)?.str('Basic_AI') || 'None';
+    const human = key(playerTypeName) === 'HUMAN';
+    if (!human && active && key(previous) === key(playerTypeName) && this.controlTypes?.has(previous)) return;
+    const profile = human ? null : this.controlTypes?.get(playerTypeName);
+    if (!human && !profile) this.errors.set('AI control ' + faction, 'Unrecognized AI player type: ' + playerTypeName);
+    else this.errors.delete('AI control ' + faction);
+    (this.pendingControl ||= new Map()).set(key(faction), profile?.name || 'Human');
+    if (!player) return;
+
+    const commander = land ? game.scripts?.commanders[side] : controller;
+    if (commander) this.stopController(commander, player, land ? side : null);
+    if (land) game.switchLandControl(side, profile);
+    else this.switchSpaceControl(player, controller, profile);
+  }
+  stopController(commander, player, side) {
+    const game = this.game;
+    const land = side !== null;
+    const plans = this.scripts?.plans;
+    for (const plan of plans?.live || []) {
+      if (plan.ai !== commander) continue;
+      plan.gside = undefined;
+      plans.stop(plan);
     }
-    const ai = (this.game.ais || []).find(candidate => key(candidate.player?.factionName) === key(faction));
-    const player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === key(faction));
-    if (!player) {
-      // no player of that faction here yet: it plays under this type once a script brings it in (ScriptHost.inBattle)
-      if (playerTypeName) (this.pendingControl ||= new Map()).set(key(faction), playerTypeName);
-      return true;
+    (land ? game.goals : game.world.goals)?.sides.delete(land ? side : commander);
+    for (const instance of this.scripts?.instances || []) {
+      if (!instance.fs || instance.player !== player) continue;
+      this.scripts.drop(instance);
+      instance.state = 'over';
     }
-    if (!ai && player && !player.human && playerTypeName && this.game.addComputerPlayer) {
-      player.aiPlayerType = playerTypeName;
-      this.game.addComputerPlayer(player);
-      return true;
+  }
+  switchSpaceControl(player, controller, profile) {
+    const game = this.game;
+    const faction = player.factionName;
+    if (controller) game.ais.splice(game.ais.indexOf(controller), 1);
+    player.aiPlayerType = profile?.name || 'Human';
+    const replacement = profile && game.addComputerPlayer(player);
+    if (game.ai === controller && game.ais) game.ai = game.ais[0];
+    if (!player.human) {
+      this.applySpaceDifficulty(player, null);
+      if (replacement) {
+        const adjustment = difficultyAdjustment(faction, player.difficulty || game.setup.difficulty, profile).then(value => {
+          if (game.ais.includes(replacement)) this.applySpaceDifficulty(player, value);
+        });
+        replacement.brainReady = Promise.all([replacement.brainReady, adjustment]).then(() => replacement.brain);
+      }
     }
-    if (!ai || !playerTypeName || !('brainReady' in ai)) return false;
-    ai.player.aiPlayerType = playerTypeName;
-    ai.brainReady = import('./spacebrain.js')
-      .then(({ loadSpaceBrain }) => loadSpaceBrain(ai.player.factionName, playerTypeName))
-      .then(brain => {
-        if (brain) ai.brain = brain;
-      })
-      .catch(() => {});
-    return true;
+  }
+  applySpaceDifficulty(player, adjustment) {
+    if (player.adjust === adjustment) return;
+    player.adjust = adjustment;
+    for (const unit of this.game.world.units || []) {
+      if (unit.player !== player || unit.dead) continue;
+      const fraction = unit.maxShield ? unit.shield / unit.maxShield : 0;
+      unit.applyBonuses();
+      unit.shield = unit.maxShield * fraction;
+    }
   }
   // Rewards whose effect is on the galaxy (tech, Black Market, campaign loads, the galactic pause): the galaxy replays
   // them when the battle hands back, since the original runs them on the one player and galaxy both modes share.
@@ -403,11 +464,11 @@ export class TacticalStoryHost extends StoryPlots {
   }
   computerFaction(faction) {
     const game = this.game;
-    if (this.scripts?.land) {
+    if (this.scripts?.land || game.landBattle) {
       const side = (game.factions || []).findIndex(name => key(name) === key(faction));
-      return side >= 0 && !!game.ai?.[side] && !game.players?.[side]?.human;
+      return side >= 0 && !!game.ai?.[side] && !game.ai[side].disabled && (!game.players?.[side]?.human || !!game.ai[side].playerType);
     }
-    return (game.world?.players || []).some(p => key(p.factionName) === key(faction) && !p.human && p.id >= 0);
+    return (game.ais || []).some(controller => key(controller.player.factionName) === key(faction));
   }
   // Check_Story_Flag in a battle: a TRIGGER_AI flag of the player's faction, for the target the script names.
   checkAIFlag(player, name, target, clear) {

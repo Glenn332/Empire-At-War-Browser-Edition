@@ -82,6 +82,7 @@ export const campaignFog = (galaxy, mode) => mode === 'land' || !galaxy?.storyFo
 // Battle story rewards whose effect is on the galaxy (TacticalStoryHost.galaxyReward), replayed by the galaxy's story
 // host when the battle hands back.
 const GALAXY_REWARDS = new Set([
+  'SWITCH_CONTROL',
   'GIVE_BLACK_MARKET',
   'SET_TECH_LEVEL',
   'TUTORIAL_PLAYER',

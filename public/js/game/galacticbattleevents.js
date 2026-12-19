@@ -111,7 +111,8 @@ export function constructStory(host, type, owner, planet = null) {
     if (!active(e)) continue;
     const planets = list(e.params[0]);
     if (!planets.length || !planets.includes(key(planet.type?.name || planet.name))) continue;
-    if (key(e.params[2]) !== kind) continue;
+    const domain = key(e.params[2] || 'EITHER');
+    if (domain !== 'EITHER' && (domain === 'SPACE') !== (kind === 'SPACE')) continue;
     if ((parseInt(e.params[1], 10) || 0) <= type.num('Base_Level', 0)) host.fire(e);
   }
 }

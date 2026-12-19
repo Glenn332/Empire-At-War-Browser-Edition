@@ -645,6 +645,79 @@ export class LandGame {
     this.ui?.refresh?.();
     return true;
   }
+  landFreeStore(side, scriptName) {
+    const world = this.world;
+    return () =>
+      this.scripts.host.freeStore(
+        world.sidePlayers[side],
+        scriptName,
+        () => {
+          const assigned = new Set((this.ai[side].plans || []).flatMap(plan => plan.force));
+          return world.squads.filter(
+            squadron =>
+              squadron.side === side &&
+              squadron.members.length &&
+              !squadron.structure &&
+              !squadron.arriving &&
+              !squadron.native &&
+              !squadron.members[0].inside &&
+              !squadron.members[0].flies &&
+              !squadron.aiPlan &&
+              !squadron.noAI &&
+              !squadron.loose &&
+              !squadron.mine &&
+              !squadron.busy &&
+              !squadron.pending &&
+              !squadron.entering &&
+              !assigned.has(squadron)
+          );
+        },
+        this.scripts.commanders[side]
+      );
+  }
+
+  switchLandControl(side, profile) {
+    const commander = this.scripts?.commanders[side];
+    if (commander) {
+      commander.tried.clear();
+      commander.mind = null;
+    }
+    const controller = { timer: 4, wait: null, sleep: 0, playerType: profile?.name, disabled: true };
+    this.ai[side] = controller;
+    this.freeStores?.delete(side);
+    this.brains[side] = null;
+    if (!this.players[side].human) this.applyLandDifficulty(side, null);
+    if (!profile) return;
+    controller.ready = loadBrain(this.factions[side], profile.name)
+      .then(brain => {
+        if (this.ai[side] !== controller) return;
+        this.brains[side] = brain;
+        const player = this.players[side];
+        if (!player.human) this.applyLandDifficulty(side, this.world.tables?.difficulty.get(adjustmentKey(brain, player.difficulty)));
+        controller.disabled = false;
+        if (profile.land && this.storyFreeStores) this.landFreeStore(side, profile.land)();
+      })
+      .catch(error => this.tacticalStory.errors.set('AI control ' + this.factions[side], error.message));
+    if (this.setup.net) this.freeStoreJobs?.push(controller.ready);
+  }
+
+  applyLandDifficulty(side, adjustment) {
+    const previous = this.world.mods[side];
+    const { build, credit, damage, health, shield, sleep } = adjustment || { build: 1, credit: 1, damage: 1, health: 1, shield: 1, sleep: 0 };
+    this.ai[side].sleep = sleep;
+    this.world.mods[side] = { build, credit, damage, health, shield };
+    const healthRatio = health / previous.health;
+    const shieldRatio = shield / previous.shield;
+    if (healthRatio === 1 && shieldRatio === 1) return;
+    for (const unit of this.world.units) {
+      if (unit.side !== side || unit.dead) continue;
+      unit.health *= healthRatio;
+      unit.maxHealth *= healthRatio;
+      unit.shield *= shieldRatio;
+      unit.maxShield *= shieldRatio;
+    }
+  }
+
   takeOver(p, pid) {
     const space = this.orbitalRTS?.space;
     if (space && !this.orbitalRTS.spaceFinished) {
@@ -968,17 +1041,6 @@ export class LandGame {
       movies.canvas.style.zIndex = '70';
       movies.play(name, { skippable: true, pause: !this.setup?.net });
       movies.onFinish = typeof done === 'function' ? done : null;
-      return true;
-    };
-    // a story script hands a computer-run side to another AI player type (SWITCH_CONTROL)
-    this.switchLandControl = (side, playerTypeName) => {
-      if (!this.ai?.[side] || this.players[side]?.human) return false;
-      this.ai[side].playerType = playerTypeName;
-      loadBrain(this.factions[side], playerTypeName)
-        .then(brain => {
-          if (brain) this.brains[side] = brain;
-        })
-        .catch(() => {});
       return true;
     };
     this.goals = new URLSearchParams(location.search).has('oldai') ? null : new LandGoals(this);
@@ -1457,44 +1519,19 @@ export class LandGame {
       }
       this.freeStores = new Map();
       this.freeStoreJobs = [];
-      if (this.scripts && !q.has('nofreestore') && !setup.benchmark)
+      this.storyFreeStores = !!this.scripts && !q.has('nofreestore') && !setup.benchmark;
+      if (this.storyFreeStores)
         this.factions.forEach((f, side) => {
           if (!this.ai || !this.ai[side]) return;
+          const controller = this.ai[side];
           const human = !!this.players[side]?.human;
           if (human && !setup.net) return;
           this.freeStoreJobs.push(
             aiFreeStore(f, this.ai[side].playerType || null)
               .then(fs => {
                 if (!fs.land) return;
-                const w = this.world,
-                  held = () => new Set((this.ai[side].plans || []).flatMap(p => p.force));
-                const attach = () =>
-                  this.scripts.host.freeStore(
-                    w.sidePlayers[side],
-                    fs.land,
-                    () => {
-                      const h = held();
-                      return w.squads.filter(
-                        s =>
-                          s.side === side &&
-                          s.members.length &&
-                          !s.structure &&
-                          !s.arriving &&
-                          !s.native &&
-                          !s.members[0].inside &&
-                          !s.members[0].flies &&
-                          !s.aiPlan &&
-                          !s.noAI &&
-                          !s.loose &&
-                          !s.mine &&
-                          !s.busy &&
-                          !s.pending &&
-                          !s.entering &&
-                          !h.has(s)
-                      );
-                    },
-                    this.scripts.commanders[side]
-                  );
+                if (this.ai[side] !== controller) return;
+                const attach = this.landFreeStore(side, fs.land);
                 if (human) this.freeStores.set(side, attach);
                 else attach();
               })
@@ -3626,7 +3663,8 @@ export class LandGame {
     if (this.setup.benchmark && !this.shooter) this.benchOrders(dt);
     this.shooter?.tick(dt);
     this.players.forEach((p, i) => {
-      if ((p.human && !(this.shooter && i === this.me)) || w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
+      if (this.ai[i].disabled || (p.human && !this.ai[i].playerType && !(this.shooter && i === this.me))) return;
+      if (w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
       if (this.sandbox?.commanderIdle(i)) return;
       const ai = this.ai[i];
       const led = this.goals ? this.goals.tick(i, dt) : false;

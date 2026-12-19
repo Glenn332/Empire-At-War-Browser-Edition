@@ -77,9 +77,12 @@ export function tutorialReward(host, e) {
       return true;
     case 'FLASH_PLANET_GUI': {
       const planet = planetOf(p[0]),
-        kind = FLASH_KINDS[atoi(p[1])] || key(p[1]);
+        kind = FLASH_KINDS[STORY_PARAM[key(p[1])] ?? atoi(p[1])] || key(p[1]);
       if (!planet || !game.overlayPoint) return true;
-      const at = planetPoint(game, planet, kind, atoi(p[2] || '-1'));
+      const slot = atoi(p[2] || '-1');
+      if (kind === 'FLEET' && (slot < 0 || slot > 2)) return true;
+      const at = planetPoint(game, planet, kind, slot);
+      if (!at) return true;
       if (at && kind !== 'PLANET') fx().flashElement(floating(game, at), '', {});
       if (present(p[4]) || kind === 'PLANET')
         fx().pointAt(kind === 'PLANET' ? { planet, tag: p[3] || '' } : { at: () => at(), tag: p[3] || '' });

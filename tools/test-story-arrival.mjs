@@ -286,6 +286,13 @@ onLanded(null);
     constructStory(h, base, me, planet);
     assert.deepEqual(fired, ['lvl2SPACE'], 'a star base at or above the level on a listed planet fires STORY_CONSTRUCT_LEVEL; an empty planet list never does');
   }
+  for (const [behavior, expected] of [['DUMMY_GROUND_BASE', ['GROUND', 'EITHER', 'default']], ['DUMMY_STAR_BASE', ['SPACE', 'EITHER', 'default']]]) {
+    fired = [];
+    const domains = ['SPACE', 'GROUND', 'EITHER', undefined];
+    const events = domains.map(domain => ({ ...ev(domain || 'default', 'STORY_CONSTRUCT_LEVEL', P, '2', domain), active: true }));
+    constructStory(host(events), { name: 'Base', list: () => [behavior], num: () => 2 }, me, planet);
+    assert.deepEqual(fired, expected);
+  }
   fired = [];
   const h = host([{ ...ev('bounce', 'STORY_INVASION_BOUNCED', P), active: true }]);
   h.waiting = e => e.active && !e.completed && !e.disabled;

@@ -1027,7 +1027,11 @@ export class GalacticAI {
     return this.profiles.get(id);
   }
   reconcile() {
-    if (this.syncing) return this.syncing;
+    if (this.syncing) {
+      this.controlChanged = true;
+      return this.syncing;
+    }
+    this.controlChanged = false;
     this.syncing = (async () => {
       for (const player of this.game.galaxy.players) {
         const id = key(player.faction),
@@ -1039,13 +1043,15 @@ export class GalacticAI {
         this.controllers.delete(id);
         this.goals.sides.delete(id);
         for (const pending of this.plans.pending.keys()) if (pending.startsWith(id + '|')) this.plans.pending.delete(pending);
+        player.bribeMultiplier = 1;
+        player.creditMultiplier = 1;
         if (key(name) === 'HUMAN') {
           this.errors.delete(id);
           continue;
         }
         const profile = await this.profile(name);
         if (this.disposed) return;
-        if (!profile) {
+        if (!profile || profile.type.name !== name) {
           this.errors.set(id, 'Unrecognized AI player type: ' + name);
           continue;
         }
@@ -1063,6 +1069,7 @@ export class GalacticAI {
       }
     })().finally(() => {
       this.syncing = null;
+      if (this.controlChanged && !this.disposed) return this.reconcile();
     });
     return this.syncing;
   }

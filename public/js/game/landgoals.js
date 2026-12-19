@@ -569,7 +569,7 @@ export class LandGoals extends GoalSystem {
       brain: g.brains[side],
       cmdr: sc.commanders[side],
       P: sc.host.plans,
-      ais: g.players.filter((p, i) => g.ai[i] && !p.human && i !== (g.me ?? 0)).length
+      ais: g.players.filter((p, i) => g.ai[i] && !g.ai[i].disabled && (!p.human || g.ai[i].playerType)).length
     };
   }
 

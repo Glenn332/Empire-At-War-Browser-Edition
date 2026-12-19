@@ -492,10 +492,7 @@ export class ScriptHost {
     p.battlePlayer = player;
     this.wrapped.set(player, this.player(p));
     const playerType = player.id >= 0 && this.story?.controlFor?.(p.factionName);
-    if (playerType) {
-      player.aiPlayerType = playerType;
-      this.game.addComputerPlayer?.(player);
-    }
+    if (playerType) this.story.switchControl(p.factionName, playerType);
     return player;
   }
   absent(kind) {
@@ -2403,7 +2400,8 @@ export class ScriptHost {
   }
 
   freeStore(player, name, units, ai = null) {
-    const had = this.instances.find(i => i.fs && i.player === player);
+    if (!this.land && ai && this.game.ais && !this.game.ais.includes(ai)) return;
+    const had = this.instances.find(instance => instance.fs && instance.player === player && instance.state !== 'over');
     if (!name || (had && !had.restored)) return;
     const inst = had || {
       global: true,

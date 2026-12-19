@@ -218,7 +218,10 @@ game.suspendAI = true;
 ai.update(10);
 assert.equal(JSON.stringify([...ai.goals.sides].map(([id, s]) => [id, s.at, s.owed, s.wake])), before);
 game.suspendAI = false;
-rebel.player.ai = 'Human';
+const switchControl = profile => game.story.reward({ reward: 'SWITCH_CONTROL', rewards: ['Rebel', profile] });
+switchControl(rebel.name.toLowerCase());
+assert.equal(ai.controllers.get('REBEL'), rebel);
+switchControl('Human');
 galaxy.time += 1 / 30;
 ai.update(1 / 30);
 if (ai.syncing) await ai.syncing;
@@ -227,6 +230,11 @@ assert(
   !ai.plans.live.some(p => p.ai === rebel && p.state === 'run'),
   'Live control changes stop old plans before dropping their controller'
 );
+switchControl('BasicRebel');
+switchControl('Human');
+switchControl('BasicEmpire');
+await ai.syncing;
+assert.equal(ai.controllers.get('REBEL')?.name, 'BasicEmpire');
 rebel.player.ai = 'Unknown_Controller';
 await ai.reconcile();
 assert(!ai.controllers.has('REBEL'));

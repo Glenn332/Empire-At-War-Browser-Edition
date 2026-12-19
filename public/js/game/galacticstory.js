@@ -2497,8 +2497,11 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       }
       case 'SWITCH_CONTROL': {
+        if (!p[0] || !p[1]) break;
         const player = game.galaxy.players.find(player => key(player.faction) === key(p[0]));
         if (player) {
+          const controller = game.ai?.controllers?.get(key(player.faction));
+          if (controller && key(controller.name) === key(p[1]) && key(player.ai || controller.name) === key(p[1])) break;
           player.ai = p[1];
           game.ai?.reconcile().catch(error => this.errors.set('AI control', error.message));
         }

@@ -1,3 +1,4 @@
+import { STORY_PARAM } from './storyenums.js';
 import { parseXML } from '../xml.js';
 import { EngineHash, crc32 } from './enginehash.js';
 import { db } from '../gamedata.js';
@@ -40,15 +41,6 @@ const difficultyLevel = value => {
 };
 const difficultyNames = s => new Set(split(s).map(difficultyLevel).filter(Boolean));
 const nameSets = new Map();
-const FILTERS = [
-  'FILTER_NONE',
-  'FILTER_FRIENDLY_ONLY',
-  'FILTER_NEUTRAL_ONLY',
-  'FILTER_ENEMY_ONLY',
-  'FILTER_FRIENDLY_AND_NEUTRAL',
-  'FILTER_ENEMY_AND_NEUTRAL',
-  'FILTER_FRIENDLY_AND_ENEMY'
-];
 const flag = s => (parseInt(String(s ?? '').trim(), 10) || 0) !== 0;
 const wantedNames = s => {
   let set = nameSets.get(s);
@@ -120,7 +112,8 @@ export class StoryPlots {
             elapsedFrom: null,
             dialog: node.val('Story_Dialog'),
             chapter: node.num('Story_Chapter', 0),
-            tag: node.val('Story_Tag'),
+            variable: node.val('Story_Var'),
+            tag: node.val('Story_Incoming') || node.val('Story_Tag'),
             popup: node.child('Story_Dialog_Popup') ? yes(node.val('Story_Dialog_Popup')) : true,
             dialogSFX: node.child('Story_Dialog_SFX') ? yes(node.val('Story_Dialog_SFX')) : true,
             singleOnly: !!node.child('Multiplayer') && !yes(node.val('Multiplayer')),
@@ -435,6 +428,7 @@ export class StoryPlots {
         name: dialog.dialog,
         chapter: e.chapter,
         tag: e.tag || `${dialog.dialog}_${e.chapter}`,
+        variable: e.variable || '',
         entries: dialog.entries.slice(),
         popup: e.popup,
         eventName: e.name,
@@ -558,7 +552,8 @@ export class StoryPlots {
     return e.plot?.owner || this.game?.me;
   }
   storyFilter(name, owner, plotOwner) {
-    const code = Math.max(0, FILTERS.indexOf(key(name))),
+    const filter = key(name);
+    const code = filter.startsWith('FILTER_') ? STORY_PARAM[filter] : 0,
       same = key(owner) === key(plotOwner),
       neutral = !!db.faction(owner)?.bool('Is_Neutral');
     if (code === 1) return same;
