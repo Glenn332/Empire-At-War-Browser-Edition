@@ -1109,7 +1109,7 @@ export class GalacticGame {
     if (this.storyDialog?.opened) return this.storyDialog.refreshSummary();
     this.storyButtonFlash(true);
     const faction = db.faction(this.me);
-    this.galacticLog?.message(db.t(faction?.str('Default_Transmission_Message')), { urgent: true, sfx: faction?.str('SFXEvent_HUD_Advisor_Urgent') || '' });
+    this.galacticLog?.message(db.t(faction?.str('Default_Transmission_Message')), { urgent: true });
     if (sound) this.audio?.play(faction?.str('SFXEvent_Mission_Added'));
   }
   storyButtonFlash(on) {
@@ -2210,13 +2210,12 @@ export class GalacticGame {
       help = log?.showing ? log.helpAlpha : 0,
       want = tip > 0 || !!log?.showing,
       mine = m.active && m.canvas.dataset.movie === 'Light_Loop';
-    if (want && !m.active && !m.starting) {
-      m.starting = true;
-      m.play('Light_Loop', true)
-        .then(ok => {
-          if (!ok) m.noLight = true;
-        })
-        .finally(() => (m.starting = false));
+    if (want && !m.active && !m.loading) {
+      const playback = m.play('Light_Loop', true),
+        generation = m.generation;
+      playback.then(started => {
+        if (!started && generation === m.generation) m.noLight = true;
+      });
     } else if (!want && mine) m.stop();
     if (mine) m.canvas.style.opacity = String(Math.trunc(Math.max(tip, help) * 255) / 255);
   }
@@ -2278,6 +2277,7 @@ export class GalacticGame {
   }
   select(i) {
     if (i >= 0 && this.galaxy.planets[i] && !this.scriptUI?.modal) {
+      if (i !== this.selected) this.audio?.play('Planet_Dialog_Appears');
       if (this.net) this.order({ c: 'select', p: i });
       else this.story?.signal('STORY_SELECT_PLANET', this.galaxy.planets[i].type.name);
     }

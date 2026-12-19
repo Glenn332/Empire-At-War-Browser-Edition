@@ -265,12 +265,46 @@ log.message('urgent B');
 assert.equal(g.log.messages.length, before);
 log.update(0);
 assert.equal(g.log.messages.at(-1).text, 'urgent B');
-assert.equal(played.at(-1), db.faction(me).str('SFXEvent_HUD_Advisor_Urgent'));
+assert.deepEqual(played, [], 'Urgent messages do not add a droid sound');
 log.update(1000);
 assert.equal(g.log.messages.at(-1).text, 'urgent A');
 log.update(1000);
 assert.equal(g.log.messages.at(-1).text, 'normal');
-assert.equal(played.at(-1), db.faction(me).str('SFXEvent_HUD_Advisor_Message'));
+const advisorTags = [...db.faction(me).props].filter(([name]) => name.startsWith('sfxevent_hud_advisor_'));
+assert.deepEqual(played, advisorTags.length ? [advisorTags.at(-1)[1].at(-1)].filter(Boolean) : []);
+log.message('alert', { sfx: 'Alert_Sound' });
+log.update(1000);
+assert.equal(played.at(-1), 'Alert_Sound');
+
+const { GalacticGame } = await import('../public/js/game/galactic.js');
+const { GalacticMovies, movieDefinitions } = await import('../public/js/game/galacticmovies.js');
+played.length = 0;
+for (const index of [0, 0, 1, -1]) GalacticGame.prototype.select.call(game, index);
+assert.deepEqual(played, ['Planet_Dialog_Appears', 'Planet_Dialog_Appears']);
+
+game.galacticLog = log;
+log.showing = true;
+log.helpAlpha = 1;
+const movies = (game.movies = Object.assign(Object.create(GalacticMovies.prototype), {
+  game,
+  generation: 0,
+  anchor: [0, 0],
+  root: {},
+  player: { stop() {}, async play() {} },
+  canvas: { style: {}, dataset: { movie: 'Light_Loop' } },
+  active: true
+}));
+const portraitName = [...(await movieDefinitions()).keys()].find(name => name !== 'LIGHT_LOOP' && name.endsWith('_LOOP'));
+assert(portraitName);
+const portrait = movies.play(portraitName, true);
+GalacticGame.prototype.lightLoop.call(game);
+assert(await portrait, 'The advisor cannot restart during a portrait load');
+assert.equal(movies.canvas.dataset.movie, portraitName);
+assert(!log.showing && !movies.loading);
+assert.equal(g.log.messages.at(-1).text, 'alert');
+movies.stop();
+assert.equal(await movies.play('Missing_Portrait'), false);
+assert(!movies.loading && !movies.active);
 const hints = db.faction(me).list('Galactic_Advisor_Hints');
 if (hints.length) {
   player.advisorHintIndex = 0;

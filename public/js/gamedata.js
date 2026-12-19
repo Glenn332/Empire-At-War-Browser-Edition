@@ -319,6 +319,8 @@ function readObjects(root, into, pendingVariants) {
       const t = new ObjType(node.tag, name);
       for (const c of node.children) {
         const key = c.tag.toLowerCase();
+        // These faction tags share one message sound. The last tag wins and urgent popups have no separate default.
+        if (into === db.factions && /^sfxevent_hud_advisor_(message|urgent|hint)$/.test(key)) t.advisorSound = c.text.trim();
         if (c.children.length) {
           let arr = t.subs.get(key);
           if (!arr) t.subs.set(key, (arr = []));
