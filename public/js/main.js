@@ -3570,13 +3570,11 @@ async function boot() {
   const mainMenu = async () => {
     if (!params.has('nomenu')) {
       const demo = db.constants.list('Demo_Attract_Maps')[0]?.replace(/\.rec$/i, '.ted');
-      const front =
-        demo && db.constants.bool('Main_Menu_Demo_Attract_Mode')
-          ? await startFrontEnd(demo, exits).catch(e => {
-              console.warn('main menu', e);
-              return false;
-            })
-          : false;
+      const backdrop = db.constants.bool('Main_Menu_Demo_Attract_Mode') && demo;
+      const front = await startFrontEnd(backdrop, exits).catch(error => {
+        console.warn('main menu', error);
+        return false;
+      });
       if (front) return;
       if (window.game) {
         leaveTo(location.pathname + '?nomenu');
@@ -3748,7 +3746,7 @@ async function boot() {
   await mainMenu();
 }
 
-async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, load, start }) {
+async function startMenuBattle(mapFile) {
   if (!(await loadMap(mapFile).catch(() => null))) return false;
   const land = (await loadMapHeader(mapFile).catch(() => null))?.kind === 1;
   const attractSetup = {
@@ -3768,7 +3766,31 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
   };
   const game = land ? new LandGame({ ...attractSetup, mode: 'land' }, { audio, progress }) : new Game(attractSetup);
   audio.menuOnly = true;
-  await game.start();
+  try {
+    await game.start();
+    return game;
+  } catch (error) {
+    if (Game.loading === game) Game.loading = null;
+    game.dispose();
+    throw error;
+  }
+}
+
+async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, load, start }) {
+  // The menu dialogs work without a running battle, even when graphics initialization fails.
+  let game = mapFile && await startMenuBattle(mapFile).catch(error => {
+    console.warn('main menu battle', error);
+    resetPage();
+    return null;
+  });
+  const playingDemo = !!game;
+  if (!playingDemo) {
+    game = new Game({ attract: true });
+    game.menus = new Menus(game);
+    audio.menuOnly = true;
+    document.body.classList.add('attract', 'hud-hidden');
+    window.game = game;
+  }
   const unlock = () => {
     audio.unlock();
     removeEventListener('pointerdown', unlock, true);
@@ -3784,14 +3806,16 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
   }));
   if (!(await front.open())) return false;
   hideSplash();
-  const cycle = db.constants.num('Demo_Attract_Map_Cycle_Delay_Seconds', 1200);
-  let from = 0;
-  game.attractCycle = setInterval(() => {
-    if (game.restartAttract && game.world.time - from > cycle && game.menus.stack.length === 1) {
-      game.restartAttract();
-      from = game.world.time;
-    }
-  }, 5000);
+  if (playingDemo) {
+    const cycle = db.constants.num('Demo_Attract_Map_Cycle_Delay_Seconds', 1200);
+    let from = 0;
+    game.attractCycle = setInterval(() => {
+      if (game.restartAttract && game.world.time - from > cycle && game.menus.stack.length === 1) {
+        game.restartAttract();
+        from = game.world.time;
+      }
+    }, 5000);
+  }
   const put = await pendingResume();
   if (put)
     game.menus.ask(
