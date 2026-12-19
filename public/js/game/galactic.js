@@ -1677,7 +1677,7 @@ export class GalacticGame {
       if (!inst || !this.galaxy.fleets.includes(f)) return;
       inst.root.scale.setScalar(box ? box.num('Scale_Factor', 1) : 1);
       this.scene.add(inst.root);
-      this.fleetViews.set(f, { inst, ahead: override ? -1 : 1 });
+      this.fleetViews.set(f, { inst });
       this.placeFleet(f);
     } finally {
       this.fleetLoading.delete(f);
@@ -1690,9 +1690,9 @@ export class GalacticGame {
     const r = v.inst.root;
     r.visible = visibleTransit(this.galaxy, f, this.me);
     if (f.leg) {
-      const d = f.leg.dir;
+      const [x, y, z] = f.leg.dir;
       r.position.set(...f.pos);
-      r.rotation.set(v.ahead * Math.atan2(d[2], Math.hypot(d[0], d[1])), 0, Math.atan2(d[1], d[0]) - (v.ahead * Math.PI) / 2, 'ZYX');
+      r.rotation.set(Math.atan2(z, Math.hypot(x, y)), 0, Math.atan2(y, x) - Math.PI / 2, 'ZYX');
       v.orbit = undefined;
     } else if (f.planet >= 0 && v.orbit !== f.planet) {
       const p = this.galaxy.planets[f.planet].pos;
