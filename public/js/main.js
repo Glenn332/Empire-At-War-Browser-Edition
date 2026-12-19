@@ -18,7 +18,8 @@ import { missionAudio } from './game/tacticalmission.js';
 import { mpBattleParent } from './game/galacticmpbattle.js';
 import { startGalaxyFrame, galaxyFrameSetup } from './game/mpgalaxyframe.js';
 import { restoreFullscreen } from './pointertrap.js';
-import { showGraphicsFailure, warnSlowGpu } from './gpucheck.js';
+import { gpuFallbackReason, lastGpuLoss } from './gpu/env.js';
+import { showGraphicsFailure, warnSlowGpu, webglAvailable } from './gpucheck.js';
 import './touch.js';
 import * as THREE from 'three';
 import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switchLanguage } from './gamedata.js';
@@ -407,6 +408,7 @@ class Game {
     await Promise.all([this.loadSuperweaponClips(tacticalWeapons), loadSuperLaserAnimations()]);
 
     this.renderer = await Renderer.create($('view'), spareRenderer);
+    if (this.renderer.gpu) this.renderer.gpu.sceneName = this.setup.attract ? 'space menu' : 'space battle';
     spareRenderer = null;
     window.applyGraphics(this.renderer);
     if (/[?&]gfxinfo/.test(location.search)) {
@@ -3570,7 +3572,7 @@ async function boot() {
   const mainMenu = async () => {
     if (!params.has('nomenu')) {
       const demo = db.constants.list('Demo_Attract_Maps')[0]?.replace(/\.rec$/i, '.ted');
-      const backdrop = db.constants.bool('Main_Menu_Demo_Attract_Mode') && demo;
+      const backdrop = !lastGpuLoss() && db.constants.bool('Main_Menu_Demo_Attract_Mode') && demo;
       const front = await startFrontEnd(backdrop, exits).catch(error => {
         console.warn('main menu', error);
         return false;
@@ -3662,7 +3664,7 @@ async function boot() {
     return;
   }
   if (window.parent === window) watchForResume(() => window.game);
-  if (window.parent === window && !params.has('benchmark')) warnSlowGpu();
+  if (window.parent === window && !params.has('benchmark') && !gpuFallbackReason()) warnSlowGpu();
   let pending = null;
   try {
     pending = sessionStorage.getItem('swr-load');
@@ -3808,7 +3810,7 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
   }));
   if (!(await front.open())) return false;
   hideSplash();
-  if (graphicsFailure) showGraphicsFailure();
+  if (graphicsFailure || (!playingDemo && gpuFallbackReason() && !webglAvailable())) showGraphicsFailure();
   if (playingDemo) {
     const cycle = db.constants.num('Demo_Attract_Map_Cycle_Delay_Seconds', 1200);
     let from = 0;

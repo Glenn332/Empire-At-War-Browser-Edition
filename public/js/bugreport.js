@@ -1,4 +1,4 @@
-import { gpuFallbackReason } from './gpu/env.js';
+import { gpuFallbackReason, lastGpuLoss } from './gpu/env.js';
 import { BUILD } from './build.js';
 import { inApp } from './platform.js';
 import { fullscreen } from './pointertrap.js';
@@ -199,6 +199,7 @@ async function systemInfo() {
     webgl: webglInfo(),
     webgpu: await webgpuInfo(),
     webgpuFallback: gpuFallbackReason(),
+    previousDeviceLoss: lastGpuLoss(),
     battery: await batteryInfo(),
     uptimeSeconds: Math.round(performance.now() / 1000)
   };
@@ -542,7 +543,9 @@ function summaryText({ created, game, system, app, content, multiplayer, picture
     `Browser: ${system.userAgent}`,
     `GPU: ${system.webgl.renderer || 'unknown'}`,
     `WebGPU: ${gpuLine(system.webgpu)}`,
-    ...(system.webgpuFallback ? [`WebGPU disabled after device loss: ${system.webgpuFallback}`] : []),
+    ...(system.webgpuFallback
+      ? [`WebGPU disabled after device loss: ${system.webgpuFallback}`]
+      : system.previousDeviceLoss ? [`Previous WebGPU loss before retry: ${system.previousDeviceLoss}`] : []),
     `Power: ${powerLine(system.battery, app?.power)}`,
     `Window: ${system.window.width}x${system.window.height} at ${system.window.devicePixelRatio}x, screen ${system.screen.width}x${system.screen.height}`,
     `Game and mods: ${content.description || 'not recorded'}`,

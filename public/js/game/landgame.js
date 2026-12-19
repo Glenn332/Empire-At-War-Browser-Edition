@@ -4501,6 +4501,7 @@ export class LandGame {
       console.warn('webgpu: not available here, drawn with WebGL');
       return;
     }
+    gpu.sceneName = this.setup.attract ? 'land menu' : 'land battle';
     this.gpu = gpu;
     this.gpuOn = true;
     gpu.domElement.style.pointerEvents = 'none';

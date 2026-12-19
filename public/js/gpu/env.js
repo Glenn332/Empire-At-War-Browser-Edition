@@ -14,20 +14,25 @@ const dropped = () => {
   }
 };
 
+// Keep the last failure for reports and leave the optional 3D backdrop off for
+// this session. A retry can then use WebGPU for the game the player chooses.
+export function lastGpuLoss() {
+  try {
+    return sessionStorage.getItem(LOSS_REASON);
+  } catch {
+    return null;
+  }
+}
+
 export function gpuFallbackReason() {
   if (!dropped()) return null;
-  try {
-    return sessionStorage.getItem(LOSS_REASON) || 'Previous device loss';
-  } catch {
-    return 'Previous device loss';
-  }
+  return lastGpuLoss() || 'Previous device loss';
 }
 
 // Only an explicit retry from the menu can undo the fallback. Automatic reloads must keep it.
 export function retryMenuGraphics() {
   try {
     sessionStorage.removeItem(DROPPED);
-    sessionStorage.removeItem(LOSS_REASON);
   } catch {}
   window.swrLeaving = true;
   location.reload();
@@ -53,7 +58,7 @@ export function dropGPU(reason = 'Device recovery failed') {
   console.warn('webgpu: the graphics device keeps failing, reloading with WebGL');
   try {
     sessionStorage.setItem(DROPPED, '1');
-    sessionStorage.setItem(LOSS_REASON, String(reason).slice(0, 512));
+    sessionStorage.setItem(LOSS_REASON, String(reason).slice(0, 1536));
   } catch {}
   window.swrLeaving = true;
   location.reload();

@@ -18,6 +18,10 @@ const HIDE_KEY = 'swr-gpu-notice-hidden';
 
 const timeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
 
+export function webglAvailable() {
+  return !!webglName();
+}
+
 function webglName() {
   try {
     const canvas = document.createElement('canvas');
@@ -113,7 +117,7 @@ export function showGraphicsFailure() {
     '3D graphics unavailable',
     [
       'The menu is still available. Campaigns and battles need a working graphics device.',
-      'Wait two minutes, then retry. This reloads the menu. If graphics stay unavailable, restart the ' + (inApp() ? 'app.' : 'browser.')
+      'Wait two minutes, then retry. The menu will reload without the background battle after device loss. If graphics stay unavailable, restart the ' + (inApp() ? 'app.' : 'browser.')
     ],
     'Retry graphics',
     retryMenuGraphics

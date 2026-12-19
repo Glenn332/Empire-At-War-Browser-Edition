@@ -281,6 +281,7 @@ export class GPURenderer {
 
   init(device) {
     this.device = device;
+    this.compileBatch = null;
     this.context.configure({
       device,
       format: this.format,
@@ -336,7 +337,11 @@ export class GPURenderer {
       if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
       this.lost = true;
-      this.restore(info.message || info.reason);
+      const adapter = device.adapterInfo;
+      const chip = [adapter?.vendor, adapter?.architecture, adapter?.description].filter(Boolean).join(' ') || 'unknown';
+      const scene = this.sceneName || (typeof window === 'undefined' ? 'render worker' : 'game');
+      const detail = `${scene}, frame ${this.frameNo}, ${chip}, ${this.pending.size} pending pipelines, ${this.pslots.used} draw slots`;
+      this.restore(`${detail}: ${info.message || info.reason}`);
     });
   }
 
@@ -513,7 +518,17 @@ export class GPURenderer {
   }
   compileAsync(scene, camera) {
     this.compile(scene, camera);
-    return this.settle();
+    // A camera cut can request many fading materials in the same frame. Compile
+    // while each mesh is visible, then wait once for all work in this batch.
+    if (!this.compileBatch) {
+      const device = this.device;
+      this.compileBatch = Promise.resolve().then(() => {
+        if (this.disposed || device !== this.device) return;
+        this.compileBatch = null;
+        return this.settle();
+      });
+    }
+    return this.compileBatch;
   }
   dispose() {
     this.disposed = true;
@@ -920,7 +935,7 @@ export class GPURenderer {
         group: null,
         key: '',
         slots: new WeakMap(),
-        runs: new Map()
+        runs: new WeakMap()
       };
       list[k] = ctx;
     }
@@ -1710,8 +1725,14 @@ export class GPURenderer {
     const need = Math.ceil((floats * 4) / 256) * 256;
     let a = this.arenaObj;
     if (a.used + need > a.cap) {
+      // One draw can span a resize between its transforms, tints and bones.
+      // Bundles also bind the newest storage buffer for the entire run. Keep
+      // every offset valid there while earlier draws still use the old buffer.
+      const replacement = this.makeArena(Math.max(a.cap * 2, need * 2));
+      replacement.f32.set(a.f32.subarray(0, a.used / 4));
+      replacement.used = a.used;
       this.retired.push(a);
-      a = this.arenaObj = this.makeArena(Math.max(a.cap * 2, need * 2));
+      a = this.arenaObj = replacement;
     }
     const at = a.used;
     a.used += need;

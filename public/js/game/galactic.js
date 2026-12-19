@@ -411,6 +411,7 @@ export class GalacticGame {
         return null;
       });
     }
+    if (renderer) renderer.sceneName = 'galactic conquest';
     renderer ||= new THREE.WebGLRenderer({ antialias: gfx.aa !== false, powerPreference: 'high-performance' });
     this.renderer = renderer;
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
