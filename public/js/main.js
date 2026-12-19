@@ -57,7 +57,7 @@ import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupporte
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
-import { InstantBattle, placeInstantBattle, shipsOf, leftOutOfInstant } from './game/instantbattle.js';
+import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
 import { openSandbox, sandboxSetup } from './game/sandboxmenu.js';
 import { Sandbox, spaceSandboxWorld } from './game/sandbox.js';
@@ -338,7 +338,7 @@ class Game {
       bare = instant || this.setup.sandbox;
     if (instant)
       for (const army of instant.armies || [])
-        for (const n of army || []) for (const t of shipsOf(db.type(n))) modelsForType(t, factions, names, seen, null);
+        for (const pick of army || []) for (const type of shipsOf(db.type(pickName(pick)))) modelsForType(type, factions, names, seen, null);
     if (!this.setup.attract && !this.setup.campaign && !bare)
       for (const f of factions) modelsForType(stationType(f), factions, names, seen, later);
     const cb = this.setup.campaign;
@@ -466,7 +466,14 @@ class Game {
     const spaceShooter = spaceShooterWanted(this.setup);
     if (spaceShooter) this.setup.fog = false;
     if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
-    const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map, battleEra: this.setup.battleEra }));
+    const world = (this.world = new World({
+      scene: this.renderer.scene,
+      fx: this.renderer,
+      audio,
+      map,
+      battleEra: this.setup.battleEra,
+      carrierFighters: this.setup.carrierFighters
+    }));
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);

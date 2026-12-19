@@ -1777,6 +1777,7 @@ export class LandGame {
             flags: scriptFlags(unit, w.time)
           })),
         squads: live.map(q => ({
+          ...(q.unitEra != null ? { unitEra: q.unitEra } : {}),
           ...(q.mapIndex !== undefined ? { mapIndex: q.mapIndex, loose: q.loose } : {}),
           type: q.type.name,
           side: q.side,
@@ -2139,7 +2140,7 @@ export class LandGame {
       (b.squads || []).map(q => {
         const m = q.members[0];
         return m
-          ? w.spawn(q.type, m.x, m.y, m.h, q.side, q.members).then(sq => {
+          ? w.spawn(q.type, m.x, m.y, m.h, q.side, q.members, null, null, q.unitEra).then(sq => {
               sq?.members?.forEach((u, i) => {
                 if (q.members[i]?.limbo) u.limbo = true;
                 if (q.members[i]?.nof) u.noOpportunity = true;

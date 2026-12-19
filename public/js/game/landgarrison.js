@@ -18,8 +18,9 @@ export function applyMapGarrison(unit, placement) {
 
 const alive = group => group.some(q => q.forming || q.arriving || q.members.some(u => !u.dead));
 
-export function sideTech(world, side) {
-  if (world.battleEra != null) return eraTech(world.battleEra);
+export function sideTech(world, side, unitEra = null) {
+  const era = unitEra ?? world.battleEra;
+  if (era != null) return eraTech(era);
   let level = world.campaignTech?.[side] ?? 1;
   for (const name of world.owned[side] || []) {
     if (db.type(name)?.bool('Tactical_Build_Increments_Tech_Level')) level++;
@@ -29,7 +30,7 @@ export function sideTech(world, side) {
 
 function attach(w, u, load) {
   if (!(u.side >= 0 && u.side < w.factions.length)) return null;
-  const list = spawnList(u.type, sideTech(w, u.side)).filter(
+  const list = spawnList(u.type, sideTech(w, u.side, u.squad?.unitEra)).filter(
     e => e.start > 0 && (!w.garrisonPlanet || planetAllowsCompany({ type: w.garrisonPlanet }, e.type))
   );
   const g = {

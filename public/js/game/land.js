@@ -34,6 +34,7 @@ import { fireNum, startingWeapon, thrownReach, fixedMuzzle } from './weaponswap.
 import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from './landcollide.js';
 import { ScriptProjectile } from './landprojectiles.js';
 import { isSpawner } from './landgarrison.js';
+import { battleEra } from './battleera.js';
 import { collisionOf, collisionBoxOf, meshHit } from './collmesh.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
 import { unitNameFor } from './unitnames.js';
@@ -890,6 +891,7 @@ export class LandSquad {
     this.forming = undefined;
     this.expected = undefined;
     this.mates = undefined;
+    this.unitEra = null;
     // the members the squad was made with, kept after some of them die
     this.roster = undefined;
     this.fsKind = undefined;
@@ -4521,7 +4523,7 @@ export class LandWorld {
     this.transports.length = k;
   }
 
-  async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null, vehicleMembers = null) {
+  async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null, vehicleMembers = null, unitEra = null) {
     const type = db.type(typeName);
     // Older saves can contain spent projectiles in squad slots. Keep the slot empty without replaying the effect.
     if (!type || isLandProjectile(type)) return null;
@@ -4546,7 +4548,7 @@ export class LandWorld {
       packs = pack ? Math.ceil(pack / per) : 0,
       groups = Math.max(1, packs + alone);
     const company = ++COMPANY_ID,
-      squads = Array.from({ length: groups }, () => new LandSquad(this, type, side, { company, forming: true }));
+      squads = Array.from({ length: groups }, () => new LandSquad(this, type, side, { company, forming: true, unitEra: battleEra(unitEra) }));
     this.spawning = squads;
     const slots = [];
     for (let n = 0, p = 0, a = 0; n < kinds.length; n++)

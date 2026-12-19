@@ -1,3 +1,4 @@
+import { battleEra } from './battleera.js';
 import { db, skirmishStation } from '../gamedata.js';
 import { buildListFor, isUpgradeType, isBuildPadType, buildCost, isCompanyType, companySpaceUnits } from './sim.js';
 import { arrange, footprint, shipClass, spacePop } from './campaignbattle.js';
@@ -165,17 +166,22 @@ export function instantRoster(faction, allHeroes = true) {
   return out;
 }
 
-export function armyCost(roster, names) {
-  const by = new Map(roster.map(r => [r.name, r]));
-  let n = 0;
-  for (const name of names) n += by.get(name)?.cost || 0;
-  return n;
+// Plain names follow the battle default, including older saved fleets and random picks.
+export const pickName = pick => typeof pick === 'string' ? pick : pick?.name;
+export const pickEra = pick => battleEra(pick?.unitEra);
+export const fleetPick = (name, unitEra) => battleEra(unitEra) === null ? name : { name, unitEra };
+
+export function armyCost(roster, army) {
+  const prices = new Map(roster.map(entry => [entry.name, entry.cost]));
+  let total = 0;
+  for (const pick of army) total += prices.get(pickName(pick)) || 0;
+  return total;
 }
 
-export function canAdd(roster, names, budget, entry) {
+export function canAdd(roster, army, budget, entry) {
   if (!entry) return false;
-  if (entry.hero && names.includes(entry.name)) return false;
-  return armyCost(roster, names) + entry.cost <= budget;
+  if (entry.hero && army.some(pick => pickName(pick) === entry.name)) return false;
+  return armyCost(roster, army) + entry.cost <= budget;
 }
 
 export function randomArmy(roster, budget, rnd = Math.random) {
@@ -376,7 +382,8 @@ export function placeInstantBattle(w, teams, setup) {
     const list = [];
     for (const p of team.players) {
       if (p.id < 0) continue;
-      for (const name of armies[p.id] || []) for (const type of shipsOf(db.type(name))) list.push({ type, player: p });
+      for (const pick of armies[p.id] || [])
+        for (const type of shipsOf(db.type(pickName(pick)))) list.push({ type, player: p, unitEra: pickEra(pick) });
     }
     let back = 0,
       front = 0,
@@ -453,7 +460,7 @@ export function placeInstantBattle(w, teams, setup) {
     const placed = [],
       spots = [];
     for (const { u, x, y } of slots) {
-      const e = w.spawn(u.type, u.player, inX(x), inY(y), at.facing);
+      const e = w.spawn(u.type, u.player, inX(x), inY(y), at.facing, { unitEra: u.unitEra });
       if (!e) continue;
       if (!w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       placed.push(e);

@@ -7,14 +7,17 @@ export function battleEra(value) {
   return Number.isInteger(value) && value >= 0 && value <= LAST_ERA ? value : null;
 }
 
-export function eraSelector(className, value, change) {
+export function eraSelector(className, value, change, placement = null) {
   const select = document.createElement('select');
   select.className = className;
-  select.setAttribute('aria-label', 'Unit era');
-  select.title = 'Starting units and reserves for all teams. The available loadouts depend on the mod and faction.';
-  select.add(new Option('Unit era: Default', ''));
-  select.add(new Option('Unit era: 0 (XML only)', '0'));
-  for (let era = 1; era <= LAST_ERA; era++) select.add(new Option('Unit era: ' + era, String(era)));
+  const label = placement === 'sandbox' ? 'Unit era' : placement === 'instant' ? 'Add ships' : 'Battle era';
+  select.setAttribute('aria-label', placement === 'instant' ? 'Era for new ships' : label);
+  select.title = placement
+    ? 'Choose an era for the next units you add. Existing units keep their selections.'
+    : 'Default loadout for all teams. Available loadouts depend on the mod and faction.';
+  select.add(new Option(placement === 'instant' ? 'Add ships: Battle default' : label + ': Default', ''));
+  for (let era = 0; era <= LAST_ERA; era++)
+    select.add(new Option(label + (placement === 'instant' ? ': Era ' : ': ') + era + (era === 0 ? ' (XML only)' : ''), String(era)));
   select.value = battleEra(value) ?? '';
   select.onchange = () => change(select.value === '' ? null : Number(select.value));
   return select;
@@ -32,10 +35,21 @@ export function spaceLoadout(type, player, era) {
   return spawnList(type, eraTech(era));
 }
 
-export async function applyEraGlobals(values, era, files) {
-  if (battleEra(era) === null || era === 0) return;
-  values.set('CURRENT_ERA', era);
-  values.set('REGIME_INDEX', era);
+export function unitGlobal(values, governments, unitEra, key) {
+  if (unitEra == null) return values.get(key);
+  if (key === 'CURRENT_ERA' || key === 'REGIME_INDEX') return unitEra || undefined;
+  if (unitEra > 0 && governments.has(key)) return governments.get(key);
+  return values.get(key);
+}
+
+export async function applyEraGlobals(values, era, files, mixed = false) {
+  const defaults = new Map();
+  const active = battleEra(era) > 0;
+  if (!active && !mixed) return defaults;
+  if (active) {
+    values.set('CURRENT_ERA', era);
+    values.set('REGIME_INDEX', era);
+  }
 
   // Without a galaxy there is no government change. Use the first literal faction
   // assigned to each host by the government scripts, leaving later transfers alone.
@@ -44,6 +58,8 @@ export async function applyEraGlobals(values, era, files) {
   for (const source of sources) {
     if (!source) continue;
     for (const [, key, faction] of source.matchAll(/^[ \t]*GlobalValue\.Set\(\s*["'](\w+_HOST)["']\s*,\s*["'](\w+)["']\s*\)/gm))
-      if (!values.has(key) && db.faction(faction)) values.set(key, faction);
+      if (!defaults.has(key) && db.faction(faction)) defaults.set(key, faction);
   }
+  if (active) for (const [key, faction] of defaults) if (!values.has(key)) values.set(key, faction);
+  return defaults;
 }

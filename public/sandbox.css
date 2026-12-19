@@ -258,7 +258,7 @@
   flex-direction: column;
 }
 #sandboxSetup .sb-preview-large .sb-preview-box {
-  width: min(100%, 300px);
+  width: min(100%, 220px);
   height: auto;
   aspect-ratio: 1;
 }
@@ -619,6 +619,15 @@
   font-size: 12px;
   letter-spacing: 0.5px;
   pointer-events: none;
+}
+@media (min-width: 1000px) {
+  #sandboxPlacing {
+    left: 460px;
+    right: 20px;
+    transform: none;
+    width: fit-content;
+    margin-inline: auto;
+  }
 }
 #sandboxPlacing b {
   color: #f0d64a;

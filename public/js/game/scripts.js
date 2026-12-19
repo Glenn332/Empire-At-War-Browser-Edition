@@ -1,4 +1,4 @@
-import { applyEraGlobals } from './battleera.js';
+import { applyEraGlobals, unitGlobal } from './battleera.js';
 import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -68,7 +68,8 @@ export class ScriptHost {
     const fengari = await loadFengari().catch(() => null);
     if (!fengari) return null;
     const host = new ScriptHost(game, fengari, files);
-    await applyEraGlobals(host.values, game.setup?.battleEra, files);
+    const mixed = game.setup?.sandbox || game.setup?.instant || game.setup?.restore?.battle?.entities?.some(unit => unit.unitEra != null);
+    host.eraGovernments = await applyEraGlobals(host.values, game.setup?.battleEra, files, mixed);
     return host;
   }
 
@@ -1717,7 +1718,10 @@ export class ScriptHost {
     vm.global('GlobalValue', {
       __wrap: true,
       __name: 'GlobalValue',
-      Get: k => this.values.get(String(k)),
+      Get: key => {
+        const unit = this.current?.e;
+        return unitGlobal(this.values, this.eraGovernments, unit?.unitEra ?? unit?.squad?.unitEra, String(key));
+      },
       Set: (k, v) => {
         this.values.set(String(k), v);
       }

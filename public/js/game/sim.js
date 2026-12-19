@@ -841,12 +841,17 @@ export function resetEntityIds() {
   nextId = 1;
 }
 
+export function isFighterFlight(type) {
+  return isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR') || !!createdTeam(type);
+}
+
 export class Unit {
-  constructor(world, type, player, x, y, heading) {
+  constructor(world, type, player, x, y, heading, unitEra = null) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
     this.unitName = unitNameFor(type);
+    this.unitEra = battleEra(unitEra);
     this.player = player;
     this.x = x;
     this.y = y;
@@ -1258,8 +1263,10 @@ export class Unit {
     if (this.heals) this.heal = this.heals[0];
     if (this.player && this.player.id >= 0) {
       this.buildList = buildListFor(t, this.player.factionName);
-      for (const entry of spaceLoadout(this.type, this.player, this.world.battleEra))
+      for (const entry of spaceLoadout(this.type, this.player, this.unitEra ?? this.world.battleEra)) {
+        if (!this.world.carrierFighters && isFighterFlight(entry.type)) continue;
         this.garrison.push({ type: entry.type, want: entry.start, remaining: entry.remaining, live: [] });
+      }
       this.spawnDelay = t.num('Spawned_Squadron_Delay_Seconds', 5);
       this.spawnTimer = (this.id % 16) / 16;
     }
@@ -2418,12 +2425,13 @@ export class Squad {
 }
 
 export class World {
-  constructor({ scene, fx, audio, map, battleEra: era }) {
+  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true }) {
     this.scene = scene;
     this.fx = fx;
     this.audio = audio;
     this.map = map;
     this.battleEra = battleEra(era);
+    this.carrierFighters = carrierFighters !== false;
     this.time = 0;
     // console cheats: whether this battle takes them, and who has which one on
     this.cheats = false;
@@ -2531,6 +2539,8 @@ export class World {
     let e;
     type = createdTeam(type) || type;
     if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
+      // Only launches from object scripts are automatic. Fleet and sandbox placement stay available.
+      if (!this.carrierFighters && this.scripts?.current?.e) return null;
       const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.room(player.team) ?? Infinity);
       if (limit <= 0) return null;
       e = new Squad(this, type, player, x, y, heading, false, opts.firstMember, limit);
@@ -2539,7 +2549,7 @@ export class World {
       this.squads.push(e);
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
     } else {
-      e = new Unit(this, type, player, x, y, heading);
+      e = new Unit(this, type, player, x, y, heading, opts.unitEra);
       this.units.push(e);
       if (bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
       this.takeBonuses(e);

@@ -169,6 +169,7 @@ function spaceSnapshot(game, name) {
   };
   const unit = u => {
     const o = { type: u.type.name, p: u.player.id, ...body(u), order: order(u.order) };
+    if (u.unitEra != null) o.unitEra = u.unitEra;
     if (u.queue && u.queue.length) o.way = u.queue.map(order);
     if (u.target) {
       const t = ref(u.target);
@@ -287,6 +288,7 @@ function spaceSnapshot(game, name) {
       popCap: setup.popCap,
       fog: setup.fog,
       battleEra: setup.battleEra,
+      carrierFighters: setup.carrierFighters,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
       players,
@@ -553,7 +555,7 @@ export function restore(game, save) {
       return;
     }
     const first = o.squad ? o.f[0] : o;
-    const e = w.spawn(type, p, o.x, o.y, o.h);
+    const e = w.spawn(type, p, o.x, o.y, o.h, { unitEra: o.unitEra });
     if (!e) {
       made.push(null);
       return;
