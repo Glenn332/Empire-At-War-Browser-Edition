@@ -212,6 +212,10 @@ export class LandUI {
       get fog() {
         return game.setup.fog !== false && !game.reveal;
       },
+      get campaign() {
+        return w.campaign;
+      },
+      marketOf: q => w.marketOf(q),
       canSee: (p, e) => !e.members || e.members.some(u => u.seen !== false),
       weatherNow: () => {
         const name = w.wxNow(),
