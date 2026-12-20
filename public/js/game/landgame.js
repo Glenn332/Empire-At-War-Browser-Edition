@@ -3598,6 +3598,20 @@ export class LandGame {
     return best;
   }
 
+  // Battlefront replaces skirmish mining and unit production with income and
+  // respawns, so the usual upgrade goals can stay inactive for the whole match.
+  researchBattlefrontTech(side, buildings) {
+    const world = this.world;
+    if (!this.shooter || world.campaign || this.players[side].human) return;
+    const advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
+    if (world.teamSides(side).some(ally => world.queues[ally].upgrades.some(item => advancesTech(item.type)))) return;
+    for (const building of buildings) {
+      for (const type of world.productionOptions(building.type, side)) {
+        if (advancesTech(type) && !world.owned[side].has(type.name) && !world.buy(building, type, side)) return;
+      }
+    }
+  }
+
   think(side, army = true) {
     const w = this.world,
       ai = this.ai[side],
@@ -3691,6 +3705,7 @@ export class LandGame {
       }
       ai.wait = { credits: [2000, 3000, 4000][Math.min(2, tech)], until: w.time + [30, 45, 60][Math.min(2, tech)] };
     }
+    this.researchBattlefrontTech(side, mine);
     const home = w.points.find(p => p.reinforce && p.side >= 0 && w.ally(p.side, side)) || this.shooter?.home(side) || null;
     if (
       home &&

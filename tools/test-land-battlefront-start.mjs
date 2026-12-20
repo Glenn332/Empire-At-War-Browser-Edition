@@ -34,4 +34,26 @@ export async function checkBattlefrontStart(game) {
     if (i % 15 === 0) await new Promise(resolve => setTimeout(resolve, 5));
   }
   for (const side of sides) assert.ok(troops(side).length > initial[side]);
+
+  // Even with scripted command active and no mining goals, bots research
+  // through the normal production queue before stronger units can respawn.
+  const enemy = 1;
+  const initialCompanies = new Set(shooter.classes(enemy, true).map(card => card.company.name));
+  const credits = world.credits[enemy];
+  game.ai[enemy].led = true;
+  world.credits[enemy] = 0;
+  game.think(enemy, false);
+  const queue = world.queues[enemy].upgrades;
+  assert.equal(queue.length, 0);
+  world.credits[enemy] = credits;
+  game.think(enemy, false);
+  game.think(enemy, false);
+  assert.equal(queue.length, 1);
+  const research = queue[0];
+  assert.ok(research.type.bool('Tactical_Build_Increments_Tech_Level'));
+  assert.ok(world.credits[enemy] < credits);
+  assert.ok(!world.owned[enemy].has(research.type.name));
+  world.updateEconomy(research.left);
+  assert.ok(world.owned[enemy].has(research.type.name));
+  assert.ok(shooter.classes(enemy, true).some(card => !initialCompanies.has(card.company.name)));
 }
