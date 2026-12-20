@@ -1191,7 +1191,14 @@ export class ScriptHost {
         whenFormed(() => {
           for (const u of members()) u.noGarrison = on === false;
         }),
-      Is_Selectable: () => e.selectable !== false,
+      Is_Selectable: () => {
+        if (gone(e)) return null;
+        if (e.selectable !== undefined) return e.selectable;
+        const selectable = type => self.land
+          ? /\bSELECTABLE\b/i.test(type?.str?.('Behavior') + ' ' + type?.str?.('LandBehavior'))
+          : type?.behaviors?.().has('SELECTABLE');
+        return !!(selectable(e.type) || e.members?.some(member => !member.dead && selectable(member.type)));
+      },
       Is_In_Nebula: () => members().some(u => u.inNebula),
       Is_In_Asteroid_Field: () => members().some(u => u.inAsteroids),
       Is_In_Ion_Storm: () => members().some(u => u.inIon),
@@ -2033,12 +2040,14 @@ export class ScriptHost {
       __name: 'FogOfWar',
       __missing: this.absent('FogOfWar'),
       Reveal_All: player => {
-        const p = playerOf(player);
-        if (!p) return undefined;
-        const r = { team: p.team, pl: p, x: 0, y: 0, r: 1e7, until: Infinity, by: this.current, env: this.current && this.current.env };
-        w.reveals.push(r);
-        w.applyReveal?.(r);
-        return this.revealWrap(r);
+        const target = playerOf(player);
+        if (!target || target.absent) return;
+        // A service can fill the same player fog buffer every tick.
+        if (w.reveals.some(reveal => reveal.playerOnly === target.id)) return;
+        w.reveals.push({
+          playerOnly: target.id, team: target.team, pl: target, x: 0, y: 0, r: 1e7,
+          until: Infinity, by: this.current, env: this.current?.env
+        });
       },
       Temporary_Reveal: (player, where, radius) => {
         const p = playerOf(player),

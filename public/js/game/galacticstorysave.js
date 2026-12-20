@@ -80,6 +80,7 @@ export function withPlaces(host, fn) {
 }
 
 export function locate(host, record) {
+  if (record.stationPlanet) return record.dead ? null : { l: 's', p: record.stationPlanet.index };
   if (placed?.host === host) {
     const at = placed.map.get(record);
     return at ? { ...at } : null;
@@ -205,7 +206,10 @@ export function recordAt(host, d) {
     owner = fleet?.owner;
   } else if (d.l) {
     planet = g.planets[d.p];
-    record = planet?.[{ g: 'groundStructures', o: 'orbitalStructures', r: 'garrison' }[d.l]]?.[d.i];
+    if (d.l === 's' && planet) {
+      record = host.stationRecord(planet);
+      owner = record?.owner;
+    } else record = planet?.[{ g: 'groundStructures', o: 'orbitalStructures', r: 'garrison' }[d.l]]?.[d.i];
   } else return undefined;
   return record ? { record, planet, owner } : null;
 }

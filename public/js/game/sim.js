@@ -1,4 +1,5 @@
 import { battleEra, spaceLoadout } from './battleera.js';
+import { revealApplies } from './fogreveal.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -3269,7 +3270,7 @@ export class World {
           return u.type.bool('Is_Interdictor') ? 'An enemy gravity well blocks hyperspace here' : 'Too close to an enemy structure';
       }
     }
-    for (const r of this.reveals) if (r.team === player.team && (r.x - x) ** 2 + (r.y - y) ** 2 < r.r * r.r) seen = true;
+    for (const r of this.reveals) if (revealApplies(r, player.id, player.team.id) && (r.x - x) ** 2 + (r.y - y) ** 2 < r.r * r.r) seen = true;
     return seen ? null : 'No line of sight to that area';
   }
 
@@ -4768,7 +4769,14 @@ export class World {
         continue;
       }
       let mask = u.player.bit | (u.cloaked ? 0 : this.fogLifted);
-      for (const rv of this.reveals) if (!u.cloaked && (u.x - rv.x) ** 2 + (u.y - rv.y) ** 2 < rv.r * rv.r) mask |= rv.team.bit;
+      if (!u.cloaked) {
+        for (const reveal of this.reveals) {
+          // A shared sight mask cannot hold a reveal for just one teammate.
+          if (reveal.playerOnly !== undefined) {
+            if (reveal.pl.team.players.length === 1) mask |= reveal.pl.team.bit;
+          } else if ((u.x - reveal.x) ** 2 + (u.y - reveal.y) ** 2 < reveal.r * reveal.r) mask |= reveal.team.bit;
+        }
+      }
       if (u.spotted && !u.cloaked) {
         const C = this.fowCell,
           cx = Math.floor(u.x / C),
@@ -4925,7 +4933,7 @@ export class World {
         }
       };
     for (const u of this.units) if (!u.dead && u.player.team === v.team && u.revealRange > 0) mark(u.x, u.y, u.revealRange);
-    for (const r of this.reveals) if (r.team === v.team) mark(r.x, r.y, r.r);
+    for (const r of this.reveals) if (revealApplies(r, v.id, v.team.id)) mark(r.x, r.y, r.r);
     for (const u of this.units)
       if (!u.dead && u.spotted)
         for (const s of u.spotted) if (s.team === v.team && s.until > now) mark((s.cx + 0.5) * C, (s.cy + 0.5) * C, s.n * C);
@@ -5007,6 +5015,7 @@ export class World {
 
   canSee(player, e) {
     if (!this.fog || !player || player.id < 0) return true;
+    if (!e.cloaked && this.reveals?.length && this.reveals.some(reveal => reveal.playerOnly === player.id)) return true;
     if (e.isSquad) return e.fighters.some(f => f.seenBy & player.bit);
     return (e.seenBy & player.bit) !== 0;
   }

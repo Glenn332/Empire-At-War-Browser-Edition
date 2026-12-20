@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { revealApplies } from './fogreveal.js';
 import { ScriptProjectile } from './landprojectiles.js';
 import { ScriptHost } from './scripts.js';
 import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile, landHealth } from './land.js';
@@ -212,7 +213,7 @@ class LandView {
     const within = (x, y, r, z) => Math.hypot(unit.x - x, unit.y - y) <= r && (unit.flies || w.sightLine(x, y, z, unit));
     for (const reveal of w.reveals)
       if (
-        reveal.team === player.team &&
+        revealApplies(reveal, side, player.team.id) &&
         reveal.until > w.time &&
         !(reveal.by && (reveal.by.state === 'over' || reveal.by.env !== reveal.env)) &&
         within(reveal.x, reveal.y, reveal.r, 1e6)

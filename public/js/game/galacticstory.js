@@ -904,7 +904,8 @@ export class GalacticStoryHost extends StoryPlots {
         this.readActor(String(k));
         const value = this.values.get(String(k));
         this.trackStoryValue(this.current, String(k), value);
-        return value;
+        // A missing value must still supply an argument to tonumber(GlobalValue.Get(...)).
+        return value ?? null;
       },
       Set: (name, value) => this.setGlobalValue(String(name), value)
     });
@@ -916,6 +917,12 @@ export class GalacticStoryHost extends StoryPlots {
       Get_Float: (first, second) => this.galacticRandom.float(first, second)
     });
     vm.global('Find_Object_Type', name => this.type(db.type(String(name || ''))));
+    // Compatibility for scripts that pass unit names to global build controls.
+    for (const [command, enable] of [['Lock_Unit', false], ['Unlock_Unit', true]]) {
+      vm.global(command, (player, name) => {
+        if (player?.__faction && typeof name === 'string') this.tech(player.__faction, db.type(name), enable);
+      });
+    }
     vm.global('Find_Player', name =>
       this.player(
         key(name) === 'LOCAL'
@@ -1287,7 +1294,10 @@ export class GalacticStoryHost extends StoryPlots {
     const add = enable ? 'unlockedTypes' : 'lockedTypes',
       remove = enable ? 'lockedTypes' : 'unlockedTypes';
     const name = key(type.name);
-    if (!player[add].includes(name)) player[add].push(name);
+    const listed = player[add].includes(name);
+    if (listed && !player[remove].includes(name)) return;
+    if (!listed) player[add].push(name);
+    this.reasonCache.clear();
     if (D.on) this.dbg('changes', player.faction, (enable ? 'unlocks ' : 'locks ') + type.name);
     player[remove] = player[remove].filter(n => key(n) !== name);
   }
@@ -1750,6 +1760,7 @@ export class GalacticStoryHost extends StoryPlots {
       Change_Owner: player => {
         if (!player?.__faction || object.dead || record.dead || !object.planet) return;
         changeGalacticOwner(this.game, record, player.__faction);
+        if (record.stationPlanet) record.stationPlanet.stationOwner = player.__faction;
         object.owner = player.__faction;
         this.objectCache = null;
       },
@@ -1865,6 +1876,16 @@ export class GalacticStoryHost extends StoryPlots {
     object.dead = true;
     const record = object.record || object;
     record.dead = true;
+    const planet = record.stationPlanet;
+    if (planet) {
+      if (this.scriptStations?.get(planet) !== record || planet.station !== record.type) return;
+      this.stationChanged(planet, planet.station, null);
+      planet.station = null;
+      planet.stationOwner = null;
+      planet.spaceLevel = 0;
+      this.scriptStations.delete(planet);
+      return;
+    }
     if (record.memberOf) {
       if (this.memberCache?.get(record.memberOf)?.some(m => !m.dead)) return;
       return this.despawn(record.memberOf);
@@ -3065,6 +3086,25 @@ export class GalacticStoryHost extends StoryPlots {
       }
     }
   }
+  // Planets store a starbase type directly. Give each scripted station its own
+  // object identity for the lifetime of that level, including across saves.
+  stationRecord(planet) {
+    const stations = (this.scriptStations ||= new WeakMap());
+    let record = stations.get(planet);
+    if (record && record.type !== planet.station) {
+      record.dead = true;
+      stations.delete(planet);
+      record = null;
+    }
+    if (!objectScriptName(planet.station)) return null;
+    if (!record) {
+      record = { type: planet.station, stationPlanet: planet };
+      stations.set(planet, record);
+    }
+    record.owner = planet.stationOwner || planet.owner;
+    return record;
+  }
+
   objectScriptHolders() {
     const g = this.game.galaxy,
       out = [],
@@ -3078,9 +3118,12 @@ export class GalacticStoryHost extends StoryPlots {
         for (const member of this.membersOf(record))
           if (!member.dead && objectScriptName(member.type)) members.push([member, planet, owner]);
     };
-    for (const p of g.planets)
-      for (const list of [p.groundStructures, p.orbitalStructures, p.garrison])
-        for (const record of list || []) visit(record, p, record.owner || p.owner);
+    for (const planet of g.planets) {
+      const station = this.stationRecord(planet);
+      if (station) out.push([station, planet, station.owner]);
+      for (const list of [planet.groundStructures, planet.orbitalStructures, planet.garrison])
+        for (const record of list || []) visit(record, planet, record.owner || planet.owner);
+    }
     for (const fleet of g.fleets || []) {
       const planet = fleet.leg ? null : g.planets[fleet.planet];
       for (const record of fleet.units) visit(record, planet, shipOwner(record, fleet));

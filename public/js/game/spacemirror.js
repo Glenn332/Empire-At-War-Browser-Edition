@@ -510,7 +510,7 @@ export class SpaceMirror {
     if (st) {
       if (st[0] !== null) w.lastViewerCombat = st[0];
       w.reveals = st[1]
-        .map(([ti, x, y, r, until]) => ({ team: w.teams[ti], x, y, r, until: until < 0 ? Infinity : until }))
+        .map(([ti, x, y, r, until, playerOnly]) => ({ playerOnly: playerOnly ?? undefined, team: w.teams[ti], x, y, r, until: until < 0 ? Infinity : until }))
         .filter(r => r.team);
       w.reveal = !!st[2];
       w.fogLifted = st[3];

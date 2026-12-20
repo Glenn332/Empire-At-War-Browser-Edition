@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { revealApplies } from './fogreveal.js';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
 import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
@@ -1006,7 +1007,7 @@ function revealedFor(world, side, x, y) {
   for (const p of world.points || [])
     if (p.side >= 0 && world.team[p.side] === T && near(p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)))) return true;
   for (const p of world.pings || []) if (world.team[p.side] === T && near(p.x, p.y, p.r)) return true;
-  for (const r of world.reveals || []) if (r.until > world.time && r.team?.id === T && near(r.x, r.y, r.r)) return true;
+  for (const r of world.reveals || []) if (r.until > world.time && revealApplies(r, side, T) && near(r.x, r.y, r.r)) return true;
   return false;
 }
 

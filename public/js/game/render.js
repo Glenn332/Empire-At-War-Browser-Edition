@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { revealApplies } from './fogreveal.js';
 import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
@@ -713,11 +714,11 @@ async function startGPU(acceptAdapter) {
 const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true });
 
 // A scripted shot can show a ship through fog without granting sight to any player.
-export function spaceModelVisible(unit, viewer, scriptedCamera) {
+export function spaceModelVisible(unit, viewer, scriptedCamera, fullSight = false) {
   if (unit.scriptHidden || unit.ridden) return false;
   if (!viewer) return true;
   if (scriptedCamera) return !unit.cloaked || unit.player.team === viewer.team;
-  return !!(unit.seenBy & viewer.bit);
+  return (fullSight && !unit.cloaked) || !!(unit.seenBy & viewer.bit);
 }
 
 export class Renderer {
@@ -1368,7 +1369,7 @@ export class Renderer {
       }
     };
     for (const u of world.units) if (!u.dead && u.player.team === team) clear(u.x, u.y, u.revealRange);
-    for (const r of world.reveals) if (r.team === team) clear(r.x, r.y, r.r);
+    for (const r of world.reveals) if (revealApplies(r, world.viewer.id, team.id)) clear(r.x, r.y, r.r);
     const bytes = f.bytes,
       img = f.image.data;
     let barred = null;
@@ -2163,12 +2164,13 @@ export class Renderer {
       }
       fx.length = fn;
       const viewer = world.viewer;
+      const fullSight = viewer && world.reveals.some(reveal => reveal.playerOnly === viewer.id);
       const frame = Math.floor(world.time * 30 + 1e-6);
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
-        const visible = spaceModelVisible(u, viewer, this.scriptedCamera);
+        const visible = spaceModelVisible(u, viewer, this.scriptedCamera, fullSight);
         // Riding, script hiding and construction hide the model independently of fog.
         const fogAlpha = u.scriptHidden || u.ridden ? 0 : fogOpacity(u, visible, frame, viewer);
         const opacity = this.cinematicLens && fogAlpha >= 0.025
@@ -2179,7 +2181,7 @@ export class Renderer {
         if (seen && u.isPad && u.padChild) {
           const c = u.padChild;
           seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) ||
-            (!!viewer && c.player.team !== viewer.team && !spaceModelVisible(c, viewer, this.scriptedCamera));
+            (!!viewer && c.player.team !== viewer.team && !spaceModelVisible(c, viewer, this.scriptedCamera, fullSight));
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { revealApplies } from './fogreveal.js';
 import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
@@ -1616,6 +1617,7 @@ export class LandWorld {
     const T = this.team[side];
     if (T === undefined || e.side < 0 || this.team[e.side] === T) return true;
     if (!(e.type._fogs ??= /\b(HIDE_WHEN_FOGGED|TEAM)\b/i.test(e.type.str('LandBehavior') + ' ' + e.type.str('Behavior')))) return true;
+    if (!e.cloaked && this.reveals?.length && this.reveals.some(reveal => reveal.playerOnly === side && this.revealLive(reveal))) return true;
     if (this.sightDirty) this.teamSight();
     const v = e.vis && e.vis.get(T);
     if (!v) return false;
@@ -1655,7 +1657,7 @@ export class LandWorld {
         if (p.side >= 0 && this.team[p.side] === T)
           eyes.push([p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)) ** 2, p.z + 30]);
       for (const p of this.pings) if (this.team[p.side] === T) eyes.push([p.x, p.y, p.r ** 2, 1e6]);
-      for (const r of this.reveals) if (this.revealLive(r) && r.team.id === T) eyes.push([r.x, r.y, r.r * r.r, 1e6]);
+      for (const r of this.reveals) if (r.playerOnly === undefined && this.revealLive(r) && r.team.id === T) eyes.push([r.x, r.y, r.r * r.r, 1e6]);
       const g = (this.eyeGrid = gridEyes(this.eyeGrid, eyes));
       for (const u of this.units) {
         if (u.dead || this.team[u.side] === T || u.cloaked) continue;
@@ -2564,7 +2566,7 @@ export class LandWorld {
     for (const p of this.pings) if (this.ally(p.side, side)) eyes.push([p.x, p.y, p.r ** 2, 1e6]);
     let all = this.revealUntil[side] > this.time;
     for (const r of this.reveals)
-      if (this.revealLive(r) && r.team.id === this.team[side]) {
+      if (this.revealLive(r) && revealApplies(r, side, this.team[side])) {
         if (r.r >= 1e6) all = true;
         else eyes.push([r.x, r.y, r.r * r.r, 1e6]);
       }

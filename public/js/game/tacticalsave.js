@@ -353,6 +353,7 @@ export function saveBattleScripts(game, ref) {
       inert: [...host.inert].map(t => t.name),
       reveals: B.reveals.map(r => ({
         p: B.players.indexOf(r.pl),
+        playerOnly: r.playerOnly,
         x: r.x,
         y: r.y,
         r: r.r,
@@ -625,7 +626,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
       const p = B.players[r.p],
         by = host.instances.find(i => i.sid === r.by);
       if (!p || !by) continue;
-      const rv = { team: p.team, pl: p, x: r.x, y: r.y, r: r.r, until: r.until === 'inf' ? Infinity : r.until, by, env: by.env };
+      const rv = { playerOnly: r.playerOnly, team: p.team, pl: p, x: r.x, y: r.y, r: r.r, until: r.until === 'inf' ? Infinity : r.until, by, env: by.env };
       B.reveals.push(rv);
       (w.reveals ||= []).push(rv);
     }
