@@ -33,6 +33,7 @@ const run = (who, unlocked, give, tech = level) => {
   const player = { faction: who, tech, maxTech: 5, unlockedTypes: [...unlocked], lockedTypes: [] },
     signals = [];
   const host = {
+    plotOwner: GalacticStoryHost.prototype.plotOwner,
     game: { me: faction, galaxy: { players: [player], planets: [], fleets: [] } },
     commonReward: () => false,
     signalTech: (f, l) => signals.push([f, l])
