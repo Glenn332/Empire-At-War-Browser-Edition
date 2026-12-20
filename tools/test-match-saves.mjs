@@ -123,6 +123,59 @@ try {
   guest.close();
 }
 
+// A shared campaign mismatch reloads the same host snapshot on both machines, after combat
+// and any scripted choice have finished.
+{
+  const restoredGames = [];
+  const sent = [];
+  const makeCampaign = peer => {
+    const localGame = {
+      galactic: true,
+      setup: { ...campaign, players: structuredClone(players) },
+      netPlayer: index => players[index],
+      galacticSnapshot: () => structuredClone(galaxy),
+      message() {}
+    };
+    return new Lockstep(localGame, {
+      session: { ...session, broadcast: message => sent.push(message) },
+      me: peer,
+      relaunch: next => restoredGames.push(next)
+    });
+  };
+  const leader = makeCampaign(0);
+  const client = makeCampaign(3);
+  try {
+    leader.game.busy = true;
+    leader.reportFor = { n: 4310, peers: new Set(), got: new Map() };
+    leader.finishReport();
+    assert.equal(leader.wantResync, true);
+    assert.equal(leader.canRelaunch(), false);
+    leader.game.busy = false;
+    leader.game.held = true;
+    assert.equal(leader.canRelaunch(), false);
+    leader.game.held = false;
+    assert.equal(leader.canRelaunch(), true);
+    leader.started = true;
+    const sendState = leader.sendState.bind(leader);
+    let transfer;
+    leader.sendState = () => (transfer = sendState());
+    assert.equal(leader.step(), false);
+    await transfer;
+    assert.equal(sent[0].k, 'resync');
+    client.receive(0, sent[0]);
+    for (let i = 0; i < 100 && restoredGames.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(restoredGames.length, 2);
+    for (const next of restoredGames) {
+      assert.equal(next.net.epoch, 1);
+      assert.equal(next.resyncs, 1);
+      assert.deepEqual(next.restore, galaxy.galaxy);
+    }
+  } finally {
+    leader.close();
+    client.close();
+  }
+}
+
 const host = new Lockstep(game, { session, me: 0 });
 try {
   let reads = 0;

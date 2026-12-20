@@ -62,6 +62,19 @@ export function galaxyHash(game, keep = null) {
   };
   begin('time');
   mix(g.time);
+  mixInt(g.nextId);
+  mixInt(game.scriptPauses);
+  mixInt(game.story?.choices?.size);
+  if (game.story?.choices?.size) {
+    for (const [id, choice] of game.story.choices) {
+      mixInt(id);
+      mixStr(choice.owner);
+      for (const row of choice.rows) {
+        mixStr(row.type.name);
+        mixInt(row.valid);
+      }
+    }
+  }
   for (const x of simRandomState()) mixInt(x);
   if (game.battles?.galacticRandom) mixInt(game.battles.galacticRandom.state);
   for (const pl of g.players) {

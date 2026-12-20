@@ -39,7 +39,7 @@ import { gfx, pixelRatio, gammaOn, frameCap, FrameGate } from '../gfx.js';
 import { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
 import { GalacticNet, orders, runCommand, galaxyHash, recordRef } from './galacticnet.js';
 import { MpBattles } from './galacticmpbattle.js';
-import { seedSim, simSeed } from './simrandom.js';
+import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
 import { openDialog } from './dialogs.js';
 import { STRATEGIC_FRAMES } from './galacticspeed.js';
@@ -600,6 +600,10 @@ export class GalacticGame {
     startStrategicMusic(this);
     if (this.setup.net) {
       await preloadLinkedPlots(this);
+      // Loading the map and its scripts can draw numbers. Resume the saved stream at the first shared turn.
+      const random = this.setup.restore?.simulationRandom;
+      if (Array.isArray(random) && random.length === 4 && random.every(value => Number.isInteger(value) && value === (value >>> 0)))
+        setSimRandomState(random);
       await this.startNet();
     }
     this.last = performance.now();
@@ -626,6 +630,7 @@ export class GalacticGame {
   galacticSnapshot(name, { version, build }) {
     const g = this.galaxy,
       snap = snapshotGalaxy(g);
+    if (this.setup.net) snap.simulationRandom = simRandomState();
     snap.view = this.viewSnap(this.view.x, this.view.y);
     if (this.story && !snap.storyLua)
       throw new Error(
@@ -1839,7 +1844,7 @@ export class GalacticGame {
         return;
       }
       if (this.neutralizePopup?.opened) {
-        if (e.code === 'Escape') this.neutralizePopup.close();
+        if (e.code === 'Escape') this.neutralizePopup.dismiss();
         e.preventDefault();
         return;
       }

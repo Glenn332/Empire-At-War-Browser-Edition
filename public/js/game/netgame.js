@@ -639,7 +639,7 @@ export class Lockstep {
     }
     const what = this.game.galactic ? 'galaxy' : 'battle';
     if (this.canResync()) {
-      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone is put back on the host's battle…`, 'bad');
+      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone will reload the host's ${what}…`, 'bad');
       if (this.host && !report) this.wantResync = true;
       return;
     }
@@ -744,7 +744,9 @@ export class Lockstep {
   }
 
   canResync() {
-    return !this.game.galactic && this.canRelaunch() && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
+    // A campaign can queue recovery during combat. Only take the snapshot back on the map.
+    const available = this.galactic ? this.net.relaunch && !this.game.over : this.canRelaunch();
+    return !!available && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
   }
 
   // the game can be put back on a host snapshot: a skirmish battle that is still going, or a multiplayer galaxy
@@ -753,7 +755,8 @@ export class Lockstep {
     const g = this.game,
       s = g.setup || {};
     if (!this.net.relaunch || g.over) return false;
-    if (g.galactic) return !g.battle && !g.pendingBattle?.busy && !g.modeSuspended;
+    if (this.galactic)
+      return !g.noSave && !g.busy && !g.mpBattles?.current && !g.held && !g.story?.choices?.size && !g.ai?.goals?.selecting;
     return !!(g.world && !s.campaign && !s.linkedTactical);
   }
 
@@ -829,7 +832,7 @@ export class Lockstep {
     this.resyncing = true;
     if (typeof m.report === 'string' && m.report) this.showReport(m.report);
     if (typeof m.join === 'string' && m.join) this.game.message(`${m.join.slice(0, 80)} joined the game. Loading the host's ${this.game.galactic ? 'galaxy' : 'battle'}…`);
-    else this.game.message("Loading the host's battle…", 'bad');
+    else this.game.message(this.galactic ? "Loading the host's galaxy…" : "Loading the host's battle…", 'bad');
     import('./savegame.js')
       .then(({ unpackMatchSave }) => unpackMatchSave(m.save, m.setup))
       .then(
@@ -847,7 +850,7 @@ export class Lockstep {
     this.resyncing = false;
     this.wantResync = false;
     this.noResync = true;
-    this.game.message('The battle could not be put back in agreement. It goes on, but no longer in agreement.', 'bad');
+    this.game.message(`The ${this.galactic ? 'galaxy' : 'battle'} could not be put back in agreement. It goes on, but no longer in agreement.`, 'bad');
   }
 
   relaunch(setup, snap, epoch) {
@@ -881,7 +884,7 @@ export class Lockstep {
         this.blocked = 'putting the battle back in agreement';
         return false;
       }
-      if (this.wantResync && this.host) {
+      if (this.wantResync && this.host && (!this.galactic || this.canRelaunch())) {
         this.wantResync = false;
         this.resyncing = true;
         this.blocked = 'putting the battle back in agreement';

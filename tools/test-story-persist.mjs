@@ -94,7 +94,9 @@ assert.deepEqual(
   hostA.instances.map(i => i.name + ':' + i.state)
 );
 
-let randomA = seed;
+// Both continuations share one process, including its simulation random stream.
+const { simRandomState, setSimRandomState } = await import('../public/js/game/simrandom.js');
+const firstRandom = simRandomState();
 const state = h =>
   JSON.stringify(
     h.persist
@@ -114,8 +116,11 @@ const state = h =>
 seed = 777;
 run(hostA, 60);
 const stateA = state(hostA);
+const afterFirst = simRandomState();
 seed = 777;
+setSimRandomState(firstRandom);
 run(hostB, 60);
+assert.deepEqual(simRandomState(), afterFirst, 'restored story consumes the same random draws');
 const stateB = state(hostB);
 assert.equal(hostB.serviceTime.toFixed(3), hostA.serviceTime.toFixed(3));
 assert.deepEqual(hostB.report().errors, hostA.report().errors, 'the same errors, if any');
@@ -133,11 +138,15 @@ assert.equal(stateB, stateA, 'after the same time the story is the same, Lua sta
   const gameC = makeGame(again),
     hostC = await GalacticStoryHost.create(gameC);
   assert.deepEqual(hostC.report().errors, {});
+  const secondRandom = simRandomState();
   seed = 4242;
   run(hostB, 40);
   const sb = state(hostB);
+  const afterSecond = simRandomState();
   seed = 4242;
+  setSimRandomState(secondRandom);
   run(hostC, 40);
+  assert.deepEqual(simRandomState(), afterSecond);
   const sc = state(hostC);
   assert.equal(sc, sb, 'a game loaded from a loaded game goes on the same');
   hostC.dispose();

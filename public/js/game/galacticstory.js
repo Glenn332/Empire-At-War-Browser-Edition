@@ -186,6 +186,8 @@ export class GalacticStoryHost extends StoryPlots {
           await host.fetchSources();
           return host;
         } catch (error) {
+          // A stopped story would leave just this player advancing through shared pauses and battles.
+          if (game.setup.net) throw new Error('Cannot restore the multiplayer campaign story. ' + error.message, { cause: error });
           console.error(error);
           host.errors.set('Story restore', String(error.message || error));
           for (const inst of host.instances) host.drop(inst);
@@ -2082,7 +2084,7 @@ export class GalacticStoryHost extends StoryPlots {
     const rows = this.neutralizeRows(object, ability, planet),
       owner = g.players.find(p => key(p.faction) === key(object.owner));
     const human = this.game.isHuman ? this.game.isHuman(object.owner) : key(object.owner) === key(this.game.me || g.active);
-    if (!rows.length) {
+    if (!rows.length || (this.game.setup?.net && !rows.some(row => row.valid))) {
       if (human) this.game.audio?.play('GUI_Bad_Sound');
       return false;
     }
@@ -2094,27 +2096,43 @@ export class GalacticStoryHost extends StoryPlots {
     if (this.game.setup?.net) {
       const id = (this.choiceId = (this.choiceId || 0) + 1);
       (this.choices ||= new Map()).set(id, { object, ability, planet, rows, owner: key(object.owner) });
-      if (key(object.owner) === key(this.game.localFaction ?? this.game.me))
-        this.popup.open(
-          rows,
-          (row, gui) => {
-            this.game.order({ c: 'choice', id, index: Number.isInteger(row?.key) ? row.key : rows.indexOf(row), gui });
-            return true;
-          },
-          { cancel: gui => this.game.order({ c: 'choice', id, index: -1, gui }) }
-        );
+      this.showNextChoice();
       return true;
     }
     this.popup.open(rows, choose);
     return true;
   }
+  showNextChoice() {
+    if (this.openChoice != null) return;
+    const owner = key(this.game.localFaction ?? this.game.me);
+    for (const [id, choice] of this.choices) {
+      if (choice.owner !== owner) continue;
+      this.openChoice = id;
+      const answer = (index, gui) => this.game.order({ c: 'choice', id, index, gui });
+      this.popup.open(
+        choice.rows,
+        (row, gui) => {
+          const index = Number.isInteger(row?.key) ? row.key : choice.rows.indexOf(row);
+          if (!choice.rows[index]?.valid) return false;
+          answer(index, gui);
+          return true;
+        },
+        { cancel: gui => answer(-1, gui) }
+      );
+      break;
+    }
+  }
   neutralizeAnswer(faction, id, index, gui) {
-    const c = this.choices?.get(id);
-    if (!c || key(faction) !== c.owner || (index >= 0 && !c.rows[index])) return;
+    const choice = this.choices?.get(id);
+    if (!choice || key(faction) !== choice.owner || (index >= 0 && !choice.rows[index]?.valid)) return;
     this.choices.delete(id);
-    if (key(this.game.localFaction ?? this.game.me) === c.owner) this.popup.close();
-    if (index >= 0) this.neutralizeExecute(c.object, c.ability, c.planet, c.rows[index]);
+    if (this.openChoice === id) {
+      this.openChoice = null;
+      this.popup.close();
+    }
+    if (index >= 0) this.neutralizeExecute(choice.object, choice.ability, choice.planet, choice.rows[index]);
     if (gui && NeutralizeShell.control(gui, index >= 0)) this.clickGUI(gui);
+    this.showNextChoice();
   }
   heroTypes(type) {
     const members = [...type.list('Company_Units'), ...type.list('Squadron_Units')].map(n => db.type(n)).filter(Boolean);
