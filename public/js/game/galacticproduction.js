@@ -303,8 +303,12 @@ export function productionContext(g, p, owner) {
 
 function discount(type, context, price) {
   if (!context.length) return 1;
-  const categories = type.categories(),
-    groups = new Map();
+  const categories = new Set(type.categories());
+  for (const name of [...type.list('Company_Units'), ...type.list('Squadron_Units')]) {
+    const m = db.type(name);
+    if (m) for (const c of m.categories()) categories.add(c);
+  }
+  const groups = new Map();
   let cap = 0.999999;
   for (const a of context) {
     if (a.price !== price) continue;

@@ -318,6 +318,30 @@ assert.equal(site.production.space.length, 0, 'A star base level drop re-checks 
   assert(world.groundStructures.length + pending <= cap, `Structures built plus queued stay within ${cap} slots`);
   assert(!build(), 'No ground structure is offered once the slots are spoken for');
 }
+{
+  // Category production discounts inherit categories from Company_Units / Squadron_Units even when the company has its own CategoryMask.
+  const { productionCost } = await import('../public/js/game/galacticproduction.js');
+  const clean = G(),
+    planet = clean.planets[p.index];
+  planet.currentCorruption = -1;
+  const infantryDiscount = [
+    { price: true, wide: false, category: 9, amount: 0.35, types: [], categories: ['INFANTRY'], excludedTypes: [], excludedCategories: [] }
+  ];
+  const company = db.type('Imperial_Stormtrooper_Squad');
+  assert(company, 'Imperial_Stormtrooper_Squad exists in base game data');
+  const expected = Math.round(company.num('Build_Cost_Credits', 0) * 0.65);
+  assert.equal(
+    productionCost(clean, planet, owner, company, infantryDiscount),
+    expected,
+    'GroundCompany inherits Infantry category from Company_Units for production discounts'
+  );
+  const heroCompany = Object.assign(Object.create(company), { categories: () => new Set(['LANDHERO']) });
+  assert.equal(
+    productionCost(clean, planet, owner, heroCompany, infantryDiscount),
+    expected,
+    'Company with own CategoryMask still inherits member categories for production discounts'
+  );
+}
 console.log(
   `PASS: ${mod < 0 ? 'base' : 'mod'} income/routes/mines/fiscal timing; ${p.name} ${land.name} + ${ship.name}; price, parallel queues, cancellation, limits, battle snapshots and completion placement`
 );
