@@ -94,7 +94,7 @@ export class PendingBattle {
       db.constants.bool('AlwaysBypassAutoResolve') ||
       this.restricted(request.p) ||
       this.forbidden(request) ||
-      this.tutorial() ||
+      this.tutorial(request) ||
       !!this.game.pendingLinkedTactical
     );
   }
@@ -103,8 +103,13 @@ export class PendingBattle {
   groundAuto(request) {
     return request.mode === 'land' && !!this.game.galaxy?.groundAutoResolve && !this.single(request);
   }
-  tutorial() {
-    return !!this.game.galaxy?.players?.find(p => key(p.faction) === key(this.game.me))?.tutorial;
+  tutorial(request) {
+    const players = this.game.galaxy?.players;
+    if (!this.game.net) return !!players?.find(player => key(player.faction) === key(this.game.me))?.tutorial;
+    // A spectator must make the same auto-resolve decision as both participants.
+    return !!players?.some(
+      player => player.tutorial && (key(player.faction) === key(request.attacker) || key(player.faction) === key(request.defender))
+    );
   }
 
   begin(request) {

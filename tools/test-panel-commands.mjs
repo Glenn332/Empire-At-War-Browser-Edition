@@ -33,10 +33,12 @@ const g = {
   fleets: [],
   players: [{ faction: 'Underworld', credits: 1000, blackMarket: [] }]
 };
-const host = { galaxy: g, story: null, me: 'Underworld' };
+const events = [];
+const host = { galaxy: g, net: {}, story: { generic: name => events.push(name), despawn() {} }, me: 'Underworld' };
 const buy = price => ({ c: 'panel', kind: 'market', rec: recordRef(g, record), p: 0, item: item.name, price, respawn: 0 });
 assert.deepEqual(runCommand(host, 'Underworld', buy(10)), {}, 'no purchase unless the game opened the market for this hero here');
 offerPanel(host, 'market', record, g.planets[0], { rows: [{ item, price: 10 }], respawn: 0 });
+assert.deepEqual(events, ['open_black_market_menu'], 'the shared offer signals the story without loading a panel');
 const r = runCommand(host, 'Underworld', buy(-5000));
 assert.equal(r.ok, true, 'a market purchase runs as a command');
 assert.deepEqual(g.players[0].blackMarket, [item.name]);

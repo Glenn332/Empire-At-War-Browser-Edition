@@ -23,7 +23,7 @@ export function galacticStoryReward(host, e) {
   const game = host.game,
     g = game.galaxy,
     p = e.rewards,
-    owner = e.plot?.owner || game.me;
+    owner = host.plotOwner?.(e) || e.plot?.owner || game.me;
   const player = name => g.players.find(q => key(q.faction) === key(name));
   const planetsOfType = name => g.planets.filter(q => key(q.type.name) === key(name) || key(q.name) === key(name));
   // A hero inside a company is found by its own type as well, as the scripts' Find_First_Object finds it: the Zann

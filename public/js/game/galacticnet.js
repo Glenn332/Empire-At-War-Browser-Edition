@@ -1,4 +1,5 @@
 import { panelOffer, closeOffer } from './panelside.js';
+import { isGalaxyInput } from './netorders.js';
 import { Lockstep, TURN } from './netgame.js';
 import { ticker } from '../net.js';
 import { simRandomState } from './simrandom.js';
@@ -63,7 +64,7 @@ export function galaxyHash(game, keep = null) {
   begin('time');
   if (keep && g.recentAssignments) keep.assignments = g.recentAssignments.slice();
   mix(g.time);
-  mixInt(g.nextId);
+  mix(g.nextId);
   mixInt(game.scriptPauses);
   mixInt(game.story?.choices?.size);
   if (game.story?.choices?.size) {
@@ -93,6 +94,12 @@ export function galaxyHash(game, keep = null) {
     mixInt(pl.garrison.length);
     mixInt(pl.groundStructures.length);
     mixInt(pl.orbitalStructures.length);
+    for (const records of [pl.garrison, pl.groundStructures, pl.orbitalStructures])
+      for (const record of records) {
+        mix(record.nid);
+        mixStr(record.type?.name);
+        mixStr(record.owner);
+      }
     for (const k of ['space', 'ground'])
       for (const q of pl.production[k]) {
         mixStr(q.type?.name);
@@ -103,12 +110,15 @@ export function galaxyHash(game, keep = null) {
   mixInt(g.fleets.length);
   g.fleets.forEach((f, i) => {
     begin(galaxyPart.fleet(f, i));
-    mixInt(f.nid);
+    mix(f.nid);
     mixStr(f.owner);
     mixInt(f.planet);
     mixInt(f.dest);
     mixInt(f.units.length);
-    for (const u of f.units) mixStr(u.type?.name);
+    for (const unit of f.units) {
+      mix(unit.nid);
+      mixStr(unit.type?.name);
+    }
     if (f.pos) {
       mix(f.pos[0]);
       mix(f.pos[1]);
@@ -342,8 +352,10 @@ export function runCommand(game, faction, cmd) {
       if (cmd.kind === 'corruption') {
         const choice = choicesOf(planet.type).find(c => c.slot === cmd.slot);
         done = !!choice && executeCorruption(game, actor, planet, choice);
+        if (choice) game.story?.generic?.('choose_corruption_option');
       } else if (cmd.kind === 'slice') {
         const row = offer.rows.find(r => key(r.type.name) === key(cmd.type));
+        if (row) game.story?.generic?.('slice');
         spent = !!row && row.cost <= credits;
         done = !!row && executeSlice(game, actor, planet, row, offer.only, offer.respawn);
       } else if (cmd.kind === 'hack') done = executeHack(game, actor, planet);
@@ -391,7 +403,9 @@ export function runCommand(game, faction, cmd) {
       game.pendingBattle?.answer?.(faction, cmd.id, cmd.choice);
       return {};
     case 'tutorialInput':
-      if (['click', 'fleet_tooltip', 'land_tooltip'].includes(cmd.name)) game.asStorySide(game.actingPid, () => game.story?.generic(cmd.name));
+      if (isGalaxyInput(cmd.name)) game.asStorySide(game.actingPid, () => game.story?.generic(cmd.name));
+      else if (cmd.name === 'corruption_info' && g.planets[cmd.p])
+        game.asStorySide(game.actingPid, () => game.story?.signal('STORY_OPEN_CORRUPTION', g.planets[cmd.p].type.name));
       return {};
     case 'select':
       game.storySelect?.(game.actingPid, cmd.p | 0);

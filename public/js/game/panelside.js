@@ -13,6 +13,11 @@ export function panelSide(game, owner, player = null) {
 // rolled: prices, chances and respawn times come from here, never from the command.
 export function offerPanel(game, kind, actor, planet, offer = {}) {
   (game.panelOffers ||= new Map()).set(actor.record || actor, { kind, planet, owner: actor.owner, ...offer });
+  // Only the acting player loads the panel. Its story event belongs to the shared offer.
+  if (!game.net) return;
+  if (kind === 'slice') game.story?.generic?.('slice_dialog');
+  if (kind === 'sabotage') game.story?.generic?.('open_galactic_sabotage_menu');
+  if (kind === 'market') game.story?.generic?.('open_black_market_menu');
 }
 export function panelOffer(game, record, kind, planet) {
   const o = game.panelOffers?.get(record);

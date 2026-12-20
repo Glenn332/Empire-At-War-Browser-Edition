@@ -1927,7 +1927,8 @@ export class GalacticGame {
       this.mouse.in = true;
       if (this.stackDown && !this.stackMoved && Math.hypot(e.clientX - this.stackDown.x, e.clientY - this.stackDown.y) > 12) {
         this.stackMoved = true;
-        this.story?.generic(this.dragFleet ? 'start_fleet_drag' : this.dragGround !== undefined ? 'start_land_drag' : '');
+        if (this.dragFleet) this.tutorialInput('start_fleet_drag');
+        else if (this.dragGround !== undefined) this.tutorialInput('start_land_drag');
         if (this.dragFleet) this.mergeDraggedStack();
       }
       if (!this.dragFleet && this.dragGround === undefined) this.tips?.moved();
@@ -4620,7 +4621,7 @@ export class GalacticGame {
     if (this.pendingLinkedTactical) this.startNetLinked();
     this.pendingBattle?.tick?.();
     this.mpBattles?.tick();
-    stampIds(this.galaxy);
+    stampIds(this.galaxy, true);
   }
   // A story battle with people on a side is played as a multiplayer battle (MpBattles); one between computer players,
   // or one the people cannot fight, is resolved for the side whose story asked for it.

@@ -335,9 +335,13 @@ const visibilityState = v => ({ viewer: v.viewer, clock: v.clock || 0, planets: 
 
 // every fleet and unit record gets an id that multiplayer orders name, since array positions shift before an order runs;
 // called from the lockstep simulation only, so all peers hand out the same ids
-export function stampIds(g) {
+// Give each shared tick its own range. A temporary fleet that vanishes before the next
+// tick must not shift all subsequent order targets. Larger spawns take more whole ranges.
+const IDS_PER_TICK = 1024;
+export function stampIds(g, endOfTick = false) {
   const seen = new Set();
   let next = Math.max(1, g.nextId || 1);
+  const first = next;
   const history = g.recentAssignments;
   const stamp = (record, planet, owner) => {
     if (!Number.isInteger(record.nid) || record.nid <= 0 || seen.has(record.nid)) {
@@ -358,7 +362,7 @@ export function stampIds(g) {
     for (const records of [planet.garrison, planet.groundStructures, planet.orbitalStructures])
       for (const unit of records) stamp(unit, planet.index, planet.owner);
   if (history?.length > 128) history.splice(0, history.length - 128);
-  g.nextId = next;
+  g.nextId = endOfTick ? first + Math.max(1, Math.ceil((next - first) / IDS_PER_TICK)) * IDS_PER_TICK : next;
 }
 
 // Every galactic object of a type with a name list gets its name once, the first step it exists, in the same order

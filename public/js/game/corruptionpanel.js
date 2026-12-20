@@ -140,13 +140,15 @@ export class CorruptionPanel extends NativePanel {
       })
       .catch(() => {});
     this.refresh();
-    this.game.story?.signal?.('STORY_OPEN_CORRUPTION', planet.type.name);
+    // The hero order already signalled the opening on every peer.
+    if (!this.game.net) this.game.story?.signal?.('STORY_OPEN_CORRUPTION', planet.type.name);
+    else if (info) this.game.order({ c: 'tutorialInput', name: 'corruption_info', p: planet.index });
     return true;
   }
 
   close() {
-    if (this.open) this.game.story?.generic?.('close_corruption_dialog');
     if (!this.open) return;
+    this.game.tutorialInput('close_corruption_dialog');
     this.open = false;
     this.state = null;
     this.tip.hide();
@@ -160,7 +162,7 @@ export class CorruptionPanel extends NativePanel {
     if (info) return;
     this.close();
     game.executeCorruptionChoice?.(actor, planet, choice);
-    game.story?.generic?.('choose_corruption_option');
+    if (!game.net) game.story?.generic?.('choose_corruption_option');
     game.ui?.refresh();
   }
 

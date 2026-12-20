@@ -2366,6 +2366,13 @@ export class GalacticStoryHost extends StoryPlots {
     for (const record of planet.orbitalStructures)
       if (key(record.owner) !== key(owner)) this.combatDeath(record, planet, record.owner, owner);
   }
+  // Unowned events run for the same faction on every screen, including events
+  // fired by a timer when no player is issuing an order.
+  plotOwner(event) {
+    const game = this.game;
+    if (event.plot?.owner || !game.setup?.net) return super.plotOwner(event);
+    return game.setup.players?.[game.actingPid]?.faction || this.sideContext || game.storyLocal();
+  }
   storyDifficulty() {
     return level(this.game.setup?.difficulty).toUpperCase();
   }
@@ -2415,7 +2422,7 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       case 'REVEAL_ALL_PLANETS':
         for (const planet of game.galaxy.planets) planet.revealed = true;
-        setPlanetsDiscovered(game.galaxy, e.plot?.owner || game.me, game.galaxy.planets);
+        setPlanetsDiscovered(game.galaxy, this.plotOwner(e), game.galaxy.planets);
         break;
       case 'SET_PLANET_RESTRICTED': {
         const planet = game.galaxy.planets.find(planet => key(planet.name) === key(p[0]));
@@ -2436,7 +2443,7 @@ export class GalacticStoryHost extends StoryPlots {
         this.bountyOn = false;
         break;
       case 'GIVE_BLACK_MARKET': {
-        const player = game.galaxy.players.find(q => key(q.faction) === key(e.plot.owner || game.me)),
+        const player = game.galaxy.players.find(q => key(q.faction) === key(this.plotOwner(e))),
           item = blackMarketItems().find(i => key(i.name) === key(p[0]));
         if (player && item && !(player.blackMarket ||= []).some(n => key(n) === key(item.name))) player.blackMarket.push(item.name);
         break;
@@ -2579,7 +2586,7 @@ export class GalacticStoryHost extends StoryPlots {
         this.present(() => game.movies?.stop());
         break;
       case 'BUILDABLE_UNIT': {
-        const player = game.galaxy.players.find(q => key(q.faction) === key(e.plot.owner || game.me));
+        const player = game.galaxy.players.find(q => key(q.faction) === key(this.plotOwner(e)));
         if (player)
           for (const [names, unlock] of [
             [p[0], true],
@@ -2620,12 +2627,12 @@ export class GalacticStoryHost extends StoryPlots {
       }
       case 'UNIQUE_UNIT':
       case 'SPAWN_HERO':
-        this.spawnReward(p, e.plot.owner || game.me);
+        this.spawnReward(p, this.plotOwner(e));
         break;
       case 'LOCK_UNIT':
       case 'ENABLE_BUILDABLE':
       case 'DISABLE_BUILDABLE': {
-        const owner = db.faction(p[1])?.name || e.plot.owner || game.me;
+        const owner = db.faction(p[1])?.name || this.plotOwner(e);
         const player = game.galaxy.players.find(q => key(q.faction) === key(owner));
         if (player)
           for (const name of split(p[0])) {

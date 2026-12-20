@@ -63,7 +63,7 @@ export class SabotagePanel extends NativePanel {
   }
 
   show({ actor, planet, ability, rows }) {
-    this.game.story?.generic?.('open_galactic_sabotage_menu');
+    if (!this.game.net) this.game.story?.generic?.('open_galactic_sabotage_menu');
     if (
       this.open ||
       !rows.length ||

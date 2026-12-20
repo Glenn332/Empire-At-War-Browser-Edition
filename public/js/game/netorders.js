@@ -139,6 +139,9 @@ function tacticalOrder(command, land) {
   }
 }
 
+const galaxyInputs = new Set(['click', 'fleet_tooltip', 'land_tooltip', 'start_fleet_drag', 'start_land_drag', 'close_corruption_dialog']);
+export const isGalaxyInput = name => galaxyInputs.has(name);
+
 function strategicOrder(command) {
   if (!strategic.has(command.c)) return false;
   if (command.c === 'result') return Number.isSafeInteger(command.id) && record(command.r);
@@ -147,7 +150,8 @@ function strategicOrder(command) {
       (command.name == null || typeof command.name === 'string') &&
       (command.slot == null || typeof command.slot === 'string' || Number.isSafeInteger(command.slot))
     );
-  if (command.c === 'tutorialInput') return ['click', 'fleet_tooltip', 'land_tooltip'].includes(command.name);
+  if (command.c === 'tutorialInput')
+    return isGalaxyInput(command.name) || (command.name === 'corruption_info' && Number.isSafeInteger(command.p));
   if (command.c === 'ui') return text(command.name);
   if (command.c === 'build') return text(command.type) && Number.isSafeInteger(command.p);
   if (command.c === 'move' || command.c === 'embark')

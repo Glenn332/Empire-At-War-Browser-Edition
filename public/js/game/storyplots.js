@@ -758,7 +758,7 @@ export class StoryPlots {
       // switches on a plot the plot list loaded (suspended) at the start; a name the list does not hold does nothing
       case 'STORY_ELEMENT': {
         if (!p[0]) break;
-        const owner = e.plot?.owner || this.game?.me,
+        const owner = this.plotOwner(e),
           name = key(String(p[0]).trim() + '.xml'),
           named = [...this.plots.values()].filter(plot => key(plot.name) === name),
           plot = named.find(candidate => key(candidate.owner) === key(owner)) || named[0];
