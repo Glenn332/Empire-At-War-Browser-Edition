@@ -689,7 +689,10 @@ export class StoryPlots {
   }
   get objectives() {
     return (this._objectives ||= new ObjectiveList((list, sound) => {
-      if (this.game && typeof document !== 'undefined') objectivePanel(this.game).update(list, sound);
+      if (!this.game) return;
+      // a campaign space battle runs its story on the battle thread: the page draws the list there
+      if (typeof document !== 'undefined') objectivePanel(this.game).update(list, sound);
+      else this.game.showObjectives?.(list.snapshot(), sound);
     }));
   }
   commonReward(e) {
