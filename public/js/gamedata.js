@@ -1,6 +1,14 @@
 import { fetchText, fetchBinary } from './vfs.js';
 import { parseXML } from './xml.js';
-import { languageId, resolveLanguageText, setActiveLanguage, activeLanguage, refreshLanguageViews } from './language.js';
+import {
+  languageId,
+  chosenLanguage,
+  preferredLanguage,
+  resolveLanguageText,
+  setActiveLanguage,
+  activeLanguage,
+  refreshLanguageViews
+} from './language.js';
 import { loadUnitNames } from './game/unitnames.js';
 
 const XML = 'Data/XML/';
@@ -361,6 +369,8 @@ export async function loadFileList(manifest) {
 
 async function loadText(language) {
   if (language === undefined) language = new URLSearchParams(globalThis.location?.search || '').get('language');
+  // Node has a navigator too: only a page follows its reader's choice, so tests stay English.
+  if (language === null && globalThis.document) language = chosenLanguage() ?? preferredLanguage(globalThis.navigator?.languages);
   const resolved = await resolveLanguageText(fetchBinary, language);
   applyText(resolved);
 }
