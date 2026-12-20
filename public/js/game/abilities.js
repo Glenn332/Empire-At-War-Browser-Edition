@@ -506,6 +506,14 @@ function start(world, u, st, target) {
     }
     case 'WEAKEN_ENEMY': {
       const obj = db.type(def.node.val('Spawned_Object_Type'));
+      if (obj && obj.str('Lua_Script').trim() && world.upgradeObject) {
+        const marker = world.upgradeObject(u.player, obj, { x: target.x, y: target.y, z: 0, heading: u.heading || 0 });
+        if (marker && world.upgradeObjects?.length > 1) {
+          const i = world.upgradeObjects.indexOf(marker);
+          if (i > 0) world.upgradeObjects.unshift(world.upgradeObjects.splice(i, 1)[0]);
+        }
+      }
+      if (obj && obj.bool('Is_Marker') && !obj.has('Projectile_Weaken_Enemy_Radius')) break;
       const r = obj ? obj.num('Projectile_Weaken_Enemy_Radius', 300) : 300;
       const dur = obj ? obj.num('Projectile_Weaken_Enemy_Duration_Seconds', 15) : 15;
       const take = 1 + (obj ? obj.num('Projectile_Weaken_Enemy_Take_Damage_Increase_Percent', 0) : 0);

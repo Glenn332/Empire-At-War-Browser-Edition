@@ -256,4 +256,40 @@ const parts = u => u.hardpoints.filter(h => h.destroyable && h.alive);
   assert(excluded.healShare() <= 0.5 + 1e-6, 'Excluded_Unit_Types are left alone');
 }
 
+// WEAKEN_ENEMY with a Lua-scripted marker spawns the marker at the target point instead of applying a debuff,
+// and repeated activations place the newest marker first for Find_First_Object.
+{
+  const { useAbility } = await import('../public/js/game/abilities.js');
+  const markerType = new ObjType('Marker', 'Test_Weaken_Marker');
+  markerType.props.set('is_marker', ['Yes']);
+  markerType.props.set('lua_script', ['Test_Weaken_Script']);
+  db.addType(markerType);
+  const summonerType = modded(
+    'Corellian_Corvette',
+    `<X><SpaceUnit Name="Test_Weaken_Summoner">
+      <Unit_Abilities_Data SubObjectList="Yes">
+        <Unit_Ability>
+          <Type>WEAKEN_ENEMY</Type>
+          <Recharge_Seconds>1</Recharge_Seconds>
+          <Spawned_Object_Type>Test_Weaken_Marker</Spawned_Object_Type>
+        </Unit_Ability>
+      </Unit_Abilities_Data>
+    </SpaceUnit></X>`
+  );
+  const { w, players, run } = battle();
+  const caster = w.spawn(summonerType, players[0], 0, 0, 0),
+    foe = w.spawn(T('Corellian_Corvette'), players[1], 200, 100, 0);
+  assert.equal(useAbility(w, caster, 'WEAKEN_ENEMY', true, { x: 200, y: 100 }), null);
+  assert.equal(w.upgradeObjects?.length, 1, 'WEAKEN_ENEMY spawns the scripted marker');
+  assert.equal(w.upgradeObjects[0].type, markerType);
+  assert.equal(w.upgradeObjects[0].x, 200);
+  assert.equal(w.upgradeObjects[0].y, 100);
+  assert(!foe.statuses?.some(s => s.kind === 'WEAKEN'), 'scripted marker does not apply default WEAKEN debuff');
+  run(2);
+  assert.equal(useAbility(w, caster, 'WEAKEN_ENEMY', true, { x: -200, y: 50 }), null);
+  assert.equal(w.upgradeObjects[0].x, -200, 'newest marker is placed first for Find_First_Object');
+  assert.equal(w.upgradeObjects[0].y, 50);
+  db.types.delete('TEST_WEAKEN_MARKER');
+}
+
 console.log('space abilities: ok');
