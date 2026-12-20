@@ -141,7 +141,11 @@ export class TutorialFx {
   }
 
   async highlight(target, on, { scene = null, parent = null, position = null, kind = 'Object_Highlight', z = 0 } = {}) {
-    const store = (this.highlights ||= new Map());
+    const store = (this.highlights ||= new Map()),
+      calls = (this.highlightCalls ||= new Map()),
+      call = {};
+    // the model loads while the script goes on: only the newest call for a target may still show it
+    calls.set(target, call);
     const old = store.get(target);
     if (old) {
       old.root.parent?.remove(old.root);
@@ -157,7 +161,7 @@ export class TutorialFx {
     if (!holder) return;
     if (position) inst.root.position.set(position.x, position.y, position.z + z);
     else if (z) inst.root.position.z += z;
-    if (store.get(target)) return;
+    if (store.get(target) || calls.get(target) !== call) return;
     holder.add(inst.root);
     store.set(target, { root: inst.root, anim: a ? new AnimState(inst, a, { loop: true }) : null });
   }

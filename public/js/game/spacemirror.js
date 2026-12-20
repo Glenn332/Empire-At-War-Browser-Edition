@@ -855,10 +855,18 @@ export class SpaceMirror {
     w.projectiles = now;
   }
 
+  // A map marker a script names: one stand-in each, so a later call about it finds what an earlier one did.
+  marker([id, x, y, z]) {
+    const markers = (this.markers ||= new Map());
+    if (!markers.has(id)) markers.set(id, { mapMarker: true, id });
+    return Object.assign(markers.get(id), { x, y, z });
+  }
+
   back(a) {
     if (a === null || typeof a !== 'object') return a;
     if (a.$w !== undefined) return this.world;
     if (a.$u !== undefined) return this.byW.get(a.$u);
+    if (a.$mk) return this.marker(a.$mk);
     if (a.$pl !== undefined) return this.playerById(a.$pl, undefined);
     if (a.$tm !== undefined) return this.world.teams.find(t => t.id === a.$tm) || null;
     if (a.$t !== undefined) return db.type(a.$t) || null;

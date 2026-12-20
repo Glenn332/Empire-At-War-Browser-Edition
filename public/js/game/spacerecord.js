@@ -203,7 +203,13 @@ export class SpaceRecorder {
       w.dogs ? [...w.dogs.cells].filter(c => c[1].length).map(([k, l]) => [k, l.map(q => q.id)]) : [],
       w.players.map(p => [p.id, p.manualStart, p.manualSpan]),
       w.storyBlips?.size
-        ? [...w.storyBlips].map(([name, b]) => [name, b.obj && !b.obj.dead ? b.obj.id : -1, b.x ?? null, b.y ?? null, b.until ?? null])
+        ? [...w.storyBlips]
+            .filter(([, b]) => !b.obj?.dead)
+            .map(([name, b]) => {
+              // the page has no object for a map marker, so its blip goes by place
+              const at = b.obj?.mapMarker ? b.obj : b;
+              return [name, b.obj && at === b ? b.obj.id : -1, at.x ?? null, at.y ?? null, b.until ?? null];
+            })
         : null
     ];
   }

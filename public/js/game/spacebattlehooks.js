@@ -1,13 +1,22 @@
 import { World, Player, Team, Unit, Squad, directState } from './sim.js';
+import { TacticalMarker } from './tacticalobjects.js';
 import { UNIT, SHOT, POINT, ABILITY, beamMessage } from './spacerecord.js';
 
 const kept = new WeakSet();
+// map ids can repeat (a mod's map may leave them out), so each marker gets a key of its own for the page
+const markerKeys = new WeakMap();
+let markerCount = 0;
+const markerKey = marker => {
+  if (!markerKeys.has(marker)) markerKeys.set(marker, ++markerCount);
+  return markerKeys.get(marker);
+};
 
 export function plain(v, depth = 0, seen = new Set()) {
   if (v === null || v === undefined || typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return v;
   if (typeof v === 'function' || typeof v === 'symbol' || typeof v === 'bigint' || kept.has(v)) return undefined;
   if (v instanceof World) return { $w: 1 };
   if (v instanceof Unit || v instanceof Squad) return { $u: v.id };
+  if (v instanceof TacticalMarker) return { $mk: [markerKey(v), v.x, v.y, v.z] };
   if (v instanceof Player) return { $pl: v.id };
   if (v instanceof Team) return { $tm: v.id };
   if (v.isVector3 === true) return { $v: [v.x, v.y, v.z] };
