@@ -474,7 +474,7 @@ export class Lockstep {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
         if (!Number.isInteger(m.n) || m.n > this.issued || m.n < (this.ackOf.get(from) ?? -1)) return;
         this.ackOf.set(from, m.n);
-        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h);
+        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h, m.battle);
       }
     } else {
       if (m.k === 'turn') {
@@ -497,9 +497,23 @@ export class Lockstep {
     }
   }
 
-  // A player's hash for turn n. One that disagrees with the host's is held until the other players' hashes for that
-  // turn are in: a single player can't call a desync for everyone on its own word
-  heardHash(peer, n, h) {
+  // Compare the battle at the check itself. The host can finish a battle between
+  // computing the hash and receiving the acknowledgments for that turn.
+  recordBattleWait(peer, turn, battle) {
+    if (!this.galactic || !Number.isSafeInteger(battle) || battle <= 0) return;
+    const check = this.unitLog.find(entry => entry.n === turn);
+    if (battle > (check?.completedBattles || 0)) return;
+    const votes = this.heard.get(turn);
+    (votes.staleBattles ||= new Map()).set(peer, battle);
+  }
+
+  repeatedBattleWait(turn, peer) {
+    const battle = this.heard.get(turn)?.staleBattles?.get(peer);
+    return !!battle && this.heard.get(turn - HASH_EVERY)?.staleBattles?.get(peer) === battle;
+  }
+
+  // Wait for other players to weigh in before deciding whether to reload the campaign.
+  heardHash(peer, n, h, battle) {
     const ours = this.hashes.get(n);
     if (ours === undefined || this.desynced || (!this.galactic && this.doubted?.has(peer))) return;
     const turn = (this.heard ||= new Map()).get(n) || { agree: new Set(), differ: new Set(), timer: 0 };
@@ -509,6 +523,7 @@ export class Lockstep {
       for (const [check, votes] of this.heard)
         if (check < n - 16 * HASH_EVERY && (!votes.timer || votes.done)) this.heard.delete(check);
     (h === ours ? turn.agree : turn.differ).add(peer);
+    if (h !== ours && Number.isInteger(h)) this.recordBattleWait(peer, n, battle);
     if (!turn.differ.size) return;
     const players = this.peers.filter(p => this.playerOf.has(p) && !this.gone.has(p));
     if (players.every(p => turn.agree.has(p) || turn.differ.has(p))) this.judge(n);
@@ -525,7 +540,17 @@ export class Lockstep {
     // isolated players so two independent mismatches at the same check can trigger recovery.
     const counts = (this.game.setup.peerDesyncs ||= {});
     const eligible = new Set([...turn.differ].filter(peer => !this.gone.has(peer) && (counts[peer] || 0) < PEER_DESYNCS));
-    const confirmed = this.galactic && eligible.size >= 2;
+    // A client still waiting in a completed battle cannot catch up by running more
+    // turns. Allow one such recovery per campaign, within the usual reload limits.
+    const stranded =
+      this.galactic &&
+      eligible.size === 1 &&
+      turn.agree.size > 0 &&
+      !this.game.setup.recoveredBattleWait &&
+      this.repeatedBattleWait(n, [...eligible][0]) &&
+      this.canResync();
+    if (stranded) this.game.setup.recoveredBattleWait = true;
+    const confirmed = this.galactic && (eligible.size >= 2 || stranded);
     const alone = [...turn.differ].filter(peer => (!confirmed && turn.agree.size > 0) || !eligible.has(peer));
     for (const peer of alone) {
       if (this.gone.has(peer) || (this.doubted ||= new Set()).has(peer)) continue;
@@ -930,6 +955,11 @@ export class Lockstep {
       this.turnBegun = true;
       if (n % HASH_EVERY === 0) {
         const keep = { n, ids: [], hs: [] };
+        if (this.galactic) {
+          const battles = this.game.mpBattles;
+          keep.battle = battles?.current?.id || 0;
+          keep.completedBattles = keep.battle ? keep.battle - 1 : battles?.count || 0;
+        }
         const h = this.game.hashState ? this.game.hashState(keep) : stateHash(this.game.world, keep);
         if (!this.game.mirror) {
           this.unitLog.push(keep);
@@ -1002,7 +1032,14 @@ export class Lockstep {
   }
 
   ackTurn(n) {
-    if (!this.host) this.tx(0, n % HASH_EVERY === 0 ? { k: 'ack', n, h: this.hashes.get(n) } : { k: 'ack', n });
+    if (this.host) return;
+    const acknowledgment = { k: 'ack', n };
+    if (n % HASH_EVERY === 0) {
+      acknowledgment.h = this.hashes.get(n);
+      const battle = this.galactic && this.unitLog.find(entry => entry.n === n)?.battle;
+      if (battle) acknowledgment.battle = battle;
+    }
+    this.tx(0, acknowledgment);
   }
 }
 

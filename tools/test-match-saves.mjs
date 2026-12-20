@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { slotFaction, MAX_SLOTS } from '../public/js/game/slotrows.js';
 import { validMatchSetup, matchesSnapshot } from '../public/js/game/matchdata.js';
 import { packSave, unpackMatchSave, unpackSave, validate } from '../public/js/game/savegame.js';
-import { Lockstep } from '../public/js/game/netgame.js';
+import { Lockstep, TURN } from '../public/js/game/netgame.js';
 
 const players = [
   { human: true, peer: 0, team: 0, faction: 'Custom_Faction' },
@@ -156,6 +156,53 @@ try {
   }
 }
 
+// The galaxy still exchanges turns while a client waits for an already finished battle.
+{
+  const seats = [0, 1, 2].map(peer => ({ human: true, peer, faction: 'Faction' + peer }));
+  const makeGame = hash => ({
+    galactic: true,
+    setup: { ...campaign, players: seats },
+    mpBattles: { count: 4, current: { id: 4 } },
+    hashState: () => hash,
+    netPlayer: index => seats[index],
+    message() {}
+  });
+  const leader = new Lockstep(makeGame(100), { session, me: 0, relaunch() {} });
+  const client = new Lockstep(makeGame(200), {
+    session: { ...session, send: (peer, message) => leader.receive(1, message) },
+    me: 1
+  });
+  function check(turn, afterHash = () => {}) {
+    for (const lock of [leader, client]) {
+      lock.started = true;
+      lock.tick = turn * TURN;
+      lock.turnBegun = false;
+      lock.issued = turn;
+      lock.turns.set(turn, []);
+      lock.ackOf.set(1, turn - 1);
+      lock.ackOf.set(2, turn - 1);
+      assert.ok(lock.step());
+    }
+    afterHash();
+    client.ackTurn(turn);
+    leader.receive(2, { k: 'ack', n: turn, h: 100 });
+  }
+  try {
+    check(18670);
+    check(18680, () => { leader.game.mpBattles.current = null; });
+    check(18690);
+    assert.ok(!leader.desynced, 'loading the same battle or just one late check cannot reload everyone');
+    check(18700);
+    assert.equal(leader.desyncAt, 18700);
+    assert.equal(leader.game.setup.recoveredBattleWait, true);
+    assert.equal(leader.nextSetup().recoveredBattleWait, true, 'the recovery limit survives relaunch');
+    assert.equal(leader.collected.at(-1)[1].c, 'desyncdump');
+  } finally {
+    leader.close();
+    client.close();
+  }
+}
+
 // A shared campaign mismatch reloads the same host snapshot on both machines, after combat
 // and any scripted choice have finished.
 {
@@ -195,6 +242,9 @@ try {
     assert.equal(leader.step(), false);
     await transfer;
     assert.equal(sent[0].k, 'resync');
+    client.game.busy = true;
+    client.game.modeSuspended = true;
+    client.game.mpBattles = { current: { id: 4 } };
     client.receive(0, sent[0]);
     for (let i = 0; i < 100 && restoredGames.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
     assert.equal(restoredGames.length, 2);
