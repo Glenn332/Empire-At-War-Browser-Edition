@@ -123,6 +123,39 @@ try {
   guest.close();
 }
 
+// One client drifted after the second battle, then another after the third.
+// Remaining in agreement with one other player must not hide both mismatches.
+{
+  const messages = [];
+  const seats = [0, 1, 2, 4].map(peer => ({ human: true, peer, faction: 'Faction' + peer }));
+  const campaignGame = { galactic: true, setup: { ...campaign, players: seats }, message() {} };
+  const leader = new Lockstep(campaignGame, {
+    session: { ...session, send: (peer, message) => messages.push([peer, message]), broadcast: message => messages.push(['all', message]) },
+    me: 0,
+    relaunch() {}
+  });
+  const check = (turn, second) => {
+    leader.hashes.set(turn, 100);
+    leader.heardHash(1, turn, 200);
+    leader.heardHash(2, turn, second);
+    leader.heardHash(4, turn, 100);
+  };
+  try {
+    check(7300, 100);
+    check(7310, 100);
+    assert.deepEqual(messages.map(([peer, message]) => [peer, message.alone]), [[1, 1]]);
+    assert.ok(!leader.desynced);
+    check(9430, 300);
+    assert.equal(leader.desyncAt, 9430);
+    assert.equal(messages.at(-1)[0], 'all');
+    assert.equal(messages.at(-1)[1].k, 'desync');
+    assert.equal(leader.collected.at(-1)[1].c, 'desyncdump');
+    assert.deepEqual(campaignGame.setup.peerDesyncs, { 1: 1, 2: 1 });
+  } finally {
+    leader.close();
+  }
+}
+
 // A shared campaign mismatch reloads the same host snapshot on both machines, after combat
 // and any scripted choice have finished.
 {

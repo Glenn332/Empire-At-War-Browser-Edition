@@ -71,13 +71,16 @@ assert.equal(landed[0].opts.raid, !!(await import('../public/js/game/raid.js')).
 const copy = { ...b.units[0] };
 g.planets[p].garrison.push(copy);
 const before = b.units[0].nid;
+g.recentAssignments = [];
 stampIds(g);
+assert.deepEqual(g.recentAssignments, [[copy.nid, g.time, p, copy.owner || g.planets[p].owner, copy.type.name]]);
 assert.equal(b.units[0].nid, before);
 assert.notEqual(copy.nid, before);
 g.planets[p].garrison.pop();
 
 // ids and the counter survive a save
 const snap = JSON.parse(JSON.stringify(snapshotGalaxy(g)));
+assert.equal(snap.recentAssignments, undefined);
 const h = startingGalaxy(data, campaign);
 applyGalaxy(h, snap);
 assert.deepEqual(

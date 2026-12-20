@@ -410,6 +410,13 @@ export class MpBattles {
     const b = this.current;
     if (!b || b.sent) return;
     b.sent = true;
+    const battleNet = b.setup.net;
+    if (b.spectator && battleNet) {
+      // The battle clock waits for acknowledgments from spectators too. Release just this
+      // battle seat before unloading its page. Only the fighting sides send outcomes.
+      if (battleNet.me !== 0) battleNet.session.send(0, { k: 'spectatorDone' });
+      return this.waitForOutcome(b);
+    }
     const { galaxy, unitIds, ...report } = result || {};
     const orbital = b.setup.campaign?.orbital;
     if (!orbital && b.mode === 'space' && !b.linkedSession) report.spaceRoster = [...spaceRoster(b.setup.campaign)];
@@ -420,9 +427,13 @@ export class MpBattles {
         if (part === 'space' && orbital?.space?.campaign) rest.spaceRoster = [...spaceRoster(orbital.space.campaign)];
         report[part] = rest;
       }
-    this.closeFrame(b);
-    this.game.message('Waiting for the battle to be taken into the galaxy...');
+    this.waitForOutcome(b);
     this.game.order({ c: 'result', id: b.id, r: report });
+  }
+
+  waitForOutcome(battle) {
+    this.closeFrame(battle);
+    this.game.message('Waiting for the battle to be taken into the galaxy...');
   }
 
   hostPeer(b) {

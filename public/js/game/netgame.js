@@ -55,7 +55,7 @@ export function turnShape(m, now, lock = null) {
   }
   return true;
 }
-const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout']);
+const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout', 'spectatorDone']);
 // While a multiplayer battle loads, each machine tells the others which loading step it is on (a joiner the host, the
 // host everyone), until its battle begins. The host can then tell a player still loading from one that is gone or
 // whose battle failed to start, and the players can see what the host is doing.
@@ -450,6 +450,10 @@ export class Lockstep {
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
     if (this.host) {
       const pid = this.playerOf.get(from);
+      if (m.k === 'spectatorDone') {
+        if (this.started && !this.galactic && this.game.setup.campaign && this.watchers.includes(from)) this.dropped(from);
+        return;
+      }
       if (m.k === 'cmd') {
         if (pid !== undefined && !this.gone.has(from)) this.collectOrder(pid, m.cmd, wireLength);
       } else if (m.k === 'loaded') {
@@ -497,10 +501,13 @@ export class Lockstep {
   // turn are in: a single player can't call a desync for everyone on its own word
   heardHash(peer, n, h) {
     const ours = this.hashes.get(n);
-    if (ours === undefined || this.desynced || this.doubted?.has(peer)) return;
+    if (ours === undefined || this.desynced || (!this.galactic && this.doubted?.has(peer))) return;
     const turn = (this.heard ||= new Map()).get(n) || { agree: new Set(), differ: new Set(), timer: 0 };
     this.heard.set(n, turn);
-    if (this.heard.size > 16) for (const [k, t] of this.heard) if (k < n - 16 * HASH_EVERY && !t.timer) this.heard.delete(k);
+    if (turn.done || turn.agree.has(peer) || turn.differ.has(peer)) return;
+    if (this.heard.size > 16)
+      for (const [check, votes] of this.heard)
+        if (check < n - 16 * HASH_EVERY && (!votes.timer || votes.done)) this.heard.delete(check);
     (h === ours ? turn.agree : turn.differ).add(peer);
     if (!turn.differ.size) return;
     const players = this.peers.filter(p => this.playerOf.has(p) && !this.gone.has(p));
@@ -514,17 +521,20 @@ export class Lockstep {
     turn.done = true;
     clearTimeout(turn.timer);
     if (this.desynced || !turn.differ.size) return;
-    const counts = (this.game.setup.peerDesyncs ||= {}),
-      alone = [...turn.differ].filter(p => turn.agree.size > 0 || (counts[p] || 0) >= PEER_DESYNCS);
-    for (const p of alone) {
-      // another player agrees with the host, or this one has called too many already: it drifted on its own
-      if ((this.doubted ||= new Set()).has(p)) continue;
-      this.doubted.add(p);
-      this.tx(p, { k: 'desync', n, alone: 1 });
-      console.warn('[lockstep] player', p, 'disagrees with the others at turn', n);
+    // Different campaign players can fall behind at different battles. Keep comparing
+    // isolated players so two independent mismatches at the same check can trigger recovery.
+    const counts = (this.game.setup.peerDesyncs ||= {});
+    const eligible = new Set([...turn.differ].filter(peer => !this.gone.has(peer) && (counts[peer] || 0) < PEER_DESYNCS));
+    const confirmed = this.galactic && eligible.size >= 2;
+    const alone = [...turn.differ].filter(peer => (!confirmed && turn.agree.size > 0) || !eligible.has(peer));
+    for (const peer of alone) {
+      if (this.gone.has(peer) || (this.doubted ||= new Set()).has(peer)) continue;
+      this.doubted.add(peer);
+      this.tx(peer, { k: 'desync', n, alone: 1 });
+      console.warn('[lockstep] player', peer, 'disagrees with the others at turn', n);
     }
     if (alone.length === turn.differ.size) return;
-    for (const p of turn.differ) counts[p] = (counts[p] || 0) + 1;
+    for (const peer of eligible) counts[peer] = (counts[peer] || 0) + 1;
     this.desynced = true;
     this.bc({ k: 'desync', n });
     this.desync(n);
@@ -626,7 +636,7 @@ export class Lockstep {
 
   // alone: only this player's battle drifted from the others'; nobody reloads for it
   desync(n, alone = false) {
-    if (alone) this.noResync = true;
+    this.isolated = alone;
     this.desynced = true;
     this.desyncAt ??= n;
     console.warn('[lockstep] desync at turn', n);
@@ -672,7 +682,7 @@ export class Lockstep {
         };
         rec.rng = { draws: simRandomDraws(), state: simRandomState() };
         const k = this.unitLog.find(k => k.n === bad);
-        rec.record = k ? { ids: k.ids, hs: k.hs } : null;
+        rec.record = k ? { ids: k.ids, hs: k.hs, assignments: k.assignments } : null;
       } else if (g.mirror?.worker) diagP = g.mirror.diag(bad * TURN);
       else {
         rec.units = unitDetail(g.world);
@@ -746,7 +756,7 @@ export class Lockstep {
   canResync() {
     // A campaign can queue recovery during combat. Only take the snapshot back on the map.
     const available = this.galactic ? this.net.relaunch && !this.game.over : this.canRelaunch();
-    return !!available && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
+    return !!available && !this.isolated && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
   }
 
   // the game can be put back on a host snapshot: a skirmish battle that is still going, or a multiplayer galaxy

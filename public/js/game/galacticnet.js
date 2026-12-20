@@ -61,6 +61,7 @@ export function galaxyHash(game, keep = null) {
     p = 0x811c9dc5 | 0;
   };
   begin('time');
+  if (keep && g.recentAssignments) keep.assignments = g.recentAssignments.slice();
   mix(g.time);
   mixInt(g.nextId);
   mixInt(game.scriptPauses);
@@ -449,6 +450,7 @@ export class GalacticNet {
     this.last = 0;
     this.stalled = 0;
     this.slowSteps = [];
+    game.galaxy.recentAssignments = [];
   }
 
   get host() {

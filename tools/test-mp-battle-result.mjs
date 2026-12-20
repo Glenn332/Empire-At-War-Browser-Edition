@@ -15,6 +15,7 @@ globalThis.fetch = async input => {
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { MpBattles, checkedResult, REPORT_TIMEOUT } = await import('../public/js/game/galacticmpbattle.js');
+const { Lockstep, TURN } = await import('../public/js/game/netgame.js');
 const { isTacticalSuperweapon } = await import('../public/js/game/tacticalsuperweapon.js');
 
 const types = [...db.types.values()];
@@ -175,6 +176,43 @@ const fakeGame = () => {
     playerName: f => f
   };
 };
+// A spectator returned to the galaxy at Tibrin, while its connection remained live.
+{
+  const game = fakeGame();
+  const tactical = battle('space', [{ gid: '0:0', type: ship.name }]);
+  const leader = new Lockstep(
+    { setup: tactical.setup, netPlayer: index => tactical.setup.players[index] },
+    { session: { on: () => () => {}, broadcast() {}, send() {} }, me: 0, spectators: [2, 3] }
+  );
+  try {
+    leader.started = true;
+    leader.tick = 696 * TURN;
+    leader.issued = 698;
+    leader.turns.set(696, []);
+    leader.ackOf.set(1, 695);
+    leader.ackOf.set(3, 695);
+    assert.equal(leader.step(), false);
+    leader.receive(1, { k: 'spectatorDone' });
+    leader.receive(3, { k: 'spectatorDone', e: 1 });
+    assert.equal(leader.gone.size, 0, 'fighters and messages from another epoch cannot leave this way');
+    const spectator = new MpBattles(game);
+    spectator.current = tactical;
+    tactical.spectator = true;
+    tactical.setup.net = { me: 2, session: { send: (peer, message) => {
+      assert.equal(peer, 0);
+      leader.receive(2, message);
+    } } };
+    game.message = () => {};
+    game.order = () => assert.fail('spectators do not report a winner');
+    spectator.returned({ winner: 'attacker' });
+    assert.deepEqual([...leader.gone], [2]);
+    assert.deepEqual(leader.collected, [], 'no faction leaves the campaign');
+    assert.equal(leader.step(), true, 'the remaining players can advance');
+  } finally {
+    leader.close();
+  }
+}
+
 const warn = console.warn;
 console.warn = () => {};
 try {

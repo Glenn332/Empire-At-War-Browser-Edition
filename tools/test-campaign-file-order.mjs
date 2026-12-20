@@ -29,4 +29,14 @@ const report = compareGalaxyReports(host, peer, 'client');
 assert.match(report, /AI goals first differ at entry 1/);
 assert.match(report, /AI plans first differ at entry 2/);
 assert.doesNotMatch(compareGalaxyReports(host, host, 'client'), /first differ at entry/);
+// The fleets at the check have already merged by the time both sides take the snapshot.
+const atCheck = value => ({ bad: 4310, at: 4343, record: { ids: ['fleet n9065'], hs: [value] }, galaxy: {} });
+const first = atCheck(1);
+const second = atCheck(2);
+first.record.assignments = [[9065, 431, 3, 'Empire', 'fleet Cruiser']];
+second.record.assignments = [[9065, 431, 5, 'Rebel', 'Station']];
+const merged = compareGalaxyReports(first, second, 'client');
+assert.match(merged, /First differing ID assignment.*fleet Cruiser.*Station/);
+assert.match(merged, /1 differ: fleet n9065/);
+assert.match(merged, /galaxy at turn 4343: the same/);
 console.log('PASS: identical goal and script order across campaign installations');

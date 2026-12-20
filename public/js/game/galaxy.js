@@ -338,16 +338,26 @@ const visibilityState = v => ({ viewer: v.viewer, clock: v.clock || 0, planets: 
 export function stampIds(g) {
   const seen = new Set();
   let next = Math.max(1, g.nextId || 1);
-  const stamp = x => {
-    if (!Number.isInteger(x.nid) || x.nid <= 0 || seen.has(x.nid)) x.nid = next++;
-    else if (x.nid >= next) next = x.nid + 1;
-    seen.add(x.nid);
+  const history = g.recentAssignments;
+  const stamp = (record, planet, owner) => {
+    if (!Number.isInteger(record.nid) || record.nid <= 0 || seen.has(record.nid)) {
+      record.nid = next++;
+      // A fleet may merge before the desync report arrives. Keep its identity without retaining any game objects.
+      if (history) {
+        const name = record.units ? 'fleet ' + (record.units[0]?.type?.name || '') : record.type?.name;
+        history.push([record.nid, g.time, planet, record.owner || owner, name]);
+      }
+    } else if (record.nid >= next) next = record.nid + 1;
+    seen.add(record.nid);
   };
-  for (const f of g.fleets) {
-    stamp(f);
-    for (const u of f.units) stamp(u);
+  for (const fleet of g.fleets) {
+    stamp(fleet, fleet.planet, fleet.owner);
+    for (const unit of fleet.units) stamp(unit, fleet.planet, fleet.owner);
   }
-  for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) stamp(u);
+  for (const planet of g.planets)
+    for (const records of [planet.garrison, planet.groundStructures, planet.orbitalStructures])
+      for (const unit of records) stamp(unit, planet.index, planet.owner);
+  if (history?.length > 128) history.splice(0, history.length - 128);
   g.nextId = next;
 }
 
