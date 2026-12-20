@@ -407,9 +407,10 @@ class Game {
     await this.loadClips(names);
     await Promise.all([this.loadSuperweaponClips(tacticalWeapons), loadSuperLaserAnimations()]);
 
-    this.renderer = await Renderer.create($('view'), spareRenderer);
-    if (this.renderer.gpu) this.renderer.gpu.sceneName = this.setup.attract ? 'space menu' : 'space battle';
+    const previousRenderer = spareRenderer;
     spareRenderer = null;
+    this.renderer = await Renderer.create($('view'), previousRenderer, this.setup.attract);
+    if (this.renderer.gpu) this.renderer.gpu.sceneName = this.setup.attract ? 'space menu' : 'space battle';
     window.applyGraphics(this.renderer);
     if (/[?&]gfxinfo/.test(location.search)) {
       const tag = $('buildTag'),

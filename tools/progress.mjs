@@ -652,7 +652,7 @@ const GROUPS = [
       [
         'Windows app with updates',
         D,
-        'a Tauri build released through GitHub Releases by a workflow on each v tag (signed installer and latest.json updater feed); the browser asks before leaving a running battle or campaign. A short graphics interruption gets a second device request. If WebGL cannot start the menu battle, Retry graphics reloads the menu with the session fallback cleared. After device loss, the menu skips its background battle for the rest of the session, including after retry. Bug reports retain the device loss reason, scene, frame and adapter. Simultaneous WebGPU material requests share a single queue wait. Growing a draw buffer preserves earlier transforms, tints and bones'
+        'a Tauri build released through GitHub Releases by a workflow on each v tag (signed installer and latest.json updater feed); the browser asks before leaving a running battle or campaign. A short graphics interruption gets a second device request. If WebGL cannot start the menu battle, Retry graphics reloads the menu with the session fallback cleared. After device loss, the menu skips its background battle for the rest of the session, including after retry. Bug reports retain the device loss reason, scene, frame and adapter. Simultaneous WebGPU material requests share a single queue wait. Growing a draw buffer preserves earlier transforms, tints and bones. The Windows app uses WebGL for the space menu on AMD GCN 5 after a reported device loss during startup. Battles and campaigns still request WebGPU'
       ],
       [
         'Android app',

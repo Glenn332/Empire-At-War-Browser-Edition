@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { inApp } from '../platform.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -696,15 +697,13 @@ export async function loadBlobMaterials() {
   return blobMaterials;
 }
 
-async function startGPU() {
+async function startGPU(acceptAdapter) {
   if (!wantGPU()) return null;
   gpuEnv.programSources = programSources;
   gpuEnv.lighting = lighting;
   try {
     const [{ GPURenderer }] = await Promise.all([import('../gpu/renderer.js'), import('../gpu/programs-space.js'), import('../gpu/programs-lens.js')]);
-    const gpu = await GPURenderer.create();
-    if (!gpu) console.warn('webgpu: not available here, drawn with WebGL');
-    return gpu;
+    return await GPURenderer.create(null, acceptAdapter);
   } catch (e) {
     console.warn('webgpu', e);
     return null;
@@ -722,12 +721,34 @@ export function spaceModelVisible(unit, viewer, scriptedCamera) {
 }
 
 export class Renderer {
-  static async create(container, spare = null) {
-    if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
-    return new Renderer(container, await startGPU());
+  static async create(container, spare = null, spaceMenu = false) {
+    const { gpu, gl, menuOnly } = await Renderer.selectBackend(spare, spaceMenu);
+    return new Renderer(container, gpu, gl, menuOnly);
   }
 
-  constructor(container, gpu = null, gl = null) {
+  static async selectBackend(spare, spaceMenu) {
+    if (spare?.isWebGLRenderer) return { gl: spare };
+    // The Windows app can lose the device during the second overview draw on
+    // GCN 5. Keep the menu on WebGL without changing the next battle's choice.
+    const checkMenu = spaceMenu && inApp() && /Windows NT/.test(navigator.userAgent);
+    const needsWebGL = adapter => adapter?.vendor === 'amd' && adapter.architecture === 'gcn-5';
+    if (spare) {
+      if (!checkMenu || !needsWebGL(spare.device.adapterInfo)) return { gpu: spare };
+      spare.dispose();
+      return { menuOnly: true };
+    }
+    let menuOnly = false;
+    const acceptAdapter = adapter => {
+      menuOnly = needsWebGL(adapter);
+      return !menuOnly;
+    };
+    const gpu = await startGPU(checkMenu ? acceptAdapter : null);
+    if (!gpu && !menuOnly && wantGPU()) console.warn('webgpu: not available here, drawn with WebGL');
+    return { gpu, menuOnly };
+  }
+
+  constructor(container, gpu = null, gl = null, menuOnly = false) {
+    this.menuOnly = menuOnly;
     lighting.fogRange.value.set(0, 0);
     lighting.fowSide.value = 0;
     this.gpu = gpu;
@@ -786,7 +807,7 @@ export class Renderer {
     }
     this.dom.remove();
     this.overlay.remove();
-    if (keep) return this.renderer;
+    if (keep && !this.menuOnly) return this.renderer;
     if (this.gpu) this.gpu.dispose();
     else {
       releaseRenderer(this.renderer);

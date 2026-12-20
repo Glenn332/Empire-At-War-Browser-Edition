@@ -202,7 +202,7 @@ const _proj = new THREE.Matrix4(),
   _cam = new THREE.Vector3();
 
 export class GPURenderer {
-  static async open(wait = START_WAIT_MS) {
+  static async open(wait = START_WAIT_MS, acceptAdapter = null) {
     let late = false;
     const within = p =>
       Promise.race([
@@ -219,6 +219,7 @@ export class GPURenderer {
       if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
       return null;
     }
+    if (acceptAdapter && !acceptAdapter(adapter.info)) return null;
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
     // The default device limit is 8192, but mods ship bigger textures (12800x12800 galaxy maps,
     // 16384x8192 planets): ask for whatever the adapter supports. Textures still over it are
@@ -239,8 +240,8 @@ export class GPURenderer {
     return device;
   }
 
-  static async create(canvas = null) {
-    const device = await GPURenderer.open();
+  static async create(canvas = null, acceptAdapter = null) {
+    const device = await GPURenderer.open(START_WAIT_MS, acceptAdapter);
     return device ? new GPURenderer(device, canvas) : null;
   }
 
