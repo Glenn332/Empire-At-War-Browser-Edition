@@ -341,6 +341,7 @@ function writeStory(host, objects) {
     neutralized: [...(host.neutralized || [])],
     flags: host.flags.snapshot(),
     values: s.js(host.values),
+    scoringInboxes: s.js(host.scoringInboxes || new Map()),
     battleClasses: (host.battleClasses || [[], []]).map(set => [...set]),
     aiFlags: [...host.aiFlags].map(([k, set]) => [k, [...set]]),
     created: host.created.map(o => ({
@@ -509,6 +510,7 @@ export async function restoreStory(host, data) {
     host.objectScripts.delete(holder);
   }
   host.values = restored.js(data.values);
+  host.scoringInboxes = data.scoringInboxes ? restored.js(data.scoringInboxes) : new Map();
   host.storyGoals = restored.js(data.goals);
   host.storyGoalAt = +data.goalAt || 0;
   if (data.objectives) host.objectives.restore(data.objectives);

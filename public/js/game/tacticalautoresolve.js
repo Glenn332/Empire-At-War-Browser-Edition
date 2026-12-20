@@ -1,3 +1,4 @@
+import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
 import { openDialog } from './dialogs.js';
 import { autoCombatant, resolveAutoBattle, unpackContrast } from './galacticautoresolve.js';
@@ -46,7 +47,7 @@ export function landRosters(world, factions, sides, waiting = []) {
   return sides.map(side);
 }
 
-export function resolveTactical(rosters, campaign, { space = true, random = Math.random } = {}) {
+export function resolveTactical(rosters, campaign, { space = true, random = simRandom } = {}) {
   const contrast = unpackContrast(campaign.autoResolve?.contrast);
   const scale = Math.fround(db.constants.num('Auto_Resolve_Tactical_Multiplier', 1));
   // A tactical battle loaded without a contrast table still has the raw combatant powers.

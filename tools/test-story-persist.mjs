@@ -66,6 +66,7 @@ assert.deepEqual(hostA.report().errors, {}, 'the story runs clean before the sav
 assert.deepEqual(hostA.persist.changed(), [], 'no script has changed a permanent table of the machine');
 
 gameA.galaxy.fleets.splice(1, 0, { owner: gameA.galaxy.active, planet: -1, units: [], path: [], dest: -1, leg: null, pos: null });
+hostA.scoringInboxes = new Map([['requests', ['message one', 'message two']]]);
 const t0 = performance.now();
 const snapshot = JSON.parse(JSON.stringify(snapshotGalaxy(gameA.galaxy)));
 console.log('save took', Math.round(performance.now() - t0), 'ms');
@@ -86,6 +87,7 @@ const gameB = makeGame(snapshot);
 const t1 = performance.now();
 const hostB = await GalacticStoryHost.create(gameB);
 assert(hostB);
+assert.deepEqual(hostB.scoringInboxes, hostA.scoringInboxes);
 console.log('load took', Math.round(performance.now() - t1), 'ms');
 assert.deepEqual(hostB.report().errors, {}, 'the load is clean');
 assert(!hostB.suspended, 'the scripts run again');

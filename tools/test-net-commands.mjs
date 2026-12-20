@@ -101,4 +101,66 @@ assert.deepEqual(clicked, ['H_CLOSE'], 'only the close button, and only for an o
   story.neutralizeAnswer('Rebel', 4, -1);
   assert.deepEqual(opened, [['first'], ['second']]);
 }
+// An ability can be activated again while its first answer is still in flight.
+// Compare the underlying record even when the script hands back a new wrapper.
+for (const localFaction of ['Rebel', 'Empire']) {
+  const opened = [];
+  let rolls = 0;
+  const host = Object.assign(Object.create(GalacticStoryHost.prototype), {
+    game: { localFaction, setup: { net: {} }, galaxy: { planets: [{}], players: [] }, isHuman: () => true },
+    popup: { open: rows => opened.push(rows), close() {} },
+    neutralizeRows: () => [{ valid: true, number: ++rolls }],
+    neutralizeExecute: object => { object.record.dead = true; return true; },
+    clickGUI: () => assert.fail('an expired choice cannot signal a click')
+  });
+  const first = { owner: 'Rebel', planet: 0, record: {} };
+  const second = { ...first, record: {} };
+  const third = { ...first, record: {} };
+  assert(host.neutralize(first, {}));
+  assert(host.neutralize({ ...first }, {}));
+  assert.equal(rolls, 1, 'repeated activation reuses the pending offer without rolling again');
+  host.neutralize(second, {});
+  host.neutralize(third, {});
+  second.record.dead = true;
+  host.neutralizeAnswer('Rebel', 1, 0);
+  assert.deepEqual([...host.choices.keys()], [3], 'all peers drop the expired offer and preserve the next ID');
+  assert.deepEqual(opened.map(rows => rows[0].number), localFaction === 'Rebel' ? [1, 3] : []);
+  third.dead = true;
+  host.neutralizeAnswer('Rebel', 3, 0, 'H_0100');
+  assert.equal(host.choices.size, 0);
+  assert.equal(third.record.dead, undefined, 'late orders never execute a stale choice');
+  assert(!host.neutralize(first, {}));
+}
+// Two publishers see the same empty slot, then post different events before scoring runs.
+{
+  const copy = { side: 'Rebel', ledger: new Map() };
+  const shared = { copies: [copy] };
+  const scoring = { scoring: true };
+  const host = Object.assign(Object.create(GalacticStoryHost.prototype), {
+    game: { setup: { net: {}, singlePlayerCampaign: true } },
+    values: new Map([['requests', 'previous']]),
+    current: scoring
+  });
+  const receiver = { __name: 'GlobalValue' };
+  const read = name => host.sideCall('Get', receiver, [name], () => host.values.get(name));
+  const post = (name, value) => host.sideCall('Set', receiver, [name, value], () => host.setGlobalValue(name, value));
+  host.setGlobalValue('requests', '');
+  host.current = shared;
+  assert.equal(read('requests'), '');
+  read('status');
+  post('requests', 'selection');
+  post('status', 'first');
+  host.current = copy;
+  assert.equal(read('requests'), '');
+  read('status');
+  post('requests', 'mission');
+  post('status', 'second');
+  host.current = scoring;
+  assert.equal(read('status'), 'second');
+  assert.equal(read('requests'), 'selection');
+  post('requests', '');
+  assert.equal(read('requests'), 'mission');
+  post('requests', '');
+  assert.equal(read('requests'), '');
+}
 console.log('net commands ok');

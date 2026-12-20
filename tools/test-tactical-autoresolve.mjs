@@ -54,6 +54,17 @@ assert(
   'the doomed are battlefield entities'
 );
 assert(res.doomed.filter(e => e.player === rebel).length >= 1, 'the loser takes losses');
+// The same battle saved on different peers must lose the same individual units.
+const { seedSim, simRandomDraws, simRandomState } = await import('../public/js/game/simrandom.js');
+function replayLosses(space) {
+  seedSim(4242);
+  const battlefield = space ? world : { units: units.map(unit => ({ type: unit.type, side: unit.player.team.id })) };
+  const fresh = space ? spaceRosters(battlefield, campaign) : landRosters(battlefield, ['Empire', 'Rebel'], [0, 1]);
+  const result = resolveTactical(fresh, campaign, { space });
+  assert(simRandomDraws() > 0, 'casualties draw from the shared simulation stream');
+  return { winner: result.winner, lost: result.doomed.map(entity => battlefield.units.indexOf(entity)), state: simRandomState() };
+}
+for (const space of [true, false]) assert.deepEqual(replayLosses(space), replayLosses(space));
 units[0].dead = true;
 units[1].isPad = true;
 units[2].underConstruction = true;

@@ -446,7 +446,13 @@ export class GalacticStoryHost extends StoryPlots {
       if (!list.length) instance.ledger.delete(signature);
       if (entry.actor !== undefined) instance.actor = entry.actor;
       if (entry.reader) instance.reader = entry.reader;
-      if (name === 'Get' && receiver?.__name === 'GlobalValue') this.trackStoryValue(instance, String(parameters[0]), entry.out);
+      if (name === 'Get' && receiver?.__name === 'GlobalValue') {
+        const name = String(parameters[0]);
+        this.trackStoryValue(instance, name, entry.out);
+        if (!entry.out && this.scoringInboxes?.has(name) && this.values.get(name))
+          (instance.busyInboxes ||= new Set()).add(name);
+        else instance.busyInboxes?.delete(name);
+      }
       if (entry.displays.length && key(instance.side) === key(this.game.me)) for (const show of entry.displays) show();
       for (const { request, event } of entry.dialogs || []) this.replayDialog(request, instance.side, event);
       return entry.out;
@@ -498,6 +504,26 @@ export class GalacticStoryHost extends StoryPlots {
       for (const [message, pending] of replies) if (pending.until < now) replies.delete(message);
       replies.set(value, { side, until: now + ACTOR_MESSAGE_SECONDS });
     }
+  }
+
+  // A faction copy can replay an empty read after another faction filled the slot.
+  // Matching writes already share one call. Keep distinct messages in order until
+  // scoring clears the slot, leaving ordinary campaign variables last-write-wins.
+  setGlobalValue(name, value) {
+    this.writeActor(name, value);
+    const previous = this.values.get(name);
+    if (this.game.setup?.net && typeof previous === 'string' && previous) {
+      if (this.current?.scoring && value === '') {
+        const inboxes = (this.scoringInboxes ||= new Map());
+        if (!inboxes.has(name)) inboxes.set(name, []);
+        value = inboxes.get(name).shift() ?? '';
+      } else if (this.current?.busyInboxes?.delete(name) && typeof value === 'string' && value) {
+        this.scoringInboxes.get(name).push(value);
+        return;
+      }
+    }
+    if (value == null) this.values.delete(name);
+    else this.values.set(name, value);
   }
 
   writeActor(name, value) {
@@ -874,16 +900,13 @@ export class GalacticStoryHost extends StoryPlots {
       __wrap: true,
       __name: 'GlobalValue',
       Get: k => {
+        this.current?.busyInboxes?.delete(String(k));
         this.readActor(String(k));
         const value = this.values.get(String(k));
         this.trackStoryValue(this.current, String(k), value);
         return value;
       },
-      Set: (k, v) => {
-        this.writeActor(String(k), v);
-        if (v == null) this.values.delete(String(k));
-        else this.values.set(String(k), v);
-      }
+      Set: (name, value) => this.setGlobalValue(String(name), value)
     });
     vm.global('GameRandom', {
       __wrap: true,
@@ -2080,7 +2103,14 @@ export class GalacticStoryHost extends StoryPlots {
   neutralize(object, ability) {
     const g = this.game.galaxy,
       planet = g.planets[object.planet?.index ?? object.planet];
-    if (!planet || !ability) return false;
+    if (!planet || !ability || object.dead || object.record?.dead) return false;
+    // Scripts can activate the same unit again before the first answer arrives.
+    // Keep its original offer, including its rolled prices and respawn times.
+    if (this.choices?.size) {
+      const record = object.record || object;
+      for (const choice of this.choices.values())
+        if ((choice.object.record || choice.object) === record) return true;
+    }
     const rows = this.neutralizeRows(object, ability, planet),
       owner = g.players.find(p => key(p.faction) === key(object.owner));
     const human = this.game.isHuman ? this.game.isHuman(object.owner) : key(object.owner) === key(this.game.me || g.active);
@@ -2102,7 +2132,18 @@ export class GalacticStoryHost extends StoryPlots {
     this.popup.open(rows, choose);
     return true;
   }
+  removeChoice(id) {
+    this.choices.delete(id);
+    if (this.openChoice === id) {
+      this.openChoice = null;
+      this.popup.close();
+    }
+  }
   showNextChoice() {
+    // Prune on every peer before looking at the local window. Another order may
+    // have consumed the activator of a queued or already displayed choice.
+    for (const [id, choice] of this.choices)
+      if (choice.object?.dead || choice.object?.record?.dead) this.removeChoice(id);
     if (this.openChoice != null) return;
     const owner = key(this.game.localFaction ?? this.game.me);
     for (const [id, choice] of this.choices) {
@@ -2125,11 +2166,8 @@ export class GalacticStoryHost extends StoryPlots {
   neutralizeAnswer(faction, id, index, gui) {
     const choice = this.choices?.get(id);
     if (!choice || key(faction) !== choice.owner || (index >= 0 && !choice.rows[index]?.valid)) return;
-    this.choices.delete(id);
-    if (this.openChoice === id) {
-      this.openChoice = null;
-      this.popup.close();
-    }
+    this.removeChoice(id);
+    if (choice.object?.dead || choice.object?.record?.dead) return this.showNextChoice();
     if (index >= 0) this.neutralizeExecute(choice.object, choice.ability, choice.planet, choice.rows[index]);
     if (gui && NeutralizeShell.control(gui, index >= 0)) this.clickGUI(gui);
     this.showNextChoice();
@@ -2909,6 +2947,7 @@ export class GalacticStoryHost extends StoryPlots {
     } finally {
       this.current = null;
       inst.running = null;
+      inst.busyInboxes?.clear();
       inst.actor = inst.actorKey = inst.reader = inst.checkedHuman = null;
       inst.lastCaption = null;
       inst.valueReads?.clear();
@@ -2983,6 +3022,7 @@ export class GalacticStoryHost extends StoryPlots {
       }
       if (this.game.galaxy) this.game.galaxy.storyCreditChange = this.creditHook ||= (owner, credits) => this.signalCredits(owner, credits);
       this.pollEvents(!service, 'late');
+      if (this.choices?.size) this.showNextChoice();
     } finally {
       this.running = false;
     }
