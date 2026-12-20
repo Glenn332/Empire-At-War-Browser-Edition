@@ -31,8 +31,8 @@ const HASH_EVERY = 30,
 
 if (!flag('--child')) {
   const pass = process.argv.slice(2).filter(a => a !== '--update' && a !== '--verbose');
-  const run = () => {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child', ...pass], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const run = (...options) => {
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--child', ...pass, ...options], { encoding: 'utf8', maxBuffer: 64 << 20 });
     const line = (r.stdout || '').trim().split('\n').reverse().find(l => l.startsWith('{"result"'));
     if (!line) {
       console.error((r.stderr || r.stdout || '').slice(-3000));
@@ -42,7 +42,7 @@ if (!flag('--child')) {
   };
   const t0 = performance.now();
   const a = run(),
-    b = run();
+    b = flag('--vary-load-order') ? run('--delay-points') : run();
   let diff = -1;
   for (let i = 0; i < Math.max(a.log.length, b.log.length); i++)
     if (a.log[i] !== b.log[i]) {
@@ -207,8 +207,24 @@ if (battlefrontStart) {
   setup.shooter = true;
   setup.direct = true;
 }
+// Vary completion order even when the map has already cached every model.
+let delayedPoints = 0;
+if (flag('--delay-points')) {
+  const { LandWorld } = await import('../public/js/game/land.js');
+  const addProp = LandGame.prototype.addProp;
+  LandGame.prototype.addProp = async function (object, side, mapIndex) {
+    if (mapIndex % 2 === 0) await new Promise(resolve => setTimeout(resolve, 25));
+    return addProp.call(this, object, side, mapIndex);
+  };
+  const loadPointModel = LandWorld.prototype.loadPointModel;
+  LandWorld.prototype.loadPointModel = async function (object, point) {
+    if (!point.reinforce && ++delayedPoints % 2 === 1) await new Promise(resolve => setTimeout(resolve, 25));
+    return loadPointModel.call(this, object, point);
+  };
+}
 const g = new LandGame(setup, { audio, progress() {} });
 await g.start();
+if (flag('--delay-points') && !delayedPoints) throw new Error('No capture point models to delay');
 if (battlefrontStart) {
   const { checkBattlefrontStart } = await import('./test-land-battlefront-start.mjs');
   await checkBattlefrontStart(g);

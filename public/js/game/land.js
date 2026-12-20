@@ -2413,45 +2413,54 @@ export class LandWorld {
     return false;
   }
 
-  async addPoint(o, side = -1, t = o.type) {
-    const pt = {
-      type: t,
-      x: o.pos[0],
-      y: o.pos[1],
-      z: o.pos[2],
+  addPoint(object, side = -1, type = object.type) {
+    return this.loadPointModel(object, this.createPoint(object, side, type));
+  }
+
+  createPoint(object, side, type) {
+    const point = {
+      type,
+      x: object.pos[0],
+      y: object.pos[1],
+      z: object.pos[2],
       side,
       taker: -1,
       progress: 0,
-      reinforce: t.behaviors().has('REINFORCEMENT_POINT') || /REINFORCEMENT_POINT/i.test(t.name),
-      radius: t.num('Capture_Point_Radius', 100),
-      seconds: t.num('Capture_Point_Transition_Time_Seconds', 10),
-      enable: t.num('Reinforcement_Enabling_Radius', 250),
-      cap: t.num('Additional_Population_Capacity', 0),
+      reinforce: type.behaviors().has('REINFORCEMENT_POINT') || /REINFORCEMENT_POINT/i.test(type.name),
+      radius: type.num('Capture_Point_Radius', 100),
+      seconds: type.num('Capture_Point_Transition_Time_Seconds', 10),
+      enable: type.num('Reinforcement_Enabling_Radius', 250),
+      cap: type.num('Additional_Population_Capacity', 0),
       hostile: false,
       inst: null
     };
-    this.points.push(pt);
-    const inst = await loadModel(landModelName(t, this.map), { teamColor: NEUTRAL }).catch(() => null);
-    if (!inst) return pt;
-    pt.paint = [];
-    inst.root.traverse(o => {
-      const m = o.isMesh && o.material;
-      if (!m || !m.uniforms || !m.uniforms.colorization || !m.defines || !m.defines.COLORIZE) return;
-      const own = m.clone();
-      for (const k in m.uniforms) if (m.uniforms[k].value && m.uniforms[k].value.isTexture) own.uniforms[k].value = m.uniforms[k].value;
-      o.material = own;
-      pt.paint.push(own);
+    this.points.push(point);
+    return point;
+  }
+
+  async loadPointModel(object, point) {
+    const type = point.type;
+    const model = await loadModel(landModelName(type, this.map), { teamColor: NEUTRAL }).catch(() => null);
+    if (!model) return point;
+    point.paint = [];
+    model.root.traverse(node => {
+      const material = node.isMesh && node.material;
+      if (!material || !material.uniforms || !material.uniforms.colorization || !material.defines || !material.defines.COLORIZE) return;
+      const copy = material.clone();
+      for (const key in material.uniforms) if (material.uniforms[key].value && material.uniforms[key].value.isTexture) copy.uniforms[key].value = material.uniforms[key].value;
+      node.material = copy;
+      point.paint.push(copy);
     });
-    const grp = new THREE.Group();
-    grp.add(inst.root);
-    grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
-    placeRotation(grp, o.rot);
-    grp.scale.setScalar(t.num('Scale_Factor', 1) * (o.scale || 1));
-    this.scene.add(grp);
-    pt.inst = inst;
-    pt.holder = grp;
-    this.showOwner(pt);
-    return pt;
+    const group = new THREE.Group();
+    group.add(model.root);
+    group.position.set(object.pos[0], object.pos[1], object.pos[2]);
+    placeRotation(group, object.rot);
+    group.scale.setScalar(type.num('Scale_Factor', 1) * (object.scale || 1));
+    this.scene.add(group);
+    point.inst = model;
+    point.holder = group;
+    this.showOwner(point);
+    return point;
   }
 
   paintPoint(pt) {
@@ -3026,14 +3035,18 @@ export class LandWorld {
   // A capture point and what it carries, the same whether the map places it or a script makes one
   // (Create_Generic_Object): a build pad when its type builds (TACTICAL_BUILD_OBJECTS), else a capturable structure
   // unless it only reinforces. Returns the point and that structure, if any.
-  async addCapturePoint(o, side = -1, { madeByScript = false } = {}) {
-    const pt = await this.addPoint(o, side >= 0 && side < this.factions.length ? side : -1);
-    if (madeByScript) (this.scriptPoints ||= []).push(pt);
-    const behaviors = [...o.type.list('Behavior'), ...o.type.list('LandBehavior')].map(name => name.toUpperCase());
+  async addCapturePoint(object, side = -1, { madeByScript = false } = {}) {
+    // Register the point and request its structure in map order, before waiting for artwork.
+    const point = this.createPoint(object, side >= 0 && side < this.factions.length ? side : -1, object.type);
+    const model = this.loadPointModel(object, point);
+    if (madeByScript) (this.scriptPoints ||= []).push(point);
+    const behaviors = [...object.type.list('Behavior'), ...object.type.list('LandBehavior')].map(name => name.toUpperCase());
     let capturable = null;
-    if (behaviors.includes('TACTICAL_BUILD_OBJECTS')) this.addPadSite(pt, o).spawnsGarrison = madeByScript;
-    else if (!pt.reinforce) capturable = await addCapturable(this, pt, o);
-    return { pt, capturable };
+    if (behaviors.includes('TACTICAL_BUILD_OBJECTS')) this.addPadSite(point, object).spawnsGarrison = madeByScript;
+    else if (!point.reinforce) capturable = addCapturable(this, point, object);
+    const [structure] = await Promise.all([capturable, model]);
+    if (structure && point.holder) point.holder.visible = false;
+    return { pt: point, capturable: structure };
   }
 
   addPadSite(pt, o) {
@@ -3109,23 +3122,37 @@ export class LandWorld {
     return null;
   }
 
-  async finishSite(site, uc, side = site.side) {
-    const type = db.type(uc.str('Tactical_Buildable_Constructed')) || uc;
-    const file = landModelName(type, this.map),
-      inst = file && (await loadModel(file, { teamColor: this.teamColorFor(side, type), alts: true }).catch(() => null));
-    if (!inst) {
+  async finishSite(site, buildType, side = site.side) {
+    const type = db.type(buildType.str('Tactical_Buildable_Constructed')) || buildType;
+    // Load in parallel, but allocate IDs and draw animation times only on this site's turn.
+    const turn = this.spawnTurn();
+    try {
+      const file = landModelName(type, this.map);
+      const model = file && (await loadModel(file, { teamColor: this.teamColorFor(side, type), alts: true }).catch(() => null));
+      const idle = model && (await animOf(type, 'IDLE', 0, this.map));
+      const build = model && !idle ? await animOf(type, 'BUILD', 0, this.map) : null;
+      await turn.ready;
+      return this.placeSite(site, buildType, side, type, model, idle, build);
+    } finally {
+      await turn.ready;
+      turn.done();
+    }
+  }
+
+  placeSite(site, buildType, side, type, model, idleAnimation, buildAnimation) {
+    if (!model) {
       site.building = null;
       return null;
     }
     const holder = new THREE.Group();
-    holder.add(inst.root);
+    holder.add(model.root);
     if (!site.mdu && !site.wall) site.z = heightAt(this.terrain, site.x, site.y);
     holder.position.set(site.x, site.y, site.z);
     placeRotation(holder, site.rot);
     holder.scale.setScalar(type.num('Scale_Factor', 1) * site.scale);
-    if (!site.mdu && !site.wall && inst.box && !inst.box.isEmpty()) {
+    if (!site.mdu && !site.wall && model.box && !model.box.isEmpty()) {
       holder.updateMatrixWorld(true);
-      const b = inst.box,
+      const b = model.box,
         v = new THREE.Vector3();
       let low = site.z;
       for (let i = 0; i <= 4; i++)
@@ -3149,7 +3176,7 @@ export class LandWorld {
       squad,
       off: { x: 0, y: 0 },
       holder,
-      inst,
+      inst: model,
       x: site.x,
       y: site.y,
       z: site.z,
@@ -3195,23 +3222,23 @@ export class LandWorld {
       heals: landHeals(type)
     });
     this.arm(u, type, side, () => 1);
-    if (!u.weapon) this.armHardPoints(u, type, inst);
-    this.attachHardpointModels(u, type, inst, side);
+    if (!u.weapon) this.armHardPoints(u, type, model);
+    this.attachHardpointModels(u, type, model, side);
     // A turret armed through hardpoints (no Projectile_Types of its own) still turns its head to the target.
     if (!u.weapon && u.guns) {
-      u.turret = typeTurret(type, inst);
+      u.turret = typeTurret(type, model);
       if (u.turret) {
         seatGunsOnTurret(u, holder);
         u.fixedHeading = true;
       }
     }
     if (site.pad || site.mdu) {
-      const from = uc !== type ? uc : site.mdu?.type || site.pad;
+      const from = buildType !== type ? buildType : site.mdu?.type || site.pad;
       u.noGarrison = site.spawnsGarrison ? false : !(from && isSpawner(from)) || !!site.mdu?.noGarrison;
     }
     const proj = u.weapon && u.weapon.proj;
     if (proj) {
-      const tb = inst.bone(type.str('Turret_Bone_Name'));
+      const tb = model.bone(type.str('Turret_Bone_Name'));
       u.turret = tb
         ? {
             bone: tb,
@@ -3228,7 +3255,7 @@ export class LandWorld {
         : null;
       if (!tb) u.turn = 3;
       u.fixedHeading = !!tb;
-      if (!u.weapon.muzzles) this.muzzlesOf(u, type, inst);
+      if (!u.weapon.muzzles) this.muzzlesOf(u, type, model);
     }
     squad.members.push(u);
     this.registerUnit(u);
@@ -3254,18 +3281,16 @@ export class LandWorld {
         auto: false
       });
     }
-    const idleA = await animOf(type, 'IDLE', 0, this.map),
-      buildA = idleA ? null : await animOf(type, 'BUILD', 0, this.map);
-    if (idleA)
-      u.anim = new AnimState(inst, idleA, { loop: true, time: simRandom() * idleA.duration, speed: type.num('Idle_Anim_00_Rate_Mod', 1) });
-    else if (buildA) {
-      new AnimState(inst, buildA).seek(1);
-      inst.syncFromBones();
+    if (idleAnimation)
+      u.anim = new AnimState(model, idleAnimation, { loop: true, time: simRandom() * idleAnimation.duration, speed: type.num('Idle_Anim_00_Rate_Mod', 1) });
+    else if (buildAnimation) {
+      new AnimState(model, buildAnimation).seek(1);
+      model.syncFromBones();
     } else {
       holder.updateMatrixWorld(true);
       let low = Infinity;
       const part = new THREE.Box3();
-      for (const [name, node] of inst.meshByName) {
+      for (const [name, node] of model.meshByName) {
         if (/SHADOW|COLLISION|GIRDER|BLAST|MUZZLE|LIGHT/i.test(name)) continue;
         node.traverse(o => {
           if (!o.isMesh || !o.geometry) return;
@@ -3280,7 +3305,7 @@ export class LandWorld {
     site.structure = u;
     site.building = null;
     site.side = side;
-    site.builtFrom = uc.name;
+    site.builtFrom = buildType.name;
     this.stamp(u);
     this.syncCombatBonuses();
     return u;
@@ -6123,7 +6148,8 @@ export class LandWorld {
     const index = deathType.num('Specific_Death_Anim_Index', -1);
     const specified = index >= 0 && index !== 65535;
     const clips = variants(deathType, kindName, this.map);
-    const selected = clips && clips[specified ? index : Math.floor(Math.random() * clips.length)];
+    // Clip length determines when the unit leaves the simulation and its wreck stops blocking paths.
+    const selected = clips && (specified ? clips[index] : any(clips));
     const finish = (instance, clip) => {
       if (unit.gone) return;
       if (instance) {
@@ -6134,11 +6160,12 @@ export class LandWorld {
       }
       unit.animKind = '~die';
       unit.anim = clip && !unit.ragdoll ? new AnimState(unit.inst, clip, { loop: false }) : null;
-      unit.vanish = deathType.bool('Remove_Upon_Death') && !unit.anim;
+      const timedClip = this.fixed ? clip : unit.anim && clip;
+      unit.vanish = deathType.bool('Remove_Upon_Death') && !timedClip;
       if (this.gloryCamera && !unit.vanish && unit.seen !== false && !unit.scriptHidden && deathType.str('Glory_Cinematics'))
         this.gloryCamera.begin(deathType, unit.holder);
-      const elapsed = this.time - unit.died;
-      unit.lieFor = unit.vanish ? 0 : persistence < 0 ? Infinity : elapsed + (unit.anim ? clip.duration : 0) + persistence;
+      const elapsed = this.fixed ? 0 : this.time - unit.died;
+      unit.lieFor = unit.vanish ? 0 : persistence < 0 ? Infinity : elapsed + (timedClip?.duration || 0) + persistence;
       if (this.onDeathModel && !unit.vanish && !unit.spin && unit.inst.proxies?.length) {
         unit.anim?.pose();
         this.onDeathModel(unit, !!instance);

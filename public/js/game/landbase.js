@@ -1644,7 +1644,6 @@ export async function addCapturable(world, pt, o) {
   };
   const u = await world.finishSite(site, pt.type, -1);
   if (!u) return null;
-  if (pt.holder) pt.holder.visible = false;
   u.relevant = false;
   u.capturable = pt;
   pt.bunker = u;

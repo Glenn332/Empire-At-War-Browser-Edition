@@ -1192,12 +1192,12 @@ export class LandGame {
             }
           } else if (!team && beh(o.type).has('TACTICAL_BUILD_OBJECTS') && !beh(o.type).has('CAPTURE_POINT')) {
             // a plain build pad: drawn as its map model, a working pad for the scripts (world.addPlainPad)
-            const entry = await this.addProp(o, side, mapIndex);
-            if (entry) entry.source = null;
             const site = world.addPlainPad(o, side >= 0 ? side : world.wild, o.hint || '');
             site.thing = new SiteThing(world, site);
             site.thing.mapSite = true;
             world.mapObjects.set(mapIndex, [site.thing]);
+            const entry = await this.addProp(o, side, mapIndex);
+            if (entry) entry.source = null;
           } else if (!team && beh(o.type).has('WEAPON') && beh(o.type).has('WALK_LOCOMOTOR') && !o.type.has('Company_Units')) {
             const q = await world.spawn(o.type.name, o.pos[0], o.pos[1], o.rot[2] * DEG, world.wild);
             if (q) {
@@ -1225,6 +1225,10 @@ export class LandGame {
       })
     );
 
+    // Prop models finish out of order. Scripts visit markers in insertion order, so
+    // restore map order before attaching scripts or creating units from their tables.
+    world.mapObjects = new Map([...world.mapObjects].sort(([first], [second]) => first - second));
+    this.props?.sort((first, second) => (first.source?.mapIndex ?? Infinity) - (second.source?.mapIndex ?? Infinity));
     if (!(setup.restore && setup.restore.battle) && this.netRole !== 'client') await spawnMapLoadTables(this, world, map);
     const save = setup.restore && setup.restore.battle;
     const marks = team =>
