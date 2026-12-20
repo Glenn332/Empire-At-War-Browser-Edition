@@ -193,6 +193,9 @@ class LandView {
   get time() {
     return this.w.time;
   }
+  get spawnsPending() {
+    return this.w.spawnsPending;
+  }
   get aiSuspended() {
     return !!this.w.aiSuspended;
   }

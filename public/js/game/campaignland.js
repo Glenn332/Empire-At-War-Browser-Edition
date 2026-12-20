@@ -1,4 +1,4 @@
-import { db } from '../gamedata.js';
+import { db, isLandBaseComponent } from '../gamedata.js';
 import { markers } from './campaignbattle.js';
 import { takeUnitName } from './unitnames.js';
 import { tickGarrisons } from './landgarrison.js';
@@ -443,13 +443,8 @@ export function invasionWinner(w, book, cb) {
   if (
     db.constants.bool('Land_Base_Destruction_Forces_Retreat') &&
     cb.defender.structures.length &&
-    !w.units.some(
-      u =>
-        !u.dead &&
-        u.side === cb.defender.side &&
-        u.type.list('LandBehavior').includes('DUMMY_LAND_BASE_LEVEL_COMPONENT') &&
-        relevant(u.type)
-    )
+    // A generator can be excluded from unit elimination and still be part of the base.
+    !w.units.some(unit => !unit.dead && unit.side === cb.defender.side && isLandBaseComponent(unit.type))
   )
     return cb.attacker.side;
   return null;

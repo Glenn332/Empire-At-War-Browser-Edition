@@ -169,6 +169,47 @@ const lua = source => {
   assert.equal(winner(), 1, 'a flag alone cannot keep an invasion alive');
   squad.ownScript = undefined;
   assert.equal(winner(), 1, 'an already processed flag from an older save cannot hold victory');
+  const originalConstants = db.constants;
+  try {
+    db.constants = { bool: name => name === 'Land_Base_Destruction_Forces_Retreat' };
+    const generator = { bool: () => false, list: () => ['DUMMY_LAND_BASE_LEVEL_COMPONENT'] };
+    battle.defender.structures = [{ type: 'Outpost' }];
+    surface.units = [{ side: 1, type: generator }, { side: 1, type: generator }];
+    surface.squads.push({ side: 0, scripted: true, members: [{ type: { bool: () => true } }] });
+    assert.equal(winner(), null, 'noncombat generators still count as base components');
+    surface.units[0].dead = true;
+    assert.equal(winner(), null);
+    surface.units[1].dead = true;
+    assert.equal(winner(), 0, 'losing the final component forces retreat');
+    surface.units[0].dead = false;
+    defender.members[0].dead = true;
+    assert.equal(winner(), 0, 'a generator alone cannot prevent elimination');
+  } finally {
+    db.constants = originalConstants;
+  }
+}
+// A second company script becomes visible only after the first company finishes loading.
+{
+  const surface = { time: 0, spawnsPending: 1, units: [] };
+  const host = Object.assign(Object.create(ScriptHost.prototype), {
+    land: true, world: surface, instances: [], inert: new Set(), sids: 0,
+    start(instance) {
+      instance.state = 'run';
+      instance.rate = 1;
+      instance.services = 0;
+      return true;
+    },
+    service(instance) {
+      instance.services++;
+    }
+  });
+  const flag = { type: { str: () => 'DeployInfantry' } };
+  queueMicrotask(() => {
+    surface.units.push(flag);
+    surface.spawnsPending--;
+  });
+  await host.settle();
+  assert.equal(flag.ownScript?.services, 2);
 }
 // Thyferra grants a company at a marker while regular reinforcement orders are disabled.
 {

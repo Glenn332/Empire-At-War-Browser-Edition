@@ -2969,7 +2969,9 @@ export class ScriptHost {
           if (inst.state === 'run' && inst.services < 2) left++;
         }
       }
-      if (!left || performance.now() - t0 > ms) break;
+      // A company can finish its opening steps while its vehicles are still loading.
+      // Their own scripts may deploy the infantry on the next pass.
+      if ((!left && !w.spawnsPending) || performance.now() - t0 > ms) break;
       await new Promise(r => setTimeout(r, 20));
     }
   }

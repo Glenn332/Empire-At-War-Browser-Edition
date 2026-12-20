@@ -236,7 +236,8 @@ const STAGES = {
   'Loading animations': [0.14, 0.21],
   'Preparing effects and shaders': [0.21, 0.44],
   'Loading ships': [0.44, 0.97],
-  'Preparing the battle': [0.97, 0.98]
+  'Preparing the battle': [0.97, 0.98],
+  'Waiting for the other players': [1, 1]
 };
 let stageNow = null;
 

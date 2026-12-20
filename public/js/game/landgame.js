@@ -803,7 +803,7 @@ export class LandGame {
   }
 
   async prepareLockstep() {
-    this.progress('Preparing the battle', 1);
+    this.progress('Preparing the battle', 0.97);
     if (this.scripts) await this.scripts.host.preloadAll();
     await Promise.all(this.freeStoreJobs || []);
     this.speed = 1;
@@ -1524,7 +1524,8 @@ export class LandGame {
       this.savedScripts = this.scripts && this.loadedLand && setup.restore?.battle?.scripts;
       if (this.scripts) {
         if (q.has('noplans')) this.scripts.off = true;
-        if (this.savedScripts) await this.scripts.host.compileAll();
+        // Run opening unit scripts on shared ticks, after every player has loaded the scripts.
+        if (this.savedScripts || setup.net) await this.scripts.host.compileAll();
         else await this.scripts.host.warm();
       }
       this.freeStores = new Map();

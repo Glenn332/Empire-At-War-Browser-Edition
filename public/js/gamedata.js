@@ -30,6 +30,10 @@ function sealedLookup(names, map, name) {
 }
 const baseLevelKeys = new Set(['Required_Ground_Base_Level', 'Required_Star_Base_Level']);
 
+export function isLandBaseComponent(type) {
+  return (type._basePart ??= type.list('LandBehavior').some(behavior => behavior.toUpperCase() === 'DUMMY_LAND_BASE_LEVEL_COMPONENT'));
+}
+
 export class ObjType {
   constructor(tag, name) {
     this.tag = tag;

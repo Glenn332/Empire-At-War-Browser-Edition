@@ -1,4 +1,4 @@
-import { db } from '../gamedata.js';
+import { db, isLandBaseComponent } from '../gamedata.js';
 import { fetchText, simulationFiles } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { simRandom } from './simrandom.js';
@@ -461,8 +461,6 @@ function matchesConstruction(construction, types) {
   const result = db.type(type.str('Tactical_Buildable_Constructed'));
   return result && types.includes(upperName(result));
 }
-const BASE_PART = 'DUMMY_LAND_BASE_LEVEL_COMPONENT';
-const basePart = t => (t._basePart ??= t.list('LandBehavior').some(b => b.toUpperCase() === BASE_PART));
 export const catParam = params => {
   const p = params
     .filter(([k]) => /Parameter_Category/i.test(k))
@@ -843,7 +841,7 @@ export class Mind extends Reason {
           // a battle for a planet: the ground base that still stands, one level a base structure
           // (Allowed_As_Defender_Land and Want_To_Retreat_From_Land test it against 0, "we don't have a base left")
           if (w.campaign)
-            return Math.min(db.constants.num('MaximumGroundbaseLevel', 5), own.filter(u => u.structure && !u.dead && basePart(u.type)).length);
+            return Math.min(db.constants.num('MaximumGroundbaseLevel', 5), own.filter(unit => unit.structure && !unit.dead && isLandBaseComponent(unit.type)).length);
           return 1 + [...this.owned].filter(n => /LEVEL_\w+_TECH/.test(n)).length;
         case 'OPENBUILDPADCOUNT':
           return w.sites.filter(
