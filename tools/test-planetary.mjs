@@ -56,7 +56,7 @@ const defender = factions.find(faction => faction.list('Enemies').some(name => n
 const sides = [attacker, defender];
 
 function tactical(space, land, first, player) {
-  const world = { ready: [[company], [company]], units: [], transports: [], squads: [] };
+  const world = Object.assign(Object.create(LandWorld.prototype), { ready: [[company], [company]], units: [], transports: [], squads: [] });
   const battle = { sides, attacker: { side: 0, units: [{}] }, defender: { side: 1 } };
   const results = [];
   const game = { world, setup: { campaign: battle }, me: player, teams: [0, 1], end: won => results.push(won) };
