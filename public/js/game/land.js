@@ -4572,6 +4572,12 @@ export class LandWorld {
     this.transports.length = k;
   }
 
+  positionSpawnedUnit(unit) {
+    // Invasions check the 3D capture radius before the first movement update.
+    unit.z = unit.scriptZ ?? heightAt(this.terrain, unit.x, unit.y) + (unit.lift || 0) + (unit.hoverZ || 0);
+    unit.holder.position.set(unit.x, unit.y, unit.z);
+  }
+
   async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null, vehicleMembers = null, unitEra = null) {
     const type = db.type(typeName);
     // Older saves can contain spent projectiles in squad slots. Keep the slot empty without replaying the effect.
@@ -4936,7 +4942,7 @@ export class LandWorld {
         }
         if (squad.scriptHeading !== undefined) u.heading = squad.scriptHeading;
         if (squad.scriptHidden !== undefined) u.scriptHidden = squad.scriptHidden;
-        holder.position.set(u.x, u.y, u.scriptZ ?? heightAt(this.terrain, u.x, u.y) + (u.lift || 0) + (u.hoverZ || 0));
+        this.positionSpawnedUnit(u);
         holder.rotation.z = u.heading + FACING;
         holder.visible = !u.scriptHidden && !u.inside;
         if (squad.scriptAnimation) this.playOnce(u, squad.scriptAnimation.kind, squad.scriptAnimation.loop, squad.scriptAnimation.index);
@@ -5129,7 +5135,7 @@ export class LandWorld {
         }
         u.x = ux;
         u.y = uy;
-        u.holder.position.set(u.x, u.y, heightAt(this.terrain, u.x, u.y) + (u.lift || 0) + (u.hoverZ || 0));
+        this.positionSpawnedUnit(u);
       }
       if (walk) exits.push({ units: e.units, at });
     });

@@ -21,6 +21,7 @@ const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { LandWorld } = await import('../public/js/game/land.js');
 const { loadMap } = await import('../public/js/ted.js');
+const { markers } = await import('../public/js/game/campaignbattle.js');
 const { placeLandInvasion, landInvasionResult, restoreSheltered } = await import('../public/js/game/campaignland.js');
 
 const map = await loadMap('_Land_Planet_Bestine_02.ted');
@@ -68,6 +69,27 @@ const invasion = (attacker, defender, units) => ({
   defender: { side: 1, units: units.defender, structures: [] },
   planetType: null
 });
+
+{
+  const battle = world(['Empire', 'Rebel']);
+  battle.campaign = true;
+  battle.campaignAttacker = 0;
+  battle.terrain = { ...map.terrain, heights: map.terrain.heights.slice().fill(300) };
+  const [entry] = markers(map, 'Attacker Entry Position');
+  const point = { ...entry, z: 300, radius: 200, enable: 250, cap: 5, reinforce: true, side: -1 };
+  battle.points.push(point);
+  const reinforcements = 'Imperial_Stormtrooper_Squad';
+  await placeLandInvasion(battle, map, invasion('Empire', 'Rebel', {
+    attacker: [
+      { gid: 'first', type: 'Imperial_Heavy_Assault_Company', lead: true },
+      { gid: 'reserve', type: reinforcements }
+    ],
+    defender: []
+  }));
+  assert(battle.units.length && battle.units.every(unit => !unit.captures));
+  assert.equal(point.side, 0, 'vehicles take the elevated entry point before the first simulation step');
+  assert.equal(battle.cantReinforce(0, reinforcements, point.x, point.y), null);
+}
 
 {
   const w = world(['Rebel', 'Empire']);
