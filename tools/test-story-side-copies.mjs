@@ -32,6 +32,15 @@ function On_Clicked()
   Show("TEXT_CLICK_" .. Find_Player("local").Get_Faction_Name())
 end
 function main()
+  local planets = FindPlanet.Get_All_Planets()
+  local home = planets[1]
+  local x, y, z = home.Get_Position().Get_XYZ()
+  GlobalValue.Set("OFFSET_DISTANCE", home.Get_Distance(Create_Position(x + 3, y + 4, z + 12)))
+  local nearby = 0
+  for _, planet in ipairs(planets) do
+    if home.Get_Distance(planet) <= 300 and home ~= planet then nearby = nearby + 1 end
+  end
+  GlobalValue.Set("NEARBY_COUNT", nearby)
   local me = Find_Player("local")
   -- each faction's copy names itself on a shared event, as Thrawn's Revenge does for its zoom and filter events
   Get_Story_Plot("sidetest.xml").Get_Event("Pick").Set_Reward_Parameter(1, me.Get_Faction_Name())
@@ -176,6 +185,11 @@ async function play(me, clicker, singlePlayerCampaign = false) {
 
 {
   const { host, before, after, errors } = await play('Empire', null, true);
+  assert.equal(host.values.get('OFFSET_DISTANCE'), 13);
+  const planets = host.game.galaxy.planets.filter(planet => !planet.background);
+  const [x, y, z] = planets[0].pos;
+  const nearby = planets.slice(1).filter(planet => Math.hypot(planet.pos[0] - x, planet.pos[1] - y, planet.pos[2] - z) <= 300);
+  assert.equal(host.values.get('NEARBY_COUNT'), nearby.length);
   assert.deepEqual(errors, {});
   assert.equal(host.storyGoals.find(goal => goal.name === 'Welcome_Side')?.audience, 'EMPIRE', 'a delayed welcome follows its human guard');
   for (const faction of ['REBEL', 'EMPIRE']) assert.equal(after[faction] - before[faction], 980, 'each player pays one human bill');

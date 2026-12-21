@@ -62,6 +62,19 @@ const SIDE_LIVE = new Set([
   'Set_Story_Dialog'
 ]);
 
+// Story triggers measure straight-line distance in galactic coordinates.
+function storyDistance(origin, target) {
+  const destination = target?.__pos ? [target.x, target.y, target.z] :
+    target?.__planet?.pos || target?.__object?.pos || target?.__object?.planet?.pos;
+  if (!origin || !destination) return undefined;
+  const { fround } = Math;
+  const x = fround(fround(origin[0]) - fround(destination[0]));
+  const y = fround(fround(origin[1]) - fround(destination[1]));
+  const z = fround(fround(origin[2] ?? 0) - fround(destination[2] ?? 0));
+  const planarSquared = fround(fround(x * x) + fround(y * y));
+  return fround(Math.sqrt(fround(planarSquared + fround(z * z))));
+}
+
 const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
@@ -1463,6 +1476,7 @@ export class GalacticStoryHost extends StoryPlots {
         Get_Type: () => this.type(p.type),
         Get_Owner: () => this.ownerPlayer(p.owner),
         Get_Position: () => this.position(...p.pos),
+        Get_Distance: (...targets) => targets.length === 1 ? storyDistance(p.pos, targets[0]) : undefined,
         Get_Planet_Location: () => wrapper,
         Get_Next_Starbase_Type: () => this.nextBase(p, true),
         Get_Affiliated_Indigenous_Type: player => {
@@ -1754,6 +1768,7 @@ export class GalacticStoryHost extends StoryPlots {
       Get_Final_Blow_Player: () => this.player(object.finalBlowOwner || this.neutralOwner()),
       Force_Test_Space_Conflict: () => (object.planet ? this.game.battles?.testSpace(object.planet.index, object.owner) : undefined),
       Get_Position: () => this.position(...(object.pos || object.planet?.pos || [0, 0, 0])),
+      Get_Distance: (...targets) => !object.dead && targets.length === 1 ? storyDistance(object.pos || object.planet?.pos, targets[0]) : undefined,
       Get_Game_Object: () => result,
       Service_Wrapper: () => {},
       Is_Category: category => object.type.categories().has(key(category)),
