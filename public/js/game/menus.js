@@ -828,7 +828,7 @@ export class Menus {
       down.classList.toggle('off', !on);
     };
     const write = async id => {
-      if (g.galactic && g.net) {
+      if (g.galactic && g.net && !g.net.lock?.campaignStream?.requestSave) {
         g.order({ c: 'save', name: name.value.trim(), slot: id });
         this.pop();
         return;

@@ -37,7 +37,8 @@ import { fontFamily, loadGameFonts } from '../fonts.js';
 import { fontPixels } from '../fontpolicy.js';
 import { gfx, pixelRatio, gammaOn, frameCap, FrameGate } from '../gfx.js';
 import { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
-import { GalacticNet, orders, runCommand, galaxyHash, recordRef } from './galacticnet.js';
+import { CampaignEvents } from './campaignview.js';
+import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef } from './galacticnet.js';
 import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
@@ -314,6 +315,8 @@ export class GalacticGame {
   }
 
   async start() {
+    const replica = this.setup.net && this.setup.net.me !== 0;
+    if (this.setup.net && !replica) this.campaignEvents = new CampaignEvents();
     const P = this.progress,
       C = db.constants;
     $('lobby').classList.add('hidden');
@@ -566,10 +569,10 @@ export class GalacticGame {
         document.body.classList.add('letterboxed');
       }
     }
-    this.story = await GalacticStoryHost.create(this, { warm: false });
+    this.story = replica ? GalacticStoryHost.viewer(this) : await GalacticStoryHost.create(this, { warm: false });
     if (g.scriptUISaved && this.scriptUI) this.scriptUI.restore(g.scriptUISaved);
     if (g.screenTextSaved && this.screenText) this.screenText.restore(g.screenTextSaved);
-    this.ai = await GalacticAI.create(this);
+    if (!replica) this.ai = await GalacticAI.create(this);
     if (this.story?.unwarmed) {
       this.story.unwarmed = false;
       await this.story.warm();
@@ -579,10 +582,10 @@ export class GalacticGame {
     this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
     // a campaign started from the mission list begins at that mission's own way in
-    if (!this.setup.restore && this.setup.storyMission) await startAtMission(this, this.setup.storyMission);
-    if (this.setup.restore) restoreMissionCounters(this.story);
-    if (hs?.battles) this.battles.restore(hs.battles);
-    if (this.setup.result) {
+    if (!replica && !this.setup.restore && this.setup.storyMission) await startAtMission(this, this.setup.storyMission);
+    if (!replica && this.setup.restore) restoreMissionCounters(this.story);
+    if (!replica && hs?.battles) this.battles.restore(hs.battles);
+    if (!replica && this.setup.result) {
       this.applyResult(this.setup.result);
       this.galacticBattleChanged();
       this.ai?.invalidate();
@@ -599,7 +602,7 @@ export class GalacticGame {
     window.game = this;
     startStrategicMusic(this);
     if (this.setup.net) {
-      await preloadLinkedPlots(this);
+      if (!replica) await preloadLinkedPlots(this);
       // Loading the map and its scripts can draw numbers. Resume the saved stream at the first shared turn.
       const random = this.setup.restore?.simulationRandom;
       if (Array.isArray(random) && random.length === 4 && random.every(value => Number.isInteger(value) && value === (value >>> 0)))
@@ -717,6 +720,11 @@ export class GalacticGame {
       ...(request.startingTechLevel !== undefined ? { startingTechLevel: request.startingTechLevel } : {}),
       seed: (Math.imul((rest.seed >>> 0) ^ 0x27d4eb2d, 33) + 0x165667b1) >>> 0
     };
+    if (this.net?.host) this.net.lock.bc({ k: 'campaignLoad', setup: next });
+    this.loadNextCampaign(next);
+  }
+
+  loadNextCampaign(next) {
     this.over = true;
     this.net?.stop();
     window.parent?.mpGalaxy?.next(next);
@@ -774,6 +782,7 @@ export class GalacticGame {
   }
 
   async endCampaign(result) {
+    if (this.net?.host) this.net.lock.bc({ k: 'campaignEnd', result });
     this.over = true;
     this.controlsLocked = true;
     this.planetInfo?.close?.();
@@ -1093,7 +1102,7 @@ export class GalacticGame {
       else dialog.show(request);
     }
     for (const id of sent) if (!this.holds?.has(id)) sent.delete(id);
-    const owner = this.held && this.story?.choices?.values().next().value?.owner;
+    const owner = this.held && (this.story?.waitingFor || this.story?.choices?.values().next().value?.owner);
     const waiting = owner && owner !== String(this.me).toUpperCase() ? this.playerName(owner) : '';
     if (waiting !== this.pauseReader) {
       if (waiting || this.pauseReader) this.showScreenText({
@@ -3170,7 +3179,7 @@ export class GalacticGame {
   }
   syncFleetViews() {
     if (!this.fleetViews) return;
-    this.mergeFleets?.();
+    if (!this.net?.lock?.campaignStream || this.net.host) this.mergeFleets?.();
     for (const f of this.galaxy.fleets) if (!this.fleetViews.has(f)) this.fleetView(f);
     const live = new Set(this.galaxy.fleets);
     for (const [f, v] of this.fleetViews)
@@ -4104,6 +4113,26 @@ export class GalacticGame {
     return this.planetInfo.show(this.galaxy.planets[this.selected]);
   }
 
+  openRemotePanel(offer) {
+    const planet = this.galaxy.planets[offer.planet];
+    const record = fromRecordRef(this.galaxy, ['n', offer.record]);
+    if (!planet || !record) return;
+    const actor = { owner: this.me, record, type: record.carries || record.type };
+    const request = { ...offer, actor, planet };
+    switch (offer.kind) {
+      case 'market': return this.openBlackMarket(request);
+      case 'corruption': return this.openCorruptionDialog({ actor, planet, choices: choicesOf(planet.type) });
+      case 'hack': return this.openHackDialog(request);
+      case 'slice':
+        request.rows = offer.rows.map(row => ({ ...row, type: db.type(row.type) }));
+        return this.openSliceDialog(request);
+      case 'sabotage':
+        request.rows = offer.rows.map(row => ({ ...row, structure: fromRecordRef(this.galaxy, ['n', row.structure]) }))
+          .filter(row => row.structure);
+        return this.openSabotageMenu(request);
+    }
+  }
+
   async openBlackMarket(request) {
     if (this.marketPanel?.open) return false;
     if (!this.marketPanel) {
@@ -4597,19 +4626,15 @@ export class GalacticGame {
     return true;
   }
 
-  // A paused galaxy still services its scripts in lockstep, with their clock stopped, as a single-player pause does:
-  // a mod may unpause itself for a click, and a campaign script's pause (PAUSE_GALACTIC) is often held while the
-  // player answers the script (TR's choice popups wait for the scoring script to pass the pick on). Only a battle
-  // being fought stops them. Every machine runs the same ticks, so this stays in step; the pause trial above is single
-  // player only.
+  // The host keeps servicing each faction's scripts during a scripted pause
+  // so a player's reply can release it. A tactical battle stops that service.
   updateStoryNet(dt, held) {
     this.story?.update(held ? 0 : dt, false, this.busy ? 0 : 1 / LOGIC_FPS);
-    // Background clients can run several network steps between rendered frames.
     this.screenText?.refreshValues();
   }
 
   netStep(dt) {
-    if (this.over) return;
+    if (this.over || (this.net?.lock?.campaignStream && !this.net.host)) return;
     const started = performance.now();
     const held = this.paused || this.busy || this.held;
     this.updateStoryNet(dt, held);
@@ -4664,19 +4689,25 @@ export class GalacticGame {
           this.ai?.productionHooks,
           i => this.battle?.p === i || this.pendingBattle?.request?.p === i
         );
-        for (const x of completed.interrupted || [])
-          if (x.owner === this.me)
-            this.galacticLog?.message(
-              String(db.t('TEXT_TOOLTIP_INTERRUPTED_PRODUCTION')).replace('%s', db.t(x.planet.type.str('Text_ID')) || x.planet.name),
-              { urgent: true, color: [0, 193, 91], planet: x.planet.index, kind: 'production' }
-            );
+        for (const item of completed.interrupted || []) {
+          const text = String(db.t('TEXT_TOOLTIP_INTERRUPTED_PRODUCTION')).replace('%s', db.t(item.planet.type.str('Text_ID')) || item.planet.name);
+          const options = { urgent: true, color: [0, 193, 91], planet: item.planet.index, kind: 'production' };
+          if (item.owner === this.me) this.galacticLog?.message(text, options);
+          this.campaignEvents?.add('log', [text, options], { faction: item.owner });
+        }
         if (completed.length) {
           this.mergeFleets();
           for (const f of this.galaxy.fleets) if (!this.fleetViews.has(f)) this.fleetView(f);
-          for (const done of completed) if (done.owner === this.me) this.audio.play(done.type.str('SFXEvent_Build_Complete'));
-          for (const done of completed)
-            if (done.owner === (this.localFaction ?? this.me))
-              this.galacticLog?.locate(done.planet, (db.t(done.type.str('Text_ID')) || done.type.name) + ' produced', 'production');
+          for (const done of completed) {
+            const sound = done.type.str('SFXEvent_Build_Complete');
+            const text = (db.t(done.type.str('Text_ID')) || done.type.name) + ' produced';
+            if (done.owner === (this.localFaction ?? this.me)) {
+              this.audio?.play(sound);
+              this.galacticLog?.locate(done.planet, text, 'production');
+            }
+            this.campaignEvents?.add('sound', [sound], { faction: done.owner });
+            this.campaignEvents?.add('locate', [done.planet, text, 'production'], { faction: done.owner });
+          }
           for (const done of completed)
             if (done.tech !== undefined) {
               this.story?.signalTech(done.owner, done.tech);

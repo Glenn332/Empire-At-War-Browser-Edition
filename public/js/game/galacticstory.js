@@ -1,3 +1,4 @@
+import { scriptControls } from './campaignview.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { simRandom } from './simrandom.js';
 import { pool as slicePool } from './galacticslicer.js';
@@ -211,7 +212,12 @@ export class GalacticStoryHost extends StoryPlots {
     return host;
   }
 
-  constructor(game, fengari, files) {
+  static viewer(game) {
+    // Reuse the campaign dialog and choice handlers without a script interpreter.
+    return new GalacticStoryHost(game, null, [], true);
+  }
+
+  constructor(game, fengari, files, viewer = false) {
     super();
     this.game = game;
     this.galacticRandom = new GalacticRandom(game.setup?.seed);
@@ -254,6 +260,8 @@ export class GalacticStoryHost extends StoryPlots {
     this.created = [];
     this.objectWrappers = new WeakMap();
     this.objectScripts = new Map();
+    this.popup = game.neutralizePopup ||= NeutralizeShell.available(game) ? new NeutralizeShell(game) : new GalacticNeutralizePopup(game);
+    if (viewer) return;
     game.galaxy.storySnapshot = () => this.combatSnapshot();
     this.flags = new StoryFlags(game.galaxy.storyFlagsSaved);
     game.galaxy.storyFlagSnapshot = () => this.flags.snapshot();
@@ -272,7 +280,6 @@ export class GalacticStoryHost extends StoryPlots {
         return null;
       }
     };
-    this.popup = game.neutralizePopup ||= NeutralizeShell.available(game) ? new NeutralizeShell(game) : new GalacticNeutralizePopup(game);
     for (const path of files.slice().sort((a, b) => Number(!/\\LIBRARY\\/i.test(a)) - Number(!/\\LIBRARY\\/i.test(b)))) {
       const parts = key(path)
         .replace(/^.*?\/SCRIPTS\//, '')
@@ -453,7 +460,7 @@ export class GalacticStoryHost extends StoryPlots {
           (instance.busyInboxes ||= new Set()).add(name);
         else instance.busyInboxes?.delete(name);
       }
-      if (entry.displays.length && key(instance.side) === key(this.game.me)) for (const show of entry.displays) show();
+      for (const show of entry.displays) show(instance.side);
       for (const { request, event } of entry.dialogs || []) this.replayDialog(request, instance.side, event);
       return entry.out;
     }
@@ -645,9 +652,15 @@ export class GalacticStoryHost extends StoryPlots {
     }
   }
 
-  present(show) {
-    if (this.heard()) show();
-    if (this.recording && !this.sideContext) this.recording.displays.push(show);
+  present(show, kind, args) {
+    const game = this.game;
+    const owner = this.sideContext || this.current?.side || this.firingPlot?.owner || this.current?.plot?.owner;
+    const deliver = side => {
+      if (kind) game.campaignEvents?.add(kind, args, { faction: game.storyLocal?.(side) || side });
+      if (game.storyAudience ? game.storyAudience(side) : !side || key(side) === key(game.me)) show();
+    };
+    deliver(owner);
+    if (this.recording && !this.sideContext) this.recording.displays.push(deliver);
   }
 
   addScript(name, scoring = false) {
@@ -951,57 +964,26 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('Story_Event', name => this.signal('STORY_AI_NOTIFICATION', name));
     // What a script shows in answer to one player's click (a menu opening, a label, a highlight) is drawn on that
     // player's screen only. Enabling a button stays shared: it decides whether a click is carried out at all.
-    const view =
-      f =>
-      (...args) =>
-        game.scriptUI?.elsewhere?.() ? undefined : f(...args);
-    vm.global(
-      'GUI_Component_Visibility',
-      view((name, on) => game.scriptUI?.visibility(String(name), on !== false && on !== 0))
-    );
-    vm.global('GUI_Component_Enable', (name, on) => game.scriptUI?.enable(String(name), on !== false && on !== 0));
-    vm.global(
-      'GUI_Component_Text',
-      view((name, text) => game.scriptUI?.text(String(name), String(text ?? '')))
-    );
-    vm.global(
-      'GUI_Component_Color',
-      view((name, r, g, b, a) => game.scriptUI?.color(String(name), r, g, b, a))
-    );
-    vm.global(
-      'GUI_Text_Color',
-      view((name, r, g, b, a) => game.scriptUI?.textColor(String(name), r, g, b, a))
-    );
-    vm.global(
-      'GUI_Component_Blink',
-      view((name, on) => game.scriptUI?.blink(String(name), !!on))
-    );
-    vm.global(
-      'GUI_Component_Flash',
-      view((name, perpetual, duration, count) => {
-        if (/^b_story_arc/i.test(String(name)) && !game.scriptUI?.elements?.(String(name)).length) game.storyButtonFlash?.(true);
-        else game.scriptUI?.flash(String(name), !!perpetual, +duration || 0, +count || 0);
-      })
-    );
-    vm.global(
-      'GUI_Component_Stop_Flash',
-      view(name => {
-        if (/^b_story_arc/i.test(String(name))) game.storyButtonFlash?.(false);
-        game.scriptUI?.stopFlash(String(name));
-      })
-    );
-    vm.global(
-      'GUI_Component_Play_Anim',
-      view((name, anim, at, loop) => game.scriptUI?.play(String(name), 0, !!loop))
-    );
-    vm.global(
-      'GUI_Component_Stop_Anim',
-      view(name => game.scriptUI?.stopAnim(String(name)))
-    );
-    vm.global(
-      'GUI_Button_Icon',
-      view((name, icon, ...args) => game.scriptUI?.icon(String(name), String(icon), ...args))
-    );
+    const controls = scriptControls(game);
+    const bindControl = (luaName, method) => vm.global(luaName, (...values) => {
+      const shared = method === 'enable';
+      const pid = shared ? undefined : game.uiPid;
+      const faction = shared || pid != null ? undefined : this.sideContext || this.current?.side;
+      game.campaignEvents?.add('control', [method, ...values], { pid, faction });
+      if (!shared && (game.scriptUI?.elsewhere?.() || (faction && game.storyAudience && !game.storyAudience(faction)))) return;
+      return controls[method](...values);
+    });
+    bindControl('GUI_Component_Visibility', 'visibility');
+    bindControl('GUI_Component_Enable', 'enable');
+    bindControl('GUI_Component_Text', 'text');
+    bindControl('GUI_Component_Color', 'color');
+    bindControl('GUI_Text_Color', 'textColor');
+    bindControl('GUI_Component_Blink', 'blink');
+    bindControl('GUI_Component_Flash', 'flash');
+    bindControl('GUI_Component_Stop_Flash', 'stopFlash');
+    bindControl('GUI_Component_Play_Anim', 'play');
+    bindControl('GUI_Component_Stop_Anim', 'stopAnim');
+    bindControl('GUI_Button_Icon', 'icon');
     vm.global('Check_Story_Flag', (player, name, target, clear) => {
       const flags = this.aiFlags.get(key(player?.__faction)),
         id = key(name) + '|' + key(target?.__planet?.name || target?.__object?.type.name);
@@ -1050,7 +1032,10 @@ export class GalacticStoryHost extends StoryPlots {
         tutorialFx(game).highlight('planet:' + String(id), true, { scene, position: { x: p.pos[0], y: p.pos[1], z: p.pos[2] || 0 } });
     });
     vm.global('Remove_Planet_Highlight', id => tutorialFx(game).highlight('planet:' + String(id), false));
-    vm.global('Game_Message', name => game.message?.(db.t(String(name))));
+    vm.global('Game_Message', name => {
+      const text = db.t(String(name));
+      this.present(() => game.message?.(text), 'message', [text]);
+    });
     vm.global('Play_Bink_Movie', name =>
       game.playScriptMovie?.(name) ?? {
         __wrap: true,
@@ -2604,45 +2589,39 @@ export class GalacticStoryHost extends StoryPlots {
           color: p[5] || ''
         };
         this.bindScreenValues(text);
-        this.present(() => this.game.showScreenText?.(text));
+        this.present(() => this.game.showScreenText?.(text), 'screen', [text]);
         break;
       }
       case 'MULTIMEDIA': {
         if (p[7]) this.speechQueued(p[7]);
         const q = p.slice();
-        this.present(() => {
-          if (q[0])
-            game.showScreenText?.({
-              id: q[0],
-              textId: q[0],
-              text: db.t(q[0]),
-              duration: q[1] ? +q[1] : 5,
-              variable: q[2] || '',
-              remove: !!q[3],
-              teletype: !q[4] || +q[4] !== 0,
-              color: q[5] || ''
-            });
-          if (q[7]) game.audio?.speech?.replace(q[7]);
-          if (q[8]) game.movies?.play(q[8], !!parseInt(q[9]));
-        });
+        if (q[0]) {
+          const text = {
+            id: q[0], textId: q[0], text: db.t(q[0]), duration: q[1] ? +q[1] : 5,
+            variable: q[2] || '', remove: !!q[3], teletype: !q[4] || +q[4] !== 0, color: q[5] || ''
+          };
+          this.present(() => game.showScreenText?.(text), 'screen', [text]);
+        }
+        if (q[7]) this.present(() => game.audio?.speech?.replace(q[7]), 'speech', [q[7]]);
+        if (q[8]) this.present(() => game.movies?.play(q[8], !!parseInt(q[9])), 'movie', [q[8], !!parseInt(q[9])]);
         break;
       }
       case 'SPEECH':
         if (p[0]) {
           const speech = p[0];
           this.speechQueued(speech);
-          this.present(() => game.audio?.speech?.replace(speech));
+          this.present(() => game.audio?.speech?.replace(speech), 'speech', [speech]);
         }
         break;
       case 'COMMANDBAR_MOVIE':
         if (p[0]) {
           const movie = p[0],
             loop = !!parseInt(p[1]);
-          this.present(() => game.movies?.play(movie, loop));
+          this.present(() => game.movies?.play(movie, loop), 'movie', [movie, loop]);
         }
         break;
       case 'STOP_COMMANDBAR_MOVIE':
-        this.present(() => game.movies?.stop());
+        this.present(() => game.movies?.stop(), 'stopMovie', []);
         break;
       case 'BUILDABLE_UNIT': {
         const player = game.galaxy.players.find(q => key(q.faction) === key(this.plotOwner(e)));

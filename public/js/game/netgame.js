@@ -448,6 +448,10 @@ export class Lockstep {
       return;
     }
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
+    if (this.campaignStream && m.k.startsWith('campaign')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.campaignStream.receive(from, m);
+      return;
+    }
     if (this.host) {
       const pid = this.playerOf.get(from);
       if (m.k === 'spectatorDone') {
@@ -470,7 +474,7 @@ export class Lockstep {
         }
       } else if (m.k === 'chat' && this.chatId(from) !== undefined && (this.chatGate ||= rateGate(CHAT_BURST, CHAT_RATE))(from))
         this.chat(this.chatId(from), m.text, !!m.team);
-      else if (m.k === 'ack') {
+      else if (m.k === 'ack' && !this.campaignStream) {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
         if (!Number.isInteger(m.n) || m.n > this.issued || m.n < (this.ackOf.get(from) ?? -1)) return;
         this.ackOf.set(from, m.n);
@@ -492,7 +496,7 @@ export class Lockstep {
         this.showWait();
       }
       else if (m.k === 'desync') this.desync(m.n, !!m.alone);
-      else if (m.k === 'resume') this.lift(m.n);
+      else if (m.k === 'resume' && !this.campaignStream) this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);
     }
   }
@@ -652,6 +656,7 @@ export class Lockstep {
   }
 
   waitingFor() {
+    if (this.campaignStream) return [];
     if (!this.host) return [this.player(this.hostPlayer)?.name || 'the host'];
     const n = Math.floor(this.tick / TURN);
     return this.peers
@@ -912,7 +917,7 @@ export class Lockstep {
   }
 
   step() {
-    if (!this.started) return false;
+    if (!this.started || (this.campaignStream && !this.host)) return false;
     const n = Math.floor(this.tick / TURN);
     if (this.tick % TURN === 0 && !this.turnBegun) {
       if (this.resyncing) {
@@ -933,7 +938,7 @@ export class Lockstep {
         return false;
       }
       if (this.host) {
-        const late = this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
+        const late = this.campaignStream ? [] : this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
         if (late.length) {
           this.blocked = 'waiting for ' + late.map(p => this.player(this.playerOf.get(p))?.name || 'a player').join(', ');
           return false;
@@ -943,7 +948,7 @@ export class Lockstep {
             cmds = this.collected.splice(0);
           this.turnUsage.clear();
           this.turns.set(t, cmds);
-          this.bc({ k: 'turn', n: t, cmds });
+          if (!this.campaignStream) this.bc({ k: 'turn', n: t, cmds });
         }
       }
       const cmds = this.turns.get(n);
@@ -1012,6 +1017,7 @@ export class Lockstep {
           continue;
         }
         if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
+        else this.campaignStream?.commandResult(pid, cmd, r);
       }
     }
     return true;

@@ -488,6 +488,17 @@ export class PendingBattle {
       for (const p of game.galaxy.players) p.bounty = 0;
       const outcome = game.battles.resolveFor(request);
       if (!outcome) return this.fight(request);
+      if (!silent && game.campaignEvents) {
+        const { p, attacker, defender, mode } = request;
+        const planet = game.galaxy.planets[p];
+        const name = db.t(planet.type.str('Text_ID')) || planet.name;
+        for (const [index, faction] of [attacker, defender].entries()) {
+          if (!game.isHuman(faction)) continue;
+          const { mine, theirs } = this.losses(outcome, attacker, defender, faction);
+          const line = battleLine(faction, outcome.result.winner === index, mode === 'space', name, mine.length, theirs.length);
+          game.campaignEvents.add('summary', [line], { faction });
+        }
+      }
       this.present(request, outcome, silent).catch(error => console.error(error));
       game.ui?.refresh();
       game.overview?.refresh();

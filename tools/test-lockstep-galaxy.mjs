@@ -47,7 +47,8 @@ const { GalacticBattles } = await import('../public/js/game/galacticbattles.js')
 const { GalacticVictory } = await import('../public/js/game/galacticvictory.js');
 const { PendingBattle } = await import('../public/js/game/galacticpending.js');
 const { stepVisibility } = await import('../public/js/game/galacticfog.js');
-const { galaxyHash, orders, GTICK, GalacticNet } = await import('../public/js/game/galacticnet.js');
+const { galaxyHash, orders, GTICK } = await import('../public/js/game/galacticnet.js');
+const { Lockstep } = await import('../public/js/game/netgame.js');
 const { humanPath } = await import('../public/js/game/fleets.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
 const { loadBlackMarket } = await import('../public/js/game/blackmarket.js');
@@ -138,8 +139,10 @@ async function galaxyRun(peer) {
   game.pendingBattle = new PendingBattle(game);
   // Let votes time out normally without opening a browser dialog in the headless simulation.
   game.pendingBattle.openVote = async () => {};
-  game.net = new GalacticNet(game, setup.net);
-  const L = game.net.lock;
+  // Replay the same recorded inputs into two independent simulations. Live
+  // campaign clients receive state instead and are covered by test-campaign-stream.
+  const L = new Lockstep(game, setup.net);
+  game.net = { lock: L, host: L.host };
   if (peer === 0) L.ackOf.set(1, Infinity);
   else for (const [turn, commands] of turns) L.turns.set(turn, commands);
   L.begin();
@@ -189,7 +192,7 @@ async function galaxyRun(peer) {
   }
   log.push(galaxyHash(game));
   const state = { paused: game.paused, busy: game.busy, held: game.held, over: game.over, battle: !!game.battle, pending: !!game.pendingBattle?.request, holds: game.holds?.size };
-  game.net.stop();
+  L.close();
   return { state, log, ms, battles, moves, planets: g.planets.filter(p => p.owner).map(p => p.owner[0]).join(''), time: Math.round(g.time) };
 }
 

@@ -302,31 +302,55 @@ export class MpBattles {
         space.spectators = b.setup.spectators.slice();
         space.spectatorNames = b.setup.spectatorNames.slice();
       }
-      b.spectator = b.setup.spectators.includes(net.me);
-      b.local = b.local || b.spectator;
-      const shooterNet = tag => ({
-        role: net.me === 0 ? 'host' : 'client',
-        session: channel(net.session, tag),
-        me: net.me,
-        name: game.playerName?.(game.me) || 'Host',
-        spectator: b.spectator
-      });
-      if (b.local && (b.setup.shooter || b.setup.spaceShooter)) {
-        b.setup.shooterNet = shooterNet(b.tag);
-        // (its space battle on a channel of its own, handed to the space game as it starts in its frame, see
-        // orbitlink.js: the space setup itself is copied over to it)
-        if (space) b.setup.orbitalNet = shooterNet(b.tag + 's');
-      } else if (b.local) {
-        // A co-op side has a combined display name. Keep the individual host name for pause notices.
-        const hostName = game.setup.players.find(player => player.human && player.peer === 0)?.name;
-        b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
-      }
+      this.attachNetwork(b);
     }
     this.current = b;
   }
 
-  // A story battle (LINK_TACTICAL) with people on it is played like any other multiplayer battle, on the map and plots
-  // the story named; every machine builds the same setup in the same lockstep step.
+  attachNetwork(b) {
+    const game = this.game;
+    const net = game.setup.net;
+    const space = b.setup.campaign?.orbital?.space;
+    b.spectator = b.setup.spectators.includes(net.me);
+    b.local = b.local || b.spectator;
+    const shooterNet = tag => ({
+      role: net.me === 0 ? 'host' : 'client',
+      session: channel(net.session, tag),
+      me: net.me,
+      name: game.playerName?.(game.me) || 'Host',
+      spectator: b.spectator
+    });
+    if (b.local && (b.setup.shooter || b.setup.spaceShooter)) {
+      b.setup.shooterNet = shooterNet(b.tag);
+      // (its space battle on a channel of its own, handed to the space game as it starts in its frame, see
+      // orbitlink.js: the space setup itself is copied over to it)
+      if (space) b.setup.orbitalNet = shooterNet(b.tag + 's');
+    } else if (b.local) {
+      // A co-op side has a combined display name. Keep the individual host name for pause notices.
+      const hostName = game.setup.players.find(player => player.human && player.peer === 0)?.name;
+      b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
+    }
+  }
+
+  receiveBattle(battle) {
+    if (this.current?.id === battle?.id) return;
+    const previous = this.current;
+    if (previous) {
+      this.closeFrame(previous);
+      for (const network of [previous.setup.net, previous.setup.shooterNet, previous.setup.orbitalNet]) network?.session?.close?.();
+      this.current = this.game.battle = null;
+    }
+    if (!battle) return;
+    const next = structuredClone(battle);
+    this.count = next.id;
+    next.local = true;
+    next.gone = true;
+    this.attachNetwork(next);
+    this.current = this.game.battle = next;
+    this.launch(next);
+  }
+
+  // The host chooses the map and plots for a story battle (LINK_TACTICAL).
   linkedSetup(b) {
     const game = this.game,
       request = b.linked,

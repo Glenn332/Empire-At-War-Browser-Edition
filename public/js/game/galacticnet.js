@@ -1,6 +1,7 @@
 import { panelOffer, closeOffer } from './panelside.js';
 import { isGalaxyInput } from './netorders.js';
-import { Lockstep, TURN } from './netgame.js';
+import { Lockstep } from './netgame.js';
+import { CampaignAuthority, CampaignReplica } from './campaignreplica.js';
 import { ticker } from '../net.js';
 import { simRandomState } from './simrandom.js';
 import { galaxyPart } from './desyncreport.js';
@@ -253,14 +254,17 @@ export function runCommand(game, faction, cmd) {
     case 'autosaved': {
       // view only: the host's autosave went through; nothing in the galaxy changes
       const host = (game.setup?.players || []).find(p => p.human && p.peer === 0);
-      if (!host || key(host.faction) === key(faction)) announceAutosave(game, faction);
+      if (!host || key(host.faction) === key(faction)) {
+        announceAutosave(game, faction);
+        game.campaignEvents?.add('autosave', []);
+      }
       return {};
     }
     case 'cheat':
       return galacticCheat(game, faction, cmd, { raiseTech, placeStartingForce });
     case 'move': {
       const f = fleetOf(g, cmd.f);
-      // the sender's route only: a peer finding its own would read its own fog of war and could disagree
+      // The order carries the route the player saw through their own fog of war.
       if (!own(f) || !g.planets[cmd.to] || !Array.isArray(cmd.path)) return {};
       const hero = cmd.ability ? fromRecordRef(g, cmd.ability) : null;
       if (game.moveFleet(f, cmd.to, Number.isInteger(cmd.slot) ? cmd.slot : null, Array.isArray(cmd.path) ? cmd.path : null)) {
@@ -381,7 +385,7 @@ export function runCommand(game, faction, cmd) {
       return done ? { ok: true } : {};
     }
     case 'save': {
-      // every machine runs the order at the same step, so each finishes the galactic AI's half-made choices here
+      // Finish the current planning decisions before capturing the host save.
       game.ai?.goals?.finishSelections();
       const mine = game.actingPid === game.localPid,
         name = String(cmd.name || '').slice(0, 64);
@@ -466,6 +470,7 @@ export class GalacticNet {
     this.game = game;
     this.net = net;
     this.lock = new Lockstep(game, net);
+    this.lock.campaignStream = this.host ? new CampaignAuthority(game, this.lock) : new CampaignReplica(game, this.lock);
     this.owed = 0;
     this.last = 0;
     this.stalled = 0;
@@ -479,6 +484,8 @@ export class GalacticNet {
 
   async ready() {
     await this.lock.ready();
+    if (!this.host) return this.lock.campaignStream.ready;
+    this.lock.campaignStream.publish(performance.now());
     this.last = performance.now();
     this.ticker = ticker(GTICK * 1000, () => this.pump());
   }
@@ -506,11 +513,12 @@ export class GalacticNet {
     const now = performance.now(),
       real = Math.max(0, Math.min(0.25, (now - this.last) / 1000));
     this.last = now;
+    if (!this.host) {
+      L.frame(0, 1, null, 0);
+      return;
+    }
     if (g.battle && !g.battle.gone) g.advanceBattle(real);
-    const behind = L.behind();
-    if (g.paused) this.owed = 0;
-    this.owed = Math.min(this.owed + (g.paused ? 0 : real), (4 + behind * TURN) * GTICK);
-    if (behind > 1) this.owed = Math.max(this.owed, Math.min(behind, 3) * GTICK);
+    this.owed = g.paused ? 0 : Math.min(this.owed + real, 4 * GTICK);
     const t0 = performance.now();
     let held = null,
       ran = 0;
@@ -546,6 +554,7 @@ export class GalacticNet {
       if (stepEnd - t0 > 60) break;
     }
     L.frame(this.owed / GTICK, 1, held, performance.now() - t0);
+    L.campaignStream.publish(now);
     // between ticks, so the host's snapshot is of a whole tick; the others only hear of it by the 'autosaved' command
     if (ran && this.host && !g.paused) g.autosave?.step(ran * GTICK);
     if (L.started && !g.paused && this.owed >= 2 * GTICK) {
