@@ -8,27 +8,35 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  windows:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/signpath-test.yml
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
   build:
     strategy:
       # one system failing to build does not stop the others; the release needs Windows only
       fail-fast: false
       matrix:
+        # Tag builds get Windows from the signing job. Manual builds stay local to Actions.
+        system: ${{ fromJSON(github.event_name == 'push' && '["macos","linux"]' || '["macos","linux","windows"]') }}
         include:
-          - system: windows
-            runner: windows-latest
           - system: macos
             runner: macos-latest
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
           - system: linux
             runner: ubuntu-22.04
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,9 +134,12 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [build, android]
+    needs: [windows, build, android]
+    permissions:
+      contents: write
+      actions: read
     # publishes when at least the Windows build made it; a missing macOS, Linux or Android build is left out
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
