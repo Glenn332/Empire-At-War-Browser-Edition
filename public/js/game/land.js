@@ -2647,30 +2647,90 @@ export class LandWorld {
     if (g.all) return;
     const at = g.at,
       now = this.time;
-    for (const [x, y, r] of this.eyes) {
-      const n = Math.ceil(r / C),
-        cx = Math.floor(x / C) - x0,
-        cy = Math.floor(y / C) - y0,
-        r2 = (r / C + 0.5) ** 2,
-        i0 = Math.max(-n, -cx),
+    const markDisk = (cx, cy, n, r2) => {
+      if (!Number.isFinite(r2)) {
+        if (r2 > 0) at.fill(now);
+        return;
+      }
+      const i0 = Math.max(-n, -cx),
         i1 = Math.min(n, w - 1 - cx),
         j0 = Math.max(-n, -cy),
         j1 = Math.min(n, h - 1 - cy);
+      if (i0 > i1 || j0 > j1) return;
       for (let j = j0; j <= j1; j++) {
-        const row = (cy + j) * w + cx;
-        for (let i = i0; i <= i1; i++) if (i * i + j * j <= r2) at[row + i] = now;
+        const rem = r2 - j * j;
+        if (rem < 0) continue;
+        let hw = Math.floor(Math.sqrt(rem));
+        while (hw * hw > rem) hw--;
+        while ((hw + 1) * (hw + 1) <= rem) hw++;
+        const lo = Math.max(i0, -hw),
+          hi = Math.min(i1, hw);
+        if (lo <= hi) {
+          const row = (cy + j) * w + cx;
+          for (let i = lo; i <= hi; i++) at[row + i] = now;
+        }
       }
+    };
+    // Deduplicate eyes onto the same integer cell, keeping max r: markViewCells only uses floor(x/C), floor(y/C),
+    // so a larger radius on the same cell strictly covers the smaller one with bit-identical output.
+    const eyeMax = (g.eyeMax ||= new Map()),
+      eyeIdx = (g.eyeIdx ||= []),
+      eyeR = (g.eyeR ||= []);
+    eyeMax.clear();
+    let eyeCount = 0;
+    for (const [x, y, r] of this.eyes) {
+      const cx = Math.floor(x / C) - x0,
+        cy = Math.floor(y / C) - y0,
+        n = Math.ceil(r / C);
+      if (cx + n < 0 || cx - n >= w || cy + n < 0 || cy - n >= h) continue;
+      if (cx < 0 || cx >= w || cy < 0 || cy >= h) {
+        markDisk(cx, cy, n, (r / C + 0.5) ** 2);
+        continue;
+      }
+      const key = cy * w + cx,
+        idx = eyeMax.get(key);
+      if (idx === undefined) {
+        eyeMax.set(key, eyeCount);
+        eyeIdx[eyeCount] = key;
+        eyeR[eyeCount] = r;
+        eyeCount++;
+      } else if (r > eyeR[idx]) eyeR[idx] = r;
     }
+    for (let e = 0; e < eyeCount; e++) {
+      const key = eyeIdx[e],
+        r = eyeR[e];
+      markDisk(key % w, (key / w) | 0, Math.ceil(r / C), (r / C + 0.5) ** 2);
+    }
+    const spotMax = (g.spotMax ||= new Map()),
+      spotIdx = (g.spotIdx ||= []),
+      spotN = (g.spotN ||= []);
+    spotMax.clear();
+    let spotCount = 0;
     for (const u of this.units)
       if (!u.dead && u.spotted)
         for (const s of u.spotted)
-          if (s.until > now && this.ally(s.side, this.viewSide))
-            for (let j = -s.n; j <= s.n; j++)
-              for (let i = -s.n; i <= s.n; i++) {
-                const cx = s.cx + i - x0,
-                  cy = s.cy + j - y0;
-                if (i * i + j * j <= s.n * s.n && cx >= 0 && cy >= 0 && cx < w && cy < h) at[cy * w + cx] = now;
-              }
+          if (s.until > now && this.ally(s.side, this.viewSide)) {
+            const cx = s.cx - x0,
+              cy = s.cy - y0;
+            if (cx + s.n < 0 || cx - s.n >= w || cy + s.n < 0 || cy - s.n >= h) continue;
+            if (cx < 0 || cx >= w || cy < 0 || cy >= h) {
+              markDisk(cx, cy, s.n, s.n * s.n);
+              continue;
+            }
+            const key = cy * w + cx,
+              idx = spotMax.get(key);
+            if (idx === undefined) {
+              spotMax.set(key, spotCount);
+              spotIdx[spotCount] = key;
+              spotN[spotCount] = s.n;
+              spotCount++;
+            } else if (s.n > spotN[idx]) spotN[idx] = s.n;
+          }
+    for (let e = 0; e < spotCount; e++) {
+      const key = spotIdx[e],
+        n = spotN[e];
+      markDisk(key % w, (key / w) | 0, n, n * n);
+    }
   }
 
   viewFogged(x, y) {
