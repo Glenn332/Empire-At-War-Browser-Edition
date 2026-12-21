@@ -5,6 +5,23 @@ import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
 import { answerWorkerFile } from '../vfs.js';
+import { activeLanguage } from '../language.js';
+import { edition } from '../edition.js';
+
+const battleWorker = () => new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
+
+// Read the battle data while the page prepares models and effects.
+export function prepareBattleWorker(game) {
+  const worker = (game.loadingWorker = battleWorker());
+  worker.onmessage = event => {
+    if (event.data.k === 'vfs') answerWorkerFile(worker, event.data);
+  };
+  worker.onerror = () => {
+    worker.terminate();
+    game.loadingWorker = null;
+  };
+  worker.postMessage({ k: 'prepare', base: new URL('.', location.href).href, edition: edition(), language: activeLanguage });
+}
 
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
@@ -50,7 +67,8 @@ export class SpaceMirror {
       for (const f of q.fighters) page.set(f.id, f);
     }
     for (const u of w.units) page.set(u.id, u);
-    this.worker = new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
+    this.worker = game.loadingWorker || battleWorker();
+    game.loadingWorker = null;
     this.worker.onmessage = e => {
       const m = e.data;
       if (m.k === 'ready') {

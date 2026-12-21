@@ -123,6 +123,15 @@ function artLoader(world, fixed) {
   return artFor;
 }
 
+let battleData;
+function prepareData(message) {
+  if (!battleData) {
+    useEdition(message.edition);
+    battleData = loadGameData(() => {}, { language: message.language });
+  }
+  return battleData;
+}
+
 async function setUp(m, events) {
   const seed = fixedSeed(m);
   const fixed = seed !== null;
@@ -133,8 +142,7 @@ async function setUp(m, events) {
     ms[k] = Math.round(n - t);
     t = n;
   };
-  useEdition(m.edition);
-  await loadGameData(() => {}, { language: m.language });
+  await prepareData(m);
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
@@ -267,6 +275,11 @@ onmessage = async e => {
   const m = e.data;
   if (m && m.k === 'vfsr') return;
   globalThis.SWR_BASE = m.base;
+  if (m.k === 'prepare') {
+    // The run request reports any load error through the normal startup path.
+    prepareData(m).catch(() => {});
+    return;
+  }
   try {
     if (m.k === 'run') {
       globalThis.SWR_NOJOBS = !!m.nojobs;

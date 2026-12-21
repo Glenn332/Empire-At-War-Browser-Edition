@@ -318,6 +318,15 @@ class Game {
   }
 
   async start() {
+    try {
+      return await this.startBattle();
+    } finally {
+      this.loadingWorker?.terminate();
+      this.loadingWorker = null;
+    }
+  }
+
+  async startBattle() {
     const { mapFile, credits, popCap, teamFactions } = this.setup;
     if (this.setup.net && !this.setup.attract) this.stopBeacon = loadBeacon(this.setup.net);
     $('lobby').classList.add('hidden');
@@ -330,6 +339,12 @@ class Game {
     this.map = map;
     Game.loading = this;
     await this.showLoading(map);
+    const spaceShooter = spaceShooterWanted(this.setup);
+    this.workerMode = this.wantsWorker() && !spaceShooter;
+    if (this.workerMode && this.setup.campaign) {
+      const { prepareBattleWorker } = await import('./game/spacemirror.js');
+      prepareBattleWorker(this);
+    }
 
     const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f, map) : null);
     const factions = (this.artFactions = [...new Set(teamFactions)]);
@@ -467,7 +482,6 @@ class Game {
       resetEntityIds();
       seedSim(this.setup.seed >>> 0);
     }
-    const spaceShooter = spaceShooterWanted(this.setup);
     if (spaceShooter) this.setup.fog = false;
     if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({
@@ -487,7 +501,6 @@ class Game {
     // set before the script host starts: it wraps this handler (kills reach STORY_TACTICAL_DESTROY and Lua death events),
     // and an assignment after its async start would drop that wrapper
     world.onEvent = (kind, data) => this.onEvent(kind, data);
-    this.workerMode = this.wantsWorker() && !spaceShooter;
     this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
     // Space Battlefront mode in multiplayer: the host runs the battle, the other pages mirror it (game/spacenet.js)
     this.netClient = !!spaceShooter && this.setup.shooterNet?.role === 'client';
@@ -845,6 +858,8 @@ class Game {
   }
 
   dispose(keep = false) {
+    this.loadingWorker?.terminate();
+    this.loadingWorker = null;
     this.modeSuspended = true;
     this.over = true;
     clearInterval(this.attractCycle);

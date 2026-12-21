@@ -26,7 +26,7 @@ const GROUPS = [
       [
         'DDS textures (DXT1/3/5, RGBA, mipmaps)',
         D,
-        'Space battle loading skips texture files already released after earlier scenes. Materials load their pictures again on demand.'
+        'Space battle loading skips texture files already released after earlier scenes and reads campaign battle data while preparing the graphics. The galaxy map keeps its texture size limit while shared planet pictures load and reuses generated mipmaps across battles when temporary browser storage is available.'
       ],
       ['MTD/TGA icon atlas', D],
       ['SFX and music event tables', D],

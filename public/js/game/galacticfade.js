@@ -48,7 +48,9 @@ export class GalacticModelFade {
       const source = o.material;
       let material = materials.get(source);
       if (!material) {
-        material = source.clone();
+        // The fade shares the original uniforms below. Cloning them first would
+        // reload every released planet texture for a copy we immediately discard.
+        material = Object.create(source, { uniforms: { value: {} } }).clone();
         material.userData = { ...source.userData };
         if (source.userData.planet && source.userData.ready)
           material.userData.ready = source.userData.ready.then(() => {
