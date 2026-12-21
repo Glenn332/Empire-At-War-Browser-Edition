@@ -88,8 +88,15 @@ const normal = [...db.types.values()].find(
     !t.has('Place_Other_Type_At_Every_Specific_Marker_Position') &&
     !groups.specific.some(m => m.type.list('Marker_For_Specific_Object_Type').some(n => n.toUpperCase() === t.name.toUpperCase()))
 );
+// The deployment check needs a company that actually leaves its transport.
 const company = [...db.types.values()].find(
-  t => forceKind(t) === 'company' && db.type(t.list('Company_Transport_Unit')[0]) && t.list('Company_Units').length
+  type =>
+    forceKind(type) === 'company' &&
+    db.type(type.list('Company_Transport_Unit')[0]) &&
+    type.list('Company_Units').some(name => {
+      const member = db.type(name);
+      return member && !member.bool('Stay_In_Transport_During_Ground_Battle');
+    })
 );
 assert(normal && company);
 g.autoReveal = false;
@@ -107,6 +114,9 @@ p.garrison = [
   { type: company, owner }
 ];
 p.groundStructures = [{ type: normal, owner }];
+const preview = assignBaseLayout(p, header.markers);
+assert(preview.units.some(slot => slot.record === p.garrison[0]));
+assert([...p.garrison, ...p.groundStructures].every(record => record.markerId === undefined));
 let layout = assignBaseLayout(p, header.markers, true);
 assert(
   p.garrison.every(u => Number.isInteger(u.markerId)),
@@ -162,9 +172,19 @@ const target = layout.units.find(s => s.record === p.garrison[0]),
 const invalidBefore = JSON.stringify(snapshotGalaxy(g));
 assert(!landLayoutCompany(g, p, owner, entry, layout.buildings[0]), 'Transports cannot land on structure markers');
 assert.equal(JSON.stringify(snapshotGalaxy(g)), invalidBefore);
-assert(landLayoutCompany(g, p, owner, entry, target), 'Landing at occupied defense marker embarks its old company');
+{
+  const { runCommand, recordRef, fleetRef } = await import('../public/js/game/galacticnet.js');
+  previous.markerId = -1;
+  const command = {
+    c: 'layoutLand', p: p.index, f: fleetRef(g, entry.fleet), unit: recordRef(g, entry.unit),
+    occupant: recordRef(g, previous), id: target.marker.id, marker: target.marker.type.name
+  };
+  assert(!runCommand({ galaxy: g }, owner, { ...command, occupant: ['n', -1] }).ok, 'Ignore a stale occupant');
+  assert(runCommand({ galaxy: g }, owner, command).ok, 'Landing on a default marker embarks its displayed company');
+  assert(!p.garrison.includes(previous));
+}
 assert(p.garrison.some(u => u.type === company && u.markerId === target.marker.id));
-assert(layoutOrbitCompanies(g, p, owner).some(e => e.unit.markerId === previous.markerId));
+assert(layoutOrbitCompanies(g, p, owner).some(entry => entry.unit.markerId === target.marker.id));
 entry = layoutOrbitCompanies(g, p, owner)[0];
 const cap = db.constants.num('Max_Ground_Forces_On_Planet', 10);
 while (p.garrison.length < cap) p.garrison.push({ type: company, owner });
@@ -297,6 +317,8 @@ if (repeated) {
   };
   const tactical = {
     sites: [site],
+    garrisons: new Map(),
+    owned: [[], []],
     points: [],
     units: [],
     factions: world.factions,
@@ -305,12 +327,12 @@ if (repeated) {
     reinforce() {},
     showOwner() {},
     spawn: async () => null,
-    finishSite: async (s, type, side) => {
-      if (!s.pad) return null;
-      const u = { type, side, dead: false };
-      s.structure = u;
-      tactical.units.push(u);
-      return u;
+    finishSite: async (padSite, type, side) => {
+      if (!padSite.pad) return null;
+      const structure = { type, side, dead: false, noGarrison: true };
+      padSite.structure = structure;
+      tactical.units.push(structure);
+      return structure;
     }
   };
   const book = await placeLandInvasion(tactical, map, cb);

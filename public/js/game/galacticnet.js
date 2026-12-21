@@ -335,7 +335,13 @@ export function runCommand(game, faction, cmd) {
         type = unit && carriedCompany(unit),
         marker = { id: cmd.id, type: { name: String(cmd.marker || '') } };
       if (!p || !fleet || !unit || !type) return {};
-      const target = { marker, record: p.garrison.find(u => u.markerId === cmd.id) || null };
+      // A company displayed on a default marker may have no saved placement yet.
+      const placed = p.garrison.find(company => company.markerId === cmd.id) || null;
+      const record = cmd.occupant === undefined ? placed : fromRecordRef(g, cmd.occupant);
+      if (cmd.occupant && !record) return {};
+      if (placed && placed !== record) return {};
+      if (record && (!p.garrison.includes(record) || record.owner !== p.owner || (record.markerId >= 0 && record.markerId !== cmd.id))) return {};
+      const target = { marker, record };
       return landLayoutCompany(g, p, faction, { fleet, unit, type }, target) ? { ok: true, layout: true } : {};
     }
     case 'panel': {

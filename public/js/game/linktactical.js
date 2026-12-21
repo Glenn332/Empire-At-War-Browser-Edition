@@ -441,7 +441,7 @@ export function linkedParent(game) {
 }
 export function recordMissionLost(game, winner) {
   if (linkedParent(game) || !game.setup?.campaign) return;
-  const human = game.human?.factionName ?? game.factions?.[game.me],
+  const human = game.setup.campaign.missionPlayer ?? game.human?.factionName ?? game.factions?.[game.me],
     name = game.setup.tacticalStoryPlot || game.setup.campaign.storyPlots?.at(-1)?.name;
   if (!name || String(winner).toUpperCase() === String(human).toUpperCase()) return;
   (game.storyDelayed ||= []).push({ type: 'STORY_MISSION_LOST', name });

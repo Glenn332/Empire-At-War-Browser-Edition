@@ -56,6 +56,30 @@ const battle = (mode, attackerUnits) => ({
   }
 });
 
+// Opposing commanders share the tactical host's mission outcome, even with co-op seats.
+{
+  const { recordMissionLost } = await import('../public/js/game/linktactical.js');
+  const players = ['EMPIRE', 'REBEL', 'REBEL', 'EMPIRE'].map((faction, peer) => ({ faction, peer, human: true }));
+  for (const player of players) {
+    const encounter = battle('space', []);
+    encounter.setup.campaign.storyPlots = [{ name: 'Mission.xml' }];
+    const battles = new MpBattles({
+      setup: { players, net: { me: player.peer, session: {} } },
+      me: player.faction,
+      playable: () => true,
+      isHuman: () => true,
+      playerName: faction => faction,
+      battleSetup: () => encounter.setup
+    });
+    battles.begin(encounter);
+    const tactical = { setup: encounter.setup, human: { factionName: player.faction } };
+    recordMissionLost(tactical, 'Empire');
+    assert.equal(tactical.storyDelayed, undefined);
+    recordMissionLost(tactical, 'Rebel');
+    assert.deepEqual(tactical.storyDelayed, [{ type: 'STORY_MISSION_LOST', name: 'Mission.xml' }]);
+  }
+}
+
 // A linked battle returns the campaign counters and any new tactical flags.
 {
   const { StoryFlags } = await import('../public/js/game/storyflags.js');

@@ -287,6 +287,14 @@ export class MpBattles {
       if (space) space.seed = (b.setup.seed ^ 0x5bd1e995) >>> 0;
       b.tag = 'b' + b.id;
       const fighting = new Set(b.setup.players.flatMap(p => p.peers || []));
+      // The tactical host decides mission loss. Use that same perspective on both sides
+      // before comparing results, including when the campaign host is watching.
+      const hostPeer = this.hostPeer(b);
+      const missionPlayer = b.setup.players.find(player => player.peers?.includes(hostPeer))?.faction;
+      if (missionPlayer) {
+        b.setup.campaign.missionPlayer = missionPlayer;
+        if (space) space.campaign.missionPlayer = missionPlayer;
+      }
       const watching = game.setup.players.filter(p => p.human && !p.left).flatMap(p => peersOf(p).filter(x => !fighting.has(x)).map(x => ({ peer: x, name: p.name })));
       b.setup.spectators = watching.map(p => p.peer);
       b.setup.spectatorNames = watching.map(p => p.name);

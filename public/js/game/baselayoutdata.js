@@ -177,7 +177,7 @@ export function landLayoutCompany(g, p, owner, entry, target) {
     return false;
   entry.fleet.units.splice(entry.fleet.units.indexOf(entry.unit), 1);
   if (old) {
-    entry.fleet.units.push({ type: transport, carries: old.type, markerId: old.markerId ?? -1 });
+    entry.fleet.units.push({ type: transport, carries: old.type, markerId: target.marker.id });
     p.garrison.splice(p.garrison.indexOf(old), 1);
   }
   const landed = { type: entry.type, owner, markerId: target.marker.id };
