@@ -777,7 +777,10 @@ export class GalacticGame {
     this.over = true;
     this.controlsLocked = true;
     this.planetInfo?.close?.();
-    this.storyDialog?.close();
+    this.menus?.closeAll?.();
+    this.speechStoryDone?.();
+    this.speechStoryDone = null;
+    this.storyDialog?.dispose();
     this.galacticLog?.close();
     this.baseLayout?.close?.();
     this.marketPanel?.close();
@@ -788,6 +791,9 @@ export class GalacticGame {
     this.overview?.hide?.();
     this.scriptUI?.dispose();
     this.audio?.speech?.clear(false);
+    // A pause left by a menu or dialog must not keep the finale silent.
+    this.uiPauseReasons.clear();
+    if (this.audio?.speech) this.audio.speech.suspended = 0;
     this.movies?.stop();
     this.storyMovie?.stop();
     this.screenText?.dispose();
@@ -958,6 +964,7 @@ export class GalacticGame {
     }
   }
   setUIPause(reason, on) {
+    if (on && this.over) return;
     if (this.uiPauseReasons.has(reason) === on) return;
     if (on) this.setFastForward(false);
     if (on) {
@@ -4315,8 +4322,12 @@ export class GalacticGame {
       real = Math.min(0.1, elapsed);
     if (this.bench) this.bench.tick(now - this.last, now);
     this.last = now;
-    this.storyMovie?.update(elapsed, !!this.menus?.open);
-    if (this.over) return;
+    this.storyMovie?.update(elapsed, !this.over && !!this.menus?.open);
+    // The finale movies queue their spoken lines while the campaign is over, and only update() loads and starts them.
+    if (this.over) {
+      this.audio?.speech?.update(elapsed);
+      return;
+    }
     this.screenText?.update(elapsed);
     this.audio?.speech?.update(this.story ? elapsed : 0);
     this.movies?.update(elapsed);

@@ -135,7 +135,13 @@ export class TacticalMovies {
     this.frame = frame;
     for (const [tag, emit] of [
       ['SFXEvent_Frame', name => this.game.audio?.play(name)],
-      ['SpeechEvent_Frame', name => this.game.audio?.speech?.replace(name)],
+      [
+        'SpeechEvent_Frame',
+        name => {
+          this.queuedSpeech = true;
+          this.game.audio?.speech?.replace(name);
+        }
+      ],
       [
         'MusicEvent_Frame',
         name => {
@@ -200,6 +206,7 @@ export class TacticalMovies {
     this.crawl = null;
     this.credits?.dispose();
     this.credits = null;
+    this.queuedSpeech = false;
     this.active = false;
     this.skippable = false;
     this.pausesMode = false;
@@ -209,6 +216,7 @@ export class TacticalMovies {
     done?.();
   }
   stop() {
+    if (this.queuedSpeech) this.game.audio?.speech?.clear?.(false);
     this.generation++;
     this.player.stop();
     this.finish();
