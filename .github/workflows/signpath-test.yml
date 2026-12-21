@@ -1,0 +1,107 @@
+name: Test Windows signing
+
+on: workflow_dispatch
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: signpath-test
+    timeout-minutes: 90
+    env:
+      APP_NAME: Empire at War Browser Edition.exe
+      INSTALLER_NAME: EmpireAtWarBrowserEdition-setup.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build Windows executable
+        run: node tools/build-app.mjs -- --no-bundle
+      - uses: actions/upload-artifact@v7
+        id: application
+        with:
+          name: unsigned-application
+          path: src-tauri/target/release/${{ env.APP_NAME }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign application
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_TEST_POLICY_SLUG }}
+          artifact-configuration-slug: windows-app
+          github-artifact-id: ${{ steps.application.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed-app
+      - name: Package signed application without changing its bytes
+        run: |
+          Copy-Item -LiteralPath "signed-app/$env:APP_NAME" -Destination src-tauri/target/release/ -Force
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content test-bundle.json
+          node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis --no-binary-patching --config "$PWD/test-bundle.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected one NSIS installer' }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination $env:INSTALLER_NAME
+      - uses: actions/upload-artifact@v7
+        id: installer
+        with:
+          name: unsigned-installer
+          path: ${{ env.INSTALLER_NAME }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign installer
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_TEST_POLICY_SLUG }}
+          artifact-configuration-slug: windows-installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed-installer
+      - name: Check both signatures and the installed payload
+        run: |
+          $installer = "signed-installer/$env:INSTALLER_NAME"
+          $application = "signed-app/$env:APP_NAME"
+          7z x $installer -oextracted -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $payload = @(Get-ChildItem extracted -Recurse -File -Filter $env:APP_NAME)
+          if ($payload.Count -ne 1) { throw 'Expected one application in the installer' }
+          if ((Get-FileHash $payload[0].FullName).Hash -ne (Get-FileHash $application).Hash) {
+            throw 'The packaged application differs from the signed application'
+          }
+          foreach ($file in $application, $installer) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            $signature | Format-List Path, Status, StatusMessage
+            $signature.SignerCertificate | Format-List Subject, Thumbprint
+            # A self-signed certificate can produce a chain error on a clean runner.
+            if (!$signature.SignerCertificate -or $signature.Status -notin 'Valid', 'NotTrusted', 'UnknownError') {
+              throw "Unexpected signature status for $file"
+            }
+            if ($signature.SignerCertificate.Thumbprint -ne $env:TEST_THUMBPRINT) {
+              throw "Unexpected signing certificate for $file"
+            }
+          }
+        env:
+          TEST_THUMBPRINT: ${{ vars.SIGNPATH_TEST_THUMBPRINT }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-signed-windows
+          path: signed-installer/
+          if-no-files-found: error
+          retention-days: 3
