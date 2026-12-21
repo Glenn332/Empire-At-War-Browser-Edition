@@ -1090,6 +1090,7 @@ export class Renderer {
     if (!sh) {
       const size = shadowSize();
       const target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true });
+      target.depthOnly = true;
       target.depthTexture = new THREE.DepthTexture(size, size);
       target.depthTexture.type = THREE.UnsignedIntType;
       target.depthTexture.compareFunction = THREE.LessEqualCompare;
@@ -2409,6 +2410,7 @@ export class Renderer {
   draw(world, r, dt) {
     const cam = this.camera;
     r.autoClear = false;
+    if ('antialias' in r) r.antialias = gfx.aa !== false;
     this.updateShadows(world, r);
     diag.lap('shadows');
     refreshModEffects();
@@ -2418,28 +2420,44 @@ export class Renderer {
     useGrade(post, !!world && extraFxOn());
     const offscreen = post.begin();
     r.clear();
-    if (this.skyFar > cam.far) {
-      const far = cam.far;
-      cam.far = this.skyFar;
-      cam.updateProjectionMatrix();
-      r.render(this.bgScene, cam);
-      cam.far = far;
-      cam.updateProjectionMatrix();
-    } else r.render(this.bgScene, cam);
+    const hold = 'holdResolve' in r,
+      held = hold && r.holdResolve;
+    const drop = 'discardDepth' in r,
+      dropped = drop && r.discardDepth;
+    if (hold) r.holdResolve = true;
+    if (drop) r.discardDepth = true;
+    try {
+      if (this.skyFar > cam.far) {
+        const far = cam.far;
+        cam.far = this.skyFar;
+        cam.updateProjectionMatrix();
+        r.render(this.bgScene, cam);
+        cam.far = far;
+        cam.updateProjectionMatrix();
+      } else r.render(this.bgScene, cam);
+    } finally {
+      if (hold) r.holdResolve = held;
+      if (drop) r.discardDepth = dropped;
+    }
     r.clearDepth();
-    if (world && !NO_INSTANCING) {
-      for (const o of this.scene.children) if (!o.userData.ship) o.updateMatrixWorld();
-      this.instances ||= new Instances(this.scene);
-      this.instances.gpu = r === this.gpu ? r : null;
-      this.instances.renderer = r;
-      this.instances.camera = cam;
-      this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
-      this.instances.hidden = this.instances.put.length;
-      this.scene.matrixWorldAutoUpdate = false;
-      r.render(this.scene, cam);
-      this.scene.matrixWorldAutoUpdate = true;
-      this.instances.restore();
-    } else r.render(this.scene, cam);
+    if (drop) r.discardDepth = true;
+    try {
+      if (world && !NO_INSTANCING) {
+        for (const o of this.scene.children) if (!o.userData.ship) o.updateMatrixWorld();
+        this.instances ||= new Instances(this.scene);
+        this.instances.gpu = r === this.gpu ? r : null;
+        this.instances.renderer = r;
+        this.instances.camera = cam;
+        this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
+        this.instances.hidden = this.instances.put.length;
+        this.scene.matrixWorldAutoUpdate = false;
+        r.render(this.scene, cam);
+        this.scene.matrixWorldAutoUpdate = true;
+        this.instances.restore();
+      } else r.render(this.scene, cam);
+    } finally {
+      if (drop) r.discardDepth = dropped;
+    }
     diag.lap('draw');
     if (offscreen) post.end(cam);
     if (post.flare && !cam.userData.shipInterior) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);

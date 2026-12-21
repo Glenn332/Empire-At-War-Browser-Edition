@@ -37,7 +37,7 @@ export const PARAMS = 32;
 export const SOFT_WGSL = `
 fn softFade(pos: vec4f, view: vec2f) -> f32 {
   if (P.soft < 0.5) { return 1.0; }
-  let d = textureLoad(sceneD, min(vec2i(pos.xy), vec2i(textureDimensions(sceneD)) - 1), 0).r;
+  let d = textureLoad(sceneD, min(vec2i(pos.xy * 0.5), vec2i(textureDimensions(sceneD)) - 1), 0).r;
   if (d <= 0.0 || d >= 1.0) { return 1.0; }
   let n = d * 2.0 - 1.0;
   let a = P.proj[2][2]; let b = P.proj[3][2];
@@ -118,7 +118,7 @@ fn skydomeColour(base: vec3f, cloud: vec4f, vertexColor: vec4f, normal: vec3f) -
   return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, vec3f(0.0), vec3f(1.0));
 }`;
 
-function modelCode(D, instanced, depth, turned = false) {
+function modelCode(D, instanced, depth, turned = false, depthOnly = false) {
   const L = [];
   const on = k => !!D[k];
   L.push(
@@ -217,6 +217,19 @@ fn tinted(c: vec3f, t: vec4f) -> vec3f { return select(mix(c, t.rgb, t.a), c, t.
 fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0); }
 fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, at)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
 `);
+  if (depthOnly) {
+    if (!on('UNLIT')) {
+      L.push(`
+@fragment fn fs(v: VOut) {
+  ${!depth && on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
+  let fc = v.pos.xy;
+  if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
+  if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }
+  ${!depth && on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
+}`);
+    }
+    return L.join('');
+  }
   if (depth) {
     L.push(`
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
@@ -401,18 +414,29 @@ const model = {
     return m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag();
   },
   light: m => (LIGHTING_KEYS.every(k => !m.uniforms[k] || m.uniforms[k] === env.lighting[k]) ? null : m.uniforms),
-  key(m, instanced) {
+  depthFragment(m) {
+    const D = m.defines || {};
+    return !D.UNLIT;
+  },
+  key(m, instanced, depthOnly = false) {
     const D = m.defines || {};
     return (
       'model|' +
       MODEL_DEFINES.filter(k => D[k]).join(',') +
       (instanced ? '|I' : '') +
       (m.fragmentShader === env.programSources.DEPTH_FRAG ? '|Z' : '') +
-      (m.fragmentShader === turnedFrag() ? '|T' : '')
+      (m.fragmentShader === turnedFrag() ? '|T' : '') +
+      (depthOnly ? '|DO' : '')
     );
   },
-  code(m, instanced) {
-    return modelCode(m.defines || {}, instanced, m.fragmentShader === env.programSources.DEPTH_FRAG, m.fragmentShader === turnedFrag());
+  code(m, instanced, depthOnly = false) {
+    return modelCode(
+      m.defines || {},
+      instanced,
+      m.fragmentShader === env.programSources.DEPTH_FRAG,
+      m.fragmentShader === turnedFrag(),
+      depthOnly
+    );
   },
   attributes(m, instanced) {
     const D = m.defines || {},
@@ -466,6 +490,30 @@ const model = {
   }
 };
 
+function depthOnlyWgsl(src) {
+  const m = /@fragment\s+fn\s+fs\(/.exec(src);
+  if (!m) return src;
+  let paren = 1,
+    p = m.index + m[0].length;
+  while (p < src.length && paren > 0) {
+    if (src[p] === '(') paren++;
+    else if (src[p] === ')') paren--;
+    p++;
+  }
+  const ret = /^\s*->\s*@location\(0\)\s+vec4f\s*\{/.exec(src.slice(p));
+  if (!ret) return src;
+  const openBrace = p + ret[0].length;
+  let depth = 1,
+    i = openBrace;
+  while (i < src.length && depth > 0) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') depth--;
+    i++;
+  }
+  const body = src.slice(openBrace, i).replace(/\breturn\s+[^;]+;/g, 'return;');
+  return src.slice(0, p) + ' {' + body + src.slice(i);
+}
+
 // A mod's own compiled effect, translated (d3d9/material.js). The material carries all of it (its WGSL, constant
 // registers and textures as uniforms), so a renderer in a worker draws it as well: the model's draw block and
 // instances, the registers in a block of their own.
@@ -474,8 +522,13 @@ const d3d9Effect = {
   match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
   // (the pass lighting: the material's own light directions are in its block)
   light: () => null,
-  key: (m, instanced) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : ''),
-  code: (m, instanced) => (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
+  depthFragment: (m, instanced = false) =>
+    /\bdiscard\b/.test(((instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl) || {}).value || ''),
+  key: (m, instanced, depthOnly = false) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : '') + (depthOnly ? '|DO' : ''),
+  code: (m, instanced, depthOnly = false) => {
+    const src = (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value;
+    return depthOnly ? depthOnlyWgsl(src) : src;
+  },
   attributes(m) {
     const vertex = [
       ['position', 3, 0],
@@ -600,14 +653,20 @@ fn layer(slot: f32) -> vec3f {
   }
   c *= cl * sunlit(vWorld);
   var glow = vec3f(0.0);
-  for (var i = 0; i < 8; i++) {
-    let G = T.glowAt[i];
-    if (G.w > 0.0) { let d = distance(vWorld, G.xyz) / G.w; if (d < 1.0) { glow += T.glowTint[i].rgb * T.glowTint[i].a * (1.0 - d) * (1.0 - d); } }
+  let glowN = i32(T.side.z);
+  if (glowN > 0) {
+    for (var i = 0; i < glowN; i++) {
+      let G = T.glowAt[i];
+      if (G.w > 0.0) { let d = distance(vWorld, G.xyz) / G.w; if (d < 1.0) { glow += T.glowTint[i].rgb * T.glowTint[i].a * (1.0 - d) * (1.0 - d); } }
+    }
   }
   var occ = 1.0;
-  for (var i = 0; i < 16; i++) {
-    let O = T.occAt[i];
-    if (O.z > 0.0) { let d = distance(vWorld.xy, O.xy) / O.z; if (d < 1.0) { occ *= 1.0 - O.w * (1.0 - d) * (1.0 - d); } }
+  let occN = i32(T.side.w);
+  if (occN > 0) {
+    for (var i = 0; i < occN; i++) {
+      let O = T.occAt[i];
+      if (O.z > 0.0) { let d = distance(vWorld.xy, O.xy) / O.z; if (d < 1.0) { occ *= 1.0 - O.w * (1.0 - d) * (1.0 - d); } }
+    }
   }
   c = c * occ + glow * (vec3f(0.35) + c);
   let clear = select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, vWorld)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0);
@@ -658,18 +717,21 @@ const terrain = {
       f[4 * S + 2] = c.z;
       f[4 * S + 4] = num(U.side);
       f[4 * S + 5] = num(U.detail);
-      const lights = (list, at, n) => {
+      const lights = (list, at, n, gate) => {
+        let last = 0;
         for (let k = 0; k < n; k++) {
           const v = list && list[k];
           f[at + k * 4] = v ? v.x : 0;
           f[at + k * 4 + 1] = v ? v.y : 0;
           f[at + k * 4 + 2] = v ? v.z : 0;
           f[at + k * 4 + 3] = v ? v.w : 0;
+          if (gate && v && v[gate] > 0) last = k + 1;
         }
+        return last;
       };
-      lights(U.glowAt && U.glowAt.value, 4 * S + 8, 8);
-      lights(U.glowTint && U.glowTint.value, 4 * S + 40, 8);
-      lights(U.occAt && U.occAt.value, 4 * S + 72, 16);
+      f[4 * S + 6] = lights(U.glowAt && U.glowAt.value, 4 * S + 8, 8, 'w');
+      lights(U.glowTint && U.glowTint.value, 4 * S + 40, 8, null);
+      f[4 * S + 7] = lights(U.occAt && U.occAt.value, 4 * S + 72, 16, 'z');
     }
   },
   params() {}

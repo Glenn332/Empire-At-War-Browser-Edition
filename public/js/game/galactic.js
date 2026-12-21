@@ -4944,6 +4944,7 @@ export class GalacticGame {
     this.updateSceneMatrices();
     this.scene.matrixWorldAutoUpdate = false;
     try {
+      if ('antialias' in this.renderer) this.renderer.antialias = gfx.aa !== false;
       renderGalacticScenes(this.renderer, this.camera, this.scene, this.backgroundScene, this.midgroundScene, this.midforegroundScene);
     } finally {
       this.scene.matrixWorldAutoUpdate = true;

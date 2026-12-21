@@ -34,20 +34,28 @@ export function renderGalacticScenes(renderer, camera, main, background, midgrou
   };
   const hold = 'holdResolve' in renderer,
     held = hold && renderer.holdResolve;
+  const drop = 'discardDepth' in renderer,
+    dropped = drop && renderer.discardDepth;
   try {
     renderer.autoClear = false;
     renderer.clear();
     // the main scene always draws last, so only its pass resolves the multisampled picture to the screen
     if (hold) renderer.holdResolve = true;
-    if (background?.children.length) distant(background);
+    if (background?.children.length) {
+      if (drop) renderer.discardDepth = true;
+      distant(background);
+      if (drop) renderer.discardDepth = dropped;
+    }
     renderer.clearDepth();
     if (midground?.children.length) distant(midground);
     if (midforeground?.children.length) distant(midforeground);
     if (hold) renderer.holdResolve = held;
+    if (drop) renderer.discardDepth = true;
     renderer.render(main, camera);
   } finally {
     if (camera.near !== near || camera.far !== far) restoreClip();
     if (hold) renderer.holdResolve = held;
+    if (drop) renderer.discardDepth = dropped;
     renderer.autoClear = autoClear;
   }
 }
