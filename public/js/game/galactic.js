@@ -236,6 +236,39 @@ const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
 const GOOD_NEWS = [0, 193, 91],
   BAD_NEWS = [255, 80, 60];
 
+const TINT_CACHE_LIMIT = 512;
+let tintAtlas = null;
+const tintCache = new Map();
+
+function cachedTint(name, col) {
+  const atlas = iconAtlas();
+  if (!atlas) return null;
+  if (atlas !== tintAtlas) {
+    tintCache.clear();
+    tintAtlas = atlas;
+  }
+  const key = name + '|' + col.join(',');
+  if (tintCache.has(key)) {
+    const hit = tintCache.get(key);
+    tintCache.delete(key);
+    tintCache.set(key, hit);
+    return hit;
+  }
+  const r = iconCanvasRect(name);
+  let cv = null;
+  if (r) {
+    cv = document.createElement('canvas');
+    cv.width = r.w;
+    cv.height = r.h;
+    const x = cv.getContext('2d');
+    x.drawImage(atlas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    if (col[0] !== 1 || col[1] !== 1 || col[2] !== 1) tintCanvas(x, r.w, r.h, col.map(v => v * 255));
+  }
+  if (tintCache.size >= TINT_CACHE_LIMIT) tintCache.delete(tintCache.keys().next().value);
+  tintCache.set(key, cv);
+  return cv;
+}
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -1759,22 +1792,7 @@ export class GalacticGame {
   }
 
   tinted(name, col) {
-    const key = name + '|' + col.join(',');
-    const tints = this.tints || (this.tints = new Map());
-    if (tints.has(key)) return tints.get(key);
-    const r = iconCanvasRect(name),
-      atlas = iconAtlas();
-    let cv = null;
-    if (r && atlas) {
-      cv = document.createElement('canvas');
-      cv.width = r.w;
-      cv.height = r.h;
-      const x = cv.getContext('2d');
-      x.drawImage(atlas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-      tintCanvas(x, r.w, r.h, col.map(v => v * 255));
-    }
-    tints.set(key, cv);
-    return cv;
+    return cachedTint(name, col);
   }
 
   fleetPoint(planet, slot, scale = this.overlayScale()) {

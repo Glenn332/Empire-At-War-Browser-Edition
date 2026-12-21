@@ -2249,7 +2249,7 @@ export class CommandBar {
         if (s.hpFill !== fill) {
           s.hpFill = fill;
           s.hp.firstChild.style.backgroundImage = css(fill);
-          this.queuePictureSnap(s.hp);
+          this.queuePictureSnap(s.hp.firstChild);
         }
         const hasShield = !u.isSquad && u.maxShield > 0;
         s.sh.style.display = hasShield ? '' : 'none';

@@ -51,8 +51,50 @@ export class ControlGroups extends Map {
   }
 }
 
+const BADGE_CACHE_LIMIT = 256;
+const badgeCache = new Map();
+
+function badgeFor(n, h, pr) {
+  const key = `${n}|${h}|${pr}`;
+  let entry = badgeCache.get(key);
+  if (entry) {
+    badgeCache.delete(key);
+    badgeCache.set(key, entry);
+    return entry;
+  }
+  const text = String(n),
+    bh = h + 2,
+    font = `bold ${h}px "Segoe UI", sans-serif`,
+    cv = document.createElement('canvas'),
+    cx = cv.getContext('2d');
+  cx.font = font;
+  const w = Math.ceil(cx.measureText(text).width) + 4;
+  cv.width = Math.max(1, Math.ceil(w * pr));
+  cv.height = Math.max(1, Math.ceil(bh * pr));
+  cx.scale(pr, pr);
+  cx.font = font;
+  cx.fillStyle = 'rgba(0,0,0,0.75)';
+  cx.fillRect(0, 0, w, bh);
+  cx.fillStyle = '#ffffff';
+  cx.textAlign = 'center';
+  cx.textBaseline = 'middle';
+  cx.fillText(text, w / 2, bh / 2 + 0.5);
+  entry = { canvas: cv, w, bh };
+  if (badgeCache.size >= BADGE_CACHE_LIMIT) badgeCache.delete(badgeCache.keys().next().value);
+  badgeCache.set(key, entry);
+  return entry;
+}
+
 // The group number in a small dark plate, its vertical middle at y. right: x is the plate's right edge, else its left.
 export function drawGroupBadge(g, n, x, y, h, right = false) {
+  if (typeof document !== 'undefined') {
+    const pr = Math.min((typeof devicePixelRatio === 'number' && devicePixelRatio) || 1, 2),
+      badge = badgeFor(n, h, pr),
+      left = Math.round(right ? x - badge.w : x),
+      top = Math.round(y - h / 2 - 1);
+    g.drawImage(badge.canvas, left, top, badge.w, badge.bh);
+    return badge.w;
+  }
   const text = String(n);
   g.font = `bold ${h}px "Segoe UI", sans-serif`;
   const w = Math.ceil(g.measureText(text).width) + 4,

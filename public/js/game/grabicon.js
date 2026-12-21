@@ -23,11 +23,34 @@ export function squadronHealthArt(component, lookup = iconCanvasRect) {
   };
 }
 
+const healthSpriteCache = new WeakMap();
+
+function healthSprite(atlas, texture) {
+  if (!atlas || typeof document === 'undefined' || !Number.isFinite(texture.x) || !Number.isFinite(texture.y)) return null;
+  let map = healthSpriteCache.get(atlas);
+  if (!map) {
+    map = new Map();
+    healthSpriteCache.set(atlas, map);
+  }
+  const key = `${texture.x},${texture.y},${texture.w},${texture.h}`;
+  let sprite = map.get(key);
+  if (!sprite) {
+    sprite = document.createElement('canvas');
+    sprite.width = texture.w;
+    sprite.height = texture.h;
+    sprite.getContext('2d').drawImage(atlas, texture.x, texture.y, texture.w, texture.h, 0, 0, texture.w, texture.h);
+    map.set(key, sprite);
+  }
+  return sprite;
+}
+
 function drawHealthLayer(context, atlas, texture, x, y, scale, fraction) {
   if (!texture || !fraction) return;
   const width = texture.w * scale,
-    height = texture.h * scale;
-  context.drawImage(atlas, texture.x, texture.y, texture.w, texture.h, x - width / 2, y - height / 2, width * fraction, height);
+    height = texture.h * scale,
+    sprite = healthSprite(atlas, texture);
+  if (sprite) context.drawImage(sprite, 0, 0, texture.w, texture.h, x - width / 2, y - height / 2, width * fraction, height);
+  else context.drawImage(atlas, texture.x, texture.y, texture.w, texture.h, x - width / 2, y - height / 2, width * fraction, height);
 }
 
 // Smooth_Bar shortens the chosen overlay from the right, keeping its left edge fixed.
@@ -74,6 +97,8 @@ export function grabHealthWidth(bar, hudScale) {
 
 export const ICON_MODE = { plain: 0, hovered: 1, selected: 2 };
 
+const STAMP_CACHE_LIMIT = 1024;
+
 // One icon in its frame, tinted the owner's colour, drawn once per look and kept. `pad` is the margin round the
 // icon the hover and selection art may spill into; draw the stamp at (x - pad, y - pad), size + 2 * pad square.
 export class GrabIconStamps {
@@ -85,12 +110,13 @@ export class GrabIconStamps {
   stamp(bar, name, rect, color, size, mode, alpha, pad) {
     const key = name + '|' + color + '|' + size + '|' + mode + '|' + alpha;
     let stamp = this.stamps.get(key);
-    if (stamp) return stamp;
-    stamp = paintGrabIcon(bar, rect, color, size, mode, alpha, pad);
-    if (this.stamps.size > 400) {
-      this.stamps.clear();
-      this.generation++;
+    if (stamp) {
+      this.stamps.delete(key);
+      this.stamps.set(key, stamp);
+      return stamp;
     }
+    stamp = paintGrabIcon(bar, rect, color, size, mode, alpha, pad);
+    if (this.stamps.size >= STAMP_CACHE_LIMIT) this.stamps.delete(this.stamps.keys().next().value);
     this.stamps.set(key, stamp);
     return stamp;
   }
