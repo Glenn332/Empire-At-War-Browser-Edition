@@ -281,7 +281,7 @@ export class SpaceMirror {
     const g = this.game;
     if (!this.ready) return;
     if (g.lock?.tacticalStream && !g.lock.host) {
-      if (this.lastAt) g.present(Math.min(1, (performance.now() - this.lastAt) / (1000 / 15)));
+      if (this.lastAt) g.present(Math.min(1, (performance.now() - this.lastAt) / (this.poseInterval || 1000 / 15)));
       return;
     }
     if (g.lock) this.lockFrame(real);

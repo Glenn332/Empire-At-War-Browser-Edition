@@ -111,7 +111,8 @@ export class CampaignPublisher {
 }
 
 export class CampaignSubscriber {
-  constructor(send, apply) {
+  constructor(send, apply, restore = patched) {
+    this.restore = restore;
     this.send = send;
     this.apply = apply;
     this.sequence = 0;
@@ -135,7 +136,7 @@ export class CampaignSubscriber {
         this.send({ k: 'campaignRefresh' });
         return;
       }
-      const state = patched(this.state, patch);
+      const state = this.restore(this.state, patch);
       await this.apply(state, this.state);
       this.state = state;
       this.sequence = sequence;

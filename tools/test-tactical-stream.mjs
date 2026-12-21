@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { TacticalStream } from '../public/js/game/tacticalstream.js';
 import { Lockstep } from '../public/js/game/netgame.js';
+import { tacticalChanges, tacticalPatched } from '../public/js/game/spacepatch.js';
 import { SpaceState } from '../public/js/game/spaceauthority.js';
 
 const packets = [];
@@ -47,6 +48,7 @@ try {
   assert.deepEqual(applied.at(-1), [96, [['shot', 12]]]);
   for (let step = 0; step < 8; step++) await advance();
   assert.equal(guest.tick, host.tick, 'an unresponsive spectator does not stall other seats');
+  assert.equal(publisher.publisher.connections.get(2).sequence, 2, 'limit queued movement for the stalled peer');
   assert.equal(applied.flatMap(([, events]) => events).length, 1);
   host.game.paused = true;
   host.game.speed = 2;
@@ -57,6 +59,20 @@ try {
   publisher.close();
   receiver.close();
 }
+
+// The baseline survives row removals, new projectiles and null aim values.
+const ship = id => [id, ...Array(14).fill(Math.fround(id / 3)), null];
+const shot = id => [id, ...Array(8).fill(Math.fround(id / 7))];
+const baseline = { tick: 1, snapshot: { units: [1, 2, 3].flatMap(ship), shots: shot(1), credits: 5 } };
+const latest = { tick: 2, snapshot: { units: [3, 1, 4].flatMap(ship), shots: shot(2), credits: 6 } };
+latest.snapshot.units[15] = 1;
+latest.snapshot.units[19] = null;
+const difference = tacticalChanges(baseline, latest);
+const recovered = tacticalPatched({ common: baseline }, JSON.parse(JSON.stringify({ common: difference })));
+assert.deepEqual(recovered.common, latest);
+assert.equal(baseline.snapshot.units[15], null);
+const empty = { tick: 3, snapshot: { units: [], shots: [], credits: 6 } };
+assert.deepEqual(tacticalPatched(recovered, { common: tacticalChanges(latest, empty) }).common, empty);
 
 const state = new SpaceState([]);
 const frame = {

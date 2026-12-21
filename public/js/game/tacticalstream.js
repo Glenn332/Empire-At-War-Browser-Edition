@@ -1,6 +1,7 @@
 // Transport boundary for a tactical simulation. Peers own separate baselines.
 // A delayed peer skips intermediate poses but keeps the intervening effects.
-import { CampaignPublisher, CampaignSubscriber, changes } from './campaignstream.js';
+import { tacticalChanges, tacticalPatched } from './spacepatch.js';
+import { CampaignPublisher, CampaignSubscriber } from './campaignstream.js';
 
 const outgoing = { campaignState: 'battleState', campaignRefresh: 'battleRefresh', campaignAck: 'battleAck' };
 const incoming = Object.fromEntries(Object.entries(outgoing).map(([name, wire]) => [wire, name]));
@@ -23,7 +24,7 @@ export class TacticalStream {
       }, 250);
       for (const peer of lock.peers) this.publisher.connect(peer);
     } else {
-      this.subscriber = new CampaignSubscriber(message => send(0, message), state => this.apply(state));
+      this.subscriber = new CampaignSubscriber(message => send(0, message), state => this.apply(state), tacticalPatched);
     }
     lock.tacticalStream = this;
   }
@@ -112,14 +113,18 @@ export class TacticalStream {
       const connection = publisher.connections.get(peer);
       if (stopped && connection && connection.sequence > connection.acknowledged && now - connection.lastAck > 2000)
         connection.refresh = true;
-      return publisher.ready(peer, now);
+      // Keep one frame in transit and one awaiting acknowledgement. Capture
+      // the newest pose when a slot opens instead of queuing stale movement.
+      if (!connection || !publisher.ready(peer, now)) return false;
+      return connection.sequence - connection.acknowledged < 2 || connection.refresh ||
+        now - connection.lastAck >= 5000;
     });
     if (!ready.length) return;
     const snapshot = this.view.capture();
     const common = { tick: this.view.tick ?? lock.tick, paused: !!paused, speed, snapshot };
     const differences = new Map();
     const difference = (before, after) => {
-      if (!differences.has(before.common)) differences.set(before.common, changes(before.common, after.common));
+      if (!differences.has(before.common)) differences.set(before.common, tacticalChanges(before.common, after.common));
       const patch = differences.get(before.common);
       if (!patch && before.through === after.through) return null;
       const result = patch ? { common: patch } : {};

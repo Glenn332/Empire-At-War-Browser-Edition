@@ -91,7 +91,11 @@ function receiveSpace(game, mirror) {
     const fresh = state.fresh.filter(shot => !mirror.shots.has(shot.id));
     mirror.apply({ ...state, units, fresh, events: events.filter(allowed) });
     game.remember();
-    mirror.lastAt = performance.now();
+    const now = performance.now();
+    // Follow the actual update interval on slow links, ignoring long stalls.
+    const interval = Math.min(200, Math.max(1000 / 15, now - mirror.lastAt));
+    mirror.poseInterval = mirror.lastAt ? 0.65 * mirror.poseInterval + 0.35 * interval : 1000 / 15;
+    mirror.lastAt = now;
   };
 }
 
