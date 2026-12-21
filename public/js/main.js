@@ -55,6 +55,8 @@ import './aidebug.js';
 import './cheatconsole.js';
 import { BenchOverlay } from './benchoverlay.js';
 import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
+import { advanceSceneGeneration, sweepSceneCaches } from './scenecache.js';
+import { clearSkyAtlas } from './skyreflect.js';
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
@@ -226,7 +228,10 @@ function endGame(next) {
     forgetParts(g);
   }
   window.game = null;
+  clearSkyAtlas();
+  dropPrebuilt();
   releaseKeptPictures();
+  advanceSceneGeneration();
   resetPage();
 }
 
@@ -816,6 +821,7 @@ class Game {
         this.spaceNet.attach(this.spaceShooter);
       }
     }
+    sweepSceneCaches();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
     window.game = this;
@@ -3811,6 +3817,7 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
     leave: () => leaveTo('index.html')
   }));
   if (!(await front.open())) return false;
+  if (!playingDemo) sweepSceneCaches();
   hideSplash();
   if (graphicsFailure || (!playingDemo && gpuFallbackReason() && !webglAvailable())) showGraphicsFailure();
   if (playingDemo) {
