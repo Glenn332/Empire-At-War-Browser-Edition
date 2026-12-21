@@ -1,5 +1,6 @@
 import { diag } from './diag.js';
 import { ChunkReader, fetchBinary, fetchPart } from './vfs.js';
+import { SceneCache } from './scenecache.js';
 
 const PARAM_INT = 0x10102,
   PARAM_FLOAT = 0x10103,
@@ -204,13 +205,17 @@ export function parseALO(buffer, { outline = false } = {}) {
   return model;
 }
 
-const models = new Map();
+const models = new SceneCache('aloModels', { staleMaxCount: 96 });
 
 const modelStem = name =>
   name
     .replace(/^.*[\\/]/, '')
     .split('.')[0]
     .toUpperCase();
+
+export function touchALO(name) {
+  if (name) models.touch(modelStem(name));
+}
 
 function fetchModelBytes(name) {
   const alo = modelStem(name) + '.ALO';
@@ -324,7 +329,7 @@ async function outlineFrom(path) {
 }
 
 export async function loadALOOutline(name) {
-  const loaded = models.get(modelStem(name));
+  const loaded = models.peek(modelStem(name));
   if (loaded) return loaded;
   const alo = modelStem(name) + '.ALO';
   const first = await outlineFrom('Data/Art/Models/' + name);

@@ -5,6 +5,7 @@ import { gfx } from './gfx.js';
 import { decodeDXT, decodeRGTC } from './ddsdecode.js';
 import { buildMips, mipsFit } from './ddsmips.js';
 import { decodePNG, isPNG } from './png.js';
+import { SceneCache } from './scenecache.js';
 
 const FOURCC = s => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
 const DXT1 = FOURCC('DXT1'),
@@ -245,7 +246,78 @@ async function parsePicture(buf) {
 }
 const parseAnyTexture = async buf => (isPicture(buf) ? parsePicture(buf) : parseTexture(buf));
 
-const textures = new Map();
+function evictTexture(t) {
+  if (!t) return;
+  keepData.delete(t);
+  for (const ref of kept) {
+    const o = ref.deref();
+    if (!o || o === t) kept.delete(ref);
+  }
+  const file = files.get(t.source);
+  if (file) {
+    if (t.mipmaps?.length) t.mipmaps = t.mipmaps.map(m => ({ width: m.width, height: m.height }));
+    t.source = waiting(t, file);
+    t.onUpdate = releasePictures;
+  }
+  t.dispose?.();
+}
+
+const MiB = 1048576;
+const deviceMemoryGB = (typeof navigator !== 'undefined' && Number(navigator.deviceMemory)) || 4;
+export const TEXTURE_STALE_BUDGET = Math.max(128, Math.min(512, deviceMemoryGB * 48)) * MiB;
+
+function estimateGpuBytes(dds) {
+  const block =
+    dds.format === THREE.RGBA_S3TC_DXT1_Format || dds.format === THREE.RGB_S3TC_DXT1_Format
+      ? 8
+      : dds.format === THREE.RGBA_S3TC_DXT3_Format || dds.format === THREE.RGBA_S3TC_DXT5_Format || dds.format === THREE.RGBA_BPTC_Format
+        ? 16
+        : 0;
+  let bytes = 0;
+  for (const m of dds.mipmaps || []) {
+    bytes += block ? Math.ceil(m.width / 4) * Math.ceil(m.height / 4) * block : m.width * m.height * 4;
+  }
+  if (!block && dds.mipmaps?.length === 1) bytes = Math.round((bytes * 4) / 3);
+  return bytes;
+}
+
+const textures = new SceneCache('textures', {
+  onEvict: evictTexture,
+  staleBudget: TEXTURE_STALE_BUDGET,
+  sizeOf: t => t?.userData?.gpuBytes || 0
+});
+const textureKeys = new WeakMap();
+
+export function touchTexture(t) {
+  if (!t) return;
+  const key = textureKeys.get(t);
+  if (key) {
+    textures.touch(key);
+    return;
+  }
+  const file = files.get(t.source);
+  if (file) textures.touch(chainKey(file.name, file.repeat));
+}
+
+// Re-adopts an evicted FileTexture still held by a cached material so warmup, deduplication,
+// and later sweeps track it under its cache key (or returns the live replacement if reloaded).
+export function adoptTexture(t) {
+  if (!t) return t;
+  const key = textureKeys.get(t);
+  if (!key) {
+    const file = files.get(t.source);
+    if (file) textures.touch(chainKey(file.name, file.repeat));
+    return t;
+  }
+  const live = textures.get(key);
+  if (live) return live;
+  textures.set(key, t);
+  if (!hasPictures(t) && files.has(t.source)) {
+    restorePictures(t, false);
+    if (t.userData.pictures) t.userData.ready = t.userData.pictures.then(() => t);
+  }
+  return t;
+}
 let fallback;
 
 function detail(dds) {
@@ -334,6 +406,7 @@ function makeTexture(dds, repeat) {
   tex.anisotropy = 8;
   tex.colorSpace = THREE.NoColorSpace;
   tex.userData.hasAlpha = dds.hasAlpha;
+  tex.userData.gpuBytes = estimateGpuBytes(dds);
   tex.needsUpdate = true;
   return tex;
 }
@@ -372,15 +445,23 @@ export function loadTexture(name, { repeat = true } = {}) {
   if (tex) return tex;
   tex = new FileTexture();
   tex.userData.pending = true;
+  textureKeys.set(tex, key);
   textures.set(key, tex);
   tex.userData.ready = picture(name, repeat).then(real => {
     tex.copy(real);
     tex.userData.hasAlpha = real.userData.hasAlpha;
+    tex.userData.gpuBytes = real.userData.gpuBytes || 0;
     tex.userData.missing = !!real.userData.missing;
     tex.userData.pending = false;
     if (real !== fallback && !real.userData.missing) {
-      files.set(tex.source, { name, repeat });
+      const file = { name, repeat };
+      files.set(tex.source, file);
       tex.onUpdate = releasePictures;
+      if (textures.peek(key) !== tex) {
+        if (tex.mipmaps?.length) tex.mipmaps = tex.mipmaps.map(m => ({ width: m.width, height: m.height }));
+        tex.source = waiting(tex, file);
+        return tex;
+      }
     }
     tex.needsUpdate = true;
     return tex;
@@ -493,7 +574,7 @@ function releasePictures(t) {
 }
 
 function releaseBase(t, file) {
-  const base = textures.get(file.name.toUpperCase() + (file.repeat ? '' : '|C'));
+  const base = textures.peek(file.name.toUpperCase() + (file.repeat ? '' : '|C'));
   if (base && base !== t && !keepData.has(base) && hasPictures(base)) {
     base.mipmaps = base.mipmaps.map(m => ({ width: m.width, height: m.height }));
     base.source = waiting(base, file);

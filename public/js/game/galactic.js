@@ -31,6 +31,7 @@ import { db, switchLanguage, categoryMask } from '../gamedata.js';
 import { loadModel, planetLighting, lighting, updateBillboards, planetClock, programSources, setPlanetTextureCap } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadTexture, capTexture } from '../dds.js';
+import { sweepSceneCaches } from '../scenecache.js';
 import { RouteBatches } from './routebatch.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { fontFamily, loadGameFonts } from '../fonts.js';
@@ -590,6 +591,7 @@ export class GalacticGame {
     }
     await this.scriptUI?.ready();
 
+    sweepSceneCaches();
     hideSplash();
     if (this.setup.restore && !this.setup.result && !this.setup.net) this.setUserPaused?.(true);
     this.bindInput();

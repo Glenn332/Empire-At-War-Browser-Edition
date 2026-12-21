@@ -1,7 +1,7 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
-import { loadALO } from './alo.js';
-import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
+import { loadALO, touchALO } from './alo.js';
+import { loadTexture, whiteTexture, blackTexture, capCopy, capClone, touchTexture, adoptTexture } from './dds.js';
 import { gfx } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
 import { effectInfo, effectLOD, selectEffectTechnique } from './fxo.js';
@@ -10,6 +10,7 @@ import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
 import { loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
+import { SceneCache, currentGeneration, registerSceneCache } from './scenecache.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
 noShadow.compareFunction = THREE.LessEqualCompare;
@@ -464,6 +465,7 @@ function makePlanetMaterial(p) {
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
       texture = name && cap ? capClone(source, cap) : source.clone();
+    ownedClones.add(texture);
     texture.userData = { ...source.userData };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
@@ -610,7 +612,39 @@ function makeShieldMaterial(p, format) {
   return m;
 }
 
-const materialCache = new Map();
+// Evict from the cache without calling m.dispose(): WebGL releases compiled programs on material.dispose(),
+// which would force shader recompilation on every scene switch. WebGPU keeps pipelines independently and frees
+// shared textures when the texture cache evicts them. Owned planet.fx clones are disposed on material eviction.
+const ownedClones = new WeakSet();
+
+function disposeOwnedClones(m) {
+  if (!m) return;
+  if (m.uniforms)
+    for (const u of Object.values(m.uniforms)) {
+      const v = u?.value;
+      if (v && ownedClones.has(v)) {
+        ownedClones.delete(v);
+        v.dispose?.();
+      }
+    }
+  const extra = extraPassMaterials.get(m);
+  if (extra) for (const em of extra) disposeOwnedClones(em);
+}
+
+const materialCache = new SceneCache('materials', { onEvict: disposeOwnedClones, staleMaxCount: 160 });
+
+function touchMaterialTextures(m) {
+  if (!m) return;
+  if (m.uniforms)
+    for (const u of Object.values(m.uniforms)) {
+      const v = u?.value;
+      if (!v?.isTexture) continue;
+      if (ownedClones.has(v)) touchTexture(v);
+      else u.value = adoptTexture(v);
+    }
+  const extra = extraPassMaterials.get(m);
+  if (extra) for (const em of extra) touchMaterialTextures(em);
+}
 export const instanceable = new WeakSet();
 export const alphaInstanceable = new WeakSet();
 export const skinBatchable = new WeakSet();
@@ -712,7 +746,10 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
           selfShadow ? 'shadowed' : ''
         ].join('|');
   let m = materialCache.get(key);
-  if (m) return m;
+  if (m) {
+    touchMaterialTextures(m);
+    return m;
+  }
   if (shader === 'meshshield.fx') {
     m = makeShieldMaterial(p, format);
     materialCache.set(key, m);
@@ -872,6 +909,7 @@ function cappedTexture(name) {
     cap = planetCap;
   if (!cap) return source;
   const texture = capClone(source, cap);
+  ownedClones.add(texture);
   texture.userData = { ...source.userData };
   const ready = Promise.resolve(source.userData.ready).then(() => {
     texture.copy(source);
@@ -1098,8 +1136,59 @@ function applyStates(m, st) {
   m.uniforms.alphaRef.value = st.ref;
 }
 
+const GEOMETRY_STALE_CAP = 256;
 const geometryCache = new WeakMap();
-const geometryByContent = new Map();
+const geoEntries = new WeakMap();
+let geoSeq = 0;
+
+function linkGeometryOwner(entry, perModel, g) {
+  for (const owner of entry.owners) {
+    const pm = owner.pm.deref();
+    if (!pm) entry.owners.delete(owner);
+    else if (pm === perModel && owner.g === g) return;
+  }
+  entry.owners.add({ pm: new WeakRef(perModel), g });
+}
+
+const geometryByContent = {
+  name: 'geometries',
+  map: new Map(),
+  get size() {
+    let n = 0;
+    for (const list of this.map.values()) n += list.length;
+    return n;
+  },
+  sweep(keepFrom = currentGeneration()) {
+    const stale = [];
+    for (const [shape, list] of this.map.entries()) {
+      for (const entry of list) {
+        if (entry.gen < keepFrom) stale.push({ shape, entry });
+      }
+    }
+    const over = stale.length - GEOMETRY_STALE_CAP;
+    if (over <= 0) return 0;
+    stale.sort((a, b) => a.entry.seq - b.entry.seq);
+    let evicted = 0;
+    for (let i = 0; i < over; i++) {
+      const { shape, entry } = stale[i];
+      const list = this.map.get(shape);
+      if (list) {
+        const idx = list.indexOf(entry);
+        if (idx >= 0) list.splice(idx, 1);
+        if (list.length === 0) this.map.delete(shape);
+      }
+      for (const owner of entry.owners) {
+        const pm = owner.pm.deref();
+        if (pm && pm.get(owner.g) === entry.geo) pm.delete(owner.g);
+      }
+      entry.owners.clear();
+      entry.geo?.dispose?.();
+      evicted++;
+    }
+    return evicted;
+  }
+};
+registerSceneCache(geometryByContent);
 const VERTEX_PARTS = ['pos', 'nrm', 'uv', 'tan', 'bin', 'col', 'skinIndex', 'skinWeight'];
 const bytesOf = a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 const sameVertices = (a, b) => VERTEX_PARTS.every(k => (!a[k] || !b[k] ? a[k] === b[k] : sameBytes(bytesOf(a[k]), bytesOf(b[k]))));
@@ -1121,19 +1210,33 @@ function makeGeometry(model, g) {
   let perModel = geometryCache.get(model);
   if (!perModel) geometryCache.set(model, (perModel = new Map()));
   let geo = perModel.get(g);
-  if (geo) return geo;
+  if (geo) {
+    const entry = geoEntries.get(geo);
+    if (entry) {
+      entry.gen = currentGeneration();
+      entry.seq = ++geoSeq;
+      linkGeometryOwner(entry, perModel, g);
+    }
+    return geo;
+  }
   const shape = g.nVerts + '|' + g.nPrims + '|' + g.stride + '|' + g.format;
   const verts = g.vertices;
   const idx = new Uint8Array(g.indices.buffer, g.indices.byteOffset, g.indices.byteLength);
-  let alike = geometryByContent.get(shape);
-  if (!alike) geometryByContent.set(shape, (alike = []));
+  let alike = geometryByContent.map.get(shape);
+  if (!alike) geometryByContent.map.set(shape, (alike = []));
   for (const c of alike)
     if (sameVertices(c.verts, verts) && sameBytes(c.idx, idx)) {
+      c.gen = currentGeneration();
+      c.seq = ++geoSeq;
+      linkGeometryOwner(c, perModel, g);
       perModel.set(g, c.geo);
       return c.geo;
     }
   geo = buildGeometry(model, g);
-  alike.push({ verts, idx, geo });
+  const entry = { verts, idx, geo, gen: currentGeneration(), seq: ++geoSeq, owners: new Set() };
+  linkGeometryOwner(entry, perModel, g);
+  alike.push(entry);
+  geoEntries.set(geo, entry);
   perModel.set(g, geo);
   return geo;
 }
@@ -1673,10 +1776,17 @@ export async function loadModel(name, opts) {
   return buildModel(data, opts);
 }
 
-const ready = new Map();
+const ready = new SceneCache('modelsReady', { staleMaxCount: 96 });
 
 export async function preloadModels(names, onProgress = () => {}) {
-  const list = [...new Set([...names].filter(Boolean).map(n => n.toUpperCase()))].filter(n => !ready.has(n));
+  const unique = [...new Set([...names].filter(Boolean).map(n => n.toUpperCase()))];
+  const list = [];
+  for (const n of unique) {
+    if (ready.has(n)) {
+      ready.touch(n);
+      touchALO(n);
+    } else list.push(n);
+  }
   let done = 0;
   await Promise.all(
     list.map(async n => {
@@ -1698,7 +1808,10 @@ function loadEffectsOf(model) {
 }
 
 export function getModelData(name) {
-  return name ? ready.get(name.toUpperCase()) || null : null;
+  if (!name) return null;
+  const key = name.toUpperCase();
+  touchALO(key);
+  return ready.get(key) || null;
 }
 
 export function flattenModel(inst) {

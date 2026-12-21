@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three/build/three.module.js';
 import { ChunkReader, fetchBinary } from './vfs.js';
+import { SceneCache } from './scenecache.js';
 
 export function parseALA(buffer) {
   const r = new ChunkReader(buffer),
@@ -75,7 +76,7 @@ export function parseALA(buffer) {
   return anim;
 }
 
-const anims = new Map();
+const anims = new SceneCache('alaAnims', { staleMaxCount: 96 });
 let known = null;
 
 export function knownAnimations(names) {
@@ -90,7 +91,7 @@ export function loadALA(name) {
     return null;
   }
   if (a === undefined) {
-    a = fetchBinary('Data/Art/Models/' + key, { keep: false }).then(buf => {
+    const p = fetchBinary('Data/Art/Models/' + key, { keep: false }).then(buf => {
       let anim = null;
       try {
         anim = buf ? parseALA(buf) : null;
@@ -98,10 +99,11 @@ export function loadALA(name) {
         console.warn('animation', key, e.message);
       }
       if (anim) anim.name = key.replace(/\.ALA$/, '');
-      anims.set(key, anim);
+      if (anims.peek(key) === p) anims.replace(key, anim);
       return anim;
     });
-    anims.set(key, a);
+    anims.set(key, p);
+    a = p;
   }
   return a;
 }

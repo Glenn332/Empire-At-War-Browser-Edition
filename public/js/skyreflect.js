@@ -52,6 +52,10 @@ export function renderSkyAtlas(renderer, sky) {
 
 export function clearSkyAtlas() {
   skyAtlas.value = black;
+  if (target) {
+    target.dispose();
+    target = null;
+  }
 }
 
 export const skyTarget = () => target;

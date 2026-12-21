@@ -20,6 +20,7 @@ import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { texturesReady } from '../dds.js';
+import { sweepSceneCaches } from '../scenecache.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation, landPop } from './land.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
@@ -1600,6 +1601,7 @@ export class LandGame {
       }
       if (this.lock) await this.startLockstep();
     }
+    sweepSceneCaches();
     if (!setup.attract) hideSplash();
     $('loading').classList.add('hidden');
     await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
