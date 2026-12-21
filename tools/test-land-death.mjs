@@ -29,6 +29,7 @@ const { animName, loadALA } = await import('../public/js/ala.js');
 const events = [];
 const effects = [];
 const locations = [];
+const survivorChecks = [];
 const game = Object.assign(Object.create(LandGame.prototype), {
   scene: new THREE.Scene(),
   setup: {},
@@ -47,7 +48,7 @@ const game = Object.assign(Object.create(LandGame.prototype), {
 const world = game.world = Object.assign(Object.create(LandWorld.prototype), {
   time: 0,
   teamColorFor: () => null,
-  spawnSurvivors() {},
+  spawnSurvivors(unit) { survivorChecks.push(unit); },
   blockWreck() {},
   viewFogged: () => false,
   onFx(name, x, y, z) {
@@ -105,7 +106,11 @@ if (!mod) {
   assert.ok(explosions[0].gone);
   await checkParticles(walker);
 
+  assert.deepEqual(survivorChecks, [walker]);
+  world.puppet = () => {};
   const heavy = await death('AT_AT_Walker', 'Damage_Normal', 'AT_AT_Walker_Death_Clone_01');
+  delete world.puppet;
+  assert.equal(survivorChecks.length, 1, 'Guests must not roll additional survivors on a replicated death');
   assert.deepEqual(effects, ['Medium_Explosion_Land']);
   const chains = () => events.filter(event => event.name === 'P_EXPLOSION_CHAIN_ATAT').length;
   advance(heavy, 16);

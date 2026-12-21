@@ -471,9 +471,9 @@ export class ShooterNet {
           Math.round((u.health / (u.maxHealth || 1)) * 100), kind];
       out.push(row);
     }
-    // Removed without dying (a script despawn, a spawner or a soldier over the cap taken off): clients drop it too.
+    // Departing transports and script removals can mark a unit dead without a death event.
     for (const [id, u] of this.byId)
-      if (u.gone && (!u.dead || u.squad?.scriptDespawned)) {
+      if (u.gone && (!u.dead || u.squad?.craft || u.squad?.scriptDespawned)) {
         this.events.push(['gone', id]);
         this.byId.delete(id);
       } else if (u.gone) this.byId.delete(id);

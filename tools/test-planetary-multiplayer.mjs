@@ -14,6 +14,23 @@ import { skirmishMaps } from '../public/js/ted.js';
 db.constants = { num: (key, fallback) => fallback };
 assert.equal(GAME_TYPES.find(mode => mode.type === 'planetary').fallback, 'Battlefront');
 assert.equal(GAME_TYPES.find(mode => mode.type === 'planetaryRTS').fallback, 'Planetary');
+// A departing landing craft disappears without a combat death. Send the removal exactly once.
+{
+  const world = { time: 1, units: [], points: [] };
+  const host = new ShooterNet({ world }, { role: 'host' });
+  host.peers.add(1);
+  host.rosterAt = Infinity;
+  const sent = [];
+  host.battle = { publish: events => sent.push(...events) };
+  host.byId.set(120, { dead: true, gone: true, squad: { craft: true } });
+  host.byId.set(121, { dead: true, gone: true, squad: {} });
+  host.hostStep();
+  world.time++;
+  host.hostStep();
+  assert.deepEqual(sent, [['gone', 120]]);
+  assert.equal(host.byId.size, 0);
+}
+
 const lists = new Map();
 const buttons = new Map();
 const dialog = {

@@ -6121,7 +6121,8 @@ export class LandWorld {
       deathType = clone || unit.type;
     unit.deathClone = clone;
     if (unit.side >= 0 && unit.squad?.type && reversedModifiers(unit.squad.type)) this.lostSources.add(unit.side + '|' + unit.squad.type.name);
-    this.spawnSurvivors(unit);
+    // Guests receive the survivors selected by the host as regular spawns.
+    if (!this.puppet) this.spawnSurvivors(unit);
     if (clone && !unit.structure && clone.bool('Death_Clone_Is_Obstacle')) this.blockWreck(unit, clone);
     if (!unit.spin) this.deathExplosion(unit, deathType.list('Death_Explosions'));
     const sound = deathType.str('Death_SFXEvent_Start_Die') || deathType.str('SFXEvent_Die');
