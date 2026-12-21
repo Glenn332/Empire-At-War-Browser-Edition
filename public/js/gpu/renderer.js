@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
-import { env, webkit, dropGPU } from './env.js';
+import { env, webkit, dropGPU, gameAdapter } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
 
 const SLOT = 256;
@@ -202,24 +202,9 @@ const _proj = new THREE.Matrix4(),
   _cam = new THREE.Vector3();
 
 export class GPURenderer {
-  static async open(wait = START_WAIT_MS, acceptAdapter = null) {
-    let late = false;
-    const within = p =>
-      Promise.race([
-        p,
-        new Promise(r =>
-          setTimeout(() => {
-            late = true;
-            r(null);
-          }, wait)
-        )
-      ]);
-    const adapter = navigator.gpu && (await within(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })));
-    if (!adapter || !adapter.features.has('texture-compression-bc')) {
-      if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
-      return null;
-    }
-    if (acceptAdapter && !acceptAdapter(adapter.info)) return null;
+  static async open(wait = START_WAIT_MS) {
+    const adapter = await gameAdapter(wait);
+    if (!adapter) return null;
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
     // The default device limit is 8192, but mods ship bigger textures (12800x12800 galaxy maps,
     // 16384x8192 planets): ask for whatever the adapter supports. Textures still over it are
@@ -228,7 +213,13 @@ export class GPURenderer {
     const maxDim = adapter.limits?.maxTextureDimension2D;
     if (maxDim > 8192) requiredLimits.maxTextureDimension2D = maxDim;
     const asked = adapter.requestDevice({ requiredFeatures, requiredLimits });
-    const device = await within(asked);
+    let timer;
+    const device = await Promise.race([
+      asked,
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(null), wait);
+      })
+    ]).finally(() => clearTimeout(timer));
     if (!device) {
       console.warn('webgpu: no device in ' + wait + ' ms');
       asked.then(
@@ -240,8 +231,8 @@ export class GPURenderer {
     return device;
   }
 
-  static async create(canvas = null, acceptAdapter = null) {
-    const device = await GPURenderer.open(START_WAIT_MS, acceptAdapter);
+  static async create(canvas = null) {
+    const device = await GPURenderer.open();
     return device ? new GPURenderer(device, canvas) : null;
   }
 

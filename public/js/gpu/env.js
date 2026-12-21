@@ -1,3 +1,5 @@
+import { inApp } from '../platform.js';
+
 export const env = { programSources: null, lighting: null, softDepth: { name: 'softDepth' }, soft: true };
 
 const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
@@ -45,6 +47,41 @@ export function wantGPU() {
     !(typeof location !== 'undefined' && /[?&]webgl(&|$)/.test(location.search)) &&
     !dropped()
   );
+}
+
+const windowsApp = () => inApp() && /Windows NT/.test(navigator.userAgent);
+
+// GCN 5 has lost the device in both the menu and Galactic Conquest on Windows.
+// Choose WebGL before requesting a device, without changing the saved settings.
+export function needsWebGL(adapterInfo) {
+  return windowsApp() && adapterInfo?.vendor === 'amd' && adapterInfo.architecture === 'gcn-5';
+}
+
+export async function gameAdapter(wait = 5000) {
+  if (!navigator.gpu) return null;
+  let timer;
+  try {
+    const adapter = await Promise.race([
+      navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }),
+      new Promise(resolve => {
+        timer = setTimeout(() => {
+          console.warn('webgpu: no adapter in ' + wait + ' ms');
+          resolve(null);
+        }, wait);
+      })
+    ]);
+    if (!adapter?.features.has('texture-compression-bc') || needsWebGL(adapter.info)) return null;
+    return adapter;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The page chooses the canvas orientation before handing it to the render worker.
+// The worker cannot see the desktop app marker on the window.
+export async function wantWorkerGPU() {
+  if (!wantGPU()) return false;
+  return !windowsApp() || !!(await gameAdapter().catch(() => null));
 }
 
 let dropping = false;

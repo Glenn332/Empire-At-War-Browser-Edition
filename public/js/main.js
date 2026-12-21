@@ -427,7 +427,7 @@ class Game {
 
     const previousRenderer = spareRenderer;
     spareRenderer = null;
-    this.renderer = await Renderer.create($('view'), previousRenderer, this.setup.attract);
+    this.renderer = await Renderer.create($('view'), previousRenderer);
     if (this.renderer.gpu) this.renderer.gpu.sceneName = this.setup.attract ? 'space menu' : 'space battle';
     window.applyGraphics(this.renderer);
     if (/[?&]gfxinfo/.test(location.search)) {
