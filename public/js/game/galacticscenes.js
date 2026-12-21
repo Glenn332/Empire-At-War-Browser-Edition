@@ -133,18 +133,19 @@ export function renderGalacticScenes(renderer, camera, main, background, midgrou
     restoreClip();
   };
   const hold = 'holdResolve' in renderer,
-    held = hold && renderer.holdResolve,
-    mids = [midground, midforeground].filter(s => s?.children.length),
-    // the plain material shader encodes to the output colour space on the screen, which would mangle premultiplied colour
-    linearOut = !renderer.outputColorSpace || renderer.outputColorSpace === THREE.LinearSRGBColorSpace,
-    layered = mids.length > 0 && linearOut && !!renderer.setRenderTarget && !renderer.getRenderTarget?.() && layerable(...mids);
-  let clearColor = null;
+    held = hold && renderer.holdResolve;
+  const drop = 'discardDepth' in renderer,
+    dropped = drop && renderer.discardDepth;
   try {
     renderer.autoClear = false;
     renderer.clear();
     // the main scene always draws last, so only its pass resolves the multisampled picture to the screen
     if (hold) renderer.holdResolve = true;
-    if (background?.children.length) distant(background);
+    if (background?.children.length) {
+      if (drop) renderer.discardDepth = true;
+      distant(background);
+      if (drop) renderer.discardDepth = dropped;
+    }
     renderer.clearDepth();
     if (layered) {
       const L = glowLayer(renderer);
@@ -159,6 +160,7 @@ export function renderGalacticScenes(renderer, camera, main, background, midgrou
       renderer.render(L.scene, L.camera);
     } else for (const scene of mids) distant(scene);
     if (hold) renderer.holdResolve = held;
+    if (drop) renderer.discardDepth = true;
     renderer.render(main, camera);
   } finally {
     if (clearColor) {
@@ -167,6 +169,7 @@ export function renderGalacticScenes(renderer, camera, main, background, midgrou
     }
     if (camera.near !== near || camera.far !== far) restoreClip();
     if (hold) renderer.holdResolve = held;
+    if (drop) renderer.discardDepth = dropped;
     renderer.autoClear = autoClear;
   }
 }
