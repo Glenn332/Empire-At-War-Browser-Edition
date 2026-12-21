@@ -138,6 +138,7 @@ export class CampaignSubscriber {
       }
       const state = this.restore(this.state, patch);
       await this.apply(state, this.state);
+      this.appliedAt = performance.now();
       this.state = state;
       this.sequence = sequence;
       this.send({ k: 'campaignAck', sequence, through: state.through });

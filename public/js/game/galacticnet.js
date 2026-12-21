@@ -493,6 +493,7 @@ export class GalacticNet {
   stop() {
     this.ticker?.stop();
     this.ticker = null;
+    this.lock.connection?.close();
     clearInterval(this.lock.pinger);
   }
 

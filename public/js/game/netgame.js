@@ -1,3 +1,4 @@
+import { monitorConnection } from './connectionquality.js';
 import { db } from '../gamedata.js';
 import { validMatchSetup } from './matchdata.js';
 import { acceptsOrder } from './netorders.js';
@@ -229,6 +230,7 @@ export class Lockstep {
 
   close() {
     this.closed = true;
+    this.connection?.close();
     this.tacticalStream?.close();
     this.game.stopBeacon?.();
     clearTimeout(this.reportTimer);
@@ -316,6 +318,7 @@ export class Lockstep {
   begin() {
     if (this.started) return;
     this.started = true;
+    if (!this.host && this.authoritative && typeof document !== 'undefined') this.connection = monitorConnection(this);
     clearInterval(this.loadedTimer);
     clearInterval(this.waitTimer);
     this.game.loadWait?.(null);
@@ -424,12 +427,18 @@ export class Lockstep {
       this.heardAt.set(from, h);
       if (m.k === 'loading') return;
     } else if (m.k === 'loading') return;
+    if (this.connection) this.connection.heard(performance.now());
     if (m.k === 'ping') {
-      this.session.send(from, { k: 'pong', t: m.t });
+      if (this.host && m.probe === true && Number.isFinite(m.t)) {
+        const reply = { k: 'pong', probe: true, t: m.t };
+        if (this.session.sendFast) this.session.sendFast(from, reply);
+        else this.session.send(from, reply);
+      } else this.session.send(from, { k: 'pong', t: m.t });
       return;
     }
     if (m.k === 'pong') {
-      if (Number.isFinite(m.t)) this.stalls.ping(from, performance.now() - m.t);
+      if (m.probe === true) this.connection?.echo(m.t, performance.now());
+      else if (Number.isFinite(m.t)) this.stalls.ping(from, performance.now() - m.t);
       return;
     }
     if (m.k === 'stallq') {

@@ -375,6 +375,35 @@ input[type='range'] {
   padding: 3px 10px;
 }
 
+#connection-quality {
+  position: fixed;
+  top: max(42px, 5.5vh, var(--portrait-bottom, 0px));
+  /* Leave the scaled production sidebar clear. */
+  right: min(6vh, 4.5vw);
+  z-index: 110;
+  pointer-events: none;
+  text-align: right;
+  font-size: clamp(13px, 1.65vh, 20px);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 1px 1px 2px #000;
+  color: var(--good);
+}
+#connection-quality span,
+#connection-quality div:not(:empty) {
+  padding: 3px 8px;
+  background: var(--glass);
+}
+#connection-quality[data-level="1"] {
+  color: var(--gold);
+}
+#connection-quality[data-level="2"],
+#connection-quality[data-level="3"] {
+  color: var(--bad);
+}
+#connection-quality div {
+  margin-top: 5px;
+  color: var(--ink);
+}
 #messages {
   /* one 1024x768 design pixel, scaled with the screen like the HUD and never below 1px */
   --unit: max(1px, min(calc(100vh / 768), calc(100vw / 1024)));
