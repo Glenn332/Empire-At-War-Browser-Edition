@@ -209,14 +209,16 @@ function publish() {
   let existing = null;
   try {
     existing = JSON.parse(
-      run('gh', ['release', 'view', name, '--json', 'isDraft', '--repo', REPO], { stdio: ['ignore', 'pipe', 'ignore'] })
+      run('gh', ['release', 'view', name, '--json', 'isDraft,body', '--repo', REPO], { stdio: ['ignore', 'pipe', 'ignore'] })
     );
   } catch {}
   if (existing && !existing.isDraft) fail(`${name} is already published`);
+  const policyLink = `[Code signing policy](https://github.com/${REPO}/blob/main/README.md#code-signing-policy)`;
+  const notes = existing?.body || feed.notes || `Version ${version}.`;
+  const notesFile = path.join(out, 'notes.md');
+  writeFileSync(notesFile, notes.includes(policyLink) ? notes : `${notes.trimEnd()}\n\n${policyLink}\n`);
   if (existing) gh('release', 'upload', name, ...files, '--clobber');
   else {
-    const notesFile = path.join(out, 'notes.md');
-    writeFileSync(notesFile, feed.notes || `Version ${version}.`);
     gh(
       'release',
       'create',
@@ -230,7 +232,7 @@ function publish() {
       notesFile
     );
   }
-  gh('release', 'edit', name, '--draft=false', '--latest');
+  gh('release', 'edit', name, '--notes-file', notesFile, '--draft=false', '--latest');
   console.log(`published https://github.com/${REPO}/releases/tag/${name}`);
 }
 

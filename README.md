@@ -153,6 +153,30 @@ Bundled libraries keep their own licenses: three.js and Fengari are MIT (`public
 `public/vendor/fengari/LICENSE`), and the FFmpeg core is GPL-2.0-or-later (`public/vendor/ffmpeg/COPYING.GPLv2`,
 source in `public/vendor/ffmpeg/SOURCE.md`).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
+
+We currently sign Windows test builds with a self-signed certificate. Production signing is pending.
+The [GitHub Actions workflow](.github/workflows/signpath-test.yml) signs the app before packaging it,
+then signs the installer and checks that it contains the same signed app.
+
+[Glenn332](https://github.com/Glenn332) is the maintainer with direct commit access, reviews outside
+contributions and is responsible for approving production signing requests.
+
+### Privacy policy
+
+The app reads game files and mods locally. It checks [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+for updates and may send Workshop item IDs to [Steam](https://store.steampowered.com/privacy_agreement/)
+to look up mod names. The nightly channel loads files from GitHub Pages.
+
+The website and app use [Google Fonts](https://policies.google.com/privacy). The website also loads
+media tools from [jsDelivr](https://www.jsdelivr.com/terms/privacy-policy).
+[Cloudflare](https://www.cloudflare.com/privacypolicy/) hosts the main website and multiplayer lobby.
+These services receive your IP address when you connect. In multiplayer, the lobby uses IP addresses
+to limit abuse and relays player names, chat and game data to other players.
+
 ## Legal
 
 This is a non-commercial fan project. It is not affiliated with or endorsed by Lucasfilm, Disney, Petroglyph or
