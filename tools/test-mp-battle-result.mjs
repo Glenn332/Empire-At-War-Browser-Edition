@@ -306,6 +306,20 @@ try {
     m.result('EMPIRE', 1, win, 0);
     assert.equal(game.applied.length, 1, 'against the AI the human side decides');
   }
+  for (const mode of ['space', 'land']) {
+    const game = fakeGame();
+    const battles = new MpBattles(game);
+    const current = battle(mode, [{ gid: '0:0', type: ship.name }]);
+    current.humans = ['REBEL'];
+    current.setup.net = { authoritative: true };
+    battles.current = current;
+    battles.result('REBEL', 1, { ...lose, mode }, 1);
+    for (let i = 0; i <= REPORT_TIMEOUT; i++) battles.tick();
+    assert.equal(game.applied.length, 0, 'a guest cannot decide casualties even after a timeout');
+    battles.result('EMPIRE', 1, { ...win, mode }, 0);
+    battles.result('EMPIRE', 1, { ...win, mode }, 0);
+    assert.equal(game.applied.length, 1, 'a spectating host commits the outcome once');
+  }
   {
     const game = fakeGame(),
       m = new MpBattles(game);

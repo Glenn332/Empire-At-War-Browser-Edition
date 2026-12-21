@@ -17,6 +17,8 @@ const EXT = '.swrsave';
 const r1 = v => Math.round(v * 10) / 10;
 
 export async function snapshotNow(game, name = '') {
+  if (game.lock?.tacticalStream && !game.lock.host)
+    return withMultiplayer(game, await game.lock.tacticalStream.requestSave(name));
   if (game.galactic && game.net?.lock?.campaignStream?.requestSave)
     return game.net.lock.campaignStream.requestSave(name);
   if (game.tacticalCinematics?.on) game.tacticalCinematics.endMode();

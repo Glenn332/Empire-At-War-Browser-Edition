@@ -7,6 +7,7 @@ import { stateHash } from './netgame.js';
 import { TroopBay } from './troopbay.js';
 import { loadModel, lighting, planetLighting } from '../model.js';
 import { drawMap } from './spacemenus.js';
+import { orbitalView } from './spaceauthority.js';
 import { HyperView } from './orbithyper.js';
 
-window.orbitalSpace = { THREE, db, orderMove, execute, stateHash, TroopBay, loadModel, lighting, planetLighting, drawMap, HyperView };
+window.orbitalSpace = { orbitalView, THREE, db, orderMove, execute, stateHash, TroopBay, loadModel, lighting, planetLighting, drawMap, HyperView };

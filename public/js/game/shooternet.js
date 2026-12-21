@@ -1008,7 +1008,7 @@ export class ShooterNet {
       u.y = ny;
       u.z = a.z + (b.z - a.z) * Math.min(k, 1);
       u.heading = a.h + dh * Math.min(k, 1);
-      if (u.maxHealth > 0) u.health = (u.maxHealth * (k < 0.5 ? a.hp : b.hp)) / 100;
+      if (u.maxHealth > 0 && !this.game.remoteBattle) u.health = (u.maxHealth * (k < 0.5 ? a.hp : b.hp)) / 100;
       const kind = k < 0.5 ? a.kind : b.kind;
       if (kind !== T.kind) {
         T.kind = kind;

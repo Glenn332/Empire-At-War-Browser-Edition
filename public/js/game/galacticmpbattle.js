@@ -328,7 +328,7 @@ export class MpBattles {
     } else if (b.local) {
       // A co-op side has a combined display name. Keep the individual host name for pause notices.
       const hostName = game.setup.players.find(player => player.human && player.peer === 0)?.name;
-      b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
+      b.setup.net = { authoritative: true, session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
     }
   }
 
@@ -443,7 +443,8 @@ export class MpBattles {
     if (!b || b.sent) return;
     b.sent = true;
     const battleNet = b.setup.net;
-    if (b.spectator && battleNet) {
+    if (battleNet?.authoritative && battleNet.me !== 0) return this.waitForOutcome(b);
+    if (b.spectator && battleNet && !battleNet.authoritative) {
       // The battle clock waits for acknowledgments from spectators too. Release just this
       // battle seat before unloading its page. Only the fighting sides send outcomes.
       if (battleNet.me !== 0) battleNet.session.send(0, { k: 'spectatorDone' });
@@ -478,8 +479,8 @@ export class MpBattles {
       b = this.current;
     if (!b || b.id !== id || b.done) return;
     const peer = game.setup.players?.[pid]?.peer;
-    // a Battlefront battle runs on the host alone: only its report counts
-    const hostRun = !!(b.setup?.shooter || b.setup?.spaceShooter);
+    // A spectator can host the simulation. Only the authority can commit casualties.
+    const hostRun = !!(b.setup?.net?.authoritative || b.setup?.shooter || b.setup?.spaceShooter);
     if (hostRun ? peer !== 0 : !b.humans.some(f => key(f) === key(faction))) return;
     let v = null;
     try {

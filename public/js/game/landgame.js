@@ -381,6 +381,7 @@ export class LandGame {
     this.over = false;
     this.landBattle = true;
     this.netRole = setup.shooterNet?.role || null;
+    this.remoteBattle = !!setup.net && setup.net.me !== 0;
     this.speed = setup.net || setup.benchmark || setup.attract ? 1 : tacticalSpeed();
     this.tacticalWinner = undefined;
     if (setup.net) {
@@ -817,11 +818,13 @@ export class LandGame {
   }
 
   async startLockstep() {
+    const { networkLand } = await import('./landauthority.js');
+    networkLand(this);
     this.progress('Waiting for the other players', 1);
     await this.lock.ready();
     const planetary = this.orbitalRTS;
     if (this.lock.spaceUnavailable) planetary?.fail();
-    else if (planetary) planetary.companies.connect(planetary.drops);
+    else if (planetary && !this.remoteBattle) planetary.companies.connect(planetary.drops);
     if (globalThis.autofireDefault && !this.spectator) {
       this.command({ c: 'autofire', on: true });
       planetary?.space?.command({ c: 'autofire', on: true });
@@ -842,6 +845,10 @@ export class LandGame {
   lockFrame(real) {
     if (this.orbitalRTS && !this.begun) return;
     const lock = this.lock;
+    if (lock.tacticalStream && !lock.host) {
+      lock.tacticalStream.view.frame(real);
+      return;
+    }
     const behind = lock.behind();
     if (this.paused) this.owed = 0;
     this.owed = Math.min((this.owed || 0) + (this.paused ? 0 : real * this.speed), (4 + behind * TURN) * LAND_TICK);
@@ -890,6 +897,7 @@ export class LandGame {
           this.scripts?.host.updateStory(LAND_TICK);
         } else if (planetary.gc) this.stepEnd(LAND_TICK);
         lock.stepped();
+        lock.tacticalStream?.publish();
         this.owed -= LAND_TICK;
         await nextTask();
       }
@@ -1518,7 +1526,7 @@ export class LandGame {
         });
       };
     this.world.poseCache = !this.noBatch && !q.has('nocache');
-    if (!q.has('noscripts')) {
+    if (!this.remoteBattle && !q.has('noscripts')) {
       this.scripts = await LandScripts.create(this).catch(() => null);
       if (this.scripts && !setup.net) this.scripts.host.budgetMs = 4;
       this.savedScripts = this.scripts && this.loadedLand && setup.restore?.battle?.scripts;
@@ -1553,7 +1561,7 @@ export class LandGame {
     await this.audio.useAudioMode?.('Land');
     this.audio.heightAt = (x, y) => heightAt(this.terrain, x, y);
     startLandSetup(this, save);
-    await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts });
+    if (!this.remoteBattle) await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts });
     if (this.savedScripts) {
       try {
         restoreBattleScripts(this, this.savedScripts, null, this.savedThing(this.loadedLand));
@@ -5236,7 +5244,8 @@ export class LandGame {
     if (ev && this.audio.setPlaylist) this.audio.setPlaylist(ev.list('Files'), true, true);
     if (this.scripts) this.scripts.view.onEvent('gameover', {});
     const finish = () => {
-      if (this.invasionBook)
+      if (this.invasionBook && this.remoteBattle) this.campaignOutcome = {};
+      else if (this.invasionBook)
         this.campaignOutcome = landInvasionResult(
           this.world,
           this.invasionBook,
@@ -5250,7 +5259,7 @@ export class LandGame {
       if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
-      if (this.campaignOutcome && this.orbitalOutcome) this.campaignOutcome = this.orbitalOutcome(this.campaignOutcome);
+      if (this.campaignOutcome && this.orbitalOutcome && !this.remoteBattle) this.campaignOutcome = this.orbitalOutcome(this.campaignOutcome);
       if (ownEnd) {
         this.over = true;
         if (this.netRole === 'host' && this.campaignOutcome && mpBattleParent())

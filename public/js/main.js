@@ -340,8 +340,10 @@ class Game {
     Game.loading = this;
     await this.showLoading(map);
     const spaceShooter = spaceShooterWanted(this.setup);
-    this.workerMode = this.wantsWorker() && !spaceShooter;
-    if (this.workerMode && this.setup.campaign) {
+    const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
+    this.workerMode = networkBattle || (this.wantsWorker() && !spaceShooter);
+    const remoteBattle = networkBattle && this.setup.net.me !== 0;
+    if (this.workerMode && this.setup.campaign && !remoteBattle) {
       const { prepareBattleWorker } = await import('./game/spacemirror.js');
       prepareBattleWorker(this);
     }
@@ -792,7 +794,7 @@ class Game {
     }
     if (this.workerMode) {
       const { SpaceMirror } = await import('./game/spacemirror.js');
-      this.mirror = new SpaceMirror(this, this.loadedSave);
+      this.mirror = remoteBattle ? SpaceMirror.headless(this) : new SpaceMirror(this, this.loadedSave);
       progress('Preparing the battle', 1);
       await this.mirror.whenReady;
     }
@@ -2254,6 +2256,10 @@ class Game {
       return;
     }
     this.lock = new Lockstep(this, this.setup.net);
+    if (this.mirror) {
+      const { networkSpace } = await import('./game/spaceauthority.js');
+      networkSpace(this);
+    }
     progress('Waiting for the other players', 1);
     await this.lock.ready();
     if (window.autofireDefault) this.command({ c: 'autofire', on: true });

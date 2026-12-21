@@ -72,6 +72,7 @@ export class SpaceMirror {
     this.worker.onmessage = e => {
       const m = e.data;
       if (m.k === 'ready') {
+        this.initialIds = m.ids;
         for (const [wid, pid] of m.ids) {
           const x = page.get(pid);
           if (x) this.match(wid, x);
@@ -107,7 +108,10 @@ export class SpaceMirror {
         this.saves.delete('r' + m.id);
         s?.res(m);
       } else if (m.k === 'replayed') game.replayFinished?.(m);
-      else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
+      else if (m.k === 'result') {
+        if (game.lock?.tacticalStream) game.lock.tacticalStream.feedback(m.pid, m.cmd, { why: m.why });
+        else game.commandResult(m.cmd, { why: m.why });
+      }
       else if (m.k === 'vfs') answerWorkerFile(this.worker, m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
@@ -143,7 +147,7 @@ export class SpaceMirror {
       this.onFail = rej;
     });
     game.execute = (pid, cmd) => {
-      this.pending.push([pid, this.ours(cmd)]);
+      this.pending.push([pid, game.lock?.tacticalStream ? cmd : this.ours(cmd)]);
       return {};
     };
     game.hashState = () => {
@@ -276,6 +280,10 @@ export class SpaceMirror {
   frame(real = 0) {
     const g = this.game;
     if (!this.ready) return;
+    if (g.lock?.tacticalStream && !g.lock.host) {
+      if (this.lastAt) g.present(Math.min(1, (performance.now() - this.lastAt) / (1000 / 15)));
+      return;
+    }
     if (g.lock) this.lockFrame(real);
     else {
       const pace = (g.paused || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
@@ -435,6 +443,7 @@ export class SpaceMirror {
     const lock = this.game.lock,
       flight = this.flights.shift();
     if (!flight) return;
+    lock.tacticalStream?.step(m);
     this.answeredAt = performance.now();
     if (m.hash !== undefined && flight.hashTurn >= 0) {
       lock.hashes.set(flight.hashTurn, m.hash);

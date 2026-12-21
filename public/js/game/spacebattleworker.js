@@ -560,7 +560,7 @@ async function run(m) {
         console.error('space worker: command', cmd, e);
         continue;
       }
-      if (r.why && player === w.viewer) postMessage({ k: 'result', cmd, why: r.why });
+      if (r.why && (m.net || player === w.viewer)) postMessage({ k: 'result', pid, cmd, why: r.why });
     }
     const simFrom = performance.now();
     guard(said, 'the battle step', () => {

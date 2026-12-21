@@ -223,8 +223,13 @@ export class Lockstep {
     this.session.broadcast({ ...m, e: this.epoch });
   }
 
+  get authoritative() {
+    return !!(this.campaignStream || this.tacticalStream);
+  }
+
   close() {
     this.closed = true;
+    this.tacticalStream?.close();
     this.game.stopBeacon?.();
     clearTimeout(this.reportTimer);
     this.onMessage?.();
@@ -364,6 +369,7 @@ export class Lockstep {
   // The host runs its own order from a JSON copy, exactly as its peers get it over the wire. That also keeps the order
   // log from holding objects made in a battle window that has closed: any one of them keeps that whole window alive.
   command(command) {
+    if (this.tacticalStream?.view.order) command = this.tacticalStream.view.order(command);
     if (!this.host) return this.tx(0, { k: 'cmd', cmd: command });
     const copy = wireCopy(command);
     if (acceptsOrder(this, this.hostPlayer, copy)) this.collected.push([this.hostPlayer, copy]);
@@ -448,6 +454,10 @@ export class Lockstep {
       return;
     }
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
+    if (this.tacticalStream && m.k.startsWith('battle')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.tacticalStream.receive(from, m);
+      return;
+    }
     if (this.campaignStream && m.k.startsWith('campaign')) {
       if (m.e === this.epoch && !this.gone.has(from)) this.campaignStream.receive(from, m);
       return;
@@ -474,14 +484,14 @@ export class Lockstep {
         }
       } else if (m.k === 'chat' && this.chatId(from) !== undefined && (this.chatGate ||= rateGate(CHAT_BURST, CHAT_RATE))(from))
         this.chat(this.chatId(from), m.text, !!m.team);
-      else if (m.k === 'ack' && !this.campaignStream) {
+      else if (m.k === 'ack' && !this.authoritative) {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
         if (!Number.isInteger(m.n) || m.n > this.issued || m.n < (this.ackOf.get(from) ?? -1)) return;
         this.ackOf.set(from, m.n);
         if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h, m.battle);
       }
     } else {
-      if (m.k === 'turn') {
+      if (m.k === 'turn' && !this.authoritative) {
         if (this.turns.size < TURNS_AHEAD && !this.turns.has(m.n) && turnShape(m, Math.floor(this.tick / TURN), this))
           this.turns.set(m.n, m.cmds);
       }
@@ -496,7 +506,7 @@ export class Lockstep {
         this.showWait();
       }
       else if (m.k === 'desync') this.desync(m.n, !!m.alone);
-      else if (m.k === 'resume' && !this.campaignStream) this.lift(m.n);
+      else if (m.k === 'resume' && !this.authoritative) this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);
     }
   }
@@ -656,7 +666,7 @@ export class Lockstep {
   }
 
   waitingFor() {
-    if (this.campaignStream) return [];
+    if (this.authoritative) return [];
     if (!this.host) return [this.player(this.hostPlayer)?.name || 'the host'];
     const n = Math.floor(this.tick / TURN);
     return this.peers
@@ -917,7 +927,7 @@ export class Lockstep {
   }
 
   step() {
-    if (!this.started || (this.campaignStream && !this.host)) return false;
+    if (!this.started || (this.authoritative && !this.host)) return false;
     const n = Math.floor(this.tick / TURN);
     if (this.tick % TURN === 0 && !this.turnBegun) {
       if (this.resyncing) {
@@ -938,7 +948,7 @@ export class Lockstep {
         return false;
       }
       if (this.host) {
-        const late = this.campaignStream ? [] : this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
+        const late = this.authoritative ? [] : this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
         if (late.length) {
           this.blocked = 'waiting for ' + late.map(p => this.player(this.playerOf.get(p))?.name || 'a player').join(', ');
           return false;
@@ -948,7 +958,7 @@ export class Lockstep {
             cmds = this.collected.splice(0);
           this.turnUsage.clear();
           this.turns.set(t, cmds);
-          if (!this.campaignStream) this.bc({ k: 'turn', n: t, cmds });
+          if (!this.authoritative) this.bc({ k: 'turn', n: t, cmds });
         }
       }
       const cmds = this.turns.get(n);
@@ -958,7 +968,7 @@ export class Lockstep {
       }
       this.turns.delete(n);
       this.turnBegun = true;
-      if (n % HASH_EVERY === 0) {
+      if (!this.tacticalStream && n % HASH_EVERY === 0) {
         const keep = { n, ids: [], hs: [] };
         if (this.galactic) {
           const battles = this.game.mpBattles;
@@ -1016,7 +1026,8 @@ export class Lockstep {
           console.error('[lockstep] command', cmd, e);
           continue;
         }
-        if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
+        if (this.tacticalStream) this.tacticalStream.feedback(pid, cmd, r);
+        else if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
         else this.campaignStream?.commandResult(pid, cmd, r);
       }
     }
