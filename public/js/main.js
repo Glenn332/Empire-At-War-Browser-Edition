@@ -102,6 +102,7 @@ import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
 import { placeCampaignBattle, campaignIntro, giveEntryMarkersToAttacker } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
+import { preloadBudget, ensureArtState, restoreEntityTypes } from './game/artpreload.js';
 import { openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
 import { showRetreatLine } from './game/retreat.js';
@@ -353,13 +354,18 @@ class Game {
         ...cb.defender.units.map(u => u.type)
       ]) {
         const t = db.type(n);
-        if (t) modelsForType(t, factions, names, seen, null);
+        if (t) modelsForType(t, factions, names, seen, later);
       }
     if (cb)
       for (const t of await storyTypes(
         [...(cb.storyPlots || []).map(p => p.name), this.setup.tacticalStoryPlot, 'SANDBOX_STANDARD.XML'].filter(Boolean)
       ))
-        modelsForType(t, factions, names, seen, null);
+        modelsForType(t, factions, names, seen, later);
+    if (this.setup.restore)
+      for (const n of restoreEntityTypes(this.setup.restore)) {
+        const t = db.type(n);
+        if (t) modelsForType(t, factions, names, seen, later);
+      }
     if (!this.setup.attract && !this.setup.campaign && !bare)
       for (const f of factions)
         for (const k of ['Standalone_Space_Maps_Special_Weapon_A', 'Standalone_Space_Maps_Special_Weapon_B']) {
@@ -434,7 +440,12 @@ class Game {
     await this.renderer.shotModels.prepareSpace(seen);
     if (warm) await this.warmUp(names).catch(e => console.warn('warm-up', e));
     const cap = +query.get('preload');
-    const budget = cap > 0 && !this.setup.net ? cap * 1048576 : this.setup.attract ? 256 * 1048576 : Infinity;
+    const budget = preloadBudget({
+      capMB: cap,
+      net: !!this.setup.net,
+      attract: !!this.setup.attract,
+      benchmark: !!this.setup.benchmark
+    });
     if (this.setup.benchmark) {
       this.benchFleets = new Map(factions.map(f => [f, benchFleet(f, this.setup.benchPads)]));
       const want = new Set();
@@ -449,6 +460,8 @@ class Game {
         }
       later.splice(0, later.length, ...later.filter(t => want.has(t)));
     }
+    // a type something else already walked has its models loaded with the rest, even if a station can also build it
+    later.splice(0, later.length, ...later.filter(t => !seen.has(t)));
     this.artState = new Map();
     for (const t of later) this.artState.set(t, 'later');
     const total = later.length;
@@ -1133,20 +1146,9 @@ class Game {
   }
 
   artFor(type) {
-    if (!this.artState) return null;
-    const st = this.artState.get(type);
-    if (st === 'here') return null;
-    if (st && st !== 'later') return st;
-    if (st === undefined) {
-      const names = modelsForType(type, this.artFactions, new Set(), new Set()),
-        ownModel = type.str('Space_Model_Name');
-      // a name another type's load has claimed may still be on its way: the type's own model has to be here
-      if ([...names].every(n => !n || this.artNames.has(n)) && (!ownModel || getModelData(ownModel))) {
-        this.artState.set(type, 'here');
-        return null;
-      }
-      this.artState.set(type, 'later');
-    }
+    const st = ensureArtState(this.artState, type, { factions: this.artFactions, modelsForType });
+    if (!st || st === 'here') return null;
+    if (st !== 'later') return st;
     this.bring(type, true);
     if (this.stepsLockstep()) (this.artHolds ||= new Set()).add(type);
     return this.artState.get(type);
@@ -1184,12 +1186,14 @@ class Game {
   }
 
   bring(type, held = false) {
-    if ((this.lock && !held) || !this.artState || this.artState.get(type) !== 'later') return;
+    if ((this.lock && !held) || !this.artState || !type) return;
+    if (ensureArtState(this.artState, type, { factions: this.artFactions, modelsForType }) !== 'later') return;
     const job = (this.artQueue || Promise.resolve())
-      .then(() => this.fetchArt([type], true))
+      // a battle can end while its art streams: endGame lets go of everything the game holds
+      .then(() => (this.ended ? null : this.fetchArt([type], true)))
       .catch(e => console.warn('art', type.name, e))
       .then(() => {
-        this.artState.set(type, 'here');
+        this.artState?.set(type, 'here');
       });
     this.artState.set(type, job);
     this.artQueue = job;

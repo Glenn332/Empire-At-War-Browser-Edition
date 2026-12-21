@@ -1701,6 +1701,11 @@ export function getModelData(name) {
   return name ? ready.get(name.toUpperCase()) || null : null;
 }
 
+// A model whose load has finished, whether it gave a mesh, a particle effect or nothing.
+export function modelSettled(name) {
+  return !!name && ready.has(name.toUpperCase());
+}
+
 export function flattenModel(inst) {
   if (inst.billboards.length) return null;
   inst.root.updateWorldMatrix(true, true);
