@@ -14,7 +14,7 @@ const effects = new Set([
     'tacticalReplacement superweaponHUDReset superweaponMusic superweaponTargetGone campaignWinner campaignFinished ' +
     'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive').split(' ').map(name => 'game.' + name)
 ]);
-const allowed = event => Array.isArray(event) && Array.isArray(event[2]) && effects.has(event[0] + '.' + event[1]);
+export const allowed = event => Array.isArray(event) && Array.isArray(event[2]) && effects.has(event[0] + '.' + event[1]);
 
 function mergeRows(cache, rows, width) {
   for (let offset = 0; offset < rows.length; offset += width) {

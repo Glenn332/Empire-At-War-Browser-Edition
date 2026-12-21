@@ -866,6 +866,7 @@ class Game {
     this.over = true;
     clearInterval(this.attractCycle);
     this.missTicker?.stop();
+    this.spaceNet?.dispose();
     if (!this.planetaryHost) this.lock?.close();
     if (this.mirror?.worker) this.mirror.stop();
     this.world?.paths?.stop?.();

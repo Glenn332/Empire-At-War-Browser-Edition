@@ -60,7 +60,8 @@ export function monitorConnection(lock) {
     const now = performance.now();
     // A campaign stays mounted underneath its battle. Only the visible
     // session should issue probes and warnings.
-    if (!subscriber?.sequence || document.hidden || game.mpBattles?.current?.frame || lock.resyncing) {
+    const covered = globalThis.orbitalHidden || game.shooter?.link?.spaceShown || game.mpBattles?.current?.frame;
+    if (!subscriber?.sequence || document.hidden || covered || lock.resyncing) {
       panel.hidden = true;
       quality = null;
       return;

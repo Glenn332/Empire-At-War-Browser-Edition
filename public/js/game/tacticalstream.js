@@ -116,8 +116,9 @@ export class TacticalStream {
       // Keep one frame in transit and one awaiting acknowledgement. Capture
       // the newest pose when a slot opens instead of queuing stale movement.
       if (!connection || !publisher.ready(peer, now)) return false;
-      return connection.sequence - connection.acknowledged < 2 || connection.refresh ||
-        now - connection.lastAck >= 5000;
+      if (connection.sequence - connection.acknowledged < 2) return true;
+      if (now - connection.lastAck >= 5000) connection.refresh = true;
+      return connection.refresh;
     });
     if (!ready.length) return;
     const snapshot = this.view.capture();
@@ -141,7 +142,9 @@ export class TacticalStream {
     for (const peer of ready) {
       const acknowledged = publisher.connections.get(peer).delivered || 0;
       const events = this.events.filter(([id]) => id > acknowledged);
-      publisher.publish(peer, { common, events, through: this.sequence }, now, difference).catch(console.error);
+      const personal = this.view.forPeer?.(peer, snapshot);
+      const shared = personal ? { ...common, snapshot: personal } : common;
+      publisher.publish(peer, { common: shared, events, through: this.sequence }, now, difference).catch(console.error);
     }
   }
 
@@ -153,6 +156,7 @@ export class TacticalStream {
     if (lock.closed) return;
     this.sequence = through;
     lock.tick = common.tick;
+    if (!lock.applyPause) return;
     lock.game.speed = common.speed;
     if (!!lock.game.userPaused !== common.paused) lock.applyPause(common.paused);
   }

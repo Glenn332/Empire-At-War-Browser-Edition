@@ -325,6 +325,12 @@ try {
       m = new MpBattles(game);
     const b = battle('land', [{ gid: '0:0', type: ship.name }]);
     b.setup.shooter = true;
+    const guest = new MpBattles(game);
+    guest.current = { ...b, setup: { ...b.setup, shooterNet: { role: 'client' } } };
+    let waiting = false;
+    guest.waitForOutcome = () => { waiting = true; };
+    guest.returned(lose);
+    assert.equal(waiting, true, 'Battlefront guests wait for the host instead of reporting local losses');
     m.current = b;
     m.result('REBEL', 1, { ...lose, mode: 'land' }, 1);
     assert.equal(game.applied.length, 0, 'shooter battles take only the host report');

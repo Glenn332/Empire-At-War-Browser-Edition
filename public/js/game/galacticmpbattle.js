@@ -443,7 +443,8 @@ export class MpBattles {
     if (!b || b.sent) return;
     b.sent = true;
     const battleNet = b.setup.net;
-    if (battleNet?.authoritative && battleNet.me !== 0) return this.waitForOutcome(b);
+    if (b.setup.shooterNet?.role === 'client' || (battleNet?.authoritative && battleNet.me !== 0))
+      return this.waitForOutcome(b);
     if (b.spectator && battleNet && !battleNet.authoritative) {
       // The battle clock waits for acknowledgments from spectators too. Release just this
       // battle seat before unloading its page. Only the fighting sides send outcomes.

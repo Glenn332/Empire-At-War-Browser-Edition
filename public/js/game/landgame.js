@@ -428,6 +428,7 @@ export class LandGame {
     this.life.abort();
     this.setupLabel?.remove();
     this.missTicker?.stop();
+    this.shooterNet?.battle?.close();
     this.lock?.close();
     this.cine?.stop?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();

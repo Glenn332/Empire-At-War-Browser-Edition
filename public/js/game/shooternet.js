@@ -1,3 +1,4 @@
+import { BattlefrontStream } from './battlefrontstream.js';
 import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { mapOrder } from './orbitalorders.js';
 import { NetSession, cleanName } from '../net.js';
@@ -14,7 +15,6 @@ import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './h
 const SNAP = { every: 1 / 15, delay: 0.15, most: 0.35, spare: 0.06, ease: 0.02, keep: 12, drift: 0.5, ahead: 0.2, window: 2, slowest: 0.5, fastest: 1.2, blend: 0.5, settle: 0.25, snap: 30 },
   SEND = { every: 1 / 20, wait: 5 },
   ROSTER = { every: 1 },
-  KEY = { every: 1 },
   READY = { every: 2 },
   MATCH = 4,
   Q = 4;
@@ -32,7 +32,7 @@ export class ShooterNet {
     this.next = 1;
     this.peers = new Set();
     this.mapReadyAt = new Map();
-    this.sent = new Map();
+    this.rosterState = {};
     this.events = [];
     this.snapAt = 0;
     this.track = new Map();
@@ -52,6 +52,23 @@ export class ShooterNet {
 
   async start() {
     const S = (this.session = this.cfg.session || new NetSession());
+    this.battle = new BattlefrontStream(this, {
+      available: () => !!this.latest,
+      capture: () => this.latest,
+      forPeer: (peer, snapshot) => {
+        const defender = this.productionState && this.game.players[this.world.planetaryDefender];
+        if (defender && (defender.peer === peer || defender.peers?.includes(peer)))
+          return { ...snapshot, production: this.productionState };
+      },
+      apply: async (snapshot, events) => {
+        await this.loadingRoster;
+        for (const event of events) {
+          if (event[0] === 'sp') await this.spawnRec(event[1]);
+          else this.event(event, snapshot.t);
+        }
+        this.snapshot(snapshot);
+      }
+    });
     if (this.role === 'host') {
       if (!this.cfg.session)
         await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
@@ -59,7 +76,7 @@ export class ShooterNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, m) => this.hostMessage(from, m));
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.hostMessage(from, message); });
       S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
       S.on('leave', p => {
         this.peers.delete(p);
@@ -72,7 +89,7 @@ export class ShooterNet {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => {
-        if (from === 0 || m?.k !== 'sh-map-result') this.clientMessage(m);
+        if (!this.battle.receive(from, m)) this.clientMessage(m);
       });
       S.on('closed', () => {
         const g = this.game;
@@ -227,7 +244,7 @@ export class ShooterNet {
       const sky = this.game.shooter?.sky?.space;
       this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.shooter?.craterList() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
       this.peers.add(from);
-      for (const id of this.byId.keys()) this.sent.delete(id);
+      this.battle.connect(from);
     }
   }
 
@@ -438,22 +455,21 @@ export class ShooterNet {
       ending = this.game.over && !this.endSent;
     if (!this.peers.size || (w.time < this.snapAt && !ending)) return;
     this.snapAt = w.time + SNAP.every;
-    const full = w.time >= (this.keyAt || 0),
-      out = [],
-      hid = [];
-    if (full) this.keyAt = w.time + KEY.every;
+    const out = [], hid = [];
     for (const u of w.units) {
-      if (u.dead || u.gone || !this.ids.has(u)) continue;
+      if (u.dead || u.gone) continue;
+      // Landing craft enter directly through the transport queue.
+      if (!this.ids.has(u) && u.squad?.craft) {
+        const craft = this.squadRec(u.squad, u.type.name);
+        if (craft) this.events.push(['sp', craft]);
+      }
+      if (!this.ids.has(u)) continue;
       if (u.inside || (u.holder && u.holder.visible === false && u !== this.game.shooter?.body)) hid.push(this.ids.get(u));
       const id = this.ids.get(u),
         kind = u.animKind === '~' ? '~' + (u.onceKind || '') + '|' + (u.once || '') : u.animKind || '',
-        e = [id, Math.round(u.x * Q), Math.round(u.y * Q), Math.round(u.z * Q), Math.round(u.heading * 100), Math.round((u.health / (u.maxHealth || 1)) * 100)],
-        was = this.sent.get(id);
-      if (!full && was && was[1] === e[1] && was[2] === e[2] && was[3] === e[3] && was[4] === e[4] && was[5] === e[5] && was.kind === kind) continue;
-      if (full || !was || was.kind !== kind) e.push(kind);
-      e.kind = kind;
-      this.sent.set(id, e);
-      out.push(e);
+        row = [id, Math.round(u.x * Q), Math.round(u.y * Q), Math.round(u.z * Q), Math.round(u.heading * 100),
+          Math.round((u.health / (u.maxHealth || 1)) * 100), kind];
+      out.push(row);
     }
     // Removed without dying (a script despawn, a spawner or a soldier over the cap taken off): clients drop it too.
     for (const [id, u] of this.byId)
@@ -469,39 +485,26 @@ export class ShooterNet {
     }
     const ori = [];
     for (const u of w.units) if (u.flies && !u.dead && u.netRoll !== undefined && this.ids.has(u)) ori.push([this.ids.get(u), Math.round(u.netRoll * 100), Math.round(u.netTilt * 100)]);
-    const ev = this.events.splice(0),
-      msg = { k: 'sh-s', t: w.time, u: out, p: this.pointsRec(), ...(ori.length ? { o: ori } : {}) },
-      hk = hid.join();
-    if (ev.length) for (const p of this.peers) this.session.send(p, { k: 'sh-e', t: w.time, e: ev });
-    if (hk !== this.hidSent || w.time >= (this.hidAt || 0)) {
-      this.hidSent = hk;
-      this.hidAt = w.time + ROSTER.every;
-      msg.h = hid;
-    }
+    const msg = { t: w.time, u: out, p: this.pointsRec(), o: ori, h: hid };
     if (sh?.tickets) {
       msg.T = sh.tickets.slice();
       msg.TS = sh.ticketStart;
     }
-    let production;
     if (w.time >= this.rosterAt) {
       this.rosterAt = w.time + ROSTER.every;
-      msg.pl = this.playerRows();
-      if (sh) msg.fv = sh.freeRideIds();
+      const roster = (this.rosterState = { pl: this.playerRows() });
+      if (sh) roster.fv = sh.freeRideIds();
       if (w.planetary) {
-        msg.withdrawing = this.game.landRetreat?.active?.player ?? -1;
-        production = productionMenu(w, w.planetaryDefender);
+        roster.withdrawing = this.game.landRetreat?.active?.player ?? -1;
+        this.productionState = productionMenu(w, w.planetaryDefender);
       }
       const cl = sh?.netClassRows();
-      if (cl) msg.cl = cl;
+      if (cl) roster.cl = cl;
       const dm = sh?.netDummyRows();
-      if (dm) msg.dm = dm;
+      if (dm) roster.dm = dm;
     }
-    for (const peer of this.peers) {
-      const defender = production && g.players[w.planetaryDefender];
-      const snapshot = defender && (defender.peer === peer || defender.peers?.includes(peer)) ? { ...msg, production } : msg;
-      if (this.session.sendFast) this.session.sendFast(peer, snapshot);
-      else this.session.send(peer, snapshot);
-    }
+    this.latest = { ...msg, ...this.rosterState };
+    this.battle.publish(this.events.splice(0));
   }
 
   hookClient() {
@@ -542,9 +545,7 @@ export class ShooterNet {
   clientMessage(m) {
     if (!m || typeof m.k !== 'string') return;
     if (m.k === 'sh-map-result' && this.mapRequest?.request === m.r) this.mapRequest?.finish(m.result);
-    else if (m.k === 'sh-all') this.roster(m);
-    else if (m.k === 'sh-s') this.snapshot(m);
-    else if (m.k === 'sh-e' && Array.isArray(m.e)) for (const ev of m.e) this.event(ev, +m.t || this.hostT);
+    else if (m.k === 'sh-all') this.loadingRoster = this.roster(m);
     else if (m.k === 'sh-you' && this.wantYou && this.wantYou.r === m.r) {
       this.wantYou.seat = String(m.seat || '');
       this.wantYou.id = +m.id || 0;
@@ -830,7 +831,6 @@ export class ShooterNet {
     else if (ev[0] === 'skyh') this.game.shooter?.sky?.space?.hostHash(+ev[1], +ev[2]);
     else if (ev[0] === 'wp') this.wreckPose(String(ev[1]), ev.slice(2).map(Number));
     else if (ev[0] === 'wv') this.thrown(+ev[1], ev.slice(2).map(Number));
-    else if (ev[0] === 'sp') this.spawnRec(ev[1]);
     else if (ev[0] === 'shut') this.game.shooter?.waves?.visual(ev);
     else if (ev[0] === 'seat') this.game.shooter?.waves?.netSeats(+ev[1], ev[2]);
     else if (ev[0] === 'stand') this.game.shooter?.waves?.netStand(+ev[1], String(ev[2]));
@@ -929,12 +929,20 @@ export class ShooterNet {
     const lead = sh.rideQ ? sh.rideQ.members.find(m => !m.dead) : null;
     if (lead) {
       const A = lead.pilot === sh.A ? sh.A : null;
-      this.session.send(0, { k: 'sh-me', t: +(performance.now() / 1000).toFixed(3), id: this.ids.get(lead) || 0, x: Math.round(lead.x * 10) / 10, y: Math.round(lead.y * 10) / 10, z: Math.round(lead.z * 10) / 10, h: Math.round(lead.heading * 100) / 100, a: lead.animKind === '~' ? '' : lead.animKind || '', ...(A ? { r: Math.round((A.roll || 0) * 100) / 100, p: Math.round((A.tilt || 0) * 100) / 100 } : {}) });
+      this.session.send(0, { k: 'sh-me', revision: this.battle.revision, t: +(performance.now() / 1000).toFixed(3), id: this.ids.get(lead) || 0, x: Math.round(lead.x * 10) / 10, y: Math.round(lead.y * 10) / 10, z: Math.round(lead.z * 10) / 10, h: Math.round(lead.heading * 100) / 100, a: lead.animKind === '~' ? '' : lead.animKind || '', ...(A ? { r: Math.round((A.roll || 0) * 100) / 100, p: Math.round((A.tilt || 0) * 100) / 100 } : {}) });
       return;
     }
     if (b.inside) return;
     const a = b.animKind === '~' ? '~' + (b.onceKind || '') + '|' + (b.once || '') : b.animKind || '';
-    this.session.send(0, { k: 'sh-me', t: +(performance.now() / 1000).toFixed(3), x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, z: Math.round(b.z * 10) / 10, h: Math.round(b.heading * 100) / 100, a });
+    this.session.send(0, { k: 'sh-me', revision: this.battle.revision, t: +(performance.now() / 1000).toFixed(3), x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, z: Math.round(b.z * 10) / 10, h: Math.round(b.heading * 100) / 100, a });
+  }
+
+  correctPosition(id, [x, y]) {
+    const unit = this.byId.get(id);
+    const shooter = this.game.shooter;
+    if (!unit || unit.dead || !shooter || (unit !== shooter.body && unit.squad !== shooter.rideQ)) return;
+    unit.x += x;
+    unit.y += y;
   }
 
   puppet(u, dt) {

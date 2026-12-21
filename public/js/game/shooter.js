@@ -7127,6 +7127,8 @@ export class Shooter {
       if (d > most) {
         m.x = last.x + (dx / d) * most;
         m.y = last.y + (dy / d) * most;
+        const network = this.game.shooterNet;
+        network?.battle?.correct(peer, network.ids.get(u), [m.x - n[0], m.y - n[1], 0]);
       }
     }
     let at = now;
