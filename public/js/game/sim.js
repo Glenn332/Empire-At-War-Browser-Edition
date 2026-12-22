@@ -1,6 +1,7 @@
 import { battleEra, spaceLoadout } from './battleera.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
+import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -2441,6 +2442,12 @@ export class World {
     this.carrierFighters = carrierFighters !== false;
     // what mods change about how battles work (battlerules.js)
     this.battleRules = battleRules;
+    // the hulls that destroyed ships left, or null when they leave none (wrecks.js)
+    this.wrecks = battleRules?.wrecks ? [] : null;
+    this.wreckSeq = 0;
+    this.wreckKey = '';
+    this.wreckCircles = null;
+    this.wrecksChanged = false;
     this.time = 0;
     // console cheats: whether this battle takes them, and who has which one on
     this.cheats = false;
@@ -3836,7 +3843,7 @@ export class World {
     }
     const seen = u.l1x !== undefined;
     // A wreck tumbling away in the fog stays hidden like the ship it was.
-    if (this.viewerSees(u))
+    if (!(this.wrecks && leaveWreck(this, u, ct)) && this.viewerSees(u))
       this.fx.deathClone(
       u,
       ct.name,
@@ -4041,6 +4048,7 @@ export class World {
       this.bonusTimer += 0.5;
       this.losingTeamBonus(0.5);
     }
+    if (this.wrecks?.length) stepWrecks(this);
     this.updateProjectiles(dt);
     times.shots += performance.now() - at;
     at = performance.now();
@@ -6122,13 +6130,16 @@ export class World {
       return null;
     const set = setOf(u),
       rank = o => (set ? priorityOf(set, o.type) : 1);
-    const had = hp.target && !hp.target.dead && hp.target !== ord && this.canBear(u, hp, hp.target) ? hp.target : null;
+    const walls = this.wrecks?.length > 0;
+    let had = hp.target && !hp.target.dead && hp.target !== ord && this.canBear(u, hp, hp.target) ? hp.target : null;
+    if (had && walls && wreckBlocks(this, hp, had)) had = null;
     if (had && (rank(had) === 1 || this.time < (hp.lookAt || 0))) return had;
     if (this.time < (hp.lookAt || 0)) return null;
     hp.lookAt = this.time + 0.5;
     let best = had,
       br = had ? rank(had) : Infinity,
-      bd = Infinity;
+      bd = Infinity,
+      behindWreck = null;
     hp.worldPos(_p);
     const px = _p.x,
       py = _p.y,
@@ -6146,11 +6157,15 @@ export class World {
       // The held target stays unless something ranks above it; among fresh picks the nearest of the best rank wins.
       if (r < 0 || (best && (r > br || (r === br && (best === had || d >= bd))))) continue;
       if (!this.bearsFrom(hp, o, px, py, arc)) continue;
+      if (walls && wreckBlocks(this, hp, o)) {
+        behindWreck ||= o;
+        continue;
+      }
       best = o;
       br = r;
       bd = d;
     }
-    return best;
+    return best || behindWreck;
   }
 
   // Where a hardpoint's shot starts: its fire bones where the drawn model holds them (turret turned, hull banked).
@@ -6693,14 +6708,16 @@ export class World {
           flown = (store.flown[row] += step),
           reach = store.reach[row],
           struck = this.shotStrike(store.team[row], x0, y0, z0, x1, y1, z1, step);
-        if (struck < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
+        const stopped = this.wrecks?.length ? this.wreckInFront(struck, x0, y0, z0, x1, y1, z1) : -1;
+        if (struck < 0 && stopped < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
           this.shotRows[n] = row;
           ps[n++] = ps[i];
           continue;
         }
         const p = ps[i];
-        if (struck >= 0) this.shotStruck(p, struck, x0, y0, z0);
-        if (this.shotFliesOn(p, struck < 0)) {
+        if (stopped >= 0) stopShot(this, p, x0, y0, z0, stopped);
+        else if (struck >= 0) this.shotStruck(p, struck, x0, y0, z0);
+        if (this.shotFliesOn(p, struck < 0 && stopped < 0)) {
           this.shotRows[n] = row;
           ps[n++] = p;
         } else {
@@ -6820,8 +6837,12 @@ export class World {
         p.flown += step;
       }
       if (keep && p.cat !== CAT.STATIC_BOMB) {
-        const struck = this.shotStrike(p.team, x0, y0, z0, p.x, p.y, p.z, step);
-        if (struck >= 0) {
+        const struck = this.shotStrike(p.team, x0, y0, z0, p.x, p.y, p.z, step),
+          stopped = this.wrecks?.length ? this.wreckInFront(struck, x0, y0, z0, p.x, p.y, p.z) : -1;
+        if (stopped >= 0) {
+          stopShot(this, p, x0, y0, z0, stopped);
+          keep = false;
+        } else if (struck >= 0) {
           this.shotStruck(p, struck, x0, y0, z0);
           keep = false;
         }
@@ -6902,6 +6923,12 @@ export class World {
     this.strikeAlong = ht;
     this.strikePart = hitPart;
     return hit;
+  }
+
+  // Where along its step a wreck stops a shot before it reaches the unit it would strike, or -1.
+  wreckInFront(struck, x0, y0, z0, x1, y1, z1) {
+    const along = wreckStrike(this, x0, y0, z0, x1, y1, z1);
+    return struck >= 0 && this.strikeAlong <= along ? -1 : along;
   }
 
   // Only the direct impact chooses particles and sound. Splash damage can reach many additional parts.

@@ -114,6 +114,8 @@ export function hookBattle(w, events, spawns) {
 
 export function stepRecord(w, rec, spawns, events) {
   rec.write();
+  const wrecks = w.wrecksChanged ? w.wrecks : undefined;
+  w.wrecksChanged = false;
   const units = rec.units.slice(0, rec.nUnits * UNIT),
     shots = rec.shots.slice(0, rec.nShots * SHOT),
     points = rec.points.slice(0, rec.nPoints * POINT),
@@ -127,6 +129,7 @@ export function stepRecord(w, rec, spawns, events) {
       points,
       abilities,
       sides: w.battleRules?.shieldSides ? sideRows(w.units) : undefined,
+      wrecks,
       beams: w.beams.length ? w.beams.map(beamMessage) : undefined,
       players: rec.players,
       queues: rec.queues,

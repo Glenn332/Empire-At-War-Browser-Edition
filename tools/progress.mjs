@@ -972,7 +972,7 @@ const GROUPS = [
       [
         'Battle rules from mods',
         P,
-        'Our own extension. Systems the original does not have, each off until the XML of a mod asks for it in Battle_Rules of its Mod_Script. Without such a mod a battle plays exactly as before. Shield_Sides gives ships four shield sides by class or by ship: a hit drains the side that faces it, a ring beside the health bar shows them, and scripts read them with Get_Shield_Side. Saved battles keep them and other players see them without the mod. Not yet played in a multiplayer battle.'
+        'Our own extension. Systems the original does not have, each off until the XML of a mod asks for it in Battle_Rules of its Mod_Script. Without such a mod a battle plays exactly as before. Shield_Sides gives ships four shield sides by class or by ship: a hit drains the side that faces it, a ring beside the health bar shows them, and scripts read them with Get_Shield_Side. Wrecks leaves the hull of destroyed ships in space: ships steer around it, shots stop on it, and it appears once its place is seen. Saved battles keep both and other players see them without the mod. Not yet played in a multiplayer battle.'
       ],
       [
         'Battlefront capital ship hangars',

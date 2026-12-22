@@ -43,6 +43,7 @@ export class SpaceState {
     this.tick++;
     this.latest = record;
     if (record.roster) this.roster = record.roster;
+    if (record.wrecks) this.wrecks = record.wrecks;
     for (const spawn of record.spawns) this.spawns.set(spawn.wid, spawn);
     for (const entry of record.props || []) this.props.set(entry[0], entry);
     for (const shot of record.fresh) this.projectiles.set(shot.id, shot);
@@ -67,7 +68,7 @@ export class SpaceState {
     for (const id of this.projectiles.keys()) if (!flying.has(id)) this.projectiles.delete(id);
     return {
       ids: this.ids, time, units: Array.from(units, value => Number.isFinite(value) ? value : null),
-      shots: Array.from(shots), beams: beams || [], ...(sides ? { sides } : {}), players, queues, pads, teams, state,
+      shots: Array.from(shots), beams: beams || [], ...(sides ? { sides } : {}), ...(this.wrecks ? { wrecks: this.wrecks } : {}), players, queues, pads, teams, state,
       props: [...this.props.values()], roster: this.roster || null,
       fresh: [...this.projectiles.values()], spawns: [...this.spawns.values()],
       points: [...this.points.values()].flat(), abilities: [...this.abilities.values()].flat()

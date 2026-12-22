@@ -9,6 +9,7 @@ import { snapshotGalaxy } from './galaxy.js';
 import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
 import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
+import { restoreWrecks, savedWrecks } from './wrecks.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -328,6 +329,7 @@ function spaceSnapshot(game, name) {
     battle: {
       kind: 'space',
       time: r1(w.time),
+      wrecks: savedWrecks(w),
       environment: game.map.activeEnvironment,
       speed: game.speed,
       camera: { x: r1(R.rig.x), y: r1(R.rig.y), dist: r1(R.rig.dist), yaw: +R.rig.yaw.toFixed(3), pitch: +R.rig.pitch.toFixed(3) },
@@ -784,6 +786,7 @@ export function restore(game, save) {
       return [sw];
     });
   w.time = snap.time || 0;
+  restoreWrecks(w, snap.wrecks);
   w.recountPop();
   w.updateVisibility();
   return { refs, missing: [...new Set(missing)] };

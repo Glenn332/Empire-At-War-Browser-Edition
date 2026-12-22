@@ -23,6 +23,7 @@ import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
+import { WreckView } from './wreckview.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
@@ -765,6 +766,7 @@ export class Renderer {
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
     this.clones = [];
+    this.wreckView = null;
     this.fog = null;
     this.idlers = [];
     this.sceneryBillboards = [];
@@ -1414,7 +1416,7 @@ export class Renderer {
     const per = type.num('Death_Persistence_Duration', 0),
       limit = spin ? T : per < 0 ? Infinity : (anim ? anim.duration : 0) + per + (end ? 0 : type.num('Death_Fade_Time', 0));
     const kept = spin || ((!!anim || !type.bool('Remove_Upon_Death')) && limit > 0);
-    if (!kept || !data || !u.obj.visible || this.clones.length >= 24) {
+    if (!kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
       if (rolled) this.explosion(u.x, u.y, u.z, size, false, boom);
       if (end && u.obj.visible) this.explosion(u.x, u.y, u.z, size, false, this.particleOf(end));
       return;
@@ -2250,6 +2252,7 @@ export class Renderer {
     }
     for (const a of this.idlers) a.step(dt);
     for (const inst of this.sceneryBillboards) updateBillboards(inst, cam);
+    if (world?.wrecks) (this.wreckView ||= new WreckView(this)).update(world);
     if (this.clones.length) this.updateClones(dt);
     const pulls = (this.pulls ||= []),
       superLasers = (this.superLaserList ||= []);

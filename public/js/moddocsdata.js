@@ -44,7 +44,16 @@ export const TAGS = [
     intro: 'Systems the original does not have. Each is off until a mod asks for it here. They count in the battles of `<Battles>`, for every player. When two mods have the same rule, the one lowest in the list decides.',
     rows: [
       ['<Shield_Sides>', 'Shields with four sides, in space. See below.'],
+      ['<Wrecks>', 'Destroyed ships leave their hull in space. See below.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
+    ]
+  },
+  {
+    name: 'Wrecks',
+    intro: 'The hull of a destroyed ship stays on the field. Ships steer around it and shots stop on it, and guns prefer a target that is not behind one. A hull whose death animation sinks out of the fighting stops being in the way. An example is `<Wrecks Most="20" Classes="Frigate, Capital, Super" />`.',
+    rows: [
+      ['Most', 'How many stay. The oldest goes first. 20 when left out.'],
+      ['Classes', 'The classes of ship that leave one. Frigate, Capital and Super when left out. Fighters and stations never do.']
     ]
   },
   {

@@ -3,7 +3,17 @@
 // original's.
 import { shieldSideRules } from './shieldsides.js';
 
-const READERS = { Shield_Sides: ['shieldSides', shieldSideRules] };
+const USUAL_WRECKS = 20;
+const USUAL_WRECK_CLASSES = ['FRIGATE', 'CAPITAL', 'SUPER'];
+
+// <Wrecks Most="20" Classes="Frigate, Capital, Super" />: how many wrecks stay, and which ships leave one (wrecks.js).
+function wreckRules(node) {
+  const most = parseInt(node.attrs.Most, 10),
+    classes = (node.attrs.Classes || '').toUpperCase().split(/[\s,]+/).filter(Boolean);
+  return { most: most >= 0 ? most : USUAL_WRECKS, classes: classes.length ? classes : USUAL_WRECK_CLASSES };
+}
+
+const READERS = { Shield_Sides: ['shieldSides', shieldSideRules], Wrecks: ['wrecks', wreckRules] };
 
 // Every rule of one <Battle_Rules> block, with the setting that switches it on and off if it names one.
 export function readBattleRules(node) {
