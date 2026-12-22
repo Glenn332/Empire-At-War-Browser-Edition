@@ -23,7 +23,37 @@ const storedHeadphones = () => {
 };
 
 const release = el => {
+  if (!el) return;
   el.onended = el.onerror = null;
+  if (el.webAudio) {
+    el.released = true;
+    if (el.src) {
+      el.src.onended = null;
+      try {
+        el.src.stop();
+      } catch {}
+      try {
+        el.src.disconnect();
+      } catch {}
+      el.src.buffer = null;
+      el.src = null;
+    }
+    if (el.fadeGain) {
+      try {
+        el.fadeGain.disconnect();
+      } catch {}
+      el.fadeGain = null;
+    }
+    if (el.levelGain) {
+      try {
+        el.levelGain.disconnect();
+      } catch {}
+      el.levelGain = null;
+    }
+    el.buffer = null;
+    el.rawBytes = null;
+    return;
+  }
   el.pause();
   el.removeAttribute('src');
   el.node?.disconnect();
@@ -270,16 +300,24 @@ export class Audio {
   }
 
   unlock() {
-    if (!this.ctx) {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-      this.master = this.ctx.createGain();
-      this.master.connect(this.ctx.destination);
-      this.master.gain.value = this.masterVolume;
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.connect(this.ctx.destination);
+        this.master.gain.value = this.masterVolume;
+      }
     }
-    if (this.ctx.state === 'suspended' && !this.musicHeld) this.ctx.resume();
+    if (this.ctx && this.ctx.state === 'suspended' && !this.musicHeld) this.ctx.resume();
     // music the browser would not start before the first click starts with it
     const el = this.music;
-    if (el && el.paused && el.blobUrl && !el.ended && !this.musicHeld) el.play().catch(() => {});
+    if (el && !this.musicHeld) {
+      if (el.webAudio) {
+        if (this.ctx && el.attach) el.attach(this.ctx);
+        else if (el.paused && el.buffer && !el.ended) el.play();
+      } else if (el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
+    }
   }
 
   async buffer(file, language = activeLanguage) {
@@ -784,7 +822,30 @@ export class Audio {
     const old = this.music;
     if (old) {
       old.onended = old.onerror = null;
-      if (fade && this.fadeOut > 0) {
+      if (old.webAudio) {
+        if (fade && old.fadeGain && old.src && old.ctx) {
+          const span = this.fadeOut > 0 ? this.fadeOut : 1.5,
+            now = old.ctx.currentTime,
+            cur = old.fadeGain.gain.value;
+          const fading = (this.fadingOut ||= new Set());
+          fading.add(old);
+          old.fadeGain.gain.cancelScheduledValues(now);
+          old.fadeGain.gain.setValueAtTime(cur, now);
+          old.fadeGain.gain.linearRampToValueAtTime(0, now + span);
+          old.src.onended = () => {
+            fading.delete(old);
+            release(old);
+          };
+          try {
+            old.src.stop(now + span);
+          } catch {
+            fading.delete(old);
+            release(old);
+          }
+        } else {
+          release(old);
+        }
+      } else if (fade && this.fadeOut > 0) {
         const from = old.volume,
           start = performance.now(),
           span = this.fadeOut * 1000;
@@ -809,6 +870,136 @@ export class Audio {
       } else {
         release(old);
       }
+    }
+    const hasWebAudio = !!(this.ctx || (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)));
+    if (hasWebAudio) {
+      // Play music through Web Audio instead of HTMLAudioElement so macOS Chrome does not register a system Now
+      // Playing media session (which triggers MediaRemoteUIService / WindowServer redraw storms that halve FPS).
+      // Two gain stages (src -> fadeGain -> levelGain -> destination) keep fade ramps independent of live volume
+      // or swell updates, and defer AudioContext creation until unlock() so pre-gesture SFX never queue up.
+      const fadeIn = this.fadeIn;
+      let vol = this.musicLevel();
+      const track = {
+        webAudio: true,
+        fading: false,
+        paused: true,
+        ended: false,
+        released: false,
+        ctx: this.ctx,
+        rawBytes: null,
+        decoding: false,
+        buffer: null,
+        src: null,
+        fadeGain: null,
+        levelGain: null,
+        onended: null,
+        onerror: null,
+        get volume() {
+          return vol;
+        },
+        set volume(v) {
+          vol = Math.max(0, Math.min(1, v));
+          if (this.levelGain && this.ctx && !this.released) {
+            const now = this.ctx.currentTime;
+            this.levelGain.gain.cancelScheduledValues(now);
+            this.levelGain.gain.setValueAtTime(vol, now);
+          }
+        },
+        pause() {},
+        play: () => {
+          const ctx = track.ctx;
+          if (!ctx || track.released || track.src || !track.buffer) return;
+          const fadeGain = ctx.createGain();
+          const levelGain = ctx.createGain();
+          fadeGain.connect(levelGain);
+          levelGain.connect(ctx.destination);
+          const now = ctx.currentTime;
+          vol = this.musicLevel();
+          levelGain.gain.setValueAtTime(vol, now);
+          if (fadeIn > 0) {
+            fadeGain.gain.setValueAtTime(0, now);
+            fadeGain.gain.linearRampToValueAtTime(1, now + fadeIn);
+          } else {
+            fadeGain.gain.setValueAtTime(1, now);
+          }
+          const src = ctx.createBufferSource();
+          src.buffer = track.buffer;
+          src.connect(fadeGain);
+          src.onended = () => {
+            if (track.released) return;
+            track.ended = true;
+            track.src = null;
+            track.buffer = null;
+            src.buffer = null;
+            track.onended?.();
+          };
+          track.fadeGain = fadeGain;
+          track.levelGain = levelGain;
+          track.src = src;
+          track.paused = false;
+          src.start(0);
+        },
+        attach: ctx => {
+          if (track.released || !ctx) return;
+          track.ctx = ctx;
+          if (track.buffer) {
+            if (!this.musicHeld) track.play();
+            return;
+          }
+          if (!track.rawBytes || track.decoding) return;
+          const raw = track.rawBytes;
+          track.rawBytes = null;
+          track.decoding = true;
+          ctx.decodeAudioData(playableWave(raw.slice(0))).then(
+            decoded => {
+              track.decoding = false;
+              if (this.music !== track || track.released) return;
+              if (!decoded) return failTrack();
+              track.buffer = decoded;
+              if (!this.musicHeld) track.play();
+            },
+            () => {
+              track.decoding = false;
+              failTrack();
+            }
+          );
+        }
+      };
+      track.onended = () => {
+        if (this.once) {
+          release(track);
+          if (this.music === track) {
+            this.music = null;
+            this.musicEvent = null;
+            this.musicMode = -1;
+          }
+          this.playlist = [];
+        } else this.nextTrack();
+      };
+      const failTrack = () => {
+        if (this.music !== track || track.released) return;
+        const failed = (this.musicFailures ||= new Map()),
+          k = file.toUpperCase(),
+          n = (failed.get(k) || 0) + 1;
+        failed.set(k, n);
+        if (n >= 2) missing.add(k);
+        this.nextTrack();
+      };
+      track.onerror = failTrack;
+      this.music = track;
+      fetchBinary('Data/Audio/Music/' + file, { keep: false })
+        .then(buf => {
+          if (this.music !== track || track.released) return;
+          if (!buf) {
+            missing.add(file.toUpperCase());
+            this.nextTrack();
+            return;
+          }
+          track.rawBytes = buf;
+          if (this.ctx) track.attach(this.ctx);
+        })
+        .catch(() => failTrack());
+      return;
     }
     const el = new window.Audio();
     if (this.ctx) {
@@ -887,12 +1078,19 @@ export class Audio {
     // resumed whatever its state reads: a suspend from hold() may still be pending, and runs before this resume
     if (this.ctx && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
     const el = this.music;
-    if (el && el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
+    if (el) {
+      if (el.webAudio) {
+        if (this.ctx && el.attach) el.attach(this.ctx);
+        else if (el.paused && el.buffer && !el.ended) el.play();
+      } else if (el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
+    }
   }
 
   setMusicVolume(v) {
     this.musicVolume = v;
-    if (this.music) this.music.volume = this.musicLevel();
+    const level = this.musicLevel();
+    if (this.music) this.music.volume = level;
+    if (this.fadingOut) for (const old of this.fadingOut) old.volume = level;
   }
   allowVO(kind, on = true) {
     this[kind] = !on;
@@ -901,7 +1099,11 @@ export class Audio {
     this.ambientVOOff = !on;
   }
   stopEvent(name) {
-    const set = this.playing?.get(String(name || '').trim().toUpperCase());
+    const set = this.playing?.get(
+      String(name || '')
+        .trim()
+        .toUpperCase()
+    );
     if (!set) return;
     for (const src of [...set]) {
       src.stopped = true;
@@ -918,9 +1120,15 @@ export class Audio {
   setMasterVolume(v) {
     this.masterVolume = v;
     if (this.master) this.master.gain.value = v;
-    if (this.music) this.music.volume = this.musicLevel();
+    const level = this.musicLevel();
+    if (this.music) this.music.volume = level;
+    if (this.fadingOut) for (const old of this.fadingOut) old.volume = level;
   }
   stopMusic() {
+    if (this.fadingOut) {
+      for (const old of [...this.fadingOut]) release(old);
+      this.fadingOut.clear();
+    }
     if (this.music) {
       release(this.music);
       this.music = null;
