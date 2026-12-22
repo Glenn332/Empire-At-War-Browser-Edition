@@ -1,11 +1,14 @@
 <?xml version="1.0"?>
-<!-- Planetary. The rules still run in the game itself (Built_In_Mode); this file holds its name and its Tweaks page. -->
+<!-- Planetary: the land and the space battle of one planet at the same time.
+     Fronts makes a mode a battle on two fronts. It gets an entry of its own among the battle types, on every planet with
+     both a land and a space map, and its script is told when a front has a winner (On_Front_Decided) and decides what
+     follows from it (the Lua object Fronts). -->
 <Game_Modes>
 	<Game_Mode Name="Planetary">
 		<Text>Planetary</Text>
-		<Description>Command the land and the space battle of one planet at the same time.</Description>
-		<Built_In_Mode>Planetary</Built_In_Mode>
-		<Battles>Space Land</Battles>
+		<Description>Command land and space forces in one RTS match. Switch fronts independently while both battles continue.</Description>
+		<Lua_Script>Modes/Planetary</Lua_Script>
+		<Fronts>Space Land</Fronts>
 		<Tweaks_Page Name="Planetary">
 			<Group Name="RTS camera">
 				<Setting Name="Cloud_Flight" Game_Setting="optPlanetaryFlight" Label="Fly through clouds when switching between land and space" Type="Toggle" Scope="Personal" />

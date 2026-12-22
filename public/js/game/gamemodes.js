@@ -89,6 +89,8 @@ export function readGameModes(text) {
       description: plain(node.val('Description')),
       script: node.val('Lua_Script').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
       battles: words(node.val('Battles', 'Space Land')),
+      // land and space at once: the script decides what a won front means (fronts.js)
+      fronts: ['space', 'land'].every(front => words(node.val('Fronts')).includes(front)),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
       ownMenu: readOwnMenu(node.child('Own_Menu')),
@@ -144,6 +146,19 @@ export function modeSetup(mode) {
     for (const group of page.groups)
       for (const setting of group.settings) if (!setting.input && !setting.personal) settings[setting.name] = settingValue(setting, saved);
   return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
+}
+
+// The modes fought on land and in space at once that can be chosen.
+export const frontModes = async () => (await offeredModes()).filter(mode => mode.fronts && mode.script);
+
+// A battle on two fronts always has a mode that rules it: the one it was set up with, else Planetary.
+export const DEFAULT_FRONTS = 'PLANETARY';
+export async function withFrontRules(setup) {
+  const known = await gameModes(),
+    chosen = setup.modes || [];
+  if (chosen.some(({ id }) => known.some(mode => mode.id === id && mode.fronts))) return chosen;
+  const rules = known.find(mode => mode.id === (setup.frontRules || DEFAULT_FRONTS) && mode.fronts);
+  return rules ? [...chosen, modeSetup(rules)] : chosen;
 }
 
 // The Tweaks pages of the modes on offer, as the Tweaks screen lays them out.

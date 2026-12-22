@@ -2841,9 +2841,9 @@ export class Shooter {
   }
 
   // A base shield a side's AI keeps under, from the battle's own rule (an Orbital Battlefront in a galactic
-  // conquest: a defender with no invader ashore, see orbitgc.js), else null.
+  // conquest: a defender with no invader ashore, see fronts.js), else null.
   shelterOf(u) {
-    return (u && this.game.orbitalShelter?.(u)) || null;
+    return (u && this.game.fronts?.shelter(u)) || null;
   }
 
   // a spot of its own under the shelter for a team or unit (`key`), kept while it stays under the same one
@@ -7977,9 +7977,9 @@ export class Shooter {
 
   // whether the space battle is a start at all (offered from the first deploy screen on, waiting while it loads)
   // (in a galactic conquest only to a side with something up there: a defender whose orbit was lost has no station
-  // to start from, see orbitgc.js)
+  // to start from, see fronts.js)
   spaceOffered() {
-    return orbitalPlayable(this.game) && !!this.link && !this.link.failed && !this.link.skirmish?.space && (!this.link.gc || this.link.gc.spaceOpen(this.me));
+    return orbitalPlayable(this.game) && !!this.link && !this.link.failed && this.link.fronts.canEnterSpace(this.me);
   }
 
   // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
@@ -9650,7 +9650,7 @@ export class Shooter {
     this.panel.style.display = 'none';
     const g = this.game,
       w = this.world,
-      won = g.orbitalWon?.() ?? w.winner === g.myTeam,
+      won = g.fronts?.won ?? w.winner === g.myTeam,
       el = document.createElement('div');
     el.className = 'sh-end';
     el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>

@@ -80,7 +80,7 @@ class LandAuthority {
     const queues = world.queues.map(queue => [queue.units.map(production), queue.upgrades.map(production)]);
     const snapshot = {
       orbit: this.orbit && !game.lock.spaceUnavailable ? this.orbit.capture() : null,
-      surfaceDone: !!game.orbitalRTS?.landFinished, orbitDone: !!game.orbitalRTS?.spaceFinished,
+      fronts: game.fronts?.state() ?? null,
       motion: { t: world.time, u: units, p: poses.pointsRec(), o: orientation, h: hidden },
       shots: world.shots.filter(shot => shot.w?.proj).map(shot => this.shot(shot)),
       squads, members, sites, queues, credits: world.credits.slice(), owned: world.owned.map(set => [...set]),
@@ -144,10 +144,8 @@ class LandReplica {
     const world = game.world;
     if (state.orbit && this.orbit) {
       this.orbit.apply(state.orbit, events.filter(event => event[0] === 'orbit').map(event => event[1]));
-      if (state.surfaceDone && !state.orbitDone && !this.surfaceDone) game.orbitalRTS.show(true);
-      if ((state.orbitDone && !this.orbitDone) || state.winner !== null && game.orbitalRTS.inSpace) game.orbitalRTS.goSurface();
-      this.surfaceDone = state.surfaceDone;
-      this.orbitDone = state.orbitDone;
+      game.fronts.apply(state.fronts);
+      if (state.winner !== null && game.orbitalRTS.inSpace) game.orbitalRTS.goSurface();
     }
     const members = new Map(state.members.map(row => [row[0], row]));
     const motion = new Map(state.motion.u.map(row => [row[0], row]));
@@ -187,7 +185,8 @@ class LandReplica {
       }
     }
     for (const event of events) {
-      if (event[0] === 'die') poses.event(event, state.motion.t);
+      if (event[0] === 'note') game.fronts?.show(event.slice(1));
+      else if (event[0] === 'die') poses.event(event, state.motion.t);
       else if (event[0] === 'launch') {
         const shot = this.shot(event[1]);
         if (shot?.from) world.onShot?.(shot);
@@ -251,7 +250,7 @@ class LandReplica {
     if (!game.invasionBook && state.winner === null && world.beaten.has(game.myTeam)) game.knockedOut();
     if (state.winner !== null && game.tacticalWinner === undefined) {
       world.winner = state.winner;
-      game.end(state.winner === game.myTeam);
+      game.end(game.fronts?.won ?? state.winner === game.myTeam);
     }
     if (state.finished && game.invasionVictory && !game.over) {
       game.over = true;

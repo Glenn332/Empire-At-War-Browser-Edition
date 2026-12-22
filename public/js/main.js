@@ -1617,7 +1617,7 @@ class Game {
       if (e.player === me && !e.isSquad && e.visualRadius > 60) this.message(`${e.name} lost`, 'bad');
     } else if (kind === 'baseAttacked' && me && d.unit.player.team === me.team) this.message('Our space station is under attack!', 'bad');
     else if (kind === 'gameover') this.gameOver(d.winner, !!d.ready);
-    else if (kind === 'teamDefeated' && !this.spaceShooter?.orbitLink?.skirmish && me && d.team === me.team && !this.over && !this.observer) {
+    else if (kind === 'teamDefeated' && !(this.spaceShooter && this.pairedFronts()) && me && d.team === me.team && !this.over && !this.observer) {
       if (this.setup.net) this.knockedOut();
       else this.gameOver(d.winner);
     }
@@ -1872,7 +1872,7 @@ class Game {
       if (this.world.tacticalSessions) outcome.credits = this.tacticalCredits();
       this.orbitalWin = outcome;
       this.world.winner = was;
-      (window.parent.game?.orbitalRTS || window.parent.game?.shooter?.link)?.gc?.spaceDecided(outcome);
+      window.parent.game?.fronts?.spaceDecided(outcome);
       return;
     }
     const outcome = campaignVictoryStep(this);
@@ -1944,16 +1944,15 @@ class Game {
     else this.scripts?.modes?.input(mode, number, values);
   }
 
+  // The battle on two fronts this space battle is one half of, unless it is a conquest's, which ends by its own steps.
+  pairedFronts() {
+    const link = this.spaceShooter?.orbitLink || (this.setup.orbitalRTS && this.setup.orbitalSpace && window.parent.game.orbitalRTS);
+    return link && !link.fronts.conquest ? link.fronts : null;
+  }
+
   gameOver(winner, ready = false) {
-    const skirmish = this.spaceShooter?.orbitLink?.skirmish;
-    if (skirmish) {
-      skirmish.spaceDecided(winner);
-      return;
-    }
-    if (this.setup.orbitalRTS && this.setup.orbitalSpace) {
-      window.parent.game.orbitalRTS.decided(true, winner === this.human.team);
-      return;
-    }
+    const fronts = this.pairedFronts();
+    if (fronts) return fronts.spaceWon(winner);
     this.over = true;
     if (this.observer) {
       const t = this.world.time;

@@ -26,7 +26,8 @@ import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './p
 import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { OrbitalRTS } from './orbitalrts.js';
-import { standaloneSpace } from './orbitlink.js';
+import { orbitalWanted, standaloneSpace } from './orbitlink.js';
+import { withFrontRules } from './gamemodes.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
@@ -901,7 +902,7 @@ export class LandGame {
           this.stepCommanders(LAND_TICK);
           this.stepEnd(LAND_TICK);
           this.scripts?.host.updateStory(LAND_TICK);
-        } else if (planetary.gc) this.stepEnd(LAND_TICK);
+        } else this.stepEnd(LAND_TICK);
         lock.stepped();
         lock.tacticalStream?.publish();
         this.owed -= LAND_TICK;
@@ -1532,6 +1533,7 @@ export class LandGame {
         });
       };
     this.world.poseCache = !this.noBatch && !q.has('nocache');
+    if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
     if (!this.remoteBattle && !q.has('noscripts')) {
       this.scripts = await LandScripts.create(this).catch(() => null);
       if (this.scripts && !setup.net) this.scripts.host.budgetMs = 4;
@@ -3809,13 +3811,14 @@ export class LandGame {
 
   stepEnd(dt) {
     const w = this.world;
-    const link = this.shooter?.link;
-    if (link?.skirmish && !link.failed && w.winner !== undefined) {
-      if (link.host) link.skirmish.decide('surface', w.winner);
+    const fronts = this.fronts?.link.failed ? null : this.fronts;
+    if (fronts?.surface && fronts.freezes && !this.invasionVictory) {
+      fronts.close();
       return;
     }
-    if (w.planetary?.surface && !this.invasionVictory) {
-      w.planetary.close();
+    const pairedBattlefront = !!this.shooter && !!fronts && !fronts.conquest;
+    if (pairedBattlefront && w.winner !== undefined) {
+      fronts.surfaceWon(w.winner);
       return;
     }
     if (!w.planetary?.surface) tickGarrisons(w).catch(e => console.error('garrison', e));
@@ -3830,7 +3833,7 @@ export class LandGame {
     } else if (this.invasionBook && !this.over) {
       const winner = invasionWinner(w, this.invasionBook, this.setup.campaign);
       // (an Orbital Battlefront holds the surface's decision until the space battle overhead is decided too, see
-      // orbitgc.js: it ends the two together)
+      // fronts.js: it ends the two together)
       if (winner !== null && !this.shooter?.conquestHolds(winner)) {
         if (!this.orbitalHeld(winner)) {
           w.winner = this.teams[winner];
@@ -3842,7 +3845,7 @@ export class LandGame {
         if (!this.orbitalHeld(this.teams.indexOf(w.winner))) this.end(w.winner === this.myTeam);
       }
     } else if (this.lock && this.orbitalRTS?.space) {
-      if (w.winner !== undefined) this.orbitalRTS.decided(false, w.winner === this.myTeam);
+      if (w.winner !== undefined) this.fronts.surfaceWon(w.winner);
     } else if (this.observer) {
       if (!this.over && w.winner !== undefined) {
         this.spectatorView?.followTeam(w.winner);
@@ -3850,8 +3853,8 @@ export class LandGame {
         this.end(true);
       }
     } else if (!this.over && !this.setup.emptyBattle && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
-      if (link?.skirmish && !link.failed && w.winner === undefined) return;
-      if (this.orbitalRTS && !this.orbitalRTS.failed) this.orbitalRTS.decided(false, w.winner === this.myTeam);
+      if (pairedBattlefront) return;
+      if (fronts) fronts.surfaceWon(w.winner);
       else if (this.lock && w.winner === undefined) this.knockedOut();
       else this.end(w.winner === this.myTeam);
     }
@@ -3924,7 +3927,7 @@ export class LandGame {
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
-    const surfaceDone = () => w.planetary?.surface || (this.shooter?.link?.skirmish?.surface && !this.shooter.link.failed);
+    const surfaceDone = () => !!this.fronts?.surface && this.fronts.freezes && !this.fronts.link.failed;
     if (surfaceDone() && !this.lock && this.netRole !== 'client') {
       if (dt > 0) this.stepEnd(dt);
     } else if (this.lock) this.lockFrame(real);
@@ -5255,7 +5258,7 @@ export class LandGame {
     const ownEnd = !!this.shooter;
     if (!suppress && !ownEnd)
       this.showEndNotice(
-        this.orbitalRTS?.title || (this.observer
+        this.fronts?.title || (this.observer
           ? this.spectatorView?.winnerTitle(this.tacticalWinner) || 'Battle over'
           : db.t(won ? 'TEXT_WIN_TACTICAL' : 'TEXT_LOSE_TACTICAL')),
         won || this.observer
@@ -5272,7 +5275,7 @@ export class LandGame {
           this.world,
           this.invasionBook,
           this.setup.campaign,
-          // (an Orbital Battlefront's surface winner is its own, not the player's, see orbitgc.js)
+          // (an Orbital Battlefront's surface winner is its own, not the player's, see fronts.js)
           this.landWinner ?? (won ? this.me : this.players.findIndex(p => p.team !== this.myTeam))
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
@@ -5281,7 +5284,7 @@ export class LandGame {
       if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
-      if (this.campaignOutcome && this.orbitalOutcome && !this.remoteBattle) this.campaignOutcome = this.orbitalOutcome(this.campaignOutcome);
+      if (this.campaignOutcome && this.fronts && !this.remoteBattle) this.campaignOutcome = this.fronts.combine(this.campaignOutcome);
       if (ownEnd) {
         this.over = true;
         if (this.netRole === 'host' && this.campaignOutcome && mpBattleParent())
@@ -5302,7 +5305,7 @@ export class LandGame {
   // its link decides once it is up, and until then the battle waits for it.
   orbitalHeld(winner) {
     if (!this.setup.orbital) return false;
-    return this.orbitalHold ? this.orbitalHold(winner) : true;
+    return this.fronts ? this.fronts.surfaceDecided(winner) : true;
   }
 
   // The ground's fog follows the player's units as they move, repainted up to FOG_PAINT_RATE times a second (as

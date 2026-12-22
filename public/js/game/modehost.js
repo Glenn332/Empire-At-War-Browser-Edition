@@ -3,6 +3,7 @@
 // It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
 // short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
 import { editorObjects } from './editorscript.js';
+import { frontName, frontsObject } from './frontscript.js';
 import { gameModes } from './gamemodes.js';
 import { ScreenBook } from './modescreendata.js';
 
@@ -36,6 +37,7 @@ export class ModeHost {
     this.screensChanged = new Map();
     this.props = new WeakMap();
     this.ended = false;
+    this.told = false;
     const before = scripts.world.onEvent;
     scripts.world.onEvent = (kind, data) => {
       before.call(scripts.world, kind, data);
@@ -142,12 +144,27 @@ export class ModeHost {
     return this.props.get(entity);
   }
 
+  launch(inst) {
+    if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Mode_Start');
+  }
+
+  // One front of a battle on land and in space has a winner, a player index of the land battle (fronts.js).
+  frontDecided(front, side) {
+    const winner = this.scripts.world.w.sidePlayers[side];
+    for (const inst of this.running) {
+      if (!inst.mode.fronts) continue;
+      this.launch(inst);
+      this.call(inst, 'On_Front_Decided', frontName(front), winner && this.scripts.player(winner));
+    }
+    this.flush();
+  }
+
   update() {
     const time = this.scripts.world.time;
     for (const inst of this.running) {
       // a land battle takes its first steps before its editor is there
       if (inst.mode.edits && !this.scripts.game.editor) continue;
-      if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Mode_Start');
+      this.launch(inst);
       // a save does not keep the screens: the script shows them again (an editing mode once its editor is back too)
       if (inst.loaded) {
         inst.loaded = false;
@@ -177,7 +194,13 @@ export class ModeHost {
         scripts.dying = before;
       }
     } else if (kind === 'built') this.tell('On_Unit_Built', this.scripts.wrap(data.entity), this.scripts.player(data.player));
-    else if (kind === 'gameover') this.tell('On_Mode_End');
+    else if (kind === 'gameover') this.over();
+  }
+
+  over() {
+    if (this.told) return;
+    this.told = true;
+    this.tell('On_Mode_End');
   }
 
   tell(name, ...args) {
@@ -240,10 +263,13 @@ export class ModeHost {
         return map?.playMin ? scripts.pos((map.playMin[0] + map.playMax[0]) / 2, (map.playMin[1] + map.playMax[1]) / 2) : undefined;
       },
       Count_Units: (player, where, radius) => this.count(playerOf(player), scripts.at(where), asNumber(radius)),
-      Message: text => {
-        const game = scripts.game;
-        if (game.modeMessage) game.modeMessage(String(text ?? ''));
-        else game.message?.(String(text ?? ''));
+      // for every player, or only for one; the last value makes it good or bad news
+      Message: (text, player, good) => {
+        const { game } = scripts,
+          reader = playerOf(player),
+          line = String(text ?? '');
+        if (game.fronts) game.fronts.tell(reader ? reader.id : null, line, typeof good === 'boolean' ? good : null);
+        else if (!reader || reader === game.human) (game.modeMessage || game.message)?.call(game, line);
       },
       End_Battle: player => this.endBattle(playerOf(player)),
       __missing: scripts.absent('Mode')
@@ -278,7 +304,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {
@@ -306,8 +332,9 @@ export class ModeHost {
 
   endBattle(player) {
     if (!player?.team || this.ended) return;
+    if (this.scripts.game.fronts) return this.scripts.game.fronts.end(player.id);
     this.ended = true;
-    this.tell('On_Mode_End');
+    this.over();
     const world = this.scripts.world;
     if (this.scripts.land) world.game.modeVictory(player.team);
     else {

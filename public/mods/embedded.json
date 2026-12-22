@@ -19,6 +19,9 @@
     "version": "1.0.0",
     "order": 2,
     "files": [
+      "Data/Scripts/Modes/Planetary.lua",
+      "Data/Scripts/Modes/Planetary_Conquest.lua",
+      "Data/Scripts/Modes/Planetary_Skirmish.lua",
       "Data/XML/Modes/Planetary.xml",
       "modinfo.json"
     ]

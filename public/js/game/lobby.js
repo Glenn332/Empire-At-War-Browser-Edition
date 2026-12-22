@@ -6,7 +6,7 @@ import { startMarks } from './mapstarts.js';
 import { PALETTE, ROWS, slotWindow, rowsOf } from './slotrows.js';
 import { leaveTo } from '../leaveguard.js';
 import { embeddedOn } from '../embedded.js';
-import { modeSetup, offeredModes } from './gamemodes.js';
+import { frontModes, modeSetup, offeredModes } from './gamemodes.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
 
 const T = (id, fallback) => db.t(id) || fallback;
@@ -133,7 +133,8 @@ export async function openLobby({
     fog: typeof saved.fog === 'boolean' ? saved.fog : init.fog,
     kind: 'space',
     variant: 'space',
-    modes: Array.isArray(saved.modes) ? saved.modes : []
+    modes: Array.isArray(saved.modes) ? saved.modes : [],
+    rules: saved.rules
   };
   const lastMap = { space: init.mapFile, land: landMaps.find(m => /TATOOINE/i.test(m)) || landMaps[0] };
   const orbital = () => st.kind === 'orbitalRTS' || (st.kind === 'battlefront' && st.variant === 'orbital');
@@ -300,19 +301,23 @@ export async function openLobby({
   if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
   if (embeddedOn('battlefront')) kinds.push({ key: 'battlefront', label: 'Battlefront' });
   else if (st.kind === 'battlefront') st.kind = st.variant = st.mode;
-  if ((officialPairs.size || customPairs.size) && embeddedOn('planetary')) kinds.push({ key: 'orbitalRTS', label: 'Planetary' });
-  else if (st.kind === 'orbitalRTS') st.kind = st.variant = st.mode;
+  const paired = officialPairs.size || customPairs.size ? await frontModes().catch(() => []) : [];
+  for (const mode of paired) kinds.push({ key: 'orbitalRTS', label: mode.name, rules: mode.id });
+  if (!paired.length && st.kind === 'orbitalRTS') st.kind = st.variant = st.mode;
+  st.rules = (paired.find(mode => mode.id === st.rules) || paired[0])?.id;
+  const kindRow = row => (row.rules ? row.key + ':' + row.rules : row.key);
   dlg
-    .list('IDC_GAME_TYPE_LIST', kinds, row => {
-      if (st.kind !== row.key) {
-        st.kind = row.key;
-        st.variant = row.key === 'orbitalRTS' || row.key === 'battlefront' ? 'orbital' : row.key;
+    .list('IDC_GAME_TYPE_LIST', kinds.map(row => ({ ...row, key: kindRow(row), kind: row.key })), row => {
+      if (row.rules) st.rules = row.rules;
+      if (st.kind !== row.kind) {
+        st.kind = row.kind;
+        st.variant = row.kind === 'orbitalRTS' || row.kind === 'battlefront' ? 'orbital' : row.kind;
         st.mode = st.variant === 'space' ? 'space' : 'land';
         fillMaps();
         refresh();
       }
     })
-    .select(st.kind);
+    .select(st.kind === 'orbitalRTS' ? kindRow({ key: st.kind, rules: st.rules }) : st.kind);
   const showCustom = on => {
     if (st.custom !== on) {
       st.custom = on;
@@ -447,6 +452,7 @@ export async function openLobby({
       popCap: st.popCap,
       fog: st.fog,
       modes: st.modes,
+      rules: st.rules,
       teamFactions: st.teamFactions,
       slots: slots.map(({ kind, team, color, auto }) => ({ kind, team, color, auto }))
     });
@@ -491,7 +497,7 @@ export async function openLobby({
       ...(modes.length ? { modes } : {}),
       mode: st.mode,
       ...(st.kind === 'battlefront' ? (st.mode === 'land' ? { shooter: true } : { spaceShooter: true }) : {}),
-      ...(orbital() ? { orbital: true, spaceMap: st.spaceMap, orbitalRTS: st.kind === 'orbitalRTS' } : {}),
+      ...(orbital() ? { orbital: true, spaceMap: st.spaceMap, orbitalRTS: st.kind === 'orbitalRTS', ...(st.kind === 'orbitalRTS' ? { frontRules: st.rules } : {}) } : {}),
       preBuilt: st.preBuilt,
       mapFile: st.mapFile,
       credits: st.credits,
@@ -522,7 +528,9 @@ export function planetaryPairs(catalog, other) {
 }
 
 export function skirmishMapRows(kind, catalog, pairs) {
-  const variants = kind === 'battlefront' ? ['orbital', 'land', 'space'] : [kind === 'orbitalRTS' ? 'orbital' : kind];
+  // Battlefront on two fronts follows the rules of Planetary, so it needs that mod too.
+  const battlefront = embeddedOn('planetary') ? ['orbital', 'land', 'space'] : ['land', 'space'];
+  const variants = kind === 'battlefront' ? battlefront : [kind === 'orbitalRTS' ? 'orbital' : kind];
   return variants.flatMap(variant => {
     const mode = variant === 'orbital' ? 'land' : variant;
     const files = variant === 'orbital' ? [...pairs.keys()] : catalog[mode];
@@ -546,7 +554,7 @@ export function skirmishMapRows(kind, catalog, pairs) {
 // of their own.
 async function scriptedModes(st) {
   if (st.kind === 'battlefront' || st.kind === 'orbitalRTS') return [];
-  return (await offeredModes().catch(() => [])).filter(mode => mode.script && !mode.ownMenu && mode.battles.includes(st.mode));
+  return (await offeredModes().catch(() => [])).filter(mode => mode.script && !mode.fronts && !mode.ownMenu && mode.battles.includes(st.mode));
 }
 const chosenModes = async st => (await scriptedModes(st)).filter(mode => st.modes?.includes(mode.id)).map(modeSetup);
 

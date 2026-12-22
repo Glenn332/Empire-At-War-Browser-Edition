@@ -94,7 +94,7 @@ export class CompanyFlights {
     this.unavailable = !drops;
     for (const transport of this.pending.splice(0)) {
       if (!transport.inOrbit) continue;
-      if (drops && !this.link.gc?.space) this.launch(transport);
+      if (drops && !this.link.fronts.flightsOver) this.launch(transport);
       else this.arrive(transport);
     }
   }
@@ -109,8 +109,8 @@ export class CompanyFlights {
   }
 
   launch(transport) {
-    if (this.unavailable || this.link.failed || this.link.gc?.space || (this.link.gc && transport.side !== this.link.gc.attacker)) return;
-    if (this.game.lock && (this.link.landFinished || this.link.spaceFinished)) return;
+    const { fronts } = this.link;
+    if (this.unavailable || this.link.failed || fronts.flightsOver || (fronts.conquest && transport.side !== fronts.attacker)) return;
     transport.inOrbit = true;
     transport.holder.visible = false;
     if (!this.drops) return this.pending.push(transport);
@@ -131,7 +131,7 @@ export class CompanyFlights {
     }
     const send = () => {
       if (!transport.inOrbit) return;
-      if (this.link.gc?.space || (this.game.lock && (this.link.landFinished || this.link.spaceFinished))) return land();
+      if (fronts.flightsOver) return land();
       if (!this.link.gone && !this.drops.send(flight, transport.typeName, transport.hold, { land, lost })) land();
     };
     if (!this.loading.has(craft)) this.loading.set(craft, this.link.space.fetchArt([craft], false, false));
@@ -278,14 +278,14 @@ export class OrbitDrops {
 
   // Where a side's transport starts: under its warship (or station) nearest the drop's place when one is within
   // reach, else out of hyperspace `reach` away, toward its own station. A galactic conquest's invader has no
-  // station or hangar there: its transports always come out of hyperspace (see orbitgc.js).
+  // station or hangar there: its transports always come out of hyperspace (see fronts.js).
   source(plan, to) {
     const space = this.space,
       player = this.spacePlayer(plan),
-      gc = this.battle.link?.gc;
+      fronts = this.battle.link?.fronts;
     let best = null,
       bd = DROP.reach * DROP.reach;
-    for (const u of gc && plan.S.side === gc.attacker ? [] : space.units) {
+    for (const u of fronts?.conquest && plan.S.side === fronts.attacker ? [] : space.units) {
       if (u.dead || u.hyper || u.player !== player || u.isFighter || u.dropFor) continue;
       if (!u.isStation && !(u.isMobile && u.hasWeapons)) continue;
       const d = (u.x - to.x) ** 2 + (u.y - to.y) ** 2;
@@ -368,6 +368,16 @@ export class OrbitDrops {
         if (drop.F.o.inOrbit) drop.F.o.recalled = true;
         drop.lost();
       } else drop.land(entry);
+    }
+  }
+
+  // Calls back a side's transports that are not yet on their way down through the clouds.
+  recall(side) {
+    for (const drop of this.drops.filter(({ F, stage }) => F.side === side && stage !== 'dive')) {
+      this.drops.splice(this.drops.indexOf(drop), 1);
+      this.leaveOrbit(drop);
+      if (drop.F.o.inOrbit) drop.F.o.recalled = true;
+      drop.lost();
     }
   }
 

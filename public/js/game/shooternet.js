@@ -865,13 +865,12 @@ export class ShooterNet {
       if (g.over) return;
       w.winner = ev[1] < 0 ? undefined : ev[1];
       w.loser = ev[2] < 0 ? undefined : ev[2];
-      // (an Orbital Battlefront's player wins as their side's part went, see orbitgc.js)
-      g.end(g.orbitalWon?.() ?? w.winner === g.myTeam);
-    } else if (ev[0] === 'front') {
-      if ((ev[1] === 'surface' || ev[1] === 'space') && Number.isInteger(ev[2]))
-        this.game.shooter?.link?.skirmish?.decide(ev[1], ev[2]);
-    } else if (ev[0] === 'orb') {
-      if (typeof ev[1] === 'string') this.game.orbitalTold?.(ev[1]);
+      // (an Orbital Battlefront's player wins as their side's part went, see fronts.js)
+      g.end(g.fronts?.won ?? w.winner === g.myTeam);
+    } else if (ev[0] === 'fronts') {
+      this.game.fronts?.apply(ev[1]);
+    } else if (ev[0] === 'note') {
+      this.game.fronts?.show(ev.slice(1));
     } else if (ev[0] === 'gone') {
       const u = this.byId.get(ev[1]);
       if (u && !u.gone) this.remove(u);

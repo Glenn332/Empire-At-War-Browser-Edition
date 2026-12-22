@@ -16,6 +16,7 @@ import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
 import { embeddedOn } from '../embedded.js';
+import { frontModes } from './gamemodes.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
@@ -362,24 +363,26 @@ export function campaignVariant(entry, faction) {
 async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   const official = { space: maps, land: landMaps };
   const hasPairs = planetaryPairs(official, customMaps).size || planetaryPairs(customMaps, official).size;
-  const types = GAME_TYPES.filter(
+  const paired = hasPairs ? await frontModes().catch(() => []) : [];
+  const offered = GAME_TYPES.filter(
     g =>
       (g.type !== 'planetary' || embeddedOn('battlefront')) &&
-      (g.type !== 'planetaryRTS' || embeddedOn('planetary')) &&
-      (g.type !== 'planetaryRTS' || hasPairs) &&
       (g.type !== 'campaign' || campaigns.length) &&
       (g.type === 'campaign' || g.type === 'space' || g.type === 'instant' || g.type === 'planetary' || landMaps.length || customMaps.land.length)
   );
-  let type = (() => {
+  // every mode on two fronts has a row of its own
+  const types = offered.flatMap(g => g.type !== 'planetaryRTS' ? { ...g, key: g.type } :
+    paired.map(mode => ({ ...g, key: g.type + ':' + mode.id, rules: mode.id, fallback: mode.name, about: mode.description || g.about })));
+  let chosen = (() => {
     try {
       return localStorage.getItem(TYPE_KEY);
     } catch {
       return null;
     }
   })();
-  if (!types.some(g => g.type === type)) type = types[0].type;
+  chosen = types.find(g => g.key === chosen) || types[0];
   const dlg = await openDialog('IDD_INTERNET_HOST_OPTIONS_DIALOG', SCREEN);
-  if (!dlg) return { name: `${name}'s game`, password: '', type };
+  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules };
   for (const id of ['IDC_INTERNET_HOST_CLAN_COMBO', 'IDC_TEXT_HOST_CLAN']) dlg.show(id, false);
   const nameBox = dlg.edit('IDC_INTERNET_GAME_NAME_EDIT'),
     passBox = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
@@ -402,21 +405,20 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
     passBox.parentElement?.appendChild(label);
   }
   const describe = () => {
-    const g = gameType(type);
-    dlg.setText('IDC_GAME_TYPE_DESCRIPTION_TEXT', gameTypeAbout(g));
+    dlg.setText('IDC_GAME_TYPE_DESCRIPTION_TEXT', gameTypeAbout(chosen));
     const d = dlg.ctl('IDC_GAME_TYPE_DESCRIPTION_TEXT');
     if (d) d.style.whiteSpace = 'normal';
   };
   dlg
     .list(
       'IDC_GAME_TYPE_LIST',
-      types.map(g => ({ key: g.type, label: gameTypeName(g) })),
+      types.map(g => ({ key: g.key, label: gameTypeName(g) })),
       row => {
-        type = row.key;
+        chosen = types.find(g => g.key === row.key);
         describe();
       }
     )
-    ?.select(type);
+    ?.select(chosen.key);
   describe();
   return new Promise(done => {
     const finish = v => {
@@ -425,9 +427,9 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
     };
     dlg.on('IDC_INTERNET_CREATE_GAME_BUTTON', () => {
       try {
-        localStorage.setItem(TYPE_KEY, type);
+        localStorage.setItem(TYPE_KEY, chosen.key);
       } catch {}
-      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type });
+      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules });
     });
     dlg.on('IDC_CANCEL_BUTTON', () => finish(null));
     dlg.on('IDC_DIALOG_CLOSE_BUTTON', () => finish(null));
@@ -1217,6 +1219,7 @@ async function openStaging(args) {
   const type0 = options?.type || 'space';
   let st = {
     type: type0,
+    ...(options?.rules ? { rules: options.rules } : {}),
     name: options?.name || `${name}'s game`,
     mapFile:
       type0 === 'campaign'
@@ -2201,7 +2204,7 @@ async function openStaging(args) {
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
       ...(st.type === 'planetaryRTS'
-        ? { orbital: true, orbitalRTS: true, spaceMap, spaceWorker: false }
+        ? { orbital: true, orbitalRTS: true, frontRules: st.rules, spaceMap, spaceWorker: false }
         : planetary
           ? { shooter: true, orbital: true, spaceMap, craftScale: localCraftScale() }
           : st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: localCraftScale() }) : {}),

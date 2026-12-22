@@ -179,7 +179,7 @@ export function checkedResult(galaxy, b, r, part = null) {
   return out;
 }
 
-// An Orbital Battlefront's result (see orbitgc.js): its surface battle's part, checked as a land battle's, and its
+// An Orbital Battlefront's result (see fronts.js): its surface battle's part, checked as a land battle's, and its
 // space battle's when that was decided, checked as a space battle's.
 function checkedOrbital(galaxy, b, r) {
   if (!r || typeof r !== 'object' || r.mode !== 'orbital') return null;
