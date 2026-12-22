@@ -17,6 +17,7 @@ const { GalacticBattles } = await import('../public/js/game/galacticbattles.js')
 const { Fronts } = await import('../public/js/game/fronts.js');
 const { frontRules } = await import('./front-rules.mjs');
 const { Shooter } = await import('../public/js/game/shooter.js');
+const { ForceRules } = await import('../public/js/game/forcerules.js');
 const { ShuttleWaves } = await import('../public/js/game/shuttle.js');
 const { productionMenu, orderCompany } = await import('../public/js/game/planetarydeploy.js');
 const { CompanyFlights, OrbitDrops } = await import('../public/js/game/orbitdrops.js');
@@ -197,7 +198,7 @@ assert(factoryWorld.productionOptions(factory, 1).length > factoryWorld.producti
 // Use the Battlefront controller with real company and factory data, without rendering.
 function battlefrontFixture(orbital = true) {
   const world = Object.assign(Object.create(LandWorld.prototype), {
-    team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1,
+    team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1, forceRules: new ForceRules(),
     units: [], transports: [], squads: [], ready: [[], []], beaten: new Set(), time: 100,
     credits: [10000, 10000], owned: [new Set(), new Set(types.map(type => type.name))],
     queues: sides.map(() => ({ units: [], upgrades: [] })), mods: [{ build: 1 }, { build: 1 }],
@@ -237,7 +238,7 @@ function battlefrontFixture(orbital = true) {
 // A GC vehicle company larger than the available slots lands in several loads.
 for (const orbital of [false, true]) {
   const { shooter, world, game } = battlefrontFixture(orbital);
-  const battle = game.setup.campaign;
+  const battle = game.setup.campaign, rules = world.forceRules;
   const book = Object.assign(game.invasionBook, { transports: new Map(), absent: [], structures: new Map() });
   const company = types.find(type => type.has('Company_Units') && type.list('Company_Units').length >= 2 &&
     type.list('Company_Units').length === shooter.vehicleMembers(type).length &&
@@ -263,7 +264,7 @@ for (const orbital of [false, true]) {
   const reserves = vehicleReserves(world, book, battle);
   book.vehicles = reserves;
   assert.equal(shooter.vehicleCap(), 6);
-  globalThis.shooterVehicles = 1;
+  rules.setLimit('Vehicle', 1);
   const add = (force, gid) => {
     const record = { gid, type: company.name };
     force.units.push(record);
@@ -299,7 +300,7 @@ for (const orbital of [false, true]) {
   assert.equal(world.transports.length, 1, 'no reinforcements through a blockade');
   assert.equal(book.companies.get('defending').length, 2);
   assert.equal(shooter.vehicleRoom(1), 0);
-  globalThis.shooterVehicles = 31;
+  rules.setLimit('Vehicle', -1);
   assert.equal(shooter.vehicleCap(), Infinity);
   world.planetary = null;
   reserves.fill();
@@ -313,20 +314,19 @@ for (const orbital of [false, true]) {
   world.garrisons = new Map([[building, { entries: [entry], timer: 0 }]]);
   world.uncountedCompanies = new Set();
   world.garrisonBusy = 0;
-  globalThis.shooterVehicles = size - 1;
+  rules.setLimit('Vehicle', size - 1);
   await tickGarrisons(world, true);
   assert.equal(entry.remaining, 1);
   assert.equal(entry.out.length, 0);
-  globalThis.shooterVehicles = size;
+  rules.setLimit('Vehicle', size);
   world.time += 60;
   await tickGarrisons(world);
   assert.equal(entry.partial.vehicles.length, size - 1);
-  globalThis.shooterVehicles = 31;
+  rules.setLimit('Vehicle', -1);
   world.time += 60;
   await tickGarrisons(world);
   assert.equal(entry.remaining, 0);
   assert.equal(entry.out[0].length, size);
-  delete globalThis.shooterVehicles;
 }
 
 for (const orbital of [false, true]) {
@@ -334,7 +334,8 @@ for (const orbital of [false, true]) {
   const vehicle = types.find(type => type.has('Company_Units') && shooter.leafTypes(type).some(member =>
     member.tag === 'GroundVehicle') && shooter.sizeOf(type) === 0);
   assert(vehicle);
-  globalThis.shooterCap = 10;
+  const rules = world.forceRules;
+  rules.setLimit('Soldier', 10);
   world.points = [];
   world.reinforcementPointAt = () => true;
   world.nearestOpen = () => ({ x: 0, y: 0 });
@@ -361,11 +362,10 @@ for (const orbital of [false, true]) {
   }
   shooter.respawnBots();
   assert.deepEqual(shooter.respawns, [[], []]);
-  globalThis.shooterCap = 15;
+  rules.setLimit('Soldier', 15);
   world.transports.push({ side: 0, stage: 'land', typeName: vehicle.name });
   shooter.respawnBots();
   assert.deepEqual(shooter.respawns.map(queue => queue.length), [5, 5]);
-  delete globalThis.shooterCap;
 }
 
 {

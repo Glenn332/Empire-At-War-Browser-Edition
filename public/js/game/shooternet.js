@@ -498,6 +498,7 @@ export class ShooterNet {
         roster.withdrawing = this.game.landRetreat?.active?.player ?? -1;
         this.productionState = productionMenu(w, w.planetaryDefender);
       }
+      if (sh) roster.fr = sh.netRules();
       const cl = sh?.netClassRows();
       if (cl) roster.cl = cl;
       const dm = sh?.netDummyRows();
@@ -697,6 +698,7 @@ export class ShooterNet {
     if (sh && Array.isArray(m.T)) {
       sh.takeTickets(m.T, +m.TS);
     }
+    if (m.fr) sh?.rules.takeNet(m.fr);
     if (m.production) this.production = m.production;
     if (Number.isInteger(m.withdrawing)) this.withdrawing = m.withdrawing;
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;

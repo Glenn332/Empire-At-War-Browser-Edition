@@ -525,7 +525,7 @@ export class ShuttleWaves {
     let q = null;
     try {
       if (e.who === 'bot') {
-        if (sh.conquest && !e.car && sh.popUsed(side) >= sh.fieldCap()) {
+        if (sh.conquest && !e.car && sh.popUsed(side) >= sh.fieldCap(side)) {
           this.settle(e, null);
           return null;
         }

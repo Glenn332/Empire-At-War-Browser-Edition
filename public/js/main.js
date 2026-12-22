@@ -63,6 +63,7 @@ import { FrontEnd } from './game/frontend.js';
 import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
 import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
+import { ForceRules } from './game/forcerules.js';
 import { gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -345,6 +346,7 @@ class Game {
     await this.showLoading(map);
     const spaceShooter = spaceShooterWanted(this.setup);
     if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withControlRules(this.setup);
+    const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
     this.workerMode = networkBattle || (this.wantsWorker() && !spaceShooter);
     const remoteBattle = networkBattle && this.setup.net.me !== 0;
@@ -499,6 +501,7 @@ class Game {
       battleEra: this.setup.battleEra,
       carrierFighters: this.setup.carrierFighters
     }));
+    world.forceRules = forceRules;
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);

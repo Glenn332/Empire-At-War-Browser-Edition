@@ -65,6 +65,19 @@ const readPage = (node, modeId) => ({
 const yes = text => /^\s*(yes|true|1)\s*$/i.test(text || '');
 const amount = (node, name, fallback, most) => Math.min(most, Math.max(1, Math.floor(numberOf(node, name, fallback))));
 
+// How many units of a kind a side may have: a number, or the value of one of the mode's settings.
+function readLimits(node) {
+  const limits = {};
+  for (const limit of node?.all('Limit') || [])
+    if (limit.attrs.Kind)
+      limits[limit.attrs.Kind] = {
+        setting: limit.attrs.Setting || null,
+        amount: numberOf(limit, 'Amount', 0),
+        unlimitedAt: numberOf(limit, 'Unlimited_At', Infinity)
+      };
+  return limits;
+}
+
 // A mode with an entry of its own under Single Player: the setup screen it opens (modesetup.js) and the battle without
 // bases and starting forces it begins with.
 function readOwnMenu(node) {
@@ -93,6 +106,7 @@ export function readGameModes(text) {
       fronts: ['space', 'land'].every(front => words(node.val('Fronts')).includes(front)),
       // fought as one of the units: the script decides what reinforcements cost and who is beaten (reinforcements.js)
       control: yes(node.val('Direct_Control')),
+      limits: readLimits(node.child('Force_Limits')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
       ownMenu: readOwnMenu(node.child('Own_Menu')),
@@ -139,8 +153,10 @@ export function storeSetting(setting, value) {
   } catch {}
 }
 
+export const settingsOf = mode => (mode?.pages || []).flatMap(page => page.groups.flatMap(group => group.settings));
+
 // The value of a setting this edition already has, as its row in the Tweaks shows it.
-function gameSettingValue(setting) {
+export function gameSettingValue(setting) {
   const box = globalThis.document?.getElementById(setting.input);
   if (!box) return setting.initial;
   return setting.toggle ? box.checked : +box.value;
@@ -151,10 +167,8 @@ function gameSettingValue(setting) {
 export function modeSetup(mode) {
   const saved = stored(),
     settings = {};
-  for (const page of mode.pages)
-    for (const group of page.groups)
-      for (const setting of group.settings)
-        if (!setting.personal) settings[setting.name] = setting.input ? gameSettingValue(setting) : settingValue(setting, saved);
+  for (const setting of settingsOf(mode))
+    if (!setting.personal) settings[setting.name] = setting.input ? gameSettingValue(setting) : settingValue(setting, saved);
   return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
 }
 

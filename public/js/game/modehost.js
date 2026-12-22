@@ -4,9 +4,9 @@
 // short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
 import { editorObjects } from './editorscript.js';
 import { frontName, frontsObject } from './frontscript.js';
-import { gameModes } from './gamemodes.js';
+import { gameModes, settingsOf } from './gamemodes.js';
 import { ScreenBook } from './modescreendata.js';
-import { beatTeam, reinforcementsObject } from './reinforcements.js';
+import { beatTeam, forceRulesOf, reinforcementsObject } from './reinforcements.js';
 
 const SLOWEST_SERVICE = 0.1;
 const HUD_LIMIT = 200;
@@ -48,9 +48,7 @@ export class ModeHost {
   }
 
   add(mode, settings) {
-    const defaults = {};
-    for (const page of mode.pages)
-      for (const group of page.groups) for (const setting of group.settings) defaults[setting.name] = setting.initial;
+    const defaults = Object.fromEntries(settingsOf(mode).map(setting => [setting.name, setting.initial]));
     const inst = this.scripts.add({
       mode,
       settings: { ...defaults, ...settings },
@@ -165,6 +163,28 @@ export class ModeHost {
     this.tell('On_Reinforced', this.scripts.player(player), SIZES[sizeClass] || 'Corvette', count, !!replaces);
   }
 
+  // Which of these units a side sends next, as a place in the list; -1 when no script says.
+  chooseUnit(player, choices) {
+    const chosen = this.answer('On_Choose_Unit', this.scripts.player(player), choices.map(choice => ({ ...choice, Type: this.scripts.type(choice.Type) })));
+    return Number.isInteger(chosen) && chosen >= 1 && chosen <= choices.length ? chosen - 1 : -1;
+  }
+
+  // The role of a soldier among all the soldiers its side can send.
+  chooseRole(choice, choices) {
+    const described = choices.map(other => ({ ...other, Type: this.scripts.type(other.Type) }));
+    return this.answer('On_Choose_Role', described[choices.indexOf(choice)], described);
+  }
+
+  // The first answer of a mode that rules a battle fought as one of the units.
+  answer(name, ...args) {
+    for (const inst of this.running) {
+      if (!inst.mode.control) continue;
+      const value = this.call(inst, name, ...args);
+      if (value !== undefined) return value;
+    }
+    return undefined;
+  }
+
   // One front of a battle on land and in space has a winner, a player index of the land battle (fronts.js).
   frontDecided(front, side) {
     const winner = this.scripts.world.w.sidePlayers[side];
@@ -189,6 +209,7 @@ export class ModeHost {
       }
       if (inst.state !== 'run' || time < inst.next) continue;
       inst.next = time + inst.rate;
+      if (inst.mode.control) Object.assign(inst.settings, forceRulesOf(this.scripts)?.refresh());
       if (inst.threads.length) this.scripts.service(inst);
       this.call(inst, 'On_Update', time - inst.last);
       inst.last = time;

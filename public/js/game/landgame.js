@@ -27,6 +27,7 @@ import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { OrbitalRTS } from './orbitalrts.js';
 import { orbitalWanted, standaloneSpace } from './orbitlink.js';
+import { ForceRules } from './forcerules.js';
 import { withControlRules, withFrontRules } from './gamemodes.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
@@ -1009,7 +1010,17 @@ export class LandGame {
     world.cheats = cheatsAllowed(setup, !!setup.net);
     if (setup.orbitalRTS) this.orbitalRTS = new OrbitalRTS(this);
     applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
-    if (shooterWanted(setup)) world.shooter = this.shooter = new Shooter(this);
+    if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
+    if (shooterWanted(setup)) {
+      if (this.netRole !== 'client') {
+        setup.modes = await withControlRules(setup);
+        // play.html?tickets=20 makes a short battle
+        const tickets = parseInt(new URLSearchParams(location.search).get('tickets'), 10);
+        if (tickets > 0) setup.modes = setup.modes.map(mode => ({ ...mode, settings: { ...mode.settings, Land_Tickets: tickets } }));
+      }
+      world.forceRules = await ForceRules.of(setup);
+      world.shooter = this.shooter = new Shooter(this);
+    }
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
     world.isHumanSide = s => !!this.players?.[s]?.human;
     {
@@ -1533,13 +1544,6 @@ export class LandGame {
         });
       };
     this.world.poseCache = !this.noBatch && !q.has('nocache');
-    if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
-    if (this.shooter && !setup.benchmark && this.netRole !== 'client') {
-      setup.modes = await withControlRules(setup);
-      // play.html?tickets=20 makes a short battle
-      const tickets = parseInt(q.get('tickets'), 10);
-      if (tickets > 0) setup.modes = setup.modes.map(mode => ({ ...mode, settings: { ...mode.settings, Land_Tickets: tickets } }));
-    }
     if (!this.remoteBattle && !q.has('noscripts')) {
       this.scripts = await LandScripts.create(this).catch(() => null);
       if (this.scripts && !setup.net) this.scripts.host.budgetMs = 4;

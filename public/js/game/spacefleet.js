@@ -3,6 +3,7 @@ import { isSquadronType, createdTeam, spacePop, isCompanyType, isUpgradeType, bu
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
+import { NO_RULES } from './forcerules.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -19,7 +20,7 @@ const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
 const SHIPS = new Set(['CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER']);
 // Warships: both sides keep the same number active. The side behind is refilled first, one ship a pass, and the
 // shared goal follows the bigger side (when the side's AI buys extra) up to `over` above the cap.
-const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85, over: 2 };
+const NAVY = { every: 4, refresh: 30, ahead: 2, over: 2 };
 // Two warship pools with their own per-side numbers: frigates (corvettes and frigates) and capital ships (capital
 // and super capital). Each keeps both sides even on its own. Capitals come from what the side's stations could
 // build two levels up, or from any of its station levels when none is in reach yet.
@@ -28,8 +29,8 @@ const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85, over: 2 };
 // times farther) and attack-move toward a station beyond `move` instead of flying straight at it.
 const ENGAGE = { far: 2500, near: 1800, station: 1.8, move: 3500, short: 1200 };
 const POOLS = [
-  { key: 'frigate', classes: new Set(['CORVETTE', 'FRIGATE']), cap: C => C.ships, wide: false },
-  { key: 'capital', classes: new Set(['CAPITAL', 'SUPER']), cap: C => C.capitals, wide: true }
+  { key: 'frigate', kind: 'Frigate', classes: new Set(['CORVETTE', 'FRIGATE']), wide: false },
+  { key: 'capital', kind: 'Capital', classes: new Set(['CAPITAL', 'SUPER']), wide: true }
 ];
 let BASES = null;
 // A fighter or bomber (or a squadron of them): the craft the director keeps at the quota and the player flies.
@@ -98,12 +99,8 @@ export const isDecor = u => {
   return decor && !(u.garrison && u.garrison.length) && !(u.buildList && u.buildList.length);
 };
 
-const fighterLimit = () => Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150));
-export const fleetCfg = () => ({
-  cap: fighterLimit(),
-  ships: Math.round(clamp(globalThis.spaceShooterShips ?? 4, 0, 20)),
-  capitals: Math.round(clamp(globalThis.spaceShooterCapitals ?? 2, 0, 10))
-});
+const rulesOf = world => world.forceRules || NO_RULES;
+const fighterLimit = (world, team) => rulesOf(world).limit('Fighter', team.id);
 
 function activeFighters(world, team) {
   let count = 0;
@@ -134,7 +131,7 @@ export class ConquestFleet {
   }
 
   room(team) {
-    return fighterLimit() - activeFighters(this.world, team);
+    return fighterLimit(this.world, team) - activeFighters(this.world, team);
   }
 
   placement(team) {
@@ -233,9 +230,6 @@ export class SpaceDirector {
     this.game = shooter.game;
     this.w = shooter.world;
     this.conquest = !!this.game.setup?.campaign;
-    const settings = this.conquest ? null : fleetCfg();
-    this.cap = settings?.cap;
-    this.shipCap = settings?.ships;
     this.navyAt = 0;
     // what the mode's script gives each team before the sides are known (reinforcements.js)
     this.granted = new Map();
@@ -278,7 +272,7 @@ export class SpaceDirector {
     for (const p of w.players) {
       if (p.id < 0 || p.team.mapSide) continue;
       let S = sides.get(p.team);
-      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.granted.get(p.team) ?? 0, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, navyFull: false }));
+      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.granted.get(p.team) ?? 0, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, rulesAt: 0, navyFull: false }));
       S.players.push(p);
     }
     // Only fighter and bomber craft fill the quota and the hangar. Some mods garrison their stations with
@@ -382,7 +376,7 @@ export class SpaceDirector {
         }
       }
     }
-    return out;
+    return out.filter(t => this.allows(S, t));
   }
 
   // Rebuilds each side's craft mix when its stations upgrade or new craft become available; the hangar picks the
@@ -424,7 +418,7 @@ export class SpaceDirector {
       if (!sl.type && !sl.busy && !sl.loading) H.stock(i, H.order[H.next++ % H.order.length]);
     }
     if (this.s && this.s.onWave) this.s.onWave(H);
-    let need = this.cap - this.count(S) - H.crew.length;
+    let need = this.fighterCap(S) - this.count(S) - H.crew.length;
     if (S.full && S.tickets <= 0) need = 0;
     if (!S.full) need = Math.max(need, 2);
     if (need <= 0) return;
@@ -707,6 +701,15 @@ export class SpaceDirector {
     if (extra > 0) u.rescaleHealth((u.maxHealth + extra) / u.maxHealth);
   }
 
+  fighterCap(S) {
+    return fighterLimit(this.w, S.team);
+  }
+
+  // Whether the mode lets a side send this craft or ship.
+  allows(S, type) {
+    return rulesOf(this.w).allows(S.team.id, type, unitTypeOf(type));
+  }
+
   // A fighter launched by a carrier costs its side a ticket like any other replacement, once the side has filled
   // its quota; the director's own launches and arrivals are paid where they happen (paid squads).
   payCarrier(u) {
@@ -756,13 +759,13 @@ export class SpaceDirector {
     const w = this.w,
       human = this.game.human;
     for (const S of this.sides.values()) {
-      this.cap = fleetCfg().cap;
+      const cap = this.fighterCap(S);
       S.field = this.count(S);
-      if (S.field >= this.cap) S.full = true;
+      if (S.field >= cap) S.full = true;
       // With a hangar the waves replace losses; only a gap bigger than one hangar-load arrives by hyperspace.
       const H = this.hangarOf(S.team);
-      if (S.full && H && this.cap - S.field <= H.slots.length) continue;
-      if (S.field >= this.cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
+      if (S.full && H && cap - S.field <= H.slots.length) continue;
+      if (S.field >= cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
       const type = S.types[S.next++ % S.types.length],
         player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
         src = this.source(S);
@@ -833,55 +836,51 @@ export class SpaceDirector {
   }
 
   navy() {
-    const C = fleetCfg();
-    this.shipCap = C.ships + C.capitals;
-    for (const P of POOLS) this.navyPool(P, P.cap(C));
+    for (const P of POOLS) this.navyPool(P);
   }
 
-  navyPool(P, cap) {
-    if (!cap) return;
+  navyPool(P) {
     const w = this.w,
       human = this.game.human,
+      rules = rulesOf(w),
+      caps = new Map([...this.sides.values()].map(S => [S, rules.limit(P.kind, S.team.id)])),
+      // sides with the same limit are kept level; a mode can also give them fleets of different sizes
+      level = new Set(caps.values()).size === 1,
       counts = new Map();
     for (const S of this.sides.values()) counts.set(S, this.warships(S.team, P.classes));
     const ns = [...counts.values()],
-      least = Math.min(...ns),
-      goal = Math.min(cap + NAVY.over, Math.max(cap, ...ns));
+      least = Math.min(...ns);
     for (const S of this.sides.values()) {
-      const n = counts.get(S);
+      const n = counts.get(S),
+        cap = caps.get(S),
+        goal = level ? Math.min(cap + NAVY.over, Math.max(cap, ...ns)) : cap;
+      if (!cap) continue;
       if (P.key === 'frigate' && n >= cap) S.navyFull = true;
-      if (n >= goal || n > least || S.tickets <= 0) continue;
-      if (w.time - S.shipsAt > NAVY.refresh) {
+      if (n >= goal || (level && n > least) || S.tickets <= 0) continue;
+      if (w.time - S.shipsAt > NAVY.refresh || S.rulesAt !== rules.version) {
         S.shipsAt = w.time;
+        S.rulesAt = rules.version;
         S.ships = this.shipTypes(S);
         S.pools = {};
       }
       const pools = (S.pools ||= {});
-      let list = (pools[P.key] ||= S.ships.filter(t => P.classes.has(sizeClass(t))));
-      if (!list.length && P.wide) list = pools[P.key] = this.anyLevel(S, P.classes);
+      let list = (pools[P.key] ||= S.ships.filter(t => P.classes.has(sizeClass(t)) && this.allows(S, t)));
+      if (!list.length && P.wide) list = pools[P.key] = this.anyLevel(S, P.classes).filter(t => this.allows(S, t));
       if (!list.length) continue;
-      const cost = t => Math.max(200, t.num('Build_Cost_Credits', 1000)),
-        ours = this.fleetValue(S.team);
-      let theirs = 0;
-      for (const O of this.sides.values()) if (O !== S) theirs = Math.max(theirs, this.fleetValue(O.team));
-      const behind = ours < theirs * NAVY.even,
-        sorted = [...list].sort((a, b) => cost(a) - cost(b)),
-        pool = behind && sorted.length > 1 ? sorted.slice(Math.floor(sorted.length / 2)) : sorted,
-        weight = t => (behind ? Math.sqrt(cost(t)) : 1 / Math.sqrt(cost(t))),
-        total = pool.reduce((a, t) => a + weight(t), 0);
-      let r = Math.random() * total,
-        type = pool[0];
-      for (const t of pool)
-        if ((r -= weight(t)) <= 0) {
-          type = t;
-          break;
-        }
+      const type = this.chooseShip(S, P.kind, list);
       const player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
         at = this.entry(S);
       if (!at) continue;
       const u = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
       if (u) this.reportReinforced(S, u.sizeClass, 1);
     }
+  }
+
+  // The warship a side brings in next: the mode's script chooses, else any of them.
+  chooseShip(S, kind, types) {
+    const choices = types.map(type => ({ Type: type, Kind: kind, Cost: type.num('Build_Cost_Credits', 1000) })),
+      chosen = this.game.scripts?.modes?.chooseUnit(S.players[0], choices) ?? -1;
+    return types[chosen] || types[Math.floor(Math.random() * types.length)];
   }
 
   // Every ship of these classes the side's station family can build at any level (heroes excluded).
@@ -1330,7 +1329,7 @@ export class SpaceDirector {
     // Mods fly squadrons of up to 16 fighters, so the whole next squadron has to fit under the quota.
     let n = 1;
     for (const g of u.garrison || []) if (g.live.length < g.want && g.remaining !== 0) n = Math.max(n, fightersIn(g.type));
-    return this.count(S) + n <= (this.cap || fleetCfg().cap);
+    return this.count(S) + n <= this.fighterCap(S);
   }
 
   // The sides' AIs buy and bring in fighter squadrons only while the whole squadron fits under the quota; the
@@ -1342,7 +1341,7 @@ export class SpaceDirector {
     if (S.saveFor && !raisesLevel(type)) return SAVING;
     const n = fightersIn(type);
     if (!n) return null;
-    return this.count(S) + n > (this.cap || fleetCfg().cap) ? 'Fighter quota reached' : null;
+    return this.count(S) + n > this.fighterCap(S) ? 'Fighter quota reached' : null;
   }
 
   // Each side climbs its station levels: the next upgrade that raises the station or the tech level is bought as

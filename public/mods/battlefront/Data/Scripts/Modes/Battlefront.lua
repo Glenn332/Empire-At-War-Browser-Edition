@@ -1,10 +1,12 @@
 -- Battlefront: you fight as one soldier or pilot of a battle.
 --
 -- The game runs the units, the controls and the drawing. This script holds the rules of the reinforcements: how many a
--- team starts with, what costs them and when a team is beaten. Land and space have rules of their own.
+-- team starts with, what costs them and when a team is beaten. Land and space have rules of their own, and so has the
+-- choice of units (Battlefront_Units).
 
 require("Modes/Battlefront_Land")
 require("Modes/Battlefront_Space")
+require("Modes/Battlefront_Units")
 
 function Definitions()
 	ServiceRate = 1
@@ -32,6 +34,7 @@ function On_Mode_Start()
 	for _, player in pairs(Teams()) do
 		Reinforcements.Set(player, tickets)
 	end
+	Set_Hero_Rules()
 	if Mode.Is_Conquest() then
 		-- Here the numbers come from the companies and ships that were sent.
 		Reinforcements.Set_Lives_Per_Soldier(Mode.Get_Setting("Conquest_Tickets") / 10)
