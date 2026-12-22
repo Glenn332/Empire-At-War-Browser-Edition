@@ -76,6 +76,7 @@ import { galacticBenchmark, aiActivity, activityText, commandCount, unitCount } 
 import { executeHack } from './galactichack.js';
 import { SabotagePanel, loadSabotageAssets } from './sabotagepanel.js';
 import { sabotageStructure } from './galacticsabotage.js';
+import { tintableMaterial, tintMaterial } from './markertint.js';
 import { GalacticRadar, loadGalacticRadarAssets } from './galacticradar.js';
 import { CHAT_MAX, chatText } from './netgame.js';
 import { PlanetInfo } from './planetinfo.js';
@@ -474,13 +475,7 @@ export class GalacticGame {
       this.marker.root.visible = false;
       this.scene.add(this.marker.root);
       this.marker.root.traverse(o => {
-        if (o.isMesh) {
-          const own = o.material.clone();
-          for (const k in o.material.uniforms)
-            if (!['diffuse', 'emissive', 'specular'].includes(k)) own.uniforms[k] = o.material.uniforms[k];
-          o.material = own;
-          o.userData.baseColors = ['diffuse', 'emissive', 'specular'].map(k => o.material.uniforms?.[k]?.value.clone());
-        }
+        if (o.isMesh) o.material = tintableMaterial(o.material);
       });
       const idle = await Promise.resolve(loadALA(animName('w_planet_select_neutral.alo', 'IDLE'))).catch(() => null);
       if (idle) {
@@ -2335,12 +2330,7 @@ export class GalacticGame {
     if (this.markerIdle && String(this.markerKey).split('|')[0] !== String(this.selected)) this.markerIdle.time = 0;
     this.markerKey = key;
     m.root.traverse(o => {
-      const u = o.isMesh && o.material.uniforms,
-        base = o.userData.baseColors;
-      if (u && base)
-        ['diffuse', 'emissive', 'specular'].forEach((k, n) => {
-          if (u[k] && base[n]) u[k].value.copy(base[n]).multiply(new THREE.Color(col[0], col[1], col[2]));
-        });
+      if (o.isMesh) tintMaterial(o.material, col);
     });
   }
 
