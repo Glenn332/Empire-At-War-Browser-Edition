@@ -69,7 +69,12 @@ same(
 // ---- the XML ----
 const parser = source('gamemodes.js');
 const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
+const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
+  ...found(ruleReaders.match(/const READERS = \{([^}]*)\}/)[1], /([A-Z]\w+):/g),
+  ...found(ruleReaders.match(/const SIDES = \[([^\]]*)\]/)[1], /'(\w+)'/g),
+  ...found(ruleReaders, /attrs\.([A-Z]\w+)/g),
+  ...found(ruleReaders, /(?:list|all)\('([A-Z]\w+)'/g),
   ...found(parser, /attrs\.([A-Z]\w+)/g),
   ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g)

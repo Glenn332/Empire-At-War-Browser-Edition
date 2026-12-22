@@ -1,5 +1,6 @@
 import { battleEra, spaceLoadout } from './battleera.js';
 import { revealApplies } from './fogreveal.js';
+import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -900,6 +901,9 @@ export class Unit {
     this.deceleration = this.baseDeceleration;
     this.maxShield = type.num('Shield_Points', 0);
     this.shield = this.maxShield;
+    // the sides of its shield, for mods that ask for them, and what another page says of them (shieldsides.js)
+    this.shieldSides = null;
+    this.shownSides = null;
     this.shieldRate = type.num('Shield_Refresh_Rate', 0) / db.constants.num('ShieldRechargeIntervalInSecs', 3);
     this.shieldDownTimer = 0;
     this.shieldTick = 0;
@@ -1876,7 +1880,9 @@ export class Unit {
     if (b.health !== (old.health ?? 1)) this.rescaleHealth(b.health / (old.health ?? 1));
     const oldMax = this.maxShield;
     this.maxShield = this.type.num('Shield_Points', 0) * b.shield * (adj ? adj.shield : 1);
-    if (this.maxShield > oldMax) this.shield += this.maxShield - oldMax;
+    const sides = this.maxShield > 0 && this.world.battleRules ? sharesOf(this, this.world.battleRules.shieldSides) : null;
+    if (sides) strengthen(this, sides, this.maxShield);
+    else if (this.maxShield > oldMax) this.shield += this.maxShield - oldMax;
     else if (this.shield > this.maxShield) this.shield = this.maxShield;
     if (this.energy && b.energy !== (old.energy ?? 1)) {
       const e = this.energy,
@@ -2426,13 +2432,15 @@ export class Squad {
 }
 
 export class World {
-  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true }) {
+  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true, battleRules = null }) {
     this.scene = scene;
     this.fx = fx;
     this.audio = audio;
     this.map = map;
     this.battleEra = battleEra(era);
     this.carrierFighters = carrierFighters !== false;
+    // what mods change about how battles work (battlerules.js)
+    this.battleRules = battleRules;
     this.time = 0;
     // console cheats: whether this battle takes them, and who has which one on
     this.cheats = false;
@@ -3503,8 +3511,8 @@ export class World {
     } else if (shields && target.shield > 0 && target.maxShield > 0) {
       const k = db.damageMod(damageType, target.shieldArmor),
         d = amount * k,
-        took = Math.min(d, target.shield);
-      target.shield -= took;
+        took = target.shieldSides ? absorb(target, d, x, y, from || attacker) : Math.min(d, target.shield);
+      if (!target.shieldSides) target.shield -= took;
       if (target.shield <= 0) {
         target.shield = 0;
         target.shieldDownTimer = db.constants.num('Depleted_Shield_Disable_Time', 5);
@@ -4171,7 +4179,7 @@ export class World {
           if (cost > u.energy.value) next = u.shield;
           else u.energy.value -= cost;
         }
-        u.shield = next;
+        u.shield = u.shieldSides ? recharge(u, next) : next;
       }
     }
     if (u.hpDriven) this.pullPools(u);

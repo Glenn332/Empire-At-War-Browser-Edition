@@ -502,7 +502,8 @@ class Game {
       audio,
       map,
       battleEra: this.setup.battleEra,
-      carrierFighters: this.setup.carrierFighters
+      carrierFighters: this.setup.carrierFighters,
+      battleRules: this.setup.battleRules
     }));
     world.forceRules = forceRules;
     if (spaceShooter) {

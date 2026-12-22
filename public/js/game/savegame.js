@@ -182,6 +182,7 @@ function spaceSnapshot(game, name) {
       y = u.hyper ? u.hyper.ty : u.y;
     const o = { x: r1(x), y: r1(y), z: r1(u.z), h: +u.heading.toFixed(3), hu: r1(u.health), sh: r1(u.shield) };
     if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
+    if (u.shieldSides) o.shs = u.shieldSides.left.map(r1);
     if (u.energy) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
     const fl = scriptFlags(u);
     if (fl) o.fl = fl;
@@ -533,6 +534,7 @@ export function restore(game, save) {
     if (o.hu !== undefined) u.health = Math.max(1, Math.min(u.maxHealth, o.hu));
     else if (legacy) u.health = Math.max(1, Math.min(u.maxHealth, u.hpDriven ? u.maxHealth * u.hardpointShare() : o.hp * k));
     if (o.sh !== undefined) u.shield = Math.max(0, Math.min(u.maxShield, o.sh));
+    if (o.shs?.length === 4 && u.shieldSides) u.shieldSides.left = o.shs.map((left, side) => Math.max(0, Math.min(u.shieldSides.most[side], left)));
     if (o.en && u.energy) {
       u.energy.value = Math.max(0, Math.min(u.energy.cap, o.en[0]));
       u.energy.tick = o.en[1] || 0;

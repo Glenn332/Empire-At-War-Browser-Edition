@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
+import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
@@ -628,6 +629,7 @@ export class SpaceMirror {
         }
       }
     }
+    applySideRows(m.sides, id => this.byW.get(id));
     const U = m.units,
       seen = new Set(),
       seeAll = this.game.reveal && w.viewer ? w.viewer.bit : 0;

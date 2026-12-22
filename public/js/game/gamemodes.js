@@ -4,6 +4,7 @@
 import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
+import { combinedRules, readBattleRules } from './battlerules.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -130,6 +131,8 @@ export function readModScripts(text) {
     ...readScripted(node, SCRIPT_ID + node.attrs.Name.toUpperCase()),
     // the script for the galaxy map (galaxyscripts.js)
     galaxy: scriptPath(node.val('Galaxy_Script')),
+    // what the mod changes about how battles work
+    rules: readBattleRules(node.child('Battle_Rules')),
     always: true
   }));
 }
@@ -226,9 +229,13 @@ const joined = ({ net, shooterNet }) => (!!net && net.me !== 0) || shooterNet?.r
 export async function addModScripts(setup, battle) {
   if (setup.replay) return;
   delete setup.modScripts;
+  delete setup.battleRules;
   if (setup.attract || joined(setup)) return;
-  const running = (await modScripts()).filter(entry => entry.script && entry.battles.includes(battle) && switchedOn(entry));
+  const here = (await modScripts()).filter(entry => entry.battles.includes(battle) && switchedOn(entry)),
+    running = here.filter(entry => entry.script),
+    rules = combinedRules(here.map(entry => ({ rules: entry.rules, settings: modeSetup(entry).settings })));
   if (running.length) setup.modScripts = running.map(modeSetup);
+  if (rules) setup.battleRules = rules;
 }
 
 // The mod scripts for the galaxy map.

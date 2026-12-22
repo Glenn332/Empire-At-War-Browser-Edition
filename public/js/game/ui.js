@@ -2,6 +2,7 @@ import { tacticalTutorialInput } from './tutorialrewards.js';
 import { stepSpeed } from './galacticspeed.js';
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
+import { drawShieldSides } from './shieldsideview.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
@@ -2064,6 +2065,7 @@ export class UI {
           g.fillStyle = '#4fb3ff';
           g.fillRect(x, y - 5, Math.round(w * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield))), 2);
         }
+        if ((s.shieldSides || s.shownSides) && (s.selected || s === this.hover)) drawShieldSides(g, this.r, s, x, y, unit);
         if (s.construction) {
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(x - 1, y + 5, w + 2, 4);

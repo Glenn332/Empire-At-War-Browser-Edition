@@ -176,6 +176,7 @@ async function setUp(m, events) {
   const w = new World({
     battleEra: m.setup?.battleEra,
     carrierFighters: m.setup?.carrierFighters,
+    battleRules: m.setup?.battleRules,
     scene: new THREE.Scene(),
     fx: events ? keeper('fx', events) : nothing,
     audio: events ? keeper('audio', events) : nothing,

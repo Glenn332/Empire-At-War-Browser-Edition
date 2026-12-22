@@ -35,7 +35,25 @@ export const TAGS = [
       ['<Lua_Script>', 'The script for battles, from `Data/Scripts` and without `.lua`: `Mods/Kill_Counter`. An entry without scripts only adds Tweaks pages.'],
       ['<Galaxy_Script>', 'The script for the galaxy map, written the same way: `Mods/Spoils_Of_War`.'],
       ['<Battles>', '`Space`, `Land` or `Space Land`: the battles `<Lua_Script>` runs in. Both when left out.'],
+      ['<Battle_Rules>', 'Changes how battles work, without a script. See below.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mod script can have several.']
+    ]
+  },
+  {
+    name: 'Battle_Rules',
+    intro: 'Systems the original does not have. Each is off until a mod asks for it here. They count in the battles of `<Battles>`, for every player. When two mods have the same rule, the one lowest in the list decides.',
+    rows: [
+      ['<Shield_Sides>', 'Shields with four sides, in space. See below.'],
+      ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
+    ]
+  },
+  {
+    name: 'Shield_Sides',
+    intro: 'A hit drains only the side of the shield that faces it. When that side is gone, shots from there reach the hull. Holds one `<Class>` for each class of ship. Ships of other classes, fighters and stations keep one shield. A script reads a side with `Get_Shield_Side`.',
+    rows: [
+      ['<Class Name="Capital">', 'The class: `Corvette`, `Frigate`, `Capital`, `Super` or `Transport`.'],
+      ['Fore, Aft, Port, Starboard', 'The strength of each side as a share of the `Shield_Points` of the ship. 1 when left out.'],
+      ['<Shield_Side_Shares>', 'In the XML of a ship: its own shares, in the same order, such as `1.0, 0.4, 0.7, 0.7`. The original skips this tag.']
     ]
   },
   {
@@ -511,6 +529,7 @@ export const UNIT_FUNCTIONS = [
   ['Get_Distance(what)', 'The distance to a unit or position.'],
   ['Get_Hull()', 'Its health, from 0 to 1.'],
   ['Get_Shield()', 'Its shield, from 0 to 1.'],
+  ['Get_Shield_Side(side)', 'One side of its shield, from 0 to 1: "Fore", "Aft", "Port" or "Starboard". The whole shield for a ship without sides.'],
   ['Is_Category(names)', 'Whether it is, for example, "Fighter | Bomber".'],
   ['Move_To(position)', 'Sends it there.'],
   ['Attack_Move(position)', 'Sends it there, fighting on the way.'],

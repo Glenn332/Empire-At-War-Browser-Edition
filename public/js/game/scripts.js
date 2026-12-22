@@ -16,6 +16,7 @@ import { installBattlePersistence } from './tacticalsave.js';
 import { tacticalPower } from './galacticforces.js';
 import { SpecialWeapon } from './superweapon.js';
 import { ModeHost } from './modehost.js';
+import { SIDES, sideShare } from './shieldsides.js';
 
 const settable = (o, k) => {
   for (let p = o; p; p = Object.getPrototypeOf(p)) {
@@ -880,6 +881,14 @@ export class ScriptHost {
       Get_Shield: () => {
         const u = lead(e);
         return u && u.maxShield > 0 ? u.shield / u.maxShield : 0;
+      },
+      // one side of a shield with sides, or the whole shield of a ship without them
+      Get_Shield_Side: name => {
+        const u = lead(e),
+          side = SIDES.findIndex(known => known.toLowerCase() === String(name || '').toLowerCase());
+        if (side < 0) throw new Error('Get_Shield_Side: there is no side ' + name + ', only ' + SIDES.join(', '));
+        if (!u || !(u.maxShield > 0)) return 0;
+        return u.shieldSides ? sideShare(u, side) : u.shield / u.maxShield;
       },
       Get_Rate_Of_Damage_Taken: () => {
         const u = lead(e);

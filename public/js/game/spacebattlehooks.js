@@ -1,3 +1,4 @@
+import { sideRows } from './shieldsides.js';
 import { World, Player, Team, Unit, Squad, directState } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamMessage } from './spacerecord.js';
 
@@ -125,6 +126,7 @@ export function stepRecord(w, rec, spawns, events) {
       shots,
       points,
       abilities,
+      sides: w.battleRules?.shieldSides ? sideRows(w.units) : undefined,
       beams: w.beams.length ? w.beams.map(beamMessage) : undefined,
       players: rec.players,
       queues: rec.queues,

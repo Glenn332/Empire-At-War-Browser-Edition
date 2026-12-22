@@ -55,7 +55,7 @@ export class SpaceState {
   }
 
   capture() {
-    const { units, shots, beams, players, queues, pads, teams, state, time } = this.latest;
+    const { units, shots, beams, sides, players, queues, pads, teams, state, time } = this.latest;
     const live = new Set();
     for (let offset = 0; offset < units.length; offset += UNIT) live.add(units[offset]);
     trim(this.props, live);
@@ -67,7 +67,7 @@ export class SpaceState {
     for (const id of this.projectiles.keys()) if (!flying.has(id)) this.projectiles.delete(id);
     return {
       ids: this.ids, time, units: Array.from(units, value => Number.isFinite(value) ? value : null),
-      shots: Array.from(shots), beams: beams || [], players, queues, pads, teams, state,
+      shots: Array.from(shots), beams: beams || [], ...(sides ? { sides } : {}), players, queues, pads, teams, state,
       props: [...this.props.values()], roster: this.roster || null,
       fresh: [...this.projectiles.values()], spawns: [...this.spawns.values()],
       points: [...this.points.values()].flat(), abilities: [...this.abilities.values()].flat()
