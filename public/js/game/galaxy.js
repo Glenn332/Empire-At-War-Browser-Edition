@@ -554,6 +554,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
           checkContestedSpace: u.checkContestedSpace,
           ...(u.nid ? { nid: u.nid } : {}),
           ...(u.unitName ? { unitName: u.unitName } : {}),
+          ...(u.kept ? { kept: { ...u.kept, ...(u.kept.points ? { points: u.kept.points.slice() } : {}) } } : {}),
           ...(u.raiding ? { raiding: true } : {}),
           ...(u.owner ? { owner: u.owner } : {}),
           ...(u.pathfinder ? { pathfinder: true } : {}),

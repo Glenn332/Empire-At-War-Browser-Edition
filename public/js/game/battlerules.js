@@ -13,14 +13,38 @@ function wreckRules(node) {
   return { most: most >= 0 ? most : USUAL_WRECKS, classes: classes.length ? classes : USUAL_WRECK_CLASSES };
 }
 
-const READERS = { Shield_Sides: ['shieldSides', shieldSideRules], Wrecks: ['wrecks', wreckRules] };
+const numberOf = (node, name, usual) => (Number.isFinite(parseFloat(node.attrs[name])) ? parseFloat(node.attrs[name]) : usual);
+
+// <Lasting_Damage Auto_Resolve="0.5" />: ships keep their damage after a battle of a conquest (shiprecords.js).
+const lastingDamageRules = node => ({ autoResolve: numberOf(node, 'Auto_Resolve', 0) });
+
+// <Ship_Ranks Survive="50" Kill="30" Station="150"> with a <Rank Name Experience Fire_Rate Shield_Regen> for each step.
+function shipRankRules(node) {
+  const levels = node.all('Rank').map(rank => ({
+    name: rank.attrs.Name || '',
+    experience: numberOf(rank, 'Experience', 0),
+    fireRate: numberOf(rank, 'Fire_Rate', 1),
+    shieldRegen: numberOf(rank, 'Shield_Regen', 1)
+  }));
+  if (!levels.length) return null;
+  levels.sort((a, b) => a.experience - b.experience);
+  return { survive: numberOf(node, 'Survive', 0), kill: numberOf(node, 'Kill', 0), station: numberOf(node, 'Station', 0), levels };
+}
+
+const READERS = {
+  Shield_Sides: ['shieldSides', shieldSideRules],
+  Wrecks: ['wrecks', wreckRules],
+  Lasting_Damage: ['lastingDamage', lastingDamageRules],
+  Ship_Ranks: ['ranks', shipRankRules]
+};
 
 // Every rule of one <Battle_Rules> block, with the setting that switches it on and off if it names one.
 export function readBattleRules(node) {
   const rules = [];
   for (const [tag, [name, read]] of Object.entries(READERS)) {
     const block = node?.child(tag);
-    if (block) rules.push({ name, value: read(block), setting: block.attrs.Setting || null });
+    const value = block && read(block);
+    if (value) rules.push({ name, value, setting: block.attrs.Setting || null });
   }
   return rules;
 }

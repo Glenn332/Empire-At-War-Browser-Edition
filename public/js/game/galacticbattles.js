@@ -1,5 +1,6 @@
 import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
+import { keepAfterAutoBattle, usesRecords } from './shiprecords.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
@@ -114,6 +115,7 @@ export class GalacticBattles {
         galacticRandom: this.galacticRandom,
         bombardment: space ? null : landBomber(this.game.galaxy, p, attacker)
       });
+    if (space && usesRecords(this.game.shipRules)) this.game.shipsPromoted(keepAfterAutoBattle(result, this.game.shipRules));
     planet[space ? 'lastSpaceConflict' : 'lastGroundConflict'] = this.game.galaxy.time;
     const player = this.game.galaxy.players.find(p => key(p.faction) === key(defender));
     if (player) player[space ? 'lastSpaceDefense' : 'lastGroundDefense'] = this.game.galaxy.time;

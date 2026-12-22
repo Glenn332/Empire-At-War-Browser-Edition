@@ -222,6 +222,12 @@ export const DEFAULT_CONTROL = 'BATTLEFRONT';
 export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRules || DEFAULT_FRONTS);
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
+// What the mods that are on change about the battles of this kind, 'space' or 'land'; null when they change nothing.
+export async function battleRulesFor(battle) {
+  const here = (await modScripts()).filter(entry => entry.battles.includes(battle) && switchedOn(entry));
+  return combinedRules(here.map(entry => ({ rules: entry.rules, settings: modeSetup(entry).settings })));
+}
+
 // Puts the mod scripts that run in a battle of this kind ("space" or "land") into its setup. They are no part of a save:
 // a loaded battle runs the scripts that are on now, with the settings of now. A replay keeps those it was recorded with.
 // In multiplayer the host's mods run, with the host's settings, on the host's machine alone (modshare.js).
@@ -231,9 +237,8 @@ export async function addModScripts(setup, battle) {
   delete setup.modScripts;
   delete setup.battleRules;
   if (setup.attract || joined(setup)) return;
-  const here = (await modScripts()).filter(entry => entry.battles.includes(battle) && switchedOn(entry)),
-    running = here.filter(entry => entry.script),
-    rules = combinedRules(here.map(entry => ({ rules: entry.rules, settings: modeSetup(entry).settings })));
+  const running = (await modScripts()).filter(entry => entry.script && entry.battles.includes(battle) && switchedOn(entry)),
+    rules = await battleRulesFor(battle);
   if (running.length) setup.modScripts = running.map(modeSetup);
   if (rules) setup.battleRules = rules;
 }

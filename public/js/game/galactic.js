@@ -42,6 +42,8 @@ import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef }
 import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
+import { battleRulesFor } from './gamemodes.js';
+import { dropUnusedRecords, keptField, takeKept } from './shiprecords.js';
 import { openDialog } from './dialogs.js';
 import { STRATEGIC_FRAMES } from './galacticspeed.js';
 import { embarkGround, canLand, landFriendly, invasionForces, applyInvasionResult, spaceBattleType, carriedCompany, companySpaceForm, onLanded } from './invasion.js';
@@ -343,6 +345,8 @@ export class GalacticGame {
         ) || camp;
     }
     if (!camp) throw new Error('this game data has no campaign');
+    // what mods change about space battles that also counts on the map (battlerules.js)
+    this.shipRules = await battleRulesFor('space');
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
     else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
@@ -573,6 +577,7 @@ export class GalacticGame {
         document.body.classList.add('letterboxed');
       }
     }
+    if (!replica) dropUnusedRecords(this.galaxy, this.shipRules);
     this.story = replica ? GalacticStoryHost.viewer(this) : await GalacticStoryHost.create(this, { warm: false });
     if (g.scriptUISaved && this.scriptUI) this.scriptUI.restore(g.scriptUISaved);
     if (g.screenTextSaved && this.screenText) this.screenText.restore(g.screenTextSaved);
@@ -3504,6 +3509,7 @@ export class GalacticGame {
                 nid: u.nid,
                 type: type.name,
                 ...unitNameField(u),
+                ...(type === u.type ? keptField(u) : {}),
                 ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
                 pathfinder: !!u.pathfinder || u === lead
               };
@@ -3680,6 +3686,7 @@ export class GalacticGame {
             if (shipLost(u, f, fi, ui)) lost.push([u, owner, r.sides.find(o => o !== owner) ?? r.sides[1]]);
           });
       });
+    this.shipsPromoted(takeKept(g, r, gids, this.shipRules));
     const sunk = [];
     g.fleets.forEach((f, fi) => {
       if (f.planet === r.planet && !f.leg)
@@ -3972,6 +3979,11 @@ export class GalacticGame {
         }
       }
     };
+  }
+
+  // Ships of a mod with ranks rose in rank: its galaxy scripts hear of it.
+  shipsPromoted(ships) {
+    for (const [record, rank] of ships) this.story?.mods?.promoted(record, rank);
   }
 
   moveFleet(f, to, slot = null, path = null) {

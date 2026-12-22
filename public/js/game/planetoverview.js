@@ -1,5 +1,7 @@
 import { slotFor, activateSlot, isHero } from './abilityslots.js';
 import { db } from '../gamedata.js';
+import { usesRecords } from './shiprecords.js';
+import { hideShipBadges, shipBadges } from './shipbadges.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { isRaidForce } from './raid.js';
 import { strategicStealth } from './galacticfog.js';
@@ -504,6 +506,8 @@ export class PlanetOverview extends NativePanel {
     const type = record && (record.carries || record.type),
       on = !!type && strategicStealth({ type }, record.owner);
     (slot.grab ||= new Pointers(slot.el)).set(slot.source ? 'POINTER_CAN_GRAB' : null);
+    if (usesRecords(this.game.shipRules) && record) shipBadges(slot, slot.records?.includes(record) ? slot.records : [record], this.game.shipRules);
+    else hideShipBadges(slot);
     if (!on) {
       if (slot.badgeEl) slot.badgeEl.hidden = true;
       return;

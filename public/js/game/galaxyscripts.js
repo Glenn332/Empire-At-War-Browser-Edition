@@ -6,8 +6,10 @@ import { cycleNumber, planetIncome, playerIncome } from './galacticeconomy.js';
 import { ScriptDisplay } from './scriptdisplay.js';
 import { fillInstance, writeInstance } from './galacticstorysave.js';
 import { db } from '../gamedata.js';
+import { addExperience, hullOf, isShip, lostHardpoints, rankAt, repair } from './shiprecords.js';
 
 const USUAL_SERVICE = 1;
+const LONGEST_NAME = 40;
 const SETTINGS_REFRESH_MS = 500;
 const key = name => String(name || '').toUpperCase();
 
@@ -192,8 +194,63 @@ export class GalaxyScripts {
     const owner = player?.__faction && key(player.__faction);
     return this.host
       .objects()
-      .filter(object => object.planet === planet && (!owner || key(object.owner) === owner))
+      .filter(object => (!planet || object.planet === planet) && (!owner || key(object.owner) === owner))
       .map(object => this.host.object(object));
+  }
+
+  // A ship rose in rank. Its number counts from 1 for the first rank.
+  promoted(record, rank) {
+    const { game } = this.host,
+      fleet = game.galaxy.fleets.find(candidate => candidate.units.includes(record));
+    if (!fleet) return;
+    const unit = this.host.object(record, game.galaxy.planets[fleet.planet], record.owner || fleet.owner);
+    this.tell('On_Ship_Promoted', unit, game.shipRules.ranks.levels[rank].name, rank + 1);
+  }
+
+  // What a script can do with one ship of a fleet: its damage and experience (shiprecords.js), its name, and where it goes.
+  ships() {
+    const { game } = this.host,
+      recordOf = unit => unit?.__object?.record || unit?.__object,
+      fleetOf = unit => game.galaxy.fleets.find(fleet => fleet.units.includes(recordOf(unit))),
+      ship = unit => (fleetOf(unit) ? recordOf(unit) : undefined),
+      levels = () => game.shipRules?.ranks?.levels;
+    return {
+      Is_Ship: unit => isShip(ship(unit)),
+      Is_Travelling: unit => !!fleetOf(unit)?.leg,
+      Get_Ship_Hull: unit => hullOf(ship(unit)),
+      Get_Lost_Hardpoints: unit => lostHardpoints(ship(unit)),
+      Repair_Ship: (unit, amount, rebuild) => {
+        const record = ship(unit);
+        if (record) repair(record, +amount, !!rebuild);
+      },
+      Get_Ship_Experience: unit => ship(unit)?.kept?.experience || 0,
+      Add_Ship_Experience: (unit, points) => {
+        const record = ship(unit),
+          rank = record && addExperience(record, Math.round(+points), game.shipRules);
+        if (rank) this.promoted(record, rank);
+      },
+      Get_Ship_Rank: unit => (levels() && ship(unit) ? levels()[rankAt(levels(), ship(unit).kept?.experience)].name : undefined),
+      Get_Unit_Name: unit => recordOf(unit)?.unitName || undefined,
+      Set_Unit_Name: (unit, name) => {
+        const record = recordOf(unit);
+        if (record) record.unitName = String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, LONGEST_NAME) || null;
+      },
+      Get_Type_Name: unit => {
+        const type = unit?.__object?.type;
+        return type ? db.t(type.str('Text_ID')) || type.name : undefined;
+      },
+      // the level of the space station a player has at a planet, 0 without one
+      Get_Station_Level: (planet, player) => {
+        const at = planet?.__planet,
+          owner = at && key(at.stationOwner || at.owner);
+        return at?.station && (!player?.__faction || owner === key(player.__faction)) ? Math.max(1, at.spaceLevel || 1) : 0;
+      },
+      // sends the fleet a ship is in, as an order of its owner would; whether it left
+      Send_Fleet: (unit, planet) => {
+        const fleet = fleetOf(unit);
+        return !!fleet && !!planet?.__planet && !fleet.leg && !!game.moveFleet(fleet, planet.__planet.index);
+      }
+    };
   }
 
   income(of) {
@@ -217,8 +274,9 @@ export class GalaxyScripts {
       Get_Players: () => game.galaxy.players.map(player => host.player(player.faction)),
       Get_Planets: player => planets().filter(planet => !player || key(planet.owner) === key(player.__faction)).map(planet => host.planet(planet)),
       Get_Planet_Name: planet => (planet?.__planet ? db.t(planet.__planet.type.str('Text_ID')) || planet.__planet.name : undefined),
-      Get_Units: (planet, player) => (planet?.__planet ? this.units(planet.__planet, player) : []),
+      Get_Units: (planet, player) => (planet && !planet.__planet ? [] : this.units(planet?.__planet, player)),
       Get_Income: of => this.income(of),
+      ...this.ships(),
       // for everyone, or only for one player; the last value makes it good or bad news
       Message: (text, player, good) =>
         game.modeMessage?.(String(text ?? ''), player?.__faction && key(player.__faction), typeof good === 'boolean' ? good : undefined),

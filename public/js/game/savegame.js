@@ -10,6 +10,7 @@ import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticals
 import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
 import { restoreWrecks, savedWrecks } from './wrecks.js';
+import { keptField, setRank } from './shiprecords.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -110,7 +111,9 @@ function spaceCampaign(game, ref) {
         gid: u.gid,
         type: u.type.name,
         team: u.team,
-        ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {})
+        ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {}),
+        ...keptField(u),
+        ...(u.arrived ? { arrived: u.arrived } : {})
       })),
       absent: book.absent.slice(),
       station: book.station ? (!book.station.dead && ref(book.station)) || gone(book.station) : null,
@@ -183,6 +186,7 @@ function spaceSnapshot(game, name) {
       y = u.hyper ? u.hyper.ty : u.y;
     const o = { x: r1(x), y: r1(y), z: r1(u.z), h: +u.heading.toFixed(3), hu: r1(u.health), sh: r1(u.shield) };
     if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
+    if (u.earned !== null) o.rank = [u.shipRank, u.earned];
     if (u.shieldSides) o.shs = u.shieldSides.left.map(r1);
     if (u.energy) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
     const fl = scriptFlags(u);
@@ -536,6 +540,10 @@ export function restore(game, save) {
     if (o.hu !== undefined) u.health = Math.max(1, Math.min(u.maxHealth, o.hu));
     else if (legacy) u.health = Math.max(1, Math.min(u.maxHealth, u.hpDriven ? u.maxHealth * u.hardpointShare() : o.hp * k));
     if (o.sh !== undefined) u.shield = Math.max(0, Math.min(u.maxShield, o.sh));
+    if (o.rank && u.world.battleRules?.ranks?.levels[o.rank[0]]) {
+      u.earned = o.rank[1];
+      if (o.rank[0] > 0) setRank(u.world, u, o.rank[0]);
+    }
     if (o.shs?.length === 4 && u.shieldSides) u.shieldSides.left = o.shs.map((left, side) => Math.max(0, Math.min(u.shieldSides.most[side], left)));
     if (o.en && u.energy) {
       u.energy.value = Math.max(0, Math.min(u.energy.cap, o.en[0]));

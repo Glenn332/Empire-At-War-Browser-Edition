@@ -2,6 +2,7 @@ import { battleEra, spaceLoadout } from './battleera.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
+import { credit, noteHit } from './shiprecords.js';
 import { ScanAhead } from './scanjobs.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
@@ -905,6 +906,12 @@ export class Unit {
     // the sides of its shield, for mods that ask for them, and what another page says of them (shieldsides.js)
     this.shieldSides = null;
     this.shownSides = null;
+    // rank and experience of a ship that remembers its battles (shiprecords.js); earned is null for one that does not
+    this.shipRank = 0;
+    this.rankFireRate = 1;
+    this.rankShieldRegen = 1;
+    this.earned = null;
+    this.hurtByShips = null;
     this.shieldRate = type.num('Shield_Refresh_Rate', 0) / db.constants.num('ShieldRechargeIntervalInSecs', 3);
     this.shieldDownTimer = 0;
     this.shieldTick = 0;
@@ -1862,7 +1869,7 @@ export class Unit {
       energy: f(MOD.ENERGY),
       range: f(MOD.RANGE),
       hm: 1,
-      fireRate: f(MOD.FIRE_RATE),
+      fireRate: f(MOD.FIRE_RATE) * this.rankFireRate,
       sight: f(MOD.SIGHT)
     };
     const adj = p && p.adjust,
@@ -3429,6 +3436,7 @@ export class World {
   // A direct impact needs the armour multiplier for its particles and sound. A shield that takes
   // the entire hit returns null. A hit stopped before reaching armour uses the ordinary effects.
   damage(target, amount, opts) {
+    if (this.battleRules?.ranks && opts?.from) noteHit(this, target, amount, opts.from);
     const hook = this.onUnitHit,
       from = opts && opts.from;
     if (!hook || !from || target.dead || inJump(target) || target.invulnerable || target.limbo) return this.applyDamage(target, amount, opts);
@@ -3807,6 +3815,7 @@ export class World {
       u.health = Math.max(1, u.health);
       return;
     }
+    if (u.hurtByShips) credit(this, u);
     this.removeUnit(u);
     if (u.mapIndex !== undefined && !u.squad) this.mapGone.add(u.mapIndex);
     this.respawnLater(u);
@@ -4179,7 +4188,7 @@ export class World {
       if ((u.shieldTick += dt) >= every && u.ionUntil > this.time) u.shieldTick -= every;
       else if (u.shieldTick >= every) {
         u.shieldTick -= every;
-        let next = Math.max(0, Math.min(u.maxShield, u.shield + u.shieldRate * base * u.mods.shieldRegen * u.shieldGenerators()));
+        let next = Math.max(0, Math.min(u.maxShield, u.shield + u.shieldRate * base * u.mods.shieldRegen * u.rankShieldRegen * u.shieldGenerators()));
         if (u.shieldDownTimer > 0) next = Math.min(next, (this.depletedCap ??= db.constants.num('Depleted_Shield_Regen_Cap', 0.25)));
         const gain = next - u.shield;
         if (gain > 0 && u.energy) {

@@ -74,6 +74,7 @@ const read = [
   ...found(ruleReaders.match(/const READERS = \{([^}]*)\}/)[1], /([A-Z]\w+):/g),
   ...found(ruleReaders.match(/const SIDES = \[([^\]]*)\]/)[1], /'(\w+)'/g),
   ...found(ruleReaders, /attrs\.([A-Z]\w+)/g),
+  ...found(ruleReaders, /numberOf\(\w+, '([A-Z]\w+)'/g),
   ...found(ruleReaders, /(?:list|all)\('([A-Z]\w+)'/g),
   ...found(parser, /attrs\.([A-Z]\w+)/g),
   ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),

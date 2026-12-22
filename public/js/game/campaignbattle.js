@@ -9,6 +9,7 @@ import { simRandom } from './simrandom.js';
 import { takeUnitName } from './unitnames.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 import { rosterUnitIds } from './battleunits.js';
+import { keptShips, startWith, usesRecords } from './shiprecords.js';
 
 const CLASS = s => {
   const v = String(s || '').toLowerCase();
@@ -565,6 +566,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       if (hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
       takeUnitName(e, u.unitName);
+      startWith(w, e, u);
     }
     const flagship = lead ? pickFlagship(spawned) : null;
     if (flagship && (aboard.length || companies.some(([c]) => c.list('Company_Units').some(n => flagshipRider(db.type(n))))))
@@ -723,6 +725,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     stationFought: cb.defender.station || null,
     orbitalFought: [...(book.orbital || new Map()).keys()],
     unitIds: rosterUnitIds(cb),
+    ...(usesRecords(w.battleRules) ? { kept: keptShips(w, book) } : {}),
     winner: winnerTeam === cb.attacker.team ? 'attacker' : 'defender',
     ...linked
   };

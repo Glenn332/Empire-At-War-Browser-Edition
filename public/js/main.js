@@ -65,6 +65,7 @@ import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
 import { ForceRules } from './game/forcerules.js';
 import { ControlScreens } from './game/controlscreens.js';
 import { ControlRules } from './game/controlrules.js';
+import { reinforcementArrived } from './game/shiprecords.js';
 import { addModScripts, gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -1639,6 +1640,7 @@ class Game {
         t = d.player.team.id;
       if (!m.has(t)) m.set(t, []);
       m.get(t).push(d.entity);
+      if (!this.workerMode) reinforcementArrived(this.world, this.campaignBook, d.entity, t);
     }
   }
 

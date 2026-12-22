@@ -45,7 +45,25 @@ export const TAGS = [
     rows: [
       ['<Shield_Sides>', 'Shields with four sides, in space. See below.'],
       ['<Wrecks>', 'Destroyed ships leave their hull in space. See below.'],
+      ['<Lasting_Damage>', 'Ships of a conquest keep their damage after a battle. See below.'],
+      ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
+    ]
+  },
+  {
+    name: 'Lasting_Damage',
+    intro: 'A ship that comes out of a space battle with damage keeps it, with its destroyed hardpoints, and starts the next battle with it. A damaged ship counts for less in an auto-resolved battle, and its icon in orbit shows a bar. Nothing repairs it by itself: a galaxy script does, with `Repair_Ship`.',
+    rows: [['Auto_Resolve', 'The part of what a side lost in an auto-resolved battle that its surviving ships take as damage to the hull, such as 0.5. None when left out.']]
+  },
+  {
+    name: 'Ship_Ranks',
+    intro: 'Ships gain experience for coming out of a battle and for destroyed enemies, shared by the damage each ship did. Fighters earn it for the ship that launched them. The icon in orbit shows a star for each rank above the first.',
+    rows: [
+      ['Survive', 'Experience for coming out of a battle.'],
+      ['Kill', 'Experience for a destroyed ship, for each point of its `Population_Value`.'],
+      ['Station', 'Experience for a destroyed space station.'],
+      ['<Rank Name="Veteran" Experience="100">', 'A rank and the experience it takes. Give the first one an `Experience` of 0.'],
+      ['Fire_Rate, Shield_Regen', 'On a rank: how much faster the ship fires and recharges its shield. 1.05 is 5% faster.']
     ]
   },
   {
@@ -157,6 +175,7 @@ export const CALLBACKS = [
       ['On_New_Cycle(cycle)', 'A new cycle began, and everyone has been paid their income.'],
       ['On_Planet_Captured(planet, player, former)', 'A planet has a new owner. `former` is the player that had it.'],
       ['On_Battle_Decided(planet, winner, loser, front)', 'A battle was fought or resolved. `front` is "Space" or "Land".'],
+      ['On_Ship_Promoted(unit, rank, number)', 'A ship rose in rank, with `<Ship_Ranks>`. `rank` is the name and `number` counts from 1.'],
       ['On_Fleet_Arrived(planet, player, units)', 'A fleet reached a planet. `units` is a list.'],
       ['On_Unit_Built(what, player, planet)', 'A planet finished building something. `what` is a unit or building. For an upgrade or a base level it is a type.'],
       ['On_Unit_Killed(unit, killer, planet)', 'A unit was lost. `killer` is a player, or nil.']
@@ -220,7 +239,20 @@ export const OBJECTS = [
       ['Get_Players()', 'The players in this conquest.'],
       ['Get_Planets(player)', 'The planets of a player, or all of them.'],
       ['Get_Planet_Name(planet)', 'The name players read, in their language.'],
-      ['Get_Units(planet, player)', 'The units and buildings at a planet, in orbit and on the surface. Leave the player out for everyone\'s.'],
+      ['Get_Units(planet, player)', 'The units and buildings at a planet, in orbit and on the surface. Leave the player out for everyone\'s, and the planet for those everywhere.'],
+      ['Is_Ship(unit)', 'Whether it is a single ship of a fleet: no squadron, no company of troops and no building.'],
+      ['Is_Travelling(unit)', 'Whether its fleet is between two planets.'],
+      ['Send_Fleet(unit, planet)', 'Orders the fleet the unit is in to a planet. Returns whether it left.'],
+      ['Get_Station_Level(planet, player)', 'The level of the space station a player has there, 0 without one. Leave the player out for anyone\'s.'],
+      ['Get_Type_Name(unit)', 'The name of its type as players read it.'],
+      ['Get_Unit_Name(unit)', 'Its own name, such as that of a famous ship, or nil.'],
+      ['Set_Unit_Name(unit, name)', 'Gives it a name of its own, up to 40 characters. It shows in battles and is saved.'],
+      ['Get_Ship_Hull(unit)', 'The hull a ship has left, from 0 to 1. Always 1 without `<Lasting_Damage>`.'],
+      ['Get_Lost_Hardpoints(unit)', 'How many of its hardpoints are destroyed.'],
+      ['Repair_Ship(unit, amount, rebuild)', 'Repairs its hull and hardpoints by a share of their full health, such as 0.1. Destroyed hardpoints only come back when `rebuild` is true.'],
+      ['Get_Ship_Experience(unit)', 'The experience of a ship.'],
+      ['Add_Ship_Experience(unit, points)', 'Gives a ship experience. Does nothing without `<Ship_Ranks>`.'],
+      ['Get_Ship_Rank(unit)', 'The name of its rank, or nil without `<Ship_Ranks>`.'],
       ['Get_Income(what)', 'The income of a player or a planet each cycle.'],
       ['Message(text, player, good)', 'A line of text for everyone, or for one player. `good` (true or false) colours it as good or bad news.']
     ]
