@@ -122,6 +122,7 @@ export class GalaxyScripts {
     try {
       const result = run(host.vm);
       if (result.error) this.failed(inst, name, result.error);
+      else return result.value;
     } finally {
       host.current = before;
     }
@@ -150,6 +151,25 @@ export class GalaxyScripts {
   // answer never changes fleets or planets the step still works on.
   tell(name, ...args) {
     if (this.begun) this.queue.push([name, args]);
+  }
+
+  battleDecided(planet, winner, loser, space, ships) {
+    if (!this.begun) return;
+    const { host } = this,
+      report = ships?.map(ship => ({ Type: host.type(ship.type), Owner: host.player(ship.owner), Lost: ship.lost }));
+    this.tell('On_Battle_Decided', host.planet(planet), host.player(winner), host.player(loser), space ? 'Space' : 'Land', report);
+  }
+
+  // What a computer player builds in place of a type its plans ask for: the answer of the first script that has one.
+  // Asked at once, in the middle of the plans' step.
+  ordered(planet, owner, type) {
+    if (!this.begun) return type;
+    const { host } = this;
+    for (const inst of this.running) {
+      const other = this.call(inst, 'On_Computer_Order', host.player(owner), host.type(type), host.planet(planet))?.__type;
+      if (other) return other;
+    }
+    return type;
   }
 
   deliver() {

@@ -1,5 +1,6 @@
 import { restoreMissionCounters, startAtMission } from './storymissions.js';
 import { useMadeTypes } from './madetypes.js';
+import { foughtBattle } from './battlereport.js';
 import { provideBonus } from './bonusmissions.js';
 import { expansion } from '../edition.js';
 import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
@@ -3636,7 +3637,7 @@ export class GalacticGame {
     const story = this.story,
       context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides) : null,
       tally = this.battleTally(r, gids);
-    const told = (planet, dead, winnerIndex, space) => {
+    const told = (planet, dead, winnerIndex, space, ships) => {
       if (r.sides && planet) this.ai?.plans?.conflict?.(planet, r.sides, space, false);
       if (!story) return;
       try {
@@ -3645,7 +3646,7 @@ export class GalacticGame {
         });
         story.objectCache = null;
         story.reasonCache.clear();
-        if (r.sides) story.battleFinished(planet, r.sides, [], winnerIndex, space, context);
+        if (r.sides) story.battleFinished(planet, r.sides, [], winnerIndex, space, context, ships);
       } catch (error) {
         console.error(error);
         story.errors.set('Battle result', String(error.message || error));
@@ -3693,7 +3694,8 @@ export class GalacticGame {
       const gid = battleGid(gids, u, fi + ':' + ui);
       return gid !== undefined && !alive.has(gid) && this.shipInBattle(u, f, r);
     };
-    const lost = [];
+    const lost = [],
+      ships = story?.mods && r.sides ? foughtBattle(g, r, (u, fi, ui) => battleGid(gids, u, fi + ':' + ui)) : undefined;
     if (story && r.sides)
       g.fleets.forEach((f, fi) => {
         if (f.planet === r.planet && !f.leg && this.inBattle(f, r))
@@ -3754,7 +3756,7 @@ export class GalacticGame {
     pl.orbitalStructures = pl.orbitalStructures.filter(u => !wrecked.includes(u));
     for (const u of wrecked) lost.push([u, u.owner, r.sides?.find(o => o !== u.owner) ?? killer]);
     if (r.planetDestroyed) destroyPlanet(this, pl, false);
-    told(pl, lost, r.winner === 'attacker' ? 0 : 1, true);
+    told(pl, lost, r.winner === 'attacker' ? 0 : 1, true, ships);
     for (const u of wrecked) u.dead = true;
     // Ships lost in the battle are gone for good: story scripts holding them (a fleet from Assemble_Fleet) see them
     // as no longer valid, as after auto resolve.

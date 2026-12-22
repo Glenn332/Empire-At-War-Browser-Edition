@@ -1,4 +1,5 @@
 import { joinNearby } from './latefleets.js';
+import { resolvedBattle } from './battlereport.js';
 import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
 import { keepAfterAutoBattle, usesRecords } from './shiprecords.js';
@@ -138,7 +139,9 @@ export class GalacticBattles {
     return { sides, result, row, context };
   }
   finish(planet, sides, result, row, context) {
-    this.game.story?.battleFinished(planet, [row.attacker, row.defender], sides, result.winner, row.mode === 'space', context);
+    const space = row.mode === 'space',
+      ships = space && this.game.story?.mods ? resolvedBattle(sides, result) : undefined;
+    this.game.story?.battleFinished(planet, [row.attacker, row.defender], sides, result.winner, space, context, ships);
     this.game.ai.plans.conflict?.(planet, [row.attacker, row.defender], row.mode === 'space', false);
     if (result.superweaponDestroyed) this.game.victory?.declareCondition?.(3, [row.attacker, row.defender][result.winner], 5);
   }

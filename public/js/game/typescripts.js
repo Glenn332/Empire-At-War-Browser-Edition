@@ -101,6 +101,8 @@ export function typesObject(host) {
     Get_Rows: (type, tag) => typeOf(type)?.tuples(String(tag)) ?? [],
     Get_Display_Name: type => (typeOf(type) ? db.t(typeOf(type).str('Text_ID') || typeOf(type).str('Tooltip_Text')) || typeOf(type).name : undefined),
     Is_Category: (type, category) => !!typeOf(type)?.categories().has(key(category)),
+    // how much of a kind of damage gets through a kind of armor or shield: 1 is all of it
+    Get_Damage_Share: (damage, armor) => db.damageMod(String(damage), String(armor)),
     Has_Behavior: (type, behavior) => !!typeOf(type)?.list('Behavior').some(entry => key(entry) === key(behavior)),
     Is_Of_Faction: (type, player) => !!typeOf(type) && !!player?.__faction && affiliated(typeOf(type), player.__faction),
     Get_Hardpoints: type => (typeOf(type)?.list('HardPoints') ?? []).map(name => wrap(db.hardpoint(name))).filter(Boolean),

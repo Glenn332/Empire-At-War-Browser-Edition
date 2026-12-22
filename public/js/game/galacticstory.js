@@ -2427,9 +2427,9 @@ export class GalacticStoryHost extends StoryPlots {
     battleClassSummary(this, planet, owners);
     return null;
   }
-  battleFinished(planet, owners, sides, winner, space) {
+  battleFinished(planet, owners, sides, winner, space, context, ships) {
     battleStory(this, planet, owners, sides, winner, space);
-    if (planet && owners[winner]) this.mods?.tell('On_Battle_Decided', this.planet(planet), this.player(owners[winner]), this.player(owners[1 - winner]), space ? 'Space' : 'Land');
+    if (planet && owners[winner]) this.mods?.battleDecided(planet, owners[winner], owners[1 - winner], space, ships);
   }
   stationChanged(planet, oldType, newType, killer) {
     if (oldType === newType) return;

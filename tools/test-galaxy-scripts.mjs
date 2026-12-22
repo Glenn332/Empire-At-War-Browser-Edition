@@ -231,4 +231,55 @@ assert(Galaxy.Get_Units(host.planet(at), empire).every(unit => unit.Get_Owner() 
 Galaxy.Message('for the enemy', host.player(enemy));
 Galaxy.Message('good news', empire, true);
 assert.deepEqual(third.game.messages.map(([text]) => text), ['good news']);
+
+// ---- who fought, and what a computer player builds ----
+const ADVISER = {
+  'Data/XML/ModScripts/Adviser.xml': page('Adviser'),
+  'Data/Scripts/Mods/Adviser.lua': `
+    fought = {}
+    function On_Galaxy_Start()
+      Types.Make({ Name = "OWN_ACCLAMATOR", Based_On = Types.Find("Acclamator_Assault_Ship"), Tags = { Max_Speed = 9 } })
+    end
+    function On_Battle_Decided(planet, winner, loser, front, ships)
+      for _, ship in ipairs(ships or {}) do
+        table.insert(fought, ship.Type.Get_Name() .. " " .. ship.Owner.Get_Faction_Name() .. " " .. tostring(ship.Lost))
+      end
+    end
+    function On_Computer_Order(player, type, planet)
+      if type.Get_Name() == "ACCLAMATOR_ASSAULT_SHIP" then return Types.Find("OWN_ACCLAMATOR") end
+      if type.Get_Name() == "TARTAN_PATROL_CRUISER" then return Types.Find("ACCLAMATOR_ASSAULT_SHIP") end
+    end
+  `
+};
+const { foughtBattle, resolvedBattle } = await import('../public/js/game/battlereport.js');
+const { GalacticPlanning } = await import('../public/js/game/galacticplanning.js');
+const { availableUnits } = await import('../public/js/game/galacticproduction.js');
+const advised = await play([ADVISER]);
+assert.deepEqual([...advised.host.errors], []);
+const acclamator = db.type('Acclamator_Assault_Ship'),
+  tartan = db.type('Tartan_Patrol_Cruiser'),
+  own = db.type('OWN_ACCLAMATOR'),
+  imperial = advised.galaxy.players.find(player => /empire/i.test(player.faction)).faction,
+  yard = advised.galaxy.planets.find(planet => planet.owner === imperial && availableUnits(advised.galaxy, planet.index, imperial, 'space').includes(own)),
+  ordered = (planet, type) => GalacticPlanning.prototype.orderedType.call({ game: advised.game }, planet, type);
+assert.ok(own && yard);
+assert.equal(ordered(yard, acclamator), own);
+assert.equal(ordered(yard, tartan), tartan, 'only a type made from the one the plan asks for');
+const noYard = advised.galaxy.planets.find(planet => planet.owner !== imperial && !planet.background);
+assert.equal(ordered(noYard, acclamator), acclamator, 'not where it cannot be built');
+const over = { planet: 0, sides: [imperial, enemy], alive: ['a'] },
+  records = [{ type: own }, { type: tartan }, { type: acclamator }],
+  ids = new Map([[records[0], 'a'], [records[1], 'b']]),
+  field = { fleets: [{ planet: 0, owner: imperial, units: records }, { planet: 1, owner: imperial, units: [{ type: own }] }] },
+  report = foughtBattle(field, over, record => ids.get(record));
+assert.deepEqual(report.map(ship => [ship.type.name, ship.owner, ship.lost]), [['OWN_ACCLAMATOR', imperial, false], [tartan.name, imperial, true]], 'only who was in it');
+const row = { record: records[0], type: own, owner: imperial },
+  station = { type: acclamator, owner: imperial, station: true };
+assert.deepEqual(resolvedBattle([[row, station]], { sides: [{ alive: new Set() }] }), [{ type: own, owner: imperial, lost: true }]);
+advised.host.battleFinished(yard, [imperial, enemy], [], 1, true, null, report);
+advised.host.mods.deliver();
+const listed = advised.host.vm.read(advised.host.mods.running[0].env, 'fought');
+assert.deepEqual(Object.values(listed), ['OWN_ACCLAMATOR EMPIRE false', 'TARTAN_PATROL_CRUISER EMPIRE true']);
+assert.deepEqual(advised.host.report().errors, {});
+
 console.log('galaxy scripts ok');
