@@ -81,6 +81,22 @@ export function campaignSetup(game) {
   return out;
 }
 
+// The setup a saved conquest battle starts again with. The battle turns the names of its units into types, so it gets
+// lists of its own: the save still goes to the battle thread as it was written.
+export function campaignRestart(save) {
+  const { setup } = save.campaign,
+    { campaign } = setup;
+  if (!campaign?.attacker || !campaign.defender) return { ...setup, restore: save };
+  const own = side => ({ ...side, units: side.units?.map(unit => ({ ...unit })) });
+  return { ...setup, campaign: { ...campaign, attacker: own(campaign.attacker), defender: own(campaign.defender) }, restore: save };
+}
+
+// Conquest battles saved a second time once had whole types in place of the names of their units.
+function nameUnits(campaign) {
+  for (const side of [campaign?.attacker, campaign?.defender])
+    for (const unit of side?.units || []) if (typeof unit.type?.name === 'string') unit.type = unit.type.name;
+}
+
 function spaceCampaign(game, ref) {
   const book = game.campaignBook,
     gone = e => ({ dead: true, retreated: !!e.retreated });
@@ -429,6 +445,7 @@ export function upgrade(s) {
     s.summary = { mode: 'space', ...(s.summary || {}) };
     s.version = 2;
   }
+  nameUnits(s.campaign?.setup?.campaign);
   return s;
 }
 

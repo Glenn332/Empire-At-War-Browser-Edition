@@ -89,6 +89,7 @@ import { openMultiplayer, storedName } from './game/multiplayer.js';
 import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
 import {
+  campaignRestart,
   snapshot,
   snapshotNow,
   restore,
@@ -2949,7 +2950,7 @@ async function boot() {
       return;
     }
     if (snap.campaign) {
-      launch({ ...snap.campaign.setup, restore: snap }).catch?.(e => {
+      launch(campaignRestart(snap)).catch?.(e => {
         console.error(e);
         showMessage('Failed to load the save: ' + e.message);
       });
