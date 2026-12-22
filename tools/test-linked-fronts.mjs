@@ -30,10 +30,10 @@ const files = new Map([
   ['DATA\\XML\\MODES\\RUSH.XML', '<Game_Modes><Game_Mode Name="Rush"><Text>Rush</Text><Lua_Script>Modes/Rush</Lua_Script><Fronts>Land Space</Fronts></Game_Mode></Game_Modes>'],
   ['DATA\\SCRIPTS\\MODES\\RUSH.LUA', `
     function On_Front_Decided(front, winner)
-      for _, player in pairs(Mode.Get_Players()) do
+      for _, player in pairs(Battle.Get_Players()) do
         Fronts.Set_Result(player, player == winner, front .. " was enough")
       end
-      Mode.End_Battle(winner)
+      Battle.End_Battle(winner)
     end`]
 ]);
 const planetary = await frontRules({ files });

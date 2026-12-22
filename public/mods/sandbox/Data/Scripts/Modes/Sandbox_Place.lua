@@ -36,11 +36,11 @@ unit_filter = { Group = "all", Faction = "", Search = "", Singles = false }
 object_filter = { Group = "all", Faction = "", Search = "", Singles = false }
 
 function Draw_Units()
-	return Draw_Catalogue(unit_filter, Unit_Groups[Mode.Is_Land() and "Land" or "Space"], true)
+	return Draw_Catalogue(unit_filter, Unit_Groups[Battle.Is_Land() and "Land" or "Space"], true)
 end
 
 function Draw_Objects()
-	local panel = Draw_Catalogue(object_filter, Object_Groups[Mode.Is_Land() and "Land" or "Space"], false)
+	local panel = Draw_Catalogue(object_filter, Object_Groups[Battle.Is_Land() and "Land" or "Space"], false)
 	Add_Placed(panel)
 	return panel
 end
@@ -81,7 +81,7 @@ function Draw_Catalogue(filter, groups, is_units)
 	for _, group in ipairs(groups) do
 		table.insert(chips, { Type = "Button", Text = group.Label, Selected = filter.Group == group.Key, Value = group.Key, On_Click = pick_group })
 	end
-	if is_units and Mode.Is_Land() then
+	if is_units and Battle.Is_Land() then
 		table.insert(chips, { Type = "Toggle", Text = "Single soldiers", On = filter.Singles, On_Change = function(on)
 			filter.Singles = on
 			Draw()
@@ -184,7 +184,7 @@ function Start_Placing()
 		for _, position in ipairs(positions) do
 			Battlefield.Spawn(placing.Name, place_for, position, facing, placing.Is_Unit and unit_era or nil, function(object)
 				if not object then
-					Mode.Message(placing.Label .. " could not be placed")
+					Battle.Message(placing.Label .. " could not be placed")
 				elseif open_panel == "objects" or open_panel == "teams" then
 					Draw()
 				end

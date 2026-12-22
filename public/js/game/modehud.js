@@ -30,7 +30,7 @@ class ModeDisplay {
     const wanted = new Set();
     for (const element of elements) {
       if (element.player !== undefined && element.player !== this.viewer) continue;
-      const key = element.kind + ':' + element.id;
+      const key = [element.owner, element.kind, element.id].join(':');
       wanted.add(key);
       let item = this.shown.get(key);
       if (!item) this.shown.set(key, (item = this.make(element.kind)));

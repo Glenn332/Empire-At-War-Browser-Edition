@@ -27,7 +27,7 @@ local CHEAPEST_SHIP = 200
 
 function Set_Hero_Rules()
 	-- In a conquest the hero was paid for on the galaxy map.
-	Reinforcements.Set_Hero_Cost(Mode.Is_Conquest() and 0 or HERO_COST)
+	Reinforcements.Set_Hero_Cost(Battle.Is_Conquest() and 0 or HERO_COST)
 	Reinforcements.Set_Hero_Health(HERO_DRAIN, HERO_REGAIN)
 end
 
@@ -142,7 +142,7 @@ local function Choose_Ship(player, choices)
 end
 
 function On_Choose_Unit(player, choices)
-	if not Mode.Is_Land() then
+	if not Battle.Is_Land() then
 		return Choose_Ship(player, choices)
 	end
 	local soldiers, vehicles, companies = {}, {}, false

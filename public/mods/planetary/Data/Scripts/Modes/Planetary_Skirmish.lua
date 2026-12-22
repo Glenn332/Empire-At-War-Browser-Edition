@@ -9,16 +9,16 @@ end
 
 function Skirmish_Front_Decided(front, winner)
 	local over = Fronts.Get_Winner("Land") and Fronts.Get_Winner("Space")
-	for _, player in pairs(Mode.Get_Players()) do
+	for _, player in pairs(Battle.Get_Players()) do
 		if over then
 			local land = Result(player, "Land")
 			Fronts.Set_Result(player, land == "won", "Land " .. land .. " · Space " .. Result(player, "Space"))
 		else
 			local result = Result(player, front)
-			Mode.Message(front .. " battle " .. result, player, result == "won")
+			Battle.Message(front .. " battle " .. result, player, result == "won")
 		end
 	end
 	if over then
-		Mode.End_Battle(Fronts.Get_Winner("Land"))
+		Battle.End_Battle(Fronts.Get_Winner("Land"))
 	end
 end

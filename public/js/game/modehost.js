@@ -138,7 +138,7 @@ export class ModeHost {
 
   // The editor has put back what it keeps of a loaded battle.
   editorLoaded() {
-    for (const inst of this.running) if (inst.mode.edits) this.call(inst, 'On_Mode_Loaded');
+    for (const inst of this.running) if (inst.mode.edits) this.call(inst, 'On_Battle_Loaded');
     this.flush();
   }
 
@@ -151,7 +151,7 @@ export class ModeHost {
   }
 
   launch(inst) {
-    if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Mode_Start');
+    if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Battle_Start');
   }
 
   // Starts the modes that rule a battle fought as one of the units, before anyone can choose a unit.
@@ -242,7 +242,7 @@ export class ModeHost {
       // a save does not keep the screens: the script shows them again (an editing mode once its editor is back too)
       if (inst.loaded) {
         inst.loaded = false;
-        this.call(inst, 'On_Mode_Loaded');
+        this.call(inst, 'On_Battle_Loaded');
       }
       if (inst.state !== 'run' || time < inst.next) continue;
       inst.next = time + inst.rate;
@@ -275,7 +275,7 @@ export class ModeHost {
   over() {
     if (this.told) return;
     this.told = true;
-    this.tell('On_Mode_End');
+    this.tell('On_Battle_End');
   }
 
   tell(name, ...args) {
@@ -304,7 +304,9 @@ export class ModeHost {
     this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data });
   }
 
-  put(inst, element) {
+  // Two scripts may use the same id, so each element carries the script it belongs to.
+  put(inst, described) {
+    const element = { ...described, owner: inst.mode.id };
     const key = element.kind + ':' + element.id,
       before = inst.hud.get(key);
     if (!before && inst.hud.size >= HUD_LIMIT) return;
@@ -328,9 +330,9 @@ export class ModeHost {
       }
       return extra;
     };
-    const Mode = {
+    const Battle = {
       __wrap: true,
-      __name: 'Mode',
+      __name: 'Battle',
       Get_Name: () => inst.mode.name,
       Get_Setting: name => inst.settings[String(name)],
       Is_Land: () => !!scripts.land,
@@ -355,7 +357,7 @@ export class ModeHost {
         else if (!reader || reader === game.human) (game.modeMessage || game.message)?.call(game, line);
       },
       End_Battle: player => this.endBattle(playerOf(player)),
-      __missing: scripts.absent('Mode')
+      __missing: scripts.absent('Battle')
     };
     const HUD = {
       __wrap: true,
@@ -388,7 +390,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Battle, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {

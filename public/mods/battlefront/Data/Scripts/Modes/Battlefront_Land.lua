@@ -11,9 +11,9 @@ function Land_Casualty(player, kind)
 end
 
 local function Drain(teams)
-	local posts = Mode.Count_Points()
+	local posts = Battle.Count_Points()
 	for _, holder in pairs(teams) do
-		if Mode.Count_Points(holder) * 2 > posts then
+		if Battle.Count_Points(holder) * 2 > posts then
 			for _, other in pairs(teams) do
 				if other ~= holder and Reinforcements.Get(other) > 0 and not Reinforcements.Are_Cut_Off(other) then
 					Reinforcements.Take(other, DRAIN)
@@ -49,7 +49,7 @@ local function Last_Stand(teams, now)
 			Out_Since[id] = Out_Since[id] or now
 			standing = true
 			if Reinforcements.Count_Forces(player) == 0 and not Reinforcements.Are_Arriving(player) then
-				Mode.Defeat(player)
+				Battle.Defeat(player)
 			end
 		end
 	end
@@ -58,13 +58,13 @@ local function Last_Stand(teams, now)
 	for _, player in pairs(teams) do
 		local since = Out_Since[player.Get_ID()]
 		if since and now - since >= LAST_STAND and table.getn(Teams()) > 1 and not Another_Falls_First(player, teams) then
-			Mode.Defeat(player)
+			Battle.Defeat(player)
 		end
 	end
 end
 
 function Land_Update()
-	local now, teams = Mode.Get_Time(), Teams()
+	local now, teams = Battle.Get_Time(), Teams()
 	if now >= Next_Drain then
 		Next_Drain = now + DRAIN_EVERY
 		Drain(teams)

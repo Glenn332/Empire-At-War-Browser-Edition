@@ -49,8 +49,8 @@ end
 
 local function Tell(news, lines)
 	local attacker, defender = Fronts.Get_Attacker(), Fronts.Get_Defender()
-	Mode.Message(lines[1], attacker, news.Good_For == "attacker")
-	Mode.Message(lines[2], defender, news.Good_For == "defender")
+	Battle.Message(lines[1], attacker, news.Good_For == "attacker")
+	Battle.Message(lines[2], defender, news.Good_For == "defender")
 end
 
 local function Ending()
@@ -73,7 +73,7 @@ local function End_Battle()
 	Tell(ending, ending.News)
 	Fronts.Set_Result(Fronts.Get_Attacker(), ending.Won[1], ending.Title[1])
 	Fronts.Set_Result(Fronts.Get_Defender(), ending.Won[2], ending.Title[2])
-	Mode.End_Battle(Fronts.Get_Winner("Land"))
+	Battle.End_Battle(Fronts.Get_Winner("Land"))
 end
 
 local function Space_Decided(attacker, defender)

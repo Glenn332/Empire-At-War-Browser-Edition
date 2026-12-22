@@ -39,17 +39,17 @@ end
 
 -- ---- what the game tells the mode ----------------------------------------------------------------------------------
 
-function On_Mode_Start()
+function On_Battle_Start()
 	-- Every team starts with its units standing still: no computer commander and no engaging on their own.
 	for team = 1, Teams.Get_Count() do
 		Teams.Set_Engaging(team, false)
 	end
-	Mode.Message("Sandbox")
+	Battle.Message("Sandbox")
 	Draw()
 end
 
 -- A saved battle was loaded: the script's own values are back, the screen is not.
-function On_Mode_Loaded()
+function On_Battle_Loaded()
 	if not Teams.Is_In_Battle(place_for) then
 		place_for = Teams.Get_Played() or Teams_In_Battle()[1]
 	end
@@ -271,7 +271,7 @@ end
 -- The same type for the team you place for, a little aside and facing the middle of the map.
 function Copy_Object(object)
 	local x, y = object.Get_Position().Get_XYZ()
-	local middle_x, middle_y = Mode.Get_Map_Center().Get_XYZ()
+	local middle_x, middle_y = Battle.Get_Map_Center().Get_XYZ()
 	x = x + 120
 	y = y + 120
 	local facing = math.deg(math.atan2(middle_y - y, middle_x - x))

@@ -1,5 +1,5 @@
 // The Lua object Fronts, for the script of a game mode with <Fronts>Space Land</Fronts>: a battle on land and in space at
-// once. Its fronts are "Land" and "Space"; its players are the ones Mode.Get_Players() gives.
+// once. Its fronts are "Land" and "Space"; its players are the ones Battle.Get_Players() gives.
 const NAMES = { surface: 'Land', space: 'Space' };
 export const frontName = front => NAMES[front];
 

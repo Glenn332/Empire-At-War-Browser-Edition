@@ -10,7 +10,7 @@ import { ControlScreens, ScreenSender, takeScreens } from '../public/js/game/con
   const world = { time: 1, team: [0, 1], beaten: new Set(), points: [], transports: [], units: [], controlRules: new ControlRules() };
   const shooter = { world, tickets: [9, 9], ticketStart: 9, game: {}, standing: () => 5, arriving: () => false, grantTickets() {}, spend() {}, announceTo() {} };
   const { modes, clean } = await battlefrontModes({ shooter });
-  modes.tell('On_Mode_Start');
+  modes.tell('On_Battle_Start');
   clean();
   const { values, points } = world.controlRules;
   assert.deepEqual(
@@ -30,7 +30,7 @@ import { ControlScreens, ScreenSender, takeScreens } from '../public/js/game/con
   const w = { time: 0, players, units: [], controlRules: new ControlRules() };
   const director = { w, game: {}, started: new Map(), reserve: () => 9, grant() {}, flying: () => 1, fleetValue: () => 0 };
   const { modes, clean, host } = await battlefrontModes({ director });
-  modes.tell('On_Mode_Start');
+  modes.tell('On_Battle_Start');
   clean();
   const { values, points } = host.world.controlRules;
   assert.deepEqual([values.Respawn_Delay, values.Fighter_Damage_Taken, values.Ship_Damage_Taken, values.Dogfight_Damage_Taken], [3.8, 0.45, 0.7, 2]);

@@ -26,8 +26,8 @@ end
 -- One player of every team that is still in the battle. A team shares its reinforcements.
 function Teams()
 	local teams = {}
-	for _, player in pairs(Mode.Get_Players()) do
-		local known = Mode.Is_Defeated(player)
+	for _, player in pairs(Battle.Get_Players()) do
+		local known = Battle.Is_Defeated(player)
 		for _, other in pairs(teams) do
 			known = known or player.Is_Ally(other)
 		end
@@ -38,17 +38,17 @@ function Teams()
 	return teams
 end
 
-function On_Mode_Start()
-	local tickets = Mode.Is_Land() and Mode.Get_Setting("Land_Tickets") or Mode.Get_Setting("Space_Tickets")
+function On_Battle_Start()
+	local tickets = Battle.Is_Land() and Battle.Get_Setting("Land_Tickets") or Battle.Get_Setting("Space_Tickets")
 	for _, player in pairs(Teams()) do
 		Reinforcements.Set(player, tickets)
 	end
 	Set_Hero_Rules()
 	Set_Control_Rules()
 	Set_Screens()
-	if Mode.Is_Conquest() then
+	if Battle.Is_Conquest() then
 		-- Here the numbers come from the companies and ships that were sent.
-		Reinforcements.Set_Lives_Per_Soldier(Mode.Get_Setting("Conquest_Tickets") / 10)
+		Reinforcements.Set_Lives_Per_Soldier(Battle.Get_Setting("Conquest_Tickets") / 10)
 	end
 end
 
@@ -61,7 +61,7 @@ function On_Reinforced(player, size, count, replacement)
 end
 
 function On_Update()
-	if Mode.Is_Land() then
+	if Battle.Is_Land() then
 		Land_Update()
 	else
 		Space_Update()

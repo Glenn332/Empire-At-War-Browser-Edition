@@ -94,8 +94,8 @@ end
 
 function Set_Control_Rules()
 	Set_Rules(FLIGHT_RULES)
-	Set_Rules(Mode.Is_Land() and LAND_RULES or SPACE_RULES)
-	for kind, points in pairs(Mode.Is_Land() and LAND_POINTS or SPACE_POINTS) do
+	Set_Rules(Battle.Is_Land() and LAND_RULES or SPACE_RULES)
+	for kind, points in pairs(Battle.Is_Land() and LAND_POINTS or SPACE_POINTS) do
 		Control.Set_Points(kind, points)
 	end
 end

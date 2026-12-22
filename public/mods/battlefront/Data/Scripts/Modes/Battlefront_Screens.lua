@@ -69,7 +69,7 @@ local function Set_Space_Screens()
 	SPACE_TIPS[last] = string.gsub(SPACE_TIPS[last], "{seconds}", string.format("%d", Control.Get_Rule("Leave_Area_Time")))
 	Deploy.Set_Tips(SPACE_TIPS)
 	Deploy.Set_Sections(SPACE_SECTIONS)
-	if Mode.Is_Conquest() then
+	if Battle.Is_Conquest() then
 		-- Here the numbers are the ships and craft that are left.
 		HUD.Set_Label("Reinforcements", "Fleet strength")
 		Deploy.Set_Label("Amount", "{amount} craft left")
@@ -80,7 +80,7 @@ function Set_Screens()
 	HUD.Set_Label("Reinforcements", "Tickets")
 	Deploy.Set_Label("Amount", "{amount} tickets")
 	Deploy.Set_Label("No_Reinforcements", "No tickets left")
-	if Mode.Is_Land() then
+	if Battle.Is_Land() then
 		Set_Land_Screens()
 	else
 		Set_Space_Screens()

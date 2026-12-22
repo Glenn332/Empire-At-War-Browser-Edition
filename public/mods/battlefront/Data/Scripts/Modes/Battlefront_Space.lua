@@ -11,7 +11,7 @@ end
 -- A team with no reinforcements and nothing flying is beaten, as long as another team still flies. When all are empty
 -- at once the stations decide, as in a normal battle. A conquest is fought until a fleet is gone or retreats.
 function Space_Update()
-	if Mode.Is_Conquest() then
+	if Battle.Is_Conquest() then
 		return
 	end
 	local teams = Teams()
@@ -19,7 +19,7 @@ function Space_Update()
 		if Reinforcements.Get(player) <= 0 and Reinforcements.Count_Forces(player) == 0 then
 			for _, other in pairs(teams) do
 				if other ~= player and Reinforcements.Count_Forces(other) > 0 then
-					Mode.Defeat(player)
+					Battle.Defeat(player)
 					return
 				end
 			end

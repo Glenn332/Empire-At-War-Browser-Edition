@@ -62,7 +62,7 @@ function Is_Ceasefire()
 end
 
 function Carrier_Switch()
-	if Mode.Is_Land() then
+	if Battle.Is_Land() then
 		return Text("Plain", "")
 	end
 	return { Type = "Toggle", Text = "Carriers launch fighters and bombers", On = Battlefield.Has_Carrier_Launches(), On_Change = function(on)

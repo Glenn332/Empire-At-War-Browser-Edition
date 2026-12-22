@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { serveMods } from './front-rules.mjs';
 
 const own = `
-function On_Mode_Start() Reinforcements.Set(Mode.Get_Players()[1], 7) end
+function On_Battle_Start() Reinforcements.Set(Battle.Get_Players()[1], 7) end
 function On_Casualty(player, kind, type) Reinforcements.Take(player, 3) end`;
 serveMods(new Map([
   ['DATA\\XML\\MODES\\DUEL.XML', '<Game_Modes><Game_Mode Name="Duel"><Lua_Script>Modes/Duel</Lua_Script><Direct_Control>Yes</Direct_Control></Game_Mode></Game_Modes>'],

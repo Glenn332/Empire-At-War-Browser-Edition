@@ -9,8 +9,8 @@ serveMods(new Map([
   ['DATA\\XML\\MODES\\HORDE.XML', `<Game_Modes><Game_Mode Name="Horde"><Lua_Script>Modes/Horde</Lua_Script><Direct_Control>Yes</Direct_Control>
     <Force_Limits><Limit Kind="Soldier" Amount="30" /></Force_Limits></Game_Mode></Game_Modes>`],
   ['DATA\\SCRIPTS\\MODES\\HORDE.LUA', `
-function On_Mode_Start()
-  local players = Mode.Get_Players()
+function On_Battle_Start()
+  local players = Battle.Get_Players()
   Reinforcements.Set_Limit("Soldier", 90, players[1])
   Reinforcements.Set_Limit("Vehicle", -1)
   Reinforcements.Set_Available("Sniper", false)

@@ -5,7 +5,7 @@ import { battlefrontModes } from './battlefront-lua.mjs';
 import { serveMods } from './front-rules.mjs';
 import { ControlScreens, ScreenSender, deployObject, controlHudFunctions, takeScreens } from '../public/js/game/controlscreens.js';
 
-const begin = ({ modes }) => modes.tell('On_Mode_Start');
+const begin = ({ modes }) => modes.tell('On_Battle_Start');
 
 const land = async () => {
   const said = [];

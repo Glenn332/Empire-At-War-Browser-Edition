@@ -39,7 +39,7 @@ export const TAGS = [
   },
   {
     name: 'Setting',
-    intro: 'One row of a Tweaks page. The script reads its value with `Mode.Get_Setting`.',
+    intro: 'One row of a Tweaks page. The script reads its value with `Battle.Get_Setting`.',
     rows: [
       ['Name="Target"', 'The name the script uses.'],
       ['Label="Seconds to hold"', 'The text of the row.'],
@@ -84,12 +84,12 @@ export const CALLBACKS = [
     title: 'Every script',
     rows: [
       ['Definitions()', 'Called first. Set `ServiceRate` here: the seconds between two calls of `On_Update` (0.1 when you leave it out). Also give your own values their start.'],
-      ['On_Mode_Start()', 'The battle begins.'],
+      ['On_Battle_Start()', 'The battle begins.'],
       ['On_Update(elapsed)', 'Called again and again while the battle runs. `elapsed` is the time in seconds since the last call.'],
       ['On_Unit_Killed(unit, killer)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil.'],
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
-      ['On_Mode_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
-      ['On_Mode_End()', 'The battle is over.']
+      ['On_Battle_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
+      ['On_Battle_End()', 'The battle is over.']
     ]
   },
   {
@@ -139,7 +139,7 @@ export const CALLBACKS = [
 
 export const OBJECTS = [
   {
-    name: 'Mode',
+    name: 'Battle',
     needs: '',
     intro: 'The battle and its rules.',
     rows: [
@@ -614,11 +614,11 @@ function Draw_Panel()
 	})
 end
 
-function On_Mode_Start()
+function On_Battle_Start()
 	Draw_Panel()
 end
 
-function On_Mode_Loaded()
+function On_Battle_Loaded()
 	Draw_Panel()
 end`
   },
@@ -628,8 +628,8 @@ end`
 	ServiceRate = 1
 end
 
-function On_Mode_Start()
-	for _, player in pairs(Mode.Get_Players()) do
+function On_Battle_Start()
+	for _, player in pairs(Battle.Get_Players()) do
 		Reinforcements.Set(player, 100)
 	end
 	Control.Set_Rule("Respawn_Delay", 10)
@@ -642,9 +642,9 @@ function On_Casualty(player, kind)
 end
 
 function On_Update()
-	for _, player in pairs(Mode.Get_Players()) do
+	for _, player in pairs(Battle.Get_Players()) do
 		if Reinforcements.Get(player) <= 0 and Reinforcements.Count_Forces(player) == 0 then
-			Mode.Defeat(player)
+			Battle.Defeat(player)
 		end
 	end
 end`

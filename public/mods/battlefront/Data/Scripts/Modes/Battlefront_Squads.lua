@@ -235,7 +235,7 @@ function On_Command_Squads(player, battle)
 		Plans[player.Get_ID()] = nil
 		return Orders.Set_Rally_Point(player, nil)
 	end
-	local now = Mode.Get_Time()
+	local now = Battle.Get_Time()
 	local plan = Plans[player.Get_ID()] or { Since = now }
 	Plans[player.Get_ID()] = plan
 

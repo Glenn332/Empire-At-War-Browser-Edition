@@ -410,7 +410,7 @@
           <p data-example="Data/XML/Modes/Hold_The_Centre.xml">Loading…</p>
           <h3>3. Write the rules</h3>
           <p>
-            The script holds the rules. The game calls <code>On_Mode_Start</code> when the battle begins and <code>On_Update</code> four times a
+            The script holds the rules. The game calls <code>On_Battle_Start</code> when the battle begins and <code>On_Update</code> four times a
             second, because <code>ServiceRate</code> is 0.25.
           </p>
           <p data-example="Data/Scripts/Modes/Hold_The_Centre.lua">Loading…</p>
@@ -462,15 +462,15 @@
             <li>
               <b>Multiplayer.</b> The host's computer runs the script and sends the result to the others. The settings of the host count, except
               personal ones. HUD texts, labels and <code>HUD.Announce</code> reach every player. Screens and
-              <code>Mode.Message</code> can stay on the host's screen, so do not rely on them there.
+              <code>Battle.Message</code> can stay on the host's screen, so do not rely on them there.
             </li>
             <li>
               <b>Saved battles.</b> The values of your script and its HUD are saved with the battle. Screens are not, so show them again in
-              <code>On_Mode_Loaded</code>.
+              <code>On_Battle_Loaded</code>.
             </li>
             <li>
               <b>Speed.</b> Call <code>On_Update</code> only as often as you need; once a second is enough for most rules. Avoid comparing every
-              unit with every other unit. <code>Mode.Count_Units</code> counts a circle for you.
+              unit with every other unit. <code>Battle.Count_Units</code> counts a circle for you.
             </li>
             <li>
               <b>Lua only.</b> A mod cannot bring JavaScript, and a script cannot read files or reach the internet. <code>require</code> loads
@@ -499,7 +499,7 @@
         <section id="objects" class="reference">
           <h2>Lua objects</h2>
           <p>
-            <code>Mode</code>, <code>HUD</code> and <code>Screen</code> are there for every script. The others need a tag in the XML, named beside
+            <code>Battle</code>, <code>HUD</code> and <code>Screen</code> are there for every script. The others need a tag in the XML, named beside
             them.
           </p>
         </section>

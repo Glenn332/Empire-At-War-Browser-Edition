@@ -89,7 +89,7 @@ end
 
 function Set_Commander(on, team)
 	if on and team == Teams.Get_Played() then
-		Mode.Message("The team you play has no computer commander")
+		Battle.Message("The team you play has no computer commander")
 	else
 		Teams.Set_Commander(team, on)
 	end
