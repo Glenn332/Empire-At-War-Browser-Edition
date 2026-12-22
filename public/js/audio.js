@@ -1,5 +1,6 @@
 import { diag } from './diag.js';
 import { playableWave } from './wavadpcm.js';
+import { MusicTrack, playsMusicInContext } from './musictrack.js';
 import { db } from './gamedata.js';
 import { fetchBinary, fetchText, mediaUrl } from './vfs.js';
 import { SpeechPlayer } from './speech.js';
@@ -23,6 +24,7 @@ const storedHeadphones = () => {
 };
 
 const release = el => {
+  if (el.webAudio) return el.release();
   el.onended = el.onerror = null;
   el.pause();
   el.removeAttribute('src');
@@ -34,6 +36,8 @@ const release = el => {
 export class Audio {
   constructor() {
     this.ctx = null;
+    this.waitingContext = null;
+    this.fadingOut = new Set();
     this.buffers = new Map();
     this.instances = new Map();
     this.positional = new Set();
@@ -271,15 +275,36 @@ export class Audio {
 
   unlock() {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.ctx = this.waitingContext || new (window.AudioContext || window.webkitAudioContext)();
+      this.waitingContext = null;
       this.master = this.ctx.createGain();
       this.master.connect(this.ctx.destination);
       this.master.gain.value = this.masterVolume;
     }
     if (this.ctx.state === 'suspended' && !this.musicHeld) this.ctx.resume();
     // music the browser would not start before the first click starts with it
+    if (!this.musicHeld) this.resumeMusic();
+  }
+
+  resumeMusic() {
     const el = this.music;
-    if (el && el.paused && el.blobUrl && !el.ended && !this.musicHeld) el.play().catch(() => {});
+    if (el?.webAudio) {
+      if (this.ctx) el.attach(this.ctx);
+    } else if (el && el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
+  }
+
+  // Music may start before the first click where the browser allows it, as in a battle frame over a page the player
+  // has clicked. A context tells by running on its own. Until then it stays aside, so no sound effect queues up on it.
+  startMusicWhenAllowed() {
+    if (this.ctx || this.waitingContext) return;
+    const context = (this.waitingContext = new (window.AudioContext || window.webkitAudioContext)());
+    const startIfRunning = () => {
+      if (context.state !== 'running' || this.waitingContext !== context) return;
+      this.unlock();
+      if (this.musicHeld) context.suspend().catch(() => {});
+    };
+    context.onstatechange = startIfRunning;
+    startIfRunning();
   }
 
   async buffer(file, language = activeLanguage) {
@@ -784,7 +809,8 @@ export class Audio {
     const old = this.music;
     if (old) {
       old.onended = old.onerror = null;
-      if (fade && this.fadeOut > 0) {
+      if (fade && old.webAudio) old.fadeAway(this.fadeOut, this.fadingOut);
+      else if (fade && this.fadeOut > 0) {
         const from = old.volume,
           start = performance.now(),
           span = this.fadeOut * 1000;
@@ -810,6 +836,51 @@ export class Audio {
         release(old);
       }
     }
+    const finish = track => {
+      if (this.once) {
+        release(track);
+        if (this.music === track) {
+          this.music = null;
+          this.musicEvent = null;
+          this.musicMode = -1;
+        }
+        this.playlist = [];
+      } else this.nextTrack();
+    };
+    // A track that will not play is skipped; it leaves the playlist only when the file is absent or failed twice,
+    // so one bad read does not silence a song for the rest of the session.
+    const skipFailed = track => {
+      if (this.music !== track) return;
+      const failures = (this.musicFailures ||= new Map()),
+        key = file.toUpperCase(),
+        count = (failures.get(key) || 0) + 1;
+      failures.set(key, count);
+      if (count >= 2) missing.add(key);
+      this.nextTrack();
+    };
+    if (playsMusicInContext()) {
+      const track = (this.music = new MusicTrack({
+        level: () => this.musicLevel(),
+        fadeIn: this.fadeIn,
+        held: () => !!this.musicHeld,
+        onended: () => finish(track),
+        onerror: () => skipFailed(track)
+      }));
+      fetchBinary('Data/Audio/Music/' + file, { keep: false }).then(
+        bytes => {
+          if (this.music !== track) return;
+          if (!bytes) {
+            missing.add(file.toUpperCase());
+            this.nextTrack();
+            return;
+          }
+          track.load(bytes, this.ctx);
+          this.startMusicWhenAllowed();
+        },
+        () => skipFailed(track)
+      );
+      return;
+    }
     const el = new window.Audio();
     if (this.ctx) {
       try {
@@ -834,28 +905,8 @@ export class Audio {
       };
       el.addEventListener('playing', step, { once: true });
     }
-    el.onended = () => {
-      if (this.once) {
-        release(el);
-        if (this.music === el) {
-          this.music = null;
-          this.musicEvent = null;
-          this.musicMode = -1;
-        }
-        this.playlist = [];
-      } else this.nextTrack();
-    };
-    // A track that will not play is skipped; it leaves the playlist only when the file is absent or failed twice,
-    // so one bad read does not silence a song for the rest of the session.
-    el.onerror = () => {
-      if (this.music !== el) return;
-      const failed = (this.musicFailures ||= new Map()),
-        k = file.toUpperCase(),
-        n = (failed.get(k) || 0) + 1;
-      failed.set(k, n);
-      if (n >= 2) missing.add(k);
-      this.nextTrack();
-    };
+    el.onended = () => finish(el);
+    el.onerror = () => skipFailed(el);
     this.music = el;
     mediaUrl('Data/Audio/Music/' + file).then(src => {
       if (this.music !== el) {
@@ -886,13 +937,18 @@ export class Audio {
     this.musicHeld = false;
     // resumed whatever its state reads: a suspend from hold() may still be pending, and runs before this resume
     if (this.ctx && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
-    const el = this.music;
-    if (el && el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
+    this.resumeMusic();
+  }
+
+  applyMusicLevel() {
+    const level = this.musicLevel();
+    if (this.music) this.music.volume = level;
+    for (const track of this.fadingOut) track.volume = level;
   }
 
   setMusicVolume(v) {
     this.musicVolume = v;
-    if (this.music) this.music.volume = this.musicLevel();
+    this.applyMusicLevel();
   }
   allowVO(kind, on = true) {
     this[kind] = !on;
@@ -918,9 +974,11 @@ export class Audio {
   setMasterVolume(v) {
     this.masterVolume = v;
     if (this.master) this.master.gain.value = v;
-    if (this.music) this.music.volume = this.musicLevel();
+    this.applyMusicLevel();
   }
   stopMusic() {
+    for (const track of this.fadingOut) track.release();
+    this.fadingOut.clear();
     if (this.music) {
       release(this.music);
       this.music = null;
