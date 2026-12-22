@@ -32,14 +32,16 @@ const galaxy = new GalaxyScripts({ game: {}, absent: () => undefined });
 same(galaxyObject.rows.map(nameOf), functionsOf(galaxy.galaxy(inst)), 'Galaxy');
 const shownThere = Object.keys(galaxy.display.objects(inst));
 same(shownThere, ['HUD', 'Screen'], 'the other objects of the galaxy map');
-for (const object of docs.OBJECTS.filter(object => object !== galaxyObject)) {
+const typesObject = docs.OBJECTS.find(object => object.name === 'Types');
+same(typesObject.rows.map(nameOf), functionsOf(galaxy.types), 'Types');
+for (const object of docs.OBJECTS.filter(object => object !== galaxyObject && object !== typesObject)) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
   for (const row of object.rows) assert.equal(typeof real[nameOf(row)], 'function', `${object.name}.${nameOf(row)} exists`);
   documented.set(object.name, [...(documented.get(object.name) || []), ...object.rows.map(nameOf)]);
 }
-const everywhere = [...documented, ['Galaxy', galaxyObject.rows.map(nameOf)]];
+const everywhere = [...documented, ['Galaxy', galaxyObject.rows.map(nameOf)], ['Types', typesObject.rows.map(nameOf)]];
 const everything = objectsWith({ control: true, fronts: true, edits: true });
 same(documented.keys(), Object.keys(everything), 'the Lua objects');
 for (const [name, functions] of documented) {

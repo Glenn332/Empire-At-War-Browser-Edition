@@ -93,6 +93,21 @@ guests[1].modeInput('SCRIPT-X', 999, [7]);
 guests[1].modeInput('SCRIPT-X', button.click, 'x');
 guests[2].modeInput('SCRIPT-X', choice.change, ['c']);
 guests[2].modeInput('SCRIPT-X', choice.change, [{ a: 1 }]);
+Screen.Show('Ship', {
+  Frame: 'Window',
+  Player: players.EMPIRE,
+  1: { Type: 'Slider', Low: 0, High: 5, Step: 1, Value: 2, On_Change: fn() },
+  2: { Type: 'Model', Object: 'STAR_DESTROYER', Points: [{ Value: 'slot 1', X: 1, Y: 2, Z: 3, Color: '#ffffff' }], On_Click: fn(), On_Place: fn() }
+});
+await flush();
+const [slider, model] = guests[2].screens.get('Ship').children;
+assert.deepEqual([slider.high, model.object, model.points[0].y], [5, 'STAR_DESTROYER', 2]);
+for (const values of [[slider.change, [9]], [slider.change, ['2']], [model.click, ['slot 2']], [model.place, ['x', 1, 2]], [model.place, [1, 'y', 2]]]) guests[2].modeInput('SCRIPT-X', ...values);
+assert.equal(host.clicked.length, accepted);
+for (const values of [[slider.change, [3]], [model.click, ['slot 1', true]], [model.place, [1.5, 2, 3]]]) guests[2].modeInput('SCRIPT-X', ...values);
+assert.equal(host.clicked.splice(accepted).length, 3);
+Screen.Hide('Ship');
+await flush();
 for (const message of [null, {}, { k: 'modShow', hud: [] }, { k: 'mode-ui' }]) assert.equal(shareOf(host).receive(1, message), false);
 assert.equal(host.clicked.length, accepted);
 for (let click = 0; click < 200; click++) guests[1].modeInput('SCRIPT-X', button.click, [7]);

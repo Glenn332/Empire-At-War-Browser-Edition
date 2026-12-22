@@ -298,6 +298,11 @@ export const db = {
     this.types.set(key, t);
     for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
   },
+  removeType(name) {
+    const key = name.toUpperCase();
+    this.types.delete(key);
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
+  },
   hardpoint(name) {
     return name ? this.hardpoints.get(name.trim().toUpperCase()) : undefined;
   },

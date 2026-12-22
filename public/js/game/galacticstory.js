@@ -1754,6 +1754,8 @@ export class GalacticStoryHost extends StoryPlots {
     if (result) {
       if (planet) result.__object.planet = planet;
       if (owner) result.__object.owner = owner;
+      // a refit gives a ship another type
+      if (result.__object.record === record) result.__object.type = record.carries || record.type;
       return result;
     }
     const object =

@@ -1,4 +1,5 @@
 import { db, ObjType, loadFileList } from '../gamedata.js';
+import { useMadeTypes } from './madetypes.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { advisorHintFlags } from './advisorhints.js';
@@ -399,6 +400,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
     ...(g.interfaceViews ? { interfaceViews: structuredClone(g.interfaceViews) } : {}),
     time: g.time || 0,
     ...(g.nextId ? { nextId: g.nextId } : {}),
+    ...(g.madeTypes?.length ? { madeTypes: structuredClone(g.madeTypes) } : {}),
     unitNames: unitNamesState(),
     sabotageOff: !!g.sabotageOff,
     victoryMovies: !!g.victoryMovies,
@@ -578,6 +580,10 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
 export function applyGalaxy(g, s) {
   const t = name => (name ? db.type(name) || null : null),
     list = l => l.map(([n, owner, markerId = -1, flags = {}]) => ({ type: t(n), owner, markerId, ...flags })).filter(x => x.type);
+  // before anything is looked up by its type
+  useMadeTypes(s.madeTypes);
+  if (s.madeTypes?.length) g.madeTypes = structuredClone(s.madeTypes);
+  else delete g.madeTypes;
   g.time = s.time || 0;
   restoreUnitNames(s.unitNames);
   if (s.nextId) g.nextId = s.nextId;

@@ -2,10 +2,14 @@
 // beside the campaign's story scripts: the same Lua and the same functions, with the objects Galaxy, HUD and Screen
 // added. In multiplayer they run on the host's machine and every player sees what is meant for them (modshare.js). What a script keeps is saved apart from the story, so a mod that is gone or broken never stops the campaign.
 import { galaxyScripts, modeSetup, settingsOf } from './gamemodes.js';
-import { cycleNumber, planetIncome, playerIncome } from './galacticeconomy.js';
+import { adjustCredits, cycleNumber, planetIncome, playerIncome } from './galacticeconomy.js';
 import { ScriptDisplay } from './scriptdisplay.js';
 import { fillInstance, writeInstance } from './galacticstorysave.js';
 import { db } from '../gamedata.js';
+import { queueRefit, refitBlock } from './galacticproduction.js';
+import { pauseGalactic } from './galacticpause.js';
+import { stampIds } from './galaxy.js';
+import { typesObject } from './typescripts.js';
 import { addExperience, hullOf, isShip, lostHardpoints, rankAt, repair } from './shiprecords.js';
 
 const USUAL_SERVICE = 1;
@@ -38,6 +42,8 @@ export class GalaxyScripts {
       absent: kind => host.absent(kind),
       user: () => this.user
     });
+    this.types = typesObject(host);
+    this.holding = new Set();
     // the player whose click a script answers
     this.user = undefined;
   }
@@ -45,7 +51,7 @@ export class GalaxyScripts {
   async add(mode, saved) {
     const { host } = this,
       inst = { ...host.newInstance(mode.galaxy), mode, elapsed: 0, loaded: false, settingsAt: -Infinity, ...ScriptDisplay.fields() };
-    inst.extraValues = { Galaxy: this.galaxy(inst), ...this.display.objects(inst) };
+    inst.extraValues = { Galaxy: this.galaxy(inst), Types: this.types, ...this.display.objects(inst) };
     this.running.push(inst);
     host.source(inst.key);
     while (host.pending.size) await Promise.all([...host.pending.values()]);
@@ -253,6 +259,45 @@ export class GalaxyScripts {
     };
   }
 
+  // A refit turns a ship in orbit, or a planet's station, into another type made of the same base. The script sets the
+  // price and the time; it is built like anything else in the planet's queue.
+  refits() {
+    const { game } = this.host;
+    const work = unit => {
+      const record = unit?.__object?.record || unit?.__object,
+        fleet = record && game.galaxy.fleets.find(candidate => candidate.units.includes(record));
+      if (!fleet) return null;
+      if (!record.nid) stampIds(game.galaxy);
+      return { planet: fleet.planet, owner: fleet.owner, refit: { nid: record.nid } };
+    };
+    const stationWork = planet => (planet?.__planet ? { planet: planet.__planet.index, owner: planet.__planet.owner, refit: { station: true } } : null);
+    const reason = why => (why ? db.t(why) : undefined);
+    const start = (job, type, cost, seconds) => {
+      if (!job || !type?.__type) return 'There is nothing to refit';
+      const why = queueRefit(game.galaxy, job.planet, job.owner, job.refit, type.__type, Math.max(0, Math.round(+cost || 0)), Math.max(1, +seconds || 1));
+      if (!why) game.ui?.refresh?.();
+      return reason(why);
+    };
+    const block = (job, type) => (job && type?.__type ? reason(refitBlock(game.galaxy, job.planet, job.owner, job.refit, type.__type)) : 'There is nothing to refit');
+    return {
+      Refit: (unit, type, cost, seconds) => start(work(unit), type, cost, seconds),
+      Refit_Station: (planet, type, cost, seconds) => start(stationWork(planet), type, cost, seconds),
+      // why it cannot be done, or nil
+      Get_Refit_Problem: (unit, type) => block(work(unit), type),
+      Get_Station_Refit_Problem: (planet, type) => block(stationWork(planet), type),
+      Get_Station_Type: planet => (planet?.__planet?.station ? this.host.type(planet.__planet.station) : undefined)
+    };
+  }
+
+  // Stops the map while a script's window is open. A multiplayer conquest goes on.
+  hold(inst, on) {
+    const { game } = this.host;
+    if (game.setup?.net || on === this.holding.has(inst)) return;
+    if (on) this.holding.add(inst);
+    else this.holding.delete(inst);
+    pauseGalactic(game, on);
+  }
+
   income(of) {
     const { galaxy } = this.host.game;
     if (of?.__planet) return Math.round(planetIncome(galaxy, of.__planet));
@@ -277,6 +322,13 @@ export class GalaxyScripts {
       Get_Units: (planet, player) => (planet && !planet.__planet ? [] : this.units(planet?.__planet, player)),
       Get_Income: of => this.income(of),
       ...this.ships(),
+      ...this.refits(),
+      // pays back what was paid, without the share a player's income is raised by
+      Refund: (player, amount) => {
+        const own = player?.__faction && game.galaxy.players.find(candidate => key(candidate.faction) === key(player.__faction));
+        if (own && +amount > 0) adjustCredits(game.galaxy, own.faction, +amount / (own.creditMultiplier || 1), true);
+      },
+      Hold_Time: on => this.hold(inst, on !== false),
       // for everyone, or only for one player; the last value makes it good or bad news
       Message: (text, player, good) =>
         game.modeMessage?.(String(text ?? ''), player?.__faction && key(player.__faction), typeof good === 'boolean' ? good : undefined),

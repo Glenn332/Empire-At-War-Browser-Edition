@@ -1,4 +1,5 @@
 import { restoreMissionCounters, startAtMission } from './storymissions.js';
+import { useMadeTypes } from './madetypes.js';
 import { provideBonus } from './bonusmissions.js';
 import { expansion } from '../edition.js';
 import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
@@ -347,6 +348,7 @@ export class GalacticGame {
     if (!camp) throw new Error('this game data has no campaign');
     // what mods change about space battles that also counts on the map (battlerules.js)
     this.shipRules = await battleRulesFor('space');
+    useMadeTypes(this.setup.restore?.madeTypes);
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
     else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
@@ -4729,8 +4731,9 @@ export class GalacticGame {
           this.mergeFleets();
           for (const f of this.galaxy.fleets) if (!this.fleetViews.has(f)) this.fleetView(f);
           for (const done of completed) {
+            if (done.refit && !done.done) continue;
             const sound = done.type.str('SFXEvent_Build_Complete');
-            const text = (db.t(done.type.str('Text_ID')) || done.type.name) + ' produced';
+            const text = (db.t(done.type.str('Text_ID')) || done.type.name) + (done.refit ? ' refitted' : ' produced');
             if (done.owner === (this.localFaction ?? this.me)) {
               this.audio?.play(sound);
               this.galacticLog?.locate(done.planet, text, 'production');
@@ -4748,6 +4751,11 @@ export class GalacticGame {
           if (this.story)
             for (const done of completed) {
               const planet = this.galaxy.planets[done.planet];
+              if (done.refit) {
+                const unit = done.record && this.story.object(done.record, planet, done.owner);
+                this.story.mods?.tell('On_Refit_Finished', done.done, this.story.type(done.type), this.story.player(done.owner), this.story.planet(planet), unit);
+                continue;
+              }
               this.story.noteActor?.(done.owner, [planet.type.name, done.type.name]);
               this.story.scoringCall(
                 'Galactic_Production_End_Event',

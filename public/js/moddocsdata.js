@@ -175,6 +175,7 @@ export const CALLBACKS = [
       ['On_New_Cycle(cycle)', 'A new cycle began, and everyone has been paid their income.'],
       ['On_Planet_Captured(planet, player, former)', 'A planet has a new owner. `former` is the player that had it.'],
       ['On_Battle_Decided(planet, winner, loser, front)', 'A battle was fought or resolved. `front` is "Space" or "Land".'],
+      ['On_Refit_Finished(done, type, player, planet, unit)', 'A refit your script ordered is over. `done` is false when the ship had left; its price is then paid back and there is no `unit`.'],
       ['On_Ship_Promoted(unit, rank, number)', 'A ship rose in rank, with `<Ship_Ranks>`. `rank` is the name and `number` counts from 1.'],
       ['On_Fleet_Arrived(planet, player, units)', 'A fleet reached a planet. `units` is a list.'],
       ['On_Unit_Built(what, player, planet)', 'A planet finished building something. `what` is a unit or building. For an upgrade or a base level it is a type.'],
@@ -253,9 +254,64 @@ export const OBJECTS = [
       ['Get_Ship_Experience(unit)', 'The experience of a ship.'],
       ['Add_Ship_Experience(unit, points)', 'Gives a ship experience. Does nothing without `<Ship_Ranks>`.'],
       ['Get_Ship_Rank(unit)', 'The name of its rank, or nil without `<Ship_Ranks>`.'],
+      ['Refit(unit, type, cost, seconds)', 'Turns a ship in orbit into another type with the same base, as a job in the build queue of its planet. The planet has to be able to build that type. Returns nil, or a text that says why it cannot be done.'],
+      ['Refit_Station(planet, type, cost, seconds)', 'The same for the space station of a planet.'],
+      ['Get_Refit_Problem(unit, type)', 'Why a ship cannot be refitted now, or nil when it can.'],
+      ['Get_Station_Refit_Problem(planet, type)', 'The same for a space station.'],
+      ['Get_Station_Type(planet)', 'The type of the space station at a planet, or nil.'],
+      ['Refund(player, amount)', 'Pays credits back. Unlike `Give_Money`, a bonus on the player\'s income does not raise the amount.'],
+      ['Hold_Time(on)', 'Pauses the map while a window of yours is open, and lets it go on with false. Does nothing in multiplayer.'],
       ['Get_Income(what)', 'The income of a player or a planet each cycle.'],
       ['Message(text, player, good)', 'A line of text for everyone, or for one player. `good` (true or false) colours it as good or bad news.']
     ]
+  },
+  {
+    name: 'Types',
+    needs: 'Galaxy_Script',
+    intro:
+      'Reads what the XML says about any type, and makes types of your own while the conquest runs, such as a player\'s version of a ship. A made type is a variant of a type in the XML. It is saved with the conquest, fights in battles and is the same for everyone in multiplayer. Limits, locks and bonuses that name its base count for it too. It never changes once it is made.',
+    rows: [
+      ['Find(name)', 'The type with this name, or nil.'],
+      ['Find_Hardpoint(name)', 'The hardpoint with this name, or nil. The functions that read tags work on it too.'],
+      ['Find_All(tag, player)', 'Every type that has this tag, unless it says No. With a player only those of the player\'s faction.'],
+      ['Get_Text(type, tag)', 'What a tag says, or an empty text. Tags a type takes over from the one it is a variant of are included.'],
+      ['Get_Number(type, tag, usual)', 'A tag as a number. `usual` is returned when it is not there, 0 without it.'],
+      ['Get_Flag(type, tag)', 'Whether a tag says Yes.'],
+      ['Get_List(type, tag)', 'The names in a tag as a list.'],
+      ['Get_Rows(type, tag)', 'For a tag that is there more than once: a list with the parts of each.'],
+      ['Get_Display_Name(type)', 'The name players read, in their language.'],
+      ['Is_Category(type, name)', 'Whether it is of a category, such as "Capital".'],
+      ['Has_Behavior(type, name)', 'Whether it has a behavior.'],
+      ['Is_Of_Faction(type, player)', 'Whether the player\'s faction is in its `<Affiliation>`.'],
+      ['Get_Hardpoints(type)', 'Its hardpoints as a list.'],
+      ['Get_Abilities(type)', 'The abilities a player can switch on: a list of tables with `Id`, `Kind`, `Effect` (the same for abilities that do the same) and `Has_Details`.'],
+      ['Is_Locked(type, player)', 'Whether a script or missing research keeps the type from the player now.'],
+      ['Is_Known(type, player)', 'Whether it is of the player\'s faction, at its tech level and not locked.'],
+      ['Is_Obtainable(type, player)', 'Whether the player\'s faction can own the structures it needs.'],
+      ['Needs_Structures(type)', 'Whether it needs a structure to be built.'],
+      ['Get_Cost(type, planet)', 'What it costs the owner of a planet there, discounts included.'],
+      ['Get_Build_Time(type, planet)', 'How many seconds building it takes there.'],
+      ['Make(table)', 'Makes a type and returns it, or nil when something is wrong with the table.'],
+      ['Get_Problem()', 'After `Make`: what was wrong, or nil.'],
+      ['Get_Base(type)', 'The type a made type is a variant of. Any other type is its own base.'],
+      ['Is_Made(type)', 'Whether it is a made type.'],
+      ['Is_Retired(type)', 'Whether it can no longer be built.'],
+      ['Retire(type, on)', 'Stops a made type from being built. Units that have it keep it. With false it can be built again.'],
+      ['Is_In_Use(type)', 'Whether a unit has it or a planet is building it.'],
+      ['Remove(type)', 'Takes a made type away for good. Returns false when it is still in use.']
+    ],
+    fields: {
+      title: 'The table of Types.Make',
+      rows: [
+        ['Name = "MY_CRUISER"', 'Its name: letters, digits and underscores. No other type may have it.'],
+        ['Based_On = type', 'The type it is a variant of.'],
+        ['Text = "My cruiser"', 'The name players read.'],
+        ['Tags = { Max_Speed = 2.5 }', 'The tags that differ. Give a list for a tag that is there more than once, and an empty text to clear one.'],
+        ['Hardpoints = { { Name, Based_On, Tags } }', 'New hardpoints, each a variant of one in the XML. List them in the tag `HardPoints` to use them.'],
+        ['Places = { { Name, X, Y, Z, Yaw, Pitch } }', 'New points on the model. A hardpoint uses one by its name, for example in `Fire_Bone_A`. A yaw of -90 looks to the bow.'],
+        ['Abilities = { "STAR_DESTROYER:TRACTOR_BEAM" }', 'The abilities it has instead of those of its base, by their `Id`. Leave it out to keep them.']
+      ]
+    }
   },
   {
     name: 'Battle',
@@ -703,12 +759,13 @@ export const FRAME_WORDS = {
   Pane: 'a panel at the side with a title and a close button',
   Rail: 'a narrow column of `Tool` buttons',
   Note: 'a line at the top of the screen',
-  Menu: 'a menu at the mouse'
+  Menu: 'a menu at the mouse',
+  Window: 'a window over most of the screen, with a title and a close button'
 };
 export const SCREEN_FIELDS = [
   ['Frame', 'One of the frames above. `Pane` when left out.'],
   ['Player', 'The player the screen is for. Everyone sees it when left out. Players can each have a screen of the same name.'],
-  ['Title', 'The title of a pane.'],
+  ['Title', 'The title of a pane or window.'],
   ['Page', 'The part of a pane that is open. A pane that shows another page starts at its top again.'],
   ['Wide', 'true for a wider pane.'],
   ['On_Close', 'Called when the player closes the pane or clicks beside the menu. Hide the screen there.']
@@ -725,7 +782,9 @@ export const HOLDER_WORDS = {
   Heading: 'the first line of a card',
   Entry: 'one line of a list',
   Footer: 'buttons at the bottom of a pane',
-  Line: 'texts in one sentence'
+  Line: 'texts in one sentence',
+  Columns: 'columns beside each other, for a window',
+  Column: 'one of them, which scrolls by itself. `Width` gives it a fixed width'
 };
 export const ELEMENTS = [
   ['Text', 'Text, Style', 'A text. The styles are `Plain`, `Bold`, `Small`, `Hint`, `Label`, `Section`, `Empty` and `Title`.'],
@@ -736,6 +795,8 @@ export const ELEMENTS = [
   ['Input', 'Text, Placeholder, Numeric, On_Change, On_Commit', 'A text box. `On_Change(text)` is called while typing, `On_Commit(text)` after Enter.'],
   ['Field', 'Label, Text, Numeric, Selected, On_Commit, On_Reset, Value', 'A label with a text box and a button to put the value back.'],
   ['Item', 'Icon, Icon_Text, Text, Note, Selected, On_Click, Value, Preview', 'A line with a picture. `Icon` is the name of one of the game\'s icons. `Preview` is `{ Type, Team, Era }` and shows what a carrier launches.'],
+  ['Slider', 'Text, Value, Low, High, Step, On_Change', 'A number to set by dragging. Calls `On_Change(number)` when the player lets go.'],
+  ['Model', 'Object, Points, On_Click, On_Place', 'A type in 3D with its hardpoints, which the player can turn and zoom. A point is `{ Value, Color, Selected }` with a `Hardpoint`, or with `X`, `Y` and `Z`; `Yaw` and `Arc` draw where it can fire. A click on a point calls `On_Click(value, right)`, a click on the hull `On_Place(x, y, z)`.'],
   ['Swatch', 'Color', 'A small square of colour.'],
   ['Strip', 'Color, Tip', 'A band of colour in a rail.'],
   ['Divider', '', 'A line.']
@@ -745,6 +806,7 @@ export const SHARED_FIELDS = [
   ['Type', 'What the element is.'],
   ['Tip', 'A text shown while the mouse rests on it.'],
   ['Height', 'The height of a holder in pixels.'],
+  ['Width', 'The width of an element in pixels.'],
   ['Color', 'The colour of a holder, for example that of a team.'],
   ['Selected', 'Marks a holder.'],
   ['Dashed', 'Gives a holder a dashed border.']

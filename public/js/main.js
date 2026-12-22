@@ -1,5 +1,6 @@
 // first: the battle math must be the same on every computer (see detmath.js)
 import './detmath.js';
+import { useMadeTypes } from './game/madetypes.js';
 import { ticketLimit } from './game/battlefronttickets.js';
 import { skySettings } from './game/skysettings.js';
 import { tacticalIntro } from './game/tacticalintro.js';
@@ -341,6 +342,7 @@ class Game {
     if (!this.setup.attract) showSplash();
     progress('Loading map', 0);
     const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    useMadeTypes(this.setup.campaign?.galaxy?.madeTypes);
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
     audio.useAudioMode('Space');

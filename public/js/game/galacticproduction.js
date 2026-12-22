@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { baseOf, isRetired, madeVersion } from './madetypes.js';
 import { galacticPopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { techFactor } from './planetabilities.js';
 import { forceKind, placeStartingForce, isHumanFaction } from './galaxy.js';
@@ -56,9 +57,10 @@ export function ownedTypes(g, owner) {
   return out;
 }
 
+// Rules that name a type mean the variants made of it too, so types are counted and compared by their base (madetypes.js).
 function ownedCount(g, owner, type) {
-  const name = upperName(type),
-    is = t => t === type || upperName(t) === name;
+  const name = ruleName(type),
+    is = t => t === type || ruleName(t) === name;
   let n = 0;
   for (const p of g.planets) {
     if (p.owner === owner && is(p.type)) n++;
@@ -73,18 +75,18 @@ export function productionSnapshot(g, owner) {
   const owned = new Map(),
     queuedNames = new Map(),
     add = (m, t) => {
-      const n = upperName(t);
+      const n = ruleName(t);
       m.set(n, (m.get(n) || 0) + 1);
     };
   for (const t of ownedTypes(g, owner)) add(owned, t);
   const jobs = queued(g, owner);
-  for (const q of jobs) add(queuedNames, q.type);
+  for (const q of jobs) if (!q.refit) add(queuedNames, q.type);
   return { owned, queued: queuedNames, jobs };
 }
 export function currentCount(g, owner, type, snap, seen = new Set()) {
   if (!type || seen.has(type)) return 0;
   seen.add(type);
-  const own = snap ? snap.owned.get(upperName(type)) || 0 : ownedCount(g, owner, type);
+  const own = snap ? snap.owned.get(ruleName(type)) || 0 : ownedCount(g, owner, type);
   const related = [...type.list('Company_Units'), ...type.list('Company_Transport_Unit').slice(0, 1), ...type.list('Squadron_Units')];
   let most = 0;
   for (const n of related) most = Math.max(most, currentCount(g, owner, db.type(n), snap, seen));
@@ -92,13 +94,13 @@ export function currentCount(g, owner, type, snap, seen = new Set()) {
   return own + most;
 }
 const limitCount = (g, owner, type, snap) =>
-  currentCount(g, owner, type, snap) + (snap ? snap.queued.get(upperName(type)) || 0 : queuedCount(g, owner, type));
+  currentCount(g, owner, type, snap) + (snap ? snap.queued.get(ruleName(type)) || 0 : queuedCount(g, owner, type));
 function queuedCount(g, owner, type) {
-  const name = upperName(type);
+  const name = ruleName(type);
   let n = 0;
   for (const p of g.planets)
     for (const q of Object.values(p.production || {}))
-      for (const job of q) if (job.owner === owner && (job.type === type || upperName(job.type) === name)) n++;
+      for (const job of q) if (job.owner === owner && !job.refit && (job.type === type || ruleName(job.type) === name)) n++;
   return n;
 }
 
@@ -130,7 +132,7 @@ export function populationUsed(g, owner) {
   if (galacticPopulationLifted(g, owner)) return 0;
   const value = t => t.num('Population_Value', 0);
   let used = ownedTypes(g, owner).reduce((n, t) => n + value(t), 0);
-  for (const p of g.planets) for (const q of Object.values(p.production || {}).flat()) if (q.owner === owner) used += value(q.type);
+  for (const p of g.planets) for (const q of Object.values(p.production || {}).flat()) if (q.owner === owner && !q.refit) used += value(q.type);
   return Math.floor(used + 0.5);
 }
 
@@ -150,6 +152,7 @@ function info(type) {
   return i;
 }
 const upperName = type => info(type).upper;
+const ruleName = type => upperName(baseOf(type));
 const listSets = new WeakMap();
 function listed(list, type) {
   if (!list?.length) return false;
@@ -158,7 +161,7 @@ function listed(list, type) {
     c = { n: list.length, set: new Set(list.map(n => String(n).toUpperCase())) };
     listSets.set(list, c);
   }
-  return c.set.has(upperName(type));
+  return c.set.has(ruleName(type));
 }
 export const payAsYouGo = (g, owner) => isHumanFaction(g, owner) && db.constants.bool('Pay_As_You_Go', true);
 const queued = (g, owner) =>
@@ -216,12 +219,13 @@ function hasStructures(g, p, owner, type, viewer) {
   const groups = structureRequirements(type);
   if (!groups.length) return true;
   const own = viewedStructureNames(g, p, owner, viewer);
+  for (const u of madeVersion() ? structures(p, owner) : []) if (baseOf(u.type) !== u.type) own.push(ruleName(u.type));
   return groups.every(group => group.some(n => !db.type(n) || own.includes(n)));
 }
 function hasOrbiting(g, p, owner, type) {
   const needed = requirements(type, 'Required_Orbiting_Units');
   if (!needed.length) return true;
-  return needed.every(n => g.fleets.some(f => f.planet === p.index && !f.leg && f.units.some(u => !u.dead && upperName(u.type) === n)));
+  return needed.every(n => g.fleets.some(f => f.planet === p.index && !f.leg && f.units.some(u => !u.dead && ruleName(u.type) === n)));
 }
 
 const abilityLists = new WeakMap();
@@ -304,14 +308,15 @@ export function productionContext(g, p, owner) {
 function discount(type, context, price) {
   if (!context.length) return 1;
   const categories = type.categories(),
-    groups = new Map();
+    groups = new Map(),
+    name = ruleName(type);
   let cap = 0.999999;
   for (const a of context) {
     if (a.price !== price) continue;
-    const explicit = a.types.includes(type.name.toUpperCase());
+    const explicit = a.types.includes(name);
     const category =
       a.categories.some(c => c === 'ALL' || categories.has(c)) &&
-      !a.excludedTypes.includes(type.name.toUpperCase()) &&
+      !a.excludedTypes.includes(name) &&
       !a.excludedCategories.some(c => c === 'ALL' || categories.has(c));
     if (!explicit && !category) continue;
     if (a.wide) cap = Math.min(cap, 0.99);
@@ -371,7 +376,7 @@ export function productionTime(g, p, owner, type, context = productionContext(g,
   );
 }
 
-function prerequisite(g, p, owner, type, strategic = false, snap = null, viewer = undefined) {
+function prerequisite(g, p, owner, type, strategic = false, snap = null, viewer = undefined, refit = false) {
   strategic = strategic || strategicItem(type);
   const player = playerOf(g, owner),
     kind = strategic ? strategicProductionKind(type) : productionKind(type),
@@ -386,6 +391,7 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null, viewer 
     return 'Requires an owned production planet';
   if (p.destroyed && kind === 'ground') return 'Cannot be produced here';
   if (type.bool('Cinematic_Object_Only') || !planetAllowsCompany(p, type)) return 'Cannot be produced here';
+  if (isRetired(type)) return 'Cannot be produced';
   if (!info(type).affiliation.has(String(owner).toUpperCase())) return 'Requires the matching faction';
   if (type.num('Build_Cost_Credits', 0) <= 0 || type.num('Build_Time_Seconds', -1) < 0) return 'Cannot be produced';
   if (type.num('Tech_Level', 0) > player.tech) return 'Requires a higher tech level';
@@ -418,11 +424,13 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null, viewer 
     if (force === 'station' && type.num('Base_Level', 0) !== nextStarbaseLevel(g, p)) return 'Invalid starbase level';
     if (force === 'station' && enemyInOrbit(g, p, owner)) return 'Cannot be produced here';
   }
-  if (type.bool('Build_Requires_Initial_Placement') && !(p.specialProduction || []).includes(upperName(type))) return 'Cannot be produced here';
+  if (type.bool('Build_Requires_Initial_Placement') && !(p.specialProduction || []).includes(ruleName(type))) return 'Cannot be produced here';
   if (planetLimited(p, type)) return 'Cannot be produced here';
+  // a refit makes no new unit, so the limits do not count for it
+  if (refit) return null;
   const current = type.num('Build_Limit_Current_Per_Player', -1),
     lifetime = type.num('Build_Limit_Lifetime_Per_Player', -1);
-  if (lifetime >= 0 && (player.builtCounts?.[type.name] || 0) >= lifetime) return 'TEXT_PRODUCTION_POP_CAP_REACHED';
+  if (lifetime >= 0 && (player.builtCounts?.[baseOf(type).name] || 0) >= lifetime) return 'TEXT_PRODUCTION_POP_CAP_REACHED';
   if (current >= 0 && limitCount(g, owner, type, snap) >= current) return 'TEXT_PRODUCTION_POP_CAP_REACHED';
   return null;
 }
@@ -441,8 +449,8 @@ const enemyInOrbit = (g, p, owner) =>
 function planetLimited(p, type) {
   const max = type.num('Build_Max_Instances_Per_Planet', -1);
   if (max < 0 || !(hasBehavior(type, 'DUMMY_GROUND_STRUCTURE') || hasBehavior(type, 'DUMMY_ORBITAL_STRUCTURE'))) return false;
-  const name = upperName(type),
-    is = t => t === type || upperName(t) === name;
+  const name = ruleName(type),
+    is = t => t === type || ruleName(t) === name;
   let n = 0;
   for (const list of [p.groundStructures, p.orbitalStructures]) for (const u of list) if (is(u.type)) n++;
   for (const q of Object.values(p.production || {})) for (const job of q) if (is(job.type)) n++;
@@ -460,7 +468,7 @@ export function aiTypeBlocked(g, owner, type, room = null, snap = null) {
     !kind
   )
     return true;
-  if (type.bool('Cinematic_Object_Only')) return true;
+  if (type.bool('Cinematic_Object_Only') || isRetired(type)) return true;
   if (!info(type).affiliation.has(String(owner).toUpperCase())) return true;
   if (type.num('Build_Cost_Credits', 0) <= 0 || type.num('Build_Time_Seconds', -1) < 0) return true;
   if (type.num('Tech_Level', 0) > player.tech) return true;
@@ -470,7 +478,7 @@ export function aiTypeBlocked(g, owner, type, room = null, snap = null) {
   const current = type.num('Build_Limit_Current_Per_Player', -1),
     lifetime = type.num('Build_Limit_Lifetime_Per_Player', -1);
   if (current >= 0 && limitCount(g, owner, type, snap) >= current) return true;
-  if (lifetime >= 0 && (player.builtCounts?.[type.name] || 0) >= lifetime) return true;
+  if (lifetime >= 0 && (player.builtCounts?.[baseOf(type).name] || 0) >= lifetime) return true;
   if (
     aiUsesPopCap() &&
     type.num('Population_Value', 0) > Math.max(0, room ?? populationCap(g, owner) - populationUsed(g, owner))
@@ -515,6 +523,7 @@ export function onProductionEvent(fn) {
 const tell = (...args) => listener?.(...args);
 
 const candidates = new Map();
+let candidatesVersion = 0;
 const BUILD_TABS = [
   'Build_Tab_Land_Units',
   'Build_Tab_Space_Units',
@@ -531,6 +540,10 @@ const spaceProduced = t =>
   (t.num('Required_Star_Base_Level', 0) !== 0 || (hasBehavior(t, 'DUMMY_STAR_BASE') && t.num('Base_Level', 0) === 1));
 export function availableUnits(g, planet, owner, kind, viewer = undefined) {
   const key = owner + ':' + kind;
+  if (candidatesVersion !== madeVersion()) {
+    candidates.clear();
+    candidatesVersion = madeVersion();
+  }
   if (!candidates.has(key))
     candidates.set(
       key,
@@ -598,6 +611,61 @@ export function cancelProduction(g, planet, owner, item) {
   return false;
 }
 
+// ---- refits: a ship in orbit, or the planet's station, becomes another type that is made of the same base ----
+
+const stationOwned = (p, owner) => !!p.station && (p.stationOwner || p.owner) === owner;
+const refitting = (p, refit) => p.production.space.some(q => q.refit && (refit.station ? q.refit.station : q.refit.nid === refit.nid));
+const orbiting = (g, p, owner, nid) =>
+  g.fleets
+    .filter(f => f.planet === p.index && !f.leg && f.owner === owner)
+    .flatMap(f => f.units)
+    .find(u => u.nid === nid && !u.dead);
+const refitTarget = (g, p, owner, refit) => (refit.station ? (stationOwned(p, owner) ? { type: p.station } : null) : orbiting(g, p, owner, refit.nid)) || null;
+
+// Why a unit cannot become this type here, or null. `refit` is { nid } of a ship or { station: true }.
+export function refitBlock(g, planet, owner, refit, type) {
+  const p = g.planets[planet];
+  if (!p || p.owner !== owner) return 'Requires an owned production planet';
+  const unit = refitTarget(g, p, owner, refit);
+  if (!unit) return 'The ship must be in orbit here';
+  if (refitting(p, refit)) return 'It is already being refitted';
+  if (unit.type === type || baseOf(unit.type) !== baseOf(type)) return 'It cannot become this type';
+  if (!refit.station) return prerequisite(g, p, owner, type, false, null, undefined, true);
+  return isRetired(type) ? 'Cannot be produced' : null;
+}
+
+export function queueRefit(g, planet, owner, refit, type, cost, seconds) {
+  const why = refitBlock(g, planet, owner, refit, type);
+  if (why) return why;
+  const p = g.planets[planet],
+    payg = payAsYouGo(g, owner);
+  if (isHumanFaction(g, owner) && p.production.space.length >= db.constants.num('Max_Build_Queue', 5)) return 'TEXT_PRODUCTION_QUEUE_FULL';
+  if (!payg) {
+    if (Math.trunc(playerOf(g, owner).credits) < cost) return 'TEXT_PRODUCTION_INSUFFICIENT_FUNDS';
+    adjustCredits(g, owner, -cost);
+  }
+  p.production.space.push({ type, owner, cost, total: seconds, left: seconds, refit, ...(payg ? { payg: true, paid: 0 } : {}) });
+  tell('begin', p, type);
+  return null;
+}
+
+// The unit that has become the type, or null with the price paid back when it is no longer there. A rebuilt ship is whole.
+function finishRefit(g, p, q) {
+  const unit = refitTarget(g, p, q.owner, q.refit);
+  if (!unit || baseOf(unit.type) !== baseOf(q.type)) {
+    adjustCredits(g, q.owner, q.payg ? q.paid || 0 : q.cost, true);
+    return null;
+  }
+  if (q.refit.station) p.station = q.type;
+  else {
+    unit.type = q.type;
+    const experience = unit.kept?.experience;
+    if (experience) unit.kept = { experience };
+    else delete unit.kept;
+  }
+  return unit;
+}
+
 const PLACED_ELSEWHERE = ['DUMMY_STAR_BASE', 'DUMMY_GROUND_BASE', 'DUMMY_ORBITAL_STRUCTURE', 'DUMMY_GROUND_STRUCTURE'];
 const ORBITAL_PRODUCT = ['FLEET', 'DUMMY_SPACE_FIGHTER_SQUADRON', 'DUMMY_ORBITAL_STRUCTURE', 'DUMMY_STARSHIP'];
 const baseLevels = new WeakMap();
@@ -640,6 +708,7 @@ export function stepProduction(g, seconds, ai = null, conflictAt = null) {
       }
       if (
         hasBehavior(q.type, 'DUMMY_STAR_BASE') &&
+        !q.refit &&
         !conflictAt?.(p.index) &&
 enemyInOrbit(g, p, q.owner)
       ) {
@@ -669,6 +738,11 @@ enemyInOrbit(g, p, q.owner)
       q.left = next;
       if (q.left > 1e-7) continue;
       list.shift();
+      if (q.refit) {
+        const record = finishRefit(g, p, q);
+        completed.push({ planet: p.index, type: q.type, owner: q.owner, record: q.refit.station ? null : record, refit: true, done: !!record });
+        continue;
+      }
       const advance = techAdvance(q.type);
       if (forceKind(q.type) === 'station' && q.type.num('Base_Level', 0) < 2) {
         for (const u of p.orbitalStructures) u.dead = true;
@@ -679,7 +753,8 @@ enemyInOrbit(g, p, q.owner)
         adjustCredits(g, q.owner, q.ai || q.payg ? q.paid || 0 : q.cost, true);
       const player = playerOf(g, q.owner),
         counts = player.builtCounts || (player.builtCounts = {});
-      counts[q.type.name] = (counts[q.type.name] || 0) + 1;
+      const counted = baseOf(q.type).name;
+      counts[counted] = (counts[counted] || 0) + 1;
       completed.push({
         planet: p.index,
         type: q.type,

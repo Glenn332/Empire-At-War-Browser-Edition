@@ -1,4 +1,5 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
 import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
@@ -141,6 +142,7 @@ export class SpaceMirror {
     this.worker.postMessage({
       ...start,
       k: 'run',
+      madeTypes: madeTypes(),
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs')
     });

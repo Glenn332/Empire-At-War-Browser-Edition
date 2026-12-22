@@ -1,4 +1,5 @@
 import { battleEra, spaceLoadout } from './battleera.js';
+import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
@@ -1307,6 +1308,7 @@ export class Unit {
       teamColor: this.player && this.player.id >= 0 ? unitTeamColor(w.colorize !== false, this.type, this.player.factionName, this.player.color) : null,
       ...w.modelOpts
     });
+    placeAddedBones(this.model, t);
     this.obj.add(this.model.root);
     const r = this.model.radius * this.scale;
     this.fxReach = Math.max(this.fxReach, this.model.drawRadius * this.scale);

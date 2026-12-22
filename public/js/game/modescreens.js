@@ -57,6 +57,8 @@ const box = className => ({
     record.node.style.maxHeight = element.height ? element.height + 'px' : '';
     record.node.style.flex = element.height ? 'none' : '';
     record.node.style.minHeight = element.height ? '0' : '';
+    record.node.style.width = element.width ? element.width + 'px' : '';
+    if (element.width) record.node.style.flex = 'none';
     if (element.color) record.node.style.setProperty('--team', element.color);
     setTip(record.node, element.tip);
   },
@@ -80,6 +82,8 @@ const KINDS = {
   entry: box('ms-placed'),
   footer: box('ms-chips ms-footer'),
   line: box('ms-line'),
+  columns: box('ms-columns'),
+  column: box('ms-column ms-scroll'),
   text: {
     make: element => made(element.style === 'bold' ? 'b' : ['plain', 'small'].includes(element.style) ? 'span' : 'div'),
     update: ({ node }, element) => {
@@ -163,6 +167,47 @@ const KINDS = {
       node.setAttribute('aria-label', element.tip || '');
     }
   },
+  slider: {
+    make(element, record, report) {
+      const node = made('label', 'ms-slider');
+      record.label = node.appendChild(made('span'));
+      record.input = node.appendChild(made('input'));
+      record.input.type = 'range';
+      record.input.onchange = () => report(record.element.change, +record.input.value);
+      return node;
+    },
+    update(record, element) {
+      const { input } = record;
+      setText(record.label, element.text);
+      setTip(record.node, element.tip);
+      Object.assign(input, { min: element.low, max: element.high, step: element.step });
+      input.value = element.value;
+    }
+  },
+  model: {
+    make(element, record, report) {
+      const node = made('div', 'ms-model');
+      record.canvas = node.appendChild(made('canvas'));
+      record.release = () => {
+        record.closed = true;
+        record.view?.dispose();
+      };
+      import('./modelview.js').then(({ ModelView }) => {
+        if (record.closed) return;
+        record.view = new ModelView(record.canvas, {
+          point: (value, second) => report(record.element.click, value, second),
+          place: (x, y, z) => report(record.element.place, x, y, z)
+        });
+        record.view.show(record.element);
+      });
+      return node;
+    },
+    update(record, element) {
+      record.node.style.height = element.height ? element.height + 'px' : '';
+      setTip(record.node, element.tip);
+      record.view?.show(element);
+    }
+  },
   input: {
     make: (element, record, report) => textBox(record, report),
     update: ({ node }, element) => fillBox(node, element)
@@ -206,7 +251,16 @@ const KINDS = {
   }
 };
 
-const FRAMES = { rail: 'ms-rail', pane: 'ms-pane', note: 'ms-note-top', menu: 'ms-menu' };
+const FRAMES = { rail: 'ms-rail', pane: 'ms-pane', note: 'ms-note-top', menu: 'ms-menu', window: 'ms-pane ms-window' };
+const HEADED = ['pane', 'window'];
+
+// Lets go of what elements hold beside their node, such as the drawing of a model.
+function release(records) {
+  for (const record of records) {
+    record.release?.();
+    release(record.records);
+  }
+}
 
 class ModeScreens {
   constructor(game) {
@@ -247,7 +301,7 @@ class ModeScreens {
       node.scrollTop = 0;
     }
     this.sync(screen.body, screen.records, data.children, screen.report);
-    this.root.classList.toggle('ms-open', [...this.shown.values()].some(other => other.data.frame === 'pane'));
+    this.noteOpen();
     if (data.frame === 'menu') {
       // the click that opens a menu is not a click beside it
       const click = window.event instanceof MouseEvent ? window.event : null;
@@ -257,13 +311,17 @@ class ModeScreens {
     }
   }
 
+  noteOpen() {
+    this.root.classList.toggle('ms-open', [...this.shown.values()].some(screen => HEADED.includes(screen.data.frame)));
+  }
+
   make(mode, data) {
     const node = made('div', FRAMES[data.frame]),
       screen = { node, body: node, records: [], data, part: data.part };
     screen.report = (callback, ...values) => {
       if (callback !== undefined) this.game.modeInput(mode, callback, values);
     };
-    if (data.frame === 'pane') {
+    if (HEADED.includes(data.frame)) {
       const head = node.appendChild(made('div', 'ms-pane-head'));
       screen.title = head.appendChild(made('h2', 'ms-h2'));
       const close = head.appendChild(made('button', 'ms-close'));
@@ -280,9 +338,10 @@ class ModeScreens {
 
   take(key, screen) {
     this.preview?.hide();
+    release(screen.records);
     screen.node.remove();
     this.shown.delete(key);
-    this.root.classList.toggle('ms-open', [...this.shown.values()].some(other => other.data.frame === 'pane'));
+    this.noteOpen();
   }
 
   sync(parent, records, children, report) {
@@ -290,6 +349,7 @@ class ModeScreens {
       let record = records[index];
       if (record?.element.kind !== element.kind || record.element.style !== element.style) {
         const old = record?.node;
+        if (record) release([record]);
         record = records[index] = { element, records: [] };
         record.node = KINDS[element.kind].make(element, record, report, this);
         if (old) old.replaceWith(record.node);
@@ -303,6 +363,7 @@ class ModeScreens {
     });
     for (const record of records.splice(children.length)) {
       if (record === this.previewed) this.preview?.hide();
+      release([record]);
       record.node.remove();
     }
     if (this.previewed && records.includes(this.previewed)) this.refreshPreview();
@@ -345,6 +406,7 @@ class ModeScreens {
   dispose() {
     window.removeEventListener('mousedown', this.outside, true);
     this.preview?.dispose();
+    for (const screen of this.shown.values()) release(screen.records);
     this.root.remove();
     this.shown.clear();
   }

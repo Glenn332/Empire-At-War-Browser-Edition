@@ -145,7 +145,7 @@ function describeObject(host, o) {
       to: o.__moveBlock.to,
       born: o.__moveBlock.born
     };
-  if (o.__type) return { k: 'ty', n: o.__type.name };
+  if (o.__type) return { k: db.hardpoint(o.__type.name) === o.__type ? 'hp' : 'ty', n: o.__type.name };
   if (o.__faction !== undefined) return { k: 'pc', n: o.__faction };
   if (o.__pos) return { k: 'ps', x: o.x, y: o.y, z: o.z };
   if (o.__dist) {
@@ -247,6 +247,8 @@ function resolveObject(host, d) {
       return host.planet(g.planets[d.i]);
     case 'ty':
       return host.type(db.type(d.n));
+    case 'hp':
+      return host.type(db.hardpoint(d.n));
     case 'pc':
       return host.player(d.n);
     case 'ps':

@@ -1,4 +1,5 @@
 import '../detmath.js';
+import { useMadeTypes } from './madetypes.js';
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
@@ -143,6 +144,7 @@ async function setUp(m, events) {
     t = n;
   };
   await prepareData(m);
+  useMadeTypes(m.madeTypes);
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
