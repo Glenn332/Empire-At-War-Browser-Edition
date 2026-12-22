@@ -83,7 +83,12 @@ async function play(mods, { restore, setup = {} } = {}) {
       showScreenText() {},
       message: (...values) => game.messages.push(values),
       modeHud: elements => (game.hud = elements),
-      modeScreen: (mode, id, screen) => (screen ? shown.set(id, { mode, ...screen }) : shown.delete(id)),
+      modeMessage: (text, player) => (player === undefined || player === String(game.me).toUpperCase()) && game.messages.push([text]),
+      modeScreen(mode, id, screen, player) {
+        const own = shown.get(id.split('\n')[0]);
+        if (screen) shown.set(id.split('\n')[0], { id, mode, player, ...screen });
+        else if (own?.id === id) shown.delete(id.split('\n')[0]);
+      },
       audio: { speech: { replace() {}, stopActive() {} } },
       movies: { play() {}, stop() {} }
     };
@@ -91,7 +96,7 @@ async function play(mods, { restore, setup = {} } = {}) {
   host.mods?.begin();
   const press = index => {
     const screen = shown.get('Spoils');
-    host.mods.input(screen.mode, index < 0 ? screen.close : screen.children[index].click, []);
+    host.mods.input(screen.mode, index < 0 ? screen.close : screen.children[index].click, [], screen.player);
   };
   const planet = name => galaxy.planets.find(candidate => candidate.name.toUpperCase() === name);
   const capture = (name, owner) => {
@@ -157,7 +162,22 @@ assert.equal(again.host.mods.running[0].state, 'run');
 const broken = await play([{ 'Data/XML/ModScripts/Broken.xml': page('Broken'), 'Data/Scripts/Mods/Broken.lua': 'function On_Galaxy_Start( end' }, SPOILS]);
 assert.deepEqual(broken.host.mods.running.map(inst => inst.state), ['over', 'run']);
 assert(save(broken).storyLua, 'the conquest can still be saved');
-assert.equal((await play([SPOILS], { setup: { net: { me: 0 } } })).host.mods, null, 'not in multiplayer');
+
+// ---- in multiplayer the host's machine runs the scripts, and each player gets their own planets ----
+assert.equal((await play([SPOILS], { setup: { net: { me: 1 } } })).host.mods, null, 'another player runs none');
+const shared = await play([SPOILS], { setup: { net: { me: 0 } } }),
+  purse = faction => shared.galaxy.players.find(player => player.faction.toUpperCase() === faction.toUpperCase()).credits;
+shared.game.isHuman = faction => [mine, enemy].some(human => human.toUpperCase() === String(faction).toUpperCase());
+const theirs = shared.galaxy.planets.find(planet => !planet.background && planet.owner !== enemy).name.toUpperCase();
+shared.capture(theirs, enemy);
+assert.equal(shared.shown.get('Spoils').player, 'REBEL');
+const purses = [purse(enemy), purse(mine)];
+shared.press(1);
+assert.deepEqual([purse(enemy) - purses[0], purse(mine) - purses[1]], [1500, 0], 'the reward goes to the player who clicked');
+shared.capture(one, enemy);
+shared.press(2);
+assert.deepEqual(shared.game.hud.map(element => [element.player, element.text]), [['REBEL', 'Tribute 200 each cycle']]);
+assert.deepEqual(shared.host.report().errors, {});
 
 // ---- everything a script hears of ----
 const third = await play([LISTENER]);

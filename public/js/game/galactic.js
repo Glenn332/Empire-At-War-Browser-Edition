@@ -82,8 +82,7 @@ import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
 import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
-import { showModeHud } from './modehud.js';
-import { showModeScreen } from './modescreens.js';
+import { modePage } from './modshare.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
 import { GalacticScreenText } from './galacticscreentext.js';
@@ -224,6 +223,9 @@ function needsTacticalContext(equations, name, memo) {
 
 // the screen height map labels are sized for, in real pixels
 const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
+
+const GOOD_NEWS = [0, 193, 91],
+  BAD_NEWS = [255, 80, 60];
 
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
@@ -678,6 +680,7 @@ export class GalacticGame {
     this.galacticLog?.dispose();
     this.modeDisplay?.dispose();
     this.modeScreens?.dispose();
+    this.modShare?.dispose();
     this.pointers?.set(null);
     this.audio?.speech?.clear(false);
     this.movies?.dispose();
@@ -1073,15 +1076,12 @@ export class GalacticGame {
     if (this.galacticLog) this.galacticLog.message(text, options);
     else console.info('[galaxy]', text);
   }
-  // What the galaxy scripts of mods show, and what the player does with it (galaxyscripts.js).
-  modeHud(elements) {
-    showModeHud(this, elements);
+  // What a galaxy script does with a click on its screen (galaxyscripts.js). The rest is in modshare.js.
+  runModeInput(mode, number, values, faction) {
+    this.story?.mods?.input(mode, number, values, faction);
   }
-  modeScreen(mode, id, data) {
-    showModeScreen(this, mode, id, data);
-  }
-  modeInput(mode, number, values) {
-    this.story?.mods?.input(mode, number, values);
+  showModeLine(text, good) {
+    this.message(text, good === undefined ? undefined : { color: good ? GOOD_NEWS : BAD_NEWS });
   }
   showScreenText(request) {
     this.screenText?.show(request);
@@ -4659,6 +4659,7 @@ export class GalacticGame {
     const storyDone = performance.now();
     this.storyStepMs = storyDone - started;
     if (!held && !this.paused && !this.busy && !this.held && !this.over) this.simulate(dt);
+    this.story?.mods?.deliver();
     this.simulationStepMs = performance.now() - storyDone;
     if (this.pendingLinkedTactical) this.startNetLinked();
     this.pendingBattle?.tick?.();
@@ -5412,3 +5413,4 @@ export class GalacticGame {
     x.globalAlpha = 1;
   }
 }
+Object.assign(GalacticGame.prototype, modePage);

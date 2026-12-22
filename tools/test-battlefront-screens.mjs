@@ -105,7 +105,6 @@ const land = async () => {
   // the other players see the same: everything when they join, then what changes
   const sent = [],
     sender = new ScreenSender(screens, (peer, message) => sent.push([peer, JSON.parse(JSON.stringify(message))]));
-  screens.hud = [{ kind: 'text', id: 'a', text: 'Wave 1', x: 0, y: 0 }];
   sender.join(4);
   sender.step([4]);
   assert.equal(sent.length, 1);
@@ -115,14 +114,12 @@ const land = async () => {
   sender.announce([4], 1, 'Hold on', 'bad', '');
   assert.equal(sent.length, 3);
   const other = new ControlScreens(),
-    shown = [],
     lines = [],
-    game = { world: { controlScreens: other }, modeHud: elements => shown.push(elements) },
+    game = { world: { controlScreens: other } },
     page = { announceTo: (...line) => lines.push(line) };
   for (const [, message] of sent) assert.ok(takeScreens(game, page, message));
   assert.equal(other.label('Title'), 'Choose');
   assert.ok(!other.offers('BOMBER') && !other.shows('Radar'));
-  assert.equal(shown[0][0].text, 'Wave 1');
   assert.deepEqual(lines, [[1, 'Hold on', 'bad', '']]);
   assert.ok(!takeScreens(game, page, { k: 'sh-you' }));
   for (const odd of [{ L: 5, T: 'x', S: [3, null], K: null, H: ['Moon', {}] }, { L: { Title: { a: 1 } }, T: [{}], H: 7 }]) other.takeNet(odd);

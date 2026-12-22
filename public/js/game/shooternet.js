@@ -1,4 +1,5 @@
 import { NO_SCREENS, ScreenSender, takeScreens } from './controlscreens.js';
+import { shareOf } from './modshare.js';
 import { BattlefrontStream } from './battlefrontstream.js';
 import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { mapOrder } from './orbitalorders.js';
@@ -71,6 +72,8 @@ export class ShooterNet {
         this.snapshot(snapshot);
       }
     });
+    const share = shareOf(this.game);
+    share.connect({ host: this.role === 'host', seat: peer => this.sideOf(peer), send: (peer, message) => S.send(peer, message) });
     if (this.role === 'host') {
       if (!this.cfg.session)
         await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
@@ -78,10 +81,11 @@ export class ShooterNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.hostMessage(from, message); });
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
       S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
       S.on('leave', p => {
         this.peers.delete(p);
+        share.leave(p);
         this.mapReadyAt.delete(p);
         this.release(p);
         this.stats.delete(p);
@@ -91,7 +95,7 @@ export class ShooterNet {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => {
-        if (!this.battle.receive(from, m)) this.clientMessage(m);
+        if (!this.battle.receive(from, m) && !share.receive(from, m)) this.clientMessage(m);
       });
       S.on('closed', () => {
         const g = this.game;
@@ -108,6 +112,12 @@ export class ShooterNet {
         else S.send(0, { k: 'sh-ready' });
       }, READY.every * 1000);
     }
+  }
+
+  // The side a person plays, or undefined for someone who only watches.
+  sideOf(peer) {
+    const side = this.game.players.findIndex(player => player.human && (player.peer === peer || player.peers?.includes(peer)));
+    return side < 0 ? undefined : side;
   }
 
   peerName(p) {
@@ -140,11 +150,6 @@ export class ShooterNet {
       st: live[0].structure ? 1 : 0,
       m: live.map(u => [this.idOf(u), live[0].type === u.type ? 0 : u.type.name, Math.round(u.x * Q), Math.round(u.y * Q), Math.round(u.heading * 100)])
     };
-  }
-
-  // What a mode's script puts on the screen goes to every other page (controlscreens.js).
-  showModeHud(elements) {
-    if (this.role === 'host') this.screens?.showHud(this.peers, elements);
   }
 
   announce(player, text, tone, detail) {
@@ -256,6 +261,7 @@ export class ShooterNet {
       const sky = this.game.shooter?.sky?.space;
       this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.shooter?.craterList() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
       this.screens.join(from);
+      shareOf(this.game).join(from);
       this.peers.add(from);
       this.battle.connect(from);
     }

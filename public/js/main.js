@@ -35,8 +35,7 @@ import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcamer
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
-import { showModeHud } from './game/modehud.js';
-import { showModeScreen } from './game/modescreens.js';
+import { modePage, shareOf } from './game/modshare.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './game/netgame.js';
@@ -893,6 +892,7 @@ class Game {
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.modeDisplay?.dispose();
     this.modeScreens?.dispose();
+    this.modShare?.dispose();
     this.editor?.dispose();
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
@@ -1944,17 +1944,13 @@ class Game {
     this.message('You are out of the battle. You are watching the rest of it with full vision.', 'bad');
   }
 
-  modeHud(elements) {
-    this.spaceShooter?.net?.showModeHud(elements);
-    showModeHud(this, elements);
+  // What a script does with a click on its screen: it runs here or on the battle thread. The rest is in modshare.js.
+  runModeInput(mode, number, values, player) {
+    if (this.mirror) this.mirror.worker.postMessage({ k: 'mode', id: mode, n: number, values, player });
+    else this.scripts?.modes?.input(mode, number, values, player);
   }
-  modeScreen(mode, id, data) {
-    showModeScreen(this, mode, id, data);
-  }
-  // The player used an element of a mode's screen: its script runs here or on the battle thread.
-  modeInput(mode, number, values) {
-    if (this.mirror) this.mirror.worker.postMessage({ k: 'mode', id: mode, n: number, values });
-    else this.scripts?.modes?.input(mode, number, values);
+  showModeLine(text, good) {
+    this.message(text, good === undefined ? '' : good ? 'good' : 'bad');
   }
 
   // The battle on two fronts this space battle is one half of, unless it is a conquest's, which ends by its own steps.
@@ -2287,9 +2283,11 @@ class Game {
     this.speed = 1;
     if (this.planetaryHost) {
       this.lock = this.planetaryHost.lock;
+      this.lock.shareMods(shareOf(this), 'space');
       return;
     }
     this.lock = new Lockstep(this, this.setup.net);
+    this.lock.shareMods(shareOf(this));
     if (this.mirror) {
       const { networkSpace } = await import('./game/spaceauthority.js');
       networkSpace(this);
@@ -2674,6 +2672,7 @@ class Game {
     diag.end();
   }
 }
+Object.assign(Game.prototype, modePage);
 
 // play.html?autostart&modes=HOLD_THE_CENTRE starts a battle with a mod's game mode at its default settings.
 async function urlModes(params) {

@@ -15,7 +15,7 @@ import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBa
 import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
-import { controlModes, frontModes } from './gamemodes.js';
+import { controlModes, frontModes, runningMods } from './gamemodes.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
@@ -1338,6 +1338,14 @@ async function openStaging(args) {
     if (!menuEntry() || st.save) return;
     for (const s of slots) if (s.kind === 'human' && lead()) s.faction = lead();
   };
+  // The scripts of the host's mods run in the game for everyone, so everyone is told which.
+  let modsTold = '';
+  const tellMods = () => {
+    const names = (Array.isArray(st.mods) ? st.mods : []).slice(0, 20).map(mod => cleanName(mod, '')).filter(Boolean).join(', ');
+    if (!names || names === modsTold) return;
+    modsTold = names;
+    addChat('', `Mods with scripts of their own in this game: ${names}. They run on the host's computer, for all players.`);
+  };
   const publish = () => {
     if (manyTeams() && !isDynamic(st.mapFile)) {
       st.mapFile = dynamicMaps()[1];
@@ -1483,6 +1491,7 @@ async function openStaging(args) {
         slots = Array.isArray(m.slots) ? m.slots : [];
         for (const s of slots) if (s && typeof s === 'object') for (const k of ['name', 'was']) if (s[k]) s[k] = cleanName(s[k], '');
         render();
+        tellMods();
       } else if (m.k === 'chat') addChat(cleanName(m.name, ''), m.text);
       else if (m.k === 'refuse') leave(m.why);
       else if (m.k === 'password') {
@@ -2278,6 +2287,12 @@ async function openStaging(args) {
     );
   if (host) {
     for (const line of inviteLines(net.gameId, kind)) addChat('', line.text, line.copy);
+    runningMods(campaign()).then(names => {
+      if (left || started) return;
+      st.mods = names;
+      tellMods();
+      if (names.length) publish();
+    });
   }
   return true;
 }

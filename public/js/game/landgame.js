@@ -190,8 +190,7 @@ import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
-import { showModeHud } from './modehud.js';
-import { showModeScreen } from './modescreens.js';
+import { modePage, shareOf } from './modshare.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -427,6 +426,7 @@ export class LandGame {
     clearSkyAtlas();
     this.modeDisplay?.dispose();
     this.modeScreens?.dispose();
+    this.modShare?.dispose();
     this.editor?.dispose();
     this.orbitalRTS?.dispose();
     this.shooter?.dispose();
@@ -819,6 +819,7 @@ export class LandGame {
     await Promise.all(this.freeStoreJobs || []);
     this.speed = 1;
     this.lock = new Lockstep(this, this.setup.net);
+    this.lock.shareMods(shareOf(this));
     if (this.orbitalRTS) {
       // A single-front snapshot cannot resume a paired battle.
       this.lock.noResync = true;
@@ -3799,15 +3800,12 @@ export class LandGame {
     this.end(this.world.winner === this.myTeam);
   }
 
-  modeHud(elements) {
-    this.shooterNet?.showModeHud(elements);
-    showModeHud(this, elements);
+  // What a script does with a click on its screen. The rest is in modshare.js.
+  runModeInput(mode, number, values, player) {
+    this.scripts?.host?.modes?.input(mode, number, values, player);
   }
-  modeScreen(mode, id, data) {
-    showModeScreen(this, mode, id, data);
-  }
-  modeInput(mode, number, values) {
-    this.scripts?.host?.modes?.input(mode, number, values);
+  showModeLine(text, good) {
+    this.say(text, good === undefined ? '' : good ? 'good' : 'bad');
   }
 
   dominationStep(dt) {
@@ -6115,3 +6113,4 @@ export class LandGame {
     }
   }
 }
+Object.assign(LandGame.prototype, modePage);

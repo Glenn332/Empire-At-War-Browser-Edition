@@ -181,8 +181,6 @@ export function controlHudFunctions(scripts) {
   };
 }
 
-const MARK_KINDS = new Set(['text', 'bar', 'marker']);
-
 // Sends what a script put on the screen from the host's page to the other players: everything to one who joins, then
 // only what changes. The announcements of a battle go out one by one.
 export class ScreenSender {
@@ -196,7 +194,7 @@ export class ScreenSender {
   }
 
   join(peer) {
-    this.send(peer, { k: 'mode-ui', ui: this.screens.netRows(), play: this.rules.netRows(), hud: this.screens.hud });
+    this.send(peer, { k: 'mode-ui', ui: this.screens.netRows(), play: this.rules.netRows() });
   }
 
   step(peers) {
@@ -209,10 +207,6 @@ export class ScreenSender {
     for (const peer of peers) this.send(peer, { k: 'mode-ui', ui: this.screens.netRows() });
   }
 
-  showHud(peers, elements) {
-    for (const peer of peers) this.send(peer, { k: 'mode-ui', hud: elements });
-  }
-
   announce(peers, player, text, tone, detail) {
     for (const peer of peers) this.send(peer, { k: 'mode-say', p: player, t: text, c: tone, d: detail });
   }
@@ -223,7 +217,6 @@ export function takeScreens(game, page, message) {
   if (message.k === 'mode-ui') {
     if (message.ui) game.world.controlScreens?.takeNet(message.ui);
     if (message.play) game.world.controlRules?.takeNet(message.play);
-    if (Array.isArray(message.hud)) game.modeHud(message.hud.filter(element => element && MARK_KINDS.has(element.kind)));
     return true;
   }
   if (message.k !== 'mode-say') return false;

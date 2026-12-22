@@ -1,6 +1,6 @@
-// Runs the scripts mods have for the galaxy map (<Galaxy_Script> in Data/XML/ModScripts) in a single-player conquest,
+// Runs the scripts mods have for the galaxy map (<Galaxy_Script> in Data/XML/ModScripts) in a conquest,
 // beside the campaign's story scripts: the same Lua and the same functions, with the objects Galaxy, HUD and Screen
-// added. What a script keeps is saved apart from the story, so a mod that is gone or broken never stops the campaign.
+// added. In multiplayer they run on the host's machine and every player sees what is meant for them (modshare.js). What a script keeps is saved apart from the story, so a mod that is gone or broken never stops the campaign.
 import { galaxyScripts, modeSetup, settingsOf } from './gamemodes.js';
 import { cycleNumber, planetIncome, playerIncome } from './galacticeconomy.js';
 import { ScriptDisplay } from './scriptdisplay.js';
@@ -9,14 +9,13 @@ import { db } from '../gamedata.js';
 
 const USUAL_SERVICE = 1;
 const SETTINGS_REFRESH_MS = 500;
-const GOOD = [0, 193, 91],
-  BAD = [255, 80, 60];
 const key = name => String(name || '').toUpperCase();
 
 export class GalaxyScripts {
   // The scripts of the mods that are on, those of a save with what they kept. They hear of nothing before begin().
   static async create(host, saved, modes) {
-    if (host.game.setup?.net) return null;
+    // the other players' maps have no story host of their own
+    if (host.game.setup?.net && host.game.setup.net.me !== 0) return null;
     modes ||= await galaxyScripts();
     if (!modes.length) return null;
     // the save looks its scripts up here
@@ -34,8 +33,11 @@ export class GalaxyScripts {
     this.display = new ScriptDisplay({
       at: where => this.place(where),
       playerId: player => (player?.__faction ? key(player.__faction) : undefined),
-      absent: kind => host.absent(kind)
+      absent: kind => host.absent(kind),
+      user: () => this.user
     });
+    // the player whose click a script answers
+    this.user = undefined;
   }
 
   async add(mode, saved) {
@@ -162,12 +164,17 @@ export class GalaxyScripts {
     this.flush();
   }
 
-  // The player used an element of a script's screen. A number the script has since replaced means nothing any more.
-  input(id, number, values) {
+  // A player used an element of a script's screen. A number the script has since replaced means nothing any more.
+  input(id, number, values, faction) {
     const inst = this.running.find(candidate => candidate.mode.id === id),
       callback = inst?.screens.function(number);
     if (!callback) return;
-    this.enter(inst, 'a function', vm => vm.callRef(callback, ...values));
+    this.user = faction ? this.host.player(faction) : undefined;
+    try {
+      this.enter(inst, 'a function', vm => vm.callRef(callback, ...values));
+    } finally {
+      this.user = undefined;
+    }
     this.flush();
   }
 
@@ -213,10 +220,8 @@ export class GalaxyScripts {
       Get_Units: (planet, player) => (planet?.__planet ? this.units(planet.__planet, player) : []),
       Get_Income: of => this.income(of),
       // for everyone, or only for one player; the last value makes it good or bad news
-      Message: (text, player, good) => {
-        if (player?.__faction && key(player.__faction) !== key(game.me)) return;
-        game.message?.(String(text ?? ''), typeof good === 'boolean' ? { color: good ? GOOD : BAD } : undefined);
-      },
+      Message: (text, player, good) =>
+        game.modeMessage?.(String(text ?? ''), player?.__faction && key(player.__faction), typeof good === 'boolean' ? good : undefined),
       __missing: host.absent('Galaxy')
     };
   }

@@ -22,6 +22,7 @@ import { galacticCheat } from './cheats.js';
 import { raiseTech } from './galacticproduction.js';
 import { placeStartingForce } from './galaxy.js';
 import { announceAutosave } from './galacticautosave.js';
+import { shareOf } from './modshare.js';
 
 export const GTICK = 1 / 30;
 const key = x => String(x || '').toUpperCase();
@@ -470,6 +471,7 @@ export class GalacticNet {
     this.game = game;
     this.net = net;
     this.lock = new Lockstep(game, net);
+    this.lock.shareMods(shareOf(game));
     this.lock.campaignStream = this.host ? new CampaignAuthority(game, this.lock) : new CampaignReplica(game, this.lock);
     this.owed = 0;
     this.last = 0;

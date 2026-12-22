@@ -4,6 +4,7 @@
 import { ScreenBook } from './modescreendata.js';
 
 const HUD_LIMIT = 200;
+const FOR_PLAYER = '\n';
 export const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
 const rounded = value => Math.round(value * 1000) / 1000;
 const between = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -11,10 +12,12 @@ const between = (value, low, high) => Math.min(high, Math.max(low, value));
 export class ScriptDisplay {
   // at(where) finds the place of a marker, playerId(player) the player an element is for, and absent(kind) answers for
   // functions that do not exist.
-  constructor({ at, playerId, absent }) {
+  // user() is the player whose click a function of a screen answers.
+  constructor({ at, playerId, absent, user }) {
     this.at = at;
     this.playerId = playerId;
     this.absent = absent;
+    this.user = user;
     this.hudChanged = false;
     this.screensChanged = new Map();
   }
@@ -69,17 +72,31 @@ export class ScriptDisplay {
       __name: 'Screen',
       Show: (id, table) => {
         if (!table || typeof table !== 'object') throw new Error('Screen.Show needs a name and a table');
-        this.showScreen(inst, String(id), table);
+        this.showScreen(inst, String(id), table, this.playerId(table.Player));
       },
-      Hide: id => this.showScreen(inst, String(id), null),
+      // for everyone it is shown to, or only for one player
+      Hide: (id, player) => this.hideScreens(inst, String(id), this.playerId(player)),
+      Get_Player: () => this.user(),
       __missing: this.absent('Screen')
     };
   }
 
-  showScreen(inst, id, table) {
-    const data = table ? inst.screens.read(id, table) : null;
-    if (!table) inst.screens.drop(id);
-    this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data });
+  // Each player can have a screen of the same name with something else in it.
+  showScreen(inst, id, table, player) {
+    const own = player === undefined ? id : id + FOR_PLAYER + player;
+    this.screenChanged(inst, own, inst.screens.read(own, table), player);
+  }
+
+  hideScreens(inst, id, player) {
+    const hidden = player === undefined ? inst.screens.names().filter(own => own === id || own.startsWith(id + FOR_PLAYER)) : [id + FOR_PLAYER + player];
+    for (const own of hidden) {
+      inst.screens.drop(own);
+      this.screenChanged(inst, own, null);
+    }
+  }
+
+  screenChanged(inst, id, data, player) {
+    this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data, player });
   }
 
   // Two scripts may use the same id, so each element carries the script it belongs to.
@@ -100,16 +117,14 @@ export class ScriptDisplay {
   }
 
   // Sends the page what changed on the screen.
-  flush(game, running, shown) {
+  flush(game, running) {
     if (this.hudChanged) {
       this.hudChanged = false;
-      const elements = running.flatMap(inst => [...inst.hud.values()]);
-      shown?.(elements);
-      game.modeHud?.(elements);
+      game.modeHud?.(running.flatMap(inst => [...inst.hud.values()]));
     }
     if (!this.screensChanged.size) return;
     const changed = [...this.screensChanged.values()];
     this.screensChanged.clear();
-    for (const { mode, id, data } of changed) game.modeScreen?.(mode, id, data);
+    for (const { mode, id, data, player } of changed) game.modeScreen?.(mode, id, data, player);
   }
 }

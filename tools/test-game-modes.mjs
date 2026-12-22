@@ -30,7 +30,7 @@ globalThis.localStorage = { getItem: key => kept.get(key) ?? null, setItem: (key
 execFileSync(process.execPath, [here('embedded-mods.mjs'), '--check']);
 
 const { embeddedMods, embeddedArchive, setEmbeddedOn } = await import('../public/js/embedded.js');
-const { addModScripts, galaxyScripts, modScripts, offeredModes, modeTweakPages, modeSetup, storeSetting, settingValue } = await import('../public/js/game/gamemodes.js');
+const { addModScripts, galaxyScripts, modScripts, runningMods, offeredModes, modeTweakPages, modeSetup, storeSetting, settingValue } = await import('../public/js/game/gamemodes.js');
 
 // The three shipped modes and the example are offered; switched off, an embedded mod's mode and pages go.
 const names = async () => (await offeredModes()).map(mode => mode.id).sort();
@@ -95,18 +95,21 @@ second.run(12);
 assert.equal(second.seen.ended, second.players[1].team);
 assert.equal((await battle({})).host.modes, null);
 
-// A mod script joins every single-player battle by itself, next to a game mode, and no battle several machines run.
+// A mod script joins every battle by itself, next to a game mode. In multiplayer only the host's machine runs it.
 const [counter, spoils] = await modScripts();
 // a script for the galaxy map runs there and in no battle
 assert.deepEqual(await galaxyScripts(), [spoils]);
 assert.equal(spoils.galaxy, 'MODS/SPOILS_OF_WAR');
+assert.deepEqual([await runningMods(false), await runningMods(true)], [['Kill Counter'], ['Kill Counter', 'Spoils of War']]);
 const scriptsOf = async (battleSetup, kind = 'space') => {
   await addModScripts(battleSetup, kind);
   return (battleSetup.modScripts || []).map(entry => entry.id);
 };
 assert.deepEqual(await scriptsOf({}), ['SCRIPT-KILL_COUNTER']);
 assert.deepEqual(await scriptsOf({ campaign: {} }, 'land'), ['SCRIPT-KILL_COUNTER']);
-for (const other of [{ net: {} }, { shooterNet: {} }, { attract: true }, { replay: {} }]) assert.deepEqual(await scriptsOf(other), []);
+for (const hosted of [{ net: { me: 0 } }, { shooterNet: { role: 'host' } }]) assert.deepEqual(await scriptsOf(hosted), ['SCRIPT-KILL_COUNTER']);
+for (const other of [{ net: { me: 1 } }, { shooterNet: { role: 'client' } }, { attract: true }, { replay: {} }]) assert.deepEqual(await scriptsOf(other), []);
+assert.deepEqual(await scriptsOf({ net: { me: 1 }, modScripts: [{ id: 'SCRIPT-KILL_COUNTER' }] }), [], 'a setup sent by the host brings none along');
 const recorded = [{ id: counter.id, settings: { Show_Losses: false } }];
 assert.deepEqual(await scriptsOf({ replay: {}, modScripts: recorded }), [counter.id], 'a replay keeps what it was recorded with');
 counter.battles = ['land'];

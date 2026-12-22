@@ -28,7 +28,7 @@ export const EXAMPLES = [
 export const TAGS = [
   {
     name: 'Mod_Script',
-    intro: 'Scripts that run while your mod is on: one in every single-player battle, one on the map of Galactic Conquest, or both. The files go in `Data/XML/ModScripts`. Each holds a `<Mod_Scripts>` list with one or more of them.',
+    intro: 'Scripts that run while your mod is on: one in every battle, one on the map of Galactic Conquest, or both. The files go in `Data/XML/ModScripts`. Each holds a `<Mod_Scripts>` list with one or more of them.',
     rows: [
       ['Name="Kill_Counter"', 'The name the game knows it by. Use one that no other mod has.'],
       ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
@@ -245,8 +245,9 @@ export const OBJECTS = [
     needs: '',
     intro: 'Panels, menus and buttons, described with tables. Show the same screen again to change it: the game only redraws what is different. The elements are listed under Screens.',
     rows: [
-      ['Show(name, table)', 'Shows a screen, or changes it.'],
-      ['Hide(name)', 'Takes it away.']
+      ['Show(name, table)', 'Shows a screen, or changes it. With `Player` in the table only that player sees it.'],
+      ['Hide(name, player)', 'Takes it away, for one player or for everyone who has it.'],
+      ['Get_Player()', 'In a function a screen calls: the player who used it.']
     ]
   },
   {
@@ -468,7 +469,7 @@ export const OBJECTS = [
 
 // Some of the original's own functions, which every mode script can use too.
 export const GAME_FUNCTIONS = [
-  ['Find_Player(name)', 'The player of a faction, such as "Empire", or "local" for the person at this computer.'],
+  ['Find_Player(name)', 'The player of a faction, such as "Empire", or "local" for the person at this computer. In multiplayer "local" is one player only, so go through `Get_Players()` and use `Is_Human()` there.'],
   ['Find_Object_Type(name)', 'A type by its XML name.'],
   ['Find_First_Object(name)', 'The first unit of a type on the map.'],
   ['Find_All_Objects_Of_Type(what)', 'All units of a type, or of a player: `Find_All_Objects_Of_Type(player, "Frigate | Capital")`.'],
@@ -613,6 +614,7 @@ export const FRAME_WORDS = {
 };
 export const SCREEN_FIELDS = [
   ['Frame', 'One of the frames above. `Pane` when left out.'],
+  ['Player', 'The player the screen is for. Everyone sees it when left out. Players can each have a screen of the same name.'],
   ['Title', 'The title of a pane.'],
   ['Page', 'The part of a pane that is open. A pane that shows another page starts at its top again.'],
   ['Wide', 'true for a wider pane.'],

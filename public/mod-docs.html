@@ -422,7 +422,7 @@
           <h3>4. Play it</h3>
           <ol>
             <li>On the start page, under Mods, choose Add a mod folder and pick your folder. A .zip or .tar of it works too.</li>
-            <li>Launch the game and start any single-player battle, in a skirmish or in Galactic Conquest.</li>
+            <li>Launch the game and start any battle, in a skirmish or in Galactic Conquest.</li>
           </ol>
           <p>
             An added folder is read again each time you launch, so after a change you only need to reload the game. If something does not work,
@@ -446,7 +446,7 @@
             planet changes hands and <code>On_New_Cycle</code> after each payday.
           </p>
           <p data-example="spoils_of_war/Data/Scripts/Mods/Spoils_Of_War.lua">Loading…</p>
-          <p>To play it, start or load a single-player Galactic Conquest and capture a planet.</p>
+          <p>To play it, start or load a Galactic Conquest and capture a planet.</p>
         </section>
 
         <section id="mode">
@@ -496,14 +496,16 @@
               rest of your mod works as before.
             </li>
             <li>
-              <b>Where it runs.</b> Mod scripts run in single-player battles: skirmishes and those of Galactic Conquest. A
-              <code>&lt;Galaxy_Script&gt;</code> runs on the map of a single-player conquest. In a battle on land and in space at once, a script runs once for each. Game modes are for single-player skirmishes. A game mode with <code>&lt;Fronts&gt;</code> or
+              <b>Where it runs.</b> Mod scripts run in skirmishes and in the battles of Galactic Conquest, alone and in multiplayer. A
+              <code>&lt;Galaxy_Script&gt;</code> runs on the galaxy map. In a battle on land and in space at once, a script runs once for each. Game modes are for single-player skirmishes. A game mode with <code>&lt;Fronts&gt;</code> or
               <code>&lt;Direct_Control&gt;</code> also works in Galactic Conquest and multiplayer.
             </li>
             <li>
-              <b>Game modes in multiplayer.</b> The host's computer runs the script and sends the result to the others. The settings of the host count, except
-              personal ones. HUD texts, labels and <code>HUD.Announce</code> reach every player. Screens and
-              <code>Battle.Message</code> can stay on the host's screen, so do not rely on them there.
+              <b>Multiplayer.</b> The host's computer runs the scripts of the host's mods, with the host's settings. The other players do not need
+              a mod that only has scripts, and theirs do not run. HUD elements, screens and messages reach everyone. To give one player something
+              of their own, name them: <code>Player = player</code> in the options of a HUD element or the table of a screen. In a function that a screen
+              calls, <code>Screen.Get_Player()</code> tells who clicked. Both examples above work this way. A player who only watches sees what is
+              for everyone and cannot click.
             </li>
             <li>
               <b>Saved battles.</b> The values of your script and its HUD are saved with the battle. Screens are not, so show them again in

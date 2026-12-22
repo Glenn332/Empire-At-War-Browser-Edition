@@ -1,9 +1,9 @@
 // Runs the Lua scripts of the game modes a battle was started with (setup.modes) and of the mods that are on
 // (setup.modScripts), beside the unit and story scripts. To this file both are modes. A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
-// It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
-// short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
+// In a multiplayer battle it runs on the host's machine alone, never cut short by a time budget. What it puts on the
+// screen is only a description, which each player's page draws (modehud.js, modshare.js).
 import { controlObject } from './controlrules.js';
-import { controlHudFunctions, deployObject, screensOf } from './controlscreens.js';
+import { controlHudFunctions, deployObject } from './controlscreens.js';
 import { editorObjects } from './editorscript.js';
 import { boardingObject, consolesFrom, hangarsObject, mixFrom } from './hangarscript.js';
 import { frontName, frontsObject } from './frontscript.js';
@@ -39,8 +39,11 @@ export class ModeHost {
     this.display = new ScriptDisplay({
       at: where => scripts.at(where),
       playerId: player => player?.__player?.id,
-      absent: kind => scripts.absent(kind)
+      absent: kind => scripts.absent(kind),
+      user: () => this.user
     });
+    // the player whose click a script answers
+    this.user = undefined;
     this.props = new WeakMap();
     this.ended = false;
     this.told = false;
@@ -124,11 +127,18 @@ export class ModeHost {
     }
   }
 
-  // The player used an element of a mode's screen. A number the script has since replaced means nothing any more.
-  input(id, number, values) {
+  // A player used an element of a mode's screen. A number the script has since replaced means nothing any more.
+  input(id, number, values, playerId) {
     const inst = this.running.find(candidate => candidate.mode.id === id),
       callback = inst?.screens.function(number);
-    if (callback) this.finish(inst, callback, ...values);
+    if (!callback) return;
+    const player = this.everyone().find(candidate => candidate?.id === playerId);
+    this.user = player && this.scripts.player(player);
+    try {
+      this.finish(inst, callback, ...values);
+    } finally {
+      this.user = undefined;
+    }
   }
 
   // Asks the scripts about something outside a battle step; true when one says it took care of it.
@@ -287,10 +297,7 @@ export class ModeHost {
 
   // Sends the page what changed on the screen.
   flush() {
-    this.display.flush(this.scripts.game, this.running, elements => {
-      const screens = screensOf(this.scripts);
-      if (screens) screens.hud = elements;
-    });
+    this.display.flush(this.scripts.game, this.running);
   }
 
   // The values every mode script finds next to the battle's own Lua functions.
@@ -318,10 +325,11 @@ export class ModeHost {
       // for every player, or only for one; the last value makes it good or bad news
       Message: (text, player, good) => {
         const { game } = scripts,
-          reader = playerOf(player),
-          line = String(text ?? '');
-        if (game.fronts) game.fronts.tell(reader ? reader.id : null, line, typeof good === 'boolean' ? good : null);
-        else if (!reader || reader === game.human) (game.modeMessage || game.message)?.call(game, line);
+          reader = playerOf(player)?.id,
+          line = String(text ?? ''),
+          tone = typeof good === 'boolean' ? good : undefined;
+        if (game.fronts) game.fronts.tell(reader ?? null, line, tone ?? null);
+        else game.modeMessage?.(line, reader, tone);
       },
       End_Battle: player => this.endBattle(playerOf(player)),
       __missing: scripts.absent('Battle')
@@ -329,9 +337,13 @@ export class ModeHost {
     return { Battle, ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
+  everyone() {
+    const { world } = this.scripts;
+    return this.scripts.land ? world.w.sidePlayers : world.players;
+  }
+
   players() {
-    const world = this.scripts.world,
-      all = this.scripts.land ? world.w.sidePlayers : world.players;
+    const all = this.everyone();
     const watching = this.scripts.game.setup?.emptyBattle?.observer;
     return all.filter(player => player && player.id >= 0 && player.id !== watching && player.team?.id >= 0 && !player.team.mapSide);
   }

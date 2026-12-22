@@ -6,6 +6,12 @@ import * as THREE from 'three';
 const _point = new THREE.Vector3();
 const shift = { left: '0', center: '-50%', right: '-100%' };
 
+// The player at this machine, as elements and screens name the one they are for.
+export function viewerOf(game) {
+  if (game.galactic) return String(game.me || '').toUpperCase();
+  return game.landBattle ? game.me : (game.human?.id ?? game.world?.viewer?.id);
+}
+
 class ModeDisplay {
   constructor(game) {
     this.game = game;
@@ -22,15 +28,11 @@ class ModeDisplay {
     this.sizes.observe(this.root);
   }
 
-  get viewer() {
-    if (this.game.galactic) return String(this.game.me || '').toUpperCase();
-    return this.game.land ? this.game.me : (this.game.human?.id ?? this.game.world.viewer?.id);
-  }
-
   show(elements) {
-    const wanted = new Set();
+    const wanted = new Set(),
+      viewer = viewerOf(this.game);
     for (const element of elements) {
-      if (element.player !== undefined && element.player !== this.viewer) continue;
+      if (element.player !== undefined && element.player !== viewer) continue;
       const key = [element.owner, element.kind, element.id].join(':');
       wanted.add(key);
       let item = this.shown.get(key);

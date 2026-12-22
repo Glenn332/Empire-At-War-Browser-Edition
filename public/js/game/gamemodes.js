@@ -221,17 +221,21 @@ export const withControlRules = setup => withRules(setup, 'control', setup.contr
 
 // Puts the mod scripts that run in a battle of this kind ("space" or "land") into its setup. They are no part of a save:
 // a loaded battle runs the scripts that are on now, with the settings of now. A replay keeps those it was recorded with.
-// Only single-player battles have them, as every machine of a multiplayer battle would need the same mods.
+// In multiplayer the host's mods run, with the host's settings, on the host's machine alone (modshare.js).
+const joined = ({ net, shooterNet }) => (!!net && net.me !== 0) || shooterNet?.role === 'client';
 export async function addModScripts(setup, battle) {
   if (setup.replay) return;
   delete setup.modScripts;
-  if (setup.net || setup.shooterNet || setup.attract) return;
+  if (setup.attract || joined(setup)) return;
   const running = (await modScripts()).filter(entry => entry.script && entry.battles.includes(battle) && switchedOn(entry));
   if (running.length) setup.modScripts = running.map(modeSetup);
 }
 
 // The mod scripts for the galaxy map.
 export const galaxyScripts = async () => (await modScripts()).filter(entry => entry.galaxy && switchedOn(entry));
+
+// The names of the mods whose scripts run by themselves in a multiplayer game: battles alone, or a conquest with its map.
+export const runningMods = async conquest => (await modScripts()).filter(entry => (entry.script || (conquest && entry.galaxy)) && switchedOn(entry)).map(entry => entry.name);
 
 // The Tweaks pages of the modes and mod scripts that are on, as the Tweaks screen lays them out.
 export async function modeTweakPages() {

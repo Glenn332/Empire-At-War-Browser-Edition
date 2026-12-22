@@ -92,6 +92,10 @@ export class ScreenBook {
     return out;
   }
 
+  names() {
+    return [...this.functions.keys()];
+  }
+
   drop(id) {
     this.functions.delete(id);
   }
@@ -100,4 +104,92 @@ export class ScreenBook {
     for (const kept of this.functions.values()) if (kept.has(number)) return kept.get(number);
     return null;
   }
+}
+
+// ---- screens that come from another machine, and what comes back for them ----
+
+const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing'];
+const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric'];
+const CALLS = ['click', 'change', 'typing', 'commit', 'reset'];
+const HUD_KINDS = ['text', 'bar', 'marker'];
+const TEXT_LIMIT = 4000;
+const NEST_LIMIT = 20;
+const colorOf = value => (/^#[0-9a-f]{6}$/i.test(value || '') ? value : undefined);
+const textOf = value => (typeof value === 'string' ? value.slice(0, TEXT_LIMIT) : undefined);
+const callOf = value => (Number.isSafeInteger(value) ? value : undefined);
+const optionOf = option => ({ text: textOf(option?.text) ?? '', value: plainValue(option?.value) });
+
+function cleanChild(element, left, depth) {
+  if (!KINDS.has(element?.kind) || depth > NEST_LIMIT || left.count-- <= 0) return null;
+  const clean = { kind: element.kind, color: colorOf(element.color), value: plainValue(element.value), height: Number.isFinite(element.height) ? element.height : undefined };
+  for (const name of TEXTS) clean[name] = textOf(element[name]);
+  for (const name of FLAGS) clean[name] = element[name] === true;
+  for (const name of CALLS) clean[name] = callOf(element[name]);
+  if (element.kind === 'choice') clean.options = (Array.isArray(element.options) ? element.options : []).slice(0, ELEMENT_LIMIT).map(optionOf);
+  if (HOLDERS.includes(element.kind)) clean.children = cleanChildren(element.children, left, depth + 1);
+  return clean;
+}
+const cleanChildren = (children, left, depth) => (Array.isArray(children) ? children : []).map(child => cleanChild(child, left, depth)).filter(Boolean);
+
+export const cleanScreen = data => ({
+  frame: FRAMES.includes(data.frame) ? data.frame : 'pane',
+  title: textOf(data.title),
+  wide: data.wide === true,
+  part: textOf(data.part),
+  close: callOf(data.close),
+  children: cleanChildren(data.children, { count: ELEMENT_LIMIT }, 0)
+});
+
+// A HUD element, or null for something that is none.
+export function cleanElement(element) {
+  if (!HUD_KINDS.includes(element?.kind) || ![element.x, element.y].every(Number.isFinite)) return null;
+  const number = name => (Number.isFinite(element[name]) ? { [name]: element[name] } : {});
+  return {
+    kind: element.kind,
+    id: String(element.id),
+    owner: String(element.owner),
+    text: textOf(element.text),
+    x: element.x,
+    y: element.y,
+    z: 0,
+    ...number('z'),
+    ...number('value'),
+    ...number('size'),
+    ...number('width'),
+    color: colorOf(element.color),
+    align: ['left', 'center', 'right'].includes(element.align) ? element.align : undefined
+  };
+}
+
+// The functions a screen can call, by number, each with what the element can send along.
+export function inputsOf(data) {
+  const inputs = new Map();
+  const note = (number, first) => {
+    if (number !== undefined) inputs.set(number, first);
+  };
+  const visit = element => {
+    const own = value => value === element.value;
+    // a button that cannot be used sends nothing
+    if (!element.disabled) note(element.click, own);
+    note(element.reset, own);
+    if (element.kind === 'choice') note(element.change, value => element.options.some(option => option.value === value));
+    else if (element.kind === 'toggle') note(element.change, value => typeof value === 'boolean');
+    else note(element.change, value => typeof value === 'string');
+    note(element.typing, value => typeof value === 'string');
+    note(element.commit, value => typeof value === 'string');
+    element.children?.forEach(visit);
+  };
+  note(data.close, value => value === undefined);
+  data.children.forEach(visit);
+  return inputs;
+}
+
+// Whether another machine may call a function with these values. JSON turns a missing value into null.
+export function acceptedInput(first, values) {
+  if (!Array.isArray(values) || values.length > 3) return false;
+  values.forEach((value, index) => {
+    if (value === null) values[index] = undefined;
+  });
+  if (!values.every(value => value === undefined || (plainValue(value) !== undefined && !(typeof value === 'string' && value.length > TEXT_LIMIT)))) return false;
+  return first(values[0]);
 }

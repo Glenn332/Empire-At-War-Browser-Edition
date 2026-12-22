@@ -553,7 +553,7 @@ export class LandScripts {
       get shooter() {
         return game.shooter;
       },
-      modeMessage: text => game.say(text),
+      modeMessage: (...line) => game.modeMessage(...line),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
       reinforceAt: (type, player, at, obeyZones) => s.reinforceAt(type, player, at, obeyZones),

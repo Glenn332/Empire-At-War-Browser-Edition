@@ -4,6 +4,7 @@
 // craft of their own: the client moves it at once on its own page (the flight model is the shooter's own) and sends
 // where it is and what it fires; the host puts the craft there, launches its shots and deals all the damage.
 import { ScreenSender, takeScreens, NO_SCREENS } from './controlscreens.js';
+import { shareOf } from './modshare.js';
 import { controlRulesOf } from './controlrules.js';
 import { BoardingNet } from './boardingnet.js';
 import { db } from '../gamedata.js';
@@ -388,6 +389,8 @@ export class SpaceNet {
     const state = (this.battleState = new SpaceState([]));
     state.apply = (snapshot, events) => this.receiveBattle(snapshot, events);
     this.battle = new BattlefrontStream(this, state);
+    const share = shareOf(this.game);
+    share.connect({ host: this.role === 'host', seat: peer => this.seatOf(peer)?.id, send: (peer, message) => S.send(peer, message) });
     if (this.role === 'host') {
       if (!this.cfg.session)
         await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
@@ -395,14 +398,14 @@ export class SpaceNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.hostMessage(from, message); });
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
       S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
       S.on('leave', p => this.drop(p));
       if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.clientMessage(message); });
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.clientMessage(message); });
       S.on('closed', () => {
         const g = this.game;
         g.spaceShooter?.announce('The host left the game', 'bad');
@@ -431,11 +434,6 @@ export class SpaceNet {
   }
 
   // ---- host ----
-
-  // What a mode's script puts on the screen goes to every other page (controlscreens.js).
-  showModeHud(elements) {
-    if (this.role === 'host') this.screens?.showHud(this.peers, elements);
-  }
 
   announce(player, text, tone, detail) {
     if (this.role === 'host') this.screens?.announce(this.peers, player, text, tone, detail);
@@ -582,6 +580,7 @@ export class SpaceNet {
       const r = this.roster();
       S.send(from, { k: 'ss-start', me: this.playerOf(from).id, time: w.time, ...r });
       this.screens.join(from);
+      shareOf(this.game).join(from);
       this.resend();
     } else if (m.k === 'ss-interior') this.boarding.receive(from, m);
     else if (m.k === 'ss-take') {
@@ -804,6 +803,7 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    shareOf(this.game).leave(peer);
     this.mapReadyAt.delete(peer);
     this.feet.delete(peer);
     this.game.spaceShooter?.seats.free(peer);

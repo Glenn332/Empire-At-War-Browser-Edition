@@ -347,6 +347,7 @@ async function minds(w, m, map, events, thing, refs) {
     ais: [],
     message: tell('message'),
     modeHud: tell('modeHud'),
+    modeMessage: tell('modeMessage'),
     // sent at once, not with the next step: a panel also answers while the battle is paused
     modeScreen: (...screen) => postMessage({ k: 'modeScreen', screen }),
     setEnvironmentIndex: tell('setEnvironmentIndex'),
@@ -515,7 +516,7 @@ async function run(m) {
     const [pid, input] = entry;
     if (pid !== -1) return false;
     if (input.k === 'direct') applyDirect(w, input.id, input.m);
-    else if (input.k === 'mode') w.scripts?.modes?.input(input.id, input.n, input.values);
+    else if (input.k === 'mode') w.scripts?.modes?.input(input.id, input.n, input.values, input.player);
     else if (input.k === 'rules') w.tacticalRules = setTacticalRules(input.rules);
     else if (input.k === 'viewer') w.viewer = w.players.find(p => p.id === input.id) || null;
     return true;
@@ -683,7 +684,7 @@ async function run(m) {
     } else if (c.k === 'story') campaign?.input(c);
     else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
     else if (c.k === 'mode')
-      stepInput({ k: 'mode', id: c.id, n: c.n, values: c.values }, () => w.scripts?.modes?.input(c.id, c.n, c.values));
+      stepInput({ k: 'mode', id: c.id, n: c.n, values: c.values, player: c.player }, () => w.scripts?.modes?.input(c.id, c.n, c.values, c.player));
     else if (c.k === 'ping') {
       postMessage({
         k: 'pong',
