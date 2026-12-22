@@ -1,0 +1,101 @@
+// Choosing which ship arrives, for mods that ask for it (<Choose_Reinforcements> in <Battle_Rules>). The reinforcement
+// menu has one entry for each type; a right click on it lists the ships of that type still in reserve, and the one picked
+// is placed next. Its id goes with the order, and the battle brings that ship (reinforcementArrived in shiprecords.js). A
+// plain click brings the strongest.
+//
+// The rules follow Admiral's Directive by hostileninja.
+import { db } from '../gamedata.js';
+import { hullOf, lostHardpoints, rankAt, strengthOf } from './shiprecords.js';
+import { takeUnitName } from './unitnames.js';
+
+const nameOf = type => db.t(type.str('Text_ID')) || type.name;
+const percent = share => Math.round(share * 100) + '%';
+
+// The ships of a type a side can still call, strongest first.
+export function shipsInReserve(book, team, type) {
+  return (book?.waiting || []).filter(record => record.team === team && record.type === type && !record.arrived).sort((a, b) => strengthOf(b) - strengthOf(a));
+}
+
+// What the list says about a ship: its name, condition and rank.
+export function describeShip(record, rules) {
+  const hull = hullOf(record),
+    lost = lostHardpoints(record),
+    { levels } = rules.ranks || {};
+  return [
+    record.unitName || nameOf(record.type),
+    ...(rules.lastingDamage ? [hull > 0.999 && !lost ? 'Full strength' : `Hull ${percent(hull)}` + (lost ? `, ${lost} hardpoint${lost > 1 ? 's' : ''} lost` : '')] : []),
+    ...(levels ? [levels[rankAt(levels, record.kept?.experience)].name] : [])
+  ];
+}
+
+let shown = null;
+export function closeReserve() {
+  if (!shown) return;
+  removeEventListener('pointerdown', shown.outside, true);
+  removeEventListener('keydown', shown.key, true);
+  shown.list.remove();
+  shown = null;
+}
+
+function openReserve(ui, type, ships, rules, { clientX, clientY }, full) {
+  closeReserve();
+  const list = document.createElement('div'),
+    title = document.createElement('p');
+  list.className = 'reserve-list';
+  list.setAttribute('role', 'menu');
+  title.textContent = nameOf(type) + (full ? ': no room to call one in yet' : ': choose a ship');
+  list.append(title);
+  for (const record of ships) {
+    const line = document.createElement('button');
+    line.setAttribute('role', 'menuitem');
+    line.disabled = full;
+    line.append(...describeShip(record, rules).map(text => Object.assign(document.createElement('span'), { textContent: text })));
+    line.onclick = () => {
+      closeReserve();
+      ui.startPlacing(type, false);
+      if (ui.placing) ui.placing.ship = record.gid;
+    };
+    list.append(line);
+  }
+  document.body.append(list);
+  list.style.left = Math.max(4, Math.min(clientX, innerWidth - list.offsetWidth - 4)) + 'px';
+  list.style.top = Math.max(4, Math.min(clientY, innerHeight - list.offsetHeight - 4)) + 'px';
+  const outside = event => !list.contains(event.target) && closeReserve(),
+    key = event => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      closeReserve();
+    };
+  shown = { list, outside, key };
+  addEventListener('pointerdown', outside, true);
+  addEventListener('keydown', key, true);
+}
+
+// The right click of one entry of the reinforcement menu.
+export function offerReserve(ui, entry, type, full) {
+  const { game } = ui,
+    rules = game.setup?.battleRules;
+  if (!rules?.chooseReinforcements || !game.campaignBook || type.list('Squadron_Units').length) return;
+  entry.oncontextmenu = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const ships = shipsInReserve(game.campaignBook, game.human.team.id, type);
+    if (ships.length) openReserve(ui, type, ships, rules, event, full);
+  };
+}
+
+// On the page of a battle that runs on a thread of its own: that ship has arrived.
+export function noteArrival(game, gid, arrived) {
+  const book = game.campaignBook,
+    record = book?.waiting.find(waiting => waiting.gid === gid);
+  if (!record) return;
+  record.arrived = arrived;
+  nameArrival(game.setup.battleRules, book.called.get(record.team)?.findLast(unit => unit.type === record.type), record);
+}
+
+export function nameArrival(rules, unit, record) {
+  if (!unit || !record.unitName || !rules?.chooseReinforcements) return;
+  const { levels } = rules.ranks || {},
+    rank = levels ? rankAt(levels, record.kept?.experience) : 0;
+  takeUnitName(unit, record.unitName + (rank ? ` (${levels[rank].name})` : ''));
+}

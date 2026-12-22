@@ -163,7 +163,8 @@ export async function campaignBattle(game, m, refs, thing, events) {
       team = data.player.team.id;
     if (!called.has(team)) called.set(team, []);
     called.get(team).push(data.entity);
-    reinforcementArrived(w, game.campaignBook, data.entity, team);
+    const record = reinforcementArrived(w, game.campaignBook, data.entity, team);
+    if (record && w.battleRules.chooseReinforcements) events.push(['game', 'shipArrived', [record.gid, record.arrived]]);
   };
   await installTacticalBattle(game);
   // Tactical superweapons: the targets are map objects (scenery on the page), in map order on both sides.

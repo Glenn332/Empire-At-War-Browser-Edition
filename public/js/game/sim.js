@@ -2451,6 +2451,8 @@ export class World {
     this.carrierFighters = carrierFighters !== false;
     // what mods change about how battles work (battlerules.js)
     this.battleRules = battleRules;
+    // the id of the ship a player picked, while their reinforcement comes in
+    this.pickedShip = null;
     // the hulls that destroyed ships left, or null when they leave none (wrecks.js)
     this.wrecks = battleRules?.wrecks ? [] : null;
     this.wreckSeq = 0;

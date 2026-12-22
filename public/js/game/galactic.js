@@ -3483,42 +3483,48 @@ export class GalacticGame {
     return land;
   }
 
+  // The units one side has in a space battle: `unit` is what goes into the setup and `record` the galaxy's own.
+  battleRoster(b, owner) {
+    const g = this.galaxy;
+    stampIds(g);
+    // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
+    const here = g.fleets.filter(f => f.planet === b.p && !f.leg),
+      mine = (u, f) => shipOwner(u, f) === owner,
+      lead = aiPathfinder(
+        g,
+        owner,
+        here.flatMap(f => f.units.filter(u => mine(u, f)))
+      );
+    return g.fleets.flatMap((f, fi) =>
+      here.includes(f)
+        ? f.units.flatMap((u, ui) => {
+            if (!mine(u, f)) return [];
+            const type = spaceBattleType(u),
+              company = carriedCompany(u);
+            const unit = {
+              gid: fi + ':' + ui,
+              nid: u.nid,
+              type: type.name,
+              ...unitNameField(u),
+              ...(type === u.type ? keptField(u) : {}),
+              ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
+              pathfinder: !!u.pathfinder || u === lead
+            };
+            return { record: u, unit };
+          })
+        : []
+    );
+  }
+
   battleSetup() {
     const g = this.galaxy,
       b = this.battle,
       pl = g.planets[b.p];
     if (b.orbital) return this.orbitalBattleSetup();
     if (b.mode === 'land') return this.landBattleSetup();
-    // every unit has its id before the roster names it (battleunits.js)
+    // every unit has its id before the galaxy is kept for the way back (battleunits.js)
     stampIds(g);
-    // each ship fights for its own owner, which a script may have made other than its fleet's (galacticowner.js)
-    const units = owner => {
-      const here = g.fleets.filter(f => f.planet === b.p && !f.leg),
-        mine = (u, f) => shipOwner(u, f) === owner,
-        lead = aiPathfinder(
-          g,
-          owner,
-          here.flatMap(f => f.units.filter(u => mine(u, f)))
-        );
-      return g.fleets.flatMap((f, fi) =>
-        here.includes(f)
-          ? f.units.flatMap((u, ui) => {
-              if (!mine(u, f)) return [];
-              const type = spaceBattleType(u),
-                company = carriedCompany(u);
-              return {
-                gid: fi + ':' + ui,
-                nid: u.nid,
-                type: type.name,
-                ...unitNameField(u),
-                ...(type === u.type ? keptField(u) : {}),
-                ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
-                pathfinder: !!u.pathfinder || u === lead
-              };
-            })
-          : []
-      );
-    };
+    const units = owner => this.battleRoster(b, owner).map(({ record, unit }) => ({ ...unit, ...b.preparing?.choiceFor(record) }));
     const myTeam = this.net && (b.humans || []).length ? 0 : b.attacker === this.me ? 0 : 1;
     const storyPlots = this.battleStoryPlots(b, pl);
     tacticalMapLoad(this.story, pl, 'space');
@@ -4595,6 +4601,7 @@ export class GalacticGame {
     b.t += real;
     this.fadeEl.style.opacity = Math.max(0, Math.min(1, (b.t - b.zoom) / b.fade));
     if (b.t >= b.zoom + b.fade && !b.gone) {
+      if (!this.battlePrepared(b)) return false;
       if (!b.linked && !this.mpBattles) {
         this.battleStoryPlots(b, this.galaxy.planets[b.p]);
         if (!this.storySavedForBattle(b, real)) return false;
@@ -4620,6 +4627,15 @@ export class GalacticGame {
       }
     }
     return false;
+  }
+
+  // The scripts of mods may place the ships of a space battle first (deployment.js). Battlefront battles, story missions
+  // and multiplayer battles begin as always.
+  battlePrepared(b) {
+    const mods = this.story?.mods,
+      modes = this.galaxy.battleModes;
+    if (!mods || this.net || this.mpBattles || b.mode !== 'space' || b.linked || b.orbital || ((modes?.space || modes?.orbital) && !modes.rts)) return true;
+    return mods.battleReady(b, owner => this.battleRoster(b, owner), this.storyMaps?.space || this.galaxy.planets[b.p].type.str('Space_Tactical_Map').trim());
   }
 
   // A battle starts the story missions waiting for one at its planet once. They fire before the story is saved for

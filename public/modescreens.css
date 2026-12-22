@@ -1214,7 +1214,13 @@
   flex: none;
   background: var(--mark);
 }
+#modeScreens .ms-marked b {
+  min-width: 0;
+}
+/* a long name keeps its room before the note does */
 #modeScreens .ms-marked small {
+  flex-shrink: 8;
+  min-width: 0;
   margin-left: auto;
 }
 
@@ -1244,4 +1250,40 @@
 /* the cards and hints of the map wait until the window is closed */
 body:has(> #modeScreens.ms-covers) > :is(.galactic-encyclopedia, [role='tooltip'], [role='menuitem']) {
   visibility: hidden;
+}
+
+/* the ships behind an entry of the reinforcement menu (reservechoice.js) */
+.reserve-list {
+  position: fixed;
+  z-index: 60;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 5px;
+  background: rgba(5, 9, 14, 0.94);
+  border: 1px solid rgba(195, 171, 2, 0.6);
+  color: #fdf8d4;
+  font: 13px var(--eaw, sans-serif);
+}
+.reserve-list p {
+  margin: 0;
+  padding: 3px 8px;
+  color: #c3ab02;
+}
+.reserve-list button {
+  display: grid;
+  grid-template-columns: 180px 170px 90px;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.reserve-list button:hover:not(:disabled) {
+  background: rgba(195, 171, 2, 0.2);
+}
+.reserve-list button:disabled {
+  opacity: 0.5;
 }

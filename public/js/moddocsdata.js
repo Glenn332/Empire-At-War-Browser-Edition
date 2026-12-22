@@ -47,6 +47,7 @@ export const TAGS = [
       ['<Wrecks>', 'Destroyed ships leave their hull in space. See below.'],
       ['<Lasting_Damage>', 'Ships of a conquest keep their damage after a battle. See below.'],
       ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
+      ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, condition and rank. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
     ]
   },
@@ -175,6 +176,7 @@ export const CALLBACKS = [
       ['On_New_Cycle(cycle)', 'A new cycle began, and everyone has been paid their income.'],
       ['On_Planet_Captured(planet, player, former)', 'A planet has a new owner. `former` is the player that had it.'],
       ['On_Battle_Decided(planet, winner, loser, front)', 'A battle was fought or resolved. `front` is "Space" or "Land".'],
+      ['On_Battle_Preparing(planet, attacker, defender)', 'A space battle of a single-player conquest is about to begin. With `Deployment` you can place the ships and choose who begins. The battle starts when this function returns, unless you hold it. Not called for Battlefront battles and story missions.'],
       ['On_Refit_Finished(done, type, player, planet, unit)', 'A refit your script ordered is over. `done` is false when the ship had left; its price is then paid back and there is no `unit`.'],
       ['On_Ship_Promoted(unit, rank, number)', 'A ship rose in rank, with `<Ship_Ranks>`. `rank` is the name and `number` counts from 1.'],
       ['On_Fleet_Arrived(planet, player, units)', 'A fleet reached a planet. `units` is a list.'],
@@ -263,6 +265,22 @@ export const OBJECTS = [
       ['Hold_Time(on)', 'Pauses the map while a window of yours is open, and lets it go on with false. Does nothing in multiplayer.'],
       ['Get_Income(what)', 'The income of a player or a planet each cycle.'],
       ['Message(text, player, good)', 'A line of text for everyone, or for one player. `good` (true or false) colours it as good or bad news.']
+    ]
+  },
+  {
+    name: 'Deployment',
+    needs: 'Galaxy_Script',
+    intro:
+      'Decides how the ships of a fleet begin a space battle. It knows the ships from `On_Battle_Preparing` until the battle begins. Each ship has a number, its `Id`. A place is `{ Id, X, Y, Facing }`: `X` counts to the right and `Y` ahead, towards the enemy, from where the side gathers on the map. `Facing` is in degrees clockwise and 0 faces the enemy. These are the numbers the element `Plan` uses.',
+    rows: [
+      ['Get_Ships(player)', 'The ships of a side as a list. Each has `Id`, `Unit`, `Type`, `Type_Name`, `Name`, `Class`, `Population`, `Hull` (0 to 1), `Length`, `Beam`, `Begins` (whether it would begin by itself) and `Fixed` (it is no part of the choice). Troops aboard the flagship are left out.'],
+      ['Get_Population_Limit(player)', 'How much population of a side fits in the battle, or 0 without a limit.'],
+      ['Get_Distance()', 'How far it is from the defenders to where the attackers arrive, or nil when the map cannot be read.'],
+      ['Get_Usual_Places(ids)', 'Where these ships would stand by themselves: a list of places.'],
+      ['Make_Room(places, held, limit)', 'Moves ships apart that touch and returns the new places. The ships whose numbers are in `held` stay, the others give way. None goes farther than `limit` from the middle.'],
+      ['Set_Beginning(player, ids)', 'These ships begin the battle, as many as the population limit holds. The others wait as reinforcements.'],
+      ['Set_Places(places)', 'Puts ships in these places when the battle begins. No ship begins nearer to the enemy than 60% of the way.'],
+      ['Hold_For(screen)', 'The battle waits as long as your screen with this name is shown.']
     ]
   },
   {

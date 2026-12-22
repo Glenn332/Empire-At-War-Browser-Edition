@@ -37,7 +37,8 @@ function trianglesOf(type) {
   for (const member of membersOf(type)) {
     const data = getModelData(modelOf(member.type));
     if (!data) continue;
-    const { root } = buildModel(data, { headless: true });
+    const { root } = buildModel(data, { headless: true }),
+      scale = member.type.num('Scale_Factor', 1);
     root.updateMatrixWorld(true);
     root.traverseVisible(node => {
       if (!node.isMesh || HIDDEN.test(node.name)) return;
@@ -49,7 +50,7 @@ function trianglesOf(type) {
         for (let side = 0; side < 3; side++) {
           corner.fromBufferAttribute(position, index ? index.getX(at + side) : at + side).applyMatrix4(node.matrixWorld);
           // the model's bow is at -Y and its port side at +X; members stand along X, ahead of each other
-          triangle.push(-corner.x - member.y, corner.y - member.x);
+          triangle.push(-corner.x * scale - member.y, corner.y * scale - member.x);
         }
         triangles.push(triangle);
       }
@@ -278,7 +279,8 @@ export class PlanView {
     paint.textAlign = 'center';
     paint.fillStyle = color('--dim');
     if (plan.top) paint.fillText(plan.top, middle[0], 16);
-    if (plan.bottom) paint.fillText(plan.bottom, middle[0], height - 28);
+    // over the note, which takes more lines in a narrow window
+    if (plan.bottom) paint.fillText(plan.bottom, middle[0], height - 12 - (canvas.parentElement?.lastElementChild.offsetHeight || 16));
     for (const piece of plan.pieces) this.paintPiece(paint, piece, middle, unit, color('--high'));
     this.paintBox(paint, middle, unit, color('--high'));
   }

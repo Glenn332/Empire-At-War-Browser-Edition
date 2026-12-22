@@ -10,6 +10,7 @@ import { takeUnitName } from './unitnames.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 import { rosterUnitIds } from './battleunits.js';
 import { keptShips, startWith, usesRecords } from './shiprecords.js';
+import { chosenToBegin, standAt } from './fleetplacing.js';
 
 const CLASS = s => {
   const v = String(s || '').toLowerCase();
@@ -498,17 +499,36 @@ export function hyperspaceOpening(g, { entry, own = entry, local, lead, speech, 
   };
 }
 
+// Where the defenders gather and where the attackers arrive.
+export function gatheringPlaces(map) {
+  const defend = markers(map, 'Defending Forces Position')[0] || { x: 0, y: 0 },
+    entries = markers(map, 'Attacker Entry Position'),
+    entry = entries.sort((a, b) => Math.hypot(a.x - defend.x, a.y - defend.y) - Math.hypot(b.x - defend.x, b.y - defend.y))[0] || {
+      x: -defend.x || -2000,
+      y: -defend.y || 0
+    };
+  return { defend, entry };
+}
+
+// Units that begin a battle whatever is chosen: those without a population and passengers of the flagship.
+export const isNoChoice = u => spacePop(u.type) < 1 || (!!u.companyType && ridesFlagship(u.companyType));
+
+// The units of one side as they fight: troops in the ship that carries them.
+export function battleUnits(units) {
+  return units.map(u => {
+    const company = u.company && db.type(u.company);
+    if (company) return { ...u, companyType: company };
+    const type = tacticalTransportType(u);
+    return type === u.type ? u : { ...u, type, companyType: u.type };
+  });
+}
+
 // `random` picks the station position: the battle's seeded random, so every peer agrees.
 export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   w.holdHyperspace = cb.linked?.cinematic === 2;
   const stations = markers(map, 'Space Station Position'),
-    defend = markers(map, 'Defending Forces Position')[0] || { x: 0, y: 0 };
-  const entries = markers(map, 'Attacker Entry Position'),
-    superPosition = markers(map, 'Death Star Position')[0] || null;
-  const entry = entries.sort((a, b) => Math.hypot(a.x - defend.x, a.y - defend.y) - Math.hypot(b.x - defend.x, b.y - defend.y))[0] || {
-    x: -defend.x || -2000,
-    y: -defend.y || 0
-  };
+    superPosition = markers(map, 'Death Star Position')[0] || null,
+    { defend, entry } = gatheringPlaces(map);
   {
     const m = map.objects.find(o => markerName(o.type) === 'ATTACKER ENTRY POSITION');
     const p = ((m?.rot[1] || 0) * Math.PI) / 180,
@@ -528,15 +548,12 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   const side = (s, at, facing, hyper) => {
     const team = teams[s.team],
       p = owner(team);
-    const roster = s.units.map(u => {
-      const company = u.company && db.type(u.company);
-      if (company) return { ...u, companyType: company };
-      const type = tacticalTransportType(u);
-      return type === u.type ? u : { ...u, type, companyType: u.type };
-    });
+    const roster = battleUnits(s.units);
     const factionCap = p.faction?.num('Space_Tactical_Unit_Cap', 0) ?? 0;
     const populationCap = w.conquestFleet && p.popCapFixed > 0 ? p.popCapFixed : factionCap;
-    const { field, waiting } = splitForCap(roster, populationCap, s === cb.attacker ? cb.linked : null, w.conquestFleet?.placement(team));
+    const usual = splitForCap(roster, populationCap, s === cb.attacker ? cb.linked : null, w.conquestFleet?.placement(team));
+    // who a mod's script chose to begin (fleetplacing.js)
+    const { field, waiting } = roster.some(u => u.begins !== undefined) ? chosenToBegin(usual, populationCap, isNoChoice, w.conquestFleet?.placement(team)) : usual;
     const lead = flagshipRecord(field),
       aboard = lead ? field.filter(u => u.companyType && ridesFlagship(u.companyType)) : [];
     const companies = [],
@@ -553,13 +570,13 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       if (list.length) riders.set(ship, list);
     };
     const placed = field.filter(r => !aboard.includes(r));
-    for (const { u, x, y } of arrange(placed, at, facing)) {
-      const e = w.spawn(u.type, p, x, y, facing);
+    for (const { u, x, y, heading = facing } of standAt(arrange(placed, at, facing), at, facing, s === cb.attacker ? defend : entry)) {
+      const e = w.spawn(u.type, p, x, y, heading);
       if (!e) {
         book.absent.push(u.gid);
         continue;
       }
-      if (superPosition && !e.isSquad && e.type.ownCategories().has('SUPER')) placeAtMarker(e, superPosition);
+      if (superPosition && !u.place && !e.isSquad && e.type.ownCategories().has('SUPER')) placeAtMarker(e, superPosition);
       spawned.push([u, e]);
       if (u.companyType) companies.push([u.companyType, e]);
       if (u.companyType && ridesFlagship(u.companyType)) board(e, u.companyType);

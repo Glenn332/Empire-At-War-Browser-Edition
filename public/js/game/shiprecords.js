@@ -90,18 +90,20 @@ export function startWith(world, unit, record) {
   if (rules.lastingDamage && record.kept && (record.kept.hull !== undefined || record.kept.points)) damageAsBefore(world, unit, record.kept);
 }
 
-const strengthOf = record => (record.type.num('AI_Combat_Power', 0) || 0) * hullOf(record);
+export const strengthOf = record => (record.type.num('AI_Combat_Power', 0) || 0) * hullOf(record);
 
-// A reinforcement is the strongest ship of its type still in reserve. The result pairs the reserve with those who came by
+// A reinforcement is the ship the player picked, or the strongest of its type still in reserve. The result pairs the reserve with those who came by
 // type and in order, the ones still waiting first, so the list is kept in that order.
 export function reinforcementArrived(world, book, unit, team) {
-  if (!usesRecords(world.battleRules) || !isShipOnField(unit)) return;
+  const rules = world.battleRules;
+  if (!(usesRecords(rules) || rules?.chooseReinforcements) || !isShipOnField(unit)) return null;
   const waiting = book.waiting.filter(record => record.team === team && record.type === unit.type && !record.arrived);
-  if (!waiting.length) return;
-  const record = waiting.reduce((best, other) => (strengthOf(other) > strengthOf(best) ? other : best));
+  if (!waiting.length) return null;
+  const record = waiting.find(other => other.gid === world.pickedShip) || waiting.reduce((best, other) => (strengthOf(other) > strengthOf(best) ? other : best));
   record.arrived = 1 + Math.max(0, ...book.waiting.map(other => other.arrived || 0));
   book.waiting.sort((a, b) => (a.arrived || 0) - (b.arrived || 0));
   startWith(world, unit, record);
+  return record;
 }
 
 const pointsFor = (victim, ranks) => {

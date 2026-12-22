@@ -35,7 +35,9 @@ const READERS = {
   Shield_Sides: ['shieldSides', shieldSideRules],
   Wrecks: ['wrecks', wreckRules],
   Lasting_Damage: ['lastingDamage', lastingDamageRules],
-  Ship_Ranks: ['ranks', shipRankRules]
+  Ship_Ranks: ['ranks', shipRankRules],
+  // <Choose_Reinforcements />: a right click in the reinforcement menu picks the ship that comes (reservechoice.js)
+  Choose_Reinforcements: ['chooseReinforcements', () => true]
 };
 
 // Every rule of one <Battle_Rules> block, with the setting that switches it on and off if it names one.

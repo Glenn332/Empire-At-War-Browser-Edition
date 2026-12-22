@@ -22,6 +22,7 @@ import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
+import { offerReserve } from './reservechoice.js';
 import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
 
 const BAR_H = 330,
@@ -2710,6 +2711,7 @@ export class CommandBar {
       s.style.setProperty('--over', css(iconAdditiveUrl('i_button_unit_frame_select.tga')));
       s.innerHTML = `<span>${n > 1 ? n : ''}</span>`;
       s.onmouseenter = () => this.tipOn('rein' + i, t);
+      offerReserve(this.ui, s, t, full(t));
       if (full(t)) {
         // The slot's Disabled_Texture_Name is drawn over the icon, as the original does.
         const slot = `r_${String(r).padStart(2, '0')}${String(c).padStart(2, '0')}`;

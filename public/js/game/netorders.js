@@ -121,7 +121,7 @@ function tacticalOrder(command, land) {
     case 'special':
       return !land && Number.isSafeInteger(command.t);
     case 'reinforce':
-      if (!text(command.type)) return false;
+      if (!text(command.type) || (command.ship !== undefined && !text(command.ship))) return false;
       return Number.isFinite(command.x) && Number.isFinite(command.y);
     case 'bomb':
     case 'orbital':

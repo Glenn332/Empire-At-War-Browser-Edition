@@ -1143,8 +1143,9 @@ export class UI {
     let r = null;
     for (let i = 0; i < pl.list.length; i++) {
       const p = pl.at[i];
-      r = this.game.command({ c: 'reinforce', type: pl.list[i].name, x: p.x, y: p.y, h: pl.face });
+      r = this.game.command({ c: 'reinforce', type: pl.list[i].name, x: p.x, y: p.y, h: pl.face, ...(pl.ship ? { ship: pl.ship } : {}) });
       if (r && r.why) return;
+      pl.ship = null;
     }
     const one = pl.list.length === 1 && pl.list[0],
       left = one ? this.player.reinforcements.filter(t => t === one).length - (r ? 0 : 1) : 0;

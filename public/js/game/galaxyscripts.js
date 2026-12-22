@@ -10,6 +10,7 @@ import { queueRefit, refitBlock } from './galacticproduction.js';
 import { pauseGalactic } from './galacticpause.js';
 import { stampIds } from './galaxy.js';
 import { typesObject } from './typescripts.js';
+import { battlePrepared, deploymentObject } from './deployment.js';
 import { addExperience, hullOf, isShip, lostHardpoints, rankAt, repair } from './shiprecords.js';
 
 const USUAL_SERVICE = 1;
@@ -44,6 +45,8 @@ export class GalaxyScripts {
     });
     this.types = typesObject(host);
     this.holding = new Set();
+    // the battle about to begin, while scripts can decide about it (deployment.js)
+    this.preparing = null;
     // the player whose click a script answers
     this.user = undefined;
   }
@@ -51,7 +54,7 @@ export class GalaxyScripts {
   async add(mode, saved) {
     const { host } = this,
       inst = { ...host.newInstance(mode.galaxy), mode, elapsed: 0, loaded: false, settingsAt: -Infinity, ...ScriptDisplay.fields() };
-    inst.extraValues = { Galaxy: this.galaxy(inst), Types: this.types, ...this.display.objects(inst) };
+    inst.extraValues = { Galaxy: this.galaxy(inst), Types: this.types, Deployment: deploymentObject(this, inst), ...this.display.objects(inst) };
     this.running.push(inst);
     host.source(inst.key);
     while (host.pending.size) await Promise.all([...host.pending.values()]);
@@ -136,6 +139,11 @@ export class GalaxyScripts {
   failed(inst, name, error) {
     this.host.errors.set('Mod script ' + inst.mode.name, `${name}: ${error}`);
     console.warn(`Mod script ${inst.mode.name}, ${name}: ${error}`);
+  }
+
+  // Whether a space battle can start: scripts may prepare it first.
+  battleReady(battle, roster, mapFile) {
+    return !this.begun || battlePrepared(this, battle, roster, mapFile);
   }
 
   // Something happened on the map. The scripts hear of it once the step it happened in is over, so what they do in

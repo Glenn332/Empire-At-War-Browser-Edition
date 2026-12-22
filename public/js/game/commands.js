@@ -165,7 +165,10 @@ export function execute(world, player, cmd) {
       if (!type) return {};
       const x = clampX(cmd.x),
         y = clampY(cmd.y);
+      // the ship of that type the player picked (reservechoice.js)
+      world.pickedShip = cmd.ship ?? null;
       const why = world.deployReinforcement(player, type, x, y, num(cmd.h));
+      world.pickedShip = null;
       return why ? { why } : {};
     }
     case 'special': {

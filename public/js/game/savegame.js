@@ -11,6 +11,7 @@ import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
 import { restoreWrecks, savedWrecks } from './wrecks.js';
 import { keptField, setRank } from './shiprecords.js';
+import { unitNameField } from './unitnames.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -113,6 +114,7 @@ function spaceCampaign(game, ref) {
         team: u.team,
         ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {}),
         ...keptField(u),
+        ...(game.world.battleRules?.chooseReinforcements ? unitNameField(u) : {}),
         ...(u.arrived ? { arrived: u.arrived } : {})
       })),
       absent: book.absent.slice(),
