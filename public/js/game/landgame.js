@@ -30,7 +30,7 @@ import { orbitalWanted, standaloneSpace } from './orbitlink.js';
 import { ForceRules } from './forcerules.js';
 import { ControlScreens } from './controlscreens.js';
 import { ControlRules } from './controlrules.js';
-import { withControlRules, withFrontRules } from './gamemodes.js';
+import { addModScripts, withControlRules, withFrontRules } from './gamemodes.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
@@ -1012,6 +1012,7 @@ export class LandGame {
     world.cheats = cheatsAllowed(setup, !!setup.net);
     if (setup.orbitalRTS) this.orbitalRTS = new OrbitalRTS(this);
     applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
+    await addModScripts(setup, 'land');
     if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
     if (shooterWanted(setup)) {
       if (this.netRole !== 'client') {

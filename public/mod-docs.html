@@ -351,6 +351,7 @@
           <li><b>Guide</b></li>
           <li><a href="#possible">What a mod can do</a></li>
           <li><a href="#start">Your first mod</a></li>
+          <li><a href="#mode">Add a game mode</a></li>
           <li><a href="#change">Change a shipped mod</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
@@ -385,45 +386,60 @@
             <li><b>Place and edit units.</b> A script can place, move and change units and their XML values while the battle runs.</li>
           </ul>
           <p>
-            All but the first two start with a <code>&lt;Game_Mode&gt;</code> entry in your mod's XML, which names your script. It
-            does not have to be a whole new way to play. An entry that only shows a score works too, and the player switches it on for a battle.
+            All but the first two are done by a Lua script, and your mod's XML names it. A <b>mod script</b> runs in every battle while the
+            mod is on. A <b>game mode</b> is a way to play that the player chooses for a battle. Placing and editing
+            units, and rules for battles fought as one of the units, need a game mode.
           </p>
         </section>
 
         <section id="start">
           <h2>Your first mod</h2>
           <p>
-            This mod is called Hold the Centre and adds a new way to win a battle. The side with the most units in the middle of the map
-            scores, and the first side to reach the target wins. It takes three files.
+            This mod is called Kill Counter. It shows how many units you destroyed and lost, in every battle. It takes three files.
           </p>
           <h3>1. Make the folder</h3>
           <p>
             Make a folder with any name and put these files in it. You can also put the two <code>Data</code> files in a mod you already have.
             <code>modinfo.json</code> holds the name shown in the list of mods.
           </p>
-          <p data-example="modinfo.json">Loading…</p>
+          <p data-example="kill_counter/modinfo.json">Loading…</p>
           <h3>2. Tell the game about it</h3>
           <p>
-            The game reads every XML file in <code>Data/XML/Modes</code>. This one gives the name players see and the script, and adds a page with three
-            sliders to the Tweaks menu.
+            The game reads every XML file in <code>Data/XML/ModScripts</code>. This one names the script, and adds a page with one switch to the
+            Tweaks menu.
           </p>
-          <p data-example="Data/XML/Modes/Hold_The_Centre.xml">Loading…</p>
-          <h3>3. Write the rules</h3>
+          <p data-example="kill_counter/Data/XML/ModScripts/Kill_Counter.xml">Loading…</p>
+          <h3>3. Write the script</h3>
           <p>
-            The script holds the rules. The game calls <code>On_Battle_Start</code> when the battle begins and <code>On_Update</code> four times a
-            second, because <code>ServiceRate</code> is 0.25.
+            The game calls <code>On_Battle_Start</code> when a battle begins and <code>On_Unit_Killed</code> each time a unit is lost.
           </p>
-          <p data-example="Data/Scripts/Modes/Hold_The_Centre.lua">Loading…</p>
+          <p data-example="kill_counter/Data/Scripts/Mods/Kill_Counter.lua">Loading…</p>
           <h3>4. Play it</h3>
           <ol>
             <li>On the start page, under Mods, choose Add a mod folder and pick your folder. A .zip or .tar of it works too.</li>
-            <li>Launch the game and set up a single-player skirmish.</li>
-            <li>Open the advanced options, switch on Hold the Centre and start the battle.</li>
+            <li>Launch the game and start any single-player battle, in a skirmish or in Galactic Conquest.</li>
           </ol>
           <p>
             An added folder is read again each time you launch, so after a change you only need to reload the game. If something does not work,
             open the browser's console with F12. It names the script, the function and the line of each script error.
           </p>
+        </section>
+
+        <section id="mode">
+          <h2>Add a game mode</h2>
+          <p>
+            A game mode works the same way, but the player chooses it for a battle. Hold the Centre adds a new way to win: the side with the
+            most units in the middle of the map scores, and the first side to reach the target wins.
+          </p>
+          <p>
+            Its XML goes in <code>Data/XML/Modes</code> and uses <code>&lt;Game_Mode&gt;</code>:
+          </p>
+          <p data-example="hold_the_centre/Data/XML/Modes/Hold_The_Centre.xml">Loading…</p>
+          <p>
+            The script holds the rules. The game calls <code>On_Update</code> four times a second, because <code>ServiceRate</code> is 0.25.
+          </p>
+          <p data-example="hold_the_centre/Data/Scripts/Modes/Hold_The_Centre.lua">Loading…</p>
+          <p>To play it, set up a single-player skirmish, open the advanced options and switch on Hold the Centre.</p>
         </section>
 
         <section id="change">
@@ -452,21 +468,23 @@
           <h2>Good to know</h2>
           <ul>
             <li>
-              <b>Only in this edition.</b> The original game does not read <code>Data/XML/Modes</code>. What you add there does not appear in it, and the
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code> and <code>Data/XML/Modes</code>. What you add there does not appear in it, and the
               rest of your mod works as before.
             </li>
             <li>
-              <b>Where it can be played.</b> An entry without <code>&lt;Fronts&gt;</code> or <code>&lt;Direct_Control&gt;</code> is for
-              single-player battles. Entries with one of those also work in multiplayer.
+              <b>Where it runs.</b> Mod scripts run in single-player battles: skirmishes and those of Galactic Conquest. They do not run on the
+              galaxy map. In a battle on land and in space at once, a script runs once for each. Game modes are for single-player skirmishes. A game mode with <code>&lt;Fronts&gt;</code> or
+              <code>&lt;Direct_Control&gt;</code> also works in Galactic Conquest and multiplayer.
             </li>
             <li>
-              <b>Multiplayer.</b> The host's computer runs the script and sends the result to the others. The settings of the host count, except
+              <b>Game modes in multiplayer.</b> The host's computer runs the script and sends the result to the others. The settings of the host count, except
               personal ones. HUD texts, labels and <code>HUD.Announce</code> reach every player. Screens and
               <code>Battle.Message</code> can stay on the host's screen, so do not rely on them there.
             </li>
             <li>
               <b>Saved battles.</b> The values of your script and its HUD are saved with the battle. Screens are not, so show them again in
-              <code>On_Battle_Loaded</code>.
+              <code>On_Battle_Loaded</code>. A saved battle runs the mod scripts that are on when you load it. One that is new to it starts with
+              <code>On_Battle_Start</code>.
             </li>
             <li>
               <b>Speed.</b> Call <code>On_Update</code> only as often as you need; once a second is enough for most rules. Avoid comparing every
@@ -490,7 +508,7 @@
 
         <section id="tags" class="reference">
           <h2>XML</h2>
-          <p>What a file in <code>Data/XML/Modes</code> can hold.</p>
+          <p>What a file in <code>Data/XML/ModScripts</code> or <code>Data/XML/Modes</code> can hold.</p>
         </section>
         <section id="callbacks" class="reference">
           <h2>What the game calls</h2>

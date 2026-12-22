@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<Mod_Scripts>
+	<Mod_Script Name="Kill_Counter">
+		<Text>Kill Counter</Text>
+		<Lua_Script>Mods/Kill_Counter</Lua_Script>
+		<Tweaks_Page Name="Kill Counter">
+			<Group Name="On the screen">
+				<Setting Name="Show_Losses" Label="Show your losses" Type="Toggle" Default="Yes" />
+			</Group>
+			<Note>Applies to new battles.</Note>
+		</Tweaks_Page>
+	</Mod_Script>
+</Mod_Scripts>

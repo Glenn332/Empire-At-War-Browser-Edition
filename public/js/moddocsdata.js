@@ -1,18 +1,39 @@
 // The reference of the modder documentation (mod-docs.html): every XML tag, callback, Lua function and screen element a
-// game mode can use, in words. tools/test-mod-docs.mjs compares it with the game, so a new function without an entry
+// mod can use, in words. tools/test-mod-docs.mjs compares it with the game, so a new function without an entry
 // here fails the tests. A row is [what you write, what it does]; `code` in a text is shown as code.
 
-export const EXAMPLE = {
-  folder: 'hold_the_centre',
-  files: ['modinfo.json', 'Data/XML/Modes/Hold_The_Centre.xml', 'Data/Scripts/Modes/Hold_The_Centre.lua']
-};
+export const EXAMPLES = [
+  {
+    name: 'Kill Counter',
+    summary: 'The first mod of the guide.',
+    folder: 'kill_counter',
+    files: ['modinfo.json', 'Data/XML/ModScripts/Kill_Counter.xml', 'Data/Scripts/Mods/Kill_Counter.lua']
+  },
+  {
+    name: 'Hold the Centre',
+    summary: 'The game mode of the guide.',
+    folder: 'hold_the_centre',
+    files: ['modinfo.json', 'Data/XML/Modes/Hold_The_Centre.xml', 'Data/Scripts/Modes/Hold_The_Centre.lua']
+  }
+];
 
-// ---- the XML of a mode ----------------------------------------------------------------------------------------------
+// ---- the XML --------------------------------------------------------------------------------------------------------
 
 export const TAGS = [
   {
+    name: 'Mod_Script',
+    intro: 'A script that runs in every single-player battle while your mod is on. The files go in `Data/XML/ModScripts`. Each holds a `<Mod_Scripts>` list with one or more of them.',
+    rows: [
+      ['Name="Kill_Counter"', 'The name the game knows it by. Use one that no other mod has.'],
+      ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
+      ['<Lua_Script>', 'The script, from `Data/Scripts` and without `.lua`: `Mods/Kill_Counter`. An entry without a script only adds Tweaks pages.'],
+      ['<Battles>', '`Space`, `Land` or `Space Land`: the battles the script runs in. Both when left out.'],
+      ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mod script can have several.']
+    ]
+  },
+  {
     name: 'Game_Mode',
-    intro: 'What your mod adds to a battle, with its name, script and settings. A file holds a `<Game_Modes>` list with one or more of them.',
+    intro: 'A way to play that the player chooses for a battle. The files go in `Data/XML/Modes`. Each holds a `<Game_Modes>` list with one or more of them.',
     rows: [
       ['Name="Hold_The_Centre"', 'The name the game knows it by. Use one that no other mod has.'],
       ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
@@ -143,8 +164,8 @@ export const OBJECTS = [
     needs: '',
     intro: 'The battle and its rules.',
     rows: [
-      ['Get_Name()', 'The name of the mode.'],
-      ['Get_Setting(name)', 'The value of one of the mode\'s settings: a number, or true or false.'],
+      ['Get_Name()', 'The name of your mod script or game mode.'],
+      ['Get_Setting(name)', 'The value of one of your settings: a number, or true or false.'],
       ['Is_Land()', 'Whether this is a land battle.'],
       ['Is_Conquest()', 'Whether the battle belongs to a Galactic Conquest.'],
       ['Get_Time()', 'Seconds since the battle began. It stops while the game is paused.'],

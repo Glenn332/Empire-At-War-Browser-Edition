@@ -127,9 +127,10 @@ function listing(title, text, file = title) {
 const snippet = name => listing(docs.SNIPPETS[name].title, docs.SNIPPETS[name].code);
 
 async function showExample(place) {
-  const file = place.dataset.example;
+  const [folder, ...path] = place.dataset.example.split('/'),
+    file = path.join('/');
   try {
-    const text = new TextDecoder().decode(await exampleFile(docs.EXAMPLE, file));
+    const text = new TextDecoder().decode(await exampleFile({ folder }, file));
     place.replaceWith(listing(file, text.replaceAll('\r\n', '\n').trimEnd()));
   } catch (error) {
     console.error(error);
@@ -162,8 +163,8 @@ function download(name, summary, archive) {
 }
 
 async function showDownloads() {
-  const example = download('Hold the Centre', 'The mod of the guide.', () => exampleArchive(docs.EXAMPLE));
-  $('downloads').append(example, ...(await embeddedMods()).map(mod => download(mod.name, mod.summary, () => embeddedArchive(mod))));
+  const examples = docs.EXAMPLES.map(example => download(example.name, example.summary, () => exampleArchive(example)));
+  $('downloads').append(...examples, ...(await embeddedMods()).map(mod => download(mod.name, mod.summary, () => embeddedArchive(mod))));
 }
 
 // ---- finding --------------------------------------------------------------------------------------------------------

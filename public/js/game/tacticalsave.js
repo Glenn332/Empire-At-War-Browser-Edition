@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { LuaPersist, joinedGame } from '../luapersist.js';
 import { readForce } from './aiplans.js';
+import { ModeHost } from './modehost.js';
 
 export const SCRIPTS_SAVE_VERSION = 1;
 const key = s =>
@@ -587,7 +588,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
           mainAt: 0,
           restored: true
         };
-      } else if (si.kind === 'mode') inst = host.modes?.restored(si.mode);
+      } else if (si.kind === 'mode') inst = (host.modes ||= new ModeHost(host)).restored(si.mode);
       else if (si.kind === 'plan') inst = makePlan(B, host, si);
       else {
         const e = thing(si.e);
@@ -623,6 +624,8 @@ export function restoreBattleScripts(game, data, ref, thing) {
       ...made.map(([i]) => i),
       ...[...fresh].filter(i => i.state !== 'over' && !(i.story && made.some(([m]) => m.plot === i.plot)))
     ];
+    // a mod script the save does not know keeps clear of the numbers in the save
+    for (const inst of fresh) if (inst.mode) inst.sid = ++host.sids;
     host.plans.live = made.map(([i]) => i).filter(i => i.plan);
     for (const [inst, si] of made) if (si.kind === 'plan') finishPlan(B, host, inst, si);
     for (const r of data.reveals || []) {
@@ -658,6 +661,8 @@ export function restoreBattleScripts(game, data, ref, thing) {
         .filter(p => p.of);
       if (si.kind === 'plan' && si.plan.flags) inst.flags = restored.js(si.plan.flags);
     }
+    for (const [inst] of made) if (inst.standIn) host.drop(inst);
+    host.instances = host.instances.filter(inst => !inst.standIn);
     host.values = restored.js(data.values) || new Map();
     host.told = restored.js(data.told) || [];
     if (data.locks?.length) {

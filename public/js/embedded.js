@@ -66,6 +66,6 @@ async function archive({ folder, files }, contents) {
 }
 export const embeddedArchive = mod => archive(mod, file => read(mod.id, file));
 
-// The example of the documentation (mod-docs.html). It is no part of the game: only the page shows it.
+// The examples of the documentation (mod-docs.html). They are no part of the game: only the page shows them.
 export const exampleFile = (example, file) => read(example.folder, file, examples);
 export const exampleArchive = example => archive(example, file => exampleFile(example, file));

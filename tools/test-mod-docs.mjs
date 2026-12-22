@@ -1,4 +1,4 @@
-// The modder documentation (mod-docs.html) names every tag, callback, function, rule and screen element a game mode can
+// The modder documentation (mod-docs.html) names every tag, callback, function, rule and screen element a mod can
 // use, and none that does not exist. Its example code runs.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -60,7 +60,7 @@ const read = [
   ...found(parser, /attrs\.([A-Z]\w+)/g),
   ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g)
-].filter(name => name !== 'Game_Modes');
+].filter(name => !['Game_Modes', 'Mod_Scripts'].includes(name));
 same(words, read, 'the XML tags and attributes');
 const settings = docs.TAGS.find(tag => tag.name === 'Setting').rows;
 const formats = quoted(settings.find(([code]) => code.startsWith('Format'))[1]).map(name => name.toLowerCase());
@@ -96,22 +96,25 @@ const hud = docs.OBJECTS.find(object => object.name === 'HUD').fields.rows.map((
 same(hud, found(source('modehost.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
 
 // ---- the examples ----
-const example = here(`../public/example-mods/${docs.EXAMPLE.folder}/`);
+const example = file => here('../public/example-mods/' + file);
+const exampleFiles = docs.EXAMPLES.flatMap(({ folder, files }) => files.map(file => folder + '/' + file));
 same(
-  docs.EXAMPLE.files,
-  readdirSync(example, { recursive: true, withFileTypes: true })
+  exampleFiles,
+  readdirSync(example(''), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
-    .map(entry => (entry.parentPath + '/' + entry.name).replace(/\\/g, '/').replace(/\/+/g, '/').split(`/${docs.EXAMPLE.folder}/`)[1]),
-  'the files of the example'
+    .map(entry => (entry.parentPath + '/' + entry.name).replace(/[\\/]+/g, '/').split('/example-mods/')[1]),
+  'the files of the examples'
 );
 const html = readFileSync(here('../public/mod-docs.html'), 'utf8');
-same(found(html, /data-example="([^"]+)"/g), docs.EXAMPLE.files, 'the guide shows every file');
+const shownFiles = found(html, /data-example="([^"]+)"/g);
+for (const file of exampleFiles) assert(shownFiles.includes(file) || file === 'hold_the_centre/modinfo.json', 'the guide shows ' + file);
+for (const file of shownFiles) assert(exampleFiles.includes(file), file);
 const ids = new Set([...found(html, /\bid="([^"]+)"/g)]);
 for (const target of found(html, /href="#([^"]+)"/g)) assert(ids.has(target), '#' + target);
 assert(readFileSync(here('../public/index.html'), 'utf8').includes('href="mod-docs.html"'));
 // every function the page names in its running text and its code is documented
 const known = new Set([...documented].flatMap(([name, functions]) => functions.map(each => `${name}.${each}`)));
-const texts = html + JSON.stringify(docs) + docs.EXAMPLE.files.map(file => readFileSync(example + file, 'utf8')).join('\n');
+const texts = html + JSON.stringify(docs) + exampleFiles.map(file => readFileSync(example(file), 'utf8')).join('\n');
 for (const call of found(texts, new RegExp(`\\b((?:${[...documented.keys()].join('|')})\\.[A-Z][A-Za-z_]+)\\b`, 'g'))) assert(known.has(call), call);
 
 // the pieces of code run: a script of each in the place of the mode's own

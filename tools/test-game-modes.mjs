@@ -6,12 +6,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const here = path => fileURLToPath(new URL(path, import.meta.url));
-const example = '../public/example-mods/hold_the_centre/';
+// a server with both example mods loaded
+const examples = '../public/example-mods/';
 const extra = new Map(
-  readdirSync(here(example), { recursive: true, withFileTypes: true })
+  readdirSync(here(examples), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
-    .map(entry => (entry.parentPath + '/' + entry.name).replace(/\\/g, '/'))
-    .map(file => [file.slice(file.lastIndexOf('/hold_the_centre/') + 17).replace(/\//g, '\\').toUpperCase(), file])
+    .map(entry => (entry.parentPath + '/' + entry.name).replace(/[\\/]+/g, '/'))
+    .map(file => [file.split('/example-mods/')[1].split('/').slice(1).join('\\').toUpperCase(), file])
 );
 globalThis.fetch = async input => {
   const path = String(input);
@@ -29,7 +30,7 @@ globalThis.localStorage = { getItem: key => kept.get(key) ?? null, setItem: (key
 execFileSync(process.execPath, [here('embedded-mods.mjs'), '--check']);
 
 const { embeddedMods, embeddedArchive, setEmbeddedOn } = await import('../public/js/embedded.js');
-const { offeredModes, modeTweakPages, modeSetup, storeSetting, settingValue } = await import('../public/js/game/gamemodes.js');
+const { addModScripts, modScripts, offeredModes, modeTweakPages, modeSetup, storeSetting, settingValue } = await import('../public/js/game/gamemodes.js');
 
 // The three shipped modes and the example are offered; switched off, an embedded mod's mode and pages go.
 const names = async () => (await offeredModes()).map(mode => mode.id).sort();
@@ -37,7 +38,7 @@ assert.deepEqual(await names(), ['BATTLEFRONT', 'HOLD_THE_CENTRE', 'PLANETARY', 
 let pages = await modeTweakPages();
 assert.deepEqual(
   pages.map(page => page.name),
-  ['Hold the Centre', 'Planetary', 'Tickets', 'Land', 'Land sky', 'Space', 'Flight controls']
+  ['Hold the Centre', 'Planetary', 'Kill Counter', 'Tickets', 'Land', 'Land sky', 'Space', 'Flight controls']
 );
 assert.equal(pages.find(page => page.name === 'Tickets').section, 'Battlefront');
 // every row bound to a setting of the game finds it on the battle page
@@ -93,6 +94,74 @@ assert.equal(second.seen.ended, null);
 second.run(12);
 assert.equal(second.seen.ended, second.players[1].team);
 assert.equal((await battle({})).host.modes, null);
+
+// A mod script joins every single-player battle by itself, next to a game mode, and no battle several machines run.
+const [counter] = await modScripts();
+const scriptsOf = async (battleSetup, kind = 'space') => {
+  await addModScripts(battleSetup, kind);
+  return (battleSetup.modScripts || []).map(entry => entry.id);
+};
+assert.deepEqual(await scriptsOf({}), ['SCRIPT-KILL_COUNTER']);
+assert.deepEqual(await scriptsOf({ campaign: {} }, 'land'), ['SCRIPT-KILL_COUNTER']);
+for (const other of [{ net: {} }, { shooterNet: {} }, { attract: true }, { replay: {} }]) assert.deepEqual(await scriptsOf(other), []);
+const recorded = [{ id: counter.id, settings: { Show_Losses: false } }];
+assert.deepEqual(await scriptsOf({ replay: {}, modScripts: recorded }), [counter.id], 'a replay keeps what it was recorded with');
+counter.battles = ['land'];
+assert.deepEqual([await scriptsOf({}), await scriptsOf({}, 'land')], [[], [counter.id]]);
+counter.battles = ['space', 'land'];
+
+const counted = { modes: [modeSetup(mode)] };
+await addModScripts(counted, 'space');
+const together = await battle(counted),
+  textOf = seen => seen.hud.find(element => element.owner === counter.id)?.text,
+  lose = (fight, owner, killer) => fight.game.world.onEvent('killed', { unit: { id: 20, dead: true, player: fight.players[owner], type: { name: 'Frigate', str: () => '' } }, killer: killer === undefined ? null : fight.players[killer] });
+together.run(1);
+assert.equal(textOf(together.seen), 'Destroyed 0   Lost 0');
+assert(bar(together.seen) > 0, 'the game mode runs too');
+lose(together, 1, 0);
+lose(together, 1);
+lose(together, 0, 1);
+together.run(1);
+assert.equal(textOf(together.seen), 'Destroyed 1   Lost 1', 'a unit without a killer is nobody\'s');
+assert.deepEqual([...together.host.errors], []);
+
+// a save keeps its count, loads without the mod, and a script new to it begins
+const keptCount = JSON.parse(JSON.stringify(saveBattleScripts(together.game, () => null)));
+const load = async (battleSetup, data) => {
+  const fight = await battle(battleSetup);
+  fight.game.world.time = together.game.world.time;
+  restoreBattleScripts(fight.game, data, null, () => null);
+  fight.run(1);
+  assert.deepEqual([...fight.host.errors], []);
+  return fight;
+};
+const again = await load(counted, keptCount);
+lose(again, 1, 0);
+again.run(1);
+assert.equal(textOf(again.seen), 'Destroyed 2   Lost 1');
+const without = await load(setup, keptCount);
+assert.equal(textOf(without.seen), undefined);
+assert(bar(without.seen) > 0, 'the game mode of the save goes on');
+const joined = await load(counted, saved);
+assert.equal(textOf(joined.seen), 'Destroyed 0   Lost 0');
+assert.equal(new Set(joined.host.instances.map(inst => inst.sid)).size, joined.host.instances.length, 'every script has a number of its own');
+assert.equal(without.host.instances.length, 1);
+// with neither mod nor game mode left
+assert.equal((await load({}, keptCount)).host.instances.length, 0);
+// and each of those can be saved again
+for (const fight of [without, joined]) saveBattleScripts(fight.game, () => null);
+
+// one mod's broken script stops neither the battle nor the other mods
+const broken = await battle({ modScripts: [{ id: 'SCRIPT-GONE', settings: {} }, ...counted.modScripts] });
+const faulty = broken.host.modes.add({ ...counter, id: 'SCRIPT-FAULTY', name: 'Faulty', script: 'MODS/FAULTY' }, {});
+broken.host.sources.set('MODS/FAULTY', 'function On_Update() local nothing = nil; nothing.x = 1 end');
+const warn = console.warn;
+console.warn = () => {};
+broken.run(1);
+console.warn = warn;
+assert.equal(faulty.state, 'run');
+assert(broken.host.errors.has('Mod script Faulty'));
+assert.equal(textOf(broken.seen), 'Destroyed 0   Lost 0');
 
 // The Sandbox script: its buttons, panels and rules, on a battle editor that only keeps the teams.
 const sandboxMode = (await offeredModes()).find(candidate => candidate.id === 'SANDBOX');

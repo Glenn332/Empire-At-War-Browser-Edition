@@ -1,5 +1,6 @@
-// Game modes and Tweaks pages that mods describe in Data/XML/Modes/*.xml. Every file in the folder is read, so two mods
-// that each add a mode need no shared list. The rules of a mode are a Lua script (see modehost.js).
+// What mods add to battles: game modes in Data/XML/Modes/*.xml, which the player chooses, and mod scripts in
+// Data/XML/ModScripts/*.xml, which run in every battle while the mod is on. Both can have Tweaks pages. Every file in the
+// folders is read, so two mods need no shared list. The rules are Lua scripts (see modehost.js).
 import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
@@ -91,17 +92,22 @@ function readOwnMenu(node) {
   };
 }
 
+// What a game mode and a mod script have in common.
+const readScripted = (node, id) => ({
+  id,
+  name: plain(node.val('Text')) || node.attrs.Name.replace(/_/g, ' '),
+  script: node.val('Lua_Script').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
+  battles: words(node.val('Battles', 'Space Land')),
+  pages: node.all('Tweaks_Page').map(page => readPage(page, id))
+});
+
 export function readGameModes(text) {
   const root = parseXML(text).child('Game_Modes');
   if (!root) return [];
   return root.all('Game_Mode').filter(node => node.attrs.Name).map(node => {
-    const id = node.attrs.Name.toUpperCase();
     return {
-      id,
-      name: plain(node.val('Text')) || node.attrs.Name.replace(/_/g, ' '),
+      ...readScripted(node, node.attrs.Name.toUpperCase()),
       description: plain(node.val('Description')),
-      script: node.val('Lua_Script').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
-      battles: words(node.val('Battles', 'Space Land')),
       // land and space at once: the script decides what a won front means (fronts.js)
       fronts: ['space', 'land'].every(front => words(node.val('Fronts')).includes(front)),
       // fought as one of the units: the script decides what reinforcements cost and who is beaten (reinforcements.js)
@@ -109,27 +115,43 @@ export function readGameModes(text) {
       limits: readLimits(node.child('Force_Limits')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
-      ownMenu: readOwnMenu(node.child('Own_Menu')),
-      pages: node.all('Tweaks_Page').map(page => readPage(page, id))
+      ownMenu: readOwnMenu(node.child('Own_Menu'))
     };
   });
 }
 
-let loading = null;
-export function gameModes() {
-  return (loading ||= (async () => {
-    const modes = new Map();
-    for (const file of await simulationFiles('XML\\\\MODES\\\\[^\\\\]*\\.XML$')) {
-      const text = await fetchText(file.replace(/\\/g, '/')).catch(() => null);
-      const embeddedMod = text && (await shippedWith(file));
-      if (text) for (const mode of readGameModes(text)) modes.set(mode.id, { ...mode, embeddedMod });
-    }
-    return [...modes.values()];
-  })());
+// A mod script's id cannot be that of a game mode, as their settings and screens are kept side by side.
+const SCRIPT_ID = 'SCRIPT-';
+export function readModScripts(text) {
+  const root = parseXML(text).child('Mod_Scripts');
+  if (!root) return [];
+  return root.all('Mod_Script').filter(node => node.attrs.Name).map(node => ({
+    ...readScripted(node, SCRIPT_ID + node.attrs.Name.toUpperCase()),
+    always: true
+  }));
 }
 
-// The modes the player can choose: all but those of an embedded mod switched off on the start page.
-export const offeredModes = async () => (await gameModes()).filter(mode => !mode.embeddedMod || embeddedOn(mode.embeddedMod));
+// Everything the files of one folder under Data/XML describe, by id: a later file replaces an earlier one's entry.
+async function readFolder(folder, read) {
+  const entries = new Map();
+  for (const file of await simulationFiles(`XML\\\\${folder}\\\\[^\\\\]*\\.XML$`)) {
+    const text = await fetchText(file.replace(/\\/g, '/')).catch(() => null);
+    const embeddedMod = text && (await shippedWith(file));
+    if (text) for (const entry of read(text)) entries.set(entry.id, { ...entry, embeddedMod });
+  }
+  return [...entries.values()];
+}
+
+let modes = null,
+  scripts = null;
+export const gameModes = () => (modes ||= readFolder('MODES', readGameModes));
+export const modScripts = () => (scripts ||= readFolder('MODSCRIPTS', readModScripts));
+
+// What is on: all but the entries of an embedded mod switched off on the start page.
+const switchedOn = entry => !entry.embeddedMod || embeddedOn(entry.embeddedMod);
+
+// The modes the player can choose.
+export const offeredModes = async () => (await gameModes()).filter(switchedOn);
 
 function stored() {
   try {
@@ -194,9 +216,20 @@ export const DEFAULT_CONTROL = 'BATTLEFRONT';
 export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRules || DEFAULT_FRONTS);
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
-// The Tweaks pages of the modes on offer, as the Tweaks screen lays them out.
+// Puts the mod scripts that run in a battle of this kind ("space" or "land") into its setup. They are no part of a save:
+// a loaded battle runs the scripts that are on now, with the settings of now. A replay keeps those it was recorded with.
+// Only single-player battles have them, as every machine of a multiplayer battle would need the same mods.
+export async function addModScripts(setup, battle) {
+  if (setup.replay) return;
+  delete setup.modScripts;
+  if (setup.net || setup.shooterNet || setup.attract) return;
+  const running = (await modScripts()).filter(entry => entry.script && entry.battles.includes(battle) && switchedOn(entry));
+  if (running.length) setup.modScripts = running.map(modeSetup);
+}
+
+// The Tweaks pages of the modes and mod scripts that are on, as the Tweaks screen lays them out.
 export async function modeTweakPages() {
-  const pages = (await offeredModes()).flatMap(mode =>
+  const pages = [...(await offeredModes()), ...(await modScripts()).filter(switchedOn)].flatMap(mode =>
     mode.pages.map((page, at) => ({
       ...page,
       groups: page.groups.map((group, row) => ({

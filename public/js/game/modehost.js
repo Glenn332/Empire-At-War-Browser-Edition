@@ -1,5 +1,5 @@
-// Runs the Lua scripts of the game modes a battle was started with (setup.modes), beside the unit and story scripts.
-// A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
+// Runs the Lua scripts of the game modes a battle was started with (setup.modes) and of the mods that are on
+// (setup.modScripts), beside the unit and story scripts. To this file both are modes. A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
 // It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
 // short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
 import { controlObject } from './controlrules.js';
@@ -7,7 +7,7 @@ import { controlHudFunctions, deployObject, screensOf } from './controlscreens.j
 import { editorObjects } from './editorscript.js';
 import { boardingObject, consolesFrom, hangarsObject, mixFrom } from './hangarscript.js';
 import { frontName, frontsObject } from './frontscript.js';
-import { gameModes, settingsOf } from './gamemodes.js';
+import { gameModes, modScripts, settingsOf } from './gamemodes.js';
 import { ordersObject } from './scriptorders.js';
 import { ScreenBook } from './modescreendata.js';
 import { beatTeam, forceRulesOf, reinforcementsObject } from './reinforcements.js';
@@ -20,14 +20,14 @@ const rounded = value => Math.round(value * 1000) / 1000;
 
 export class ModeHost {
   static async create(scripts, setup) {
-    const wanted = setup?.modes;
-    if (!wanted?.length) return null;
-    const known = await gameModes(),
+    const wanted = [...(setup?.modes || []), ...(setup?.modScripts || [])];
+    if (!wanted.length) return null;
+    const known = [...(await gameModes()), ...(await modScripts())],
       host = new ModeHost(scripts);
     for (const entry of wanted) {
       const mode = known.find(candidate => candidate.id === entry.id);
       if (!mode?.script) {
-        scripts.errors.set('Mode ' + entry.id, 'no such game mode is installed');
+        scripts.errors.set('Mode ' + entry.id, 'no such script is installed');
         continue;
       }
       await scripts.readWithModules(mode.script);
@@ -53,16 +53,16 @@ export class ModeHost {
     };
   }
 
-  add(mode, settings) {
+  instance(mode, settings) {
     const defaults = Object.fromEntries(settingsOf(mode).map(setting => [setting.name, setting.initial]));
-    const inst = this.scripts.add({
+    return {
       mode,
       settings: { ...defaults, ...settings },
       hud: new Map(),
       screens: new ScreenBook(),
       global: true,
       e: null,
-      name: 'Mode ' + mode.id,
+      name: (mode.always ? 'Mod script ' : 'Mode ') + mode.name,
       key: mode.script,
       state: 'new',
       next: 0,
@@ -72,7 +72,11 @@ export class ModeHost {
       values: new Map(),
       exit: false,
       loaded: false
-    });
+    };
+  }
+
+  add(mode, settings) {
+    const inst = this.scripts.add(this.instance(mode, settings));
     // As in every script of the game, Definitions holds the starting values. A loaded battle brings its own values.
     inst.begin = () => {
       const started = this.scripts.vm.call(inst.env, 'Definitions');
@@ -454,7 +458,8 @@ export class ModeHost {
 
   restored(saved) {
     const inst = this.running.find(candidate => candidate.mode.id === saved.id);
-    if (!inst) return null;
+    // The mod is off or gone since the save. What its script kept has to load into something, which is then let go.
+    if (!inst) return { ...this.instance({ id: saved.id, name: saved.id, always: true }, {}), standIn: true };
     inst.last = saved.last;
     inst.hud = new Map(saved.hud.map(element => [element.kind + ':' + element.id, element]));
     this.hudChanged = true;

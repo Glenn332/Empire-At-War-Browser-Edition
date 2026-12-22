@@ -66,7 +66,7 @@ import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
 import { ForceRules } from './game/forcerules.js';
 import { ControlScreens } from './game/controlscreens.js';
 import { ControlRules } from './game/controlrules.js';
-import { gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
+import { addModScripts, gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
@@ -349,6 +349,7 @@ class Game {
     await this.showLoading(map);
     const spaceShooter = spaceShooterWanted(this.setup);
     if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withControlRules(this.setup);
+    await addModScripts(this.setup, 'space');
     const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
     this.workerMode = networkBattle || (this.wantsWorker() && !spaceShooter);
