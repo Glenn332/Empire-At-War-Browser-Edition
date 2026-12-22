@@ -915,6 +915,13 @@
 #modeScreens .ms-item.ms-plain {
   grid-template-columns: minmax(0, 1fr);
 }
+/* a button in a table keeps to its column: long names end in dots, the tip has all of it */
+#modeScreens .ms-table > .ms-btn {
+  min-width: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 #modeScreens .ms-row > .ms-btn:not(.ms-square) {
   flex: 1 1 auto;
 }
@@ -1222,6 +1229,19 @@
   flex-shrink: 8;
   min-width: 0;
   margin-left: auto;
+}
+
+/* an entry that shows all of its note, with a stripe in its colour */
+#modeScreens .ms-item.ms-wrapped {
+  border-left: 4px solid var(--mark, var(--line));
+}
+#modeScreens .ms-wrapped .ms-item-text b,
+#modeScreens .ms-wrapped .ms-item-text small {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#modeScreens .ms-takes.ms-dropping {
+  outline-offset: 0;
 }
 
 /* a strip of buttons at the top of the screen */

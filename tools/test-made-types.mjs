@@ -25,6 +25,17 @@ const MOD = {
       Abilities = { "STAR_DESTROYER:TRACTOR_BEAM" }
     })
   end
+  function Look(player)
+    local names, ground = {}, Types.Find_Buildable(player, "Ground")
+    for _, type in ipairs(ground) do names[type.Get_Name()] = true end
+    -- a list ten tables down, and a table that holds itself
+    local deep = { Type = "Text", Text = "bottom" }
+    for level = 1, 10 do deep = { Type = "Row", deep } end
+    local around = { Type = "Text", Text = "around" }
+    around.Color = around
+    Screen.Show("Deep", { deep, around })
+    return { names = names, ship = table.getn(Types.Find_Buildable(player, "Space")), ability = Types.Get_Abilities(Types.Find("Star_Destroyer"))[1] }
+  end
   function On_Galaxy_Start()
     ship = Make("MY_SHIP")
     twice = Make("MY_SHIP")
@@ -88,7 +99,7 @@ const game = {
   showScreenText() {},
   message() {},
   modeHud() {},
-  modeScreen() {},
+  modeScreen: (mode, id, screen) => (game.screen = screen),
   modeMessage() {},
   audio: { speech: { replace() {}, stopActive() {} } },
   movies: { play() {}, stop() {} }
@@ -105,6 +116,23 @@ assert.equal(M.baseOf(ship), base);
 assert.equal(galaxy.madeTypes.length, 1, 'a second type of the same name is refused');
 assert.deepEqual(M.activatedAbilities(ship).map(M.abilityKind), ['TRACTOR_BEAM']);
 assert.ok(M.abilityDetails(ship, M.activatedAbilities(ship)[0]), 'with what the ability works with');
+
+// ---- what a planet can build, what an ability is, and screens many tables deep ----
+{
+  const { error, value } = host.vm.call(host.mods.running[0].env, 'Look', host.player(me));
+  assert.ok(!error, error);
+  const ground = new Set(galaxy.planets.filter(planet => planet.owner === me).flatMap(planet => P.availableUnits(galaxy, planet.index, me, 'ground').map(type => type.name.toUpperCase())));
+  assert.ok(ground.size && value.ship > 0);
+  assert.deepEqual(Object.keys(value.names).sort(), [...ground].sort());
+  const [ability] = M.activatedAbilities(db.type('Star_Destroyer'));
+  assert.deepEqual([value.ability.Kind, value.ability.Recharge, value.ability.Duration, value.ability.From_Black_Market], [M.abilityKind(ability), ability.num('Recharge_Seconds', 0), ability.num('Expiration_Seconds', 0), false]);
+  assert.ok(value.ability.Name && !/_/.test(value.ability.Name));
+  host.mods.update(1);
+  let element = game.screen.children[0];
+  while (element.children) [element] = element.children;
+  assert.equal(element.text, 'bottom');
+  assert.equal(game.screen.children[1].text, 'around');
+}
 
 // ---- what is refused ----
 for (const [raw, wanted] of [

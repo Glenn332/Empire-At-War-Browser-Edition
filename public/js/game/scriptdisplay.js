@@ -3,6 +3,7 @@
 // costs no Lua.
 import { ScreenBook } from './modescreendata.js';
 
+const SCREEN_DEPTH = 20;
 const HUD_LIMIT = 200;
 const MOST_PARTS = 40;
 const FOR_PLAYER = '\n';
@@ -78,10 +79,14 @@ export class ScriptDisplay {
     return {
       __wrap: true,
       __name: 'Screen',
-      Show: (id, table) => {
-        if (!table || typeof table !== 'object') throw new Error('Screen.Show needs a name and a table');
-        this.showScreen(inst, String(id), table, this.playerId(table.Player));
-      },
+      // lists in rows in cards in columns: screens nest deeper than other tables
+      Show: Object.assign(
+        (id, table) => {
+          if (!table || typeof table !== 'object') throw new Error('Screen.Show needs a name and a table');
+          this.showScreen(inst, String(id), table, this.playerId(table.Player));
+        },
+        { __deepestTable: SCREEN_DEPTH }
+      ),
       // for everyone it is shown to, or only for one player
       Hide: (id, player) => this.hideScreens(inst, String(id), this.playerId(player)),
       Get_Player: () => this.user(),

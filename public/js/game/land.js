@@ -120,7 +120,7 @@ export function landModelName(type, map) {
   return models.get(map.terrainType.toUpperCase()) ?? fallback;
 }
 
-async function animOf(type, kind, index = 0, map) {
+export async function animOf(type, kind, index = 0, map) {
   const file = landModelName(type, map),
     over = animOverride(type);
   const base = file.replace(/\.alo$/i, '');
@@ -1142,6 +1142,15 @@ const landingModel = (craft, variant) =>
 function companyMembers(type) {
   return type.has('Company_Units') ? type.list('Company_Units').map(name => db.type(name)).filter(Boolean) : [type];
 }
+
+// How many members each squad of a company gets, from its <Squad_Sizes>, or null: then each squad gets Max_Squad_Size.
+export function squadSizes(type, members) {
+  if (!type.has('Squad_Sizes')) return null;
+  const sizes = type.list('Squad_Sizes').map(Number),
+    total = sizes.reduce((sum, size) => sum + size, 0);
+  return total === members && sizes.every(size => Number.isInteger(size) && size > 0) ? sizes : null;
+}
+const seatsOf = sizes => sizes.flatMap((size, gi) => Array.from({ length: size }, (none, i) => ({ gi, i, inGroup: size })));
 
 export const isHeroCompany = t =>
   /hero/i.test(t.tag) ||
@@ -4602,7 +4611,9 @@ export class LandWorld {
     const solo = !!this.shooter && !saved && kinds.length > 1;
     const max = saved ? 0 : solo ? 1 : type.num('Max_Squad_Size', 0),
       per = max > 0 ? max : Math.max(1, pack),
-      packs = pack ? Math.ceil(pack / per) : 0,
+      sizes = saved || solo ? null : squadSizes(type, pack),
+      seats = sizes && seatsOf(sizes),
+      packs = sizes ? sizes.length : pack ? Math.ceil(pack / per) : 0,
       groups = Math.max(1, packs + alone);
     const company = ++COMPANY_ID,
       squads = Array.from({ length: groups }, () => new LandSquad(this, type, side, { company, forming: true, unitEra: battleEra(unitEra) }));
@@ -4612,7 +4623,9 @@ export class LandWorld {
       slots.push(
         lone[n]
           ? { gi: packs + a++, i: 0, inGroup: 1 }
-          : { gi: Math.floor(p / per), i: p % per, inGroup: Math.min(per, pack - Math.floor(p++ / per) * per) }
+          : seats
+            ? seats[p++]
+            : { gi: Math.floor(p / per), i: p % per, inGroup: Math.min(per, pack - Math.floor(p++ / per) * per) }
       );
     // How many members each squad gets once its models load, for scripts that count a squad right after spawning it.
     for (const s of slots) squads[s.gi].expected = (squads[s.gi].expected || 0) + 1;

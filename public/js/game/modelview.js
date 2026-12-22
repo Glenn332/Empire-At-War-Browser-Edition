@@ -1,6 +1,7 @@
 // A unit in 3D on a script's screen (the element Model, see modescreendata.js). The player turns it with the mouse and
 // zooms with the wheel. Points lie on it: at a hardpoint of the unit or at a place on its hull, each with a colour and
-// perhaps the arc it fires in. A click on a point or on the hull goes to the script.
+// perhaps the arc it fires in. A click on a point or on the hull goes to the script. It can show several units instead,
+// each at a place of its own (unitgroup.js).
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData, preloadModels } from '../model.js';
@@ -11,6 +12,8 @@ const TURN = 0.008;
 const NEAREST = 0.6;
 const FARTHEST = 8;
 const START = { around: -2.2, down: 0.95 };
+// A line of units is seen from the front, a few from a corner.
+const GROUP = { line: -0.2, corner: -0.55, down: 1.28, distance: 2.1, wide: 40 };
 const HULL = { color: 0x9fb2c6, metalness: 0.35, roughness: 0.55, flatShading: true };
 const POINT_BONES = ['Attachment_Bone', 'Fire_Bone_A', 'Collision_Mesh', 'Engine_Particles'];
 const round = value => Math.round(value * 10) / 10;
@@ -90,6 +93,7 @@ export class ModelView {
   under(event) {
     const box = this.canvas.getBoundingClientRect(),
       at = new THREE.Vector2(((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2);
+    if (this.group) return { point: this.group.under(at, this.camera) };
     this.ray.setFromCamera(at, this.camera);
     const [point] = this.ray.intersectObjects(
       this.points.children.filter(mark => mark.userData.value !== undefined),
@@ -134,7 +138,8 @@ export class ModelView {
     });
   }
 
-  show({ object, points, arrow }) {
+  show({ object, points, arrow, units, color }) {
+    if (units?.length || this.group) this.showGroup(units || [], color).catch(error => console.warn('Model view: ' + error.message));
     this.arrow = arrow;
     if (this.object !== object) {
       this.object = object;
@@ -142,6 +147,42 @@ export class ModelView {
     }
     this.marks = points;
     this.mark();
+  }
+
+  async showGroup(units, color) {
+    if (!this.group) {
+      const { UnitGroup } = await import('./unitgroup.js');
+      if (this.gone) return;
+      this.group ||= new UnitGroup();
+      this.scene.add(this.group.root);
+    }
+    const moved = await this.group.show(units, color);
+    if (this.gone) return;
+    if (moved) this.frameGroup();
+    this.draw();
+    this.move();
+  }
+  frameGroup() {
+    const { middle, reach, width } = this.group;
+    this.center.copy(middle);
+    this.size = reach;
+    this.distance = reach * GROUP.distance;
+    this.around = width > GROUP.wide ? GROUP.line : GROUP.corner;
+    this.down = GROUP.down;
+  }
+  // The units move while they are shown.
+  move() {
+    if (this.moving || this.gone) return;
+    let last = performance.now();
+    const next = now => {
+      this.moving = 0;
+      const moved = this.group.step((now - last) / 1000);
+      last = now;
+      if (!moved || this.gone) return;
+      this.draw();
+      this.moving = requestAnimationFrame(next);
+    };
+    this.moving = requestAnimationFrame(next);
   }
 
   async load(name) {
@@ -245,6 +286,8 @@ export class ModelView {
   dispose() {
     this.gone = true;
     cancelAnimationFrame(this.waiting);
+    cancelAnimationFrame(this.moving);
+    this.group?.dispose();
     this.resized.disconnect();
     this.mark();
     this.material.dispose();

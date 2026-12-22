@@ -158,6 +158,36 @@ press([
 assert.equal(host.clicked.splice(accepted).length, 12);
 Screen.Hide('Dialog');
 await flush();
+
+// several units in one view, and elements that take what is dragged onto them
+Screen.Show('Squad', {
+  Frame: 'Window', Title: 'Squad', Player: players.EMPIRE,
+  1: { Type: 'Model', Color: '#ff0000', Units: [{ Object: 'SQUAD_STORMTROOPER', X: 1, Y: 2, Value: '1:1', Selected: true }, { Object: 'SQUAD_STORMTROOPER', Y: 14, Value: '1:2' }], On_Click: fn(), On_Drop: fn() },
+  2: { Type: 'Button', Text: 'a', Value: '1:1', Drag: '1:1', On_Drop: fn() },
+  3: { Type: 'Button', Text: 'b', Value: '1:2', Drag: '1:2', Disabled: true, On_Drop: fn() }
+});
+await flush();
+const squadScreen = guests[2].screens.get('Squad'),
+  [squadView, taker, shut] = squadScreen.children;
+assert.deepEqual(squadView.units.map(unit => [unit.object, unit.x, unit.y, unit.value, unit.selected]), [['SQUAD_STORMTROOPER', 1, 2, '1:1', true], ['SQUAD_STORMTROOPER', 0, 14, '1:2', false]]);
+await new Promise(resolve => setTimeout(resolve, 2000));
+press([
+  [squadView.click, ['1:3']],
+  [taker.drop, ['nothing', '1:1']],
+  [taker.drop, ['1:2', '1:2']],
+  [taker.drop, ['1:2']],
+  [shut.drop, ['1:1', '1:2']]
+]);
+assert.equal(host.clicked.length, accepted);
+press([
+  [squadView.click, ['1:2', true, false]],
+  [squadView.drop, ['1:1', '1:2']],
+  [taker.drop, ['1:2', '1:1']]
+]);
+assert.equal(host.clicked.splice(accepted).length, 3);
+Screen.Hide('Squad');
+await flush();
+await new Promise(resolve => setTimeout(resolve, 2000));
 for (const message of [null, {}, { k: 'modShow', hud: [] }, { k: 'mode-ui' }]) assert.equal(shareOf(host).receive(1, message), false);
 assert.equal(host.clicked.length, accepted);
 for (let click = 0; click < 200; click++) guests[1].modeInput('SCRIPT-X', button.click, [7]);

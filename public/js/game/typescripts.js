@@ -2,7 +2,8 @@
 // this conquest (madetypes.js). A script gets the same objects for types as from the usual functions.
 import { db } from '../gamedata.js';
 import { abilityDetails, abilityKind, activatedAbilities, baseOf, isMade, isRetired, madeVersion, makeType, removeType, retireType, typeInUse } from './madetypes.js';
-import { productionContext, productionCost, productionTime, structureRequirements } from './galacticproduction.js';
+import { abilityText } from './abilitytext.js';
+import { availableUnits, productionContext, productionCost, productionTime, structureRequirements } from './galacticproduction.js';
 
 const key = name => String(name ?? '').trim().toUpperCase();
 const words = text => text.replace(/\s+/g, '');
@@ -38,6 +39,33 @@ function definitionOf(table) {
     bones: listed(table.Places).map(place => ({ name: place?.Name, at: [place?.X, place?.Y, place?.Z], yaw: place?.Yaw, pitch: place?.Pitch })),
     ...(table.Abilities ? { abilities: listed(table.Abilities).map(String) } : {})
   };
+}
+
+const readable = name => name.charAt(0) + name.slice(1).toLowerCase().replace(/_/g, ' ');
+const isYes = text => /^(yes|true)$/i.test(String(text).trim());
+// What a player can switch on, as a script sees it.
+function abilityOf(type, ability) {
+  const kind = abilityKind(ability),
+    details = abilityDetails(type, ability),
+    { label, description } = abilityText(ability, kind, readable(kind));
+  return {
+    Id: key(type.name) + ':' + kind,
+    Kind: kind,
+    Effect: [kind, ...ability.all('Mod_Multiplier').map(entry => words(entry.text))].join('|'),
+    Has_Details: !!details,
+    Name: label,
+    Description: description,
+    Recharge: ability.num('Recharge_Seconds', 0),
+    Duration: ability.num('Expiration_Seconds', 0),
+    From_Black_Market: [ability, details].some(node => node && isYes(node.val('Must_Be_Bought_On_Black_Market')))
+  };
+}
+
+// The types some planet of a player can build now, on the ground or in space.
+function buildable(galaxy, player, kind) {
+  const found = new Set();
+  for (const planet of galaxy.planets) if (planet.owner === player.faction) for (const type of availableUnits(galaxy, planet.index, player.faction, kind)) found.add(type);
+  return [...found];
 }
 
 // Whether a player has what it takes to know a type: its tech level, and no lock or missing research.
@@ -94,6 +122,8 @@ export function typesObject(host) {
       withTag(String(tag))
         .filter(type => !player?.__faction || affiliated(type, player.__faction))
         .map(wrap),
+    // what the player's planets can build now: "Ground" or "Space"
+    Find_Buildable: (player, kind) => (playerOf(player) ? buildable(game.galaxy, playerOf(player), key(kind) === 'GROUND' ? 'ground' : 'space').map(wrap) : []),
     Get_Text: (type, tag) => typeOf(type)?.str(String(tag)) ?? '',
     Get_Number: (type, tag, usual) => typeOf(type)?.num(String(tag), Number.isFinite(usual) ? usual : 0) ?? 0,
     Get_Flag: (type, tag) => !!typeOf(type)?.bool(String(tag)),
@@ -109,14 +139,7 @@ export function typesObject(host) {
     // what a unit can switch on; Effect is the same for abilities that do the same
     Get_Abilities: value => {
       const type = typeOf(value);
-      return type
-        ? activatedAbilities(type).map(ability => ({
-            Id: key(type.name) + ':' + abilityKind(ability),
-            Kind: abilityKind(ability),
-            Effect: [abilityKind(ability), ...ability.all('Mod_Multiplier').map(entry => words(entry.text))].join('|'),
-            Has_Details: !!abilityDetails(type, ability)
-          }))
-        : [];
+      return type ? activatedAbilities(type).map(ability => abilityOf(type, ability)) : [];
     },
     // whether a player's scripts or research keep the type from it now
     Is_Locked: (type, player) => {

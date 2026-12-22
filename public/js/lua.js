@@ -44,6 +44,9 @@ const plainObject = v => {
   return p === Object.prototype || p === null;
 };
 
+// How many tables inside each other a function gets from a script, unless it has a __deepestTable of its own.
+const DEEPEST_TABLE = 6;
+
 export class LuaRef {
   constructor(vm, ref) {
     this.vm = vm;
@@ -304,7 +307,7 @@ export class LuaVM {
   fn(f, key, obj) {
     return this.guard(L => {
       const args = [];
-      for (let i = 1, n = this.lua.lua_gettop(L); i <= n; i++) args.push(this.get(i, L));
+      for (let i = 1, n = this.lua.lua_gettop(L); i <= n; i++) args.push(f.__deepestTable ? this.get(i, L, 0, f.__deepestTable, []) : this.get(i, L));
       const hook = this.callHook,
         run = hook ? () => hook(key || f.__luaName || f.name, obj, args, f) : () => f(...args);
       if (!luaTrace.on) return this.ret(run(), L);
@@ -412,7 +415,9 @@ export class LuaVM {
     }
   }
 
-  get(i, L = this.L, depth = 0) {
+  // Tables come along down to `deepest` levels. `path` has the tables this one is in, for functions that ask for more
+  // levels than usual: a table inside itself is left out.
+  get(i, L = this.L, depth = 0, deepest = DEEPEST_TABLE, path = null) {
     const lua = this.lua;
     switch (lua.lua_type(L, i)) {
       case lua.LUA_TNIL:
@@ -433,7 +438,11 @@ export class LuaVM {
         return r;
       }
       case lua.LUA_TTABLE: {
-        if (depth > 6) return undefined;
+        if (depth > deepest) return undefined;
+        const own = path && lua.lua_topointer(L, i);
+        if (own && path.includes(own)) return undefined;
+        const within = own ? [...path, own] : null;
+        if (own) lua.lua_checkstack(L, 4);
         const at = lua.lua_absindex(L, i),
           obj = {};
         let n = 0,
@@ -448,11 +457,11 @@ export class LuaVM {
             key = kt === lua.LUA_TNUMBER ? lua.lua_tonumber(L, -2) : kt === lua.LUA_TSTRING ? lua.lua_tojsstring(L, -2) : null;
           if (key !== null) {
             // a table key named __proto__ is kept as data, never made the record's prototype
-            if (key === '__proto__') Object.defineProperty(obj, key, { value: this.get(-1, L, depth + 1), enumerable: true, writable: true, configurable: true });
-            else obj[key] = this.get(-1, L, depth + 1);
+            if (key === '__proto__') Object.defineProperty(obj, key, { value: this.get(-1, L, depth + 1, deepest, within), enumerable: true, writable: true, configurable: true });
+            else obj[key] = this.get(-1, L, depth + 1, deepest, within);
             n++;
             if (typeof key !== 'number') list = false;
-          } else (other ||= []).push(this.get(-1, L, depth + 1));
+          } else (other ||= []).push(this.get(-1, L, depth + 1, deepest, within));
           lua.lua_pop(L, 1);
         }
         if (other) {

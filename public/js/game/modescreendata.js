@@ -19,6 +19,7 @@ const NODE_STATES = ['ready', 'done', 'active', 'locked', 'heading'];
 const COLUMN_LIMIT = 20;
 const DROP_VALUES = 5;
 const POINT_LIMIT = 300;
+const UNIT_LIMIT = 200;
 const ELEMENT_LIMIT = 5000;
 const OPTION_LIMIT = 100000; // those of every list of a screen together
 const lower = value => String(value ?? '').toLowerCase();
@@ -47,6 +48,16 @@ const childrenOf = table =>
 
 // Frame = "Order": a button for some units, whose click asks for a target.
 const ORDER_UNITS = 500;
+const pieceFrom = piece => ({
+  object: text(piece.Object?.__type?.name ?? piece.Object),
+  text: text(piece.Text),
+  x: finite(piece.X) ?? 0,
+  y: finite(piece.Y) ?? 0,
+  facing: finite(piece.Facing) ?? 0,
+  color: colorOf(piece.Color),
+  selected: piece.Selected === true,
+  value: plainValue(piece.Value)
+});
 const orderRow = row => ({ id: row.id, count: finite(row.count) ?? 0, ready: finite(row.ready) ?? 0 });
 
 export class ScreenBook {
@@ -136,7 +147,8 @@ export class ScreenBook {
         change: keep(entry.On_Change),
         typing: kind === 'input' ? keep(entry.On_Change) : undefined,
         commit: keep(entry.On_Commit),
-        reset: keep(entry.On_Reset)
+        reset: keep(entry.On_Reset),
+        drop: keep(entry.On_Drop)
       };
       if (kind === 'choice')
         element.options = childrenOf(entry.Options || []).map(option => ({ text: String(option?.Text ?? option), value: plainValue(option?.Value ?? option?.Text ?? option) }));
@@ -147,7 +159,7 @@ export class ScreenBook {
         element.object = text(entry.Object?.__type?.name ?? entry.Object);
         element.arrow = entry.Arrow === true;
         element.place = keep(entry.On_Place);
-        element.drop = keep(entry.On_Drop);
+        element.units = childrenOf(entry.Units || []).slice(0, UNIT_LIMIT).map(pieceFrom);
         element.points = childrenOf(entry.Points || [])
           .slice(0, POINT_LIMIT)
           .map(point => ({
@@ -173,18 +185,7 @@ export class ScreenBook {
           move: keep(entry.On_Move),
           turn: keep(entry.On_Turn),
           area: keep(entry.On_Area),
-          pieces: childrenOf(entry.Pieces || [])
-            .slice(0, POINT_LIMIT)
-            .map(piece => ({
-              object: text(piece.Object?.__type?.name ?? piece.Object),
-              text: text(piece.Text),
-              x: finite(piece.X) ?? 0,
-              y: finite(piece.Y) ?? 0,
-              facing: finite(piece.Facing) ?? 0,
-              color: colorOf(piece.Color),
-              selected: piece.Selected === true,
-              value: plainValue(piece.Value)
-            }))
+          pieces: childrenOf(entry.Pieces || []).slice(0, POINT_LIMIT).map(pieceFrom)
         });
       if (kind === 'node')
         Object.assign(element, {
@@ -261,7 +262,7 @@ function cleanChild(element, left, depth) {
   clean.width = finite(element.width);
   if (element.drag !== undefined) clean.drag = plainValue(element.drag);
   if (element.kind === 'slider' || element.kind === 'stepper') Object.assign(clean, { low: finite(element.low) ?? 0, high: finite(element.high) ?? 100, step: finite(element.step) ?? 1 });
-  if (element.kind === 'model') Object.assign(clean, { object: textOf(element.object), arrow: element.arrow === true, points: listOf(element.points).slice(0, POINT_LIMIT).map(pointOf) });
+  if (element.kind === 'model') Object.assign(clean, { object: textOf(element.object), arrow: element.arrow === true, points: listOf(element.points).slice(0, POINT_LIMIT).map(pointOf), units: listOf(element.units).slice(0, UNIT_LIMIT).map(pieceOf) });
   if (element.kind === 'table') clean.widths = listOf(element.widths).slice(0, COLUMN_LIMIT).map(width => finite(width) ?? 0);
   if (element.kind === 'plan')
     Object.assign(clean, {
@@ -384,16 +385,18 @@ export function inputsOf(data) {
   all.forEach(findDragged);
   const numbers = count => (first, values) => values.length === count && values.every(Number.isFinite);
   const visit = element => {
-    const own = value => value === element.value;
+    const own = value => value === element.value,
+      shown = value => [...element.points, ...(element.units || [])].some(entry => entry.value === value);
     // a button that cannot be used sends nothing
-    if (element.kind === 'model') note(element.click, value => element.points.some(point => point.value === value));
+    if (element.kind === 'model') note(element.click, shown);
     else if (element.kind === 'plan') note(element.click, value => element.pieces.some(piece => piece.value === value));
     else if (!element.disabled && !['locked', 'heading'].includes(element.state)) note(element.click, own);
     note(element.place, (first, values) => values.length === 4 && values.slice(0, 3).every(Number.isFinite) && typeof values[3] === 'boolean');
     note(element.move, numbers(2));
     note(element.turn, numbers(1));
     note(element.area, (first, values) => values.length === 5 && values.slice(0, 4).every(Number.isFinite) && typeof values[4] === 'boolean');
-    note(element.drop, (value, [, point, ...place]) => dragged.has(value) && (point !== undefined ? element.points.some(own => own.value === point) : place.length === 3 && place.every(Number.isFinite) || !place.length));
+    if (element.kind !== 'model') note(element.drop, (value, values) => !element.disabled && dragged.has(value) && values.length <= 2 && values[1] === element.value);
+    else note(element.drop, (value, [, point, ...place]) => dragged.has(value) && (point !== undefined ? shown(point) : place.length === 3 && place.every(Number.isFinite) || !place.length));
     note(element.reset, own);
     if (element.kind === 'choice') note(element.change, value => element.options.some(option => option.value === value));
     else if (element.kind === 'slider' || element.kind === 'stepper') note(element.change, value => Number.isFinite(value) && value >= element.low && value <= element.high);

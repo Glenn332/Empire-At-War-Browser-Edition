@@ -400,11 +400,11 @@ const KINDS = {
       return node;
     },
     update(record, element) {
-      record.node.className = 'ms-item' + (element.selected ? ' ms-on' : '');
+      record.node.className = 'ms-item' + (element.selected ? ' ms-on' : '') + (element.style === 'wrapped' ? ' ms-wrapped' : '');
       const plain = !element.icon && element.fallback === '';
       record.icon.hidden = plain;
       record.node.classList.toggle('ms-plain', plain);
-      record.node.classList.toggle('ms-marked', plain && !!element.color);
+      record.node.classList.toggle('ms-marked', plain && !!element.color && element.style !== 'wrapped');
       record.node.style.setProperty('--mark', element.color || '');
       if (!plain) showIcon(record.icon, element.icon, element.fallback ?? (element.text || '').slice(0, 2).toUpperCase());
       setText(record.title, element.text);
@@ -438,7 +438,7 @@ class ModeScreens {
     this.shown = new Map();
     this.orders = new Map();
     this.dragged = new WeakMap();
-    this.scenes = new WeakMap();
+    this.targets = new WeakMap();
     this.root = made('div');
     this.root.id = 'modeScreens';
     document.body.appendChild(this.root);
@@ -476,7 +476,7 @@ class ModeScreens {
     if (event.key === 'Escape' || !this.root.contains(event.target)) event.stopImmediatePropagation();
   }
 
-  // ---- dragging an element with Drag onto a scene that takes it ----
+  // ---- dragging an element with Drag onto a scene or another element that takes it ----
 
   startDrag(event) {
     const node = event.button === 0 && event.target.closest?.('.ms-drag'),
@@ -500,8 +500,8 @@ class ModeScreens {
       }
       ghost.style.left = at.clientX + 12 + 'px';
       ghost.style.top = at.clientY + 8 + 'px';
-      const scene = document.elementFromPoint(at.clientX, at.clientY)?.closest?.('.ms-scene');
-      mark(scene ? this.scenes.get(scene) : null);
+      const target = document.elementFromPoint(at.clientX, at.clientY)?.closest?.('.ms-scene, .ms-takes');
+      mark((target && target !== node && this.targets.get(target)) || null);
     };
     const end = at => {
       for (const [type, listener] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) window.removeEventListener(type, listener, true);
@@ -512,7 +512,9 @@ class ModeScreens {
       // letting go is no click on what was dragged
       window.addEventListener('click', stopClick, { capture: true, once: true });
       setTimeout(() => window.removeEventListener('click', stopClick, true));
-      if (at.type === 'pointerup' && target) target.view?.dropped?.(at, dragged.element.drag);
+      if (at.type !== 'pointerup' || !target) return;
+      if (target.view) target.view.dropped?.(at, dragged.element.drag);
+      else target.report(target.element.drop, dragged.element.drag, target.element.value);
     };
     const stopClick = click => click.stopImmediatePropagation();
     for (const [type, listener] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) window.addEventListener(type, listener, true);
@@ -629,7 +631,7 @@ class ModeScreens {
       if (record?.element.kind !== element.kind || record.element.style !== element.style) {
         const old = record?.node;
         if (record) release([record]);
-        record = records[index] = { element, records: [] };
+        record = records[index] = { element, records: [], report };
         record.node = KINDS[element.kind].make(element, record, report, this);
         if (old) old.replaceWith(record.node);
         else parent.appendChild(record.node);
@@ -639,7 +641,9 @@ class ModeScreens {
       const kind = KINDS[element.kind];
       kind.update(record, element);
       if (WIDE.has(element.kind)) record.node.style.width = element.width ? element.width + 'px' : '';
-      if (element.kind === 'model' || element.kind === 'plan') this.scenes.set(record.node, record);
+      const takes = element.drop !== undefined && element.kind !== 'model';
+      if (takes || element.kind === 'model' || element.kind === 'plan') this.targets.set(record.node, record);
+      record.node.classList.toggle('ms-takes', takes);
       record.node.classList.toggle('ms-drag', element.drag !== undefined);
       if (element.drag !== undefined) this.dragged.set(record.node, record);
       if (kind.holds) this.sync(kind.holds(record), record.records, element.children, report);
