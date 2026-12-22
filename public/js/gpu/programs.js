@@ -50,6 +50,7 @@ fn softFade(pos: vec4f, view: vec2f) -> f32 {
 const MODEL_DEFINES = [
   'ADDITIVE',
   'NATIVE_MESH_ADDITIVE',
+  'UV_SCROLL_RATE',
   'NEBULA',
   'NATIVE_MESH_GLOSS_EMISSIVE',
   'ALPHA',
@@ -173,7 +174,7 @@ struct VOut {
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   o.vUv = i.uv + D.uvScroll;
-  ${on('NATIVE_MESH_ADDITIVE') ? 'o.vUv += D.time * D.uvScrollRate;' : ''}
+  ${on('UV_SCROLL_RATE') ? 'o.vUv += D.time * D.uvScrollRate;' : ''}
   ${on('SKYDOME') ? 'o.vCloudUv = vec2f(i.uv.x + D.time * D.uvScrollRate.x, i.uv.y) * D.uvScrollRate.y;' : ''}
   ${
     on('SKINNED')
