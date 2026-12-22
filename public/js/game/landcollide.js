@@ -59,6 +59,7 @@ function standing(W, u) {
         q: null,
         cls,
         fixed: true,
+        layers: landLayers(t),
         hx: t.num('Custom_Hard_XExtent', 0) * s || u.body || 10,
         hy: t.num('Custom_Hard_YExtent', 0) * s || u.body || 10,
         ox: t.num('Custom_Hard_XExtent_Offset', 0) * s,
@@ -107,6 +108,16 @@ export function collides(W, a, b) {
 // at a standstill for good. It takes part in collisions again once it is back on open ground.
 const insideBlocked = (W, u, x, y) => !W.isOpen(x, y, ((u.need || 1) & ~3) | 1);
 
+// A unit can check for obstacles on land even when it belongs to a different layer.
+// A stationary layer of None leaves the normal layer in use.
+function landLayers(type) {
+  if (type._landLayers !== undefined) return type._landLayers;
+  const moving = type.str('Space_Layer').trim().toUpperCase();
+  const stationary = type.str('Stationary_Space_Layer').trim().toUpperCase();
+  const idle = stationary && stationary !== 'NONE' ? stationary : moving;
+  return (type._landLayers = { moving: moving === 'LAND', idle: idle === 'LAND' });
+}
+
 function gather(W) {
   const out = [];
   for (const u of W.units) {
@@ -127,6 +138,7 @@ function gather(W) {
         u,
         q: null,
         cls,
+        layers: landLayers(u.type),
         hx: u.type.num('Custom_Hard_XExtent', 0) * (u.type.num('Scale_Factor', 1) || 1) || u.body || 10,
         hy: u.type.num('Custom_Hard_YExtent', 0) * (u.type.num('Scale_Factor', 1) || 1) || u.body || 10,
         r: 0,
@@ -161,6 +173,7 @@ function gather(W) {
         u: null,
         q,
         cls: 5,
+        layers: landLayers(box.teamType || u.type),
         mpi: u.type.num('MovementPredictionInterval', 0) || (q.type ? q.type.num('MovementPredictionInterval', 0) : 0),
         spacing: u.type.num('FormationSpacing', 0),
         expand: u.type.num('MovementBoxExpansionFactor', 0),
@@ -1634,9 +1647,11 @@ export function tickCollisions(W) {
   W.colls = live;
   const grid = new Map(),
     CELLS = 160;
-  for (const b of bodies) {
-    const k = Math.floor(b.x / CELLS) * 65536 + Math.floor(b.y / CELLS);
-    (grid.get(k) || grid.set(k, []).get(k)).push(b);
+  for (const body of bodies) {
+    const onLand = body.moving ? body.layers.moving : body.layers.idle;
+    if (!onLand) continue;
+    const cell = Math.floor(body.x / CELLS) * 65536 + Math.floor(body.y / CELLS);
+    (grid.get(cell) || grid.set(cell, []).get(cell)).push(body);
   }
   const inColl = new Set();
   for (const c of W.colls) {
@@ -1714,7 +1729,9 @@ export function tickCollisions(W) {
             dy = b.y - a.y,
             d = Math.hypot(dx, dy),
             R = 1.3 * (radius(a) + radius(b));
-          if (d >= R || ca * dx + sa * dy < 0) continue;
+          // A script can teleport several units to the same marker. At zero separation
+          // there is no side to avoid, and a sideways push rotates with the unit.
+          if (d === 0 || d >= R || ca * dx + sa * dy < 0) continue;
           const side = -sa * dx + ca * dy > 0 ? -1 : 1,
             px = -sa * side,
             py = ca * side;

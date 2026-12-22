@@ -1,9 +1,9 @@
 import { db } from '../gamedata.js';
 
-let rules = { campaign: false, skirmish: false, corrupted: false };
+let rules = { campaign: false, linked: false, skirmish: false, corrupted: false };
 
 export function setTacticalRules(next) {
-  rules = { campaign: !!next?.campaign, skirmish: !!next?.skirmish, corrupted: !!next?.corrupted };
+  rules = { campaign: !!next?.campaign, linked: !!next?.linked, skirmish: !!next?.skirmish, corrupted: !!next?.corrupted };
   return rules;
 }
 export const tacticalRules = () => rules;

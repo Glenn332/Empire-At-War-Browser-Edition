@@ -36,6 +36,7 @@ export function startGalaxyFrame(setup) {
       game = old?.contentWindow?.game;
     if (game) {
       game.over = true;
+      game.tutorialFx?.leaveMode();
       game.modeSuspended = true;
       game.net?.stop?.();
       game.mpBattles?.current?.frame && game.mpBattles.closeFrame(game.mpBattles.current);

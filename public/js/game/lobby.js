@@ -1,5 +1,5 @@
 import { db, factionColor, autoColors } from '../gamedata.js';
-import { openDialog } from './dialogs.js';
+import { loadDialogs, openDialog } from './dialogs.js';
 import { Menus } from './menus.js';
 import { mapHeader, mapTitle, loadMapPreview } from '../ted.js';
 import { startMarks } from './mapstarts.js';
@@ -41,6 +41,63 @@ const saveSetup = setup => {
   } catch {}
 };
 
+export const battlefrontLists = [
+  { id: 'IDC_PLANETARY_PAIR_LIST', variant: 'orbital' },
+  { id: 'IDC_STAGING_MAP_LIST', variant: 'land' },
+  { id: 'IDC_PLANETARY_SPACE_LIST', variant: 'space' }
+];
+
+// Skirmish switches modes in place, so keep its full-height list for the other modes.
+export const skirmishLists = battlefrontLists.map(list =>
+  list.variant === 'land' ? { ...list, id: 'IDC_PLANETARY_LAND_LIST' } : list
+);
+
+export function battlefrontLayout(dialog, lists = battlefrontLists) {
+  const list = dialog?.controls.find(control => control.id === 'IDC_STAGING_MAP_LIST');
+  if (!list) return {};
+  const height = Math.floor((list.h - 8) / 3);
+  const controls = lists.map(({ id }, index) => ({
+    ...list, id, y: list.y + index * (height + 4), h: height
+  }));
+  const replacement = controls.find(control => control.id === list.id);
+  if (!replacement) return { extra: controls };
+  return {
+    adjust: control => control.id === list.id ? replacement : control,
+    extra: controls.filter(control => control.id !== list.id)
+  };
+}
+
+export function fillMapLists(dialog, lists, rows, selectedKey, choose) {
+  const selected = rows.find(row => row.key === selectedKey);
+  const pickers = new Map();
+  const revealPair = row => {
+    if (!row?.spaceMap) return;
+    pickers.get('land')?.reveal('land:' + row.file);
+    pickers.get('space')?.reveal('space:' + row.spaceMap);
+  };
+  let filling = true;
+  for (const { id, variant } of lists) {
+    const list = dialog.ctl(id);
+    list.classList.toggle('battlefront-maps', lists.length > 1);
+    const picker = dialog.list(id, rows.filter(row => row.variant === variant), row => {
+      if (filling) return;
+      revealPair(row);
+      // Switching fronts keeps the other lists at their current scroll positions.
+      for (const other of lists) {
+        if (other.id !== id) dialog.ctl(other.id).querySelector('.sel')?.classList.remove('sel');
+      }
+      choose(row);
+    });
+    pickers.set(variant, picker);
+    if (selected?.variant === variant) {
+      picker.select(selected.key);
+      list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  filling = false;
+  revealPair(selected);
+}
+
 export async function openLobby({
   maps,
   landMaps = [],
@@ -51,7 +108,9 @@ export async function openLobby({
   audio,
   cancel = null
 }) {
-  const dlg = await openDialog('IDD_SKIRMISH_STAGING_DIALOG', { modal: false });
+  const dialogId = 'IDD_SKIRMISH_STAGING_DIALOG';
+  const layout = battlefrontLayout((await loadDialogs())?.dialogs.get(dialogId), skirmishLists);
+  const dlg = await openDialog(dialogId, { modal: false, ...layout });
   if (!dlg) return false;
   const saved = loadSetup() || {};
   const dynamic = maps.filter(isDynamic),
@@ -197,7 +256,9 @@ export async function openLobby({
     dlg.enable('IDC_SELECT_CUSTOM_MAPS', st.kind !== 'orbitalRTS' || !!customPairs.size);
     if (!officialAvailable) st.custom = true;
     dlg.enable('IDC_SELECT_OFFICIAL_MAPS', !!officialAvailable);
-    dlg.ctl('IDC_STAGING_MAP_LIST').classList.toggle('battlefront-maps', st.kind === 'battlefront');
+    const split = st.kind === 'battlefront';
+    dlg.show('IDC_STAGING_MAP_LIST', !split);
+    for (const { id } of skirmishLists) dlg.show(id, split);
     const rows = skirmishMapRows(st.kind, {
       land: listFor(st.custom, 'land'),
       space: listFor(st.custom, 'space')
@@ -217,23 +278,20 @@ export async function openLobby({
       starts.clear();
       dlg.setImage('IDC_IMAGE', '');
     }
-    dlg
-      .list('IDC_STAGING_MAP_LIST', rows, row => {
-        const changedMode = st.mode !== row.mode;
-        choose(row);
-        if (changedMode) refresh();
-        if (forceDynamic()) {
-          queueMicrotask(fillMaps);
-          return;
-        }
-        if (note && !isDynamic(row.file)) note.textContent = '';
-        freshPreview();
-      })
-      .select(st.variant + ':' + st.mapFile);
+    const lists = split ? skirmishLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: st.variant }];
+    fillMapLists(dlg, lists, rows, st.variant + ':' + st.mapFile, row => {
+      const changedMode = st.mode !== row.mode;
+      choose(row);
+      if (changedMode) refresh();
+      if (forceDynamic()) {
+        queueMicrotask(fillMaps);
+        return;
+      }
+      if (note && !isDynamic(row.file)) note.textContent = '';
+      freshPreview();
+    });
     shown = null;
     freshPreview();
-    const picked = dlg.ctl('IDC_STAGING_MAP_LIST').querySelector('.sel');
-    if (picked) picked.scrollIntoView({ block: 'nearest' });
   };
   const kinds = [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
   if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });

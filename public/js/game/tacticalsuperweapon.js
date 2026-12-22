@@ -75,6 +75,7 @@ export class TacticalSuperweapons {
       target: null,
       targetType: null,
       speed: 0,
+      speedLimit: 0,
       acceleration: 0,
       left: 0,
       previousDistance: 0,
@@ -187,7 +188,10 @@ export class TacticalSuperweapons {
       t = r.target;
     if (!t) return false;
     const distance = this.distance(r),
-      max = f(u.type.num('Max_Speed', 0) * (u.bonus?.speed ?? 1) * (u.mods?.speed ?? 1));
+      // Movement here is per tick. The unit holds the current scripted limit per second.
+      limit = u.maxSpeed == null ? u.type.num('Max_Speed', 0) : u.maxSpeed / 30,
+      max = f(limit * (u.bonus?.speed ?? 1) * (u.mods?.speed ?? 1));
+    r.speedLimit = max;
     r.speed = f(Math.max(0, Math.min(max, f(r.speed + r.acceleration))));
     if (r.speed > 0 && distance > 0) {
       const scale = r.speed / distance;

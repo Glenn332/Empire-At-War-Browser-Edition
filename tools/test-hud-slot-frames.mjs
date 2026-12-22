@@ -6,6 +6,35 @@ import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
 import { parseXML } from '../public/js/xml.js';
 
+import { encyclopediaHeader, classColumns } from '../public/js/game/encyclopedialayout.js';
+
+{
+  const constants = {
+    num: name => ({
+      Encyclopedia_Population_Offset: 13,
+      Encyclopedia_Icon_X_Offset: 44,
+      Encyclopedia_Name_Offset: 76,
+      Encyclopedia_Icon_Y_Offset: -14,
+      Encyclopedia_Class_Y_Offset: 6
+    })[name]
+  };
+  const header = encyclopediaHeader(constants, -40, true);
+  assert.equal(header.badge, 13);
+  assert.equal(header.icon, 44);
+  assert.equal(header.name, 76);
+  assert.equal(header.iconY, -14);
+  assert.equal(header.classY, 6);
+  assert.equal(header.bar, 'e_topbar.tga');
+  const withoutPopulation = encyclopediaHeader(constants, 0, true);
+  assert.equal(withoutPopulation.icon, header.icon - header.badge);
+  assert.equal(withoutPopulation.name, header.name - header.badge);
+  assert.equal(withoutPopulation.bar, 'e_topbar2.tga');
+  assert.equal(encyclopediaHeader(constants, 0, false).name, header.badge);
+  assert.equal(encyclopediaHeader(constants, 5, false).name, header.name + header.badge - header.icon);
+  assert.equal(classColumns(0), 32);
+  assert.equal(classColumns(2), 24);
+}
+
 class Node {
   constructor(tag) {
     this.tag = tag;

@@ -32,6 +32,17 @@ const makeGame = (extra = {}) => {
   return game;
 };
 
+// The two second fallback for an undefended planet must not expire during the battle zoom.
+{
+  const game = makeGame({ battle: { mode: 'space' }, rate: 4 });
+  for (let i = 0; i < 60; i++) game.updateStory(1 / 60);
+  assert.equal(game.calls.length, 60);
+  assert.equal(game.calls.reduce((total, [step]) => total + step, 0), 0);
+  game.battle = null;
+  game.updateStory(1 / 60);
+  near(game.calls.at(-1)[0], 4 / 60, 'story time resumes after battle');
+}
+
 // Servicing: a paused game still services the scripts with the application clock, but their game time stays still.
 {
   const game = makeGame({ paused: true });

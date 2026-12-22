@@ -7,13 +7,30 @@ import { SpaceOverlord } from '../public/js/game/spaceoverlord.js';
 import { OrbitMapControls } from '../public/js/game/orbitmapcontrols.js';
 import { channel } from '../public/js/game/galacticmpbattle.js';
 import { GAME_TYPES, planetaryMapPicker } from '../public/js/game/multiplayer.js';
-import { planetaryPairs, skirmishMapRows } from '../public/js/game/lobby.js';
+import { battlefrontLayout, fillMapLists, planetaryPairs, skirmishLists, skirmishMapRows } from '../public/js/game/lobby.js';
 import { db } from '../public/js/gamedata.js';
 import { skirmishMaps } from '../public/js/ted.js';
 
 db.constants = { num: (key, fallback) => fallback };
 assert.equal(GAME_TYPES.find(mode => mode.type === 'planetary').fallback, 'Battlefront');
 assert.equal(GAME_TYPES.find(mode => mode.type === 'planetaryRTS').fallback, 'Planetary');
+// A departing landing craft disappears without a combat death. Send the removal exactly once.
+{
+  const world = { time: 1, units: [], points: [] };
+  const host = new ShooterNet({ world }, { role: 'host' });
+  host.peers.add(1);
+  host.rosterAt = Infinity;
+  const sent = [];
+  host.battle = { publish: events => sent.push(...events) };
+  host.byId.set(120, { dead: true, gone: true, squad: { craft: true } });
+  host.byId.set(121, { dead: true, gone: true, squad: {} });
+  host.hostStep();
+  world.time++;
+  host.hostStep();
+  assert.deepEqual(sent, [['gone', 120]]);
+  assert.equal(host.byId.size, 0);
+}
+
 const lists = new Map();
 const buttons = new Map();
 const dialog = {
@@ -23,6 +40,7 @@ const dialog = {
   list(id, rows, pick) {
     const list = {
       rows,
+      reveal(key) { this.revealed = key; },
       select(key) {
         const row = rows.find(candidate => candidate.key === key);
         if (row) pick(row);
@@ -54,6 +72,25 @@ assert.deepEqual([...pairs], [['desert.ted', 'orbit.ted']]);
 assert.equal(planetaryPairs(custom, official).size, 0);
 const solo = skirmishMapRows('orbitalRTS', official, pairs);
 assert.deepEqual(solo.map(row => [row.file, row.spaceMap]), [['desert.ted', 'orbit.ted']]);
+// Solo can change game type without reopening the dialog. Keep the original map list intact.
+{
+  const original = { id: 'IDC_STAGING_MAP_LIST', y: 150, h: 209 };
+  const layout = battlefrontLayout({ controls: [original] }, skirmishLists);
+  assert.deepEqual(layout.extra.map(control => [control.y, control.h]), [[150, 67], [221, 67], [292, 67]]);
+  assert.ok(layout.extra.every(control => control.id !== original.id));
+  const rows = skirmishMapRows('battlefront', official, pairs);
+  const picks = [];
+  fillMapLists(dialog, skirmishLists, rows, 'orbital:desert.ted', row => picks.push(row.key));
+  assert.deepEqual(picks, []);
+  assert.equal(lists.get('IDC_PLANETARY_LAND_LIST').revealed, 'land:desert.ted');
+  assert.equal(lists.get('IDC_PLANETARY_SPACE_LIST').revealed, 'space:orbit.ted');
+  for (const { id, variant } of skirmishLists) {
+    const list = lists.get(id);
+    assert.ok(list.rows.every(row => row.variant === variant));
+    list.select(list.rows[0].key);
+  }
+  assert.equal(picks.length, 3);
+}
 for (const type of ['planetary', 'planetaryRTS']) {
   lists.clear();
   const settings = { type };
@@ -82,6 +119,8 @@ for (const type of ['planetary', 'planetaryRTS']) {
   combined.select('orbital:desert.ted');
   assert.equal(settings.mapFile, 'desert.ted');
   assert.equal(settings.spaceMap, 'orbit.ted');
+  assert.equal(list.revealed, 'land:desert.ted');
+  assert.equal(spaceList.revealed, 'space:orbit.ted');
   assert.equal(changes, 3);
   buttons.get('IDC_SELECT_CUSTOM_MAPS')();
   assert.equal(settings.spaceMap, undefined);

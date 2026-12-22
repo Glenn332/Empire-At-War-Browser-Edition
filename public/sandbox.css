@@ -620,6 +620,15 @@
   letter-spacing: 0.5px;
   pointer-events: none;
 }
+@media (min-width: 1000px) {
+  #sandboxPlacing {
+    left: 460px;
+    right: 20px;
+    transform: none;
+    width: fit-content;
+    margin-inline: auto;
+  }
+}
 #sandboxPlacing b {
   color: #f0d64a;
   font-weight: 400;

@@ -17,7 +17,7 @@ globalThis.fetch = async input => {
   return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
 };
 const { loadALO } = await import('../public/js/alo.js'),
-  { buildModel } = await import('../public/js/model.js'),
+  { buildModel, setPlanetTextureCap } = await import('../public/js/model.js'),
   { gfx } = await import('../public/js/gfx.js');
 const { preparePlanetPortrait, portraitBounds, portraitViewport, alignPortraitPixels } = await import(
   '../public/js/game/planetportrait.js'
@@ -65,6 +65,12 @@ assert.deepEqual(deferredMesh.material.defines, { PLANET_FIXED: 1 });
 assert.equal(deferredMesh.material.userData.planetTechnique, 't0');
 const model = await loadALO('W_planet_Forest01.alo');
 assert(model);
+setPlanetTextureCap(1024);
+const mapMaterial = firstPlanet(buildModel(model));
+setPlanetTextureCap(0);
+const pendingTextures = Object.values(mapMaterial.uniforms).map(uniform => uniform.value).filter(value => value?.isTexture && value.userData.ready);
+assert(pendingTextures.length);
+for (const texture of pendingTextures) assert.equal(texture.userData.cap, 1024, 'Keep the map limit while waiting for shared texture files');
 const source = buildModel(model, { alts: [0, 2] });
 new GalacticModelFade(source, { bool: () => true }, true);
 source.root.position.set(8, 12, 16);

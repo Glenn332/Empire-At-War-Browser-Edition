@@ -464,7 +464,7 @@ function makePlanetMaterial(p) {
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
       texture = name && cap ? capClone(source, cap) : source.clone();
-    texture.userData = { ...source.userData };
+    texture.userData = { ...source.userData, cap };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
       texture.isCompressedTexture = source.isCompressedTexture === true;
@@ -872,7 +872,7 @@ function cappedTexture(name) {
     cap = planetCap;
   if (!cap) return source;
   const texture = capClone(source, cap);
-  texture.userData = { ...source.userData };
+  texture.userData = { ...source.userData, cap };
   const ready = Promise.resolve(source.userData.ready).then(() => {
     texture.copy(source);
     capCopy(texture, cap);

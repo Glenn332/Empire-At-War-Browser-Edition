@@ -213,12 +213,17 @@ const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   was.alive = false;
   run(EVERY * DT);
   assert(F.hp && F.hp !== was && F.hp.alive, 'a destroyed sub-target is picked again');
+  // Move the target between individual steering and the group check.
+  // Otherwise the ships can already have new routes within attack range.
+  run((EVERY - 1) * DT);
+  w.updateBegin(DT);
+  w.updateSome(Infinity);
   const plans = F.replans || 0,
     offset = a.order.offset;
   foe.x = 3500;
   foe.y = 2500;
   foe.syncObj();
-  run(EVERY * DT);
+  w.updateEnd();
   assert(
     (F.replans || 0) > plans,
     'a ship that can no longer reach the target from its route end or from where it is has its layer placed again'

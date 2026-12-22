@@ -366,6 +366,16 @@ function clockText(left) {
   return ' ' + String(whole).padStart(3, '0') + '.' + String(Math.trunc((t - whole) * 1000)).padStart(3, '0');
 }
 
+export function createCountdownLabel(x, y) {
+  const label = document.createElement('div');
+  const point = db.constants.num('Game_Play_UI_Countdown_Font_Size', 0);
+  const size = point > 0 ? fontPixels(innerHeight, point) : 16;
+  const face = fontFamily(db.constants.str('Game_Play_UI_Countdown_Font_Name', '').trim() || 'Arial');
+  label.style.cssText = `position:fixed;left:${x * 100}%;top:${y * 100}%;white-space:pre;pointer-events:none;z-index:6;font:${size}px ${face};color:#fff;text-shadow:1px 1px 0 #000`;
+  document.body.appendChild(label);
+  return label;
+}
+
 export function showRetreatLine(line) {
   let el = document.getElementById('retreatline');
   if (!line) {
@@ -373,17 +383,11 @@ export function showRetreatLine(line) {
     return;
   }
   if (!el) {
-    el = document.createElement('div');
+    el = createCountdownLabel(
+      db.constants.num('GUI_Tactical_Countdown_Timers_Screen_X', 0.005),
+      db.constants.num('GUI_Tactical_Countdown_Timers_Screen_Y', 0.1)
+    );
     el.id = 'retreatline';
-    const c = db.constants,
-      point = c.num('Game_Play_UI_Countdown_Font_Size', 0),
-      size = point > 0 ? fontPixels(innerHeight, point) : 16;
-    el.style.cssText = `position:fixed;left:${c.num('GUI_Tactical_Countdown_Timers_Screen_X', 0.005) * 100}%;top:${
-      c.num('GUI_Tactical_Countdown_Timers_Screen_Y', 0.1) * 100
-    }%;white-space:pre;pointer-events:none;z-index:6;font:${size}px ${fontFamily(
-      c.str('Game_Play_UI_Countdown_Font_Name', '').trim() || 'Arial'
-    )};text-shadow:1px 1px 0 #000`;
-    document.body.appendChild(el);
   }
   const v = String(line.color || '')
     .split(/[\s,]+/)

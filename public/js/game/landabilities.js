@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { hardpointModes } from './firemodes.js';
 import { simRandom } from './simrandom.js';
+import { projectileDamageDelay } from './deathprojectiles.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
@@ -305,8 +306,20 @@ export function blast(world, P, x, y, side, on = null, { skipStun = false, shot 
     const tiers = P.bool('Projectile_Blast_Area_Dropoff') ? Math.max(1, P.num('Projectile_Blast_Area_Dropoff_Tiers', 3)) : 0;
     const inner = P.str('Internal_Damage_Type').trim();
     for (const u of near(world, x, y, r, u => world.blastReaches(u, side, P))) {
-      if (inner) u.lastDamage = inner;
-      world.hurt(u, dmg * blastFactor(Math.hypot(u.x - x, u.y - y), r, tiers) * db.damageMod(P.str('Damage_Type'), u.armor));
+      const amount = dmg * blastFactor(Math.hypot(u.x - x, u.y - y), r, tiers) * db.damageMod(P.str('Damage_Type'), u.armor);
+      const delay = projectileDamageDelay(P);
+      if (delay > 0) {
+        const due = world.time + delay;
+        effect(world, () => {
+          if (u.dead) return true;
+          if (world.time < due) return false;
+          world.hurt(u, amount, null, '', P);
+          return true;
+        });
+      } else {
+        if (inner) u.lastDamage = inner;
+        world.hurt(u, amount);
+      }
     }
   }
   if (P.num('Land_FOW_Reveal_Range', 0) > 0 && !dmg)
@@ -419,6 +432,10 @@ export function abilityBlocked(world, q, kind) {
   return alive >= st.def.node.num('Max_Num_Spawned_Objects', 1) ? 'Too many troops deployed' : null;
 }
 
+function activationRange(ability, target) {
+  return ability.range + (ability.kind === 'CAPTURE_VEHICLE' ? Math.max(0, target.unit?.hitRadius || 0) : 0);
+}
+
 export function useAbility(world, q, kind, tgt = null) {
   const st = q.abilityState(kind);
   if (!st || !q.members.length) return 'Not available';
@@ -449,11 +466,12 @@ export function useAbility(world, q, kind, tgt = null) {
     const why = cantTarget(world, q, def, tgt);
     if (why) return why;
     const at = tgt.unit || tgt,
-      d = dist(c, at);
-    if (d > def.range) {
+      d = dist(c, at),
+      range = activationRange(def, tgt);
+    if (d > range) {
       q.pending = { kind, tgt };
       q.foe = null;
-      const k = (d - def.range * 0.85) / d;
+      const k = (d - range * 0.85) / d;
       world.order(q, c.x + (at.x - c.x) * k, c.y + (at.y - c.y) * k);
       return null;
     }
@@ -1345,7 +1363,7 @@ export function tickAbilities(world, dt) {
       const st = q.abilityState(p.kind),
         c = st && casterOf(q, p.kind);
       if (!c || cantTarget(world, q, st.def, p.tgt)) q.pending = null;
-      else if (dist(c, p.tgt.unit || p.tgt) <= st.def.range) {
+      else if (dist(c, p.tgt.unit || p.tgt) <= activationRange(st.def, p.tgt)) {
         q.pending = null;
         world.stop(q);
         useAbility(world, q, p.kind, p.tgt);

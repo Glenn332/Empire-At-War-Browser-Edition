@@ -1,6 +1,6 @@
-import { retreatDestination } from './fleetretreat.js';
+import { retreatGround } from './fleetretreat.js';
 import { db, autoColors } from '../gamedata.js';
-import { snapshotGalaxy, enteredOrbit } from './galaxy.js';
+import { snapshotGalaxy } from './galaxy.js';
 import { carriedCompany, companySpaceForm } from './invasion.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { destroyPlanet } from './planetdestruction.js';
@@ -8,7 +8,6 @@ import { StoryFlags } from './storyflags.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { missionResult } from './galacticcorruption.js';
 import { defeatHeroStory } from './galacticbattleevents.js';
-import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
@@ -76,13 +75,15 @@ export function linkedTacticalSetup(game, request) {
   const add = (gid, record, owner, kind) => {
     participants.set(gid, { record, owner, kind });
     const company = carriedCompany(record),
-      form = space && company && companySpaceForm(company);
+      form = space && company && companySpaceForm(company),
+      missionHero = space && company && key(company.name) === key(request.hero);
     return {
       gid,
       type: (form || (space ? record.type : company || record.type)).name,
       // a hero who rides the ship (Tyber Zann in his shuttle) comes along as its passenger, as in a galactic battle
-      ...(form || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
+      ...(form || missionHero || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
       markerId: record.markerId ?? -1,
+      ...(request.invasionIds?.includes(gid) ? { lead: true } : {}),
       pathfinder: !!record.pathfinder
     };
   };
@@ -279,27 +280,6 @@ function refundType(game, type, owner) {
     adjust = game.ai?.controllers?.get(key(owner))?.adjustment?.credit ?? 1;
   if (amount > 0) adjustCredits(game.galaxy, owner, amount * adjust);
 }
-function retreatGround(game, p, owner, forced = false) {
-  const units = [];
-  for (const u of p.garrison)
-    if (!u.dead && u.owner === owner) {
-      const t = db.type(u.type.list('Company_Transport_Unit')[0]);
-      if (t) {
-        u.carries = u.type;
-        u.type = t;
-        units.push(u);
-      }
-    }
-  if (!units.length) return false;
-  p.garrison = p.garrison.filter(u => !units.includes(u));
-  const g = game.galaxy,
-    fleet = { owner, planet: p.index, units, path: [], dest: -1, leg: null, pos: null };
-  g.fleets.push(fleet);
-  enteredOrbit(p, owner, units);
-  const dest = retreatDestination(g, p, owner, true, forced);
-  if (dest !== p) orderMove(g, fleet, dest.index, null, 0, { free: true });
-  return true;
-}
 export function finishLinkedTactical(game, session, result) {
   const g = game.galaxy,
     request = session.request,
@@ -461,7 +441,7 @@ export function linkedParent(game) {
 }
 export function recordMissionLost(game, winner) {
   if (linkedParent(game) || !game.setup?.campaign) return;
-  const human = game.human?.factionName ?? game.factions?.[game.me],
+  const human = game.setup.campaign.missionPlayer ?? game.human?.factionName ?? game.factions?.[game.me],
     name = game.setup.tacticalStoryPlot || game.setup.campaign.storyPlots?.at(-1)?.name;
   if (!name || String(winner).toUpperCase() === String(human).toUpperCase()) return;
   (game.storyDelayed ||= []).push({ type: 'STORY_MISSION_LOST', name });

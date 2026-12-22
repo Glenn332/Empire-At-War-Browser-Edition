@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Audio } from '../public/js/audio.js';
 import { OrbitMaps } from '../public/js/game/orbitmaps.js';
 import { OrbitLink } from '../public/js/game/orbitlink.js';
 import { Shooter } from '../public/js/game/shooter.js';
@@ -42,7 +43,22 @@ const link = Object.assign(Object.create(OrbitLink.prototype), {
 });
 land.link = space.orbitLink = link;
 land.input();
+game.audio = new Audio();
+game.audio.setMasterVolume(0.6);
+link.space.audio = new Audio();
+link.space.audio.setMasterVolume(0.35);
+let resumes = 0;
+window.AudioContext = class {
+  state = 'suspended';
+  createGain() { return { gain: {}, connect() {} }; }
+  resume() { resumes++; this.state = 'running'; }
+};
+link.muteSpace(true);
+assert.equal(link.space.audio.masterVolume, 0);
 link.goSpace();
+assert.equal(resumes, 1, 'entering space from land starts sound before any input in the space frame');
+assert.equal(link.space.audio.master.gain.value, 0.35);
+assert.equal(game.audio.masterVolume, 0);
 space.lockPointer();
 assert.equal(space.locks, true);
 listeners.get('mousemove')({ movementX: 9, movementY: -1, stopImmediatePropagation() {} });
@@ -52,11 +68,16 @@ land.lock();
 space.me.leftSpace = true;
 space.leave();
 link.goSurface();
+assert.equal(link.space.audio.master.gain.value, 0);
+assert.equal(game.audio.masterVolume, 0.6);
+link.space.audio.ctx.state = 'suspended';
 assert.equal(document.pointerLockElement, canvas);
 assert.equal(land.spaceMouse, null);
 assert.equal(space.locks, false);
 land.state = 'deploy';
 link.goSpace(true);
+assert.equal(resumes, 2);
+assert.equal(link.space.audio.master.gain.value, 0.35);
 space.me = {};
 space.state = 'fly';
 space.lockPointer();

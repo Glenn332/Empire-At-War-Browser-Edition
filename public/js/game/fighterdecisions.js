@@ -179,7 +179,7 @@ export class FighterDecisions {
         f[fr + DF.ACCEL] = u.accel === undefined ? NaN : u.accel;
         f[fr + DF.TYPE_MAX_SPEED] = k.maxSpeed;
         f[fr + DF.OVERRIDE_DECEL] = k.overrideDecel;
-        f[fr + DF.GZ_BASE] = k.layerZ + 35 + (s.stacked ? u.slot.z : (u.id * 37) % 50);
+        f[fr + DF.GZ_BASE] = s.flightHeight ?? (k.layerZ + 35 + (s.stacked ? u.slot.z : (u.id * 37) % 50));
         f[fr + DF.FIRE_IDLE] = (u.fireIdle ??= t.bool('Can_Fighter_Fire_When_Idle')) ? 1 : 0;
         row++;
       }

@@ -9,6 +9,8 @@ const files = {
   MAIN: `
 local Lib = require("Lib")
 local step = 10
+local message = {name = "Story", event = "Research"}
+function FirstField() return (next(message)) end
 function Worker()
   local n = 0
   while true do n = n + step; coroutine.yield(Lib.twice(n)) end
@@ -52,8 +54,16 @@ assert.ok(protos.length >= 4, 'the save holds the functions of both chunks');
   const envB = B.persist.newRef(r.value(envEnc));
   const co = { co: r.value(coEnc).value, ref: B.persist.newRef(r.value(coEnc)), started: true };
   assert.deepEqual([A.vm.resume(t).value, B.vm.resume(co).value], [60, 60], 'the coroutine continues the same');
+  assert.equal(B.vm.call(envB, 'FirstField').value, A.vm.call(env, 'FirstField').value, 'script messages keep their field order');
   const add = B.vm.call(envB, 'Make');
   assert.ok(add.ok);
+}
+
+// The same library may already be loaded under another spelling on the joining machine.
+{
+  const guest = machine();
+  guest.vm.compile(files.LIB, 'lib');
+  assert.doesNotThrow(() => guest.persist.restore(structuredClone(data)));
 }
 
 const refused = (change, why, what) => {

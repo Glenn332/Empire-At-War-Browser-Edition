@@ -3798,7 +3798,7 @@ export class SpaceShooter {
         const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, damage: g.damage, mult: 1 / RAPID });
         if (ok !== false) {
           this.stats.shots++;
-          if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
+          if (g.sfx) w.audio.playPilotShot(g.sfx, P);
           const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
             S = sizeOf(u);
           this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
@@ -3838,7 +3838,7 @@ export class SpaceShooter {
       this.stats.shots++;
       this.ammo--;
       this.ammoT = 0;
-      if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
+      if (g.sfx) w.audio.playPilotShot(g.sfx, P);
     }
   }
 

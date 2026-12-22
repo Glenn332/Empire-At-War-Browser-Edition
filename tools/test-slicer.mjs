@@ -216,7 +216,10 @@ if (mod < 0) {
   game.mouse = {};
   game.keys = new Set();
   let selected;
+  const events = [];
+  game.story.generic = name => events.push(name);
   game.executeSliceChoice = (actor, planet, row) => {
+    assert.deepEqual(events, ['slice_dialog', 'slice']);
     selected = row;
   };
   const panel = new TestPanel(game, { comps, origins, shell, textures: new Map(), materials: new Map() });
@@ -228,6 +231,7 @@ if (mod < 0) {
   assert(panel.lines.length && panel.lines.every(line => Number.isFinite(parseFloat(line.style.top))));
   assert.equal(panel.slots.filter(slot => !slot.el.hidden).length, 3);
   panel.slots[2].el.onclick();
+  assert.deepEqual(events, ['slice_dialog']);
   assert(panel.open);
   panel.slots[1].el.onclick();
   assert.equal(selected, choices[1]);
@@ -235,6 +239,7 @@ if (mod < 0) {
   assert(panel.show({ actor, planet, rows: pool.map(type => ({ type, cost: 1, chance: 1 })) }));
   assert.equal(panel.slots.filter(slot => !slot.el.hidden).length, Math.min(pool.length, panel.slots.length));
   panel.closeButton.onclick();
+  assert.deepEqual(events, ['slice_dialog', 'slice', 'slice_dialog']);
   assert(!panel.open);
 }
 console.log('ok', hero.name, owner, 'against', enemy, pool.length, 'in the pool');

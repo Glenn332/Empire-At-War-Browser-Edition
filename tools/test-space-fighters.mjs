@@ -118,6 +118,42 @@ function battle(seed, fx = nothing) {
   return { w, empire, rebel, run };
 }
 
+// A single fighter and a ship can both receive movement orders from their own scripts while neutral.
+{
+  const { ScriptHost } = await import('../public/js/game/scripts.js');
+  const { UI, unitIcon } = await import('../public/js/game/ui.js');
+  const { ObjType } = await import('../public/js/gamedata.js');
+  const { w: world, run, empire } = battle(41);
+  const scripts = await ScriptHost.create({ world, map, setup: {}, ais: [] });
+  const ship = world.spawn(T('Corellian_Corvette'), world.neutral, 0, 0);
+  const flight = world.spawn(T('TIE_Bomber'), world.neutral, 0, 800);
+  const squadron = world.spawn(T('TIE_Fighter_Squadron'), empire, -3000, 0);
+  assert.equal(unitIcon(flight), false);
+  assert.equal(unitIcon(squadron), true);
+  const overlay = Object.create(UI.prototype);
+  assert.equal(overlay.iconAt(flight), flight.fighters[0]);
+  const freighter = new ObjType('Freighter', 'Transport');
+  freighter.props.set('is_generic_hero', ['Yes']);
+  freighter.props.set('show_hero_head', ['No']);
+  assert.equal(unitIcon({ type: freighter }), false);
+  for (const flag of ['is_named_hero', 'show_hero_head']) {
+    const hero = new ObjType('SpaceUnit', 'Hero');
+    hero.props.set(flag, ['Yes']);
+    assert.equal(unitIcon({ type: hero }), true);
+  }
+  run(1);
+  for (const entity of [ship, flight]) {
+    assert.equal(entity.x, 0);
+    scripts.wrap(entity).Move_To(scripts.pos(1500, entity.y));
+  }
+  run(5);
+  for (const entity of [ship, flight]) {
+    assert.ok(entity.x > 50, entity.type.name + ' follows Move_To');
+    assert.equal(entity.player, world.neutral);
+    assert.ok(!entity.target);
+  }
+}
+
 function firingPass(name) {
   const { w: world, empire, rebel } = battle(31);
   const fighter = world.spawn(T(name), empire, 0, 0).fighters[0];
@@ -324,6 +360,25 @@ if (station) {
   near(u.pitch, Math.PI - p - F.lift / 30, F.lift / 30 + 1e-9, 'the loop ends one frame of lift past the top, then steers level');
   assert(u.pitch < Math.PI - p, 'below the plain mirror of the top');
   near(Math.abs(u.heading), Math.PI, 1e-9, 'facing back');
+}
+
+{
+  const { SpaceShooter } = await import('../public/js/game/spaceshooter.js');
+  const { w: world, empire } = battle(2);
+  const fighter = world.spawn(T('TIE_Fighter_Squadron'), empire, 0, 0).fighters[0];
+  fighter.z = 2400;
+  const shots = [];
+  world.audio = { playPilotShot(name, muzzle) { shots.push({ name, height: muzzle.z }); } };
+  world.launch = () => true;
+  const pilot = Object.assign(Object.create(SpaceShooter.prototype), {
+    world, me: fighter, ctl: { fire: true }, energy: 1, stats: { shots: 0 }, cam: { shake: 0 },
+    q: new THREE.Quaternion(), r: {}
+  });
+  pilot.buildGuns();
+  pilot.fighterGuns(fighter, DT);
+  assert.ok(shots.length, 'a piloted fighter plays its laser sound');
+  assert.equal(shots[0].name, fighter.type.str('SFXEvent_Fire'));
+  assert.ok(Math.abs(shots[0].height - fighter.z) < 100, 'the sound starts at flight altitude');
 }
 
 console.log('space fighters: ok');

@@ -2,6 +2,11 @@ import { ChunkReader, fetchBinary, fetchHead, findFiles } from './vfs.js';
 import { db } from './gamedata.js';
 import { loadTextureCanvas, decodeTGA } from './dds.js';
 
+// The map can reserve squads for patrols and other scripted orders. Prevent_AI_Usage can change this later.
+export function applyMapAI(unit, placement) {
+  if (placement?.allowAI === false && unit.scriptNoAI === undefined) unit.noAI = unit.scriptNoAI = true;
+}
+
 export function parseMapMarkerHeader(buffer) {
   const r = new ChunkReader(buffer),
     markers = [];
@@ -249,11 +254,14 @@ function parseEnvironment(r, c) {
 // the passability flag the land game reads as impassable (TERRAIN.IMPASSABLE)
 const OUTSIDE_MAP = 256;
 
+const mapTerrains = ['Temperate', 'Arctic', 'Desert', 'Forest', 'Swamp', 'Volcanic', 'Urban', 'Space'];
+
 export function parseTED(buffer) {
   const r = new ChunkReader(buffer);
   const map = {
     textId: '',
     planet: '',
+    terrainType: mapTerrains[0],
     objects: [],
     environment: null,
     terrain: null,
@@ -266,7 +274,8 @@ export function parseTED(buffer) {
     for (const c of r.chunks(start, end)) {
       if (depth === 0 && c.type === 0 && !c.container) {
         for (const k of r.minis(c)) {
-          if (k.type === 8) map.textId = utf16(r, k.start, k.size);
+          if (k.type === 6 && k.size === 4) map.terrainType = mapTerrains[r.dv.getUint32(k.start, true)] ?? mapTerrains[0];
+          else if (k.type === 8) map.textId = utf16(r, k.start, k.size);
           else if (k.type === 9) map.planet = utf16(r, k.start, k.size);
         }
       } else if (c.type === 0x103 && !c.container) {
@@ -501,6 +510,8 @@ function parseObject(r, c) {
         else if (k.type === 3) o.health = r.f32(k.start);
         else if (k.type === 4) o.pos = r.vec(k.start, 3);
         else if (k.type === 5) o.rot = r.vec(k.start, 3);
+        else if (k.type === 40 && k.size) o.allowAI = r.dv.getUint8(k.start) !== 0;
+        else if (k.type === 41 && k.size) o.garrisonSpawn = r.dv.getUint8(k.start) !== 0;
       }
       o.type = db.typesByCrc.get(o.crc) || null;
       return o.type ? o : null;

@@ -1,3 +1,5 @@
+import { CarrierPreview } from './carrierpreview.js';
+import { battleEra, eraSelector } from './battleera.js';
 import { helloRefusal } from './mathcheck.js';
 import { db, factionColor } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
@@ -13,8 +15,12 @@ import {
   INSTANT_BUDGET_MIN,
   INSTANT_BUDGET_MAX,
   CLASS_GROUPS,
+  shipsOf,
   instantRoster,
   armyCost,
+  fleetPick,
+  pickName,
+  pickEra,
   canAdd,
   randomArmy,
   entryPoints
@@ -70,11 +76,14 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const saved = load() || {};
   const st = {
     mapFile: maps.includes(saved.mapFile) || isDynamic(saved.mapFile) ? saved.mapFile : maps.find(m => /KUAT/i.test(m)) || maps[0],
+    battleEra: battleEra(saved.battleEra) || null,
+    carrierFighters: true,
     fog: typeof saved.fog === 'boolean' ? saved.fog : false,
     budget: Number.isFinite(saved.budget) ? clampBudget(saved.budget) : INSTANT_BUDGET,
     turn: Number.isFinite(saved.turn) ? saved.turn : Math.random() * Math.PI * 2
   };
-  const view = { filter: 'all', sel: 0 };
+  const carrierPreview = new CarrierPreview();
+  const view = { filter: 'all', sel: 0, unitEra: null };
   const fresh = (kind, team, faction, extra = {}) => ({
     kind,
     team,
@@ -91,12 +100,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     const roster = rosterOf(p),
       names = new Set(roster.map(r => r.name)),
       seen = new Set();
-    p.army = p.army.filter(n => typeof n === 'string' && names.has(n));
-    p.army = p.army.filter(n => {
-      if (!roster.find(x => x.name === n)?.hero) return true;
-      if (seen.has(n)) return false;
-      seen.add(n);
-      return true;
+    p.army = p.army.flatMap(pick => {
+      const name = pickName(pick);
+      if (!names.has(name) || seen.has(name)) return [];
+      if (roster.find(entry => entry.name === name)?.hero) seen.add(name);
+      return [fleetPick(name, pickEra(pick) || null)];
     });
     while (armyCost(roster, p.army) > p.budget) p.army.pop();
   };
@@ -126,7 +134,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         team: i === 0 && p.team === SPECTATOR_TEAM ? SPECTATOR_TEAM : Math.max(0, Math.min(INSTANT_MAX_TEAMS - 1, p.team | 0)),
         faction: factions.includes(p.faction) ? p.faction : factions[0],
         budget: clampBudget(p.budget ?? st.budget),
-        army: Array.isArray(p.army) ? p.army.filter(n => typeof n === 'string') : [],
+        army: Array.isArray(p.army) ? p.army : [],
         color: typeof p.color === 'string' ? p.color : null
       }));
     if (players.length < 2) {
@@ -185,6 +193,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     store({
       mapFile: st.mapFile,
       fog: st.fog,
+      battleEra: st.battleEra,
       budget: st.budget,
       turn: st.turn,
       players: players.map(({ kind, team, faction, budget, army, color }) => ({ kind, team, faction, budget, army, color }))
@@ -393,7 +402,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   meter.append(meterFill, meterText);
   const chips = el('div', 'ib-chips');
   const catalog = el('div', 'ib-list ib-catalog');
-  armyCol.append(armyHead, meter, chips, catalog);
+  const nextEra = eraSelector('ib-select', view.unitEra, value => {
+    view.unitEra = value;
+    carrierPreview.refresh?.();
+  }, 'instant');
+  armyCol.append(armyHead, meter, nextEra, chips, catalog);
 
   const mapHead = el('div', 'ib-colhead');
   mapHead.append(el('h2', '', 'Battlefield'));
@@ -402,6 +415,17 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const previewMarks = el('div', 'ib-preview-marks');
   preview.append(previewImg, previewMarks);
   const mapName = el('div', 'ib-mapname');
+  const era = eraSelector('ib-select', st.battleEra, value => {
+    st.battleEra = value;
+    changed(null, true);
+  });
+  era.disabled = !host;
+  const launches = button('', () => {
+    st.carrierFighters = !st.carrierFighters;
+    changed(null, true);
+  });
+  launches.disabled = !host;
+  launches.title = 'Turn off automatic fighter and bomber launches for all teams. You can still add squadrons to fleets.';
   const mapOpts = el('div', 'ib-tools ib-mapopts');
   const fogBtn = button('', () => {
     st.fog = !st.fog;
@@ -442,8 +466,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   });
   dynOpts.append(...sizeBtns);
   const mapList = el('div', 'ib-list ib-maplist');
-  mapCol.append(mapHead, preview, mapName, mapOpts, dynOpts, seeds.el, mapList);
+  mapCol.append(mapHead, preview, mapName, mapOpts, era, launches, dynOpts, seeds.el, mapList);
   const drawOpts = () => {
+    era.value = st.battleEra ?? '';
+    launches.textContent = st.carrierFighters ? 'Carrier fighters: On' : 'Carrier fighters: Off';
+    launches.classList.toggle('on', st.carrierFighters);
     fogBtn.textContent = st.fog ? 'Fog of War: On' : 'Fog of War: Off';
     fogBtn.classList.toggle('on', st.fog);
     hotBtn.textContent = st.hotjoin ? 'Hot Join: On' : 'Hot Join: Off';
@@ -666,6 +693,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
 
   let armyKey = null;
   const drawArmy = () => {
+    carrierPreview.hide();
     view.sel = Math.max(0, Math.min(view.sel, players.length - 1));
     const p = players[view.sel],
       i = view.sel,
@@ -677,6 +705,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     armyKey = key;
     armyCol.style.setProperty('--pc', colorOf(p, i));
     armyCol.classList.toggle('watch', watching(p));
+    nextEra.hidden = watching(p) || !edit;
     if (watching(p)) {
       armyTitle.textContent = `${nameOf(p, i)} — Spectator`;
       rollOne.disabled = clearOne.disabled = true;
@@ -727,7 +756,8 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         group = g;
         catalog.appendChild(el('div', 'ib-group', g));
       }
-      const n = p.army.filter(x => x === r.name).length;
+      const picks = p.army.filter(pick => pickName(pick) === r.name);
+      const n = picks.length;
       const row = el('div', 'ib-unit' + (n ? ' has' : ''));
       const ic = el('div', 'ib-unit-icon');
       const url = iconUrl(r.icon);
@@ -737,11 +767,21 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         el('div', 'ib-unit-name', r.label),
         el('div', 'ib-unit-meta', `${money(r.cost)}${r.pop ? ` · pop ${r.pop}` : ''}${r.hero ? ' · unique' : ''}`)
       );
+      if (picks.some(pick => pickEra(pick) !== null)) {
+        const counts = new Map();
+        for (const pick of picks) {
+          const selected = pickEra(pick);
+          counts.set(selected, (counts.get(selected) || 0) + 1);
+        }
+        const summary = [...counts].map(([selected, count]) => (selected === null ? 'Default' : 'Era ' + selected) + ' × ' + count);
+        info.appendChild(el('div', 'ib-unit-meta', summary.join(' · ')));
+      }
       const count = el('div', 'ib-count', n ? String(n) : '');
       const remove = (e = null) => {
         let gone = 0;
         for (let k = e?.shiftKey ? 5 : 1; k > 0; k--) {
-          const at = p.army.lastIndexOf(r.name);
+          let at = p.army.findLastIndex(pick => pickName(pick) === r.name && pickEra(pick) === view.unitEra);
+          if (at < 0) at = p.army.findLastIndex(pick => pickName(pick) === r.name);
           if (at < 0) break;
           p.army.splice(at, 1);
           gone++;
@@ -760,6 +800,13 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
             ? 'Heroes are unique'
             : 'Not enough budget left'
           : 'Click to add · right-click to remove · hold Shift for 5 at a time';
+      carrierPreview.bind(row, () => ({
+        label: r.label,
+        ships: shipsOf(r.type),
+        player: { factionName: p.faction, techLevel: 1 },
+        era: view.unitEra ?? st.battleEra,
+        enabled: st.carrierFighters
+      }));
       row.onclick = e => {
         if (!plus.disabled) {
           sound('GUI_Button_Press_2_SFX');
@@ -776,10 +823,10 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     catalog.scrollTop = scroll;
     function add(r, times = 1) {
       let put = 0;
-      for (; put < times && canAdd(roster, p.army, p.budget, r); put++) p.army.push(r.name);
+      for (; put < times && canAdd(roster, p.army, p.budget, r); put++) p.army.push(fleetPick(r.name, view.unitEra));
       if (!put) return;
       const order = new Map(roster.map((x, k) => [x.name, k]));
-      p.army.sort((a, b) => order.get(a) - order.get(b));
+      p.army.sort((left, right) => order.get(pickName(left)) - order.get(pickName(right)));
       changed(p);
     }
   };
@@ -911,6 +958,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     }
   };
   function close(started, why = null) {
+    carrierPreview.dispose();
     if (ended) return;
     ended = true;
     removeEventListener('keydown', onKey, true);
@@ -972,6 +1020,8 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       credits: 0,
       popCap: 0,
       fog: st.fog,
+      battleEra: st.battleEra,
+      carrierFighters: st.carrierFighters,
       teamFactions,
       players: fleets.map(({ p, color }) =>
         p.kind === 'you'

@@ -1,3 +1,5 @@
+import { applyEraGlobals, unitGlobal } from './battleera.js';
+import { isFighterFlight } from './sim.js';
 import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -65,7 +67,11 @@ export class ScriptHost {
     const files = await simulationFiles('SCRIPTS\\\\.*\\.LUA$');
     if (!files.length) return null;
     const fengari = await loadFengari().catch(() => null);
-    return fengari ? new ScriptHost(game, fengari, files) : null;
+    if (!fengari) return null;
+    const host = new ScriptHost(game, fengari, files);
+    const mixed = game.setup?.sandbox || game.setup?.instant || game.setup?.restore?.battle?.entities?.some(unit => unit.unitEra != null);
+    host.eraGovernments = await applyEraGlobals(host.values, game.setup?.battleEra, files, mixed);
+    return host;
   }
 
   constructor(game, fengari, files) {
@@ -487,10 +493,7 @@ export class ScriptHost {
     p.battlePlayer = player;
     this.wrapped.set(player, this.player(p));
     const playerType = player.id >= 0 && this.story?.controlFor?.(p.factionName);
-    if (playerType) {
-      player.aiPlayerType = playerType;
-      this.game.addComputerPlayer?.(player);
-    }
+    if (playerType) this.story.switchControl(p.factionName, playerType);
     return player;
   }
   absent(kind) {
@@ -526,7 +529,7 @@ export class ScriptHost {
       own = this.unitWrap(u),
       w = Object.assign({}, team);
     // Keep Get_Owner on the squad so individual proximity hits follow changes of side.
-    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Hull', 'Get_Health', 'Get_Bone_Position'])
+    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Hull', 'Get_Health', 'Get_Bone_Position', 'Play_Animation'])
       if (own[name]) w[name] = own[name];
     w.Get_Parent_Object = () => team;
     w.__soldier = u;
@@ -570,8 +573,10 @@ export class ScriptHost {
   }
   at(v) {
     if (v && v.__force) return this.plans.at(v);
-    const e = this.of(v);
-    return e ? { x: e.x, y: e.y, z: e.z || 0 } : v && v.__pos ? v : null;
+    const e = v?.__soldier || this.of(v);
+    if (!e) return v && v.__pos ? v : null;
+    const center = this.land && e.box?.path && !e.ext ? e.box : e;
+    return { x: center.x, y: center.y, z: e.z ?? e.fighters?.[0]?.z ?? 0 };
   }
   pos(x, y, z = 0, name = 'Position') {
     return {
@@ -815,7 +820,10 @@ export class ScriptHost {
       Get_Owner: () => self.player(self.owner(e)),
       Get_Type: () => self.type(e.scriptType || e.type),
       Get_Game_Scoring_Type: () => self.type(e.type),
-      Get_Position: () => self.pos(e.x, e.y, e.z || 0),
+      Get_Position: () => {
+        const position = self.at(obj);
+        return self.pos(position.x, position.y, position.z);
+      },
       Get_Bone_Position: name => {
         const u = e.members?.[0] || lead(e) || e,
           inst = u && (u.inst || u.model),
@@ -1183,7 +1191,14 @@ export class ScriptHost {
         whenFormed(() => {
           for (const u of members()) u.noGarrison = on === false;
         }),
-      Is_Selectable: () => e.selectable !== false,
+      Is_Selectable: () => {
+        if (gone(e)) return null;
+        if (e.selectable !== undefined) return e.selectable;
+        const selectable = type => self.land
+          ? /\bSELECTABLE\b/i.test(type?.str?.('Behavior') + ' ' + type?.str?.('LandBehavior'))
+          : type?.behaviors?.().has('SELECTABLE');
+        return !!(selectable(e.type) || e.members?.some(member => !member.dead && selectable(member.type)));
+      },
       Is_In_Nebula: () => members().some(u => u.inNebula),
       Is_In_Asteroid_Field: () => members().some(u => u.inAsteroids),
       Is_In_Ion_Storm: () => members().some(u => u.inIon),
@@ -1196,11 +1211,13 @@ export class ScriptHost {
         return e.forming && e.expected > n ? e.expected : n;
       },
       Override_Max_Speed: v => {
+        if (self.land && e.overrideTeamSpeed?.(+v)) return;
         for (const u of self.land && e.members?.length ? e.members : members()) {
           const k = 'maxSpeed' in u ? 'maxSpeed' : 'speed',
             b = k === 'maxSpeed' ? 'baseMaxSpeed' : 'baseSpeed';
           u[b] ??= u[k];
-          u[k] = +v > 0 ? +v * 30 * (self.land ? db.constants.num('Object_Max_Speed_Multiplier_Land', 1) : 1) : u[b];
+          const multiplier = db.constants.num(self.land ? 'Object_Max_Speed_Multiplier_Land' : 'Object_Max_Speed_Multiplier_Space', 1);
+          u[k] = +v > 0 ? +v * 30 * multiplier : u[b];
         }
       },
       Teleport: o => {
@@ -1263,17 +1280,7 @@ export class ScriptHost {
           } catch {}
       },
       Cinematic_Hyperspace_In: frames => {
-        w.startHyperspace(e);
-        // The engine's hyperspace-in suspends the ship's locomotor for the jump and resumes it on arrival, so a
-        // ship a script froze with Suspend_Locomotor(true) before the jump can move again afterwards (Kuat's intro
-        // brings the Sundered Heart in this way and only unfreezes it on its skip path).
-        for (const u of members()) {
-          u.scriptHidden = false;
-          if (u.hyper) {
-            u.hyper.f = Math.max(0, 25 - (+frames || 0));
-            u.hyper.resumes = true;
-          }
-        }
+        if (!self.land && Number.isFinite(frames)) w.startHyperspace(e, frames);
       },
       Cancel_Hyperspace: () => {
         for (const u of members())
@@ -1716,7 +1723,10 @@ export class ScriptHost {
     vm.global('GlobalValue', {
       __wrap: true,
       __name: 'GlobalValue',
-      Get: k => this.values.get(String(k)),
+      Get: key => {
+        const unit = this.current?.e;
+        return unitGlobal(this.values, this.eraGovernments, unit?.unitEra ?? unit?.squad?.unitEra, String(key));
+      },
       Set: (k, v) => {
         this.values.set(String(k), v);
       }
@@ -1732,9 +1742,9 @@ export class ScriptHost {
       const n = String(name || '').toUpperCase();
       if (n === 'LOCAL') return this.player(localPlayer());
       if (n === 'NEUTRAL') return this.player(w.neutral);
-      if (n === 'HOSTILE' && w.hostile) return this.player(w.hostile);
       return this.player(
-        w.players.find(p => p.factionName.toUpperCase() === n) ||
+        w.players.find(player => player.factionName.toUpperCase() === n) ||
+          (n === 'HOSTILE' && w.hostile) ||
           this.campaignPlayer(n) ||
           this.game.scriptPlayer?.(n) ||
           (n === 'HOSTILE' ? w.neutral : null)
@@ -1864,6 +1874,10 @@ export class ScriptHost {
         vm.push(undefined, L);
         return 1;
       }
+      if (this.game.reinforceAt) {
+        vm.push(this.game.reinforceAt(t, p, at, vm.get(5, L) !== false), L);
+        return 1;
+      }
       // The engine hands back a blocking status, not the unit: IsFinished() turns true once the unit has come in
       // (out of hyperspace, or formed up on land) and Result() is the table of what arrived. PGSpawnUnits'
       // ReinforceList and BlockOnCommand wait on it, and only then run the mission's callback.
@@ -1908,6 +1922,28 @@ export class ScriptHost {
     };
     fromPool.__raw = true;
     vm.global('Spawn_From_Reinforcement_Pool', fromPool);
+    if (!this.land && this.game.setup?.sandbox) {
+      // Wait inside the launching script so a paused flight keeps its reserve and
+      // the caller still receives a real squadron when launches resume.
+      vm.global('__flightPaused', name => {
+        if (w.carrierFighters || !this.current?.e) return false;
+        const type = typeOf(name);
+        return !!type && isFighterFlight(type);
+      });
+      vm.exec(
+        `local function gateLaunch(spawn)
+          return function(unitType, ...)
+            while __flightPaused(unitType) and coroutine.isyieldable() do coroutine.yield() end
+            return spawn(unitType, ...)
+          end
+        end
+        Spawn_Unit = gateLaunch(Spawn_Unit)
+        Create_Generic_Object = gateLaunch(Create_Generic_Object)
+        Reinforce_Unit = gateLaunch(Reinforce_Unit)
+        Spawn_From_Reinforcement_Pool = gateLaunch(Spawn_From_Reinforcement_Pool)`,
+        'sandbox launches'
+      );
+    }
     vm.global('Do_End_Cinematic_Cleanup', () => {
       const local = localPlayer() || w.viewer;
       for (const e of [...w.selectables()]) {
@@ -1933,8 +1969,7 @@ export class ScriptHost {
       }
       return best;
     };
-    // Same answer as the walk over world.selectables() above (squadrons first, then single units in
-    // world order, the first of equal distances kept), with the units found through the unit grid.
+    // Squadrons win ties. Scripts can also find UNIT_AI mission objects without SELECTABLE.
     const nearestInSpace = (from, pred) => {
       let best = null,
         bestDistance = 1e18;
@@ -1946,7 +1981,12 @@ export class ScriptHost {
           best = squad;
         }
       }
-      const unit = w.nearestUnit(from, u => !u.squad && u.selectable && !(u.isPad && u.padChild) && pred(u));
+      const unit = w.nearestUnit(from, candidate =>
+        !candidate.squad &&
+        !candidate.isPad &&
+        (candidate.selectable || (candidate.type.behaviors().has('UNIT_AI') && candidate.type.categories().size > 0)) &&
+        pred(candidate)
+      );
       return unit && dist(unit, from) < bestDistance ? unit : best;
     };
     const worth = u => {
@@ -2000,12 +2040,14 @@ export class ScriptHost {
       __name: 'FogOfWar',
       __missing: this.absent('FogOfWar'),
       Reveal_All: player => {
-        const p = playerOf(player);
-        if (!p) return undefined;
-        const r = { team: p.team, pl: p, x: 0, y: 0, r: 1e7, until: Infinity, by: this.current, env: this.current && this.current.env };
-        w.reveals.push(r);
-        w.applyReveal?.(r);
-        return this.revealWrap(r);
+        const target = playerOf(player);
+        if (!target || target.absent) return;
+        // A service can fill the same player fog buffer every tick.
+        if (w.reveals.some(reveal => reveal.playerOnly === target.id)) return;
+        w.reveals.push({
+          playerOnly: target.id, team: target.team, pl: target, x: 0, y: 0, r: 1e7,
+          until: Infinity, by: this.current, env: this.current?.env
+        });
       },
       Temporary_Reveal: (player, where, radius) => {
         const p = playerOf(player),
@@ -2390,7 +2432,8 @@ export class ScriptHost {
   }
 
   freeStore(player, name, units, ai = null) {
-    const had = this.instances.find(i => i.fs && i.player === player);
+    if (!this.land && ai && this.game.ais && !this.game.ais.includes(ai)) return;
+    const had = this.instances.find(instance => instance.fs && instance.player === player && instance.state !== 'over');
     if (!name || (had && !had.restored)) return;
     const inst = had || {
       global: true,
@@ -2470,8 +2513,11 @@ export class ScriptHost {
   attach() {
     const w = this.world;
     for (const e of [...w.units, ...(w.squads || []), ...scriptMarkers(w)]) {
-      if (e.scripted || e.dead) continue;
+      // A land company can appear in Spawn_Unit before its members determine each squad's Lua_Script.
+      if (e.scripted || e.dead || (this.land && e.forming)) continue;
       e.scripted = true;
+      // The flight of a standalone fighter already runs its script and owns its movement orders.
+      if (!this.land && e.isFighter && e.squad?.type === e.type) continue;
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');
       if (!name || this.inert.has(type)) continue;
@@ -2696,7 +2742,11 @@ export class ScriptHost {
     const take = o => {
       if (o === centre || gone(o) || (prox.who && o.player !== prox.who)) return;
       if (this.land && o.members?.length && !o.mapMarker && o.members.some(u => this.isSoldier(u))) {
-        for (const u of o.members) if (!u.dead && u !== centre && inBox(u)) hits.push(u);
+        for (const member of o.members) {
+          if (member.dead || member === centre || !inBox(member)) continue;
+          // A solo unit running its own script is already represented by the team in Find_First_Object.
+          hits.push(o.members.length === 1 && o.scriptType === member.type ? o : member);
+        }
         return;
       }
       if (inBox(o)) hits.push(o);
@@ -2919,7 +2969,9 @@ export class ScriptHost {
           if (inst.state === 'run' && inst.services < 2) left++;
         }
       }
-      if (!left || performance.now() - t0 > ms) break;
+      // A company can finish its opening steps while its vehicles are still loading.
+      // Their own scripts may deploy the infantry on the next pass.
+      if ((!left && !w.spawnsPending) || performance.now() - t0 > ms) break;
       await new Promise(r => setTimeout(r, 20));
     }
   }

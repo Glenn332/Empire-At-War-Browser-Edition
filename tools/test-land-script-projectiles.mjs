@@ -156,6 +156,57 @@ const environment = host.vm.environment({ owner: host.player(world.sidePlayers[1
 function runLua(source) {
   assert.equal(host.vm.run(source, 'projectile-test', environment), null);
 }
+// Dathomir assigns its Rancors to a map side named Hostile.
+{
+  const fallback = { id: -2, factionName: 'Hostile' };
+  const previous = world.hostilePlayer;
+  world.hostilePlayer = fallback;
+  assert.equal(host.findPlayer('Hostile').__player, fallback);
+  const owner = world.sidePlayers[1];
+  const faction = owner.factionName;
+  owner.factionName = 'Hostile';
+  runLua('assert(Find_Player("Hostile") == owner, "use the side that owns the Rancors")');
+  owner.factionName = faction;
+  world.hostilePlayer = previous;
+}
+// The first crate destroys itself after releasing a droid.
+{
+  const { TacticalMarker } = await import('../public/js/game/tacticalobjects.js');
+  const hypori = await loadMap('UM04_Visions_Of_The_Past.ted');
+  const crate = hypori.objects.find(object => object.hint === 'firstdroid');
+  const marker = new TacticalMarker(crate, () => world.sidePlayers[1]);
+  const group = new THREE.Group();
+  world.scene.add(group);
+  marker.members = [{ grp: group, type: crate.type }];
+  marker.prop = { grp: group };
+  host.vm.set(environment, 'crate', host.wrap(marker));
+  runLua('crate.Take_Damage(1) assert(crate.Is_Valid()) crate.Take_Damage(10000) assert(not crate.Is_Valid())');
+  assert.equal(group.parent, null);
+
+  const factory = new LandWorld(hypori, new THREE.Scene());
+  const { loadALO } = await import('../public/js/alo.js');
+  const walls = hypori.objects.filter(object => object.type.name === 'Prop_Urban_Wall_A');
+  assert(walls.length);
+  const model = await loadALO(walls[0].type.str('Land_Model_Name'));
+  assert(model);
+  for (const wall of walls) assert.equal(factory.blockObstacle(wall, model), 0);
+  const entrance = hypori.objects.find(object => object.hint === 'droidworksloc');
+  assert(factory.route(3600, 1420, ...entrance.pos.slice(0, 2), 1)?.length, 'the raised walkway leads to the Droid Works');
+}
+// A solo hero with a personal script must match the object the mission found at startup.
+{
+  const company = db.type('Urai_Fen_Team');
+  const team = new LandSquad(world, company, 1);
+  const hero = landUnit({ squad: team, type: db.type('Urai_Fen'), side: 1, x: 600, y: 600 });
+  team.members.push(hero);
+  world.squads.push(team);
+  bridge.view.refresh();
+  const hit = host.proximityHits({ of: squad, range: 100 }).find(target => target === hero || target === team);
+  assert(hit);
+  host.vm.set(environment, 'trigger', host.wrap(hit));
+  runLua('assert(Find_First_Object("Urai_Fen") == trigger, "the arrival must be recognized as the hero")');
+  world.squads.pop();
+}
 // A proximity callback receives the individual soldier. Its owner follows the squad.
 {
   const company = db.type('Rebel_Infantry_Squad');
@@ -169,6 +220,7 @@ function runLua(source) {
   const hits = host.proximityHits({ of: squad, range: 100 });
   assert(hits.includes(soldier));
   host.vm.set(environment, 'soldier', host.wrap(soldier));
+  runLua('assert(Find_First_Object(soldier.Get_Type().Get_Name()) == soldier, "proximity and named lookups agree")');
   runLua('assert(soldier.Get_Owner() == owner and soldier.Get_Parent_Object().Get_Owner() == owner)');
   runLua('local team = soldier.Get_Parent_Object() assert(team.Hull() < 0.5 and team.Hull() == team.Get_Hull())');
   soldier.health = 80;
@@ -318,4 +370,83 @@ assert.equal(jointShot.x, 15);
 const helperCompany = register('GroundCompany', 'Test_Helper_Company', { Company_Units: helper.name });
 const hiddenCompany = await world.spawn(helperCompany.name, 600, 600, 0, 1);
 assert(!bridge.commanders[1].mine().includes(hiddenCompany));
+{
+  const { tickAbilities } = await import('../public/js/game/landabilities.js');
+  const yard = new LandWorld(map, new THREE.Scene());
+  yard.fixed = true;
+  yard.factions = ['Empire', 'Underworld'];
+  yard.time = 1;
+  const barrels = [];
+  for (const [x, side] of [[600, 0], [660, 0], [720, 0], [610, 1]]) {
+    const squad = await yard.spawn('Exploding_Container', x, 600, 0, side);
+    barrels.push(squad.members[0]);
+  }
+  yard.hurt(barrels[0], 10000);
+  assert.ok(barrels[0].dead && !barrels[1].dead, 'the first barrel explodes before its neighbour');
+  for (let i = 0; i < 32; i++) {
+    yard.time += 1 / 30;
+    tickAbilities(yard, 1 / 30);
+  }
+  assert.ok(barrels[1].dead && barrels[2].dead, 'the blast propagates beyond the original radius');
+  assert.equal(barrels[3].health, barrels[3].maxHealth, 'the immune faction is spared');
+}
+// Dathomir reveals the quarters before the governor appears. Destroying
+// the building leaves the reveal at its original position.
+{
+  const dathomir = await loadMap('UM06_Dark_Ally.ted');
+  const battle = new LandWorld(dathomir, new THREE.Scene(), { factions: ['Underworld', 'Empire'] });
+  battle.fixed = true;
+  battle.time = 1;
+  battle.fowOn = true;
+  battle.sidePlayers = battle.factions.map((factionName, id) => ({ id, factionName, team: { id } }));
+  const mission = await LandScripts.create({ world: battle, factions: battle.factions, map: dathomir, setup: {} });
+  const marker = hint => dathomir.objects.find(object => object.hint === hint).pos;
+  const [houseX, houseY] = marker('governorquarters');
+  const [spawnX, spawnY] = marker('finale-governor-spawn');
+  const [silriX, silriY] = marker('finale-silrispot');
+  const house = await battle.spawn('UM06_Governors_Quarters', houseX, houseY, 0, 1);
+  const script = mission.host;
+  const scene = script.vm.environment({ owner: script.player(battle.sidePlayers[0]), house: script.wrap(house) });
+  assert.equal(script.vm.run('area = FogOfWar.Reveal(owner, house, 500, 500)', 'quarters', scene), null);
+  battle.hurt(house.members[0], 1000000);
+  assert.ok(!house.members.length || house.members[0].dead);
+  battle.teamSight();
+  const governor = await battle.spawn('Generic_Field_Commander_Empire', spawnX, spawnY, 0, 1);
+  const hidden = await battle.spawn('Generic_Field_Commander_Empire', spawnX - 1200, spawnY, 0, 1);
+  assert.equal(battle.sightOf(0, governor.members[0]), true, 'visible before any attack order');
+  assert.equal(battle.sightOf(0, hidden.members[0]), false, 'outside the reveal');
+  const silri = await battle.spawn('Silri_Team', silriX, silriY, 0, 0);
+  const [exitX, exitY] = marker('finale-governor-goto');
+  const officer = governor.members[0];
+  script.vm.set(scene, 'governor', script.wrap(governor));
+  script.vm.set(scene, 'silri', script.wrap(silri));
+  script.vm.set(scene, 'exit', script.pos(exitX, exitY, 0));
+  assert.equal(script.vm.run(`
+    governor.Prevent_All_Fire(true)
+    governor.Make_Invulnerable(true)
+    governor.Prevent_Opportunity_Fire(true)
+    silri.Attack_Target(governor)
+    governor.Move_To(exit)
+  `, 'governor', scene), null);
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(silri.foe === governor, 'Silri keeps her target');
+  for (let i = 0; i < 300 && Math.hypot(officer.x - exitX, officer.y - exitY) > 20; i++) battle.update(1 / 30);
+  assert.ok(Math.hypot(officer.x - exitX, officer.y - exitY) <= 20 && !officer.dead);
+  assert.equal(script.vm.run('governor.Make_Invulnerable(false)', 'governor', scene), null);
+  for (let i = 0; i < 900 && !officer.dead; i++) battle.update(1 / 30);
+  assert.ok(officer.dead, 'Silri finishes the encounter without a second order');
+  mission.cmd().attack([silri], hidden);
+  const destination = hidden.x;
+  hidden.members[0].x -= 300;
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(silri.foe === hidden && !silri.members[0].target, 'pursuit without firing through fog');
+  assert.equal(silri.pursuit.x, destination);
+  silri.members[0].x = destination + 40;
+  silri.members[0].y = hidden.y;
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(silri.foe === hidden);
+  silri.members[0].x -= 1;
+  battle.fight(silri.members[0], 1 / 30);
+  assert.ok(!silri.foe, 'give up within 40 of the last known position');
+}
 console.log('All ten land projectile categories, Lua lifetime, collision and sticky contacts passed.');

@@ -764,17 +764,23 @@ async function nativeList(parent, id, c) {
           set(first);
         }
       });
+    const revealRow = index => set(index < first ? index : index >= first + count ? index - count + 1 : first);
     const selectKey = key => {
       const i = items.findIndex(row => row.key === key);
       if (i < 0) return;
       selected = i;
       d._listSelectedIndex = i;
       visible.clear();
-      set(i < first ? i : i >= first + count ? i - count + 1 : first);
+      revealRow(i);
       pick(items[i]);
     };
     d._selectListRow = selectKey;
+    d._revealListRow = revealRow;
     return {
+      reveal(key) {
+        const index = items.findIndex(row => row.key === key);
+        if (d._listItems === items && index >= 0) d._revealListRow(index);
+      },
       selected: () => (d._listItems === items && d._listSelectedIndex >= 0 ? items[d._listSelectedIndex] || null : null),
       select(key) {
         if (d._listItems === items) d._selectListRow(key);
@@ -965,7 +971,6 @@ export async function openDialog(
       top: y / sy + 'px'
     });
   };
-  fit();
   // The screen changed shape under a stretched dialog: everything laid out across it is widened again by the change,
   // in layout rather than by a transform (which would paint it as a group and filter it again). The control records the
   // reflows read are widened in place; the text and frames are then laid out again by resize.
@@ -1000,6 +1005,7 @@ export async function openDialog(
     walk(el);
   };
   const apiRef = {};
+  fit();
   const resize = async () => {
     fit();
     if (!nativeFonts) {
@@ -1115,6 +1121,12 @@ export async function openDialog(
             lastColor = color;
             if (!f.bitmap) {
               styleText(d, f);
+              // A gradient only paints inside the control rectangle, which can be shorter than the title.
+              // Explicit text colours replace it and let the full line draw beyond that rectangle.
+              if (color) {
+                d.style.backgroundImage = 'none';
+                d.style.color = color;
+              }
               d.textContent = dialogStaticText(value);
               const ctx = document.createElement('canvas').getContext('2d');
               ctx.font = `${f.bold ? 'bold ' : ''}${f.px * f.metricScale}px ${f.family || 'Arial'}`;
@@ -1386,6 +1398,8 @@ export async function openDialog(
     }
     box(pane, 'dlg-pane-end', 0, Math.max(0, ...[...pane.children].map(n => parseFloat(n.style.top) + parseFloat(n.style.height) || 0)) + 6, 1, 1);
   }
+  // The viewport can change while the frame and control art load.
+  fit();
   parent.appendChild(veil);
   const api = {
     el,
@@ -1648,6 +1662,10 @@ export async function openDialog(
       });
       return {
         selected: () => cur,
+        reveal(key) {
+          const index = rows.findIndex(row => row.key === key);
+          els[index]?.scrollIntoView({ block: 'nearest' });
+        },
         select(key) {
           const i = rows.findIndex(x => x.key === key);
           if (i >= 0) els[i].click();

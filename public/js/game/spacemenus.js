@@ -435,13 +435,17 @@ function buildSettings(ss) {
   group('Battle');
   range('Enemy pilot skill', 0, 100, 10, () => Math.round((C.skill ?? 0.5) * 100), cfg('skill', 'optSpaceSkill', 100), v => (v <= 20 ? `Rookies ${v}%` : v >= 80 ? `Aces ${v}%` : `${v}%`));
   range('Fighters per side', 10, 150, 5, () => Math.round(+globalThis.spaceShooterCap || 50), global('spaceShooterCap', 'swr-space-cap', 'optSpaceCap'), v => String(v));
-  range('Frigates per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 4), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));
-  range('Capital ships per side', 0, 10, 1, () => Math.round(globalThis.spaceShooterCapitals ?? 2), global('spaceShooterCapitals', 'swr-space-capitals', 'optSpaceCapitals'), v => (v ? String(v) : 'Off'));
-  const setTickets = global('spaceShooterTickets', 'swr-space-tickets', 'optSpaceTickets');
-  range('Space tickets', 0, spaceTickets.length - 1, 1,
-    () => ticketPosition(spaceTickets, +globalThis.spaceShooterTickets || 1200),
-    index => setTickets(spaceTickets[index]), index => String(spaceTickets[index]));
-  body.appendChild(tag('ss-note')).append('Fighters and warships per side change the battle at once; tickets apply from the next battle. The same settings are in Options, Tweaks.');
+  if (ss.game.setup?.campaign) {
+    body.appendChild(tag('ss-note')).append('Fighters and bombers share this limit, including carrier launches. Larger ships use your fleet and tactical population cap.');
+  } else {
+    range('Frigates per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 4), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));
+    range('Capital ships per side', 0, 10, 1, () => Math.round(globalThis.spaceShooterCapitals ?? 2), global('spaceShooterCapitals', 'swr-space-capitals', 'optSpaceCapitals'), v => (v ? String(v) : 'Off'));
+    const setTickets = global('spaceShooterTickets', 'swr-space-tickets', 'optSpaceTickets');
+    range('Space tickets', 0, spaceTickets.length - 1, 1,
+      () => ticketPosition(spaceTickets, +globalThis.spaceShooterTickets || 1200),
+      index => setTickets(spaceTickets[index]), index => String(spaceTickets[index]));
+    body.appendChild(tag('ss-note')).append('Fighters and warships per side change the battle at once; tickets apply from the next battle. The same settings are in Options, Tweaks.');
+  }
   E.querySelector('.ss-btn').onclick = () => E.classList.add('hidden');
   for (const ev of ['mousedown', 'keydown', 'wheel']) E.addEventListener(ev, e => e.stopPropagation());
 }

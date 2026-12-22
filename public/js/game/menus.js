@@ -162,6 +162,7 @@ const TWEAK_PAGES = [
         title: 'Ground forces',
         settings: [
           { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: String },
+          { id: 'IDC_TWEAK_SHOOTER_VEHICLES', input: 'optShooterVehicles', label: 'Vehicles per side', min: 1, max: 31, step: 1, extraWidth: 36, show: value => value === 31 ? 'Unlimited' : String(value) },
           { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: value => `${(value / 10).toFixed(1)}x` },
           { id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }
         ]
@@ -191,8 +192,8 @@ const TWEAK_PAGES = [
         title: 'Fleets',
         settings: [
           { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: String },
-          { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
-          { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capital ships per side', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates (skirmish)', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
+          { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capitals (skirmish)', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
           { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
         ]
       },
@@ -305,10 +306,11 @@ function tweakPage(page, index) {
       settings.push(setting);
       const { id } = setting;
       if (setting.show) {
+        const extra = setting.extraWidth || 0;
         controls.push(
           { kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 220, h: 22 },
-          { kind: 'CONTROL', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 490, y: y + 2, w: 158, h: 20 },
-          { kind: 'RTEXT', id: id + '_VALUE', x: 654, y: y + 4, w: 66, h: 22 }
+          { kind: 'CONTROL', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 490, y: y + 2, w: 158 - extra, h: 20 },
+          { kind: 'RTEXT', id: id + '_VALUE', x: 654 - extra, y: y + 4, w: 66 + extra, h: 22 }
         );
       } else controls.push(checkBox(id, 265, y, 455, 23));
       y += 31;
@@ -373,7 +375,7 @@ export class Menus {
     if (!this.pauseHeld) return;
     this.pauseHeld = false;
     if (this.game.pauseGalactic) this.game.pauseGalactic(false);
-    else this.game.paused = this.wasPaused;
+    else if (!this.game.lock) this.game.paused = this.wasPaused;
     this.game.setUIPause?.('menu', false);
   }
 
@@ -826,7 +828,7 @@ export class Menus {
       down.classList.toggle('off', !on);
     };
     const write = async id => {
-      if (g.galactic && g.net) {
+      if (g.galactic && g.net && !g.net.lock?.campaignStream?.requestSave) {
         g.order({ c: 'save', name: name.value.trim(), slot: id });
         this.pop();
         return;
@@ -1153,7 +1155,8 @@ export class Menus {
   }
 
   async video() {
-    const controls = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG')?.controls,
+    const videoDialog = (await loadDialogs())?.dialogs.get('IDD_VIDEO_OPTIONS_DIALOG'),
+      controls = videoDialog?.controls,
       win = controls?.find(c => c.id === 'IDC_WINDOWED_MODE'),
       wide = controls?.find(c => c.id === 'IDC_WIDESCREEN'),
       vsync = inApp() ? await appVsync() : null;
@@ -1163,7 +1166,13 @@ export class Menus {
       ...(win ? [checkBox('IDC_RAW_MOUSE_INPUT', win.x, win.y + 44, win.w + 40, win.h)] : []),
       ...(vsync && wide ? [checkBox('IDC_APP_VSYNC', wide.x, wide.y + 22, wide.w, wide.h)] : [])
     ];
-    const dlg = await this.push('IDD_VIDEO_OPTIONS_DIALOG', extra.length ? { extra } : undefined);
+    const buttons = controls?.filter(control => ['IDC_OK', 'IDC_APPLY', 'IDC_CANCEL'].includes(control.id)) || [];
+    const gap = win ? Math.max(0, win.y + 44 + win.h + 16 - Math.min(...buttons.map(button => button.y))) : 0;
+    const dlg = await this.push('IDD_VIDEO_OPTIONS_DIALOG', {
+      extra,
+      size: gap ? { h: videoDialog.h + gap } : null,
+      adjust: control => gap && buttons.includes(control) ? { ...control, y: control.y + gap } : null
+    });
     if (!dlg) return;
     if (vsync && wide) this.appVsyncBox(dlg, vsync);
     const was = { ...gfx },

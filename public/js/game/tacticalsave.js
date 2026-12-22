@@ -14,13 +14,14 @@ const FLAGS = [
   ['invulnerable', 'inv'],
   ['holdFire', 'hf'],
   ['suspended', 'sus'],
-  ['scriptHidden', 'hid'],
-  ['scriptNoAI', 'nai']
+  ['scriptHidden', 'hid']
 ];
 
 export function scriptFlags(u, time = 0, keepHidden = true) {
   const o = {};
   for (const [k, s] of FLAGS) if (u[k] && (keepHidden || s !== 'hid')) o[s] = 1;
+  if (u.scriptNoAI !== undefined) o.nai = Number(u.scriptNoAI);
+  if (u.noGarrison !== undefined) o.noGarrison = u.noGarrison;
   if (u.scriptSelectable === false) o.sel = 0;
   // JSON writes Infinity as null
   if (u.invulnUntil > time) o.invU = u.invulnUntil === Infinity ? 'inf' : Math.round(u.invulnUntil * 100) / 100;
@@ -30,7 +31,8 @@ export function scriptFlags(u, time = 0, keepHidden = true) {
 export function applyScriptFlags(u, o) {
   if (!u || !o) return;
   for (const [k, s] of FLAGS) if (o[s]) u[k] = true;
-  if (o.nai) u.noAI = true;
+  if (o.noGarrison !== undefined) u.noGarrison = o.noGarrison;
+  if (o.nai !== undefined) u.noAI = u.scriptNoAI = !!o.nai;
   if (o.sel === 0) u.selectable = u.scriptSelectable = false;
   if (o.invU !== undefined) u.invulnUntil = o.invU === 'inf' ? Infinity : +o.invU || 0;
 }
@@ -351,6 +353,7 @@ export function saveBattleScripts(game, ref) {
       inert: [...host.inert].map(t => t.name),
       reveals: B.reveals.map(r => ({
         p: B.players.indexOf(r.pl),
+        playerOnly: r.playerOnly,
         x: r.x,
         y: r.y,
         r: r.r,
@@ -497,6 +500,8 @@ function saveStory(story, s) {
   return {
     time: story.time,
     storyGoalId: story.storyGoalId,
+    controls: [...(story.pendingControl || [])],
+    galaxyRewards: story.galaxyRewards?.slice(),
     goals: s.js(story.storyGoals),
     flags: story.flags?.snapshot?.() ?? null,
     disableDepth: story.disableDepth || 0,
@@ -512,6 +517,7 @@ function saveStory(story, s) {
           active: e.active,
           disabled: e.disabled,
           elapsedFrom: e.elapsedFrom,
+          ...(e.inactiveDelay > 0 ? { inactiveFrom: e.inactiveFrom } : {}),
           params: e.params,
           rewards: e.rewards,
           reward: e.reward,
@@ -534,6 +540,10 @@ export function restoreBattleScripts(game, data, ref, thing) {
   const P = host.persistence,
     w = game.world;
   if (!P) throw new Error('the battle scripts have no persistence');
+  if (host.story && data.story) {
+    for (const [faction, profile] of data.story.controls || []) host.story.switchControl(faction, profile);
+    host.story.galaxyRewards = data.story.galaxyRewards?.slice();
+  }
   B.reveals = [];
   P.names = B;
   try {
@@ -560,7 +570,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
       else if (si.kind === 'fs') {
         const player = B.players[si.player];
         if (!player) continue;
-        inst = host.instances.find(i => i.fs && i.player === player) || {
+        inst = host.instances.find(instance => instance.fs && instance.player === player && instance.state !== 'over') || {
           global: true,
           fs: true,
           player,
@@ -581,6 +591,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
         if (!e) continue;
         inst = { e, name: si.name, key: si.key, next: 0, prox: [], events: [], values: new Map(), exit: false };
         e.scripted = true;
+        if (host.land) e.ownScript = inst;
       }
       if (!inst) continue;
       fresh.delete(inst);
@@ -615,7 +626,7 @@ export function restoreBattleScripts(game, data, ref, thing) {
       const p = B.players[r.p],
         by = host.instances.find(i => i.sid === r.by);
       if (!p || !by) continue;
-      const rv = { team: p.team, pl: p, x: r.x, y: r.y, r: r.r, until: r.until === 'inf' ? Infinity : r.until, by, env: by.env };
+      const rv = { playerOnly: r.playerOnly, team: p.team, pl: p, x: r.x, y: r.y, r: r.r, until: r.until === 'inf' ? Infinity : r.until, by, env: by.env };
       B.reveals.push(rv);
       (w.reveals ||= []).push(rv);
     }

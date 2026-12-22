@@ -107,6 +107,23 @@ g.fleets = [
   { owner: me, planet: p.index, units: [human, reserve], leg: null, path: [] },
   { owner: enemy, planet: p.index, units: [ai], leg: null, path: [] }
 ];
+{
+  const company = db.type('Boba_Fett_Team');
+  const transport = db.type(company?.list('Company_Transport_Unit')[0] || '');
+  if (transport) {
+    g.fleets[0].units.push({ type: transport, carries: company });
+    const mission = linkedTacticalSetup(game, { ...request, sandbox: true, hero: company.name });
+    const roster = mission.setup.campaign.attacker.units;
+    assert.equal(roster.length, 3, 'A hero in a company transport must not be added twice');
+    assert.equal(roster[2].company, company.name, 'Deploy the requested hero ahead of the escorts');
+    g.fleets[0].units.push({ type: transport, carries: company });
+    const landing = linkedTacticalSetup(game, { ...request, mode: 'land', sandbox: true, hero: '', invasionIds: ['0:3'] });
+    const companies = landing.setup.campaign.attacker.units;
+    assert.deepEqual(companies.filter(unit => unit.lead).map(unit => unit.gid), ['0:3'], 'only the dropped company leads the landing');
+    assert(companies.some(unit => unit.gid === '0:2' && !unit.lead), 'the other transport remains available');
+    g.fleets[0].units.splice(2);
+  }
+}
 let session = linkedTacticalSetup(game, request);
 assert.equal(session.participants.size, 0);
 assert.equal(session.setup.mapFile, params[3]);
@@ -314,6 +331,10 @@ if (leaderCompany) {
 }
 
 const fx = new LinkedPresentation({ faded: true, letterbox: false }, 0.085);
+assert.equal(fx.alpha, 1);
+const resumed = new LinkedPresentation({ faded: true, letterbox: true }, 0.085, true);
+assert.equal(resumed.alpha, 0);
+assert.equal(resumed.bar, 0);
 fx.fadeTo(true, 2);
 fx.update(0.5);
 assert.equal(fx.alpha, 0.75);

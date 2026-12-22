@@ -565,7 +565,10 @@ export class LuaVM {
 
   load(src, name, env, L = this.L) {
     const { lua, aux } = this;
-    const made = (this.compiled ||= new Map()).get(src);
+    // The stored chunk includes its name. Reusing it for an alias changes the source of every
+    // nested function and can make a genuine multiplayer save fail the local script check.
+    const cached = (this.compiled ||= new Map()).get(name);
+    const made = cached?.text === src && cached.chunk;
     this.chunkText.set('@' + name, src);
     if (made) {
       if (aux.luaL_loadbuffer(L, made, made.length, this.str('@' + name)) !== lua.LUA_OK) {
@@ -605,7 +608,7 @@ export class LuaVM {
           all.set(x, at);
           at += x.length;
         }
-        this.compiled.set(text, all);
+        this.compiled.set(name, { text, chunk: all });
       }
     } catch {}
     lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, env);
@@ -661,7 +664,7 @@ export class LuaVM {
   }
 
   compile(src, name) {
-    if (this.compiled && this.compiled.has(src)) return;
+    if (this.compiled?.get(name)?.text === src) return;
     try {
       this.load(src, name, (this.spare ??= this.environment()));
       this.lua.lua_pop(this.L, 1);

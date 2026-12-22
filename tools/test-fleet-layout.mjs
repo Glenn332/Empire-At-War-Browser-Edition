@@ -9,8 +9,35 @@ globalThis.fetch = async input => {
     data = key && archive.read(key);
   return new Response(data ? new Uint8Array(data) : null, { status: data ? 200 : 404 });
 };
-const { loadGameData } = await import('../public/js/gamedata.js');
+const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
+const { GalacticGame } = await import('../public/js/game/galactic.js');
+const { Scene, Vector3 } = await import('../public/vendor/three/build/three.module.js');
+
+// Check the default fleet and one unit per distinct travel model on outbound and return legs.
+{
+  const models = new Map([['default', []]]);
+  for (const type of db.types.values()) {
+    const model = type.str('Galactic_Fleet_Override_Model_Name');
+    if (model) models.set(model, [{ type }]);
+  }
+  const game = Object.assign(Object.create(GalacticGame.prototype), {
+    me: 'Empire', setup: {}, galaxy: { fleets: [] }, scene: new Scene(), fleetViews: new Map(), fleetLoading: new Set()
+  });
+  for (const [model, units] of models) {
+    const fleet = { owner: game.me, units, pos: [0, 0, 0], leg: { dir: [0, 1, 0] } };
+    game.galaxy.fleets.push(fleet);
+    await game.fleetView(fleet);
+    const view = game.fleetViews.get(fleet);
+    assert.ok(view, model + ' loads');
+    for (const direction of [[0, 1, 0], [3, -4, 2], [-3, 4, -2]]) {
+      fleet.leg.dir = direction;
+      game.placeFleet(fleet);
+      const forward = new Vector3(0, 1, 0).applyQuaternion(view.inst.root.quaternion);
+      assert.ok(forward.distanceTo(new Vector3(...direction).normalize()) < 1e-6, model + ' faces the destination');
+    }
+  }
+}
 const { arrange, smallCraftOrder } = await import('../public/js/game/campaignbattle.js');
 const T = (name, cls) => ({
   name,

@@ -21,6 +21,29 @@ const { ScriptHost } = await import('../public/js/game/scripts.js');
 const { LuaVM, loadFengari } = await import('../public/js/lua.js');
 await loadGameData();
 const map = await loadMap('EM02_An_Organized_Resistance.TED');
+const { applyMapGarrison, tickGarrisons } = await import('../public/js/game/landgarrison.js');
+const { scriptFlags, applyScriptFlags } = await import('../public/js/game/tacticalsave.js');
+for (const name of ['R_Ground_Barracks', 'R_Ground_Light_Vehicle_Factory']) {
+  const placement = map.objects.find(object => object.type.name === name);
+  assert.equal(placement.garrisonSpawn, false);
+  const building = { type: placement.type, side: 0, x: 0, y: 0, heading: 0 };
+  applyMapGarrison(building, placement);
+  let spawned = 0;
+  const battle = {
+    units: [building], factions: ['Rebel'], owned: [[]], time: 0, campaign: true,
+    garrisons: new Map(), garrisonBusy: 0, nearestOpen: (x, y) => ({ x, y }),
+    spawn: async () => { spawned++; return null; }
+  };
+  await tickGarrisons(battle, true);
+  battle.time = 120;
+  await tickGarrisons(battle);
+  assert.equal(spawned, 0, name);
+  // A mission can deliberately enable a placement and save that override.
+  applyScriptFlags(building, scriptFlags({ noGarrison: false }));
+  battle.time++;
+  await tickGarrisons(battle);
+  assert.ok(spawned > 0, name);
+}
 const players = ['Empire', 'Rebel', 'Neutral'].map((factionName, id) => ({
   factionName,
   id,
@@ -86,8 +109,8 @@ const scripts = Object.assign(Object.create(ScriptHost.prototype), {
     ready: true,
     update() {},
     letGo() {},
-    block(done) {
-      return { __wrap: true, Is_Finished: done };
+    block(done, result) {
+      return { __wrap: true, Is_Finished: done, Result: result };
     }
   },
   cmd: { teleport() {}, move() {}, guard() {}, stop() {} },
@@ -116,6 +139,120 @@ const lua = source => {
   assert(result.ok, result.error);
   return result.value;
 };
+// A scripted company can expose a forming squad before its flag model loads.
+{
+  const { invasionWinner } = await import('../public/js/game/campaignland.js');
+  const flag = { str: name => name === 'Lua_Script' ? 'DeployTroops' : '', bool: () => false };
+  const company = { str: () => '' };
+  const squad = new LandSquad(world, company, 0, { forming: true });
+  const defender = { side: 1, scripted: true, members: [{ type: { bool: () => true } }] };
+  const battle = { attacker: { side: 0 }, defender: { side: 1, structures: [] } };
+  const host = Object.assign(Object.create(ScriptHost.prototype), {
+    land: true, world: { units: [squad], scriptMarkers: () => [] }, instances: [], sids: 0, inert: new Set()
+  });
+  const surface = { squads: [squad, defender], transports: [], scriptHost: host };
+  const winner = () => invasionWinner(surface, {}, battle);
+  host.attach();
+  assert.ok(!squad.scripted);
+  squad.members.push({ type: flag });
+  squad.forming = false;
+  assert.equal(winner(), null);
+  host.attach();
+  host.attach();
+  assert.equal(host.instances.length, 1);
+  assert.equal(squad.ownScript.name, 'DeployTroops');
+  assert.equal(winner(), null);
+  Object.assign(squad.ownScript, { state: 'run', services: 1 });
+  surface.spawnsPending = 1;
+  assert.equal(winner(), null);
+  surface.spawnsPending = 0;
+  assert.equal(winner(), 1, 'a flag alone cannot keep an invasion alive');
+  squad.ownScript = undefined;
+  assert.equal(winner(), 1, 'an already processed flag from an older save cannot hold victory');
+  const originalConstants = db.constants;
+  try {
+    db.constants = { bool: name => name === 'Land_Base_Destruction_Forces_Retreat' };
+    const generator = { bool: () => false, list: () => ['DUMMY_LAND_BASE_LEVEL_COMPONENT'] };
+    battle.defender.structures = [{ type: 'Outpost' }];
+    surface.units = [{ side: 1, type: generator }, { side: 1, type: generator }];
+    surface.squads.push({ side: 0, scripted: true, members: [{ type: { bool: () => true } }] });
+    assert.equal(winner(), null, 'noncombat generators still count as base components');
+    surface.units[0].dead = true;
+    assert.equal(winner(), null);
+    surface.units[1].dead = true;
+    assert.equal(winner(), 0, 'losing the final component forces retreat');
+    surface.units[0].dead = false;
+    defender.members[0].dead = true;
+    assert.equal(winner(), 0, 'a generator alone cannot prevent elimination');
+  } finally {
+    db.constants = originalConstants;
+  }
+}
+// A second company script becomes visible only after the first company finishes loading.
+{
+  const surface = { time: 0, spawnsPending: 1, units: [] };
+  const host = Object.assign(Object.create(ScriptHost.prototype), {
+    land: true, world: surface, instances: [], inert: new Set(), sids: 0,
+    start(instance) {
+      instance.state = 'run';
+      instance.rate = 1;
+      instance.services = 0;
+      return true;
+    },
+    service(instance) {
+      instance.services++;
+    }
+  });
+  const flag = { type: { str: () => 'DeployInfantry' } };
+  queueMicrotask(() => {
+    surface.units.push(flag);
+    surface.spawnsPending--;
+  });
+  await host.settle();
+  assert.equal(flag.ownScript?.services, 2);
+}
+// Thyferra grants a company at a marker while regular reinforcement orders are disabled.
+{
+  const { LandScripts } = await import('../public/js/game/landscripts.js');
+  const landing = { typeName: 'Imperial_Anti_Infantry_Brigade', craft: {}, stage: 'land' };
+  const marker = map.objects.find(object => object.hint.toLowerCase() === 'reinforce-spot01');
+  const adapter = Object.assign(Object.create(LandScripts.prototype), { game, host: scripts });
+  world.isOpen = () => true;
+  game.reinforceAt = adapter.reinforceAt.bind(adapter);
+  world.reinforce = async (side, name, x, y, heading, landed, options) => {
+    assert.equal(side, 0);
+    assert.equal(name.toUpperCase(), landing.typeName.toUpperCase());
+    assert.deepEqual([x, y], marker.pos.slice(0, 2));
+    assert.equal(options.scripted, true);
+    return landing;
+  };
+  lua('arrival = Reinforce_Unit(Find_Object_Type("IMPERIAL_ANTI_INFANTRY_BRIGADE"), Find_Hint("GENERIC_MARKER_LAND", "reinforce-spot01"), Find_Player("Empire"), true, false)');
+  await Promise.resolve();
+  assert.equal(lua('return arrival.Is_Finished()'), false);
+  const company = db.type(landing.typeName);
+  const lead = makeSquad(company, { x: 0, y: 0 });
+  lead.mates = [lead, makeSquad(company, { x: 0, y: 0 })];
+  landing.onOut(lead);
+  assert.equal(lua('return arrival.Is_Finished()'), true);
+  assert.equal(lua('return table.getn(arrival.Result())'), 2);
+  world.units.splice(-2);
+  world.cantReinforce = () => 'Outside controlled landing zones';
+  assert.equal(adapter.reinforceAt(company, players[0], { x: 0, y: 0 }, true), null);
+  world.isOpen = (x, y) => x === 50 && y === 0;
+  let destination;
+  world.reinforce = async (side, name, x, y) => {
+    destination = [x, y];
+    return lead;
+  };
+  const nearby = adapter.reinforceAt(company, players[0], { x: 0, y: 0 }, false);
+  await Promise.resolve();
+  assert.deepEqual(destination, [50, 0]);
+  assert.equal(nearby.Result().length, 2);
+  delete world.cantReinforce;
+  delete world.isOpen;
+  delete world.reinforce;
+  delete game.reinforceAt;
+}
 const authoredFog = map.environment.fog.on;
 lua('Enable_Fog(false)');
 assert.equal(game.environmentFogEnabled, false);

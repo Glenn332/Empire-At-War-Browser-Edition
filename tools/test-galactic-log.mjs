@@ -131,30 +131,35 @@ assert.deepEqual(
   [0, 1, 2, 30]
 );
 assert.equal(g.log.history[me][0].economy, Math.fround(player.credits));
-assert.deepEqual(
-  historyFactions(g).map(p => p.faction.toUpperCase()),
-  ['Good_Side_Name', 'Evil_Side_Name', 'Corrupt_Side_Name']
-    .map(k => db.constants.str(k).toUpperCase())
-    .filter(n => g.players.some(p => p.faction.toUpperCase() === n))
-);
 {
-  // Mods with more sides: every other playable, non-neutral faction follows the engine's three, in campaign order.
-  const saved = g.players,
-    extra = [...db.factions.values()].filter(
-      f => f.bool('Is_Playable') && !f.bool('Is_Neutral') && !saved.some(p => p.faction.toUpperCase() === f.name.toUpperCase())
-    ),
-    neutral = [...db.factions.values()].find(f => f.bool('Is_Neutral'));
-  g.players = [...(neutral ? [{ faction: neutral.name }] : []), ...extra.map(f => ({ faction: f.name })), ...saved];
-  const savedHistory = g.log.history;
-  g.log.history = { ...savedHistory };
-  // A faction that has held planets or forces is plotted; one that stayed dormant is not.
-  extra.forEach((f, i) => (g.log.history[f.name] = [{ planets: i % 2 ? 0 : 1, military: 0 }]));
-  const names = historyFactions(g).map(p => p.faction);
-  assert.deepEqual(names.slice(0, 3), historyFactions({ players: saved, log: g.log }).map(p => p.faction).slice(0, 3));
-  assert(!neutral || !names.includes(neutral.name), 'Neutral factions are not plotted');
-  extra.forEach((f, i) => assert.equal(names.includes(f.name), i % 2 === 0, `${f.name} plotted only once present`));
-  g.log.history = savedHistory;
-  g.players = saved;
+  const primary = ['Good_Side_Name', 'Evil_Side_Name', 'Corrupt_Side_Name']
+    .map(tag => db.constants.str(tag).toUpperCase())
+    .filter(name => g.players.some(player => player.faction.toUpperCase() === name));
+  const additional = g.players.filter(player => {
+    const faction = db.faction(player.faction);
+    return !primary.includes(player.faction.toUpperCase()) && faction?.bool('Is_Playable') && !faction.bool('Is_Neutral');
+  });
+  const owners = new Set(g.planets.filter(planet => !planet.background).map(planet => planet.owner));
+  const active = additional.filter(player => owners.has(player.faction) || g.log.history[player.faction][0].military > 0);
+  const names = galaxy => historyFactions(galaxy).map(player => player.faction.toUpperCase());
+  assert.deepEqual(names(g), [...primary, ...active.map(player => player.faction.toUpperCase())], 'Active sides follow the named sides in campaign order');
+
+  // Exercise late arrivals even when every playable faction is already in the campaign roster.
+  const history = Object.fromEntries(g.players.map(player => [player.faction, [{ planets: 0, military: 0 }]]));
+  const scenario = { players: g.players, log: { history } };
+  assert.deepEqual(names(scenario), primary, 'Dormant additional sides stay off the chart');
+  for (const player of g.players) {
+    if (!additional.includes(player)) history[player.faction].push({ planets: 1, military: 1 });
+  }
+  assert.deepEqual(names(scenario), primary, 'Neutral and non-playable sides outside the named sides stay hidden even with holdings');
+  for (const player of additional) {
+    const samples = history[player.faction];
+    for (const arrival of [{ planets: 1, military: 0 }, { planets: 0, military: 1 }]) {
+      samples.push(arrival, { planets: 0, military: 0 });
+      assert.deepEqual(names(scenario), [...primary, player.faction.toUpperCase()], 'A side remains on the chart after losing its last holding');
+      samples.length = 1;
+    }
+  }
 }
 const many = historyLabels([0.5, 0.5, 0.5, 0.5, 0.5, 0.98, 0.01], 0.1).map(l => l.y).sort((a, b) => a - b);
 for (let i = 1; i < many.length; i++) assert(many[i] - many[i - 1] >= 0.1 - 1e-12, 'Labels of many sides do not overlap');
@@ -260,12 +265,46 @@ log.message('urgent B');
 assert.equal(g.log.messages.length, before);
 log.update(0);
 assert.equal(g.log.messages.at(-1).text, 'urgent B');
-assert.equal(played.at(-1), db.faction(me).str('SFXEvent_HUD_Advisor_Urgent'));
+assert.deepEqual(played, [], 'Urgent messages do not add a droid sound');
 log.update(1000);
 assert.equal(g.log.messages.at(-1).text, 'urgent A');
 log.update(1000);
 assert.equal(g.log.messages.at(-1).text, 'normal');
-assert.equal(played.at(-1), db.faction(me).str('SFXEvent_HUD_Advisor_Message'));
+const advisorTags = [...db.faction(me).props].filter(([name]) => name.startsWith('sfxevent_hud_advisor_'));
+assert.deepEqual(played, advisorTags.length ? [advisorTags.at(-1)[1].at(-1)].filter(Boolean) : []);
+log.message('alert', { sfx: 'Alert_Sound' });
+log.update(1000);
+assert.equal(played.at(-1), 'Alert_Sound');
+
+const { GalacticGame } = await import('../public/js/game/galactic.js');
+const { GalacticMovies, movieDefinitions } = await import('../public/js/game/galacticmovies.js');
+played.length = 0;
+for (const index of [0, 0, 1, -1]) GalacticGame.prototype.select.call(game, index);
+assert.deepEqual(played, ['Planet_Dialog_Appears', 'Planet_Dialog_Appears']);
+
+game.galacticLog = log;
+log.showing = true;
+log.helpAlpha = 1;
+const movies = (game.movies = Object.assign(Object.create(GalacticMovies.prototype), {
+  game,
+  generation: 0,
+  anchor: [0, 0],
+  root: {},
+  player: { stop() {}, async play() {} },
+  canvas: { style: {}, dataset: { movie: 'Light_Loop' } },
+  active: true
+}));
+const portraitName = [...(await movieDefinitions()).keys()].find(name => name !== 'LIGHT_LOOP' && name.endsWith('_LOOP'));
+assert(portraitName);
+const portrait = movies.play(portraitName, true);
+GalacticGame.prototype.lightLoop.call(game);
+assert(await portrait, 'The advisor cannot restart during a portrait load');
+assert.equal(movies.canvas.dataset.movie, portraitName);
+assert(!log.showing && !movies.loading);
+assert.equal(g.log.messages.at(-1).text, 'alert');
+movies.stop();
+assert.equal(await movies.play('Missing_Portrait'), false);
+assert(!movies.loading && !movies.active);
 const hints = db.faction(me).list('Galactic_Advisor_Hints');
 if (hints.length) {
   player.advisorHintIndex = 0;

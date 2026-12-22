@@ -185,14 +185,17 @@ const quiet = q => {
   ship.pathExt = q;
 }
 
-// The steering point of a held ship stays on the map near its edge.
+// A ship waiting for a route at the map edge stays put.
 {
   const { w, empire } = setup();
   const ship = w.spawn(BIG, empire, w.max.x - 200, 0, 0);
-  const r = { wp: { x: 0, y: 0, via: true, speed: undefined } },
-    wp = w.paths.stopAhead(ship, r);
-  assert(wp.x <= w.max.x && wp.x > ship.x, 'the point ahead of a ship at the map edge is on the map');
-  assert.equal(wp.speed, 0, 'and holds the ship');
+  const start = ship.x;
+  ship.setOrder({ kind: 'move', x: 0, y: 0 });
+  w.paths.find = () => [];
+  step(w, 1);
+  assert.equal(ship.x, start);
+  assert.equal(ship.speed, 0);
+  assert.equal(ship.order.kind, 'move');
 }
 
 // A Star Destroyer ordered across an asteroid field wall with nebulae gets there without standing still.

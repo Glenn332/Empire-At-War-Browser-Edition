@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { revealApplies } from './fogreveal.js';
 import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
-import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { env as gpuEnv, needsWebGL, wantGPU } from '../gpu/env.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -12,6 +13,8 @@ import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { cinematicOpacity } from './tacticalcameradata.js';
+import { fogOpacity } from './fogfade.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels, shotEffectFrame, startShotIdle } from './shotmodels.js';
@@ -273,9 +276,14 @@ export class CameraRig {
     this.y = Math.min(b.maxY, Math.max(b.minY, this.y));
     this.dist = Math.min(this.maxDist, Math.max(this.minDist, this.dist));
   }
-  apply(dt) {
+  tacticalReturn(camera) {
+    if (this.spec) this.dist = this.spec.distMax;
+    this.apply(0, camera);
+    return { x: this.x, y: this.y, z: this.z };
+  }
+  apply(dt, camera = this.camera) {
     const pitch = this.viewPitch(),
-      c = this.camera,
+      c = camera,
       cp = Math.cos(pitch),
       sp = Math.sin(pitch);
     if (this.spec) {
@@ -287,7 +295,7 @@ export class CameraRig {
     }
     let sx = 0,
       sy = 0;
-    if (this.shake > 0.01) {
+    if (camera === this.camera && this.shake > 0.01) {
       sx = (Math.random() - 0.5) * this.shake;
       sy = (Math.random() - 0.5) * this.shake;
       this.shake *= Math.exp(-dt * 5);
@@ -695,9 +703,7 @@ async function startGPU() {
   gpuEnv.lighting = lighting;
   try {
     const [{ GPURenderer }] = await Promise.all([import('../gpu/renderer.js'), import('../gpu/programs-space.js'), import('../gpu/programs-lens.js')]);
-    const gpu = await GPURenderer.create();
-    if (!gpu) console.warn('webgpu: not available here, drawn with WebGL');
-    return gpu;
+    return await GPURenderer.create();
   } catch (e) {
     console.warn('webgpu', e);
     return null;
@@ -706,10 +712,26 @@ async function startGPU() {
 
 const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true });
 
+// A scripted shot can show a ship through fog without granting sight to any player.
+export function spaceModelVisible(unit, viewer, scriptedCamera, fullSight = false) {
+  if (unit.scriptHidden || unit.ridden) return false;
+  if (!viewer) return true;
+  if (scriptedCamera) return !unit.cloaked || unit.player.team === viewer.team;
+  return (fullSight && !unit.cloaked) || !!(unit.seenBy & viewer.bit);
+}
+
 export class Renderer {
   static async create(container, spare = null) {
-    if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
-    return new Renderer(container, await startGPU());
+    const { gpu, gl } = await Renderer.selectBackend(spare);
+    return new Renderer(container, gpu, gl);
+  }
+
+  static async selectBackend(spare) {
+    if (spare?.isWebGLRenderer) return { gl: spare };
+    if (!spare) return { gpu: await startGPU() };
+    if (!needsWebGL(spare.device.adapterInfo)) return { gpu: spare };
+    spare.dispose();
+    return { gpu: null };
   }
 
   constructor(container, gpu = null, gl = null) {
@@ -729,6 +751,7 @@ export class Renderer {
     this.scene = new THREE.Scene();
     this.bgScene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
+    this.scriptedCamera = false;
     this.rig = new CameraRig(this.camera);
     this.sprites = new SpriteBatch(6000, glowTex());
     this.bolts = new BoltBatch(4000, boltTex());
@@ -849,7 +872,7 @@ export class Renderer {
     });
   }
 
-  updateHaze(u, dt) {
+  updateHaze(u, dt, modelOpacity = 1) {
     let h = u.haze;
     if (!h) {
       const c = db.constants.list('Nebula_Effect_Color').map(Number);
@@ -861,7 +884,7 @@ export class Renderer {
         inside: false
       };
     }
-    if (u.inNebula && !h.inside) {
+    if ((u.inNebula && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
       u.obj.traverse(o => {
         const m = o.material;
         if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
@@ -884,6 +907,7 @@ export class Renderer {
         };
       });
     }
+    u.fogFading = modelOpacity < 1;
     h.inside = !!u.inNebula;
     const target = u.inNebula ? 1 : 0,
       omega = 2 / 0.5,
@@ -899,12 +923,12 @@ export class Renderer {
     }
     const to = h.to,
       v = h.v;
-    if (v <= 0) {
+    if (v <= 0 && !u.fogFading) {
       h.color.set(1, 1, 1, 0);
       this.unfade(u);
       return;
     }
-    const opacity = 1 + (to[3] - 1) * v;
+    const opacity = (1 + (to[3] - 1) * v) * modelOpacity;
     h.color.set(1 + (to[0] - 1) * v, 1 + (to[1] - 1) * v, 1 + (to[2] - 1) * v, opacity - 2);
     if (opacity < 0.999) this.fade(u);
     else this.unfade(u);
@@ -1330,7 +1354,7 @@ export class Renderer {
       }
     };
     for (const u of world.units) if (!u.dead && u.player.team === team) clear(u.x, u.y, u.revealRange);
-    for (const r of world.reveals) if (r.team === team) clear(r.x, r.y, r.r);
+    for (const r of world.reveals) if (revealApplies(r, world.viewer.id, team.id)) clear(r.x, r.y, r.r);
     const bytes = f.bytes,
       img = f.image.data;
     let barred = null;
@@ -1454,6 +1478,7 @@ export class Renderer {
       u.wreck = { x: u.x, y: u.y, gone: false };
     }
     this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, wreck: u.wreck || null, end: end ? this.particleOf(end) : '', size: size || 40 });
+    if (this.gloryCamera && type.str('Glory_Cinematics')) this.gloryCamera.begin(type, holder);
   }
 
   particleOf(name) {
@@ -2123,21 +2148,29 @@ export class Renderer {
         for (const h of p.fxs) h.release();
       }
       fx.length = fn;
-      const viewer = world.viewer ? world.viewer.bit : 0;
+      const viewer = world.viewer;
+      const fullSight = viewer && world.reveals.some(reveal => reveal.playerOnly === viewer.id);
+      const frame = Math.floor(world.time * 30 + 1e-6);
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
-        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden && !u.ridden;
+        const visible = spaceModelVisible(u, viewer, this.scriptedCamera, fullSight);
+        // Riding, script hiding and construction hide the model independently of fog.
+        const fogAlpha = u.scriptHidden || u.ridden ? 0 : fogOpacity(u, visible, frame, viewer);
+        const opacity = this.cinematicLens && fogAlpha >= 0.025
+          ? fogAlpha * cinematicOpacity(u, cam, this.cinematicLens) : fogAlpha;
+        let seen = fogAlpha >= 0.025 && opacity > 0;
         // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
         // asteroid stays in view as the viewer last saw it.
         if (seen && u.isPad && u.padChild) {
           const c = u.padChild;
-          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && c.player.team !== world.viewer.team && !(c.seenBy & viewer));
+          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) ||
+            (!!viewer && c.player.team !== viewer.team && !spaceModelVisible(c, viewer, this.scriptedCamera, fullSight));
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
-        if (u.inNebula || u.haze) this.updateHaze(u, dt);
+        if (u.inNebula || u.haze || opacity < 1) this.updateHaze(u, dt, opacity);
         if (u.modeProxies)
           for (const px of u.modeProxies)
             if (!px.on && u.modeOn(px.mode)) {

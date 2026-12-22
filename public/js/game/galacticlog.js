@@ -239,6 +239,12 @@ export class GalacticLog {
       this.hold = 0;
     } else this.queue.push(record);
   }
+  dismissPopup() {
+    this.hold = 0;
+    this.helpAlpha = 0;
+    this.showing = false;
+    this.help?.hide();
+  }
   update(dt) {
     const g = this.game;
     updateHistory(g.galaxy);
@@ -252,8 +258,7 @@ export class GalacticLog {
           const index = p.advisorHintIndex || 0;
           this.message(db.t(hints[index % hints.length]), {
             urgent: false,
-            color: [0, 193, 91],
-            sfx: faction.str('SFXEvent_HUD_Advisor_Hint')
+            color: [0, 193, 91]
           });
           p.advisorHintIndex = (index + 1) % hints.length;
           p.advisorHintFrame = frame + Math.round(30 * db.constants.num('Advisor_Hint_Interval', 300));
@@ -267,14 +272,13 @@ export class GalacticLog {
       this.helpAlpha = this.hold > 0 ? Math.min(1, this.helpAlpha + step) : Math.max(0, this.helpAlpha - step);
       if (this.help) this.help.root.style.opacity = String(Math.trunc(this.helpAlpha * 255) / 255);
       if (this.hold > 0 || this.helpAlpha > 0) return;
-      this.showing = false;
-      this.help?.hide();
+      this.dismissPopup();
     }
     if (!this.queue.length) return;
     const record = this.queue.shift();
     this.add(record.text, record.color, record.planet);
-    const faction = db.faction(g.me);
-    g.audio?.play(record.sfx || faction.str(record.urgent ? 'SFXEvent_HUD_Advisor_Urgent' : 'SFXEvent_HUD_Advisor_Message'));
+    const sound = record.sfx || (!record.urgent && db.faction(g.me)?.advisorSound);
+    if (sound) g.audio?.play(sound);
     this.hold = record.text.length * db.constants.num('Advisor_Hint_Duration', 0.1);
     if (this.hold > 0 && this.help) {
       this.helpAlpha = 0;

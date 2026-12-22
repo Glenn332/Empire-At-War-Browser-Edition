@@ -1,7 +1,8 @@
 import { db } from '../gamedata.js';
+import { revealApplies } from './fogreveal.js';
 import { ScriptProjectile } from './landprojectiles.js';
 import { ScriptHost } from './scripts.js';
-import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile } from './land.js';
+import { costOf, timeOf, isUpgrade, buildsFor, isLandProjectile, landHealth } from './land.js';
 import { Mind, target } from './landbrain.js';
 import { FLAG } from './landgoals.js';
 import { bombingRun, orbitalBombard, garrison, ungarrison, canGarrison } from './landbase.js';
@@ -192,6 +193,9 @@ class LandView {
   get time() {
     return this.w.time;
   }
+  get spawnsPending() {
+    return this.w.spawnsPending;
+  }
   get aiSuspended() {
     return !!this.w.aiSuspended;
   }
@@ -212,7 +216,7 @@ class LandView {
     const within = (x, y, r, z) => Math.hypot(unit.x - x, unit.y - y) <= r && (unit.flies || w.sightLine(x, y, z, unit));
     for (const reveal of w.reveals)
       if (
-        reveal.team === player.team &&
+        revealApplies(reveal, side, player.team.id) &&
         reveal.until > w.time &&
         !(reveal.by && (reveal.by.state === 'over' || reveal.by.env !== reveal.env)) &&
         within(reveal.x, reveal.y, reveal.r, 1e6)
@@ -248,7 +252,8 @@ class LandView {
     }
     if (q.mapMarker) {
       q.dead = true;
-      if (q.prop) {
+      if (q.prop && this.game.removeProp && q.members[0]) this.game.removeProp(q.members[0]);
+      else if (q.prop) {
         this.w.scene.remove(q.prop.grp);
         this.w.vacate(q.prop.cells);
         q.prop.cells = [];
@@ -539,6 +544,7 @@ export class LandScripts {
       cmd: s.cmd(),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
+      reinforceAt: (type, player, at, obeyZones) => s.reinforceAt(type, player, at, obeyZones),
       spawnFromPool: (t, p, at) => s.spawnFromPool(t, p, at),
       grantUpgrade: (t, p) => game.world.grant(p.id, t),
       targetThing: t => (t.unit && t.unit.squad ? t.unit.squad : t.site ? s.view.site(t.site) : t.point ? s.view.point(t.point) : null)
@@ -745,6 +751,13 @@ export class LandScripts {
         if (q.box) q.box = undefined;
       },
       damage: (squad, amount) => {
+        // A prop has a display entry instead of combat units. Its proximity script must stop on lethal damage.
+        if (squad.mapMarker && squad.prop) {
+          if (squad.dead || amount <= 0) return;
+          squad.health = (squad.health ?? landHealth(squad.type, 100)) - amount;
+          if (squad.health <= 0) this.view.removeUnit(squad);
+          return;
+        }
         for (const member of (squad.members || []).slice()) {
           if (member.dead) continue;
           if (member.inside?.away && amount >= member.health + (member.shield || 0)) member.inside = null;
@@ -760,8 +773,8 @@ export class LandScripts {
           this.game.playPropAnimation?.(q, kind, loop, index);
           return;
         }
-        q.scriptAnimation = kind;
-        for (const u of q.members || []) if (!u.dead && w.playOnce) w.playOnce(u, kind);
+        if (q.members) q.scriptAnimation = { kind, loop, index };
+        for (const member of q.members || [q]) if (!member.dead && member.inst) w.playOnce?.(member, kind, loop, index);
       },
       sell: q => {
         const u = q.members && q.members[0];
@@ -853,6 +866,42 @@ export class LandScripts {
     const made = this.spawnNow(type, player, at, true) || [];
     if (record && made.length) remember(book, record.gid, made[0]);
     return made;
+  }
+
+  // ReinforceList grants a new company. The script waits for the shuttle to unload
+  // and receives each squad once, including all vehicle squads in the company.
+  reinforceAt(type, player, at, obeyZones) {
+    const world = this.game.world;
+    const valid = (x, y) => world.isOpen(x, y) && (!obeyZones || !world.cantReinforce(player.id, type.name, x, y));
+    let spot = valid(at.x, at.y) ? at : null;
+    for (let radius = 50; !spot && radius < 1000; radius += 50) {
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8;
+        const x = at.x + radius * Math.cos(angle), y = at.y + radius * Math.sin(angle);
+        if (valid(x, y)) {
+          spot = { x, y };
+          break;
+        }
+      }
+    }
+    if (!spot) return null;
+    let arrived = null, transport = null;
+    const unload = squad => {
+      arrived = squad ? squad.mates || [squad] : [];
+    };
+    world.reinforce(player.id, type.name, spot.x, spot.y, 0, null, { scripted: true }).then(
+      result => {
+        if (result?.typeName) {
+          transport = result;
+          transport.onOut = unload;
+        } else unload(result);
+      },
+      () => unload(null)
+    );
+    return this.host.plans.block(
+      () => arrived !== null || transport?.craft.dead || !!transport?.out,
+      () => (arrived || []).filter(squad => !squad.dead).map(squad => this.host.wrap(squad))
+    );
   }
 
   perceive(p, name, e) {

@@ -82,7 +82,7 @@ export class Audio {
     for (const l of this.loops.values()) if (l.panner) l.panner.panningModel = model;
   }
 
-  listenFrom(camera) {
+  listenFrom(camera, craft = null) {
     const M = this.space3D;
     if (!M || !camera?.matrixWorld) return;
     const m = camera.matrixWorld.elements,
@@ -98,9 +98,10 @@ export class Audio {
     forwardZ /= length;
     const reach = Math.abs(eyeZ - M.pull),
       ear = this.ear;
-    ear.x = eyeX + forwardX * reach;
-    ear.y = eyeY + forwardY * reach;
-    ear.z = eyeZ + forwardZ * reach;
+    // In flight the pilot hears from the craft even when looking across the map at altitude.
+    ear.x = craft?.x ?? eyeX + forwardX * reach;
+    ear.y = craft?.y ?? eyeY + forwardY * reach;
+    ear.z = craft?.z ?? eyeZ + forwardZ * reach;
     ear.rightX = m[0];
     ear.rightY = m[1];
     ear.rightZ = m[2];
@@ -170,9 +171,12 @@ export class Audio {
   // A sound at a height (an aircraft overhead): the next play() is placed at z instead of on the ground under it,
   // heard `reach` times as far as its event says (a battle in the sky is far bigger than one on the ground).
   playHigh(name, x, y, z, reach = 1) {
-    this.zNext = Number.isFinite(z) ? z : undefined;
-    this.reachNext = reach;
-    return this.play(name, x, y);
+    return this.play(name, x, y, activeLanguage, { z, reach });
+  }
+
+  // Keep the pilot's guns audible within the usual voice limits.
+  playPilotShot(name, muzzle) {
+    return this.play(name, muzzle.x, muzzle.y, activeLanguage, { z: muzzle.z, priority: 0 });
   }
 
   reach(sat, x, y, voice, z) {
@@ -369,13 +373,11 @@ export class Audio {
     return Math.max(-0.9, Math.min(0.9, (dx * fy - dy * fx) / Math.max(d, 1)));
   }
 
-  play(name, x, y, language = activeLanguage) {
+  play(name, x, y, language = activeLanguage, placement) {
     const from = this.followNext,
-      zAt = this.zNext,
-      reachK = this.reachNext || 1;
+      zAt = Number.isFinite(placement?.z) ? placement.z : undefined,
+      reachK = placement?.reach || 1;
     this.followNext = null;
-    this.zNext = undefined;
-    this.reachNext = 0;
     if (!name || !this.ctx) return false;
     if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
     const ev = db.sfx.get(name.trim().toUpperCase());
@@ -404,7 +406,7 @@ export class Audio {
       return true;
     }
     const spoken = reply && !hud && x !== undefined && this.headphones,
-      priority = ev.num('Priority', 3),
+      priority = placement?.priority ?? ev.num('Priority', 3),
       positional = spoken || (x !== undefined && !voice && ev.bool('Is_3D', !ev.bool('Is_2D'))),
       counted = positional && !spoken,
       distance = positional ? this.listenerDistance(x, y, zAt) : 0,
@@ -415,12 +417,14 @@ export class Audio {
       const limit = ev.num('Max_Instances', 1);
       if (limit <= 0) return true;
       if (instances.size >= limit) {
-        replaced = positional ? this.farthestOf(instances) : null;
-        if (!replaced || distance > this.listenerDistance(replaced.x, replaced.y)) return true;
+        replaced = positional ? this.leastImportantOf(instances) : null;
+        if (!replaced || priority > replaced.priority) return true;
+        if (priority === replaced.priority && distance > this.listenerDistance(replaced.x, replaced.y, replaced.z)) return true;
       }
       if (counted && this.positional.size - (replaced ? 1 : 0) + this.loops.size >= POSITIONAL_VOICES) {
         displaced = this.leastImportantOf(this.positional, replaced);
-        if (!displaced || priority > displaced.priority || distance >= this.listenerDistance(displaced.x, displaced.y)) return true;
+        if (!displaced || priority > displaced.priority) return true;
+        if (placement?.priority == null && distance >= this.listenerDistance(displaced.x, displaced.y, displaced.z)) return true;
       }
       if (!voice && !positional && this.total - this.positional.size >= FLAT_VOICES) return true;
     }
@@ -453,6 +457,7 @@ export class Audio {
     const instance = {
       x,
       y,
+      z: zAt,
       priority,
       source: null,
       gain: null,
@@ -541,26 +546,12 @@ export class Audio {
     return Math.hypot(x - this.listener.x, y - this.listener.y);
   }
 
-  farthestOf(instances) {
-    let farthest = null,
-      farthestDistance = -1;
-    for (const instance of instances) {
-      if (instance.x === undefined) continue;
-      const distance = this.listenerDistance(instance.x, instance.y);
-      if (distance > farthestDistance) {
-        farthest = instance;
-        farthestDistance = distance;
-      }
-    }
-    return farthest;
-  }
-
   leastImportantOf(instances, skipped) {
     let least = null,
       leastDistance = -1;
     for (const instance of instances) {
-      if (instance === skipped) continue;
-      const distance = this.listenerDistance(instance.x, instance.y);
+      if (instance === skipped || instance.x === undefined) continue;
+      const distance = this.listenerDistance(instance.x, instance.y, instance.z);
       if (!least || instance.priority > least.priority || (instance.priority === least.priority && distance > leastDistance)) {
         least = instance;
         leastDistance = distance;

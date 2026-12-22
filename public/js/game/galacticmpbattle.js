@@ -287,6 +287,14 @@ export class MpBattles {
       if (space) space.seed = (b.setup.seed ^ 0x5bd1e995) >>> 0;
       b.tag = 'b' + b.id;
       const fighting = new Set(b.setup.players.flatMap(p => p.peers || []));
+      // The tactical host decides mission loss. Use that same perspective on both sides
+      // before comparing results, including when the campaign host is watching.
+      const hostPeer = this.hostPeer(b);
+      const missionPlayer = b.setup.players.find(player => player.peers?.includes(hostPeer))?.faction;
+      if (missionPlayer) {
+        b.setup.campaign.missionPlayer = missionPlayer;
+        if (space) space.campaign.missionPlayer = missionPlayer;
+      }
       const watching = game.setup.players.filter(p => p.human && !p.left).flatMap(p => peersOf(p).filter(x => !fighting.has(x)).map(x => ({ peer: x, name: p.name })));
       b.setup.spectators = watching.map(p => p.peer);
       b.setup.spectatorNames = watching.map(p => p.name);
@@ -294,27 +302,55 @@ export class MpBattles {
         space.spectators = b.setup.spectators.slice();
         space.spectatorNames = b.setup.spectatorNames.slice();
       }
-      b.spectator = b.setup.spectators.includes(net.me);
-      b.local = b.local || b.spectator;
-      const shooterNet = tag => ({
-        role: net.me === 0 ? 'host' : 'client',
-        session: channel(net.session, tag),
-        me: net.me,
-        name: game.playerName?.(game.me) || 'Host',
-        spectator: b.spectator
-      });
-      if (b.local && (b.setup.shooter || b.setup.spaceShooter)) {
-        b.setup.shooterNet = shooterNet(b.tag);
-        // (its space battle on a channel of its own, handed to the space game as it starts in its frame, see
-        // orbitlink.js: the space setup itself is copied over to it)
-        if (space) b.setup.orbitalNet = shooterNet(b.tag + 's');
-      } else if (b.local) b.setup.net = { session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators };
+      this.attachNetwork(b);
     }
     this.current = b;
   }
 
-  // A story battle (LINK_TACTICAL) with people on it is played like any other multiplayer battle, on the map and plots
-  // the story named; every machine builds the same setup in the same lockstep step.
+  attachNetwork(b) {
+    const game = this.game;
+    const net = game.setup.net;
+    const space = b.setup.campaign?.orbital?.space;
+    b.spectator = b.setup.spectators.includes(net.me);
+    b.local = b.local || b.spectator;
+    const shooterNet = tag => ({
+      role: net.me === 0 ? 'host' : 'client',
+      session: channel(net.session, tag),
+      me: net.me,
+      name: game.playerName?.(game.me) || 'Host',
+      spectator: b.spectator
+    });
+    if (b.local && (b.setup.shooter || b.setup.spaceShooter)) {
+      b.setup.shooterNet = shooterNet(b.tag);
+      // (its space battle on a channel of its own, handed to the space game as it starts in its frame, see
+      // orbitlink.js: the space setup itself is copied over to it)
+      if (space) b.setup.orbitalNet = shooterNet(b.tag + 's');
+    } else if (b.local) {
+      // A co-op side has a combined display name. Keep the individual host name for pause notices.
+      const hostName = game.setup.players.find(player => player.human && player.peer === 0)?.name;
+      b.setup.net = { authoritative: true, session: channel(net.session, b.tag), me: net.me, spectators: b.setup.spectators, hostName };
+    }
+  }
+
+  receiveBattle(battle) {
+    if (this.current?.id === battle?.id) return;
+    const previous = this.current;
+    if (previous) {
+      this.closeFrame(previous);
+      for (const network of [previous.setup.net, previous.setup.shooterNet, previous.setup.orbitalNet]) network?.session?.close?.();
+      this.current = this.game.battle = null;
+    }
+    if (!battle) return;
+    const next = structuredClone(battle);
+    this.count = next.id;
+    next.local = true;
+    next.gone = true;
+    this.attachNetwork(next);
+    this.current = this.game.battle = next;
+    this.launch(next);
+  }
+
+  // The host chooses the map and plots for a story battle (LINK_TACTICAL).
   linkedSetup(b) {
     const game = this.game,
       request = b.linked,
@@ -386,6 +422,7 @@ export class MpBattles {
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#000';
     this.covered = Array.from(document.body.children || []).map(el => [el, el.inert]);
     for (const [el] of this.covered) el.inert = true;
+    game.tutorialFx?.leaveMode();
     game.modeSuspended = true;
     const url = new URL('../../play.html', import.meta.url);
     url.searchParams.set('mp-battle', String(b.id));
@@ -405,6 +442,15 @@ export class MpBattles {
     const b = this.current;
     if (!b || b.sent) return;
     b.sent = true;
+    const battleNet = b.setup.net;
+    if (b.setup.shooterNet?.role === 'client' || (battleNet?.authoritative && battleNet.me !== 0))
+      return this.waitForOutcome(b);
+    if (b.spectator && battleNet && !battleNet.authoritative) {
+      // The battle clock waits for acknowledgments from spectators too. Release just this
+      // battle seat before unloading its page. Only the fighting sides send outcomes.
+      if (battleNet.me !== 0) battleNet.session.send(0, { k: 'spectatorDone' });
+      return this.waitForOutcome(b);
+    }
     const { galaxy, unitIds, ...report } = result || {};
     const orbital = b.setup.campaign?.orbital;
     if (!orbital && b.mode === 'space' && !b.linkedSession) report.spaceRoster = [...spaceRoster(b.setup.campaign)];
@@ -415,9 +461,13 @@ export class MpBattles {
         if (part === 'space' && orbital?.space?.campaign) rest.spaceRoster = [...spaceRoster(orbital.space.campaign)];
         report[part] = rest;
       }
-    this.closeFrame(b);
-    this.game.message('Waiting for the battle to be taken into the galaxy...');
+    this.waitForOutcome(b);
     this.game.order({ c: 'result', id: b.id, r: report });
+  }
+
+  waitForOutcome(battle) {
+    this.closeFrame(battle);
+    this.game.message('Waiting for the battle to be taken into the galaxy...');
   }
 
   hostPeer(b) {
@@ -430,8 +480,8 @@ export class MpBattles {
       b = this.current;
     if (!b || b.id !== id || b.done) return;
     const peer = game.setup.players?.[pid]?.peer;
-    // a Battlefront battle runs on the host alone: only its report counts
-    const hostRun = !!(b.setup?.shooter || b.setup?.spaceShooter);
+    // A spectator can host the simulation. Only the authority can commit casualties.
+    const hostRun = !!(b.setup?.net?.authoritative || b.setup?.shooter || b.setup?.spaceShooter);
     if (hostRun ? peer !== 0 : !b.humans.some(f => key(f) === key(faction))) return;
     let v = null;
     try {

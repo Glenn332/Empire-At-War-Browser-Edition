@@ -363,6 +363,7 @@ export class GalacticSearch {
     skinScrollBars(root);
 
     // keys pressed inside the panel must never reach the game's hotkeys
+    root.addEventListener('keydown', event => this.handleFindShortcut(event));
     input.addEventListener('keydown', e => this.key(e));
     for (const type of ['keydown', 'keyup', 'keypress']) root.addEventListener(type, e => e.stopPropagation());
     input.addEventListener('input', () => this.search());
@@ -514,6 +515,20 @@ export class GalacticSearch {
   // the Tweaks setting
   get enabled() {
     return !!globalThis.planetFinder;
+  }
+
+  handleFindShortcut(event) {
+    if (event.code !== 'KeyF' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || this.blocked) return false;
+    event.preventDefault();
+    if (!this.enabled) document.getElementById('optPlanetFinder').click();
+    this.show(true);
+    // Let players choose a filter if they hid every planet category.
+    this.showSettings(this.bar.hidden);
+    if (!this.bar.hidden) {
+      this.input.focus();
+      this.input.select();
+    }
+    return true;
   }
 
   show(on) {

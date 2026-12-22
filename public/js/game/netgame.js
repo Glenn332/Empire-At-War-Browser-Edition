@@ -1,3 +1,4 @@
+import { monitorConnection } from './connectionquality.js';
 import { db } from '../gamedata.js';
 import { validMatchSetup } from './matchdata.js';
 import { acceptsOrder } from './netorders.js';
@@ -55,7 +56,7 @@ export function turnShape(m, now, lock = null) {
   }
   return true;
 }
-const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout']);
+const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout', 'spectatorDone']);
 // While a multiplayer battle loads, each machine tells the others which loading step it is on (a joiner the host, the
 // host everyone), until its battle begins. The host can then tell a player still loading from one that is gone or
 // whose battle failed to start, and the players can see what the host is doing.
@@ -176,6 +177,7 @@ export class Lockstep {
     this.myChat = this.chatId(this.me);
     this.resumed = -1;
     this.pausedAt = -1;
+    this.pausePending = false;
     this.onMessage = this.session.on('message', (from, message, wireLength) => this.receive(from, message, wireLength));
     this.offLeave = this.session.on('leave', peer => this.dropped(peer));
     this.offClosed = this.session.on('closed', why => {
@@ -222,8 +224,14 @@ export class Lockstep {
     this.session.broadcast({ ...m, e: this.epoch });
   }
 
+  get authoritative() {
+    return !!(this.campaignStream || this.tacticalStream);
+  }
+
   close() {
     this.closed = true;
+    this.connection?.close();
+    this.tacticalStream?.close();
     this.game.stopBeacon?.();
     clearTimeout(this.reportTimer);
     this.onMessage?.();
@@ -310,6 +318,7 @@ export class Lockstep {
   begin() {
     if (this.started) return;
     this.started = true;
+    if (!this.host && this.authoritative && typeof document !== 'undefined') this.connection = monitorConnection(this);
     clearInterval(this.loadedTimer);
     clearInterval(this.waitTimer);
     this.game.loadWait?.(null);
@@ -363,6 +372,7 @@ export class Lockstep {
   // The host runs its own order from a JSON copy, exactly as its peers get it over the wire. That also keeps the order
   // log from holding objects made in a battle window that has closed: any one of them keeps that whole window alive.
   command(command) {
+    if (this.tacticalStream?.view.order) command = this.tacticalStream.view.order(command);
     if (!this.host) return this.tx(0, { k: 'cmd', cmd: command });
     const copy = wireCopy(command);
     if (acceptsOrder(this, this.hostPlayer, copy)) this.collected.push([this.hostPlayer, copy]);
@@ -417,12 +427,18 @@ export class Lockstep {
       this.heardAt.set(from, h);
       if (m.k === 'loading') return;
     } else if (m.k === 'loading') return;
+    if (this.connection) this.connection.heard(performance.now());
     if (m.k === 'ping') {
-      this.session.send(from, { k: 'pong', t: m.t });
+      if (this.host && m.probe === true && Number.isFinite(m.t)) {
+        const reply = { k: 'pong', probe: true, t: m.t };
+        if (this.session.sendFast) this.session.sendFast(from, reply);
+        else this.session.send(from, reply);
+      } else this.session.send(from, { k: 'pong', t: m.t });
       return;
     }
     if (m.k === 'pong') {
-      if (Number.isFinite(m.t)) this.stalls.ping(from, performance.now() - m.t);
+      if (m.probe === true) this.connection?.echo(m.t, performance.now());
+      else if (Number.isFinite(m.t)) this.stalls.ping(from, performance.now() - m.t);
       return;
     }
     if (m.k === 'stallq') {
@@ -447,8 +463,20 @@ export class Lockstep {
       return;
     }
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
+    if (this.tacticalStream && m.k.startsWith('battle')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.tacticalStream.receive(from, m);
+      return;
+    }
+    if (this.campaignStream && m.k.startsWith('campaign')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.campaignStream.receive(from, m);
+      return;
+    }
     if (this.host) {
       const pid = this.playerOf.get(from);
+      if (m.k === 'spectatorDone') {
+        if (this.started && !this.galactic && this.game.setup.campaign && this.watchers.includes(from)) this.dropped(from);
+        return;
+      }
       if (m.k === 'cmd') {
         if (pid !== undefined && !this.gone.has(from)) this.collectOrder(pid, m.cmd, wireLength);
       } else if (m.k === 'loaded') {
@@ -465,14 +493,14 @@ export class Lockstep {
         }
       } else if (m.k === 'chat' && this.chatId(from) !== undefined && (this.chatGate ||= rateGate(CHAT_BURST, CHAT_RATE))(from))
         this.chat(this.chatId(from), m.text, !!m.team);
-      else if (m.k === 'ack') {
+      else if (m.k === 'ack' && !this.authoritative) {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
         if (!Number.isInteger(m.n) || m.n > this.issued || m.n < (this.ackOf.get(from) ?? -1)) return;
         this.ackOf.set(from, m.n);
-        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h);
+        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h, m.battle);
       }
     } else {
-      if (m.k === 'turn') {
+      if (m.k === 'turn' && !this.authoritative) {
         if (this.turns.size < TURNS_AHEAD && !this.turns.has(m.n) && turnShape(m, Math.floor(this.tick / TURN), this))
           this.turns.set(m.n, m.cmds);
       }
@@ -487,20 +515,38 @@ export class Lockstep {
         this.showWait();
       }
       else if (m.k === 'desync') this.desync(m.n, !!m.alone);
-      else if (m.k === 'resume') this.lift(m.n);
+      else if (m.k === 'resume' && !this.authoritative) this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);
     }
   }
 
-  // A player's hash for turn n. One that disagrees with the host's is held until the other players' hashes for that
-  // turn are in: a single player can't call a desync for everyone on its own word
-  heardHash(peer, n, h) {
+  // Compare the battle at the check itself. The host can finish a battle between
+  // computing the hash and receiving the acknowledgments for that turn.
+  recordBattleWait(peer, turn, battle) {
+    if (!this.galactic || !Number.isSafeInteger(battle) || battle <= 0) return;
+    const check = this.unitLog.find(entry => entry.n === turn);
+    if (battle > (check?.completedBattles || 0)) return;
+    const votes = this.heard.get(turn);
+    (votes.staleBattles ||= new Map()).set(peer, battle);
+  }
+
+  repeatedBattleWait(turn, peer) {
+    const battle = this.heard.get(turn)?.staleBattles?.get(peer);
+    return !!battle && this.heard.get(turn - HASH_EVERY)?.staleBattles?.get(peer) === battle;
+  }
+
+  // Wait for other players to weigh in before deciding whether to reload the campaign.
+  heardHash(peer, n, h, battle) {
     const ours = this.hashes.get(n);
-    if (ours === undefined || this.desynced || this.doubted?.has(peer)) return;
+    if (ours === undefined || this.desynced || (!this.galactic && this.doubted?.has(peer))) return;
     const turn = (this.heard ||= new Map()).get(n) || { agree: new Set(), differ: new Set(), timer: 0 };
     this.heard.set(n, turn);
-    if (this.heard.size > 16) for (const [k, t] of this.heard) if (k < n - 16 * HASH_EVERY && !t.timer) this.heard.delete(k);
+    if (turn.done || turn.agree.has(peer) || turn.differ.has(peer)) return;
+    if (this.heard.size > 16)
+      for (const [check, votes] of this.heard)
+        if (check < n - 16 * HASH_EVERY && (!votes.timer || votes.done)) this.heard.delete(check);
     (h === ours ? turn.agree : turn.differ).add(peer);
+    if (h !== ours && Number.isInteger(h)) this.recordBattleWait(peer, n, battle);
     if (!turn.differ.size) return;
     const players = this.peers.filter(p => this.playerOf.has(p) && !this.gone.has(p));
     if (players.every(p => turn.agree.has(p) || turn.differ.has(p))) this.judge(n);
@@ -513,17 +559,30 @@ export class Lockstep {
     turn.done = true;
     clearTimeout(turn.timer);
     if (this.desynced || !turn.differ.size) return;
-    const counts = (this.game.setup.peerDesyncs ||= {}),
-      alone = [...turn.differ].filter(p => turn.agree.size > 0 || (counts[p] || 0) >= PEER_DESYNCS);
-    for (const p of alone) {
-      // another player agrees with the host, or this one has called too many already: it drifted on its own
-      if ((this.doubted ||= new Set()).has(p)) continue;
-      this.doubted.add(p);
-      this.tx(p, { k: 'desync', n, alone: 1 });
-      console.warn('[lockstep] player', p, 'disagrees with the others at turn', n);
+    // Different campaign players can fall behind at different battles. Keep comparing
+    // isolated players so two independent mismatches at the same check can trigger recovery.
+    const counts = (this.game.setup.peerDesyncs ||= {});
+    const eligible = new Set([...turn.differ].filter(peer => !this.gone.has(peer) && (counts[peer] || 0) < PEER_DESYNCS));
+    // A client still waiting in a completed battle cannot catch up by running more
+    // turns. Allow one such recovery per campaign, within the usual reload limits.
+    const stranded =
+      this.galactic &&
+      eligible.size === 1 &&
+      turn.agree.size > 0 &&
+      !this.game.setup.recoveredBattleWait &&
+      this.repeatedBattleWait(n, [...eligible][0]) &&
+      this.canResync();
+    if (stranded) this.game.setup.recoveredBattleWait = true;
+    const confirmed = this.galactic && (eligible.size >= 2 || stranded);
+    const alone = [...turn.differ].filter(peer => (!confirmed && turn.agree.size > 0) || !eligible.has(peer));
+    for (const peer of alone) {
+      if (this.gone.has(peer) || (this.doubted ||= new Set()).has(peer)) continue;
+      this.doubted.add(peer);
+      this.tx(peer, { k: 'desync', n, alone: 1 });
+      console.warn('[lockstep] player', peer, 'disagrees with the others at turn', n);
     }
     if (alone.length === turn.differ.size) return;
-    for (const p of turn.differ) counts[p] = (counts[p] || 0) + 1;
+    for (const peer of eligible) counts[peer] = (counts[peer] || 0) + 1;
     this.desynced = true;
     this.bc({ k: 'desync', n });
     this.desync(n);
@@ -546,7 +605,11 @@ export class Lockstep {
     if (this.game.paused) {
       this.bc({ k: 'resume', n: this.pausedAt });
       this.lift(this.pausedAt);
-    } else this.command({ c: 'pause' });
+    } else if (!this.pausePending) {
+      // Repeated presses before the scheduled turn must not pause the game again just after resume.
+      this.pausePending = true;
+      this.command({ c: 'pause' });
+    }
   }
   setSpeed(s) {
     if (!this.host && !this.game.anyoneSetsSpeed) {
@@ -557,7 +620,17 @@ export class Lockstep {
   }
   lift(n) {
     this.resumed = Math.max(this.resumed, n);
-    if (this.pausedAt <= this.resumed) this.game.paused = false;
+    if (this.game.userPaused && this.pausedAt <= this.resumed) this.applyPause(false);
+  }
+
+  applyPause(paused) {
+    this.pausePending = false;
+    this.game.paused = this.game.userPaused = paused;
+    this.game.networkPauseChanged?.(paused);
+    if (paused && !this.host) {
+      const name = this.net.hostName || this.watcherNames.get(0) || this.game.setup.players[this.hostPlayer]?.name;
+      this.game.message(name ? `The host (${name}) has paused the game.` : 'The host has paused the game.');
+    }
   }
 
   say(text, team) {
@@ -602,6 +675,7 @@ export class Lockstep {
   }
 
   waitingFor() {
+    if (this.authoritative) return [];
     if (!this.host) return [this.player(this.hostPlayer)?.name || 'the host'];
     const n = Math.floor(this.tick / TURN);
     return this.peers
@@ -611,7 +685,7 @@ export class Lockstep {
 
   // alone: only this player's battle drifted from the others'; nobody reloads for it
   desync(n, alone = false) {
-    if (alone) this.noResync = true;
+    this.isolated = alone;
     this.desynced = true;
     this.desyncAt ??= n;
     console.warn('[lockstep] desync at turn', n);
@@ -624,7 +698,7 @@ export class Lockstep {
     }
     const what = this.game.galactic ? 'galaxy' : 'battle';
     if (this.canResync()) {
-      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone is put back on the host's battle…`, 'bad');
+      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone will reload the host's ${what}…`, 'bad');
       if (this.host && !report) this.wantResync = true;
       return;
     }
@@ -657,7 +731,7 @@ export class Lockstep {
         };
         rec.rng = { draws: simRandomDraws(), state: simRandomState() };
         const k = this.unitLog.find(k => k.n === bad);
-        rec.record = k ? { ids: k.ids, hs: k.hs } : null;
+        rec.record = k ? { ids: k.ids, hs: k.hs, assignments: k.assignments } : null;
       } else if (g.mirror?.worker) diagP = g.mirror.diag(bad * TURN);
       else {
         rec.units = unitDetail(g.world);
@@ -729,7 +803,9 @@ export class Lockstep {
   }
 
   canResync() {
-    return !this.game.galactic && this.canRelaunch() && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
+    // A campaign can queue recovery during combat. Only take the snapshot back on the map.
+    const available = this.galactic ? this.net.relaunch && !this.game.over : this.canRelaunch();
+    return !!available && !this.isolated && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
   }
 
   // the game can be put back on a host snapshot: a skirmish battle that is still going, or a multiplayer galaxy
@@ -738,7 +814,8 @@ export class Lockstep {
     const g = this.game,
       s = g.setup || {};
     if (!this.net.relaunch || g.over) return false;
-    if (g.galactic) return !g.battle && !g.pendingBattle?.busy && !g.modeSuspended;
+    if (this.galactic)
+      return !g.noSave && !g.busy && !g.mpBattles?.current && !g.held && !g.story?.choices?.size && !g.ai?.goals?.selecting;
     return !!(g.world && !s.campaign && !s.linkedTactical);
   }
 
@@ -814,7 +891,7 @@ export class Lockstep {
     this.resyncing = true;
     if (typeof m.report === 'string' && m.report) this.showReport(m.report);
     if (typeof m.join === 'string' && m.join) this.game.message(`${m.join.slice(0, 80)} joined the game. Loading the host's ${this.game.galactic ? 'galaxy' : 'battle'}…`);
-    else this.game.message("Loading the host's battle…", 'bad');
+    else this.game.message(this.galactic ? "Loading the host's galaxy…" : "Loading the host's battle…", 'bad');
     import('./savegame.js')
       .then(({ unpackMatchSave }) => unpackMatchSave(m.save, m.setup))
       .then(
@@ -832,7 +909,7 @@ export class Lockstep {
     this.resyncing = false;
     this.wantResync = false;
     this.noResync = true;
-    this.game.message('The battle could not be put back in agreement. It goes on, but no longer in agreement.', 'bad');
+    this.game.message(`The ${this.galactic ? 'galaxy' : 'battle'} could not be put back in agreement. It goes on, but no longer in agreement.`, 'bad');
   }
 
   relaunch(setup, snap, epoch) {
@@ -859,14 +936,14 @@ export class Lockstep {
   }
 
   step() {
-    if (!this.started) return false;
+    if (!this.started || (this.authoritative && !this.host)) return false;
     const n = Math.floor(this.tick / TURN);
     if (this.tick % TURN === 0 && !this.turnBegun) {
       if (this.resyncing) {
         this.blocked = 'putting the battle back in agreement';
         return false;
       }
-      if (this.wantResync && this.host) {
+      if (this.wantResync && this.host && (!this.galactic || this.canRelaunch())) {
         this.wantResync = false;
         this.resyncing = true;
         this.blocked = 'putting the battle back in agreement';
@@ -880,7 +957,7 @@ export class Lockstep {
         return false;
       }
       if (this.host) {
-        const late = this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
+        const late = this.authoritative ? [] : this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
         if (late.length) {
           this.blocked = 'waiting for ' + late.map(p => this.player(this.playerOf.get(p))?.name || 'a player').join(', ');
           return false;
@@ -890,7 +967,7 @@ export class Lockstep {
             cmds = this.collected.splice(0);
           this.turnUsage.clear();
           this.turns.set(t, cmds);
-          this.bc({ k: 'turn', n: t, cmds });
+          if (!this.authoritative) this.bc({ k: 'turn', n: t, cmds });
         }
       }
       const cmds = this.turns.get(n);
@@ -900,8 +977,13 @@ export class Lockstep {
       }
       this.turns.delete(n);
       this.turnBegun = true;
-      if (n % HASH_EVERY === 0) {
+      if (!this.tacticalStream && n % HASH_EVERY === 0) {
         const keep = { n, ids: [], hs: [] };
+        if (this.galactic) {
+          const battles = this.game.mpBattles;
+          keep.battle = battles?.current?.id || 0;
+          keep.completedBattles = keep.battle ? keep.battle - 1 : battles?.count || 0;
+        }
         const h = this.game.hashState ? this.game.hashState(keep) : stateHash(this.game.world, keep);
         if (!this.game.mirror) {
           this.unitLog.push(keep);
@@ -924,7 +1006,7 @@ export class Lockstep {
         if (cmd.c === 'pause') {
           if (pid === this.hostPlayer && n > this.resumed) {
             this.pausedAt = n;
-            this.game.paused = this.game.userPaused = true;
+            this.applyPause(true);
           }
           continue;
         }
@@ -943,12 +1025,19 @@ export class Lockstep {
         }
         let r;
         try {
+          if (!this.game.execute && cmd.c === 'tutorialInput') {
+            const story = this.game.tacticalStory;
+            if (story?.hearsOrdersOf(player)) story.command(this.game.world, cmd);
+            continue;
+          }
           r = this.game.execute ? this.game.execute(pid, cmd) : execute(this.game.world, player, cmd);
         } catch (e) {
           console.error('[lockstep] command', cmd, e);
           continue;
         }
-        if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
+        if (this.tacticalStream) this.tacticalStream.feedback(pid, cmd, r);
+        else if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
+        else this.campaignStream?.commandResult(pid, cmd, r);
       }
     }
     return true;
@@ -969,7 +1058,14 @@ export class Lockstep {
   }
 
   ackTurn(n) {
-    if (!this.host) this.tx(0, n % HASH_EVERY === 0 ? { k: 'ack', n, h: this.hashes.get(n) } : { k: 'ack', n });
+    if (this.host) return;
+    const acknowledgment = { k: 'ack', n };
+    if (n % HASH_EVERY === 0) {
+      acknowledgment.h = this.hashes.get(n);
+      const battle = this.galactic && this.unitLog.find(entry => entry.n === n)?.battle;
+      if (battle) acknowledgment.battle = battle;
+    }
+    this.tx(0, acknowledgment);
   }
 }
 

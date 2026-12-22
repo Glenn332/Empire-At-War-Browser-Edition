@@ -137,6 +137,14 @@ export class OrbitalRTS {
     this.overview?.labels();
     this.game.keys.clear();
     this.space.ui.keys.clear();
+    // Showing an iframe under a stationary cursor sends mouseenter over the
+    // starting fleet. Wait for the player to move before showing unit details.
+    const controls = this.space.ui;
+    controls.waitForPointerMove = true;
+    controls.mouse.inside = false;
+    controls.hover = null;
+    controls.bar?.hideInfo();
+    controls.bar?.tips.destroy();
     this.frame.contentWindow.orbitalHidden = !inSpace;
     this.frame.style.visibility = inSpace ? 'visible' : 'hidden';
     quiet(this.space.audio, !inSpace);

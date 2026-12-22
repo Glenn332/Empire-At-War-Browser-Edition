@@ -40,12 +40,15 @@ export const PALETTE = [
   }
 }
 
-export function slotWindow(dlg, { count, draw, add = null, canAdd = () => true, like }) {
+export function slotFaction(sides, index) {
+  return sides[index % Math.max(1, sides.length)];
+}
+
+export function slotWindow(dlg, { rows = rowsOf(dlg), count, draw, add = null, canAdd = () => true, like }) {
   const def = id => {
     const e = dlg.ctl(id);
     return e && { x: parseFloat(e.style.left), y: parseFloat(e.style.top), w: parseFloat(e.style.width), h: parseFloat(e.style.height) };
   };
-  const rows = rowsOf(dlg);
   const first = def('IDC_PLAYER_NAME_0'),
     last = rows && def(`IDC_PLAYER_NAME_${rows - 1}`),
     team = rows && def(`IDC_PLAYER_TEAM_${rows - 1}`);

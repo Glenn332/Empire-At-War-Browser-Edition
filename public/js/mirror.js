@@ -497,7 +497,7 @@ export class MirrorRenderer {
       if (res) res(d.pixels);
     }
     if (d.error) console.warn('render worker:', d.error);
-    if (d.gpuLost) dropGPU();
+    if (d.gpuLost) dropGPU(d.reason);
   }
 
   warn(what) {

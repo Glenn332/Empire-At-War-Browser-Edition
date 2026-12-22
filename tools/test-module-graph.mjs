@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../public/', import.meta.url));
 const js = path.join(root, 'js');
@@ -129,15 +129,15 @@ const walk = (entry, mapped, label) => {
 };
 
 const workers = new Map();
-const scan = dir => {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const f = path.join(dir, e.name);
-    if (e.isDirectory()) scan(f);
-    else if (e.name.endsWith('.js'))
-      for (const m of read(f).matchAll(
+const scan = directory => {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) scan(file);
+    else if (entry.name.endsWith('.js'))
+      for (const match of read(file).matchAll(
         /new\s+(?:Shared)?Worker\(\s*new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)\s*,\s*\{[^}]*type:\s*['"]module['"]/g
       ))
-        workers.set(path.resolve(path.dirname(f), m[1]), f);
+        workers.set(fileURLToPath(new URL(match[1], pathToFileURL(file))), file);
   }
 };
 scan(js);

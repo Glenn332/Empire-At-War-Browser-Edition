@@ -1,4 +1,4 @@
-import { db } from '../gamedata.js';
+import { db, isLandBaseComponent } from '../gamedata.js';
 import { markers } from './campaignbattle.js';
 import { takeUnitName } from './unitnames.js';
 import { tickGarrisons } from './landgarrison.js';
@@ -21,19 +21,22 @@ export function pathfinder(units, authoredHero = '') {
             .some(n => n.toUpperCase() === named)))
   );
   if (selected) return selected;
-  const hero = u => {
-    const t = db.type(u.type);
-    return t && (/hero/i.test(t.tag) || t.bool('Is_Named_Hero') || t.list('Company_Units').some(n => /hero/i.test(db.type(n)?.tag || '')));
-  };
-  for (const heroes of [false, true]) {
-    const list = units.filter(u => hero(u) === heroes);
-    for (const name of db.constants.list('Preferred_Pathfinder_Types')) {
-      const u = list.find(u => u.type.toUpperCase() === name.toUpperCase());
-      if (u) return u;
-    }
-    if (list.length) return list[0];
+  const isHero = type => type && (type.bool('Is_Named_Hero') || type.bool('Is_Generic_Hero'));
+  const regulars = [];
+  const heroes = [];
+  for (const unit of units) {
+    const type = db.type(unit.type);
+    const hero = isHero(type) || type?.list('Company_Units').some(name => isHero(db.type(name)));
+    (hero ? heroes : regulars).push(unit);
   }
-  return units[0];
+  const preferred = db.constants.list('Preferred_Pathfinder_Types');
+  for (const group of [regulars, heroes]) {
+    for (const name of preferred) {
+      const match = group.find(unit => unit.type.toUpperCase() === name.toUpperCase());
+      if (match) return match;
+    }
+  }
+  return regulars[0] || heroes[0];
 }
 
 function staysInTransport(t) {
@@ -46,6 +49,78 @@ export function remember(book, gid, squad) {
   const squads = squad ? squad.mates || [squad] : [];
   book.companies.set(gid, squads);
   takeUnitName(squads, book.names?.get(gid));
+}
+
+// A Battlefront company can arrive in several loads. Keep every load under
+// its original galactic id so losses and survivors are settled together.
+function rememberVehicles(book, gid, squad) {
+  const previous = book.companies.get(gid);
+  remember(book, gid, squad);
+  if (previous) book.companies.set(gid, previous.concat(book.companies.get(gid)));
+}
+
+export function vehicleReserves(world, book, battle) {
+  const shooter = world.shooter;
+  const reinforce = world.reinforce.bind(world);
+  const sending = new Set();
+
+  function enqueue(record, side, type) {
+    const vehicles = shooter.vehicleMembers(type);
+    if (!vehicles.length) return null;
+    (book.vehicleSizes ||= new Map()).set(record.gid, vehicles.length);
+    const entry = { ...record, type, side, vehicles };
+    book.waiting.push(entry);
+    return entry;
+  }
+
+  async function deploy(entry, location, initial = false) {
+    const { side, type, gid, vehicles } = entry;
+    const count = Math.min(vehicles.length, shooter.vehicleRoom(side));
+    if (!count || sending.has(side) || world.planetary?.cutOff(side)) return;
+    const spot = world.nearestOpen(location.x, location.y);
+    if (!spot) return;
+    const drop = !initial && side === battle.attacker.side;
+    if (drop && world.cantReinforce(side, type.name, spot.x, spot.y)) return;
+    sending.add(side);
+    book.pending++;
+    const release = shooter.reserveVehicles(side, count);
+    const vehicleMembers = vehicles.slice(0, count);
+    try {
+      const heading = location.heading || 0;
+      const made = drop
+        ? await reinforce(side, type.name, spot.x, spot.y, heading, null, { vehicleMembers })
+        : await world.spawn(type.name, spot.x, spot.y, heading, side, null, null, vehicleMembers);
+      if (!made) return;
+      if (made.pending) book.transports.set(made, gid);
+      else rememberVehicles(book, gid, made);
+      vehicles.splice(0, count);
+      const index = book.waiting.indexOf(entry);
+      if (!vehicles.length && index >= 0) book.waiting.splice(index, 1);
+    } finally {
+      book.pending--;
+      release();
+      sending.delete(side);
+    }
+  }
+
+  function nextDrop(side) {
+    if (world.planetary?.surface || shooter.game.over || sending.has(side) || world.planetary?.cutOff(side)) return;
+    if (world.beaten.has(world.team[side]) || world.reinforcementsOff?.has(world.factions[side].toUpperCase())) return;
+    const entry = book.waiting.find(record => record.side === side && record.vehicles?.length);
+    if (!entry || !shooter.vehicleRoom(side)) return;
+    const location = shooter.points(side).find(point => side === battle.defender.side ||
+      !world.cantReinforce(side, entry.type.name, point.x, point.y));
+    if (location) return { entry, location };
+  }
+
+  function fill() {
+    for (const { side } of [battle.attacker, battle.defender]) {
+      const drop = nextDrop(side);
+      if (drop) deploy(drop.entry, drop.location).catch(error => console.warn('Vehicle deployment failed', error));
+    }
+  }
+
+  return { enqueue, deploy, fill, nextDrop };
 }
 
 // The names the galactic objects bring into the battle, by their record.
@@ -186,7 +261,11 @@ export async function placeLandInvasion(w, map, cb) {
     await build(s);
   for (const s of slots.filter(s => s.type !== s.record.type)) await build(s);
   for (const record of records) if (!book.structures.has(record.gid)) book.absent.push(record.gid);
+  const vehicles = w.shooter?.conquest ? vehicleReserves(w, book, cb) : null;
+  if (vehicles) book.vehicles = vehicles;
   const spawn = async (u, side, at) => {
+    const entry = vehicles?.enqueue(u, side, db.type(u.type));
+    if (entry) return vehicles.deploy(entry, at, true);
     const open = w.nearestOpen(at.x, at.y);
     if (!open) {
       book.absent.push(u.gid);
@@ -245,7 +324,7 @@ export async function placeLandInvasion(w, map, cb) {
     const type = db.type(u.type);
     if (!type) continue;
     if (starting.has(u)) await spawn(u, a.side, entry);
-    else {
+    else if (!vehicles?.enqueue(u, a.side, type)) {
       w.ready[a.side].push(type);
       book.waiting.push({ ...u, side: a.side, type });
     }
@@ -271,6 +350,7 @@ export async function placeLandInvasion(w, map, cb) {
       if (side !== d.side) return;
       const gid = 'local:' + book.trained.length;
       book.trained.push({ gid, type: type.name });
+      if (vehicles?.enqueue({ gid }, side, type)) return true;
       book.waiting.push({ gid, type, side });
       return w.shooter?.trainCompany(gid, type, side);
     };
@@ -287,9 +367,9 @@ export async function placeLandInvasion(w, map, cb) {
         book.pending--;
       }
     }
-    if (landed || opts?.cargo) return reinforce(side, name, x, y, heading, landed, opts);
+    if (landed || opts?.cargo || opts?.scripted) return reinforce(side, name, x, y, heading, landed, opts);
     if (w.planetary?.cutOff(side)) return null;
-    const record = book.waiting.find(r => r.side === side && r.type.name.toUpperCase() === name.toUpperCase());
+    const record = book.waiting.find(r => !r.vehicles && r.side === side && r.type.name.toUpperCase() === name.toUpperCase());
     if (record) book.waiting.splice(book.waiting.indexOf(record), 1);
     book.pending++;
     try {
@@ -308,7 +388,8 @@ export async function placeLandInvasion(w, map, cb) {
   w.onTransportOut = (transport, squad) => {
     const id = book.transports.get(transport);
     if (id !== undefined) {
-      remember(book, id, squad);
+      if (transport.vehicleMembers) rememberVehicles(book, id, squad);
+      else remember(book, id, squad);
       book.transports.delete(transport);
     }
   };
@@ -337,7 +418,8 @@ export function invasionStructureDeath(w, book, u) {
 }
 
 export function invasionWinner(w, book, cb) {
-  if (book.pending || w.garrisonBusy) return null;
+  // Spawn_Unit can still be loading the troops after their flag has run its first step.
+  if (book.pending || w.garrisonBusy || w.spawnsPending) return null;
   // An object whose own script has not had its first step yet still counts: company spawners (a flag that is not
   // victory relevant and spawns the real company from its script) would otherwise lose the battle on its first step.
   const scriptStarting = entity => {
@@ -347,26 +429,22 @@ export function invasionWinner(w, book, cb) {
     const type = entity.scriptType || entity.type;
     return !!type?.str?.('Lua_Script') && !host.inert.has(type);
   };
+  // Land scripts attach to squads. A member can supply the script type but never gets its own instance.
   const present = side =>
     w.squads.some(
-      q =>
-        q.side === side &&
-        !q.native &&
-        !q.craft &&
-        (q.forming || q.arriving || scriptStarting(q) || q.members.some(u => !u.dead && (relevant(u.type) || scriptStarting(u))))
-    ) || w.transports.some(t => t.side === side && t.stage === 'land' && !t.craft.dead);
+      squad =>
+        squad.side === side &&
+        !squad.native &&
+        !squad.craft &&
+        (squad.forming || squad.arriving || scriptStarting(squad) || squad.members.some(unit => !unit.dead && relevant(unit.type)))
+    ) || w.transports.some(transport => transport.side === side && transport.stage === 'land' && !transport.craft.dead);
   if (!present(cb.attacker.side)) return cb.defender.side;
   if (!present(cb.defender.side)) return cb.attacker.side;
   if (
     db.constants.bool('Land_Base_Destruction_Forces_Retreat') &&
     cb.defender.structures.length &&
-    !w.units.some(
-      u =>
-        !u.dead &&
-        u.side === cb.defender.side &&
-        u.type.list('LandBehavior').includes('DUMMY_LAND_BASE_LEVEL_COMPONENT') &&
-        relevant(u.type)
-    )
+    // A generator can be excluded from unit elimination and still be part of the base.
+    !w.units.some(unit => !unit.dead && unit.side === cb.defender.side && isLandBaseComponent(unit.type))
   )
     return cb.attacker.side;
   return null;
@@ -436,8 +514,8 @@ export function consolidatedCompanies(records, companies, untouched = new Set(),
   return ids;
 }
 
-function survivingRecruits(book, side, untouched, pools) {
-  const survivors = new Set(consolidatedCompanies(book.trained, book.companies, untouched, side));
+function survivingRecruits(book, companies, side, untouched, pools) {
+  const survivors = new Set(consolidatedCompanies(book.trained, companies, untouched, side));
   return book.trained.filter(record => {
     const pool = pools?.get(record.gid);
     return pool ? pool.lives > 0 : survivors.has(record.gid);
@@ -445,8 +523,24 @@ function survivingRecruits(book, side, untouched, pools) {
 }
 
 export function landInvasionResult(w, book, cb, winnerSide) {
-  const untouched = new Set([...book.absent, ...book.waiting.map(u => u.gid)]);
-  for (const [t, id] of book.transports) if (t.stage === 'land' && !t.craft.dead) untouched.add(id);
+  const untouched = new Set(book.absent);
+  const companies = new Map(book.companies);
+  // Only the members still waiting or on surviving transports are protected.
+  // An earlier load of the same company may already have taken casualties.
+  const held = new Map();
+  function preserve(gid, vehicles, side) {
+    if (!vehicles) return untouched.add(gid);
+    const members = vehicles.map(type => ({ type, side }));
+    companies.set(gid, [...(companies.get(gid) || []), { members }]);
+    held.set(gid, (held.get(gid) || 0) + members.length);
+  }
+  for (const record of book.waiting) preserve(record.gid, record.vehicles, record.side);
+  for (const [transport, gid] of book.transports)
+    if (transport.recalled || (transport.stage === 'land' && !transport.craft.dead))
+      preserve(gid, transport.vehicleMembers, transport.side);
+  for (const [gid, count] of held) {
+    if (!book.companies.has(gid) && count >= (book.vehicleSizes?.get(gid) || 1)) untouched.add(gid);
+  }
   for (const [id, home] of book.contained || []) if (!home.dead) untouched.add(id);
   // Keep undeployed companies out of casualty consolidation with landed companies of the same type.
   const reserves = new Set();
@@ -454,13 +548,13 @@ export function landInvasionResult(w, book, cb, winnerSide) {
     for (const record of cb.attacker.units) {
       if (untouched.has(record.gid) && !book.companies.has(record.gid)) reserves.add(record.gid);
     }
-    for (const [transport, id] of book.transports) if (transport.recalled) reserves.add(id);
+    for (const [transport, id] of book.transports) if (transport.recalled && !transport.vehicleMembers) reserves.add(id);
   }
   const deployed = reserves.size ? cb.attacker.units.filter(record => !reserves.has(record.gid)) : cb.attacker.units;
   const ids = [
     ...reserves,
-    ...consolidatedCompanies(deployed, book.companies, untouched, cb.attacker.side),
-    ...consolidatedCompanies(cb.defender.units, book.companies, untouched, cb.defender.side)
+    ...consolidatedCompanies(deployed, companies, untouched, cb.attacker.side),
+    ...consolidatedCompanies(cb.defender.units, companies, untouched, cb.defender.side)
   ];
   for (const id of book.absent) if (id.startsWith('s:')) ids.push(id);
   for (const [id, objects] of book.structures)
@@ -482,7 +576,7 @@ export function landInvasionResult(w, book, cb, winnerSide) {
     ),
     participants: cb.attacker.units.map(u => u.gid),
     ...(cb.orbital ? { reserves: [...reserves] } : {}),
-    ...(book.trained?.length ? { trained: survivingRecruits(book, cb.defender.side, untouched, w.shooter?.conquest?.pools) } : {}),
+    ...(book.trained?.length ? { trained: survivingRecruits(book, companies, cb.defender.side, untouched, w.shooter?.conquest?.pools) } : {}),
     unitIds: rosterUnitIds(cb),
     tacticalStructures: [...new Set([...(book.records || []), ...(book.persistent?.values() || [])])]
       .filter(p => !p.unit || (!p.unit.dead && p.site?.structure === p.unit))

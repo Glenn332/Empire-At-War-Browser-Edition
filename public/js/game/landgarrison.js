@@ -1,3 +1,4 @@
+import { eraTech } from './battleera.js';
 import { db, spawnList } from '../gamedata.js';
 import { planetAllowsCompany } from './invasion.js';
 import { simRandom } from './simrandom.js';
@@ -9,20 +10,27 @@ export const isSpawner = t => {
   if (v === undefined) spawners.set(t, (v = /\bSPAWN_SQUADRON\b/i.test(t.str('LandBehavior') + ' ' + t.str('Behavior'))));
   return v;
 };
+// Only objects placed by the map have this setting. A later Set_Garrison_Spawn
+// call can still enable or disable replacements during the mission.
+export function applyMapGarrison(unit, placement) {
+  if (placement.garrisonSpawn !== undefined && isSpawner(unit.type)) unit.noGarrison = !placement.garrisonSpawn;
+}
+
 const alive = group => group.some(q => q.forming || q.arriving || q.members.some(u => !u.dead));
 
-export function sideTech(w, side) {
-  let n = w.campaignTech?.[side] ?? 1;
-  for (const name of w.owned[side] || []) {
-    const t = db.type(name);
-    if (t && t.bool('Tactical_Build_Increments_Tech_Level')) n++;
+export function sideTech(world, side, unitEra = null) {
+  const era = unitEra ?? world.battleEra;
+  if (era != null) return eraTech(era);
+  let level = world.campaignTech?.[side] ?? 1;
+  for (const name of world.owned[side] || []) {
+    if (db.type(name)?.bool('Tactical_Build_Increments_Tech_Level')) level++;
   }
-  return n;
+  return level;
 }
 
 function attach(w, u, load) {
   if (!(u.side >= 0 && u.side < w.factions.length)) return null;
-  const list = spawnList(u.type, sideTech(w, u.side)).filter(
+  const list = spawnList(u.type, sideTech(w, u.side, u.squad?.unitEra)).filter(
     e => e.start > 0 && (!w.garrisonPlanet || planetAllowsCompany({ type: w.garrisonPlanet }, e.type))
   );
   const g = {
@@ -65,13 +73,42 @@ function exitPoint(w, u) {
 async function letOut(w, u, entry, spot = exitPoint(w, u)) {
   const at = w.nearestOpen(spot.x + Math.cos(spot.angle) * spot.distance, spot.y + Math.sin(spot.angle) * spot.distance);
   if (!at) return null;
-  if (entry.remaining > 0) entry.remaining--;
-  const q = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null, { x: spot.x, y: spot.y });
-  if (!q?.members.length) return null;
-  const group = q.mates || [q];
-  entry.out.push(group);
-  for (const squad of group) w.uncountedCompanies.add(squad.company);
-  return group;
+  const shooter = w.shooter?.conquest ? w.shooter : null;
+  const vehicles = entry.partial?.vehicles || shooter?.vehicleMembers(entry.type);
+  const from = { x: spot.x, y: spot.y };
+  if (!vehicles?.length) {
+    if (entry.remaining > 0) entry.remaining--;
+    const squad = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null, from);
+    if (!squad?.members.length) return null;
+    const group = squad.mates || [squad];
+    entry.out.push(group);
+    for (const member of group) w.uncountedCompanies.add(member.company);
+    return group;
+  }
+  const count = Math.min(vehicles.length, shooter.vehicleRoom(u.side));
+  if (!count) return null;
+  const release = shooter.reserveVehicles(u.side, count);
+  try {
+    const squad = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null,
+      from, vehicles.slice(0, count));
+    if (!squad?.members.length) return null;
+    const group = entry.partial?.group || [];
+    for (const member of squad.mates || [squad]) {
+      group.push(member);
+      w.uncountedCompanies.add(member.company);
+    }
+    if (count < vehicles.length) {
+      // Finish this group before consuming the next garrison company.
+      entry.partial = { vehicles: vehicles.slice(count), group };
+    } else {
+      entry.partial = null;
+      entry.out.push(group);
+      if (entry.remaining > 0) entry.remaining--;
+    }
+    return group;
+  } finally {
+    release();
+  }
 }
 
 export async function tickGarrisons(w, initial = false) {

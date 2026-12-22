@@ -18,6 +18,7 @@ const strategic = new Set([
   'save',
   'sell',
   'battle',
+  'tutorialInput',
   'select',
   'zoom',
   'ui',
@@ -100,6 +101,12 @@ function tacticalOrder(command, land) {
     return true;
   }
   switch (command.c) {
+    case 'setupMove':
+      return !!land && Number.isSafeInteger(command.q) && [command.x, command.y, command.h].every(Number.isFinite);
+    case 'endSetup':
+      return !!land;
+    case 'tutorialInput':
+      return command.name === 'click' || command.name === 'drag_select';
     case 'formmove':
       return validSelection(command.p, true);
     case 'build':
@@ -132,6 +139,9 @@ function tacticalOrder(command, land) {
   }
 }
 
+const galaxyInputs = new Set(['click', 'fleet_tooltip', 'land_tooltip', 'start_fleet_drag', 'start_land_drag', 'close_corruption_dialog']);
+export const isGalaxyInput = name => galaxyInputs.has(name);
+
 function strategicOrder(command) {
   if (!strategic.has(command.c)) return false;
   if (command.c === 'result') return Number.isSafeInteger(command.id) && record(command.r);
@@ -140,6 +150,8 @@ function strategicOrder(command) {
       (command.name == null || typeof command.name === 'string') &&
       (command.slot == null || typeof command.slot === 'string' || Number.isSafeInteger(command.slot))
     );
+  if (command.c === 'tutorialInput')
+    return isGalaxyInput(command.name) || (command.name === 'corruption_info' && Number.isSafeInteger(command.p));
   if (command.c === 'ui') return text(command.name);
   if (command.c === 'build') return text(command.type) && Number.isSafeInteger(command.p);
   if (command.c === 'move' || command.c === 'embark')

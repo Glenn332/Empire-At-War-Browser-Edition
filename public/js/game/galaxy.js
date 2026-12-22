@@ -334,21 +334,35 @@ const visibilitySnapshot = v => ({
 const visibilityState = v => ({ viewer: v.viewer, clock: v.clock || 0, planets: (v.planets || []).map(p => ({ ...p })) });
 
 // every fleet and unit record gets an id that multiplayer orders name, since array positions shift before an order runs;
-// called from the lockstep simulation only, so all peers hand out the same ids
-export function stampIds(g) {
+// the campaign host assigns them before publishing new objects
+// Give each shared tick its own range. A temporary fleet that vanishes before the next
+// tick must not shift all subsequent order targets. Larger spawns take more whole ranges.
+const IDS_PER_TICK = 1024;
+export function stampIds(g, endOfTick = false) {
   const seen = new Set();
   let next = Math.max(1, g.nextId || 1);
-  const stamp = x => {
-    if (!Number.isInteger(x.nid) || x.nid <= 0 || seen.has(x.nid)) x.nid = next++;
-    else if (x.nid >= next) next = x.nid + 1;
-    seen.add(x.nid);
+  const first = next;
+  const history = g.recentAssignments;
+  const stamp = (record, planet, owner) => {
+    if (!Number.isInteger(record.nid) || record.nid <= 0 || seen.has(record.nid)) {
+      record.nid = next++;
+      // A fleet may merge before the desync report arrives. Keep its identity without retaining any game objects.
+      if (history) {
+        const name = record.units ? 'fleet ' + (record.units[0]?.type?.name || '') : record.type?.name;
+        history.push([record.nid, g.time, planet, record.owner || owner, name]);
+      }
+    } else if (record.nid >= next) next = record.nid + 1;
+    seen.add(record.nid);
   };
-  for (const f of g.fleets) {
-    stamp(f);
-    for (const u of f.units) stamp(u);
+  for (const fleet of g.fleets) {
+    stamp(fleet, fleet.planet, fleet.owner);
+    for (const unit of fleet.units) stamp(unit, fleet.planet, fleet.owner);
   }
-  for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) stamp(u);
-  g.nextId = next;
+  for (const planet of g.planets)
+    for (const records of [planet.garrison, planet.groundStructures, planet.orbitalStructures])
+      for (const unit of records) stamp(unit, planet.index, planet.owner);
+  if (history?.length > 128) history.splice(0, history.length - 128);
+  g.nextId = endOfTick ? first + Math.max(1, Math.ceil((next - first) / IDS_PER_TICK)) * IDS_PER_TICK : next;
 }
 
 // Every galactic object of a type with a name list gets its name once, the first step it exists, in the same order
@@ -361,7 +375,7 @@ export function nameGalacticUnits(g) {
   for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) name(u);
 }
 
-export function snapshotGalaxy(g) {
+export function snapshotGalaxy(g, { projection = false } = {}) {
   const n = t => (t ? t.name : null),
     list = l =>
       l.map(x => [
@@ -389,17 +403,19 @@ export function snapshotGalaxy(g) {
     sabotageOff: !!g.sabotageOff,
     victoryMovies: !!g.victoryMovies,
     fiscal: g.fiscal ? { ...g.fiscal } : null,
-    ai: g.aiSnapshot?.() ?? g.aiSaved ?? null,
-    story: g.storySnapshot?.() ?? g.storySaved ?? null,
-    storyLua: g.storyLuaReady ?? g.storyLuaSnapshot?.() ?? g.storyLuaSaved ?? null,
-    scriptUI: g.scriptUISnapshot?.() ?? g.scriptUISaved ?? null,
-    screenText: g.screenTextSnapshot?.() ?? g.screenTextSaved ?? null,
-    hostState: g.hostSnapshot?.() ?? g.hostSaved ?? null,
-    storyFlags: g.storyFlagSnapshot?.() ?? g.storyFlagsSaved ?? null,
     retreatDisabled: retreatDisabledList(),
-    victory: g.victorySnapshot?.() ?? g.victorySaved ?? null,
-    log: g.log ? structuredClone(g.log) : null,
-    displayFilters: g.displayFilters || 0,
+    ...(projection ? {} : {
+      ai: g.aiSnapshot?.() ?? g.aiSaved ?? null,
+      story: g.storySnapshot?.() ?? g.storySaved ?? null,
+      storyLua: g.storyLuaReady ?? g.storyLuaSnapshot?.() ?? g.storyLuaSaved ?? null,
+      scriptUI: g.scriptUISnapshot?.() ?? g.scriptUISaved ?? null,
+      screenText: g.screenTextSnapshot?.() ?? g.screenTextSaved ?? null,
+      hostState: g.hostSnapshot?.() ?? g.hostSaved ?? null,
+      storyFlags: g.storyFlagSnapshot?.() ?? g.storyFlagsSaved ?? null,
+      victory: g.victorySnapshot?.() ?? g.victorySaved ?? null,
+      log: g.log ? structuredClone(g.log) : null,
+      displayFilters: g.displayFilters || 0,
+    }),
     autoReveal: g.autoReveal,
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
     ...(g.groundAutoResolve !== undefined ? { groundAutoResolve: !!g.groundAutoResolve } : {}),

@@ -97,6 +97,14 @@ assert.equal(aiPathfinder(g, enemy, ai), ai[1], 'the AI picks from Preferred_Pat
 assert.equal(aiPathfinder(g, me, ai), null, 'humans use the slot themselves');
 prefer([]);
 assert.equal(aiPathfinder(g, enemy, ai), null, 'no listed type, no pathfinder');
+const companies = [...db.types.values()].filter(type => type.list('Company_Units').length);
+const hero = { type: companies.find(type => type.list('Company_Units').some(name => db.type(name)?.bool('Is_Named_Hero'))).name };
+const infantry = { type: 'Ordinary_Test_Company' };
+assert.equal(pathfinder([hero, infantry]), infantry, 'ordinary companies lead when neither is preferred');
+prefer([hero.type]);
+assert.equal(pathfinder([infantry, hero]), hero, 'a preferred hero comes before an unlisted company');
+prefer([hero.type, infantry.type]);
+assert.equal(pathfinder([hero, infantry]), infantry, 'preferred ordinary companies precede preferred heroes');
 prefer(list);
 
 assert.equal(pathfinder([{ type: 'A' }, { type: 'B', pathfinder: true }]).type, 'B', 'land invasions take the flagged company first');

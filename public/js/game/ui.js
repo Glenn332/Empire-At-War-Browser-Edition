@@ -1,3 +1,4 @@
+import { tacticalTutorialInput } from './tutorialrewards.js';
 import { stepSpeed } from './galacticspeed.js';
 import * as THREE from 'three';
 import { db, selectionBoxColors } from '../gamedata.js';
@@ -51,14 +52,19 @@ function iconFor(type) {
   return iconUrl(name);
 }
 
-const heroTypes = new WeakMap();
-const heroType = t => {
-  if (!t) return false;
-  let v = heroTypes.get(t);
-  if (v === undefined) heroTypes.set(t, (v = t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero') || t.bool('Show_Hero_Head')));
-  return v;
-};
-const unitIcon = s => !s.isPad && (!!s.isSquad || heroType(s.type) || !!globalThis.showAllUnitIcons);
+const heroIcons = new WeakMap();
+function hasHeroIcon(type) {
+  if (!type) return false;
+  let visible = heroIcons.get(type);
+  if (visible === undefined) {
+    visible = type.bool('Is_Named_Hero') || type.bool('Show_Hero_Head');
+    heroIcons.set(type, visible);
+  }
+  return visible;
+}
+// A standalone fighter uses a squad for flight orders, but has no squadron icon.
+export const unitIcon = entity =>
+  !entity.isPad && ((entity.isSquad && isSquadronType(entity.type)) || hasHeroIcon(entity.type) || !!globalThis.showAllUnitIcons);
 const ARMED_ORDERS = new Set(['guard', 'attack', 'move', 'attackmove']);
 
 function iconNameFor(type) {
@@ -199,6 +205,7 @@ export class UI {
     this.groups = new ControlGroups();
     this.keys = new Set();
     this.mouse = { x: 0, y: 0, inside: false };
+    this.waitForPointerMove = false;
     this.drag = null;
     this.hover = null;
     this.armed = null;
@@ -339,6 +346,7 @@ export class UI {
       this.track.relock();
       return;
     }
+    if (e.button === 0 || e.button === 2) tacticalTutorialInput(this.game, 'click');
     const m = this.mouse;
     m.x = e.clientX;
     m.y = e.clientY;
@@ -418,6 +426,7 @@ export class UI {
 
   mouseMove(e) {
     if (this.game.controlsLocked) return;
+    if (e.movementX || e.movementY) this.waitForPointerMove = false;
     const m = this.mouse;
     if (this.r.chase?.on) {
       this.r.chase.look(e.movementX || 0, e.movementY || 0);
@@ -518,6 +527,7 @@ export class UI {
         const p = this.screenOf(s);
         if (!p.behind && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hits.push(s);
       }
+      if (hits.length || (d.shift && this.selection.length)) tacticalTutorialInput(this.game, 'drag_select');
       this.select(hits, d.shift);
     } else {
       const hit = this.pick(d.x0, d.y0);
@@ -1233,7 +1243,7 @@ export class UI {
 
   screenOf(s, out = {}) {
     const a = this.iconAt(s);
-    if (!s.isSquad) return this.r.project(a.x, a.y, s.z, out);
+    if (!s.isSquad || a.isFighter) return this.r.project(a.x, a.y, a.z, out);
     this.r.project(a.x, a.y, a.z, out);
     out.y -= ICON_LIFT * this.r.height;
     return out;
@@ -1323,6 +1333,7 @@ export class UI {
 
   iconAt(s) {
     if (!s.isSquad) return s;
+    if (!unitIcon(s) && s.fighters.length) return s.fighters[0];
     const m = (this.icons ||= new WeakMap()),
       f = this.overlayFrame,
       parked = !s.direct && s.mode === 'idle' && s.about && s.about.cell;
@@ -1566,6 +1577,7 @@ export class UI {
   // enemy they attack) no longer takes the hover for a frame and hands it back, which flipped the pointer between
   // the attack and the select or move pointer many times a second.
   updateHover(m) {
+    if (this.waitForPointerMove) return (this.hover = null);
     const prev = this.hover,
       can = m.inside && !this.drag?.box && !this.placing,
       resting = can && !!prev && m.x === this.hoverX && m.y === this.hoverY;

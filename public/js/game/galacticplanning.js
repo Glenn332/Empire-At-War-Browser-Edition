@@ -208,7 +208,6 @@ export class GalacticPlanning {
     this.typesByFaction = new Map();
     this.productionHooks = { pay: (q, n) => this.pay(q, n), complete: (q, u) => this.complete(q, u), failed: q => this.failed(q) };
     this.network = new GalacticNetwork(ai);
-    this.targets = new WeakMap();
     this.markups = new Map();
     if (this.host?.persist) installPlanPersistence(this);
   }
@@ -478,14 +477,8 @@ export class GalacticPlanning {
       this.queueJobs.set(q, job);
     }
   }
-  target(p) {
-    if (!p) return undefined;
-    let wrapper = this.targets.get(p);
-    if (!wrapper) {
-      wrapper = { ...this.host.planet(p), __name: 'AITarget ' + p.name, __aitarget: true, Get_Game_Object: () => this.host.planet(p) };
-      this.targets.set(p, wrapper);
-    }
-    return wrapper;
+  target(planet) {
+    return this.host.planningTarget(planet);
   }
   markup(inst, owner, targets, value, old) {
     const handle = old?.__markup || { owner, entries: [], value: 0, inst };

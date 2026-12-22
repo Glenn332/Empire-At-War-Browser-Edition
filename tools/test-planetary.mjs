@@ -21,7 +21,8 @@ const { productionMenu, orderCompany } = await import('../public/js/game/planeta
 const { CompanyFlights, OrbitDrops } = await import('../public/js/game/orbitdrops.js');
 const { orbitBlockaded } = await import('../public/js/game/galacticforces.js');
 const { companyTransport, canLand } = await import('../public/js/game/invasion.js');
-const { landInvasionResult, invasionWinner } = await import('../public/js/game/campaignland.js');
+const { landInvasionResult, invasionWinner, vehicleReserves } = await import('../public/js/game/campaignland.js');
+const { tickGarrisons, isSpawner } = await import('../public/js/game/landgarrison.js');
 const { LandWorld } = await import('../public/js/game/land.js');
 const { bombingRun, canBombard } = await import('../public/js/game/landbase.js');
 
@@ -182,7 +183,7 @@ assert(factory);
 assert(factoryWorld.productionOptions(factory, 1).length > factoryWorld.productionOptions(factory, 0).length);
 
 // Use the Battlefront controller with real company and factory data, without rendering.
-function battlefrontFixture() {
+function battlefrontFixture(orbital = true) {
   const world = Object.assign(Object.create(LandWorld.prototype), {
     team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1,
     units: [], transports: [], squads: [], ready: [[], []], beaten: new Set(), time: 100,
@@ -191,7 +192,7 @@ function battlefrontFixture() {
     combatFactor: () => 1, isHumanSide: () => true
   });
   const book = { companies: new Map(), waiting: [], trained: [], pending: 0 };
-  const battle = { orbital: {}, attacker: { side: 0, units: [] }, defender: { side: 1, units: [] } };
+  const battle = { orbital: orbital ? {} : null, attacker: { side: 0, units: [] }, defender: { side: 1, units: [] } };
   const game = { world, me: 0, teams: [0, 1], factions: sides, setup: { campaign: battle }, invasionBook: book, end(won) { this.won = won; } };
   const shooter = Object.assign(Object.create(Shooter.prototype), {
     game, world, me: 0, crewed: new Set(), tickets: [0, 0], spawningN: [0, 0],
@@ -213,11 +214,146 @@ function battlefrontFixture() {
   shooter.conquestSetup();
   assert.equal(world.ready[0].length, 0, 'infantry cannot also arrive as a second company');
   assert.equal(book.waiting.length, 2);
+  if (!orbital) return { shooter, world, game, infantry };
   const link = { game, shooter, inSpace: false, ready: true, goSpace() { this.inSpace = true; }, goSurface() { this.inSpace = false; } };
   link.gc = new OrbitGC(link);
   link.companies = new CompanyFlights(link);
   shooter.link = link;
   return { shooter, world, game, link, infantry };
+}
+
+// A GC vehicle company larger than the available slots lands in several loads.
+for (const orbital of [false, true]) {
+  const { shooter, world, game } = battlefrontFixture(orbital);
+  const battle = game.setup.campaign;
+  const book = Object.assign(game.invasionBook, { transports: new Map(), absent: [], structures: new Map() });
+  const company = types.find(type => type.has('Company_Units') && type.list('Company_Units').length >= 2 &&
+    type.list('Company_Units').length === shooter.vehicleMembers(type).length &&
+    shooter.vehicleMembers(type).every(member => member.tag === 'GroundVehicle'));
+  assert(company);
+  const size = shooter.vehicleMembers(company).length;
+  const point = { x: 100, y: 100 };
+  shooter.points = () => [point];
+  shooter.heroRides = new WeakSet();
+  world.nearestOpen = () => point;
+  world.cantReinforce = () => null;
+  world.spawn = async (name, x, y, heading, side, saved, from, members) => {
+    const squads = members.map(type => ({ side, members: [{ side, type }] }));
+    for (const squad of squads) shooter.crewed.add(squad);
+    squads[0].mates = squads;
+    return squads[0];
+  };
+  world.reinforce = async (side, name, x, y, heading, landed, options) => {
+    const flight = { side, stage: 'land', pending: {}, craft: {}, ...options };
+    world.transports.push(flight);
+    return flight;
+  };
+  const reserves = vehicleReserves(world, book, battle);
+  book.vehicles = reserves;
+  assert.equal(shooter.vehicleCap(), 6);
+  globalThis.shooterVehicles = 1;
+  const add = (force, gid) => {
+    const record = { gid, type: company.name };
+    force.units.push(record);
+    return reserves.enqueue(record, force.side, company);
+  };
+  const defender = add(battle.defender, 'defending');
+  const attacker = add(battle.attacker, 'invading');
+  const waiting = add(battle.attacker, 'waiting');
+  await reserves.deploy(defender, point, true);
+  assert.equal(defender.vehicles.length, size - 1);
+  assert.equal(shooter.vehicleRoom(1), 0);
+  assert.equal(shooter.vehicleRoom(0), 1);
+  assert(shooter.conquestHolds(1), 'a vehicle still able to land keeps its side in the fight');
+  reserves.fill();
+  reserves.fill();
+  await Promise.resolve();
+  assert.equal(world.transports.length, 1);
+  assert.equal(shooter.vehicleRoom(0), 0);
+  assert.equal(attacker.vehicles.length, size - 1);
+  assert.equal(waiting.vehicles.length, size);
+  const result = () => landInvasionResult(world, book, battle, 0);
+  assert(result().alive.includes('defending'));
+  assert(result().alive.includes('waiting'));
+  if (orbital) assert(result().reserves.includes('invading'));
+  world.transports[0].craft.dead = true;
+  if (orbital) assert(!result().reserves.includes('invading'));
+  const first = book.companies.get('defending')[0];
+  first.members[0].dead = true;
+  world.planetary = { cutOff: side => side === 0 };
+  reserves.fill();
+  await Promise.resolve();
+  assert(!shooter.conquestHolds(1));
+  assert.equal(world.transports.length, 1, 'no reinforcements through a blockade');
+  assert.equal(book.companies.get('defending').length, 2);
+  assert.equal(shooter.vehicleRoom(1), 0);
+  globalThis.shooterVehicles = 31;
+  assert.equal(shooter.vehicleCap(), Infinity);
+  world.planetary = null;
+  reserves.fill();
+  await Promise.resolve();
+  assert.equal(book.companies.get('defending').length, size);
+  assert.equal(world.transports.at(-1).vehicleMembers.length, size - 1);
+  // The same slots cover a building garrison, including a partial group.
+  const building = { side: 1, type: types.find(isSpawner), ...point, heading: 0 };
+  const entry = { type: company, remaining: 1, start: 1, out: [] };
+  world.units = [building];
+  world.garrisons = new Map([[building, { entries: [entry], timer: 0 }]]);
+  world.uncountedCompanies = new Set();
+  world.garrisonBusy = 0;
+  globalThis.shooterVehicles = size - 1;
+  await tickGarrisons(world, true);
+  assert.equal(entry.remaining, 1);
+  assert.equal(entry.out.length, 0);
+  globalThis.shooterVehicles = size;
+  world.time += 60;
+  await tickGarrisons(world);
+  assert.equal(entry.partial.vehicles.length, size - 1);
+  globalThis.shooterVehicles = 31;
+  world.time += 60;
+  await tickGarrisons(world);
+  assert.equal(entry.remaining, 0);
+  assert.equal(entry.out[0].length, size);
+  delete globalThis.shooterVehicles;
+}
+
+for (const orbital of [false, true]) {
+  const { shooter, world } = battlefrontFixture(orbital);
+  const vehicle = types.find(type => type.has('Company_Units') && shooter.leafTypes(type).some(member =>
+    member.tag === 'GroundVehicle') && shooter.sizeOf(type) === 0);
+  assert(vehicle);
+  globalThis.shooterCap = 10;
+  world.points = [];
+  world.reinforcementPointAt = () => true;
+  world.nearestOpen = () => ({ x: 0, y: 0 });
+  world.reinforcementBlocked = () => false;
+  shooter.respawns = [[], []];
+  for (const side of [0, 1]) {
+    const pool = [...shooter.conquest.pools.values()].find(record => record.side === side);
+    const soldier = { side, speed: 5, foot: true, type: pool.units[0] };
+    for (let i = 0; i < 8; i++) world.units.push({ ...soldier });
+    world.units.push({ ...soldier, pilot: {} }, { ...soldier, inside: {} });
+    assert.equal(world.popUsed(side), 9);
+    const passenger = { side, who: 'peer', cls: { gid: pool.gid }, resolve() {} };
+    shooter.waves.board = entry => entry;
+    shooter.waves.add(passenger);
+    assert(shooter.soldierFull(side));
+    assert.equal(pool.pending, 1);
+    shooter.waves.lose(passenger);
+    assert.equal(pool.pending, 0);
+    assert(!shooter.soldierFull(side));
+    world.units.push({ ...soldier });
+    shooter.respawns[side].push(world.time);
+    assert.equal(world.cantReinforce(side, vehicle.name, 0, 0), null);
+    assert.equal(await shooter.spawnClass({ gid: pool.gid }, {}, 0, side), null);
+  }
+  shooter.respawnBots();
+  assert.deepEqual(shooter.respawns, [[], []]);
+  globalThis.shooterCap = 15;
+  world.transports.push({ side: 0, stage: 'land', typeName: vehicle.name });
+  shooter.respawnBots();
+  assert.deepEqual(shooter.respawns.map(queue => queue.length), [5, 5]);
+  delete globalThis.shooterCap;
 }
 
 {

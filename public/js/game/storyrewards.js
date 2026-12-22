@@ -23,7 +23,7 @@ export function galacticStoryReward(host, e) {
   const game = host.game,
     g = game.galaxy,
     p = e.rewards,
-    owner = e.plot?.owner || game.me;
+    owner = host.plotOwner?.(e) || e.plot?.owner || game.me;
   const player = name => g.players.find(q => key(q.faction) === key(name));
   const planetsOfType = name => g.planets.filter(q => key(q.type.name) === key(name) || key(q.name) === key(name));
   // A hero inside a company is found by its own type as well, as the scripts' Find_First_Object finds it: the Zann
@@ -271,11 +271,12 @@ export function galacticStoryReward(host, e) {
       if (!present(p[0]) || !present(p[1])) return true;
       const filter = STORY_PARAM[key(p[0])] ?? 0,
         me = game.localFaction ?? game.me;
-      const chosen = g.planets.find(q => {
-        if (q.background) return false;
-        const f = !!q.owner && relation(me, q.owner) === 0,
-          x = !!q.owner && relation(me, q.owner) === 1;
-        return [true, f, f && !x, x, !x, !f, f || x][filter] ?? true;
+      const chosen = g.planets.find(planet => {
+        if (planet.background) return false;
+        const standing = planet.owner ? relation(me, planet.owner) : undefined;
+        const friendly = standing === 0;
+        const enemy = standing === 1;
+        return [true, friendly, !friendly && !enemy, enemy, !enemy, !friendly, friendly || enemy][filter] ?? true;
       });
       if (chosen) host.replaceEventParameter?.(p[1], chosen.type.name);
       return true;

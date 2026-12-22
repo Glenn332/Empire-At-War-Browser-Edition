@@ -30,6 +30,10 @@ function sealedLookup(names, map, name) {
 }
 const baseLevelKeys = new Set(['Required_Ground_Base_Level', 'Required_Star_Base_Level']);
 
+export function isLandBaseComponent(type) {
+  return (type._basePart ??= type.list('LandBehavior').some(behavior => behavior.toUpperCase() === 'DUMMY_LAND_BASE_LEVEL_COMPONENT'));
+}
+
 export class ObjType {
   constructor(tag, name) {
     this.tag = tag;
@@ -319,6 +323,8 @@ function readObjects(root, into, pendingVariants) {
       const t = new ObjType(node.tag, name);
       for (const c of node.children) {
         const key = c.tag.toLowerCase();
+        // These faction tags share one message sound. The last tag wins and urgent popups have no separate default.
+        if (into === db.factions && /^sfxevent_hud_advisor_(message|urgent|hint)$/.test(key)) t.advisorSound = c.text.trim();
         if (c.children.length) {
           let arr = t.subs.get(key);
           if (!arr) t.subs.set(key, (arr = []));

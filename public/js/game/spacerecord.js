@@ -196,7 +196,7 @@ export class SpaceRecorder {
     this.recordRoster(w);
     this.world_ = [
       w.lastViewerCombat ?? null,
-      (w.reveals || []).map(r => [w.teams.indexOf(r.team), r.x, r.y, r.r, r.until === Infinity ? -1 : r.until]),
+      (w.reveals || []).map(r => [w.teams.indexOf(r.team), r.x, r.y, r.r, r.until === Infinity ? -1 : r.until, r.playerOnly ?? null]),
       w.reveal ? 1 : 0,
       w.fogLifted || 0,
       (w.specialWeapons || []).map(sw => [sw.firedAt, sw.readyAt, sw.left]),
@@ -354,7 +354,7 @@ export class SpaceRecorder {
         (p.reinforcements || []).map(t => t.name).join('|'),
         [...p.upgrades].join('|'),
         p.everBought ? [...p.everBought].map(([t, n]) => t.name + '=' + n).join('|') : '',
-        p.stats,
+        p.stats && { ...p.stats },
         p.bounty || 0,
         p.lockedTech ? [...p.lockedTech].map(t => t.name) : [],
         p.unlockedTech ? [...p.unlockedTech].map(t => t.name) : []

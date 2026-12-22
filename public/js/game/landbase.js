@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { revealApplies } from './fogreveal.js';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { isUpgrade, landUnit, landHealth } from './land.js';
+import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { categoryOf } from './projflight.js';
@@ -660,7 +661,7 @@ export function equip(u) {
           links: new Map()
         }
       : null;
-  u.needsPower = /POWERED/i.test(t.str('Behavior') + ' ' + t.str('LandBehavior'));
+  u.needsPower = t.bool('Requires_Base_Power');
   u.power = abilityOf(t, 'Base_Power_Ability').length > 0;
   u.noReinforce = t.num('Reinforcement_Prevention_Radius', 0);
   u.noBomb = t.num('Bombing_Run_Prevention_Radius', 0);
@@ -814,7 +815,7 @@ export function bombingRun(world, side, x, y) {
     world.scene.add(holder);
     const craft = { off, holder, unit: null };
     run.craft.push(craft);
-    loadModel(type.str('Land_Model_Name'), { teamColor: world.colors[side] || null })
+    loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null })
       .then(inst => {
         holder.add(inst.root);
         const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
@@ -860,7 +861,7 @@ export function bombingRun(world, side, x, y) {
           mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
         }));
         squad.members.push(u);
-        world.units.push(u);
+        world.registerUnit(u);
       })
       .catch(() => {});
   }
@@ -1006,7 +1007,7 @@ function revealedFor(world, side, x, y) {
   for (const p of world.points || [])
     if (p.side >= 0 && world.team[p.side] === T && near(p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)))) return true;
   for (const p of world.pings || []) if (world.team[p.side] === T && near(p.x, p.y, p.r)) return true;
-  for (const r of world.reveals || []) if (r.until > world.time && r.team?.id === T && near(r.x, r.y, r.r)) return true;
+  for (const r of world.reveals || []) if (r.until > world.time && revealApplies(r, side, T) && near(r.x, r.y, r.r)) return true;
   return false;
 }
 
@@ -1644,7 +1645,6 @@ export async function addCapturable(world, pt, o) {
   };
   const u = await world.finishSite(site, pt.type, -1);
   if (!u) return null;
-  if (pt.holder) pt.holder.visible = false;
   u.relevant = false;
   u.capturable = pt;
   pt.bunker = u;
@@ -1684,6 +1684,13 @@ export function tickCapturables(world) {
   }
 }
 
+export function updateBasePower(world) {
+  for (const structure of world.units) {
+    if (!structure.structure || !structure.needsPower || structure.dead) continue;
+    structure.unpowered = !world.units.some(source => source.power && !source.dead && world.ally(source.side, structure.side));
+  }
+}
+
 export function tickBase(world, dt) {
   if (world.bombing.length) tickBombing(world, dt);
   if (world.orbitals) tickBombard(world);
@@ -1703,11 +1710,7 @@ export function tickBase(world, dt) {
   tickPresence(world);
   tickAmbient(world, step);
   tickQuakes(world, step);
-  for (const u of world.units) {
-    if (!u.structure || !u.needsPower || u.dead) continue;
-    const wants = world.sites.some(s => s.base && s.pad && world.ally(s.side, u.side) && /POWER_GENERATOR/i.test(s.pad.name));
-    u.unpowered = wants && !world.units.some(x => x.power && !x.dead && world.ally(x.side, u.side));
-  }
+  updateBasePower(world);
   for (const u of world.units) {
     const D = u.drain;
     if (!D || u.dead || u.side < 0 || u.unpowered) continue;

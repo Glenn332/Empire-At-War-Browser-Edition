@@ -1,10 +1,9 @@
-import { retreatDestination } from './fleetretreat.js';
+import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
 import { enteredOrbit } from './galaxy.js';
-import { retreatFleet } from './fleets.js';
 import { enemy, hidden, conflictAt } from './galacticrelation.js';
 import { groundLevel } from './galacticproduction.js';
 import { galacticBounty } from './galacticbounty.js';
@@ -140,12 +139,8 @@ export class GalacticBattles {
     this.game.ai.plans.conflict?.(planet, [row.attacker, row.defender], row.mode === 'space', false);
     if (result.superweaponDestroyed) this.game.victory?.declareCondition?.(3, [row.attacker, row.defender][result.winner], 5);
   }
-  retreat(p, owner) {
-    const g = this.game.galaxy,
-      from = g.planets[p],
-      dest = retreatDestination(g, from, owner);
-    for (const fleet of g.fleets)
-      if (fleet.planet === p && !fleet.leg && key(fleet.owner) === key(owner)) retreatFleet(g, fleet, dest.index);
+  retreat(planetIndex, owner) {
+    retreatOrbit(this.game.galaxy, planetIndex, owner);
   }
   space(p, attacker, defender) {
     const g = this.game.galaxy,

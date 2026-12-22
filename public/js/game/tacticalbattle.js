@@ -6,6 +6,7 @@ import { TacticalSuperweapons } from './tacticalsuperweapon.js';
 import { TacticalVictory } from './tacticalvictory.js';
 
 export async function installTacticalBattle(game) {
+  if (game.setup.campaign?.linked) game.world.fleetLosses = new Set();
   const campaign = (game.tacticalCampaign = await TacticalCampaign.create(game));
   game.tacticalVictory = new TacticalVictory(
     result => {

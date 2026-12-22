@@ -93,9 +93,9 @@ export function destroyBaseStory(host, planet) {
     if (factionFilter(host, e, e.params[2] || 'FILTER_ENEMY_ONLY', planet.owner)) host.fire(e);
   }
 }
-function counted(host, e, index, param) {
+export function counted(host, e, index, param) {
   e.remainingCounts ||= [];
-  if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(list(e.params[param])[index] || 1);
+  if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(String(e.params[param] || '').trim().split(/[\s,]+/)[index] || 1);
   if (--e.remainingCounts[index] <= 0) host.fire(e);
 }
 export function constructStory(host, type, owner, planet = null) {
@@ -111,7 +111,8 @@ export function constructStory(host, type, owner, planet = null) {
     if (!active(e)) continue;
     const planets = list(e.params[0]);
     if (!planets.length || !planets.includes(key(planet.type?.name || planet.name))) continue;
-    if (key(e.params[2]) !== kind) continue;
+    const domain = key(e.params[2] || 'EITHER');
+    if (domain !== 'EITHER' && (domain === 'SPACE') !== (kind === 'SPACE')) continue;
     if ((parseInt(e.params[1], 10) || 0) <= type.num('Base_Level', 0)) host.fire(e);
   }
 }

@@ -1,0 +1,160 @@
+import { UNIT, SHOT, POINT, ABILITY, SpaceRecorder } from './spacerecord.js';
+import { SpaceMirror } from './spacemirror.js';
+import { plain, stepRecord } from './spacebattlehooks.js';
+import { TacticalStream } from './tacticalstream.js';
+
+// Worker records can contain method calls. Only allow presentation calls over the wire.
+const effects = new Set([
+  'world.onEvent', 'unit.playAnim', 'unit.restPose', 'speech.replace', 'speech.enqueue',
+  'movies.play', 'movies.stop', 'ui.refresh', 'audio.play', 'audio.playAt', 'audio.playFor',
+  'audio.setPlaylist', 'audio.stopMusic',
+  ...'abilityFx attachFx deathClone endDetail explosion flash floatText hit made shield shieldHit sound unitFlash'.split(' ').map(name => 'fx.' + name),
+  ...('message setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +
+    'superweaponCamera showScreenText playScriptMovie stopScriptMovie toggleStorySummary storyCameraAxis cinematicCall ' +
+    'tacticalReplacement superweaponHUDReset superweaponMusic superweaponTargetGone campaignWinner campaignFinished ' +
+    'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive').split(' ').map(name => 'game.' + name)
+]);
+export const allowed = event => Array.isArray(event) && Array.isArray(event[2]) && effects.has(event[0] + '.' + event[1]);
+
+function mergeRows(cache, rows, width) {
+  for (let offset = 0; offset < rows.length; offset += width) {
+    const key = rows[offset] + ':' + rows[offset + 1];
+    cache.set(key, Array.from(rows.subarray(offset, offset + width)));
+  }
+}
+
+function trim(cache, live) {
+  for (const [key, row] of cache) if (!live.has(row[0])) cache.delete(key);
+}
+
+// Keep a complete picture even when the worker only emitted changes since its last step.
+export class SpaceState {
+  constructor(ids) {
+    this.ids = ids;
+    this.spawns = new Map();
+    this.props = new Map();
+    this.points = new Map();
+    this.abilities = new Map();
+    this.projectiles = new Map();
+    this.tick = 0;
+  }
+
+  update(record) {
+    this.tick++;
+    this.latest = record;
+    if (record.roster) this.roster = record.roster;
+    for (const spawn of record.spawns) this.spawns.set(spawn.wid, spawn);
+    for (const entry of record.props || []) this.props.set(entry[0], entry);
+    for (const shot of record.fresh) this.projectiles.set(shot.id, shot);
+    mergeRows(this.points, record.points, POINT);
+    mergeRows(this.abilities, record.abilities, ABILITY);
+  }
+
+  available() {
+    return !!this.latest;
+  }
+
+  capture() {
+    const { units, shots, beams, players, queues, pads, teams, state, time } = this.latest;
+    const live = new Set();
+    for (let offset = 0; offset < units.length; offset += UNIT) live.add(units[offset]);
+    trim(this.props, live);
+    trim(this.points, live);
+    trim(this.abilities, live);
+    for (const id of this.spawns.keys()) if (!live.has(id)) this.spawns.delete(id);
+    const flying = new Set();
+    for (let offset = 0; offset < shots.length; offset += SHOT) flying.add(shots[offset]);
+    for (const id of this.projectiles.keys()) if (!flying.has(id)) this.projectiles.delete(id);
+    return {
+      ids: this.ids, time, units: Array.from(units, value => Number.isFinite(value) ? value : null),
+      shots: Array.from(shots), beams: beams || [], players, queues, pads, teams, state,
+      props: [...this.props.values()], roster: this.roster || null,
+      fresh: [...this.projectiles.values()], spawns: [...this.spawns.values()],
+      points: [...this.points.values()].flat(), abilities: [...this.abilities.values()].flat()
+    };
+  }
+}
+
+function receiveSpace(game, mirror) {
+  const page = new Map();
+  for (const entity of [...game.world.units, ...game.world.squads]) {
+    page.set(entity.id, entity);
+    for (const fighter of entity.fighters || []) page.set(fighter.id, fighter);
+  }
+  return (state, events) => {
+    if (page.size) {
+      for (const [id, local] of state.ids) if (page.has(local)) mirror.match(id, page.get(local));
+      page.clear();
+    }
+    game.settle();
+    const units = state.units.map(value => value === null ? NaN : value);
+    const fresh = state.fresh.filter(shot => !mirror.shots.has(shot.id));
+    mirror.apply({ ...state, units, fresh, events: events.filter(allowed) });
+    game.remember();
+    const now = performance.now();
+    // Follow the actual update interval on slow links, ignoring long stalls.
+    const interval = Math.min(200, Math.max(1000 / 15, now - mirror.lastAt));
+    mirror.poseInterval = mirror.lastAt ? 0.65 * mirror.poseInterval + 0.35 * interval : 1000 / 15;
+    mirror.lastAt = now;
+  };
+}
+
+// A paired planetary battle advances both fronts on the same host clock.
+// The space frame owns the render objects and the corresponding type registry.
+export function orbitalView(game) {
+  const { world, lock } = game;
+  if (!lock.host) {
+    const mirror = game.mirror = SpaceMirror.headless(game);
+    return { apply: receiveSpace(game, mirror), order: command => mirror.ours(command) };
+  }
+  const ids = new Set();
+  for (const entity of [...world.units, ...world.squads]) {
+    ids.add(entity.id);
+    for (const fighter of entity.fighters || []) ids.add(fighter.id);
+  }
+  const state = new SpaceState([...ids].map(id => [id, id]));
+  const recorder = new SpaceRecorder(world);
+  const events = [], spawns = [];
+  const spawn = world.spawn.bind(world);
+  world.spawn = (...args) => {
+    const entity = spawn(...args);
+    if (entity) spawns.push({
+      wid: entity.id, type: entity.type.name, player: entity.player.id, x: entity.x, y: entity.y,
+      heading: entity.heading || 0, fighters: entity.isSquad ? entity.fighters.map(fighter => fighter.id) : null
+    });
+    return entity;
+  };
+  const onEvent = world.onEvent;
+  world.onEvent = (kind, data) => {
+    if (kind !== 'gameover') events.push(['world', 'onEvent', [kind, plain(data)]]);
+    onEvent?.(kind, data);
+  };
+  return {
+    capture() {
+      const { message } = stepRecord(world, recorder, spawns, events);
+      state.update(message);
+      lock.tacticalStream.record(message.events.map(event => ['orbit', event]));
+      return structuredClone(state.capture());
+    }
+  };
+}
+
+export function networkSpace(game) {
+  const { lock, mirror } = game;
+  const view = new SpaceState(mirror.initialIds);
+  view.order = command => mirror.ours(command);
+  if (!lock.host) view.apply = receiveSpace(game, mirror);
+  const stream = new TacticalStream(lock, view);
+  if (lock.host) {
+    stream.step = record => {
+      view.update(record);
+      // The full outcome contains the strategic save. Only the host applies it.
+      // Guests need the report screen and a return path to the campaign.
+      stream.record(record.events.filter(allowed).map(event =>
+        event[0] === 'game' && event[1] === 'campaignFinished' ? ['game', 'campaignFinished', [{}]] : event
+      ));
+      stream.publish();
+    };
+  }
+  return stream;
+}

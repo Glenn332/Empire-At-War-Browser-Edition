@@ -1,14 +1,14 @@
 import { matchesSnapshot, validMatchSetup } from './matchdata.js';
 import { startRoomLogin } from '../roompassword.js';
 import { db, factionColor, autoColors } from '../gamedata.js';
-import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
+import { PALETTE, ROWS, slotFaction, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog, loadDialogs } from './dialogs.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink, cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 
 import { LOBBY, SITE } from '../deploy.js';
 import { channel } from './galacticmpbattle.js';
-import { advancedOptions, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote } from './lobby.js';
+import { advancedOptions, battlefrontLayout, battlefrontLists, fillMapLists, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
@@ -214,25 +214,6 @@ export const GAME_TYPES = [
     about: 'Command land and space forces in one RTS match. Switch fronts independently while both battles continue.'
   }
 ];
-const battlefrontLists = [
-  { id: 'IDC_PLANETARY_PAIR_LIST', variant: 'orbital' },
-  { id: 'IDC_STAGING_MAP_LIST', variant: 'land' },
-  { id: 'IDC_PLANETARY_SPACE_LIST', variant: 'space' }
-];
-
-function battlefrontLayout(dialog) {
-  const list = dialog?.controls.find(control => control.id === 'IDC_STAGING_MAP_LIST');
-  if (!list) return {};
-  const height = Math.floor((list.h - 8) / 3);
-  const controls = battlefrontLists.map(({ id }, index) => ({
-    ...list, id, y: list.y + index * (height + 4), h: height
-  }));
-  return {
-    adjust: control => control.id === list.id ? { ...control, y: control.y + height + 4, h: height } : control,
-    extra: controls.filter(control => control.id !== list.id)
-  };
-}
-
 // Keep the existing lobby type identifiers so saved lobby preferences and listings still work.
 export function planetaryMapPicker(dialog, settings, official, custom, changed) {
   const battlefront = settings.type === 'planetary';
@@ -250,25 +231,11 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     const selected = rows.find(matches) || rows[0];
     const different = selected && !matches(selected);
     choose(selected);
-    let filling = true;
-    for (const { id, variant } of lists) {
-      const list = dialog.ctl(id);
-      list.classList.toggle('battlefront-maps', battlefront);
-      const picker = dialog.list(id, rows.filter(row => row.variant === variant), row => {
-        if (filling || matches(row)) return;
-        // Switching fronts keeps the other lists at their current scroll positions.
-        for (const other of lists) {
-          if (other.id !== id) dialog.ctl(other.id).querySelector('.sel')?.classList.remove('sel');
-        }
-        choose(row);
-        changed();
-      });
-      if (selected?.variant === variant) {
-        picker.select(selected.key);
-        list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
-      }
-    }
-    filling = false;
+    fillMapLists(dialog, lists, rows, selected?.key, row => {
+      if (matches(row)) return;
+      choose(row);
+      changed();
+    });
     if (!initial && different) changed();
   };
   dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);
@@ -416,6 +383,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   if (nameBox) {
     nameBox.maxLength = 48;
     nameBox.value = name;
+    nameBox.addEventListener('focus', () => nameBox.select());
   }
   if (passBox) configurePassword(passBox);
   // local (non-workshop) mods are listed only by count unless the host opts in to showing their names
@@ -1274,8 +1242,9 @@ async function openStaging(args) {
     everyFaction: true
   };
   const campaign = () => st.type === 'campaign';
-  const SLOTS = rowsOf(dlg) || ROWS;
-  let slots = Array.from({ length: SLOTS }, (_, i) => ({
+  // The staging dialogs leave the ninth row for Add Slot and scrolling.
+  const visibleRows = Math.min(rowsOf(dlg) || ROWS, ROWS);
+  let slots = Array.from({ length: visibleRows }, (_, i) => ({
     kind: i === 0 ? 'human' : i === 1 ? 'open' : 'closed',
     peer: i === 0 ? 0 : null,
     name: i === 0 ? name : '',
@@ -1283,7 +1252,7 @@ async function openStaging(args) {
     color: PALETTE[i],
     auto: true,
     ready: false,
-    faction: sidesOf(st.mapFile)[i % Math.max(1, sidesOf(st.mapFile).length)]
+    faction: slotFaction(sidesOf(st.mapFile), i)
   }));
   if (host && resume?.st) {
     st = resume.st;
@@ -1569,7 +1538,7 @@ async function openStaging(args) {
   const freshSlots = () => {
     const people = humans().sort((a, b) => a.peer - b.peer),
       sides = sidesOf(st.mapFile);
-    slots = Array.from({ length: SLOTS }, (_, i) => ({
+    slots = Array.from({ length: Math.max(visibleRows, people.length) }, (_, i) => ({
       kind: i < people.length ? 'human' : i === people.length ? 'open' : 'closed',
       peer: people[i]?.peer ?? null,
       name: people[i]?.name || '',
@@ -1577,7 +1546,7 @@ async function openStaging(args) {
       color: PALETTE[i],
       auto: true,
       ready: false,
-      faction: sides[i % Math.max(1, sides.length)]
+      faction: slotFaction(sides, i)
     }));
   };
   const dropSave = () => {
@@ -1810,7 +1779,7 @@ async function openStaging(args) {
             if (campaign()) {
               const sides = sidesOf(r.key);
               slots.forEach((s, i) => {
-                if (!sides.includes(s.faction)) s.faction = sides[i % sides.length];
+                if (!sides.includes(s.faction)) s.faction = slotFaction(sides, i);
               });
             }
             unready();
@@ -2034,15 +2003,16 @@ async function openStaging(args) {
   };
 
   const win = slotWindow(dlg, {
+    rows: visibleRows,
+    canAdd: () => !st.save || campaignSave(),
     count: () => slots.length,
     draw: () => render(),
     like: 'IDC_SELECT_OPTIONS',
     add: host
       ? () => {
-          const i = slots.length;
-          if (i >= MAX_SLOTS || (st.save && !campaignSave())) return;
-          const seat = { kind: 'closed', peer: null, name: '', team: i % 2, color: PALETTE[i % PALETTE.length], auto: true, ready: false };
-          if (campaignSave()) seat.faction = sideChoices()[0];
+          const index = slots.length;
+          const seat = { kind: 'closed', peer: null, name: '', team: index % 2, color: PALETTE[index], auto: true, ready: false };
+          if (campaign()) seat.faction = slotFaction(sideChoices(), campaignSave() ? 0 : index);
           slots.push(seat);
           unready();
           publish();

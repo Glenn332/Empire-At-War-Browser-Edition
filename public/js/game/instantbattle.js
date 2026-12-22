@@ -1,3 +1,4 @@
+import { battleEra } from './battleera.js';
 import { db, skirmishStation } from '../gamedata.js';
 import { buildListFor, isUpgradeType, isBuildPadType, buildCost, isCompanyType, companySpaceUnits } from './sim.js';
 import { arrange, footprint, shipClass, spacePop } from './campaignbattle.js';
@@ -60,44 +61,52 @@ export const CLASS_GROUPS = [
   { key: 'capital', label: 'Capital Ships', of: c => c >= 5 }
 ];
 
+// A captured pad can offer a construction site that becomes a shipyard. Stations can also sell
+// yards directly. Visit each producer once, including upgrades shared by several build paths.
+function* skirmishPurchases(faction) {
+  const builders = new Set();
+  const station = skirmishStation(faction);
+  if (station) builders.add(station);
+  for (const type of db.types.values())
+    if (type.behaviors().has('CAPTURE_POINT') && type.has('Tactical_Buildable_Objects_Multiplayer')) builders.add(type);
+
+  for (const builder of builders) {
+    const nextLevel = db.type(builder.str('Next_Level_Base'));
+    if (nextLevel) builders.add(nextLevel);
+    for (const purchase of buildListFor(builder, faction)) {
+      const completed = db.type(purchase.str('Tactical_Buildable_Constructed'));
+      if (completed) builders.add(completed);
+      if (purchase.has('Tactical_Buildable_Objects_Multiplayer') || purchase.has('Next_Level_Base')) builders.add(purchase);
+      if (!completed) yield purchase;
+    }
+  }
+}
+
 const rosters = new Map();
 export function instantRoster(faction, allHeroes = true) {
   const key = String(faction).toUpperCase() + (allHeroes ? '+' : '');
   if (rosters.has(key)) return rosters.get(key);
-  const builders = [],
-    seen = new Set(),
-    out = [],
+  const out = [],
     got = new Set();
-  for (let st = skirmishStation(faction), guard = 0; st && guard < 8; st = db.type(st.str('Next_Level_Base')), guard++)
-    if (!seen.has(st)) {
-      seen.add(st);
-      builders.push(st);
-    }
-  for (const t of db.types.values())
-    if (!seen.has(t) && t.behaviors().has('CAPTURE_POINT') && t.list('Tactical_Buildable_Objects_Multiplayer').length) {
-      seen.add(t);
-      builders.push(t);
-    }
-  for (const st of builders)
-    for (const t of buildListFor(st, faction)) {
-      if (got.has(t) || isUpgradeType(t)) continue;
-      const ships = shipsFor(t);
-      if (!ships.length) continue;
-      if (t.tag.toLowerCase() === 'starbase' || t.behaviors().has('TACTICAL_BUILD_OBJECTS')) continue;
-      const cost = buildCost(t);
-      if (!(cost > 0)) continue;
-      got.add(t);
-      out.push({
-        type: t,
-        name: t.name,
-        label: db.t(t.str('Text_ID')) || t.name.replace(/_/g, ' '),
-        cost,
-        pop: ships.reduce((n, s) => n + spacePop(s), 0),
-        cls: Math.max(...ships.map(shipClass)),
-        hero: isHeroType(t) || ships.some(isHeroType),
-        icon: t.str('Icon_Name') || ships[0].str('Icon_Name')
-      });
-    }
+  for (const type of skirmishPurchases(faction)) {
+    if (got.has(type) || isUpgradeType(type)) continue;
+    const ships = shipsFor(type);
+    if (!ships.length) continue;
+    if (type.tag.toLowerCase() === 'starbase' || type.behaviors().has('TACTICAL_BUILD_OBJECTS')) continue;
+    const cost = buildCost(type);
+    if (!(cost > 0)) continue;
+    got.add(type);
+    out.push({
+      type,
+      name: type.name,
+      label: db.t(type.str('Text_ID')) || type.name.replace(/_/g, ' '),
+      cost,
+      pop: ships.reduce((total, ship) => total + spacePop(ship), 0),
+      cls: Math.max(...ships.map(shipClass)),
+      hero: isHeroType(type) || ships.some(isHeroType),
+      icon: type.str('Icon_Name') || ships[0].str('Icon_Name')
+    });
+  }
   if (allHeroes) {
     const F = String(faction).toUpperCase(),
       look = list => list.map(s => (s.str('Space_Model_Name') || s.name).toUpperCase()).join('+'),
@@ -157,17 +166,22 @@ export function instantRoster(faction, allHeroes = true) {
   return out;
 }
 
-export function armyCost(roster, names) {
-  const by = new Map(roster.map(r => [r.name, r]));
-  let n = 0;
-  for (const name of names) n += by.get(name)?.cost || 0;
-  return n;
+// Plain names follow the battle default, including older saved fleets and random picks.
+export const pickName = pick => typeof pick === 'string' ? pick : pick?.name;
+export const pickEra = pick => battleEra(pick?.unitEra);
+export const fleetPick = (name, unitEra) => battleEra(unitEra) === null ? name : { name, unitEra };
+
+export function armyCost(roster, army) {
+  const prices = new Map(roster.map(entry => [entry.name, entry.cost]));
+  let total = 0;
+  for (const pick of army) total += prices.get(pickName(pick)) || 0;
+  return total;
 }
 
-export function canAdd(roster, names, budget, entry) {
+export function canAdd(roster, army, budget, entry) {
   if (!entry) return false;
-  if (entry.hero && names.includes(entry.name)) return false;
-  return armyCost(roster, names) + entry.cost <= budget;
+  if (entry.hero && army.some(pick => pickName(pick) === entry.name)) return false;
+  return armyCost(roster, army) + entry.cost <= budget;
 }
 
 export function randomArmy(roster, budget, rnd = Math.random) {
@@ -368,7 +382,8 @@ export function placeInstantBattle(w, teams, setup) {
     const list = [];
     for (const p of team.players) {
       if (p.id < 0) continue;
-      for (const name of armies[p.id] || []) for (const type of shipsOf(db.type(name))) list.push({ type, player: p });
+      for (const pick of armies[p.id] || [])
+        for (const type of shipsOf(db.type(pickName(pick)))) list.push({ type, player: p, unitEra: pickEra(pick) });
     }
     let back = 0,
       front = 0,
@@ -445,7 +460,7 @@ export function placeInstantBattle(w, teams, setup) {
     const placed = [],
       spots = [];
     for (const { u, x, y } of slots) {
-      const e = w.spawn(u.type, u.player, inX(x), inY(y), at.facing);
+      const e = w.spawn(u.type, u.player, inX(x), inY(y), at.facing, { unitEra: u.unitEra });
       if (!e) continue;
       if (!w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       placed.push(e);

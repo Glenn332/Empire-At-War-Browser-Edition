@@ -133,7 +133,7 @@ const REACH = 1600,
   LOW_TICKETS = 0.2,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
   INCOME_PER_MIN = 2000,
-  BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12, maxVehicles: 6 },
+  BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12 },
   // Both sides field specialists (any foot class well above the side's basic trooper in cost) at the same
   // rate, and vehicles by tier at the same odds: light, medium and heavy by cost per unit.
   SPECIALIST = { share: 0.2, basic: 1.6 },
@@ -923,13 +923,13 @@ export class Shooter {
     // are trimmed like any others.
     if (this.isDummy(m.type)) return false;
     if (m.foot) {
-      const queued = this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
+      const queued = this.conquest || this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
       if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + queued <= this.fieldCap(q.side)) return false;
     } else {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
       let n = 0;
       for (const u of w.units) if (!u.dead && !u.gone && u.side === q.side && !u.foot && !u.structure && u.speed > 0 && (u.kind === 'VEHICLE' || u.kind === 'AIR') && !u.squad?.native) n++;
-      if (n <= BOT_RESPAWN.maxVehicles) return false;
+      if (n <= this.vehicleCap()) return false;
     }
     this.discard(q);
     return true;
@@ -1249,8 +1249,9 @@ export class Shooter {
         seen.set(k, e);
         out.push(e);
       }
-      const n = String(g.factions[s] || 'Side ' + s);
-      if (!e.names.includes(n)) e.names.push(n);
+      const faction = db.faction(g.factions[s]);
+      const displayName = (faction && db.t(faction.str('Text_ID'))) || g.factions[s] || 'Side ' + s;
+      if (!e.names.includes(displayName)) e.names.push(displayName);
       if (s === this.me) e.mine = true;
     }
     for (const e of out) e.label = e.names.join(' / ');
@@ -1325,13 +1326,11 @@ export class Shooter {
     }
     // A company supplies either Battlefront respawns or a whole RTS drop.
     // Keep its campaign record until a soldier actually deploys.
-    if (cb.orbital) {
-      for (const record of book.waiting) {
-        if (!C.pools.has(record.gid)) continue;
-        const ready = this.world.ready[record.side];
-        const index = ready.indexOf(record.type);
-        if (index >= 0) ready.splice(index, 1);
-      }
+    for (const record of book.waiting) {
+      if (!C.pools.has(record.gid)) continue;
+      const ready = this.world.ready[record.side];
+      const index = ready.indexOf(record.type);
+      if (index >= 0) ready.splice(index, 1);
     }
     C.ready = true;
     C.start = new Map();
@@ -1403,6 +1402,10 @@ export class Shooter {
       const k = this.ticketTeam(s);
       if (!teams.has(k)) continue;
       let n = cars.get(s) || 0;
+      if (!w.planetary?.cutOff(s)) {
+        n += this.incomingVehicles(s);
+        for (const record of this.game.invasionBook?.waiting || []) if (record.side === s && record.vehicles) n += record.vehicles.length;
+      }
       for (const pool of C.pools.values()) if (pool.side === s) n += w.planetary?.cutOff(s) ? pool.alive : pool.lives;
       sum.set(k, (sum.get(k) || 0) + n);
     }
@@ -1529,6 +1532,7 @@ export class Shooter {
     if (!C?.ready || winner === null || winner === undefined) return false;
     const loser = winner === cb.attacker.side ? cb.defender.side : cb.attacker.side;
     if (this.world.planetary?.cutOff(loser)) return false;
+    if (this.game.invasionBook?.vehicles?.nextDrop(loser)) return true;
     for (const P of C.pools.values()) if (P.side === loser && P.lives > P.alive && this.points(loser).length) return true;
     return false;
   }
@@ -4827,6 +4831,7 @@ export class Shooter {
       if (this.conquest) {
         if (!this.conquest.ready) this.conquestSetup();
         else {
+          this.game.invasionBook?.vehicles?.fill();
           this.conquestMap();
           this.conquestTally();
           this.crewVehicles();
@@ -5408,7 +5413,10 @@ export class Shooter {
       }
       let coming = 0;
       for (const t of w.transports) if (t.side === s && t.stage === 'land' && !t.cargo) coming += this.sizeOf(db.type(t.typeName));
-      const want = this.fieldCap() - this.popUsed(s) - coming - q.length - (this.spawningN[s] || 0);
+      const available = Math.max(0, this.fieldCap() - this.popUsed(s) - coming - (this.spawningN[s] || 0));
+      // A player may have deployed or the slider may have changed during the delay.
+      if (this.conquest && q.length > available) q.length = available;
+      const want = available - q.length;
       const delay = this.benchN ? 0 : this.botRespawnDelay(s);
       for (let i = 0; i < want; i++) q.push(now + delay);
       let n = 0;
@@ -5499,7 +5507,7 @@ export class Shooter {
     // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
     let rides = this.carsComing[s] || 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
-    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
+    if (cars.length && rides < this.vehicleCap() && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
     else if (!feet.some(c => c.gid)) pick = this.footOf(feet);
     else {
       const wt = feet.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
@@ -5517,19 +5525,14 @@ export class Shooter {
       need = t.str('MovementClass').match(/infantry/i) ? 1 : 3,
       o = this.spawnNear(p, need);
     if (!o) return false;
-    this.spawningN[s] = (this.spawningN[s] || 0) + 1;
+    const release = this.reserveSpawn(s, pick.gid);
     const car = !pick.foot;
     if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
-    const pool = pick.gid ? this.conquest?.pools.get(pick.gid) : null;
-    if (pool) {
-      pool.pending++;
-      pick.spare--;
-    }
+    if (pick.gid) pick.spare--;
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
-        this.spawningN[s] = Math.max(0, (this.spawningN[s] || 1) - 1);
+        release();
         if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
-        if (pool) pool.pending = Math.max(0, pool.pending - 1);
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };
     if (this.waves.on()) {
@@ -6238,6 +6241,41 @@ export class Shooter {
     return -1;
   }
 
+  // A level pad on sloping terrain can expose its underside at eye level.
+  // Extend only the lower rim of this instance, leaving the walking surface
+  // and every other instance of the model at their original heights.
+  groundPad(mesh, terrain, base) {
+    const geometry = mesh.geometry;
+    const bounds = geometry.boundingBox;
+    const matrix = mesh.matrixWorld.elements;
+    if (mesh.isSkinnedMesh || matrix[10] <= 0 || Math.abs(matrix[2]) + Math.abs(matrix[6]) > 0.001) return;
+    const thickness = (bounds.max.z - bounds.min.z) * matrix[10];
+    if (thickness <= 0 || thickness > PAD_TOPS.maxUp) return;
+
+    const bottom = bounds.min.z * matrix[10] + matrix[14];
+    if (bottom > base + 0.01) return;
+    let ground = bottom;
+    const sample = new THREE.Vector3();
+    const columns = Math.ceil((bounds.max.x - bounds.min.x) * Math.hypot(matrix[0], matrix[1]) / PAD_TOPS.cell);
+    const rows = Math.ceil((bounds.max.y - bounds.min.y) * Math.hypot(matrix[4], matrix[5]) / PAD_TOPS.cell);
+    if (!columns || !rows) return;
+    for (let i = 0; i <= columns; i++)
+      for (let j = 0; j <= rows; j++) {
+        const x = THREE.MathUtils.lerp(bounds.min.x, bounds.max.x, i / columns);
+        const y = THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, j / rows);
+        sample.set(x, y, bounds.min.z).applyMatrix4(mesh.matrixWorld);
+        ground = Math.min(ground, heightAt(terrain, sample.x, sample.y));
+      }
+    if (ground >= bottom - 0.01) return;
+    const extended = geometry.clone();
+    const positions = extended.attributes.position;
+    for (let i = 0; i < positions.count; i++)
+      if (positions.getZ(i) <= bounds.min.z + 0.001) positions.setZ(i, (ground - matrix[14]) / matrix[10]);
+    extended.computeBoundingBox();
+    extended.computeBoundingSphere();
+    mesh.geometry = extended;
+  }
+
   padLayer() {
     const w = this.world,
       T = w.terrain,
@@ -6257,6 +6295,7 @@ export class Shooter {
       h.updateMatrixWorld(true);
       inv.copy(h.matrixWorld).invert();
       box.makeEmpty();
+      const surfaces = [];
       const world = new THREE.Box3(),
         shown = o => {
           for (let a = o; a && a !== h.parent; a = a.parent) if (a.visible === false) return false;
@@ -6269,11 +6308,13 @@ export class Shooter {
         box.union(part);
         part.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
         world.union(part);
+        surfaces.push(o);
       });
       if (box.isEmpty()) continue;
       const top = world.max.z - 0.5,
         inset = PAD_TOPS.inset / Math.max(1e-3, h.scale.x);
       if (top - heightAt(T, (world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2) > PAD_TOPS.maxUp) continue;
+      for (const surface of surfaces) this.groundPad(surface, T, world.min.z);
       for (let j = Math.max(0, Math.floor(world.min.y / C)); j <= Math.min(W - 1, Math.ceil(world.max.y / C)); j++)
         for (let i = Math.max(0, Math.floor(world.min.x / C)); i <= Math.min(W - 1, Math.ceil(world.max.x / C)); i++) {
           p.set((i + 0.5) * C, (j + 0.5) * C, top).applyMatrix4(inv);
@@ -6436,23 +6477,85 @@ export class Shooter {
     return true;
   }
 
+  vehicleCap() {
+    const limit = Math.round(+globalThis.shooterVehicles);
+    return limit >= 31 ? Infinity : limit > 0 ? limit : 6;
+  }
+
+  vehicleMembers(type) {
+    if (!type || this.heroCompany(type) || this.isHeroType(type)) return [];
+    const members = type.has('Company_Units') ? this.leafTypes(type) : [type];
+    return members.filter(member => !walksFoot(member) && !this.isHeroType(member) && !this.isDummy(member) &&
+      !inCategory(member, 'INFANTRY') && !inCategory(member, 'STRUCTURE') && member.tag !== 'GroundStructure');
+  }
+
+  incomingVehicles(side) {
+    let count = 0;
+    for (const transport of this.world.transports) {
+      if (transport.side === side && transport.vehicleMembers && !transport.craft.dead && !transport.out)
+        count += transport.vehicleMembers.length;
+    }
+    return count;
+  }
+
+  // Company drops and building garrisons can load models at the same time.
+  reserveVehicles(side, count) {
+    const loading = (this.loadingVehicles ||= []);
+    loading[side] = (loading[side] || 0) + count;
+    return () => { loading[side] -= count; };
+  }
+
+  vehicleRoom(side) {
+    let room = this.vehicleCap() - this.incomingVehicles(side) - (this.loadingVehicles?.[side] || 0);
+    for (const squad of this.crewed) {
+      const vehicle = squad.members[0];
+      if (squad.side === side && vehicle && !vehicle.dead && !vehicle.gone && !this.heroRides.has(squad)) room--;
+    }
+    return Math.max(0, room);
+  }
+
   fieldCap() {
     const c = +globalThis.shooterCap;
     return this.benchN || (c >= 10 ? Math.round(c) : FIELD_CAP);
   }
 
-  sizeOf(t) {
-    if (!t) return 1;
-    let n = this.sizes.get(t);
-    if (n === undefined) this.sizes.set(t, (n = t.has('Company_Units') ? Math.max(1, t.list('Company_Units').length) : 1));
-    return n;
+  sizeOf(type) {
+    if (!type) return 1;
+    if (this.sizes.has(type)) return this.sizes.get(type);
+    const company = type.has('Company_Units');
+    let size = company ? Math.max(1, type.list('Company_Units').length) : 1;
+    if (this.conquest) {
+      const members = company ? this.leafTypes(type) : [type];
+      size = members.filter(member => walksFoot(member) && !this.isHeroType(member)).length;
+    }
+    this.sizes.set(type, size);
+    return size;
   }
 
   popUsed(side) {
-    const w = this.world;
-    let n = 0;
-    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0 && !this.isDummy(u.type)) n++;
-    return n;
+    let count = 0;
+    for (const unit of this.world.units) {
+      if (unit.dead || unit.gone || unit.side !== side || !unit.foot || unit.structure || unit.squad?.native || !(unit.speed > 0) || this.isDummy(unit.type)) continue;
+      if (this.conquest) {
+        if ((unit.inside && !unit.boarding) || this.isHeroType(unit.type)) continue;
+      } else if (unit.pilot) continue;
+      count++;
+    }
+    return count;
+  }
+
+  soldierFull(side) {
+    return this.conquest && this.popUsed(side) + (this.spawningN[side] || 0) >= this.fieldCap();
+  }
+
+  reserveSpawn(side, gid) {
+    const pool = this.conquest?.pools.get(gid);
+    this.spawningN[side] = (this.spawningN[side] || 0) + 1;
+    if (pool) pool.pending++;
+    return () => {
+      this.spawningN[side]--;
+      if (pool) pool.pending--;
+    };
   }
 
   async deploy() {
@@ -6497,6 +6600,7 @@ export class Shooter {
     if (!p || w.credits[this.me] < cost) return;
     if (w.planetary?.cutOff(this.me)) return;
     if (this.netClient) return this.netDeploy(c, p);
+    if (c.gid && this.soldierFull(this.me)) return this.flash('Soldier limit reached. Take over a friendly unit.');
     if (this.waves.on() && !heroic) {
       if (this.waves.waiting(this.me, 'me')) return;
       this.probe(c, this.me);
@@ -6542,9 +6646,16 @@ export class Shooter {
   }
 
   async spawnClass(c, o, face, side) {
-    const q = await this.spawnClassRaw(c, o, face, side);
-    if (q && c.gid) this.claimFor(q, c.gid);
-    return q;
+    if (!c.gid) return this.spawnClassRaw(c, o, face, side);
+    if (this.soldierFull(side)) return null;
+    const release = this.reserveSpawn(side, c.gid);
+    try {
+      const squad = await this.spawnClassRaw(c, o, face, side);
+      if (squad) this.claimFor(squad, c.gid);
+      return squad;
+    } finally {
+      release();
+    }
   }
 
   async spawnClassRaw(c, o, face, side) {
@@ -6683,6 +6794,7 @@ export class Shooter {
       c = mine.find(k => k.unit?.name === unit) || mine[Math.floor(simRandom() * mine.length)];
     if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (this.tickets && this.tickets[side] <= 0) return null;
+    if (c.gid && this.soldierFull(side)) return null;
     const hero = !!(c.hero || c.heroSpawn);
     let q = null;
     if (c.hero) {
@@ -6968,6 +7080,8 @@ export class Shooter {
       if (d > most) {
         m.x = last.x + (dx / d) * most;
         m.y = last.y + (dy / d) * most;
+        const network = this.game.shooterNet;
+        network?.battle?.correct(peer, network.ids.get(u), [m.x - n[0], m.y - n[1], 0]);
       }
     }
     let at = now;
@@ -7733,9 +7847,9 @@ export class Shooter {
     return true;
   }
 
-  // The field cap limits respawned soldiers, which keep the field full; a hero brought to the battle still lands
+  // Campaign vehicles and heroes can land even with a full infantry roster.
   passesFieldCap(t) {
-    return !!t && (isHeroCompany(t) || this.isHeroType(t));
+    return !!t && (isHeroCompany(t) || this.isHeroType(t) || (this.conquest && this.sizeOf(t) === 0));
   }
 
   heroSpawnPoint(p) {
@@ -9052,11 +9166,24 @@ export class Shooter {
     return I;
   }
 
+  // Retract the chase camera before a wall cuts across the view of the vehicle.
+  clearVehicleCamera(camera, vehicle, height) {
+    if (!this.rocks) return;
+    const position = camera.position;
+    const distance = Math.hypot(position.x - vehicle.x, position.y - vehicle.y);
+    const start = vehicle.z + height;
+    const hit = this.rockCut({}, vehicle.x, vehicle.y, start, position.x, position.y, position.z);
+    if (hit < 0) return;
+    const fraction = Math.max(0, hit - (this.rocks.cell + camera.near * 2) / Math.max(distance, 1));
+    position.x = vehicle.x + (position.x - vehicle.x) * fraction;
+    position.y = vehicle.y + (position.y - vehicle.y) * fraction;
+    position.z = start + (position.z - start) * fraction;
+  }
+
   frameCore(real, cam) {
     const g = this.game,
       w = this.world,
-      v = g.view,
-      b = this.body;
+      v = g.view;
     const P = this.P;
     this.realDt = real;
     this.gamepad(real);
@@ -9069,17 +9196,18 @@ export class Shooter {
       this.introAt = 1;
       if (this.watch(cam, real)) return;
     }
-    if (this.state !== 'alive' || !b) {
-      if (this.waves.inRoom()) {
-        const k = this.keys,
-          M = this.padMove,
-          f = Math.max(-1, Math.min(1, (held(k, 'SCROLL_UP') ? 1 : 0) - (held(k, 'SCROLL_DOWN') ? 1 : 0) + M.f)),
-          s = Math.max(-1, Math.min(1, (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0) + M.s));
-        if (this.waves.roomFrame(cam, real, { f, s })) {
-          this.lastCam = null;
-          return;
-        }
+    // A ramp exit can transfer control to a soldier during roomFrame.
+    // Read the body afterwards so that the exit frame uses its camera.
+    if (this.state !== 'alive' && this.waves.inRoom()) {
+      const forward = (held(this.keys, 'SCROLL_UP') ? 1 : 0) - (held(this.keys, 'SCROLL_DOWN') ? 1 : 0) + this.padMove.f;
+      const sideways = (held(this.keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(this.keys, 'SCROLL_LEFT') ? 1 : 0) + this.padMove.s;
+      if (this.waves.roomFrame(cam, real, { f: Math.max(-1, Math.min(1, forward)), s: Math.max(-1, Math.min(1, sideways)) })) {
+        this.lastCam = null;
+        return;
       }
+    }
+    const b = this.body;
+    if (this.state !== 'alive' || !b) {
       if (this.state === 'dead' && this.lastCam && w.time < this.deadAt + DEATH_CAM) {
         this.killCam(cam, real);
         return;
@@ -9251,6 +9379,9 @@ export class Shooter {
       cam.position.z += (Math.random() - 0.5) * m;
     }
     this.shake *= Math.exp(-real * 8);
+    if (!inner && seat && !seat.structure && !seat.flies && !this.post && !artyOn)
+      this.clearVehicleCamera(cam, seat, this.heightOfSeat(seat));
+    else if (!seat && this.big && !fp) this.clearVehicleCamera(cam, b, this.big.top);
     const floor = heightAt(w.terrain, cam.position.x, cam.position.y) + 2;
     if (cam.position.z < floor) cam.position.z = floor;
     const own = seat && this.ownHandling();

@@ -166,13 +166,27 @@ function shoot(world, u, foe, secs) {
   const world = makeWorld();
   const tower = world.make('E_Ground_Turbolaser_Tower', 0),
     foe = world.make('Rebel_Trooper', 1);
-  tower.unpowered = true;
+  const { equip, updateBasePower } = await import('../public/js/game/landbase.js');
+  const generator = world.make('Power_Generator_E', 2);
+  const enemyGenerator = world.make('Power_Generator_R', 1);
+  for (const structure of [tower, generator, enemyGenerator]) {
+    structure.structure = true;
+    equip(structure);
+  }
+  updateBasePower(world);
+  assert.equal(tower.unpowered, false, 'a standalone allied generator supplies a tower');
+  generator.dead = true;
+  world.syncCombatBonuses();
+  updateBasePower(world);
+  assert.equal(tower.unpowered, true, 'enemy power cannot keep the tower firing');
   tower.energy.tick = 0;
   world.serviceEnergy(tower, 4.9);
   near(tower.energy.value, 500, 'nothing happens between services');
   world.serviceEnergy(tower, 0.2);
   near(tower.energy.value, 0, 'a tower without base power is drained at its next service');
-  tower.unpowered = false;
+  generator.dead = false;
+  updateBasePower(world);
+  assert.equal(tower.unpowered, false);
   world.serviceEnergy(tower, 5);
   near(tower.energy.value, 40, 'power back: it refills from empty');
   assert.equal(world.canShoot(tower, tower.weapon), true, 'and can fire once it holds a shot');

@@ -103,6 +103,7 @@ function presentation(game, events) {
     vm.global('Set_Cinematic_Target_Key', key('target', false));
     vm.global('Transition_Cinematic_Camera_Key', key('position', true));
     vm.global('Transition_Cinematic_Target_Key', key('target', true));
+    vm.global('Cinematic_Zoom', (seconds, factor) => cinematic('zoom', seconds, factor));
     vm.global('Transition_To_Tactical_Camera', seconds => cinematic('tactical', seconds));
     vm.global('Promote_To_Space_Cinematic_Layer', v => {
       const e = scripts.of(v);
@@ -232,7 +233,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
         return true;
       }
       if (game.tacticalStory?.hearsOrdersOf(player)) game.tacticalStory.command?.(w, cmd);
-      return false;
+      return cmd.c === 'tutorialInput';
     },
     input(c) {
       const story = game.tacticalStory;
@@ -283,7 +284,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
           .filter(u => !u.dead)
           .map(u => {
             const r = manager.record(u);
-            return [plain(u), r.state, r.target ? manager.targets.indexOf(r.target) : -1, r.speed, r.previousDistance];
+            return [plain(u), r.state, r.target ? manager.targets.indexOf(r.target) : -1, r.speed, r.previousDistance, r.speedLimit];
           });
         const shownNow = JSON.stringify([list, manager.eligible(), manager.disableDepth]);
         if (shownNow !== weaponsShown) {

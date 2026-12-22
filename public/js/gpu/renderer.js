@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
-import { env, webkit, dropGPU } from './env.js';
+import { env, webkit, dropGPU, gameAdapter } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
 
 const SLOT = 256;
@@ -203,22 +203,8 @@ const _proj = new THREE.Matrix4(),
 
 export class GPURenderer {
   static async open(wait = START_WAIT_MS) {
-    let late = false;
-    const within = p =>
-      Promise.race([
-        p,
-        new Promise(r =>
-          setTimeout(() => {
-            late = true;
-            r(null);
-          }, wait)
-        )
-      ]);
-    const adapter = navigator.gpu && (await within(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })));
-    if (!adapter || !adapter.features.has('texture-compression-bc')) {
-      if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
-      return null;
-    }
+    const adapter = await gameAdapter(wait);
+    if (!adapter) return null;
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
     // The default device limit is 8192, but mods ship bigger textures (12800x12800 galaxy maps,
     // 16384x8192 planets): ask for whatever the adapter supports. Textures still over it are
@@ -227,7 +213,13 @@ export class GPURenderer {
     const maxDim = adapter.limits?.maxTextureDimension2D;
     if (maxDim > 8192) requiredLimits.maxTextureDimension2D = maxDim;
     const asked = adapter.requestDevice({ requiredFeatures, requiredLimits });
-    const device = await within(asked);
+    let timer;
+    const device = await Promise.race([
+      asked,
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(null), wait);
+      })
+    ]).finally(() => clearTimeout(timer));
     if (!device) {
       console.warn('webgpu: no device in ' + wait + ' ms');
       asked.then(
@@ -274,12 +266,14 @@ export class GPURenderer {
     this.curViewport = null;
     this.target = null;
     this.losses = 0;
+    this.disposed = false;
     this.lost = false;
     this.init(device);
   }
 
   init(device) {
     this.device = device;
+    this.compileBatch = null;
     this.context.configure({
       device,
       format: this.format,
@@ -332,19 +326,40 @@ export class GPURenderer {
       console.warn('webgpu error:', text);
     });
     device.lost.then(info => {
-      if (this.device !== device || info.reason === 'destroyed') return;
+      if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
       this.lost = true;
-      this.restore();
+      const adapter = device.adapterInfo;
+      const chip = [adapter?.vendor, adapter?.architecture, adapter?.description].filter(Boolean).join(' ') || 'unknown';
+      const scene = this.sceneName || (typeof window === 'undefined' ? 'render worker' : 'game');
+      const detail = `${scene}, frame ${this.frameNo}, ${chip}, ${this.pending.size} pending pipelines, ${this.pslots.used} draw slots`;
+      this.restore(`${detail}: ${info.message || info.reason}`);
     });
   }
 
-  async restore() {
-    if (++this.losses > LOSSES) return dropGPU();
-    const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
-    if (!device) return dropGPU();
-    for (const k of LAZY) delete this[k];
-    this.init(device);
+  async restore(reason) {
+    if (++this.losses > LOSSES) return dropGPU(`Repeated device loss: ${reason}`);
+    // A graphics reset can leave both APIs temporarily unavailable. Allow one more
+    // request after a quick failure, without doubling the wait for a hung adapter.
+    const started = performance.now();
+    const reopen = () => GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
+    let device = await reopen();
+    if (!device && !this.disposed && performance.now() - started < 1000) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (!this.disposed) device = await reopen();
+    }
+    if (this.disposed) {
+      device?.destroy();
+      return;
+    }
+    if (!device) return dropGPU(`Could not reopen device: ${reason}`);
+    for (const property of LAZY) delete this[property];
+    try {
+      this.init(device);
+    } catch (error) {
+      device.destroy();
+      return dropGPU(`Could not restore graphics: ${error.message}`);
+    }
     this.lost = false;
     console.warn('webgpu: graphics device started again');
   }
@@ -495,9 +510,20 @@ export class GPURenderer {
   }
   compileAsync(scene, camera) {
     this.compile(scene, camera);
-    return this.settle();
+    // A camera cut can request many fading materials in the same frame. Compile
+    // while each mesh is visible, then wait once for all work in this batch.
+    if (!this.compileBatch) {
+      const device = this.device;
+      this.compileBatch = Promise.resolve().then(() => {
+        if (this.disposed || device !== this.device) return;
+        this.compileBatch = null;
+        return this.settle();
+      });
+    }
+    return this.compileBatch;
   }
   dispose() {
+    this.disposed = true;
     this.device.destroy();
     // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
     // the battle's meshes, in memory
@@ -901,7 +927,7 @@ export class GPURenderer {
         group: null,
         key: '',
         slots: new WeakMap(),
-        runs: new Map()
+        runs: new WeakMap()
       };
       list[k] = ctx;
     }
@@ -1691,8 +1717,14 @@ export class GPURenderer {
     const need = Math.ceil((floats * 4) / 256) * 256;
     let a = this.arenaObj;
     if (a.used + need > a.cap) {
+      // One draw can span a resize between its transforms, tints and bones.
+      // Bundles also bind the newest storage buffer for the entire run. Keep
+      // every offset valid there while earlier draws still use the old buffer.
+      const replacement = this.makeArena(Math.max(a.cap * 2, need * 2));
+      replacement.f32.set(a.f32.subarray(0, a.used / 4));
+      replacement.used = a.used;
       this.retired.push(a);
-      a = this.arenaObj = this.makeArena(Math.max(a.cap * 2, need * 2));
+      a = this.arenaObj = replacement;
     }
     const at = a.used;
     a.used += need;

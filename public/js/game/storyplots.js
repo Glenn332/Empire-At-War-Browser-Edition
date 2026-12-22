@@ -1,8 +1,9 @@
+import { STORY_PARAM } from './storyenums.js';
 import { parseXML } from '../xml.js';
 import { EngineHash, crc32 } from './enginehash.js';
 import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
-import { resetCombatEvent } from './galacticbattleevents.js';
+import { counted, resetCombatEvent } from './galacticbattleevents.js';
 import { ObjectiveList, objectiveReward } from './objectives.js';
 const TIMED = new Set(['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']);
 const eventAlias = type => (type === 'STORY_CORRUPTION_INCREASED' ? 'STORY_CORRUPTION_CHANGED' : type);
@@ -40,15 +41,6 @@ const difficultyLevel = value => {
 };
 const difficultyNames = s => new Set(split(s).map(difficultyLevel).filter(Boolean));
 const nameSets = new Map();
-const FILTERS = [
-  'FILTER_NONE',
-  'FILTER_FRIENDLY_ONLY',
-  'FILTER_NEUTRAL_ONLY',
-  'FILTER_ENEMY_ONLY',
-  'FILTER_FRIENDLY_AND_NEUTRAL',
-  'FILTER_ENEMY_AND_NEUTRAL',
-  'FILTER_FRIENDLY_AND_ENEMY'
-];
 const flag = s => (parseInt(String(s ?? '').trim(), 10) || 0) !== 0;
 const wantedNames = s => {
   let set = nameSets.get(s);
@@ -77,6 +69,10 @@ export class StoryPlots {
       for (const node of root.children) {
         if (/^Lua_Script$/i.test(node.tag)) scriptName = node.text.trim();
         else if (/^(Active|Suspended)_Plot$/i.test(node.tag)) {
+          if (!node.text.trim()) {
+            scriptName = '';
+            continue;
+          }
           // every plot of a list loads at the start with the script named before it; a suspended one (a later act)
           // stays switched off until the story turns it on (STORY_ELEMENT, or a script's plot.Activate())
           const known = this.plots.size,
@@ -114,9 +110,12 @@ export class StoryPlots {
             completed: false,
             disabled: false,
             elapsedFrom: null,
+            inactiveDelay: Math.fround(node.num('Inactive_Delay', 0)),
+            inactiveFrom: null,
             dialog: node.val('Story_Dialog'),
             chapter: node.num('Story_Chapter', 0),
-            tag: node.val('Story_Tag'),
+            variable: node.val('Story_Var'),
+            tag: node.val('Story_Incoming') || node.val('Story_Tag'),
             popup: node.child('Story_Dialog_Popup') ? yes(node.val('Story_Dialog_Popup')) : true,
             dialogSFX: node.child('Story_Dialog_SFX') ? yes(node.val('Story_Dialog_SFX')) : true,
             singleOnly: !!node.child('Multiplayer') && !yes(node.val('Multiplayer')),
@@ -131,6 +130,7 @@ export class StoryPlots {
           list.push(event);
           this.eventTypes.set(event.type, list);
           if (TIMED.has(event.type)) this.timedEvents.add(event);
+          if (event.inactiveDelay > 0) (this.inactivityEvents ||= new Set()).add(event);
         }
       }
     }
@@ -210,7 +210,7 @@ export class StoryPlots {
           const parts = split(e.params[i]);
           if (!parts.some(n => key(n) === want)) continue;
           e.params[i] = parts.map(n => (key(n) === want ? to : n)).join(',');
-          if ((e.type === 'STORY_DESTROY' && i === 2) || (e.type === 'STORY_CONQUER' && i === 1)) e.remainingCounts = null;
+          if ((['STORY_DESTROY', 'STORY_TACTICAL_DESTROY'].includes(e.type) && i === 2) || (e.type === 'STORY_CONQUER' && i === 1)) e.remainingCounts = null;
         }
       }
   }
@@ -245,6 +245,7 @@ export class StoryPlots {
         active: e.active,
         disabled: e.disabled,
         elapsedFrom: e.elapsedFrom,
+        ...(e.inactiveDelay > 0 ? { inactiveFrom: e.inactiveFrom } : {}),
         params: e.params.slice(),
         rewards: e.rewards.slice(),
         ...(e.sideRewards ? { sideRewards: structuredClone(e.sideRewards) } : {}),
@@ -325,7 +326,7 @@ export class StoryPlots {
         Set_Event_Parameter: (i, v) => {
           // a planet handed over by its Lua object (AotR's Zhar and Zaarin stories set their planets this way)
           e.params[+i] = parameterText(v);
-          if ((e.type === 'STORY_DESTROY' && +i === 2) || (['STORY_DEFEAT_HERO', 'STORY_CONQUER'].includes(e.type) && +i === 1))
+          if ((['STORY_DESTROY', 'STORY_TACTICAL_DESTROY'].includes(e.type) && +i === 2) || (['STORY_DEFEAT_HERO', 'STORY_CONQUER'].includes(e.type) && +i === 1))
             e.remainingCounts = null;
         },
         Set_Reward_Type: v => {
@@ -376,10 +377,15 @@ export class StoryPlots {
     for (const [i, v] of Object.entries(own)) out[+i] = v;
     return out;
   }
-  fire(e, force = false, subject = null) {
+  fire(e, force = false, subject = null, inactivityExpired = false) {
     if (e.disabled || (!force && (e.completed || !(e.active ?? this.prerequisites(e))))) return false;
     if (e.singleOnly && (this.game?.setup?.net || this.game?.net)) return false;
     if (!force && e.plot?.active === false) return false;
+    if (e.inactiveDelay > 0 && !inactivityExpired) {
+      // Activity restarts the quiet period at the next story update.
+      e.inactiveFrom = null;
+      return false;
+    }
     // A reply to a player's button belongs to their copy. Leave the event ready until that copy runs.
     if (e.dialog && e.popup && this.current?.reader && this.campaignSide?.(this.current) !== this.current.reader) return false;
     if (e.sideFrom) {
@@ -389,7 +395,7 @@ export class StoryPlots {
       if (!was) {
         this.sideContext = from;
         try {
-          return this.fire(e, force, subject);
+          return this.fire(e, force, subject, inactivityExpired);
         } finally {
           this.sideContext = was;
         }
@@ -431,6 +437,7 @@ export class StoryPlots {
         name: dialog.dialog,
         chapter: e.chapter,
         tag: e.tag || `${dialog.dialog}_${e.chapter}`,
+        variable: e.variable || '',
         entries: dialog.entries.slice(),
         popup: e.popup,
         eventName: e.name,
@@ -543,14 +550,19 @@ export class StoryPlots {
       if (clicker && owner && key(owner) !== key(clicker) && this.game.isHuman?.(owner)) continue;
       const wanted = type === 'STORY_AI_NOTIFICATION' ? e.params[1] || e.params[0] : e.params[0];
       if (type === 'STORY_VICTORY' && !wanted) continue;
-      if (!wanted || wantedNames(wanted).has(target)) this.fire(e);
+      if (type === 'STORY_TACTICAL_DESTROY') {
+        if (!this.waiting(e)) continue;
+        const index = split(wanted).findIndex(name => key(name) === target);
+        if (index >= 0) counted(this, e, index, 2);
+      } else if (!wanted || wantedNames(wanted).has(target)) this.fire(e);
     }
   }
   plotOwner(e) {
     return e.plot?.owner || this.game?.me;
   }
   storyFilter(name, owner, plotOwner) {
-    const code = Math.max(0, FILTERS.indexOf(key(name))),
+    const filter = key(name);
+    const code = filter.startsWith('FILTER_') ? STORY_PARAM[filter] : 0,
       same = key(owner) === key(plotOwner),
       neutral = !!db.faction(owner)?.bool('Is_Neutral');
     if (code === 1) return same;
@@ -641,6 +653,7 @@ export class StoryPlots {
       if (i >= 0) list.splice(i, 1);
     }
     this.timedEvents.delete(e);
+    this.inactivityEvents?.delete(e);
   }
   addEvent(plot, { name, type, params = [], rewards = [], reward = '', prereqs = [] }) {
     const event = {
@@ -745,7 +758,7 @@ export class StoryPlots {
       // switches on a plot the plot list loaded (suspended) at the start; a name the list does not hold does nothing
       case 'STORY_ELEMENT': {
         if (!p[0]) break;
-        const owner = e.plot?.owner || this.game?.me,
+        const owner = this.plotOwner(e),
           name = key(String(p[0]).trim() + '.xml'),
           named = [...this.plots.values()].filter(plot => key(plot.name) === name),
           plot = named.find(candidate => key(candidate.owner) === key(owner)) || named[0];
@@ -793,6 +806,16 @@ export class StoryPlots {
     return difficultyLevel(this.game?.setup?.difficulty) || 'NORMAL';
   }
 
+  pollInactivity() {
+    if (!this.inactivityEvents?.size) return;
+    const now = Math.fround(this.time);
+    const multiplayer = this.game?.setup?.net || this.game?.net;
+    for (const event of [...this.inactivityEvents].sort((first, second) => this.storyRank(first) - this.storyRank(second))) {
+      if (!event.active || event.disabled || event.completed || event.plot.active === false || (multiplayer && event.singleOnly)) continue;
+      if (event.inactiveFrom == null) event.inactiveFrom = now;
+      else if (Math.fround(now - event.inactiveFrom) >= event.inactiveDelay) this.fire(event, false, null, true);
+    }
+  }
   pollEvents(flagsOnly = false, phase = 'all') {
     const ordered = [...this.timedEvents].sort((a, b) => this.storyRank(a) - this.storyRank(b)),
       kinds =
@@ -801,7 +824,10 @@ export class StoryPlots {
           : phase === 'late'
             ? ['STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL']
             : ['STORY_ELAPSED', 'STORY_FLAG', 'STORY_OBJECTIVE_TIMEOUT', 'STORY_DIFFICULTY_LEVEL'];
-    for (const kind of kinds) for (const e of ordered) if (e.type === kind) this.pollEvent(e, flagsOnly);
+    for (const kind of kinds) {
+      for (const event of ordered) if (event.type === kind) this.pollEvent(event, flagsOnly);
+      if (kind === 'STORY_ELAPSED' && !flagsOnly) this.pollInactivity();
+    }
   }
   pollEvent(e, flagsOnly) {
     {

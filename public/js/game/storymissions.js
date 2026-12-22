@@ -227,6 +227,18 @@ function openChapter(story, mission) {
   // An earlier mission's chapter still on its way does not open, and what it opened already leaves the list. The
   // act's opening that leads up to it keeps running: it also sets the tech level and reveals the act's planets.
   for (const e of early) if (!e.completed) e.disabled = true;
+  // Some shortcuts open the chapter directly, bypassing the previous briefing.
+  // Reveal the planets normally unlocked alongside it so their orders become active.
+  for (const chapter of mine) {
+    if (!chapter.completed || chapter.prereqs.length !== 1 || chapter.prereqs[0].length !== 1) continue;
+    const previous = chapter.plot.events.get(key(chapter.prereqs[0][0]));
+    if (!previous || previous.completed) continue;
+    const reveals = previous.dependents.filter(event =>
+      !event.completed && event.type === 'STORY_TRIGGER' && event.reward === 'REVEAL_PLANET' &&
+      event.prereqs.some(group => group.length === 1 && key(group[0]) === key(previous.name))
+    );
+    if (reveals.length) story.fireLevels(reveals, true);
+  }
   const names = new Set(early.map(e => e.name));
   for (let i = story.storyGoals.length - 1; i >= 0; i--) if (names.has(story.storyGoals[i].eventName)) story.storyGoals.splice(i, 1);
   if (mine.length && !mine.some(e => e.completed) && !coming.size) story.fireLevels([mine[0]], true);
@@ -260,6 +272,58 @@ function handOver(story, triggered) {
   for (const e of fire) story.reward(e);
 }
 
+// A shortcut can restore just one of the heroes awarded together after the opening battle.
+// Keep the other members of that reward group available for later objectives, such as the Falcon rendezvous.
+function restoreOpeningHeroes(story, shortcuts, firstMission) {
+  const isGrant = event => !event.disabled && event.type === 'STORY_TRIGGER' && event.reward === 'SPAWN_HERO';
+  for (const shortcut of shortcuts) {
+    const opening = shortcut.plot.events.get(key(firstMission));
+    if (!opening) continue;
+    const restored = new Set(
+      [...shortcut.plot.events.values()].filter(event => event.completed && isGrant(event)).map(event => key(event.rewards[0]))
+    );
+    for (const activation of opening.dependents) {
+      if (activation.reward !== 'STORY_ELEMENT' || activation.completed) continue;
+      for (const plot of story.plots.values()) {
+        if (key(plot.name) !== key(activation.rewards[0] + '.xml') || key(plot.owner) !== key(shortcut.plot.owner)) continue;
+        for (const objective of plot.events.values()) {
+          if (objective.type !== 'STORY_FLAG' || objective.disabled) continue;
+          const grants = objective.dependents.filter(event => isGrant(event) && event.prereqs.length === 1 && event.prereqs[0].length === 1);
+          if (!grants.some(event => restored.has(key(event.rewards[0])))) continue;
+          for (const grant of grants) {
+            const hero = key(grant.rewards[0]);
+            if (!restored.has(hero) && !story.objectIndex().byType.has(hero)) story.reward(grant);
+          }
+        }
+      }
+    }
+  }
+}
+
+// A mission shortcut can open an act in place of its counter check. The next act still
+// expects the counter to have advanced normally. Also repair saves from that shortcut.
+export function restoreMissionCounters(story) {
+  if (!story) return;
+  for (const plot of story.plots.values()) {
+    for (const shortcut of plot.events.values()) {
+      if (!shortcut.completed || shortcut.type !== 'STORY_TRIGGER' || shortcut.prereqs.length || !SHORTCUT.test(key(shortcut.name))) continue;
+      for (const opening of shortcut.dependents) {
+        if (opening.type !== 'STORY_ELAPSED' || Number(opening.params[0]) !== 0 || opening.reward || opening.disabled) continue;
+        for (const names of opening.prereqs) {
+          if (names.length !== 1) continue;
+          const check = plot.events.get(key(names[0]));
+          if (check?.type !== 'STORY_FLAG' || check.reward || check.params[2] !== 'EQUAL_TO') continue;
+          const [name, value] = check.params;
+          const advances = [...plot.events.values()].filter(event => event.reward === 'INCREMENT_FLAG' && key(event.rewards[0]) === key(name));
+          if (advances.length !== 1 || Number(advances[0].rewards[1]) !== 1) continue;
+          const expected = Number(value) + (advances[0].completed ? 1 : 0);
+          if ((story.flags.get(name) ?? 0) < expected) story.flags.set(name, expected);
+        }
+      }
+    }
+  }
+}
+
 // Start the running campaign at one of its missions. Returns false when the campaign has no such way in.
 export async function startAtMission(game, event) {
   const story = game.story,
@@ -285,11 +349,13 @@ export async function startAtMission(game, event) {
   const opening = game.pendingLinkedTactical;
   story.triggeredEvents = [];
   story.fireLevels(hits, true);
-  let triggered = story.triggeredEvents;
+  const triggered = story.triggeredEvents;
   story.triggeredEvents = null;
   // an act's way in triggers nothing by name: what it started are the events waiting on it
-  if (!triggered.length) triggered = hits.flatMap(h => (h.dependents || []).filter(d => d.completed));
-  if (at > 0) handOver(story, triggered);
+  const direct = hits.flatMap(hit => (hit.dependents || []).filter(event => event.completed));
+  if (!triggered.length) triggered.push(...direct);
+  if (at > 0) handOver(story, [...new Set([...direct, ...triggered])]);
+  if (at > 0 && missions[0].event) restoreOpeningHeroes(story, hits, missions[0].event);
   if (at > 0) skipPassed(story, triggered);
   if (at > 0) openChapter(story, missions[at]);
   // An act's way in also runs what the acts before left open, down to their task lines. Those tasks belong to
@@ -301,6 +367,7 @@ export async function startAtMission(game, event) {
   // The campaign's opening may already have queued its first linked mission while the story was set up. A later
   // mission replaces that opening, so the queued battle is dropped.
   if (at > 0 && opening && game.pendingLinkedTactical === opening) game.pendingLinkedTactical = null;
+  restoreMissionCounters(story);
   g.storyMission = event;
   return true;
 }
