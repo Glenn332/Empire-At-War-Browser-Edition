@@ -3059,6 +3059,11 @@ export class World {
   }
 
   raiseOnPad(builder, type, p) {
+    if (this.bring) {
+      this.bring(type);
+      const built = db.type(type.str('Tactical_Buildable_Constructed'));
+      if (built) this.bring(built);
+    }
     const uc = this.spawn(type, p, builder.x, builder.y, builder.heading);
     uc.padOf = builder;
     builder.padChild = uc;

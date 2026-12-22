@@ -736,9 +736,11 @@ export class SpaceMirror {
         continue;
       }
       if (child === -4) {
+        const fresh = !e.construction;
         e.construction ||= { result: db.type(e.type.str('Tactical_Buildable_Constructed')) };
         e.construction.left = a;
         e.construction.total = b;
+        if (fresh && e.construction.result && w.bring) w.bring(e.construction.result);
         continue;
       }
       const c = child >= 0 ? this.byW.get(child) || null : null;
@@ -818,6 +820,7 @@ export class SpaceMirror {
             const ty = db.type(type);
             if (!ty) return;
             it = q[i] = { type: ty };
+            if (w.bring) w.bring(ty);
           }
           it.total = total;
           it.left = left;
