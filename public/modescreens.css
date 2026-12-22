@@ -1243,6 +1243,10 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+/* the game asks about a battle in the same place */
+body:has(> .script-shell[data-control$='PENDING_BATTLE_SHELL']:not([hidden])) > #modeScreens .ms-top-bar {
+  visibility: hidden;
+}
 /* above the other things of the page that lie over the map */
 #modeScreens.ms-covers {
   z-index: 41;

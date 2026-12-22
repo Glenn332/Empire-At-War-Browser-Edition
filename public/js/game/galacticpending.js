@@ -326,7 +326,7 @@ export class PendingBattle {
       for (const n of SHELLS) ui.visibility(n, false);
       return unasked();
     }
-    ui.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
+    this.place();
     this.paint();
     ui.play(this.name);
     return true;
@@ -443,8 +443,15 @@ export class PendingBattle {
     snapNativeText(shell.root);
   }
 
+  // At the top of the screen, which moves with the shape of the window.
+  place() {
+    this.game.scriptUI.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
+  }
+
   resize() {
-    if (this.request) this.paint();
+    if (!this.request || !this.game.scriptUI?.shells.get(this.name)) return;
+    this.place();
+    this.paint();
   }
   refreshLanguage() {
     if (this.request) this.paint();
