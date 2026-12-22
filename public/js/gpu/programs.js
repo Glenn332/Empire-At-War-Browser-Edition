@@ -117,7 +117,7 @@ fn skydomeColour(base: vec3f, cloud: vec4f, vertexColor: vec4f, normal: vec3f) -
   return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, vec3f(0.0), vec3f(1.0));
 }`;
 
-function modelCode(D, instanced, depth, turned = false) {
+function modelCode(D, instanced, depth, turned = false, fades = true) {
   const L = [];
   const on = k => !!D[k];
   L.push(
@@ -220,7 +220,7 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
     L.push(`
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   ${
-    on('UNLIT')
+    on('UNLIT') || !fades
       ? ''
       : `let fc = v.pos.xy;
   if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
@@ -268,7 +268,7 @@ fn rock(p: vec3f) -> f32 {
   L.push(`
 @fragment fn fs(v: VOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
   let front = ${turned ? '!facing' : 'facing'};
-  let fc = v.pos.xy;
+  ${fades ? 'let fc = v.pos.xy;' : ''}
   var base = textureSample(mapT, mapS, v.vUv);
   ${on('REFLECT') && on('UNLIT') ? 'let skyR = skyAt(reflect(normalize(v.vWorldPos - P.cameraPosition), normalize(v.vNormal) * select(-1.0, 1.0, front)));' : ''}
   ${on('REFLECT') && on('UNLIT') ? 'base = vec4f(skyR, 1.0);' : ''}
@@ -357,8 +357,12 @@ fn rock(p: vec3f) -> f32 {
   ${on('REFLECT') ? 'col += skyAt(reflect(-vv, n)) * D.specular * nt.a;' : ''}
   col = tinted(col, D.tint);
   col = tinted(col, v.vTint);
-  if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
-  if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }
+  ${
+    fades
+      ? `if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
+  if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }`
+      : ''
+  }
   ${on('FOW_DIM') ? 'if (P.fowSide > 0.0) { col *= mix(0.3, 1.0, textureSample(fowMap, fowS, v.vWorldPos.xy / P.fowSide).r); }' : ''}
   col = mix(P.fogTint, col, haze(v.vWorldPos));
   if (mapShadow) { col *= mix(P.shadowTint, vec3f(1.0), shadowLit); }
@@ -388,6 +392,9 @@ export const vec4 = (f, o, v) => {
   } else f[o] = f[o + 1] = f[o + 2] = f[o + 3] = 0;
 };
 export const num = u => (u ? +u.value || 0 : 0);
+const hasFades = m => !(m.defines && m.defines.UNLIT) && !!(m.uniforms && (num(m.uniforms.ghost) > 0.5 || num(m.uniforms.dissolve) > 0));
+const D3D9_FADE_LINES =
+  /[ \t]*if \(D\.ghost > 0\.5 && glMod\(floor\(v\.pos\.xy\.x\) \+ floor\(v\.pos\.xy\.y\), 2\.0\) < 1\.0\) \{ discard; \}\s*if \(D\.dissolve > 0\.0 && bayer4\(v\.pos\.xy\) < D\.dissolve\) \{ discard; \}\n?/;
 
 let turnedSrc = null;
 const turnedFrag = () => (turnedSrc ||= env.programSources.FRAG.replace(/\bgl_FrontFacing\b/g, '(!gl_FrontFacing)'));
@@ -400,18 +407,22 @@ const model = {
     return m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag();
   },
   light: m => (LIGHTING_KEYS.every(k => !m.uniforms[k] || m.uniforms[k] === env.lighting[k]) ? null : m.uniforms),
-  key(m, instanced) {
-    const D = m.defines || {};
+  fades: hasFades,
+  key(m, instanced, opts) {
+    const D = m.defines || {},
+      fades = opts && typeof opts === 'object' ? !!opts.fades : opts !== undefined ? !!opts : hasFades(m);
     return (
       'model|' +
       MODEL_DEFINES.filter(k => D[k]).join(',') +
       (instanced ? '|I' : '') +
       (m.fragmentShader === env.programSources.DEPTH_FRAG ? '|Z' : '') +
-      (m.fragmentShader === turnedFrag() ? '|T' : '')
+      (m.fragmentShader === turnedFrag() ? '|T' : '') +
+      (fades ? '|F' : '')
     );
   },
-  code(m, instanced) {
-    return modelCode(m.defines || {}, instanced, m.fragmentShader === env.programSources.DEPTH_FRAG, m.fragmentShader === turnedFrag());
+  code(m, instanced, opts) {
+    const fades = opts && typeof opts === 'object' ? !!opts.fades : opts !== undefined ? !!opts : hasFades(m);
+    return modelCode(m.defines || {}, instanced, m.fragmentShader === env.programSources.DEPTH_FRAG, m.fragmentShader === turnedFrag(), fades);
   },
   attributes(m, instanced) {
     const D = m.defines || {},
@@ -473,8 +484,16 @@ const d3d9Effect = {
   match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
   // (the pass lighting: the material's own light directions are in its block)
   light: () => null,
-  key: (m, instanced) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : ''),
-  code: (m, instanced) => (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
+  fades: hasFades,
+  key: (m, instanced, opts) => {
+    const fades = opts && typeof opts === 'object' ? !!opts.fades : opts !== undefined ? !!opts : hasFades(m);
+    return 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : '') + (fades ? '|F' : '');
+  },
+  code: (m, instanced, opts) => {
+    const fades = opts && typeof opts === 'object' ? !!opts.fades : opts !== undefined ? !!opts : hasFades(m);
+    const src = (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value;
+    return fades ? src : src.replace(D3D9_FADE_LINES, '');
+  },
   attributes(m) {
     const vertex = [
       ['position', 3, 0],

@@ -1157,19 +1157,26 @@ export async function buildWater(t) {
   }
   const frustum = new THREE.Frustum(),
     pv = new THREE.Matrix4();
-  let turn = 0;
+  let skipped = 0,
+    drawnOnce = false;
   group.userData.tick = dt => {
     time.value += dt;
     if (sliding) sliding();
   };
-  group.userData.mirror = (renderer, camera, draw) => {
+  group.userData.mirror = (renderer, camera, draw, defer = false) => {
     if (!glass && !under) return;
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (!frustum.intersectsBox(geo.boundingBox)) {
-      turn = 0;
+      skipped = 0;
+      drawnOnce = false;
       return;
     }
-    if (turn++ & 1) return;
+    if (drawnOnce && !(skipped >= 2 || (skipped >= 1 && !defer))) {
+      skipped++;
+      return;
+    }
+    drawnOnce = true;
+    skipped = 0;
     group.visible = false;
     if (glass) glass.render(renderer, camera, draw);
     if (under) under.render(renderer, camera, draw);
