@@ -1562,10 +1562,14 @@ export class LandGame {
     if (!this.noBatch)
       this.world.prepare = holder => {
         holder.userData.ready = false;
-        const job = Promise.resolve(this.renderer.compileAsync(holder, this.camera, shaderScene(this.scene)))
+        const R = this.gpuOn ? this.gpu : this.renderer;
+        // Under WebGPU, skip synchronous texture uploads in compile() so sendTextures() keeps its 2-per-frame budget.
+        const job = Promise.resolve(
+          R === this.gpu ? R.compileAsync(holder, this.camera, null, { upload: false }) : R.compileAsync(holder, this.camera, shaderScene(this.scene))
+        )
           .catch(() => {})
           .then(() => {
-            const props = this.renderer.properties,
+            const props = R === this.gpu ? null : this.renderer.properties,
               texs = new Set();
             holder.traverse(o => {
               for (const m of [].concat(o.material || [])) {
@@ -1577,7 +1581,7 @@ export class LandGame {
                   }
               }
             });
-            const todo = [...texs].filter(t => t.version > 0 && props.get(t).__version !== t.version);
+            const todo = [...texs].filter(t => t.version > 0 && (!props || props.get(t).__version !== t.version));
             if (!todo.length) {
               holder.userData.ready = true;
               return;
@@ -4248,8 +4252,9 @@ export class LandGame {
     if (!skip) this.orbitalRTS?.flight?.pose(false);
     cam.updateMatrixWorld();
     this.sendTextures();
-    const B = this.noBatch ? null : (this.batches ||= new LandInstances(this.scene, this.renderer, this.camera));
+    const B = this.noBatch ? null : (this.batches ||= new LandInstances(this.scene, R, this.camera));
     if (B) {
+      B.renderer = R;
       B.poseNow ||= u => w.pose(u, 0);
       B.noGL = R === this.gpu;
       B.noMerge = this.noMerge;
@@ -4273,8 +4278,8 @@ export class LandGame {
     }
     if (!skip) {
       if (!this.shooter) this.extraBolts(cam);
-      this.castShadows();
-      if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
+      const didCast = this.castShadows();
+      if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)), didCast);
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
       if (!this.shooter?.link?.spaceShown) {
         const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
@@ -4452,7 +4457,7 @@ export class LandGame {
     };
     const drawn = this.renderer.isMirror ? () => this.waitForWarmup(this.renderer.idle(), 'render worker') : () => null;
     this.warming = true;
-    if (!this.noBatch) (this.batches ||= new LandInstances(this.scene, this.renderer, this.camera)).warm = true;
+    if (!this.noBatch) (this.batches ||= new LandInstances(this.scene, this.gpuOn ? this.gpu : this.renderer, this.camera)).warm = true;
     this.warmGround();
     const effects = this.warmEffects((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2).catch(e => {
         console.warn('warm effects', e);
@@ -4844,7 +4849,7 @@ export class LandGame {
     if (!this.castOn) {
       lighting.shadowOn.value = 0;
       lighting.shadowMap.value = this.noShadow;
-      return;
+      return false;
     }
     let S = this.cast;
     if (!S) {
@@ -4862,8 +4867,10 @@ export class LandGame {
         bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       };
     }
-    const box = this.shooter && !photoMode.isOn ? this.shooter.shadowBox(S.size) : null;
+    const box = this.shooter ? this.shooter.shadowBox(S.size) : null;
+    let didCast = false;
     if (S.frame++ % 2 === 0 || box?.every) {
+      didCast = !box?.every;
       const look = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null,
         eye = this.camera.position;
       const v = look ? { x: look.x, y: look.y, dist: Math.hypot(eye.x - look.x, eye.y - look.y, eye.z - (look.z || 0)) } : photoMode.isOn ? photoMode.shadowView() : this.view;
@@ -4905,7 +4912,18 @@ export class LandGame {
         if (st[kind]) return;
         st[kind] = 'making';
         o.material = d;
-        const job = this.renderer.compileAsync(o, cam, shaderScene(this.scene));
+        let job;
+        if (R === this.gpu) {
+          const prevTarget = R.getRenderTarget();
+          R.setRenderTarget(S.target);
+          try {
+            job = R.compileAsync(o, cam, shaderScene(this.scene));
+          } finally {
+            R.setRenderTarget(prevTarget);
+          }
+        } else {
+          job = R.compileAsync(o, cam, shaderScene(this.scene));
+        }
         o.material = m;
         Promise.resolve(job).then(
           () => {
@@ -4956,6 +4974,7 @@ export class LandGame {
     lighting.shadowMap.value = S.target.depthTexture;
     lighting.shadowTexel.value = 1 / S.size;
     lighting.shadowOn.value = 1;
+    return didCast;
   }
 
   canRetreat() {
