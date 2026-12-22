@@ -2540,7 +2540,7 @@ export class World {
     let e;
     type = createdTeam(type) || type;
     if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
-      // Only launches from object scripts are automatic. Fleet and sandbox placement stay available.
+      // Only launches from object scripts are automatic. Fleet and editor placement stay available.
       if (!this.carrierFighters && this.scripts?.current?.e) return null;
       const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.room(player.team) ?? Infinity);
       if (limit <= 0) return null;
@@ -5167,7 +5167,7 @@ export class World {
     }
   }
 
-  // A sandbox team told not to engage on its own lists no enemies and fires only at what it was ordered to attack.
+  // A team told not to engage on its own lists no enemies and fires only at what it was ordered to attack.
   holdScan(u) {
     u.enemies.length = 0;
     if (u.squad) return;
@@ -7641,7 +7641,7 @@ export class World {
       s.scanTimer = 0;
       s.homeOf = null;
     }
-    // A sandbox team held from engaging on its own keeps only a target it was ordered to attack.
+    // A team held from engaging on its own keeps only a target it was ordered to attack.
     if (ord.kind !== 'attack' && this.calmTeams?.has(s.player.team)) {
       tgt = s.target = s.fireTarget = null;
     }

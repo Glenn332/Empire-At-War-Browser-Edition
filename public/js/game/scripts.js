@@ -70,7 +70,7 @@ export class ScriptHost {
     const fengari = await loadFengari().catch(() => null);
     if (!fengari) return null;
     const host = new ScriptHost(game, fengari, files);
-    const mixed = game.setup?.sandbox || game.setup?.instant || game.setup?.restore?.battle?.entities?.some(unit => unit.unitEra != null);
+    const mixed = game.setup?.emptyBattle || game.setup?.instant || game.setup?.restore?.battle?.entities?.some(unit => unit.unitEra != null);
     host.eraGovernments = await applyEraGlobals(host.values, game.setup?.battleEra, files, mixed);
     host.modes = await ModeHost.create(host, game.setup);
     return host;
@@ -1929,7 +1929,7 @@ export class ScriptHost {
     };
     fromPool.__raw = true;
     vm.global('Spawn_From_Reinforcement_Pool', fromPool);
-    if (!this.land && this.game.setup?.sandbox) {
+    if (!this.land && this.game.setup?.emptyBattle) {
       // Wait inside the launching script so a paused flight keeps its reserve and
       // the caller still receives a real squadron when launches resume.
       vm.global('__flightPaused', name => {
@@ -1948,7 +1948,7 @@ export class ScriptHost {
         Create_Generic_Object = gateLaunch(Create_Generic_Object)
         Reinforce_Unit = gateLaunch(Reinforce_Unit)
         Spawn_From_Reinforcement_Pool = gateLaunch(Spawn_From_Reinforcement_Pool)`,
-        'sandbox launches'
+        'paused launches'
       );
     }
     vm.global('Do_End_Cinematic_Cleanup', () => {

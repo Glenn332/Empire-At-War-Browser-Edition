@@ -608,7 +608,7 @@ export class SelectionRings {
       .map(v => parseFloat(v) / 255);
     // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
     this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
-    // Set by the sandbox, where teams are not tied to factions: every ring is drawn in its owner's team colour.
+    // Set by the battle editor, where teams are not tied to factions: every ring is drawn in its owner's team colour.
     this.tintFor = null;
   }
   get ok() {

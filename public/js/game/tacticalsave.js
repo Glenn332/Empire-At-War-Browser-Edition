@@ -103,6 +103,7 @@ function describe(host, o) {
   const B = host.persistence.names;
   if (!B) return undefined;
   if (o.__inst && o.__hostName) return { k: 'iv', s: o.__inst.sid, w: o.__hostName };
+  if (o.__prop) return { k: 'gone', t: o.__prop.type?.name || '' };
   if (o.__entity) {
     const r = B.ref(o.__entity);
     return r ? { k: 'e', r } : { k: 'gone', t: o.__entity.type?.name || '' };

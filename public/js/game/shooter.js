@@ -528,7 +528,7 @@ export const shooterWanted = setup =>
   setup.mode === 'land' &&
   !setup.net &&
   !setup.campaign?.linked &&
-  !setup.sandbox &&
+  !setup.emptyBattle &&
   !setup.restore &&
   (!setup.benchmark || new URLSearchParams(location.search).has('shooter')) &&
   !setup.spectate &&

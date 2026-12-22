@@ -13,7 +13,7 @@ const fround = Math.fround;
 // allows it there, and single-player skirmishes. Multiplayer skirmishes never do.
 export function battlefrontResolveAllowed(game) {
   const setup = game.setup || {};
-  if (setup.benchmark || setup.attract || game.sandbox || game.observer || game.spectator || setup.shooterNet?.spectator) return false;
+  if (setup.benchmark || setup.attract || game.setup.emptyBattle || game.observer || game.spectator || setup.shooterNet?.spectator) return false;
   if (setup.campaign) return !!setup.campaign.autoResolve?.allowed && !setup.campaign.linked;
   return !setup.shooterNet && !setup.net;
 }

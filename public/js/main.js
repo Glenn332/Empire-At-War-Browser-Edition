@@ -36,6 +36,7 @@ import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetE
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { showModeHud } from './game/modehud.js';
+import { showModeScreen } from './game/modescreens.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './game/netgame.js';
@@ -61,8 +62,9 @@ import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
 import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
-import { openSandbox, sandboxSetup } from './game/sandboxmenu.js';
-import { Sandbox, spaceSandboxWorld } from './game/sandbox.js';
+import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
+import { gameModes, modeSetup } from './game/gamemodes.js';
+import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
 import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress, showLoadWait } from './game/loadscreen.js';
@@ -95,7 +97,8 @@ import {
   getSave,
   deleteSave,
   downloadSave,
-  importSaveFile
+  importSaveFile,
+  withEditorState
 } from './game/savegame.js';
 import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
 import { restoreBattleScripts, SCRIPTS_LOST_WARNING } from './game/tacticalsave.js';
@@ -211,7 +214,7 @@ function endGame(next) {
       console.warn('ending the game', e);
     }
     // movie players own a decoder thread, whose message handler keeps the whole game alive until it is stopped
-    for (const part of [g.tacticalMovies, g.movies, g.tutorialFx, g.sandbox]) {
+    for (const part of [g.tacticalMovies, g.movies, g.tutorialFx]) {
       try {
         part?.dispose?.();
       } catch (e) {
@@ -355,7 +358,7 @@ class Game {
       seen = (this.artSeen = new Set()),
       later = [];
     const instant = this.setup.instant,
-      bare = instant || this.setup.sandbox;
+      bare = instant || this.setup.emptyBattle;
     if (instant)
       for (const army of instant.armies || [])
         for (const pick of army || []) for (const type of shipsOf(db.type(pickName(pick)))) modelsForType(type, factions, names, seen, null);
@@ -572,7 +575,7 @@ class Game {
     world.cheats = cheatsAllowed(this.setup, !!this.setup.net);
     applyBattlePopulation(world, this.setup.popFree, faction => world.players.filter(p => p.factionName?.toUpperCase() === faction));
 
-    world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.sandbox;
+    world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.emptyBattle;
     world.campaign = !!this.setup.campaign;
     world.tacticalRules = setTacticalRules({
       campaign: !!this.setup.campaign,
@@ -600,7 +603,7 @@ class Game {
       this.instant = new InstantBattle(this, this.setup.restore ? new Map() : placeInstantBattle(world, teams, this.setup));
       world.radarAlways = true;
     }
-    if (this.setup.sandbox) world.radarAlways = true;
+    if (this.setup.emptyBattle) world.radarAlways = true;
     if (this.setup.campaign) {
       const cbk = this.setup.campaign;
       await loadBlackMarket();
@@ -815,10 +818,12 @@ class Game {
     else if (this.instant) {
       this.message(`${db.t(map.textId) || map.planet} — the last fleet standing wins`);
       this.instant.intro();
-    } else if (this.setup.sandbox) this.message(`${db.t(map.textId) || map.planet} — sandbox`);
+    } else if (this.setup.emptyBattle) this.message(db.t(map.textId) || map.planet);
     else if (this.campaignBook && (this.setup.campaign?.linked?.cinematic ?? 1) === 1) campaignIntro(this);
-    // a loaded sandbox save gets its tools too (the sandbox state comes back from the save)
-    if (this.setup.sandbox) this.sandbox = new Sandbox(this, spaceSandboxWorld(this));
+    if (editsBattle(this.setup)) {
+      this.editor = new BattleEditor(this, this.scripts);
+      this.editor.start();
+    }
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
     if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
@@ -875,6 +880,8 @@ class Game {
     this.cine?.stop();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.modeDisplay?.dispose();
+    this.modeScreens?.dispose();
+    this.editor?.dispose();
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
     this.ui?.destroy();
@@ -1249,7 +1256,7 @@ class Game {
         w.mapObjects.set(mapIndex, [new TacticalMarker(o, () => w.neutral)]);
       const team = /^TEAM_(\d\d)_/.exec(n);
       if (this.setup.instant && (team || leftOutOfInstant(o.type))) continue;
-      if (this.setup.sandbox && team) continue;
+      if (this.setup.emptyBattle && team) continue;
       if (team) {
         const t = teams[+team[1]];
         if (!t || !t.players.length) continue;
@@ -1928,6 +1935,14 @@ class Game {
   modeHud(elements) {
     showModeHud(this, elements);
   }
+  modeScreen(mode, id, data) {
+    showModeScreen(this, mode, id, data);
+  }
+  // The player used an element of a mode's screen: its script runs here or on the battle thread.
+  modeInput(mode, number, values) {
+    if (this.mirror) this.mirror.worker.postMessage({ k: 'mode', id: mode, n: number, values });
+    else this.scripts?.modes?.input(mode, number, values);
+  }
 
   gameOver(winner, ready = false) {
     const skirmish = this.spaceShooter?.orbitLink?.skirmish;
@@ -2114,7 +2129,7 @@ class Game {
     try {
       for (let i = 0; i < n; i++) {
         const ai = ais[(first + i) % n];
-        if (!this.sandbox?.commanderIdle(ai.player)) ai.update(TICK);
+        if (!this.editor?.commanderIdle(ai.player)) ai.update(TICK);
       }
     } finally {
       if (G) {
@@ -2275,6 +2290,7 @@ class Game {
   wantsWorker() {
     return (
       (this.setup.spaceWorker !== undefined ? !!this.setup.spaceWorker : !new URLSearchParams(location.search).has('nospaceworker')) &&
+      !editsBattle(this.setup) &&
       (!this.setup.campaign || this.conquestOnBattleThread()) &&
       !this.setup.attract
     );
@@ -2648,7 +2664,11 @@ class Game {
 }
 
 // play.html?autostart&modes=HOLD_THE_CENTRE starts a battle with a mod's game mode at its default settings.
-const urlModes = params => (params.get('modes') ? { modes: params.get('modes').split(',').map(id => ({ id: id.toUpperCase(), settings: {} })) } : {});
+async function urlModes(params) {
+  const wanted = (params.get('modes') || '').toUpperCase().split(',').filter(Boolean),
+    known = await gameModes();
+  return wanted.length ? { modes: wanted.map(id => known.find(mode => mode.id === id)).filter(Boolean).map(modeSetup) } : {};
+}
 
 async function boot() {
   mark('Starting the service worker');
@@ -2892,7 +2912,14 @@ async function boot() {
   };
   renderPlayers();
 
-  const startFromSave = snap => {
+  const startFromSave = async snap => {
+    snap = withEditorState(snap);
+    const installed = snap?.setup?.modes?.length ? await gameModes() : [],
+      missing = (snap?.setup?.modes || []).filter(({ id }) => !installed.some(mode => mode.id === id));
+    if (missing.length) {
+      alert(`This save needs a game mode that is not installed: ${missing.map(({ id }) => id).join(', ')}.`);
+      return;
+    }
     const why = validate(snap);
     if (why) {
       alert(why);
@@ -3031,7 +3058,7 @@ async function boot() {
   }
   renderSaves();
 
-  const go = () => {
+  const go = async () => {
     if (![0, 1].every(t => players.some(p => p.team === t))) {
       $('lobbyError').textContent = 'Each team needs at least one player.';
       return;
@@ -3054,13 +3081,15 @@ async function boot() {
         });
       return;
     }
-    if (params.has('sandbox')) {
+    const ownMode = (await gameModes()).find(mode => mode.ownMenu && params.has(mode.id.toLowerCase()));
+    if (ownMode) {
       const land = params.get('mode') === 'land' && quickLand.length,
         list = land ? [...quickLand, ...customMaps.land] : [...quickSpace, ...customMaps.space],
         want = (params.get('map') || (land ? 'TATOOINE' : 'KUAT')).toUpperCase();
       launch(
-        sandboxSetup({
-          mode: land ? 'land' : 'space',
+        emptyBattleSetup({
+          mode: ownMode,
+          field: land ? 'land' : 'space',
           mapFile: list.find(m => m.toUpperCase().includes(want)) || list[0],
           factions: FACTIONS,
           fog: params.get('fog') === '1'
@@ -3097,7 +3126,7 @@ async function boot() {
         credits: getCredits(),
         popCap: lbench ? 9999 : getPop(),
         fog: lbench ? false : getFog(),
-        ...urlModes(params),
+        ...(await urlModes(params)),
         teamFactions: [getTeam1(), getTeam2()],
         players: all,
         ...(params.has('spectate') ? { spectate: true } : {}),
@@ -3118,7 +3147,7 @@ async function boot() {
       credits: getCredits(),
       popCap: bench ? 9999 : getPop(),
       fog: bench ? false : getFog(),
-      ...urlModes(params),
+      ...(await urlModes(params)),
       teamFactions: [getTeam1(), getTeam2()],
       players: players.map(p => ({ ...p, ...(mptest && p.human ? { peer: 0, name: 'Test' } : {}) })),
       ...(params.has('spectate') ? { spectate: true } : {}),
@@ -3560,8 +3589,9 @@ async function boot() {
         launch(setup);
       }
     });
-  const sandbox = cancel =>
-    openSandbox({
+  const ownMode = (mode, cancel) =>
+    openModeSetup({
+      mode,
       spaceMaps: [...maps, ...customMaps.space.filter(m => !maps.includes(m))],
       landMaps: [...landMaps, ...customMaps.land.filter(m => !landMaps.includes(m))],
       factions: FACTIONS,
@@ -3597,7 +3627,7 @@ async function boot() {
   const exits = {
     lobby,
     instant,
-    sandbox,
+    ownMode,
     multiplayer,
     load: loadSave,
     start: setup => {
@@ -3814,7 +3844,7 @@ async function startMenuBattle(mapFile) {
   }
 }
 
-async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, load, start }) {
+async function startFrontEnd(mapFile, { lobby, instant, ownMode, multiplayer, load, start }) {
   // The menu dialogs work without a running battle, even when graphics initialization fails.
   let graphicsFailure = false;
   let game = mapFile && await startMenuBattle(mapFile).catch(error => {
@@ -3839,7 +3869,7 @@ async function startFrontEnd(mapFile, { lobby, instant, sandbox, multiplayer, lo
   const front = (game.front = new FrontEnd(game, {
     skirmish: cancel => lobby(cancel),
     instant: cancel => instant(cancel),
-    sandbox: cancel => sandbox(cancel),
+    ownMode: (mode, cancel) => ownMode(mode, cancel),
     multiplayer,
     start,
     leave: () => leaveTo('index.html')

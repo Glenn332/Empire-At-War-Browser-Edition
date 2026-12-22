@@ -333,7 +333,7 @@ export class SpaceMind extends Reason {
             'HARD_POINT_' +
             ((params.find(([k]) => /Hard_Point_Type/i.test(k)) || [0, ''])[1].match(/\[([^\]]*)\]/) || ['', ''])[1].trim().toUpperCase();
           // Hangar scripts check the bay before scheduling launches.
-          if (w.carrierFighters === false && kind === 'HARD_POINT_FIGHTER_BAY' && w.scripts?.current?.e === u && !w.scripts.game.setup?.sandbox) return 0;
+          if (w.carrierFighters === false && kind === 'HARD_POINT_FIGHTER_BAY' && w.scripts?.current?.e === u && !w.scripts.game.setup?.emptyBattle) return 0;
           const hps = u ? u.hardpoints.filter(h => h.kind === kind) : [];
           return hps.length ? hps.filter(h => h.alive).length / hps.length : 0;
         }

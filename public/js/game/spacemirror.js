@@ -86,6 +86,7 @@ export class SpaceMirror {
         this.arrivedAt = performance.now();
         if (game.lock) this.lockStepped(m);
       } else if (m.k === 'held') this.heldFor = m.why;
+      else if (m.k === 'modeScreen') game.modeScreen(...m.screen);
       else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + m.text);
       else if (m.k === 'pong') {
         const s = this.saves.get('p' + m.id);

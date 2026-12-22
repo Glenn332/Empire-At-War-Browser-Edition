@@ -62,6 +62,22 @@ const readPage = (node, modeId) => ({
   notes: node.all('Note').map(note => plain(note.text.trim())).filter(Boolean)
 });
 
+const yes = text => /^\s*(yes|true|1)\s*$/i.test(text || '');
+const amount = (node, name, fallback, most) => Math.min(most, Math.max(1, Math.floor(numberOf(node, name, fallback))));
+
+// A mode with an entry of its own under Single Player: the setup screen it opens (modesetup.js) and the battle without
+// bases and starting forces it begins with.
+function readOwnMenu(node) {
+  if (!node) return null;
+  const teams = amount(node, 'Team_Slots', 2, 8);
+  return {
+    teams,
+    active: Math.min(teams, amount(node, 'Start_Teams', 2, 8)),
+    credits: numberOf(node, 'Credits', 10000),
+    lines: node.all('Line').map(line => plain(line.text.trim())).filter(Boolean)
+  };
+}
+
 export function readGameModes(text) {
   const root = parseXML(text).child('Game_Modes');
   if (!root) return [];
@@ -73,6 +89,9 @@ export function readGameModes(text) {
       description: plain(node.val('Description')),
       script: node.val('Lua_Script').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
       battles: words(node.val('Battles', 'Space Land')),
+      // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
+      edits: yes(node.val('Edits_Battle')),
+      ownMenu: readOwnMenu(node.child('Own_Menu')),
       pages: node.all('Tweaks_Page').map(page => readPage(page, id))
     };
   });
@@ -124,7 +143,7 @@ export function modeSetup(mode) {
   for (const page of mode.pages)
     for (const group of page.groups)
       for (const setting of group.settings) if (!setting.input && !setting.personal) settings[setting.name] = settingValue(setting, saved);
-  return { id: mode.id, settings };
+  return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
 }
 
 // The Tweaks pages of the modes on offer, as the Tweaks screen lays them out.

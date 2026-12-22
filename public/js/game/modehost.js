@@ -2,7 +2,9 @@
 // A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
 // It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
 // short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
+import { editorObjects } from './editorscript.js';
 import { gameModes } from './gamemodes.js';
+import { ScreenBook } from './modescreendata.js';
 
 const SLOWEST_SERVICE = 0.1;
 const HUD_LIMIT = 200;
@@ -31,6 +33,8 @@ export class ModeHost {
     this.scripts = scripts;
     this.running = [];
     this.hudChanged = false;
+    this.screensChanged = new Map();
+    this.props = new WeakMap();
     this.ended = false;
     const before = scripts.world.onEvent;
     scripts.world.onEvent = (kind, data) => {
@@ -47,6 +51,7 @@ export class ModeHost {
       mode,
       settings: { ...defaults, ...settings },
       hud: new Map(),
+      screens: new ScreenBook(),
       global: true,
       e: null,
       name: 'Mode ' + mode.id,
@@ -57,9 +62,13 @@ export class ModeHost {
       prox: [],
       events: [],
       values: new Map(),
-      exit: false
+      exit: false,
+      loaded: false
     });
+    // As in every script of the game, Definitions holds the starting values. A loaded battle brings its own values.
     inst.begin = () => {
+      const started = this.scripts.vm.call(inst.env, 'Definitions');
+      if (started.error) this.failed(inst, 'Definitions', started.error);
       const every = +this.scripts.vm.read(inst.env, 'ServiceRate');
       inst.rate = every > 0 ? every : SLOWEST_SERVICE;
       inst.last = this.scripts.world.time;
@@ -76,23 +85,81 @@ export class ModeHost {
     scripts.current = inst;
     try {
       const result = scripts.vm.call(inst.env, name, ...args);
-      if (result.error) scripts.errors.set(inst.name, `${name}: ${result.error}`);
+      if (result.error) this.failed(inst, name, result.error);
+      return result.value;
     } finally {
       scripts.current = before;
     }
   }
 
+  failed(inst, name, error) {
+    this.scripts.errors.set(inst.name, `${name}: ${error}`);
+    console.warn(`${inst.name}, ${name}: ${error}`);
+  }
+
+  // Calls a function the script handed over earlier: for a click on its screen, or when something it asked for is done.
+  finish(inst, callback, ...values) {
+    if (inst.state !== 'run') return undefined;
+    const scripts = this.scripts,
+      before = scripts.current;
+    scripts.current = inst;
+    try {
+      const result = scripts.vm.callRef(callback, ...values);
+      if (result.error) this.failed(inst, 'a function', result.error);
+      return result.value;
+    } finally {
+      scripts.current = before;
+      if (!before) this.flush();
+    }
+  }
+
+  // The player used an element of a mode's screen. A number the script has since replaced means nothing any more.
+  input(id, number, values) {
+    const inst = this.running.find(candidate => candidate.mode.id === id),
+      callback = inst?.screens.function(number);
+    if (callback) this.finish(inst, callback, ...values);
+  }
+
+  // Asks the scripts about something outside a battle step; true when one says it took care of it.
+  ask(name, ...args) {
+    let taken = false;
+    for (const inst of this.running) if (this.call(inst, name, ...args) === true) taken = true;
+    this.flush();
+    return taken;
+  }
+
+  // The editor has put back what it keeps of a loaded battle.
+  editorLoaded() {
+    for (const inst of this.running) if (inst.mode.edits) this.call(inst, 'On_Mode_Loaded');
+    this.flush();
+  }
+
+  // An object of the battle as the scripts see it; a prop is no unit and has a small wrapper of its own.
+  object(entity) {
+    if (!entity.grp) return this.scripts.wrap(entity);
+    if (!this.props.has(entity))
+      this.props.set(entity, { __wrap: true, __prop: entity, __name: entity.type?.name || 'Prop', Is_Valid: () => !entity.removed, __missing: this.scripts.absent('Prop') });
+    return this.props.get(entity);
+  }
+
   update() {
     const time = this.scripts.world.time;
     for (const inst of this.running) {
+      // a land battle takes its first steps before its editor is there
+      if (inst.mode.edits && !this.scripts.game.editor) continue;
       if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Mode_Start');
+      // a save does not keep the screens: the script shows them again (an editing mode once its editor is back too)
+      if (inst.loaded) {
+        inst.loaded = false;
+        this.call(inst, 'On_Mode_Loaded');
+      }
       if (inst.state !== 'run' || time < inst.next) continue;
       inst.next = time + inst.rate;
       if (inst.threads.length) this.scripts.service(inst);
       this.call(inst, 'On_Update', time - inst.last);
       inst.last = time;
     }
-    if (this.hudChanged) this.sendHud();
+    this.flush();
   }
 
   onEvent(kind, data) {
@@ -117,9 +184,23 @@ export class ModeHost {
     for (const inst of this.running) this.call(inst, name, ...args);
   }
 
-  sendHud() {
-    this.hudChanged = false;
-    this.scripts.game.modeHud?.(this.running.flatMap(inst => [...inst.hud.values()]));
+  // Sends the page what changed on the screen.
+  flush() {
+    const { game } = this.scripts;
+    if (this.hudChanged) {
+      this.hudChanged = false;
+      game.modeHud?.(this.running.flatMap(inst => [...inst.hud.values()]));
+    }
+    if (!this.screensChanged.size) return;
+    const changed = [...this.screensChanged.values()];
+    this.screensChanged.clear();
+    for (const { mode, id, data } of changed) game.modeScreen?.(mode, id, data);
+  }
+
+  showScreen(inst, id, table) {
+    const data = table ? inst.screens.read(id, table) : null;
+    if (!table) inst.screens.drop(id);
+    this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data });
   }
 
   put(inst, element) {
@@ -187,13 +268,24 @@ export class ModeHost {
       },
       __missing: scripts.absent('HUD')
     };
-    return { Mode, HUD };
+    const Screen = {
+      __wrap: true,
+      __name: 'Screen',
+      Show: (id, table) => {
+        if (!table || typeof table !== 'object') throw new Error('Screen.Show needs a name and a table');
+        this.showScreen(inst, String(id), table);
+      },
+      Hide: id => this.showScreen(inst, String(id), null),
+      __missing: scripts.absent('Screen')
+    };
+    return { Mode, HUD, Screen, ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {
     const world = this.scripts.world,
       all = this.scripts.land ? world.w.sidePlayers : world.players;
-    return all.filter(player => player && player.id >= 0 && player.team?.id >= 0 && !player.team.mapSide);
+    const watching = this.scripts.game.setup?.emptyBattle?.observer;
+    return all.filter(player => player && player.id >= 0 && player.id !== watching && player.team?.id >= 0 && !player.team.mapSide);
   }
 
   // Ships or squadrons in space, companies on land, inside a circle on the map.
@@ -234,6 +326,7 @@ export class ModeHost {
     inst.last = saved.last;
     inst.hud = new Map(saved.hud.map(element => [element.kind + ':' + element.id, element]));
     this.hudChanged = true;
+    inst.loaded = !inst.mode.edits;
     return inst;
   }
 }

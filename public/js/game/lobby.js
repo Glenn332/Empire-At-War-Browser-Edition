@@ -546,7 +546,7 @@ export function skirmishMapRows(kind, catalog, pairs) {
 // of their own.
 async function scriptedModes(st) {
   if (st.kind === 'battlefront' || st.kind === 'orbitalRTS') return [];
-  return (await offeredModes().catch(() => [])).filter(mode => mode.script && mode.battles.includes(st.mode));
+  return (await offeredModes().catch(() => [])).filter(mode => mode.script && !mode.ownMenu && mode.battles.includes(st.mode));
 }
 const chosenModes = async st => (await scriptedModes(st)).filter(mode => st.modes?.includes(mode.id)).map(modeSetup);
 

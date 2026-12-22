@@ -1013,7 +1013,7 @@ export class UI {
     if (this.placing && !this.placing.list.length) this.cancelPlacing();
   }
 
-  // A placement for another tool (the sandbox): the same ghosts, formation, wheel turning and drag line as calling in
+  // A placement for another tool (the battle editor): the same ghosts, formation, wheel turning and drag line as calling in
   // reinforcements, without the reinforcement pool, unit cap or reinforcement zones. onPlace gets the spots and facing
   // of a click and returns whether to stay on for another.
   startCustomPlacing(types, onPlace) {

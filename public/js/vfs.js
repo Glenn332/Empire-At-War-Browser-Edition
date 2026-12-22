@@ -172,11 +172,23 @@ export async function fetchPart(path, from, length) {
 }
 
 // XML is parsed once into a tree, so its bytes are not kept after the read (a large mod has hundreds of megabytes).
+// The game's own text is in the Windows character set. The files of game modes, which came later, may also be saved as
+// UTF-8, as text editors do today.
+function decodeText(buf, path) {
+  if (/[\\/]modes[\\/]/i.test(path))
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch {
+      // not UTF-8
+    }
+  return new TextDecoder('windows-1252').decode(buf);
+}
+
 export async function fetchText(path) {
   const buf = await fetchBinary(path, { keep: !/\.xml$/i.test(path) });
   if (!buf) return null;
   if (/\.lua$/i.test(path) && isLua50Chunk(buf)) return lua50ToSource(buf);
-  return new TextDecoder('windows-1252').decode(buf);
+  return decodeText(buf, path);
 }
 
 export const assetUrl = url;

@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { MenuArtwork } from './menuartwork.js';
-import { embeddedOn } from '../embedded.js';
+import { offeredModes } from './gamemodes.js';
 import { openCampaignMenu } from './campaignmenu.js';
 import { openMainCampaignMenu, suggestTutorial, tutorialSuggested, markTutorialSuggested } from './storycampaignmenu.js';
 import { TacticalMovies } from './tacticalmovies.js';
@@ -31,12 +31,12 @@ function optionsColumn(def, frameBackground) {
 }
 
 export class FrontEnd {
-  constructor(game, { skirmish, instant, sandbox, leave, start, multiplayer }) {
+  constructor(game, { skirmish, instant, ownMode, leave, start, multiplayer }) {
     this.game = game;
     this.menus = game.menus;
     this.skirmish = skirmish;
     this.instant = instant;
-    this.sandbox = sandbox;
+    this.ownMode = ownMode;
     this.leave = leave;
     this.start = start;
     this.openLobbies = multiplayer;
@@ -113,16 +113,18 @@ export class FrontEnd {
     return true;
   }
 
-  // Extra single player modes this edition adds below Skirmish Battles: Instant Battle and Sandbox.
-  extraModes() {
+  // Extra single player modes this edition adds below Skirmish Battles: Instant Battle and the game modes with
+  // an entry of their own.
+  async extraModes() {
+    const own = this.ownMode ? (await offeredModes()).filter(mode => mode.ownMenu) : [];
     return [
       this.instant && { id: 'IDC_INSTANT_BATTLE_BUTTON', label: 'Instant Battle', open: this.instant },
-      this.sandbox && embeddedOn('sandbox') && { id: 'IDC_SANDBOX_BUTTON', label: 'Sandbox', open: this.sandbox }
+      ...own.map(mode => ({ id: `IDC_MODE_${mode.id}_BUTTON`, label: mode.name, open: cancel => this.ownMode(mode, cancel) }))
     ].filter(Boolean);
   }
 
   async single() {
-    const modes = this.extraModes();
+    const modes = await this.extraModes();
     const def = modes.length ? (await loadDialogs())?.dialogs.get('IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG') : null,
       slots = def ? extraSlots(def, modes.length) : null;
     // the added buttons are drawn with Back's pictures, so a reflow when the screen changes shape keeps them alike

@@ -1,6 +1,7 @@
-/* Sandbox: the setup screen (#sandboxSetup) and the in-battle tool rail and panels (#sandboxHud). */
-#sandboxSetup,
-#sandboxHud {
+/* Screens of game modes: the setup screen of a mode with a menu entry (#modeSetup) and what its script shows in battle
+   (#modeScreens, see modescreens.js). */
+#modeSetup,
+#modeScreens {
   --gold: #c3ab02;
   --gold-hi: #f0d64a;
   --ink: #fdf8d4;
@@ -15,22 +16,22 @@
   font-size: 13px;
   user-select: none;
 }
-#sandboxSetup *,
-#sandboxHud * {
+#modeSetup *,
+#modeScreens * {
   box-sizing: border-box;
 }
-#sandboxSetup button,
-#sandboxHud button,
-#sandboxSetup input,
-#sandboxHud input,
-#sandboxSetup select,
-#sandboxHud select {
+#modeSetup button,
+#modeScreens button,
+#modeSetup input,
+#modeScreens input,
+#modeSetup select,
+#modeScreens select {
   font: inherit;
   color: inherit;
 }
 
 /* Shared controls */
-.sb-btn {
+.ms-btn {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -41,24 +42,24 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.sb-btn:hover {
+.ms-btn:hover {
   border-color: var(--gold-hi);
   color: #fff !important;
 }
-.sb-btn:disabled {
+.ms-btn:disabled {
   opacity: 0.4;
   cursor: default;
 }
-.sb-btn.sb-on {
+.ms-btn.ms-on {
   border-color: var(--gold-hi);
   background: linear-gradient(180deg, rgba(150, 128, 30, 0.95), rgba(60, 52, 14, 0.95));
   color: #fff !important;
 }
-.sb-btn.sb-danger:hover {
+.ms-btn.ms-danger:hover {
   border-color: var(--bad);
   color: var(--bad) !important;
 }
-.sb-wide {
+.ms-wide {
   height: 38px;
   min-width: 200px;
   padding: 0 32px;
@@ -68,14 +69,14 @@
   background: linear-gradient(180deg, rgba(90, 78, 22, 0.9), rgba(28, 24, 8, 0.95));
   clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%);
 }
-.sb-seg {
+.ms-seg {
   display: inline-flex;
 }
-.sb-seg .sb-btn + .sb-btn {
+.ms-seg .ms-btn + .ms-btn {
   border-left-width: 0;
 }
-.sb-input,
-.sb-select {
+.ms-input,
+.ms-select {
   height: 28px;
   min-width: 0;
   padding: 0 8px;
@@ -84,20 +85,20 @@
   outline: none;
   user-select: text;
 }
-.sb-input:focus,
-.sb-select:focus {
+.ms-input:focus,
+.ms-select:focus {
   border-color: var(--gold);
 }
-.sb-select option {
+.ms-select option {
   background: #0b0f14;
 }
-.sb-label {
+.ms-label {
   color: var(--dim);
   font-size: 11px;
   letter-spacing: 1px;
   text-transform: uppercase;
 }
-.sb-h2 {
+.ms-h2 {
   margin: 0;
   font-size: 13px;
   font-weight: 400;
@@ -105,26 +106,26 @@
   text-transform: uppercase;
   color: var(--gold-hi);
 }
-.sb-scroll {
+.ms-scroll {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--gold) rgba(0, 0, 0, 0.35);
 }
-.sb-swatch {
+.ms-swatch {
   width: 14px;
   height: 14px;
   flex: none;
   border: 1px solid rgba(0, 0, 0, 0.8);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
-.sb-toggle {
+.ms-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 26px;
   cursor: pointer;
 }
-.sb-toggle input {
+.ms-toggle input {
   accent-color: var(--gold);
   width: 15px;
   height: 15px;
@@ -132,7 +133,7 @@
 }
 
 /* Setup screen */
-#sandboxSetup {
+#modeSetup {
   position: fixed;
   inset: 0;
   z-index: 70;
@@ -141,14 +142,14 @@
   justify-content: center;
   padding: 16px;
   background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.8));
-  animation: sb-in 0.3s ease-out;
+  animation: ms-in 0.3s ease-out;
 }
-@keyframes sb-in {
+@keyframes ms-in {
   from {
     opacity: 0;
   }
 }
-#sandboxSetup .sb-panel {
+#modeSetup .ms-panel {
   position: relative;
   width: min(1100px, 100%);
   height: min(720px, 100%);
@@ -161,7 +162,7 @@
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), inset 0 0 80px rgba(0, 0, 0, 0.6);
   clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
 }
-#sandboxSetup .sb-head {
+#modeSetup .ms-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -170,7 +171,7 @@
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
-#sandboxSetup h1 {
+#modeSetup h1 {
   margin: 0;
   font-family: 'EmpireAtWar-Bold', 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
   font-size: 30px;
@@ -180,19 +181,19 @@
   color: var(--gold-hi);
   text-shadow: 0 0 18px rgba(240, 214, 74, 0.35), 0 2px 0 #000;
 }
-#sandboxSetup .sb-head p {
+#modeSetup .ms-head p {
   margin: 2px 0 0;
   color: var(--dim);
   font-size: 12px;
 }
-#sandboxSetup .sb-body {
+#modeSetup .ms-body {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
   gap: 14px;
 }
-#sandboxSetup .sb-col {
+#modeSetup .ms-col {
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -201,14 +202,14 @@
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--soft-line);
 }
-#sandboxSetup .sb-maps {
+#modeSetup .ms-maps {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-#sandboxSetup .sb-map {
+#modeSetup .ms-map {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -220,61 +221,61 @@
   text-align: left;
   cursor: pointer;
 }
-#sandboxSetup .sb-map:hover {
+#modeSetup .ms-map:hover {
   border-color: var(--soft-line);
 }
-#sandboxSetup .sb-map.sb-on {
+#modeSetup .ms-map.ms-on {
   border-color: var(--gold);
   background: rgba(195, 171, 2, 0.16);
 }
-#sandboxSetup .sb-map small {
+#modeSetup .ms-map small {
   color: var(--dim);
   font-size: 11px;
 }
-#sandboxSetup .sb-preview {
+#modeSetup .ms-preview {
   display: flex;
   gap: 12px;
   align-items: flex-start;
 }
-#sandboxSetup .sb-preview-box {
+#modeSetup .ms-preview-box {
   width: 170px;
   height: 170px;
   flex: none;
   border: 1px solid var(--soft-line);
   background: #000 center / contain no-repeat;
 }
-#sandboxSetup .sb-preview-text {
+#modeSetup .ms-preview-text {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-#sandboxSetup .sb-map-title {
+#modeSetup .ms-map-title {
   font-size: 18px;
   color: var(--gold-hi);
   letter-spacing: 1px;
 }
-#sandboxSetup .sb-preview-large {
+#modeSetup .ms-preview-large {
   flex-direction: column;
 }
-#sandboxSetup .sb-preview-large .sb-preview-box {
+#modeSetup .ms-preview-large .ms-preview-box {
   width: min(100%, 300px);
   height: auto;
   aspect-ratio: 1;
 }
-#sandboxSetup .sb-about p {
+#modeSetup .ms-about p {
   margin: 0 0 6px;
   color: var(--dim);
   font-size: 12px;
   line-height: 1.45;
 }
-#sandboxSetup .sb-foot {
+#modeSetup .ms-foot {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
 }
-#sandboxSetup .sb-note {
+#modeSetup .ms-note {
   color: var(--dim);
   font-size: 12px;
   text-align: center;
@@ -282,7 +283,7 @@
 }
 
 /* In-battle rail and panels */
-#sandboxHud {
+#modeScreens {
   position: fixed;
   left: 8px;
   top: 12px;
@@ -292,7 +293,7 @@
   gap: 8px;
   pointer-events: none;
 }
-#sandboxHud .sb-rail {
+#modeScreens .ms-rail {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -301,13 +302,13 @@
   border: 1px solid var(--line);
   pointer-events: auto;
 }
-#sandboxHud .sb-rail-team {
+#modeScreens .ms-rail-team {
   height: 6px;
   margin: 0 2px 4px;
   background: var(--team, var(--gold));
   box-shadow: 0 0 8px var(--team, var(--gold));
 }
-#sandboxHud .sb-tool {
+#modeScreens .ms-tool {
   position: relative;
   width: 40px;
   height: 40px;
@@ -318,7 +319,7 @@
   background: var(--faint);
   cursor: pointer;
 }
-#sandboxHud .sb-tool svg {
+#modeScreens .ms-tool svg {
   width: 22px;
   height: 22px;
   fill: none;
@@ -327,17 +328,17 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#sandboxHud .sb-tool:hover {
+#modeScreens .ms-tool:hover {
   border-color: var(--line);
 }
-#sandboxHud .sb-tool.sb-on {
+#modeScreens .ms-tool.ms-on {
   border-color: var(--gold-hi);
   background: rgba(195, 171, 2, 0.22);
 }
-#sandboxHud .sb-tool.sb-on svg {
+#modeScreens .ms-tool.ms-on svg {
   stroke: var(--gold-hi);
 }
-#sandboxHud .sb-tool::after {
+#modeScreens .ms-tool::after {
   content: attr(data-tip);
   position: absolute;
   left: calc(100% + 10px);
@@ -354,24 +355,25 @@
   pointer-events: none;
   transition: opacity 0.12s;
 }
-#sandboxHud .sb-tool:hover::after {
+#modeScreens .ms-tool:hover::after {
   opacity: 1;
 }
-#sandboxHud .sb-tool.sb-on::after,
-#sandboxHud.sb-open .sb-tool::after {
+#modeScreens .ms-tool.ms-on::after,
+#modeScreens.ms-open .ms-tool::after {
   display: none;
 }
-#sandboxHud .sb-rail hr {
+#modeScreens .ms-rail hr {
   width: 100%;
   margin: 2px 0;
   border: 0;
   border-top: 1px solid var(--soft-line);
 }
-#sandboxHud .sb-pane {
+#modeScreens .ms-pane {
   width: 372px;
   max-height: min(640px, calc(57vh - 24px));
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: var(--gold) rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -380,15 +382,15 @@
   border: 1px solid var(--line);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
   pointer-events: auto;
-  animation: sb-in 0.15s ease-out;
+  animation: ms-in 0.15s ease-out;
 }
-#sandboxHud .sb-pane[hidden] {
+#modeScreens .ms-pane[hidden] {
   display: none;
 }
-#sandboxHud .sb-pane.sb-wide-pane {
+#modeScreens .ms-pane.ms-wide-pane {
   width: 440px;
 }
-#sandboxHud .sb-pane-head {
+#modeScreens .ms-pane-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -396,7 +398,7 @@
   padding-bottom: 6px;
   border-bottom: 1px solid var(--soft-line);
 }
-#sandboxHud .sb-close {
+#modeScreens .ms-close {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -407,37 +409,37 @@
   line-height: 1;
   cursor: pointer;
 }
-#sandboxHud .sb-close:hover {
+#modeScreens .ms-close:hover {
   color: #fff;
 }
-#sandboxHud .sb-row {
+#modeScreens .ms-row {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-#sandboxHud .sb-row > .sb-input,
-#sandboxHud .sb-row > .sb-select {
+#modeScreens .ms-row > .ms-input,
+#modeScreens .ms-row > .ms-select {
   flex: 1;
 }
-#sandboxHud .sb-chips {
+#modeScreens .ms-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
-#sandboxHud .sb-chips .sb-btn {
+#modeScreens .ms-chips .ms-btn {
   height: 24px;
   padding: 0 8px;
   font-size: 11px !important;
 }
-#sandboxHud .sb-list {
+#modeScreens .ms-list {
   flex: 1;
   min-height: 120px;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-#sandboxHud .sb-item {
+#modeScreens .ms-item {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
   align-items: center;
@@ -449,14 +451,14 @@
   text-align: left;
   cursor: pointer;
 }
-#sandboxHud .sb-item:hover {
+#modeScreens .ms-item:hover {
   border-color: var(--soft-line);
 }
-#sandboxHud .sb-item.sb-on {
+#modeScreens .ms-item.ms-on {
   border-color: var(--gold-hi);
   background: rgba(195, 171, 2, 0.2);
 }
-#sandboxHud .sb-icon {
+#modeScreens .ms-icon {
   width: 34px;
   height: 34px;
   display: flex;
@@ -467,30 +469,30 @@
   color: var(--dim);
   font-size: 11px;
 }
-#sandboxHud .sb-item-text {
+#modeScreens .ms-item-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-#sandboxHud .sb-item-text b,
-#sandboxHud .sb-item-text small {
+#modeScreens .ms-item-text b,
+#modeScreens .ms-item-text small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#sandboxHud .sb-item-text b {
+#modeScreens .ms-item-text b {
   font-weight: 400;
 }
-#sandboxHud .sb-item-text small {
+#modeScreens .ms-item-text small {
   color: var(--dim);
   font-size: 10px;
 }
-#sandboxHud .sb-empty {
+#modeScreens .ms-empty {
   padding: 16px 4px;
   color: var(--dim);
   text-align: center;
 }
-#sandboxHud .sb-team-card {
+#modeScreens .ms-team-card {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -498,47 +500,47 @@
   background: var(--faint);
   border-left: 3px solid var(--team, var(--gold));
 }
-#sandboxHud .sb-team-card.sb-on {
+#modeScreens .ms-team-card.ms-on {
   background: rgba(195, 171, 2, 0.12);
 }
-#sandboxHud .sb-team-name {
+#modeScreens .ms-team-name {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
-#sandboxHud .sb-team-name small {
+#modeScreens .ms-team-name small {
   color: var(--dim);
   font-size: 11px;
 }
-#sandboxHud .sb-grid2 {
+#modeScreens .ms-grid2 {
   display: flex;
   flex-wrap: wrap;
   gap: 0 16px;
 }
-#sandboxHud .sb-stat {
+#modeScreens .ms-stat {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 96px 22px;
   align-items: center;
   gap: 6px;
   min-height: 28px;
 }
-#sandboxHud .sb-stat span {
+#modeScreens .ms-stat span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#sandboxHud .sb-stat.sb-changed span {
+#modeScreens .ms-stat.ms-changed span {
   color: var(--gold-hi);
 }
-#sandboxHud .sb-wide-pane .sb-stat {
+#modeScreens .ms-wide-pane .ms-stat {
   grid-template-columns: minmax(0, 1fr) 170px 22px;
 }
-#sandboxHud .sb-stat .sb-input {
+#modeScreens .ms-stat .ms-input {
   height: 24px;
   text-align: right;
 }
-#sandboxHud .sb-reset {
+#modeScreens .ms-reset {
   width: 22px;
   height: 22px;
   padding: 0;
@@ -548,13 +550,13 @@
   cursor: pointer;
   visibility: hidden;
 }
-#sandboxHud .sb-stat.sb-changed .sb-reset {
+#modeScreens .ms-stat.ms-changed .ms-reset {
   visibility: visible;
 }
-#sandboxHud .sb-reset:hover {
+#modeScreens .ms-reset:hover {
   color: #fff;
 }
-#sandboxHud .sb-section {
+#modeScreens .ms-section {
   margin-top: 4px;
   padding-top: 6px;
   border-top: 1px solid var(--soft-line);
@@ -563,7 +565,7 @@
   letter-spacing: 1.5px;
   text-transform: uppercase;
 }
-#sandboxHud .sb-crumbs {
+#modeScreens .ms-crumbs {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -571,41 +573,41 @@
   color: var(--dim);
   font-size: 11px;
 }
-#sandboxHud .sb-crumbs button {
+#modeScreens .ms-crumbs button {
   padding: 0;
   border: 0;
   background: none;
   color: var(--gold);
   cursor: pointer;
 }
-#sandboxHud .sb-crumbs button:hover {
+#modeScreens .ms-crumbs button:hover {
   color: #fff;
 }
-#sandboxHud .sb-links {
+#modeScreens .ms-links {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
-#sandboxHud .sb-links .sb-btn {
+#modeScreens .ms-links .ms-btn {
   height: 22px;
   padding: 0 6px;
   font-size: 10px !important;
   text-transform: none;
   letter-spacing: 0;
 }
-#sandboxHud .sb-hint {
+#modeScreens .ms-hint {
   color: var(--dim);
   font-size: 11px;
   line-height: 1.4;
 }
-#sandboxHud textarea.sb-input {
+#modeScreens textarea.ms-input {
   height: 120px;
   padding: 6px 8px;
   resize: vertical;
   font-family: Consolas, 'Courier New', monospace;
   font-size: 11px;
 }
-#sandboxPlacing {
+#modeScreens .ms-note-top {
   position: fixed;
   top: 64px;
   left: 50%;
@@ -621,7 +623,7 @@
   pointer-events: none;
 }
 @media (min-width: 1000px) {
-  #sandboxPlacing {
+  #modeScreens .ms-note-top {
     left: 460px;
     right: 20px;
     transform: none;
@@ -629,33 +631,33 @@
     margin-inline: auto;
   }
 }
-#sandboxPlacing b {
+#modeScreens .ms-note-top b {
   color: #f0d64a;
   font-weight: 400;
 }
-#sandboxHud .sb-add-team {
+#modeScreens .ms-add-team {
   border-left-color: var(--soft-line);
   border-left-style: dashed;
 }
-#sandboxHud .sb-swatches {
+#modeScreens .ms-swatches {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
   padding-top: 2px;
 }
-#sandboxHud .sb-swatches .sb-swatch {
+#modeScreens .ms-swatches .ms-swatch {
   width: 18px;
   height: 18px;
   padding: 0;
   cursor: pointer;
 }
-#sandboxHud .sb-swatches .sb-swatch.sb-on {
+#modeScreens .ms-swatches .ms-swatch.ms-on {
   box-shadow: 0 0 0 2px var(--gold-hi);
 }
-#sandboxHud .sb-close:disabled {
+#modeScreens .ms-close:disabled {
   visibility: hidden;
 }
-#sandboxMenu {
+#modeScreens .ms-menu {
   position: fixed;
   z-index: 45;
   min-width: 170px;
@@ -668,10 +670,10 @@
   font-size: 12px;
   user-select: none;
 }
-#sandboxMenu[hidden] {
+#modeScreens .ms-menu[hidden] {
   display: none;
 }
-#sandboxMenu .sb-menu-title {
+#modeScreens .ms-menu .ms-menu-title {
   padding: 5px 10px 6px;
   margin-bottom: 3px;
   border-bottom: 1px solid rgba(195, 171, 2, 0.25);
@@ -683,7 +685,7 @@
   text-overflow: ellipsis;
   max-width: 260px;
 }
-#sandboxMenu .sb-menu-item {
+#modeScreens .ms-menu .ms-menu-item {
   display: block;
   width: 100%;
   padding: 6px 10px;
@@ -696,15 +698,15 @@
   text-align: left;
   cursor: pointer;
 }
-#sandboxMenu .sb-menu-item:hover {
+#modeScreens .ms-menu .ms-menu-item:hover {
   background: rgba(195, 171, 2, 0.2);
   color: #fff;
 }
-#sandboxMenu .sb-menu-danger:hover {
+#modeScreens .ms-menu .ms-menu-danger:hover {
   background: rgba(255, 106, 85, 0.18);
   color: #ff6a55;
 }
-#sandboxHud .sb-placed {
+#modeScreens .ms-placed {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
@@ -713,13 +715,39 @@
   padding: 2px 6px;
   background: var(--faint);
 }
-#sandboxHud .sb-placed span {
+#modeScreens .ms-placed span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#sandboxHud .sb-placed .sb-btn {
+#modeScreens .ms-placed .ms-btn {
   height: 22px;
   padding: 0 7px;
   font-size: 10px !important;
+}
+#modeScreens .ms-body-column {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#modeScreens .ms-menu {
+  pointer-events: auto;
+}
+#modeScreens .ms-swatch-inline {
+  display: inline-block;
+  vertical-align: middle;
+}
+#modeScreens .ms-small {
+  color: var(--dim);
+  font-size: 11px;
+}
+#modeScreens .ms-line {
+  white-space: pre-wrap;
+}
+#modeScreens .ms-footer {
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--soft-line);
 }

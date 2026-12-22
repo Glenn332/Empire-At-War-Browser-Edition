@@ -1,49 +1,17 @@
-// Sandbox stat changes: values typed into the stat editor replace the XML values of an object type or hard point while
-// the sandbox runs. They are kept per game and mod set (Forces of Corruption, Empire at War, each mod list) and put
-// back to the game's own values when the sandbox ends, so no other battle sees them.
+// Changed XML values of object types and hard points for one battle: a game mode with a stat editor sets them, and they go
+// back to the game's own when the battle ends, so no other battle sees them. They are kept per game mode and per game and
+// mod set (Forces of Corruption, Empire at War, each mod list).
 import { db } from '../gamedata.js';
 import { loadContent } from '../content.js';
 
-const STORAGE_KEY = 'swr-sandbox-stats';
 // Lazily filled lookups an object type keeps for its values; they are dropped after a change so the new value is read.
 const TYPE_CACHES = ['_raw', '_num', '_bool', '_list', '_beh', '_cat', '_own', '_props', '_levels', '_landBeh'];
 
-// The values shown first for each kind of object, when the object has them.
-export const MAIN_FIELDS = [
-  'Tactical_Health',
-  'Shield_Points',
-  'Shield_Refresh_Rate',
-  'Armor_Type',
-  'Shield_Armor_Type',
-  'Max_Speed',
-  'Max_Rate_Of_Turn',
-  'Max_Thrust',
-  'Targeting_Max_Attack_Distance',
-  'Projectile_Fire_Recharge_Seconds',
-  'Projectile_Fire_Pulse_Count',
-  'Projectile_Fire_Pulse_Delay_Seconds',
-  'Damage',
-  'Damage_Type',
-  'Health',
-  'Fire_Range_Distance',
-  'Fire_Min_Recharge_Seconds',
-  'Fire_Max_Recharge_Seconds',
-  'Fire_Pulse_Count',
-  'Fire_Pulse_Delay_Seconds',
-  'Fire_Inaccuracy_Distance',
-  'Energy_Capacity',
-  'Energy_Refresh_Rate',
-  'Build_Cost_Credits',
-  'Build_Time_Seconds',
-  'Population_Value',
-  'Space_FOW_Reveal_Range',
-  'Land_FOW_Reveal_Range',
-  'Max_Squad_Size',
-  'Scale_Factor'
-];
+// Tags whose spelling cannot be told from their lower-case key.
+const SPELLED = ['Space_FOW_Reveal_Range', 'Land_FOW_Reveal_Range'];
 
 // Fields whose value names other objects the editor can open: projectiles, hard points, squadron and company members.
-export const LINK_FIELDS = [
+const LINK_FIELDS = [
   'Projectile_Types',
   'Fire_Projectile_Type',
   'HardPoints',
@@ -71,7 +39,7 @@ export function fieldsOf(object) {
   const seen = new Map();
   for (let at = object, guard = 0; at && guard < 16; at = at.parent, guard++)
     for (const [field, values] of at.props) if (!seen.has(field)) seen.set(field, values);
-  const named = new Map(MAIN_FIELDS.concat(LINK_FIELDS).map(field => [field.toLowerCase(), field]));
+  const named = new Map(SPELLED.concat(LINK_FIELDS).map(field => [field.toLowerCase(), field]));
   return [...seen].map(([field, values]) => [named.get(field) || prettyField(object, field), values.length ? values[values.length - 1] : '']);
 }
 
@@ -98,8 +66,9 @@ function forgetCaches() {
     for (const object of group.values()) for (const cache of TYPE_CACHES) if (object[cache] !== undefined) object[cache] = undefined;
 }
 
-export class SandboxStats {
-  constructor() {
+export class ObjectValues {
+  constructor(modeId) {
+    this.storageKey = `swr-${modeId.toLowerCase()}-stats`;
     this.contentKey = 'unknown';
     this.contentLabel = '';
     this.changes = new Map(); // object key -> Map(field lower case -> text)
@@ -123,7 +92,7 @@ export class SandboxStats {
 
   readAll() {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+      return JSON.parse(localStorage.getItem(this.storageKey) || '{}') || {};
     } catch {
       return {};
     }
@@ -136,7 +105,7 @@ export class SandboxStats {
     if (Object.keys(mine).length) all[this.contentKey] = mine;
     else delete all[this.contentKey];
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+      localStorage.setItem(this.storageKey, JSON.stringify(all));
     } catch {}
   }
 
@@ -223,7 +192,7 @@ export class SandboxStats {
 
   // The changes as XML a mod can take over: one element per changed object, with only the changed values.
   exportXml() {
-    const lines = ['<?xml version="1.0" ?>', `<!-- Sandbox stat changes for ${this.contentLabel} -->`, '<SandboxChanges>'];
+    const lines = ['<?xml version="1.0" ?>', `<!-- Changed values for ${this.contentLabel} -->`, '<Changed_Values>'];
     for (const object of this.changedObjects()) {
       const fields = this.changes.get(objectKey(object));
       lines.push(`\t<${object.tag} Name="${object.name}">`);
@@ -233,7 +202,7 @@ export class SandboxStats {
       }
       lines.push(`\t</${object.tag}>`);
     }
-    lines.push('</SandboxChanges>', '');
+    lines.push('</Changed_Values>', '');
     return lines.join('\n');
   }
 }

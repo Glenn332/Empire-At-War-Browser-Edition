@@ -94,6 +94,69 @@ second.run(12);
 assert.equal(second.seen.ended, second.players[1].team);
 assert.equal((await battle({})).host.modes, null);
 
+// The Sandbox script: its buttons, panels and rules, on a battle editor that only keeps the teams.
+const sandboxMode = (await offeredModes()).find(candidate => candidate.id === 'SANDBOX');
+assert.deepEqual([sandboxMode.edits, sandboxMode.ownMenu.teams, sandboxMode.ownMenu.active, sandboxMode.ownMenu.lines.length], [true, 6, 2, 3]);
+const sandbox = await battle({ modes: [modeSetup(sandboxMode)], emptyBattle: { teams: 6, active: 2, observer: 6 } });
+const screens = new Map(),
+  colors = ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666'],
+  editor = {
+    active: new Set([0, 1]),
+    numbers: new Map([[0, 1], [1, 2]]),
+    commanders: new Set(),
+    calm: new Set(),
+    shielded: new Set(),
+    played: 6,
+    playing: () => editor.played !== 6,
+    play: index => (editor.played = index),
+    setCommander: (index, on) => (on ? editor.commanders.add(index) : editor.commanders.delete(index)),
+    setCalm: (index, on) => (on ? editor.calm.add(index) : editor.calm.delete(index)),
+    setInBattle: (index, on) => (on ? editor.active.add(index) : editor.active.delete(index)),
+    world: {
+      mode: 'space',
+      teamCount: 6,
+      controlled: () => editor.played,
+      teamInfo: index => ({ faction: index % 2 ? 'Rebel' : 'Empire', color: colors[index] }),
+      setColor: (index, color) => (colors[index] = color),
+      count: () => 0,
+      selection: () => []
+    }
+  };
+sandbox.game.modeScreen = (id, name, data) => (data ? screens.set(name, data) : screens.delete(name));
+sandbox.run(1);
+assert.equal(screens.size, 0, 'an editing mode waits for the editor');
+sandbox.game.editor = editor;
+sandbox.run(1);
+assert.deepEqual([...sandbox.host.errors], []);
+assert.equal(editor.calm.size, 6, 'every team starts calm');
+const click = (element, ...values) => sandbox.host.modes.input('SANDBOX', element.click, values.length ? values : [element.value]);
+const everything = element => [element, ...(element.children || []).flatMap(everything)];
+const button = (screen, text) => everything({ children: screens.get(screen).children }).find(element => element.text === text);
+const tools = screens.get('Rail').children.filter(element => element.kind === 'tool');
+assert.equal(tools.length, 6);
+click(tools[2]);
+assert.equal(screens.get('Panel').title, 'Teams');
+click(button('Panel', 'Add team'));
+assert.deepEqual([...editor.active], [0, 1, 2]);
+assert.equal(colors[2], '#3686f2');
+click(button('Panel', 'Play as'));
+assert.equal(editor.played, 0);
+assert(button('Panel', 'Stop playing'));
+assert.equal(sandbox.host.modes.ask('On_Escape'), true);
+assert(!screens.has('Panel'));
+assert.equal(sandbox.host.modes.ask('On_Escape'), false, 'with nothing open Escape is the game menu');
+assert.deepEqual([...sandbox.host.errors], []);
+
+// A Sandbox battle saved before Sandbox was a mod loads as one with the mode.
+const { withEditorState } = await import('../public/js/game/savegame.js');
+const converted = withEditorState({ setup: { sandbox: { teams: 6 }, fog: false }, battle: { sandbox: { active: [0] }, units: [] } });
+assert.deepEqual(converted, {
+  setup: { fog: false, emptyBattle: { teams: 6 }, modes: [{ id: 'SANDBOX', settings: {}, edits: true }] },
+  battle: { units: [], editor: { active: [0] } }
+});
+assert.equal(withEditorState(converted), converted);
+assert.equal(withEditorState(null), null);
+
 // The download is a .zip the start page can add again.
 const { zipAsTar, isZip } = await import('../public/js/ziparchive.js');
 const { TarIndex } = await import('../public/js/archive.js');

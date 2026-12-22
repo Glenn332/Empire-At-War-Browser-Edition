@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { landImpact } from './landimpact.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
-import { Sandbox, landSandboxWorld } from './sandbox.js';
+import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU, wantWorkerGPU } from '../gpu/env.js';
@@ -187,6 +187,7 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
 import { showModeHud } from './modehud.js';
+import { showModeScreen } from './modescreens.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -240,7 +241,7 @@ const playerSpawnMarker = /^PLAYER_\d+_SPAWN_POINT_MARKER$/i;
 // Match the owner to its commander even when the lobby lists the factions in reverse order.
 function landStartOwners(objects, teams, factions, setup) {
   const owners = new Map();
-  if (setup.campaign || setup.linkedTactical || setup.sandbox) return owners;
+  if (setup.campaign || setup.linkedTactical || setup.emptyBattle) return owners;
   const markers = objects.filter(object => playerSpawnMarker.test(object.type.name));
   if (!markers.length || objects.some(object => /^TEAM_\d+_SPAWN_POINT_MARKER$/i.test(object.type.name))) return owners;
   const mapFactions = [...db.factions.values()];
@@ -421,6 +422,8 @@ export class LandGame {
   dispose() {
     clearSkyAtlas();
     this.modeDisplay?.dispose();
+    this.modeScreens?.dispose();
+    this.editor?.dispose();
     this.orbitalRTS?.dispose();
     this.shooter?.dispose();
     this.fx?.dispose();
@@ -1114,8 +1117,8 @@ export class LandGame {
             const { pt } = await world.addCapturePoint(o, beh(o.type).has('REINFORCEMENT_POINT') ? startSide : -1);
             pt.hostile = hostileOwner(o.type, o);
             world.mapObjects.set(mapIndex, [{ point: pt }]);
-          } else if (setup.sandbox && team) {
-            // a sandbox starts with no bases or team points: the player places what the battle needs
+          } else if (setup.emptyBattle && team) {
+            // an empty battle starts with no bases or team points: the player places what it needs
           } else if (team && /^REINFORCEMENT_POINT/i.test(team[2]) && db.type(team[2])) {
             if (side >= 0) await world.addPoint(o, side, db.type(team[2]));
           } else if (team && o.type.has('Marker_For_Specific_Object_Type')) {
@@ -1305,7 +1308,7 @@ export class LandGame {
           return this.loadedLand.squads[q]?.members[m] || null;
         });
     } else if (save) this.loadedLand = await this.landRestore(save);
-    else if (this.netRole !== 'client' && !setup.sandbox)
+    else if (this.netRole !== 'client' && !setup.emptyBattle)
       await Promise.all(
         sides.flatMap(side => {
           const enemy = sides.find(o => !world.ally(o, side)) ?? side,
@@ -1620,16 +1623,17 @@ export class LandGame {
     this.bench?.restart();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
-    if (setup.sandbox) {
-      this.say('Sandbox');
-      this.sandbox = new Sandbox(this, landSandboxWorld(this));
-    } else if (!setup.campaign)
+    if (editsBattle(setup)) {
+      this.editor = new BattleEditor(this, this.scripts?.host);
+      this.editor.start();
+    }
+    if (!setup.campaign && !setup.emptyBattle)
       this.say('Take reinforcement points with infantry, build from your command centre, destroy the enemy command centre');
     this.orbitalRTS?.startView();
   }
 
   // A map prop: its model placed as the map has it, an idle animation when it has one, and the ground it blocks.
-  // Map objects and props the sandbox places both come here; mapIndex is -1 for a sandbox prop. Returns the entry.
+  // Map objects and props an editor places both come here; mapIndex is -1 for a placed prop. Returns the entry.
   async addProp(o, side = -1, mapIndex = -1) {
     let entry = null;
     const file = landModelName(o.type, this.map);
@@ -1704,7 +1708,7 @@ export class LandGame {
       }
   }
 
-  // Moves a prop (sandbox editing): its model to the spot and turn given, and, when block is set, the ground it holds
+  // Moves a prop (battle editing): its model to the spot and turn given, and, when block is set, the ground it holds
   // with it. A drag moves only the model and blocks once when it is let go.
   async moveProp(entry, x, y, turn = entry.rot?.[2] ?? 0, block = true) {
     const z = heightAt(this.terrain, x, y);
@@ -1764,8 +1768,8 @@ export class LandGame {
         ...(s.spectate ? { spectate: true } : {}),
         teamFactions: s.teamFactions.slice(),
         players,
-        // a sandbox battle loads as a sandbox again
-        ...(this.sandbox ? this.sandbox.setupForSave(players) : {})
+        ...(s.modes ? { modes: s.modes } : {}),
+        ...(this.editor ? this.editor.setupForSave(players) : {})
       },
       mode: 'land',
       summary: {
@@ -1919,7 +1923,7 @@ export class LandGame {
             }
           : {}),
         ...(scripts ? { scripts } : {}),
-        ...(this.sandbox ? { sandbox: this.sandbox.saveState() } : {})
+        ...(this.editor ? { editor: this.editor.saveState() } : {})
       },
       ...(s.campaign && this.invasionBook ? { campaign: this.landCampaign(live) } : {})
     };
@@ -2862,7 +2866,7 @@ export class LandGame {
     return g;
   }
 
-  // A unit's own model, for a ghost where it does not come down in a landing craft (sandbox placement).
+  // A unit's own model, for a ghost where it does not come down in a landing craft (editor placement).
   ownLook(type) {
     const body = type.has('Land_Model_Name') ? type : db.type(type.list('Company_Units').find(name => db.type(name)?.has('Land_Model_Name')) || '');
     return body ? { file: body.str('Land_Model_Name'), scale: body.num('Scale_Factor', 1) } : null;
@@ -3256,7 +3260,7 @@ export class LandGame {
         this.hudTimer = 0;
         return;
       }
-      // A sandbox placement hands the spots over, and stays on for another click when it says so.
+      // An editor placement hands the spots over, and stays on for another click when it says so.
       if (ui.placeCustom) {
         const keep = ui.placeCustom.onPlace(
           list.map((type, i) => ({ type, x: at[i].x, y: at[i].y })),
@@ -3746,7 +3750,7 @@ export class LandGame {
     this.players.forEach((p, i) => {
       if (this.ai[i].disabled || (p.human && !this.ai[i].playerType && !(this.shooter && i === this.me))) return;
       if (w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
-      if (this.sandbox?.commanderIdle(i)) return;
+      if (this.editor?.commanderIdle(i)) return;
       const ai = this.ai[i];
       const led = this.goals ? this.goals.tick(i, dt) : false;
       ai.led = led;
@@ -3779,6 +3783,12 @@ export class LandGame {
 
   modeHud(elements) {
     showModeHud(this, elements);
+  }
+  modeScreen(mode, id, data) {
+    showModeScreen(this, mode, id, data);
+  }
+  modeInput(mode, number, values) {
+    this.scripts?.host?.modes?.input(mode, number, values);
   }
 
   dominationStep(dt) {
@@ -3839,7 +3849,7 @@ export class LandGame {
         this.spectatorView?.finished(w.winner);
         this.end(true);
       }
-    } else if (!this.over && !this.sandbox && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
+    } else if (!this.over && !this.setup.emptyBattle && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
       if (link?.skirmish && !link.failed && w.winner === undefined) return;
       if (this.orbitalRTS && !this.orbitalRTS.failed) this.orbitalRTS.decided(false, w.winner === this.myTeam);
       else if (this.lock && w.winner === undefined) this.knockedOut();

@@ -293,12 +293,12 @@ function spaceSnapshot(game, name) {
       popCap: setup.popCap,
       fog: setup.fog,
       battleEra: setup.battleEra,
-      carrierFighters: game.sandbox ? w.carrierFighters : setup.carrierFighters,
+      carrierFighters: game.editor ? w.carrierFighters : setup.carrierFighters,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
       players,
-      // a sandbox battle loads as a sandbox again
-      ...(game.sandbox ? game.sandbox.setupForSave(players) : {})
+      ...(setup.modes ? { modes: setup.modes } : {}),
+      ...(game.editor ? game.editor.setupForSave(players) : {})
     },
     mode: 'space',
     summary: {
@@ -322,7 +322,7 @@ function spaceSnapshot(game, name) {
         ...(p.manualSpan ? { manual: [p.manualStart, p.manualSpan] } : {})
       })),
       entities: ents.map(e => (e.isSquad ? squad(e) : unit(e))),
-      ...(game.sandbox ? { sandbox: game.sandbox.saveState(ref) } : {}),
+      ...(game.editor ? { editor: game.editor.saveState(ref) } : {}),
       ...(w.carried && w.carried.length
         ? { carried: w.carried.map(c => ({ p: c.owner.id, type: c.type.name, company: c.company.name })) }
         : {}),
@@ -430,6 +430,16 @@ export function upgrade(s) {
     s.version = 2;
   }
   return s;
+}
+
+// Saves of Sandbox battles from before it was a mod: the same battle, with the mode and the editor's state under their
+// names of today.
+export function withEditorState(save) {
+  const teams = save?.setup?.sandbox;
+  if (!teams || save.setup.emptyBattle) return save;
+  const { sandbox: _, ...setup } = save.setup,
+    { sandbox: editor, ...battle } = save.battle || {};
+  return { ...save, setup: { ...setup, emptyBattle: teams, modes: [{ id: 'SANDBOX', settings: {}, edits: true }] }, battle: { ...battle, editor } };
 }
 
 export function validate(s) {

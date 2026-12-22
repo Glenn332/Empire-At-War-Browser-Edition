@@ -1,37 +1,11 @@
-// The sandbox catalogue: every object type the sandbox can place, sorted into groups for a space or a land battle.
+// Every object type a battle editor can place, sorted into groups: fighter, corvette, frigate, capital, hero, structure
+// and prop in space; infantry, vehicle, air, hero, creature, structure and prop on land.
 // It is read from the game data alone (models, locomotors, categories, affiliations), so a mod's own units, structures
 // and props show up without anything written for that mod.
 import { db } from '../gamedata.js';
 import { isCompanyType } from './sim.js';
 import { shipClass } from './campaignbattle.js';
 import { isHeroType } from './instantbattle.js';
-
-export const SANDBOX_UNIT_GROUPS = {
-  space: [
-    { key: 'fighter', label: 'Fighters & Bombers' },
-    { key: 'corvette', label: 'Corvettes' },
-    { key: 'frigate', label: 'Frigates' },
-    { key: 'capital', label: 'Capital Ships' },
-    { key: 'hero', label: 'Heroes' }
-  ],
-  land: [
-    { key: 'infantry', label: 'Infantry' },
-    { key: 'vehicle', label: 'Vehicles' },
-    { key: 'air', label: 'Air' },
-    { key: 'hero', label: 'Heroes' },
-    { key: 'creature', label: 'Creatures' }
-  ]
-};
-export const SANDBOX_OBJECT_GROUPS = {
-  space: [
-    { key: 'structure', label: 'Stations & Defenses' },
-    { key: 'prop', label: 'Props' }
-  ],
-  land: [
-    { key: 'structure', label: 'Structures' },
-    { key: 'prop', label: 'Props' }
-  ]
-};
 
 const LEFT_OUT_TAGS = /^(cin_|mov_)|projectile|particle|skydome|planet|upgradeobject|container|specialeffect|marker|^miscobject$/i;
 const SPACE_LOCOMOTORS = ['STARSHIP_LOCOMOTOR', 'SIMPLE_SPACE_LOCOMOTOR', 'FIGHTER_LOCOMOTOR'];
@@ -131,7 +105,7 @@ const catalogues = new Map();
 
 // Every placeable type for one battle kind, as { type, name, label, group, factions, icon } rows sorted by label.
 // singles adds the soldiers and vehicles that the game only ever fields inside a company.
-export function sandboxCatalogue(mode, { singles = false } = {}) {
+export function objectCatalogue(mode, { singles = false } = {}) {
   const key = mode + (singles ? '+singles' : '');
   if (catalogues.has(key)) return catalogues.get(key);
   const squadronParts = squadronMembers(),
@@ -156,11 +130,24 @@ export function sandboxCatalogue(mode, { singles = false } = {}) {
   return rows;
 }
 
-// The factions named by any row, for the faction filter.
-export function catalogueFactions(rows) {
-  const seen = new Set();
-  for (const row of rows) for (const faction of row.factions) seen.add(faction);
-  return [...seen]
-    .map(name => ({ name, label: db.t(db.faction(name)?.str('Text_ID')) || name }))
+const factionLabel = name => db.t(db.faction(name)?.str('Text_ID')) || name;
+
+// The rows of some groups that fit a search: { groups, faction, search, singles }.
+export function findObjects(mode, { groups, faction, search, singles }) {
+  const words = String(search || '').trim().toLowerCase(),
+    wanted = groups?.length ? new Set(groups) : null,
+    side = upper(faction);
+  return objectCatalogue(mode, { singles }).filter(
+    row =>
+      (!wanted || wanted.has(row.group)) &&
+      (!side || row.factions.includes(side)) &&
+      (!words || row.label.toLowerCase().includes(words) || row.name.toLowerCase().includes(words))
+  );
+}
+
+// The factions named by any row, by their shown name.
+export function factionsOf(rows) {
+  return [...new Set(rows.flatMap(row => row.factions))]
+    .map(name => ({ name, label: factionLabel(name) }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
