@@ -870,3 +870,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log('ui cache thrash ok');
+// Importing galactic.js loads aidebug.js which starts an unref'd 1s setInterval.
+process.exit(0);
