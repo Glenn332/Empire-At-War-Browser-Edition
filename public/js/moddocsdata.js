@@ -604,6 +604,39 @@ export const SEAT_WORDS = {
   Boarding: 'going further into the ship'
 };
 
+// ---- fonts and command bars -----------------------------------------------------------------------------------------
+
+export const FONT_FACES = [
+  ['EmpireAtWar-Medium', 'Most buttons, labels and names, and every text without a font of its own.'],
+  ['EmpireAtWar-Bold', 'Buttons in menus, titles and the win and lose message.'],
+  ['EmpireAtWar-Light', 'A few labels.'],
+  ['EmpireAtWar-Stencil', 'The fourth font of the original. Its own files hardly use it, mods do.'],
+  ['Arial', 'Longer texts, such as unit descriptions, and many numbers.'],
+  ['Arial Bold', 'Names and headings in those texts.'],
+  ['Arial Medium', 'The credits.'],
+  ['Arial Unicode MS', 'Lists in menus, such as the list of maps.']
+];
+
+export const FONT_TAGS = [
+  ['CommandBarComponents.xml', '`<Font_Name>` and `<Font_Point_Size>` of a part: the texts of the command bar, unit cards and the galaxy map.'],
+  ['GUIDialogs.xml', '`<Name>` and `<Size>` under `<Fonts>`: menus and windows, for each kind of element or for one element.'],
+  ['GameConstants.xml', '`<Text_Button_Default_Font_Name>` for buttons without a font, `<Win_Lose_Message_Font>`, `<Credits_Font>`, `<Game_Play_UI_Countdown_Font_Name>` for countdowns and `<Bink_Player_Caption_Font_Name>` for subtitles.']
+];
+
+export const BAR_FILES = [
+  ['Data/Art/Textures/CommandBar/<faction>/', 'Textures (`.dds`, `.tga` or `.png`) that replace the ones with the same name.'],
+  ['Data/Art/Models/CommandBar/<faction>/i_tactical_controls.alo', 'The bar in battles, in space and on land.'],
+  ['Data/Art/Models/CommandBar/<faction>/i_galactic_controls.alo', 'The bar on the galaxy map.'],
+  ['Data/Art/Models/CommandBar/<faction>/i_main_reinforce.alo', 'The reinforcements panel in battles.'],
+  ['Data/XML/CommandBar/<faction>/', 'XML files with parts that replace the ones with the same name. They can have any name.']
+];
+
+export const BAR_SHAPES = [
+  ['Empire', 'i_galactic_dashboard_skirmish.dds', 'i_galactic_dashboard_wide.dds'],
+  ['Rebels', 'i_galactic_dashboard_skirmish_rebel.dds', 'i_galactic_dashboard_wide_rebel.dds'],
+  ['Underworld', 'i_galactic_dashboard_skirmish_under.dds', 'i_galactic_dashboard_wide_under.dds']
+];
+
 // ---- screens --------------------------------------------------------------------------------------------------------
 
 export const FRAME_WORDS = {
@@ -660,6 +693,65 @@ export const SHARED_FIELDS = [
 // ---- examples -------------------------------------------------------------------------------------------------------
 
 export const SNIPPETS = {
+  'font-files': {
+    title: 'The files of a font mod',
+    plain: true,
+    code: `My Font Mod/
+	modinfo.json
+	Data/
+		Fonts/
+			EmpireAtWar-Medium.ttf
+			Arial.ttf`
+  },
+  'font-dialogs': {
+    title: 'Data/XML/GUIDialogs.xml (a part)',
+    file: 'GUIDialogs.xml',
+    code: `<Push_Button>
+	<Name>My Font</Name>  <!-- Data/Fonts/My Font.ttf -->
+	<Size>8</Size>
+</Push_Button>`
+  },
+  'font-credit': {
+    title: 'modinfo.json',
+    code: `{
+	"name": "My Font Mod",
+	"includes_credit_symbol": true
+}`
+  },
+  'bar-files': {
+    title: 'A command bar for the faction Hutts',
+    plain: true,
+    code: `Data/
+	Art/
+		Models/CommandBar/Hutts/
+			i_tactical_controls.alo
+			i_galactic_controls.alo
+		Textures/CommandBar/Hutts/
+			i_galactic_dashboard_skirmish_under.dds
+			i_galactic_dashboard_wide_under.dds
+			hutt_button_options.tga
+	XML/CommandBar/Hutts/
+		Hutt_Command_Bar.xml`
+  },
+  'bar-xml': {
+    title: 'Data/XML/CommandBar/Hutts/Hutt_Command_Bar.xml',
+    file: 'Hutt_Command_Bar.xml',
+    code: `<?xml version="1.0"?>
+<CommandBarComponents>
+	<CommandBarComponent Name="b_option_t">
+		<Type>TextButton</Type>
+		<Icon_Texture_Name>hutt_button_options.tga</Icon_Texture_Name>
+		<Mouse_Over_Texture_Name>i_button_command_bar_options_over.tga</Mouse_Over_Texture_Name>
+		<Selected_Texture_Name>i_button_command_bar_options_press.tga</Selected_Texture_Name>
+		<Disabled_Texture_Name>i_button_command_bar_options_disabled.tga</Disabled_Texture_Name>
+		<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
+		<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
+		<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
+		<Selected_Alpha>True</Selected_Alpha>
+		<Click_Shift>True</Click_Shift>
+	</CommandBarComponent>
+</CommandBarComponents>`
+  },
   'change-control': {
     title: 'Data/Scripts/Modes/Battlefront_Control.lua (a part)',
     code: `local LAND_RULES = {

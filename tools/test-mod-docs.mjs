@@ -108,6 +108,19 @@ same(stylesOf('Button'), keysOf('buttonClass'), 'the styles of a button');
 const hud = docs.OBJECTS.find(object => object.name === 'HUD').fields.rows.map(([code]) => code.split(' ')[0]);
 same(hud, found(source('scriptdisplay.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
 
+// ---- fonts and the command bars of factions ----
+const page = file => readFileSync(here('../public/js/' + file), 'utf8');
+const readers = ['componenttext.js', 'dialogs.js', 'victorynotice.js', 'creditsroll.js', 'retreat.js', 'tacticalmovies.js'].map(source).join('\n');
+for (const [, text] of docs.FONT_TAGS) for (const tag of quoted(text)) if (/_/.test(tag)) assert(readers.includes(`'${tag.slice(1, -1)}'`), tag);
+assert(readers.includes("'Fonts'"));
+assert(page('fonts.js').includes('includes_credit_symbol') && docs.SNIPPETS['font-credit'].code.includes('"includes_credit_symbol": true'));
+const bars = source('hud.js') + source('galactichud.js') + source('barskins.js').replaceAll('\\', '');
+for (const [path] of docs.BAR_FILES) {
+  const [folder, file] = path.split('CommandBar/<faction>/');
+  assert(bars.includes(`sub('${folder.slice('Data/'.length, -1).toUpperCase().replace('/', '')}')`), path);
+  if (file) assert(bars.includes(`loadFactionModel(`) && bars.includes(`'${file.replace('.alo', '').toUpperCase()}'`), path);
+}
+
 // ---- the examples ----
 const example = file => here('../public/example-mods/' + file);
 const exampleFiles = docs.EXAMPLES.flatMap(({ folder, files }) => files.map(file => folder + '/' + file));
@@ -122,6 +135,7 @@ const html = readFileSync(here('../public/mod-docs.html'), 'utf8');
 const shownFiles = found(html, /data-example="([^"]+)"/g);
 for (const file of exampleFiles) assert(shownFiles.includes(file) || (file.endsWith('/modinfo.json') && file !== 'kill_counter/modinfo.json'), 'the guide shows ' + file);
 for (const file of shownFiles) assert(exampleFiles.includes(file), file);
+for (const name of found(html, /data-snippet="([^"]+)"/g)) assert(docs.SNIPPETS[name], name);
 const ids = new Set([...found(html, /\bid="([^"]+)"/g)]);
 for (const target of found(html, /href="#([^"]+)"/g)) assert(ids.has(target), '#' + target);
 assert(readFileSync(here('../public/index.html'), 'utf8').includes('href="mod-docs.html"'));

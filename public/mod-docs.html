@@ -41,7 +41,7 @@
       }
       html {
         background: var(--bg);
-        scroll-padding-top: 24px;
+        scroll-padding-top: 88px;
       }
       body {
         margin: 0;
@@ -103,7 +103,9 @@
         font-size: 18px;
         line-height: 1.3;
       }
-      #start h3 {
+      #start h3,
+      #fonts h3,
+      #command-bars h3 {
         margin-top: 32px;
       }
       h4 {
@@ -116,9 +118,11 @@
       }
       nav {
         position: sticky;
-        top: 24px;
+        top: 80px;
         align-self: start;
-        max-height: calc(100vh - 48px);
+        max-height: calc(100vh - 104px);
+        scrollbar-width: thin;
+        scrollbar-color: var(--line-hi) transparent;
         overflow-y: auto;
         font: 500 14px/1.3 var(--disp);
       }
@@ -130,15 +134,33 @@
       nav b {
         display: block;
         margin-bottom: 4px;
+        padding: 0 8px;
         color: var(--imp);
       }
       nav li a {
         display: block;
-        padding: 5px 0;
+        padding: 5px 8px;
         color: var(--bone-2);
         text-decoration: none;
       }
-      nav li a:hover {
+      nav li a:hover,
+      nav .open > a {
+        color: var(--bone);
+      }
+      nav .parts {
+        display: none;
+        margin: 0 0 6px;
+      }
+      nav .open .parts {
+        display: block;
+      }
+      nav .parts a {
+        padding: 4px 8px 4px 20px;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      nav a[aria-current] {
+        background: rgba(232, 51, 58, 0.24);
         color: var(--bone);
       }
       main > section {
@@ -222,12 +244,13 @@
         color: var(--bone-2);
       }
       .finder {
-        margin-bottom: 40px;
-      }
-      .finder label {
-        display: block;
-        margin-bottom: 6px;
-        font: 600 14px/1.2 var(--disp);
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        grid-column: 1 / -1;
+        margin: 0 -16px -32px;
+        padding: 12px 16px;
+        background: var(--bg);
       }
       .finder input {
         width: 100%;
@@ -241,9 +264,67 @@
       .finder input::placeholder {
         color: var(--bone-3);
       }
-      .filtering .reference > p,
-      .filtering .reference figure {
+      #results {
+        position: absolute;
+        inset: calc(100% - 13px) 16px auto;
+        border: 1px solid var(--line-hi);
+        background: #0b0d11;
+      }
+      #results p {
+        max-width: none;
+        margin: 0;
+        padding: 8px 14px;
+        font-size: 12px;
+        color: var(--bone-2);
+      }
+      #found {
+        max-height: min(60vh, 560px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      #found a {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 2px 20px;
+        padding: 9px 14px;
+        border-top: 1px solid var(--line);
+        text-decoration: none;
+      }
+      #found a:hover,
+      #found [aria-selected='true'] {
+        background: rgba(232, 51, 58, 0.18);
+        color: var(--bone);
+      }
+      #found b,
+      #found code {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      #found b {
+        font: 600 15px/1.5 var(--disp);
+      }
+      #found small {
+        font-size: 12px;
+        line-height: 1.9;
+        color: var(--bone-3);
+      }
+      #found span {
+        grid-column: 1 / -1;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--bone-2);
+        overflow-wrap: anywhere;
+      }
+      #found span:empty {
         display: none;
+      }
+      mark {
+        background: rgba(255, 154, 60, 0.28);
+        color: inherit;
+      }
+      .found {
+        background: var(--imp-3);
+        box-shadow: 0 0 0 8px var(--imp-3);
       }
       .block {
         margin: 32px 0 0;
@@ -265,6 +346,15 @@
         gap: 4px 24px;
         padding: 8px 0;
         border-top: 1px solid var(--line);
+      }
+      .entry,
+      tbody tr {
+        /* the heading above stays in sight */
+        scroll-margin-top: 48px;
+      }
+      /* long paths get the whole width */
+      #barFiles .entry {
+        grid-template-columns: minmax(0, 1fr);
       }
       dd {
         margin: 0;
@@ -304,6 +394,12 @@
           display: block;
           padding: 28px 16px 64px;
         }
+        .finder {
+          margin: 24px -16px 0;
+        }
+        #found a {
+          grid-template-columns: minmax(0, 1fr);
+        }
         nav {
           position: static;
           max-height: none;
@@ -315,7 +411,13 @@
           break-inside: avoid;
         }
         nav li a {
-          padding: 9px 0;
+          padding: 9px 8px;
+        }
+        nav .open .parts {
+          display: none;
+        }
+        nav a[aria-current] {
+          background: none;
         }
         #downloads li {
           grid-template-columns: minmax(0, 1fr) auto;
@@ -346,6 +448,25 @@
         </p>
       </header>
 
+      <div class="finder" role="search">
+        <input
+          id="find"
+          type="search"
+          role="combobox"
+          aria-label="Search this page"
+          aria-expanded="false"
+          aria-controls="found"
+          aria-autocomplete="list"
+          placeholder="Search everything on this page: fonts, spawn unit, captured planet"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div id="results" hidden>
+          <p id="searchStatus" role="status"></p>
+          <div id="found" role="listbox" aria-label="Results"></div>
+        </div>
+      </div>
+
       <nav aria-label="Contents">
         <ul>
           <li><b>Guide</b></li>
@@ -354,6 +475,8 @@
           <li><a href="#galaxy">Add to Galactic Conquest</a></li>
           <li><a href="#mode">Add a game mode</a></li>
           <li><a href="#change">Change a shipped mod</a></li>
+          <li><a href="#fonts">Use your own fonts</a></li>
+          <li><a href="#command-bars">A command bar per faction</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -378,6 +501,10 @@
               original.
             </li>
             <li><b>Change the shipped mods.</b> Your files come before theirs.</li>
+            <li>
+              <b>Change the look.</b> Bring your own <a href="#fonts">fonts</a>, and give every faction a
+              <a href="#command-bars">command bar of its own</a>.
+            </li>
             <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
             <li><b>React to a battle.</b> A script hears when a battle starts, a unit is built or lost, or a front is won.</li>
@@ -391,7 +518,7 @@
             <li><b>Place and edit units.</b> A script can place, move and change units and their XML values while the battle runs.</li>
           </ul>
           <p>
-            All but the first two are done by a Lua script, and your mod's XML names it. A <b>mod script</b> runs in every battle or on the
+            All but the first three are done by a Lua script, and your mod's XML names it. A <b>mod script</b> runs in every battle or on the
             galaxy map while the mod is on. A <b>game mode</b> is a way to play that the player chooses for a battle. Placing and editing
             units, and rules for battles fought as one of the units, need a game mode.
           </p>
@@ -479,6 +606,79 @@
           </p>
         </section>
 
+        <section id="fonts">
+          <h2>Use your own fonts</h2>
+          <p>
+            Put a font file in <code>Data/Fonts</code> of your mod and the game uses it. The original only uses fonts that are installed in Windows
+            and its own four. Here the players of your mod do not have to install anything. It takes no script.
+          </p>
+          <h3>Replace a font of the game</h3>
+          <p>
+            Give your file the name of the font it replaces. Every text that used that font then uses yours. This mod replaces the font of
+            most buttons and labels, and the one for longer texts:
+          </p>
+          <div data-snippet="font-files"></div>
+          <p>These are the fonts the original's files ask for. Each has a file of its own, so replace all of them for one look everywhere.</p>
+          <div id="fontFaces"></div>
+          <h3>Use a new font in some places</h3>
+          <p>
+            A font with a name of its own changes nothing until your XML names it. Use the name of the file without its ending, or the name of the font
+            itself. Upper and lower case do not matter.
+          </p>
+          <div data-snippet="font-dialogs"></div>
+          <p>These files name fonts:</p>
+          <div id="fontTags"></div>
+          <h3>The credit sign</h3>
+          <p>
+            The game's own fonts draw the credit sign in the place of <code>$</code>. Most fonts have a dollar there, so with your font the game keeps
+            its own credit sign. If yours has a credit sign, say so in <code>modinfo.json</code>:
+          </p>
+          <div data-snippet="font-credit"></div>
+          <h3>Rules for font files</h3>
+          <ul>
+            <li>Use <code>.ttf</code> or <code>.otf</code> files, placed in <code>Data/Fonts</code> itself and not in a folder inside it.</li>
+            <li>When several mods bring the same font, the mod lowest in the list of mods wins.</li>
+            <li>A font has a size of its own, so a wide or tall one may not fit where the original's did. Check buttons and unit cards.</li>
+            <li>Only share fonts whose licence allows it.</li>
+          </ul>
+        </section>
+
+        <section id="command-bars">
+          <h2>A command bar per faction</h2>
+          <p>
+            The original has three command bars, for the Empire, the Rebels and the Underworld, and every other faction gets the Empire's. Here
+            each faction can have its own, in battles in space and on land and on the galaxy map. It takes no script.
+          </p>
+          <h3>Where the files go</h3>
+          <p>
+            Make a folder with the faction's name in one or more of these places. The name is the one in the <code>&lt;Faction Name="..."&gt;</code> of your
+            factions XML. A faction without a folder keeps the bar it had.
+          </p>
+          <div data-snippet="bar-files"></div>
+          <div id="barFiles"></div>
+          <h3>Other art, the same layout</h3>
+          <p>
+            Copy the textures you want to change, keep their names and put them in the faction's texture folder. They then replace the
+            original ones on the bar of that faction only. This works for the background and for every button.
+          </p>
+          <p>The game's control models hold three shapes, each with a background texture of its own. The texture you replace also picks the shape:</p>
+          <div id="barShapes"></div>
+          <p>So a fourth faction can use the Rebel shape with its own art, by replacing the Rebel texture in its own folder.</p>
+          <h3>Another layout</h3>
+          <p>
+            For a bar with its radar, buttons or info box in other places, make the faction its own control models. The places come from the
+            bones of the model, as in a mod that replaces the bar for everyone. Keep the names of the original's bones and meshes.
+          </p>
+          <h3>Other buttons and texts</h3>
+          <p>
+            An XML file in the faction's folder can replace single parts of <code>CommandBarComponents.xml</code>. Write each part whole, as it takes the place
+            of the one with the same name. The textures it names may be loose files in the faction's texture folder, so they do not need
+            to be in the big command bar texture. A button takes the size of its texture.
+          </p>
+          <div data-snippet="bar-xml"></div>
+          <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
+        </section>
+
         <section id="examples">
           <h2>Downloads</h2>
           <p>
@@ -492,7 +692,8 @@
           <h2>Good to know</h2>
           <ul>
             <li>
-              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code> and <code>Data/XML/Modes</code>. What you add there does not appear in it, and the
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code> or the
+              <code>CommandBar</code> folders of the factions. What you add there does not appear in it, and the
               rest of your mod works as before.
             </li>
             <li>
@@ -530,12 +731,6 @@
             </li>
           </ul>
         </section>
-
-        <div class="finder">
-          <label for="find">Search the reference</label>
-          <input id="find" type="search" placeholder="Set_Rule, marker, hangar" autocomplete="off" spellcheck="false" />
-          <p id="nothing" role="status" hidden>Nothing in the reference has these words.</p>
-        </div>
 
         <section id="tags" class="reference">
           <h2>XML</h2>

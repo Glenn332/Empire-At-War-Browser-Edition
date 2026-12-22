@@ -1,9 +1,10 @@
 // Fills the modder documentation (mod-docs.html): the reference from moddocsdata.js, the tables of rules and labels from
-// the game's own files, the files of the example mod and the downloads.
+// the game's own files, the files of the example mods and the downloads.
 import { embeddedArchive, embeddedMods, exampleArchive, exampleFile } from './embedded.js';
 import { POINTS, RULES, SEATS } from './game/controlrules.js';
 import { DEPLOY_LABELS, HUD_LABELS, PARTS, SECTIONS } from './game/controlscreens.js';
 import * as docs from './moddocsdata.js';
+import { followReader, nameHeadings, searchPage } from './moddocsnav.js';
 
 const $ = id => document.getElementById(id);
 const made = (tag, className, ...children) => {
@@ -23,7 +24,7 @@ function table(heads, rows) {
 
 const names = list => list.flatMap((name, at) => [at ? ', ' : '', made('code', '', name)]);
 
-// Rows of [what you write, what it does]; each can be found with the filter.
+// Rows of [what you write, what it does].
 function entries(rows, prefix = '') {
   return made('dl', 'entries', ...rows.map(([code, text]) => made('div', 'entry', made('dt', '', made('code', '', prefix + code)), made('dd', '', ...prose(text)))));
 }
@@ -103,6 +104,10 @@ const XML_WORDS = /(<!--[\s\S]*?-->)|("[^"\n]*")|(<\/?[\w?]+|\/?\??>)/g;
 
 function coloured(text, file) {
   const code = made('code');
+  if (!file) {
+    code.append(text);
+    return code;
+  }
   let at = 0;
   for (const match of text.matchAll(/\.xml$/i.test(file) ? XML_WORDS : LUA_WORDS)) {
     code.append(text.slice(at, match.index), made('span', match[1] ? 'c' : match[2] ? 's' : 'k', match[0]));
@@ -126,7 +131,10 @@ function listing(title, text, file = title) {
   return made('figure', 'code', made('figcaption', '', made('span', '', title), copy), lines);
 }
 
-const snippet = name => listing(docs.SNIPPETS[name].title, docs.SNIPPETS[name].code);
+function snippet(name) {
+  const { title, code, plain, file } = docs.SNIPPETS[name];
+  return listing(title, code, plain ? '' : file);
+}
 
 async function showExample(place) {
   const [folder, ...path] = place.dataset.example.split('/'),
@@ -169,32 +177,7 @@ async function showDownloads() {
   $('downloads').append(...examples, ...(await embeddedMods()).map(mod => download(mod.name, mod.summary, () => embeddedArchive(mod))));
 }
 
-// ---- finding --------------------------------------------------------------------------------------------------------
-
-// Shows only the entries with these words; a block whose title fits stays whole.
-function filter(words) {
-  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean),
-    fits = node => wanted.every(word => node.textContent.toLowerCase().includes(word));
-  let found = 0;
-  for (const part of document.querySelectorAll('.reference')) {
-    let inPart = 0;
-    for (const section of part.querySelectorAll('.block')) {
-      const whole = fits(section.querySelector('h3'));
-      let inBlock = 0;
-      for (const row of section.querySelectorAll('.entry, tbody tr')) {
-        const shown = whole || fits(row);
-        row.hidden = !shown;
-        if (shown) inBlock++;
-      }
-      section.hidden = wanted.length > 0 && !whole && !inBlock;
-      if (!section.hidden) inPart++;
-    }
-    part.hidden = wanted.length > 0 && !inPart;
-    found += inPart;
-  }
-  $('nothing').hidden = found > 0;
-  document.body.classList.toggle('filtering', wanted.length > 0);
-}
+// ---- the page -------------------------------------------------------------------------------------------------------
 
 const fill = (id, nodes) => $(id).append(...nodes);
 fill('tags', tags());
@@ -205,9 +188,14 @@ fill('screens', screens());
 fill('rules', rules());
 fill('labels', labels());
 fill('changeExample', [snippet('change-control')]);
-for (const place of document.querySelectorAll('[data-example]')) showExample(place);
-showDownloads();
-$('find').oninput = () => filter($('find').value);
-if ($('find').value) filter($('find').value);
-// the sections were empty when the browser looked for the one in the address
-if (location.hash.length > 1) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+fill('fontFaces', [entries(docs.FONT_FACES)]);
+fill('fontTags', [entries(docs.FONT_TAGS)]);
+fill('barFiles', [entries(docs.BAR_FILES)]);
+fill('barShapes', [table(['Shape', 'In battles', 'On the galaxy map'], docs.BAR_SHAPES.map(([shape, ...files]) => [shape, ...files.map(file => made('code', '', file))]))]);
+for (const place of document.querySelectorAll('[data-snippet]')) place.replaceWith(snippet(place.dataset.snippet));
+nameHeadings();
+// the search and the address need the whole page, with the files that are still being read
+await Promise.allSettled([...[...document.querySelectorAll('[data-example]')].map(showExample), showDownloads()]);
+searchPage({ input: $('find'), list: $('found'), status: $('searchStatus'), panel: $('results') });
+if (location.hash.length > 1 && scrollY === 0) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+followReader(document.querySelector('nav'));
