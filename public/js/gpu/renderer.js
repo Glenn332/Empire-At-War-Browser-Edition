@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
-import { env, webkit, dropGPU, gameAdapter } from './env.js';
+import { env, webkit, dropGPU } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
 
 const SLOT = 256;
@@ -202,9 +202,24 @@ const _proj = new THREE.Matrix4(),
   _cam = new THREE.Vector3();
 
 export class GPURenderer {
-  static async open(wait = START_WAIT_MS) {
-    const adapter = await gameAdapter(wait);
-    if (!adapter) return null;
+  static async open(wait = START_WAIT_MS, acceptAdapter = null) {
+    let late = false;
+    const within = p =>
+      Promise.race([
+        p,
+        new Promise(r =>
+          setTimeout(() => {
+            late = true;
+            r(null);
+          }, wait)
+        )
+      ]);
+    const adapter = navigator.gpu && (await within(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })));
+    if (!adapter || !adapter.features.has('texture-compression-bc')) {
+      if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
+      return null;
+    }
+    if (acceptAdapter && !acceptAdapter(adapter.info)) return null;
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable'].filter(f => adapter.features.has(f));
     // The default device limit is 8192, but mods ship bigger textures (12800x12800 galaxy maps,
     // 16384x8192 planets): ask for whatever the adapter supports. Textures still over it are
@@ -213,13 +228,7 @@ export class GPURenderer {
     const maxDim = adapter.limits?.maxTextureDimension2D;
     if (maxDim > 8192) requiredLimits.maxTextureDimension2D = maxDim;
     const asked = adapter.requestDevice({ requiredFeatures, requiredLimits });
-    let timer;
-    const device = await Promise.race([
-      asked,
-      new Promise(resolve => {
-        timer = setTimeout(() => resolve(null), wait);
-      })
-    ]).finally(() => clearTimeout(timer));
+    const device = await within(asked);
     if (!device) {
       console.warn('webgpu: no device in ' + wait + ' ms');
       asked.then(
@@ -231,8 +240,8 @@ export class GPURenderer {
     return device;
   }
 
-  static async create(canvas = null) {
-    const device = await GPURenderer.open();
+  static async create(canvas = null, acceptAdapter = null) {
+    const device = await GPURenderer.open(START_WAIT_MS, acceptAdapter);
     return device ? new GPURenderer(device, canvas) : null;
   }
 
@@ -273,6 +282,7 @@ export class GPURenderer {
 
   init(device) {
     this.device = device;
+    this.textureBatch = null;
     this.compileBatch = null;
     this.context.configure({
       device,
@@ -333,7 +343,9 @@ export class GPURenderer {
       const chip = [adapter?.vendor, adapter?.architecture, adapter?.description].filter(Boolean).join(' ') || 'unknown';
       const scene = this.sceneName || (typeof window === 'undefined' ? 'render worker' : 'game');
       const detail = `${scene}, frame ${this.frameNo}, ${chip}, ${this.pending.size} pending pipelines, ${this.pslots.used} draw slots`;
-      this.restore(`${detail}: ${info.message || info.reason}`);
+      const batch = this.textureBatch;
+      const progress = batch ? `, texture uploads ${batch.completed}/${batch.total} complete` : '';
+      this.restore(`${detail}${progress}: ${info.message || info.reason}`);
     });
   }
 
@@ -486,6 +498,31 @@ export class GPURenderer {
   getContext() {
     return null;
   }
+  // Bound the staging memory used by a whole map of textures. Keep each texture
+  // together and wait for its batch to finish before sending the next one.
+  async uploadTextureBatches(textures) {
+    const device = this.device;
+    const batch = (this.textureBatch = { completed: 0, total: textures.length });
+    const byteLimit = 16 * 1024 * 1024;
+    let bytes = 0;
+    for (let i = 0; i < textures.length; i++) {
+      const texture = textures[i];
+      // Uploading can release the pictures immediately.
+      const size = texture.mipmaps?.length
+        ? texture.mipmaps.reduce((sum, level) => sum + (level.data?.byteLength || 0), 0)
+        : texture.image?.data?.byteLength || 0;
+      if (bytes && (bytes + size > byteLimit || i - batch.completed >= 64)) {
+        await device.queue.onSubmittedWorkDone();
+        batch.completed = i;
+        bytes = 0;
+      }
+      if (this.lost || this.disposed || device !== this.device) return;
+      if (this.sent(texture)) bytes += size;
+    }
+    if (bytes) await device.queue.onSubmittedWorkDone();
+    batch.completed = textures.length;
+  }
+
   initTexture(t) {
     this.sent(t);
   }

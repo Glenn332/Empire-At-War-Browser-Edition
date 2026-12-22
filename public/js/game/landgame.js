@@ -14,7 +14,7 @@ import { switchTarget } from './switchsides.js';
 import { Sandbox, landSandboxWorld } from './sandbox.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
-import { env as gpuEnv, wantGPU, wantWorkerGPU } from '../gpu/env.js';
+import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
@@ -947,7 +947,7 @@ export class LandGame {
 
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
     const onThread = /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
-    const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: await wantWorkerGPU() }) : new THREE.WebGLRenderer(glOpts));
+    const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
@@ -4538,7 +4538,10 @@ export class LandGame {
       console.warn('webgpu', e);
       return null;
     });
-    if (!gpu) return;
+    if (!gpu) {
+      console.warn('webgpu: not available here, drawn with WebGL');
+      return;
+    }
     gpu.sceneName = this.setup.attract ? 'land menu' : 'land battle';
     this.gpu = gpu;
     this.gpuOn = true;

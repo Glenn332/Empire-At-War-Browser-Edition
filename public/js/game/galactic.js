@@ -466,7 +466,7 @@ export class GalacticGame {
         P(`Placing the planets (${++done}/${g.planets.length})`, 0.1 + (0.8 * done) / g.planets.length);
       })
     ).finally(() => setPlanetTextureCap(0));
-    this.uploadPlanetTextures().catch(e => console.warn('planet textures', e));
+    const planetUploads = this.uploadPlanetTextures().catch(e => console.warn('planet textures', e));
     this.bounds = this.planetBounds();
     this.clampPan();
     this.marker = await loadModel('w_planet_select_neutral.alo').catch(() => null);
@@ -592,6 +592,9 @@ export class GalacticGame {
       this.battleEndClosed();
     }
     await this.scriptUI?.ready();
+    // Load in parallel with the campaign scripts. Drawing early would send all
+    // visible textures at once, bypassing the upload batches.
+    if (renderer.uploadTextureBatches) await planetUploads;
 
     hideSplash();
     if (this.setup.restore && !this.setup.result && !this.setup.net) this.setUserPaused?.(true);
@@ -4484,7 +4487,9 @@ export class GalacticGame {
     // A copy made after its cached texture let its pictures go reads the file again (see FileTexture.copy).
     await Promise.all([...all].map(t => Promise.resolve(t.userData.pictures).catch(() => null)));
     if (this.over || !this.renderer?.initTexture) return;
-    for (const t of all) if (!t.userData.missing && (t.mipmaps?.[0]?.data || t.image?.data)) this.renderer.initTexture(t);
+    const textures = [...all].filter(texture => !texture.userData.missing && (texture.mipmaps?.[0]?.data || texture.image?.data));
+    if (this.renderer.uploadTextureBatches) return this.renderer.uploadTextureBatches(textures);
+    for (const texture of textures) this.renderer.initTexture(texture);
   }
 
   // The galaxy map loads planet textures at most PLANET_TEXTURE_CAP texels: zoomed out, a planet is a few hundred
