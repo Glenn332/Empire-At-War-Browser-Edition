@@ -24,10 +24,6 @@ const NAVY = { every: 4, refresh: 30, ahead: 2, over: 2 };
 // Two warship pools with their own per-side numbers: frigates (corvettes and frigates) and capital ships (capital
 // and super capital). Each keeps both sides even on its own. Capitals come from what the side's stations could
 // build two levels up, or from any of its station levels when none is in reach yet.
-// Warships led by the director fight what they meet: a ship whose target is farther than `far` turns on an
-// enemy warship or armed station within `near`; leaders prefer ships over stations (a station counts as `station`
-// times farther) and attack-move toward a station beyond `move` instead of flying straight at it.
-const ENGAGE = { far: 2500, near: 1800, station: 1.8, move: 3500, short: 1200 };
 const POOLS = [
   { key: 'frigate', kind: 'Frigate', classes: new Set(['CORVETTE', 'FRIGATE']), wide: false },
   { key: 'capital', kind: 'Capital', classes: new Set(['CAPITAL', 'SUPER']), wide: true }
@@ -56,7 +52,6 @@ const shipType = t => {
 };
 const ALT = { pitch: (15 * Math.PI) / 180, rate: (6 * Math.PI) / 180, look: 800, deck: 140, range: 1000, near: 25 };
 const WAVE = { every: 15, first: 3, gap: 0.35, run: 5.5, tall: 0.15, keep: 2 };
-const SEND = { idle: 3, again: 10, reach: 1500, ship: 6, shipAgain: 20 };
 const SAVING = 'Saving for the next station level';
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached', SAVING]);
 // An upgrade that takes the station up a level or raises the side's tech level.
@@ -242,6 +237,8 @@ export class SpaceDirector {
     this.forces = [];
     this.flightOf = new WeakMap();
     this.forceOf = new WeakMap();
+    // what the mode's script is told about at the moment, by its number
+    this.told = { groups: new Map(), ships: new Map(), targets: new Map() };
     this.splitAt = 0;
     this.flightAt = 0;
     this.forceAt = 0;
@@ -912,43 +909,79 @@ export class SpaceDirector {
     return v;
   }
 
-  dispatch(F) {
-    const L = F.lead,
-      lu = L.fighters[0],
-      w = this.w;
-    if (!lu || L.pilot) return;
-    if (L.mode === 'combat' || (F.prey && !F.prey.dead && L.order && L.order.kind === 'attack' && L.order.target === F.prey)) {
-      if (L.mode === 'combat') F.calm = w.time;
-      if (L.mode === 'combat' || w.time - (F.sent ?? -1e9) < SEND.again * 3) return;
+  // Asks the mode's script what the flights led by the AI do next (On_Command_Flights, scriptorders.js).
+  commandFlights() {
+    const flights = new Map(),
+      now = this.w.time;
+    for (const F of this.flights) {
+      const L = F.lead,
+        u = L.fighters[0];
+      if (!u || L.pilot) continue;
+      const fighting = L.mode === 'combat',
+        chasing = !!F.prey && !F.prey.dead && L.order?.kind === 'attack' && L.order.target === F.prey;
+      if (fighting) F.calm = now;
+      F.calm ??= now;
+      this.told.groups.set(u.id, F);
+      const own = flights.get(L.player) || flights.set(L.player, []).get(L.player);
+      own.push({ Id: u.id, X: u.x, Y: u.y, Size: F.members.length + 1, Bombers: !!F.bomber, Fighting: fighting, Chasing: chasing, Calm: now - F.calm, Since_Order: now - (F.sent ?? -1e9) });
     }
-    F.calm ??= w.time;
-    if (w.time - F.calm < SEND.idle || w.time - (F.sent ?? -1e9) < SEND.again) return;
-    let best = null,
-      bd = Infinity;
-    for (const o of w.units) {
-      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || isDecor(o)) continue;
-      if (F.bomber ? o.isFighter : !o.isFighter && !o.isMobile) continue;
-      const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = o;
-      }
+    this.command('On_Command_Flights', flights);
+  }
+
+  command(name, groups) {
+    const modes = this.game.scripts?.modes,
+      targets = new Map();
+    for (const [player, own] of groups) {
+      if (!targets.has(player.team)) targets.set(player.team, this.targetsOf(player.team));
+      modes?.command(name, player, own, targets.get(player.team));
     }
-    if (!best && !F.bomber)
-      for (const o of w.units) {
-        if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || isDecor(o)) continue;
-        const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
-        if (d < bd) {
-          bd = d;
-          best = o;
-        }
-      }
-    if (!best) return;
-    F.sent = w.time;
-    F.calm = w.time;
-    const T = best.isFighter && best.squad ? best.squad : best;
-    F.prey = T;
-    L.setOrder({ kind: 'attack', target: T });
+    this.told.groups.clear();
+    this.told.ships.clear();
+    this.told.targets.clear();
+  }
+
+  // Every enemy a team could attack, as its script sees it.
+  targetsOf(team) {
+    const out = [];
+    for (const o of this.w.units) {
+      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === team || !o.targetableUnit || isDecor(o)) continue;
+      this.told.targets.set(o.id, o);
+      const Kind = o.isFighter ? 'Fighter' : o.isPad ? 'Pad' : o.isMobile ? 'Warship' : o.isStation ? 'Station' : 'Structure';
+      out.push({ Id: o.id, X: o.x, Y: o.y, Kind, Armed: !!o.hasWeapons, Type: this.game.scripts?.type(o.type) });
+    }
+    return out;
+  }
+
+  // The orders of the script (scriptorders.js), by the numbers it was told.
+  toldOf(kind, id) {
+    const found = this.told[kind].get(id);
+    if (!found) throw new Error('no such ' + (kind === 'targets' ? 'target' : kind === 'ships' ? 'warship' : 'flight or group'));
+    return found;
+  }
+
+  sendGroup(id, order) {
+    const F = this.toldOf('groups', id);
+    F.sent = F.calm = this.w.time;
+    F.prey = F.lead.isSquad ? order.target : undefined;
+    F.lead.setOrder(order);
+  }
+
+  orderAttack(id, target) {
+    const unit = this.toldOf('targets', target);
+    this.sendGroup(id, { kind: 'attack', target: unit.isFighter && unit.squad ? unit.squad : unit });
+  }
+
+  orderMove(id, x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Orders.Attack_Move needs a place on the map');
+    this.sendGroup(id, { kind: 'attackmove', x, y });
+  }
+
+  orderShip(id, target) {
+    const ship = this.toldOf('ships', id),
+      unit = this.toldOf('targets', target);
+    this.bypass = true;
+    ship.setOrder({ kind: 'attack', target: unit.isFighter && unit.squad ? unit.squad : unit, held: !!ship.tfHeld });
+    this.bypass = false;
   }
 
   entry(S) {
@@ -1103,10 +1136,8 @@ export class SpaceDirector {
         this.flightOf.set(q, F);
       }
     }
-    for (const F of Fs) {
-      this.dispatch(F);
-      this.sync(F);
-    }
+    this.commandFlights();
+    for (const F of Fs) this.sync(F);
   }
 
   sync(F) {
@@ -1231,8 +1262,7 @@ export class SpaceDirector {
         this.forceOf.set(u, F);
       }
     }
-    for (const F of Fs) this.sendForce(F);
-    this.engageNear();
+    this.commandWarships();
     for (const F of Fs) {
       const L = F.lead;
       let T = L.order && L.order.kind === 'attack' && L.order.target && !L.order.target.dead ? L.order.target : null;
@@ -1261,63 +1291,28 @@ export class SpaceDirector {
     } else this.freeShip(e);
   }
 
-  sendForce(F) {
-    const L = F.lead,
-      w = this.w,
-      O = L.order,
-      busy = O && O.kind === 'attack' && O.target && !O.target.dead && !O.target.isFighter && !O.target.isSquad;
-    if (busy) {
-      F.calm = w.time;
-      return;
+  // The same for the groups of warships (On_Command_Warships).
+  commandWarships() {
+    const groups = new Map(),
+      now = this.w.time;
+    for (const F of this.forces) {
+      const L = F.lead,
+        target = L.order?.kind === 'attack' ? L.order.target : null,
+        fighting = !!target && !target.dead && !target.isFighter && !target.isSquad;
+      if (fighting) F.calm = now;
+      F.calm ??= now;
+      const ships = [L, ...F.members].filter(u => this.shipOk(u));
+      for (const u of ships) this.told.ships.set(u.id, u);
+      this.told.groups.set(L.id, F);
+      const own = groups.get(L.player) || groups.set(L.player, []).get(L.player);
+      own.push({ Id: L.id, X: L.x, Y: L.y, Fighting: fighting, Calm: now - F.calm, Since_Order: now - (F.sent ?? -1e9), Ships: ships.map(u => this.describeShip(u)) });
     }
-    F.calm ??= w.time;
-    if (w.time - F.calm < SEND.ship || w.time - (F.sent ?? -1e9) < SEND.shipAgain) return;
-    let best = null,
-      bd = Infinity;
-    for (const o of w.units) {
-      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || o.isFighter || o.isPad || isDecor(o)) continue;
-      if (!o.isMobile && !o.isStation && !o.hasWeapons) continue;
-      const d = Math.hypot(o.x - L.x, o.y - L.y) * (o.isMobile ? 1 : ENGAGE.station);
-      if (d < bd) {
-        bd = d;
-        best = o;
-      }
-    }
-    if (!best) return;
-    F.sent = w.time;
-    F.calm = w.time;
-    const far = Math.hypot(best.x - L.x, best.y - L.y);
-    if (!best.isMobile && far > ENGAGE.move) {
-      const k = (far - ENGAGE.short) / far;
-      L.setOrder({ kind: 'attackmove', x: L.x + (best.x - L.x) * k, y: L.y + (best.y - L.y) * k });
-    } else L.setOrder({ kind: 'attack', target: best });
+    this.command('On_Command_Warships', groups);
   }
 
-  // Task-force ships chasing something far away turn on an enemy warship or armed station close by.
-  engageNear() {
-    const w = this.w;
-    for (const F of this.forces)
-      for (const u of [F.lead, ...F.members]) {
-        if (!this.shipOk(u)) continue;
-        const o = u.order,
-          T = o && o.kind === 'attack' && o.target && !o.target.dead ? o.target : null;
-        if (!T || (T.x - u.x) ** 2 + (T.y - u.y) ** 2 <= ENGAGE.far * ENGAGE.far) continue;
-        let best = null,
-          bd = ENGAGE.near * ENGAGE.near;
-        for (const e of w.units) {
-          if (e.dead || e.hyper || e.player.id < 0 || e.player.team === u.player.team || !e.targetableUnit || e.isFighter || e.isPad || isDecor(e)) continue;
-          if (!e.isMobile && !e.hasWeapons) continue;
-          const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2;
-          if (d < bd) {
-            bd = d;
-            best = e;
-          }
-        }
-        if (!best) continue;
-        this.bypass = true;
-        u.setOrder({ kind: 'attack', target: best, held: !!u.tfHeld });
-        this.bypass = false;
-      }
+  describeShip(u) {
+    const target = u.order?.kind === 'attack' && u.order.target && !u.order.target.dead ? u.order.target : null;
+    return { Id: u.id, X: u.x, Y: u.y, Type: this.game.scripts?.type(u.type), Target_Distance: target ? Math.hypot(target.x - u.x, target.y - u.y) : undefined };
   }
 
   // Carriers launch their squadrons only while their side is under the fighter quota, so a fleet with carriers

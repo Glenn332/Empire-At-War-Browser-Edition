@@ -5,6 +5,7 @@
 import { editorObjects } from './editorscript.js';
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, settingsOf } from './gamemodes.js';
+import { ordersObject } from './scriptorders.js';
 import { ScreenBook } from './modescreendata.js';
 import { beatTeam, forceRulesOf, reinforcementsObject } from './reinforcements.js';
 
@@ -173,6 +174,11 @@ export class ModeHost {
   chooseRole(choice, choices) {
     const described = choices.map(other => ({ ...other, Type: this.scripts.type(other.Type) }));
     return this.answer('On_Choose_Role', described[choices.indexOf(choice)], described);
+  }
+
+  // Describes a player's units nobody plays, for the script to give them orders (scriptorders.js).
+  command(name, player, ...description) {
+    for (const inst of this.running) if (inst.mode.control) this.call(inst, name, this.scripts.player(player), ...description);
   }
 
   // The first answer of a mode that rules a battle fought as one of the units.
@@ -347,7 +353,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {

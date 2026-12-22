@@ -1,20 +1,25 @@
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
-const nearestDistance = (point, positions) => {
-  let nearest = Infinity;
-  for (const position of positions) nearest = Math.min(nearest, distance(point, position));
-  return nearest;
-};
 
-// One planner per land battle. Only the host runs it, on the squad planning
-// tick. Opponent positions come from the same short-lived reports as infantry.
+// How long a loss is remembered for the script (s), and how far ahead it is told of soldiers on their way.
+const LOSS_AGE = 30;
+const SOON = 5;
+const ROLES = { attack: 'Attack', defend: 'Defend', hunt: 'Hunt', push: 'Advance' };
+
+// The squads of a land battle, one of these per battle and only on the host. The mode's script decides what every squad
+// does (On_Command_Squads, scriptorders.js). This describes the battle to it, and leads vehicles along with the squads.
+// Opponent positions come from the same short-lived reports as infantry.
 export class GroundCommand {
   constructor(shooter) {
     this.shooter = shooter;
-    this.plans = new Map();
+    this.priority = new Map();
     this.losses = new Map();
     this.groups = new Map();
     this.vehicleGroups = new Map();
     this.blockedEscorts = new WeakMap();
+    this.postIds = new WeakMap();
+    this.postCount = 0;
+    // what the script is told about at the moment, by its number
+    this.told = { teams: new Map(), posts: new Map(), contacts: [] };
   }
 
   lost(unit) {
@@ -42,10 +47,6 @@ export class GroundCommand {
     this.vehicleGroups = new Map();
     for (let side = 0; side < shooter.game.factions.length; side++) {
       const teams = shooter.teams.filter(team => team.side === side);
-      if (!teams.length) {
-        this.plans.delete(side);
-        continue;
-      }
       const vehicles = [];
       for (const squad of shooter.crewed) {
         const vehicle = squad.members[0];
@@ -53,144 +54,78 @@ export class GroundCommand {
         const role = shooter.tactics.vehicleRole(vehicle);
         if (role !== 'transport') vehicles.push({ vehicle, role });
       }
-      this.plan(side, teams, vehicles);
+      this.command(side, teams, vehicles);
       this.coordinate(teams, vehicles, previous);
     }
   }
 
-  plan(side, teams, vehicles) {
+  // Asks the script for orders. A squad it leaves without any advances.
+  command(side, teams, vehicles) {
+    const { world, game } = this.shooter;
+    game.scripts?.host?.modes?.command('On_Command_Squads', world.sidePlayers[side], this.describe(side, teams, vehicles));
+    for (const team of teams) if (!team.role) this.shooter.task(team, 'push', null, null);
+  }
+
+  idOf(post) {
+    if (!this.postIds.has(post)) this.postIds.set(post, ++this.postCount);
+    return this.postIds.get(post);
+  }
+
+  describe(side, teams, vehicles) {
     const shooter = this.shooter;
     const world = shooter.world;
     const now = world.time;
-    const previous = this.plans.get(side);
-    const contacts = shooter.tactics.contacts(side, now).filter(contact => !contact.structure);
     const sources = shooter.points(side);
-    const recent = (this.losses.get(side) || []).filter(loss => now - loss.time < 18);
-    this.losses.set(side, recent);
+    const posts = [...new Set([...world.points, ...sources])];
+    const contacts = shooter.tactics.contacts(side, now).filter(contact => !contact.structure);
+    const losses = (this.losses.get(side) || []).filter(loss => now - loss.time < LOSS_AGE);
+    this.losses.set(side, losses);
+    this.told = { teams: new Map(teams.map(team => [team.n, team])), posts: new Map(posts.map(post => [this.idOf(post), post])), contacts };
     const tickets = shooter.tickets?.[side] ?? Infinity;
     const starting = shooter.conquest?.start?.get(side) || shooter.ticketStart || 150;
-    const urgent = tickets <= starting * 0.2;
-    const incoming = (shooter.spawningN?.[side] || 0) + (shooter.respawns?.[side]?.filter(time => time <= now + 5).length || 0);
-    const supplied = tickets > 0 && sources.length > 0 && !world.planetary?.cutOff(side);
-    const strength = teams.reduce((count, team) => count + team.mates.length, 0);
-    const regroup = !urgent && recent.length >= Math.max(3, strength * 0.3) && (!supplied || incoming < recent.length);
-    const defending = [];
-    const attacking = [];
-    const origins = sources.length ? sources : teams.map(team => team.lead);
-    const posts = new Set([...world.points, ...sources]);
-    for (const post of posts) {
-      if (post.locked) continue;
-      const owned = post.side >= 0 && world.ally(side, post.side);
-      const contested = post.taker >= 0 && !world.ally(side, post.taker);
-      const last = owned && sources.length === 1 && sources[0] === post;
-      let pressure = 0;
-      for (const contact of contacts) {
-        if (distance(contact, post) < 350) pressure += contact.foot ? 1 : 2;
-      }
-      const losses = recent.filter(loss => distance(post, loss) < 420).length;
-      if (owned) {
-        const priority = (last ? 6 : post.reinforce ? 2 : 0) + (contested ? 8 : 0) + pressure + Math.min(3, losses);
-        defending.push({ post, priority, pressure, contested, last });
-      } else {
-        const travel = nearestDistance(post, origins);
-        const score = (post.reinforce ? 3 : 1) + (post.taker === side ? 3 : 0) - travel / 900 -
-          Math.max(0, pressure - vehicles.length * 2) * 0.35 - Math.min(6, losses) * 0.85;
-        attacking.push({ post, score, losses });
-      }
-    }
-    defending.sort((first, second) => second.priority - first.priority);
-    const primary = this.chooseAttack(attacking, previous, now);
-    const emergency = defending.find(entry => entry.contested || entry.pressure > 0);
-    const reserve = !urgent && teams.length >= 4 && !emergency && defending.length > 0 && !shooter.finalStand;
-    const plan = {
-      primary, since: previous?.primary === primary ? previous.since : now,
-      avoid: previous?.avoid, avoidUntil: previous?.avoidUntil,
-      urgent, regroup, supplied, reserve: null,
-      priority: emergency?.post || primary || defending[0]?.post
+    return {
+      Squads: teams.map(team => ({
+        Id: team.n, X: team.lead.x, Y: team.lead.y, Size: team.mates.length, Role: ROLES[team.role],
+        Point: team.post ? this.idOf(team.post) : undefined,
+        Anti_Armor: team.mates.filter(member => shooter.antiArmor(member)).length,
+        // the points it could not get to
+        Avoids: posts.filter(post => !shooter.canGo(team, post)).map(post => this.idOf(post))
+      })),
+      Points: posts.map(post => ({
+        Id: this.idOf(post), X: post.x, Y: post.y,
+        Owned: post.side >= 0 && !!world.ally(side, post.side),
+        Locked: !!post.locked,
+        Reinforcements: !!post.reinforce,
+        Source: sources.includes(post),
+        Enemy_Taking: post.taker >= 0 && !world.ally(side, post.taker),
+        We_Are_Taking: post.taker === side
+      })),
+      Contacts: contacts.map((contact, place) => ({ Id: place + 1, X: contact.x, Y: contact.y, Kind: contact.kind, Soldier: !!contact.foot })),
+      Losses: losses.map(loss => ({ X: loss.x, Y: loss.y, Age: now - loss.time })),
+      Vehicles: vehicles.length,
+      Tickets_Left: tickets / starting,
+      Incoming: (shooter.spawningN?.[side] || 0) + (shooter.respawns?.[side]?.filter(time => time <= now + SOON).length || 0),
+      Supplied: tickets > 0 && sources.length > 0 && !world.planetary?.cutOff(side),
+      Last_Stand: !!shooter.finalStand
     };
-    this.plans.set(side, plan);
-    const free = new Set(teams);
-    const assign = (post, role) => {
-      let chosen = null;
-      let best = Infinity;
-      for (const team of free) {
-        if (!shooter.canGo(team, post)) continue;
-        const cost = distance(team.lead, post) - (team.post === post ? 240 : 0) -
-          (role === 'defend' && team === previous?.reserve ? 350 : 0);
-        if (cost < best) {
-          chosen = team;
-          best = cost;
-        }
-      }
-      if (!chosen) return null;
-      shooter.task(chosen, role, post, null);
-      free.delete(chosen);
-      return chosen;
-    };
-
-    // Rescue a contested deployment point before dividing the remaining teams.
-    for (const entry of defending) {
-      if (!entry.pressure && !entry.contested) continue;
-      const crisis = entry.last && (entry.contested || entry.pressure >= 4);
-      const budget = crisis || !primary || (entry.contested && !urgent) ? free.size : Math.max(0, free.size - 1);
-      const request = 1 + Math.floor(entry.pressure / 4) + Number(entry.contested) + Number(crisis);
-      for (let i = 0; i < Math.min(request, budget); i++) if (!assign(entry.post, 'defend')) break;
-    }
-    if (reserve && free.size > 1) plan.reserve = assign(defending[0].post, 'defend');
-    if (regroup && defending.length && free.size > 2) assign(defending[0].post, 'defend');
-    if (free.size >= 3) this.hunt(free, contacts);
-
-    // Keep a main effort together and use the spare squads for a second
-    // objective. Late in the match commit the reserve to the main objective.
-    if (primary) {
-      const count = urgent ? free.size : Math.min(free.size, Math.max(2, Math.ceil(free.size * 0.6)));
-      for (let i = 0; i < count; i++) if (!assign(primary, 'attack')) break;
-      const secondary = attacking.find(candidate => candidate.post !== primary && candidate.post !== plan.avoid);
-      if (secondary) {
-        while (free.size) if (!assign(secondary.post, 'attack')) break;
-      }
-    }
-    for (const team of free) {
-      const target = attacking.find(entry => shooter.canGo(team, entry.post) && entry.post !== plan.avoid);
-      const guard = defending.find(entry => shooter.canGo(team, entry.post));
-      if (target) shooter.task(team, 'attack', target.post, null);
-      else if (guard && !shooter.finalStand) shooter.task(team, 'defend', guard.post, null);
-      else shooter.task(team, 'push', null, null);
-    }
   }
 
-  chooseAttack(candidates, previous, now) {
-    const current = candidates.find(entry => entry.post === previous?.primary);
-    if (current && candidates.length > 1 && now - previous.since >= 12 && current.losses >= 3) {
-      previous.avoid = current.post;
-      previous.avoidUntil = now + 18;
-    }
-    if (previous && (previous.avoidUntil <= now || candidates.length <= 1)) previous.avoid = null;
-    const rank = entry => entry.score + (entry === current ? 1.5 : 0) - (entry.post === previous?.avoid ? 100 : 0);
-    candidates.sort((first, second) => rank(second) - rank(first));
-    return candidates[0]?.post || null;
+  // An order of the script (scriptorders.js), by the numbers it was told. A squad that is gone needs none.
+  order(squad, role, place) {
+    const team = this.told.teams.get(squad);
+    if (!team) return;
+    const post = role === 'attack' || role === 'defend' ? this.told.posts.get(place) : null;
+    const prey = role === 'hunt' ? this.told.contacts[place - 1] : null;
+    if (role !== 'push' && !post && !prey) throw new Error('no such ' + (role === 'hunt' ? 'contact' : 'point'));
+    this.shooter.task(team, role, post, prey);
   }
 
-  hunt(free, contacts) {
-    const armor = contacts.filter(contact => !contact.foot && (contact.kind === 'VEHICLE' || contact.kind === 'AIR'));
-    if (!armor.length) return;
-    let hunter = null;
-    let best = 0;
-    for (const team of free) {
-      const count = team.mates.filter(member => this.shooter.antiArmor(member)).length;
-      if (count > best || (count === best && count && team.role === 'hunt')) {
-        hunter = team;
-        best = count;
-      }
-    }
-    if (!hunter) return;
-    const prey = armor.reduce((first, second) => distance(first, hunter.lead) < distance(second, hunter.lead) ? first : second);
-    this.shooter.task(hunter, 'hunt', null, prey);
-    free.delete(hunter);
+  rally(side, place) {
+    this.priority.set(side, this.told.posts.get(place));
   }
 
   spawnPoint(side, sources) {
-    const objective = this.plans.get(side)?.priority;
+    const objective = this.priority.get(side);
     if (!objective) return sources[Math.floor(Math.random() * sources.length)];
     return sources.reduce((first, second) => distance(first, objective) <= distance(second, objective) ? first : second);
   }
@@ -212,7 +147,7 @@ export class GroundCommand {
         const kept = old?.post === team.post && old.teams.includes(team);
         const separation = distance(team.lead, vehicle);
         if (separation > (kept ? 900 : 600)) continue;
-        const priority = this.plans.get(team.side).priority === team.post;
+        const priority = this.priority.get(team.side) === team.post;
         const cost = separation - (kept ? 450 : 0) - (priority ? 180 : 0);
         if (cost < best) {
           chosen = team;

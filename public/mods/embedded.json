@@ -8,8 +8,10 @@
     "order": 1,
     "files": [
       "Data/Scripts/Modes/Battlefront.lua",
+      "Data/Scripts/Modes/Battlefront_Fleet.lua",
       "Data/Scripts/Modes/Battlefront_Land.lua",
       "Data/Scripts/Modes/Battlefront_Space.lua",
+      "Data/Scripts/Modes/Battlefront_Squads.lua",
       "Data/Scripts/Modes/Battlefront_Units.lua",
       "Data/XML/Modes/Battlefront.xml",
       "modinfo.json"

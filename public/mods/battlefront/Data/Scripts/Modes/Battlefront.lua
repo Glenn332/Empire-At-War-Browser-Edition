@@ -1,17 +1,20 @@
 -- Battlefront: you fight as one soldier or pilot of a battle.
 --
 -- The game runs the units, the controls and the drawing. This script holds the rules of the reinforcements: how many a
--- team starts with, what costs them and when a team is beaten. Land and space have rules of their own, and so has the
--- choice of units (Battlefront_Units).
+-- team starts with, what costs them and when a team is beaten. Land and space have rules of their own, and so have
+-- the choice of units (Battlefront_Units) and the orders of the AI (Battlefront_Squads, Battlefront_Fleet).
 
 require("Modes/Battlefront_Land")
 require("Modes/Battlefront_Space")
 require("Modes/Battlefront_Units")
+require("Modes/Battlefront_Squads")
+require("Modes/Battlefront_Fleet")
 
 function Definitions()
 	ServiceRate = 1
 	Next_Drain = 0
 	Out_Since = {}
+	Plans = {}
 end
 
 -- One player of every team that is still in the battle. A team shares its reinforcements.
