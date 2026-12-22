@@ -82,6 +82,8 @@ import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
 import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
+import { showModeHud } from './modehud.js';
+import { showModeScreen } from './modescreens.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
 import { GalacticScreenText } from './galacticscreentext.js';
@@ -295,7 +297,7 @@ export class GalacticGame {
     this.unsubscribeLanguage?.();
     this.speechStoryDone?.();
     for (const off of this.offGalaxyEvents || []) off();
-    for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText]) {
+    for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText, this.modeDisplay, this.modeScreens]) {
       try {
         part?.dispose?.();
       } catch (e) {
@@ -581,6 +583,7 @@ export class GalacticGame {
     this.pendingBattle = new PendingBattle(this);
     this.autosave = new GalacticAutosave(this);
     for (const p of hs?.autoresolveLocked || []) this.pendingBattle.disable(p, true);
+    this.story?.mods?.begin();
     // a campaign started from the mission list begins at that mission's own way in
     if (!replica && !this.setup.restore && this.setup.storyMission) await startAtMission(this, this.setup.storyMission);
     if (!replica && this.setup.restore) restoreMissionCounters(this.story);
@@ -673,6 +676,8 @@ export class GalacticGame {
     this.ai?.dispose();
     this.storyDialog?.dispose();
     this.galacticLog?.dispose();
+    this.modeDisplay?.dispose();
+    this.modeScreens?.dispose();
     this.pointers?.set(null);
     this.audio?.speech?.clear(false);
     this.movies?.dispose();
@@ -1064,9 +1069,19 @@ export class GalacticGame {
       }
     });
   }
-  message(text) {
-    if (this.galacticLog) this.galacticLog.message(text);
+  message(text, options) {
+    if (this.galacticLog) this.galacticLog.message(text, options);
     else console.info('[galaxy]', text);
+  }
+  // What the galaxy scripts of mods show, and what the player does with it (galaxyscripts.js).
+  modeHud(elements) {
+    showModeHud(this, elements);
+  }
+  modeScreen(mode, id, data) {
+    showModeScreen(this, mode, id, data);
+  }
+  modeInput(mode, number, values) {
+    this.story?.mods?.input(mode, number, values);
   }
   showScreenText(request) {
     this.screenText?.show(request);
@@ -4405,6 +4420,7 @@ export class GalacticGame {
       }
       if (!at || v.pull === v.pullTo) v.anchor = null;
     }
+    this.modeDisplay?.frame();
     if (this.pendingLinkedTactical && !this.battle?.linked && !this.setup.net) {
       const request = this.pendingLinkedTactical;
       this.pendingBattle?.replaceConflict(request);
@@ -4449,6 +4465,7 @@ export class GalacticGame {
     if (running) {
       if (!this.battle && !this.net) {
         this.simulate(real * this.rate);
+        this.story?.mods?.deliver();
         if (this.over) return;
         this.autosave?.step(real);
       }
@@ -4725,6 +4742,12 @@ export class GalacticGame {
                 done.record ? this.story.object(done.record, planet, done.owner) : this.story.type(done.type)
               );
               constructStory(this.story, done.type, done.owner, planet);
+              this.story.mods?.tell(
+                'On_Unit_Built',
+                done.record ? this.story.object(done.record, planet, done.owner) : this.story.type(done.type),
+                this.story.player(done.owner),
+                this.story.planet(planet)
+              );
             }
           for (const done of completed) this.battles.dirty.add(done.planet);
         }

@@ -1,5 +1,5 @@
 // What mods add to battles: game modes in Data/XML/Modes/*.xml, which the player chooses, and mod scripts in
-// Data/XML/ModScripts/*.xml, which run in every battle while the mod is on. Both can have Tweaks pages. Every file in the
+// Data/XML/ModScripts/*.xml, which run in every battle and on the galaxy map while the mod is on. Both can have Tweaks pages. Every file in the
 // folders is read, so two mods need no shared list. The rules are Lua scripts (see modehost.js).
 import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
@@ -93,10 +93,11 @@ function readOwnMenu(node) {
 }
 
 // What a game mode and a mod script have in common.
+const scriptPath = text => (text || '').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase();
 const readScripted = (node, id) => ({
   id,
   name: plain(node.val('Text')) || node.attrs.Name.replace(/_/g, ' '),
-  script: node.val('Lua_Script').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
+  script: scriptPath(node.val('Lua_Script')),
   battles: words(node.val('Battles', 'Space Land')),
   pages: node.all('Tweaks_Page').map(page => readPage(page, id))
 });
@@ -127,6 +128,8 @@ export function readModScripts(text) {
   if (!root) return [];
   return root.all('Mod_Script').filter(node => node.attrs.Name).map(node => ({
     ...readScripted(node, SCRIPT_ID + node.attrs.Name.toUpperCase()),
+    // the script for the galaxy map (galaxyscripts.js)
+    galaxy: scriptPath(node.val('Galaxy_Script')),
     always: true
   }));
 }
@@ -226,6 +229,9 @@ export async function addModScripts(setup, battle) {
   const running = (await modScripts()).filter(entry => entry.script && entry.battles.includes(battle) && switchedOn(entry));
   if (running.length) setup.modScripts = running.map(modeSetup);
 }
+
+// The mod scripts for the galaxy map.
+export const galaxyScripts = async () => (await modScripts()).filter(entry => entry.galaxy && switchedOn(entry));
 
 // The Tweaks pages of the modes and mod scripts that are on, as the Tweaks screen lays them out.
 export async function modeTweakPages() {

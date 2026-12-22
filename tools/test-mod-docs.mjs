@@ -25,13 +25,21 @@ const functionsOf = object => Object.keys(object).filter(name => !name.startsWit
 const TAG_OF = { '': {}, Fronts: { fronts: true }, Direct_Control: { control: true }, Edits_Battle: { edits: true } };
 
 const documented = new Map();
-for (const object of docs.OBJECTS) {
+// the galaxy map has an object of its own in place of Battle
+const galaxyObject = docs.OBJECTS.find(object => object.name === 'Galaxy');
+const { GalaxyScripts } = await import('../public/js/game/galaxyscripts.js');
+const galaxy = new GalaxyScripts({ game: {}, absent: () => undefined });
+same(galaxyObject.rows.map(nameOf), functionsOf(galaxy.galaxy(inst)), 'Galaxy');
+const shownThere = Object.keys(galaxy.display.objects(inst));
+same(shownThere, ['HUD', 'Screen'], 'the other objects of the galaxy map');
+for (const object of docs.OBJECTS.filter(object => object !== galaxyObject)) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
   for (const row of object.rows) assert.equal(typeof real[nameOf(row)], 'function', `${object.name}.${nameOf(row)} exists`);
   documented.set(object.name, [...(documented.get(object.name) || []), ...object.rows.map(nameOf)]);
 }
+const everywhere = [...documented, ['Galaxy', galaxyObject.rows.map(nameOf)]];
 const everything = objectsWith({ control: true, fronts: true, edits: true });
 same(documented.keys(), Object.keys(everything), 'the Lua objects');
 for (const [name, functions] of documented) {
@@ -45,8 +53,13 @@ for (const row of docs.UNIT_FUNCTIONS) assert(nameOf(row) in unit, 'unit.' + nam
 const scripts = source('scripts.js');
 for (const row of docs.GAME_FUNCTIONS) assert(new RegExp(`vm\\.global\\(\\s*'${nameOf(row)}'`).test(scripts), nameOf(row));
 
+const story = source('galacticstory.js');
+for (const row of docs.GALAXY_FUNCTIONS) assert(new RegExp(`vm\\.global\\(\\s*'${nameOf(row).split('.')[0]}'`).test(story), nameOf(row));
+const planetPart = story.slice(story.indexOf('  planet(p) {'), story.indexOf('  firstStoryObject('));
+for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(row)}: `), 'planet.' + nameOf(row));
+
 // ---- what the game calls ----
-const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js'].map(source).join('\n');
+const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
   ['Definitions', ...found(callers, /'(On_[A-Z]\w+)'/g)],
@@ -93,7 +106,7 @@ const keysOf = name => found(drawer.match(new RegExp(`const ${name} = \\{([^}]*)
 same(stylesOf('Text'), [...keysOf('textClass'), 'plain', 'bold'], 'the styles of a text');
 same(stylesOf('Button'), keysOf('buttonClass'), 'the styles of a button');
 const hud = docs.OBJECTS.find(object => object.name === 'HUD').fields.rows.map(([code]) => code.split(' ')[0]);
-same(hud, found(source('modehost.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
+same(hud, found(source('scriptdisplay.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
 
 // ---- the examples ----
 const example = file => here('../public/example-mods/' + file);
@@ -107,15 +120,15 @@ same(
 );
 const html = readFileSync(here('../public/mod-docs.html'), 'utf8');
 const shownFiles = found(html, /data-example="([^"]+)"/g);
-for (const file of exampleFiles) assert(shownFiles.includes(file) || file === 'hold_the_centre/modinfo.json', 'the guide shows ' + file);
+for (const file of exampleFiles) assert(shownFiles.includes(file) || (file.endsWith('/modinfo.json') && file !== 'kill_counter/modinfo.json'), 'the guide shows ' + file);
 for (const file of shownFiles) assert(exampleFiles.includes(file), file);
 const ids = new Set([...found(html, /\bid="([^"]+)"/g)]);
 for (const target of found(html, /href="#([^"]+)"/g)) assert(ids.has(target), '#' + target);
 assert(readFileSync(here('../public/index.html'), 'utf8').includes('href="mod-docs.html"'));
 // every function the page names in its running text and its code is documented
-const known = new Set([...documented].flatMap(([name, functions]) => functions.map(each => `${name}.${each}`)));
+const known = new Set(everywhere.flatMap(([name, functions]) => functions.map(each => `${name}.${each}`)));
 const texts = html + JSON.stringify(docs) + exampleFiles.map(file => readFileSync(example(file), 'utf8')).join('\n');
-for (const call of found(texts, new RegExp(`\\b((?:${[...documented.keys()].join('|')})\\.[A-Z][A-Za-z_]+)\\b`, 'g'))) assert(known.has(call), call);
+for (const call of found(texts, new RegExp(`\\b((?:${everywhere.map(([name]) => name).join('|')})\\.[A-Z][A-Za-z_]+)\\b`, 'g'))) assert(known.has(call), call);
 
 // the pieces of code run: a script of each in the place of the mode's own
 const shown = new Map();

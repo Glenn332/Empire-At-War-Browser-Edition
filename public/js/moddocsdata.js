@@ -10,6 +10,12 @@ export const EXAMPLES = [
     files: ['modinfo.json', 'Data/XML/ModScripts/Kill_Counter.xml', 'Data/Scripts/Mods/Kill_Counter.lua']
   },
   {
+    name: 'Spoils of War',
+    summary: 'The mod for Galactic Conquest of the guide.',
+    folder: 'spoils_of_war',
+    files: ['modinfo.json', 'Data/XML/ModScripts/Spoils_Of_War.xml', 'Data/Scripts/Mods/Spoils_Of_War.lua']
+  },
+  {
     name: 'Hold the Centre',
     summary: 'The game mode of the guide.',
     folder: 'hold_the_centre',
@@ -22,12 +28,13 @@ export const EXAMPLES = [
 export const TAGS = [
   {
     name: 'Mod_Script',
-    intro: 'A script that runs in every single-player battle while your mod is on. The files go in `Data/XML/ModScripts`. Each holds a `<Mod_Scripts>` list with one or more of them.',
+    intro: 'Scripts that run while your mod is on: one in every single-player battle, one on the map of Galactic Conquest, or both. The files go in `Data/XML/ModScripts`. Each holds a `<Mod_Scripts>` list with one or more of them.',
     rows: [
       ['Name="Kill_Counter"', 'The name the game knows it by. Use one that no other mod has.'],
       ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
-      ['<Lua_Script>', 'The script, from `Data/Scripts` and without `.lua`: `Mods/Kill_Counter`. An entry without a script only adds Tweaks pages.'],
-      ['<Battles>', '`Space`, `Land` or `Space Land`: the battles the script runs in. Both when left out.'],
+      ['<Lua_Script>', 'The script for battles, from `Data/Scripts` and without `.lua`: `Mods/Kill_Counter`. An entry without scripts only adds Tweaks pages.'],
+      ['<Galaxy_Script>', 'The script for the galaxy map, written the same way: `Mods/Spoils_Of_War`.'],
+      ['<Battles>', '`Space`, `Land` or `Space Land`: the battles `<Lua_Script>` runs in. Both when left out.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mod script can have several.']
     ]
   },
@@ -60,7 +67,7 @@ export const TAGS = [
   },
   {
     name: 'Setting',
-    intro: 'One row of a Tweaks page. The script reads its value with `Battle.Get_Setting`.',
+    intro: 'One row of a Tweaks page. The script reads its value with `Battle.Get_Setting`, or `Galaxy.Get_Setting` on the galaxy map.',
     rows: [
       ['Name="Target"', 'The name the script uses.'],
       ['Label="Seconds to hold"', 'The text of the row.'],
@@ -102,7 +109,7 @@ export const TAGS = [
 
 export const CALLBACKS = [
   {
-    title: 'Every script',
+    title: 'In a battle',
     rows: [
       ['Definitions()', 'Called first. Set `ServiceRate` here: the seconds between two calls of `On_Update` (0.1 when you leave it out). Also give your own values their start.'],
       ['On_Battle_Start()', 'The battle begins.'],
@@ -111,6 +118,21 @@ export const CALLBACKS = [
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
       ['On_Battle_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
       ['On_Battle_End()', 'The battle is over.']
+    ]
+  },
+  {
+    title: 'On the galaxy map',
+    rows: [
+      ['Definitions()', 'Called first, as in a battle. `ServiceRate` is 1 when you leave it out.'],
+      ['On_Galaxy_Start()', 'A conquest begins, or your mod is new to a saved one.'],
+      ['On_Galaxy_Loaded()', 'The map is back: a saved conquest was loaded, or a battle is over. Your values and HUD are back. Show your screens again here.'],
+      ['On_Update(elapsed)', 'Called again and again while time runs on the map. `elapsed` is the time in seconds since the last call.'],
+      ['On_New_Cycle(cycle)', 'A new cycle began, and everyone has been paid their income.'],
+      ['On_Planet_Captured(planet, player, former)', 'A planet has a new owner. `former` is the player that had it.'],
+      ['On_Battle_Decided(planet, winner, loser, front)', 'A battle was fought or resolved. `front` is "Space" or "Land".'],
+      ['On_Fleet_Arrived(planet, player, units)', 'A fleet reached a planet. `units` is a list.'],
+      ['On_Unit_Built(what, player, planet)', 'A planet finished building something. `what` is a unit or building. For an upgrade or a base level it is a type.'],
+      ['On_Unit_Killed(unit, killer, planet)', 'A unit was lost. `killer` is a player, or nil.']
     ]
   },
   {
@@ -160,6 +182,23 @@ export const CALLBACKS = [
 
 export const OBJECTS = [
   {
+    name: 'Galaxy',
+    needs: 'Galaxy_Script',
+    intro: 'The conquest and its map. This object is only there on the galaxy map, where it takes the place of `Battle`.',
+    rows: [
+      ['Get_Name()', 'The name of your mod script.'],
+      ['Get_Setting(name)', 'The value of one of your settings. It is always what the player has now.'],
+      ['Get_Time()', 'Seconds the conquest has run. It stops while the map is paused.'],
+      ['Get_Cycle()', 'The number of the cycle, as shown on the screen.'],
+      ['Get_Players()', 'The players in this conquest.'],
+      ['Get_Planets(player)', 'The planets of a player, or all of them.'],
+      ['Get_Planet_Name(planet)', 'The name players read, in their language.'],
+      ['Get_Units(planet, player)', 'The units and buildings at a planet, in orbit and on the surface. Leave the player out for everyone\'s.'],
+      ['Get_Income(what)', 'The income of a player or a planet each cycle.'],
+      ['Message(text, player, good)', 'A line of text for everyone, or for one player. `good` (true or false) colours it as good or bad news.']
+    ]
+  },
+  {
     name: 'Battle',
     needs: '',
     intro: 'The battle and its rules.',
@@ -182,11 +221,11 @@ export const OBJECTS = [
   {
     name: 'HUD',
     needs: '',
-    intro: 'Texts, bars and marks over the battle. Each has an id. Use the same id again to change it. A mode can show up to 200 of them.',
+    intro: 'Texts, bars and marks over the battle or the galaxy map. Each has an id. Use the same id again to change it. A script can show up to 200 of them.',
     rows: [
       ['Text(id, text, x, y, options)', 'A text on the screen. `x` and `y` run from 0 (left, top) to 1 (right, bottom).'],
       ['Bar(id, fraction, x, y, options)', 'A bar, filled from 0 to 1.'],
-      ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit.'],
+      ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit. On the galaxy map it can be a planet.'],
       ['Remove(id)', 'Takes one element away.'],
       ['Clear()', 'Takes everything away.']
     ],
@@ -438,6 +477,21 @@ export const GAME_FUNCTIONS = [
   ['GameRandom(low, high)', 'A whole random number. `GameRandom.Get_Float()` gives one between 0 and 1.'],
   ['Add_Radar_Blip(position, name)', 'A mark on the radar. `Remove_Radar_Blip(name)` takes it away.']
 ];
+export const GALAXY_FUNCTIONS = [
+  ['FindPlanet(name)', 'A planet by its XML name. `FindPlanet.Get_All_Planets()` gives them all.'],
+  ['Spawn_Unit(type, planet, player)', 'Places a unit at a planet and returns a list with it.'],
+  ['Find_All_Objects_Of_Type(what)', 'All units of a type, or of a player.'],
+  ['Story_Event(name)', 'Sends a word to the XML story plots. An event of the type `STORY_AI_NOTIFICATION` waits for it.'],
+  ['GlobalValue.Set(name, value)', 'Keeps a number, text or true or false that battle scripts read with `GlobalValue.Get(name)`. What a battle sets comes back to the map.']
+];
+export const PLANET_FUNCTIONS = [
+  ['Get_Owner()', 'Its player. A planet nobody holds belongs to the neutral player.'],
+  ['Get_Type()', 'Its type. `Get_Type().Get_Name()` is the XML name in capitals.'],
+  ['Get_Starbase_Level()', 'The level of the space station, 0 without one.'],
+  ['Get_Groundbase_Level()', 'The level of the base on the surface.'],
+  ['Get_Distance(planet)', 'The distance to another planet.'],
+  ['Change_Owner(player)', 'Gives the planet to a player.']
+];
 export const PLAYER_FUNCTIONS = [
   ['Get_ID()', 'A number for this player, useful as a key in your own tables.'],
   ['Get_Faction_Name()', 'The name of its faction in capitals.'],
@@ -445,7 +499,8 @@ export const PLAYER_FUNCTIONS = [
   ['Is_Ally(player)', 'Whether both are on the same team.'],
   ['Is_Enemy(player)', 'Whether they are on different teams.'],
   ['Get_Credits()', 'Its credits.'],
-  ['Give_Money(amount)', 'Gives credits. A negative amount takes them.']
+  ['Give_Money(amount)', 'Gives credits. A negative amount takes them.'],
+  ['Get_Tech_Level()', 'Its tech level.']
 ];
 export const UNIT_FUNCTIONS = [
   ['Is_Valid()', 'Whether the object can still be used.'],

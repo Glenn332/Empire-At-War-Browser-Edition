@@ -53,7 +53,9 @@ function objects() {
 
 function gameFunctions() {
   return [
-    block('', 'Anywhere', entries(docs.GAME_FUNCTIONS)),
+    block('', 'In a battle', entries(docs.GAME_FUNCTIONS)),
+    block('', 'On the galaxy map', entries(docs.GALAXY_FUNCTIONS)),
+    block('', 'A planet', entries(docs.PLANET_FUNCTIONS, 'planet.')),
     block('', 'A player', entries(docs.PLAYER_FUNCTIONS, 'player.')),
     block('', 'A unit', entries(docs.UNIT_FUNCTIONS, 'unit.'))
   ];

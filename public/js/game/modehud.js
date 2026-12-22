@@ -1,5 +1,5 @@
-// Draws what a game mode's Lua script put on the screen: texts, bars and marks on the battlefield. The script only says
-// what should be there and when it changes (HUD.Text, HUD.Bar, HUD.Marker in modehost.js), so a frame costs no Lua; the
+// Draws what the Lua script of a mod put on the screen: texts, bars and marks on the battlefield or the galaxy map. The script only says
+// what should be there and when it changes (HUD.Text, HUD.Bar, HUD.Marker in scriptdisplay.js), so a frame costs no Lua; the
 // page moves the battlefield marks with the camera.
 import * as THREE from 'three';
 
@@ -23,6 +23,7 @@ class ModeDisplay {
   }
 
   get viewer() {
+    if (this.game.galactic) return String(this.game.me || '').toUpperCase();
     return this.game.land ? this.game.me : (this.game.human?.id ?? this.game.world.viewer?.id);
   }
 

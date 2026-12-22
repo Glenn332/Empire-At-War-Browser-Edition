@@ -9,14 +9,11 @@ import { boardingObject, consolesFrom, hangarsObject, mixFrom } from './hangarsc
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, modScripts, settingsOf } from './gamemodes.js';
 import { ordersObject } from './scriptorders.js';
-import { ScreenBook } from './modescreendata.js';
+import { asNumber, ScriptDisplay } from './scriptdisplay.js';
 import { beatTeam, forceRulesOf, reinforcementsObject } from './reinforcements.js';
 
 const SLOWEST_SERVICE = 0.1;
-const HUD_LIMIT = 200;
 const SIZES = { FIGHTER: 'Fighter', CORVETTE: 'Corvette', FRIGATE: 'Frigate', CAPITAL: 'Capital', SUPER: 'Super_Capital' };
-const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
-const rounded = value => Math.round(value * 1000) / 1000;
 
 export class ModeHost {
   static async create(scripts, setup) {
@@ -39,8 +36,11 @@ export class ModeHost {
   constructor(scripts) {
     this.scripts = scripts;
     this.running = [];
-    this.hudChanged = false;
-    this.screensChanged = new Map();
+    this.display = new ScriptDisplay({
+      at: where => scripts.at(where),
+      playerId: player => player?.__player?.id,
+      absent: kind => scripts.absent(kind)
+    });
     this.props = new WeakMap();
     this.ended = false;
     this.told = false;
@@ -58,8 +58,7 @@ export class ModeHost {
     return {
       mode,
       settings: { ...defaults, ...settings },
-      hud: new Map(),
-      screens: new ScreenBook(),
+      ...ScriptDisplay.fields(),
       global: true,
       e: null,
       name: (mode.always ? 'Mod script ' : 'Mode ') + mode.name,
@@ -288,52 +287,16 @@ export class ModeHost {
 
   // Sends the page what changed on the screen.
   flush() {
-    const { game } = this.scripts;
-    if (this.hudChanged) {
-      this.hudChanged = false;
-      const elements = this.running.flatMap(inst => [...inst.hud.values()]),
-        screens = screensOf(this.scripts);
+    this.display.flush(this.scripts.game, this.running, elements => {
+      const screens = screensOf(this.scripts);
       if (screens) screens.hud = elements;
-      game.modeHud?.(elements);
-    }
-    if (!this.screensChanged.size) return;
-    const changed = [...this.screensChanged.values()];
-    this.screensChanged.clear();
-    for (const { mode, id, data } of changed) game.modeScreen?.(mode, id, data);
-  }
-
-  showScreen(inst, id, table) {
-    const data = table ? inst.screens.read(id, table) : null;
-    if (!table) inst.screens.drop(id);
-    this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data });
-  }
-
-  // Two scripts may use the same id, so each element carries the script it belongs to.
-  put(inst, described) {
-    const element = { ...described, owner: inst.mode.id };
-    const key = element.kind + ':' + element.id,
-      before = inst.hud.get(key);
-    if (!before && inst.hud.size >= HUD_LIMIT) return;
-    if (before && Object.keys(element).every(field => before[field] === element[field]) && Object.keys(before).length === Object.keys(element).length) return;
-    inst.hud.set(key, element);
-    this.hudChanged = true;
+    });
   }
 
   // The values every mode script finds next to the battle's own Lua functions.
   values(inst) {
     const scripts = this.scripts;
     const playerOf = wrapped => wrapped?.__player;
-    const look = options => {
-      const extra = {};
-      if (options && typeof options === 'object') {
-        if (typeof options.Color === 'string' && /^#[0-9a-f]{6}$/i.test(options.Color)) extra.color = options.Color;
-        if (options.Size !== undefined) extra.size = Math.min(8, Math.max(0.5, asNumber(options.Size, 1)));
-        if (options.Width !== undefined) extra.width = Math.min(1, Math.max(0.01, asNumber(options.Width, 0.2)));
-        if (/^(left|center|right)$/i.test(options.Align || '')) extra.align = options.Align.toLowerCase();
-        if (playerOf(options.Player)) extra.player = playerOf(options.Player).id;
-      }
-      return extra;
-    };
     const Battle = {
       __wrap: true,
       __name: 'Battle',
@@ -363,38 +326,7 @@ export class ModeHost {
       End_Battle: player => this.endBattle(playerOf(player)),
       __missing: scripts.absent('Battle')
     };
-    const HUD = {
-      __wrap: true,
-      __name: 'HUD',
-      Text: (id, text, x, y, options) =>
-        this.put(inst, { kind: 'text', id: String(id), text: String(text ?? ''), x: rounded(asNumber(x)), y: rounded(asNumber(y)), ...look(options) }),
-      Bar: (id, fraction, x, y, options) =>
-        this.put(inst, { kind: 'bar', id: String(id), value: rounded(Math.min(1, Math.max(0, asNumber(fraction)))), x: rounded(asNumber(x)), y: rounded(asNumber(y)), ...look(options) }),
-      Marker: (id, text, where, options) => {
-        const at = scripts.at(where);
-        if (at) this.put(inst, { kind: 'marker', id: String(id), text: String(text ?? ''), x: rounded(at.x), y: rounded(at.y), z: rounded(at.z || 0), ...look(options) });
-      },
-      Remove: id => {
-        for (const kind of ['text', 'bar', 'marker']) if (inst.hud.delete(kind + ':' + id)) this.hudChanged = true;
-      },
-      Clear: () => {
-        if (inst.hud.size) this.hudChanged = true;
-        inst.hud.clear();
-      },
-      ...(inst.mode.control ? controlHudFunctions(scripts) : {}),
-      __missing: scripts.absent('HUD')
-    };
-    const Screen = {
-      __wrap: true,
-      __name: 'Screen',
-      Show: (id, table) => {
-        if (!table || typeof table !== 'object') throw new Error('Screen.Show needs a name and a table');
-        this.showScreen(inst, String(id), table);
-      },
-      Hide: id => this.showScreen(inst, String(id), null),
-      __missing: scripts.absent('Screen')
-    };
-    return { Battle, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Battle, ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {
@@ -461,8 +393,7 @@ export class ModeHost {
     // The mod is off or gone since the save. What its script kept has to load into something, which is then let go.
     if (!inst) return { ...this.instance({ id: saved.id, name: saved.id, always: true }, {}), standIn: true };
     inst.last = saved.last;
-    inst.hud = new Map(saved.hud.map(element => [element.kind + ':' + element.id, element]));
-    this.hudChanged = true;
+    this.display.restore(inst, saved.hud);
     inst.loaded = !inst.mode.edits;
     return inst;
   }

@@ -351,6 +351,7 @@
           <li><b>Guide</b></li>
           <li><a href="#possible">What a mod can do</a></li>
           <li><a href="#start">Your first mod</a></li>
+          <li><a href="#galaxy">Add to Galactic Conquest</a></li>
           <li><a href="#mode">Add a game mode</a></li>
           <li><a href="#change">Change a shipped mod</a></li>
           <li><a href="#examples">Downloads</a></li>
@@ -381,13 +382,17 @@
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
             <li><b>React to a battle.</b> A script hears when a battle starts, a unit is built or lost, or a front is won.</li>
             <li>
+              <b>Add to Galactic Conquest.</b> A script on the galaxy map hears of captured planets, battles, arriving fleets and new cycles. It
+              can pay credits, place units, give planets away and let the player choose in a panel.
+            </li>
+            <li>
               <b>Change how a battle plays.</b> Who wins, which units are sent, what the AI does, and how a unit handles for the person in it.
             </li>
             <li><b>Place and edit units.</b> A script can place, move and change units and their XML values while the battle runs.</li>
           </ul>
           <p>
-            All but the first two are done by a Lua script, and your mod's XML names it. A <b>mod script</b> runs in every battle while the
-            mod is on. A <b>game mode</b> is a way to play that the player chooses for a battle. Placing and editing
+            All but the first two are done by a Lua script, and your mod's XML names it. A <b>mod script</b> runs in every battle or on the
+            galaxy map while the mod is on. A <b>game mode</b> is a way to play that the player chooses for a battle. Placing and editing
             units, and rules for battles fought as one of the units, need a game mode.
           </p>
         </section>
@@ -423,6 +428,25 @@
             An added folder is read again each time you launch, so after a change you only need to reload the game. If something does not work,
             open the browser's console with F12. It names the script, the function and the line of each script error.
           </p>
+        </section>
+
+        <section id="galaxy">
+          <h2>Add to Galactic Conquest</h2>
+          <p>
+            A mod script can also run on the galaxy map. In Spoils of War each planet you capture pays credits at once, or tribute every cycle
+            for as long as you hold it.
+          </p>
+          <p>
+            The XML names the script with <code>&lt;Galaxy_Script&gt;</code>. One <code>&lt;Mod_Script&gt;</code> can have this and a
+            <code>&lt;Lua_Script&gt;</code> for battles, and both read the same settings.
+          </p>
+          <p data-example="spoils_of_war/Data/XML/ModScripts/Spoils_Of_War.xml">Loading…</p>
+          <p>
+            The script uses <code>Galaxy</code> where a battle has <code>Battle</code>. The game calls <code>On_Planet_Captured</code> when a
+            planet changes hands and <code>On_New_Cycle</code> after each payday.
+          </p>
+          <p data-example="spoils_of_war/Data/Scripts/Mods/Spoils_Of_War.lua">Loading…</p>
+          <p>To play it, start or load a single-player Galactic Conquest and capture a planet.</p>
         </section>
 
         <section id="mode">
@@ -472,8 +496,8 @@
               rest of your mod works as before.
             </li>
             <li>
-              <b>Where it runs.</b> Mod scripts run in single-player battles: skirmishes and those of Galactic Conquest. They do not run on the
-              galaxy map. In a battle on land and in space at once, a script runs once for each. Game modes are for single-player skirmishes. A game mode with <code>&lt;Fronts&gt;</code> or
+              <b>Where it runs.</b> Mod scripts run in single-player battles: skirmishes and those of Galactic Conquest. A
+              <code>&lt;Galaxy_Script&gt;</code> runs on the map of a single-player conquest. In a battle on land and in space at once, a script runs once for each. Game modes are for single-player skirmishes. A game mode with <code>&lt;Fronts&gt;</code> or
               <code>&lt;Direct_Control&gt;</code> also works in Galactic Conquest and multiplayer.
             </li>
             <li>
@@ -485,6 +509,11 @@
               <b>Saved battles.</b> The values of your script and its HUD are saved with the battle. Screens are not, so show them again in
               <code>On_Battle_Loaded</code>. A saved battle runs the mod scripts that are on when you load it. One that is new to it starts with
               <code>On_Battle_Start</code>.
+            </li>
+            <li>
+              <b>Saved conquests.</b> A galaxy script is saved with the conquest in the same way. The game also saves the map for each battle and
+              loads it afterwards, so <code>On_Galaxy_Loaded</code> is called after every battle. If the player removes your mod, the conquest
+              goes on without it.
             </li>
             <li>
               <b>Speed.</b> Call <code>On_Update</code> only as often as you need; once a second is enough for most rules. Avoid comparing every
@@ -517,15 +546,15 @@
         <section id="objects" class="reference">
           <h2>Lua objects</h2>
           <p>
-            <code>Battle</code>, <code>HUD</code> and <code>Screen</code> are there for every script. The others need a tag in the XML, named beside
-            them.
+            <code>Battle</code>, <code>HUD</code> and <code>Screen</code> are there for every script in a battle, and <code>Galaxy</code>,
+            <code>HUD</code> and <code>Screen</code> on the galaxy map. The others need a tag in the XML, named beside them.
           </p>
         </section>
         <section id="gameFunctions" class="reference">
           <h2>The original's functions</h2>
           <p>
-            Your script can use the functions the original has for its battle scripts. These are the ones you need most. A position can
-            also be a unit.
+            Your script can use the functions the original has for its own scripts. These are the ones you need most. A position can also be
+            a unit.
           </p>
         </section>
         <section id="screens" class="reference">

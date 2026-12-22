@@ -1,0 +1,228 @@
+// Runs the scripts mods have for the galaxy map (<Galaxy_Script> in Data/XML/ModScripts) in a single-player conquest,
+// beside the campaign's story scripts: the same Lua and the same functions, with the objects Galaxy, HUD and Screen
+// added. What a script keeps is saved apart from the story, so a mod that is gone or broken never stops the campaign.
+import { galaxyScripts, modeSetup, settingsOf } from './gamemodes.js';
+import { cycleNumber, planetIncome, playerIncome } from './galacticeconomy.js';
+import { ScriptDisplay } from './scriptdisplay.js';
+import { fillInstance, writeInstance } from './galacticstorysave.js';
+import { db } from '../gamedata.js';
+
+const USUAL_SERVICE = 1;
+const SETTINGS_REFRESH_MS = 500;
+const GOOD = [0, 193, 91],
+  BAD = [255, 80, 60];
+const key = name => String(name || '').toUpperCase();
+
+export class GalaxyScripts {
+  // The scripts of the mods that are on, those of a save with what they kept. They hear of nothing before begin().
+  static async create(host, saved, modes) {
+    if (host.game.setup?.net) return null;
+    modes ||= await galaxyScripts();
+    if (!modes.length) return null;
+    // the save looks its scripts up here
+    const scripts = (host.mods = new GalaxyScripts(host));
+    for (const mode of modes) await scripts.add(mode, saved?.find(entry => entry.id === mode.id));
+    return scripts;
+  }
+
+  constructor(host) {
+    this.host = host;
+    this.running = [];
+    this.queue = [];
+    this.begun = false;
+    this.cycle = 0;
+    this.display = new ScriptDisplay({
+      at: where => this.place(where),
+      playerId: player => (player?.__faction ? key(player.__faction) : undefined),
+      absent: kind => host.absent(kind)
+    });
+  }
+
+  async add(mode, saved) {
+    const { host } = this,
+      inst = { ...host.newInstance(mode.galaxy), mode, elapsed: 0, loaded: false, settingsAt: -Infinity, ...ScriptDisplay.fields() };
+    inst.extraValues = { Galaxy: this.galaxy(inst), ...this.display.objects(inst) };
+    this.running.push(inst);
+    host.source(inst.key);
+    while (host.pending.size) await Promise.all([...host.pending.values()]);
+    if (saved?.lua && this.restore(inst, saved)) return;
+    await host.warmInstance(inst);
+    if (inst.state !== 'run') return;
+    this.call(inst, 'Definitions');
+    const every = +host.vm.read(inst.env, 'ServiceRate');
+    inst.rate = every > 0 ? every : USUAL_SERVICE;
+  }
+
+  restore(inst, saved) {
+    const { host } = this;
+    try {
+      inst.state = saved.inst.state;
+      inst.rate = saved.inst.rate;
+      inst.elapsed = saved.elapsed;
+      if (saved.inst.env !== null) inst.env = host.environment(inst);
+      fillInstance(host.persist, host.persist.restore(saved.lua), saved.inst, inst);
+      inst.initialized = true;
+      inst.loaded = true;
+      this.display.restore(inst, saved.hud);
+      return true;
+    } catch (error) {
+      this.failed(inst, 'its save', error.message);
+      host.drop(inst);
+      Object.assign(inst, host.newInstance(inst.mode.galaxy));
+      return false;
+    }
+  }
+
+  // What the scripts keep, one piece for each.
+  save() {
+    const { persist } = this.host;
+    return this.running.map(inst => {
+      try {
+        const session = persist.begin(),
+          written = writeInstance(session, persist, inst);
+        return { id: inst.mode.id, elapsed: inst.elapsed, hud: [...inst.hud.values()], inst: written, lua: session.end() };
+      } catch (error) {
+        this.failed(inst, 'saving', error.message);
+        return { id: inst.mode.id };
+      }
+    });
+  }
+
+  // The galaxy is ready for play.
+  begin() {
+    this.begun = true;
+    this.cycle = cycleNumber(this.host.game.galaxy);
+    for (const inst of this.running) this.call(inst, inst.loaded ? 'On_Galaxy_Loaded' : 'On_Galaxy_Start');
+    this.flush();
+  }
+
+  call(inst, name, ...args) {
+    return this.enter(inst, name, vm => vm.call(inst.env, name, ...args));
+  }
+
+  enter(inst, name, run) {
+    if (inst.state !== 'run') return;
+    const { host } = this,
+      before = host.current;
+    this.refreshSettings(inst);
+    host.current = inst;
+    try {
+      const result = run(host.vm);
+      if (result.error) this.failed(inst, name, result.error);
+    } finally {
+      host.current = before;
+    }
+  }
+
+  // The player can change a setting at any time in a conquest.
+  refreshSettings(inst) {
+    const now = performance.now();
+    if (now - inst.settingsAt < SETTINGS_REFRESH_MS) return;
+    inst.settingsAt = now;
+    const defaults = Object.fromEntries(settingsOf(inst.mode).map(setting => [setting.name, setting.initial]));
+    inst.settings = { ...defaults, ...modeSetup(inst.mode).settings };
+  }
+
+  failed(inst, name, error) {
+    this.host.errors.set('Mod script ' + inst.mode.name, `${name}: ${error}`);
+    console.warn(`Mod script ${inst.mode.name}, ${name}: ${error}`);
+  }
+
+  // Something happened on the map. The scripts hear of it once the step it happened in is over, so what they do in
+  // answer never changes fleets or planets the step still works on.
+  tell(name, ...args) {
+    if (this.begun) this.queue.push([name, args]);
+  }
+
+  deliver() {
+    if (!this.queue.length) return;
+    for (const [name, args] of this.queue.splice(0)) for (const inst of this.running) this.call(inst, name, ...args);
+    this.flush();
+  }
+
+  update(seconds) {
+    if (!this.begun) return;
+    this.deliver();
+    if (!(seconds > 0)) return;
+    const cycle = cycleNumber(this.host.game.galaxy);
+    if (cycle !== this.cycle) {
+      this.cycle = cycle;
+      this.tell('On_New_Cycle', cycle);
+      this.deliver();
+    }
+    for (const inst of this.running) {
+      if (inst.state !== 'run') continue;
+      inst.elapsed += seconds;
+      if (inst.elapsed + 1e-6 < inst.rate) continue;
+      const elapsed = inst.elapsed;
+      inst.elapsed = 0;
+      if (inst.thread || inst.threads.length) this.host.service(inst);
+      this.call(inst, 'On_Update', elapsed);
+    }
+    this.flush();
+  }
+
+  // The player used an element of a script's screen. A number the script has since replaced means nothing any more.
+  input(id, number, values) {
+    const inst = this.running.find(candidate => candidate.mode.id === id),
+      callback = inst?.screens.function(number);
+    if (!callback) return;
+    this.enter(inst, 'a function', vm => vm.callRef(callback, ...values));
+    this.flush();
+  }
+
+  flush() {
+    this.display.flush(this.host.game, this.running);
+  }
+
+  place(where) {
+    const planet = where?.__planet || where?.__object?.planet;
+    if (planet) return { x: planet.pos[0], y: planet.pos[1], z: planet.pos[2] };
+    return where?.__pos ? where : null;
+  }
+
+  units(planet, player) {
+    const owner = player?.__faction && key(player.__faction);
+    return this.host
+      .objects()
+      .filter(object => object.planet === planet && (!owner || key(object.owner) === owner))
+      .map(object => this.host.object(object));
+  }
+
+  income(of) {
+    const { galaxy } = this.host.game;
+    if (of?.__planet) return Math.round(planetIncome(galaxy, of.__planet));
+    const player = of?.__faction && galaxy.players.find(candidate => key(candidate.faction) === key(of.__faction));
+    return player ? Math.round(playerIncome(galaxy, player.faction)) : 0;
+  }
+
+  galaxy(inst) {
+    const { host } = this,
+      { game } = host;
+    const planets = () => game.galaxy.planets.filter(planet => !planet.background);
+    return {
+      __wrap: true,
+      __name: 'Galaxy',
+      Get_Name: () => inst.mode.name,
+      Get_Setting: name => inst.settings[String(name)],
+      Get_Time: () => game.galaxy.time || 0,
+      Get_Cycle: () => cycleNumber(game.galaxy),
+      Get_Players: () => game.galaxy.players.map(player => host.player(player.faction)),
+      Get_Planets: player => planets().filter(planet => !player || key(planet.owner) === key(player.__faction)).map(planet => host.planet(planet)),
+      Get_Planet_Name: planet => (planet?.__planet ? db.t(planet.__planet.type.str('Text_ID')) || planet.__planet.name : undefined),
+      Get_Units: (planet, player) => (planet?.__planet ? this.units(planet.__planet, player) : []),
+      Get_Income: of => this.income(of),
+      // for everyone, or only for one player; the last value makes it good or bad news
+      Message: (text, player, good) => {
+        if (player?.__faction && key(player.__faction) !== key(game.me)) return;
+        game.message?.(String(text ?? ''), typeof good === 'boolean' ? { color: good ? GOOD : BAD } : undefined);
+      },
+      __missing: host.absent('Galaxy')
+    };
+  }
+
+  dispose() {
+    for (const inst of this.running) this.host.drop(inst);
+    this.running.length = 0;
+  }
+}

@@ -317,7 +317,7 @@ class ModeScreens {
 
   // An item with a Preview shows what a carrier launches while the pointer rests on it.
   bindPreview(record) {
-    if (this.game.landBattle) return;
+    if (this.game.landBattle || this.game.galactic) return;
     this.preview ||= new CarrierPreview();
     this.preview.bind(record.node, () => {
       const { world } = this.game,
