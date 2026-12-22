@@ -17,7 +17,7 @@ function On_Mode_Start()
 	for index, player in pairs(Mode.Get_Players()) do
 		score[index] = 0
 	end
-	HUD.Text("title", "HOLD THE CENTRE", 0.5, 0.1, { Size = 1.2 })
+	HUD.Text("title", "HOLD THE CENTRE", 0.5, 0.17, { Size = 1.2 })
 	HUD.Marker("centre", "CENTRE", center)
 	Mode.Message("Hold the middle of the map for " .. target .. " seconds")
 end
@@ -38,7 +38,7 @@ function On_Update(elapsed)
 		score[holder] = score[holder] + elapsed
 	end
 	for index, player in pairs(players) do
-		local row = 0.135 + 0.035 * (index - 1)
+		local row = 0.205 + 0.035 * (index - 1)
 		HUD.Text("name" .. index, player.Get_Faction_Name(), 0.39, row, { Align = "right" })
 		HUD.Bar("score" .. index, score[index] / target, 0.5, row + 0.005, { Width = 0.2 })
 		HUD.Text("time" .. index, string.format("%d / %d", score[index], target), 0.61, row, { Align = "left" })

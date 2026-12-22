@@ -73,6 +73,9 @@ function send(res, code, body, type = 'text/plain; charset=utf-8', extra = {}) {
   res.end(body);
 }
 
+// The published site answers /mod-docs with mod-docs.html, so this one does too.
+const pageFile = rel => (/^[\w-]+$/.test(rel) && fs.existsSync(path.join(PUBLIC, rel + '.html')) ? rel + '.html' : rel);
+
 function serveStatic(req, res, rel) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'forbidden');
@@ -189,7 +192,7 @@ const handle = async (req, res) => {
             .pop();
       return send(res, 200, JSON.stringify(root ? readModInfo(root) : null), MIME['.json']);
     }
-    serveStatic(req, res, p === '/' ? 'index.html' : p.slice(1));
+    serveStatic(req, res, p === '/' ? 'index.html' : pageFile(p.slice(1)));
 };
 // one bad request answers 500 instead of ending the server for the whole session
 http

@@ -6,7 +6,7 @@
 import { NO_CONTROL } from './controlrules.js';
 
 // Every label and what it says when no script sets it. A value in braces is filled in by the battle.
-const DEPLOY_LABELS = {
+export const DEPLOY_LABELS = {
   Title: 'Deploy',
   Cards: 'Units',
   Map_Hint: 'Click where you want to start',
@@ -20,7 +20,7 @@ const DEPLOY_LABELS = {
   Ready: 'Press Enter or Deploy',
   Empty: 'None of your units is ready.'
 };
-const HUD_LABELS = {
+export const HUD_LABELS = {
   Mode_Name: '',
   Objective: '',
   Objective_Station: '',
@@ -35,8 +35,8 @@ const HUD_LABELS = {
   Boarding_Done: 'Systems offline \u00b7 Return to the hangar',
   Console_Destroyed: '{name} disabled'
 };
-const PARTS = ['Reinforcements', 'Status', 'Weapon', 'Abilities', 'Radar', 'Compass', 'Kill_Feed', 'Target', 'Controls', 'Announcements'];
-const SECTIONS = ['Soldier', 'Vehicle', 'Hangar', 'Hero', 'Fighter', 'Bomber', 'Transport', 'Corvette', 'Frigate', 'Capital', 'Super', 'Gunner'];
+export const PARTS = ['Reinforcements', 'Status', 'Weapon', 'Abilities', 'Radar', 'Compass', 'Kill_Feed', 'Target', 'Controls', 'Announcements'];
+export const SECTIONS = ['Soldier', 'Vehicle', 'Hangar', 'Hero', 'Fighter', 'Bomber', 'Transport', 'Corvette', 'Frigate', 'Capital', 'Super', 'Gunner'];
 const TONES = { good: 'good', bad: 'bad', ace: 'ace' };
 const LONGEST = 200;
 const MOST = 64;

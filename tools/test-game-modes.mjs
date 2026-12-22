@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const here = path => fileURLToPath(new URL(path, import.meta.url));
-const example = 'example-mods/hold_the_centre/';
+const example = '../public/example-mods/hold_the_centre/';
 const extra = new Map(
   readdirSync(here(example), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())

@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Make a game mode - Empire at War: Browser Edition</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="favicon.ico" sizes="48x48" />
+    <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
+    <meta name="theme-color" content="#010307" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Documentation for modders: add a game mode to Empire at War: Browser Edition with XML and Lua. A first mode step by step, and every tag, callback and function."
+    />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      crossorigin
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&display=swap"
+    />
+    <style>
+      :root {
+        --bg: #010307;
+        --imp: #e8333a;
+        --bone: #e6dfcc;
+        --alert: #ff9a3c;
+        --bone-2: rgba(230, 223, 204, 0.72);
+        --bone-3: rgba(230, 223, 204, 0.55);
+        --line: rgba(230, 223, 204, 0.14);
+        --line-hi: rgba(230, 223, 204, 0.3);
+        --imp-3: rgba(232, 51, 58, 0.11);
+        --well: rgba(230, 223, 204, 0.045);
+        --disp: 'Chakra Petch', 'Bahnschrift SemiCondensed', 'Bahnschrift', 'Arial Narrow', sans-serif;
+        --mono: 'IBM Plex Mono', 'Cascadia Mono', Consolas, Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      html {
+        background: var(--bg);
+        scroll-padding-top: 24px;
+      }
+      body {
+        margin: 0;
+        color: var(--bone);
+        font: 14px/1.65 var(--mono);
+      }
+      ::selection {
+        background: var(--imp);
+      }
+      :focus-visible {
+        outline: 2px solid var(--alert);
+        outline-offset: 2px;
+      }
+      a {
+        color: var(--bone);
+        text-decoration-color: var(--imp);
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        color: var(--alert);
+      }
+      .page {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        gap: 56px;
+        width: min(1180px, 100%);
+        margin: 0 auto;
+        padding: 48px 32px 96px;
+      }
+      header {
+        grid-column: 1 / -1;
+      }
+      header p {
+        max-width: 68ch;
+        margin: 16px 0 0;
+        color: var(--bone-2);
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        font-family: var(--disp);
+        text-wrap: balance;
+      }
+      h1 {
+        margin: 20px 0 0;
+        font-size: clamp(34px, 6vw, 64px);
+        line-height: 0.95;
+        text-transform: uppercase;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 24px;
+        line-height: 1.15;
+        color: var(--imp);
+      }
+      h3 {
+        margin: 0 0 6px;
+        font-size: 18px;
+        line-height: 1.3;
+      }
+      #start h3 {
+        margin-top: 32px;
+      }
+      h4 {
+        margin: 20px 0 4px;
+        font-size: 14px;
+      }
+      p,
+      li {
+        max-width: 72ch;
+      }
+      nav {
+        position: sticky;
+        top: 24px;
+        align-self: start;
+        max-height: calc(100vh - 48px);
+        overflow-y: auto;
+        font: 500 14px/1.3 var(--disp);
+      }
+      nav ul {
+        margin: 0 0 20px;
+        padding: 0;
+        list-style: none;
+      }
+      nav b {
+        display: block;
+        margin-bottom: 4px;
+        color: var(--imp);
+      }
+      nav li a {
+        display: block;
+        padding: 5px 0;
+        color: var(--bone-2);
+        text-decoration: none;
+      }
+      nav li a:hover {
+        color: var(--bone);
+      }
+      main > section {
+        margin-bottom: 64px;
+      }
+      code {
+        font-family: var(--mono);
+        color: var(--alert);
+        overflow-wrap: anywhere;
+      }
+      figure.code {
+        margin: 16px 0 20px;
+        border: 1px solid var(--line-hi);
+        background: var(--well);
+      }
+      figcaption {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        padding: 6px 6px 6px 14px;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        color: var(--bone-2);
+        overflow-wrap: anywhere;
+      }
+      pre {
+        margin: 0;
+        padding: 14px;
+        overflow-x: auto;
+        font: 13px/1.6 var(--mono);
+        tab-size: 4;
+      }
+      pre code {
+        color: var(--bone);
+        overflow-wrap: normal;
+      }
+      pre .c {
+        color: var(--bone-3);
+      }
+      pre .s {
+        color: #9fd6a4;
+      }
+      pre .k {
+        color: #ff8a8f;
+      }
+      button {
+        flex: none;
+        padding: 8px 14px;
+        border: 1px solid var(--line-hi);
+        background: none;
+        color: var(--bone);
+        font: 600 13px/1 var(--disp);
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--imp);
+        background: var(--imp-3);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #downloads {
+        padding: 0;
+        list-style: none;
+      }
+      #downloads li {
+        display: grid;
+        grid-template-columns: 150px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 4px 16px;
+        max-width: none;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      #downloads b {
+        font-family: var(--disp);
+      }
+      #downloads .about {
+        color: var(--bone-2);
+      }
+      .finder {
+        margin-bottom: 40px;
+      }
+      .finder label {
+        display: block;
+        margin-bottom: 6px;
+        font: 600 14px/1.2 var(--disp);
+      }
+      .finder input {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--line-hi);
+        border-radius: 0;
+        background: var(--well);
+        color: var(--bone);
+        font: 16px/1.3 var(--mono);
+      }
+      .finder input::placeholder {
+        color: var(--bone-3);
+      }
+      .filtering .reference > p,
+      .filtering .reference figure {
+        display: none;
+      }
+      .block {
+        margin: 32px 0 0;
+      }
+      .needs {
+        margin-left: 12px;
+        font: 400 12px/1 var(--mono);
+        color: var(--bone-3);
+      }
+      .none {
+        color: var(--bone-3);
+      }
+      .entries {
+        margin: 10px 0 0;
+      }
+      .entry {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        gap: 4px 24px;
+        padding: 8px 0;
+        border-top: 1px solid var(--line);
+      }
+      dd {
+        margin: 0;
+        color: var(--bone-2);
+      }
+      .scroll {
+        margin-top: 10px;
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        min-width: 460px;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        padding: 8px 20px 8px 0;
+        border-top: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        border-top: 0;
+        font: 600 13px/1.3 var(--disp);
+        color: var(--bone-3);
+      }
+      td {
+        color: var(--bone-2);
+        white-space: pre-line;
+      }
+      td code {
+        overflow-wrap: normal;
+      }
+      @media (max-width: 860px) {
+        .page {
+          display: block;
+          padding: 28px 16px 64px;
+        }
+        nav {
+          position: static;
+          max-height: none;
+          margin: 32px 0 40px;
+          columns: 2;
+          column-gap: 24px;
+        }
+        nav ul {
+          break-inside: avoid;
+        }
+        nav li a {
+          padding: 9px 0;
+        }
+        #downloads li {
+          grid-template-columns: minmax(0, 1fr) auto;
+        }
+        #downloads .about {
+          grid-column: 1;
+          grid-row: 2;
+        }
+        #downloads button {
+          grid-row: 1 / 3;
+          grid-column: 2;
+          min-height: 40px;
+        }
+        .entry {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <a href="index.html">Back to the start page</a>
+        <h1>Make a game mode</h1>
+        <p>
+          A mod can add a game mode to this edition with an XML file and a Lua script, in the same folders your mod already uses. Battlefront,
+          Planetary and Sandbox are made this way, and you can download all three to see how.
+        </p>
+      </header>
+
+      <nav aria-label="Contents">
+        <ul>
+          <li><b>Guide</b></li>
+          <li><a href="#start">Your first mode</a></li>
+          <li><a href="#change">Change a shipped mode</a></li>
+          <li><a href="#examples">Downloads</a></li>
+          <li><a href="#good-to-know">Good to know</a></li>
+        </ul>
+        <ul>
+          <li><b>Reference</b></li>
+          <li><a href="#tags">XML</a></li>
+          <li><a href="#callbacks">What the game calls</a></li>
+          <li><a href="#objects">Lua objects</a></li>
+          <li><a href="#gameFunctions">The original's functions</a></li>
+          <li><a href="#screens">Screens</a></li>
+          <li><a href="#rules">Rules of direct control</a></li>
+          <li><a href="#labels">Labels</a></li>
+        </ul>
+      </nav>
+
+      <main>
+        <section id="start">
+          <h2>Your first mode</h2>
+          <p>
+            This mode is called Hold the Centre. The side with the most units in the middle of the map scores, and the first side to reach the
+            target wins. It takes three files.
+          </p>
+          <h3>1. Make the folder</h3>
+          <p>
+            Make a folder with any name and put these files in it. You can also put the two <code>Data</code> files in a mod you already have.
+            <code>modinfo.json</code> holds the name shown in the list of mods.
+          </p>
+          <p data-example="modinfo.json">Loading…</p>
+          <h3>2. Describe the mode</h3>
+          <p>
+            The game reads every XML file in <code>Data/XML/Modes</code>. This one names the mode and its script, and adds a page with three
+            sliders to the Tweaks menu.
+          </p>
+          <p data-example="Data/XML/Modes/Hold_The_Centre.xml">Loading…</p>
+          <h3>3. Write the rules</h3>
+          <p>
+            The script holds the rules. The game calls <code>On_Mode_Start</code> when the battle begins and <code>On_Update</code> four times a
+            second, because <code>ServiceRate</code> is 0.25.
+          </p>
+          <p data-example="Data/Scripts/Modes/Hold_The_Centre.lua">Loading…</p>
+          <h3>4. Play it</h3>
+          <ol>
+            <li>On the start page, under Mods, choose Add a mod folder and pick your folder. A .zip or .tar of it works too.</li>
+            <li>Launch the game and set up a single-player skirmish.</li>
+            <li>Open the advanced options, switch on Hold the Centre and start the battle.</li>
+          </ol>
+          <p>
+            An added folder is read again each time you launch, so after a change you only need to reload the game. If something does not work,
+            open the browser's console with F12. It names the mode, the function and the line of each script error.
+          </p>
+        </section>
+
+        <section id="change">
+          <h2>Change a shipped mode</h2>
+          <p>
+            Your mod's files come before those of the shipped mods. To change Battlefront, download it, keep only the files you want to change,
+            and add that folder as a mod. For longer waits and weaker soldiers you need one file:
+          </p>
+          <div id="changeExample"></div>
+          <p>
+            Keep the rest of the file as it was, because yours takes the place of the whole file. To make a separate mode instead, give your
+            <code>&lt;Game_Mode&gt;</code> and your scripts names of their own. It then stands next to Battlefront in the menus.
+          </p>
+        </section>
+
+        <section id="examples">
+          <h2>Downloads</h2>
+          <p>
+            Each is a .zip with a mod folder, ready to change and add. They hold scripts and XML made for this edition and no files of the
+            original game.
+          </p>
+          <ul id="downloads"></ul>
+        </section>
+
+        <section id="good-to-know">
+          <h2>Good to know</h2>
+          <ul>
+            <li>
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/Modes</code>. The mode does not appear there, and the
+              rest of your mod works as before.
+            </li>
+            <li>
+              <b>Where modes can be played.</b> A mode without <code>&lt;Fronts&gt;</code> or <code>&lt;Direct_Control&gt;</code> is for
+              single-player battles. Modes with one of those also work in multiplayer.
+            </li>
+            <li>
+              <b>Multiplayer.</b> The host's computer runs the script and sends the result to the others. The settings of the host count, except
+              personal ones. HUD texts, labels and <code>HUD.Announce</code> reach every player. Screens and
+              <code>Mode.Message</code> can stay on the host's screen, so do not rely on them there.
+            </li>
+            <li>
+              <b>Saved battles.</b> The values of your script and its HUD are saved with the battle. Screens are not, so show them again in
+              <code>On_Mode_Loaded</code>.
+            </li>
+            <li>
+              <b>Speed.</b> Call <code>On_Update</code> only as often as you need; once a second is enough for most rules. Avoid comparing every
+              unit with every other unit. <code>Mode.Count_Units</code> counts a circle for you.
+            </li>
+            <li>
+              <b>Lua only.</b> A mod cannot bring JavaScript, and a script cannot read files or reach the internet. <code>require</code> loads
+              other scripts from <code>Data/Scripts</code>, for example <code>require("Modes/My_Rules")</code>.
+            </li>
+            <li>
+              <b>Writing a call.</b> Use a dot, as in the original's scripts: <code>player.Get_Credits()</code>. Upper and lower case count.
+            </li>
+          </ul>
+        </section>
+
+        <div class="finder">
+          <label for="find">Search the reference</label>
+          <input id="find" type="search" placeholder="Set_Rule, marker, hangar" autocomplete="off" spellcheck="false" />
+          <p id="nothing" role="status" hidden>Nothing in the reference has these words.</p>
+        </div>
+
+        <section id="tags" class="reference">
+          <h2>XML</h2>
+          <p>What a file in <code>Data/XML/Modes</code> can hold.</p>
+        </section>
+        <section id="callbacks" class="reference">
+          <h2>What the game calls</h2>
+          <p>Write a function with one of these names in your script and the game calls it. You only need the ones you use.</p>
+        </section>
+        <section id="objects" class="reference">
+          <h2>Lua objects</h2>
+          <p>
+            <code>Mode</code>, <code>HUD</code> and <code>Screen</code> are there for every mode. The others need a tag in the XML, named beside
+            them.
+          </p>
+        </section>
+        <section id="gameFunctions" class="reference">
+          <h2>The original's functions</h2>
+          <p>
+            A mode script can use the functions the original has for its battle scripts. These are the ones a mode needs most. A position can
+            also be a unit.
+          </p>
+        </section>
+        <section id="screens" class="reference">
+          <h2>Screens</h2>
+          <p>
+            <code>Screen.Show</code> takes a table with fields such as <code>Title</code>, followed by the elements in their order. This makes a
+            panel with a text and two buttons. In a battle with <code>&lt;Direct_Control&gt;</code> the mouse steers the unit, so use HUD texts
+            there.
+          </p>
+        </section>
+        <section id="rules" class="reference">
+          <h2>Rules of direct control</h2>
+          <p>
+            For modes with <code>&lt;Direct_Control&gt;</code>. The value is what holds when your script sets none. A mode as small as this one
+            already works:
+          </p>
+        </section>
+        <section id="labels" class="reference">
+          <h2>Labels</h2>
+          <p>
+            The texts of a battle with <code>&lt;Direct_Control&gt;</code>. The game fills in what stands in braces, such as
+            <code>{amount}</code>.
+          </p>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="js/moddocs.js"></script>
+  </body>
+</html>

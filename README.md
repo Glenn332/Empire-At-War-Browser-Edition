@@ -48,6 +48,8 @@ lets you play offline afterwards. The start page walks you through both options.
 - **Multiplayer:** internet and LAN games through the original lobby screens, including saving a multiplayer game.
 - **Mods:** Steam Workshop and local mods load the way the original loads them, and you can stack several in your
   own order. Fixes are made in the engine, never for one particular mod.
+- **Game modes from mods:** a mod can add its own mode with XML and Lua. Battlefront, Planetary and Sandbox are made
+  this way, and [the documentation](https://playeaw.com/mod-docs) shows how.
 
 [progression.md](progression.md) shows exactly what is finished, what is partial and what is still missing.
 

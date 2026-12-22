@@ -4,7 +4,7 @@
 // the host of a multiplayer battle runs the script; the other pages get the same rows over the network.
 
 // Every rule as [what holds when no script sets it, least, most]. Times are seconds, shares are of 1.
-const RULES = {
+export const RULES = {
   Respawn_Delay: [5, 0, 600],
   // land: a share or factor of what the unit's own data gives, and the hits it takes to kill
   Player_Damage: [1.15, 0, 20],
@@ -51,13 +51,13 @@ const RULES = {
   Detonator_Damage: [65, 0, 100],
   Detonators: [2, 0, 20]
 };
-const POINTS = {
+export const POINTS = {
   Soldier: 100, Vehicle: 250, Capture: 200,
   Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800
 };
 // What a person can take over: units picked on the map, the driver's seat and the guns of a vehicle or ship, a building
 // to fire from, and craft and warships in space. Ship_Hangar is landing inside a ship and Boarding going further in.
-const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship', 'Ship_Hangar', 'Boarding'];
+export const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship', 'Ship_Hangar', 'Boarding'];
 export const MOST_POINTS = 10000;
 
 const DEFAULTS = Object.fromEntries(Object.entries(RULES).map(([name, [value]]) => [name, value]));

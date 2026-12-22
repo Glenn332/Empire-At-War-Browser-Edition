@@ -1,0 +1,652 @@
+// The reference of the modder documentation (mod-docs.html): every XML tag, callback, Lua function and screen element a
+// game mode can use, in words. tools/test-mod-docs.mjs compares it with the game, so a new function without an entry
+// here fails the tests. A row is [what you write, what it does]; `code` in a text is shown as code.
+
+export const EXAMPLE = {
+  folder: 'hold_the_centre',
+  files: ['modinfo.json', 'Data/XML/Modes/Hold_The_Centre.xml', 'Data/Scripts/Modes/Hold_The_Centre.lua']
+};
+
+// ---- the XML of a mode ----------------------------------------------------------------------------------------------
+
+export const TAGS = [
+  {
+    name: 'Game_Mode',
+    intro: 'One mode. A file holds a `<Game_Modes>` list with one or more of them.',
+    rows: [
+      ['Name="Hold_The_Centre"', 'The name the game knows the mode by. Use one that no other mod has.'],
+      ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
+      ['<Description>', 'One or two sentences about the mode, shown in the menus.'],
+      ['<Lua_Script>', 'The script with the rules, from `Data/Scripts` and without `.lua`: `Modes/Hold_The_Centre`. A mode without a script only adds Tweaks pages.'],
+      ['<Battles>', '`Space`, `Land` or `Space Land`: the battles the mode is for. Both when left out.'],
+      ['<Own_Menu>', 'Gives the mode an entry of its own under Single Player, with an empty battle. See below.'],
+      ['<Edits_Battle>', '`Yes` lets the script place, move and change units and props. It adds the objects `Teams`, `Battlefield`, `Object_Types` and `Object_Values`.'],
+      ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
+      ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
+      ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
+      ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
+    ]
+  },
+  {
+    name: 'Tweaks_Page',
+    intro: 'A category in the Tweaks menu. It holds `<Group>` boxes with settings, then notes.',
+    rows: [
+      ['Name="Rules"', 'The name in the list of categories.'],
+      ['Section="My mod"', 'A heading above the page in that list. Pages with the same section stand together.'],
+      ['<Group Name="...">', 'A titled box with `<Setting>` rows.'],
+      ['<Note>', 'A line of explanation under the boxes.']
+    ]
+  },
+  {
+    name: 'Setting',
+    intro: 'One row of a Tweaks page. The script reads its value with `Mode.Get_Setting`.',
+    rows: [
+      ['Name="Target"', 'The name the script uses.'],
+      ['Label="Seconds to hold"', 'The text of the row.'],
+      ['Type="Slider"', '`Slider` for a number or `Toggle` for on and off.'],
+      ['Default="120"', 'The value until the player changes it. `Yes` or `No` for a toggle.'],
+      ['Min, Max, Step', 'The range of a slider and the size of one step. 0, 100 and 1 when left out.'],
+      ['Steps="50 500:10 2000:50"', 'Steps that grow: from 50 by tens to 500, then by fifties to 2000. Use it in place of `Min`, `Max` and `Step`.'],
+      ['Format="Percent"', 'How the value is written: `Percent`, `Percent_Multiplier` (150 as 1.50x), `Tenths` (15 as 1.5), `Tenths_Multiplier` (15 as 1.5x) or `Seconds`.'],
+      ['Zero_Text="Off"', 'A word shown in place of 0.'],
+      ['Max_Text="Unlimited"', 'A word shown in place of the highest value.'],
+      ['Extra_Width="36"', 'More room for a long value, in pixels.'],
+      ['Scope="Personal"', 'A setting of the player only, such as a camera distance. It is not part of the rules of the battle, so the script only gets its default.'],
+      ['Game_Setting="..."', 'Ties the row to a setting this edition already has. The shipped modes use it for settings that are older than the mods. A new mode does not need it.']
+    ]
+  },
+  {
+    name: 'Own_Menu',
+    intro: 'The entry under Single Player opens a screen to pick the battlefield. The battle starts without bases or units.',
+    rows: [
+      ['Team_Slots="6"', 'How many teams the battle can hold, up to 8.'],
+      ['Start_Teams="2"', 'How many of them take part at the start.'],
+      ['Credits="10000"', 'What each team starts with.'],
+      ['<Line>', 'A line of explanation on the setup screen.']
+    ]
+  },
+  {
+    name: 'Force_Limits',
+    intro: 'Holds one `<Limit>` for each kind of unit. On land the limit is for each player, in space for each team. The script can change it with `Reinforcements.Set_Limit`.',
+    rows: [
+      ['<Limit Kind="Soldier">', 'The kind: `Soldier` or `Vehicle` on land, `Fighter`, `Frigate` or `Capital` in space.'],
+      ['Amount="50"', 'The number of units.'],
+      ['Setting="Soldiers"', 'Takes the number from a setting of the mode in place of `Amount`.'],
+      ['Unlimited_At="31"', 'From this number on there is no limit.']
+    ]
+  }
+];
+
+// ---- what the game calls --------------------------------------------------------------------------------------------
+
+export const CALLBACKS = [
+  {
+    title: 'Every mode',
+    rows: [
+      ['Definitions()', 'Called first. Set `ServiceRate` here: the seconds between two calls of `On_Update` (0.1 when you leave it out). Also give your own values their start.'],
+      ['On_Mode_Start()', 'The battle begins.'],
+      ['On_Update(elapsed)', 'Called again and again while the battle runs. `elapsed` is the time in seconds since the last call.'],
+      ['On_Unit_Killed(unit, killer)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil.'],
+      ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
+      ['On_Mode_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
+      ['On_Mode_End()', 'The battle is over.']
+    ]
+  },
+  {
+    title: 'With Fronts',
+    rows: [['On_Front_Decided(front, winner)', 'One front has a winner. `front` is "Land" or "Space". Say here what it means for the other front.']]
+  },
+  {
+    title: 'With Direct_Control: losses and units',
+    rows: [
+      ['On_Casualty(player, kind, type)', 'Land: a unit fell. `kind` is "Soldier" or "Vehicle".'],
+      ['On_Reinforced(player, size, count, replacement)', 'Space: craft or a warship arrived. `size` is "Fighter", "Corvette", "Frigate", "Capital" or "Super_Capital". `replacement` is false while a side fills its ranks for the first time.'],
+      ['On_Choose_Unit(player, choices)', 'A side sends a new unit. Return the place of your choice in the list. Each choice has `Type`, `Kind` and `Cost`. Land choices also have `Range`, and in a conquest `Reserve`, the soldiers their company has left.'],
+      ['On_Choose_Role(soldier, soldiers)', 'Land: return "Trooper", "Rocket", "Scout" or "Heavy". Each soldier has `Type`, `Health`, `Firepower`, `Range` and `Launcher`.']
+    ]
+  },
+  {
+    title: 'With Direct_Control: orders for the AI',
+    rows: [
+      ['On_Command_Squads(player, battle)', 'Land, every two seconds: give each squad an order. The table is described under Orders.'],
+      ['On_Command_Flights(player, flights, targets)', 'Space: give orders to flights of fighters and bombers.'],
+      ['On_Command_Warships(player, groups, targets)', 'Space: give orders to groups of warships.']
+    ]
+  },
+  {
+    title: 'With Direct_Control: hangars and boarding',
+    rows: [
+      ['On_Stock_Hangar(player, craft)', 'Return a list of places in `craft`, in the order the hangar fills its pads. Each craft has `Type`, `Kind` ("Fighter" or "Bomber") and `Cost`.'],
+      ['On_Choose_Consoles(ship, systems)', 'Return up to three `{ Kind, Name }` rows: the systems that get a console inside the ship. Each system has `Kind`, `Name` and `Count`. "Reactor" is a console for a ship without systems.'],
+      ['On_Console_Destroyed(ship, console, player)', 'A boarder destroyed a console. Return true when your script has done the damage itself. Otherwise the ship loses that system.'],
+      ['On_Ship_Boarded(ship, player)', 'Every console of the ship is destroyed.']
+    ]
+  },
+  {
+    title: 'With Edits_Battle',
+    rows: [
+      ['On_Object_Clicked(object, shift)', 'Left click on a unit or prop. Return true when your script handles it, so the game does not.'],
+      ['On_Object_Right_Clicked(object, is_unit)', 'Right click on a unit or prop. Return true when your script handles it.'],
+      ['On_Selection_Changed()', 'The player selected other units.'],
+      ['On_Placing_Ended()', 'Placing with `Battlefield.Start_Placing` stopped.'],
+      ['On_Values_Loaded()', 'The changed XML values of an earlier battle are back.'],
+      ['On_Escape()', 'The player pressed Escape. Return true when your script closed something. Otherwise the game menu opens.']
+    ]
+  }
+];
+
+// ---- the Lua objects ------------------------------------------------------------------------------------------------
+
+export const OBJECTS = [
+  {
+    name: 'Mode',
+    needs: '',
+    intro: 'The battle and its rules.',
+    rows: [
+      ['Get_Name()', 'The name of the mode.'],
+      ['Get_Setting(name)', 'The value of one of the mode\'s settings: a number, or true or false.'],
+      ['Is_Land()', 'Whether this is a land battle.'],
+      ['Is_Conquest()', 'Whether the battle belongs to a Galactic Conquest.'],
+      ['Get_Time()', 'Seconds since the battle began. It stops while the game is paused.'],
+      ['Get_Players()', 'The players that fight in this battle.'],
+      ['Get_Map_Center()', 'The position in the middle of the map.'],
+      ['Count_Units(player, position, radius)', 'How many ships, squadrons or companies of a player are inside a circle. With nil as player it counts everyone.'],
+      ['Count_Points(player)', 'Land: how many command posts and landing zones the player\'s team holds. Without a player, how many there are.'],
+      ['Message(text, player, good)', 'A line of text for everyone, or for one player. In a battle on two fronts `good` (true or false) marks it as good or bad news.'],
+      ['Defeat(player)', 'Takes the player\'s team out of the battle. The last team left wins.'],
+      ['Is_Defeated(player)', 'Whether the player\'s team is out.'],
+      ['End_Battle(player)', 'Ends the battle. This player\'s team wins.']
+    ]
+  },
+  {
+    name: 'HUD',
+    needs: '',
+    intro: 'Texts, bars and marks over the battle. Each has an id. Use the same id again to change it. A mode can show up to 200 of them.',
+    rows: [
+      ['Text(id, text, x, y, options)', 'A text on the screen. `x` and `y` run from 0 (left, top) to 1 (right, bottom).'],
+      ['Bar(id, fraction, x, y, options)', 'A bar, filled from 0 to 1.'],
+      ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit.'],
+      ['Remove(id)', 'Takes one element away.'],
+      ['Clear()', 'Takes everything away.']
+    ],
+    fields: {
+      title: 'Options',
+      rows: [
+        ['Color = "#ff9a3c"', 'The colour.'],
+        ['Size = 1.2', 'The size of the text, from 0.5 to 8.'],
+        ['Width = 0.2', 'The width of a bar as a share of the screen.'],
+        ['Align = "left"', '"left", "center" or "right": the side of the element that stands at `x`.'],
+        ['Player = player', 'Show it to this player only.']
+      ]
+    }
+  },
+  {
+    name: 'Screen',
+    needs: '',
+    intro: 'Panels, menus and buttons, described with tables. Show the same screen again to change it: the game only redraws what is different. The elements are listed under Screens.',
+    rows: [
+      ['Show(name, table)', 'Shows a screen, or changes it.'],
+      ['Hide(name)', 'Takes it away.']
+    ]
+  },
+  {
+    name: 'Fronts',
+    needs: 'Fronts',
+    intro: 'The two fronts of a battle, "Land" and "Space".',
+    rows: [
+      ['Get_Winner(front)', 'The player who won this front, or nil while it is still being fought over.'],
+      ['Set_Winner(front, player)', 'Decides a front. A conquest can only be won in space by the space battle itself.'],
+      ['Is_Conquest()', 'Whether the battle belongs to a Galactic Conquest.'],
+      ['Is_Planet_Destroyed()', 'Whether the planet was destroyed during the battle.'],
+      ['Get_Attacker()', 'The player who attacks the planet in a conquest.'],
+      ['Get_Defender()', 'The player who defends it.'],
+      ['Has_Landing_Force()', 'Whether the attacker brought troops.'],
+      ['Has_Fleet(player)', 'Whether the player still takes part in the space battle.'],
+      ['Set_Landings(player, open)', 'Whether the player can bring troops down from orbit.'],
+      ['Set_Retreat(player, allowed)', 'Whether the player\'s troops can leave the surface.'],
+      ['Set_Result(player, won, title)', 'What the player sees at the end.']
+    ]
+  },
+  {
+    name: 'Reinforcements',
+    needs: 'Direct_Control',
+    intro: 'The number of reinforcements each team has. A team at zero gets no more units.',
+    rows: [
+      ['Get(player)', 'What the player\'s team has left.'],
+      ['Get_Start(player)', 'What it began with.'],
+      ['Set(player, amount)', 'Sets the number.'],
+      ['Take(player, amount)', 'Takes some away.'],
+      ['Count_Forces(player)', 'How many units still fight.'],
+      ['Are_Arriving(player)', 'Land: whether units are on their way.'],
+      ['Are_Cut_Off(player)', 'Land: whether nothing can come down from orbit.'],
+      ['Set_Last_Stand(on)', 'Land: with true, units go straight for the nearest enemy.'],
+      ['Set_Lives_Per_Soldier(lives)', 'Land conquest: how many reinforcements each soldier of a company is worth.'],
+      ['Get_Limit(kind, player)', 'How many units of a kind a side may have. The kinds are those of `<Limit>`.'],
+      ['Set_Limit(kind, amount, player)', 'Changes that limit. A negative number means no limit. Without a player it is for everyone.'],
+      ['Set_Available(type, on, player)', 'Whether a unit can be sent and chosen. `type` is a type or its XML name.'],
+      ['Get_Fleet_Value(player)', 'Space: the build cost of the warships a team has.'],
+      ['Set_Hero_Cost(points)', 'The points a player needs to deploy as a hero.'],
+      ['Set_Hero_Health(drain, regain)', 'The shares of its health a hero loses every second and gains by a kill, from 0 to 1.']
+    ]
+  },
+  {
+    name: 'Orders',
+    needs: 'Direct_Control',
+    intro: 'What squads, flights and warships do when no person plays them. Give orders from the `On_Command_...` callbacks, with the rows you were given there. An order holds until you give another. The game does the walking, flying, aiming and taking cover.',
+    rows: [
+      ['Attack_Point(squad, point)', 'Land: take a command post.'],
+      ['Defend_Point(squad, point)', 'Land: hold a command post.'],
+      ['Hunt(squad, contact)', 'Land: go after an enemy.'],
+      ['Advance(squad)', 'Land: move towards the enemy. A squad without an order does this too.'],
+      ['Set_Rally_Point(player, point)', 'Land: new soldiers arrive as close to this point as they can. With nil they arrive anywhere.'],
+      ['Attack(group, target)', 'Space: a flight or a group of warships attacks a target.'],
+      ['Attack_Move(group, x, y)', 'Space: move to a place and fight on the way.'],
+      ['Turn_On(ship, target)', 'Space: one warship of a group attacks a target.']
+    ],
+    fields: {
+      title: 'What the callbacks give you',
+      rows: [
+        ['battle.Squads', '`Id`, `X`, `Y`, `Size`, `Role` (its order: "Attack", "Defend", "Hunt" or "Advance"), `Point` (the id of the point it goes to), `Anti_Armor` (soldiers with rockets) and `Avoids` (ids of the points it cannot reach).'],
+        ['battle.Points', '`Id`, `X`, `Y`, `Owned`, `Locked`, `Reinforcements` (units can land there), `Source` (this side can land there now), `Enemy_Taking` and `We_Are_Taking`.'],
+        ['battle.Contacts', 'The enemies the side knows of: `Id`, `X`, `Y`, `Kind` and `Soldier`.'],
+        ['battle.Losses', 'Recent losses: `X`, `Y` and `Age` in seconds.'],
+        ['battle', 'Also `Vehicles`, `Tickets_Left` (a share of 1), `Incoming` (soldiers arriving within five seconds), `Supplied` and `Last_Stand`.'],
+        ['flights', '`Id`, `X`, `Y`, `Size`, `Bombers`, `Fighting`, `Chasing`, `Calm` (seconds without a fight) and `Since_Order`.'],
+        ['groups', '`Id`, `X`, `Y`, `Fighting`, `Calm`, `Since_Order` and `Ships`. Each ship has `Id`, `X`, `Y`, `Type` and `Target_Distance`.'],
+        ['targets', '`Id`, `X`, `Y`, `Kind` ("Fighter", "Warship", "Station", "Structure" or "Pad"), `Armed` and `Type`.']
+      ]
+    }
+  },
+  {
+    name: 'Control',
+    needs: 'Direct_Control',
+    intro: 'How a unit plays for the person in it. The rules and the points are listed under Rules of direct control.',
+    rows: [
+      ['Get_Rule(name)', 'The value of a rule.'],
+      ['Set_Rule(name, value)', 'Changes a rule, at any time. A value outside the range is moved to its nearest end.'],
+      ['Get_Points(kind)', 'The points for destroying a kind of unit, or for a capture.'],
+      ['Set_Points(kind, points)', 'Changes those points, up to 10,000.'],
+      ['Allow(seat, on)', 'Whether people may take over such a unit or seat. The seats are listed under Rules of direct control.'],
+      ['Get_Units(player)', 'The units people play now, of one player or of all.']
+    ]
+  },
+  {
+    name: 'Hangars',
+    needs: 'Direct_Control',
+    intro: 'The hangar of a station in a space battle.',
+    rows: [
+      ['Get_Next_Launch(player)', 'Seconds until craft launch again, or nil for a side without a hangar.'],
+      ['Restock(player)', 'Asks `On_Stock_Hangar` again, for the pads that fill from now on.']
+    ]
+  },
+  {
+    name: 'Boarding',
+    needs: 'Direct_Control',
+    intro: 'The systems inside a warship.',
+    rows: [
+      ['Get_Consoles(ship)', 'The consoles, each with `Kind`, `Name`, `Health` (0 to 1) and `Is_Destroyed`.'],
+      ['Destroy_System(ship, kind)', 'Destroys every hardpoint of this kind, such as "HARD_POINT_ENGINE".'],
+      ['Damage_Hull(ship, share)', 'Takes a share of the hull, from 0 to 1.']
+    ]
+  },
+  {
+    name: 'Deploy',
+    needs: 'Direct_Control',
+    intro: 'The screen where players choose a unit. The labels and sections are listed under Labels.',
+    rows: [
+      ['Set_Label(name, text)', 'Changes a text of the screen.'],
+      ['Set_Tips(list)', 'The tips shown while a player waits. `{points}` becomes the points for a hero.'],
+      ['Set_Sections(list)', 'The kinds of cards in their order, as `{ "Fighter", "Fighters" }` rows with a heading. A kind you leave out is not offered.'],
+      ['Describe(kind, text)', 'What the screen says about a kind of card, or about the role of a soldier.']
+    ]
+  },
+  {
+    name: 'HUD',
+    id: 'HUD-control',
+    needs: 'Direct_Control',
+    intro: 'More functions of the same object, for the HUD of the unit a person plays.',
+    rows: [
+      ['Set_Label(name, text)', 'Changes a text of the HUD.'],
+      ['Show_Part(part, on)', 'Shows or hides a part of the HUD.'],
+      ['Announce(text, options)', 'A line in the middle of the screen. The options are `Player` (only that player\'s team), `Tone` ("Good", "Bad" or "Ace") and `Detail` (a second line).']
+    ]
+  },
+  {
+    name: 'Teams',
+    needs: 'Edits_Battle',
+    intro: 'The teams of the battle, numbered from 1.',
+    rows: [
+      ['Get_Count()', 'How many teams the battle can hold.'],
+      ['Is_In_Battle(team)', 'Whether the team takes part.'],
+      ['Set_In_Battle(team, on)', 'Adds or removes the team.'],
+      ['Get_Number(team)', 'The number players see.'],
+      ['Set_Number(team, number)', 'Changes it.'],
+      ['Get_Faction(team)', 'The XML name of its faction.'],
+      ['Get_Faction_Label(team)', 'The name players read.'],
+      ['Get_Color(team)', 'Its colour, such as "#3686f2".'],
+      ['Set_Color(team, color)', 'Changes the colour.'],
+      ['Count_Units(team)', 'How many units it has.'],
+      ['Get_Units(team)', 'A list of them.'],
+      ['Remove_Units(team)', 'Removes all of them.'],
+      ['Has_Commander(team)', 'Whether a computer commander leads the team.'],
+      ['Set_Commander(team, on)', 'Switches it on or off.'],
+      ['Is_Engaging(team)', 'Whether its units attack on their own.'],
+      ['Set_Engaging(team, on)', 'Changes that.'],
+      ['Is_Invulnerable(team)', 'Whether its units take no damage.'],
+      ['Set_Invulnerable(team, on)', 'Changes that.'],
+      ['Get_Played()', 'The team the player commands, or nil while watching.'],
+      ['Play(team)', 'Lets the player command this team.'],
+      ['Stop_Playing()', 'Back to watching.']
+    ]
+  },
+  {
+    name: 'Battlefield',
+    needs: 'Edits_Battle',
+    intro: 'Units and props on the map. Some functions take a moment, for example to load a model. They call the function you give them when they are done.',
+    rows: [
+      ['Spawn(type, team, position, facing, era, done)', 'Places something. `facing` is in degrees. `done(object)` gets the new object, or nil when it could not be placed. Without a team it belongs to nobody.'],
+      ['Start_Placing(type, count, placed)', 'The player places up to 50 at a time with the mouse. `placed(positions, facing, shift)` is called for each click. Return true to go on.'],
+      ['Stop_Placing()', 'Ends that.'],
+      ['Is_Placing()', 'Whether the player is placing something.'],
+      ['Start_Moving(object, ended)', 'The object follows the mouse until a click. `ended(kept)` says whether it was put down or put back.'],
+      ['Turn(object, degrees)', 'Turns it by this much.'],
+      ['Remove(object)', 'Takes it away without an explosion.'],
+      ['Destroy(object)', 'Destroys it.'],
+      ['Heal(object, done)', 'Repairs it completely.'],
+      ['Give(object, team, done)', 'Gives it to another team.'],
+      ['Scale(object, key, kind, ratio)', 'Multiplies its "Health" or "Shield" after you changed the values of its type. `key` is the key of that type.'],
+      ['Look_At(object)', 'Moves the camera to an object or a position.'],
+      ['Is_Standing(object)', 'Whether it still exists.'],
+      ['Get_Team(object)', 'Its team, or nil.'],
+      ['Get_Label(object)', 'The name players read.'],
+      ['Get_Type_Name(object)', 'Its XML name.'],
+      ['Get_Facing(object)', 'Where it looks, in degrees.'],
+      ['Get_Era(object)', 'Its era, for mods with eras.'],
+      ['Get_Selected()', 'The selected units.'],
+      ['Select(objects, add)', 'Selects units. With `add` the others stay selected.'],
+      ['Get_Placed()', 'Structures and props that were placed: `Object`, `Label` and `Is_Prop`.'],
+      ['Has_Fog()', 'Whether there is fog of war.'],
+      ['Set_Fog(on)', 'Changes that.'],
+      ['Has_Carrier_Launches()', 'Whether carriers launch their fighters.'],
+      ['Set_Carrier_Launches(on)', 'Changes that.'],
+      ['Is_Paused()', 'Whether the battle is paused.'],
+      ['Toggle_Pause()', 'Pauses it or goes on.'],
+      ['Get_Speed()', 'The game speed. 1 is normal.'],
+      ['Set_Speed(speed)', 'From 0.25 to 4.']
+    ]
+  },
+  {
+    name: 'Object_Types',
+    needs: 'Edits_Battle',
+    intro: 'Everything the game and its mods can place. The groups are "fighter", "corvette", "frigate", "capital", "hero", "structure" and "prop" in space, and "infantry", "vehicle", "air", "hero", "creature", "structure" and "prop" on land.',
+    rows: [
+      ['Find(options)', 'Returns `Total` and `Types`. Each type has `Name`, `Label`, `Group`, `Icon` and `Factions`. The options are `Groups` (a list), `Faction`, `Search`, `Singles` (single soldiers too) and `Limit` (up to 250).'],
+      ['Get_Factions(options)', 'The factions that have such types: `Name` and `Label`.'],
+      ['Get_Group(type)', 'The group of a type.']
+    ]
+  },
+  {
+    name: 'Object_Values',
+    needs: 'Edits_Battle',
+    intro: 'The XML values of units, structures, projectiles and hardpoints. Changes last for the battle, and the game keeps them for the next battle of your mode. A key stands for one XML object.',
+    rows: [
+      ['Get_Key(what)', 'The key of a unit, a type or an XML name.'],
+      ['Get(key)', '`Key`, `Name`, `Label`, `Tag` and `Icon`.'],
+      ['Find(search, limit)', 'Objects whose name fits.'],
+      ['Get_Fields(key)', 'Its values: `Field`, `Value`, `Numeric`, `Changed` and, when changed, `Original`.'],
+      ['Get_Links(key)', 'The objects it uses, such as hardpoints and projectiles.'],
+      ['Get_Units(key)', 'The units of this type on the map.'],
+      ['Set(key, field, value)', 'Changes a value.'],
+      ['Reset(key, field)', 'Puts a value back. Without a field, all values of the object.'],
+      ['Reset_All()', 'Puts everything back.'],
+      ['Get_Changed()', 'The objects with changed values.'],
+      ['Get_Game_Name()', 'The game and mods the changes are kept for.'],
+      ['Save_File(name)', 'Saves the changes as an XML file. It only works in the function of a button the player clicked.']
+    ]
+  }
+];
+
+// Some of the original's own functions, which every mode script can use too.
+export const GAME_FUNCTIONS = [
+  ['Find_Player(name)', 'The player of a faction, such as "Empire", or "local" for the person at this computer.'],
+  ['Find_Object_Type(name)', 'A type by its XML name.'],
+  ['Find_First_Object(name)', 'The first unit of a type on the map.'],
+  ['Find_All_Objects_Of_Type(what)', 'All units of a type, or of a player: `Find_All_Objects_Of_Type(player, "Frigate | Capital")`.'],
+  ['Spawn_Unit(type, position, player)', 'Places a unit and returns a list with it.'],
+  ['Create_Position(x, y, z)', 'A position on the map.'],
+  ['GameRandom(low, high)', 'A whole random number. `GameRandom.Get_Float()` gives one between 0 and 1.'],
+  ['Add_Radar_Blip(position, name)', 'A mark on the radar. `Remove_Radar_Blip(name)` takes it away.']
+];
+export const PLAYER_FUNCTIONS = [
+  ['Get_ID()', 'A number for this player, useful as a key in your own tables.'],
+  ['Get_Faction_Name()', 'The name of its faction in capitals.'],
+  ['Is_Human()', 'Whether a person plays it.'],
+  ['Is_Ally(player)', 'Whether both are on the same team.'],
+  ['Is_Enemy(player)', 'Whether they are on different teams.'],
+  ['Get_Credits()', 'Its credits.'],
+  ['Give_Money(amount)', 'Gives credits. A negative amount takes them.']
+];
+export const UNIT_FUNCTIONS = [
+  ['Is_Valid()', 'Whether the object can still be used.'],
+  ['Get_Owner()', 'Its player.'],
+  ['Get_Type()', 'Its type. `Get_Type().Get_Name()` is the XML name in capitals.'],
+  ['Get_Position()', 'Where it is.'],
+  ['Get_Distance(what)', 'The distance to a unit or position.'],
+  ['Get_Hull()', 'Its health, from 0 to 1.'],
+  ['Get_Shield()', 'Its shield, from 0 to 1.'],
+  ['Is_Category(names)', 'Whether it is, for example, "Fighter | Bomber".'],
+  ['Move_To(position)', 'Sends it there.'],
+  ['Attack_Move(position)', 'Sends it there, fighting on the way.'],
+  ['Attack_Target(unit)', 'Attacks a unit.'],
+  ['Guard_Target(unit)', 'Guards a unit or a place.'],
+  ['Teleport(position)', 'Puts it somewhere at once.'],
+  ['Change_Owner(player)', 'Gives it to another player.'],
+  ['Make_Invulnerable(on)', 'Makes it take no damage.'],
+  ['Take_Damage(amount)', 'Damages it.'],
+  ['Override_Max_Speed(speed)', 'Changes its top speed. 0 puts it back.'],
+  ['Despawn()', 'Removes it.']
+];
+
+// ---- rules of direct control ----------------------------------------------------------------------------------------
+
+// What each rule of Control.Set_Rule means; the values come from the game itself.
+export const RULE_GROUPS = [
+  {
+    title: 'Everywhere',
+    rules: { Respawn_Delay: 'Seconds until a player can deploy again.' }
+  },
+  {
+    title: 'On land',
+    rules: {
+      Player_Damage: 'How hard people hit compared with the AI.',
+      Headshot_Damage: 'How much more a hit on the head does.',
+      Soldier_Hits: 'Blaster hits that kill a soldier who is no hero.',
+      Melee_Hits: 'Melee hits that kill such a soldier.',
+      Vehicle_Hits: 'Hits from a vehicle or turret that kill such a soldier.',
+      Heal_Delay: 'Seconds without a hit before a soldier heals.',
+      Heal_Rate: 'The share of its health it then heals each second.',
+      Post_Heal_Rate: 'The same at a friendly command post.',
+      Fire_Time: 'Seconds of fire until a blaster overheats.',
+      Cooling: 'The share of the heat it loses each second.',
+      Rockets: 'Rockets in a launcher.',
+      Rocket_Reload: 'Seconds to reload the launcher.',
+      Rocket_Refill: 'Seconds for each rocket at a command post.',
+      Grenades: 'Grenades a soldier carries.',
+      Grenade_Refill: 'Seconds for each grenade at a command post.',
+      Sprint_Speed: 'Speed while sprinting, times the normal speed.',
+      Aim_Speed: 'Speed while aiming.',
+      Hip_Speed: 'Speed while firing without aiming.',
+      Dodge_Delay: 'Seconds between two dodge rolls.'
+    }
+  },
+  {
+    title: 'Flying',
+    rules: {
+      Fighter_Damage_Taken: 'The share of the damage a fighter flown by a person takes.',
+      Ship_Damage_Taken: 'The same for a warship.',
+      Dogfight_Damage_Taken: 'How much more a fighter takes from another fighter.',
+      Boost_Speed: 'Speed while boosting, times the normal speed.',
+      Boost_Drain: 'The share of the boost used each second.',
+      Boost_Refill: 'The share that comes back each second.',
+      Countermeasure_Delay: 'Seconds between two countermeasures.',
+      Volley_Delay: 'Seconds between two full volleys of a warship.',
+      Leave_Area_Time: 'Seconds to turn back at the edge of the battle.'
+    }
+  },
+  {
+    title: 'Hangars',
+    rules: {
+      Launch_Delay: 'Seconds between two launches of a station.',
+      First_Launch: 'Seconds before the first one.',
+      Pads_Kept: 'Craft that wait for people.'
+    }
+  },
+  {
+    title: 'Inside a ship',
+    rules: {
+      Console_Hits: 'Blaster hits that destroy a console.',
+      Detonator_Console_Hits: 'How many of those hits a detonator counts for.',
+      Guard_Hits: 'Hits that stop a guard.',
+      Guard_Damage: 'What a hit from a guard takes from a boarder, who has 100 health.',
+      Guard_Fire_Delay: 'Seconds between two shots of a guard.',
+      Boarder_Damage: 'What a hit from another player takes.',
+      Detonator_Damage: 'What a detonator takes.',
+      Detonators: 'Detonators a boarder carries.'
+    }
+  }
+];
+
+export const SEAT_WORDS = {
+  Take_Over: 'units picked on the map',
+  Vehicle: 'the driver\'s seat of a vehicle',
+  Gunner: 'the guns of a vehicle or ship',
+  Building: 'a building to fire from',
+  Fighter: 'fighters and bombers',
+  Warship: 'warships',
+  Ship_Hangar: 'landing inside a ship',
+  Boarding: 'going further into the ship'
+};
+
+// ---- screens --------------------------------------------------------------------------------------------------------
+
+export const FRAME_WORDS = {
+  Pane: 'a panel at the side with a title and a close button',
+  Rail: 'a narrow column of `Tool` buttons',
+  Note: 'a line at the top of the screen',
+  Menu: 'a menu at the mouse'
+};
+export const SCREEN_FIELDS = [
+  ['Frame', 'One of the frames above. `Pane` when left out.'],
+  ['Title', 'The title of a pane.'],
+  ['Page', 'The part of a pane that is open. A pane that shows another page starts at its top again.'],
+  ['Wide', 'true for a wider pane.'],
+  ['On_Close', 'Called when the player closes the pane or clicks beside the menu. Hide the screen there.']
+];
+export const HOLDER_WORDS = {
+  Row: 'elements beside each other',
+  Chips: 'small buttons that wrap to the next line',
+  Grid: 'two columns',
+  List: 'a list that scrolls',
+  Card: 'a box',
+  Links: 'a line of links',
+  Swatches: 'a line of colours',
+  Crumbs: 'the path to where you are',
+  Heading: 'the first line of a card',
+  Entry: 'one line of a list',
+  Footer: 'buttons at the bottom of a pane',
+  Line: 'texts in one sentence'
+};
+export const ELEMENTS = [
+  ['Text', 'Text, Style', 'A text. The styles are `Plain`, `Bold`, `Small`, `Hint`, `Label`, `Section`, `Empty` and `Title`.'],
+  ['Button', 'Text, Style, Color, Selected, Disabled, On_Click, Value', 'A button. The styles are `Danger`, `Close`, `Swatch`, `Link`, `Menu` and `MenuDanger`. A click calls `On_Click(value, shift)`.'],
+  ['Tool', 'Drawing, Tip, Selected, On_Click, Value', 'A button with a line drawing, for a rail. `Drawing` is an SVG path on a 24 by 24 grid.'],
+  ['Toggle', 'Text, On, On_Change, Value', 'A box to tick. Calls `On_Change(on, value)`.'],
+  ['Choice', 'Options, Value, On_Change', 'A list to choose from. An option is a text or `{ Text, Value }`.'],
+  ['Input', 'Text, Placeholder, Numeric, On_Change, On_Commit', 'A text box. `On_Change(text)` is called while typing, `On_Commit(text)` after Enter.'],
+  ['Field', 'Label, Text, Numeric, Selected, On_Commit, On_Reset, Value', 'A label with a text box and a button to put the value back.'],
+  ['Item', 'Icon, Icon_Text, Text, Note, Selected, On_Click, Value, Preview', 'A line with a picture. `Icon` is the name of one of the game\'s icons. `Preview` is `{ Type, Team, Era }` and shows what a carrier launches.'],
+  ['Swatch', 'Color', 'A small square of colour.'],
+  ['Strip', 'Color, Tip', 'A band of colour in a rail.'],
+  ['Divider', '', 'A line.']
+];
+// Fields every element or holder can have.
+export const SHARED_FIELDS = [
+  ['Type', 'What the element is.'],
+  ['Tip', 'A text shown while the mouse rests on it.'],
+  ['Height', 'The height of a holder in pixels.'],
+  ['Color', 'The colour of a holder, for example that of a team.'],
+  ['Selected', 'Marks a holder.'],
+  ['Dashed', 'Gives a holder a dashed border.']
+];
+
+// ---- examples -------------------------------------------------------------------------------------------------------
+
+export const SNIPPETS = {
+  'change-control': {
+    title: 'Data/Scripts/Modes/Battlefront_Control.lua (a part)',
+    code: `local LAND_RULES = {
+	Respawn_Delay = 10,  -- was 5
+	Soldier_Hits = 5,    -- was 10
+	Grenades = 4         -- was 2
+}`
+  },
+  screen: {
+    title: 'A panel with a button',
+    code: `local wave = 1
+
+local function Close_Panel()
+	Screen.Hide("Waves")
+end
+
+local function Next_Wave()
+	wave = wave + 1
+	Draw_Panel()
+end
+
+function Draw_Panel()
+	Screen.Show("Waves", {
+		Frame = "Pane", Title = "Waves", On_Close = Close_Panel,
+		{ Type = "Text", Text = "Wave " .. wave },
+		{ Type = "Row",
+			{ Type = "Button", Text = "Next wave", On_Click = Next_Wave },
+			{ Type = "Button", Text = "Close", On_Click = Close_Panel },
+		},
+	})
+end
+
+function On_Mode_Start()
+	Draw_Panel()
+end
+
+function On_Mode_Loaded()
+	Draw_Panel()
+end`
+  },
+  control: {
+    title: 'A small mode with Direct_Control',
+    code: `function Definitions()
+	ServiceRate = 1
+end
+
+function On_Mode_Start()
+	for _, player in pairs(Mode.Get_Players()) do
+		Reinforcements.Set(player, 100)
+	end
+	Control.Set_Rule("Respawn_Delay", 10)
+	Control.Allow("Vehicle", false)
+	HUD.Set_Label("Objective", "Bring the enemy down to zero")
+end
+
+function On_Casualty(player, kind)
+	Reinforcements.Take(player, 1)
+end
+
+function On_Update()
+	for _, player in pairs(Mode.Get_Players()) do
+		if Reinforcements.Get(player) <= 0 and Reinforcements.Count_Forces(player) == 0 then
+			Mode.Defeat(player)
+		end
+	end
+end`
+  }
+};

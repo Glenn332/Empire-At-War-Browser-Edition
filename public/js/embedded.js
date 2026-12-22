@@ -3,6 +3,7 @@
 // tools/embedded-mods.mjs after adding or renaming a file.
 const OFF = 'swr-embedded-off';
 const folder = new URL('../mods/', import.meta.url).href;
+const examples = new URL('../example-mods/', import.meta.url).href;
 const keyOf = path => String(path).replace(/[\\/]+/g, '\\').toUpperCase();
 
 let index = null;
@@ -19,9 +20,9 @@ const embeddedFiles = () =>
     return byKey;
   }));
 
-const address = (id, file) => folder + [id, ...file.split('/')].map(encodeURIComponent).join('/');
-async function read(id, file) {
-  const response = await fetch(address(id, file));
+const address = (id, file, from) => from + [id, ...file.split('/')].map(encodeURIComponent).join('/');
+async function read(id, file, from = folder) {
+  const response = await fetch(address(id, file, from));
   if (!response.ok) throw new Error(`${file} could not be read (${response.status})`);
   return response.arrayBuffer();
 }
@@ -58,8 +59,13 @@ export function setEmbeddedOn(id, on) {
   } catch {}
 }
 
-// The mod's own folder as a .zip, ready to unpack, change and add again.
-export async function embeddedArchive(mod) {
+// A mod's own folder as a .zip, ready to unpack, change and add again.
+async function archive({ folder, files }, contents) {
   const { makeZip } = await import('./zipwriter.js');
-  return makeZip(await Promise.all(mod.files.map(async file => ({ name: `${mod.folder}/${file}`, data: new Uint8Array(await read(mod.id, file)) }))));
+  return makeZip(await Promise.all(files.map(async file => ({ name: `${folder}/${file}`, data: new Uint8Array(await contents(file)) }))));
 }
+export const embeddedArchive = mod => archive(mod, file => read(mod.id, file));
+
+// The example of the documentation (mod-docs.html). It is no part of the game: only the page shows it.
+export const exampleFile = (example, file) => read(example.folder, file, examples);
+export const exampleArchive = example => archive(example, file => exampleFile(example, file));

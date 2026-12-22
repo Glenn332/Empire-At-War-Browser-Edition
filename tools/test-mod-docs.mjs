@@ -1,0 +1,145 @@
+// The modder documentation (mod-docs.html) names every tag, callback, function, rule and screen element a game mode can
+// use, and none that does not exist. Its example code runs.
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { battlefrontModes } from './battlefront-lua.mjs';
+import * as docs from '../public/js/moddocsdata.js';
+import { ControlRules, POINTS, RULES, SEATS } from '../public/js/game/controlrules.js';
+
+const here = path => fileURLToPath(new URL(path, import.meta.url));
+const source = file => readFileSync(here('../public/js/game/' + file), 'utf8');
+const same = (documented, real, what) => assert.deepEqual([...new Set(documented)].sort(), [...new Set(real)].sort(), what);
+const found = (text, pattern) => [...text.matchAll(pattern)].map(match => match[1]);
+const nameOf = ([code]) => code.split('(')[0];
+const quoted = text => found(text, /`([^`]+)`/g);
+
+// ---- the Lua objects and the functions of players, units and the game ----
+const players = [0, 1].map(id => ({ id, team: { id, players: [] }, factionName: 'SIDE' + id, faction: { name: 'SIDE' + id }, upgrades: new Set() }));
+const world = { time: 0, players, units: [], controlRules: new ControlRules() };
+const { host, modes } = await battlefrontModes({ director: { w: world, game: {}, started: new Map(), reserve: () => 9, grant() {}, flying: () => 1, fleetValue: () => 0 } });
+const [inst] = modes.running;
+const plainMode = { ...inst.mode, control: false, fronts: false, edits: false };
+const objectsWith = tags => modes.values({ ...inst, mode: { ...plainMode, ...tags } });
+const functionsOf = object => Object.keys(object).filter(name => !name.startsWith('__'));
+const TAG_OF = { '': {}, Fronts: { fronts: true }, Direct_Control: { control: true }, Edits_Battle: { edits: true } };
+
+const documented = new Map();
+for (const object of docs.OBJECTS) {
+  const real = objectsWith(TAG_OF[object.needs])[object.name];
+  assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
+  assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
+  for (const row of object.rows) assert.equal(typeof real[nameOf(row)], 'function', `${object.name}.${nameOf(row)} exists`);
+  documented.set(object.name, [...(documented.get(object.name) || []), ...object.rows.map(nameOf)]);
+}
+const everything = objectsWith({ control: true, fronts: true, edits: true });
+same(documented.keys(), Object.keys(everything), 'the Lua objects');
+for (const [name, functions] of documented) {
+  assert.equal(new Set(functions).size, functions.length, `${name} has every function once`);
+  same(functions, functionsOf(everything[name]), name);
+}
+const player = host.player(players[0]),
+  unit = host.wrap({ id: 1, type: { name: 'T' }, player: players[0], hardpoints: [] });
+for (const row of docs.PLAYER_FUNCTIONS) assert(nameOf(row) in player, 'player.' + nameOf(row));
+for (const row of docs.UNIT_FUNCTIONS) assert(nameOf(row) in unit, 'unit.' + nameOf(row));
+const scripts = source('scripts.js');
+for (const row of docs.GAME_FUNCTIONS) assert(new RegExp(`vm\\.global\\(\\s*'${nameOf(row)}'`).test(scripts), nameOf(row));
+
+// ---- what the game calls ----
+const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js'].map(source).join('\n');
+same(
+  docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
+  ['Definitions', ...found(callers, /'(On_[A-Z]\w+)'/g)],
+  'the callbacks'
+);
+
+// ---- the XML ----
+const parser = source('gamemodes.js');
+const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
+const read = [
+  ...found(parser, /attrs\.([A-Z]\w+)/g),
+  ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),
+  ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g)
+].filter(name => name !== 'Game_Modes');
+same(words, read, 'the XML tags and attributes');
+const settings = docs.TAGS.find(tag => tag.name === 'Setting').rows;
+const formats = quoted(settings.find(([code]) => code.startsWith('Format'))[1]).map(name => name.toLowerCase());
+same(formats, found(parser, /case '(\w+)':/g), 'the formats');
+const { ForceRules } = await import('../public/js/game/forcerules.js');
+for (const kind of quoted(docs.TAGS.find(tag => tag.name === 'Force_Limits').rows[0][1])) new ForceRules().setLimit(kind, 1);
+
+// ---- rules, points and seats ----
+same(docs.RULE_GROUPS.flatMap(group => Object.keys(group.rules)), Object.keys(RULES), 'the rules');
+same(Object.keys(docs.SEAT_WORDS), SEATS, 'the seats');
+assert(Object.keys(POINTS).length > 0);
+
+// ---- screens ----
+const reader = source('modescreendata.js'),
+  drawer = source('modescreens.js');
+const lower = list => list.map(name => name.toLowerCase());
+const listIn = (text, name) => found(text.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))[1], /'(\w+)'/g);
+const kindsIn = found(reader.match(/const KINDS = new Set\(\[([^\]]*)\]/)[1], /'(\w+)'/g);
+same(lower(Object.keys(docs.FRAME_WORDS)), listIn(reader, 'FRAMES'), 'the frames');
+same(lower(Object.keys(docs.HOLDER_WORDS)), listIn(reader, 'HOLDERS'), 'the holders');
+same(lower(docs.ELEMENTS.map(([type]) => type)), kindsIn, 'the elements');
+same(docs.SCREEN_FIELDS.map(([name]) => name), found(reader, /\btable\.([A-Z]\w+)/g), 'the fields of a screen');
+same(
+  [...docs.SHARED_FIELDS.map(([name]) => name), ...docs.ELEMENTS.flatMap(([, fields]) => fields.split(', ').filter(Boolean))],
+  found(reader, /\bentry\.([A-Z]\w+)/g),
+  'the fields of the elements'
+);
+const stylesOf = type => lower(quoted(docs.ELEMENTS.find(([name]) => name === type)[2])).filter(style => /^\w+$/.test(style));
+const keysOf = name => found(drawer.match(new RegExp(`const ${name} = \\{([^}]*)\\}`))[1], /(\w+):/g);
+same(stylesOf('Text'), [...keysOf('textClass'), 'plain', 'bold'], 'the styles of a text');
+same(stylesOf('Button'), keysOf('buttonClass'), 'the styles of a button');
+const hud = docs.OBJECTS.find(object => object.name === 'HUD').fields.rows.map(([code]) => code.split(' ')[0]);
+same(hud, found(source('modehost.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
+
+// ---- the examples ----
+const example = here(`../public/example-mods/${docs.EXAMPLE.folder}/`);
+same(
+  docs.EXAMPLE.files,
+  readdirSync(example, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => (entry.parentPath + '/' + entry.name).replace(/\\/g, '/').replace(/\/+/g, '/').split(`/${docs.EXAMPLE.folder}/`)[1]),
+  'the files of the example'
+);
+const html = readFileSync(here('../public/mod-docs.html'), 'utf8');
+same(found(html, /data-example="([^"]+)"/g), docs.EXAMPLE.files, 'the guide shows every file');
+const ids = new Set([...found(html, /\bid="([^"]+)"/g)]);
+for (const target of found(html, /href="#([^"]+)"/g)) assert(ids.has(target), '#' + target);
+assert(readFileSync(here('../public/index.html'), 'utf8').includes('href="mod-docs.html"'));
+// every function the page names in its running text and its code is documented
+const known = new Set([...documented].flatMap(([name, functions]) => functions.map(each => `${name}.${each}`)));
+const texts = html + JSON.stringify(docs) + docs.EXAMPLE.files.map(file => readFileSync(example + file, 'utf8')).join('\n');
+for (const call of found(texts, new RegExp(`\\b((?:${[...documented.keys()].join('|')})\\.[A-Z][A-Za-z_]+)\\b`, 'g'))) assert(known.has(call), call);
+
+// the pieces of code run: a script of each in the place of the mode's own
+const shown = new Map();
+host.game.modeScreen = (id, name, data) => (data ? shown.set(name, data) : shown.delete(name));
+function run(name, code) {
+  const mode = { ...inst.mode, id: name.toUpperCase(), script: 'MODES/' + name.toUpperCase() };
+  host.sources.set(mode.script, code);
+  const started = modes.add(mode, {});
+  modes.launch(started);
+  return started;
+}
+run('change-control', docs.SNIPPETS['change-control'].code);
+run('screen', docs.SNIPPETS.screen.code);
+modes.flush();
+const next = shown.get('Waves').children[1].children[0];
+assert.equal(next.text, 'Next wave');
+modes.input('SCREEN', next.click, []);
+assert.equal(shown.get('Waves').children[0].text, 'Wave 2');
+modes.input('SCREEN', shown.get('Waves').close, []);
+assert.equal(shown.size, 0);
+const control = run('control', docs.SNIPPETS.control.code);
+modes.call(control, 'On_Casualty', player, 'Soldier');
+modes.call(control, 'On_Update', 1);
+assert.equal(world.controlRules.get('Respawn_Delay'), 10);
+assert.equal(world.controlRules.allows('Vehicle'), false);
+// the part of the file shown is a part of the real one
+const real = readFileSync(here('../public/mods/battlefront/Data/Scripts/Modes/Battlefront_Control.lua'), 'utf8');
+for (const [, name, was] of docs.SNIPPETS['change-control'].code.matchAll(/(\w+) = [\d.]+,?\s+-- was ([\d.]+)/g)) assert(new RegExp(`${name} = ${was}\\b`).test(real), name);
+assert.deepEqual([...host.errors], []);
+console.log('modder documentation ok');
