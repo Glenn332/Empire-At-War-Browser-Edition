@@ -44,6 +44,7 @@ import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
 import { battleRulesFor } from './gamemodes.js';
+import { lateFleetRules, lateFleets, takeLateFleets } from './latefleets.js';
 import { dropUnusedRecords, keptField, takeKept } from './shiprecords.js';
 import { openDialog } from './dialogs.js';
 import { STRATEGIC_FRAMES } from './galacticspeed.js';
@@ -3483,6 +3484,21 @@ export class GalacticGame {
     return land;
   }
 
+  // One of the galaxy's units as a space battle has it.
+  battleUnit(u, gid, pathfinder) {
+    const type = spaceBattleType(u),
+      company = carriedCompany(u);
+    return {
+      gid,
+      nid: u.nid,
+      type: type.name,
+      ...unitNameField(u),
+      ...(type === u.type ? keptField(u) : {}),
+      ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
+      pathfinder
+    };
+  }
+
   // The units one side has in a space battle: `unit` is what goes into the setup and `record` the galaxy's own.
   battleRoster(b, owner) {
     const g = this.galaxy;
@@ -3499,18 +3515,7 @@ export class GalacticGame {
       here.includes(f)
         ? f.units.flatMap((u, ui) => {
             if (!mine(u, f)) return [];
-            const type = spaceBattleType(u),
-              company = carriedCompany(u);
-            const unit = {
-              gid: fi + ':' + ui,
-              nid: u.nid,
-              type: type.name,
-              ...unitNameField(u),
-              ...(type === u.type ? keptField(u) : {}),
-              ...(company && (companySpaceForm(company) === type || ridesFlagship(company)) ? { company: company.name } : {}),
-              pathfinder: !!u.pathfinder || u === lead
-            };
-            return { record: u, unit };
+            return { record: u, unit: this.battleUnit(u, fi + ':' + ui, !!u.pathfinder || u === lead) };
           })
         : []
     );
@@ -3573,7 +3578,8 @@ export class GalacticGame {
           units: units(b.defender),
           station: pl.station && (pl.stationOwner || pl.owner) === b.defender ? pl.station.name : null,
           orbital: pl.orbitalStructures.flatMap((s, i) => (s.owner === b.defender ? [{ gid: 'o:' + i, nid: s.nid, type: s.type.name, ...unitNameField(s) }] : []))
-        }
+        },
+        ...lateFleets(this, b, (f, fi) => f.units.flatMap((u, ui) => (shipOwner(u, f) === f.owner ? this.battleUnit(u, fi + ':' + ui, false) : [])))
       }
     };
   }
@@ -3625,6 +3631,7 @@ export class GalacticGame {
     this.victory.tacticalDeaths(r);
     // the units the battle fought with, found by id: their places in the lists may have moved since it began
     const gids = battleUnits(this.galaxy, r.unitIds);
+    takeLateFleets(this, r, gids);
     const story = this.story,
       context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides) : null,
       tally = this.battleTally(r, gids);
@@ -4794,7 +4801,7 @@ export class GalacticGame {
           this.story?.fleetEntered?.({ ...f, raid: raid ? p : undefined }, this.galaxy.planets[p]);
           delete f.raid;
           if (raid) for (const u of raid) u.raiding = true;
-          if (!raid && blocks(this.galaxy, p, f.owner, f))
+          if (!raid && !lateFleetRules(this) && blocks(this.galaxy, p, f.owner, f))
             for (const o of pullIn(this.galaxy, p, f)) this.story?.fleetEntered?.(o, this.galaxy.planets[p]);
           this.mergeFleets();
           // the fleet it merged into in its own orbital slot, not just any of the owner's fleets here

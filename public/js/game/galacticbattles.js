@@ -1,3 +1,4 @@
+import { joinNearby } from './latefleets.js';
 import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
 import { keepAfterAutoBattle, usesRecords } from './shiprecords.js';
@@ -145,6 +146,7 @@ export class GalacticBattles {
     retreatOrbit(this.game.galaxy, planetIndex, owner);
   }
   space(p, attacker, defender) {
+    joinNearby(this.game, p, [attacker, defender]);
     const g = this.game.galaxy,
       planet = g.planets[p],
       { sides, result, row, context } = this.resolve(p, attacker, defender, true);

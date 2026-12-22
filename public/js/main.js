@@ -38,7 +38,7 @@ import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
 import { modePage, shareOf } from './game/modshare.js';
 import { seedSim, simSeed } from './game/simrandom.js';
-import { startUnitNames } from './game/unitnames.js';
+import { startUnitNames, takeUnitName } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './game/netgame.js';
 import { ticker, NetSession, cleanSetupNames } from './net.js';
 import { execute } from './game/commands.js';
@@ -381,7 +381,8 @@ class Game {
         ...(cb.defender.orbital || []).map(o => o.type ?? o),
         ...(cb.planetWeapons || []),
         ...cb.attacker.units.map(u => u.type),
-        ...cb.defender.units.map(u => u.type)
+        ...cb.defender.units.map(u => u.type),
+        ...(cb.lateFleets || []).flatMap(fleet => fleet.units.map(u => u.type))
       ]) {
         const t = db.type(n);
         if (t) modelsForType(t, factions, names, seen, null);
@@ -1841,6 +1842,13 @@ class Game {
     if (!t || t.dead) return;
     t.dead = true;
     t.remove?.();
+  }
+  // On the page of a battle that runs on a thread of its own: a fleet came into it (latefleets.js).
+  lateFleetCame(index, arrived, named, reserve) {
+    if (!this.workerMode) return;
+    this.setup.campaign.lateFleets[index].arrived = arrived;
+    for (const [unit, name] of named) takeUnitName(unit, name);
+    this.campaignBook.waiting.push(...reserve.map(record => ({ ...record, type: db.type(record.type) })));
   }
   shipArrived(gid, arrived) {
     noteArrival(this, gid, arrived);

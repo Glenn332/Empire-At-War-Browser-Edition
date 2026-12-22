@@ -7,6 +7,7 @@ import { db } from '../gamedata.js';
 import { RetreatCoordinator, hasRetreatPrevention } from './retreat.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { sideBeaten, battleResult, spaceVictoryRelevant } from './campaignbattle.js';
+import { stepLateFleets } from './latefleets.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
 
@@ -273,6 +274,7 @@ export function campaignCheck(game) {
 // One battle step of the campaign victory check. Returns the outcome once the battle is decided.
 export function campaignVictoryStep(game) {
   if (!game.campaignBook || game.over) return null;
+  stepLateFleets(game);
   const result = game.tacticalVictory.update(game.world.tacticalSuperweapons.disableDepth, () => campaignCheck(game));
   if (!result) return null;
   game.world.winner = result.team;

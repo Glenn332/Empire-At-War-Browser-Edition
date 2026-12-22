@@ -2,7 +2,8 @@
 // (the book of who fought, the treasury, retreat, victory, tactical superweapons, the story plots) and steps it with
 // the battle. What the player sees or hears is passed to the page as game events.
 import { db } from '../gamedata.js';
-import { reinforcementArrived } from './shiprecords.js';
+import { keptField, reinforcementArrived } from './shiprecords.js';
+import { unitNameField } from './unitnames.js';
 import { restoreSpaceCampaign, restoreTacticalSuperweapons } from './savegame.js';
 import { installTacticalBattle } from './tacticalbattle.js';
 import { TacticalStoryHost } from './tacticalstory.js';
@@ -166,6 +167,17 @@ export async function campaignBattle(game, m, refs, thing, events) {
     const record = reinforcementArrived(w, game.campaignBook, data.entity, team);
     if (record && w.battleRules.chooseReinforcements) events.push(['game', 'shipArrived', [record.gid, record.arrived]]);
   };
+  game.lateFleetCame = (index, arrived, named, reserve) =>
+    events.push([
+      'game',
+      'lateFleetCame',
+      [
+        index,
+        arrived,
+        named.map(([unit, name]) => [plain(unit), name]),
+        reserve.map(record => ({ gid: record.gid, type: record.type.name, team: record.team, ...keptField(record), ...unitNameField(record) }))
+      ]
+    ]);
   await installTacticalBattle(game);
   // Tactical superweapons: the targets are map objects (scenery on the page), in map order on both sides.
   const manager = w.tacticalSuperweapons;

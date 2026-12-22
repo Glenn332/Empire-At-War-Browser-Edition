@@ -48,7 +48,17 @@ export const TAGS = [
       ['<Lasting_Damage>', 'Ships of a conquest keep their damage after a battle. See below.'],
       ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
       ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, condition and rank. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
+      ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
+    ]
+  },
+  {
+    name: 'Late_Fleets',
+    intro: 'In a single-player conquest a fleet of either side that is on its way to the planet joins a space battle there while it is fought, later the further out it is. It comes in behind where its side began. What the population limit has no room for waits as reinforcements. The player sees a countdown for their own fleets. Fleets further away, or later than the battle lasts, arrive on the map as usual. Without this rule the first fleet to arrive takes the others along at once.',
+    rows: [
+      ['Window', 'How many seconds of travel away a fleet may be at the start of the battle. 30 when left out.'],
+      ['Battle_Seconds', 'How many seconds of battle each second of travel takes. 10 when left out, so the last fleets come after 5 minutes.'],
+      ['Auto_Resolve', 'How many seconds away a fleet may be to take part in an auto-resolved battle. 5 when left out.']
     ]
   },
   {

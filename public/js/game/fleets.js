@@ -298,7 +298,7 @@ function startLeg(galaxy, fleet, a, b) {
   fleet.pos = fleet.leg.from.slice();
 }
 
-function legFrames(L) {
+export function legFrames(L) {
   const len = Math.hypot(L.to[0] - L.from[0], L.to[1] - L.from[1], L.to[2] - L.from[2]);
   return Math.max(1, Math.floor(len / L.speed - 2) + 1);
 }

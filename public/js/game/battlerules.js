@@ -31,13 +31,22 @@ function shipRankRules(node) {
   return { survive: numberOf(node, 'Survive', 0), kill: numberOf(node, 'Kill', 0), station: numberOf(node, 'Station', 0), levels };
 }
 
+// <Late_Fleets Window="30" Battle_Seconds="10" Auto_Resolve="5" />: fleets at most so many seconds of travel away join a
+// battle under way, each of those seconds being so many of the battle (latefleets.js).
+const lateFleetRules = node => ({
+  window: Math.max(0, numberOf(node, 'Window', 30)),
+  battleSeconds: Math.max(0, numberOf(node, 'Battle_Seconds', 10)),
+  autoResolve: Math.max(0, numberOf(node, 'Auto_Resolve', 5))
+});
+
 const READERS = {
   Shield_Sides: ['shieldSides', shieldSideRules],
   Wrecks: ['wrecks', wreckRules],
   Lasting_Damage: ['lastingDamage', lastingDamageRules],
   Ship_Ranks: ['ranks', shipRankRules],
   // <Choose_Reinforcements />: a right click in the reinforcement menu picks the ship that comes (reservechoice.js)
-  Choose_Reinforcements: ['chooseReinforcements', () => true]
+  Choose_Reinforcements: ['chooseReinforcements', () => true],
+  Late_Fleets: ['lateFleets', lateFleetRules]
 };
 
 // Every rule of one <Battle_Rules> block, with the setting that switches it on and off if it names one.

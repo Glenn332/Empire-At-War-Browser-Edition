@@ -1,3 +1,4 @@
+import { LateFleetHud } from './latefleethud.js';
 import { tacticalTutorialInput } from './tutorialrewards.js';
 import { stepSpeed } from './galacticspeed.js';
 import * as THREE from 'three';
@@ -222,6 +223,7 @@ export class UI {
     this.lastAlert = -100;
     this.placing = null;
     this.reinSig = null;
+    this.lateFleetHud = null;
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
     document.body.classList.toggle('original-hud', !!this.bar);
     this.bind();
@@ -273,6 +275,7 @@ export class UI {
     this.r.chase?.destroy();
     this.r.chase = null;
     if (this.bar) this.bar.destroy();
+    this.lateFleetHud?.remove();
     this.game.superweaponHUD?.destroy();
     this.game.pauseShell?.dispose();
     this.game.pauseShell = null;
@@ -2315,6 +2318,7 @@ export class UI {
     for (const u of w.units) if (!u.dead && u.player.team === p.team && u.income) inc += (u.income.value / u.income.interval) * 60;
     $('income').textContent = inc ? `+${Math.round(inc)}/min` : '';
     this.drawMinimap();
+    if (this.game.setup.campaign?.lateFleets) (this.lateFleetHud ||= new LateFleetHud(this)).refresh();
     if (this.bar) {
       this.bar.refresh();
       return;
