@@ -50,6 +50,71 @@ const fillBox = (input, element) => {
   input.placeholder = element.placeholder || '';
 };
 
+// Something drawn on a canvas, with a hint under it and other elements over it. The code for it loads when it is needed.
+const scene = (className, load) => ({
+  make(element, record, report) {
+    const node = made('div', 'ms-scene ' + className);
+    record.canvas = node.appendChild(made('canvas'));
+    record.over = node.appendChild(made('div', 'ms-over'));
+    record.hint = node.appendChild(made('div', 'ms-hint ms-under'));
+    record.release = () => {
+      record.closed = true;
+      record.view?.dispose();
+    };
+    load().then(View => {
+      if (record.closed) return;
+      record.view = new View(record.canvas, (call, ...values) => report(record.element[call], ...values));
+      record.view.show(record.element);
+    });
+    return node;
+  },
+  update(record, element) {
+    record.node.style.height = element.height ? element.height + 'px' : '';
+    record.node.style.flex = element.height ? 'none' : '';
+    setText(record.hint, element.note);
+    setTip(record.node, element.tip);
+    record.view?.show(element);
+  },
+  holds: record => record.over
+});
+
+// Boxes with lines between them. A line leaves a box on the right and enters the next on the left.
+const NODE_WIDTH = 190,
+  NODE_HEIGHT = 66,
+  LINE_TURN = 25,
+  LINE_GAP = 7;
+const sizeOfNode = node => ({ width: node.width || NODE_WIDTH, height: node.height || NODE_HEIGHT });
+function drawLines(record, element) {
+  const nodes = (element.children || []).filter(child => child.kind === 'node'),
+    named = new Map(nodes.map(node => [node.name, node]));
+  let width = 0,
+    height = 0;
+  const paths = [];
+  for (const node of nodes) {
+    const size = sizeOfNode(node),
+      from = named.get(node.from);
+    width = Math.max(width, node.x + size.width);
+    height = Math.max(height, node.y + size.height);
+    if (!from || from === node) continue;
+    const start = sizeOfNode(from),
+      right = from.x + start.width,
+      turn = right + Math.min(LINE_TURN, Math.max(0, node.x - right) / 2),
+      path = document.createElementNS(SVG, 'path');
+    const side = `V ${node.y + size.height / 2} H ${node.x}`,
+      top = `V ${node.y - LINE_GAP} H ${node.x + size.width / 2} V ${node.y}`;
+    path.setAttribute('d', `M ${right} ${from.y + start.height / 2} H ${turn} ${node.above ? top : side}`);
+    path.setAttribute('class', node.state === 'done' ? 'ms-done' : '');
+    paths.push(path);
+  }
+  // finished lines lie over the others
+  paths.sort((a, b) => a.classList.length - b.classList.length);
+  record.lines.replaceChildren(...paths);
+  for (const part of [record.lines, record.over]) {
+    part.style.width = width + 'px';
+    part.style.height = height + 'px';
+  }
+}
+
 const box = className => ({
   make: () => made('div', className),
   update: (record, element) => {
@@ -66,7 +131,7 @@ const box = className => ({
 });
 
 const textClass = { hint: 'ms-hint', label: 'ms-label', section: 'ms-section', empty: 'ms-empty', small: 'ms-small', title: 'ms-menu-title' };
-const buttonClass = { danger: 'ms-btn ms-danger', close: 'ms-close', swatch: 'ms-swatch', link: 'ms-link', menu: 'ms-menu-item', menudanger: 'ms-menu-item ms-menu-danger' };
+const buttonClass = { danger: 'ms-btn ms-danger', close: 'ms-close', swatch: 'ms-swatch', link: 'ms-link', menu: 'ms-menu-item', menudanger: 'ms-menu-item ms-menu-danger', primary: 'ms-btn ms-primary', good: 'ms-btn ms-good', option: 'ms-btn ms-option', small: 'ms-btn ms-square' };
 
 // How each kind of element is made and brought up to date.
 const KINDS = {
@@ -84,17 +149,28 @@ const KINDS = {
   line: box('ms-line'),
   columns: box('ms-columns'),
   column: box('ms-column ms-scroll'),
+  table: {
+    ...box('ms-table'),
+    update(record, element) {
+      record.node.classList.toggle('ms-lined', element.style === 'lined');
+      record.node.style.gridTemplateColumns = (element.widths?.length ? element.widths : [0]).map(width => (width > 0 ? width + 'px' : 'minmax(0, 1fr)')).join(' ');
+    }
+  },
   text: {
     make: element => made(element.style === 'bold' ? 'b' : ['plain', 'small'].includes(element.style) ? 'span' : 'div'),
     update: ({ node }, element) => {
       node.className = textClass[element.style] || '';
       setText(node, element.text);
+      node.style.color = element.color || '';
     }
   },
   button: {
     make(element, record, report) {
       const node = made('button');
-      node.onclick = event => report(record.element.click, record.element.value, event.shiftKey);
+      node.onclick = event => {
+        if (record.element.copy !== undefined) navigator.clipboard?.writeText(record.element.copy).catch(() => {});
+        report(record.element.click, record.element.value, event.shiftKey);
+      };
       return node;
     },
     update({ node }, element) {
@@ -184,28 +260,109 @@ const KINDS = {
       input.value = element.value;
     }
   },
-  model: {
-    make(element, record, report) {
-      const node = made('div', 'ms-model');
-      record.canvas = node.appendChild(made('canvas'));
-      record.release = () => {
-        record.closed = true;
-        record.view?.dispose();
-      };
-      import('./modelview.js').then(({ ModelView }) => {
-        if (record.closed) return;
-        record.view = new ModelView(record.canvas, {
-          point: (value, second) => report(record.element.click, value, second),
-          place: (x, y, z) => report(record.element.place, x, y, z)
-        });
-        record.view.show(record.element);
-      });
+  model: scene('ms-model', () => import('./modelview.js').then(module => module.ModelView)),
+  plan: scene('ms-plan', () => import('./planview.js').then(module => module.PlanView)),
+  diagram: {
+    make(element, record) {
+      const node = made('div', 'ms-diagram');
+      record.lines = node.appendChild(document.createElementNS(SVG, 'svg'));
+      record.over = node.appendChild(made('div', 'ms-nodes'));
       return node;
     },
     update(record, element) {
-      record.node.style.height = element.height ? element.height + 'px' : '';
+      record.node.classList.toggle('ms-off', !!element.disabled);
+      drawLines(record, element);
+    },
+    holds: record => record.over
+  },
+  node: {
+    make(element, record, report) {
+      const node = made('button');
+      record.title = node.appendChild(made('span'));
+      record.note = node.appendChild(made('small'));
+      record.bar = node.appendChild(made('i'));
+      node.onclick = () => report(record.element.click, record.element.value);
+      return node;
+    },
+    update(record, element) {
+      const { node } = record,
+        { width, height } = sizeOfNode(element);
+      node.className = 'ms-node ms-' + element.state;
+      node.disabled = !!element.disabled || ['locked', 'heading'].includes(element.state);
+      Object.assign(node.style, { left: element.x + 'px', top: element.y + 'px', width: width + 'px', height: height + 'px' });
+      setText(record.title, element.text);
+      setText(record.note, element.note);
+      setTip(node, element.tip);
+      record.bar.style.width = 100 * Math.min(1, Math.max(0, element.progress || 0)) + '%';
+    }
+  },
+  stepper: {
+    make(element, record, report) {
+      const node = made('div', 'ms-stepper'),
+        button = (sign, by) => {
+          const control = node.appendChild(made('button', 'ms-btn ms-square'));
+          control.textContent = sign;
+          control.onclick = () => {
+            const { low, high, step, value } = record.element,
+              next = Math.min(high, Math.max(low, (value || 0) + by * step));
+            if (next !== value) report(record.element.change, next);
+          };
+          return control;
+        };
+      record.label = node.appendChild(made('span'));
+      record.less = button('−', -1);
+      record.number = node.appendChild(made('b'));
+      record.more = button('+', 1);
+      record.note = node.appendChild(made('small'));
+      return node;
+    },
+    update(record, element) {
+      setText(record.label, element.text);
+      setText(record.number, (element.value > 0 && element.low < 0 ? '+' : '') + (element.value ?? 0));
+      record.number.style.color = element.color || '';
+      setText(record.note, element.note);
+      record.less.disabled = element.disabled || element.value <= element.low;
+      record.more.disabled = element.disabled || element.value >= element.high;
       setTip(record.node, element.tip);
-      record.view?.show(element);
+    }
+  },
+  stat: {
+    make(element, record) {
+      const node = made('div', 'ms-number');
+      record.label = node.appendChild(made('span'));
+      record.text = node.appendChild(made('b'));
+      return node;
+    },
+    update(record, element) {
+      setText(record.label, element.label);
+      setText(record.text, element.text);
+      record.text.style.color = element.color || '';
+      setTip(record.node, element.tip);
+    }
+  },
+  bar: {
+    make(element, record) {
+      const node = made('div', 'ms-bar');
+      record.fill = node.appendChild(made('div'));
+      return node;
+    },
+    update(record, element) {
+      record.fill.style.width = 100 * Math.min(1, Math.max(0, element.value || 0)) + '%';
+      record.fill.style.background = element.color || '';
+      setTip(record.node, element.tip);
+    }
+  },
+  dot: {
+    make(element, record) {
+      const node = made('span', 'ms-dot');
+      record.mark = node.appendChild(made('i'));
+      record.text = node.appendChild(made('span'));
+      return node;
+    },
+    update(record, element) {
+      record.mark.style.background = element.color || '';
+      setText(record.text, element.text);
+      setTip(record.node, element.tip);
     }
   },
   input: {
@@ -243,7 +400,12 @@ const KINDS = {
     },
     update(record, element) {
       record.node.className = 'ms-item' + (element.selected ? ' ms-on' : '');
-      showIcon(record.icon, element.icon, element.fallback ?? (element.text || '').slice(0, 2).toUpperCase());
+      const plain = !element.icon && element.fallback === '';
+      record.icon.hidden = plain;
+      record.node.classList.toggle('ms-plain', plain);
+      record.node.classList.toggle('ms-marked', plain && !!element.color);
+      record.node.style.setProperty('--mark', element.color || '');
+      if (!plain) showIcon(record.icon, element.icon, element.fallback ?? (element.text || '').slice(0, 2).toUpperCase());
       setText(record.title, element.text);
       setText(record.note, element.note);
       setTip(record.node, element.tip);
@@ -251,7 +413,14 @@ const KINDS = {
   }
 };
 
-const FRAMES = { rail: 'ms-rail', pane: 'ms-pane', note: 'ms-note-top', menu: 'ms-menu', window: 'ms-pane ms-window' };
+const WIDE = new Set(['input', 'button', 'choice', 'text', 'bar']);
+const FRAMES = { rail: 'ms-rail', pane: 'ms-pane', note: 'ms-note-top', menu: 'ms-menu', window: 'ms-pane ms-window', bar: 'ms-top-bar' };
+const LOOK_VARS = { Accent: '--gold', Title: '--title', Highlight: '--high', Text: '--ink', Dim: '--dim', Line: '--line', Background: '--panel', Good: '--good', Bad: '--bad' };
+const partsOf = screen => [
+  ['header', screen.head, screen.headRecords],
+  ['children', screen.body, screen.records],
+  ['footer', screen.foot, screen.footRecords]
+];
 const HEADED = ['pane', 'window'];
 
 // Lets go of what elements hold beside their node, such as the drawing of a model.
@@ -266,6 +435,8 @@ class ModeScreens {
   constructor(game) {
     this.game = game;
     this.shown = new Map();
+    this.dragged = new WeakMap();
+    this.scenes = new WeakMap();
     this.root = made('div');
     this.root.id = 'modeScreens';
     document.body.appendChild(this.root);
@@ -277,6 +448,85 @@ class ModeScreens {
         if (screen.data.frame === 'menu' && screen.openedBy !== event && !screen.node.contains(event.target)) screen.report(screen.data.close);
     };
     window.addEventListener('mousedown', this.outside, true);
+    // under a window lies a sheet that takes the mouse, and the keys go to the window alone
+    this.sheet = this.root.appendChild(made('div', 'ms-sheet'));
+    this.sheet.hidden = true;
+    this.sheet.onclick = () => this.topWindow()?.report(this.topWindow().data.close);
+    this.keys = event => this.keyOverWindow(event);
+    window.addEventListener('keydown', this.keys, true);
+    this.root.addEventListener('pointerdown', event => this.startDrag(event));
+  }
+
+  topWindow() {
+    return [...this.shown.values()].findLast(screen => screen.data.frame === 'window');
+  }
+  keyOverWindow(event) {
+    const { game } = this,
+      open = this.topWindow(),
+      typing = event.target.matches?.('#modeScreens input');
+    // the game's own dialogs can lie over the window
+    if (!open || game.storyDialog?.opened || game.menus?.open || game.planetInfo?.open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (typing) event.target.blur();
+      else open.report(open.data.escape ?? open.data.close);
+    } else if (!typing && ['Delete', 'Backspace'].includes(event.key)) open.report(open.data.erase);
+    if (event.key === 'Escape' || !this.root.contains(event.target)) event.stopImmediatePropagation();
+  }
+
+  // ---- dragging an element with Drag onto a scene that takes it ----
+
+  startDrag(event) {
+    const node = event.button === 0 && event.target.closest?.('.ms-drag'),
+      dragged = node && this.dragged.get(node);
+    if (!dragged) return;
+    const start = { x: event.clientX, y: event.clientY };
+    let ghost = null,
+      over = null;
+    const mark = target => {
+      if (target === over) return;
+      over?.node.classList.remove('ms-dropping');
+      over = target;
+      over?.node.classList.add('ms-dropping');
+    };
+    const move = at => {
+      if (!ghost) {
+        if (Math.hypot(at.clientX - start.x, at.clientY - start.y) < 5) return;
+        ghost = made('div', 'ms-ghost');
+        ghost.textContent = dragged.element.text;
+        node.closest('.ms-pane, .ms-rail, .ms-menu')?.appendChild(ghost);
+      }
+      ghost.style.left = at.clientX + 12 + 'px';
+      ghost.style.top = at.clientY + 8 + 'px';
+      const scene = document.elementFromPoint(at.clientX, at.clientY)?.closest?.('.ms-scene');
+      mark(scene ? this.scenes.get(scene) : null);
+    };
+    const end = at => {
+      for (const [type, listener] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) window.removeEventListener(type, listener, true);
+      if (!ghost) return;
+      ghost.remove();
+      const target = over;
+      mark(null);
+      // letting go is no click on what was dragged
+      window.addEventListener('click', stopClick, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', stopClick, true));
+      if (at.type === 'pointerup' && target) target.view?.dropped?.(at, dragged.element.drag);
+    };
+    const stopClick = click => click.stopImmediatePropagation();
+    for (const [type, listener] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) window.addEventListener(type, listener, true);
+  }
+
+  // Colours, font and size a mod gave its screen.
+  dress(node, look = {}) {
+    for (const [name, variable] of Object.entries(LOOK_VARS)) {
+      if (look[name]) node.style.setProperty(variable, look[name]);
+      else node.style.removeProperty(variable);
+    }
+    if (look.Accent) node.style.setProperty('--gold-hi', look.Accent);
+    else node.style.removeProperty('--gold-hi');
+    node.style.fontFamily = look.Font ? `"${look.Font}", "Segoe UI", Arial, sans-serif` : '';
+    node.style.fontSize = look.Size ? look.Size + 'px' : '';
+    node.classList.toggle('ms-flat', !!look.Flat);
   }
 
   show(mode, id, data) {
@@ -294,13 +544,18 @@ class ModeScreens {
     screen.data = data;
     const { node } = screen;
     node.classList.toggle('ms-wide-pane', !!data.wide);
-    if (screen.title) setText(screen.title, data.title);
+    this.dress(node, data.look);
+    if (screen.title) {
+      setText(screen.title, data.title);
+      setText(screen.note, data.note);
+      screen.foot.hidden = !data.footer?.length;
+    }
     if (screen.part !== data.part) {
       screen.part = data.part;
       this.sync(screen.body, screen.records, [], screen.report);
       node.scrollTop = 0;
     }
-    this.sync(screen.body, screen.records, data.children, screen.report);
+    for (const [part, parent, records] of partsOf(screen)) if (parent) this.sync(parent, records, data[part] || [], screen.report);
     this.noteOpen();
     if (data.frame === 'menu') {
       // the click that opens a menu is not a click beside it
@@ -312,23 +567,30 @@ class ModeScreens {
   }
 
   noteOpen() {
-    this.root.classList.toggle('ms-open', [...this.shown.values()].some(screen => HEADED.includes(screen.data.frame)));
+    const frames = [...this.shown.values()].map(screen => screen.data.frame);
+    this.root.classList.toggle('ms-open', frames.some(frame => HEADED.includes(frame)));
+    this.game.screenCovers = frames.includes('window');
+    this.sheet.hidden = !this.game.screenCovers;
+    this.root.classList.toggle('ms-covers', this.game.screenCovers);
   }
 
   make(mode, data) {
     const node = made('div', FRAMES[data.frame]),
-      screen = { node, body: node, records: [], data, part: data.part };
+      screen = { node, body: node, records: [], headRecords: [], footRecords: [], data, part: data.part };
     screen.report = (callback, ...values) => {
       if (callback !== undefined) this.game.modeInput(mode, callback, values);
     };
     if (HEADED.includes(data.frame)) {
       const head = node.appendChild(made('div', 'ms-pane-head'));
       screen.title = head.appendChild(made('h2', 'ms-h2'));
+      screen.note = head.appendChild(made('span', 'ms-head-note'));
+      screen.head = head.appendChild(made('div', 'ms-head-parts'));
       const close = head.appendChild(made('button', 'ms-close'));
       close.textContent = '×';
       close.title = 'Close (Esc)';
       close.onclick = () => screen.report(screen.data.close);
       screen.body = node.appendChild(made('div', 'ms-body-column'));
+      screen.foot = node.appendChild(made('div', 'ms-foot'));
     }
     // rails stay left of the panels, whichever is shown first
     if (data.frame === 'rail') this.root.prepend(node);
@@ -338,7 +600,7 @@ class ModeScreens {
 
   take(key, screen) {
     this.preview?.hide();
-    release(screen.records);
+    for (const [, , records] of partsOf(screen)) release(records);
     screen.node.remove();
     this.shown.delete(key);
     this.noteOpen();
@@ -359,6 +621,10 @@ class ModeScreens {
       record.element = element;
       const kind = KINDS[element.kind];
       kind.update(record, element);
+      if (WIDE.has(element.kind)) record.node.style.width = element.width ? element.width + 'px' : '';
+      if (element.kind === 'model' || element.kind === 'plan') this.scenes.set(record.node, record);
+      record.node.classList.toggle('ms-drag', element.drag !== undefined);
+      if (element.drag !== undefined) this.dragged.set(record.node, record);
       if (kind.holds) this.sync(kind.holds(record), record.records, element.children, report);
     });
     for (const record of records.splice(children.length)) {
@@ -405,8 +671,10 @@ class ModeScreens {
 
   dispose() {
     window.removeEventListener('mousedown', this.outside, true);
+    window.removeEventListener('keydown', this.keys, true);
+    this.game.screenCovers = false;
     this.preview?.dispose();
-    for (const screen of this.shown.values()) release(screen.records);
+    for (const screen of this.shown.values()) for (const [, , records] of partsOf(screen)) release(records);
     this.root.remove();
     this.shown.clear();
   }

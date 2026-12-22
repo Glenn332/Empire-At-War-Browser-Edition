@@ -4,7 +4,7 @@
 import { rateGate } from '../net.js';
 import { showModeHud, viewerOf } from './modehud.js';
 import { showModeScreen } from './modescreens.js';
-import { acceptedInput, cleanElement, cleanScreen, inputsOf } from './modescreendata.js';
+import { acceptedInput, cleanElement, cleanScreen, packScreen, inputsOf } from './modescreendata.js';
 
 const SEND_EVERY_MS = 100;
 const CLICK_BURST = 20,
@@ -103,7 +103,7 @@ export class ModShare {
     for (const [key, { mode, id, data, player, text }] of this.screens) {
       if (!meant(player, seat) || sent.screens.get(key)?.text === text) continue;
       sent.screens.set(key, { mode, id, text });
-      screens.push([mode, id, data]);
+      screens.push([mode, id, packScreen(data)]);
     }
     for (const [key, { mode, id }] of [...sent.screens])
       if (!this.screens.has(key) || !meant(this.screens.get(key).player, seat)) {

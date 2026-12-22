@@ -103,10 +103,11 @@ const kindsIn = found(reader.match(/const KINDS = new Set\(\[([^\]]*)\]/)[1], /'
 same(lower(Object.keys(docs.FRAME_WORDS)), listIn(reader, 'FRAMES'), 'the frames');
 same(lower(Object.keys(docs.HOLDER_WORDS)), listIn(reader, 'HOLDERS'), 'the holders');
 same(lower(docs.ELEMENTS.map(([type]) => type)), kindsIn, 'the elements');
+same(docs.LOOK_FIELDS.map(([name]) => name), [...listIn(reader, 'LOOK_COLORS'), ...found(reader, /\bwanted\.([A-Z]\w+)/g)], 'the look of a screen');
 same(docs.SCREEN_FIELDS.map(([name]) => name), found(reader + source('scriptdisplay.js'), /\btable\.([A-Z]\w+)/g), 'the fields of a screen');
 same(
   [...docs.SHARED_FIELDS.map(([name]) => name), ...docs.ELEMENTS.flatMap(([, fields]) => fields.split(', ').filter(Boolean))],
-  found(reader, /\bentry\.([A-Z]\w+)/g),
+  found(reader, /\bentry\.([A-Z]\w*)/g),
   'the fields of the elements'
 );
 const stylesOf = type => lower(quoted(docs.ELEMENTS.find(([name]) => name === type)[2])).filter(style => /^\w+$/.test(style));

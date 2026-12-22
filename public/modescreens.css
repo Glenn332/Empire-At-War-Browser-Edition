@@ -11,6 +11,8 @@
   --line: rgba(195, 171, 2, 0.4);
   --soft-line: rgba(195, 171, 2, 0.18);
   --bad: #ff6a55;
+  --good: #6be675;
+  --high: var(--gold-hi);
   color: var(--ink);
   font-family: 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
   font-size: 13px;
@@ -333,7 +335,7 @@
 }
 #modeScreens .ms-tool.ms-on {
   border-color: var(--gold-hi);
-  background: rgba(195, 171, 2, 0.22);
+  background: color-mix(in srgb, var(--gold) 22%, transparent);
 }
 #modeScreens .ms-tool.ms-on svg {
   stroke: var(--gold-hi);
@@ -378,7 +380,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  background: linear-gradient(180deg, rgba(195, 171, 2, 0.07), transparent 80px), var(--panel);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 7%, transparent), transparent 80px), var(--panel);
   border: 1px solid var(--line);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
   pointer-events: auto;
@@ -456,7 +458,7 @@
 }
 #modeScreens .ms-item.ms-on {
   border-color: var(--gold-hi);
-  background: rgba(195, 171, 2, 0.2);
+  background: color-mix(in srgb, var(--gold) 20%, transparent);
 }
 #modeScreens .ms-icon {
   width: 34px;
@@ -501,7 +503,7 @@
   border-left: 3px solid var(--team, var(--gold));
 }
 #modeScreens .ms-team-card.ms-on {
-  background: rgba(195, 171, 2, 0.12);
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
 }
 #modeScreens .ms-team-name {
   display: flex;
@@ -615,7 +617,7 @@
   z-index: 41;
   padding: 6px 14px;
   background: rgba(5, 9, 14, 0.9);
-  border: 1px solid rgba(195, 171, 2, 0.6);
+  border: 1px solid color-mix(in srgb, var(--gold) 60%, transparent);
   color: #fdf8d4;
   font-family: 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
   font-size: 12px;
@@ -663,7 +665,7 @@
   min-width: 170px;
   padding: 4px;
   background: rgba(5, 9, 14, 0.96);
-  border: 1px solid rgba(195, 171, 2, 0.55);
+  border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
   color: #fdf8d4;
   font-family: 'EmpireAtWar-Medium', 'Eurostile', 'Segoe UI', Arial, sans-serif;
@@ -676,7 +678,7 @@
 #modeScreens .ms-menu .ms-menu-title {
   padding: 5px 10px 6px;
   margin-bottom: 3px;
-  border-bottom: 1px solid rgba(195, 171, 2, 0.25);
+  border-bottom: 1px solid color-mix(in srgb, var(--gold) 25%, transparent);
   color: #f0d64a;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -699,7 +701,7 @@
   cursor: pointer;
 }
 #modeScreens .ms-menu .ms-menu-item:hover {
-  background: rgba(195, 171, 2, 0.2);
+  background: color-mix(in srgb, var(--gold) 20%, transparent);
   color: #fff;
 }
 #modeScreens .ms-menu .ms-menu-danger:hover {
@@ -779,17 +781,44 @@
   overflow-y: auto;
   padding-right: 6px;
 }
-#modeScreens .ms-model {
+#modeScreens .ms-scene {
+  position: relative;
   flex: 1;
   min-height: 160px;
-  background: radial-gradient(circle at 50% 45%, rgba(70, 95, 130, 0.35), rgba(0, 0, 0, 0.45));
+  overflow: hidden;
   border: 1px solid var(--soft-line);
 }
-#modeScreens .ms-model canvas {
-  display: block;
+#modeScreens .ms-model {
+  background: radial-gradient(circle at 50% 45%, rgba(70, 95, 130, 0.35), rgba(0, 0, 0, 0.45));
+}
+#modeScreens .ms-scene canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  outline: none;
+  touch-action: none;
+}
+#modeScreens .ms-model canvas {
   cursor: grab;
+}
+#modeScreens .ms-over {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  right: 10px;
+  pointer-events: none;
+}
+#modeScreens .ms-under {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  pointer-events: none;
+}
+#modeScreens .ms-dropping {
+  outline: 2px dashed var(--gold);
+  outline-offset: -6px;
 }
 #modeScreens .ms-slider {
   display: grid;
@@ -812,4 +841,407 @@
     width: auto !important;
     overflow: visible;
   }
+}
+
+/* under a window nothing of the game takes the mouse */
+#modeScreens .ms-sheet {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+#modeScreens [hidden] {
+  display: none !important;
+}
+#modeScreens .ms-window > .ms-pane-head {
+  position: relative;
+  min-height: 34px;
+}
+#modeScreens .ms-head-note {
+  flex: 1;
+  color: var(--dim);
+}
+#modeScreens .ms-head-parts {
+  display: flex;
+  gap: 4px;
+}
+#modeScreens .ms-window .ms-head-parts {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#modeScreens .ms-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--soft-line);
+}
+#modeScreens .ms-foot > div {
+  flex: 1;
+}
+#modeScreens .ms-drag {
+  cursor: grab;
+  touch-action: none;
+}
+#modeScreens .ms-ghost {
+  position: fixed;
+  z-index: 2;
+  padding: 3px 8px;
+  background: rgba(0, 0, 0, 0.85);
+  border: 1px solid var(--gold);
+  pointer-events: none;
+}
+#modeScreens .ms-primary {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 35%, transparent);
+}
+#modeScreens .ms-good {
+  border-color: var(--good);
+  background: color-mix(in srgb, var(--good) 15%, transparent);
+}
+#modeScreens .ms-option {
+  width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+#modeScreens .ms-square {
+  width: 28px;
+  flex: none;
+  padding: 0;
+  text-align: center;
+}
+#modeScreens .ms-item.ms-plain {
+  grid-template-columns: minmax(0, 1fr);
+}
+#modeScreens .ms-row > .ms-btn:not(.ms-square) {
+  flex: 1 1 auto;
+}
+#modeScreens .ms-number {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+#modeScreens .ms-number span {
+  color: var(--dim);
+}
+#modeScreens .ms-number b,
+#modeScreens .ms-stepper b {
+  font-weight: 400;
+}
+#modeScreens .ms-stepper {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) 28px 34px 28px minmax(0, 1.4fr);
+  align-items: center;
+  gap: 4px;
+}
+#modeScreens .ms-stepper b {
+  text-align: center;
+}
+#modeScreens .ms-stepper small {
+  color: var(--dim);
+  text-align: right;
+}
+#modeScreens .ms-table {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+}
+#modeScreens .ms-table > * {
+  min-width: 0;
+}
+#modeScreens .ms-table.ms-lined {
+  gap: 0 12px;
+}
+#modeScreens .ms-table.ms-lined > * {
+  min-height: 34px;
+  padding-block: 6px;
+}
+#modeScreens .ms-row > .ms-item {
+  flex: 1;
+  min-width: 0;
+}
+#modeScreens .ms-bar {
+  height: 10px;
+  flex: none;
+  background: var(--faint);
+  border: 1px solid var(--line);
+}
+#modeScreens .ms-bar > div {
+  height: 100%;
+  background: var(--gold);
+}
+#modeScreens .ms-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+  font-size: 11px;
+}
+#modeScreens .ms-dot i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+#modeScreens .ms-diagram {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+#modeScreens .ms-diagram svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+#modeScreens .ms-diagram path {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+#modeScreens .ms-diagram path.ms-done {
+  stroke: var(--good);
+}
+#modeScreens .ms-diagram.ms-off {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+#modeScreens .ms-nodes {
+  position: relative;
+}
+#modeScreens .ms-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 5px 8px;
+  overflow: hidden;
+  background: #08131f;
+  border: 1px solid var(--gold);
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+#modeScreens .ms-node small {
+  color: var(--dim);
+  font-size: 11px;
+  white-space: pre-line;
+}
+#modeScreens .ms-node i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--high);
+}
+#modeScreens .ms-node.ms-done {
+  border-color: var(--good);
+  background: color-mix(in srgb, var(--good) 14%, #08131f);
+  cursor: default;
+}
+#modeScreens .ms-node.ms-active {
+  border-color: var(--high);
+}
+#modeScreens .ms-node.ms-locked,
+#modeScreens .ms-node.ms-heading {
+  border-color: var(--line);
+  cursor: default;
+}
+#modeScreens .ms-node.ms-locked {
+  color: color-mix(in srgb, var(--ink) 50%, #08131f);
+}
+#modeScreens .ms-node.ms-locked small {
+  opacity: 0.6;
+}
+#modeScreens .ms-node.ms-heading,
+#modeScreens .ms-node.ms-done:first-child {
+  align-items: center;
+  text-align: center;
+}
+
+/* a flat look a mod can ask for: thin lines, no capitals */
+#modeScreens .ms-flat {
+  --soft-line: var(--line);
+  --faint: color-mix(in srgb, var(--gold) 8%, transparent);
+  gap: 0;
+  padding: 0;
+  background: var(--panel);
+}
+#modeScreens .ms-flat button,
+#modeScreens .ms-flat input,
+#modeScreens .ms-flat select {
+  font-size: inherit !important;
+  letter-spacing: 0;
+}
+#modeScreens .ms-flat .ms-pane-head {
+  padding: 10px 14px;
+}
+#modeScreens .ms-flat .ms-foot {
+  padding: 8px 14px;
+}
+#modeScreens .ms-flat .ms-body-column {
+  overflow: auto;
+}
+#modeScreens .ms-flat .ms-body-column > :not(.ms-columns) {
+  margin: 4px 16px;
+}
+#modeScreens .ms-flat .ms-h2 {
+  color: var(--title, var(--gold));
+  font-family: inherit;
+  font-size: 1.25em;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+#modeScreens .ms-flat .ms-section {
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  color: var(--dim);
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+#modeScreens .ms-flat .ms-btn,
+#modeScreens .ms-flat .ms-item,
+#modeScreens .ms-flat .ms-close {
+  height: auto;
+  min-height: 28px;
+  padding: 4px 9px;
+  background: var(--faint);
+  border: 1px solid var(--line);
+  color: inherit !important;
+  text-transform: none;
+}
+#modeScreens .ms-flat .ms-close {
+  min-width: 28px;
+}
+#modeScreens .ms-flat .ms-btn:not(.ms-option) {
+  white-space: normal;
+}
+#modeScreens .ms-flat .ms-square {
+  padding: 0;
+}
+#modeScreens .ms-flat .ms-btn:hover:not(:disabled),
+#modeScreens .ms-flat .ms-item:hover,
+#modeScreens .ms-flat .ms-close:hover {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+}
+#modeScreens .ms-flat .ms-btn.ms-primary {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 30%, transparent);
+}
+#modeScreens .ms-flat .ms-btn.ms-good {
+  border-color: var(--good);
+  background: color-mix(in srgb, var(--good) 15%, transparent);
+}
+#modeScreens .ms-flat .ms-btn.ms-on,
+#modeScreens .ms-flat .ms-item.ms-on {
+  border-color: var(--high);
+  color: var(--high) !important;
+}
+#modeScreens .ms-flat .ms-window .ms-head-parts .ms-btn,
+#modeScreens .ms-flat .ms-head-parts .ms-btn {
+  min-width: 90px;
+}
+#modeScreens .ms-flat .ms-columns {
+  gap: 0;
+}
+#modeScreens .ms-flat .ms-column {
+  padding: 4px 12px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+#modeScreens .ms-flat .ms-column:has(> .ms-scene) {
+  padding: 0;
+  gap: 0;
+}
+#modeScreens .ms-flat .ms-column:has(> .ms-scene) > :not(.ms-scene) {
+  margin: 8px;
+}
+#modeScreens .ms-flat .ms-column + .ms-column {
+  border-left: 1px solid var(--line);
+}
+#modeScreens .ms-flat .ms-scene {
+  border: 0;
+  background: none;
+}
+#modeScreens .ms-flat .ms-team-card {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line);
+}
+#modeScreens .ms-flat .ms-input,
+#modeScreens .ms-flat .ms-select {
+  height: 28px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+}
+#modeScreens .ms-flat .ms-column > .ms-input,
+#modeScreens .ms-flat .ms-column > .ms-select {
+  width: 100%;
+  flex: none;
+}
+#modeScreens .ms-flat .ms-small,
+#modeScreens .ms-flat .ms-hint {
+  font-size: 0.88em;
+}
+
+/* a line of a list with a square in its colour */
+#modeScreens .ms-item.ms-marked,
+#modeScreens .ms-flat .ms-item.ms-marked {
+  min-height: 0;
+  padding: 2px 6px;
+  background: none;
+  border-color: transparent;
+}
+#modeScreens .ms-flat .ms-item.ms-marked.ms-on {
+  border-color: var(--high);
+  background: color-mix(in srgb, var(--high) 10%, transparent);
+  color: inherit !important;
+}
+#modeScreens .ms-marked .ms-item-text {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+}
+#modeScreens .ms-marked .ms-item-text::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex: none;
+  background: var(--mark);
+}
+#modeScreens .ms-marked small {
+  margin-left: auto;
+}
+
+/* a strip of buttons at the top of the screen */
+#modeScreens .ms-top-bar {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  background: none;
+  pointer-events: auto;
+}
+#modeScreens .ms-flat.ms-top-bar {
+  background: none;
+}
+#modeScreens .ms-flat.ms-top-bar .ms-btn {
+  background: var(--panel);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+/* above the other things of the page that lie over the map */
+#modeScreens.ms-covers {
+  z-index: 41;
+}
+/* the cards and hints of the map wait until the window is closed */
+body:has(> #modeScreens.ms-covers) > :is(.galactic-encyclopedia, [role='tooltip'], [role='menuitem']) {
+  visibility: hidden;
 }

@@ -2,6 +2,7 @@
 // clicks reaches the script as theirs. Nothing a machine sends can use a screen it was not shown.
 import assert from 'node:assert/strict';
 import { ModShare, modePage, shareOf } from '../public/js/game/modshare.js';
+import { cleanScreen, packScreen } from '../public/js/game/modescreendata.js';
 import { viewerOf } from '../public/js/game/modehud.js';
 import { ScriptDisplay } from '../public/js/game/scriptdisplay.js';
 import { LuaRef } from '../public/js/lua.js';
@@ -102,11 +103,60 @@ Screen.Show('Ship', {
 await flush();
 const [slider, model] = guests[2].screens.get('Ship').children;
 assert.deepEqual([slider.high, model.object, model.points[0].y], [5, 'STAR_DESTROYER', 2]);
-for (const values of [[slider.change, [9]], [slider.change, ['2']], [model.click, ['slot 2']], [model.place, ['x', 1, 2]], [model.place, [1, 'y', 2]]]) guests[2].modeInput('SCRIPT-X', ...values);
+for (const values of [[slider.change, [9]], [slider.change, ['2']], [model.click, ['slot 2']], [model.place, ['x', 1, 2, false]], [model.place, [1, 'y', 2, false]], [model.place, [1, 2, 3]]]) guests[2].modeInput('SCRIPT-X', ...values);
 assert.equal(host.clicked.length, accepted);
-for (const values of [[slider.change, [3]], [model.click, ['slot 1', true]], [model.place, [1.5, 2, 3]]]) guests[2].modeInput('SCRIPT-X', ...values);
+for (const values of [[slider.change, [3]], [model.click, ['slot 1', true]], [model.place, [1.5, 2, 3, false]]]) guests[2].modeInput('SCRIPT-X', ...values);
 assert.equal(host.clicked.splice(accepted).length, 3);
 Screen.Hide('Ship');
+await flush();
+Screen.Show('Dialog', {
+  Frame: 'Window',
+  Player: players.EMPIRE,
+  Look: { Accent: '#4fb3ff', Line: 'url(x)', Font: 'Segoe UI; color: red', Size: 99 },
+  Header: { 1: { Type: 'Button', Text: 'Tab', Value: 'tab', On_Click: fn() } },
+  Footer: { 1: { Type: 'Button', Text: 'Go', Value: 'go', On_Click: fn() } },
+  On_Escape: fn(),
+  1: { Type: 'Item', Text: 'Gun', Drag: 'gun' },
+  2: { Type: 'Model', Object: 'STAR_DESTROYER', Points: [{ Value: 'slot 1' }], On_Drop: fn(), 1: { Type: 'Dot', Text: 'stock', Color: '#ffffff' } },
+  3: { Type: 'Plan', Range: 900, Pieces: [{ Object: 'STAR_DESTROYER', X: 5, Y: 6, Facing: 90, Value: 1 }], On_Click: fn(), On_Move: fn(), On_Turn: fn(), On_Area: fn() },
+  4: { Type: 'Diagram', 1: { Type: 'Node', Name: 'a', Value: 'a', On_Click: fn() }, 2: { Type: 'Node', Name: 'b', From: 'a', State: 'Locked', Value: 'b', On_Click: fn() } },
+  5: { Type: 'Stepper', Low: -2, High: 3, Value: 0, On_Change: fn() }
+});
+await flush();
+const dialog = guests[2].screens.get('Dialog'),
+  [, scene, plan, tree, stepper] = dialog.children;
+assert.deepEqual([dialog.look.Accent, dialog.look.Line, dialog.look.Font, dialog.look.Size], ['#4fb3ff', undefined, undefined, 20]);
+assert.deepEqual([scene.children[0].text, plan.pieces[0].facing, tree.children[1].from], ['stock', 90, 'a']);
+// guests can only do so much in a second
+await new Promise(resolve => setTimeout(resolve, 2000));
+const press = calls => calls.forEach(values => guests[2].modeInput('SCRIPT-X', ...values));
+press([
+  [scene.drop, ['bomb', 'slot 1']],
+  [scene.drop, ['gun', 'slot 9']],
+  [scene.drop, ['gun', undefined, 1, 'y', 3]],
+  [plan.click, [2]],
+  [plan.move, [1]],
+  [plan.area, [0, 0, 1, 1, 'x']],
+  [tree.children[1].click, ['b']],
+  [stepper.change, [4]]
+]);
+assert.equal(host.clicked.length, accepted);
+press([
+  [dialog.header[0].click, ['tab']],
+  [dialog.footer[0].click, ['go']],
+  [dialog.escape, []],
+  [scene.drop, ['gun', 'slot 1']],
+  [scene.drop, ['gun', undefined, 1, 2, 3]],
+  [scene.drop, ['gun', undefined]],
+  [plan.click, [1, false]],
+  [plan.move, [5, -5]],
+  [plan.turn, [15]],
+  [plan.area, [0, 0, 1, 1, true]],
+  [tree.children[0].click, ['a']],
+  [stepper.change, [3]]
+]);
+assert.equal(host.clicked.splice(accepted).length, 12);
+Screen.Hide('Dialog');
 await flush();
 for (const message of [null, {}, { k: 'modShow', hud: [] }, { k: 'mode-ui' }]) assert.equal(shareOf(host).receive(1, message), false);
 assert.equal(host.clicked.length, accepted);
@@ -146,6 +196,14 @@ assert.deepEqual([page.screens.get('s').frame, page.screens.get('s').children.ma
 let nested = { kind: 'text', text: 'deep' };
 for (let depth = 0; depth < 5000; depth++) nested = { kind: 'row', children: [nested] };
 assert(share.receive(0, { k: 'modShow', screens: [['m', 'deep', { children: [nested] }]] }));
+
+// an option that several choices offer is sent once, and arrives in each of them
+const offer = (...values) => ({ kind: 'choice', change: 1, options: values.map(value => ({ text: 'Weapon ' + value, value })) }),
+  whole = { children: [{ kind: 'row', children: [offer(1, 2)] }, offer(2, 3)], footer: [offer(3)] },
+  packed = packScreen(whole);
+assert.deepEqual([packed.options.length, packed.children[0].children[0].options, packed.footer[0].options], [3, [0, 1], [2]]);
+assert.deepEqual(cleanScreen(wire(packed)), cleanScreen(whole));
+assert.deepEqual(cleanScreen({ children: [{ ...offer(), options: [7, -1, 0.5] }] }).children[0].options, [], 'numbers of no option');
 
 // how each kind of game names the player at its machine
 assert.deepEqual([viewerOf({ galactic: true, me: 'Rebel' }), viewerOf({ landBattle: true, me: 1, human: { name: 'x' } }), viewerOf({ human: { id: 2 }, world: {} })], ['REBEL', 1, 2]);

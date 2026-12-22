@@ -16,10 +16,9 @@ const POINT_BONES = ['Attachment_Bone', 'Fire_Bone_A', 'Collision_Mesh', 'Engine
 const round = value => Math.round(value * 10) / 10;
 
 export class ModelView {
-  constructor(canvas, { point, place }) {
+  constructor(canvas, report) {
     this.canvas = canvas;
-    this.point = point;
-    this.place = place;
+    this.report = report;
     this.around = START.around;
     this.down = START.down;
     this.center = new THREE.Vector3();
@@ -56,6 +55,7 @@ export class ModelView {
         y = event.clientY - drag.y;
       if (!drag.moved && Math.abs(x) + Math.abs(y) <= DRAG) return;
       drag = { x: event.clientX, y: event.clientY, moved: true };
+      if (event.buttons & 2 || event.shiftKey) return this.pan(x, y);
       this.around -= x * TURN;
       this.down = Math.max(0.08, Math.min(Math.PI - 0.08, this.down - y * TURN));
       this.draw();
@@ -75,7 +75,19 @@ export class ModelView {
     );
   }
 
-  click(event) {
+  pan(x, y) {
+    const step = (2 * this.reach() * Math.tan((this.camera.fov / 2) * DEGREES)) / Math.max(1, this.canvas.clientHeight),
+      { elements } = this.camera.matrixWorld;
+    this.center.addScaledVector(new THREE.Vector3(...elements.slice(0, 3)), -x * step).addScaledVector(new THREE.Vector3(...elements.slice(4, 7)), y * step);
+    this.draw();
+  }
+  // how far away the camera is; a narrow view shows the whole ship too
+  reach() {
+    return this.distance * Math.max(1, 1 / this.camera.aspect);
+  }
+
+  // The point under the mouse, or the place on the hull.
+  under(event) {
     const box = this.canvas.getBoundingClientRect(),
       at = new THREE.Vector2(((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2);
     this.ray.setFromCamera(at, this.camera);
@@ -83,9 +95,20 @@ export class ModelView {
       this.points.children.filter(mark => mark.userData.value !== undefined),
       false
     );
-    if (point) return this.point(point.object.userData.value, event.button === 2);
-    const [hit] = event.button === 2 ? [] : this.ray.intersectObjects(this.meshes, false);
-    if (hit) this.place(...hit.point.toArray().map(round));
+    if (point) return { point: point.object.userData.value };
+    const [hit] = this.ray.intersectObjects(this.meshes, false);
+    return hit ? { place: hit.point.toArray().map(round) } : {};
+  }
+  click(event) {
+    const { point, place } = this.under(event);
+    if (point !== undefined) this.report('click', point, event.button === 2, event.shiftKey);
+    else if (place && event.button !== 2) this.report('place', ...place, event.shiftKey);
+  }
+  // An element of the screen was dragged here.
+  dropped(event, value) {
+    const { point, place } = this.under(event);
+    if (point !== undefined) this.report('drop', value, point);
+    else this.report('drop', value, undefined, ...(place || []));
   }
 
   resize() {
@@ -103,7 +126,7 @@ export class ModelView {
     this.waiting = requestAnimationFrame(() => {
       this.waiting = 0;
       const { camera, center, around, down } = this,
-        distance = this.distance * Math.max(1, 1 / camera.aspect); // a narrow view shows the whole ship too
+        distance = this.reach();
       camera.position.set(Math.sin(down) * Math.cos(around), Math.sin(down) * Math.sin(around), Math.cos(down)).multiplyScalar(distance).add(center);
       camera.lookAt(center);
       camera.updateMatrixWorld();
@@ -111,7 +134,8 @@ export class ModelView {
     });
   }
 
-  show({ object, points }) {
+  show({ object, points, arrow }) {
+    this.arrow = arrow;
     if (this.object !== object) {
       this.object = object;
       this.load(object).catch(error => console.warn('Model view: ' + error.message));
@@ -146,6 +170,7 @@ export class ModelView {
     if (box.isEmpty()) box.copy(this.model.box);
     box.getCenter(this.center);
     this.size = Math.max(10, box.getSize(new THREE.Vector3()).length() / 2);
+    this.bow = new THREE.Vector3(this.center.x, box.min.y, this.center.z);
     this.distance = this.size * 2.6;
     this.mark();
   }
@@ -174,14 +199,30 @@ export class ModelView {
       mark.material.dispose();
     }
     this.points.clear();
-    if (this.model) for (const point of this.marks || []) this.addPoint(point);
+    if (this.model) {
+      for (const point of this.marks || []) this.addPoint(point);
+      if (this.arrow) this.addArrow();
+    }
     this.draw();
+  }
+
+  // Ahead of the bow, which is at -Y.
+  addArrow() {
+    const color = getComputedStyle(this.canvas).getPropertyValue('--gold').trim() || '#4fb3ff',
+      { size, bow } = this,
+      material = () => new THREE.MeshBasicMaterial({ color }),
+      head = new THREE.Mesh(new THREE.ConeGeometry(size * 0.03, size * 0.09, 12), material()),
+      line = new THREE.Mesh(new THREE.BoxGeometry(size * 0.003, size * 0.15, size * 0.003), material());
+    head.rotation.z = Math.PI;
+    line.position.set(bow.x, bow.y - size * 0.135, bow.z);
+    head.position.set(bow.x, bow.y - size * 0.255, bow.z);
+    this.points.add(line, head);
   }
 
   addPoint(point) {
     const at = this.placeOf(point);
     if (!at) return;
-    const size = this.size * 0.03 * (point.selected ? 1.5 : 1),
+    const size = this.size * 0.03 * (point.selected ? 1.5 : point.small ? 0.7 : 1),
       color = point.color || '#d7e6f5',
       add = (geometry, material, order) => {
         const mark = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true, ...material }));
@@ -195,6 +236,10 @@ export class ModelView {
     const arc = Math.min(360, point.arc) * DEGREES,
       yaw = (point.yaw || 0) * DEGREES;
     add(new THREE.CircleGeometry(size * 6, 40, yaw - arc / 2, arc), { opacity: point.selected ? 0.3 : 0.15, side: THREE.DoubleSide, depthWrite: false }, 9);
+    // which way it faces
+    const facing = add(new THREE.BoxGeometry(size * 7, size * 0.12, size * 0.12), { depthTest: false }, 12);
+    facing.rotation.z = yaw;
+    facing.position.add(new THREE.Vector3(Math.cos(yaw), Math.sin(yaw), 0).multiplyScalar(size * 3.5));
   }
 
   dispose() {

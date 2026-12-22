@@ -66,7 +66,7 @@ const listed = words => entries(Object.entries(words));
 function screens() {
   return [
     snippet('screen'),
-    block('', 'The screen', listed(docs.FRAME_WORDS), made('h4', '', 'Fields'), entries(docs.SCREEN_FIELDS)),
+    block('', 'The screen', listed(docs.FRAME_WORDS), made('h4', '', 'Fields'), entries(docs.SCREEN_FIELDS), made('h4', '', 'The look, a table with any of these'), entries(docs.LOOK_FIELDS)),
     block('', 'Elements', table(['Type', 'Fields', 'What it is'], docs.ELEMENTS.map(([type, fields, text]) => [made('code', '', type), fields ? names(fields.split(', ')) : '', prose(text)]))),
     block('', 'Holders', paragraph('These hold other elements, written in the same table.'), listed(docs.HOLDER_WORDS)),
     block('', 'Fields for all of them', entries(docs.SHARED_FIELDS))

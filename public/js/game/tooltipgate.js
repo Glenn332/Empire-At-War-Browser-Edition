@@ -62,6 +62,11 @@ export class TooltipGate {
   }
 
   hover(target) {
+    // a window of a mod lies over the whole map or battle: nothing under it shows a card
+    if (this.game.screenCovers) {
+      this.destroy();
+      return;
+    }
     if (!target) {
       this.dismiss();
       return;

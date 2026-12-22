@@ -8,16 +8,35 @@
 // The elements a table holds are its list part, so rows and lists nest.
 import { LuaRef } from '../lua.js';
 
-const FRAMES = ['pane', 'rail', 'note', 'menu', 'window'];
-const HOLDERS = ['row', 'chips', 'grid', 'list', 'card', 'links', 'swatches', 'crumbs', 'heading', 'entry', 'footer', 'line', 'columns', 'column'];
-const KINDS = new Set([...HOLDERS, 'text', 'button', 'tool', 'divider', 'strip', 'swatch', 'toggle', 'choice', 'input', 'field', 'item', 'slider', 'model']);
+const FRAMES = ['pane', 'rail', 'note', 'menu', 'window', 'bar'];
+const HOLDERS = ['row', 'chips', 'grid', 'list', 'card', 'links', 'swatches', 'crumbs', 'heading', 'entry', 'footer', 'line', 'columns', 'column', 'table'];
+const KINDS = new Set([...HOLDERS, 'text', 'button', 'tool', 'divider', 'strip', 'swatch', 'toggle', 'choice', 'input', 'field', 'item', 'slider', 'stepper', 'stat', 'bar', 'dot', 'model', 'plan', 'diagram', 'node']);
+// Elements that draw something and can hold others on top of it.
+const SCENES = ['model', 'plan', 'diagram'];
+const holds = kind => HOLDERS.includes(kind) || SCENES.includes(kind);
+const LOOK_COLORS = ['Accent', 'Title', 'Highlight', 'Text', 'Dim', 'Line', 'Background', 'Good', 'Bad'];
+const NODE_STATES = ['ready', 'done', 'active', 'locked', 'heading'];
+const COLUMN_LIMIT = 20;
+const DROP_VALUES = 5;
 const POINT_LIMIT = 300;
 const ELEMENT_LIMIT = 5000;
+const OPTION_LIMIT = 100000; // those of every list of a screen together
 const lower = value => String(value ?? '').toLowerCase();
 const text = value => (value === undefined ? undefined : String(value));
 const plainValue = value => (['string', 'number', 'boolean'].includes(typeof value) ? value : undefined);
 const colorOf = value => (/^#[0-9a-f]{6}$/i.test(value || '') ? value : undefined);
 const finite = value => (Number.isFinite(value) ? value : undefined);
+const lookColor = value => (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value || '') ? value : undefined);
+// How a screen looks: only colours, a font by its name and a size, so nothing of it can reach outside the screen.
+function lookOf(wanted) {
+  if (!wanted || typeof wanted !== 'object') return undefined;
+  const look = {};
+  for (const name of LOOK_COLORS) if (lookColor(wanted[name])) look[name] = wanted[name];
+  if (/^[\w '-]{1,60}$/.test(typeof wanted.Font === 'string' ? wanted.Font : '')) look.Font = wanted.Font;
+  if (Number.isFinite(wanted.Size)) look.Size = Math.min(20, Math.max(9, wanted.Size));
+  look.Flat = wanted.Flat === true;
+  return look;
+}
 const childrenOf = table =>
   Array.isArray(table)
     ? table
@@ -50,6 +69,12 @@ export class ScreenBook {
       // a panel that changes to another page starts at its top again
       part: text(table.Page ?? table.Title),
       close: keep(table.On_Close),
+      escape: keep(table.On_Escape),
+      erase: keep(table.On_Delete),
+      look: lookOf(table.Look),
+      note: text(table.Note),
+      header: this.elements(table.Header || [], keep),
+      footer: this.elements(table.Footer || [], keep),
       children: this.elements(table, keep)
     };
   }
@@ -89,10 +114,14 @@ export class ScreenBook {
       };
       if (kind === 'choice')
         element.options = childrenOf(entry.Options || []).map(option => ({ text: String(option?.Text ?? option), value: plainValue(option?.Value ?? option?.Text ?? option) }));
-      if (kind === 'slider') Object.assign(element, { low: finite(entry.Low) ?? 0, high: finite(entry.High) ?? 100, step: finite(entry.Step) ?? 1 });
+      if (entry.Drag !== undefined) element.drag = plainValue(entry.Drag);
+      if (entry.Copy !== undefined) element.copy = text(entry.Copy);
+      if (kind === 'slider' || kind === 'stepper') Object.assign(element, { low: finite(entry.Low) ?? 0, high: finite(entry.High) ?? 100, step: finite(entry.Step) ?? 1 });
       if (kind === 'model') {
         element.object = text(entry.Object?.__type?.name ?? entry.Object);
+        element.arrow = entry.Arrow === true;
         element.place = keep(entry.On_Place);
+        element.drop = keep(entry.On_Drop);
         element.points = childrenOf(entry.Points || [])
           .slice(0, POINT_LIMIT)
           .map(point => ({
@@ -103,12 +132,46 @@ export class ScreenBook {
             yaw: finite(point.Yaw),
             arc: finite(point.Arc),
             color: colorOf(point.Color),
+            small: point.Small === true,
             selected: point.Selected === true,
             value: plainValue(point.Value)
           }));
       }
+      if (kind === 'table') element.widths = childrenOf(entry.Widths || []).slice(0, COLUMN_LIMIT).map(width => finite(width) ?? 0);
+      if (kind === 'plan')
+        Object.assign(element, {
+          range: finite(entry.Range),
+          grid: finite(entry.Grid),
+          top: text(entry.Top),
+          bottom: text(entry.Bottom),
+          move: keep(entry.On_Move),
+          turn: keep(entry.On_Turn),
+          area: keep(entry.On_Area),
+          pieces: childrenOf(entry.Pieces || [])
+            .slice(0, POINT_LIMIT)
+            .map(piece => ({
+              object: text(piece.Object?.__type?.name ?? piece.Object),
+              text: text(piece.Text),
+              x: finite(piece.X) ?? 0,
+              y: finite(piece.Y) ?? 0,
+              facing: finite(piece.Facing) ?? 0,
+              color: colorOf(piece.Color),
+              selected: piece.Selected === true,
+              value: plainValue(piece.Value)
+            }))
+        });
+      if (kind === 'node')
+        Object.assign(element, {
+          name: text(entry.Name),
+          from: text(entry.From),
+          above: lower(entry.Enter) === 'top',
+          x: finite(entry.X) ?? 0,
+          y: finite(entry.Y) ?? 0,
+          state: NODE_STATES.includes(lower(entry.State)) ? lower(entry.State) : 'ready',
+          progress: finite(entry.Progress)
+        });
       if (entry.Preview?.Type) element.preview = { type: String(entry.Preview.Type.__type?.name ?? entry.Preview.Type), player: (entry.Preview.Team ?? 0) - 1, era: entry.Preview.Era ?? null };
-      if (HOLDERS.includes(kind)) element.children = this.elements(entry, keep);
+      if (holds(kind)) element.children = this.elements(entry, keep);
       out.push(element);
     }
     return out;
@@ -130,9 +193,9 @@ export class ScreenBook {
 
 // ---- screens that come from another machine, and what comes back for them ----
 
-const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing'];
+const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing', 'copy'];
 const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric'];
-const CALLS = ['click', 'change', 'typing', 'commit', 'reset', 'place'];
+const CALLS = ['click', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
 const HUD_KINDS = ['text', 'bar', 'marker'];
 const TEXT_LIMIT = 4000;
 const NEST_LIMIT = 20;
@@ -146,9 +209,21 @@ const pointOf = point => ({
   yaw: finite(point?.yaw),
   arc: finite(point?.arc),
   color: colorOf(point?.color),
+  small: point?.small === true,
   selected: point?.selected === true,
   value: plainValue(point?.value)
 });
+const pieceOf = piece => ({
+  object: textOf(piece?.object),
+  text: textOf(piece?.text),
+  x: finite(piece?.x) ?? 0,
+  y: finite(piece?.y) ?? 0,
+  facing: finite(piece?.facing) ?? 0,
+  color: colorOf(piece?.color),
+  selected: piece?.selected === true,
+  value: plainValue(piece?.value)
+});
+const listOf = value => (Array.isArray(value) ? value : []);
 const optionOf = option => ({ text: textOf(option?.text) ?? '', value: plainValue(option?.value) });
 
 function cleanChild(element, left, depth) {
@@ -158,22 +233,81 @@ function cleanChild(element, left, depth) {
   for (const name of FLAGS) clean[name] = element[name] === true;
   for (const name of CALLS) clean[name] = callOf(element[name]);
   clean.width = finite(element.width);
-  if (element.kind === 'slider') Object.assign(clean, { low: finite(element.low) ?? 0, high: finite(element.high) ?? 100, step: finite(element.step) ?? 1 });
-  if (element.kind === 'model') Object.assign(clean, { object: textOf(element.object), points: (Array.isArray(element.points) ? element.points : []).slice(0, POINT_LIMIT).map(pointOf) });
-  if (element.kind === 'choice') clean.options = (Array.isArray(element.options) ? element.options : []).slice(0, ELEMENT_LIMIT).map(optionOf);
-  if (HOLDERS.includes(element.kind)) clean.children = cleanChildren(element.children, left, depth + 1);
+  if (element.drag !== undefined) clean.drag = plainValue(element.drag);
+  if (element.kind === 'slider' || element.kind === 'stepper') Object.assign(clean, { low: finite(element.low) ?? 0, high: finite(element.high) ?? 100, step: finite(element.step) ?? 1 });
+  if (element.kind === 'model') Object.assign(clean, { object: textOf(element.object), arrow: element.arrow === true, points: listOf(element.points).slice(0, POINT_LIMIT).map(pointOf) });
+  if (element.kind === 'table') clean.widths = listOf(element.widths).slice(0, COLUMN_LIMIT).map(width => finite(width) ?? 0);
+  if (element.kind === 'plan')
+    Object.assign(clean, {
+      range: finite(element.range),
+      grid: finite(element.grid),
+      top: textOf(element.top),
+      bottom: textOf(element.bottom),
+      pieces: listOf(element.pieces).slice(0, POINT_LIMIT).map(pieceOf)
+    });
+  if (element.kind === 'node')
+    Object.assign(clean, {
+      name: textOf(element.name),
+      from: textOf(element.from),
+      above: element.above === true,
+      x: finite(element.x) ?? 0,
+      y: finite(element.y) ?? 0,
+      state: NODE_STATES.includes(element.state) ? element.state : 'ready',
+      progress: finite(element.progress)
+    });
+  if (element.kind === 'choice') {
+    clean.options = listOf(element.options)
+      .slice(0, ELEMENT_LIMIT)
+      .map(option => (typeof option === 'number' ? left.shared[option] : optionOf(option)))
+      .filter(Boolean);
+    if ((left.options -= clean.options.length) < 0) return null;
+  }
+  if (holds(element.kind)) clean.children = cleanChildren(element.children, left, depth + 1);
   return clean;
 }
-const cleanChildren = (children, left, depth) => (Array.isArray(children) ? children : []).map(child => cleanChild(child, left, depth)).filter(Boolean);
+const cleanChildren = (children, left, depth) => listOf(children).map(child => cleanChild(child, left, depth)).filter(Boolean);
+// A screen as it is sent to another machine: an option that several choices offer goes along once, and those choices have
+// its number in its place.
+export function packScreen(data) {
+  const options = [],
+    numbers = new Map(),
+    numberOf = option => {
+      const text = JSON.stringify(option);
+      if (!numbers.has(text)) numbers.set(text, options.push(option) - 1);
+      return numbers.get(text);
+    },
+    pack = element => {
+      const children = element.children && { children: element.children.map(pack) };
+      if (element.kind !== 'choice') return children ? { ...element, ...children } : element;
+      return { ...element, options: element.options.map(numberOf) };
+    },
+    part = children => children && { children: children.map(pack) };
+  const packed = { ...data, ...part(data.children) };
+  for (const name of ['header', 'footer']) if (data[name]) packed[name] = data[name].map(pack);
+  return options.length ? { ...packed, options } : packed;
+}
 
-export const cleanScreen = data => ({
-  frame: FRAMES.includes(data.frame) ? data.frame : 'pane',
-  title: textOf(data.title),
-  wide: data.wide === true,
-  part: textOf(data.part),
-  close: callOf(data.close),
-  children: cleanChildren(data.children, { count: ELEMENT_LIMIT }, 0)
-});
+export function cleanScreen(data) {
+  const left = {
+    count: ELEMENT_LIMIT,
+    options: OPTION_LIMIT,
+    shared: listOf(data.options).slice(0, OPTION_LIMIT).map(optionOf)
+  };
+  return {
+    frame: FRAMES.includes(data.frame) ? data.frame : 'pane',
+    title: textOf(data.title),
+    note: textOf(data.note),
+    wide: data.wide === true,
+    part: textOf(data.part),
+    close: callOf(data.close),
+    escape: callOf(data.escape),
+    erase: callOf(data.erase),
+    look: lookOf(data.look),
+    header: cleanChildren(data.header, left, 0),
+    footer: cleanChildren(data.footer, left, 0),
+    children: cleanChildren(data.children, left, 0)
+  };
+}
 
 // A HUD element, or null for something that is none.
 export function cleanElement(element) {
@@ -202,29 +336,42 @@ export function inputsOf(data) {
   const note = (number, first) => {
     if (number !== undefined) inputs.set(number, first);
   };
+  const all = [...(data.header || []), ...data.children, ...(data.footer || [])],
+    dragged = new Set();
+  const findDragged = element => {
+    if (element.drag !== undefined) dragged.add(element.drag);
+    element.children?.forEach(findDragged);
+  };
+  all.forEach(findDragged);
+  const numbers = count => (first, values) => values.length === count && values.every(Number.isFinite);
   const visit = element => {
     const own = value => value === element.value;
     // a button that cannot be used sends nothing
     if (element.kind === 'model') note(element.click, value => element.points.some(point => point.value === value));
-    else if (!element.disabled) note(element.click, own);
-    note(element.place, (x, place) => place.length === 3 && place.every(Number.isFinite));
+    else if (element.kind === 'plan') note(element.click, value => element.pieces.some(piece => piece.value === value));
+    else if (!element.disabled && !['locked', 'heading'].includes(element.state)) note(element.click, own);
+    note(element.place, (first, values) => values.length === 4 && values.slice(0, 3).every(Number.isFinite) && typeof values[3] === 'boolean');
+    note(element.move, numbers(2));
+    note(element.turn, numbers(1));
+    note(element.area, (first, values) => values.length === 5 && values.slice(0, 4).every(Number.isFinite) && typeof values[4] === 'boolean');
+    note(element.drop, (value, [, point, ...place]) => dragged.has(value) && (point !== undefined ? element.points.some(own => own.value === point) : place.length === 3 && place.every(Number.isFinite) || !place.length));
     note(element.reset, own);
     if (element.kind === 'choice') note(element.change, value => element.options.some(option => option.value === value));
-    else if (element.kind === 'slider') note(element.change, value => Number.isFinite(value) && value >= element.low && value <= element.high);
+    else if (element.kind === 'slider' || element.kind === 'stepper') note(element.change, value => Number.isFinite(value) && value >= element.low && value <= element.high);
     else if (element.kind === 'toggle') note(element.change, value => typeof value === 'boolean');
     else note(element.change, value => typeof value === 'string');
     note(element.typing, value => typeof value === 'string');
     note(element.commit, value => typeof value === 'string');
     element.children?.forEach(visit);
   };
-  note(data.close, value => value === undefined);
-  data.children.forEach(visit);
+  for (const call of [data.close, data.escape, data.erase]) note(call, value => value === undefined);
+  all.forEach(visit);
   return inputs;
 }
 
 // Whether another machine may call a function with these values. JSON turns a missing value into null.
 export function acceptedInput(first, values) {
-  if (!Array.isArray(values) || values.length > 3) return false;
+  if (!Array.isArray(values) || values.length > DROP_VALUES) return false;
   values.forEach((value, index) => {
     if (value === null) values[index] = undefined;
   });

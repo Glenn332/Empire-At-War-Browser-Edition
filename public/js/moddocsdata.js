@@ -760,15 +760,36 @@ export const FRAME_WORDS = {
   Rail: 'a narrow column of `Tool` buttons',
   Note: 'a line at the top of the screen',
   Menu: 'a menu at the mouse',
-  Window: 'a window over most of the screen, with a title and a close button'
+  Window: 'a window over most of the screen, with a title and a close button. Nothing under it takes the mouse or shows a tooltip',
+  Bar: 'a strip of buttons at the top of the screen'
 };
 export const SCREEN_FIELDS = [
   ['Frame', 'One of the frames above. `Pane` when left out.'],
   ['Player', 'The player the screen is for. Everyone sees it when left out. Players can each have a screen of the same name.'],
   ['Title', 'The title of a pane or window.'],
+  ['Note', 'A text beside the title.'],
+  ['Header', 'A list of elements in the title bar, for example the tabs. A window has them in the middle.'],
+  ['Footer', 'A list of elements under the rest, which do not scroll.'],
+  ['Look', 'The colours, font and size of the screen. See the look below.'],
   ['Page', 'The part of a pane that is open. A pane that shows another page starts at its top again.'],
   ['Wide', 'true for a wider pane.'],
-  ['On_Close', 'Called when the player closes the pane or clicks beside the menu. Hide the screen there.']
+  ['On_Close', 'Called when the player closes the pane or clicks beside the menu or window. Hide the screen there.'],
+  ['On_Escape', 'Called for the Escape key in a window, instead of `On_Close`.'],
+  ['On_Delete', 'Called for the Delete key in a window, while no text box is in use.']
+];
+export const LOOK_FIELDS = [
+  ['Accent', 'The colour of the title, of buttons under the mouse, bars and links, such as `"#4fb3ff"`. Every colour can have two more digits for how solid it is.'],
+  ['Title', 'The colour of the title, when it is not the accent.'],
+  ['Highlight', 'The colour of what is selected.'],
+  ['Text', 'The colour of texts.'],
+  ['Dim', 'The colour of less important texts.'],
+  ['Line', 'The colour of borders.'],
+  ['Background', 'The colour behind everything.'],
+  ['Good', 'The colour for what is finished or right.'],
+  ['Bad', 'The colour for what is wrong.'],
+  ['Font', 'The name of a font, also one your mod brings along.'],
+  ['Size', 'The size of texts, from 9 to 20.'],
+  ['Flat', 'true for thin lines and plain letters instead of the capitals and the glow of the usual look.']
 ];
 export const HOLDER_WORDS = {
   Row: 'elements beside each other',
@@ -784,19 +805,27 @@ export const HOLDER_WORDS = {
   Footer: 'buttons at the bottom of a pane',
   Line: 'texts in one sentence',
   Columns: 'columns beside each other, for a window',
-  Column: 'one of them, which scrolls by itself. `Width` gives it a fixed width'
+  Column: 'one of them, which scrolls by itself. `Width` gives it a fixed width',
+  Table: 'cells beside and under each other. `Widths` has the width of each column, 0 for the rest of the room. The style `Lined` leaves room between the lines'
 };
 export const ELEMENTS = [
-  ['Text', 'Text, Style', 'A text. The styles are `Plain`, `Bold`, `Small`, `Hint`, `Label`, `Section`, `Empty` and `Title`.'],
-  ['Button', 'Text, Style, Color, Selected, Disabled, On_Click, Value', 'A button. The styles are `Danger`, `Close`, `Swatch`, `Link`, `Menu` and `MenuDanger`. A click calls `On_Click(value, shift)`.'],
+  ['Text', 'Text, Style, Color', 'A text. The styles are `Plain`, `Bold`, `Small`, `Hint`, `Label`, `Section`, `Empty` and `Title`.'],
+  ['Button', 'Text, Style, Color, Selected, Disabled, On_Click, Value, Copy', 'A button. The styles are `Primary`, `Good`, `Option` (as wide as its column), `Small`, `Danger`, `Close`, `Swatch`, `Link`, `Menu` and `MenuDanger`. A click calls `On_Click(value, shift)`. A text in the field Copy goes to the clipboard.'],
   ['Tool', 'Drawing, Tip, Selected, On_Click, Value', 'A button with a line drawing, for a rail. `Drawing` is an SVG path on a 24 by 24 grid.'],
   ['Toggle', 'Text, On, On_Change, Value', 'A box to tick. Calls `On_Change(on, value)`.'],
   ['Choice', 'Options, Value, On_Change', 'A list to choose from. An option is a text or `{ Text, Value }`.'],
   ['Input', 'Text, Placeholder, Numeric, On_Change, On_Commit', 'A text box. `On_Change(text)` is called while typing, `On_Commit(text)` after Enter.'],
   ['Field', 'Label, Text, Numeric, Selected, On_Commit, On_Reset, Value', 'A label with a text box and a button to put the value back.'],
-  ['Item', 'Icon, Icon_Text, Text, Note, Selected, On_Click, Value, Preview', 'A line with a picture. `Icon` is the name of one of the game\'s icons. `Preview` is `{ Type, Team, Era }` and shows what a carrier launches.'],
+  ['Item', 'Icon, Icon_Text, Text, Note, Color, Selected, On_Click, Value, Preview', 'A line with a picture. `Icon` is the name of one of the game\'s icons; an empty `Icon_Text` leaves the picture out, and with a `Color` such a line has a small square of it and its note at the right. `Preview` is `{ Type, Team, Era }` and shows what a carrier launches.'],
   ['Slider', 'Text, Value, Low, High, Step, On_Change', 'A number to set by dragging. Calls `On_Change(number)` when the player lets go.'],
-  ['Model', 'Object, Points, On_Click, On_Place', 'A type in 3D with its hardpoints, which the player can turn and zoom. A point is `{ Value, Color, Selected }` with a `Hardpoint`, or with `X`, `Y` and `Z`; `Yaw` and `Arc` draw where it can fire. A click on a point calls `On_Click(value, right)`, a click on the hull `On_Place(x, y, z)`.'],
+  ['Stepper', 'Text, Value, Low, High, Step, Note, Disabled, On_Change', 'A number with a button to lower and to raise it, and a note behind it. Calls `On_Change(number)`.'],
+  ['Stat', 'Label, Text, Color', 'A label with its value at the right.'],
+  ['Bar', 'Value, Color', 'A bar that is filled from 0 to 1.'],
+  ['Dot', 'Text, Color', 'A coloured dot with a text, for a legend.'],
+  ['Plan', 'Pieces, Range, Grid, Top, Bottom, Note, On_Click, On_Move, On_Turn, On_Area', 'A plan seen from above, with rings every `Grid`, an area of the size `Range` and a text at the `Top` and `Bottom`. A piece is `{ Object, Text, X, Y, Facing, Color, Selected, Value }` and shows the outline of its type; `X` counts to the right, `Y` up and `Facing` in degrees clockwise from the top. The script moves the selected pieces when the player asks for it: `On_Click(value, add)`, `On_Move(x, y)`, `On_Turn(degrees)` and `On_Area(left, bottom, right, top, add)`.'],
+  ['Diagram', 'Disabled', 'Boxes with lines between them, such as a research tree. It holds elements of the type `Node`.'],
+  ['Node', 'Name, From, Enter, X, Y, Width, Height, Text, Note, State, Progress, Disabled, On_Click, Value', 'A box in a diagram, with a line from the node named in `From`. The line enters at the side, or from above with `Enter = "Top"`. `State` is `Ready`, `Done`, `Active`, `Locked` or `Heading`, and `Progress` goes from 0 to 1.'],
+  ['Model', 'Object, Points, Arrow, Note, On_Click, On_Place, On_Drop', 'A type in 3D with its hardpoints, which the player can turn and zoom. A point is `{ Value, Color, Small, Selected }` with a `Hardpoint`, or with `X`, `Y` and `Z`; `Yaw` and `Arc` draw where it can fire. `Arrow = true` shows where the bow is, `Note` is a text over the bottom, and elements inside it lie over the top. A click on a point calls `On_Click(value, right, shift)`, a click on the hull `On_Place(x, y, z, shift)`. An element with `Drag` that is dropped here calls `On_Drop(drag, point)` or `On_Drop(drag, nil, x, y, z)`, and only `On_Drop(drag)` beside the hull.'],
   ['Swatch', 'Color', 'A small square of colour.'],
   ['Strip', 'Color, Tip', 'A band of colour in a rail.'],
   ['Divider', '', 'A line.']
@@ -807,6 +836,8 @@ export const SHARED_FIELDS = [
   ['Tip', 'A text shown while the mouse rests on it.'],
   ['Height', 'The height of a holder in pixels.'],
   ['Width', 'The width of an element in pixels.'],
+  ['Widths', 'The columns of a `Table`.'],
+  ['Drag', 'The value of an element that can be dragged onto a `Model`.'],
   ['Color', 'The colour of a holder, for example that of a team.'],
   ['Selected', 'Marks a holder.'],
   ['Dashed', 'Gives a holder a dashed border.']
