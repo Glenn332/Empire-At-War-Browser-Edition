@@ -2,7 +2,7 @@ import { NO_SCREENS } from './controlscreens.js';
 import { controlRulesOf } from './controlrules.js';
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
-import { canSee, consoleHealth, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
+import { canSee, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
 import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
@@ -2189,7 +2189,7 @@ export class SpaceShooter {
 
   capitalPad(u) {
     const ship = this.bayFlight.carrier;
-    if (!ship) return null;
+    if (!ship || !this.controlRules.allows('Ship_Hangar')) return null;
     const bay = this.bayFlight.passage(ship);
     if (!bay || ship.hyper) return null;
     const deck = bay.deck ||= new CapitalDeck(ship, bay);
@@ -2387,7 +2387,7 @@ export class SpaceShooter {
       g.ui.select([]);
     } catch {}
     this.foot.walker.show(!this.foot.firstPerson);
-    if (H.ship) this.foot.boarding = new BoardingParty(this.foot, me);
+    if (H.ship) this.foot.boarding = new BoardingParty(this.foot, me, this.world);
     this.r.cameraOverride = dt => this.footCamera(dt);
     this.setNear(Math.max(0.3, P * 0.2));
     this.lockPointer();
@@ -5036,7 +5036,7 @@ export class SpaceShooter {
         size: 10,
         align: 'center'
       });
-    if (boarding && !boarding.inside && !prompt) {
+    if (boarding?.open && !boarding.inside && !prompt) {
       const point = boarding.door.getWorldPosition(_v);
       point.addScaledVector(F.H.up, 1.94 * F.P);
       this.r.project(point.x, point.y, point.z, _s);
@@ -5078,15 +5078,15 @@ export class SpaceShooter {
       top = H - 156;
     g.fillStyle = 'rgba(5,13,22,.86)';
     g.fillRect(left - 12, top - 19, 240, 154);
-    label(g, boarding.hostile ? 'Destroy consoles' : 'Defend consoles', left, top, { size: 13, color: COL.text });
+    label(g, boarding.label(boarding.hostile ? 'Boarding_Attack' : 'Boarding_Defend'), left, top, { size: 13, color: COL.text });
     record.targets.forEach((target, index) => {
       const done = disabled(target)||target.health===0;
-      label(g, index + 1 + '   ' + target.name + (done ? '  ·  Offline' : '  '+Math.ceil(100*target.health/consoleHealth)+'%'), left, top + 25 + index * 20, {
+      label(g, index + 1 + '   ' + target.name + (done ? '  ·  Offline' : '  '+Math.ceil(100*target.health/target.strength)+'%'), left, top + 25 + index * 20, {
         size: 11,
         color: done ? COL.own : COL.text
       });
     });
-    label(g, 'Health   ' + boarding.health, left, top + 95, { size: 11, color: COL.text });
+    label(g, 'Health   ' + Math.ceil(boarding.health), left, top + 95, { size: 11, color: COL.text });
     meter(g, left, top + 110, 205, 5, boarding.health / 100, boarding.health > 30 ? COL.own : COL.foe);
     const middle = W - 124,
       scale = 8;
@@ -5125,7 +5125,7 @@ export class SpaceShooter {
       { size: 11, align: 'center', color: COL.text }
     );
     if (boarding.messageTime > 0 || (boarding.hostile && record.targets.every(disabled))) {
-      label(g, boarding.messageTime > 0 ? boarding.message : 'Systems offline · Return to the hangar', W / 2, H * 0.78, {
+      label(g, boarding.messageTime > 0 ? boarding.message : boarding.label('Boarding_Done'), W / 2, H * 0.78, {
         align: 'center',
         color: COL.own
       });

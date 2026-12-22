@@ -36,15 +36,28 @@ const RULES = {
   Boost_Refill: [0.13, 0, 10],
   Countermeasure_Delay: [16, 0, 600],
   Volley_Delay: [22, 2, 600],
-  Leave_Area_Time: [10, 1, 600]
+  Leave_Area_Time: [10, 1, 600],
+  // the hangar of a station: seconds between launches and before the first, and the pads left for people
+  Launch_Delay: [15, 1, 600],
+  First_Launch: [3, 0, 600],
+  Pads_Kept: [2, 0, 20],
+  // inside a boarded ship: the hits a console and a guard take, and what a boarder with 100 health loses by each hit
+  Console_Hits: [8, 1, 1000],
+  Detonator_Console_Hits: [5, 0, 1000],
+  Guard_Hits: [3, 1, 100],
+  Guard_Damage: [12, 0, 100],
+  Guard_Fire_Delay: [1.35, 0.1, 60],
+  Boarder_Damage: [25, 0, 100],
+  Detonator_Damage: [65, 0, 100],
+  Detonators: [2, 0, 20]
 };
 const POINTS = {
   Soldier: 100, Vehicle: 250, Capture: 200,
   Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800
 };
 // What a person can take over: units picked on the map, the driver's seat and the guns of a vehicle or ship, a building
-// to fire from, and craft and warships in space.
-const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship'];
+// to fire from, and craft and warships in space. Ship_Hangar is landing inside a ship and Boarding going further in.
+const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship', 'Ship_Hangar', 'Boarding'];
 export const MOST_POINTS = 10000;
 
 const DEFAULTS = Object.fromEntries(Object.entries(RULES).map(([name, [value]]) => [name, value]));

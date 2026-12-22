@@ -1,7 +1,7 @@
 -- How Battlefront plays for the people in it: waiting after a loss, damage, healing, ammunition, speed and points.
 -- The game reads these numbers while it moves and aims the unit. Control.Set_Rule can change them at any time, and
 -- Control.Allow("Vehicle", false) keeps people out of a seat: Take_Over (units picked on the map), Vehicle, Gunner,
--- Building, Fighter or Warship.
+-- Building, Fighter, Warship, Ship_Hangar (landing inside a ship) or Boarding (going further in).
 
 local LAND_RULES = {
 	Respawn_Delay = 5, -- seconds until the next deploy
@@ -45,7 +45,23 @@ local SPACE_RULES = {
 	Dogfight_Damage_Taken = 2,
 
 	Volley_Delay = 22,
-	Leave_Area_Time = 10 -- seconds to turn back at the edge of the battle
+	Leave_Area_Time = 10, -- seconds to turn back at the edge of the battle
+
+	-- A station's hangar: seconds between launches and before the first. This many pads wait for people.
+	Launch_Delay = 15,
+	First_Launch = 3,
+	Pads_Kept = 2,
+
+	-- Inside a boarded ship: the blaster hits a console and a guard take, and the hits a detonator counts for.
+	Console_Hits = 8,
+	Detonator_Console_Hits = 5,
+	Guard_Hits = 3,
+	Guard_Fire_Delay = 1.35,
+	-- What a hit takes from a boarder, who has 100 health: from a guard, another player and a detonator.
+	Guard_Damage = 12,
+	Boarder_Damage = 25,
+	Detonator_Damage = 65,
+	Detonators = 2
 }
 
 -- A fighter can fly over the land battle too, so its boost and countermeasures belong to both. Drain

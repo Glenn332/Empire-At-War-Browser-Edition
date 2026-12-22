@@ -1,5 +1,7 @@
-// The ship's own hardpoints decide which compartments are worth boarding.
-// Keep progress on the ship, independent of the pilot or a rebuilt model.
+import { controlRulesOf } from './controlrules.js';
+
+// The ship's own hardpoints are the systems worth boarding for. The mode's script chooses which of them get a console
+// and what happens to the ship when one is destroyed (On_Choose_Consoles, On_Console_Destroyed). Keep progress on the ship, independent of the pilot or a rebuilt model.
 const records = new WeakMap();
 
 // The pilot and parked craft share a life. Only the boarding encounter can
@@ -19,42 +21,61 @@ export function sheltered(fighter) {
   return parked.has(fighter);
 }
 
-const systems = [
-  ['HARD_POINT_SHIELD_GENERATOR', 'Shields'],
-  ['HARD_POINT_ENGINE', 'Propulsion'],
-  ['HARD_POINT_FIGHTER_BAY', 'Flight control'],
-  ['HARD_POINT_GRAVITY_WELL', 'Gravity well']
-];
+// The rooms have places for this many consoles (floorPlan).
+const MOST_CONSOLES = 3;
+// The console of a ship without systems that can be destroyed, and what it costs the hull.
+const REACTOR = 'Reactor';
+const REACTOR_DAMAGE = 0.25;
 
-export function boardingRecord(ship) {
-  if (records.has(ship)) return records.get(ship);
+const kindName = kind =>
+  kind
+    .replace(/^HARD_POINT_(WEAPON_)?/, '')
+    .replaceAll('_', ' ')
+    .toLowerCase() || 'Power relay';
+
+const partsOf = (ship, kind) => ship.hardpoints.filter(part => part.destroyable && part.kind === kind);
+
+// The systems of a ship that can be destroyed, as a script sees them.
+function systemsOf(ship) {
+  const kinds = new Set(ship.hardpoints.filter(part => part.destroyable).map(part => part.kind));
+  return [...kinds].map(Kind => ({ Kind, Name: kindName(Kind), Count: partsOf(ship, Kind).length }));
+}
+
+// The consoles for a list of { Kind, Name }: one for each system the ship has, or its reactor when there is none.
+function consolesFor(ship, wanted, strength) {
   const targets = [];
-  const parts = ship.hardpoints.filter(part => part.destroyable);
-  const groups = new Map(systems);
-  for (const part of parts) {
-    if (!groups.has(part.kind))
-      groups.set(
-        part.kind,
-        part.kind
-          .replace(/^HARD_POINT_(WEAPON_)?/, '')
-          .replaceAll('_', ' ')
-          .toLowerCase() || 'Power relay'
-      );
+  for (const { Kind: kind, Name: name } of wanted) {
+    const members = partsOf(ship, kind);
+    if ((!members.length && kind !== REACTOR) || targets.some(target => target.kind === kind)) continue;
+    targets.push({ kind, name: name ?? (members.length ? kindName(kind) : REACTOR), members, disabled: false, health: strength, strength });
+    if (targets.length === MOST_CONSOLES) break;
   }
-  for (const [kind, name] of groups) {
-    const members = parts.filter(part => part.kind === kind);
-    if (members.length) targets.push({ name, members });
-    if (targets.length === 3) break;
-  }
-  if (!targets.length) targets.push({ name: 'Reactor', members: [], disabled: false });
-  for (const target of targets) target.health = consoleHealth;
-  const record = { targets, defeated: new Set() };
+  return targets.length ? targets : [{ kind: REACTOR, name: REACTOR, members: [], disabled: false, health: strength, strength }];
+}
+
+export function boardingRecord(ship, world) {
+  if (records.has(ship)) return records.get(ship);
+  const systems = systemsOf(ship);
+  const wanted = world?.scripts?.modes?.chooseConsoles(ship, systems) || systems;
+  const record = { targets: consolesFor(ship, wanted, controlRulesOf(world).values.Console_Hits), defeated: new Set() };
   records.set(ship, record);
   return record;
 }
 
+// The consoles as the host of a multiplayer battle chose them, for a page that runs no scripts.
+export const consoleRows = record => record.targets.map(({ kind, name, strength }) => [kind, name, strength]);
+
+export function takeConsoles(ship, rows) {
+  const record = boardingRecord(ship);
+  const valid = Array.isArray(rows) ? rows.filter(row => Array.isArray(row) && Number.isFinite(row[2]) && row[2] > 0) : [];
+  if (!valid.length) return record;
+  const wanted = valid.map(([kind, name]) => ({ Kind: String(kind), Name: String(name).slice(0, 80) }));
+  record.targets = consolesFor(ship, wanted, valid[0][2]);
+  return record;
+}
+
 export function disabled(target) {
-  return target.members.length ? target.members.every(part => !part.alive) : target.disabled;
+  return target.disabled || (target.members.length > 0 && target.members.every(part => !part.alive));
 }
 
 function protectedSystem(world, ship, fighter, target) {
@@ -73,26 +94,40 @@ function protectedSystem(world, ship, fighter, target) {
 
 export function sabotage(world, ship, fighter, target) {
   if (protectedSystem(world, ship, fighter, target)) return false;
-  if (!target.members.length) {
-    const before = ship.health;
-    world.damage(ship, ship.maxHealth * 0.25, {
-      shields: false,
-      damageType: 'Damage_Default',
-      attacker: fighter,
-      from: fighter,
-      x: ship.x,
-      y: ship.y,
-      z: ship.z
-    });
-    target.disabled = ship.health < before || ship.dead;
-    return target.disabled;
+  const { kind, name } = target;
+  if (!world.scripts?.modes?.consoleDestroyed(ship, { Kind: kind, Name: name }, fighter)) {
+    if (target.members.length) destroySystem(world, ship, kind, fighter);
+    else damageHull(world, ship, REACTOR_DAMAGE, fighter);
   }
-  for (const part of target.members) if (part.alive) world.destroyHardpoint(ship, part, fighter);
+  // a console stays broken when a script leaves the system itself alone
+  if (!disabled(target)) target.disabled = true;
+  return true;
+}
+
+export function damageHull(world, ship, share, fighter) {
+  if (ship.dead) return;
+  world.damage(ship, ship.maxHealth * share, {
+    shields: false,
+    damageType: 'Damage_Default',
+    attacker: fighter,
+    from: fighter,
+    x: ship.x,
+    y: ship.y,
+    z: ship.z
+  });
+}
+
+// Destroys every hardpoint of a kind. A ship that lives by its hardpoints is lost with the last one.
+export function destroySystem(world, ship, kind, fighter) {
+  if (ship.dead) return;
+  const alive = partsOf(ship, kind).filter(part => part.alive);
+  if (!alive.length) return;
+  for (const part of alive) world.destroyHardpoint(ship, part, fighter);
+  if (ship.dead) return;
   if (ship.hpDies && !ship.hardpoints.some(part => part.destroyable && part.alive)) {
     ship.health = 0;
     world.kill(ship, fighter);
   } else world.damageProxies(ship);
-  return true;
 }
 
 // Coordinates are in crew heights. Every open cell shares its floor plan
@@ -169,10 +204,12 @@ export function accessPoint(deck, index) {
     .sort((first, second) => Math.abs(first.x - slot.x) - Math.abs(second.x - slot.x))[0];
   return { x: neighbor ? (slot.x + neighbor.x) / 2 : 0, y: side * deck.span * 0.86 };
 }
-export function makeGuard(index, terminal) {
+
+export function makeGuard(index, terminal, strength) {
   return {
     index,
-    health: 3,
+    strength,
+    health: strength,
     cooldown: 1.6,
     warning: 0,
     x: index ? terminal.x : 10,
@@ -180,9 +217,6 @@ export function makeGuard(index, terminal) {
     patrol: 1
   };
 }
-
-export const consoleHealth = 8;
-export const detonators = 2;
 
 export function damageConsole(world, ship, fighter, index, damage) {
   const target = boardingRecord(ship).targets[index];
@@ -251,7 +285,7 @@ export function advanceDetonator(plan, charge, seconds) {
 export function blast(plan, charge, owner, actors, hitTerminal, hitActor) {
   const exposed = point => distance(point, charge) < 3 && canSee(plan, charge, point);
   plan.terminals.forEach((terminal, index) => {
-    if (exposed(terminal)) hitTerminal(index, 5);
+    if (exposed(terminal)) hitTerminal(index);
   });
   for (const actor of actors)
     if (actor.health && (actor === owner || owner.team === undefined || actor.team !== owner.team) && exposed(actor)) hitActor(actor);
@@ -283,7 +317,7 @@ export function shotContact(plan, foot, origin, aim, actors) {
   return { range, victim, terminalIndex: victim ? -1 : terminalIndex };
 }
 
-export function advanceGuard(plan, guard, attackers, seconds, fire) {
+export function advanceGuard(plan, guard, attackers, seconds, rules, fire) {
   let foot = null;
   let closest = 14;
   for (const actor of attackers) {
@@ -319,9 +353,9 @@ export function advanceGuard(plan, guard, attackers, seconds, fire) {
 
       for (const target of attackers)
         if (distance(guard.aim, target) < 0.48 && canSee(plan, guard, target)) {
-          target.health = Math.max(0, target.health - 12);
+          target.health = Math.max(0, target.health - rules.Guard_Damage);
         }
-      guard.cooldown = 1.35;
+      guard.cooldown = rules.Guard_Fire_Delay;
     }
   } else if ((guard.cooldown -= seconds) <= 0) {
     guard.warning = 0.48;

@@ -27,7 +27,13 @@ const HUD_LABELS = {
   Reinforcements: 'Reinforcements',
   Score: 'Kills {kills}     Deaths {deaths}     Score {score}',
   Flight_Score: 'Kills {kills}    Assists {assists}    Deaths {deaths}    Score {score}',
-  Hero_Unlocked: ''
+  Hero_Unlocked: '',
+  Boarding_Enter: 'Enter ship',
+  Boarding_Leave: 'Return to hangar',
+  Boarding_Attack: 'Destroy consoles',
+  Boarding_Defend: 'Defend consoles',
+  Boarding_Done: 'Systems offline \u00b7 Return to the hangar',
+  Console_Destroyed: '{name} disabled'
 };
 const PARTS = ['Reinforcements', 'Status', 'Weapon', 'Abilities', 'Radar', 'Compass', 'Kill_Feed', 'Target', 'Controls', 'Announcements'];
 const SECTIONS = ['Soldier', 'Vehicle', 'Hangar', 'Hero', 'Fighter', 'Bomber', 'Transport', 'Corvette', 'Frigate', 'Capital', 'Super', 'Gunner'];

@@ -186,4 +186,9 @@ ship.dead = true;
 tick(1);
 assert.equal(boarding.members.size, 0);
 assert.equal(first.fighter.targetableUnit, true);
+// a guard that takes two and a half hits falls with the third
+const sturdy = { index: 0, health: 2.5 };
+const attacker = { room: { record: boardingRecord(ship) } };
+for (let i = 0; i < 3; i++) boarding.strike(attacker, sturdy);
+assert.equal(sturdy.health, 0);
 console.log('Shared defenders, player combat, pad allocation, team checks, shared console damage, detonators and cleanup passed');

@@ -26,10 +26,11 @@ const world = {
   }
 };
 const record = boardingRecord(ship);
-const [shields, propulsion, hangar] = record.targets;
+const [propulsion, shields, hangar] = record.targets;
+// without a script the systems come in the order of the ship's hardpoints
 assert.deepEqual(
   record.targets.map(target => target.name),
-  ['Shields', 'Propulsion', 'Flight control']
+  ['engine', 'shield generator', 'fighter bay']
 );
 assert.equal(sabotage(world, ship, { player: ship.player }, propulsion), false);
 assert.ok(sabotage(world, ship, fighter, propulsion));

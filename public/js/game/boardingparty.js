@@ -3,13 +3,14 @@ import { db } from '../gamedata.js';
 import { fireSound } from './weaponswap.js';
 import { Walker, crewOf } from './hangar.js';
 import { scatterShot } from './infantryaim.js';
+import { controlRulesOf } from './controlrules.js';
+import { NO_SCREENS } from './controlscreens.js';
 import {
   boardingRecord,
   disabled,
   floorPlan,
   trace,
-  consoleHealth,
-  detonators,
+  takeConsoles,
   damageConsole,
   launchDetonator,
   advanceDetonator,
@@ -30,15 +31,17 @@ function crewSound(crew) {
 }
 
 export class BoardingParty {
-  constructor(foot, player) {
+  constructor(foot, player, world) {
     const deck = foot.H;
     const ship = deck.ship;
     this.deck = deck;
+    this.world = world;
+    this.player = player;
     this.hostile = ship.player.team !== player.team;
-    this.record = boardingRecord(ship);
+    this.record = boardingRecord(ship, world);
     this.plan = floorPlan(this.record.targets.length);
     this.health = 100;
-    this.ammunition = detonators;
+    this.ammunition = this.rules.values.Detonators;
     this.throwCooldown = 0;
     this.charges = [];
     this.projectiles = [];
@@ -55,6 +58,26 @@ export class BoardingParty {
     this.inside = false;
   }
 
+  get rules() {
+    return controlRulesOf(this.world);
+  }
+
+  label(name, values) {
+    return (this.world?.controlScreens || NO_SCREENS).label(name, values);
+  }
+
+  // The host's page chose the consoles; the room is built around them on the way in.
+  takeConsoles(rows) {
+    if (this.room) return;
+    this.record = takeConsoles(this.deck.ship, rows);
+    this.plan = floorPlan(this.record.targets.length);
+  }
+
+  // The hangar's door further into the ship, when the mode lets people board.
+  get open() {
+    return this.rules.allows('Boarding');
+  }
+
   placeDoor(foot) {
     const door = this.door;
     const point = accessPoint(this.deck, this.deck.index);
@@ -65,7 +88,7 @@ export class BoardingParty {
   }
 
   nearDoor(foot) {
-    return distance(foot, this.door.position) < 2.45 * foot.P;
+    return this.open && distance(foot, this.door.position) < 2.45 * foot.P;
   }
 
   build(foot) {
@@ -99,7 +122,7 @@ export class BoardingParty {
       marker(fallback, 0x909ca6, 0.38, 0.46, 0.45).position.z = 0.66;
       marker(fallback, 0xff472b, 0.06, 0.26, 0.08).position.set(0.2, 0, 0.72);
       marker(fallback, 0x394857, 0.25, 0.27, 0.32).position.z = 0.39;
-      const guard = { ...makeGuard(index, terminal), walker, fallback };
+      const guard = { ...makeGuard(index, terminal, this.rules.values.Guard_Hits), walker, fallback };
       guard.banner = marker(room, 0xff6249, 0.54, 0.055, 0.065);
       this.guards.push(guard);
     }
@@ -133,8 +156,8 @@ export class BoardingParty {
   }
 
   prompt(foot) {
-    if (!this.inside) return this.nearDoor(foot) ? 'Enter ship' : '';
-    if (distance(foot, exit) < 1.4) return 'Return to hangar';
+    if (!this.inside) return this.nearDoor(foot) ? this.label('Boarding_Enter') : '';
+    if (distance(foot, exit) < 1.4) return this.label('Boarding_Leave');
     return '';
   }
 
@@ -142,7 +165,8 @@ export class BoardingParty {
     if (!this.inside) {
       if (!this.nearDoor(foot)) return false;
       this.enter(foot);
-      this.network?.send('enter', this.returnPoint);
+      if (this.network) this.network.send('enter', this.returnPoint);
+      else this.world?.scripts?.modes?.boarded(this.deck.ship, this.player);
     } else if (distance(foot, exit) < 1.4) {
       const position = { x: foot.x, y: foot.y };
       this.returnToDeck(foot);
@@ -188,7 +212,7 @@ export class BoardingParty {
     this.hit = 0.16;
     const target = this.record.targets[index];
     if (disabled(target)) {
-      this.message = target.name + ' disabled';
+      this.message = this.label('Console_Destroyed', { name: target.name });
       this.messageTime = 2;
       pilot.tone('ann');
     }
@@ -260,12 +284,12 @@ export class BoardingParty {
         charge,
         foot,
         actors,
-        (index, amount) => {
-          if (this.damage(pilot, index, amount)) pilot.tone('hit');
+        index => {
+          if (this.damage(pilot, index, this.rules.values.Detonator_Console_Hits)) pilot.tone('hit');
         },
         victim => {
           if (victim === foot) {
-            this.health = Math.max(0, this.health - 65);
+            this.health = Math.max(0, this.health - this.rules.values.Detonator_Damage);
             this.hurt = 0.35;
           } else {
             this.removeGuard(victim);
@@ -297,7 +321,7 @@ export class BoardingParty {
     if (this.network) return false;
     if (!victim) return this.damage(pilot, terminalIndex, 1);
     this.hit = 0.16;
-    if (--victim.health === 0) this.removeGuard(victim);
+    if (--victim.health <= 0) this.removeGuard(victim);
     return true;
   }
 
@@ -318,7 +342,7 @@ export class BoardingParty {
     guard.fallback.rotation.z = angle;
     guard.banner.position.set(guard.x, guard.y, 1.17);
     guard.banner.rotation.z = foot.yaw + Math.PI / 2;
-    guard.banner.scale.x = guard.health * 0.18;
+    guard.banner.scale.x = (0.54 * guard.health) / guard.strength;
     guard.banner.material.color.setHex(!this.hostile ? 0x58ffc1 : guard.warning > 0 ? 0xffe777 : 0xff6249);
   }
 
@@ -337,7 +361,7 @@ export class BoardingParty {
       const target = this.record.targets[index];
       const offline = disabled(target) || target.health === 0;
       terminal.strip.material.color.setHex(this.hostile ? 0xff9135 : 0x58ffc1);
-      terminal.strip.scale.y = offline ? 0 : (1.37 * target.health) / consoleHealth;
+      terminal.strip.scale.y = offline ? 0 : (1.37 * target.health) / target.strength;
       if (offline !== !!terminal.dark) {
         const colors = this.lining.geometry.attributes.color;
         if (offline) {
@@ -356,7 +380,7 @@ export class BoardingParty {
       if (guard.health) {
         if (!this.network) {
           foot.health = this.health;
-          advanceGuard(this.plan, guard, [foot], seconds, (source, aim) => {
+          advanceGuard(this.plan, guard, [foot], seconds, this.rules.values, (source, aim) => {
             this.flash(new THREE.Vector3(source.x, source.y, 0.72), new THREE.Vector3(aim.x, aim.y, aim.z), 0xff5634);
             pilot.sound(this.guardSound);
           });

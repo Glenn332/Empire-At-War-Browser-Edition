@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { CapitalDeck } from './capitaldeck.js';
+import { controlRulesOf } from './controlrules.js';
+import { NO_SCREENS } from './controlscreens.js';
 import {
   accessPoint,
   advanceGuard,
@@ -10,7 +12,7 @@ import {
   makeGuard,
   moveInside,
   damageConsole,
-  detonators,
+  consoleRows,
   launchDetonator,
   advanceDetonator,
   blast,
@@ -34,6 +36,10 @@ export class BoardingNet {
     this.parked = new Map();
     this.rooms = new WeakMap();
     this.serial = 0;
+  }
+
+  get rules() {
+    return controlRulesOf(this.net.world);
   }
 
   start(foot) {
@@ -94,6 +100,7 @@ export class BoardingNet {
   }
 
   join(peer, message) {
+    if (!this.rules.allows('Ship_Hangar')) return false;
     const pilot = this.net.game.spaceShooter;
     const local = peer === host;
     const fighter = (local ? pilot : this.net.remote.get(peer))?.me;
@@ -111,13 +118,13 @@ export class BoardingNet {
       return false;
     let room = this.rooms.get(ship);
     if (!room) {
-      const record = boardingRecord(ship);
+      const record = boardingRecord(ship, this.net.world);
       const plan = floorPlan(record.targets.length);
-      const guards = plan.terminals.map((terminal, index) => ({
-        ...makeGuard(index, terminal),
-        team: ship.player.team,
-        health: record.defeated.has(index) ? 0 : 3
-      }));
+      const guards = plan.terminals.map((terminal, index) => {
+        const guard = makeGuard(index, terminal, this.rules.values.Guard_Hits);
+        if (record.defeated.has(index)) guard.health = 0;
+        return { ...guard, team: ship.player.team };
+      });
       room = { ship, record, plan, guards, people: new Set(), shots: [], charges: [], bursts: [] };
       this.rooms.set(ship, room);
     }
@@ -148,7 +155,7 @@ export class BoardingNet {
       health: 100,
       budget: 1,
       cooldown: 0,
-      ammunition: detonators,
+      ammunition: this.rules.values.Detonators,
       throwCooldown: 0
     };
     if (!local) {
@@ -162,7 +169,7 @@ export class BoardingNet {
     }
     this.members.set(peer, member);
     room.people.add(member);
-    this.reply(peer, { serial: member.serial, index, x: member.x, y: member.y });
+    this.reply(peer, { serial: member.serial, index, x: member.x, y: member.y, consoles: consoleRows(room.record) });
     return true;
   }
 
@@ -230,9 +237,11 @@ export class BoardingNet {
     member.face = face;
     member.animation = message.animation | 0;
     if (command === 'enter' && !member.inside) {
+      if (!this.rules.allows('Boarding')) return this.reply(peer, { serial, denied: true });
       if (distance(member, accessPoint(deck, member.index)) >= 2.45 * height) return this.reply(peer, { serial, denied: true });
       member.returnPoint = { x: member.x, y: member.y };
       Object.assign(member, { inside: true, x: 0, y: 0, budget: 1 });
+      this.net.world.scripts?.modes?.boarded(room.ship, member.fighter.player);
     } else if (member.inside) {
       if (command === 'exit') {
         if (Math.hypot(member.x + 1.64, member.y) >= 1.4) return this.reply(peer, { serial, inside: true, x: member.x, y: member.y });
@@ -252,16 +261,17 @@ export class BoardingNet {
     if (!damageConsole(this.net.world, room.ship, member.fighter, index, amount)) return;
     member.hit = true;
     const target = room.record.targets[index];
-    if (disabled(target)) member.result = target.name + ' disabled';
+    if (disabled(target)) member.result = (this.net.world.controlScreens || NO_SCREENS).label('Console_Destroyed', { name: target.name });
   }
 
   strike(member, victim, explosion = false) {
+    const { Boarder_Damage, Detonator_Damage } = this.rules.values;
     member.hit ||= member !== victim;
     if (victim.fighter) {
-      victim.health = Math.max(0, victim.health - (explosion ? 65 : 25));
+      victim.health = Math.max(0, victim.health - (explosion ? Detonator_Damage : Boarder_Damage));
       if (!victim.health) victim.killer = member.fighter;
     } else {
-      victim.health = explosion ? 0 : victim.health - 1;
+      victim.health = explosion ? 0 : Math.max(0, victim.health - 1);
       if (!victim.health) member.room.record.defeated.add(victim.index);
     }
   }
@@ -313,7 +323,7 @@ export class BoardingNet {
             charge,
             owner,
             [...guards, ...[...people].filter(person => person.inside)],
-            (index, amount) => this.damage(owner, index, amount),
+            index => this.damage(owner, index, this.rules.values.Detonator_Console_Hits),
             victim => this.strike(owner, victim, true)
           );
           return false;
@@ -321,7 +331,7 @@ export class BoardingNet {
       const intruders = [...people].filter(person => person.inside && person.team !== ship.player.team);
       for (const guard of guards)
         if (guard.health && intruders.length)
-          advanceGuard(plan, guard, intruders, seconds, (source, aim) => shots.push([null, source.x, source.y, aim.x, aim.y, aim.z]));
+          advanceGuard(plan, guard, intruders, seconds, this.rules.values, (source, aim) => shots.push([null, source.x, source.y, aim.x, aim.y, aim.z]));
       for (const member of people) {
         if (!member.health) {
           this.remove(member.peer);
@@ -371,6 +381,7 @@ export class BoardingNet {
       return;
     }
     if (message.index !== undefined) {
+      if (this.net.role !== 'host') party.takeConsoles(message.consoles);
       if (message.index !== deck.index) {
         const previous = deck.slots[deck.index],
           next = deck.slots[message.index];
@@ -420,12 +431,13 @@ export class BoardingNet {
     }
     message.offline.forEach((value, index) => {
       const target = party.record.targets[index];
+      if (!target) return;
       target.health = message.integrity[index];
-      if (!target.members.length) target.disabled = value;
+      target.disabled = value;
     });
     message.guards.forEach(([x, y, angle, moving, warning, health], index) => {
       const guard = party.guards[index];
-      if (!guard.health) return;
+      if (!guard?.health) return;
       if (!health) party.removeGuard(guard);
       else Object.assign(guard, { x, y, angle, moving, warning, health });
     });

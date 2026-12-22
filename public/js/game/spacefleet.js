@@ -3,6 +3,7 @@ import { isSquadronType, createdTeam, spacePop, isCompanyType, isUpgradeType, bu
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
+import { controlRulesOf } from './controlrules.js';
 import { NO_RULES } from './forcerules.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -51,7 +52,8 @@ const shipType = t => {
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
 const ALT = { pitch: (15 * Math.PI) / 180, rate: (6 * Math.PI) / 180, look: 800, deck: 140, range: 1000, near: 25 };
-const WAVE = { every: 15, first: 3, gap: 0.35, run: 5.5, tall: 0.15, keep: 2 };
+// How the crew of a hangar runs to its craft; when craft leave and which are rules of the mode (Control, On_Stock_Hangar).
+const WAVE = { gap: 0.35, run: 5.5, tall: 0.15 };
 const SAVING = 'Saving for the next station level';
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached', SAVING]);
 // An upgrade that takes the station up a level or raises the side's tech level.
@@ -270,40 +272,39 @@ export class SpaceDirector {
     for (const p of w.players) {
       if (p.id < 0 || p.team.mapSide) continue;
       let S = sides.get(p.team);
-      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.granted.get(p.team) ?? 0, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, rulesAt: 0, navyFull: false }));
+      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.granted.get(p.team) ?? 0, own: [], craft: [], types: [], mixed: false, next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, rulesAt: 0, navyFull: false }));
       S.players.push(p);
     }
     // Only fighter and bomber craft fill the quota and the hangar. Some mods garrison their stations with
     // corvettes or frigates (Halo's UNSC station launches Bucklers and Stalwarts), which stay the station's own.
-    const add = (S, t, n = 1) => {
-      if (!t || !craftType(t)) return;
-      for (let i = 0; i < n; i++) S.types.push(t);
+    const add = (S, t) => {
+      if (t && craftType(t)) S.own.push(t);
     };
     for (const u of w.units) {
       const S = !u.dead && sides.get(u.player.team);
       if (!S || !u.garrison || !u.garrison.length) continue;
-      for (const g of u.garrison) add(S, g.type, g.type.bool('Is_Bomber') ? 1 : 2);
+      for (const g of u.garrison) add(S, g.type);
     }
     for (const q of w.squads) {
       const S = !q.dead && sides.get(q.player.team);
-      if (S && !S.types.includes(q.type)) add(S, q.type, q.isBomber ? 1 : 2);
+      if (S && !S.own.includes(q.type)) add(S, q.type);
     }
-    for (const S of sides.values()) S.own = S.types.slice();
-    // Skirmish: every fighter and bomber the side's stations can build right now joins the mix (see craftTypes).
-    if (!this.conquest) for (const S of sides.values()) S.types = this.craftTypes(S);
+    // Skirmish: every fighter and bomber the side's stations can build right now joins them (see craftTypes).
+    for (const S of sides.values()) S.craft = this.conquest ? S.own.slice() : this.craftTypes(S);
     // A side whose station launches no craft and can build none yet gets the squadrons its station family builds.
     for (const S of sides.values()) {
-      if (S.types.length) continue;
+      if (S.craft.length) continue;
       for (const u of w.units) {
         if (u.dead || !u.isStation || u.player.team !== S.team) continue;
         const pre = u.type.name.replace(/\d+$/, ''),
           p = S.players.includes(u.player) ? u.player : S.players[0];
         for (const b of basesOf()) {
           if (b.name.replace(/\d+$/, '') !== pre) continue;
-          for (const t of buildListFor(b, p.factionName)) if (isSquadronType(t) && !S.types.includes(t)) add(S, t, t.bool('Is_Bomber') ? 1 : 2);
+          for (const t of buildListFor(b, p.factionName)) if (isSquadronType(t) && craftType(t) && !S.craft.includes(t)) S.craft.push(t);
         }
       }
     }
+    for (const S of sides.values()) this.mix(S);
     for (const u of w.units) {
       const S = !u.dead && sides.get(u.player.team);
       if (S && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass) && u.hasWeapons && shipType(u.type) && !S.seen.includes(u.type)) S.seen.push(u.type);
@@ -348,7 +349,7 @@ export class SpaceDirector {
     H.order = S.types.map(unitTypeOf);
     H.squads = S.types;
     H.next = 0;
-    H.nextWave = w.time + WAVE.first;
+    H.nextWave = w.time + controlRulesOf(w).values.First_Launch;
     H.crew = [];
     H.side = S;
     for (let i = 0; i < H.slots.length; i++) H.stock(i, H.order[H.next++ % H.order.length]);
@@ -356,8 +357,19 @@ export class SpaceDirector {
     return H;
   }
 
-  // The side's craft mix: what its stations launch and the squadrons it started with, plus every fighter and
-  // bomber its builders can build right now. Fighters count twice and bombers once, as in the station garrisons.
+  // The order in which a side's craft come: the mode's script makes the list, and may name a craft more than once.
+  askMix(S) {
+    return (S.craft.length && this.game.scripts?.modes?.stockHangar(S.players[0], S.craft)) || null;
+  }
+
+  mix(S, mix = this.askMix(S)) {
+    S.mixed = !!mix;
+    S.types = mix || S.craft;
+    S.next = 0;
+  }
+
+  // The craft of a side: what its stations launch and the squadrons it started with, plus every fighter and bomber
+  // its builders can build right now. A station that launches a craft from several bays has it on the list as often.
   // A type whose prerequisites are missing or whose tech is not reached yet stays out until the station gets there.
   // Mods often have a garrison squadron and a buildable squadron of the same craft; that craft counts once.
   craftTypes(S) {
@@ -371,27 +383,43 @@ export class SpaceDirector {
         for (const t of w.buildOptions(u, p)) {
           if (!craftType(t) || seen.has(unitTypeOf(t)) || !CRAFT_OK.has(w.cantBuild(u, t, p))) continue;
           seen.add(unitTypeOf(t));
-          for (let i = t.bool('Is_Bomber') ? 1 : 2; i > 0; i--) out.push(t);
+          out.push(t);
         }
       }
     }
     return out.filter(t => this.allows(S, t));
   }
 
-  // Rebuilds each side's craft mix when its stations upgrade or new craft become available; the hangar picks the
-  // new mix up for the pads it restocks next.
+  // Makes each side's list again when its stations upgrade or new craft become available, and as long as no script
+  // has answered.
   refreshCrafts() {
     for (const S of this.sides.values()) {
       const next = this.craftTypes(S);
-      if (!next.length || (next.length === S.types.length && next.every((t, i) => t === S.types[i]))) continue;
-      S.types = next;
-      S.next = 0;
-      const H = this.hangarOf(S.team);
-      if (H) {
-        H.order = next.map(unitTypeOf);
-        H.squads = next;
-      } else this.openHangar(S);
+      if (!next.length) continue;
+      const same = next.length === S.craft.length && next.every((t, i) => t === S.craft[i]);
+      if (same && S.mixed) continue;
+      S.craft = next;
+      const mix = this.askMix(S);
+      if (same && !mix) continue;
+      this.mix(S, mix);
+      this.stockFrom(S);
     }
+  }
+
+  restock(team) {
+    const S = this.sides?.get(team);
+    if (!S?.craft.length) return;
+    this.mix(S);
+    this.stockFrom(S);
+  }
+
+  // The hangar fills its next pads from the side's list.
+  stockFrom(S) {
+    const H = this.hangarOf(S.team);
+    if (H) {
+      H.order = S.types.map(unitTypeOf);
+      H.squads = S.types;
+    } else if (!this.conquest) this.openHangar(S);
   }
 
   waves(real) {
@@ -403,8 +431,9 @@ export class SpaceDirector {
       if (!H) continue;
       H.tick(dt);
       if (w.time >= H.nextWave && !this.game.paused) {
-        H.nextWave += WAVE.every;
-        if (H.nextWave < w.time) H.nextWave = w.time + WAVE.every;
+        const { Launch_Delay } = controlRulesOf(w).values;
+        H.nextWave += Launch_Delay;
+        if (H.nextWave < w.time) H.nextWave = w.time + Launch_Delay;
         this.wave(H.side, H);
       }
       if (!this.game.paused) this.walkCrew(H, dt);
@@ -429,7 +458,7 @@ export class SpaceDirector {
         .map((sl, i) => [sl, i])
         .filter(([, i]) => H.ready(i))
         .sort((a, b) => (a[0].x - door.x) ** 2 + (a[0].y - door.y) ** 2 - ((b[0].x - door.x) ** 2 + (b[0].y - door.y) ** 2));
-    const keep = this.s && this.s.wantsPad && this.s.wantsPad(H) ? WAVE.keep : 0;
+    const keep = this.s && this.s.wantsPad && this.s.wantsPad(H) ? controlRulesOf(this.w).values.Pads_Kept : 0;
     free.slice(keep, keep + need).forEach(([sl, i], k) => {
       const c = { i, sl, walker: new Walker(H.group, crew, P, color), x: door.x, y: door.y + (k % 3 - 1) * P * 0.8, tx: sl.x - H.F * 0.55, ty: sl.y, delay: k * WAVE.gap, P, face: 0 };
       c.walker.show(false);

@@ -5,6 +5,7 @@
 import { controlObject } from './controlrules.js';
 import { controlHudFunctions, deployObject, screensOf } from './controlscreens.js';
 import { editorObjects } from './editorscript.js';
+import { boardingObject, consolesFrom, hangarsObject, mixFrom } from './hangarscript.js';
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, settingsOf } from './gamemodes.js';
 import { ordersObject } from './scriptorders.js';
@@ -43,6 +44,8 @@ export class ModeHost {
     this.props = new WeakMap();
     this.ended = false;
     this.told = false;
+    // who destroyed a console, while the scripts decide what that does
+    this.saboteur = undefined;
     const before = scripts.world.onEvent;
     scripts.world.onEvent = (kind, data) => {
       before.call(scripts.world, kind, data);
@@ -176,6 +179,32 @@ export class ModeHost {
   chooseRole(choice, choices) {
     const described = choices.map(other => ({ ...other, Type: this.scripts.type(other.Type) }));
     return this.answer('On_Choose_Role', described[choices.indexOf(choice)], described);
+  }
+
+  // The craft a side's hangar gets ready, in the order its pads are filled; null when no script says.
+  stockHangar(player, types) {
+    const craft = types.map(type => ({ Type: this.scripts.type(type), Kind: type.bool('Is_Bomber') ? 'Bomber' : 'Fighter', Cost: type.num('Build_Cost_Credits', 0) }));
+    return mixFrom(this.answer('On_Stock_Hangar', this.scripts.player(player), craft), types);
+  }
+
+  // The systems of a ship that get a console boarders can destroy; null when no script says.
+  chooseConsoles(ship, systems) {
+    return consolesFrom(this.answer('On_Choose_Consoles', this.scripts.wrap(ship), systems));
+  }
+
+  // A boarder destroyed a console; true when a script has done to the ship what it wants.
+  consoleDestroyed(ship, console, fighter) {
+    const before = this.saboteur;
+    this.saboteur = fighter;
+    try {
+      return this.ask('On_Console_Destroyed', this.scripts.wrap(ship), console, this.scripts.player(fighter.player));
+    } finally {
+      this.saboteur = before;
+    }
+  }
+
+  boarded(ship, player) {
+    this.tell('On_Ship_Boarded', this.scripts.wrap(ship), this.scripts.player(player));
   }
 
   // Describes a player's units nobody plays, for the script to give them orders (scriptorders.js).
@@ -359,7 +388,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {
