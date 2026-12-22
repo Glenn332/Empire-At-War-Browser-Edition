@@ -872,7 +872,8 @@ export class LandScripts {
   // and receives each squad once, including all vehicle squads in the company.
   reinforceAt(type, player, at, obeyZones) {
     const world = this.game.world;
-    const valid = (x, y) => world.isOpen(x, y) && (!obeyZones || !world.cantReinforce(player.id, type.name, x, y));
+    if (obeyZones && world.cantReinforceAnywhere(player.id, type.name)) return null;
+    const valid = (x, y) => world.isOpen(x, y) && (!obeyZones || !world.cantReinforceAt(player.id, x, y));
     let spot = valid(at.x, at.y) ? at : null;
     for (let radius = 50; !spot && radius < 1000; radius += 50) {
       for (let i = 0; i < 16; i++) {

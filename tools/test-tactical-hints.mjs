@@ -236,7 +236,8 @@ const lua = source => {
   assert.equal(lua('return arrival.Is_Finished()'), true);
   assert.equal(lua('return table.getn(arrival.Result())'), 2);
   world.units.splice(-2);
-  world.cantReinforce = () => 'Outside controlled landing zones';
+  world.cantReinforceAnywhere = () => null;
+  world.cantReinforceAt = () => 'Outside controlled landing zones';
   assert.equal(adapter.reinforceAt(company, players[0], { x: 0, y: 0 }, true), null);
   world.isOpen = (x, y) => x === 50 && y === 0;
   let destination;
@@ -248,7 +249,8 @@ const lua = source => {
   await Promise.resolve();
   assert.deepEqual(destination, [50, 0]);
   assert.equal(nearby.Result().length, 2);
-  delete world.cantReinforce;
+  delete world.cantReinforceAnywhere;
+  delete world.cantReinforceAt;
   delete world.isOpen;
   delete world.reinforce;
   delete game.reinforceAt;

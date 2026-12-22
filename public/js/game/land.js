@@ -2825,11 +2825,21 @@ export class LandWorld {
   }
 
   cantReinforce(side, typeName, x, y, extraPop = 0) {
+    return this.cantReinforceAnywhere(side, typeName, extraPop) || this.cantReinforceAt(side, x, y);
+  }
+
+  // The reasons that hold for the whole map. Counting the population walks every squad, so a search over many spots
+  // asks this once and cantReinforceAt for each spot.
+  cantReinforceAnywhere(side, typeName, extraPop = 0) {
     if (this.planetary?.cutOff(side)) return 'Orbit lost. Reinforcements cannot land.';
     const t = db.type(typeName);
     if (!t) return 'Unknown unit';
     if (this.popUsed(side) + extraPop + this.popOf(t, side) > this.popCap(side) && !this.shooter?.passesFieldCap(t))
       return this.shooter ? 'Too many units on the field' : 'Population limit reached - hold more reinforcement points';
+    return null;
+  }
+
+  cantReinforceAt(side, x, y) {
     if (!this.reinforcementPointAt(side, x, y) && !this.shooter?.nearHome(side, x, y))
       return 'Not near a reinforcement point you hold';
     if (!this.nearestOpen(x, y)) return 'No room there';
