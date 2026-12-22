@@ -27,7 +27,7 @@ import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { OrbitalRTS } from './orbitalrts.js';
 import { orbitalWanted, standaloneSpace } from './orbitlink.js';
-import { withFrontRules } from './gamemodes.js';
+import { withControlRules, withFrontRules } from './gamemodes.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
@@ -1534,6 +1534,12 @@ export class LandGame {
       };
     this.world.poseCache = !this.noBatch && !q.has('nocache');
     if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
+    if (this.shooter && !setup.benchmark && this.netRole !== 'client') {
+      setup.modes = await withControlRules(setup);
+      // play.html?tickets=20 makes a short battle
+      const tickets = parseInt(q.get('tickets'), 10);
+      if (tickets > 0) setup.modes = setup.modes.map(mode => ({ ...mode, settings: { ...mode.settings, Land_Tickets: tickets } }));
+    }
     if (!this.remoteBattle && !q.has('noscripts')) {
       this.scripts = await LandScripts.create(this).catch(() => null);
       if (this.scripts && !setup.net) this.scripts.host.budgetMs = 4;
@@ -1543,6 +1549,7 @@ export class LandGame {
         // Run opening unit scripts on shared ticks, after every player has loaded the scripts.
         if (this.savedScripts || setup.net) await this.scripts.host.compileAll();
         else await this.scripts.host.warm();
+        this.scripts.host.modes?.open();
       }
       this.freeStores = new Map();
       this.freeStoreJobs = [];

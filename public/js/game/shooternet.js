@@ -695,8 +695,7 @@ export class ShooterNet {
     if (this.clock === null) this.clock = m.t - SNAP.delay;
     const sh = this.game.shooter;
     if (sh && Array.isArray(m.T)) {
-      sh.tickets = m.T.map(v => +v || 0);
-      if (+m.TS > 0) sh.ticketStart = +m.TS;
+      sh.takeTickets(m.T, +m.TS);
     }
     if (m.production) this.production = m.production;
     if (Number.isInteger(m.withdrawing)) this.withdrawing = m.withdrawing;

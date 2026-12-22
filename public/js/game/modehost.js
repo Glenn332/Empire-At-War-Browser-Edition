@@ -6,9 +6,11 @@ import { editorObjects } from './editorscript.js';
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes } from './gamemodes.js';
 import { ScreenBook } from './modescreendata.js';
+import { beatTeam, reinforcementsObject } from './reinforcements.js';
 
 const SLOWEST_SERVICE = 0.1;
 const HUD_LIMIT = 200;
+const SIZES = { FIGHTER: 'Fighter', CORVETTE: 'Corvette', FRIGATE: 'Frigate', CAPITAL: 'Capital', SUPER: 'Super_Capital' };
 const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
 const rounded = value => Math.round(value * 1000) / 1000;
 
@@ -148,6 +150,21 @@ export class ModeHost {
     if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Mode_Start');
   }
 
+  // Starts the modes that rule a battle fought as one of the units, before anyone can choose a unit.
+  open() {
+    for (const inst of this.running) if (inst.mode.control) this.launch(inst);
+  }
+
+  // A soldier or vehicle fell in such a battle; kind is "Soldier" or "Vehicle".
+  casualty(player, kind, type) {
+    this.tell('On_Casualty', this.scripts.player(player), kind, this.scripts.type(type));
+  }
+
+  // Craft or a warship came in for a side; replaces says the side had filled its ranks before.
+  reinforced(player, sizeClass, count, replaces) {
+    this.tell('On_Reinforced', this.scripts.player(player), SIZES[sizeClass] || 'Corvette', count, !!replaces);
+  }
+
   // One front of a battle on land and in space has a winner, a player index of the land battle (fronts.js).
   frontDecided(front, side) {
     const winner = this.scripts.world.w.sidePlayers[side];
@@ -256,6 +273,9 @@ export class ModeHost {
       Get_Name: () => inst.mode.name,
       Get_Setting: name => inst.settings[String(name)],
       Is_Land: () => !!scripts.land,
+      Is_Conquest: () => !!scripts.game.setup?.campaign,
+      Is_Defeated: player => this.isDefeated(playerOf(player)),
+      Defeat: player => this.defeat(playerOf(player)),
       Get_Time: () => scripts.world.time,
       Get_Players: () => this.players().map(player => scripts.player(player)),
       Get_Map_Center: () => {
@@ -263,6 +283,8 @@ export class ModeHost {
         return map?.playMin ? scripts.pos((map.playMin[0] + map.playMax[0]) / 2, (map.playMin[1] + map.playMax[1]) / 2) : undefined;
       },
       Count_Units: (player, where, radius) => this.count(playerOf(player), scripts.at(where), asNumber(radius)),
+      // the command posts and landing zones a player's team holds, or all of them
+      Count_Points: player => this.countPoints(playerOf(player)),
       // for every player, or only for one; the last value makes it good or bad news
       Message: (text, player, good) => {
         const { game } = scripts,
@@ -304,7 +326,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {
@@ -328,6 +350,25 @@ export class ModeHost {
       found++;
     }
     return found;
+  }
+
+  countPoints(player) {
+    if (!this.scripts.land) return 0;
+    const { w } = this.scripts.world;
+    return w.points.filter(point => !point.locked && (!player || (point.side >= 0 && w.team[point.side] === w.team[player.id]))).length;
+  }
+
+  isDefeated(player) {
+    if (!player?.team) return false;
+    return this.scripts.land ? this.scripts.world.w.beaten.has(player.team.id) : !!player.team.defeated;
+  }
+
+  // A player's team is out of the battle; the last team left wins it.
+  defeat(player) {
+    if (!player?.team || this.isDefeated(player)) return;
+    const { world } = this.scripts;
+    if (this.scripts.land) beatTeam(world.w, player.team.id);
+    else if (!world.winner) world.checkVictory(player.team);
   }
 
   endBattle(player) {

@@ -1,16 +1,19 @@
 <?xml version="1.0"?>
-<!-- Battlefront. The rules still run in the game itself (Built_In_Mode); this file holds its name and its Tweaks pages.
-     Game_Setting ties a row to a setting the game already has. -->
+<!-- Battlefront: a battle the player fights as one of its units.
+     Direct_Control makes a mode such a battle. It gets an entry of its own among the battle types, and its script decides
+     what reinforcements cost and when a team is beaten (the Lua object Reinforcements).
+     Game_Setting ties a row to a setting the game already has; the script reads it like any other. -->
 <Game_Modes>
 	<Game_Mode Name="Battlefront">
 		<Text>Battlefront</Text>
-		<Description>Fight as a soldier, pilot or hero on land and in space, with tickets and command posts.</Description>
-		<Built_In_Mode>Battlefront</Built_In_Mode>
+		<Description>Fight on land, in space or on both fronts with a Planetary map. Double-click friendly units to take control or open the map to give orders.</Description>
+		<Lua_Script>Modes/Battlefront</Lua_Script>
+		<Direct_Control>Yes</Direct_Control>
 		<Battles>Space Land</Battles>
 		<Tweaks_Page Name="Tickets" Section="Battlefront">
 			<Group Name="Starting tickets per team">
-				<Setting Name="Land_Tickets" Game_Setting="optShooterTickets" Label="Land tickets" Type="Slider" Steps="50 500:10 2000:50 5000:250 50000:1000" />
-				<Setting Name="Space_Tickets" Game_Setting="optSpaceTickets" Label="Space tickets" Type="Slider" Steps="100 4000:50 10000:500 50000:1000" />
+				<Setting Name="Land_Tickets" Game_Setting="optShooterTickets" Label="Land tickets" Type="Slider" Default="150" Steps="50 500:10 2000:50 5000:250 50000:1000" />
+				<Setting Name="Space_Tickets" Game_Setting="optSpaceTickets" Label="Space tickets" Type="Slider" Default="1200" Steps="100 4000:50 10000:500 50000:1000" />
 			</Group>
 			<Note>Applies to new Battlefront skirmishes.</Note>
 			<Note>Planetary uses both ticket pools.</Note>
@@ -20,7 +23,7 @@
 			<Group Name="Ground forces">
 				<Setting Name="Soldiers" Game_Setting="optShooterCap" Label="Soldiers per side" Type="Slider" Min="10" Max="200" Step="5" />
 				<Setting Name="Vehicles" Game_Setting="optShooterVehicles" Label="Vehicles per side" Type="Slider" Min="1" Max="31" Step="1" Extra_Width="36" Max_Text="Unlimited" />
-				<Setting Name="Conquest_Tickets" Game_Setting="optShooterConquest" Label="Conquest tickets per soldier" Type="Slider" Min="10" Max="50" Step="5" Format="Tenths_Multiplier" />
+				<Setting Name="Conquest_Tickets" Game_Setting="optShooterConquest" Label="Conquest tickets per soldier" Type="Slider" Default="20" Min="10" Max="50" Step="5" Format="Tenths_Multiplier" />
 				<Setting Name="Land_Overlord" Game_Setting="optShooterOverlord" Label="Overlord mode" Type="Toggle" />
 			</Group>
 			<Group Name="Camera effects">

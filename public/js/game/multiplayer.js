@@ -15,8 +15,7 @@ import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBa
 import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
-import { embeddedOn } from '../embedded.js';
-import { frontModes } from './gamemodes.js';
+import { controlModes, frontModes } from './gamemodes.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
@@ -220,7 +219,7 @@ export const GAME_TYPES = [
 export function planetaryMapPicker(dialog, settings, official, custom, changed) {
   const battlefront = settings.type === 'planetary';
   const kind = battlefront ? 'battlefront' : 'orbitalRTS';
-  const rowsFor = (catalog, other) => skirmishMapRows(kind, catalog, planetaryPairs(catalog, other));
+  const rowsFor = (catalog, other) => skirmishMapRows(kind, catalog, planetaryPairs(catalog, other), battlefront ? settings.battles : undefined);
   const standardRows = rowsFor(official, custom);
   const customRows = rowsFor(custom, official);
   const lists = battlefront ? battlefrontLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: 'orbital' }];
@@ -366,13 +365,13 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   const paired = hasPairs ? await frontModes().catch(() => []) : [];
   const offered = GAME_TYPES.filter(
     g =>
-      (g.type !== 'planetary' || embeddedOn('battlefront')) &&
       (g.type !== 'campaign' || campaigns.length) &&
       (g.type === 'campaign' || g.type === 'space' || g.type === 'instant' || g.type === 'planetary' || landMaps.length || customMaps.land.length)
   );
-  // every mode on two fronts has a row of its own
-  const types = offered.flatMap(g => g.type !== 'planetaryRTS' ? { ...g, key: g.type } :
-    paired.map(mode => ({ ...g, key: g.type + ':' + mode.id, rules: mode.id, fallback: mode.name, about: mode.description || g.about })));
+  // every mode on two fronts and every mode fought as one of the units has a row of its own
+  const ruled = { planetaryRTS: paired, planetary: await controlModes().catch(() => []) };
+  const types = offered.flatMap(g => !ruled[g.type] ? { ...g, key: g.type } :
+    ruled[g.type].map(mode => ({ ...g, key: g.type + ':' + mode.id, rules: mode.id, battles: mode.battles, fallback: mode.name, about: mode.description || g.about })));
   let chosen = (() => {
     try {
       return localStorage.getItem(TYPE_KEY);
@@ -382,7 +381,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   })();
   chosen = types.find(g => g.key === chosen) || types[0];
   const dlg = await openDialog('IDD_INTERNET_HOST_OPTIONS_DIALOG', SCREEN);
-  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules };
+  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules, battles: chosen.battles };
   for (const id of ['IDC_INTERNET_HOST_CLAN_COMBO', 'IDC_TEXT_HOST_CLAN']) dlg.show(id, false);
   const nameBox = dlg.edit('IDC_INTERNET_GAME_NAME_EDIT'),
     passBox = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
@@ -429,7 +428,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
       try {
         localStorage.setItem(TYPE_KEY, chosen.key);
       } catch {}
-      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules });
+      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules, battles: chosen.battles });
     });
     dlg.on('IDC_CANCEL_BUTTON', () => finish(null));
     dlg.on('IDC_DIALOG_CLOSE_BUTTON', () => finish(null));
@@ -1219,7 +1218,7 @@ async function openStaging(args) {
   const type0 = options?.type || 'space';
   let st = {
     type: type0,
-    ...(options?.rules ? { rules: options.rules } : {}),
+    ...(options?.rules ? { rules: options.rules, battles: options.battles } : {}),
     name: options?.name || `${name}'s game`,
     mapFile:
       type0 === 'campaign'
@@ -2206,8 +2205,8 @@ async function openStaging(args) {
       ...(st.type === 'planetaryRTS'
         ? { orbital: true, orbitalRTS: true, frontRules: st.rules, spaceMap, spaceWorker: false }
         : planetary
-          ? { shooter: true, orbital: true, spaceMap, craftScale: localCraftScale() }
-          : st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: localCraftScale() }) : {}),
+          ? { shooter: true, orbital: true, spaceMap, controlRules: st.rules, craftScale: localCraftScale() }
+          : st.shooter ? { controlRules: st.rules, ...(isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: localCraftScale() }) } : {}),
       // the host keeps the game open: players take the open seats while the battle runs
       ...(hotjoinOn() ? { hotjoin: true } : {}),
       // the host lets every player use the console cheats

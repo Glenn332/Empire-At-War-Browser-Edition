@@ -101,7 +101,7 @@ export class GroundCommand {
     defending.sort((first, second) => second.priority - first.priority);
     const primary = this.chooseAttack(attacking, previous, now);
     const emergency = defending.find(entry => entry.contested || entry.pressure > 0);
-    const reserve = !urgent && teams.length >= 4 && !emergency && defending.length > 0 && !shooter.standSince?.size;
+    const reserve = !urgent && teams.length >= 4 && !emergency && defending.length > 0 && !shooter.finalStand;
     const plan = {
       primary, since: previous?.primary === primary ? previous.since : now,
       avoid: previous?.avoid, avoidUntil: previous?.avoidUntil,
@@ -154,7 +154,7 @@ export class GroundCommand {
       const target = attacking.find(entry => shooter.canGo(team, entry.post) && entry.post !== plan.avoid);
       const guard = defending.find(entry => shooter.canGo(team, entry.post));
       if (target) shooter.task(team, 'attack', target.post, null);
-      else if (guard && !shooter.standSince?.size) shooter.task(team, 'defend', guard.post, null);
+      else if (guard && !shooter.finalStand) shooter.task(team, 'defend', guard.post, null);
       else shooter.task(team, 'push', null, null);
     }
   }

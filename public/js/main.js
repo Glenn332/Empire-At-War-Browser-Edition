@@ -63,7 +63,7 @@ import { FrontEnd } from './game/frontend.js';
 import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
 import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
-import { gameModes, modeSetup } from './game/gamemodes.js';
+import { gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
@@ -344,6 +344,7 @@ class Game {
     Game.loading = this;
     await this.showLoading(map);
     const spaceShooter = spaceShooterWanted(this.setup);
+    if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withControlRules(this.setup);
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
     this.workerMode = networkBattle || (this.wantsWorker() && !spaceShooter);
     const remoteBattle = networkBattle && this.setup.net.me !== 0;

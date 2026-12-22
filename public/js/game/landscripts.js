@@ -550,6 +550,9 @@ export class LandScripts {
       get fronts() {
         return game.fronts;
       },
+      get shooter() {
+        return game.shooter;
+      },
       modeMessage: text => game.say(text),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),

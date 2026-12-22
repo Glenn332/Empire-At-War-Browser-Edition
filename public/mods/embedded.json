@@ -7,6 +7,9 @@
     "version": "1.0.0",
     "order": 1,
     "files": [
+      "Data/Scripts/Modes/Battlefront.lua",
+      "Data/Scripts/Modes/Battlefront_Land.lua",
+      "Data/Scripts/Modes/Battlefront_Space.lua",
       "Data/XML/Modes/Battlefront.xml",
       "modinfo.json"
     ]

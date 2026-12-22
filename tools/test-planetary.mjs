@@ -383,16 +383,10 @@ for (const orbital of [false, true]) {
   assert(transport.recalled && !transport.inOrbit);
   assert(cancelled);
   assert.equal(shooter.tickets[0], 1);
-  shooter.standSince = new Map([[0, -10000]]);
-  shooter.lastStand();
-  assert(!world.beaten.has(0), 'the last soldier is not removed by the last stand timer');
+  assert(world.planetary.cutOff(0), 'the rules of Battlefront leave a landing force cut off from orbit alone');
   assert.deepEqual(shooter.conquestClasses(0), []);
   assert(!shooter.conquestHolds(1));
   assert.equal(await shooter.rideBody({ members: [{}], crew: {} }, 0, null), null);
-  const lives = shooter.conquest.pools.get('0:1').lives;
-  world.points = [{ side: 1 }];
-  shooter.bleed();
-  assert.equal(shooter.conquest.pools.get('0:1').lives, lives);
   const initial = shooter.tickets[1];
   shooter.trainCompany('local:0', infantry, 1);
   game.invasionBook.trained.push({ gid: 'local:0', type: infantry.name });

@@ -152,6 +152,7 @@ export class OrbitLink {
     this.spaceSetup = setup.campaign?.orbital?.space || (setup.spaceMap ? {
       mode: 'space', mapFile: setup.spaceMap, direct: true, spaceShooter: true,
       players: setup.players, teamFactions: setup.teamFactions, credits: setup.credits, popCap: setup.popCap, fog: false,
+      controlRules: setup.controlRules,
       ...(setup.orbitalNet ? { seed: setup.seed, craftScale: setup.craftScale, spaceWorker: false } : {})
     } : null);
     const frame = document.createElement('iframe');

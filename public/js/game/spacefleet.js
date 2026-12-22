@@ -1,4 +1,3 @@
-import { ticketLimit } from './battlefronttickets.js';
 import { db } from '../gamedata.js';
 import { isSquadronType, createdTeam, spacePop, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
@@ -18,7 +17,6 @@ const FILL = { every: 0.6, out: 260 };
 const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
 const SHIPS = new Set(['CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER']);
-const COST = { CORVETTE: 3, FRIGATE: 6, CAPITAL: 12, SUPER: 25 };
 // Warships: both sides keep the same number active. The side behind is refilled first, one ship a pass, and the
 // shared goal follows the bigger side (when the side's AI buys extra) up to `over` above the cap.
 const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85, over: 2 };
@@ -104,8 +102,7 @@ const fighterLimit = () => Math.round(clamp(+globalThis.spaceShooterCap || 50, 1
 export const fleetCfg = () => ({
   cap: fighterLimit(),
   ships: Math.round(clamp(globalThis.spaceShooterShips ?? 4, 0, 20)),
-  capitals: Math.round(clamp(globalThis.spaceShooterCapitals ?? 2, 0, 10)),
-  tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 1200, 100, ticketLimit))
+  capitals: Math.round(clamp(globalThis.spaceShooterCapitals ?? 2, 0, 10))
 });
 
 function activeFighters(world, team) {
@@ -240,7 +237,8 @@ export class SpaceDirector {
     this.cap = settings?.cap;
     this.shipCap = settings?.ships;
     this.navyAt = 0;
-    this.ticketStart = settings?.tickets ?? 0;
+    // what the mode's script gives each team before the sides are known (reinforcements.js)
+    this.granted = new Map();
     this.sides = null;
     this.paced = new WeakSet();
     this.baseTurn = new WeakMap();
@@ -280,7 +278,7 @@ export class SpaceDirector {
     for (const p of w.players) {
       if (p.id < 0 || p.team.mapSide) continue;
       let S = sides.get(p.team);
-      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.ticketStart, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, navyFull: false }));
+      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.granted.get(p.team) ?? 0, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, navyFull: false }));
       S.players.push(p);
     }
     // Only fighter and bomber craft fill the quota and the hangar. Some mods garrison their stations with
@@ -322,6 +320,24 @@ export class SpaceDirector {
     this.hangars = new Map();
     if (this.conquest) this.countCraft();
     else for (const S of sides.values()) this.openHangar(S);
+  }
+
+  // A team's tickets, for the mode's script. A conquest counts its ships and craft instead (countCraft).
+  reserve(team) {
+    return (this.sides ? this.sides.get(team)?.tickets : this.granted.get(team)) ?? 0;
+  }
+
+  grant(team, amount) {
+    if (this.conquest) return;
+    this.granted.set(team, Math.max(0, amount));
+    const side = this.sides?.get(team);
+    if (side) side.tickets = this.granted.get(team);
+  }
+
+  // Craft or a warship came in for a side: the script decides what that costs. Until a side has filled its ranks once
+  // its craft are no replacements.
+  reportReinforced(S, sizeClass, count) {
+    this.game.scripts?.modes?.reinforced(S.players[0], sizeClass, count, S.full);
   }
 
   openHangar(S) {
@@ -476,7 +492,7 @@ export class SpaceDirector {
       f.z = at.z;
       f.speed = 0;
     }
-    if (S.full) S.tickets = Math.max(0, S.tickets - 1);
+    this.reportReinforced(S, 'FIGHTER', 1);
     S.sent++;
     new Launcher(H, slot, q, (sq, u) => {
       // Restock the pad as soon as the craft is out, so it is ready for the next wave.
@@ -530,7 +546,6 @@ export class SpaceDirector {
     if (w.time - (this.outAt || 0) >= 1) {
       this.outAt = w.time;
       if (this.conquest) this.countCraft();
-      else this.outOfTickets();
     }
     const k = this.speedSetting();
     if (k !== this.speedK) this.respeed(k);
@@ -659,21 +674,11 @@ export class SpaceDirector {
     }
   }
 
-  // A side with no tickets left and nothing flying (no fighters, no warships) loses, as long as another side
-  // still has a craft or ship alive; with both empty at once the stations decide as in a normal battle.
-  outOfTickets() {
-    const w = this.w;
-    if (this.game.over || w.winner) return;
-    const flying = new Map();
-    for (const u of w.units) {
-      if (u.dead || u.player.id < 0 || !u.isMobile || u.isStation || isDecor(u)) continue;
-      flying.set(u.player.team, (flying.get(u.player.team) || 0) + 1);
-    }
-    for (const S of this.sides.values()) {
-      if (S.tickets > 0 || S.team.defeated || flying.get(S.team)) continue;
-      const others = [...this.sides.values()].some(O => O !== S && !O.team.defeated && flying.get(O.team));
-      if (others) w.checkVictory(S.team);
-    }
+  // A team's craft and ships still in the fight.
+  flying(team) {
+    let count = 0;
+    for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isStation && !isDecor(u)) count++;
+    return count;
   }
 
   // Fighters without shields get extra hull equal to the average shield of the shielded fighter types in the
@@ -708,7 +713,7 @@ export class SpaceDirector {
     const q = u.squad;
     if (this.conquest || !q || !q.carrier || q.paid || !this.sides) return;
     const S = this.sides.get(u.player.team);
-    if (S && S.full) S.tickets = Math.max(0, S.tickets - 1);
+    if (S) this.reportReinforced(S, 'FIGHTER', 1);
   }
 
   pilotTurn(u) {
@@ -785,7 +790,7 @@ export class SpaceDirector {
       if (q) {
         q.paid = true;
         const n = q.isSquad ? q.fighters.length : 1;
-        if (S.full) S.tickets = Math.max(0, S.tickets - n);
+        this.reportReinforced(S, 'FIGHTER', n);
         S.sent += n;
         S.field += n;
       }
@@ -875,7 +880,7 @@ export class SpaceDirector {
         at = this.entry(S);
       if (!at) continue;
       const u = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
-      if (u) S.tickets = Math.max(0, S.tickets - (COST[u.sizeClass] || 4));
+      if (u) this.reportReinforced(S, u.sizeClass, 1);
     }
   }
 

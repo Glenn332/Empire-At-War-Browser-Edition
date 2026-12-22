@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export async function frontRules({ id = 'PLANETARY', files = new Map() } = {}) {
+// Lets the game read the shipped mods, and any extra files a test brings.
+export function serveMods(files = new Map()) {
   const before = globalThis.fetch;
   globalThis.fetch = async (input, ...rest) => {
     const path = String(input);
@@ -18,6 +19,10 @@ export async function frontRules({ id = 'PLANETARY', files = new Map() } = {}) {
     if (own !== undefined) return new Response(own);
     return Promise.resolve(before?.(input, ...rest)).catch(() => null).then(response => response || new Response(null, { status: 404 }));
   };
+}
+
+export async function frontRules({ id = 'PLANETARY', files } = {}) {
+  serveMods(files);
   const { ScriptHost } = await import('../public/js/game/scripts.js');
   const { ModeHost } = await import('../public/js/game/modehost.js');
   let current = null;

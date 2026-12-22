@@ -214,7 +214,6 @@ const REACH = 1600,
   ENGAGE_SCAN = 0.4,
   FIGHT_HOLD = 12,
   FP_EYE = { back: 0.135, right: -0.06, up: 0.087, crouchLift: 0.12, headroom: 0.08 },
-  TICKETS = { start: 150, foot: 1, vehicle: 2, bleed: 5 },
   AIM_PITCH = { chest: 0.35, arms: 0.65, raise: 0.45, min: -1, max: 1.1 },
   SPREAD_OUT = { far: 120, min: 10, max: 55 },
   CALM = { end: 1.5, stop: 60 },
@@ -592,13 +591,14 @@ export class Shooter {
     this.losses = [];
     this.counted = new WeakSet();
     this.twist = { bone: null, head: null, arms: [], want: 0, pitch: 0, raise: 0, live: [], overlay: false, upper: null, muzzle: null, barrel: null, loose: [], fixYaw: 0, fixPitch: 0, mask: null, rigid: [], kick: 0 };
-    const tk = new URLSearchParams(location.search).get('tickets');
-    this.ticketStart = Math.max(1, parseInt(tk, 10) || (+globalThis.shooterTickets >= 50 ? Math.round(+globalThis.shooterTickets) : TICKETS.start));
-    this.tickets = game.setup.benchmark ? null : game.factions.map(() => this.ticketStart);
+    // The mode's script hands out the tickets and says what costs them (reinforcements.js). Without it there are none.
+    this.ticketStart = 1;
+    this.tickets = null;
+    this.casualty = null;
+    this.companyLives = 0;
+    this.finalStand = false;
     this.conquest = game.setup.campaign ? { ready: false, pools: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() } : null;
-    this.bleedAt = 0;
     this.ticketEl = null;
-    if (this.tickets) this.ticketBar();
     this.radarAt = 0;
     this.ended = false;
     this.letters = new Map();
@@ -1230,6 +1230,35 @@ export class Shooter {
     return t === undefined ? 's' + s : t;
   }
 
+  // Gives a side's team its tickets, and shows them from now on.
+  grantTickets(side, amount) {
+    this.showTickets();
+    this.setTickets(side, amount);
+    this.ticketStart = Math.max(this.ticketStart, amount);
+  }
+
+  showTickets() {
+    if (this.tickets) return;
+    this.tickets = this.game.factions.map(() => 0);
+    this.ticketBar();
+  }
+
+  // What the host of a multiplayer battle says is left.
+  takeTickets(amounts, start) {
+    this.showTickets();
+    this.tickets = amounts.map(amount => +amount || 0);
+    if (start > 0) this.ticketStart = start;
+  }
+
+  // A soldier or vehicle fell: the script decides what that costs. In a conquest its own company pays.
+  reportCasualty(u) {
+    const modes = this.game.scripts?.host?.modes;
+    if (!modes || u.side < 0 || u.side >= this.game.factions.length || u.structure) return;
+    this.casualty = this.conquest?.ready ? u : null;
+    modes.casualty(this.world.sidePlayers[u.side], u.foot ? 'Soldier' : 'Vehicle', u.type);
+    this.casualty = null;
+  }
+
   setTickets(side, v) {
     const k = this.ticketTeam(side);
     for (let s = 0; s < this.tickets.length; s++) if (this.ticketTeam(s) === k) this.tickets[s] = v;
@@ -1311,7 +1340,6 @@ export class Shooter {
   trainCompany(gid, type, side) {
     if (!this.conquest?.ready || !this.addCompanyPool(gid, type, side)) return false;
     this.conquestTally();
-    this.standSince?.delete(this.world.team[side]);
     this.ticketStart = Math.max(this.ticketStart, ...this.tickets);
     return true;
   }
@@ -1321,6 +1349,7 @@ export class Shooter {
       cb = this.game.setup.campaign,
       book = this.game.invasionBook;
     if (!C || C.ready || !cb || !book || book.pending) return;
+    this.showTickets();
     for (const force of [cb.attacker, cb.defender]) {
       for (const record of force.units || []) this.addCompanyPool(record.gid, db.type(record.type), force.side);
     }
@@ -1379,7 +1408,7 @@ export class Shooter {
   }
 
   conquestMult() {
-    return +globalThis.shooterConquest > 0 ? +globalThis.shooterConquest : CONQUEST.mult;
+    return this.companyLives || CONQUEST.mult;
   }
 
   conquestTally() {
@@ -1553,47 +1582,22 @@ export class Shooter {
     out.alive = [...alive];
   }
 
-  lastStand() {
-    const T = this.tickets,
-      w = this.world,
-      now = w.time;
-    if (!T) return;
-    const since = (this.standSince ||= new Map()),
-      standingOf = team => w.units.filter(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native).length;
-    for (let side = 0; side < T.length; side++) {
-      // After losing orbit the landing force fights until its last unit falls.
-      // Ground victory checks include vehicles, heroes and descending craft.
-      if (w.planetary?.cutOff(side)) {
-        since.delete(w.team[side]);
-        continue;
-      }
-      if (T[side] > 0) continue;
-      const team = w.team[side];
-      if (team === undefined || w.beaten.has(team)) continue;
-      if (T.some((t, s) => s !== side && w.team[s] === team && t > 0)) continue;
-      if (!since.has(team)) since.set(team, now);
-      const standing = standingOf(team) > 0;
-      const landing = w.transports.some(t => t.stage === 'land' && w.team[t.side] === team);
-      if (standing || landing || (this.spawningN[side] || 0) > 0) continue;
-      this.beat(team);
-    }
-    // out of time (see LAST_STAND), while another team is still in it
-    for (const [team, at] of since) {
-      if (w.beaten.has(team) || now - at < LAST_STAND.limit) continue;
-      if (!w.team.slice(0, w.playerSides ?? w.team.length).some(t => t !== undefined && t !== team && !w.beaten.has(t))) continue;
-      const other = [...since.keys()].find(t => t !== team && !w.beaten.has(t));
-      if (other !== undefined) {
-        const a = standingOf(team),
-          b = standingOf(other);
-        if (a > b || (a === b && at > since.get(other))) continue;
-      }
-      this.beat(team);
-    }
+  // A team's units still in the fight, and whether more of them are on their way down.
+  standing(side) {
+    const w = this.world,
+      team = w.team[side];
+    return w.units.filter(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native).length;
+  }
+
+  arriving(side) {
+    const w = this.world,
+      team = w.team[side];
+    return w.transports.some(t => t.stage === 'land' && w.team[t.side] === team) || w.team.some((other, s) => other === team && (this.spawningN[s] || 0) > 0);
   }
 
   // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing.
   huntGoal(u) {
-    if (!this.standSince?.size) return null;
+    if (!this.finalStand) return null;
     const w = this.world;
     let best = null,
       bd = Infinity;
@@ -1606,35 +1610,6 @@ export class Shooter {
       }
     }
     return best ? { x: best.x, y: best.y } : null;
-  }
-
-  beat(team) {
-    const w = this.world;
-    if (team === undefined || w.beaten.has(team)) return;
-    w.beaten.add(team);
-    const left = [...new Set(w.team.slice(0, w.playerSides ?? w.team.length))].filter(t => !w.beaten.has(t));
-    if (left.length <= 1) {
-      w.loser = team;
-      w.winner = left[0] ?? -1;
-    }
-  }
-
-  bleed() {
-    const w = this.world,
-      pts = w.points.filter(p => !p.locked);
-    if (!pts.length) return;
-    const held = new Map();
-    for (const p of pts) if (p.side >= 0) held.set(w.team[p.side], (held.get(w.team[p.side]) || 0) + 1);
-    for (const [team, n] of held) {
-      if (n * 2 <= pts.length) continue;
-      const done = new Set();
-      for (let s = 0; s < this.tickets.length; s++) {
-        const k = this.ticketTeam(s);
-        if (w.team[s] === team || done.has(k) || this.tickets[s] <= 0 || w.planetary?.cutOff(s)) continue;
-        done.add(k);
-        this.spend(s, 1);
-      }
-    }
   }
 
   ticketBar() {
@@ -4731,8 +4706,7 @@ export class Shooter {
           this.peerCredit(u, from, shot);
           this.tactics.command.lost(u);
           if (u.side >= 0) this.losses[u.side] = (this.losses[u.side] || 0) + 1;
-          if (this.tickets && u.side >= 0 && u.side < this.tickets.length && !u.structure)
-            this.spend(u.side, u.foot ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
+          this.reportCasualty(u);
           if (from && this.mine(from) && u.side >= 0 && !w.ally(u.side, this.me) && !soldier(u) && !u.structure) this.stats.vehicles++;
           if (u.side >= 0 && !u.structure && u.side !== w.wild && !u.squad?.native) this.logKill(from, u);
           this.wrecked(u);
@@ -4809,10 +4783,6 @@ export class Shooter {
         w.order(c.squad, v.x, v.y);
       }
     }
-    if (this.tickets && w.time >= this.bleedAt) {
-      this.bleedAt = w.time + TICKETS.bleed;
-      this.bleed();
-    }
     if (w.time >= this.fxAt) {
       this.fxAt = w.time + DAMAGE_FX.every;
       this.damageFx();
@@ -4839,7 +4809,6 @@ export class Shooter {
       }
       this.claimCrews();
       this.homeDrops();
-      this.lastStand();
       let ns = 0;
       for (const u of w.units) if (u.structure && !u.dead && !u.gone && !u.squad?.craft) ns++;
       if (ns !== this.structN) {

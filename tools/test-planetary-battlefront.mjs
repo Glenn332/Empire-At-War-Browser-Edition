@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Fronts } from '../public/js/game/fronts.js';
+import { beatTeam } from '../public/js/game/reinforcements.js';
 import { frontRules } from './front-rules.mjs';
 import { Shooter } from '../public/js/game/shooter.js';
 import { ShooterNet } from '../public/js/game/shooternet.js';
@@ -40,7 +41,8 @@ for (const landFirst of [true, false]) {
   const client = battle(false);
   const { game, fronts } = link;
   const surface = () => {
-    game.shooter.lastStand();
+    // the side without tickets falls, as the rules of Battlefront say (test-battlefront-rules.mjs)
+    beatTeam(game.world, 1);
     LandGame.prototype.stepEnd.call(game, 1 / 30);
   };
   const space = () => fronts.spaceWon(link.space.world.players[1].team);

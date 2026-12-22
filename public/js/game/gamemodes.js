@@ -91,6 +91,8 @@ export function readGameModes(text) {
       battles: words(node.val('Battles', 'Space Land')),
       // land and space at once: the script decides what a won front means (fronts.js)
       fronts: ['space', 'land'].every(front => words(node.val('Fronts')).includes(front)),
+      // fought as one of the units: the script decides what reinforcements cost and who is beaten (reinforcements.js)
+      control: yes(node.val('Direct_Control')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
       ownMenu: readOwnMenu(node.child('Own_Menu')),
@@ -137,6 +139,13 @@ export function storeSetting(setting, value) {
   } catch {}
 }
 
+// The value of a setting this edition already has, as its row in the Tweaks shows it.
+function gameSettingValue(setting) {
+  const box = globalThis.document?.getElementById(setting.input);
+  if (!box) return setting.initial;
+  return setting.toggle ? box.checked : +box.value;
+}
+
 // The entry a battle setup carries for a mode. The battle-wide settings go with it, so every player, a saved game and a
 // replay fight by the same rules; the personal ones stay on this machine.
 export function modeSetup(mode) {
@@ -144,22 +153,32 @@ export function modeSetup(mode) {
     settings = {};
   for (const page of mode.pages)
     for (const group of page.groups)
-      for (const setting of group.settings) if (!setting.input && !setting.personal) settings[setting.name] = settingValue(setting, saved);
+      for (const setting of group.settings)
+        if (!setting.personal) settings[setting.name] = setting.input ? gameSettingValue(setting) : settingValue(setting, saved);
   return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
 }
 
 // The modes fought on land and in space at once that can be chosen.
 export const frontModes = async () => (await offeredModes()).filter(mode => mode.fronts && mode.script);
 
-// A battle on two fronts always has a mode that rules it: the one it was set up with, else Planetary.
-export const DEFAULT_FRONTS = 'PLANETARY';
-export async function withFrontRules(setup) {
+// The modes fought as one of the units that can be chosen.
+export const controlModes = async () => (await offeredModes()).filter(mode => mode.control && mode.script);
+
+// The modes of a battle, with the mode that rules this kind of battle added when none of them does.
+async function withRules(setup, kind, id) {
   const known = await gameModes(),
     chosen = setup.modes || [];
-  if (chosen.some(({ id }) => known.some(mode => mode.id === id && mode.fronts))) return chosen;
-  const rules = known.find(mode => mode.id === (setup.frontRules || DEFAULT_FRONTS) && mode.fronts);
+  if (chosen.some(entry => known.some(mode => mode.id === entry.id && mode[kind]))) return chosen;
+  const rules = known.find(mode => mode.id === id && mode[kind]);
   return rules ? [...chosen, modeSetup(rules)] : chosen;
 }
+
+// A battle on two fronts always has a mode that rules it: the one it was set up with, else Planetary. A battle fought as
+// one of the units likewise, else Battlefront.
+export const DEFAULT_FRONTS = 'PLANETARY';
+export const DEFAULT_CONTROL = 'BATTLEFRONT';
+export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRules || DEFAULT_FRONTS);
+export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
 // The Tweaks pages of the modes on offer, as the Tweaks screen lays them out.
 export async function modeTweakPages() {
