@@ -1,0 +1,96 @@
+// Draws what a game mode's Lua script put on the screen: texts, bars and marks on the battlefield. The script only says
+// what should be there and when it changes (HUD.Text, HUD.Bar, HUD.Marker in modehost.js), so a frame costs no Lua; the
+// page moves the battlefield marks with the camera.
+import * as THREE from 'three';
+
+const _point = new THREE.Vector3();
+const shift = { left: '0', center: '-50%', right: '-100%' };
+
+class ModeDisplay {
+  constructor(game) {
+    this.game = game;
+    this.shown = new Map();
+    this.root = document.createElement('div');
+    this.root.className = 'mode-hud';
+    document.getElementById('hud').appendChild(this.root);
+    // kept here: asking the page for it in a frame would lay the whole screen out again
+    this.width = this.height = 0;
+    this.sizes = new ResizeObserver(([{ contentRect }]) => {
+      this.width = contentRect.width;
+      this.height = contentRect.height;
+    });
+    this.sizes.observe(this.root);
+  }
+
+  get viewer() {
+    return this.game.land ? this.game.me : (this.game.human?.id ?? this.game.world.viewer?.id);
+  }
+
+  show(elements) {
+    const wanted = new Set();
+    for (const element of elements) {
+      if (element.player !== undefined && element.player !== this.viewer) continue;
+      const key = element.kind + ':' + element.id;
+      wanted.add(key);
+      let item = this.shown.get(key);
+      if (!item) this.shown.set(key, (item = this.make(element.kind)));
+      this.fill(item, element);
+    }
+    for (const [key, item] of this.shown)
+      if (!wanted.has(key)) {
+        item.node.remove();
+        this.shown.delete(key);
+      }
+  }
+
+  make(kind) {
+    const node = document.createElement('div');
+    node.className = 'mode-hud-' + kind;
+    const level = kind === 'bar' ? node.appendChild(document.createElement('div')) : null;
+    this.root.appendChild(node);
+    return { node, level, element: null };
+  }
+
+  fill(item, element) {
+    const { node, level } = item,
+      style = node.style;
+    item.element = element;
+    if (level) {
+      level.style.transform = `scaleX(${element.value})`;
+      level.style.backgroundColor = element.color || '';
+      style.width = (element.width ?? 0.2) * 100 + '%';
+    } else {
+      if (item.text !== element.text) node.textContent = item.text = element.text;
+      style.color = element.color || '';
+      style.fontSize = element.size ? element.size + 'em' : '';
+    }
+    if (element.kind === 'marker') return;
+    style.left = element.x * 100 + '%';
+    style.top = element.y * 100 + '%';
+    style.transform = `translateX(${shift[element.align || 'center']})`;
+  }
+
+  frame() {
+    const camera = this.game.camera || this.game.renderer?.camera;
+    if (!camera) return;
+    const { width, height } = this;
+    for (const { node, element } of this.shown.values()) {
+      if (element.kind !== 'marker') continue;
+      _point.set(element.x, element.y, element.z).project(camera);
+      const hidden = _point.z > 1 || Math.abs(_point.x) > 1.1 || Math.abs(_point.y) > 1.1;
+      node.style.visibility = hidden ? 'hidden' : '';
+      if (!hidden)
+        node.style.transform = `translate(${((_point.x + 1) * width) / 2}px, ${((1 - _point.y) * height) / 2}px) translate(-50%, -50%)`;
+    }
+  }
+
+  dispose() {
+    this.sizes.disconnect();
+    this.root.remove();
+    this.shown.clear();
+  }
+}
+
+export function showModeHud(game, elements) {
+  (game.modeDisplay ||= new ModeDisplay(game)).show(elements);
+}

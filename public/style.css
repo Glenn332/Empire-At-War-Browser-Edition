@@ -2819,3 +2819,35 @@ body.attract #buildTag {
   height: min(43vw, 72vh);
   display: block;
 }
+
+/* What a game mode's script puts on the screen (js/game/modehud.js) */
+.mode-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  z-index: 4;
+  font-size: clamp(12px, 1.7vh, 26px);
+  color: #ffe9a8;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
+.mode-hud > div {
+  position: absolute;
+  white-space: pre;
+  contain: layout style;
+}
+.mode-hud-marker {
+  left: 0;
+  top: 0;
+}
+.mode-hud-bar {
+  height: 0.6em;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 233, 168, 0.55);
+}
+.mode-hud-bar > div {
+  height: 100%;
+  background-color: #ffda66;
+  transform-origin: left;
+}

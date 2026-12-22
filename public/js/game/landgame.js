@@ -186,6 +186,7 @@ import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
+import { showModeHud } from './modehud.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -419,6 +420,7 @@ export class LandGame {
 
   dispose() {
     clearSkyAtlas();
+    this.modeDisplay?.dispose();
     this.orbitalRTS?.dispose();
     this.shooter?.dispose();
     this.fx?.dispose();
@@ -3768,6 +3770,17 @@ export class LandGame {
     else this.domination = null;
   }
 
+  // A game mode's script gave the battle to a team.
+  modeVictory(team) {
+    if (this.over) return;
+    this.world.winner = team.id;
+    this.end(this.world.winner === this.myTeam);
+  }
+
+  modeHud(elements) {
+    showModeHud(this, elements);
+  }
+
   dominationStep(dt) {
     const d = this.domination;
     if (!d || this.over) return;
@@ -3958,6 +3971,7 @@ export class LandGame {
     if (this.effectModels?.length) this.stepEffectModels(this.paused ? 0 : real * (this.speed || 1));
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
+    this.modeDisplay?.frame();
     this.pauseShell?.update();
     const fogged = this.setup.fog !== false && !this.reveal && !this.tacticalCinematics?.on;
     if (fogged && this.setupPhase) paintSetupFog(this);

@@ -310,7 +310,7 @@ export function saveBattleScripts(game, ref) {
     const instances = [];
     for (const inst of host.instances) {
       if (inst.state === 'over') continue;
-      const kind = inst === host.scoring ? 'scoring' : inst.story ? 'story' : inst.fs ? 'fs' : inst.plan ? 'plan' : 'object';
+      const kind = inst === host.scoring ? 'scoring' : inst.story ? 'story' : inst.mode ? 'mode' : inst.fs ? 'fs' : inst.plan ? 'plan' : 'object';
       const o = { sid: inst.sid, kind, name: inst.name, key: inst.key, state: inst.state };
       if (kind === 'object') {
         o.e = inst.e ? ref(inst.e) : null;
@@ -318,6 +318,7 @@ export function saveBattleScripts(game, ref) {
       }
       if (kind === 'story') o.plot = inst.plot ? { name: inst.plot.name, owner: inst.plot.owner } : null;
       if (kind === 'fs') o.player = B.players.indexOf(inst.player);
+      if (kind === 'mode') o.mode = host.modes.save(inst);
       if (kind === 'plan') o.plan = savePlan(B, s, inst);
       if (inst.state === 'run')
         Object.assign(o, {
@@ -585,7 +586,8 @@ export function restoreBattleScripts(game, data, ref, thing) {
           mainAt: 0,
           restored: true
         };
-      } else if (si.kind === 'plan') inst = makePlan(B, host, si);
+      } else if (si.kind === 'mode') inst = host.modes?.restored(si.mode);
+      else if (si.kind === 'plan') inst = makePlan(B, host, si);
       else {
         const e = thing(si.e);
         if (!e) continue;

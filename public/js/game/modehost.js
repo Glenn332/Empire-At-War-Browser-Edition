@@ -1,0 +1,239 @@
+// Runs the Lua scripts of the game modes a battle was started with (setup.modes), beside the unit and story scripts.
+// A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
+// It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
+// short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
+import { gameModes } from './gamemodes.js';
+
+const SLOWEST_SERVICE = 0.1;
+const HUD_LIMIT = 200;
+const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
+const rounded = value => Math.round(value * 1000) / 1000;
+
+export class ModeHost {
+  static async create(scripts, setup) {
+    const wanted = setup?.modes;
+    if (!wanted?.length) return null;
+    const known = await gameModes(),
+      host = new ModeHost(scripts);
+    for (const entry of wanted) {
+      const mode = known.find(candidate => candidate.id === entry.id);
+      if (!mode?.script) {
+        scripts.errors.set('Mode ' + entry.id, 'no such game mode is installed');
+        continue;
+      }
+      await scripts.readWithModules(mode.script);
+      host.add(mode, entry.settings || {});
+    }
+    return host.running.length ? host : null;
+  }
+
+  constructor(scripts) {
+    this.scripts = scripts;
+    this.running = [];
+    this.hudChanged = false;
+    this.ended = false;
+    const before = scripts.world.onEvent;
+    scripts.world.onEvent = (kind, data) => {
+      before.call(scripts.world, kind, data);
+      this.onEvent(kind, data);
+    };
+  }
+
+  add(mode, settings) {
+    const defaults = {};
+    for (const page of mode.pages)
+      for (const group of page.groups) for (const setting of group.settings) defaults[setting.name] = setting.initial;
+    const inst = this.scripts.add({
+      mode,
+      settings: { ...defaults, ...settings },
+      hud: new Map(),
+      global: true,
+      e: null,
+      name: 'Mode ' + mode.id,
+      key: mode.script,
+      state: 'new',
+      next: 0,
+      last: 0,
+      prox: [],
+      events: [],
+      values: new Map(),
+      exit: false
+    });
+    inst.begin = () => {
+      const every = +this.scripts.vm.read(inst.env, 'ServiceRate');
+      inst.rate = every > 0 ? every : SLOWEST_SERVICE;
+      inst.last = this.scripts.world.time;
+      return true;
+    };
+    this.running.push(inst);
+    return inst;
+  }
+
+  call(inst, name, ...args) {
+    if (inst.state !== 'run') return;
+    const scripts = this.scripts,
+      before = scripts.current;
+    scripts.current = inst;
+    try {
+      const result = scripts.vm.call(inst.env, name, ...args);
+      if (result.error) scripts.errors.set(inst.name, `${name}: ${result.error}`);
+    } finally {
+      scripts.current = before;
+    }
+  }
+
+  update() {
+    const time = this.scripts.world.time;
+    for (const inst of this.running) {
+      if (inst.state === 'new' && this.scripts.start(inst)) this.call(inst, 'On_Mode_Start');
+      if (inst.state !== 'run' || time < inst.next) continue;
+      inst.next = time + inst.rate;
+      if (inst.threads.length) this.scripts.service(inst);
+      this.call(inst, 'On_Update', time - inst.last);
+      inst.last = time;
+    }
+    if (this.hudChanged) this.sendHud();
+  }
+
+  onEvent(kind, data) {
+    if (kind === 'killed') {
+      const unit = data.unit,
+        squad = unit.squad;
+      // a squadron counts as lost with its last fighter, as for the battle's own score
+      if (squad?.fighters?.some(fighter => fighter !== unit && !fighter.dead)) return;
+      const scripts = this.scripts,
+        before = scripts.dying;
+      scripts.dying = squad || unit;
+      try {
+        this.tell('On_Unit_Killed', scripts.wrap(squad || unit), data.killer ? scripts.player(data.killer) : undefined);
+      } finally {
+        scripts.dying = before;
+      }
+    } else if (kind === 'built') this.tell('On_Unit_Built', this.scripts.wrap(data.entity), this.scripts.player(data.player));
+    else if (kind === 'gameover') this.tell('On_Mode_End');
+  }
+
+  tell(name, ...args) {
+    for (const inst of this.running) this.call(inst, name, ...args);
+  }
+
+  sendHud() {
+    this.hudChanged = false;
+    this.scripts.game.modeHud?.(this.running.flatMap(inst => [...inst.hud.values()]));
+  }
+
+  put(inst, element) {
+    const key = element.kind + ':' + element.id,
+      before = inst.hud.get(key);
+    if (!before && inst.hud.size >= HUD_LIMIT) return;
+    if (before && Object.keys(element).every(field => before[field] === element[field]) && Object.keys(before).length === Object.keys(element).length) return;
+    inst.hud.set(key, element);
+    this.hudChanged = true;
+  }
+
+  // The values every mode script finds next to the battle's own Lua functions.
+  values(inst) {
+    const scripts = this.scripts;
+    const playerOf = wrapped => wrapped?.__player;
+    const look = options => {
+      const extra = {};
+      if (options && typeof options === 'object') {
+        if (typeof options.Color === 'string' && /^#[0-9a-f]{6}$/i.test(options.Color)) extra.color = options.Color;
+        if (options.Size !== undefined) extra.size = Math.min(8, Math.max(0.5, asNumber(options.Size, 1)));
+        if (options.Width !== undefined) extra.width = Math.min(1, Math.max(0.01, asNumber(options.Width, 0.2)));
+        if (/^(left|center|right)$/i.test(options.Align || '')) extra.align = options.Align.toLowerCase();
+        if (playerOf(options.Player)) extra.player = playerOf(options.Player).id;
+      }
+      return extra;
+    };
+    const Mode = {
+      __wrap: true,
+      __name: 'Mode',
+      Get_Name: () => inst.mode.name,
+      Get_Setting: name => inst.settings[String(name)],
+      Is_Land: () => !!scripts.land,
+      Get_Time: () => scripts.world.time,
+      Get_Players: () => this.players().map(player => scripts.player(player)),
+      Get_Map_Center: () => {
+        const map = scripts.game.map;
+        return map?.playMin ? scripts.pos((map.playMin[0] + map.playMax[0]) / 2, (map.playMin[1] + map.playMax[1]) / 2) : undefined;
+      },
+      Count_Units: (player, where, radius) => this.count(playerOf(player), scripts.at(where), asNumber(radius)),
+      Message: text => {
+        const game = scripts.game;
+        if (game.modeMessage) game.modeMessage(String(text ?? ''));
+        else game.message?.(String(text ?? ''));
+      },
+      End_Battle: player => this.endBattle(playerOf(player)),
+      __missing: scripts.absent('Mode')
+    };
+    const HUD = {
+      __wrap: true,
+      __name: 'HUD',
+      Text: (id, text, x, y, options) =>
+        this.put(inst, { kind: 'text', id: String(id), text: String(text ?? ''), x: rounded(asNumber(x)), y: rounded(asNumber(y)), ...look(options) }),
+      Bar: (id, fraction, x, y, options) =>
+        this.put(inst, { kind: 'bar', id: String(id), value: rounded(Math.min(1, Math.max(0, asNumber(fraction)))), x: rounded(asNumber(x)), y: rounded(asNumber(y)), ...look(options) }),
+      Marker: (id, text, where, options) => {
+        const at = scripts.at(where);
+        if (at) this.put(inst, { kind: 'marker', id: String(id), text: String(text ?? ''), x: rounded(at.x), y: rounded(at.y), z: rounded(at.z || 0), ...look(options) });
+      },
+      Remove: id => {
+        for (const kind of ['text', 'bar', 'marker']) if (inst.hud.delete(kind + ':' + id)) this.hudChanged = true;
+      },
+      Clear: () => {
+        if (inst.hud.size) this.hudChanged = true;
+        inst.hud.clear();
+      },
+      __missing: scripts.absent('HUD')
+    };
+    return { Mode, HUD };
+  }
+
+  players() {
+    const world = this.scripts.world,
+      all = this.scripts.land ? world.w.sidePlayers : world.players;
+    return all.filter(player => player && player.id >= 0 && player.team?.id >= 0 && !player.team.mapSide);
+  }
+
+  // Ships or squadrons in space, companies on land, inside a circle on the map.
+  count(player, center, radius) {
+    if (!center) return 0;
+    let found = 0;
+    const within = unit => !unit.dead && Math.hypot(unit.x - center.x, unit.y - center.y) <= radius;
+    const counted = new Set();
+    for (const entity of this.scripts.world.units) {
+      const group = entity.squad || entity;
+      if (counted.has(group) || (player && this.scripts.owner(entity) !== player)) continue;
+      if (entity.members ? !entity.members.some(within) : !within(entity)) continue;
+      counted.add(group);
+      found++;
+    }
+    return found;
+  }
+
+  endBattle(player) {
+    if (!player?.team || this.ended) return;
+    this.ended = true;
+    this.tell('On_Mode_End');
+    const world = this.scripts.world;
+    if (this.scripts.land) world.game.modeVictory(player.team);
+    else {
+      world.winner = world.teams.find(team => team.id === player.team.id);
+      world.onEvent('gameover', { winner: world.winner });
+    }
+  }
+
+  save(inst) {
+    return { id: inst.mode.id, last: inst.last, hud: [...inst.hud.values()] };
+  }
+
+  restored(saved) {
+    const inst = this.running.find(candidate => candidate.mode.id === saved.id);
+    if (!inst) return null;
+    inst.last = saved.last;
+    inst.hud = new Map(saved.hud.map(element => [element.kind + ':' + element.id, element]));
+    this.hudChanged = true;
+    return inst;
+  }
+}

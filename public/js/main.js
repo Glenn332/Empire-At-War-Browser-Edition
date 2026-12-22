@@ -35,6 +35,7 @@ import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcamer
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
+import { showModeHud } from './game/modehud.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './game/netgame.js';
@@ -873,6 +874,7 @@ class Game {
     this.front?.dispose();
     this.cine?.stop();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
+    this.modeDisplay?.dispose();
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
     this.ui?.destroy();
@@ -1923,6 +1925,10 @@ class Game {
     this.message('You are out of the battle. You are watching the rest of it with full vision.', 'bad');
   }
 
+  modeHud(elements) {
+    showModeHud(this, elements);
+  }
+
   gameOver(winner, ready = false) {
     const skirmish = this.spaceShooter?.orbitLink?.skirmish;
     if (skirmish) {
@@ -2600,6 +2606,7 @@ class Game {
     this.linkedPresentation?.paint();
     this.ui.update(real);
     this.spaceShooter?.frame(real);
+    this.modeDisplay?.frame();
     this.superweaponHUD?.update(real);
     this.pauseShell?.update();
     diag.lap('hud');
@@ -2639,6 +2646,9 @@ class Game {
     diag.end();
   }
 }
+
+// play.html?autostart&modes=HOLD_THE_CENTRE starts a battle with a mod's game mode at its default settings.
+const urlModes = params => (params.get('modes') ? { modes: params.get('modes').split(',').map(id => ({ id: id.toUpperCase(), settings: {} })) } : {});
 
 async function boot() {
   mark('Starting the service worker');
@@ -3087,6 +3097,7 @@ async function boot() {
         credits: getCredits(),
         popCap: lbench ? 9999 : getPop(),
         fog: lbench ? false : getFog(),
+        ...urlModes(params),
         teamFactions: [getTeam1(), getTeam2()],
         players: all,
         ...(params.has('spectate') ? { spectate: true } : {}),
@@ -3107,6 +3118,7 @@ async function boot() {
       credits: getCredits(),
       popCap: bench ? 9999 : getPop(),
       fog: bench ? false : getFog(),
+      ...urlModes(params),
       teamFactions: [getTeam1(), getTeam2()],
       players: players.map(p => ({ ...p, ...(mptest && p.human ? { peer: 0, name: 'Test' } : {}) })),
       ...(params.has('spectate') ? { spectate: true } : {}),

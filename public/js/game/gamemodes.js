@@ -1,0 +1,175 @@
+// Game modes and Tweaks pages that mods describe in Data/XML/Modes/*.xml. Every file in the folder is read, so two mods
+// that each add a mode need no shared list. The rules of a mode are a Lua script (see modehost.js).
+import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
+import { embeddedOn } from '../embedded.js';
+import { parseXML } from '../xml.js';
+
+const STORE = 'swr-mode-settings';
+const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const plain = text => text.replace(/&(amp|lt|gt|quot|apos);/g, (all, name) => entities[name]);
+const words = text => text.toLowerCase().split(/[\s,|]+/).filter(Boolean);
+
+const numberOf = (node, name, fallback) => {
+  const value = parseFloat(node.attrs[name]);
+  return Number.isFinite(value) ? value : fallback;
+};
+
+// "50 500:10 2000:50": starts at 50, by tens to 500, then by fifties to 2000.
+function readSteps(text) {
+  const [first, ...ranges] = text.trim().split(/\s+/),
+    values = [parseFloat(first)];
+  for (const range of ranges) {
+    const [limit, increment] = range.split(':').map(parseFloat);
+    while (increment > 0 && values.at(-1) < limit && values.length < 1000) values.push(values.at(-1) + increment);
+  }
+  return values.length > 1 && values.every(Number.isFinite) ? values : null;
+}
+
+function readSetting(node, modeId) {
+  const name = node.attrs.Name;
+  if (!name) return null;
+  const toggle = /^toggle$/i.test(node.attrs.Type || '');
+  const minimum = numberOf(node, 'Min', 0),
+    maximum = Math.max(minimum + 1e-6, numberOf(node, 'Max', 100)),
+    step = Math.max(1e-6, numberOf(node, 'Step', 1));
+  return {
+    name,
+    mode: modeId,
+    label: plain(node.attrs.Label || name),
+    toggle,
+    personal: /^personal$/i.test(node.attrs.Scope || ''),
+    // an existing setting of this edition the row changes, by the id of its input
+    input: node.attrs.Game_Setting || null,
+    minimum,
+    maximum,
+    step,
+    values: node.attrs.Steps ? readSteps(node.attrs.Steps) : null,
+    format: node.attrs.Format || '',
+    zeroText: node.attrs.Zero_Text || '',
+    maximumText: node.attrs.Max_Text || '',
+    extraWidth: numberOf(node, 'Extra_Width', 0),
+    initial: toggle ? /^(true|yes|1)$/i.test(node.attrs.Default || '') : numberOf(node, 'Default', minimum)
+  };
+}
+
+const readPage = (node, modeId) => ({
+  name: plain(node.attrs.Name || modeId),
+  section: plain(node.attrs.Section || ''),
+  groups: node.all('Group').map(group => ({
+    title: plain(group.attrs.Name || ''),
+    settings: group.all('Setting').map(setting => readSetting(setting, modeId)).filter(Boolean)
+  })),
+  notes: node.all('Note').map(note => plain(note.text.trim())).filter(Boolean)
+});
+
+export function readGameModes(text) {
+  const root = parseXML(text).child('Game_Modes');
+  if (!root) return [];
+  return root.all('Game_Mode').filter(node => node.attrs.Name).map(node => {
+    const id = node.attrs.Name.toUpperCase();
+    return {
+      id,
+      name: plain(node.val('Text')) || node.attrs.Name.replace(/_/g, ' '),
+      description: plain(node.val('Description')),
+      script: node.val('Lua_Script').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
+      battles: words(node.val('Battles', 'Space Land')),
+      pages: node.all('Tweaks_Page').map(page => readPage(page, id))
+    };
+  });
+}
+
+let loading = null;
+export function gameModes() {
+  return (loading ||= (async () => {
+    const modes = new Map();
+    for (const file of await simulationFiles('XML\\\\MODES\\\\[^\\\\]*\\.XML$')) {
+      const text = await fetchText(file.replace(/\\/g, '/')).catch(() => null);
+      const embeddedMod = text && (await shippedWith(file));
+      if (text) for (const mode of readGameModes(text)) modes.set(mode.id, { ...mode, embeddedMod });
+    }
+    return [...modes.values()];
+  })());
+}
+
+// The modes the player can choose: all but those of an embedded mod switched off on the start page.
+export const offeredModes = async () => (await gameModes()).filter(mode => !mode.embeddedMod || embeddedOn(mode.embeddedMod));
+
+function stored() {
+  try {
+    return JSON.parse(localStorage.getItem(STORE) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+export function settingValue(setting, saved = stored()) {
+  const value = saved[setting.mode]?.[setting.name];
+  if (setting.toggle) return typeof value === 'boolean' ? value : setting.initial;
+  return Number.isFinite(value) ? Math.min(setting.maximum, Math.max(setting.minimum, value)) : setting.initial;
+}
+
+export function storeSetting(setting, value) {
+  const saved = stored();
+  (saved[setting.mode] ||= {})[setting.name] = value;
+  try {
+    localStorage.setItem(STORE, JSON.stringify(saved));
+  } catch {}
+}
+
+// The entry a battle setup carries for a mode. The battle-wide settings go with it, so every player, a saved game and a
+// replay fight by the same rules; the personal ones stay on this machine.
+export function modeSetup(mode) {
+  const saved = stored(),
+    settings = {};
+  for (const page of mode.pages)
+    for (const group of page.groups)
+      for (const setting of group.settings) if (!setting.input && !setting.personal) settings[setting.name] = settingValue(setting, saved);
+  return { id: mode.id, settings };
+}
+
+// The Tweaks pages of the modes on offer, as the Tweaks screen lays them out.
+export async function modeTweakPages() {
+  const pages = (await offeredModes()).flatMap(mode =>
+    mode.pages.map((page, at) => ({
+      ...page,
+      groups: page.groups.map((group, row) => ({
+        title: group.title,
+        settings: group.settings.map((setting, column) => tweakRow(setting, [mode.id, at, row, column].join('_')))
+      }))
+    }))
+  );
+  // the pages without a heading of their own go under the game's
+  pages.sort((a, b) => !!a.section - !!b.section);
+  return pages.map((page, at) => ({ ...page, section: page.section === (pages[at - 1]?.section || '') ? undefined : page.section }));
+}
+
+function tweakRow(setting, key) {
+  const row = { id: 'IDC_TWEAK_MODE_' + key, label: setting.label, ...(setting.input ? { input: setting.input } : { setting }) };
+  if (setting.toggle) return row;
+  return {
+    ...row,
+    ...(setting.values ? { values: setting.values } : { min: setting.minimum, max: setting.maximum, step: setting.step }),
+    extraWidth: setting.extraWidth,
+    show: value => settingText(setting, value)
+  };
+}
+
+const trimmed = number => String(Math.round(number * 100) / 100);
+export function settingText(setting, value) {
+  if (setting.zeroText && value === 0) return setting.zeroText;
+  if (setting.maximumText && value === setting.maximum) return setting.maximumText;
+  switch (setting.format.toLowerCase()) {
+    case 'percent':
+      return trimmed(value) + '%';
+    case 'percent_multiplier':
+      return (value / 100).toFixed(2) + 'x';
+    case 'tenths':
+      return (value / 10).toFixed(1);
+    case 'tenths_multiplier':
+      return (value / 10).toFixed(1) + 'x';
+    case 'seconds':
+      return trimmed(value) + ' s';
+    default:
+      return Math.abs(value) >= 1000 ? value.toLocaleString('en-US') : trimmed(value);
+  }
+}

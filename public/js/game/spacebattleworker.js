@@ -346,6 +346,7 @@ async function minds(w, m, map, events, thing, refs) {
     human: w.viewer,
     ais: [],
     message: tell('message'),
+    modeHud: tell('modeHud'),
     setEnvironmentIndex: tell('setEnvironmentIndex'),
     startCinematicRetreat: tell('startCinematicRetreat')
   };

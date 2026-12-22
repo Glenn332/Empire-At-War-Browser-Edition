@@ -15,6 +15,7 @@ import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBa
 import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
+import { embeddedOn } from '../embedded.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
@@ -363,6 +364,8 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   const hasPairs = planetaryPairs(official, customMaps).size || planetaryPairs(customMaps, official).size;
   const types = GAME_TYPES.filter(
     g =>
+      (g.type !== 'planetary' || embeddedOn('battlefront')) &&
+      (g.type !== 'planetaryRTS' || embeddedOn('planetary')) &&
       (g.type !== 'planetaryRTS' || hasPairs) &&
       (g.type !== 'campaign' || campaigns.length) &&
       (g.type === 'campaign' || g.type === 'space' || g.type === 'instant' || g.type === 'planetary' || landMaps.length || customMaps.land.length)

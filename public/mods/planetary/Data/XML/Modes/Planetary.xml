@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Planetary. The rules still run in the game itself (Built_In_Mode); this file holds its name and its Tweaks page. -->
+<Game_Modes>
+	<Game_Mode Name="Planetary">
+		<Text>Planetary</Text>
+		<Description>Command the land and the space battle of one planet at the same time.</Description>
+		<Built_In_Mode>Planetary</Built_In_Mode>
+		<Battles>Space Land</Battles>
+		<Tweaks_Page Name="Planetary">
+			<Group Name="RTS camera">
+				<Setting Name="Cloud_Flight" Game_Setting="optPlanetaryFlight" Label="Fly through clouds when switching between land and space" Type="Toggle" Scope="Personal" />
+			</Group>
+		</Tweaks_Page>
+	</Game_Mode>
+</Game_Modes>

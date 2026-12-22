@@ -542,6 +542,8 @@ export class LandScripts {
         ];
       },
       cmd: s.cmd(),
+      modeHud: elements => game.modeHud(elements),
+      modeMessage: text => game.say(text),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
       reinforceAt: (type, player, at, obeyZones) => s.reinforceAt(type, player, at, obeyZones),

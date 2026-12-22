@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { MenuArtwork } from './menuartwork.js';
+import { embeddedOn } from '../embedded.js';
 import { openCampaignMenu } from './campaignmenu.js';
 import { openMainCampaignMenu, suggestTutorial, tutorialSuggested, markTutorialSuggested } from './storycampaignmenu.js';
 import { TacticalMovies } from './tacticalmovies.js';
@@ -116,7 +117,7 @@ export class FrontEnd {
   extraModes() {
     return [
       this.instant && { id: 'IDC_INSTANT_BATTLE_BUTTON', label: 'Instant Battle', open: this.instant },
-      this.sandbox && { id: 'IDC_SANDBOX_BUTTON', label: 'Sandbox', open: this.sandbox }
+      this.sandbox && embeddedOn('sandbox') && { id: 'IDC_SANDBOX_BUTTON', label: 'Sandbox', open: this.sandbox }
     ].filter(Boolean);
   }
 

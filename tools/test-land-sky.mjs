@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { db } from '../public/js/gamedata.js';
 import { skySettings, skyLimits } from '../public/js/game/skysettings.js';
 import { SkyBattle, conquestSkyFleet, skirmishSkyFleet } from '../public/js/game/skybattle.js';
@@ -13,9 +14,15 @@ const sliders = new Map();
 const labels = new Map();
 const dialog = {
   ctl: () => ({ style: {}, setAttribute() {}, addEventListener() {} }),
-  show() {}, on() {}, check() {},
+  show() {}, on() {}, check() {}, scroll() {},
   slider: (id, current, change) => sliders.set(id, change),
   setText: (id, text) => labels.set(id, text)
+};
+// the Battlefront pages come from the embedded mod's own file
+globalThis.fetch = async input => {
+  const path = String(input);
+  if (path.startsWith('file:')) return new Response(readFileSync(fileURLToPath(path)));
+  return path.startsWith('api/find') ? new Response('[]') : new Response(null, { status: 404 });
 };
 globalThis.document = { getElementById: id => inputs.get(id) };
 for (const setting of skySettings) {
@@ -32,12 +39,13 @@ await Menus.prototype.tweaks.call({
   }
 });
 for (const setting of skySettings) {
-  const change = sliders.get(setting.id);
+  const id = [...labels].find(([key, text]) => key.endsWith('_LABEL') && text === setting.label)[0].replace(/_LABEL$/, '');
+  const change = sliders.get(id);
   change(1);
   assert.equal(inputs.get(setting.input).value, setting.max);
   change(0);
   assert.equal(inputs.get(setting.input).value, 0);
-  assert.equal(labels.get(setting.id + '_VALUE'), 'Off');
+  assert.equal(labels.get(id + '_VALUE'), 'Off');
 }
 
 function ship(name, category, member) {

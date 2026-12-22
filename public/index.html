@@ -880,6 +880,36 @@
         color: var(--imp);
       }
 
+      .embedded {
+        margin: 0 0 14px;
+        border: 1px solid var(--line);
+      }
+      .embedded summary {
+        padding: 10px 12px;
+        cursor: pointer;
+        font: 600 12px/1.2 var(--disp);
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--bone);
+      }
+      .embedded summary .meta {
+        margin-left: 1ch;
+        color: var(--bone-3);
+      }
+      .embedded .note {
+        margin: 0;
+        padding: 0 12px 10px;
+      }
+      #embeddedList .rowline {
+        padding-left: 12px;
+        padding-right: 12px;
+      }
+      #embeddedList .rowline:first-child {
+        border-top: 1px solid var(--line);
+      }
+      #embeddedList .rowline:last-child {
+        border-bottom: 0;
+      }
       .modadd {
         display: flex;
         flex-wrap: wrap;
@@ -1322,10 +1352,15 @@
 
       <section class="mod-box">
         <h2 class="rail">Mods <span class="tag">optional</span></h2>
+        <details id="embeddedMods" class="embedded hidden">
+          <summary>Embedded mods <span id="embeddedCount" class="meta"></span></summary>
+          <p class="note">These come with this edition and are on from the start. Switch one off to take it out of the menus, or download it to see how it is made and change it.</p>
+          <div id="embeddedList"></div>
+        </details>
         <div id="mods"></div>
         <div id="appSources" class="hidden"></div>
         <p class="modadd"><button id="addMod">Add a mod folder…</button><button id="addModArchive">Import a mod archive…</button></p>
-        <input id="modFile" type="file" accept=".tar,.gz,.tgz,application/x-tar,application/gzip" hidden />
+        <input id="modFile" type="file" accept=".zip,.tar,.gz,.tgz,application/zip,application/x-tar,application/gzip" hidden />
         <p id="modStatus" class="status"></p>
         <button type="button" class="ask hidden" id="cancelModImport">Cancel import</button>
         <div id="profiles" class="profiles hidden">
@@ -1350,7 +1385,7 @@
         </div>
         <p class="note" id="modHint">
           A mod's own folder, the one with <code>Data</code> in it. It is read from your disk each time you play; nothing is copied or
-          changed, and removing it here leaves the folder as it was. Or import a <code>.tar</code> of that folder, made the same way as the
+          changed, and removing it here leaves the folder as it was. Or import a <code>.zip</code> or <code>.tar</code> of that folder, made the same way as the
           game archive: it is copied into this browser's storage once (a large mod takes a few minutes and needs its full size free) and
           removing it here deletes that copy. Mods are laid over the game in the order shown, the last on top. A total conversion needs the
           whole game under it: the installed folder, or an archive of it.
@@ -1516,6 +1551,7 @@
         restoreLocal
       } from './js/mods.js';
       import { inApp, appSetup, appPickFolder } from './js/localfolder.js';
+      import { embeddedMods, embeddedOn, setEmbeddedOn, embeddedArchive } from './js/embedded.js';
       import { desktopStrip } from './js/appupdate.js';
 
       const $ = id => document.getElementById(id);
@@ -2598,7 +2634,55 @@
         $('modStatus').textContent = text;
         $('modStatus').className = 'status ' + cls;
       };
+      async function showEmbedded() {
+        const mods = await embeddedMods(),
+          on = mods.filter(mod => embeddedOn(mod.id)).length;
+        $('embeddedMods').classList.toggle('hidden', !mods.length);
+        $('embeddedCount').textContent = `${on} of ${mods.length} on`;
+        $('embeddedList').replaceChildren(...mods.map(embeddedRow));
+      }
+      function embeddedRow(mod) {
+        const row = document.createElement('div'),
+          use = document.createElement('label'),
+          box = document.createElement('input'),
+          name = document.createElement('span'),
+          version = document.createElement('span'),
+          download = document.createElement('button');
+        row.className = 'rowline' + (embeddedOn(mod.id) ? '' : ' off');
+        box.type = 'checkbox';
+        box.checked = embeddedOn(mod.id);
+        box.onchange = () => {
+          setEmbeddedOn(mod.id, box.checked);
+          showEmbedded();
+        };
+        use.append(box, 'Use');
+        name.className = 'name';
+        name.textContent = mod.name;
+        name.title = mod.summary;
+        version.className = 'meta';
+        version.textContent = mod.version;
+        download.className = 'small';
+        download.textContent = 'Download';
+        download.title = 'Save the mod as a .zip file';
+        download.onclick = async () => {
+          download.disabled = true;
+          try {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(await embeddedArchive(mod));
+            link.download = mod.name + '.zip';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+          } catch (error) {
+            console.error(error);
+            modStatus(`${mod.name} could not be downloaded: ${error.message}`, 'bad');
+          }
+          download.disabled = false;
+        };
+        row.append(use, name, version, download);
+        return row;
+      }
       async function showMods() {
+        showEmbedded();
         showEdition();
         const el = $('mods');
         el.replaceChildren();

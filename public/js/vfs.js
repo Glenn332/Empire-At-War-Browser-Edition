@@ -1,6 +1,7 @@
 import { openOverlay, openStep } from './mods.js';
 import { languageId } from './language.js';
 import { expansion } from './edition.js';
+import { embeddedFile, findEmbedded, embeddedOwner } from './embedded.js';
 import { isLua50Chunk, lua50ToSource } from './lua50.js';
 
 const overlay = (globalThis.SWR_OVERLAY ? Promise.resolve(globalThis.SWR_OVERLAY) : openOverlay()).catch(e => {
@@ -120,7 +121,10 @@ export function fetchBinary(path, { language, keep = true } = {}) {
     const mine = provided.get(keyOf(path));
     p = mine
       ? Promise.resolve(mine)
-      : overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
+      : overlay
+          .then(o => (o ? o.read(keyOf(path), language) : undefined))
+          .then(b => (b !== undefined ? b : own()))
+          .then(b => b || embeddedFile(path));
     cache.set(key, p);
     open.add(path);
     p.finally(() => open.delete(path)).catch(() => {});
@@ -210,11 +214,26 @@ export async function modInfo(path) {
 export const modRank = path => overlay.then(o => (o ? o.rank(keyOf(path)) : -1));
 export const fromInstall = () => overlay.then(o => !!(o && o.whole));
 
-export async function findFiles(regex) {
+// The files the game and the player's mods hold; findFiles adds the ones that come with this edition.
+async function findOwnFiles(regex) {
   const o = await overlay;
   if (o && o.whole) return o.find(regex, []);
   const list = await fetch(base() + 'api/find?q=' + encodeURIComponent(regex) + gameQuery('&')).then(r => r.json());
   return o ? o.find(regex, list) : list;
+}
+
+export async function findFiles(regex) {
+  const own = await findOwnFiles(regex),
+    embedded = await findEmbedded(regex);
+  return embedded.length ? [...new Set([...own, ...embedded])] : own;
+}
+
+// The embedded mod a file comes from, or null when the game or one of the player's mods has it.
+export async function shippedWith(path) {
+  const mod = await embeddedOwner(path);
+  if (!mod) return null;
+  const literal = keyOf(path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return (await findOwnFiles('^' + literal + '$').catch(() => [])).length ? null : mod;
 }
 
 // AI goals and Lua plans run in discovery order. Only search the mounted Data tree:

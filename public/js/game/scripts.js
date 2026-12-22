@@ -15,6 +15,7 @@ import { aidebug as D, who, group, targetOf, nameOf } from '../aidebug.js';
 import { installBattlePersistence } from './tacticalsave.js';
 import { tacticalPower } from './galacticforces.js';
 import { SpecialWeapon } from './superweapon.js';
+import { ModeHost } from './modehost.js';
 
 const settable = (o, k) => {
   for (let p = o; p; p = Object.getPrototypeOf(p)) {
@@ -71,6 +72,7 @@ export class ScriptHost {
     const host = new ScriptHost(game, fengari, files);
     const mixed = game.setup?.sandbox || game.setup?.instant || game.setup?.restore?.battle?.entities?.some(unit => unit.unitEra != null);
     host.eraGovernments = await applyEraGlobals(host.values, game.setup?.battleEra, files, mixed);
+    host.modes = await ModeHost.create(host, game.setup);
     return host;
   }
 
@@ -297,6 +299,11 @@ export class ScriptHost {
     }
     this.fetch(key, file);
     return undefined;
+  }
+  // Reads a script and every module it requires, so it can start without waiting for a file.
+  async readWithModules(key) {
+    this.source(key);
+    while (this.fetching) await new Promise(resolve => setTimeout(resolve, 5));
   }
   fetch(key, file) {
     if (this.sources.has(key) || this.pending?.has(key)) return;
@@ -2626,6 +2633,7 @@ export class ScriptHost {
         Params: () => inst.params
       }
     };
+    if (inst.mode) Object.assign(values, this.modes.values(inst));
     inst.env = vm.environment(values);
     this.persistence?.owned(inst, values);
     return inst.env;
@@ -2916,6 +2924,7 @@ export class ScriptHost {
   update(dt) {
     const w = this.world;
     this.attach();
+    this.modes?.update();
     this.stepDiversions();
     if (!w.aiSuspended) this.plans.update();
     let started = 0;
@@ -2927,7 +2936,7 @@ export class ScriptHost {
     for (let i = 0; i < n; i++) {
       const inst = list[(first + i) % n];
       if (budget < Infinity && performance.now() - t0 > budget) break;
-      if (inst.story || ((w.aiSuspended || this.commanderIdle?.(inst.player || inst.ai?.player)) && (inst.plan || inst.fs))) continue;
+      if (inst.story || inst.mode || ((w.aiSuspended || this.commanderIdle?.(inst.player || inst.ai?.player)) && (inst.plan || inst.fs))) continue;
       if (inst.state === 'new') {
         if (started < 2 && !this.fetching && this.start(inst)) {
           started++;
@@ -2954,7 +2963,7 @@ export class ScriptHost {
       this.attach();
       let left = 0;
       for (const inst of this.instances) {
-        if (inst.story || inst.plan) continue;
+        if (inst.story || inst.plan || inst.mode) continue;
         if (inst.state === 'new') {
           if (!this.fetching && this.start(inst)) {
             if (inst === this.scoring) for (const [name, args] of this.told.splice(0)) this.tell(name, ...args);

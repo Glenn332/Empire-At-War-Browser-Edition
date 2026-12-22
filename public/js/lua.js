@@ -84,6 +84,17 @@ table.foreach = function(t, f) for k, v in pairs(t) do local r = f(k, v) if r ~=
 table.foreachi = function(t, f) for i = 1, #t do local r = f(i, t[i]) if r ~= nil then return r end end end
 string.gfind = string.gmatch
 math.mod = math.fmod
+math.atan2 = function(y, x) return math.atan(y, x) end
+math.pow = function(x, y) return x ^ y end
+math.log10 = function(x) return math.log(x, 10) end
+math.ldexp = function(x, e) return x * 2.0 ^ e end
+math.frexp = function(x)
+  if x == 0 or x ~= x or x == math.huge or x == -math.huge then return x, 0 end
+  local size, e = math.abs(x), 0
+  while size >= 1 do size, e = size / 2, e + 1 end
+  while size < 0.5 do size, e = size * 2, e - 1 end
+  return x < 0 and -size or size, e
+end
 -- (Lua 5.0's unpack goes by the table's n where it has one: the arg table of a vararg function keeps its nils)
 unpack = function(t, i, j) return table.unpack(t, i or 1, j or (type(t) == "table" and rawget(t, "n")) or #t) end
 loadstring = load
