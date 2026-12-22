@@ -12,9 +12,9 @@ export const EXAMPLE = {
 export const TAGS = [
   {
     name: 'Game_Mode',
-    intro: 'One mode. A file holds a `<Game_Modes>` list with one or more of them.',
+    intro: 'What your mod adds to a battle, with its name, script and settings. A file holds a `<Game_Modes>` list with one or more of them.',
     rows: [
-      ['Name="Hold_The_Centre"', 'The name the game knows the mode by. Use one that no other mod has.'],
+      ['Name="Hold_The_Centre"', 'The name the game knows it by. Use one that no other mod has.'],
       ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
       ['<Description>', 'One or two sentences about the mode, shown in the menus.'],
       ['<Lua_Script>', 'The script with the rules, from `Data/Scripts` and without `.lua`: `Modes/Hold_The_Centre`. A mode without a script only adds Tweaks pages.'],
@@ -52,7 +52,7 @@ export const TAGS = [
       ['Max_Text="Unlimited"', 'A word shown in place of the highest value.'],
       ['Extra_Width="36"', 'More room for a long value, in pixels.'],
       ['Scope="Personal"', 'A setting of the player only, such as a camera distance. It is not part of the rules of the battle, so the script only gets its default.'],
-      ['Game_Setting="..."', 'Ties the row to a setting this edition already has. The shipped modes use it for settings that are older than the mods. A new mode does not need it.']
+      ['Game_Setting="..."', 'Ties the row to a setting this edition already has. The shipped mods use it for settings that are older than they are. A new mod does not need it.']
     ]
   },
   {
@@ -81,7 +81,7 @@ export const TAGS = [
 
 export const CALLBACKS = [
   {
-    title: 'Every mode',
+    title: 'Every script',
     rows: [
       ['Definitions()', 'Called first. Set `ServiceRate` here: the seconds between two calls of `On_Update` (0.1 when you leave it out). Also give your own values their start.'],
       ['On_Mode_Start()', 'The battle begins.'],
@@ -623,7 +623,7 @@ function On_Mode_Loaded()
 end`
   },
   control: {
-    title: 'A small mode with Direct_Control',
+    title: 'A small script with Direct_Control',
     code: `function Definitions()
 	ServiceRate = 1
 end

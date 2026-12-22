@@ -162,7 +162,7 @@ function download(name, summary, archive) {
 }
 
 async function showDownloads() {
-  const example = download('Hold the Centre', 'The mode of the guide.', () => exampleArchive(docs.EXAMPLE));
+  const example = download('Hold the Centre', 'The mod of the guide.', () => exampleArchive(docs.EXAMPLE));
   $('downloads').append(example, ...(await embeddedMods()).map(mod => download(mod.name, mod.summary, () => embeddedArchive(mod))));
 }
 

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Make a game mode - Empire at War: Browser Edition</title>
+    <title>Make a mod - Empire at War: Browser Edition</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" href="favicon.ico" sizes="48x48" />
     <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
@@ -10,7 +10,7 @@
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="Documentation for modders: add a game mode to Empire at War: Browser Edition with XML and Lua. A first mode step by step, and every tag, callback and function."
+      content="Documentation for modders: what a mod can do in Empire at War: Browser Edition with XML and Lua. A first mod step by step, and every tag, callback and function."
     />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -339,18 +339,19 @@
     <div class="page">
       <header>
         <a href="index.html">Back to the start page</a>
-        <h1>Make a game mode</h1>
+        <h1>Make a mod</h1>
         <p>
-          A mod can add a game mode to this edition with an XML file and a Lua script, in the same folders your mod already uses. Battlefront,
-          Planetary and Sandbox are made this way, and you can download all three to see how.
+          Mods for the original game load here from their own folder. This edition also lets a mod do more, with the XML and Lua you already know.
+          Battlefront, Planetary and Sandbox are mods made this way, and you can download all three to see how.
         </p>
       </header>
 
       <nav aria-label="Contents">
         <ul>
           <li><b>Guide</b></li>
-          <li><a href="#start">Your first mode</a></li>
-          <li><a href="#change">Change a shipped mode</a></li>
+          <li><a href="#possible">What a mod can do</a></li>
+          <li><a href="#start">Your first mod</a></li>
+          <li><a href="#change">Change a shipped mod</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -367,11 +368,33 @@
       </nav>
 
       <main>
-        <section id="start">
-          <h2>Your first mode</h2>
+        <section id="possible">
+          <h2>What a mod can do</h2>
+          <ul>
+            <li>
+              <b>Change the game's own files.</b> Units, values, models, maps, sounds and scripts go in the same folders as in a mod for the
+              original.
+            </li>
+            <li><b>Change the shipped mods.</b> Your files come before theirs.</li>
+            <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
+            <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
+            <li><b>React to a battle.</b> A script hears when a battle starts, a unit is built or lost, or a front is won.</li>
+            <li>
+              <b>Change how a battle plays.</b> Who wins, which units are sent, what the AI does, and how a unit handles for the person in it.
+            </li>
+            <li><b>Place and edit units.</b> A script can place, move and change units and their XML values while the battle runs.</li>
+          </ul>
           <p>
-            This mode is called Hold the Centre. The side with the most units in the middle of the map scores, and the first side to reach the
-            target wins. It takes three files.
+            All but the first two start with a <code>&lt;Game_Mode&gt;</code> entry in your mod's XML, which names your script. It
+            does not have to be a whole new way to play. An entry that only shows a score works too, and the player switches it on for a battle.
+          </p>
+        </section>
+
+        <section id="start">
+          <h2>Your first mod</h2>
+          <p>
+            This mod is called Hold the Centre and adds a new way to win a battle. The side with the most units in the middle of the map
+            scores, and the first side to reach the target wins. It takes three files.
           </p>
           <h3>1. Make the folder</h3>
           <p>
@@ -379,9 +402,9 @@
             <code>modinfo.json</code> holds the name shown in the list of mods.
           </p>
           <p data-example="modinfo.json">Loading…</p>
-          <h3>2. Describe the mode</h3>
+          <h3>2. Tell the game about it</h3>
           <p>
-            The game reads every XML file in <code>Data/XML/Modes</code>. This one names the mode and its script, and adds a page with three
+            The game reads every XML file in <code>Data/XML/Modes</code>. This one gives the name players see and the script, and adds a page with three
             sliders to the Tweaks menu.
           </p>
           <p data-example="Data/XML/Modes/Hold_The_Centre.xml">Loading…</p>
@@ -399,19 +422,19 @@
           </ol>
           <p>
             An added folder is read again each time you launch, so after a change you only need to reload the game. If something does not work,
-            open the browser's console with F12. It names the mode, the function and the line of each script error.
+            open the browser's console with F12. It names the script, the function and the line of each script error.
           </p>
         </section>
 
         <section id="change">
-          <h2>Change a shipped mode</h2>
+          <h2>Change a shipped mod</h2>
           <p>
             Your mod's files come before those of the shipped mods. To change Battlefront, download it, keep only the files you want to change,
             and add that folder as a mod. For longer waits and weaker soldiers you need one file:
           </p>
           <div id="changeExample"></div>
           <p>
-            Keep the rest of the file as it was, because yours takes the place of the whole file. To make a separate mode instead, give your
+            Keep the rest of the file as it was, because yours takes the place of the whole file. To keep the shipped one and add your own beside it, give your
             <code>&lt;Game_Mode&gt;</code> and your scripts names of their own. It then stands next to Battlefront in the menus.
           </p>
         </section>
@@ -429,12 +452,12 @@
           <h2>Good to know</h2>
           <ul>
             <li>
-              <b>Only in this edition.</b> The original game does not read <code>Data/XML/Modes</code>. The mode does not appear there, and the
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/Modes</code>. What you add there does not appear in it, and the
               rest of your mod works as before.
             </li>
             <li>
-              <b>Where modes can be played.</b> A mode without <code>&lt;Fronts&gt;</code> or <code>&lt;Direct_Control&gt;</code> is for
-              single-player battles. Modes with one of those also work in multiplayer.
+              <b>Where it can be played.</b> An entry without <code>&lt;Fronts&gt;</code> or <code>&lt;Direct_Control&gt;</code> is for
+              single-player battles. Entries with one of those also work in multiplayer.
             </li>
             <li>
               <b>Multiplayer.</b> The host's computer runs the script and sends the result to the others. The settings of the host count, except
@@ -476,14 +499,14 @@
         <section id="objects" class="reference">
           <h2>Lua objects</h2>
           <p>
-            <code>Mode</code>, <code>HUD</code> and <code>Screen</code> are there for every mode. The others need a tag in the XML, named beside
+            <code>Mode</code>, <code>HUD</code> and <code>Screen</code> are there for every script. The others need a tag in the XML, named beside
             them.
           </p>
         </section>
         <section id="gameFunctions" class="reference">
           <h2>The original's functions</h2>
           <p>
-            A mode script can use the functions the original has for its battle scripts. These are the ones a mode needs most. A position can
+            Your script can use the functions the original has for its battle scripts. These are the ones you need most. A position can
             also be a unit.
           </p>
         </section>
@@ -498,7 +521,7 @@
         <section id="rules" class="reference">
           <h2>Rules of direct control</h2>
           <p>
-            For modes with <code>&lt;Direct_Control&gt;</code>. The value is what holds when your script sets none. A mode as small as this one
+            For battles with <code>&lt;Direct_Control&gt;</code>. The value is what holds when your script sets none. A script as small as this one
             already works:
           </p>
         </section>
