@@ -10,6 +10,7 @@
       "Data/Scripts/Modes/Battlefront.lua",
       "Data/Scripts/Modes/Battlefront_Fleet.lua",
       "Data/Scripts/Modes/Battlefront_Land.lua",
+      "Data/Scripts/Modes/Battlefront_Screens.lua",
       "Data/Scripts/Modes/Battlefront_Space.lua",
       "Data/Scripts/Modes/Battlefront_Squads.lua",
       "Data/Scripts/Modes/Battlefront_Units.lua",

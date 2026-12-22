@@ -15,6 +15,7 @@ const { ModeHost } = await import('../public/js/game/modehost.js');
 const { controlModes, withControlRules } = await import('../public/js/game/gamemodes.js');
 const { Shooter } = await import('../public/js/game/shooter.js');
 const { ForceRules } = await import('../public/js/game/forcerules.js');
+const { ControlScreens } = await import('../public/js/game/controlscreens.js');
 const { SpaceDirector } = await import('../public/js/game/spacefleet.js');
 
 const type = { name: 'Trooper', str: () => '', has: () => false };
@@ -37,9 +38,9 @@ async function start(game, id, settings) {
 
 async function land({ teams = [0, 1], settings, id = 'BATTLEFRONT', campaign, cutOff = () => false } = {}) {
   const sidePlayers = playersOf(teams);
-  const w = { time: 0, team: teams, units: [], transports: [], points: [], beaten: new Set(), sidePlayers, planetary: { cutOff }, forceRules: new ForceRules() };
+  const w = { time: 0, team: teams, units: [], transports: [], points: [], beaten: new Set(), sidePlayers, ally: (a, b) => teams[a] === teams[b], planetary: { cutOff }, forceRules: new ForceRules(), controlScreens: new ControlScreens() };
   const shooter = Object.assign(Object.create(Shooter.prototype), {
-    world: w, tickets: null, ticketStart: 1, casualty: null, companyLives: 0, finalStand: false, spawningN: [], conquest: null, ticketBar() {}
+    world: w, tickets: null, ticketStart: 1, casualty: null, companyLives: 0, finalStand: false, spawningN: [], conquest: null, ticketBar() {}, announce() {}
   });
   const world = { time: 0, w, units: [], squads: [], players: sidePlayers, viewer: sidePlayers[0], reveals: [], projectiles: [], onEvent() {} };
   const game = { land: true, world, map: {}, setup: { campaign }, human: sidePlayers[0], ais: [], shooter };
@@ -163,11 +164,11 @@ for (const closed of [false, true]) {
 async function space(campaign) {
   const players = playersOf([0, 1]);
   const world = {
-    time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], forceRules: new ForceRules(), onEvent() {},
+    time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], forceRules: new ForceRules(), controlScreens: new ControlScreens(), onEvent() {},
     checkVictory(team) { team.defeated = true; this.winner = this.teams.find(other => !other.defeated); }
   };
   const game = { world, map: {}, setup: { campaign }, human: players[0], ais: [] };
-  const director = Object.assign(Object.create(SpaceDirector.prototype), { w: world, game, granted: new Map(), sides: null, conquest: !!campaign });
+  const director = Object.assign(Object.create(SpaceDirector.prototype), { w: world, game, granted: new Map(), started: new Map(), sides: null, conquest: !!campaign });
   game.spaceShooter = { director };
   const { host, step } = await start(game, 'BATTLEFRONT', { Space_Tickets: 200 });
   game.scripts = host;

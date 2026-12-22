@@ -368,6 +368,10 @@ export class OrbitCockpit {
     SpaceShooter.prototype.drawFeed.call(this, context, width, height, 1 - this.flight.orbitalLight);
   }
 
+  get screens() {
+    return this.shooter.screens;
+  }
+
   tickets() {
     const all = this.shooter.tickets ? this.shooter.teamTickets() : null;
     if (!all || !all.length) return null;

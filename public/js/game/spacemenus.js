@@ -8,15 +8,6 @@ const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
 const OWN = '#7cc7ff',
   FOE = '#ff7a64',
   HUD = '#eef3f8';
-const TIPS = [
-  'Tip: target an enemy with T or Tab, then follow the lead pip - the aim pulls onto it for the last bit.',
-  'Tip: hold Space in a fighter to drift and swing the nose round without losing speed.',
-  'Tip: the arrow keys route power between engines, weapons and shields; tap twice for all.',
-  'Tip: as a captain, Shift with A or D rolls the ship to bring other batteries to bear.',
-  'Tip: as a captain, V fires every weapon that bears at once.',
-  'Tip: G sends your wingmen or nearby ships after your target.',
-  'Tip: leaving the battle area starts a 10 second countdown.'
-];
 
 // The land Battlefront menus' look: glass panels with a light top line, spaced capital headings, outlined
 // buttons with a solid primary, toggle switches, filled sliders, slim stat bars and clean tables.
@@ -109,7 +100,7 @@ const tag = (cls, html = '') => {
 export function buildDeploy(ss) {
   const d = (ss.deploy = tag('ss-deploy hidden'));
   d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">Deploy</div><div class="ss-subt"></div></div>
-    <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint">Click one of your ships on the map, or pick a craft on the right</div></div>
+    <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint"></div></div>
     <div class="ss-side"><div class="ss-list"></div><div class="ss-info"></div><div class="ss-tip"></div></div></div>
     <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">Retreat</button><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
   document.body.appendChild(d);
@@ -120,6 +111,8 @@ export function buildDeploy(ss) {
     ret.classList.remove('hidden');
     ret.onclick = () => g.retreatClicked && g.retreatClicked();
   }
+  ss.titleEl = d.querySelector('.ss-title');
+  ss.hintEl = d.querySelector('.ss-hint');
   ss.listEl = d.querySelector('.ss-list');
   ss.subEl = d.querySelector('.ss-subt');
   ss.scoreEl = d.querySelector('.ss-keys');
@@ -129,7 +122,7 @@ export function buildDeploy(ss) {
   ss.launchBtn = d.querySelector('.ss-launch');
   ss.launchBtn.onclick = () => ss.launch();
   d.querySelector('.ss-setb').onclick = () => openSettings(ss);
-  ss.tipEl.textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
+  ss.tipNumber = Math.floor(Math.random() * 1000);
   ss.listEl.addEventListener('click', e => {
     const it = e.target.closest('.ss-ship');
     const c = it && ss.cands[+it.dataset.i];
@@ -184,18 +177,25 @@ const statsOf = e => {
 export function refreshDeploy(ss, all) {
   const tk = ss.tickets(),
     sd = ss.sides();
-  const conquest = !!(ss.director && ss.director.conquest);
-  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${tk.ours} ${conquest ? 'craft left' : 'tickets'}` : ''}`;
+  const { screens } = ss;
+  if (ss.screensDrawn !== screens.version) {
+    ss.screensDrawn = screens.version;
+    ss.listSig = '';
+    ss.titleEl.textContent = screens.label('Title');
+    ss.hintEl.textContent = screens.label('Map_Hint');
+    ss.tipEl.textContent = screens.tip(ss.tipNumber, 0);
+  }
+  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${screens.label('Amount', { amount: tk.ours })}` : ''}`;
   const ww = ss.waitWave && ss.director.waveIn(ss.game.human.team);
   ss.launchBtn.textContent = ss.waitWave ? `Next wave ${Math.ceil(ww || 0)}s` : 'Launch';
   const S = ss.score;
-  ss.scoreEl.textContent = `Press Enter or Launch  ·  score ${S.points}, ${S.kills} kills, ${S.assists} assists`;
+  ss.scoreEl.textContent = `${screens.label('Ready')}  ·  score ${S.points}, ${S.kills} kills, ${S.assists} assists`;
   drawMap(ss);
   const sig = all.map(e => e.id + ':' + Math.round(ss.healthOf(e) * 20) + ':' + (ss.typeCount.get(e.type) || 0)).join(',') + '|' + (ss.pick ? ss.pick.id : '');
   if (sig === ss.listSig) return;
   ss.listSig = sig;
   if (!all.length) {
-    ss.listEl.innerHTML = '<div class="ss-empty">None of your ships is ready.<br>More launch from your station and arrive by hyperspace - one will be ready soon.</div>';
+    ss.listEl.innerHTML = `<div class="ss-empty">${screens.label('Empty').split('\n').map(esc).join('<br>')}</div>`;
     ss.infoEl.innerHTML = '';
     ss.launchBtn.disabled = true;
     return;
@@ -470,7 +470,7 @@ export function showEnd(ss, won, next) {
   if (st.bestStreak >= 8) aw.push(['Unstoppable', `${st.bestStreak} kills in one life`]);
   if (st.fighters >= 10) aw.push(['Fighter screen', `${st.fighters} fighters and bombers downed`]);
   el.innerHTML = `<div class="ss-frame ss-endbox"><div class="ss-head"><div class="ss-title"></div><div class="ss-subt"></div></div>
-    <div class="ss-endbody"><div><div class="ss-label">${ss.director && ss.director.conquest ? 'Fleet strength' : 'Tickets'}</div><canvas width="440" height="200"></canvas><div class="ss-you"></div></div>
+    <div class="ss-endbody"><div><div class="ss-label">${esc(ss.screens.label('Reinforcements'))}</div><canvas width="440" height="200"></canvas><div class="ss-you"></div></div>
     <div><div class="ss-label">Top pilots and captains</div><table class="ss-tbl"></table><div class="ss-label" style="margin-top:12px">Awards</div><div class="ss-aw"></div></div></div>
     <div class="ss-bar2"><div class="ss-keys">Press A on a controller or Continue</div><button class="ss-btn go">Continue</button></div></div>`;
   const T = el.querySelector('.ss-title');

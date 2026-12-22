@@ -15,6 +15,7 @@ globalThis.fetch = async input => {
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { ForceRules } = await import('../public/js/game/forcerules.js');
+const { ControlScreens } = await import('../public/js/game/controlscreens.js');
 const { ConquestFleet, SpaceDirector } = await import('../public/js/game/spacefleet.js');
 const { placeCampaignBattle, battleResult, splitForCap } = await import('../public/js/game/campaignbattle.js');
 const { World, Team, Player, modelsForType } = await import('../public/js/game/sim.js');
@@ -39,6 +40,7 @@ function makeWorld() {
   battle.campaign = true;
   battle.conquestFleet = new ConquestFleet(battle);
   battle.forceRules = rules;
+  battle.controlScreens = new ControlScreens();
   return battle;
 }
 

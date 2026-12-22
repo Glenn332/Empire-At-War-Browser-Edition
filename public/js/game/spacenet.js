@@ -3,6 +3,7 @@
 // (spacerecord.js) and what it showed and sounded, and sends it over the session. Each player flies or captains a
 // craft of their own: the client moves it at once on its own page (the flight model is the shooter's own) and sends
 // where it is and what it fires; the host puts the craft there, launches its shots and deals all the damage.
+import { ScreenSender, takeScreens, NO_SCREENS } from './controlscreens.js';
 import { BoardingNet } from './boardingnet.js';
 import { db } from '../gamedata.js';
 import { NetSession, cleanName } from '../net.js';
@@ -426,7 +427,17 @@ export class SpaceNet {
 
   // ---- host ----
 
+  // What a mode's script puts on the screen goes to every other page (controlscreens.js).
+  showModeHud(elements) {
+    if (this.role === 'host') this.screens?.showHud(this.peers, elements);
+  }
+
+  announce(player, text, tone, detail) {
+    if (this.role === 'host') this.screens?.announce(this.peers, player, text, tone, detail);
+  }
+
   hookHost() {
+    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message));
     const w = this.world,
       ev = this.events,
       sp = this.spawns;
@@ -565,6 +576,7 @@ export class SpaceNet {
       this.battle.connect(from);
       const r = this.roster();
       S.send(from, { k: 'ss-start', me: this.playerOf(from).id, time: w.time, ...r });
+      this.screens.join(from);
       this.resend();
     } else if (m.k === 'ss-interior') this.boarding.receive(from, m);
     else if (m.k === 'ss-take') {
@@ -831,6 +843,7 @@ export class SpaceNet {
 
   // Record both player-controlled craft and the fleet on the host clock.
   hostStep() {
+    this.screens?.step(this.peers);
     // a craft another player flew that died some way the kill hook did not see
     for (const [peer, R] of this.remote)
       if (!R.me || R.me.dead) {
@@ -898,6 +911,7 @@ export class SpaceNet {
     if (!m || typeof m.k !== 'string') return;
     const g = this.game,
       s = g.spaceShooter;
+    if (takeScreens(g, s, m)) return;
     if (m.k === 'ss-interior') this.boarding.apply(m);
     else if (m.k === 'ss-start') this.begin(m);
     else if (m.k === 'ss-took') {

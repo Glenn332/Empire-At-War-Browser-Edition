@@ -18,6 +18,7 @@ const { Fronts } = await import('../public/js/game/fronts.js');
 const { frontRules } = await import('./front-rules.mjs');
 const { Shooter } = await import('../public/js/game/shooter.js');
 const { ForceRules } = await import('../public/js/game/forcerules.js');
+const { ControlScreens } = await import('../public/js/game/controlscreens.js');
 const { ShuttleWaves } = await import('../public/js/game/shuttle.js');
 const { productionMenu, orderCompany } = await import('../public/js/game/planetarydeploy.js');
 const { CompanyFlights, OrbitDrops } = await import('../public/js/game/orbitdrops.js');
@@ -198,7 +199,7 @@ assert(factoryWorld.productionOptions(factory, 1).length > factoryWorld.producti
 // Use the Battlefront controller with real company and factory data, without rendering.
 function battlefrontFixture(orbital = true) {
   const world = Object.assign(Object.create(LandWorld.prototype), {
-    team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1, forceRules: new ForceRules(),
+    team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1, forceRules: new ForceRules(), controlScreens: new ControlScreens(),
     units: [], transports: [], squads: [], ready: [[], []], beaten: new Set(), time: 100,
     credits: [10000, 10000], owned: [new Set(), new Set(types.map(type => type.name))],
     queues: sides.map(() => ({ units: [], upgrades: [] })), mods: [{ build: 1 }, { build: 1 }],

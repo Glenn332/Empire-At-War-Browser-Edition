@@ -1,3 +1,4 @@
+import { NO_SCREENS } from './controlscreens.js';
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
 import { canSee, consoleHealth, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
@@ -131,18 +132,8 @@ const fieldedBy = u => {
     .some(name => name.trim().toUpperCase() === faction);
 };
 const strayCraft = u => !u.isFighter && !(u.hasWeapons || u.abilities.length) && !fieldedBy(u);
-const GROUPS = [
-  ['HANGAR', 'Hangar'],
-  ['HERO', 'Heroes'],
-  ['FIGHTER', 'Fighters'],
-  ['BOMBER', 'Bombers'],
-  ['TRANSPORT', 'Transports'],
-  ['CORVETTE', 'Corvettes'],
-  ['FRIGATE', 'Frigates'],
-  ['CAPITAL', 'Capital ships'],
-  ['SUPER', 'Super capitals'],
-  ['GUNNER', 'Gunner seats']
-];
+// The kinds of craft the deploy screen can show, in the order it has when no script gives one.
+const SECTIONS = ['Hangar', 'Hero', 'Fighter', 'Bomber', 'Transport', 'Corvette', 'Frigate', 'Capital', 'Super', 'Gunner'];
 // A gunner seat's view: the camera sits `side` of the ship's radius out on the seat's side and `up` of it above, and
 // the aim takes the nearest ship within `slack` of its size (or `cone` of its distance) of the line of sight, out to
 // `reach`, else a point `far` ahead. The aim goes to the host at most `every` seconds apart when it changes.
@@ -293,7 +284,7 @@ function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.t
 }
 
 const CSS = `
-.space-shooter-on #hud > *:not(#messages):not(#bench), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
+.space-shooter-on #hud > *:not(#messages):not(#bench):not(.mode-hud), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
 .hud-hidden .ss-card, .hud-hidden .ss-ann { display: none !important; }
 .ss-fly #messages { top: auto; bottom: 190px; }
@@ -1402,7 +1393,7 @@ export class SpaceShooter {
       };
       const S = this.sides(),
         el = this.introEl;
-      el.querySelector('.ss-intro-k').textContent = 'Battlefront';
+      el.querySelector('.ss-intro-k').textContent = this.screens.label('Mode_Name');
       el.querySelector('.ss-intro-t').textContent = this.mapName();
       el.querySelector('.ss-intro-v').innerHTML = `<b>${esc(S.ours.join(' + ') || 'Allies')}</b><span>vs</span><i>${esc(S.theirs.join(' + ') || 'Enemy')}</i>`;
       el.classList.remove('hidden');
@@ -1436,7 +1427,7 @@ export class SpaceShooter {
           ? sh.E
             ? `Enemy ${sh.E.isStation ? 'station' : 'flagship'}: ${sh.E.name}${enemies ? ` \u00b7 ${enemies} warships` : ''}`
             : 'Enemy forces inbound'
-          : `Objective: destroy the enemy fleet${station ? ' and its space station' : ''}`;
+          : (station && this.screens.label('Objective_Station')) || this.screens.label('Objective');
       sEl.style.animation = 'none';
       void sEl.offsetWidth;
       sEl.style.animation = '';
@@ -1517,7 +1508,7 @@ export class SpaceShooter {
 
   announce(text, tone = 'info', sub = '') {
     const el = this.annEl;
-    if (!el) return;
+    if (!el || !this.screens.shows('Announcements')) return;
     const d = document.createElement('div');
     d.className = tone;
     d.textContent = text;
@@ -1684,7 +1675,18 @@ export class SpaceShooter {
   }
 
   groups() {
-    return GROUPS;
+    return this.screens.sectionsOf(SECTIONS);
+  }
+
+  // What the mode's script says on the HUD and the deploy screen (controlscreens.js).
+  get screens() {
+    return this.world.controlScreens || NO_SCREENS;
+  }
+
+  // Something the script says to everyone, or to the team of one player; the host's page passes it on.
+  announceTo(id, text, tone, detail) {
+    this.net?.announce?.(id, text, tone, detail);
+    if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.announce(text, tone, detail);
   }
 
   openDeploy(keepPointer = false) {
@@ -1713,10 +1715,10 @@ export class SpaceShooter {
     const now = performance.now();
     if (!force && now - this.listAt < 500) return;
     this.listAt = now;
-    const all = (this.cands = this.candidates());
+    const all = (this.cands = this.candidates().filter(craft => this.screens.offers(this.groupOf(craft))));
     if (this.pick && !all.includes(this.pick)) this.pick = null;
     if (!this.pick && all.length) {
-      const order = GROUPS.map(g => g[0]);
+      const order = this.groups().map(g => g[0]);
       const best = [...all].sort((a, b) => {
         const ga = this.groupOf(a) === 'FIGHTER' ? 0 : 1,
           gb = this.groupOf(b) === 'FIGHTER' ? 0 : 1;
@@ -4204,7 +4206,7 @@ export class SpaceShooter {
 
   drawTickets(g) {
     const tk = this.tickets();
-    if (!tk) return;
+    if (!tk || !this.screens.shows('Reinforcements')) return;
     const W = g.canvas.width / (g.getTransform().a || 1),
       cx = W / 2,
       y = 14,
@@ -5669,7 +5671,7 @@ export class SpaceShooter {
 
   drawTargetPanel(g, W, H) {
     const T = this.target;
-    if (!T || T.dead) return;
+    if (!T || T.dead || !this.screens.shows('Target')) return;
     const u = this.me,
       w = 320,
       x = W / 2 - w / 2,
@@ -5700,6 +5702,7 @@ export class SpaceShooter {
   }
 
   drawRadar(g, W, H) {
+    if (!this.screens.shows('Radar')) return;
     const u = this.me,
       R = Math.min(W, H) * 0.12,
       cx = W - R - 28,
@@ -5802,7 +5805,7 @@ export class SpaceShooter {
   drawAbilities(g, W, H) {
     const e = this.ent,
       list = (e && e.abilities) || [];
-    if (!list.length) return;
+    if (!list.length || !this.screens.shows('Abilities')) return;
     const n = Math.min(list.length, this.kind === 'ship' ? 6 : 4),
       R = Math.min(W, H) * 0.12,
       bw = 128,
@@ -5890,7 +5893,8 @@ export class SpaceShooter {
 
   drawFeed(g, W, H, opacity = 1) {
     const now = performance.now();
-    if (!this.help && this.state !== 'dead') keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    if (!this.help && this.state !== 'dead' && this.screens.shows('Controls')) keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    if (!this.screens.shows('Kill_Feed')) return;
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;
@@ -5922,7 +5926,7 @@ export class SpaceShooter {
   // and the match score.
   drawStatus(g, W, H) {
     const u = this.me;
-    if (!u) return;
+    if (!u || !this.screens.shows('Status')) return;
     const S = this.score,
       x = 28,
       w = 290,
@@ -5939,14 +5943,14 @@ export class SpaceShooter {
     meter(g, mx, y + 36, mw, 6, hl, low ? COL.hullLow : COL.hull, 10);
     if (sh >= 0) meter(g, mx, y + 48, mw, 3, sh, COL.shield);
     label(g, sh >= 0 ? `Hull  \u00b7  Shield ${Math.round(sh * 100)}%` : 'Hull', mx, y + 64, { size: 9 });
-    label(g, `Kills ${S.kills}    Assists ${S.assists}    Deaths ${S.deaths}    Score ${S.points}`, x + 16, y + h - 12, { size: 9 });
+    label(g, this.screens.label('Flight_Score', { kills: S.kills, assists: S.assists, deaths: S.deaths, score: S.points }), x + 16, y + h - 12, { size: 9 });
   }
 
   // Bottom right next to the radar, as the land weapon panel: the guns, their charge, secondaries and
   // countermeasures for a fighter; batteries, focus and fire control for a captained ship.
   drawWeapons(g, W, H) {
     const u = this.me;
-    if (!u) return;
+    if (!u || !this.screens.shows('Weapon')) return;
     const R = Math.min(W, H) * 0.12,
       w = 270,
       h = 94,

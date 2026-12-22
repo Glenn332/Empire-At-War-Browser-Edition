@@ -1,3 +1,4 @@
+import { NO_SCREENS, ScreenSender, takeScreens } from './controlscreens.js';
 import { BattlefrontStream } from './battlefrontstream.js';
 import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { mapOrder } from './orbitalorders.js';
@@ -33,6 +34,7 @@ export class ShooterNet {
     this.peers = new Set();
     this.mapReadyAt = new Map();
     this.rosterState = {};
+    this.screens = null;
     this.events = [];
     this.snapAt = 0;
     this.track = new Map();
@@ -140,7 +142,17 @@ export class ShooterNet {
     };
   }
 
+  // What a mode's script puts on the screen goes to every other page (controlscreens.js).
+  showModeHud(elements) {
+    if (this.role === 'host') this.screens?.showHud(this.peers, elements);
+  }
+
+  announce(player, text, tone, detail) {
+    if (this.role === 'host') this.screens?.announce(this.peers, player, text, tone, detail);
+  }
+
   hookHost() {
+    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message));
     const w = this.world,
       spawn = w.spawn;
     w.spawn = (...a) => {
@@ -243,6 +255,7 @@ export class ShooterNet {
       }
       const sky = this.game.shooter?.sky?.space;
       this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.shooter?.craterList() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
+      this.screens.join(from);
       this.peers.add(from);
       this.battle.connect(from);
     }
@@ -451,6 +464,7 @@ export class ShooterNet {
   }
 
   hostStep() {
+    this.screens?.step(this.peers);
     const w = this.world,
       ending = this.game.over && !this.endSent;
     if (!this.peers.size || (w.time < this.snapAt && !ending)) return;
@@ -545,6 +559,7 @@ export class ShooterNet {
 
   clientMessage(m) {
     if (!m || typeof m.k !== 'string') return;
+    if (takeScreens(this.game, this.game.shooter, m)) return;
     if (m.k === 'sh-map-result' && this.mapRequest?.request === m.r) this.mapRequest?.finish(m.result);
     else if (m.k === 'sh-all') this.loadingRoster = this.roster(m);
     else if (m.k === 'sh-you' && this.wantYou && this.wantYou.r === m.r) {

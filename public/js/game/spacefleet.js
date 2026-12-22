@@ -228,6 +228,7 @@ export class SpaceDirector {
     this.navyAt = 0;
     // what the mode's script gives each team before the sides are known (reinforcements.js)
     this.granted = new Map();
+    this.started = new Map();
     this.sides = null;
     this.paced = new WeakSet();
     this.baseTurn = new WeakMap();
@@ -321,6 +322,7 @@ export class SpaceDirector {
   grant(team, amount) {
     if (this.conquest) return;
     this.granted.set(team, Math.max(0, amount));
+    this.started.set(team, Math.max(this.started.get(team) ?? 0, amount));
     const side = this.sides?.get(team);
     if (side) side.tickets = this.granted.get(team);
   }

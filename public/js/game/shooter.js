@@ -39,6 +39,7 @@ import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
 import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 import { NO_RULES } from './forcerules.js';
+import { NO_SCREENS } from './controlscreens.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -130,7 +131,6 @@ const REACH = 1600,
   MARKERS = { fade: 140, names: 220, maxFeed: 5, feedLife: 6, feedNear: 700 },
   COMPASS = { w: 460, h: 30, span: Math.PI * 0.9, font: '600 13px Bahnschrift,"Segoe UI",sans-serif', small: '600 11px Bahnschrift,"Segoe UI",sans-serif' },
   INTRO = { ms: 7000 },
-  LOW_TICKETS = 0.2,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
   INCOME_PER_MIN = 2000,
   BOT_RESPAWN = { delay: 10, perTick: 3 },
@@ -192,13 +192,6 @@ const REACH = 1600,
   FEEL = { roll: 0.07, pitch: 0.07, max: 0.12, sway: 0.035, stride: 40, shake: 0.5, settle: 5 },
   BOOST = { speed: 1.6, fov: 10, roll: 0.75, side: 1.3 },
   WARN = { beep: 0.6 },
-  ROLE_TEXT = {
-    trooper: 'Trooper - rifle and thermal detonators',
-    rocket: 'Rocket trooper - lock-on launcher, strong against vehicles',
-    scout: 'Scout - long rifle with a zoom scope',
-    heavy: 'Heavy - big heat sink for long bursts',
-    hero: 'Hero'
-  },
   ARTY = { reach: 0.97, pad: 6, arc: 40, blast: 20 },
   ARTY_CAM = { perRad: 600, back: 140, backK: 0.3, up: 0.75, ease: 5, blend: 3.5, lift: 0.35, tilt: 0.2 },
   GRENADE = { count: 2, speed: 1.3, radius: 2.2, damage: 4, refill: 6, arc: 28, reach: 0.92 },
@@ -284,16 +277,6 @@ function usePalette(safe) {
   r.setProperty('--sh-friend', PAL.friend);
   r.setProperty('--sh-enemy', PAL.enemy);
 }
-const TIPS = [
-  'Hold a command post to spawn there and to heal and restock.',
-  'Heroes unlock every {points} points - captures and kills both count.',
-  'Troopers can hold the grenade key to see where a thermal detonator lands.',
-  'Rocket troopers lock onto vehicles while aiming down the sights.',
-  'Spawn on a squad leader who is out of combat to join the push.',
-  'Empty friendly vehicles appear on this screen and spawn you in the driver seat.',
-  'Bolts that pass close by suppress soldiers - keep the pressure on.',
-  'Press the view key in a vehicle for the cockpit or gun view.'
-];
 const SOLDIER_ROLES = new Set(['trooper', 'rocket', 'scout', 'heavy']);
 const PAD = { dead: 0.16, look: 2.8, adsLook: 0.5, assist: 0.45, cone: 0.07, trigger: 0.4 };
 
@@ -310,6 +293,7 @@ const SHOOTER_CSS = `
 .sh-dmg.kill { color: #ff5a3c; font-size: calc(19px * var(--eaw-k, 1)); }
 .sh-hit.kill svg { transform: scale(1.2); }
 @keyframes sh-pop { from { transform: scale(1.35); } to { transform: scale(1); } }
+.sh-part-off { display: none !important; }
 .hud-hidden .sh-hud, .hud-hidden .sh-tickets, .hud-hidden .sh-banner, .hud-hidden .sh-hints, .hud-hidden .sh-ann { display: none !important; }
 .sh-banner.show { animation: sh-fade 3.2s linear forwards; }
 @keyframes sh-fade { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
@@ -639,7 +623,8 @@ export class Shooter {
     this.padMove = { f: 0, s: 0, run: false };
     this.carriers = new Map();
     this.tipAt = 0;
-    this.tipN = Math.floor(Math.random() * TIPS.length);
+    this.tipN = Math.floor(Math.random() * 1000);
+    this.screensDrawn = -1;
     this.hinted = false;
     this.postFx = null;
     this.postReady = false;
@@ -705,7 +690,6 @@ export class Shooter {
     this.feed = [];
     this.history = [];
     this.historyAt = 0;
-    this.lowWarned = [];
     this.announces = [];
     this.introAt = 0;
     this.introUntil = 0;
@@ -1233,6 +1217,12 @@ export class Shooter {
     return t === undefined ? 's' + s : t;
   }
 
+  // Something a mode's script says to everyone, or to the team of one side; the host's page passes it on.
+  announceTo(side, text, tone, detail) {
+    this.game.shooterNet?.announce(side, text, tone, detail);
+    if (side === null || side === this.me || this.world.ally(side, this.me)) this.announce(detail ? `${text} - ${detail}` : text, tone);
+  }
+
   // Gives a side's team its tickets, and shows them from now on.
   grantTickets(side, amount) {
     if (this.benchN) return;
@@ -1289,17 +1279,6 @@ export class Shooter {
     }
     for (const e of out) e.label = e.names.join(' / ');
     return out;
-  }
-
-  warnLow() {
-    const w = this.world;
-    for (const e of this.teamTickets()) {
-      const key = 't' + e.team;
-      if (this.lowWarned[key] || e.t > this.ticketStart * LOW_TICKETS) continue;
-      this.lowWarned[key] = true;
-      const ours = w.ally(e.side, this.me) || e.mine;
-      this.announce(ours ? 'Our reinforcements are running low' : 'Enemy reinforcements are running low', ours ? 'bad' : 'good');
-    }
   }
 
   nominalSoldiers(t, depth = 0) {
@@ -1619,6 +1598,7 @@ export class Shooter {
   ticketBar() {
     const e = (this.ticketEl = document.createElement('div'));
     e.className = 'sh-tickets';
+    this.screensDrawn = -1;
     document.body.appendChild(e);
   }
 
@@ -4825,7 +4805,6 @@ export class Shooter {
     if (w.time >= this.historyAt && this.tickets) {
       this.historyAt = w.time + 5;
       this.history.push([w.time, ...this.tickets]);
-      this.warnLow();
     }
     if (w.time >= this.regenAt) {
       this.regenAt = w.time + REGEN.tick;
@@ -4882,7 +4861,6 @@ export class Shooter {
     if (w.time >= this.historyAt && this.tickets) {
       this.historyAt = w.time + 5;
       this.history.push([w.time, ...this.tickets]);
-      this.warnLow();
     }
     this.waves.stepVisuals(dt);
     if (this.state === 'dead' && !this.game.over && w.time >= this.deadAt + DEATH_CAM && this.panel.style.display === 'none' && !this.waves.riding()) this.respawnView();
@@ -7102,6 +7080,33 @@ export class Shooter {
     return this.world.forceRules || NO_RULES;
   }
 
+  // What its script says on the HUD and the deploy screen (controlscreens.js).
+  get screens() {
+    return this.world.controlScreens || NO_SCREENS;
+  }
+
+  // Hides the parts of the HUD the script turned off.
+  showParts() {
+    const { screens } = this;
+    if (this.screensDrawn === screens.version) return;
+    this.screensDrawn = screens.version;
+    const parts = {
+      Reinforcements: [this.ticketEl, this.credit],
+      Status: [this.bars],
+      Weapon: [this.wpn],
+      Abilities: [this.abil],
+      Radar: [this.radar],
+      Compass: [this.compass],
+      Kill_Feed: [this.feedEl],
+      Target: [this.tgtEl],
+      Controls: [this.controlsTip],
+      Announcements: [this.annEl]
+    };
+    for (const [part, nodes] of Object.entries(parts)) for (const node of nodes) node?.classList.toggle('sh-part-off', !screens.shows(part));
+    this.listKey = '';
+    this.tipAt = 0;
+  }
+
   // The score at which the player can take the next hero.
   get heroAt() {
     return this.heroFrom + this.rules.hero.points;
@@ -7114,7 +7119,8 @@ export class Shooter {
   sayHeroUnlocked() {
     if (this.heroSaid || !this.rules.hero.points || !this.heroUnlocked()) return;
     this.heroSaid = true;
-    this.announce('Hero unlocked - choose one at your next deploy', 'good');
+    const text = this.screens.label('Hero_Unlocked');
+    if (text) this.announce(text, 'good');
   }
 
   spendHeroUnlock() {
@@ -7123,9 +7129,7 @@ export class Shooter {
   }
 
   tipText() {
-    const { points } = this.rules.hero;
-    if (!points && TIPS[this.tipN].includes('{points}')) this.tipN = (this.tipN + 1) % TIPS.length;
-    return 'Tip: ' + TIPS[this.tipN].replace('{points}', points);
+    return this.screens.tip(this.tipN, this.rules.hero.points);
   }
 
   heroUsed() {
@@ -7361,8 +7365,9 @@ export class Shooter {
       this.introAt = now;
       this.introUntil = now + INTRO.ms;
       const name = (db.t(this.game.map?.textId) || this.game.map?.planet || 'Battle').replace(/^.*?[-\u2013:]\s*/, '');
-      this.introEl.innerHTML = '<div class="sh-intro-t"></div><div class="sh-intro-s">Conquest - capture and hold the command posts</div><div class="sh-intro-c"></div><div class="sh-intro-k">Press any key to skip</div>';
+      this.introEl.innerHTML = '<div class="sh-intro-t"></div><div class="sh-intro-s"></div><div class="sh-intro-c"></div><div class="sh-intro-k">Press any key to skip</div>';
       this.introEl.querySelector('.sh-intro-t').textContent = name;
+      this.introEl.querySelector('.sh-intro-s').textContent = this.screens.label('Objective');
       this.introEl.style.display = 'flex';
       this.panel.style.display = 'none';
     }
@@ -7930,8 +7935,8 @@ export class Shooter {
   }
 
   cards() {
-    const cls = this.classes();
-    return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
+    const cards = { SOLDIER: this.classes(), VEHICLE: this.rides(), HERO: [...this.heroCards(), ...this.reserveHeroCards()] };
+    return this.screens.sectionsOf(['Soldier', 'Vehicle', 'Hero']).flatMap(([section]) => cards[section]);
   }
 
   // whether the space battle is a start at all (offered from the first deploy screen on, waiting while it loads)
@@ -9830,9 +9835,9 @@ export class Shooter {
       <div class="sh-frame sh-panel">
         <div class="sh-head"><div class="sh-title">Deploy</div><div class="sh-sub"></div></div>
         <div class="sh-body">
-          <div class="sh-mapbox"><div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint">Click a reinforcement point you hold to spawn there</div></div>
+          <div class="sh-mapbox"><div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint"></div></div>
           <div class="sh-side">
-            <div class="sh-label">Soldier</div>
+            <div class="sh-label sh-list-title"></div>
             <div class="sh-cards"></div>
             <div class="sh-detail">
               <div class="sh-portrait"></div>
@@ -9846,6 +9851,8 @@ export class Shooter {
     const q = s => this.panel.querySelector(s);
     this.title = q('.sh-title');
     this.sub = q('.sh-sub');
+    this.cardsTitle = q('.sh-list-title');
+    this.mapHint = q('.sh-maphint');
     this.list = q('.sh-cards');
     this.mapCv = q('.sh-map');
     this.portrait = q('.sh-portrait');
@@ -10106,18 +10113,23 @@ export class Shooter {
     }
     if (!force && now < (this.panelAt || 0)) return;
     this.panelAt = now + 400;
+    this.showParts();
     const w = this.world,
       g = this.game,
       cls = this.cards(),
       pts = this.spawnSpots(),
-      heroOk = this.heroUnlocked();
+      heroOk = this.heroUnlocked(),
+      { screens } = this;
     if (!this.pick || !cls.some(c => c.unit === this.pick.unit && c.vehicle === this.pick.vehicle)) this.pick = cls[0] || null;
     else this.pick = cls.find(c => c.unit === this.pick.unit && c.vehicle === this.pick.vehicle);
     if (!this.from || !pts.includes(this.from)) this.from = pts[0] || null;
     const key = cls.map(c => c.unit.name + c.cost + (c.vehicle ? 'v' : '')).join() + '|' + this.pick?.unit.name + '|' + heroOk;
     if (key !== this.listKey) {
       this.listKey = key;
-      this.title.textContent = this.state === 'dead' ? (this.killerName ? `Killed by ${this.killerName}` : 'You were killed') : 'Deploy';
+      this.title.textContent = this.state === 'dead' ? (this.killerName ? screens.label('Killed_By', { name: this.killerName }) : screens.label('Killed')) : screens.label('Title');
+      this.cardsTitle.textContent = screens.label('Cards');
+      // with a battle overhead the two maps have hints of their own (orbitmaps.js)
+      if (!this.link) this.mapHint.textContent = screens.label('Map_Hint');
       this.list.textContent = '';
       // Soldiers of one company (a platoon split into its soldiers) sit under its name.
       const mates = c => (c.hero || c.heroSpawn || c.vehicle ? 1 : cls.filter(x => x.company === c.company && !x.hero && !x.heroSpawn && !x.vehicle).length);
@@ -10137,7 +10149,7 @@ export class Shooter {
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
         b.querySelector('.sh-cname').textContent = this.cardLabel(c, cls);
-        b.querySelector('.sh-cost').textContent = heroic ? (heroOk ? 'Hero' : `${this.heroAt} points`) : c.vehicle ? 'Vehicle' : this.tickets ? 'Free' : `${c.cost} credits`;
+        b.querySelector('.sh-cost').textContent = heroic ? (heroOk ? 'Hero' : screens.label('Hero_Cost', { points: this.heroAt })) : c.vehicle ? 'Vehicle' : this.tickets ? screens.label('Free') : `${c.cost} credits`;
         b.onclick = () => {
           this.pick = c;
           this.refreshDeploy(true);
@@ -10150,12 +10162,12 @@ export class Shooter {
         this.portrait.style.backgroundImage = icon ? `url('${icon}')` : 'none';
         this.dname.textContent = this.cardLabel(c, cls);
         this.dkind.textContent = c.hero
-          ? 'Hero - takes over the hero where it stands, health drains over time and kills restore it'
+          ? screens.describe('Hero_In_Field', 'Hero')
           : c.heroSpawn
-            ? 'Hero - health drains over time and kills restore it'
+            ? screens.describe('Hero')
             : c.vehicle
-              ? 'Vehicle - spawn in the driver seat'
-              : ROLE_TEXT[this.roleOf(c, cls)] || 'Infantry';
+              ? screens.describe('Vehicle')
+              : screens.describe(this.roleOf(c, cls), 'Soldier');
         const all = cls.map(x => this.statsOf(x)),
           mine = this.statsOf(c),
           rows = [
@@ -10179,13 +10191,13 @@ export class Shooter {
     const left = Math.ceil(this.readyAt - w.time),
       money = Math.floor(w.credits[this.me]);
     const out = this.tickets && this.tickets[this.me] <= 0;
-    this.sub.textContent = `${g.factions[this.me]}${this.tickets ? `  -  ${this.tickets[this.me]} tickets` : `  -  ${money} credits`}`;
+    this.sub.textContent = `${g.factions[this.me]}${this.tickets ? `  -  ${screens.label('Amount', { amount: this.tickets[this.me] })}` : `  -  ${money} credits`}`;
     const pc = this.pick,
       locked = !!pc && (pc.hero || pc.heroSpawn) && !heroOk,
       free = !!pc && (pc.hero || pc.vehicle);
     if (now >= this.tipAt) {
       this.tipAt = now + 7000;
-      this.tipN = (this.tipN + 1) % TIPS.length;
+      this.tipN++;
       if (this.tipEl) this.tipEl.textContent = this.tipText();
     }
     if (!this.tipEl && this.go && this.go.parentElement) {
@@ -10239,9 +10251,9 @@ export class Shooter {
       : w.planetary?.cutOff(this.me) && !free
       ? 'Orbit lost · No reinforcements. Use M to take over a surviving unit.'
       : out
-      ? 'No tickets left'
+      ? screens.label('No_Reinforcements')
       : locked
-        ? `Hero unlocks at ${this.heroAt} points - you have ${this.matchScore}`
+        ? screens.label('Hero_Locked', { points: this.heroAt, score: this.matchScore })
       : pc?.aiOnly
         ? 'This hero cannot be played on foot - send them in as AI'
       : left > 0
@@ -10252,7 +10264,7 @@ export class Shooter {
             ? 'Hold a reinforcement point to spawn'
             : this.from?.squad && !free
               ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
-              : 'Press Enter or Deploy';
+              : screens.label('Ready');
     this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free) || (!this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
 
@@ -10280,8 +10292,9 @@ export class Shooter {
     const sh = u.maxShield > 0;
     this.shBar.parentElement.style.display = sh ? 'block' : 'none';
     if (sh) this.shBar.style.width = `${Math.max(0, Math.min(1, u.shield / u.maxShield)) * 100}%`;
-    this.score.textContent = `Kills ${this.kills}     Deaths ${this.deaths}     Score ${this.matchScore}`;
-    this.credit.textContent = this.tickets ? `Tickets ${this.tickets[this.me]}` : `Credits ${Math.floor(this.world.credits[this.me])}`;
+    this.showParts();
+    this.score.textContent = this.screens.label('Score', { kills: this.kills, deaths: this.deaths, score: this.matchScore });
+    this.credit.textContent = this.tickets ? `${this.screens.label('Reinforcements')} ${this.tickets[this.me]}` : `Credits ${Math.floor(this.world.credits[this.me])}`;
     {
       const hit = Math.max(this.hitUntil, this.killUntil, this.headUntil);
       if (hit !== this.markShown && now < hit) {
@@ -10848,7 +10861,7 @@ export class Shooter {
       rows.push([String(g.factions[s] || 'Side ' + s), foot, cars, this.losses[s] || 0, pts, s === this.me]);
     }
     const lines = [];
-    if (this.tickets) lines.push('Tickets: ' + this.teamTickets().map(e => `${e.label} ${e.t}`).join('   '));
+    if (this.tickets) lines.push(this.screens.label('Reinforcements') + ': ' + this.teamTickets().map(e => `${e.label} ${e.t}`).join('   '));
     lines.push(`You: ${this.kills} kills   ${this.stats.heads} headshots   ${this.stats.vehicles} vehicles   ${this.deaths} deaths`);
     const players = this.playerTable(),
       key = JSON.stringify([rows, lines, players]);

@@ -69,5 +69,6 @@ function Land_Update()
 		Next_Drain = now + DRAIN_EVERY
 		Drain(teams)
 	end
+	Warn_Low(teams)
 	Last_Stand(teams, now)
 end

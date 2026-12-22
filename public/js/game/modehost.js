@@ -2,6 +2,7 @@
 // A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
 // It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
 // short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
+import { controlHudFunctions, deployObject, screensOf } from './controlscreens.js';
 import { editorObjects } from './editorscript.js';
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, settingsOf } from './gamemodes.js';
@@ -256,7 +257,10 @@ export class ModeHost {
     const { game } = this.scripts;
     if (this.hudChanged) {
       this.hudChanged = false;
-      game.modeHud?.(this.running.flatMap(inst => [...inst.hud.values()]));
+      const elements = this.running.flatMap(inst => [...inst.hud.values()]),
+        screens = screensOf(this.scripts);
+      if (screens) screens.hud = elements;
+      game.modeHud?.(elements);
     }
     if (!this.screensChanged.size) return;
     const changed = [...this.screensChanged.values()];
@@ -341,6 +345,7 @@ export class ModeHost {
         if (inst.hud.size) this.hudChanged = true;
         inst.hud.clear();
       },
+      ...(inst.mode.control ? controlHudFunctions(scripts) : {}),
       __missing: scripts.absent('HUD')
     };
     const Screen = {
@@ -353,7 +358,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {

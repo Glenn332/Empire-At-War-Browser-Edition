@@ -2,19 +2,22 @@
 --
 -- The game runs the units, the controls and the drawing. This script holds the rules of the reinforcements: how many a
 -- team starts with, what costs them and when a team is beaten. Land and space have rules of their own, and so have
--- the choice of units (Battlefront_Units) and the orders of the AI (Battlefront_Squads, Battlefront_Fleet).
+-- the choice of units (Battlefront_Units), the orders of the AI (Battlefront_Squads, Battlefront_Fleet) and the words
+-- on the screen (Battlefront_Screens).
 
 require("Modes/Battlefront_Land")
 require("Modes/Battlefront_Space")
 require("Modes/Battlefront_Units")
 require("Modes/Battlefront_Squads")
 require("Modes/Battlefront_Fleet")
+require("Modes/Battlefront_Screens")
 
 function Definitions()
 	ServiceRate = 1
 	Next_Drain = 0
 	Out_Since = {}
 	Plans = {}
+	Warned = {}
 end
 
 -- One player of every team that is still in the battle. A team shares its reinforcements.
@@ -38,6 +41,7 @@ function On_Mode_Start()
 		Reinforcements.Set(player, tickets)
 	end
 	Set_Hero_Rules()
+	Set_Screens()
 	if Mode.Is_Conquest() then
 		-- Here the numbers come from the companies and ships that were sent.
 		Reinforcements.Set_Lives_Per_Soldier(Mode.Get_Setting("Conquest_Tickets") / 10)

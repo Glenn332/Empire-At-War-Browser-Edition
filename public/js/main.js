@@ -64,6 +64,7 @@ import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant 
 import { openInstantBattle } from './game/instantmenu.js';
 import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
 import { ForceRules } from './game/forcerules.js';
+import { ControlScreens } from './game/controlscreens.js';
 import { gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -502,6 +503,7 @@ class Game {
       carrierFighters: this.setup.carrierFighters
     }));
     world.forceRules = forceRules;
+    if (spaceShooter) world.controlScreens = new ControlScreens();
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -1937,6 +1939,7 @@ class Game {
   }
 
   modeHud(elements) {
+    this.spaceShooter?.net?.showModeHud(elements);
     showModeHud(this, elements);
   }
   modeScreen(mode, id, data) {

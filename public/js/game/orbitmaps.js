@@ -216,7 +216,7 @@ export class OrbitMaps {
         tickets = document.createElement('div');
       tickets.className = 'sh-tickets';
       tickets.setAttribute('role', 'group');
-      tickets.setAttribute('aria-label', title + ' tickets');
+      tickets.setAttribute('aria-label', title + ' ' + this.shooter.screens.label('Reinforcements').toLowerCase());
       column.append(label(document, title), tickets, canvas);
       row.append(column);
       return tickets;

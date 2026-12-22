@@ -7,6 +7,7 @@
 const landReserves = shooter => ({
   // a benchmark is fought without end
   get: player => (shooter.benchN ? Infinity : (shooter.tickets?.[player.id] ?? 0)),
+  start: () => (shooter.tickets ? shooter.ticketStart : 0),
   set: (player, amount) => shooter.grantTickets(player.id, amount),
   take: (player, amount) => shooter.spend(player.id, amount, shooter.casualty),
   closed: player => !!shooter.world.planetary?.cutOff(player.id),
@@ -24,6 +25,7 @@ const landReserves = shooter => ({
 // In space they belong to the fleet director (spacefleet.js). In a conquest they are the ships and craft left.
 const spaceReserves = director => ({
   get: player => director.reserve(player.team),
+  start: player => director.started.get(player.team) ?? 0,
   set: (player, amount) => director.grant(player.team, amount),
   take: (player, amount) => director.grant(player.team, director.reserve(player.team) - amount),
   closed: () => false,
@@ -60,6 +62,8 @@ export function reinforcementsObject(scripts) {
     __wrap: true,
     __name: 'Reinforcements',
     Get: player => reserves().get(playerOf(player)),
+    // the most a team has had, to tell when it runs low
+    Get_Start: player => reserves().start(playerOf(player)),
     Set: (player, amount) => reserves().set(playerOf(player), amountOf(amount)),
     Take: (player, amount) => reserves().take(playerOf(player), amountOf(amount)),
     Are_Cut_Off: player => reserves().closed(playerOf(player)),

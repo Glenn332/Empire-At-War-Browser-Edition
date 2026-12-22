@@ -28,6 +28,7 @@ import { ChaseView } from './chaseview.js';
 import { OrbitalRTS } from './orbitalrts.js';
 import { orbitalWanted, standaloneSpace } from './orbitlink.js';
 import { ForceRules } from './forcerules.js';
+import { ControlScreens } from './controlscreens.js';
 import { withControlRules, withFrontRules } from './gamemodes.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
@@ -1019,6 +1020,7 @@ export class LandGame {
         if (tickets > 0) setup.modes = setup.modes.map(mode => ({ ...mode, settings: { ...mode.settings, Land_Tickets: tickets } }));
       }
       world.forceRules = await ForceRules.of(setup);
+      world.controlScreens = new ControlScreens();
       world.shooter = this.shooter = new Shooter(this);
     }
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);
@@ -3795,6 +3797,7 @@ export class LandGame {
   }
 
   modeHud(elements) {
+    this.shooterNet?.showModeHud(elements);
     showModeHud(this, elements);
   }
   modeScreen(mode, id, data) {

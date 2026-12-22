@@ -1786,7 +1786,7 @@ body:not(.original-hud) .heroframe {
   cursor: none;
   --cursor-hidden: 1;
 }
-.shooter-on #hud > *:not(#bench),
+.shooter-on #hud > *:not(#bench):not(.mode-hud),
 .shooter-on #buildTag,
 .shooter-on .objective-panel {
   display: none !important;
