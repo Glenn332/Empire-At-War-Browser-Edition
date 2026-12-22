@@ -29,6 +29,7 @@ import { OrbitalRTS } from './orbitalrts.js';
 import { orbitalWanted, standaloneSpace } from './orbitlink.js';
 import { ForceRules } from './forcerules.js';
 import { ControlScreens } from './controlscreens.js';
+import { ControlRules } from './controlrules.js';
 import { withControlRules, withFrontRules } from './gamemodes.js';
 import { Shooter, shooterWanted } from './shooter.js';
 import { ShooterNet } from './shooternet.js';
@@ -1021,6 +1022,7 @@ export class LandGame {
       }
       world.forceRules = await ForceRules.of(setup);
       world.controlScreens = new ControlScreens();
+      world.controlRules = new ControlRules();
       world.shooter = this.shooter = new Shooter(this);
     }
     world.autofireSides = new Set(!setup.net && !this.observer && this.me >= 0 && globalThis.autofireDefault ? [this.me] : []);

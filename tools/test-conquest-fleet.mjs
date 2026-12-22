@@ -16,6 +16,7 @@ const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { ForceRules } = await import('../public/js/game/forcerules.js');
 const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { ConquestFleet, SpaceDirector } = await import('../public/js/game/spacefleet.js');
 const { placeCampaignBattle, battleResult, splitForCap } = await import('../public/js/game/campaignbattle.js');
 const { World, Team, Player, modelsForType } = await import('../public/js/game/sim.js');
@@ -41,6 +42,7 @@ function makeWorld() {
   battle.conquestFleet = new ConquestFleet(battle);
   battle.forceRules = rules;
   battle.controlScreens = new ControlScreens();
+  battle.controlRules = new ControlRules();
   return battle;
 }
 

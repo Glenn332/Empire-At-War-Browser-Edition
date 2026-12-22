@@ -3,6 +3,8 @@
 // battle draws it all and only reads this, so a frame costs no Lua (the Lua objects Deploy and HUD). Only the host of a
 // multiplayer battle runs the script; the other pages get the same rows over the network.
 
+import { NO_CONTROL } from './controlrules.js';
+
 // Every label and what it says when no script sets it. A value in braces is filled in by the battle.
 const DEPLOY_LABELS = {
   Title: 'Deploy',
@@ -178,17 +180,24 @@ const MARK_KINDS = new Set(['text', 'bar', 'marker']);
 // Sends what a script put on the screen from the host's page to the other players: everything to one who joins, then
 // only what changes. The announcements of a battle go out one by one.
 export class ScreenSender {
-  constructor(screens, send) {
+  // rules: what the script says about playing the units (controlrules.js), sent the same way
+  constructor(screens, send, rules = NO_CONTROL) {
     this.screens = screens;
+    this.rules = rules;
     this.send = send;
     this.version = screens.version;
+    this.rulesVersion = rules.version;
   }
 
   join(peer) {
-    this.send(peer, { k: 'mode-ui', ui: this.screens.netRows(), hud: this.screens.hud });
+    this.send(peer, { k: 'mode-ui', ui: this.screens.netRows(), play: this.rules.netRows(), hud: this.screens.hud });
   }
 
   step(peers) {
+    if (this.rulesVersion !== this.rules.version) {
+      this.rulesVersion = this.rules.version;
+      for (const peer of peers) this.send(peer, { k: 'mode-ui', play: this.rules.netRows() });
+    }
     if (this.version === this.screens.version) return;
     this.version = this.screens.version;
     for (const peer of peers) this.send(peer, { k: 'mode-ui', ui: this.screens.netRows() });
@@ -207,6 +216,7 @@ export class ScreenSender {
 export function takeScreens(game, page, message) {
   if (message.k === 'mode-ui') {
     if (message.ui) game.world.controlScreens?.takeNet(message.ui);
+    if (message.play) game.world.controlRules?.takeNet(message.play);
     if (Array.isArray(message.hud)) game.modeHud(message.hud.filter(element => element && MARK_KINDS.has(element.kind)));
     return true;
   }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SpaceShooter, FIGHTER } from './spaceshooter.js';
+import { controlRulesOf } from './controlrules.js';
 
 // Orbital Battlefront: the fighter flown down from the space battle keeps its Space Battlefront cockpit over the
 // battlefield. The same HUD (reticle, lead pip, target bracket and panel, gauges, radar, power, weapons, warnings,
@@ -372,6 +373,14 @@ export class OrbitCockpit {
     return this.shooter.screens;
   }
 
+  get controlRules() {
+    return controlRulesOf(this.shooter.world);
+  }
+
+  get control() {
+    return this.controlRules.values;
+  }
+
   tickets() {
     const all = this.shooter.tickets ? this.shooter.teamTickets() : null;
     if (!all || !all.length) return null;
@@ -554,7 +563,7 @@ export class OrbitCockpit {
       this.tone('empty');
       return;
     }
-    this.cm = CM.every;
+    this.cm = this.control.Countermeasure_Delay;
     let n = 0;
     for (const s of this.shooter.world.shots)
       if (s.target === this.v) {

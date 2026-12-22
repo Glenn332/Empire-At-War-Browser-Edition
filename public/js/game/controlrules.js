@@ -1,0 +1,179 @@
+// How a battle fought as one of the units plays for the people in it: how long they wait after a loss, how hard they
+// hit, how they heal, what their weapons and craft can do, what earns points and what they may take over. The mode's
+// script sets it (the Lua object Control) and the battle only reads the finished values, so a frame costs no Lua. Only
+// the host of a multiplayer battle runs the script; the other pages get the same rows over the network.
+
+// Every rule as [what holds when no script sets it, least, most]. Times are seconds, shares are of 1.
+const RULES = {
+  Respawn_Delay: [5, 0, 600],
+  // land: a share or factor of what the unit's own data gives, and the hits it takes to kill
+  Player_Damage: [1.15, 0, 20],
+  Headshot_Damage: [1.5, 1, 20],
+  Soldier_Hits: [10, 1, 1000],
+  Melee_Hits: [3, 1, 1000],
+  Vehicle_Hits: [4, 1, 1000],
+  Heal_Delay: [5, 0, 600],
+  Heal_Rate: [0.05, 0, 1],
+  Post_Heal_Rate: [0.12, 0, 1],
+  Fire_Time: [3.5, 0.5, 60],
+  Cooling: [0.55, 0.05, 10],
+  Rockets: [6, 1, 99],
+  Rocket_Reload: [3, 0.1, 60],
+  Rocket_Refill: [2.5, 0.1, 60],
+  Grenades: [2, 0, 99],
+  Grenade_Refill: [6, 0.1, 600],
+  // the host lets another player's unit move at most four times its speed
+  Sprint_Speed: [1.7, 1, 3],
+  Aim_Speed: [0.55, 0.1, 1.5],
+  Hip_Speed: [0.9, 0.1, 1.5],
+  Dodge_Delay: [1.4, 0.4, 60],
+  // space
+  Fighter_Damage_Taken: [0.45, 0, 20],
+  Ship_Damage_Taken: [0.7, 0, 20],
+  Dogfight_Damage_Taken: [2, 0, 20],
+  Boost_Speed: [1.75, 1, 3],
+  Boost_Drain: [0.34, 0, 10],
+  Boost_Refill: [0.13, 0, 10],
+  Countermeasure_Delay: [16, 0, 600],
+  Volley_Delay: [22, 2, 600],
+  Leave_Area_Time: [10, 1, 600]
+};
+const POINTS = {
+  Soldier: 100, Vehicle: 250, Capture: 200,
+  Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800
+};
+// What a person can take over: units picked on the map, the driver's seat and the guns of a vehicle or ship, a building
+// to fire from, and craft and warships in space.
+const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship'];
+export const MOST_POINTS = 10000;
+
+const DEFAULTS = Object.fromEntries(Object.entries(RULES).map(([name, [value]]) => [name, value]));
+
+const nameIn = (names, name, what) => {
+  const found = names.find(known => known.toLowerCase() === String(name).toLowerCase());
+  if (!found) throw new Error(`${name} is no ${what} (${names.join(', ')})`);
+  return found;
+};
+const within = (value, least, most) => Math.min(most, Math.max(least, value));
+const numberFor = (name, value) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${name} needs a number`);
+  return value;
+};
+
+export class ControlRules {
+  constructor() {
+    this.values = DEFAULTS;
+    this.points = POINTS;
+    this.closed = new Set();
+    // grows with every change, for the host's page that sends it on
+    this.version = 0;
+  }
+
+  get(name) {
+    return this.values[nameIn(Object.keys(RULES), name, 'rule')];
+  }
+
+  set(name, value) {
+    const known = nameIn(Object.keys(RULES), name, 'rule'),
+      [, least, most] = RULES[known],
+      kept = within(numberFor(known, value), least, most);
+    if (this.values[known] === kept) return;
+    this.values = { ...this.values, [known]: kept };
+    this.version++;
+  }
+
+  setPoints(kind, points) {
+    const known = nameIn(Object.keys(POINTS), kind, 'kind that gives points'),
+      kept = Math.round(within(numberFor(known, points), 0, MOST_POINTS));
+    if (this.points[known] === kept) return;
+    this.points = { ...this.points, [known]: kept };
+    this.version++;
+  }
+
+  // The points of a craft or warship by the size class of the battle.
+  pointsOfClass(sizeClass) {
+    const name = String(sizeClass || '');
+    return this.points[name.charAt(0) + name.slice(1).toLowerCase()] ?? this.points.Fighter;
+  }
+
+  allows(seat) {
+    return !this.closed.has(seat);
+  }
+
+  allow(seat, on) {
+    const known = nameIn(SEATS, seat, 'thing to take over');
+    if (this.allows(known) === on) return;
+    const closed = new Set(this.closed);
+    if (on) closed.delete(known);
+    else closed.add(known);
+    this.closed = closed;
+    this.version++;
+  }
+
+  // Whether a person may fly this squadron, warship, gunner seat or the next craft of a hangar.
+  allowsCraft(craft) {
+    if (craft.isSeat) return this.allows('Gunner');
+    return this.allows(craft.isHangar || craft.isSquad || craft.isFighter ? 'Fighter' : 'Warship');
+  }
+
+  // Whether a person may take this land unit over from the map.
+  allowsUnit(unit) {
+    return this.allows('Take_Over') && (!unit.squad?.crew || this.allows('Vehicle'));
+  }
+
+  netRows() {
+    return { V: this.values, P: this.points, X: [...this.closed] };
+  }
+
+  takeNet(rows) {
+    if (!rows || typeof rows !== 'object') return;
+    const numbers = (known, from, limitsOf) =>
+      Object.fromEntries(Object.entries(known).map(([name, value]) => [name, Number.isFinite(from?.[name]) ? within(from[name], ...limitsOf(name)) : value]));
+    this.values = numbers(DEFAULTS, rows.V, name => RULES[name].slice(1));
+    this.points = numbers(POINTS, rows.P, () => [0, MOST_POINTS]);
+    this.closed = new Set(Array.isArray(rows.X) ? rows.X.filter(seat => SEATS.includes(seat)) : []);
+    this.version++;
+  }
+}
+
+export const NO_CONTROL = new ControlRules();
+
+export const controlRulesOf = world => world?.controlRules || NO_CONTROL;
+
+// The units people play right now, as [unit or squadron, its owner's player index]; on land the vehicle they drive.
+function played({ land, game }) {
+  if (land) {
+    const { shooter } = game,
+      people = [...(shooter?.body ? [[shooter.body, shooter.rideQ]] : []), ...[...(shooter?.remotes?.values() || [])].map(unit => [unit, unit.remote?.ride])];
+    return people.filter(([unit]) => !unit.dead).map(([unit, ride]) => [ride || unit.squad || unit, unit.side]);
+  }
+  const { spaceShooter } = game,
+    craft = [spaceShooter?.ent, ...[...(spaceShooter?.net?.remote?.values() || [])].map(pilot => pilot.ent)];
+  return craft.filter(entity => entity && !entity.dead).map(entity => [entity, entity.player.id]);
+}
+
+// The Lua object Control, for a mode with <Direct_Control>.
+export function controlObject(scripts) {
+  const rules = () => {
+    const found = (scripts.land ? scripts.world.w : scripts.world).controlRules;
+    if (!found) throw new Error('Control needs a battle with Direct_Control');
+    return found;
+  };
+  return {
+    __wrap: true,
+    __name: 'Control',
+    Get_Rule: name => rules().get(name),
+    Set_Rule: (name, value) => rules().set(name, value),
+    // what a kill of this kind earns, or Capture for a command post
+    Get_Points: kind => rules().points[nameIn(Object.keys(POINTS), kind, 'kind that gives points')],
+    Set_Points: (kind, points) => rules().setPoints(kind, points),
+    // whether people may take over such a seat or unit
+    Allow: (seat, on) => rules().allow(seat, on !== false),
+    // the units people play now, of one player or of all
+    Get_Units: player =>
+      played(scripts)
+        .filter(([, owner]) => !player?.__player || player.__player.id === owner)
+        .map(([entity]) => scripts.wrap(entity)),
+    __missing: scripts.absent('Control')
+  };
+}

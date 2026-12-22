@@ -152,7 +152,7 @@ export class ShooterNet {
   }
 
   hookHost() {
-    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message));
+    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message), this.world.controlRules);
     const w = this.world,
       spawn = w.spawn;
     w.spawn = (...a) => {
@@ -264,7 +264,7 @@ export class ShooterNet {
   async deployFor(from, m) {
     const sh = this.game.shooter;
     const notify = info => this.session.send(from, { k: 'sh-q', r: m.r, ...info });
-    const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
+    const u = sh && (!m.v || sh.mayTake('Vehicle')) ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
     if (u) sh.names.set(u, this.peerName(from));
     this.session.send(from, { k: 'sh-you', id: u ? this.idOf(u) : 0, r: m.r });
   }

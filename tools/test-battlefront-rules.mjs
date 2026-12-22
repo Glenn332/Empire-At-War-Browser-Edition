@@ -16,6 +16,7 @@ const { controlModes, withControlRules } = await import('../public/js/game/gamem
 const { Shooter } = await import('../public/js/game/shooter.js');
 const { ForceRules } = await import('../public/js/game/forcerules.js');
 const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { SpaceDirector } = await import('../public/js/game/spacefleet.js');
 
 const type = { name: 'Trooper', str: () => '', has: () => false };
@@ -38,7 +39,7 @@ async function start(game, id, settings) {
 
 async function land({ teams = [0, 1], settings, id = 'BATTLEFRONT', campaign, cutOff = () => false } = {}) {
   const sidePlayers = playersOf(teams);
-  const w = { time: 0, team: teams, units: [], transports: [], points: [], beaten: new Set(), sidePlayers, ally: (a, b) => teams[a] === teams[b], planetary: { cutOff }, forceRules: new ForceRules(), controlScreens: new ControlScreens() };
+  const w = { time: 0, team: teams, units: [], transports: [], points: [], beaten: new Set(), sidePlayers, ally: (a, b) => teams[a] === teams[b], planetary: { cutOff }, forceRules: new ForceRules(), controlScreens: new ControlScreens(), controlRules: new ControlRules() };
   const shooter = Object.assign(Object.create(Shooter.prototype), {
     world: w, tickets: null, ticketStart: 1, casualty: null, companyLives: 0, finalStand: false, spawningN: [], conquest: null, ticketBar() {}, announce() {}
   });
@@ -164,7 +165,7 @@ for (const closed of [false, true]) {
 async function space(campaign) {
   const players = playersOf([0, 1]);
   const world = {
-    time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], forceRules: new ForceRules(), controlScreens: new ControlScreens(), onEvent() {},
+    time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], forceRules: new ForceRules(), controlScreens: new ControlScreens(), controlRules: new ControlRules(), onEvent() {},
     checkVictory(team) { team.defeated = true; this.winner = this.teams.find(other => !other.defeated); }
   };
   const game = { world, map: {}, setup: { campaign }, human: players[0], ais: [] };

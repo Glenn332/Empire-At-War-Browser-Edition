@@ -4,6 +4,7 @@
 // craft of their own: the client moves it at once on its own page (the flight model is the shooter's own) and sends
 // where it is and what it fires; the host puts the craft there, launches its shots and deals all the damage.
 import { ScreenSender, takeScreens, NO_SCREENS } from './controlscreens.js';
+import { controlRulesOf } from './controlrules.js';
 import { BoardingNet } from './boardingnet.js';
 import { db } from '../gamedata.js';
 import { NetSession, cleanName } from '../net.js';
@@ -210,6 +211,10 @@ class RemotePilot {
     this.sys = this.me.maxShield > 0 ? 3 : 2;
     this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
     this.status = null;
+  }
+
+  get control() {
+    return controlRulesOf(this.world).values;
   }
 
   // what the shooter says and plays is for the player's own page
@@ -437,7 +442,7 @@ export class SpaceNet {
   }
 
   hookHost() {
-    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message));
+    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message), this.world.controlRules);
     const w = this.world,
       ev = this.events,
       sp = this.spawns;
@@ -585,7 +590,7 @@ export class SpaceNet {
         p = this.playerOf(from);
       const R = this.remote.get(from),
         mine = !!(R && e && R.ent === e),
-        ok = mine || !!(e && u && !u.dead && !e.pilot && e.player.team === p.team);
+        ok = mine || !!(e && u && !u.dead && !e.pilot && e.player.team === p.team && controlRulesOf(w).allowsCraft(e));
       if (ok && !mine) this.take(from, e);
       S.send(from, { k: 'ss-took', id: m.id, ok });
     } else if (m.k === 'ss-free') this.free(from);
@@ -682,7 +687,7 @@ export class SpaceNet {
     }
     const ship = this.find(+m.id),
       key = String(m.key || ''),
-      ok = !!(ship && !ship.dead && ship.player && ship.player.team === this.playerOf(peer).team && board.take(ship, key, peer, this.peerName(peer)));
+      ok = !!(controlRulesOf(this.world).allows('Gunner') && ship && !ship.dead && ship.player && ship.player.team === this.playerOf(peer).team && board.take(ship, key, peer, this.peerName(peer)));
     this.session.send(peer, { k: 'ss-gunok', id: +m.id, key, ok });
   }
 

@@ -22,7 +22,7 @@ local SPACE_TIPS = {
 	"as a captain, Shift with A or D rolls the ship to bring other batteries to bear.",
 	"as a captain, V fires every weapon that bears at once.",
 	"G sends your wingmen or nearby ships after your target.",
-	"leaving the battle area starts a 10 second countdown."
+	"leaving the battle area starts a {seconds} second countdown."
 }
 
 -- The kinds of cards in their order on the screen, each with its heading. The land screen shows no headings.
@@ -64,6 +64,9 @@ local function Set_Space_Screens()
 	Deploy.Set_Label("Map_Hint", "Click one of your ships on the map, or pick a craft on the right")
 	Deploy.Set_Label("Ready", "Press Enter or Launch")
 	Deploy.Set_Label("Empty", "None of your ships is ready.\nMore launch from your station and arrive by hyperspace - one will be ready soon.")
+	-- the last tip names the time a pilot has to turn back (Battlefront_Control)
+	local last = table.getn(SPACE_TIPS)
+	SPACE_TIPS[last] = string.gsub(SPACE_TIPS[last], "{seconds}", string.format("%d", Control.Get_Rule("Leave_Area_Time")))
 	Deploy.Set_Tips(SPACE_TIPS)
 	Deploy.Set_Sections(SPACE_SECTIONS)
 	if Mode.Is_Conquest() then

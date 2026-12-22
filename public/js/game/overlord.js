@@ -3,6 +3,7 @@ import { executeLand } from './landcommands.js';
 import { inCategory } from './land.js';
 import { keysOf, keyName } from './keybinds.js';
 import { heightAt } from './terrain.js';
+import { controlRulesOf } from './controlrules.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -509,6 +510,10 @@ export class Overlord {
   takeOver(u, fromMap = false) {
     const sh = this.sh;
     if ((!this.on && !fromMap) || this.blend || !this.takeable(u)) return false;
+    if (!controlRulesOf(sh.world).allowsUnit(u)) {
+      sh.flash('That unit cannot be taken over');
+      return false;
+    }
     if (sh.netClient) {
       this.netTake(u);
       return true;
@@ -567,7 +572,7 @@ export class Overlord {
     if ((!this.on && !fromMap) || !N) return null;
     const u = N.byId.get(+id),
       side = sh.peerSide(peer);
-    if (!this.takeable(u, side)) return null;
+    if (!this.takeable(u, side) || !controlRulesOf(sh.world).allowsUnit(u)) return null;
     let body = u,
       ride = null;
     if (u.squad.crew || u.thief) {

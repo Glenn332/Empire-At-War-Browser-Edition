@@ -298,6 +298,7 @@ export class SpaceOverlord {
   takeOver(e) {
     const ss = this.ss;
     if (!this.takeable(e)) return;
+    if (!ss.controlRules.allows('Take_Over') || !ss.controlRules.allowsCraft(e)) return ss.say('That craft cannot be taken over', '#eef3f8', 2);
     this.startBlend('in', e.name || e.type?.name || 'Ship', 'Taking the controls');
     this.unhold(e);
     try {

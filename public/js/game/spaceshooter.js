@@ -1,4 +1,5 @@
 import { NO_SCREENS } from './controlscreens.js';
+import { controlRulesOf } from './controlrules.js';
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
 import { canSee, consoleHealth, disabled, moveInside, sheltered, shelterFighter } from './boarding.js';
@@ -29,7 +30,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const RAPID = 5;
 const DOGFIGHT = 4;
 const ENERGY = { secs: 6, fill: 0.3, wait: 1.25 };
-const BOOST = { mult: 1.75, drain: 0.34, fill: 0.13, turn: 0.72 };
+const BOOST = { turn: 0.72 };
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const EVADE = { reach: 1100, cone: 0.36, every: 3.5, side: 120, ahead: 900, near: 220 };
@@ -47,14 +48,14 @@ const ASSIST = 2.6 * DEG;
 const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
-const CM = { every: 16, reach: 2200 };
+const CM = { reach: 2200 };
 const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 // Targeting help: the mouse slows (down to `slow` of its speed) as the reticle nears the lead pip within `reach`
 // pixels; the reticle counts as on target within `on` pixels of the pip; the bracket flashes for `flash` ms on a
 // hit; the focus camera swings toward the target over about 1 / `focus` seconds; Tab favours fighters on you.
 const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
-const VOLLEY = { every: 22, settle: 1.5 };
+const VOLLEY = { settle: 1.5 };
 export { VOLLEY };
 // a ship left by its captain keeps its attitude until it moves faster than `moving` (units/s), then blends into its
 // own pose at this rate (1/s, exponential); below `done` it is drawn from its own pose again
@@ -119,10 +120,9 @@ const PAD_HELP = {
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const ZLIM = 3200;
 const EDGE = 700;
-const BOUND = { secs: 10 };
-const TAKEN = { fighter: 0.45, ship: 0.7, dogfight: 2 };
 const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
-const SCORE = { FIGHTER: 100, BOMBER: 120, TRANSPORT: 150, CORVETTE: 300, FRIGATE: 600, CAPITAL: 1200, SUPER: 3000, STRUCTURE: 800 };
+// What a ship counts for in the battle reports: the strength of a fleet and its biggest ship.
+const WORTH = { FIGHTER: 100, BOMBER: 120, TRANSPORT: 150, CORVETTE: 300, FRIGATE: 600, CAPITAL: 1200, SUPER: 3000, STRUCTURE: 800 };
 // Whether the unit's own type belongs to its owner's faction: an unarmed craft a script hands to a side (an
 // ejected pilot's seat, an escape pod of the civilians) is not one of its ships to fly.
 const fieldedBy = u => {
@@ -717,7 +717,7 @@ export class SpaceShooter {
   }
 
   get respawnDelayMs() {
-    return 3800;
+    return this.control.Respawn_Delay * 1000;
   }
 
   get flying() {
@@ -744,7 +744,7 @@ export class SpaceShooter {
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
       try {
-        return dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? TAKEN.dogfight : DOGFIGHT), o);
+        return dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? this.control.Dogfight_Damage_Taken : DOGFIGHT), o);
       } finally {
         if (flip) from.mods.diminish = true;
       }
@@ -755,13 +755,13 @@ export class SpaceShooter {
         from = o && o.from;
       // another player's craft (multiplayer, spacenet.js) takes damage as this player's own does
       const R = t && t !== me && t.pilot && t.pilot.isRemote && t.pilot.me === t ? t.pilot : null;
-      if (R && from !== t) amount *= R.kind === 'fighter' ? TAKEN.fighter : TAKEN.ship;
+      if (R && from !== t) amount *= R.kind === 'fighter' ? this.control.Fighter_Damage_Taken : this.control.Ship_Damage_Taken;
       if (!me || (t !== me && from !== me)) return hit(t, amount, o);
       const sh = t.shield || 0,
         before = (t.health || 0) + sh;
       if (from === me) this.dealing = t;
       if (t === me && from && !from.dead && from !== me) this.hurtBy = from;
-      if (t === me && from !== me) amount *= this.kind === 'fighter' ? TAKEN.fighter : TAKEN.ship;
+      if (t === me && from !== me) amount *= this.kind === 'fighter' ? this.control.Fighter_Damage_Taken : this.control.Ship_Damage_Taken;
       let r;
       try {
         r = hit(t, amount, o);
@@ -1339,7 +1339,7 @@ export class SpaceShooter {
     for (const u of this.world.units) {
       if (u.dead || u.hyper || u.player.id < 0 || u.isFighter || (u.player.team === team) !== mine) continue;
       if (!u.isMobile && !u.isStation) continue;
-      const v = (SCORE[u.sizeClass] || 100) + (u.isStation ? 2500 : 0) + (u.maxHealth || 0) * 0.01;
+      const v = (WORTH[u.sizeClass] || 100) + (u.isStation ? 2500 : 0) + (u.maxHealth || 0) * 0.01;
       if (v > bv) {
         bv = v;
         best = u;
@@ -1542,7 +1542,7 @@ export class SpaceShooter {
       if (u.dead || u.player.id < 0) continue;
       const mine = u.player.team === team;
       if (u.isMobile && !u.hyper) {
-        const v = SCORE[u.sizeClass] || 100;
+        const v = WORTH[u.sizeClass] || 100;
         if (mine) ours += v;
         else theirs += v;
       }
@@ -1678,6 +1678,15 @@ export class SpaceShooter {
     return this.screens.sectionsOf(SECTIONS);
   }
 
+  // How the battle plays for the people in it, what earns points and what they may take over (controlrules.js).
+  get controlRules() {
+    return controlRulesOf(this.world);
+  }
+
+  get control() {
+    return this.controlRules.values;
+  }
+
   // What the mode's script says on the HUD and the deploy screen (controlscreens.js).
   get screens() {
     return this.world.controlScreens || NO_SCREENS;
@@ -1715,7 +1724,7 @@ export class SpaceShooter {
     const now = performance.now();
     if (!force && now - this.listAt < 500) return;
     this.listAt = now;
-    const all = (this.cands = this.candidates().filter(craft => this.screens.offers(this.groupOf(craft))));
+    const all = (this.cands = this.candidates().filter(craft => this.screens.offers(this.groupOf(craft)) && this.controlRules.allowsCraft(craft)));
     if (this.pick && !all.includes(this.pick)) this.pick = null;
     if (!this.pick && all.length) {
       const order = this.groups().map(g => g[0]);
@@ -3115,7 +3124,7 @@ export class SpaceShooter {
       this.tone('empty');
       return;
     }
-    this.cm = CM.every;
+    this.cm = this.control.Countermeasure_Delay;
     let n = 0;
     for (const p of this.world.projectiles)
       if (p.homing && p.target === me && !p.dead) {
@@ -3443,7 +3452,7 @@ export class SpaceShooter {
     if (this.state !== 'intro' && this.state !== 'over') this.announceDeath(u, final && foe);
     if (!live) return;
     if ((final || (hit !== undefined && w.time - hit < 5)) && foe) {
-      const pts = SCORE[u.sizeClass] || 100;
+      const pts = this.controlRules.pointsOfClass(u.sizeClass);
       if (final) {
         const st = this.stats;
         this.score.kills++;
@@ -3558,9 +3567,9 @@ export class SpaceShooter {
       want = u.speed;
       this.boost = Math.max(0, this.boost - DRIFT.drain * dt);
     } else if (this.boosting) {
-      want = top * BOOST.mult;
-      this.boost = Math.max(0, this.boost - BOOST.drain * dt);
-    } else this.boost = Math.min(1, this.boost + BOOST.fill * dt * (0.5 + 0.5 * this.kE));
+      want = top * this.control.Boost_Speed;
+      this.boost = Math.max(0, this.boost - this.control.Boost_Drain * dt);
+    } else this.boost = Math.min(1, this.boost + this.control.Boost_Refill * dt * (0.5 + 0.5 * this.kE));
     if (this.orbitLink && !this.drifting) want *= this.orbitLink.craft.descentSpeedFactor;
     const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
       up = acc * (this.boosting ? FTHRUST.boost : 1),
@@ -4034,7 +4043,7 @@ export class SpaceShooter {
     const u = this.me,
       w = this.world,
       T = this.target && !this.target.dead ? this.target : null;
-    const left = this.volleyAt + VOLLEY.every - w.time;
+    const left = this.volleyAt + this.control.Volley_Delay - w.time;
     if (left > 0) {
       this.say(`Volley recharging \u2014 ${Math.ceil(left)} s`, COL.dim, 1);
       this.tone('empty');
@@ -4463,7 +4472,7 @@ export class SpaceShooter {
       this.oobAt = w.time;
       this.oobBeep = 0;
     }
-    const left = BOUND.secs - (w.time - this.oobAt);
+    const left = this.control.Leave_Area_Time - (w.time - this.oobAt);
     if (Math.ceil(left) !== this.oobBeep) {
       this.oobBeep = Math.ceil(left);
       this.tone('warn');
@@ -4478,7 +4487,7 @@ export class SpaceShooter {
 
   drawBounds(g, W, H) {
     if (!this.oobAt) return;
-    const left = Math.max(0, BOUND.secs - (this.world.time - this.oobAt)),
+    const left = Math.max(0, this.control.Leave_Area_Time - (this.world.time - this.oobAt)),
       pulse = 0.65 + 0.35 * Math.sin(performance.now() / 120);
     g.textAlign = 'center';
     g.globalAlpha = pulse;
@@ -5473,7 +5482,7 @@ export class SpaceShooter {
       L1 = Math.PI * 1.18;
     arc(L0, L1, R, COL.faint, 3);
     arc(L1 - (L1 - L0) * this.throttle, L1, R, COL.dim, 3);
-    const sp = clamp(u.speed / (top * BOOST.mult), 0, 1);
+    const sp = clamp(u.speed / (top * this.control.Boost_Speed), 0, 1);
     arc(L1 - (L1 - L0) * sp, L1, R - 7, this.boosting ? COL.warn : COL.text, 2);
     arc(L0, L1, R - 13, COL.faint, 2);
     arc(L1 - (L1 - L0) * this.boost, L1, R - 13, this.boosting ? COL.warn : 'rgba(255,215,106,0.55)', 2);
@@ -5536,7 +5545,7 @@ export class SpaceShooter {
         g.fillRect(x - 16, by + 44, 32, 2);
       }
     }
-    const vl = this.volleyAt + VOLLEY.every - w.time,
+    const vl = this.volleyAt + this.control.Volley_Delay - w.time,
       hdg = Math.round((((90 - u.heading / DEG) % 360) + 360) % 360),
       bits = [
         [`Spd ${Math.round(this.sv)}`, COL.dim],

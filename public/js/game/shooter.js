@@ -21,6 +21,7 @@ import { categoryOf, CAT } from './projflight.js';
 import { weaponFireSound } from './weaponswap.js';
 import { pressed, held, keysOf, keyName } from './keybinds.js';
 import { canGarrison, putInside, ungarrison } from './landbase.js';
+import { MOST_POINTS, controlRulesOf } from './controlrules.js';
 import { Overlord } from './overlord.js';
 import { PlanetaryDeploy } from './planetarydeploy.js';
 import { ShuttleWaves } from './shuttle.js';
@@ -85,7 +86,6 @@ const REACH = 1600,
   SENS = 0.0022,
   JUMP = 70,
   GRAVITY = 190,
-  RESPAWN = 5,
   DEATH_CAM = 3,
   CREW_REACH = 500,
   FOV = 70,
@@ -112,21 +112,18 @@ const REACH = 1600,
   // the share of the height left per second), and the speed it counts as stopped under
   TOUCH = { brake: 1.6, sink: 40, ease: 1.2, still: 4 },
   RADAR = { size: 170, range: 900 },
-  // Aiming down the sights is slow; firing from the hip keeps most of the pace.
-  ADS_SPEED = 0.55,
-  HIP_SPEED = 0.9,
   HOME = { reach: 420, out: 70, tries: 12 },
-  HEAT = { burst: 3.5, cool: 0.55, delay: 0.3, unlock: 0.25, minShots: 6 },
-  AMMO = { rocket: 6, grenade: 4, refill: 2.5, reload: 3 },
+  HEAT = { delay: 0.3, unlock: 0.25, minShots: 6 },
+  GRENADE_ROUNDS = 4,
   CELL_SWAP = { time: 1.3, min: 0.35 },
   // Soldiers near the camera get the full-body rig too: within range, up to max of them, picked a few times a second.
   // hipSpeed: how fast (units/s) a bot must move before its hips turn into the move; hipRate: how fast they turn
   BOT_RIG = { range: 320, keep: 1.2, max: 18, pick: 0.3, fits: 4, ready: 1.5, hipSpeed: 6, hipRate: 8, hipEvery: 0.15 },
-  REGEN = { wait: 5, rate: 0.05, heal: 0.12, reach: 1.25, tick: 0.5 },
+  REGEN = { reach: 1.25, tick: 0.5 },
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
   // With the full-body rig the dodge is a dive roll: roll seconds, distance in seconds of the soldier's speed.
-  DODGE = { speed: 2.6, time: 0.32, cool: 1.4, roll: ROLL_TIME, dist: 0.85 },
+  DODGE = { speed: 2.6, time: 0.32, roll: ROLL_TIME, dist: 0.85 },
   SPRINT_FOV = 8,
   MARKERS = { fade: 140, names: 220, maxFeed: 5, feedLife: 6, feedNear: 700 },
   COMPASS = { w: 460, h: 30, span: Math.PI * 0.9, font: '600 13px Bahnschrift,"Segoe UI",sans-serif', small: '600 11px Bahnschrift,"Segoe UI",sans-serif' },
@@ -175,7 +172,7 @@ const REACH = 1600,
   FOOT_TAKEN = 6,
   MELEE = { cone: 0.95, reach: 1.15, seek: 2.6, lunge: 3.4, lungeTime: 0.22, hitAt: 0.42, queue: 0.35, combo: 0.7, slow: 0.35, finisher: 1.35, shake: 0.5, dip: 0.12, guard: 2, guardSlow: 0.55, turn: 22, fallback: 0.6, cam: 1.7 },
   STALL = { fails: 3, still: 15, moved: 30, avoid: 60, skip: 10 },
-  SCORE = { foot: 100, car: 250, assistMin: 10, assistMax: 90, assistStep: 5 },
+  SCORE = { assistMin: 10, assistMax: 90, assistStep: 5 },
   WALK = { slope: 1, wet: 6, drive: 0.9 },
   THROW = { time: 0.55, up: 1.7, down: -0.5, peak: 0.4 },
   MUZZLE = 0.55,
@@ -194,7 +191,7 @@ const REACH = 1600,
   WARN = { beep: 0.6 },
   ARTY = { reach: 0.97, pad: 6, arc: 40, blast: 20 },
   ARTY_CAM = { perRad: 600, back: 140, backK: 0.3, up: 0.75, ease: 5, blend: 3.5, lift: 0.35, tilt: 0.2 },
-  GRENADE = { count: 2, speed: 1.3, radius: 2.2, damage: 4, refill: 6, arc: 28, reach: 0.92 },
+  GRENADE = { speed: 1.3, radius: 2.2, damage: 4, arc: 28, reach: 0.92 },
   LOCK = { cone: 0.09, time: 1.2, damage: 1.5, reach: 1.1 },
   // Scout sniper scope; other rifles get a lighter scope with the mouse wheel while aiming down the sights.
   SCOPE = { fov: 12, damage: 1.6, spread: 0.15, sens: 0.18, rifleFov: 14, rifleSens: 0.22 },
@@ -229,20 +226,8 @@ const REACH = 1600,
   // clear: no foe within this many weapon ranges before a wounded bot goes to heal; near: a foe this close (or a
   // hit in the last `hit` seconds) turns it back to fight
   RETREAT = { below: 0.3, until: 0.75, time: 25, clear: 1.3, near: 0.7, hit: 3 },
-  HEAD = 1.5,
-  // Players hit a little harder than bots: a soldier falls to 9 of a player's blaster hits instead of 10.
-  PLAYER_EDGE = 1.15,
   // How far the hips turn into a move while aiming (radians); the chest twists back to the aim.
   HIP_TURN = 0.95,
-  // Soldier against soldier with a regular blaster: every body hit takes a fixed share of the target's health,
-  // the same for players and bots, so a trooper falls within one 12-shot heat clip with two to spare.
-  FOOT_HIT = { hits: 10 },
-  // A melee strike (blade, fists) from a soldier into a soldier: this many to kill (a combo's finisher hits
-  // MELEE.finisher harder). Melee weapons' own data damage is often nothing, the strike being their only use.
-  MELEE_HIT = { hits: 3 },
-  // A vehicle, walker, gunship or turret firing straight at a soldier: the same number of hits to kill whatever
-  // the vehicle or faction.
-  VEHICLE_HIT = { hits: 4 },
   HEAD_FROM = 0.8,
   SIGHT_TTL = 0.4,
   // Mouse aim assist (a setting, off by default): the aim turns `slow` as fast while it is over or near a foe, and
@@ -1014,7 +999,7 @@ export class Shooter {
   rocketsLeft(u) {
     if (!this.antiArmor(u) || !this.aiShooter(u)) return Infinity;
     const n = this.ammoOf.get(u);
-    return n === undefined ? AMMO.rocket : n;
+    return n === undefined ? this.control.Rockets : n;
   }
 
   shotFired(s) {
@@ -1029,7 +1014,7 @@ export class Shooter {
     if (!u || u.dead || s.w !== u.weapon || !this.antiArmor(u) || !this.aiShooter(u)) return;
     const left = Math.max(0, this.rocketsLeft(u) - 1);
     this.ammoOf.set(u, left);
-    if (left <= 0 && !this.reloadOf.has(u)) this.reloadOf.set(u, this.world.time + AMMO.reload);
+    if (left <= 0 && !this.reloadOf.has(u)) this.reloadOf.set(u, this.world.time + this.control.Rocket_Reload);
   }
 
   reach(u) {
@@ -1076,7 +1061,7 @@ export class Shooter {
     const aiming = mel ? !!sw || P.zoom || P.fire : P.fire || P.zoom;
     const sp =
       u.speed *
-      (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? 1.7 : P.zoom ? ADS_SPEED : aiming ? HIP_SPEED : 1) *
+      (sw ? MELEE.slow : mel && P.zoom ? MELEE.guardSlow : mel && P.fire ? 1 : P.run && f > 0 && !aiming ? this.control.Sprint_Speed : P.zoom ? this.control.Aim_Speed : aiming ? this.control.Hip_Speed : 1) *
       (P.crouch ? (this.rig ? 0.38 : 0.45) : 1),
       cy = Math.cos(P.yaw),
       sy = Math.sin(P.yaw),
@@ -1085,7 +1070,7 @@ export class Shooter {
       dy = (sy * f - cy * s) * sp * dt;
     if (P.dodge) {
       P.dodge = false;
-      if (w.time >= this.dodgeAt + DODGE.cool && P.h <= 0) {
+      if (w.time >= this.dodgeAt + this.control.Dodge_Delay && P.h <= 0) {
         this.dodgeAt = w.time;
         const l = Math.hypot(f, s) || 1,
           mf = f || s ? f / l : 0,
@@ -1935,7 +1920,7 @@ export class Shooter {
       // Wounded bots go to heal only once they are out of the fight, and turn to fight again when attacked or met
       // up close on the way: they never break off a duel.
       if (st.mode === 'retreat') {
-        if ((u.health >= u.maxHealth * RETREAT.until && this.rocketsLeft(u) >= AMMO.rocket) || now >= st.until || this.engaged(u, now, RETREAT.near)) st.mode = '';
+        if ((u.health >= u.maxHealth * RETREAT.until && this.rocketsLeft(u) >= this.control.Rockets) || now >= st.until || this.engaged(u, now, RETREAT.near)) st.mode = '';
         else {
           if (!walking && !this.inHealZone(u) && now >= st.retryAt) {
             st.retryAt = now + 2;
@@ -2983,9 +2968,9 @@ export class Shooter {
     return k;
   }
 
-  // Fixed damage for a regular bolt into a non-hero soldier, from another soldier (FOOT_HIT) or from a vehicle,
-  // gunship or turret (VEHICLE_HIT); null for anything else (heroes, rockets, grenades, splash), headshot and
-  // scope bonuses included.
+  // Fixed damage into a non-hero soldier, whatever the weapon's own data says: a regular bolt from another soldier
+  // (Soldier_Hits) or from a vehicle, gunship or turret (Vehicle_Hits), or a melee strike (Melee_Hits); null
+  // for anything else (heroes, rockets, grenades, splash), headshot and scope bonuses included.
   fixedHit(s, hit) {
     const f = s.from;
     // Any soldier on foot that is not a hero (Dark Troopers count, though their data gives them vehicle armor).
@@ -2994,28 +2979,28 @@ export class Shooter {
     // Vehicles, gunships and defensive structures (turrets, towers) alike.
     const vehicle = !f.foot && (f.structure || f.kind === 'VEHICLE' || f.kind === 'AIR');
     if (!soldier(f) && !vehicle) return null;
-    if (!vehicle && this.meleeOf(f)) return (hit.maxHealth / MELEE_HIT.hits) * (s.finisher ? MELEE.finisher : 1) * (f === this.body || f.remote ? PLAYER_EDGE : 1);
+    if (!vehicle && this.meleeOf(f)) return (hit.maxHealth / this.control.Melee_Hits) * (s.finisher ? MELEE.finisher : 1) * (f === this.body || f.remote ? this.control.Player_Damage : 1);
     const P = s.w && s.w.proj,
       cat = P ? categoryOf(P) : CAT.DEFAULT;
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return null;
-    return (hit.maxHealth / (vehicle ? VEHICLE_HIT.hits : FOOT_HIT.hits)) * this.hitScale(s, hit);
+    return (hit.maxHealth / (vehicle ? this.control.Vehicle_Hits : this.control.Soldier_Hits)) * this.hitScale(s, hit);
   }
 
   hitScale(s, hit) {
     const b = this.body;
     if (s.from && s.from.remote) {
-      if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return PLAYER_EDGE;
+      if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return this.control.Player_Damage;
       s.head = true;
-      return HEAD * PLAYER_EDGE;
+      return this.control.Headshot_Damage * this.control.Player_Damage;
     }
     if (!b || s.from !== b) return 1;
-    let k = (this.scopedShots.has(s) ? SCOPE.damage : 1) * PLAYER_EDGE;
+    let k = (this.scopedShots.has(s) ? SCOPE.damage : 1) * this.control.Player_Damage;
     if (this.role === 'rocket' && !soldier(hit) && !hit.structure) k *= LOCK.damage;
     if (!soldier(hit) || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
     s.headshot = true;
     this.stats.heads++;
-    return HEAD * k;
+    return this.control.Headshot_Damage * k;
   }
 
   airStep(u, dt) {
@@ -4537,7 +4522,7 @@ export class Shooter {
     this.stirMusic(MUSIC.kill);
     const b = this.body,
       now = performance.now(),
-      pts = soldier(u) ? SCORE.foot : SCORE.car;
+      pts = soldier(u) ? this.rewards.Soldier : this.rewards.Vehicle;
     if (this.role === 'hero' && b && !b.dead) b.health = Math.min(b.maxHealth, b.health + b.maxHealth * this.rules.hero.regain);
     this.killUntil = now + 900;
     this.sfx('kill');
@@ -4547,7 +4532,7 @@ export class Shooter {
   }
 
   creditAssist(u, dealt) {
-    const full = soldier(u) ? SCORE.foot : SCORE.car,
+    const full = soldier(u) ? this.rewards.Soldier : this.rewards.Vehicle,
       raw = (Math.min(1, dealt / Math.max(1, u.maxHealth)) * full) / SCORE.assistStep,
       pts = Math.max(SCORE.assistMin, Math.min(Math.round(full * SCORE.assistMax / 100), Math.round(raw) * SCORE.assistStep));
     this.assists++;
@@ -5006,7 +4991,7 @@ export class Shooter {
     if (this.netClient) return this.netEnter();
     let best = null,
       bd = Infinity;
-    for (const q of this.crewed) {
+    for (const q of this.mayTake('Vehicle') ? this.crewed : []) {
       const v = q.members[0];
       if (!v || q.crew.in || !this.world.ally(q.side, this.me)) continue;
       const d = Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius;
@@ -5016,11 +5001,11 @@ export class Shooter {
       }
     }
     if (best) return this.drive(best);
-    for (const q of this.crewed) {
+    for (const q of this.mayTake('Gunner') ? this.crewed : []) {
       const v = q.members[0];
       if (v && q.crew.in && w.ally(q.side, this.me) && v.guns && v.guns.length && !q.crew.gunner && this.near(v, 45)) return this.takeGun(q);
     }
-    for (const h of w.units) {
+    for (const h of this.mayTake('Building') ? w.units : []) {
       if (h.dead || !h.slots || !w.ally(h.side, this.me) || !this.near(h, 60) || !canGarrison(w, b.squad, h)) continue;
       if (!putInside(w, b.squad, h)) continue;
       b.gunner = false;
@@ -6250,8 +6235,8 @@ export class Shooter {
           this.record(u).caps++;
           if (u === this.body) {
             this.caps++;
-            this.matchScore += 200;
-            this.popup('CAPTURE +200', 'kill');
+            this.matchScore += this.rewards.Capture;
+            this.popup(`CAPTURE +${this.rewards.Capture}`, 'kill');
           }
         }
     }
@@ -6652,7 +6637,7 @@ export class Shooter {
   }
 
   get respawnDelay() {
-    return RESPAWN;
+    return this.control.Respawn_Delay;
   }
 
   // The side a person plays, or -1 for someone without a seat (a spectator, or a player still picking a slot)
@@ -6754,7 +6739,7 @@ export class Shooter {
     const near = (v, pad) => Math.hypot(v.x - u.x, v.y - u.y) - v.hitRadius < pad;
     let best = null,
       bd = Infinity;
-    for (const q of this.crewed) {
+    for (const q of this.mayTake('Vehicle') ? this.crewed : []) {
       const v = q.members[0];
       if (!v || v.dead || q.crew.in || !w.ally(q.side, u.side)) continue;
       const d = Math.hypot(v.x - u.x, v.y - u.y) - v.hitRadius;
@@ -6764,7 +6749,7 @@ export class Shooter {
       }
     }
     if (best && this.remoteEnter(peer, best.members[0])) return { seat: 'drive', id: best.members[0] };
-    for (const q of this.crewed) {
+    for (const q of this.mayTake('Gunner') ? this.crewed : []) {
       const v = q.members[0];
       if (!v || v.dead || !q.crew.in || q.crew.gunner || !w.ally(q.side, u.side) || !v.guns || !v.guns.length || !near(v, REMOTE.reach)) continue;
       if (q.crew.gunClaim) {
@@ -6775,7 +6760,7 @@ export class Shooter {
       u.remote.gun = q;
       return { seat: 'gun', id: v };
     }
-    for (const h of w.units) {
+    for (const h of this.mayTake('Building') ? w.units : []) {
       if (h.dead || !h.slots || !w.ally(h.side, u.side) || !near(h, REMOTE.reach + 15) || !canGarrison(w, u.squad, h)) continue;
       if (!putInside(w, u.squad, h)) continue;
       u.gunner = false;
@@ -6901,7 +6886,7 @@ export class Shooter {
       D = this.peerDealt.get(u);
     if (!N || u.side < 0) return;
     const killer = from?.remote && !this.world.ally(u.side, from.side) ? from.remote.peer : null,
-      full = soldier(u) ? SCORE.foot : SCORE.car;
+      full = soldier(u) ? this.rewards.Soldier : this.rewards.Vehicle;
     if (killer !== null && from.remote.hero && !from.dead) from.health = Math.min(from.maxHealth, from.health + from.maxHealth * this.rules.hero.regain);
     if (killer !== null) N.credit(killer, { c: 'kill', pts: full, inf: soldier(u) ? 1 : 0, head: shot?.head ? 1 : 0, car: !soldier(u) && !u.structure ? 1 : 0 });
     if (!D || u.structure) return;
@@ -6915,7 +6900,7 @@ export class Shooter {
 
   netCredit(m) {
     const now = performance.now(),
-      pts = Math.max(0, Math.min(1000, +m.pts || 0));
+      pts = Math.max(0, Math.min(MOST_POINTS, +m.pts || 0));
     if (m.c === 'kill') {
       this.killUntil = now + 900;
       this.sfx('kill');
@@ -7080,6 +7065,19 @@ export class Shooter {
     return this.world.forceRules || NO_RULES;
   }
 
+  // How it plays for the people in it, what earns points and what they may take over (controlrules.js).
+  get control() {
+    return controlRulesOf(this.world).values;
+  }
+
+  get rewards() {
+    return controlRulesOf(this.world).points;
+  }
+
+  mayTake(seat) {
+    return controlRulesOf(this.world).allows(seat);
+  }
+
   // What its script says on the HUD and the deploy screen (controlscreens.js).
   get screens() {
     return this.world.controlScreens || NO_SCREENS;
@@ -7183,7 +7181,7 @@ export class Shooter {
     this.bloom = 0;
     this.hurtMarks.length = 0;
     this.setupGun(u);
-    this.nades = this.role === 'trooper' && this.nadeWeapon() ? GRENADE.count : 0;
+    this.nades = this.role === 'trooper' && this.nadeWeapon() ? this.control.Grenades : 0;
     this.nadeAt = 0;
     this.lockT = null;
     this.lockK = 0;
@@ -7305,7 +7303,7 @@ export class Shooter {
     this.deaths++;
     this.state = 'dead';
     this.deadAt = w.time;
-    this.readyAt = w.time + RESPAWN;
+    this.readyAt = w.time + this.respawnDelay;
     if (this.body) this.body.pilot = undefined;
     this.body = null;
     this.fire = this.zoom = false;
@@ -7475,13 +7473,13 @@ export class Shooter {
     g.name = this.nameOf(u.type);
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) {
       g.kind = 'ammo';
-      g.max = g.ammo = cat === CAT.GRENADE ? AMMO.grenade : AMMO.rocket;
+      g.max = g.ammo = cat === CAT.GRENADE ? GRENADE_ROUNDS : this.control.Rockets;
       g.kick = KICK.ammo;
     } else {
       g.kind = 'heat';
       this.rapid(u);
       const rate = wp ? Math.max(1, wp.pulses || 1) / Math.max(0.05, (wp.recharge || 1) * this.world.fireDelay(u)) : 4;
-      g.per = 1 / Math.max(HEAT.minShots, Math.round(rate * HEAT.burst));
+      g.per = 1 / Math.max(HEAT.minShots, Math.round(rate * this.control.Fire_Time));
       if (this.role === 'heavy') g.per *= HEAVY.heat;
       g.kick = KICK.heat;
     }
@@ -7538,7 +7536,7 @@ export class Shooter {
       return;
     }
     if (g.kind !== 'ammo' || g.reloadAt || g.ammo >= g.max || this.melee) return;
-    g.reloadAt = this.world.time + AMMO.reload;
+    g.reloadAt = this.world.time + this.control.Rocket_Reload;
     g.refillAt = 0;
     this.sfx('reload');
   }
@@ -7560,7 +7558,7 @@ export class Shooter {
         g.hot = false;
         this.sfx('loaded');
       }
-      if (w.time - g.lastShot > HEAT.delay) g.heat = Math.max(0, g.heat - HEAT.cool * dt * (g.hot ? 0.8 : 1));
+      if (w.time - g.lastShot > HEAT.delay) g.heat = Math.max(0, g.heat - this.control.Cooling * dt * (g.hot ? 0.8 : 1));
       if (g.hot && g.heat <= HEAT.unlock) g.hot = false;
     } else if (g.reloadAt) {
       if (w.time >= g.reloadAt) {
@@ -7571,13 +7569,13 @@ export class Shooter {
     } else if (g.ammo < g.max && this.body && this.inHealZone(this.body)) {
       if (w.time >= g.refillAt) {
         if (g.refillAt > 0) g.ammo++;
-        g.refillAt = w.time + AMMO.refill;
+        g.refillAt = w.time + this.control.Rocket_Refill;
       }
     } else g.refillAt = 0;
-    if (this.role === 'trooper' && this.nadeW && this.nades < GRENADE.count && this.body && this.inHealZone(this.body)) {
+    if (this.role === 'trooper' && this.nadeW && this.nades < this.control.Grenades && this.body && this.inHealZone(this.body)) {
       if (w.time >= this.nadeAt) {
         if (this.nadeAt > 0) this.nades++;
-        this.nadeAt = w.time + GRENADE.refill;
+        this.nadeAt = w.time + this.control.Grenade_Refill;
       }
     } else this.nadeAt = 0;
     const b = this.body;
@@ -7882,6 +7880,7 @@ export class Shooter {
 
   rides() {
     const out = [];
+    if (!this.mayTake('Vehicle')) return out;
     if (this.netClient) {
       const N = this.game.shooterNet;
       for (const id of N?.freeRides || []) {
@@ -8374,26 +8373,27 @@ export class Shooter {
       if (due !== undefined) {
         if (now >= due) {
           this.reloadOf.delete(u);
-          this.ammoOf.set(u, AMMO.rocket);
+          this.ammoOf.set(u, this.control.Rockets);
         }
         continue;
       }
-      if (left < AMMO.rocket && this.inHealZone(u)) {
+      if (left < this.control.Rockets && this.inHealZone(u)) {
         const at = this.ammoAt.get(u) || 0;
         if (now >= at) {
           if (at > 0) this.ammoOf.set(u, left + 1);
-          this.ammoAt.set(u, now + AMMO.refill);
+          this.ammoAt.set(u, now + this.control.Rocket_Refill);
         }
       } else this.ammoAt.delete(u);
     }
     for (const u of w.units) {
       if (u.dead || u.structure || u.inside || !u.foot || u.side < 0 || u.health >= u.maxHealth || (u === this.body && this.role === 'hero')) continue;
       let r = 0;
-      if (this.inHealZone(u)) r = REGEN.heal;
-      else if (now - (u.lastHit ?? -99) > REGEN.wait) r = REGEN.rate;
+      const atPost = this.inHealZone(u);
+      if (atPost) r = this.control.Post_Heal_Rate;
+      else if (now - (u.lastHit ?? -99) > this.control.Heal_Delay) r = this.control.Heal_Rate;
       if (!r) continue;
       u.health = Math.min(u.maxHealth, u.health + u.maxHealth * r * k);
-      if (u === this.body && r === REGEN.heal) this.healing = true;
+      if (u === this.body && atPost) this.healing = true;
     }
   }
 
@@ -9123,7 +9123,7 @@ export class Shooter {
     I.crouch = /CROUCH/.test(kind);
     I.ready = !!t && (wt - (B.fired.get(u) ?? -9) < BOT_RIG.ready || /ATTACK|FIRE/.test(kind) || !!(a && a.t === t && wt >= a.at));
     I.aimPoint = aimP;
-    I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / AMMO.reload } : null;
+    I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / this.control.Rocket_Reload } : null;
     I.fadeTo = R.out ? 0 : 1;
     // Engaging someone: rifle up at the shoulder with the sight at the eye, standing or advancing.
     I.ads = I.ready;
@@ -9592,9 +9592,9 @@ export class Shooter {
     const tk = (t - this.throwAt) / THROW.time;
     if (tk >= 0 && tk <= 1) return { kind: 'throw', k: tk };
     if (!M) {
-      if (g.kind === 'ammo' && g.reloadAt) M = { kind: 'rocket', t0: g.reloadAt - AMMO.reload, dur: AMMO.reload };
+      if (g.kind === 'ammo' && g.reloadAt) M = { kind: 'rocket', t0: g.reloadAt - this.control.Rocket_Reload, dur: this.control.Rocket_Reload };
       else if (g.kind === 'heat' && g.swapAt) M = { kind: 'cell', t0: g.swapAt - CELL_SWAP.time, dur: CELL_SWAP.time };
-      else if (g.kind === 'heat' && g.hot) M = { kind: 'cell', t0: t, dur: HEAT.delay + Math.max(0.4, g.heat - HEAT.unlock) / (HEAT.cool * 0.8) };
+      else if (g.kind === 'heat' && g.hot) M = { kind: 'cell', t0: t, dur: HEAT.delay + Math.max(0.4, g.heat - HEAT.unlock) / (this.control.Cooling * 0.8) };
       this.rigM = M;
     }
     return M ? { kind: M.kind, k: (t - M.t0) / M.dur } : null;
@@ -10347,16 +10347,16 @@ export class Shooter {
     if (locked && !ride && !this.post && b) {
       for (const q of this.crewed) {
         const v = q.members[0];
-        if (v && !q.crew.in && this.world.ally(q.side, this.me) && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
+        if (v && !q.crew.in && this.mayTake('Vehicle') && this.world.ally(q.side, this.me) && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
           hint = `${this.keyText('SHOOTER_ENTER')}: get in ${this.nameOf(v.type)}`;
           break;
         }
-        if (v && q.crew.in && !q.crew.gunner && this.world.ally(q.side, this.me) && v.guns && v.guns.length && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
+        if (v && q.crew.in && !q.crew.gunner && this.mayTake('Gunner') && this.world.ally(q.side, this.me) && v.guns && v.guns.length && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
           hint = `${this.keyText('SHOOTER_ENTER')}: man the guns of ${this.nameOf(v.type)}`;
           break;
         }
       }
-      if (!hint)
+      if (!hint && this.mayTake('Building'))
         for (const h of this.world.units)
           if (!h.dead && h.slots && this.world.ally(h.side, this.me) && this.near(h, 60) && canGarrison(this.world, b.squad, h)) {
             hint = `${this.keyText('SHOOTER_ENTER')}: go into ${this.nameOf(h.type)}`;
@@ -10556,7 +10556,7 @@ export class Shooter {
         this.wpn.classList.toggle('hot', g.hot);
         this.wpn.classList.toggle('heat', !g.hot && !g.swapAt);
       } else {
-        const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / AMMO.reload : 0;
+        const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / this.control.Rocket_Reload : 0;
         this.wpnBar.style.width = `${Math.round((g.reloadAt ? R : g.ammo / Math.max(1, g.max)) * 100)}%`;
         this.wpnBar.style.background = g.reloadAt ? '#ffa040' : g.ammo ? '' : '#ff4a32';
         const t = g.reloadAt ? 'RELOADING' : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? '  restocking' : ''}`;
@@ -10567,7 +10567,7 @@ export class Shooter {
       const extra = this.melee
         ? 'Click to swing, hold to chain a combo, right mouse to guard'
         : this.role === 'trooper' && this.nadeW
-          ? `Thermal detonators ${this.nades} / ${GRENADE.count}  (${this.keyText('SHOOTER_GRENADE')})`
+          ? `Thermal detonators ${this.nades} / ${this.control.Grenades}  (${this.keyText('SHOOTER_GRENADE')})`
           : this.role === 'rocket'
             ? this.lockK >= 1
               ? 'Target locked'

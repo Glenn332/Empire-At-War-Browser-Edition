@@ -2,6 +2,7 @@
 // A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
 // It runs on every machine of a multiplayer battle, so the whole mode is part of the shared simulation: it is never cut
 // short by a time budget, and what it puts on the screen is only a description the page draws (modehud.js).
+import { controlObject } from './controlrules.js';
 import { controlHudFunctions, deployObject, screensOf } from './controlscreens.js';
 import { editorObjects } from './editorscript.js';
 import { frontName, frontsObject } from './frontscript.js';
@@ -358,7 +359,7 @@ export class ModeHost {
       Hide: id => this.showScreen(inst, String(id), null),
       __missing: scripts.absent('Screen')
     };
-    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Mode, HUD, Screen, ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   players() {

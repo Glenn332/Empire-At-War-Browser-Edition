@@ -1,5 +1,6 @@
 import { execute } from './commands.js';
 import { executeLand } from './landcommands.js';
+import { controlRulesOf } from './controlrules.js';
 
 // The same rules apply to the displayed markers and to the host's live units.
 export function availableOnMap(shooter, unit, space, owner) {
@@ -68,7 +69,9 @@ export function mapOrder(network, peer, message) {
   const unit = resolve(message.id);
   if (!unit) return null;
   if (space) {
-    const entity = unit.squad || unit;
+    const entity = unit.squad || unit,
+      rules = controlRulesOf(shooter.world);
+    if (!rules.allows('Take_Over') || !rules.allowsCraft(entity)) return null;
     shooter.ov.unhold(entity);
     fleet.take(peer, entity);
     land.ov.remoteFree(peer);

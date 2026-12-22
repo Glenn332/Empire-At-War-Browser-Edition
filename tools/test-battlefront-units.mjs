@@ -25,6 +25,7 @@ const { ScriptHost } = await import('../public/js/game/scripts.js');
 const { ModeHost } = await import('../public/js/game/modehost.js');
 const { ForceRules, NO_RULES } = await import('../public/js/game/forcerules.js');
 const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { withControlRules } = await import('../public/js/game/gamemodes.js');
 globalThis.document = page;
 
@@ -34,8 +35,8 @@ async function battle({ id, campaign, land = true, fleets = [0, 0] } = {}) {
   setup.modes = await withControlRules(setup);
   const players = [0, 1].map(side => ({ id: side, team: { id: side + 5, players: [] }, factionName: 'SIDE' + side, faction: { name: 'SIDE' + side }, upgrades: new Set() }));
   const rules = await ForceRules.of(setup);
-  const w = { sidePlayers: players, team: [5, 6], beaten: new Set(), points: [], transports: [], units: [], forceRules: rules, controlScreens: new ControlScreens() };
-  const world = { time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], onEvent() {}, ...(land ? { w } : { forceRules: rules, controlScreens: new ControlScreens() }) };
+  const w = { sidePlayers: players, team: [5, 6], beaten: new Set(), points: [], transports: [], units: [], forceRules: rules, controlScreens: new ControlScreens(), controlRules: new ControlRules() };
+  const world = { time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], onEvent() {}, ...(land ? { w } : { forceRules: rules, controlScreens: new ControlScreens(), controlRules: new ControlRules() }) };
   const shooter = { world: w, tickets: [9, 9], ticketStart: 9, announceTo() {}, standing: () => 1, arriving: () => false, grantTickets() {}, spend() {} };
   const director = { reserve: () => 9, grant() {}, flying: () => 1, fleetValue: team => fleets[team.id - 5] };
   const game = { land, world, map: {}, setup, human: players[0], ais: [], ...(land ? { shooter } : { spaceShooter: { director } }) };

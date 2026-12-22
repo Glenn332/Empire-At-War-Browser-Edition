@@ -13,14 +13,16 @@ export async function battlefrontModes({ shooter, director, sides = 2 }) {
     battle = land ? shooter.world : director.w,
     setup = {};
   setup.modes = await withControlRules(setup);
+  const { ControlRules } = await import('../public/js/game/controlrules.js');
   battle.controlScreens ||= new ControlScreens();
+  battle.controlRules ||= new ControlRules();
   const rules = (battle.forceRules = await ForceRules.of(setup));
   const players = land
     ? (battle.sidePlayers = Array.from({ length: sides }, (_, id) => ({ id, team: { id, players: [] }, factionName: 'SIDE' + id, faction: { name: 'SIDE' + id }, upgrades: new Set() })))
     : battle.players;
   const world = {
     units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], onEvent() {},
-    forceRules: rules, controlScreens: battle.controlScreens, ...(land ? { w: battle } : {}),
+    forceRules: rules, controlScreens: battle.controlScreens, controlRules: battle.controlRules, ...(land ? { w: battle } : {}),
     get time() {
       return battle.time;
     }
