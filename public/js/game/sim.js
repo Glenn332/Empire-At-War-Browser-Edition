@@ -1,3 +1,4 @@
+import { stepScriptedShips } from './shipcontrol.js';
 import { battleEra, spaceLoadout } from './battleera.js';
 import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
@@ -410,7 +411,9 @@ export function modelsForType(type, factions = null, out = new Set(), seen = new
     'Create_Team_Type',
     'Projectile_Types',
     'Tactical_Buildable_Constructed',
-    'Next_Level_Base'
+    'Next_Level_Base',
+    // for mods: what a battle script brings in for units of this type
+    'Script_Spawned_Types'
   ])
     for (const n of type.list(k)) modelsForType(db.type(n), factions, out, seen, later);
   for (let n = 0; n < SPAWN_TIERS; n++)
@@ -1137,6 +1140,10 @@ export class Unit {
     this.scriptSelectable = undefined;
     this.noGarrison = undefined;
     this.suspended = undefined;
+    this.course = null;
+    this.restricted = null;
+    this.captured = false;
+    this.capturedName = null;
     this.aiPower = undefined;
     this.aiPlan = undefined;
     this.goalTarget = undefined;
@@ -4050,6 +4057,7 @@ export class World {
     if (this.forces.length) recheckForces(this);
     for (const s of this.squads) if (!s.dead) this.updateSquad(s, dt);
     times.squads += performance.now() - at;
+    if (this.scriptedShips?.length) stepScriptedShips(this, dt);
     at = performance.now();
     if (this.bonusHolders.length) this.tickBonuses();
     this.projectileMods.tick(this.time, (u, pm) => {

@@ -2,8 +2,12 @@
 // what should be there and when it changes (HUD.Text, HUD.Bar, HUD.Marker in scriptdisplay.js), so a frame costs no Lua; the
 // page moves the battlefield marks with the camera.
 import * as THREE from 'three';
+import { unitById } from './battleids.js';
 
-const _point = new THREE.Vector3();
+const _point = new THREE.Vector3(),
+  _spot = {};
+const FILLED = '#ff8a3d',
+  UNIT_BAR_BELOW = 31;
 const shift = { left: '0', center: '-50%', right: '-100%' };
 
 // The player at this machine, as elements and screens name the one they are for.
@@ -51,13 +55,17 @@ class ModeDisplay {
     node.className = 'mode-hud-' + kind;
     const level = kind === 'bar' ? node.appendChild(document.createElement('div')) : null;
     this.root.appendChild(node);
-    return { node, level, element: null };
+    if (kind !== 'unitbar') return { node, level, element: null };
+    const parts = node.appendChild(document.createElement('div')),
+      words = node.appendChild(document.createElement('span'));
+    return { node, level: null, element: null, parts, words };
   }
 
   fill(item, element) {
     const { node, level } = item,
       style = node.style;
     item.element = element;
+    if (element.kind === 'unitbar') return this.fillUnitBar(item, element);
     if (level) {
       level.style.transform = `scaleX(${element.value})`;
       level.style.backgroundColor = element.color || '';
@@ -73,11 +81,31 @@ class ModeDisplay {
     style.transform = `translateX(${shift[element.align || 'center']})`;
   }
 
+  fillUnitBar({ parts, words }, { text, value, parts: count, color }) {
+    if (words.textContent !== text) words.textContent = text;
+    while (parts.children.length > count) parts.lastChild.remove();
+    while (parts.children.length < count) parts.append(document.createElement('i'));
+    [...parts.children].forEach((part, index) => {
+      part.style.backgroundColor = index < value ? color || FILLED : '';
+    });
+  }
+
+  // Under its ship, for those who see the ship.
+  placeUnitBar(node, element) {
+    const { ui } = this.game,
+      unit = ui?.sees && unitById(this.game, element.unit),
+      shown = !!unit && !unit.dead && ui.sees(unit);
+    if (shown) ui.screenOf(unit, _spot);
+    node.style.visibility = shown && !_spot.behind ? '' : 'hidden';
+    if (shown && !_spot.behind) node.style.transform = `translate(${_spot.x}px, ${_spot.y + UNIT_BAR_BELOW}px) translateX(-50%)`;
+  }
+
   frame() {
     const camera = this.game.camera || this.game.renderer?.camera;
     if (!camera) return;
     const { width, height } = this;
     for (const { node, element } of this.shown.values()) {
+      if (element.kind === 'unitbar') this.placeUnitBar(node, element);
       if (element.kind !== 'marker') continue;
       _point.set(element.x, element.y, element.z).project(camera);
       const hidden = _point.z > 1 || Math.abs(_point.x) > 1.1 || Math.abs(_point.y) > 1.1;

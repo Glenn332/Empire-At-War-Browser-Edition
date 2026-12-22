@@ -15,12 +15,14 @@ const FLAGS = [
   ['invulnerable', 'inv'],
   ['holdFire', 'hf'],
   ['suspended', 'sus'],
+  ['captured', 'cap'],
   ['scriptHidden', 'hid']
 ];
 
 export function scriptFlags(u, time = 0, keepHidden = true) {
   const o = {};
   for (const [k, s] of FLAGS) if (u[k] && (keepHidden || s !== 'hid')) o[s] = 1;
+  if (u.captured && u.capturedName) o.capn = u.capturedName;
   if (u.scriptNoAI !== undefined) o.nai = Number(u.scriptNoAI);
   if (u.noGarrison !== undefined) o.noGarrison = u.noGarrison;
   if (u.scriptSelectable === false) o.sel = 0;
@@ -32,6 +34,7 @@ export function scriptFlags(u, time = 0, keepHidden = true) {
 export function applyScriptFlags(u, o) {
   if (!u || !o) return;
   for (const [k, s] of FLAGS) if (o[s]) u[k] = true;
+  if (o.cap && typeof o.capn === 'string') u.capturedName = o.capn;
   if (o.noGarrison !== undefined) u.noGarrison = o.noGarrison;
   if (o.nai !== undefined) u.noAI = u.scriptNoAI = !!o.nai;
   if (o.sel === 0) u.selectable = u.scriptSelectable = false;

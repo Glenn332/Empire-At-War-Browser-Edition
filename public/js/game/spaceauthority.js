@@ -9,7 +9,7 @@ const effects = new Set([
   'movies.play', 'movies.stop', 'ui.refresh', 'audio.play', 'audio.playAt', 'audio.playFor',
   'audio.setPlaylist', 'audio.stopMusic',
   ...'abilityFx attachFx deathClone endDetail explosion flash floatText hit made shield shieldHit sound unitFlash'.split(' ').map(name => 'fx.' + name),
-  ...('message setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +
+  ...('message unitNamed setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +
     'superweaponCamera showScreenText playScriptMovie stopScriptMovie toggleStorySummary storyCameraAxis cinematicCall ' +
     'tacticalReplacement superweaponHUDReset superweaponMusic superweaponTargetGone campaignWinner campaignFinished ' +
     'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive').split(' ').map(name => 'game.' + name)

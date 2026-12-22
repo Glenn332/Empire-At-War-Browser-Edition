@@ -353,6 +353,7 @@ async function minds(w, m, map, events, thing, refs) {
     modeMessage: tell('modeMessage'),
     // sent at once, not with the next step: a panel also answers while the battle is paused
     modeScreen: (...screen) => postMessage({ k: 'modeScreen', screen }),
+    unitNamed: tell('unitNamed'),
     setEnvironmentIndex: tell('setEnvironmentIndex'),
     startCinematicRetreat: tell('startCinematicRetreat')
   };

@@ -11,6 +11,7 @@ import { giveFreeUpgrades } from './planetabilities.js';
 import { rosterUnitIds } from './battleunits.js';
 import { keptShips, startWith, usesRecords } from './shiprecords.js';
 import { chosenToBegin, standAt } from './fleetplacing.js';
+import { capturedShips } from './shipcontrol.js';
 import { cameLate, placeLateFleets } from './latefleets.js';
 
 const CLASS = s => {
@@ -745,6 +746,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     orbitalFought: [...(book.orbital || new Map()).keys()],
     unitIds: rosterUnitIds(cb),
     ...cameLate(cb),
+    ...capturedShips(w, unit => gone(unit, unit.player.team)),
     ...(usesRecords(w.battleRules) ? { kept: keptShips(w, book) } : {}),
     winner: winnerTeam === cb.attacker.team ? 'attacker' : 'defender',
     ...linked

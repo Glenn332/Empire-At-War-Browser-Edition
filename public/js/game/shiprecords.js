@@ -48,7 +48,7 @@ function keep(record, kept) {
 
 // ---- in a battle ----
 
-function damageAsBefore(world, unit, { hull = 1, points }) {
+export function damageAsBefore(world, unit, { hull = 1, points }) {
   if (points?.length === unit.hardpoints.length) {
     const { fx, audio } = world;
     // the damage is old: no explosions, and nobody calls it out
@@ -131,7 +131,7 @@ export function credit(world, victim) {
 
 // ---- a battle's end ----
 
-function damageOf(unit) {
+export function damageOf(unit) {
   const hull = share(unit.health / unit.maxHealth),
     points = unit.hardpoints.map(hardpoint => (!hardpoint.destroyable ? 1 : hardpoint.alive ? share(hardpoint.health / hardpoint.maxHealth) : 0));
   return { hull: thousandths(hull), points: points.map(thousandths) };
@@ -164,15 +164,16 @@ export function keptShips(world, book) {
 }
 
 // In multiplayer the result comes from a player: only what makes sense, for ships that were in the battle.
+export function checkedDamage(damage) {
+  const fair = value => Number.isFinite(value) && value >= 0 && value <= 1,
+    sound = damage && fair(damage.hull) && Array.isArray(damage.points) && damage.points.length <= MOST_HARDPOINTS && damage.points.every(fair);
+  return sound ? { hull: damage.hull, points: damage.points.slice() } : null;
+}
 export function checkedKept(list, roster) {
   if (!Array.isArray(list)) return undefined;
-  const fair = value => Number.isFinite(value) && value >= 0 && value <= 1;
   return list
     .filter(entry => Array.isArray(entry) && roster.has(entry[0]))
-    .map(([gid, damage, experience]) => {
-      const sound = damage && fair(damage.hull) && Array.isArray(damage.points) && damage.points.length <= MOST_HARDPOINTS && damage.points.every(fair);
-      return [gid, sound ? { hull: damage.hull, points: damage.points.slice() } : null, Number.isFinite(experience) ? Math.max(0, Math.round(experience)) : 0];
-    });
+    .map(([gid, damage, experience]) => [gid, checkedDamage(damage), Number.isFinite(experience) ? Math.max(0, Math.round(experience)) : 0]);
 }
 
 // ---- on the map ----

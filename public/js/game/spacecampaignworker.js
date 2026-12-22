@@ -3,7 +3,7 @@
 // the battle. What the player sees or hears is passed to the page as game events.
 import { db } from '../gamedata.js';
 import { keptField, reinforcementArrived } from './shiprecords.js';
-import { unitNameField } from './unitnames.js';
+import { takeUnitName, unitNameField } from './unitnames.js';
 import { restoreSpaceCampaign, restoreTacticalSuperweapons } from './savegame.js';
 import { installTacticalBattle } from './tacticalbattle.js';
 import { TacticalStoryHost } from './tacticalstory.js';
@@ -155,6 +155,9 @@ export async function campaignBattle(game, m, refs, thing, events) {
   game.campaignBook = { entity: new Map(), waiting: [], absent: [], station: null, anchors: {}, called: new Map() };
   restoreSpaceCampaign(game, save, refs);
   game.campaignBook.called ||= new Map();
+  // This thread deals no names, but a ship that changes hands keeps the one it came with.
+  const nameOf = new Map([...cb.attacker.units, ...cb.defender.units].filter(u => u.unitName).map(u => [u.gid, u.unitName]));
+  for (const [gid, unit] of game.campaignBook.entity) takeUnitName(unit, nameOf.get(gid));
   // Reinforcements called down from the reserve go back to the galaxy only if they are on this list, as on the page.
   const told = w.onEvent;
   w.onEvent = (kind, data) => {
@@ -165,6 +168,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
     if (!called.has(team)) called.set(team, []);
     called.get(team).push(data.entity);
     const record = reinforcementArrived(w, game.campaignBook, data.entity, team);
+    if (record) takeUnitName(data.entity, record.unitName || nameOf.get(record.gid));
     if (record && w.battleRules.chooseReinforcements) events.push(['game', 'shipArrived', [record.gid, record.arrived]]);
   };
   game.lateFleetCame = (index, arrived, named, reserve) =>

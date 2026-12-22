@@ -2,6 +2,7 @@
 // the pointer. The script describes a screen as nested tables (see modescreendata.js); this file keeps the page's
 // elements for it and changes only what differs, so a text box keeps its focus and a list its place while it fills.
 import { iconUrl } from '../icons.js';
+import { OrderButton } from './orderbutton.js';
 import { db } from '../gamedata.js';
 import { CarrierPreview } from './carrierpreview.js';
 import { companySpaceUnits, isCompanyType } from './sim.js';
@@ -435,6 +436,7 @@ class ModeScreens {
   constructor(game) {
     this.game = game;
     this.shown = new Map();
+    this.orders = new Map();
     this.dragged = new WeakMap();
     this.scenes = new WeakMap();
     this.root = made('div');
@@ -531,6 +533,7 @@ class ModeScreens {
 
   show(mode, id, data) {
     const key = mode + ':' + id;
+    if (data?.order || this.orders.has(key)) return this.showOrder(mode, key, data?.order);
     let screen = this.shown.get(key);
     if (!data) {
       if (screen) this.take(key, screen);
@@ -564,6 +567,20 @@ class ModeScreens {
       if (click) this.pointer = { x: click.clientX, y: click.clientY };
       this.placeAtPointer(node);
     }
+  }
+
+  showOrder(mode, key, order) {
+    if (!order) {
+      this.orders.get(key).remove();
+      this.orders.delete(key);
+      return;
+    }
+    if (!this.orders.has(key)) this.orders.set(key, new OrderButton(this.game, this.root));
+    this.orders.get(key).show(order, (number, ...values) => this.game.modeInput(mode, number, values));
+  }
+
+  frame() {
+    for (const button of this.orders.values()) button.frame();
   }
 
   noteOpen() {
@@ -674,6 +691,7 @@ class ModeScreens {
     window.removeEventListener('keydown', this.keys, true);
     this.game.screenCovers = false;
     this.preview?.dispose();
+    for (const button of this.orders.values()) button.remove();
     for (const screen of this.shown.values()) for (const [, , records] of partsOf(screen)) release(records);
     this.root.remove();
     this.shown.clear();

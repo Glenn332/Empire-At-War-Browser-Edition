@@ -1850,6 +1850,10 @@ class Game {
     for (const [unit, name] of named) takeUnitName(unit, name);
     this.campaignBook.waiting.push(...reserve.map(record => ({ ...record, type: db.type(record.type) })));
   }
+  // A script gave a unit of the battle a name.
+  unitNamed(unit, name) {
+    if (this.workerMode) takeUnitName(unit, name);
+  }
   shipArrived(gid, arrived) {
     noteArrival(this, gid, arrived);
   }
@@ -2653,6 +2657,7 @@ class Game {
     this.ui.update(real);
     this.spaceShooter?.frame(real);
     this.modeDisplay?.frame();
+    this.modeScreens?.frame();
     this.superweaponHUD?.update(real);
     this.pauseShell?.update();
     diag.lap('hud');

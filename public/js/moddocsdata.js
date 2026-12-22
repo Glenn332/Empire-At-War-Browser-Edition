@@ -172,6 +172,7 @@ export const CALLBACKS = [
       ['On_Update(elapsed)', 'Called again and again while the battle runs. `elapsed` is the time in seconds since the last call.'],
       ['On_Unit_Killed(unit, killer)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil.'],
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
+      ['On_Ship_Left_Behind(ship)', 'A ship you hold with `Ships.Restrict` stayed while its fleet retreated. Return true when you dealt with it, for example with `Ships.Capture`. Otherwise it gets away.'],
       ['On_Battle_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
       ['On_Battle_End()', 'The battle is over.']
     ]
@@ -368,6 +369,7 @@ export const OBJECTS = [
     rows: [
       ['Text(id, text, x, y, options)', 'A text on the screen. `x` and `y` run from 0 (left, top) to 1 (right, bottom).'],
       ['Bar(id, fraction, x, y, options)', 'A bar, filled from 0 to 1.'],
+      ['Unit_Bar(id, ship, text, filled, parts, options)', 'A bar of so many `parts` under a ship of a battle in space, with a text below it. `filled` of them have the colour. Only players who see the ship see it.'],
       ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit. On the galaxy map it can be a planet.'],
       ['Remove(id)', 'Takes one element away.'],
       ['Clear()', 'Takes everything away.']
@@ -382,6 +384,32 @@ export const OBJECTS = [
         ['Player = player', 'Show it to this player only.']
       ]
     }
+  },
+  {
+    name: 'Ships',
+    needs: '',
+    intro:
+      'Single ships of a battle in space: no squadrons, fighters or build pads. With it a script reads a ship closely, flies craft of its own, holds a ship in place, switches its systems off, or gives it to another side. What `Fly_To`, `Attach` and `Restrict` do is not saved: do it again in `On_Battle_Loaded`.',
+    rows: [
+      ['Get_All(player, tag)', 'A list of the ships of a player, or of everyone with nil. With a tag only those that have it in their XML.'],
+      ['Is_Single(unit)', 'Whether the other functions take this unit.'],
+      ['Get_Class(ship)', 'Its size: "Transport", "Corvette", "Frigate", "Capital", "Super" or "Structure".'],
+      ['Get_Number(ship, tag, usual)', 'The number in a tag of its XML. `usual` when it has none, or 0.'],
+      ['Get_Flag(ship, tag)', 'Whether a tag of its XML is set to yes.'],
+      ['Get_Full_Health(ship)', 'The health of its undamaged hull.'],
+      ['Get_Hardpoints(ship)', 'A list with a table for each: `Number`, `Kind` (its `Type` in the XML), `Is_Weapon`, `Is_Working` and `Side` ("Fore", "Aft", "Port" or "Starboard").'],
+      ['Get_Side(ship, what)', 'The side of the ship that faces a unit or position.'],
+      ['Get_Shield_Towards(ship, what)', 'How full its shield is towards a unit or position, from 0 to 1. A shield without sides is the same all round.'],
+      ['Is_Leaving(ship)', 'Whether it is gone, or on its way in or out of the battle.'],
+      ['Can_Change_Hands(ship)', 'Whether it can be captured now. Stations, ships on their way in or out and ships a story keeps alive cannot.'],
+      ['Launch(type, ship, aside)', 'Brings in a craft beside a ship, for the same player, and returns it. `aside` is how far to the left. Nobody can select it, and the AI leaves it alone. To have its model ready, name the type in the tag `Script_Spawned_Types` of the ship.'],
+      ['Fly_To(craft, ship, speed)', 'The craft flies straight to a ship and stops at its hull. `speed` is per second.'],
+      ['Is_At_Hull(craft)', 'Whether it is there.'],
+      ['Attach(craft, ship)', 'Fixes the craft to the ship where it is now, so they move together.'],
+      ['Restrict(ship, limits)', 'What the ship cannot do for now, as a table: `Held = true` (it stays in place, does not turn and drops out of a retreat), `Silent` (a list of the numbers of hardpoints that do not fire), `Fire_Rate = 0.5`, and false for `Shield` (no recharging), `Launches` or `Abilities`. Each call replaces the last. With nil the ship is free again.'],
+      ['Capture(ship, player)', 'Gives the ship to a player with its damage and name, but without its fighters and experience. Returns the ship, which is a new unit, or nil when it cannot change hands. After a battle of a conquest it joins the player\'s fleet at that planet.'],
+      ['Destroy(ship, player)', 'Destroys the ship. The kill counts for the player, if there is one.']
+    ]
   },
   {
     name: 'Screen',
@@ -789,7 +817,8 @@ export const FRAME_WORDS = {
   Note: 'a line at the top of the screen',
   Menu: 'a menu at the mouse',
   Window: 'a window over most of the screen, with a title and a close button. Nothing under it takes the mouse or shows a tooltip',
-  Bar: 'a strip of buttons at the top of the screen'
+  Bar: 'a strip of buttons at the top of the screen',
+  Order: 'a button over the command bar in a battle in space, shown while a unit it is for is selected. After a click on it the next click picks a target. Escape or a right click calls it off. It has no elements, only the fields `Text`, `Prompt`, `Units` and `On_Target`'
 };
 export const SCREEN_FIELDS = [
   ['Frame', 'One of the frames above. `Pane` when left out.'],
@@ -803,7 +832,11 @@ export const SCREEN_FIELDS = [
   ['Wide', 'true for a wider pane.'],
   ['On_Close', 'Called when the player closes the pane or clicks beside the menu or window. Hide the screen there.'],
   ['On_Escape', 'Called for the Escape key in a window, instead of `On_Close`.'],
-  ['On_Delete', 'Called for the Delete key in a window, while no text box is in use.']
+  ['On_Delete', 'Called for the Delete key in a window, while no text box is in use.'],
+  ['Text', 'Order: the text of the button.'],
+  ['Prompt', 'Order: the text while the player picks a target.'],
+  ['Units', 'Order: a list with a table for each unit. `Unit` is the unit, `Count` a number the button shows in brackets, added up over the units selected, and `Ready_At` the time of the battle from which it is ready. Until then the button shows the seconds left.'],
+  ['On_Target', 'Order: called with the target and the list of units selected. The units are always the player\'s own.']
 ];
 export const LOOK_FIELDS = [
   ['Accent', 'The colour of the title, of buttons under the mouse, bars and links, such as `"#4fb3ff"`. Every colour can have two more digits for how solid it is.'],

@@ -8,7 +8,7 @@
 // The elements a table holds are its list part, so rows and lists nest.
 import { LuaRef } from '../lua.js';
 
-const FRAMES = ['pane', 'rail', 'note', 'menu', 'window', 'bar'];
+const FRAMES = ['pane', 'rail', 'note', 'menu', 'window', 'bar', 'order'];
 const HOLDERS = ['row', 'chips', 'grid', 'list', 'card', 'links', 'swatches', 'crumbs', 'heading', 'entry', 'footer', 'line', 'columns', 'column', 'table'];
 const KINDS = new Set([...HOLDERS, 'text', 'button', 'tool', 'divider', 'strip', 'swatch', 'toggle', 'choice', 'input', 'field', 'item', 'slider', 'stepper', 'stat', 'bar', 'dot', 'model', 'plan', 'diagram', 'node']);
 // Elements that draw something and can hold others on top of it.
@@ -45,10 +45,20 @@ const childrenOf = table =>
         .sort((a, b) => a - b)
         .map(key => table[key]);
 
+// Frame = "Order": a button for some units, whose click asks for a target.
+const ORDER_UNITS = 500;
+const orderRow = row => ({ id: row.id, count: finite(row.count) ?? 0, ready: finite(row.ready) ?? 0 });
+
 export class ScreenBook {
   constructor() {
     this.functions = new Map();
     this.next = 1;
+    this.orders = new Set();
+  }
+
+  // Whether a number stands for the function an order button calls with a target.
+  isOrder(number) {
+    return this.orders.has(number);
   }
 
   // The plain data of one screen; the functions of what it showed before are let go.
@@ -62,6 +72,7 @@ export class ScreenBook {
       return this.next++;
     };
     const frame = lower(table.Frame);
+    const order = frame === 'order' ? this.order(table, keep) : undefined;
     return {
       frame: FRAMES.includes(frame) ? frame : 'pane',
       title: text(table.Title),
@@ -75,7 +86,22 @@ export class ScreenBook {
       note: text(table.Note),
       header: this.elements(table.Header || [], keep),
       footer: this.elements(table.Footer || [], keep),
-      children: this.elements(table, keep)
+      children: this.elements(table, keep),
+      ...(order ? { order } : {})
+    };
+  }
+
+  order(table, keep) {
+    const target = keep(table.On_Target);
+    // functions of earlier versions of this screen are gone
+    for (const number of this.orders) if (!this.function(number)) this.orders.delete(number);
+    if (target) this.orders.add(target);
+    const units = childrenOf(table.Units || []).slice(0, ORDER_UNITS);
+    return {
+      text: text(table.Text) ?? '',
+      prompt: text(table.Prompt) ?? '',
+      target,
+      units: units.map(row => orderRow({ id: row?.Unit?.__entity?.id, count: row?.Count, ready: row?.Ready_At })).filter(row => Number.isInteger(row.id))
     };
   }
 
@@ -196,7 +222,7 @@ export class ScreenBook {
 const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing', 'copy'];
 const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric'];
 const CALLS = ['click', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
-const HUD_KINDS = ['text', 'bar', 'marker'];
+const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar'];
 const TEXT_LIMIT = 4000;
 const NEST_LIMIT = 20;
 const textOf = value => (typeof value === 'string' ? value.slice(0, TEXT_LIMIT) : undefined);
@@ -287,6 +313,16 @@ export function packScreen(data) {
   return options.length ? { ...packed, options } : packed;
 }
 
+const cleanOrder = order => ({
+  text: textOf(order?.text) ?? '',
+  prompt: textOf(order?.prompt) ?? '',
+  target: callOf(order?.target),
+  units: listOf(order?.units)
+    .slice(0, ORDER_UNITS)
+    .filter(row => Number.isInteger(row?.id))
+    .map(orderRow)
+});
+
 export function cleanScreen(data) {
   const left = {
     count: ELEMENT_LIMIT,
@@ -303,6 +339,7 @@ export function cleanScreen(data) {
     escape: callOf(data.escape),
     erase: callOf(data.erase),
     look: lookOf(data.look),
+    ...(data.frame === 'order' ? { order: cleanOrder(data.order) } : {}),
     header: cleanChildren(data.header, left, 0),
     footer: cleanChildren(data.footer, left, 0),
     children: cleanChildren(data.children, left, 0)
@@ -325,6 +362,8 @@ export function cleanElement(element) {
     ...number('value'),
     ...number('size'),
     ...number('width'),
+    ...number('unit'),
+    ...number('parts'),
     color: colorOf(element.color),
     align: ['left', 'center', 'right'].includes(element.align) ? element.align : undefined
   };
@@ -365,6 +404,7 @@ export function inputsOf(data) {
     element.children?.forEach(visit);
   };
   for (const call of [data.close, data.escape, data.erase]) note(call, value => value === undefined);
+  note(data.order?.target, (first, values) => values.length === 2 && Number.isSafeInteger(first) && /^\d+(,\d+)*$/.test(values[1]));
   all.forEach(visit);
   return inputs;
 }

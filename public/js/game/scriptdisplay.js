@@ -4,6 +4,7 @@
 import { ScreenBook } from './modescreendata.js';
 
 const HUD_LIMIT = 200;
+const MOST_PARTS = 40;
 const FOR_PLAYER = '\n';
 export const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
 const rounded = value => Math.round(value * 1000) / 1000;
@@ -54,8 +55,15 @@ export class ScriptDisplay {
         const at = this.at(where);
         if (at) this.put(inst, { kind: 'marker', id: String(id), text: String(text ?? ''), ...placed(at.x, at.y), z: rounded(at.z || 0), ...this.options(options) });
       },
+      // under a ship of a battle in space: so many parts of a bar are filled, with a text below
+      Unit_Bar: (id, unit, text, filled, parts, options) => {
+        const number = unit?.__entity?.id;
+        if (!Number.isInteger(number)) return;
+        const count = Math.round(between(asNumber(parts, 1), 1, MOST_PARTS));
+        this.put(inst, { kind: 'unitbar', id: String(id), unit: number, text: String(text ?? ''), value: between(asNumber(filled), 0, count), parts: count, x: 0, y: 0, ...this.options(options) });
+      },
       Remove: id => {
-        for (const kind of ['text', 'bar', 'marker']) if (inst.hud.delete(kind + ':' + id)) this.hudChanged = true;
+        for (const kind of ['text', 'bar', 'marker', 'unitbar']) if (inst.hud.delete(kind + ':' + id)) this.hudChanged = true;
       },
       Clear: () => {
         if (inst.hud.size) this.hudChanged = true;

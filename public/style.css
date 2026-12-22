@@ -2841,6 +2841,27 @@ body.attract #buildTag {
   left: 0;
   top: 0;
 }
+.mode-hud-unitbar {
+  left: 0;
+  top: 0;
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font: bold 11px 'Segoe UI', sans-serif;
+  text-align: center;
+  text-shadow: none;
+}
+.mode-hud-unitbar > div {
+  display: flex;
+  gap: 2px;
+  width: 94px;
+  height: 5px;
+  margin: 0 auto 3px;
+}
+.mode-hud-unitbar i {
+  flex: 1;
+  background: #3a5a78;
+}
 .mode-hud-bar {
   height: 0.6em;
   background: rgba(0, 0, 0, 0.6);

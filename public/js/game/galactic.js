@@ -44,6 +44,7 @@ import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
 import { battleRulesFor } from './gamemodes.js';
+import { joinCaptured } from './capturedships.js';
 import { lateFleetRules, lateFleets, takeLateFleets } from './latefleets.js';
 import { dropUnusedRecords, keptField, takeKept } from './shiprecords.js';
 import { openDialog } from './dialogs.js';
@@ -3712,6 +3713,7 @@ export class GalacticGame {
         });
     });
     g.fleets = g.fleets.filter(f => f.units.length);
+    joinCaptured(g, pl, r, this.shipRules);
     // A victory a story script hands out (16) costs the loser the ships it still had on the field; what it had
     // waiting leaves the planet like the reserves of a destroyed side, and a defending station does not outlive the
     // attacker's win.

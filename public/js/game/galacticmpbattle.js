@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { checkedKept } from './shiprecords.js';
+import { checkedCaptured } from './capturedships.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { linkedTacticalSetup, linkedMapLoaded, finishLinkedTactical } from './linktactical.js';
@@ -83,7 +84,8 @@ export function checkedResult(galaxy, b, r, part = null) {
     alive: [...new Set(list(r.alive).filter(id => typeof id === 'string' && roster.has(id)))].sort(),
     // which galactic unit each roster entry is comes from the setup, never from the report
     unitIds: rosterUnitIds(cb),
-    ...(r.kept ? { kept: checkedKept(r.kept, roster) } : {})
+    ...(r.kept ? { kept: checkedKept(r.kept, roster) } : {}),
+    ...(r.captured && !land ? { captured: checkedCaptured(r.captured, roster, sides) } : {})
   };
   if (Number.isInteger(r.victoryType)) out.victoryType = r.victoryType;
   const pl = galaxy.planets[b.p];

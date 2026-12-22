@@ -10,6 +10,7 @@ import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, modScripts, settingsOf } from './gamemodes.js';
 import { ordersObject } from './scriptorders.js';
 import { asNumber, ScriptDisplay } from './scriptdisplay.js';
+import { shipsObject } from './shipsscript.js';
 import { beatTeam, forceRulesOf, reinforcementsObject } from './reinforcements.js';
 
 const SLOWEST_SERVICE = 0.1;
@@ -133,12 +134,30 @@ export class ModeHost {
       callback = inst?.screens.function(number);
     if (!callback) return;
     const player = this.everyone().find(candidate => candidate?.id === playerId);
+    if (inst.screens.isOrder(number)) {
+      values = this.orderOf(values, player);
+      if (!values) return;
+    }
     this.user = player && this.scripts.player(player);
     try {
       this.finish(inst, callback, ...values);
     } finally {
       this.user = undefined;
     }
+  }
+
+  // What an order button sends is the number of the target and those of the units, which have to be the player's own.
+  orderOf([target, units], player) {
+    const { world } = this.scripts,
+      found = id => [...world.units, ...(world.squads || [])].find(unit => unit.id === id && !unit.dead),
+      aim = found(target),
+      own = String(units).split(',').map(id => found(+id)).filter(unit => unit && player && unit.player === player);
+    return aim && own.length ? [this.scripts.wrap(aim), own.map(unit => this.scripts.wrap(unit))] : null;
+  }
+
+  // The fleet of a ship that a script holds has jumped; true when a script saw to the ship.
+  shipLeftBehind(ship) {
+    return this.ask('On_Ship_Left_Behind', this.scripts.wrap(ship));
   }
 
   // Asks the scripts about something outside a battle step; true when one says it took care of it.
@@ -334,7 +353,7 @@ export class ModeHost {
       End_Battle: player => this.endBattle(playerOf(player)),
       __missing: scripts.absent('Battle')
     };
-    return { Battle, ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Battle, Ships: shipsObject(scripts), ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   everyone() {

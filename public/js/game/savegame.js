@@ -10,6 +10,7 @@ import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticals
 import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
 import { restoreWrecks, savedWrecks } from './wrecks.js';
+import { restoreCaptured } from './shipcontrol.js';
 import { keptField, setRank } from './shiprecords.js';
 import { unitNameField } from './unitnames.js';
 
@@ -797,6 +798,7 @@ export function restore(game, save) {
     });
   w.time = snap.time || 0;
   restoreWrecks(w, snap.wrecks);
+  restoreCaptured(w);
   w.recountPop();
   w.updateVisibility();
   return { refs, missing: [...new Set(missing)] };
