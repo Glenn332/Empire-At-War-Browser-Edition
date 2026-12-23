@@ -384,7 +384,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   })();
   chosen = types.find(g => g.key === chosen) || types[0];
   const dlg = await openDialog('IDD_INTERNET_HOST_OPTIONS_DIALOG', SCREEN);
-  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules, battles: chosen.battles, smallestMap: chosen.smallestMap };
+  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules, rulesName: chosen.rules && chosen.fallback, battles: chosen.battles, smallestMap: chosen.smallestMap };
   for (const id of ['IDC_INTERNET_HOST_CLAN_COMBO', 'IDC_TEXT_HOST_CLAN']) dlg.show(id, false);
   const nameBox = dlg.edit('IDC_INTERNET_GAME_NAME_EDIT'),
     passBox = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
@@ -431,7 +431,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
       try {
         localStorage.setItem(TYPE_KEY, chosen.key);
       } catch {}
-      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules, battles: chosen.battles, smallestMap: chosen.smallestMap });
+      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules, rulesName: chosen.rules && chosen.fallback, battles: chosen.battles, smallestMap: chosen.smallestMap });
     });
     dlg.on('IDC_CANCEL_BUTTON', () => finish(null));
     dlg.on('IDC_DIALOG_CLOSE_BUTTON', () => finish(null));
@@ -1221,7 +1221,7 @@ async function openStaging(args) {
   const type0 = options?.type || 'space';
   let st = {
     type: type0,
-    ...(options?.rules ? { rules: options.rules, battles: options.battles, ...(options.smallestMap ? { smallestMap: options.smallestMap } : {}) } : {}),
+    ...(options?.rules ? { rules: options.rules, rulesName: options.rulesName, battles: options.battles, ...(options.smallestMap ? { smallestMap: options.smallestMap } : {}) } : {}),
     name: options?.name || `${name}'s game`,
     mapFile:
       type0 === 'campaign'
@@ -1980,7 +1980,7 @@ async function openStaging(args) {
           ];
       if (st.spaceMap) rows[0] = [T('TEXT_MAP', 'Map'), mapName(st.mapFile) + ' (Planetary)'];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      if (planetaryType(st.type)) rows.push(['Game type', typeLabel(st.type)]);
+      if (planetaryType(st.type)) rows.push(['Game type', String(st.rulesName || typeLabel(st.type)).slice(0, 60)]);
       else rows.push(['Battlefront mode', st.shooter ? yes : no]);
       rows.push(['Hot join', hotjoinOn() ? yes : no]);
       rows.push(['Cheats', st.cheats ? yes : no]);

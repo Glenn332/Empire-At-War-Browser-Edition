@@ -48,7 +48,7 @@ const world = {
   onEvent() {}, recountPop() {}, forceRules: new ForceRules(), controlScreens: new ControlScreens(), controlRules: new ControlRules(),
   removeUnit(unit) { unit.dead = true; removed.push(unit.type.name); },
   spawn(type, player, x, y, heading, options) {
-    const unit = makeUnit(type, player, x, y, heading);
+    const unit = { ...makeUnit(type, player, x, y, heading), scriptOrders: !!options?.scriptOrders };
     if (options?.hyperspace) this.startHyperspace(unit);
     this.units.push(unit);
     return unit;
@@ -117,6 +117,7 @@ assert.equal(offers.points, 50);
 offers.step();
 assert.equal(spaceShooter.taken.length, 0);
 const craft = world.units.at(-1);
+assert.equal(craft.z, 700);
 craft.hyper = null;
 offers.step();
 assert.deepEqual(spaceShooter.taken, [craft]);

@@ -585,7 +585,7 @@ export const OBJECTS = [
     rows: [
       ['Set_Label(name, text)', 'Changes a text of the screen.'],
       ['Set_Tips(list)', 'The tips shown while a player waits. `{points}` becomes the points for a hero.'],
-      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, and `Wait` in seconds after a loss.'],
+      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, and `Wait` in seconds after a loss. In multiplayer each player buys with their own points, and `Most` counts for the whole side.'],
       ['Set_Sections(list)', 'The kinds of cards in their order, as `{ "Fighter", "Fighters" }` rows with a heading. A kind you leave out is not offered.'],
       ['Describe(kind, text)', 'What the screen says about a kind of card, or about the role of a soldier.']
     ]

@@ -17,6 +17,7 @@ import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, VOLLEY, FOOT } from './spaceshooter.js';
 import { refusalText } from './battlefrontresolve.js';
+import { CraftDesk, CraftSales } from './craftsales.js';
 import { refreshMods } from './abilities.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './hotjoin.js';
@@ -374,6 +375,9 @@ export class SpaceNet {
     this.crew = new HangarCrew(this.world);
     this.boarding = new BoardingNet(this, new HangarCrew(this.world), FOOT);
     this.remote = new Map();
+    // buying craft: the accounts on the host, the desk on the other pages
+    this.sales = null;
+    this.desk = null;
     this.steps = 0;
     this.events = [];
     this.spawns = [];
@@ -441,6 +445,7 @@ export class SpaceNet {
 
   hookHost() {
     this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message), this.world.controlRules);
+    this.sales = new CraftSales(this);
     const w = this.world,
       ev = this.events,
       sp = this.spawns;
@@ -489,6 +494,7 @@ export class SpaceNet {
         before = (t.health || 0) + sh,
         r = damage.call(w, t, amount, o),
         lost = before - (t.health || 0) - (t.shield || 0);
+      if (lost > 0 && fp && t !== from) this.sales.hit(fp.peer, t);
       if (lost > 0 && fp && t !== from) this.session.send(fp.peer, { k: 'ss-hit', t: t.id, l: lost, s: sh > 0 ? 1 : 0 });
       if (lost > 0 && tp) this.session.send(tp.peer, { k: 'ss-hurt', l: lost, s: sh > 0 ? 1 : 0, f: from ? from.id : 0, x: o && o.x, y: o && o.y, z: o && o.z });
       return r;
@@ -499,6 +505,7 @@ export class SpaceNet {
         P = u.pilot && u.pilot.isRemote ? u.pilot : null,
         r = kill.call(w, u, a);
       if (was && u.dead) {
+        this.sales.lost(u);
         if (P && P.me === u) {
           this.mapReadyAt.set(P.peer, performance.now() + this.game.spaceShooter.respawnDelayMs);
           this.session.send(P.peer, { k: 'ss-died', by: a && a.id ? a.id : 0 });
@@ -526,7 +533,7 @@ export class SpaceNet {
       y: en.y,
       heading: en.heading || 0,
       fighters: en.isSquad ? en.fighters.map(f => f.id) : null,
-      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : undefined
+      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : en.scriptOrders ? { scriptOrders: true } : undefined
     };
   }
 
@@ -580,6 +587,7 @@ export class SpaceNet {
       const r = this.roster();
       S.send(from, { k: 'ss-start', me: this.playerOf(from).id, time: w.time, ...r });
       this.screens.join(from);
+      this.sales.join(from);
       shareOf(this.game).join(from);
       this.resend();
     } else if (m.k === 'ss-interior') this.boarding.receive(from, m);
@@ -589,10 +597,11 @@ export class SpaceNet {
         p = this.playerOf(from);
       const R = this.remote.get(from),
         mine = !!(R && e && R.ent === e),
-        ok = mine || !!(e && u && !u.dead && !e.pilot && e.player.team === p.team && controlRulesOf(w).allowsCraft(e));
+        ok = mine || !!(e && u && !u.dead && !e.pilot && !this.sales.sellsTo(from) && e.player.team === p.team && controlRulesOf(w).allowsCraft(e));
       if (ok && !mine) this.take(from, e);
       S.send(from, { k: 'ss-took', id: m.id, ok });
-    } else if (m.k === 'ss-free') this.free(from);
+    } else if (m.k === 'ss-buy') this.sales.ask(from, m);
+    else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
       const R = this.remote.get(from);
       if (R && R.me.id === m.id && Array.isArray(m.p) && m.p.length >= 7 && m.p.every(Number.isFinite)) R.hear(m.p, +m.t);
@@ -803,6 +812,8 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    // a player may leave before the battle is set up
+    this.sales?.leave(peer);
     shareOf(this.game).leave(peer);
     this.mapReadyAt.delete(peer);
     this.feet.delete(peer);
@@ -834,6 +845,7 @@ export class SpaceNet {
       opts = { range: Math.min(gun.range * 1.2, Number.isFinite(o.range) && o.range > 0 ? o.range : gun.range) };
     if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);
     if (Number.isFinite(o.mult) && o.mult > 0) opts.mult = Math.min(1, o.mult);
+    this.sales.fired(peer);
     w.launch(gun.proj, u, tgt, th, P[0], P[1], P[2], gun.types.has(m.d) ? m.d : gun.damageType, 0, opts);
   }
 
@@ -849,6 +861,7 @@ export class SpaceNet {
   // Record both player-controlled craft and the fleet on the host clock.
   hostStep() {
     this.screens?.step(this.peers);
+    this.sales.step(this.peers);
     // a craft another player flew that died some way the kill hook did not see
     for (const [peer, R] of this.remote)
       if (!R.me || R.me.dead) {
@@ -916,7 +929,7 @@ export class SpaceNet {
     if (!m || typeof m.k !== 'string') return;
     const g = this.game,
       s = g.spaceShooter;
-    if (takeScreens(g, s, m)) return;
+    if (takeScreens(g, s, m) || this.desk?.receive(m)) return;
     if (m.k === 'ss-interior') this.boarding.apply(m);
     else if (m.k === 'ss-start') this.begin(m);
     else if (m.k === 'ss-took') {
@@ -953,6 +966,7 @@ export class SpaceNet {
       clearTimeout(W.timer);
       W.done(!!m.ok);
     }
+    else if (m.k === 'ss-died' && s && !s.me) this.desk?.lost();
     else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
       if (by) s.hurtBy = by;
@@ -1152,6 +1166,7 @@ export class SpaceNet {
       this.boardCam = { p: cam.position.clone(), q: cam.quaternion.clone() };
       this.session.send(0, { k: 'ss-board', i });
     };
+    this.desk = s.offers.buyer = new CraftDesk(this, s);
     this.shooter = s;
   }
 

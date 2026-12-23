@@ -109,7 +109,7 @@ export function fleetObject(scripts) {
         place = placeOf(where),
         given = options && typeof options === 'object' ? options : {};
       if (!wanted) throw new Error('Fleet.Bring_In: there is no such type');
-      const unit = world.spawn(wanted, owner, place.x, place.y, asNumber(given.Facing) * DEGREES);
+      const unit = world.spawn(wanted, owner, place.x, place.y, asNumber(given.Facing) * DEGREES, { scriptOrders: true });
       if (!unit) return undefined;
       setHarm(unit, given);
       // what the script brings in takes orders from the script alone
@@ -118,7 +118,6 @@ export function fleetObject(scripts) {
         setStrength(unit, given.Health, given.Shield);
         setHandling(unit, given.Speed, given.Turning);
         unit.z += asNumber(given.Height);
-        unit.scriptOrders = true;
         unit.leastHull = Math.min(1, Math.max(0, asNumber(given.Least_Hull)));
         if (given.Invulnerable === true) unit.invulnerable = true;
         if (given.Targetable === false) unit.targetableUnit = false;

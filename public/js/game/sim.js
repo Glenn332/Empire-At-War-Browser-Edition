@@ -2589,6 +2589,7 @@ export class World {
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
     } else {
       e = new Unit(this, type, player, x, y, heading, opts.unitEra);
+      e.scriptOrders = !!opts.scriptOrders;
       this.units.push(e);
       if (bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
       this.takeBonuses(e);
