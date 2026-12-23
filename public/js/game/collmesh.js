@@ -320,6 +320,36 @@ export function meshHit(C, ox, oy, oz, dx, dy, dz, contact = null) {
   return best <= 1 ? best : -1;
 }
 const _stack = new Int32Array(256);
+
+// What Collision_Box_Modifier adds to a unit's hit shape, as in the original game: a shot that misses the collision mesh
+// still hits when its step crosses the world box around the collision meshes (centre c, half sizes h) and comes within
+// the modifier times the largest half size of the unit's position p. The original looks up the units a step may hit by
+// that box, so the sphere alone never hits. Returns how far along the step (0 to 1) it enters the box, or -1.
+export function boundsHit(modifier, cx, cy, cz, hx, hy, hz, px, py, pz, x0, y0, z0, x1, y1, z1) {
+  const dx = x1 - x0,
+    dy = y1 - y0,
+    dz = z1 - z0;
+  let t0 = 0,
+    t1 = 1;
+  for (let axis = 0; axis < 3; axis++) {
+    const from = axis === 0 ? x0 - cx : axis === 1 ? y0 - cy : z0 - cz,
+      way = axis === 0 ? dx : axis === 1 ? dy : dz,
+      half = axis === 0 ? hx : axis === 1 ? hy : hz;
+    if (way === 0) {
+      if (Math.abs(from) > half) return -1;
+      continue;
+    }
+    const a = (-half - from) / way,
+      b = (half - from) / way;
+    t0 = Math.max(t0, Math.min(a, b));
+    t1 = Math.min(t1, Math.max(a, b));
+    if (t0 > t1) return -1;
+  }
+  const len2 = dx * dx + dy * dy + dz * dz,
+    t = len2 > 0 ? Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy + (pz - z0) * dz) / len2)) : 0,
+    r = modifier * Math.max(hx, hy, hz);
+  return (x0 + dx * t - px) ** 2 + (y0 + dy * t - py) ** 2 + (z0 + dz * t - pz) ** 2 < r * r ? t0 : -1;
+}
 function triangle(T, o, ox, oy, oz, dx, dy, dz) {
   const ax = T[o],
     ay = T[o + 1],
