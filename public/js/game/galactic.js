@@ -863,7 +863,7 @@ export class GalacticGame {
     if (!file) return;
     const [, definition] = await Promise.all([this.planetViews[p.index]?.destroyedLoad, loadParticles(file)]);
     if (!definition || this.over) return;
-    this.abilityParticles ||= new ParticleManager(this.scene, this.camera);
+    this.abilityParticles ||= new ParticleManager(this.scene);
     const root = this.planetViews[p.index]?.inst,
       b = root?.boneByName.get(String(bone || '').toUpperCase());
     const at = b?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(...p.pos);
@@ -880,7 +880,7 @@ export class GalacticGame {
     const managers = (this.attachedParticles ||= new Map());
     let manager = managers.get(scene);
     if (!manager) {
-      manager = new ParticleManager(scene, this.camera);
+      manager = new ParticleManager(scene);
       managers.set(scene, manager);
     }
     const position = new THREE.Vector3();
@@ -906,7 +906,7 @@ export class GalacticGame {
     const managers = (this.attachedParticles ||= new Map());
     let manager = managers.get(scene);
     if (!manager) {
-      manager = new ParticleManager(scene, this.camera);
+      manager = new ParticleManager(scene);
       managers.set(scene, manager);
     }
     const end = (this.galaxy.time || 0) + type.num('Particle_Lifetime_Frames', 0) / LOGIC_FPS,

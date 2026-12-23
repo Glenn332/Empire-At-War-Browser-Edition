@@ -1026,6 +1026,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
   m.defines = {
     D3D9_EFFECT: compiled.id * 2 + (vertexColor ? 1 : 0),
     ...(vertexColor ? { USE_VCOLOR: 1 } : {}),
+    ...(compiled.particles ? { D3D9_PARTICLES: 1 } : {}),
     ...(m.defines.SKINNED ? { SKINNED: 1 } : {}),
     ...(m.defines.INSTSKIN ? { INSTSKIN: 1 } : {})
   };

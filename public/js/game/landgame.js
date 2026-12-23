@@ -1324,7 +1324,7 @@ export class LandGame {
       if (!this.audio.play(type.str('SFXEvent_Build_Complete')))
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
     };
-    const fx = (this.fx = new ParticleManager(scene, this.camera));
+    const fx = (this.fx = new ParticleManager(scene));
     this.shotLooks = new Shots(scene, fx);
     const decals = (this.decals = new Decals(world, scene));
     const particle = name => {

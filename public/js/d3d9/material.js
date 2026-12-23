@@ -281,6 +281,20 @@ export function alphaBlendedEffect(compiled) {
   return blended;
 }
 
+// The effect drawn on particles: its vertex shader is handed quads laid out from the values of each particle
+// (PARTICLE_GLSL and PARTICLE_WGSL) instead of a mesh's vertices. Null for one that reads bones, which particles have not.
+const particleEffects = new WeakMap();
+export function particleEffect(compiled) {
+  if (compiled.vertex.palette) return null;
+  let drawn = particleEffects.get(compiled);
+  if (!drawn) {
+    drawn = { ...compiled, id: nextEffectId++, particles: true, extraPasses: [], glsl: null, wgsl: new Map(), wgslTranslation: null };
+    drawn.glsl = buildGlsl(drawn);
+    particleEffects.set(compiled, drawn);
+  }
+  return drawn;
+}
+
 // What one shader reads: its constant registers by where their values come from, its samplers, its bone palette, its
 // constant program (run on the CPU, or in the shader itself when it reads values of the object drawn).
 function stagePlan(effect, program, stage) {
@@ -1218,6 +1232,91 @@ fn sw_palette(n: i32) -> vec4f {
 }
 `;
 
+// A particle as the quad the game hands its particle effects: at its centre (carried along by its system's frame when
+// it has a slot), facing the camera, turned by its spin or stretched along its motion on screen, with a colour and one
+// texture coordinate and no normal. The same layout as our own particle batch's shader, in world space for the effect
+// to project.
+const PARTICLE_GLSL = `
+attribute vec4 center, particleTint, cell, dir;
+attribute float slot;
+uniform highp sampler2D sw_frames;
+vec3 sw_particlePosition() {
+  float c = cos(cell.w), s = sin(cell.w);
+  vec2 corner = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * center.w;
+  vec3 at = center.xyz;
+  if (slot >= 0.0) {
+    vec4 fa = texelFetch(sw_frames, ivec2(0, int(slot + 0.5)), 0), fb = texelFetch(sw_frames, ivec2(1, int(slot + 0.5)), 0);
+    float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x), cq = cos(fb.y), sq = sin(fb.y);
+    float lx = at.x * co + at.z * so, rz = at.z * co - at.x * so;
+    float ly = at.y * cq + rz * sq, lz = rz * cq - at.y * sq;
+    at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
+  }
+  if (dir.w > 0.0) {
+    vec3 v = mat3(viewMatrix) * dir.xyz;
+    float sp = length(v.xy);
+    if (sp > 0.0) {
+      vec4 mv = viewMatrix * vec4(at, 1.0);
+      vec4 c0 = projectionMatrix * mv, c1 = projectionMatrix * vec4(mv.xyz + normalize(v) * 100.0, 1.0);
+      vec2 d = (c1.xy / c1.w - c0.xy / c0.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+      float dl = length(d);
+      if (dl > 0.0) {
+        vec2 u = d / dl, w = vec2(u.y, -u.x);
+        float a = 0.5 * (position.x + position.y), b = 0.5 * (position.y - position.x);
+        corner = (-a * w - b * (b > 0.0 ? 1.0 + dir.w * sp / max(sp, 1.0) : 1.0) * u) * center.w;
+      }
+    }
+  }
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  return at + right * corner.x + up * corner.y;
+}
+vec2 sw_particleUv() { return (cell.xy + vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5)) * cell.z; }
+`;
+// (in main, in front of the effect: they stand in for the mesh attributes of the same names)
+const PARTICLE_INPUTS_GLSL = `
+  vec3 position = sw_particlePosition(), normal = vec3(0.0), tangent = vec3(0.0), binormal = vec3(0.0);
+  vec2 uv = sw_particleUv();
+  vec4 color = particleTint;`;
+const PARTICLE_WGSL = `
+@group(1) @binding(${MAX_TEXTURES * 2 + 1}) var sw_frames: texture_2d<f32>;
+struct ParticleIn {
+  @location(0) corner: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) cell: vec4f,
+  @location(4) slot: f32, @location(5) dir: vec4f,
+}
+struct VIn { position: vec3f, normal: vec3f, uv: vec2f, tangent: vec3f, binormal: vec3f, color: vec4f }
+fn sw_particle(p: ParticleIn) -> VIn {
+  let c = cos(p.cell.w); let s = sin(p.cell.w);
+  var corner = vec2f(p.corner.x * c - p.corner.y * s, p.corner.x * s + p.corner.y * c) * p.center.w;
+  var at = p.center.xyz;
+  if (p.slot >= 0.0) {
+    let row = clamp(i32(p.slot + 0.5), 0, i32(textureDimensions(sw_frames).y) - 1);
+    let fa = textureLoad(sw_frames, vec2i(0, row), 0); let fb = textureLoad(sw_frames, vec2i(1, row), 0);
+    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x); let cq = cos(fb.y); let sq = sin(fb.y);
+    let lx = at.x * co + at.z * so; let rz = at.z * co - at.x * so;
+    let ly = at.y * cq + rz * sq; let lz = rz * cq - at.y * sq;
+    at = vec3f(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
+  }
+  if (p.dir.w > 0.0) {
+    let v = (P.view * vec4f(p.dir.xyz, 0.0)).xyz;
+    let sp = length(v.xy);
+    if (sp > 0.0) {
+      let mv = P.view * vec4f(at, 1.0);
+      let c0 = P.proj * mv; let c1 = P.proj * vec4f(mv.xyz + normalize(v) * 100.0, 1.0);
+      let d = (c1.xy / c1.w - c0.xy / c0.w) / vec2f(P.proj[0][0], P.proj[1][1]);
+      let dl = length(d);
+      if (dl > 0.0) {
+        let u = d / dl; let w = vec2f(u.y, -u.x);
+        let a = 0.5 * (p.corner.x + p.corner.y); let b = 0.5 * (p.corner.y - p.corner.x);
+        let k = select(1.0, 1.0 + p.dir.w * sp / max(sp, 1.0), b > 0.0);
+        corner = (-a * w - b * k * u) * p.center.w;
+      }
+    }
+  }
+  let right = vec3f(P.view[0][0], P.view[1][0], P.view[2][0]); let up = vec3f(P.view[0][1], P.view[1][1], P.view[2][1]);
+  let uv = (p.cell.xy + vec2f(p.corner.x * 0.5 + 0.5, 0.5 - p.corner.y * 0.5)) * p.cell.z;
+  return VIn(at + right * corner.x + up * corner.y, vec3f(0.0), uv, vec3f(0.0), vec3f(0.0), p.tint);
+}
+`;
+
 function buildGlsl(compiled) {
   const both = translated(compiled, 'glsl');
   const vs = both.vertex,
@@ -1234,11 +1333,15 @@ function buildGlsl(compiled) {
     return name[0] === 'd' && compiled.vertex.program && compiled.vertex.program.major < 3 ? `sw_in_${name} = clamp(${register}, 0.0, 1.0);` : `sw_in_${name} = ${register};`;
   };
   const vertexShader = `
-attribute vec3 tangent;
+${
+  compiled.particles
+    ? PARTICLE_GLSL
+    : `attribute vec3 tangent;
 attribute vec3 binormal;
 #ifdef USE_VCOLOR
 attribute vec4 color;
-#endif
+#endif`
+}
 #ifdef SKINNED
 attribute vec4 skinIndex;
 attribute vec4 skinWeight;
@@ -1255,7 +1358,7 @@ ${HELPERS.glsl}
 ${SHARED_GLSL}
 ${palette ? paletteGlsl(palette) : ''}
 ${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'sw_vc', vertexCount, false, palette) : ''}
-void main() {
+void main() {${compiled.particles ? PARTICLE_INPUTS_GLSL : ''}
   mat4 sw_world = modelMatrix;
   vec4 sw_instanceTint = vec4(0.0);
 #ifdef USE_INSTANCING
@@ -1400,18 +1503,23 @@ ${SUPPORT_WGSL}
 ${palette ? paletteWgsl(palette, instanced) : ''}
 ${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', MAX_REGISTERS, true, palette) : ''}
 ${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', MAX_REGISTERS, true, null) : ''}
-struct VIn {
+${
+  compiled.particles
+    ? PARTICLE_WGSL
+    : `struct VIn {
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
   @location(3) tangent: vec3f, @location(4) binormal: vec3f,
   ${vertexColor ? '@location(5) color: vec4f,' : ''}
   ${palette ? '@location(6) skinIndex: vec4f, @location(7) skinWeight: vec4f,' : ''}
   @builtin(instance_index) ii: u32,
+}`
 }
 struct VOut {
   @builtin(position) pos: vec4f,
   ${outputs.join('\n  ')}
 }
-@vertex fn vs(i: VIn) -> VOut {
+@vertex fn vs(${compiled.particles ? 'p: ParticleIn' : 'i: VIn'}) -> VOut {
+  ${compiled.particles ? 'let i = sw_particle(p);' : ''}
   var o: VOut;
   var sw_world = D.model;
   var sw_instanceTint = vec4f(0.0);
@@ -1457,7 +1565,9 @@ struct VOut {
 function wgslUniforms(compiled, vertexColor) {
   let entry = compiled.wgsl.get(vertexColor);
   if (!entry) {
-    entry = { plain: { value: buildWgsl(compiled, false, vertexColor) }, instanced: { value: buildWgsl(compiled, true, vertexColor) } };
+    const plain = { value: buildWgsl(compiled, false, vertexColor) };
+    // (particles have instances of their own: one way to draw them)
+    entry = { plain, instanced: compiled.particles ? plain : { value: buildWgsl(compiled, true, vertexColor) } };
     compiled.wgsl.set(vertexColor, entry);
   }
   return entry;
