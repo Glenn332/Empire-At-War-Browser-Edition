@@ -1655,9 +1655,10 @@ export class GPURenderer {
     });
     if (fam.block) {
       if (!S.block) {
-        const f32 = new Float32Array(fam.block.size / 4);
+        const size = typeof fam.block.size === 'function' ? fam.block.size(m) : fam.block.size,
+          f32 = new Float32Array(size / 4);
         S.block = {
-          buffer: this.device.createBuffer({ size: fam.block.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+          buffer: this.device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
           f32,
           bits: new Uint32Array(f32.buffer),
           sent: null,
