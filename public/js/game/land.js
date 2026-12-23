@@ -1204,6 +1204,8 @@ export class LandWorld {
   constructor(map, scene, { factions = ['Empire', 'Rebel'], teams = null, credits = 6000, popCap = 0 } = {}) {
     this.map = map;
     this.shooter = null;
+    // a mod's battle rule: a vehicle turns until its longest-ranged gun reaches (battlerules.js)
+    this.hullFollowsMainGun = false;
     this.terrain = map.terrain;
     this.scene = scene;
     this.n = this.terrain.size;
@@ -7220,7 +7222,10 @@ export class LandWorld {
     let hidden = null,
       hideG = null,
       seen = false,
-      face = null;
+      face = null,
+      farthestStuck = 0,
+      farthestReaching = 0,
+      mainGunFace = null;
     const own = u.squad.direct && !(this.shooter && this.shooter.artyOf(u.squad)) ? u.squad.direct : null,
       foe = u.squad.foe && u.squad.foe.members.length ? u.squad.foe : null;
     for (const g of u.guns) {
@@ -7300,7 +7305,13 @@ export class LandWorld {
           let off = rel - T.yaw;
           off = Math.atan2(Math.sin(off), Math.cos(off));
           if (Math.abs(off) > Math.max(0.12, Math.min(g.cone / 2, 0.3))) {
-            if (!D && face === null && Math.abs(rel) > T.extent / 2) face = rel;
+            const outOfArc = Math.abs(rel) > T.extent / 2;
+            if (!D && face === null && outOfArc) face = rel;
+            if (!outOfArc) farthestReaching = Math.max(farthestReaching, g.range);
+            else if (!D && g.range > farthestStuck) {
+              farthestStuck = g.range;
+              mainGunFace = rel;
+            }
             g.target = t;
             g.left = 0;
             continue;
@@ -7322,10 +7333,14 @@ export class LandWorld {
         continue;
       }
       seen = true;
+      farthestReaching = Math.max(farthestReaching, g.range);
       if (this.shooter && !this.shooter.footGun(u, t, dt)) continue;
       this.burst(u, t, g, dt);
     }
-    if (face !== null && !seen && this.headTurns(u)) {
+    // guns of the same range on both flanks would turn it back and forth: one of them reaching is enough
+    const followsMainGun = this.hullFollowsMainGun && farthestStuck > farthestReaching;
+    if (followsMainGun) face = mainGunFace;
+    if (face !== null && (!seen || followsMainGun) && this.headTurns(u)) {
       const step = u.turn * dt;
       u.heading += Math.abs(face) <= step ? face : Math.sign(face) * step;
     }

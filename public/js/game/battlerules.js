@@ -46,7 +46,9 @@ const READERS = {
   Ship_Ranks: ['ranks', shipRankRules],
   // <Choose_Reinforcements />: a right click in the reinforcement menu picks the ship that comes (reservechoice.js)
   Choose_Reinforcements: ['chooseReinforcements', () => true],
-  Late_Fleets: ['lateFleets', lateFleetRules]
+  Late_Fleets: ['lateFleets', lateFleetRules],
+  // <Hull_Follows_Main_Gun />: on land a vehicle turns until its longest-ranged gun reaches (land.js)
+  Hull_Follows_Main_Gun: ['hullFollowsMainGun', () => true]
 };
 
 // <Territory_Borders Reach="2.1" />: borders around the planets of each faction (territoryborders.js). A planet reaches so

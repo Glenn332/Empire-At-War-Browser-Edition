@@ -1022,6 +1022,7 @@ export class LandGame {
     applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
     useMadeTypes(setup.campaign?.galaxy?.madeTypes);
     await addModScripts(setup, 'land');
+    world.hullFollowsMainGun = !!setup.battleRules?.hullFollowsMainGun;
     if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
     if (shooterWanted(setup)) {
       if (this.netRole !== 'client') {

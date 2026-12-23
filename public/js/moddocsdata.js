@@ -51,6 +51,7 @@ export const TAGS = [
       ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
       ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, condition and rank. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
+      ['<Hull_Follows_Main_Gun>', 'On land, a vehicle that stands still turns its hull when its longest-ranged gun cannot turn far enough to reach its target, even while shorter guns fire. Without the rule it only turns when none of its guns can fire. An example is `<Hull_Follows_Main_Gun />`.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
     ]
   },
