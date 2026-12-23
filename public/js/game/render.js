@@ -2159,7 +2159,7 @@ export class Renderer {
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
         const visible = spaceModelVisible(u, viewer, this.scriptedCamera, fullSight);
         // Riding, script hiding and construction hide the model independently of fog.
-        const fogAlpha = u.scriptHidden || u.ridden ? 0 : fogOpacity(u, visible, frame, viewer);
+        const fogAlpha = u.scriptHidden || u.ridden || u.flownInside ? 0 : fogOpacity(u, visible, frame, viewer);
         const opacity = this.cinematicLens && fogAlpha >= 0.025
           ? fogAlpha * cinematicOpacity(u, cam, this.cinematicLens) : fogAlpha;
         let seen = fogAlpha >= 0.025 && opacity > 0;

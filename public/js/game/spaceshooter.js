@@ -24,6 +24,7 @@ import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
 import { pressed, keysOf, keyName, held } from './keybinds.js';
 import { onLastHardpoint } from './shipcourse.js';
+import { withCockpits } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
@@ -548,7 +549,7 @@ const spotAt = (x, y, z) => ({
 
 // The fighter rules and look, for a craft flown on with them elsewhere (the Orbital Battlefront's fighter over the
 // battlefield, see orbitcockpit.js)
-export const FIGHTER = { RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb };
+export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb };
 
 export class SpaceShooter {
   constructor(game) {
@@ -667,6 +668,7 @@ export class SpaceShooter {
     this.voAt = -1e9;
     this.engine = null;
     this.endEl = null;
+    this.disposed = false;
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
     this.userSlow = false;
     this.stepAt = 0;
@@ -685,6 +687,8 @@ export class SpaceShooter {
     this.pip = { x: 0, y: 0, ok: false, at: 0 };
     this.focusK = 0;
     this.onTarget = false;
+    // the view from the craft's own cockpit, in a mode that has cockpits (cockpitview.js)
+    this.cockpit = null;
     this.hitFlash = null;
     this.hurtAt = -1e9;
     this.calmed = new Map();
@@ -716,7 +720,18 @@ export class SpaceShooter {
     this.buildDom();
     this.bind();
     document.body.classList.add('space-shooter-on');
+    this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.startIntro();
+  }
+
+  async loadCockpits() {
+    const mode = (await withCockpits(this.game.setup))[0];
+    if (!mode) return;
+    const { CockpitView } = await import('./cockpitview.js'),
+      cockpit = await CockpitView.create(this, mode);
+    if (this.disposed) return cockpit?.dispose();
+    this.cockpit = cockpit;
+    if (this.flying && this.kind === 'fighter') cockpit?.choose(this.me);
   }
 
   get respawnDelayMs() {
@@ -1109,6 +1124,7 @@ export class SpaceShooter {
       if (k === 'V') return this.cycleSub(1);
       if (k === 'X') return this.countermeasure();
       if (k === 'G') return this.toggleWing();
+      if (this.cockpit && pressed({ code }, 'DIRECT_VIEW')) return this.cockpit.toggle();
       if (k === 'B') {
         this.cam.dist = this.cam.dist > 1.3 ? 0.8 : this.cam.dist > 0.95 ? 1.6 : 1.05;
         return;
@@ -2066,7 +2082,8 @@ export class SpaceShooter {
       this.game.ui.select([]);
     } catch {}
     this.r.cameraOverride = dt => this.camera(dt);
-    this.setNear(this.kind === 'fighter' ? clamp(sizeOf(u) * 0.08, 0.5, 4) : clamp(sizeOf(u) * 0.03, 1, 12));
+    this.setNear(this.kind === 'fighter' ? this.fighterNear() : clamp(sizeOf(u) * 0.03, 1, 12));
+    if (this.kind === 'fighter') this.cockpit?.choose(u);
     this.lockPointer();
     this.say(`${e.name}`, COL.hud, 2.5);
     const seen = (() => {
@@ -2124,6 +2141,7 @@ export class SpaceShooter {
     const u = this.me,
       e = this.ent;
     if (!u || !e) return;
+    this.cockpit?.leave();
     if (this.lift?.H.ship) {
       this.endFoot();
       this.lift.H.release(u);
@@ -2778,6 +2796,10 @@ export class SpaceShooter {
     }
   }
 
+  fighterNear() {
+    return clamp(sizeOf(this.me) * 0.08, 0.5, 4);
+  }
+
   setNear(n) {
     const c = this.r.camera;
     if (Math.abs(c.near - n) < 1e-3) return;
@@ -3292,7 +3314,12 @@ export class SpaceShooter {
       if (down(BTN.LT)) this.mouse.rDown = true;
       if (down(BTN.A) && this.boost > 0.15) this.sound('Unit_Turbo_Boost');
       if (down(BTN.X)) this.countermeasure();
-      if (down(BTN.Y)) this.targetAtReticle(false);
+      if (down(BTN.Y)) {
+        if (view && this.cockpit) {
+          P.combo = true;
+          this.cockpit.toggle();
+        } else this.targetAtReticle(false);
+      }
       if (down(BTN.RB)) this.cycleTarget(true);
       if (down(BTN.LB)) P.lbAt = performance.now();
       P.focus = !!P.held[BTN.LB] && performance.now() - (P.lbAt || 0) > TARGETING.hold;
@@ -3389,7 +3416,9 @@ export class SpaceShooter {
           [this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]), 'First / third person'],
           [this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]), 'Inside ships, hold to aim a detonator and release to throw']
         ]
-      : rows;
+      : this.cockpit && this.kind === 'fighter'
+        ? cockpitRows(rows, this.pad.active)
+        : rows;
     this.card.innerHTML = `<h2>${foot ? 'On foot' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
@@ -3829,7 +3858,8 @@ export class SpaceShooter {
           if (g.sfx) w.audio.playPilotShot(g.sfx, P);
           const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
             S = sizeOf(u);
-          this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
+          if (!this.cockpit?.isInside)
+            this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
           this.cam.shake = Math.max(this.cam.shake, 0.06);
         }
       }
@@ -4788,7 +4818,7 @@ export class SpaceShooter {
         _fq.copy(cam.quaternion);
         cam.position.lerpVectors(L.cam0.p, cam.position, e);
         cam.quaternion.slerpQuaternions(L.cam0.q, _fq, e);
-      }
+      } else if (this.cockpit) fov -= 4 * this.cockpit.place(cam, dt, S);
     } else {
       const D = S * 2.2 * this.cam.dist + 60,
         Hh = Math.max(u.height || 0, S * 0.25);
@@ -4894,12 +4924,18 @@ export class SpaceShooter {
     this.scaled(g, W, H, (w, h) => {
       this.drawBounds(g, w, h);
       this.drawDock(g, w, h);
-      this.drawTargetPanel(g, w, h);
-      this.drawRadar(g, w, h);
-      this.drawStatus(g, w, h);
+      if (!this.cockpit?.isInside) {
+        this.drawTargetPanel(g, w, h);
+        this.drawRadar(g, w, h);
+        this.drawStatus(g, w, h);
+      }
+      g.save();
+      // (in the cockpit there is no radar in the corner, so these take its place)
+      if (this.cockpit?.isInside) g.translate(Math.min(w, h) * 0.24 + 46, 0);
       this.drawWeapons(g, w, h);
       this.drawPower(g, w, h);
       this.drawAbilities(g, w, h);
+      g.restore();
       this.drawPopups(g, w, h);
       this.drawFeed(g, w, h);
       this.drawWarnings(g, w, h);
@@ -4932,6 +4968,7 @@ export class SpaceShooter {
         if (Math.random() < 0.5) p.set(cp.x + (Math.random() - 0.5) * 2 * R, cp.y - Math.sign(dy) * R * 0.98, cp.z + (Math.random() - 0.5) * 2 * R);
         continue;
       }
+      if (this.cockpit?.covers(p.x, p.y, p.z)) continue;
       this.r.project(p.x, p.y, p.z, _s);
       if (_s.behind) continue;
       this.r.project(p.x - v.x * tail, p.y - v.y * tail, p.z - v.z * tail, _s2);
@@ -5223,6 +5260,7 @@ export class SpaceShooter {
       if (d > (fighter ? reach * 0.55 : reach)) continue;
       this.r.project(o.x, o.y, o.z || 0, _s);
       if (_s.behind || _s.x < -20 || _s.y < -20 || _s.x > W + 20 || _s.y > H + 20) continue;
+      if (this.cockpit?.coversWithScreen(o.x, o.y, o.z || 0)) continue;
       const foe = o.player.team !== team;
       const a = clamp(1.2 - d / (fighter ? reach * 0.55 : reach), 0.35, 1);
       g.globalAlpha = a * opacity;
@@ -5482,7 +5520,8 @@ export class SpaceShooter {
     g.beginPath();
     g.arc(px, py, 3, 0, Math.PI * 2);
     g.fill();
-    this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
+    // (the cockpit's own instruments show these)
+    if (!this.cockpit?.isInside) this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
   }
 
   drawGauges(g, W, H) {
@@ -6061,6 +6100,8 @@ export class SpaceShooter {
 
   dispose() {
     this.finish();
+    this.disposed = true;
+    this.cockpit?.dispose();
     this.calm(null);
     this.capitalBays.dispose();
     this.ov.dispose();
@@ -6080,6 +6121,12 @@ export class SpaceShooter {
     if (this.arcView) this.arcView.update([]);
     document.body.classList.remove('space-shooter-on', 'ss-fly');
   }
+}
+
+// The controls card in a mode with cockpits: the key that otherwise changes the camera distance goes in and out.
+function cockpitRows(rows, pad) {
+  const others = rows.filter(([key]) => key !== 'B / wheel');
+  return [...others, [pad ? 'View + Y' : keyName(keysOf('DIRECT_VIEW')[0]), 'Cockpit or view from behind'], ...(pad ? [] : [['Wheel', 'Camera distance']])];
 }
 
 function esc(s) {

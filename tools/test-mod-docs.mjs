@@ -43,7 +43,12 @@ const written = new Descriptions([], await loadFengari(), new Map()),
   descriptions = docs.OBJECTS.find(object => object.name === 'Descriptions');
 same(descriptions.rows.map(nameOf), functionsOf(written.object(inst.mode)), 'Descriptions');
 same(quoted(descriptions.intro).filter(name => name !== 'Types'), functionsOf(written.types), 'the Types of a description script');
-for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment, descriptions].includes(object))) {
+const { CockpitScreens } = await import('../public/js/game/cockpitscreens.js');
+const { CockpitPen } = await import('../public/js/game/cockpitpen.js');
+const [flight, pen] = ['Flight', 'Pen'].map(name => docs.OBJECTS.find(object => object.name === name));
+same(flight.rows.map(nameOf), functionsOf(CockpitScreens.prototype.flight()), 'Flight');
+same(pen.rows.map(nameOf), ['Get_Cockpit', 'Get_Mesh', ...functionsOf(new CockpitPen({}, 1, 1).functions())], 'Pen');
+for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment, descriptions, flight, pen].includes(object))) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
@@ -73,13 +78,14 @@ for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(ro
 const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
-  ['Definitions', ...found(callers, /'(On_[A-Z]\w+)'/g)],
+  ['Definitions', 'Draw_Screen', ...found(callers, /'(On_[A-Z]\w+)'/g)],
   'the callbacks'
 );
 
 // ---- the XML ----
 const parser = source('gamemodes.js');
 const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
+const cockpits = source('cockpitfiles.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -89,7 +95,10 @@ const read = [
   ...found(ruleReaders, /(?:list|all)\('([A-Z]\w+)'/g),
   ...found(parser, /attrs\.([A-Z]\w+)/g),
   ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),
-  ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g)
+  ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g),
+  ...found(cockpits, /attrs\.([A-Z]\w+)/g),
+  ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
+  ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g)
 ].filter(name => !['Game_Modes', 'Mod_Scripts'].includes(name));
 same(words, read, 'the XML tags and attributes');
 const settings = docs.TAGS.find(tag => tag.name === 'Setting').rows;

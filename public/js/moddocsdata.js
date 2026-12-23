@@ -121,8 +121,25 @@ export const TAGS = [
       ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
+      ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
+    ]
+  },
+  {
+    name: 'Cockpits',
+    intro: 'The cockpits of a mode with `<Direct_Control>`, in a file in `Data/XML/Cockpits`. Players then switch between the view from behind and the cockpit while they fly. For each craft the game first looks for its name in `<Units>`, then in `<Name_Has>`, then at `<Flown_As>`, and takes the default when nothing fits.',
+    rows: [
+      ['<Eye Ahead="0.28" Up="0.12">', 'Where the eye of the pilot is, in sizes of the craft from its middle.'],
+      ['<Cockpit Name="Interceptor">', 'One cockpit, and the name a script knows it by.'],
+      ['<Model>', 'Its `.alo` file from `Data/Art/Models`. The eye is at 0, 0, 0 and looks along X, with Y to the left and Z up. Keep every part at least 0.12 from the eye. Light is not added, so paint it into the textures and vertex colours.'],
+      ['<Units>', 'The types flown from it, by name.'],
+      ['<Name_Has>', 'Words to look for in the name of a type. `*` stands for more letters and `+` for a second word: `TIE+*BOMBER*`.'],
+      ['<Flown_As Faction="Empire" Category="Bomber" Hero="Yes">', 'Craft of a faction, of a category, heroes, or all of these at once.'],
+      ['<Default>', '`Yes` for the cockpit of every other craft.'],
+      ['<Screen Mesh="SCREEN_1">', 'A mesh of the model with a live picture on it.'],
+      ['Script="Cockpits/Radar"', 'The script that draws the picture, from `Data/Scripts` and without `.lua`. See `On the screens of a cockpit`.'],
+      ['Width="256", Height="256", Rate="10"', 'The size of the picture in points, and how often it is drawn in a second, up to 30.']
     ]
   },
   {
@@ -216,6 +233,12 @@ export const CALLBACKS = [
       ['On_Describe_Type(type, tech)', 'The card of a type is about to open. Return a list of lines to show in place of its description, or nil to keep it. `tech` is the tech level of the player who reads it. The name, class, cost, abilities and the good and weak against icons stay.'],
       ['On_Add_To_Description(type, tech)', 'The card of a type is about to open. Return a list of lines to show below its description, or nil for none. The description itself stays, and when several mods add lines, all of them are shown.'],
       ['On_Describe_Units(units)', 'The mouse is on a unit in the overview of a planet. Return a list of lines to show above its description. `units` has that unit first and then the others of its type in the same fleet or on the same planet. Each has `Type`, `Name` (nil without one), `Hull` (0 to 1) and `Lost_Hardpoints`. With `<Ship_Ranks>` a ship also has `Experience`, `Rank` (0 is the first), `Rank_Name` and `Next_Rank`, the experience it needs for the next one. Asked again while the mouse stays there, so the lines follow what happens.']
+    ]
+  },
+  {
+    title: 'On the screens of a cockpit',
+    rows: [
+      ['Draw_Screen(Pen)', 'Draw the picture of this screen now. The script runs on the computer of the pilot and has `Flight` and `Pen`, and nothing it can change the battle with. After an error it is not called again.']
     ]
   },
   {
@@ -378,6 +401,64 @@ export const OBJECTS = [
     rows: [
       ['Get_Name()', 'The name of your mod script.'],
       ['Get_Setting(name)', 'The value of one of your settings, as this player has it now.']
+    ]
+  },
+  {
+    name: 'Flight',
+    needs: 'Cockpits',
+    intro: 'What the instruments of a cockpit know. Only the scripts of its screens have it.',
+    rows: [
+      ['Get_State()', 'The craft and its target, as a table. See below.'],
+      ['Get_Contacts(range)', 'What is around the craft: a list of tables with `Ahead`, `Right`, `Is_Enemy`, `Is_Target` and `Is_Craft`. Cloaked enemies are not in it.']
+    ],
+    fields: {
+      title: 'The table of Flight.Get_State',
+      rows: [
+        ['Time', 'A clock in seconds, for things that move.'],
+        ['Name', 'The name of the craft.'],
+        ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
+        ['Roll', 'How far it is rolled, in radians.'],
+        ['Hull, Shield, Has_Shield', 'From 0 to 1.'],
+        ['Gun_Charge, Can_Fire, Gun_Range', 'What is left in the guns from 0 to 1, whether that is enough for a shot, and how far they reach.'],
+        ['Weapon', 'Its bombs or missiles, or nil: `Kind` ("Bomb", "Missile" or "Rocket"), `Needs_Lock`, `Left`, `Most`, `Range`, and `Lock` from 0 to 1.'],
+        ['Wingmen, Wingmen_Attack', 'How many fly along, and whether they attack the target.'],
+        ['Abilities', 'By kind, whether each is on: `Abilities.SPOILER_LOCK`.'],
+        ['Target', 'The target, or nil. It has `Name`, `Type`, `Cockpit`, `Is_Craft`, `Is_Enemy`, `Distance`, `Radius`, `Hull`, `Shield` and `Has_Shield`.'],
+        ['Target.Place, Lead, Weapon_Lead', 'Where the target is from the eye, and where to aim the guns and the missiles to hit it. Each has `Ahead`, `Right` and `Up`.'],
+        ['Target.Nose, Top, Side', 'Which way the target faces: its front, its top and its right side, written the same way.']
+      ]
+    }
+  },
+  {
+    name: 'Pen',
+    needs: 'Cockpits',
+    intro: 'What a screen of a cockpit is drawn with. `Draw_Screen` gets it. Places are in points from the top left corner. Colours are texts such as `"#ffb02e"` or `"rgba(255, 90, 40, 0.6)"`. The last picture stays until `Clear`.',
+    rows: [
+      ['Get_Cockpit()', 'The name of the cockpit.'],
+      ['Get_Mesh()', 'The mesh the picture is on.'],
+      ['Get_Width()', 'The width of the picture.'],
+      ['Get_Height()', 'The height of the picture.'],
+      ['Clear(color)', 'Empties the picture, or fills it with a colour.'],
+      ['Set_Color(color)', 'The colour of what follows.'],
+      ['Set_Opacity(share)', 'From 0, unseen, to 1.'],
+      ['Set_Line_Width(width)', 'The width of lines.'],
+      ['Set_Dashes(on, off)', 'Dashed lines, by the length of the dashes and the gaps. Without numbers lines are whole again.'],
+      ['Set_Font(name)', '"Fixed" for letters of one width, or "Game" for the font of the command bar.'],
+      ['Save()', 'Keeps the colours, widths and place of the pen.'],
+      ['Restore()', 'Goes back to the last `Save`.'],
+      ['Move(x, y)', 'Moves the point everything is measured from.'],
+      ['Turn(angle)', 'Turns what follows round that point, in radians.'],
+      ['Draw_Lines(x, y, x, y, ...)', 'A line from point to point. A table of numbers works too.'],
+      ['Fill_Shape(x, y, x, y, ...)', 'The same, closed and filled.'],
+      ['Draw_Curve(x, y, bend_x, bend_y, x, y, ...)', 'A curve: a start, then a bend and an end for each piece.'],
+      ['Draw_Circle(x, y, radius, from, to)', 'A circle, or the part between two angles.'],
+      ['Fill_Circle(x, y, radius)', 'A filled circle.'],
+      ['Draw_Oval(x, y, across, down)', 'An oval, by its two radii.'],
+      ['Draw_Box(x, y, width, height)', 'A box.'],
+      ['Fill_Box(x, y, width, height)', 'A filled box.'],
+      ['Fill_Shaded_Box(x, y, width, height, stops)', 'A box that changes colour from top to bottom: `{ 0, "#5c4c1a", 1, "#221c0b" }`.'],
+      ['Fill_Glow(x, y, radius, stops)', 'A glow that changes colour from the middle outwards, written the same way.'],
+      ['Write(text, x, y, height, align, widest)', 'A text. `align` is "left", "center" or "right". With `widest` a long text is made narrower.']
     ]
   },
   {
@@ -1036,6 +1117,41 @@ export const SNIPPETS = {
 	Soldier_Hits = 5,    -- was 10
 	Grenades = 4         -- was 2
 }`
+  },
+  'cockpit-file': {
+    title: 'Data/XML/Cockpits/My_Cockpits.xml',
+    code: `<?xml version="1.0"?>
+<Cockpits>
+	<Cockpit Name="Interceptor">
+		<Model>My_Interceptor_Cockpit.alo</Model>
+		<Name_Has>TIE+*INTERCEPTOR*</Name_Has>
+		<Screen Mesh="SCREEN_RADAR" Script="Cockpits/Radar" Width="256" Height="256" Rate="10" />
+	</Cockpit>
+	<Cockpit Name="Plain">
+		<Model>My_Plain_Cockpit.alo</Model>
+		<Default>Yes</Default>
+	</Cockpit>
+</Cockpits>`
+  },
+  'cockpit-screen': {
+    title: 'Data/Scripts/Cockpits/Radar.lua',
+    code: `RANGE = 2000
+
+function Draw_Screen(Pen)
+	Pen.Clear("#080806")
+	Pen.Move(128, 128)
+	Pen.Set_Color("#ffb02e")
+	Pen.Draw_Circle(0, 0, 110)
+	for _, contact in ipairs(Flight.Get_Contacts(RANGE)) do
+		Pen.Set_Color(contact.Is_Enemy and "#ff5544" or "#5ef29a")
+		Pen.Fill_Circle(contact.Right / RANGE * 110, -contact.Ahead / RANGE * 110, contact.Is_Target and 7 or 4)
+	end
+	local target = Flight.Get_State().Target
+	if target then
+		Pen.Set_Color("#ffffff")
+		Pen.Write(target.Name, 0, 120, 16, "center", 240)
+	end
+end`
   },
   screen: {
     title: 'A panel with a button',

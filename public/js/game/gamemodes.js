@@ -115,6 +115,8 @@ export function readGameModes(text) {
       // fought as one of the units: the script decides what reinforcements cost and who is beaten (reinforcements.js)
       control: yes(node.val('Direct_Control')),
       limits: readLimits(node.child('Force_Limits')),
+      // the file with the cockpits of its craft (cockpitfiles.js)
+      cockpits: node.val('Cockpits').trim(),
       // the shortest side a space map needs for it; smaller ones are not offered
       smallestMap: parseFloat(node.val('Smallest_Map')) || 0,
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
@@ -227,6 +229,12 @@ export const DEFAULT_FRONTS = 'PLANETARY';
 export const DEFAULT_CONTROL = 'BATTLEFRONT';
 export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRules || DEFAULT_FRONTS);
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
+
+// The modes of a battle in space that let players fly from the cockpit.
+export async function withCockpits(setup) {
+  const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
+  return (await gameModes()).filter(mode => mode.control && mode.cockpits && chosen.has(mode.id));
+}
 
 // What the mods that are on change about the battles of this kind, 'space' or 'land'; null when they change nothing.
 export async function battleRulesFor(battle) {

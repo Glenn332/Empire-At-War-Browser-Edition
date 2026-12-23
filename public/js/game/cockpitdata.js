@@ -1,0 +1,111 @@
+// What the instruments of a cockpit know (the Lua object Flight, see cockpitscreens.js): the pilot's own craft, its target
+// and what is around it, never more than the HUD shows. Directions are in the craft's own frame, from the pilot's eye.
+import * as THREE from 'three';
+import { cockpitFor } from './cockpitfiles.js';
+import { FIGHTER } from './spaceshooter.js';
+import { isDecor } from './spacefleet.js';
+
+const { LOCK, intercept } = FIGHTER;
+const _inverse = new THREE.Quaternion(),
+  _axes = new THREE.Quaternion(),
+  _point = new THREE.Vector3(),
+  _aim = new THREE.Vector3(),
+  _muzzle = new THREE.Vector3();
+const share = (value, most) => (most > 0 ? Math.min(1, Math.max(0, value / most)) : 0);
+
+const inCraft = vector => {
+  const { x, y, z } = vector.applyQuaternion(_inverse);
+  return { Right: -y, Up: z, Ahead: x };
+};
+const fromEye = (eye, x, y, z) => inCraft(_point.set(x - eye.x, y - eye.y, z - eye.z));
+const axis = (x, y, z) => inCraft(_point.set(x, y, z).applyQuaternion(_axes));
+
+// Where a shot of this gun meets the target, from the eye.
+function meeting(shooter, eye, gun, target) {
+  const from = shooter.muzzleOf(shooter.me, gun, _muzzle, false),
+    velocity = target === shooter.tTrack.u ? shooter.tVel : null,
+    spot = intercept(from.x, from.y, from.z, target, gun.speed, _aim, velocity);
+  return fromEye(eye, spot.x, spot.y, spot.z);
+}
+
+function targetState(shooter, book) {
+  const { me, target, guns, gun2 } = shooter,
+    eye = shooter.cockpit.eye,
+    seen = target.view || target;
+  shooter.fromEuler(seen.heading || 0, seen.pitch || 0, seen.roll || 0, _axes);
+  return {
+    Name: shooter.net?.pilotName(target) || target.name,
+    Type: target.type.name,
+    Cockpit: cockpitFor(book, target.type)?.name,
+    Is_Craft: !!target.isFighter,
+    Is_Enemy: target.player.team !== me.player.team,
+    Distance: Math.hypot(target.x - me.x, target.y - me.y, (target.z || 0) - me.z),
+    Radius: target.hitRadius || 0,
+    Hull: share(target.healthFrac ?? target.health / target.maxHealth, 1),
+    Shield: share(target.shield, target.maxShield),
+    Has_Shield: target.maxShield > 0,
+    Place: fromEye(eye, target.x, target.y, target.z || 0),
+    Lead: guns.length ? meeting(shooter, eye, guns[0], target) : undefined,
+    Weapon_Lead: gun2.length ? meeting(shooter, eye, gun2[0], target) : undefined,
+    Nose: axis(1, 0, 0),
+    Top: axis(0, 0, 1),
+    Side: axis(0, -1, 0)
+  };
+}
+
+function weaponState({ gun2, ammo, ammoMax, lockT, locked }) {
+  const [weapon] = gun2;
+  if (!weapon) return undefined;
+  return {
+    Kind: weapon.bomb ? 'Bomb' : weapon.homing ? 'Missile' : 'Rocket',
+    Needs_Lock: !!weapon.homing,
+    Left: Math.floor(ammo),
+    Most: ammoMax,
+    Range: weapon.range * (weapon.homing ? LOCK.reach : 1),
+    Lock: locked ? 1 : Math.min(0.99, share(lockT, LOCK.time))
+  };
+}
+
+export function flightState(shooter, book) {
+  const { me, ent, target, sq } = shooter,
+    top = me.maxSpeed * me.bonus.speed * me.mods.speed || 1;
+  _inverse.copy(shooter.qShow).invert();
+  return {
+    Time: performance.now() / 1000,
+    Name: ent.name,
+    Speed: me.speed || 0,
+    Top_Speed: top,
+    Throttle: shooter.throttle,
+    Boost: shooter.boost,
+    Is_Boosting: !!shooter.boosting,
+    Roll: (me.view || me).roll || 0,
+    Hull: share(me.health, me.maxHealth),
+    Shield: share(me.shield, me.maxShield),
+    Has_Shield: me.maxShield > 0,
+    Gun_Charge: share(shooter.energy, 1),
+    Can_Fire: shooter.energy >= shooter.shotCost,
+    Gun_Range: shooter.guns[0]?.range || 0,
+    Weapon: weaponState(shooter),
+    Wingmen: Math.max(0, (sq?.fighters.length || 1) - 1),
+    Wingmen_Attack: shooter.wingMode === 'attack',
+    Abilities: Object.fromEntries((ent.abilities || []).map(ability => [ability.def.kind, !!ability.active])),
+    Target: target && !target.dead ? targetState(shooter, book) : undefined
+  };
+}
+
+// What the radar shows within `range`, seen from above with the nose up.
+export function contactsAround({ me, world, target }, range) {
+  const cos = Math.cos((me.view || me).heading || 0),
+    sin = Math.sin((me.view || me).heading || 0),
+    contacts = [];
+  for (const unit of world.units) {
+    if (unit.dead || unit === me || unit.hyper || unit.player.id < 0 || unit.isPad || isDecor(unit)) continue;
+    const enemy = unit.player.team !== me.player.team;
+    if (enemy && unit.cloaked) continue;
+    const dx = unit.x - me.x,
+      dy = unit.y - me.y;
+    if (dx * dx + dy * dy > range * range) continue;
+    contacts.push({ Ahead: dx * cos + dy * sin, Right: dx * sin - dy * cos, Is_Enemy: enemy, Is_Target: unit === target, Is_Craft: !!unit.isFighter });
+  }
+  return contacts;
+}

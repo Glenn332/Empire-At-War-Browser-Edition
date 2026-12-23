@@ -477,6 +477,7 @@
           <li><a href="#change">Change a shipped mod</a></li>
           <li><a href="#fonts">Use your own fonts</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
+          <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -503,7 +504,7 @@
             <li><b>Change the shipped mods.</b> Your files come before theirs.</li>
             <li>
               <b>Change the look.</b> Bring your own <a href="#fonts">fonts</a>, and give every faction a
-              <a href="#command-bars">command bar of its own</a>.
+              <a href="#command-bars">command bar of its own</a>. Craft in a mode of yours can have <a href="#cockpits">cockpits</a>.
             </li>
             <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
@@ -677,6 +678,24 @@
           </p>
           <div data-snippet="bar-xml"></div>
           <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
+        </section>
+
+        <section id="cockpits">
+          <h2>Cockpits for craft</h2>
+          <p>
+            A game mode with <code>&lt;Direct_Control&gt;</code> can let players fly from the cockpit. They switch between it and the view from
+            behind with <b>B</b>. Name a file in your mode, <code>&lt;Cockpits&gt;My_Cockpits&lt;/Cockpits&gt;</code>, and list the cockpits in it:
+          </p>
+          <div data-snippet="cockpit-file"></div>
+          <p>
+            A cockpit is a model around the eye of the pilot. A mesh of it can be a live screen, which a script draws again and again. This
+            one is a radar:
+          </p>
+          <div data-snippet="cockpit-screen"></div>
+          <p>
+            These scripts run on the computer of each player and only draw. In multiplayer every player who has the mod gets the cockpits, and
+            players without it fly with the view from behind.
+          </p>
         </section>
 
         <section id="examples">

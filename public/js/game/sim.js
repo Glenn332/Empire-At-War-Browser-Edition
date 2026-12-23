@@ -1133,6 +1133,8 @@ export class Unit {
     this.baseMaxSpeed = undefined;
     this.scripted = undefined;
     this.scriptHidden = undefined;
+    // seen from its own cockpit by the player in it, so its model is not drawn
+    this.flownInside = false;
     this.cannotDie = undefined;
     this.holdFire = undefined;
     this.invulnerable = undefined;
